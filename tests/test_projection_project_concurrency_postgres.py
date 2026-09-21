@@ -713,11 +713,12 @@ def test_prepared_project_publication_merges_latest_unaffected_project(postgres_
         async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as connection:
             await _queue_job(connection, "rollup-a", ["project-a"])
             await _queue_job(connection, "rollup-b", ["project-b"])
-            await connection.execute(
-                "insert into business_project_rollup_rows(org_id,project_id,values,output_revision) "
-                "values('local','unaffected',%s,0)",
-                (Jsonb({"summary_dynamic_cost": 70}),),
-            )
+            await _queue_job(connection, "rollup-seed", ["unaffected"])
+            seed_job = {"job_id": "rollup-seed", "project_ids": ["unaffected"]}
+            async with connection.cursor() as cur:
+                await lock_projection_scope(cur, seed_job)
+                seeded = await publish_prepared_project_rollup(cur, seed_job,
+                    PreparedProjectRollup(("unaffected",), {"unaffected": {"summary_dynamic_cost": 70}}))
             await connection.commit()
             a = PreparedProjectRollup(("project-a",), {"project-a": {"summary_dynamic_cost": 100}})
             b = PreparedProjectRollup(("project-b",), {"project-b": {"summary_dynamic_cost": 200}})
@@ -732,7 +733,7 @@ def test_prepared_project_publication_merges_latest_unaffected_project(postgres_
                 result_b = await publish_prepared_project_rollup(cur, b_job, b)
             await connection.commit()
             rows = await (await connection.execute(
-                "select project_id,values from business_project_rollup_rows order by project_id"
+                "select project_id,values from business_project_financial_current_read order by project_id"
             )).fetchall()
             assert {row["project_id"]: row["values"]["summary_dynamic_cost"] for row in rows} == {
                 "project-a": 100, "project-b": 200, "unaffected": 70,
@@ -741,10 +742,10 @@ def test_prepared_project_publication_merges_latest_unaffected_project(postgres_
             assert {row["project_id"]: row["values"]["financial_output_revision"] for row in rows} == {
                 "project-a": result_a.output_revision,
                 "project-b": result_b.output_revision,
-                "unaffected": 0,
+                "unaffected": seeded.output_revision,
             }
             snapshot = await (await connection.execute(
-                "select project_id,values from business_project_rollup_snapshot_rows "
+                "select project_id,values from business_project_financial_snapshot_read "
                 "where output_revision=%s order by project_id", (result_b.output_revision,)
             )).fetchall()
             assert snapshot == rows

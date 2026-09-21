@@ -231,10 +231,11 @@ async def persist_source_flow_scopes(cur, *, admitted, changes, contexts, operat
         if cur.rowcount != 1:
             raise ReadModelUnavailable("source FLOW data fence lost its committed root")
         receipt["rows_written"] += cur.rowcount
-        patches.append({"schema_version": "source_flow_scope_patch.v1", "scope_key": read.scope.scope_key,
+        patches.append({"schema_version": "source_flow_scope_patch.v2", "scope_key": read.scope.scope_key,
             "project_ids": list(read.scope.project_ids), "receipt": receipt, "target_context": patch.target_context,
             "upserts": delta["upserts"], "deletes": delta["deletes"],
-            "candidate_sources": context["candidate_sources"], "source_projection_coverage": context["source_projection_coverage"]})
+            "candidate_sources": context["candidate_sources"], "source_projection_coverage": context["source_projection_coverage"],
+            "authority_evidence": context["authority_evidence"]})
     return patches
 
 
@@ -314,6 +315,23 @@ async def prepare_source_flow_contexts(cur, *, admitted, changes):
         metadata = context["payload_metadata"]
         presentation = metadata["presentation"]
         details = presentation["metadata"]
+        previous_keys = {row["row_key"] for row in change["before_rows"]}
+        target_count = metadata["total_count"] - len(change["deletes"]) + sum(
+            row["row_key"] not in previous_keys for row in change["upserts"])
+        if target_count < 0:
+            raise ReadModelUnavailable("source FLOW target row count is invalid")
+        evidence = {"source_complete": True, "empty_query_complete": target_count == 0}
+        if selected:
+            # Match the complete reader's leaf domain inside the same source
+            # publication fence; counts are authority, not inferred UI state.
+            await cur.execute("select recognized_project_id,count(*) as row_count "
+                "from business_flow_projection_leaf_rows where org_id=%s and is_leaf=true "
+                "and recognized_project_id=any(%s) group by recognized_project_id", (org_id, list(selected)))
+            counts = {project: 0 for project in selected}
+            counts.update({row["recognized_project_id"]: int(row["row_count"]) for row in await cur.fetchall()})
+            if sum(counts.values()) != target_count:
+                raise ReadModelUnavailable("source FLOW project row counts differ from the target rows")
+            evidence["project_row_counts"] = counts
         before, after = change["source_totals_before"], change["source_totals_after"]
         summary = details["scope_status_summary"]
         identity = {**summary["scope"], "flow_count": summary["flow_count"] + after["flow_count"] - before["flow_count"],
@@ -339,9 +357,10 @@ async def prepare_source_flow_contexts(cur, *, admitted, changes):
         refs.update({json.dumps(["candidate_sources", key], ensure_ascii=False, separators=(",", ":")): _hash(value)
             for key, value in sources.items()})
         refs['["presentation","metadata","source_projection_coverage"]'] = _hash(coverage)
+        refs['["presentation","authority_evidence"]'] = _hash(evidence)
         target = {**context, "revision": revision, "payload_metadata": {**metadata,
             "generated_at": output["created_at"].isoformat(), "projection_revision": revision, "shared_refs": refs,
             "presentation": {**presentation, "metadata": target_details}}}
         result[scope.scope_hash] = {"context": target, "candidate_sources": sources,
-            "source_projection_coverage": coverage, "generation_hash": _hash(generation)}
+            "source_projection_coverage": coverage, "authority_evidence": evidence, "generation_hash": _hash(generation)}
     return result

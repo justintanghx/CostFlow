@@ -1380,7 +1380,8 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
             for row in candidate.payload["rows"]:
                 if row["row_key"] not in changed_ids:
                     assert row is baseline.payload["rows"].row(row["row_key"])
-            for field in ("candidate_sources", "source_projection_coverage"):
+            assert candidate.payload["presentation"]["authority_evidence"] == current["payload"]["presentation"]["authority_evidence"]
+            for field in ("candidate_sources", "source_projection_coverage", "authority_evidence"):
                 invalid = deepcopy(published_patch)
                 invalid[field] = {"tampered": True}
                 with pytest.raises(ValueError):
@@ -1693,7 +1694,7 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                 return [(path, left, right)] if left != right else []
 
             assert not context_differences(prepared_delta.target_context, after_flow["payload"]["rows"].context), context_differences(
-                prepared_delta.target_context, after_flow["payload"]["rows"].context)
+                prepared_delta.target_context, after_flow["payload"]["rows"].context) + [("authority_evidence_bodies", before_flow["payload"]["presentation"].get("authority_evidence"), after_flow["payload"]["presentation"].get("authority_evidence"))]
             assert prepared_delta.changes["target_manifest"]["root"] == after_flow["payload"]["rows"].bucket_index.root
             from business_api.runtime_snapshot_builder import read_transaction_flow_candidates
 

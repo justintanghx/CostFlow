@@ -29,12 +29,45 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 pytestmark = pytest.mark.skipif(os.environ.get("COSTFLOW_RUN_V2_BASELINE") != "1",
                                 reason="explicit non-production performance run only")
+_LOG_LOCK = threading.Lock()
 
 
 def _emit(log_path, event, **values):
-    with open(log_path, "a", encoding="utf-8") as stream:
+    with _LOG_LOCK, open(log_path, "a", encoding="utf-8") as stream:
         stream.write(json.dumps({"event": event, "pid": os.getpid(), "at": time.perf_counter(),
                                  **values}, ensure_ascii=False, default=str) + "\n")
+
+
+def _qt_wait_until(qapp, predicate, timeout=3.0):
+    """Run the application event loop, including normal DeferredDelete delivery."""
+    from PyQt6.QtCore import QTimer
+
+    result, errors = [], []
+    deadline = time.monotonic() + timeout
+    timer = QTimer()
+    timer.setInterval(5)
+    def check():
+        try:
+            ready = bool(predicate())
+            if ready or time.monotonic() >= deadline:
+                result.append(ready)
+                qapp.exit(0)  # quit() also closes top-level windows and their sessions.
+        except BaseException as exc:
+            errors.append(exc)
+            qapp.exit(0)
+    previous = qapp.quitOnLastWindowClosed()
+    qapp.setQuitOnLastWindowClosed(False)
+    timer.timeout.connect(check)
+    timer.start()
+    try:
+        qapp.exec()
+    finally:
+        timer.stop()
+        timer.timeout.disconnect(check)
+        qapp.setQuitOnLastWindowClosed(previous)
+    if errors:
+        raise errors[0]
+    return bool(result and result[-1])
 
 
 def _instrument(path, definitions, *, enabled=lambda: True):
@@ -442,9 +475,11 @@ def _peer_process(url, path, stop, pipe):
         memory.start()
         began = time.perf_counter()
         first = runtime.load_authoritative_snapshot(scope)
+        from costflow.services.flow_bucket_hash import _hash
         pipe.send({"ready": True, "root": first.manifest.content_hash, "pid": os.getpid(),
                    "receive_verify_cache_ms": (time.perf_counter() - began) * 1000,
                    "rows": len(first.payload["rows"]), "sequence": first.manifest.event_sequence,
+                   "context_hash": _hash(first.payload["rows"].context),
                    "cold_load_memory": memory.finish()})
         operations_memory = _FlowProcessMemory()
         operations_memory.start()
@@ -496,6 +531,10 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
     from scripts.phase9_staging_client_performance import _FlowProcessMemory
     from tests.test_cloud_view_authority import _wait_until
 
+    normal_qt_loop = os.environ.get("COSTFLOW_BASELINE_QT_LOOP") == "1"
+    if normal_qt_loop:
+        _wait_until = _qt_wait_until
+
     monkeypatch.setattr(cloud_diagnostics, "_PROTECTOR", None)
     monkeypatch.setattr(cloud_diagnostics, "_UNPROTECTOR", None)
 
@@ -516,6 +555,8 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
               "row_encoding": "normalized-row-arrays.v6", "row_hash": "flow_row_buckets.v1",
               "environment": "local shadow PostgreSQL; loopback HTTP; Windows Qt and DPAPI; synthetic corpus",
               "server_detail": os.environ.get("COSTFLOW_BASELINE_DETAIL", "1"),
+              "qt_wait_mode": "QApplication.exec" if normal_qt_loop else "processEvents",
+              "client_detail": os.environ.get("COSTFLOW_BASELINE_CLIENT_DETAIL", "1"),
               "server_log": server_log, "worker_log": worker_log, "client_log": client_log}
     report["path_status"] = {path: "pending" if path in paths else "not_requested"
                              for path in ("load", "edit", "source", "server_edit")}
@@ -617,6 +658,11 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
         client_definitions += [(Grid, name) for name in ("set_footer_row", "_apply_column_widths", "_update_footer_geometry")]
         from costflow.services.cloud_view_authority import CloudAuthorityState
         client_definitions += [(CloudAuthorityState, "_apply_flow_display_delta")]
+        if os.environ.get("COSTFLOW_BASELINE_CLIENT_DETAIL") == "0":
+            client_definitions = [(VerifiedSnapshotStore, "_activate_verified_envelope"),
+                                  (HttpCloudRuntime, "load_authoritative_snapshot")]
+        client_definitions += [(importlib.import_module("costflow.services.flow_bundle"), "read_flow_bundle"),
+                               (importlib.import_module("costflow.services.cloud_view_authority"), "validate_view_snapshot")]
         # Measurement wrappers are restored by monkeypatch; their return values,
         # exceptions and authority checks are untouched.
         originals = [(owner, name, getattr(owner, name)) for owner, name in client_definitions]
@@ -699,6 +745,9 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
         window._v2_view_mode = ViewMode.FLOW
         window.resize(1280, 720)
         window.show()
+        if normal_qt_loop:
+            assert _wait_until(qapp, lambda: True)
+            assert window.isVisible(), "measurement event loop closed the business window"
         memory = _FlowProcessMemory()
         memory.start()
         began = time.perf_counter()
@@ -708,15 +757,25 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
         model = window._v2_dyn_grid.grid_model()
         snapshot = window._v2_cloud_snapshot
         query_ready = time.perf_counter()
-        window._v2_dyn_grid.viewport().repaint()
-        qapp.processEvents()
-        painted = time.perf_counter()
+        painted_times = []
+        def paint_complete():
+            window._v2_dyn_grid.viewport().repaint()
+            painted_times.append(time.perf_counter())
+            return True
+        if normal_qt_loop:
+            assert _wait_until(qapp, paint_complete)
+        else:
+            paint_complete()
+            qapp.processEvents()
+        painted = painted_times[-1]
+        terminal_memory = {"baseline": dict(memory.baseline), "peak": dict(memory.peak), "current": dict(memory.latest)}
         assert len(snapshot.rows) == model.rowCount() == count
         assert len({row["row_key"] for row in snapshot.rows}) == count
         assert model.rows()[-1].row_id == snapshot.rows[-1]["row_key"]
         assert sum(Decimal(str(row["values"]["split_amount"])) for row in snapshot.rows) == Decimal("100.25") * count + bool(seeded["manual_control_row"])
         report["complete"] = {"all_verified_queryable_ms": (query_ready - began) * 1000,
             "final_paint_ms": (painted - began) * 1000,
+            "terminal_memory_before_test_assertions": terminal_memory,
             "root": snapshot.content_hash, "rows": model.rowCount()}
         spans = [json.loads(line) for line in open(client_log, encoding="utf-8")]
         load_span = next(item for item in spans if item.get("name") == "HttpCloudRuntime.load_authoritative_snapshot"
@@ -748,12 +807,28 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
         peer_child.close()
         peer_first = receive(peer_pipe, 300)
         assert peer_first["root"] == snapshot.content_hash
+        from costflow.services.flow_bucket_hash import _hash
+        primary_context_hash = _hash(runtime.peek_verified_snapshot(snapshot.scope).payload["rows"].context)
+        assert peer_first["context_hash"] == primary_context_hash
+        assert peer_first["sequence"] == snapshot.event_sequence
+        report["complete"]["context_hash"] = primary_context_hash
+        report["complete"]["event_sequence"] = snapshot.event_sequence
         assert len({os.getpid(), server["pid"], peer_first["pid"]}) == 3
         report["peer_initial"] = peer_first
         assert peer_first["rows"] == count
         report["path_status"]["load"] = "correctness_passed"
         checkpoint()
         if "edit" not in paths and "source" not in paths and "server_edit" not in paths:
+            if normal_qt_loop:
+                settled = time.perf_counter()
+                samples = []
+                def observe_idle():
+                    elapsed = time.perf_counter() - settled
+                    if not samples or elapsed - samples[-1]["seconds"] >= 2:
+                        samples.append({"seconds": elapsed, **memory.latest})
+                    return elapsed >= 10
+                assert _wait_until(qapp, observe_idle, timeout=15)
+                report["complete"]["normal_event_loop_settled_memory"] = samples
             return
         selected = seeded["manual_control_row"] or next(row.row_id for row in model.rows()
                         if {"remark", "split_amount"} <= set(row.editable_override or ())

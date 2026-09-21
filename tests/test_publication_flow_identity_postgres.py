@@ -773,7 +773,7 @@ def test_flow_patch_rows_match_complete_rows_in_owning_transaction(postgres_dsn,
 
 @pytest.mark.parametrize("postgres_dsn", ["082"], indirect=True)
 @pytest.mark.parametrize("vendor_mode", ["raw", "named", "direct", "manual", "stale_manual", "foreign", "shared_line", "org"])
-def test_flow_patch_normalization_matches_full_contract_presentation(postgres_dsn, monkeypatch, vendor_mode):
+def test_flow_patch_normalization_matches_full_contract_presentation(postgres_dsn, monkeypatch, vendor_mode, record_property):
     from business_api.contract_candidates import contract_candidate_catalog
     from business_api.runtime_snapshots import normalize_runtime_snapshot
 
@@ -802,7 +802,31 @@ def test_flow_patch_normalization_matches_full_contract_presentation(postgres_ds
                     if vendor_mode == "named":
                         await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) "
                             "select 'local','unrelated-'||n,'Unrelated supplier '||n from generate_series(1,10000) n")
-                        await cur.execute("analyze cloud_vendor_master")
+                        # ANALYZE by the non-owner business role is silently
+                        # skipped (with a notice); maintain only this fixture.
+                        import os
+
+                        from psycopg import AsyncConnection, sql
+                        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+                        runtime_parts = conninfo_to_dict(postgres_dsn)
+                        admin_dsn = os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"]
+                        admin_parts = conninfo_to_dict(admin_dsn)
+                        assert all(runtime_parts.get(key) == admin_parts.get(key)
+                                   for key in ("host", "port", "dbname"))
+                        assert runtime_parts["dbname"] == "costflow_shadow"
+                        await conn.commit()
+                        async with await AsyncConnection.connect(
+                            make_conninfo(admin_dsn, options=runtime_parts["options"])
+                        ) as admin_conn:
+                            schema, = await (await admin_conn.execute("select current_schema()")).fetchone()
+                            assert schema.startswith("costflow_lane_a_")
+                            await admin_conn.execute(sql.SQL("analyze {}.cloud_vendor_master").format(sql.Identifier(schema)))
+                            estimate, = await (await admin_conn.execute(
+                                "select reltuples from pg_class where oid='cloud_vendor_master'::regclass"
+                            )).fetchone()
+                            assert estimate >= 10000
+                            record_property("vendor_estimated_rows", estimate)
                     if vendor_mode in {"direct", "manual", "stale_manual"}:
                         await cur.execute("update cloud_contract_ledger set vendor_id='direct',revision=revision+1 where id='assigned'")
                     if vendor_mode in {"manual", "stale_manual"}:
@@ -837,7 +861,11 @@ def test_flow_patch_normalization_matches_full_contract_presentation(postgres_ds
                             for node in nodes:
                                 nodes.extend(node.get("Plans", []))
                             named = [node for node in nodes if node.get("Alias") == "named"]
-                            assert named and all(node.get("Index Name") == "cloud_vendor_master_contract_name_idx" for node in named)
+                            import json
+
+                            record_property("named_vendor_plan", json.dumps(named))
+                            assert named and all(node.get("Index Name") == "cloud_vendor_master_contract_name_idx"
+                                                 for node in named), named
                         patch = normalize_runtime_snapshot("flow", {"details": rows})
                         return full["rows"], patch["rows"]
 
@@ -2931,7 +2959,15 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
                 started = time.perf_counter()
                 reference = hashlib.sha256()
                 parts, size = [], 0
-                encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                from collections.abc import Mapping
+
+                def reference_json_value(value):
+                    if isinstance(value, Mapping):
+                        return dict(value)
+                    raise TypeError(f"unsupported canonical reference value: {type(value).__name__}")
+
+                encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                                           default=reference_json_value)
                 for part in encoder.iterencode(payload):
                     parts.append(part)
                     size += len(part)

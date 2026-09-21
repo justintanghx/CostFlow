@@ -76,14 +76,14 @@ def test_source_coverage_is_shared_only_within_one_publication(postgres_dsn, mon
     from business_api.postgres_read_models import PostgresReadModelProvider
 
     coverage_queries = []
-    original_fetchall = PostgresReadModelProvider._fetchall
+    original_iter_rows = PostgresReadModelProvider._iter_rows
 
-    def measured_fetchall(self, statement, parameters):
+    def measured_iter_rows(self, statement, parameters, **kwargs):
         if "/* project_input_coverage */" in statement:
             coverage_queries.append(self._org_id)
-        return original_fetchall(self, statement, parameters)
+        return original_iter_rows(self, statement, parameters, **kwargs)
 
-    monkeypatch.setattr(PostgresReadModelProvider, "_fetchall", measured_fetchall)
+    monkeypatch.setattr(PostgresReadModelProvider, "_iter_rows", measured_iter_rows)
 
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)

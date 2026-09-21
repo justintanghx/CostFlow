@@ -64,6 +64,7 @@ def test_flow_code_sql_digest_matches_native_display_with_empty_recognition(post
         for source, split, recognized, state, shown, source_desc, recognized_desc, expected in cases:
             row = {
                 "is_leaf": True,
+                "include_in_dynamic": "yes",
                 "sw_cost_code": source, "cost_code": source, "split_cost_code": split,
                 "recognized_cost_code": recognized, "recognized_cost_code_state": state,
                 "flow_cost_code_display": shown, "flow_cost_code_description": source_desc,
@@ -110,7 +111,7 @@ def test_flow_project_sql_digest_uses_visible_source_fallback(postgres_dsn):
             ("Recognized project", "Original project", "Split project", "Recognized project"),
             ("", "", "Split project", ""),
         ):
-            detail = _flow_detail({"is_leaf": True, "recognized_project_name": recognized,
+            detail = _flow_detail({"is_leaf": True, "include_in_dynamic": "yes", "recognized_project_name": recognized,
                                    "sw_project_addr": source, "project_name": source,
                                    "split_project_name": leaf})
             displayed = {**detail, **flow_display_aliases(detail)}
@@ -216,7 +217,7 @@ def test_grouped_pending_override_rebuilds_stale_project_financial_schema(postgr
                     "job_id": f"job-{project_id}", "project_ids": [project_id],
                 })
                 await cur.execute(
-                    "select project_id,values,output_revision from business_project_rollup_rows "
+                    "select project_id,values,output_revision from business_project_financial_current_read "
                     "where org_id='local' and project_id=%s", (project_id,),
                 )
                 rows = await cur.fetchall()
@@ -949,9 +950,17 @@ def test_business_role_session_acl_protects_real_postgres_mutations(postgres_dsn
                     (session_id,),
                 )
             await admin.commit()
-            with pytest.raises(SessionCheckError) as expired:
-                await checker.require_active(user=user, session_id=session_id)
-            assert expired.value.code == "session_expired"
+            # The current contract removes the absolute seven-day age limit.
+            # JWT validity is enforced independently by the auth backend.
+            await checker.require_active(user=user, session_id=session_id)
+            for rejected_user, rejected_session, code in (
+                (user, "", "actor_session_id_required"),
+                (user, f"unknown-{token}", "session_unknown"),
+                (UserContext(user_id=f"other-{token}", role="admin"), session_id, "session_unknown"),
+            ):
+                with pytest.raises(SessionCheckError) as rejected:
+                    await checker.require_active(user=rejected_user, session_id=rejected_session)
+                assert rejected.value.code == code
         finally:
             await checker._pool.close()
             await repository._pool.close()

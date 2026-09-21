@@ -90,7 +90,10 @@ def prepare_source_flow_candidate(snapshot, patch, *, operation_id, event_sequen
         return None
     fields = {"schema_version", "scope_key", "project_ids", "receipt", "target_context",
         "upserts", "deletes", "candidate_sources", "source_projection_coverage"}
-    if not isinstance(patch, dict) or set(patch) != fields or patch["schema_version"] != "source_flow_scope_patch.v1":
+    if isinstance(patch, dict) and patch.get("schema_version") == "source_flow_scope_patch.v2":
+        fields.add("authority_evidence")
+    if (not isinstance(patch, dict) or set(patch) != fields
+            or patch["schema_version"] not in {"source_flow_scope_patch.v1", "source_flow_scope_patch.v2"}):
         raise ValueError("source FLOW patch schema is invalid")
     if (patch["scope_key"] != manifest.scope.project_id
             or tuple(patch["project_ids"]) != manifest.scope.project_ids):
@@ -134,6 +137,8 @@ def prepare_source_flow_candidate(snapshot, patch, *, operation_id, event_sequen
     payload = dict(snapshot.payload)
     payload["candidate_sources"] = freeze_flow_value(patch["candidate_sources"])
     presentation = dict(payload["presentation"])
+    if patch["schema_version"] == "source_flow_scope_patch.v2":
+        presentation["authority_evidence"] = freeze_flow_value(patch["authority_evidence"])
     presentation["metadata"] = {**presentation["metadata"],
         "source_projection_coverage": freeze_flow_value(patch["source_projection_coverage"])}
     payload["presentation"] = presentation

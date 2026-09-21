@@ -47,7 +47,8 @@ def test_org_guard_shares_terminal_coverage_and_preserves_pending_scope(postgres
         conn.execute("""insert into business_project_terminal_coverage(org_id,content_hash,job_ids)
           select 'local',repeat('a',64),jsonb_agg(job_id order by job_id) from business_compute_jobs""")
         conn.execute("""insert into business_project_analysis_heads(org_id,project_id,revision,schema_version,manifest)
-          select org_id,project_id,1,%s,'{}' from cloud_project_master""", (SCHEMA_VERSION,))
+          select org_id,project_id,1,%s,jsonb_build_object('facts',jsonb_build_object('content_hash',repeat('b',64)))
+          from cloud_project_master""", (SCHEMA_VERSION,))
         conn.execute("""insert into business_project_runtime_snapshots(org_id,project_id,revision,view_key,
           contract_version,payload,manifest,content_hash,terminal_coverage_hash)
           select org_id,project_id,1,'project_facts',%s,'{}','{"projection_revision":"1"}',

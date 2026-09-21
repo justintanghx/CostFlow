@@ -15,6 +15,8 @@ def _cold_window(window, qapp, *, always_fail=False, code="transport_unavailable
     calls = []
 
     def load(request_scope):
+        if request_scope.view_key != "flow":
+            return original(request_scope)
         calls.append(request_scope)
         if always_fail or len(calls) == 1:
             error = CloudRuntimeError("initial read unavailable after transport retry")

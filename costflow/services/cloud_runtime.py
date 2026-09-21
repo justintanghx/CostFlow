@@ -2197,13 +2197,22 @@ class HttpCloudRuntime:
         event: ChangeEvent,
         *,
         invalidation_version: int,
+        publication_pending: bool = False,
     ) -> SnapshotEnvelope | None:
         if scope.view_key != "flow":
             return None
-        if (event.entity_type, event.field_key) not in {
+        scalar_legacy_event = (event.entity_type, event.field_key) in {
             ("cell_state", "include_in_dynamic"), ("flow_amount_override", "amount"),
             ("flow_amount_override", "flow_amount"), ("split_row", "split_amount"),
-        }:
+        }
+        deferred_code_event = (event.entity_type, event.field_key) == ("split_row", "recognized_cost_code")
+        deferred_job_event = (event.entity_type == "compute_job" and isinstance(event.payload, Mapping)
+                              and not event.payload.get("source_key"))
+        if deferred_code_event and publication_pending:
+            # Another unapplied edit cannot attest completion of the pending
+            # publication. Keep observing it without consuming a recovery read.
+            return None
+        if not scalar_legacy_event and not deferred_code_event and not deferred_job_event:
             return None  # Reject before manifest I/O or a complete-row inventory.
         current = self._memory_snapshots.get(_scope_key(scope))
         if current is None or not bool(current.payload.get("complete")):
@@ -2220,6 +2229,12 @@ class HttpCloudRuntime:
         _validate_manifest(manifest)
         if manifest.scope != scope or manifest.event_sequence < int(event.sequence):
             raise SnapshotVerificationError("incremental FLOW manifest identity is stale")
+        if not scalar_legacy_event:
+            # Deferred code edits and their jobs can still be awaiting financial
+            # publication. Observe that rejection before advancing the cursor;
+            # an ACK/event hash is not a verified complete snapshot. Current
+            # atomic edits consume their committed_delta before this fallback.
+            return None
         inventory = self._ensure_flow_content_inventory(current)
         source_rows = list(current.payload.get("rows") or ())
         rows = list(source_rows)
@@ -3110,6 +3125,7 @@ class HttpCloudRuntime:
                             scope,
                             event,
                             invalidation_version=invalidation_version,
+                            publication_pending=publication_observation_pending,
                         )
                     except CloudRuntimeError as error:
                         if (getattr(error, "status_code", 0) != 503

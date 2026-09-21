@@ -1892,8 +1892,10 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
     scope_reads, baseline_reads, batches, validations = [], [], [], []
+    baseline_results = []
     proof_encodings, base_encodings = [], []
     original_inputs = inputs._scope_inputs
+    original_baseline = inputs._financial_baseline
     original_execute, original_dumps = AsyncCursor.execute, json.dumps
     fail_second_batch = [False]
     measure_encodings = [True]
@@ -1902,9 +1904,16 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
         scope_reads.append(1)
         return await original_inputs(*args, **kwargs)
 
+    async def observed_baseline(*args, **kwargs):
+        result = await original_baseline(*args, **kwargs)
+        baseline_results.append(result)
+        return result
+
     async def observed_execute(cur, query, *args, **kwargs):
         if "select project_id,values,input_hash from business_project_financial_snapshot_read" in str(query):
-            baseline_reads.append(1)
+            # The second invocation is a version-only probe: the guarded
+            # lateral read is skipped for the already verified immutable F.
+            baseline_reads.append(args[0][-1])
         if "select txid_current() as transaction_id,not exists(" in str(query):
             validations.append(1)
         if "insert into business_project_financial_publications" in str(query) and "values(" in str(query):
@@ -1922,6 +1931,7 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
         return original_dumps(value, *args, **kwargs)
 
     monkeypatch.setattr(inputs, "_scope_inputs", observed_inputs)
+    monkeypatch.setattr(inputs, "_financial_baseline", observed_baseline)
     monkeypatch.setattr(AsyncCursor, "execute", observed_execute)
     monkeypatch.setattr(json, "dumps", observed_dumps)
 
@@ -1966,7 +1976,9 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
             assert all(canonical_content_hash(row["input_proof"]) == row["input_hash"] for row in rows)
             assert await _rows(repository, "select project_id from business_project_analysis_heads") == []
             assert len(scope_reads) == 2, "reuse RR project closures after the required final scope recheck"
-            assert len(baseline_reads) == 1, "same immutable F must reuse its verified financial baseline"
+            assert baseline_reads == [-1, baseline_results[0][0]]
+            assert baseline_results[1][0] == baseline_results[0][0]
+            assert baseline_results[1][1] is baseline_results[0][1], "same immutable F must reuse its verified financial baseline"
             assert batches == [100, 100, 100, 100, 38]
             assert len(validations) == 4, "retain entry, publisher, post-publish and worker full-vector checks"
             assert not base_encodings, "the incomplete proof hash is immediately invalidated by publication metadata"

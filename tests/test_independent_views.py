@@ -4,7 +4,13 @@ from PyQt6.QtWidgets import QMessageBox
 
 from costflow.services.cloud_runtime import MutationCommand
 from costflow.views.grid_columns import ViewMode
-from tests.test_cloud_view_authority import _editable_flow_envelope, _Runtime, _Scope, _wait_until
+from tests.test_cloud_view_authority import (
+    _business_scopes,
+    _editable_flow_envelope,
+    _Runtime,
+    _Scope,
+    _wait_until,
+)
 
 
 class Runtime(_Runtime):
@@ -31,12 +37,12 @@ def test_independent_window_preserves_edit_path_without_closing_login(loaded_win
     window._v2_view_mode = ViewMode.FLOW
     window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
-    reads = len(runtime.scopes)
+    reads = len(_business_scopes(runtime))
     window._v2_top_toolbar.btn_open_independent.click()
     assert not errors
     child = window._v2_independent_views[0]
     assert child.isVisible() and child._v2_cloud_snapshot is window._v2_cloud_snapshot
-    assert len(runtime.scopes) == reads  # Existing verified current scope is reused.
+    assert len(_business_scopes(runtime)) == reads  # Existing verified current scope is reused.
     assert len(runtime.boundaries) == 1
     assert child._v2_grid_header_filters is not window._v2_grid_header_filters
     child._v2_grid_header_filters["project_name"] = {"test": "independent"}

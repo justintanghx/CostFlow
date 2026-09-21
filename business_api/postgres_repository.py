@@ -1063,13 +1063,18 @@ class PostgresBusinessRepository:
 
             # A retry returns the original atomic result even if inputs changed
             # after that successful commit. The final transaction checks again.
+            replay_result = None
             async with self._pool.connection() as replay_conn:
                 async with replay_conn.cursor() as replay_cur:
                     previous = await self._mutation_by_idempotency_key(
                         replay_cur, str(body.idempotency_key or body.client_mutation_id or ""))
                     if previous is not None:
                         _assert_idempotent_replay_matches(previous, body, user=user)
-                        return await self._mutation_response_from_row(replay_cur, previous)
+                        replay_result = await self._mutation_response_from_row(replay_cur, previous)
+            if replay_result is not None:
+                # Resolve the original commit's retained scope receipts after
+                # releasing the read connection, just like the first response.
+                return await delivered_mutation_result(self._pool, replay_result)
             prepared_accounting = await prepare_repository_accounting(self, body.payload, user)
         conn = await self._pool.acquire()
         async with conn:
@@ -1151,7 +1156,11 @@ class PostgresBusinessRepository:
             except LockNotAvailable as exc:
                 raise MutationRejected(503, "ledger_accounting_busy",
                                        "Accounting inputs are updating; retry with the same idempotency key") from exc
-        await lock_accounting_mutation_scope(cur, body, user)
+        # History already locks and authorizes both recorded project scopes.
+        # Its inverse may restore automatic/unmatched text, which is not a new
+        # selection from today's project master. Lock the original typed edit;
+        # restore_effects still validates OCC and restores the guarded inputs.
+        await lock_accounting_mutation_scope(cur, restore["original"] if restore is not None else body, user)
         contract_projects = set()
         if body.entity_type in {"contract_ledger", "contract_ledger_line"}:
             from .contract_edit_history import contract_project_scope
