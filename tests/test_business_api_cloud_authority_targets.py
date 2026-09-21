@@ -331,6 +331,9 @@ def test_ai_analysis_content_hash_is_server_generated_and_read_authoritatively()
 
 def test_postgres_read_provider_uses_bounded_pool_and_reports_wait_query_metrics() -> None:
     class Cursor:
+        def __iter__(self):
+            return iter(self.fetchall())
+
         def __init__(self) -> None:
             self.query = ""
 
@@ -402,6 +405,9 @@ def test_postgres_read_provider_uses_bounded_pool_and_reports_wait_query_metrics
 
 def test_source_manifest_and_rows_share_one_repeatable_read_pool_transaction() -> None:
     class Cursor:
+        def __iter__(self):
+            return iter(self.fetchall())
+
         def __init__(self, statements: list[str]) -> None:
             self._statements = statements
             self.query = ""

@@ -321,15 +321,18 @@ async def prepare_source_flow_contexts(cur, *, admitted, changes):
         if target_count < 0:
             raise ReadModelUnavailable("source FLOW target row count is invalid")
         evidence = {"source_complete": True, "empty_query_complete": target_count == 0}
-        if selected:
+        count_projects = selected or selections[scope.scope_hash]
+        if count_projects:
             # Match the complete reader's leaf domain inside the same source
             # publication fence; counts are authority, not inferred UI state.
             await cur.execute("select recognized_project_id,count(*) as row_count "
                 "from business_flow_projection_leaf_rows where org_id=%s and is_leaf=true "
-                "and recognized_project_id=any(%s) group by recognized_project_id", (org_id, list(selected)))
-            counts = {project: 0 for project in selected}
+                "and recognized_project_id=any(%s) group by recognized_project_id", (org_id, list(count_projects)))
+            counts = {project: 0 for project in count_projects}
             counts.update({row["recognized_project_id"]: int(row["row_count"]) for row in await cur.fetchall()})
-            if sum(counts.values()) != target_count:
+            # Unfiltered organization FLOW also includes unrecognized rows;
+            # its project count map has the full reader's catalog domain.
+            if selected and sum(counts.values()) != target_count:
                 raise ReadModelUnavailable("source FLOW project row counts differ from the target rows")
             evidence["project_row_counts"] = counts
         before, after = change["source_totals_before"], change["source_totals_after"]

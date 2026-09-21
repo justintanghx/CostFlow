@@ -2199,6 +2199,23 @@ def test_source_timestamp_event_keeps_verified_business_cache(tmp_path, entity_t
     assert runtime.load_authoritative_snapshot(_scope()).payload == payload
     runtime.discard_candidate(_scope(view_key="source_metadata"))
     assert runtime.peek_verified_snapshot(_scope()).payload == payload
+    metadata = _scope(project_id="__org__", view_key="source_metadata")
+    business_version = runtime._scope_versions(_scope())
+    organization_version = runtime._scope_versions(_scope(project_id="__org__"))
+    metadata_version = runtime._scope_versions(metadata)[0]
+    runtime.invalidate_snapshot(metadata)
+    assert runtime._scope_versions(_scope()) == business_version
+    assert runtime._scope_versions(_scope(project_id="__org__")) == organization_version
+    assert runtime.peek_verified_snapshot(_scope()).payload == payload
+    from costflow.services.cloud_runtime import SnapshotVerificationError
+
+    with pytest.raises(SnapshotVerificationError, match="authority changed"):
+        runtime._require_authority_epoch(metadata_version, metadata)
+    metadata_version = runtime._scope_versions(metadata)[0]
+    runtime._mark_all_scopes_invalidated()
+    with pytest.raises(SnapshotVerificationError, match="authority changed"):
+        runtime._require_authority_epoch(metadata_version, metadata)
+    assert runtime.peek_verified_snapshot(_scope()) is None
     assert adapter.manifest_calls == 1
 
 

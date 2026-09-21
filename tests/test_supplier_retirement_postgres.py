@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import uuid
 
 import psycopg
 import pytest
@@ -70,6 +71,15 @@ async def _retire_multiple_batches(dsn):
         await asyncio.to_thread(_apply_retirement_schema, dsn, schema)
         async with repository._pool.connection() as conn:
             async with conn.cursor() as cur:
+                await cur.execute("select * from source_transactions order by source_key,record_key")
+                upgraded_sources = await cur.fetchall()
+                # Migration 085 adds OCC metadata; every pre-existing source
+                # field must survive the upgrade, and retirement must preserve
+                # the entire current row, including the new version token.
+                for before, after in zip(sources_before, upgraded_sources, strict=True):
+                    assert set(after) - set(before) == {"fingerprint_input_version"}
+                    assert {key: after[key] for key in before} == before
+                    assert isinstance(after["fingerprint_input_version"], uuid.UUID)
                 assert await ensure_supplier_retirement(cur)
                 expected = {f"batch-{n:04d}" for n in range(1005) if n not in {1, 499, 500, 999, 1000, 1001}}
                 expected.update({"published-1-0", "published-1-1"})
@@ -79,7 +89,7 @@ async def _retire_multiple_batches(dsn):
                 assert (await cur.fetchone())["summary"]["retained_codes"] == len(expected) == 1001
                 assert not await ensure_supplier_retirement(cur)
                 await cur.execute("select * from source_transactions order by source_key,record_key")
-                assert await cur.fetchall() == sources_before
+                assert await cur.fetchall() == upgraded_sources
                 await cur.execute("select * from business_flow_projection_leaf_rows order by source_key,record_key,row_id")
                 assert await cur.fetchall() == leaves_before
     finally:

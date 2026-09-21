@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 from decimal import Decimal
@@ -97,8 +98,14 @@ class _Cursor:
         self.calls.append((" ".join(sql.split()), tuple(params)))
         self.claim_mutex_pending = "costflow:compute-job-claim" in sql
         self.publication_inputs_pending = " as publication_inputs_ready " in sql
+        self.fingerprint_capability_pending = sql == authority_jobs.SOURCE_FINGERPRINT_BINDING_CAPABILITY_SQL
 
     async def fetchone(self) -> dict[str, Any] | None:
+        if getattr(self, "fingerprint_capability_pending", False):
+            self.fingerprint_capability_pending = False
+            # These historical source fixtures omit the optional input-binding
+            # columns; this capability read must not consume their identity row.
+            return {"enabled": False}
         if getattr(self, "claim_mutex_pending", False):
             self.claim_mutex_pending = False
             return {"acquired": True}
@@ -113,6 +120,46 @@ class _Cursor:
     async def executemany(self, sql: str, params_seq) -> None:
         for params in params_seq:
             self.calls.append((" ".join(sql.split()), tuple(params)))
+
+
+def _inserted_rows(cursor, table, width):
+    rows = []
+    for sql, params in cursor.calls:
+        if sql.lower().startswith("insert into " + table + "(") or sql.lower().startswith("insert into " + table + " ("):
+            assert "values(" in sql.lower() and len(params) % width == 0
+            rows.extend(tuple(params[i:i + width]) for i in range(0, len(params), width))
+    return rows
+
+
+def _published_project_values(cursor, project_id="project-1"):
+    """Read the actual version and presentation referenced by the publication."""
+    mappings = _inserted_rows(cursor, "business_project_financial_publications", 6)
+    mapping, = [row for row in mappings if row[2] == project_id]
+    versions = _inserted_rows(cursor, "business_project_financial_versions", 7)
+    version, = [row for row in versions if (row[1], row[2]) == (project_id, mapping[3])]
+    values = copy.deepcopy(version[3].obj)
+    assert canonical_content_hash(values) == version[6]
+    presentations = _inserted_rows(cursor, "business_project_financial_presentations", 3)
+    presentation, = [row[2].obj for row in presentations if row[1] == mapping[5]]
+    assert canonical_content_hash(presentation) == mapping[5]
+    values.update(presentation["summary"])
+    for index, notes in presentation["cost_codes"].items():
+        values["financial_by_cost_code"][int(index)].update(notes)
+    return values
+
+
+def _assert_publication_identity(cursor):
+    mappings = _inserted_rows(cursor, "business_project_financial_publications", 6)
+    versions = {(row[1], row[2]): row for row in _inserted_rows(cursor, "business_project_financial_versions", 7)}
+    entries = [{"project_id": row[2], "financial_revision": row[3],
+                "financial_hash": versions[row[2], row[3]][6], "presentation_hash": row[5]}
+               for row in mappings]
+    output, = [params for sql, params in cursor.calls if sql.startswith("insert into business_project_rollup_outputs ")]
+    assert output[2].obj == sorted(row[2] for row in mappings)
+    assert output[3] == len(mappings)
+    assert output[4] == canonical_content_hash({"schema": "project_refs.v1", "projects": entries})
+    assert all(row[1] == output[0] for row in mappings)
+    return {row[2]: row[3] for row in mappings}
 
 
 def test_total_only_budget_survives_cost_code_projection_enrichment() -> None:
@@ -250,12 +297,7 @@ def test_project_rollup_preserves_grouped_pending_amount(
     result = asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
 
     assert result == ProjectRollupResult(output_revision=5, row_count=1)
-    inserted = next(
-        params for sql, params in cursor.calls
-        if "insert into business_project_rollup_snapshot_rows" in sql.lower()
-        and "values(%s" in sql.lower()
-    )
-    values = json.loads(inserted[3])
+    values = _published_project_values(cursor)
     assert values["financial_by_cost_code_schema_version"] == COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
     assert values["summary_pending_cost"] == expected
     assert values["summary_dynamic_cost"] == expected + 250.0
@@ -1495,13 +1537,7 @@ def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> Non
     result = asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
 
     assert result == ProjectRollupResult(output_revision=5, row_count=1)
-    row_insert = next(
-        call
-        for call in cursor.calls
-        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
-        and "values(%s" in call[0].lower()
-    )
-    values = json.loads(row_insert[1][3])
+    values = _published_project_values(cursor)
     assert values["currency"] == "USD"
     assert values["summary_project_id"] == "project-1"
     assert values["summary_area"] == 120.0
@@ -1556,13 +1592,7 @@ def test_project_rollup_keeps_hidden_project_financial_authority() -> None:
     result = asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
 
     assert result == ProjectRollupResult(output_revision=5, row_count=1)
-    row_insert = next(
-        call
-        for call in cursor.calls
-        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
-        and "values(%s" in call[0].lower()
-    )
-    values = json.loads(row_insert[1][3])
+    values = _published_project_values(cursor)
     assert values["summary_project_id"] == "project-1"
     assert values["summary_show_in_cost_summary"] is False
     assert values["financial_authority_profile"] == "calculation_2_2_0_p1"
@@ -1584,7 +1614,9 @@ def test_project_rollup_fails_closed_with_multiple_current_budget_versions() -> 
         asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
 
     assert not any(
-        "insert into business_project_rollup_snapshot_rows" in sql.lower()
+        any("insert into " + table in sql.lower() for table in (
+            "business_project_rollup_snapshot_rows", "business_project_financial_versions",
+            "business_project_financial_publications"))
         for sql, _params in cursor.calls
     )
 
@@ -1606,13 +1638,7 @@ def test_project_rollup_uses_legacy_budget_when_workbook_version_is_missing() ->
 
     asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
 
-    row_insert = next(
-        call
-        for call in cursor.calls
-        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
-        and "values(%s" in call[0].lower()
-    )
-    values = json.loads(row_insert[1][3])
+    values = _published_project_values(cursor)
     assert values["summary_budget_amount"] == 400.0
     assert values["budget_version_id"] == ""
 
@@ -1656,13 +1682,7 @@ def test_project_rollup_prefers_current_workbook_budget_over_legacy_rows() -> No
 
     asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
 
-    row_insert = next(
-        call
-        for call in cursor.calls
-        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
-        and "values(%s" in call[0].lower()
-    )
-    values = json.loads(row_insert[1][3])
+    values = _published_project_values(cursor)
     assert values["summary_budget_amount"] == 1000.0
     assert values["budget_version_id"] == "budget-current"
 
@@ -1675,13 +1695,7 @@ def test_project_rollup_uses_zero_budget_without_any_budget_authority_row() -> N
 
     asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
 
-    row_insert = next(
-        call
-        for call in cursor.calls
-        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
-        and "values(%s" in call[0].lower()
-    )
-    values = json.loads(row_insert[1][3])
+    values = _published_project_values(cursor)
     assert values["summary_budget_amount"] == 0.0
     assert values["budget_version_id"] == ""
 
@@ -1706,13 +1720,7 @@ def test_project_rollup_explicit_zero_detail_replaces_a_stale_parent_budget() ->
 
     asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
 
-    row_insert = next(
-        call
-        for call in cursor.calls
-        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
-        and "values(%s" in call[0].lower()
-    )
-    values = json.loads(row_insert[1][3])
+    values = _published_project_values(cursor)
     assert values["summary_budget_amount"] == 0.0
     assert values["budget_source_declared_total"] == 1000.0
     assert values["budget_cost_code_allocation_total"] == 0.0
@@ -1795,13 +1803,7 @@ def test_project_rollup_uses_one_p1_fact_set_for_contract_flow_and_off_process()
 
     asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
 
-    row_insert = next(
-        call
-        for call in cursor.calls
-        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
-        and "values(%s" in call[0].lower()
-    )
-    values = json.loads(row_insert[1][3])
+    values = _published_project_values(cursor)
     assert values["summary_budget_amount"] == 200.0
     assert values["summary_incurred_cost"] == 170.0
     assert values["summary_paid_amount"] == 140.0
@@ -1912,13 +1914,7 @@ def test_project_rollup_applies_cost_code_overrides_with_exact_l1_precedence() -
 
     asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
 
-    row_insert = next(
-        call
-        for call in cursor.calls
-        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
-        and "values(%s" in call[0].lower()
-    )
-    values = json.loads(row_insert[1][3])
+    values = _published_project_values(cursor)
     assert (
         values["financial_by_cost_code_schema_version"]
         == COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
@@ -2029,13 +2025,7 @@ def test_project_rollup_preserves_blank_pending_override_with_l1_footer() -> Non
 
     asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
 
-    row_insert = next(
-        call
-        for call in cursor.calls
-        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
-        and "values(%s" in call[0].lower()
-    )
-    values = json.loads(row_insert[1][3])
+    values = _published_project_values(cursor)
     by_code = {row["cost_code"]: row for row in values["financial_by_cost_code"]}
     assert by_code["01-10-0000"]["pending_override_value"] == ""
     assert by_code["01-10-0000"]["pending_amount"] == 60.0
@@ -2093,13 +2083,7 @@ def test_project_rollup_restores_blank_incurred_and_rolls_pending_to_l1() -> Non
 
     asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
 
-    row_insert = next(
-        call
-        for call in cursor.calls
-        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
-        and "values(%s" in call[0].lower()
-    )
-    values = json.loads(row_insert[1][3])
+    values = _published_project_values(cursor)
     by_code = {row["cost_code"]: row for row in values["financial_by_cost_code"]}
     leaf = by_code["01-10-0010"]
     assert leaf["incurred_override_value"] == ""
@@ -2155,7 +2139,9 @@ def test_project_rollup_rejects_cross_project_cost_code_override_rows() -> None:
         )
 
     assert not any(
-        "insert into business_project_rollup_snapshot_rows" in sql.lower()
+        any("insert into " + table in sql.lower() for table in (
+            "business_project_rollup_snapshot_rows", "business_project_financial_versions",
+            "business_project_financial_publications"))
         for sql, _params in cursor.calls
     )
 
@@ -2227,13 +2213,7 @@ def test_project_rollup_ignores_project_pending_amount_but_preserves_note() -> N
 
     asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
 
-    row_insert = next(
-        call
-        for call in cursor.calls
-        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
-        and "values(%s" in call[0].lower()
-    )
-    values = json.loads(row_insert[1][3])
+    values = _published_project_values(cursor)
     assert values["summary_pending_cost"] == 10.0
     assert values["summary_pending_cost_note"] == "User forecast"
     assert values["summary_dynamic_cost"] == 150.0
@@ -2278,13 +2258,7 @@ def test_project_rollup_persists_source_tokens_from_authoritative_flow_rows() ->
 
     asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
 
-    row_insert = next(
-        call
-        for call in cursor.calls
-        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
-        and "values(%s" in call[0].lower()
-    )
-    values = json.loads(row_insert[1][3])
+    values = _published_project_values(cursor)
     assert values["summary_source_project_tokens"] == [
         "Alternate Token",
         "Project Token",
@@ -2303,137 +2277,54 @@ def test_project_rollup_persists_source_tokens_from_authoritative_flow_rows() ->
 
 
 def test_scoped_project_rollup_copies_forward_unchanged_projects_into_one_revision() -> None:
-    cursor = _Cursor(
-        fetchones=[None, {"revision": 4}],
-        fetchalls=_project_rollup_fetchalls(),
-    )
+    copied_values = {"summary_project_id": "project-2", "summary_dynamic_cost": "200.25"}
+    prior_rows = [{"project_id": "project-2", "values": copied_values}]
+    prior_output = {"storage_schema": "legacy", "content_hash_schema": "project_values.v1",
+                    "row_count": 1, "content_hash": canonical_content_hash(prior_rows)}
+    cursor = _Cursor(fetchones=[None, {"revision": 4}, prior_output],
+                     fetchalls=_project_rollup_fetchalls(snapshot_rows=prior_rows))
+    result = asyncio.run(rebuild_project_rollup(cursor,
+        _job("recalculate_project_rollups", project_ids=["project-1"])))
+    assert result == ProjectRollupResult(output_revision=5, row_count=2)
+    assert _assert_publication_identity(cursor) == {"project-1": 5, "project-2": 4}
+    assert _published_project_values(cursor, "project-2") == {**copied_values, "financial_output_revision": 4}
+    assert _published_project_values(cursor)["summary_dynamic_cost"] == 1000.0
+    deletes = [(sql, params) for sql, params in cursor.calls if sql.startswith("delete from business_project_financial_heads")]
+    assert len(deletes) == 1 and "project_id<>all(%s::text[])" in deletes[0][0]
+    assert deletes[0][1] == ("local", ["project-1", "project-2"])
+    assert not any(sql.startswith("delete from business_project_financial_versions") for sql, _ in cursor.calls)
 
-    asyncio.run(
-        rebuild_project_rollup(
-            cursor,
-            _job("recalculate_project_rollups", project_ids=["project-1"]),
-        )
-    )
-
-    sql = "\n".join(statement.lower() for statement, _params in cursor.calls)
-    assert "insert into business_project_rollup_snapshot_rows" in sql
-    assert "output_revision,org_id,project_id,values" in sql
-    assert "project_id<>all" in sql
-    current_delete = next(
-        call
-        for call in cursor.calls
-        if call[0].lower().startswith("delete from business_project_rollup_rows")
-    )
-    assert "project_id=any(%s::text[])" in current_delete[0].lower()
-    assert current_delete[1] == ("local", ["project-1"])
-    current_insert = next(
-        call
-        for call in cursor.calls
-        if "insert into business_project_rollup_rows" in call[0].lower()
-    )
-    assert "project_id=any(%s::text[])" in current_insert[0].lower()
-    assert current_insert[1] == (5, "local", ["project-1"])
-    current_revision_copy_forward = next(
-        call
-        for call in cursor.calls
-        if call[0].lower().startswith("update business_project_rollup_rows")
-    )
-    assert current_revision_copy_forward[1] == (5, "local")
-    assert "select org_id,project_id,values,output_revision" in sql
-    output_insert = next(
-        call
-        for call in cursor.calls
-        if "insert into business_project_rollup_outputs" in call[0].lower()
-    )
-    assert len(str(output_insert[1][5])) == 64
-
-    copied_values = {"summary_project_id": "project-1"}
-    copied_hash = canonical_content_hash([{"project_id": "project-1", "values": copied_values}])
     no_project_cursor = _Cursor(
-        fetchones=[
-            None,
-            {"output_revision": 9},
-            {
-                "project_ids": [],
-                "request_scope": {
-                    "source_records": [{"source_key": "speed_lark", "record_key": "row-1"}]
-                },
-            },
-            {"revision": 4},
-            {
-                "project_ids": ["project-1"],
-                "row_count": 1,
-                "content_hash": copied_hash,
-            },
-        ],
-        fetchalls=[[{"project_id": "project-1", "values": copied_values}]],
-    )
-    no_project_result = asyncio.run(
-        rebuild_project_rollup(
-            no_project_cursor,
-            _job(
-                "recalculate_project_rollups",
-                operation_id="operation-1",
-                project_ids=[],
-                request_scope={
-                    "source_records": [{"source_key": "speed_lark", "record_key": "row-1"}]
-                },
-            ),
-        )
-    )
-
+        fetchones=[None, {"output_revision": 9},
+                   {"project_ids": [], "request_scope": {"source_records": [{"source_key": "speed_lark", "record_key": "row-1"}]}},
+                   {"revision": 4}, prior_output],
+        fetchalls=[prior_rows])
+    no_project_result = asyncio.run(rebuild_project_rollup(no_project_cursor,
+        _job("recalculate_project_rollups", operation_id="operation-1", project_ids=[],
+             request_scope={"source_records": [{"source_key": "speed_lark", "record_key": "row-1"}]})))
     assert no_project_result == ProjectRollupResult(output_revision=5, row_count=1)
-    no_project_sql = "\n".join(statement.lower() for statement, _params in no_project_cursor.calls)
-    assert "job_type='recalculate_supplier_rollups'" in no_project_sql
-    assert "select project_ids,request_scope from business_compute_jobs" in no_project_sql
-    assert "order by project_id" in no_project_sql
-    no_project_output = next(
-        call
-        for call in no_project_cursor.calls
-        if "insert into business_project_rollup_outputs" in call[0].lower()
-    )
-    assert no_project_output[1][5] == canonical_content_hash([
-        {"project_id": "project-1", "values": {**copied_values, "financial_output_revision": 4}},
-    ])
+    sql = "\n".join(statement.lower() for statement, _ in no_project_cursor.calls)
+    assert "job_type='recalculate_supplier_rollups'" in sql
+    assert "select project_ids,request_scope from business_compute_jobs" in sql
+    assert _assert_publication_identity(no_project_cursor) == {"project-2": 4}
+    assert _published_project_values(no_project_cursor, "project-2") == {**copied_values, "financial_output_revision": 4}
 
 
 def test_full_project_rollup_replaces_all_current_rows_and_preserves_snapshot_identity() -> None:
-    cursor = _Cursor(
-        fetchones=[None, {"revision": 4}],
-        fetchalls=_project_rollup_fetchalls(),
-    )
-
-    result = asyncio.run(
-        rebuild_project_rollup(
-            cursor,
-            _job("recalculate_project_rollups", project_ids=[]),
-        )
-    )
-
+    retired = [{"project_id": "project-2", "values": {"summary_dynamic_cost": "200.25"}}]
+    prior = {"storage_schema": "legacy", "content_hash_schema": "project_values.v1",
+             "row_count": 1, "content_hash": canonical_content_hash(retired)}
+    cursor = _Cursor(fetchones=[None, {"revision": 4}, prior],
+                     fetchalls=_project_rollup_fetchalls(snapshot_rows=retired))
+    result = asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups", project_ids=[])))
     assert result == ProjectRollupResult(output_revision=5, row_count=1)
-    current_delete = next(
-        call
-        for call in cursor.calls
-        if call[0].lower().startswith("delete from business_project_rollup_rows")
-    )
-    assert current_delete == (
-        "delete from business_project_rollup_rows where org_id=%s",
-        ("local",),
-    )
-    current_insert = next(
-        call
-        for call in cursor.calls
-        if "insert into business_project_rollup_rows" in call[0].lower()
-    )
-    assert "project_id=any" not in current_insert[0].lower()
-    assert current_insert[1] == (5, "local")
-    output_insert = next(
-        call
-        for call in cursor.calls
-        if "insert into business_project_rollup_outputs" in call[0].lower()
-    )
-    assert output_insert[1][4] == 1
-    assert len(str(output_insert[1][5])) == 64
+    assert _assert_publication_identity(cursor) == {"project-1": 5}
+    assert _published_project_values(cursor)["summary_dynamic_cost"] == 1000.0
+    current_delete, = [(sql, params) for sql, params in cursor.calls
+                       if sql.startswith("delete from business_project_financial_heads")]
+    assert "project_id<>all(%s::text[])" in current_delete[0]
+    assert current_delete[1] == ("local", ["project-1"])
+    assert not any(sql.startswith("delete from business_project_financial_versions") for sql, _ in cursor.calls)
 
 
 def test_stale_project_rollup_cannot_advance_current_pointer() -> None:
@@ -2443,7 +2334,7 @@ def test_stale_project_rollup_cannot_advance_current_pointer() -> None:
     )
     cursor.rowcount = 0
 
-    with pytest.raises(RuntimeError, match="stale project rollup"):
+    with pytest.raises(RuntimeError, match="stale financial publication cannot advance the current pointer"):
         asyncio.run(
             rebuild_project_rollup(
                 cursor,
@@ -2891,7 +2782,7 @@ def test_new_registered_types_complete_only_after_typed_output(
         job,
         manifest,
     ]
-    if isinstance(handler_result, (VendorResolutionResult, SupplierRollupResult)):
+    if isinstance(handler_result, (ProjectRollupResult, VendorResolutionResult, SupplierRollupResult)):
         # No prior typed output; the following job row is the separate live-lease read.
         fetchones.insert(2, None)
     if not isinstance(handler_result, ApplyAiCostAnalysisResult):

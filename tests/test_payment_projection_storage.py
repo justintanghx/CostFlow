@@ -152,11 +152,18 @@ def test_publication_stores_only_sourced_periods_and_keeps_zero_matrix_exports(p
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
-                    await cur.execute("select snapshot.payload,snapshot.content_hash,snapshot.view_key "
+                    await cur.execute("select snapshot.payload,snapshot.payload_gzip,snapshot.content_hash,snapshot.view_key "
                                       "from business_project_runtime_snapshots snapshot where project_id='project-1'")
                     stored = await cur.fetchall()
                     assert len(stored) == 1 and stored[0]["view_key"] == "project_facts"
                     facts, digest = stored[0]["payload"], stored[0]["content_hash"]
+                    if facts is None:
+                        import gzip
+
+                        from costflow.services.project_facts import decode_project_facts
+
+                        facts = decode_project_facts(gzip.decompress(stored[0]["payload_gzip"]),
+                            expected_hash=digest, expected_org_id="local", expected_project_id="project-1")[0]
                     assert digest == project_facts_content_hash(facts)
                     assert len(facts["payment_facts"]["events"]) == 6
                     assert sum(event[3] for event in facts["payment_facts"]["events"]) == 85

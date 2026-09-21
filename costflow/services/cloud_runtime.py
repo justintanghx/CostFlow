@@ -1489,6 +1489,7 @@ class HttpCloudRuntime:
         self._authority_lock = threading.RLock()
         self._closed = False
         self._authority_epoch = 0
+        self._source_metadata_epoch = 0
         self._global_authority_epoch = 0
         self._project_authority_epochs: dict[tuple[str, str, str], int] = {}
         self._project_change_epochs: dict[str, int] = {}
@@ -1534,6 +1535,11 @@ class HttpCloudRuntime:
     def _mark_scope_invalidated(self, scope: CloudScope) -> int:
         """Revalidate a known scope without expiring unrelated project views."""
         with self._authority_lock:
+            if scope.view_key == "source_metadata":
+                # Timestamp refreshes must fence their own in-flight reads,
+                # without expiring the business result that triggered them.
+                self._source_metadata_epoch += 1
+                return self._scope_epoch(scope)
             self._authority_epoch += 1
             if scope.project_id == "__org__":
                 self._global_authority_epoch = self._authority_epoch
@@ -1548,6 +1554,8 @@ class HttpCloudRuntime:
             return self._authority_epoch
 
     def _scope_epoch(self, scope: CloudScope) -> int:
+        if scope.view_key == "source_metadata":
+            return self._authority_epoch + self._source_metadata_epoch
         if scope.project_id == "__org__":
             return self._authority_epoch
         return max(self._global_authority_epoch,
@@ -1633,8 +1641,7 @@ class HttpCloudRuntime:
     def discard_candidate(self, scope: CloudScope) -> None:
         """Forget a rejected/nonterminal candidate so Retry must revalidate online."""
 
-        if scope.view_key != "source_metadata":
-            self._mark_scope_invalidated(scope)
+        self._mark_scope_invalidated(scope)
         scope_key = _scope_key(scope)
         self._memory_snapshots.pop(scope_key, None)
         with self._authority_lock:

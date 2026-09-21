@@ -18,6 +18,24 @@ _FIELDS = (
     "sw_project_addr split_row_type split_basis remark source_sheet source_record_id"
 ).split()
 _RECEIPTS = {"imported_at", "updated_at", "source_artifact_path", "source_batch_id"}
+SOURCE_DELTA_REQUEST_PATHS = frozenset({"/source/inventory", "/source/delta"})
+# Snapshot deletion detection requires the complete identity/hash inventory,
+# even when only 200 bodies changed. Keep both client encoding and API ingress
+# bounded; other endpoints retain the ordinary request limit.
+MAX_SOURCE_DELTA_REQUEST_BYTES = 8 * 1024 * 1024
+
+
+def encode_source_delta_request(body):
+    from .raw_file_import_client import RawImportFailed
+
+    encoded = bytearray()
+    for chunk in json.JSONEncoder(ensure_ascii=False, separators=(",", ":")).iterencode(body):
+        chunk = chunk.encode("utf-8")
+        if len(encoded) + len(chunk) > MAX_SOURCE_DELTA_REQUEST_BYTES:
+            raise RawImportFailed("source delta request exceeds 8 MiB", status=413,
+                                  code="request_body_too_large")
+        encoded.extend(chunk)
+    return bytes(encoded)
 
 
 def _validate_currency(value):
@@ -105,7 +123,8 @@ class SourceDeltaWorker:
     def _post(self, path, body):
         from .raw_file_import_client import _json_body
 
-        return self.client._send_json(self.request, path=path, body=_json_body(body))
+        encoded = encode_source_delta_request(body) if path in SOURCE_DELTA_REQUEST_PATHS else _json_body(body)
+        return self.client._send_json(self.request, path=path, body=encoded)
 
     def preview(self, *, progress=None):
         from costflow.integrations.source_ingestion import transform_artifact_to_flow_rows

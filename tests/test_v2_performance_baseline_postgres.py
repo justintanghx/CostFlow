@@ -452,7 +452,109 @@ def _legacy_gui_methods(ref):
         method.name: hashlib.sha256(ast.get_source_segment(source, method).encode()).hexdigest() for method in methods}
 
 
+def _gui_peer_process(url, path, stop, pipe):
+    """Same observer terminal, using a second shipping window and Qt event loop."""
+    from types import SimpleNamespace
+
+    from PyQt6.QtWidgets import QApplication
+
+    from costflow.services import cloud_diagnostics
+    from costflow.services.cloud_runtime import CloudScope, MutationCommand
+    from costflow.services.flow_bucket_hash import _hash
+    from costflow.views.grid_columns import ViewMode
+    from scripts.phase9_staging_client_performance import _FlowProcessMemory
+    from tests.conftest import (
+        _silence_dialogs,
+        build_sample_source_bundle,
+        loaded_window,
+        main_window,
+    )
+
+    qapp = QApplication([])
+    patch = pytest.MonkeyPatch()
+    directory = Path(path).with_suffix(".gui")
+    directory.mkdir(exist_ok=True)
+    _silence_dialogs.__wrapped__(patch, SimpleNamespace(node=SimpleNamespace(get_closest_marker=lambda name: None)))
+    lifecycle = main_window.__wrapped__(qapp, directory, patch)
+    window = loaded_window.__wrapped__(next(lifecycle), build_sample_source_bundle())
+    patch.setattr(cloud_diagnostics, "_PROTECTOR", None)
+    patch.setattr(cloud_diagnostics, "_UNPROTECTOR", None)
+    runtime = _runtime(url, "baseline-b", path)
+    received = {}
+    stream = runtime._adapter.stream_scope_changes
+    def observed_stream(*args, **kwargs):
+        for event in stream(*args, **kwargs):
+            received[event.sequence] = time.perf_counter()
+            yield event
+    runtime._adapter.stream_scope_changes = observed_stream
+    memory = _FlowProcessMemory()
+    memory.start()
+    began, last, first, last_error = time.perf_counter(), None, True, None
+    try:
+        projects = int(os.environ.get("COSTFLOW_BASELINE_PROJECTS", "438"))
+        window._v2_flow_group_by_cost_code = False
+        window._v2_configure_cloud_runtime(runtime, account_id="baseline-b", org_id="local", project_id="__org__",
+            authorized_project_ids=tuple(f"baseline-{i:03d}" for i in range(projects)),
+            scope_factory=CloudScope, mutation_factory=MutationCommand)
+        window._v2_view_mode = ViewMode.FLOW
+        window.resize(1280, 720)
+        window.show()
+        assert window._v2_request_authoritative_view()
+        def observe():
+            nonlocal last, first, last_error
+            if stop.is_set():
+                return True
+            snapshot = window._v2_cloud_snapshot
+            error = window._v2_cloud_page_unavailable_reason or window.__dict__.get("_v2_cloud_publication_error")
+            if error != last_error:
+                _emit(path + ".events.jsonl", "peer_gui_status", error=error)
+                last_error = error
+            if (snapshot is None or window._v2_cloud_loading_scope is not None or error
+                    or window.__dict__.get("_v2_cloud_showing_last_known") or not window._v2_flow_base_is_complete()):
+                return False
+            identity = snapshot.content_hash, snapshot.event_sequence
+            if identity == last:
+                return False
+            window._v2_dyn_grid.viewport().repaint()
+            applied = time.perf_counter()
+            verified = runtime.peek_verified_snapshot(snapshot.scope)
+            assert verified.manifest.content_hash == snapshot.content_hash
+            assert verified.manifest.event_sequence == snapshot.event_sequence
+            assert window.isVisible() and window._v2_dyn_grid.grid_model().rowCount() == len(snapshot.rows)
+            message = {"gui": True, "qt_wait_mode": "QApplication.exec", "pid": os.getpid(),
+                "event": "snapshot_reloaded", "at": applied, "root": snapshot.content_hash,
+                "sequence": snapshot.event_sequence, "event_sequence": snapshot.event_sequence,
+                "rows": len(snapshot.rows), "context_hash": _hash(verified.payload["rows"].context),
+                "memory_bytes": dict(memory.latest), "received_at": received.get(snapshot.event_sequence),
+                "apply_ms": (applied - received[snapshot.event_sequence]) * 1000 if snapshot.event_sequence in received else None}
+            if first:
+                message.update(ready=True, receive_verify_cache_ms=(applied - began) * 1000,
+                               cold_load_memory={"baseline": dict(memory.baseline), "peak": dict(memory.peak)})
+                first = False
+            pipe.send(message)
+            _emit(path + ".events.jsonl", "peer_gui_applied", result=message)
+            last = identity
+            return False
+        assert _qt_wait_until(qapp, observe, timeout=3 * 3600), "GUI observer budget exhausted"
+    except BaseException as exc:
+        if not stop.is_set():
+            pipe.send({"error": type(exc).__name__, "detail": str(exc)[:1000]})
+            raise
+    finally:
+        _emit(path + ".events.jsonl", "peer_operations_memory", measurement=memory.finish())
+        window._v2_cancel_cloud_change_listener()
+        runtime.close()
+        try:
+            next(lifecycle)
+        except StopIteration:
+            pass
+        patch.undo()
+        pipe.close()
+
+
 def _peer_process(url, path, stop, pipe):
+    if os.environ.get("COSTFLOW_BASELINE_PEER_GUI") == "1":
+        return _gui_peer_process(url, path, stop, pipe)
     from costflow.services.cloud_runtime import CloudScope
     from scripts.phase9_staging_client_performance import _FlowProcessMemory
     runtime = _runtime(url, "baseline-b", path)
@@ -608,8 +710,13 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
     def converged(pipe):
         drain_peer(pipe)
         current = window._v2_cloud_snapshot
-        return bool(ready() and peer_messages and current and peer_messages[-1].get("root") == current.content_hash
+        same = bool(ready() and peer_messages and current and peer_messages[-1].get("root") == current.content_hash
                     and peer_messages[-1].get("sequence", -1) >= current.event_sequence)
+        if same and peer_messages[-1].get("gui"):
+            from costflow.services.flow_bucket_hash import _hash
+
+            assert peer_messages[-1]["context_hash"] == _hash(runtime.peek_verified_snapshot(current.scope).payload["rows"].context)
+        return same
     def peer_terminal_at():
         current = window._v2_cloud_snapshot
         return next(value["at"] for value in peer_messages
@@ -887,7 +994,7 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
         stops.append(peer_stop)
         peer_pipe, peer_child = context.Pipe(duplex=False)
         pipes += [peer_pipe, peer_child]
-        launch(_peer_process, (url, str(tmp_path / "peer.sqlite"), peer_stop, peer_child))
+        peer_process = launch(_peer_process, (url, str(tmp_path / "peer.sqlite"), peer_stop, peer_child))
         peer_child.close()
         peer_first = receive(peer_pipe, 300)
         assert peer_first["root"] == snapshot.content_hash
@@ -1182,6 +1289,25 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
             base_revision=seeded["revision"], import_mode="snapshot", client_version="2.3.4")
         client = RawFileImportClient(base_url=url, token_provider=lambda: "baseline-a",
             transport=HttpxRawImportTransport(), timeout_seconds=240, retries=0)
+        source_requests = []
+        send_json = client._send_json
+        def observe_source_request(*args, **kwargs):
+            measurement = {"path": kwargs["path"], "request_bytes": len(kwargs["body"]),
+                           "start": time.perf_counter(), "status": "attempted"}
+            source_requests.append(measurement)
+            try:
+                response = send_json(*args, **kwargs)
+                measurement["status"] = "returned"
+                return response
+            except BaseException as exc:
+                measurement.update(status="failed", error=type(exc).__name__)
+                raise
+            finally:
+                measurement["wall_ms"] = (time.perf_counter() - measurement["start"]) * 1000
+                _emit(client_log, "source_request", **measurement)
+        monkeypatch.setattr(client, "_send_json", observe_source_request)
+        report["source_requests"] = source_requests
+        report["source_entry"] = "shipping SourceDeltaWorker inventory/confirm; synthetic normalized input (artifact parser not exercised)"
         worker = SourceDeltaWorker(client, request, source_key="speed_lark")
         checked = worker._post("/source/inventory", inventory.model_dump(mode="json"))
         assert len(checked["upload_record_keys"]) == 200 and checked["unchanged_count"] == count - 200
@@ -1215,12 +1341,14 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
         qapp.processEvents()
         displayed = time.perf_counter()
         target = window._v2_cloud_snapshot.content_hash
-        assert _wait_until(qapp, lambda: converged(peer_pipe), timeout=90), (diagnostics(), peer_messages[-3:])
         report["source"] = {"start": began, "changed_rows": 200, "affected_projects": min(20, projects),
             "http_submit_ms": (submitted - began) * 1000, "authoritative_display_ms": (displayed - began) * 1000,
-            "peer_ms": (peer_terminal_at() - began) * 1000, "root": target,
+            "root": target,
             "sequence": window._v2_cloud_snapshot.event_sequence,
             "context_hash": _hash(runtime.peek_verified_snapshot(snapshot.scope).payload["rows"].context)}
+        checkpoint()
+        assert _wait_until(qapp, lambda: converged(peer_pipe), timeout=90), (diagnostics(), peer_messages[-3:])
+        report["source"]["peer_ms"] = (peer_terminal_at() - began) * 1000
         submitter.join(5)
         assert result[0]["revision"] == seeded["revision"] + 1
         assert sum(Decimal(str(row["values"]["flow_amount"])) == Decimal("101.25")
@@ -1233,6 +1361,30 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
         final_row = next(row for row in window._v2_cloud_snapshot.rows if row["row_key"] == selected)
         assert final_row["values"]["remark"] == f"Measured user note {measured_repeats - 1}"
         assert Decimal(str(final_row["values"]["split_amount"])) == Decimal("100.25") + measured_repeats
+        for cache in ("primary.sqlite", "peer.sqlite"):
+            wire = [json.loads(line) for line in (tmp_path / (cache + ".wire.jsonl")).read_text(encoding="utf-8").splitlines()]
+            assert not [entry for entry in wire if entry.get("complete_flow") and entry["at"] >= began], (
+                "source increment triggered complete FLOW download", cache)
+        if os.environ.get("COSTFLOW_BASELINE_PEER_GUI") == "1":
+            peer_stop.set()
+            peer_process.join(15)
+            assert not peer_process.is_alive(), "original GUI peer did not close"
+            restart_stop = context.Event()
+            stops.append(restart_stop)
+            restart_pipe, restart_child = context.Pipe(duplex=False)
+            pipes += [restart_pipe, restart_child]
+            restarted_at = time.perf_counter()
+            launch(_peer_process, (url, str(tmp_path / "peer.sqlite"), restart_stop, restart_child))
+            restart_child.close()
+            restarted = receive(restart_pipe, 300)
+            final = window._v2_cloud_snapshot
+            assert restarted["gui"] and restarted["pid"] != peer_first["pid"]
+            assert (restarted["root"], restarted["sequence"], restarted["context_hash"]) == (
+                final.content_hash, final.event_sequence, report["source"]["context_hash"])
+            wire = [json.loads(line) for line in (tmp_path / "peer.sqlite.wire.jsonl").read_text(encoding="utf-8").splitlines()]
+            report["gui_restart"] = {**restarted, "restart_ms": (time.perf_counter() - restarted_at) * 1000,
+                "complete_downloads": sum(bool(entry.get("complete_flow")) and entry["at"] >= restarted_at for entry in wire),
+                "offline_changes": False, "incremental_catchup_qualified": False}
         report["valid_baseline"] = paths == {"load", "edit", "source"}
         report["path_status"]["source"] = "correctness_passed"
     except BaseException as exc:
