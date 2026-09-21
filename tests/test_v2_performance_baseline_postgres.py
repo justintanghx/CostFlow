@@ -21,6 +21,7 @@ import time
 import traceback
 import uuid
 from datetime import UTC
+from pathlib import Path
 
 import pytest
 
@@ -562,6 +563,8 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
                              for path in ("load", "edit", "source", "server_edit")}
     phase = "load"
     report_path = tmp_path / "baseline.json"
+    prepared_path = os.environ.get("COSTFLOW_BASELINE_PREPARED_INPUT", "")
+    prepared = json.loads(Path(prepared_path).read_text(encoding="utf-8")) if prepared_path else None
     window, runtime, memory = loaded_window, None, None
     def checkpoint():
         report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
@@ -613,35 +616,50 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
                     if value.get("root") == current.content_hash
                     and value.get("sequence", -1) >= current.event_sequence)
     try:
-        parent, child = context.Pipe(duplex=False)
-        pipes += [parent, child]
-        seed = launch(_seed_process, (postgres_dsn, child, count, projects, "source" in paths and "edit" not in paths))
-        child.close()
-        seeded = receive(parent, 900)
-        seed.join(10)
-        assert seed.exitcode == 0
-        report["seed"] = seeded
-        # Planner statistics are setup, outside every business timer.
-        from psycopg.conninfo import conninfo_to_dict, make_conninfo
-        scoped = conninfo_to_dict(postgres_dsn)
-        with psycopg.connect(make_conninfo(os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"], options=scoped["options"])) as conn:
-            assert conn.execute("select current_database()").fetchone()[0] == "costflow_shadow"
-            from psycopg import sql
-            schema = conn.execute("select current_schema()").fetchone()[0]
-            assert schema.startswith("costflow_lane_a_")
-            for (table,) in conn.execute("select tablename from pg_tables where schemaname=%s", (schema,)).fetchall():
-                conn.execute(sql.SQL("analyze {}.{}").format(sql.Identifier(schema), sql.Identifier(table)))
-        stop = context.Event()
-        stops.append(stop)
-        parent, child = context.Pipe(duplex=False)
-        pipes += [parent, child]
-        launch(_server_process, (postgres_dsn, child, stop, server_log))
-        child.close()
-        server = receive(parent, 30)
+        if prepared is not None:
+            from urllib.parse import urlparse
+
+            from psycopg.conninfo import conninfo_to_dict
+            binding = conninfo_to_dict(prepared["dsn"])
+            assert binding["host"] == "127.0.0.1" and binding["port"] == "55439"
+            assert binding["dbname"] == "costflow_shadow"
+            assert binding["options"].startswith("-c search_path=costflow_lane_a_")
+            assert urlparse(prepared["server"]["url"]).hostname == "127.0.0.1"
+            assert prepared["seed"]["rows"] == count and prepared["seed"]["projects"] == projects
+            postgres_dsn, seeded, server = prepared["dsn"], prepared["seed"], prepared["server"]
+            server_log = prepared["server_log"]
+            report.update(seed=seeded, server_log=server_log, prepared_environment=True)
+        else:
+            parent, child = context.Pipe(duplex=False)
+            pipes += [parent, child]
+            seed = launch(_seed_process, (postgres_dsn, child, count, projects, "source" in paths and "edit" not in paths))
+            child.close()
+            seeded = receive(parent, 900)
+            seed.join(10)
+            assert seed.exitcode == 0
+            report["seed"] = seeded
+            # Planner statistics are setup, outside every business timer.
+            from psycopg.conninfo import conninfo_to_dict, make_conninfo
+            scoped = conninfo_to_dict(postgres_dsn)
+            with psycopg.connect(make_conninfo(os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"], options=scoped["options"])) as conn:
+                assert conn.execute("select current_database()").fetchone()[0] == "costflow_shadow"
+                from psycopg import sql
+                schema = conn.execute("select current_schema()").fetchone()[0]
+                assert schema.startswith("costflow_lane_a_")
+                for (table,) in conn.execute("select tablename from pg_tables where schemaname=%s", (schema,)).fetchall():
+                    conn.execute(sql.SQL("analyze {}.{}").format(sql.Identifier(schema), sql.Identifier(table)))
+            stop = context.Event()
+            stops.append(stop)
+            parent, child = context.Pipe(duplex=False)
+            pipes += [parent, child]
+            launch(_server_process, (postgres_dsn, child, stop, server_log))
+            child.close()
+            server = receive(parent, 30)
+            url = server["url"]
+            worker_stop = context.Event()
+            stops.append(worker_stop)
+            launch(_worker_process, (postgres_dsn, worker_stop, worker_log))
         url = server["url"]
-        worker_stop = context.Event()
-        stops.append(worker_stop)
-        launch(_worker_process, (postgres_dsn, worker_stop, worker_log))
         client_definitions = [(VerifiedSnapshotStore, name) for name in ("_activate_verified_envelope", "commit_flow_candidate")]
         from costflow.services.cloud_runtime import HttpCloudRuntime
         client_definitions += [(HttpCloudRuntime, "load_authoritative_snapshot")]
@@ -661,6 +679,11 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
         if os.environ.get("COSTFLOW_BASELINE_CLIENT_DETAIL") == "0":
             client_definitions = [(VerifiedSnapshotStore, "_activate_verified_envelope"),
                                   (HttpCloudRuntime, "load_authoritative_snapshot")]
+        if prepared:
+            from costflow.services.flow_row_store import FlowRowStore
+            client_definitions += [(VerifiedSnapshotStore, "load"),
+                (importlib.import_module("costflow.services.flow_block_cache"), "read"),
+                (FlowRowStore, "__init__")]
         client_definitions += [(importlib.import_module("costflow.services.flow_bundle"), "read_flow_bundle"),
                                (importlib.import_module("costflow.services.cloud_view_authority"), "validate_view_snapshot")]
         # Measurement wrappers are restored by monkeypatch; their return values,
@@ -718,7 +741,19 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
                 _emit(client_log, "whole_flow_hash", rows=len(value["rows"]))
             return original_hash(value)
         monkeypatch.setattr(runtime_module, "canonical_content_hash", observe_hash)
-        runtime = _runtime(url, "baseline-a", tmp_path / "primary.sqlite")
+        primary_path = tmp_path / "primary.sqlite"
+        cache_input = os.environ.get("COSTFLOW_BASELINE_CACHE_INPUT", "")
+        if cache_input:
+            import sqlite3
+            copied_at = time.perf_counter()
+            with sqlite3.connect(Path(cache_input).resolve().as_uri() + "?mode=ro", uri=True) as origin:
+                with sqlite3.connect(primary_path) as destination:
+                    origin.backup(destination)
+            report["cache_import"] = {"ms": (time.perf_counter() - copied_at) * 1000,
+                                     "bytes": primary_path.stat().st_size}
+        report["primary_cache"] = str(primary_path)
+        report["pid"] = os.getpid()
+        runtime = _runtime(url, "baseline-a", primary_path)
         for name in ("_prepare_committed_flow_candidates", "_try_apply_scalar_flow_event", "_invalidate_authoritative_dependencies"):
             original = getattr(runtime, name)
             def observe_runtime(*args, _original=original, _name=name, **kwargs):
@@ -738,6 +773,9 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
             monkeypatch.setattr(runtime, name, observe_runtime)
         if os.environ.get("COSTFLOW_BASELINE_DETAIL") in {"0", "1"}:
             runtime._adapter._client.headers["x-costflow-baseline-detail"] = os.environ["COSTFLOW_BASELINE_DETAIL"]
+        login_memory = _FlowProcessMemory()
+        login_memory.start()
+        login_began = time.perf_counter()
         window._v2_flow_group_by_cost_code = False
         window._v2_configure_cloud_runtime(runtime, account_id="baseline-a", org_id="local", project_id="__org__",
             authorized_project_ids=tuple(f"baseline-{i:03d}" for i in range(projects)),
@@ -752,7 +790,9 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
         memory.start()
         began = time.perf_counter()
         assert window._v2_request_authoritative_view()
-        assert _wait_until(qapp, lambda: ready() or bool(window._v2_cloud_page_unavailable_reason), timeout=300), diagnostics()
+        assert _wait_until(qapp, lambda: ready() or (
+            window._v2_cloud_loading_scope is None and bool(window._v2_cloud_page_unavailable_reason)),
+            timeout=300), diagnostics()
         assert ready(), diagnostics()
         model = window._v2_dyn_grid.grid_model()
         snapshot = window._v2_cloud_snapshot
@@ -768,12 +808,22 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
             paint_complete()
             qapp.processEvents()
         painted = painted_times[-1]
+        report["login_memory"] = login_memory.finish()
         terminal_memory = {"baseline": dict(memory.baseline), "peak": dict(memory.peak), "current": dict(memory.latest)}
         assert len(snapshot.rows) == model.rowCount() == count
         assert len({row["row_key"] for row in snapshot.rows}) == count
         assert model.rows()[-1].row_id == snapshot.rows[-1]["row_key"]
-        assert sum(Decimal(str(row["values"]["split_amount"])) for row in snapshot.rows) == Decimal("100.25") * count + bool(seeded["manual_control_row"])
+        expected_extra = prepared.get("expected_source_extra", 0) if prepared else 0
+        assert sum(Decimal(str(row["values"]["split_amount"])) for row in snapshot.rows) == Decimal("100.25") * count + bool(seeded["manual_control_row"]) + expected_extra
+        if prepared and prepared.get("expected_target"):
+            target = prepared["expected_target"]
+            assert snapshot.content_hash == target["root"] and snapshot.event_sequence == target["sequence"]
+            for row in snapshot.rows:
+                if row.get("record_key") in prepared.get("expected_remarks", {}):
+                    assert row["values"]["remark"] == prepared["expected_remarks"][row["record_key"]]
         report["complete"] = {"all_verified_queryable_ms": (query_ready - began) * 1000,
+            "login_to_queryable_ms": (query_ready - login_began) * 1000,
+            "login_to_paint_ms": (painted - login_began) * 1000,
             "final_paint_ms": (painted - began) * 1000,
             "terminal_memory_before_test_assertions": terminal_memory,
             "root": snapshot.content_hash, "rows": model.rowCount()}
@@ -813,6 +863,9 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
         assert peer_first["sequence"] == snapshot.event_sequence
         report["complete"]["context_hash"] = primary_context_hash
         report["complete"]["event_sequence"] = snapshot.event_sequence
+        report["work_counters_after_load"] = dict(work_counters)
+        if prepared and prepared.get("expected_target"):
+            assert primary_context_hash == prepared["expected_target"]["context_hash"]
         assert len({os.getpid(), server["pid"], peer_first["pid"]}) == 3
         report["peer_initial"] = peer_first
         assert peer_first["rows"] == count
@@ -1117,7 +1170,9 @@ def test_unified_flow_edit_source_authoritative_baseline(postgres_dsn, monkeypat
         assert _wait_until(qapp, lambda: converged(peer_pipe), timeout=90), (diagnostics(), peer_messages[-3:])
         report["source"] = {"start": began, "changed_rows": 200, "affected_projects": min(20, projects),
             "http_submit_ms": (submitted - began) * 1000, "authoritative_display_ms": (displayed - began) * 1000,
-            "peer_ms": (peer_terminal_at() - began) * 1000, "root": target}
+            "peer_ms": (peer_terminal_at() - began) * 1000, "root": target,
+            "sequence": window._v2_cloud_snapshot.event_sequence,
+            "context_hash": _hash(runtime.peek_verified_snapshot(snapshot.scope).payload["rows"].context)}
         submitter.join(5)
         assert result[0]["revision"] == seeded["revision"] + 1
         assert sum(Decimal(str(row["values"]["flow_amount"])) == Decimal("101.25")
