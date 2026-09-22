@@ -156,6 +156,146 @@ _TABLES = ("business_financial_ledgers", "business_financial_ledger_links", "bus
            "business_dependency_revisions", "business_mutations", "business_change_events")
 
 
+@pytest.mark.parametrize("postgres_dsn", ["086"], indirect=True)
+def test_read_only_candidates_bind_complete_content_scope_and_reject_stale(postgres_dsn):
+    async def scenario():
+        repository, app, headers, request, row, first, import_rows = await _start(postgres_dsn)
+        try:
+            before = await _business_hashes(repository, (*_TABLES, "business_compute_jobs"))
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                response = await client.post("/financial-ledgers/candidates", headers=headers, json=request)
+                assert response.status_code == 200, response.text
+                result = response.json()
+                assert result["complete"] and len(result["rows"]) == 1
+                assert result["groups"][0]["amount"] == "100.00"
+                assert result["scope"]["project_id"] == "project-1"
+                assert result["scope"]["user_id"] == "ledger-owner"
+                assert result["read_scope"]["returned_leaf_count"] == 1
+                peer = await client.post("/financial-ledgers/candidates", headers=headers, json=request)
+                assert peer.json() == result
+                assert await _business_hashes(repository, (*_TABLES, "business_compute_jobs")) == before
+                stale = {**request, "candidate_revision": "wrong"}
+                denied = await client.post("/financial-ledgers/candidates", headers=headers, json=stale)
+                assert denied.status_code == 409 and denied.json()["code"] == "ledger_candidates_changed"
+                rejected_preview = await client.post("/financial-ledgers/preview", headers=headers, json=stale)
+                assert rejected_preview.status_code == 409 and rejected_preview.json()["code"] == "ledger_candidates_changed"
+                current = {**request, "candidate_revision": result["candidate_revision"]}
+                preview = await client.post("/financial-ledgers/preview", headers=headers, json=current)
+                assert preview.status_code == 200 and not preview.json()["blocked"], preview.text
+                invalid_choice = await client.post("/financial-ledgers/preview", headers=headers,
+                    json={**current, "decisions": {request["lines"][0]["line_id"]: "unseen-candidate"}})
+                assert invalid_choice.status_code == 409
+                await import_rows([{**row, "amount": "150", "flow_split_amount": "150"}], first.revision)
+                pending = await client.post("/financial-ledgers/candidates", headers=headers, json=request)
+                assert pending.status_code == 409 and pending.json()["code"] == "ledger_projection_pending", pending.text
+                jobs = await repository.run_queued_compute_jobs(max_jobs=10)
+                assert not jobs.failed
+                old = await client.post("/financial-ledgers/preview", headers=headers, json=current)
+                assert old.status_code == 409 and old.json()["code"] == "ledger_candidates_changed", old.text
+                commit = _command(preview.json())
+                old = await client.post("/financial-ledgers/commit", headers={**headers, "Idempotency-Key": commit["client_mutation_id"]}, json=commit)
+                assert old.status_code == 409, old.text
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["086"], indirect=True)
+def test_read_candidates_use_server_permissions_and_one_read_only_snapshot(postgres_dsn, monkeypatch):
+    async def scenario():
+        from business_api import financial_ledger_candidates as candidates
+        repository, app, headers, request, row, first, import_rows = await _start(postgres_dsn)
+        try:
+            class Auth:
+                user = UserContext(user_id="ledger-owner", role="viewer", project_ids=["project-1"])
+
+                async def user_from_bearer(self, _token):
+                    return self.user
+
+            auth = Auth()
+            app.state.auth_backend = auth
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                                   "values('local','hidden','Hidden project')")
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                body = {**request, "visible_project_ids": ["project-1", "hidden"]}
+                response = await client.post("/financial-ledgers/candidates", headers=headers, json=body)
+                assert response.status_code == 200, response.text
+                original = response.json()
+                assert original["scope"]["visible_project_ids"] == ["project-1"]
+                denied = await client.post("/financial-ledgers/candidates", headers=headers,
+                                           json={**body, "project_id": "hidden"})
+                assert denied.status_code == 403
+                auth.user = auth.user.model_copy(update={"project_ids": []})
+                denied = await client.post("/financial-ledgers/candidates", headers=headers, json=body)
+                assert denied.status_code == 403
+                auth.user = auth.user.model_copy(update={"project_ids": ["project-1"]})
+                read = candidates._load_flow_comparison_inputs
+
+                async def concurrent_update(cur, **kwargs):
+                    await cur.execute("show transaction_read_only")
+                    assert (await cur.fetchone())["transaction_read_only"] == "on"
+                    await cur.execute("show transaction_isolation")
+                    assert (await cur.fetchone())["transaction_isolation"] == "repeatable read"
+                    result = await read(cur, **kwargs)
+                    await import_rows([{**row, "amount": "150", "flow_split_amount": "150"}], first.revision)
+                    return result
+
+                monkeypatch.setattr(candidates, "_load_flow_comparison_inputs", concurrent_update)
+                stable = await client.post("/financial-ledgers/candidates", headers=headers, json=body)
+                assert stable.status_code == 200, stable.text
+                assert stable.json() == original, "Candidate rows and coverage must use one MVCC snapshot"
+                monkeypatch.setattr(candidates, "_load_flow_comparison_inputs", read)
+                changed = await client.post("/financial-ledgers/candidates", headers=headers,
+                    json={**body, "candidate_revision": original["candidate_revision"]})
+                assert changed.status_code == 409
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["086"], indirect=True)
+def test_read_candidates_require_published_proof_for_deleted_final_leaf(postgres_dsn):
+    async def scenario():
+        from business_api.models import MutationDryRunRequest
+
+        repository, app, headers, request, _row, _first, _import_rows = await _start(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                leaf = await (await conn.execute("select row_id,output_revision from business_flow_projection_leaf_rows where is_leaf")).fetchone()
+            command = MutationDryRunRequest(operation="delete", entity_type="split_row", entity_id=leaf["row_id"],
+                revision_scope="row", expected_revision=leaf["output_revision"], client_mutation_id=uuid.uuid4().hex,
+                payload={"row_id": leaf["row_id"], "project_id": "project-1"})
+            await repository.commit_mutation(command, user=UserContext(user_id="ledger-owner", role="super_admin"),
+                impact=ImpactGraph().resolve("delete", "split_row"), operation_id=command.client_mutation_id,
+                diagnostics_id="ledger-zero-candidates")
+            jobs = await repository.run_queued_compute_jobs(max_jobs=20)
+            assert not jobs.failed
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                response = await client.post("/financial-ledgers/candidates", headers=headers, json=request)
+                assert response.status_code == 200, response.text
+                assert response.json()["complete"] and response.json()["rows"] == []
+                assert response.json()["read_scope"]["source_record_count"] == 1
+                async with repository._pool.connection() as conn:
+                    await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                                       "values('local','empty-peer','Empty peer')")
+                other_scope = {**request, "project_id": "empty-peer", "lines": []}
+                other = await client.post("/financial-ledgers/candidates", headers=headers, json=other_scope)
+                assert other.status_code == 200 and other.json()["rows"] == [], other.text
+                async with repository._pool.connection() as conn:
+                    await conn.execute("update business_compute_jobs set output_detail=output_detail-'empty_source_records' "
+                                       "where output_detail ? 'empty_source_records'")
+                before = await _business_hashes(repository, (*_TABLES, "business_compute_jobs"))
+                pending = await client.post("/financial-ledgers/candidates", headers=headers, json=request)
+                assert pending.status_code == 409 and pending.json()["code"] == "ledger_projection_pending", pending.text
+                unknown = await client.post("/financial-ledgers/candidates", headers=headers, json=other_scope)
+                assert unknown.status_code == 409 and unknown.json()["code"] == "ledger_projection_pending", unknown.text
+                assert await _business_hashes(repository, (*_TABLES, "business_compute_jobs")) == before
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
 def _command(preview):
     return {"operation": "upsert", "entity_type": "financial_ledger", "entity_id": "project-1",
             "base_revision": preview["revision"], "client_mutation_id": uuid.uuid4().hex,
@@ -243,7 +383,7 @@ def test_prepared_commit_rechecks_job_readiness_without_business_version_change(
     _run_async(scenario())
 
 
-async def _peer(repository, *, project_id="peer", source_key="payment_lark", flow_no="PEER", projected=True, payee="Acme"):
+async def _peer(repository, *, project_id="peer", source_key="payment_lark", flow_no="PEER", projected=True, payee="Acme", failed_job=True):
     from psycopg.types.json import Jsonb
 
     from business_api.authority_jobs import fingerprint_source_rows
@@ -270,11 +410,39 @@ async def _peer(repository, *, project_id="peer", source_key="payment_lark", flo
         async with conn.cursor() as cur:
             if projected:
                 await rebuild_vendor_resolution(cur, {"job_id": uuid.uuid4().hex, "job_type": "rebuild_vendor_resolution"})
+            if not failed_job:
+                return None
             target = uuid.uuid4().hex
             await _queue_job(conn, target, projects, status="dead")
             await cur.execute("update business_compute_jobs set job_type='rebuild_split_rows',source_key=%s,"
                               "request_scope=%s where job_id=%s", (source_key, Jsonb({"source_records": refs}), target))
     return target
+
+
+@pytest.mark.parametrize("postgres_dsn", ["086"], indirect=True)
+def test_ramp_candidate_query_uses_the_same_decimal_rounding_as_comparison(postgres_dsn):
+    async def scenario():
+        from decimal import Decimal
+
+        from costflow.services.financial_ledger import money
+
+        repository, app, headers, request, _row, _first, _import_rows = await _start(postgres_dsn)
+        try:
+            await _peer(repository, source_key="ramp", flow_no="", failed_job=False)
+            request["lines"][0].update(ledger_type="Ramp", flow_no="")
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                for amount in ("0.005", "0.015", "-0.005", "-0.015", "12.345", "12.355"):
+                    async with repository._pool.connection() as conn:
+                        await conn.execute("update business_flow_projection_leaf_rows set split_amount=%s "
+                                           "where source_key='ramp' and is_leaf", (Decimal(amount),))
+                    request["lines"][0]["raw_amount"] = str(-Decimal(amount))
+                    response = await client.post("/financial-ledgers/candidates", headers=headers, json=request)
+                    assert response.status_code == 200, response.text
+                    ramps = [group for group in response.json()["groups"] if group["source_key"] == "ramp"]
+                    assert len(ramps) == 1 and Decimal(ramps[0]["amount"]) == money(amount), (amount, response.json())
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
 
 
 @pytest.mark.parametrize("domain", ["cross_project", "no_project", "ramp", "no_leaf", "unrelated"])

@@ -340,6 +340,18 @@ async def _context(cur, request, user, *, committing):
     scope = await mutation_scope(cur, (body,), user)
     guard = await acquire_scope(cur, scope, write=committing)
     await _require_project(cur, project_id, user, lock=committing)
+    candidate_validated = False
+    if request.get("candidate_revision"):
+        from .financial_ledger_candidates import build_candidates, read_candidate_inputs
+
+        candidates = await _accounting_cpu(build_candidates, await read_candidate_inputs(cur, request, user))
+        if request["candidate_revision"] != candidates["candidate_revision"]:
+            raise MutationRejected(409, "ledger_candidates_changed", "ledger candidates changed; reopen and review")
+        allowed_candidates = {group["group_id"] for group in candidates["groups"]}
+        if any(value != "no_match" and value not in allowed_candidates
+               for value in (request.get("decisions") or {}).values()):
+            raise MutationRejected(409, "ledger_candidates_changed", "selected candidate is outside the verified scope")
+        candidate_validated = True
     if not (await ledger_flow_input_coverage(cur, scope))["complete"]:
         raise MutationRejected(409, "ledger_projection_pending", "source projections are updating")
     rows, vendors = await _load_flow_comparison_inputs(cur, org_id=user.org_id, scope=scope)
@@ -377,7 +389,7 @@ async def _context(cur, request, user, *, committing):
     dictionary = [dict(row) for row in await cur.fetchall()]
     return {"rows": rows, "vendors": vendors, "dictionary": dictionary,
             "ledger": ledger, "links": links, "flags": flags, "dependency_guard": guard,
-            "alias_rows": alias_rows}
+            "alias_rows": alias_rows, "candidate_validated": candidate_validated}
 
 
 async def load_flow_comparison_context(cur, *, org_id, scope=None, ledger_project_ids=None):
@@ -419,12 +431,47 @@ async def ledger_flow_input_coverage(cur, scope, *, ledger_project_ids=None):
                                      ledger_project_ids=scope.project_ids if ledger_project_ids is None else tuple(ledger_project_ids)))
 
 
-async def _load_flow_comparison_inputs(cur, *, org_id, scope=None):
+async def _load_flow_comparison_inputs(cur, *, org_id, scope=None, candidate_scope=None):
     """Copy query results on the owning event loop; never pass a DB object out."""
     from .analysis_projections import _ANALYSIS_INPUT_ROW_LIMIT
     from .read_models import ReadModelUnavailable
 
     effective = p1_effective_in_dynamic_sql(source_alias="source", cell_alias="cell")
+    predicate = """(%s or leaf.recognized_project_id=any(%s::text[])
+          or btrim(coalesce(source.request_no,''))=any(%s::text[]) or (%s and source.source_key='ramp'))"""
+    params = (scope is None or scope.global_write, list(scope.project_ids) if scope else [],
+              list(scope.flow_numbers) if scope else [], scope.ramp if scope else False)
+    extra = ""
+    if candidate_scope is not None:
+        project, visible, numbers, amounts = candidate_scope
+        # Only the current project's full leaves and necessary visible foreign
+        # candidates cross the DB boundary. SQL may inspect indexes/aggregates;
+        # it never constructs an organization FLOW payload.
+        predicate = """leaf.recognized_project_id=any(%s::text[]) and (
+          leaf.recognized_project_id=%s or (
+            btrim(coalesce(source.request_no,''))=any(%s::text[]) and not exists(
+              select 1 from business_flow_projection_leaf_rows local_leaf
+              join source_transactions local_source on local_source.org_id=local_leaf.org_id
+                and local_source.source_key=local_leaf.source_key and local_source.record_key=local_leaf.record_key
+              where local_leaf.org_id=leaf.org_id and local_leaf.is_leaf
+                and local_leaf.recognized_project_id=%s and coalesce(local_source.is_deleted,0)=0
+                and btrim(coalesce(local_source.request_no,''))=btrim(coalesce(source.request_no,''))))
+          or (source.source_key='ramp' and (select sum(case
+              when abs(ramp_leaf.split_amount*100-trunc(ramp_leaf.split_amount*100))=0.5
+                then (trunc(ramp_leaf.split_amount*100)
+                  +mod(abs(trunc(ramp_leaf.split_amount*100)),2)*sign(ramp_leaf.split_amount))/100
+              else round(ramp_leaf.split_amount::numeric,2) end)
+              from business_flow_projection_leaf_rows ramp_leaf
+              where ramp_leaf.org_id=leaf.org_id and ramp_leaf.is_leaf
+                and ramp_leaf.source_key=leaf.source_key and ramp_leaf.record_key=leaf.record_key
+                and ramp_leaf.recognized_project_id=leaf.recognized_project_id)=any(%s::numeric[])))"""
+        params = (list(visible), project, list(numbers), project, list(amounts))
+        # Expose a protection bit, never identities of unauthorized siblings.
+        extra = """,source.amount as source_amount,source.source_batch_id,
+            exists(select 1 from business_flow_projection_leaf_rows sibling
+            where sibling.org_id=leaf.org_id and sibling.is_leaf and sibling.source_key=leaf.source_key
+              and sibling.record_key=leaf.record_key
+              and sibling.recognized_project_id is distinct from leaf.recognized_project_id) as shared_record"""
     await cur.execute(
         f"""select leaf.row_id,leaf.record_id,leaf.record_key,leaf.source_key,
         leaf.recognized_project_id,leaf.recognized_project_name,leaf.split_amount,
@@ -435,7 +482,7 @@ async def _load_flow_comparison_inputs(cur, *, org_id, scope=None):
         leaf.output_revision,coalesce(cell.revision,0) as flag_revision,
         coalesce(vendor.flow_output_revision,0) as vendor_revision,
         vendor.raw_payee as vendor_raw_payee,vendor.source_batch_id as vendor_source_batch_id,
-        vendor.recognition_schema_version as vendor_schema_version
+        vendor.recognition_schema_version as vendor_schema_version{extra}
         from business_flow_projection_leaf_rows leaf
         join source_transactions source on source.org_id=leaf.org_id
           and source.source_key=leaf.source_key and source.record_key=leaf.record_key
@@ -444,18 +491,18 @@ async def _load_flow_comparison_inputs(cur, *, org_id, scope=None):
           and vendor.source_key=leaf.source_key and vendor.record_key=leaf.record_key
         left join cell_state cell on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
           and cell.column='include_in_dynamic' and coalesce(cell.is_deleted,0)=0
-        where leaf.org_id=%s and leaf.is_leaf and (%s or leaf.recognized_project_id=any(%s::text[])
-          or btrim(coalesce(source.request_no,''))=any(%s::text[]) or (%s and source.source_key='ramp'))
+        where leaf.org_id=%s and leaf.is_leaf and ({predicate})
         order by leaf.source_key,leaf.record_key,leaf.row_id limit %s""",
-        (org_id, scope is None or scope.global_write, list(scope.project_ids) if scope else [],
-         list(scope.flow_numbers) if scope else [], scope.ramp if scope else False, _ANALYSIS_INPUT_ROW_LIMIT + 1),
+        (org_id, *params, _ANALYSIS_INPUT_ROW_LIMIT + 1),
     )
     rows = [dict(row) for row in await cur.fetchall()]
     if len(rows) > _ANALYSIS_INPUT_ROW_LIMIT:
         raise ReadModelUnavailable("ledger Flow comparison exceeds the bounded analysis input")
+    vendor_filter = " and vendor_id=any(%s::text[])" if candidate_scope is not None else ""
+    vendor_params = (sorted({row["recognized_vendor_id"] for row in rows if row["recognized_vendor_id"]}),) if candidate_scope is not None else ()
     await cur.execute(
-        "select vendor_id,vendor_name from cloud_vendor_master where org_id=%s and coalesce(is_deleted,0)=0 limit %s",
-        (org_id, _ANALYSIS_INPUT_ROW_LIMIT + 1),
+        "select vendor_id,vendor_name from cloud_vendor_master where org_id=%s and coalesce(is_deleted,0)=0"
+        + vendor_filter + " order by vendor_id limit %s", (org_id, *vendor_params, _ANALYSIS_INPUT_ROW_LIMIT + 1),
     )
     vendors = [dict(row) for row in await cur.fetchall()]
     if len(vendors) > _ANALYSIS_INPUT_ROW_LIMIT:
@@ -625,7 +672,7 @@ def _prepare_accounting(request, context, incoming):
     prior_links = request.get("prior_links") or {}
     decisions = {prior_links.get(key, key) if prior_links.get(key) != "new" else key: value
                  for key, value in decisions.items()}
-    if decisions and request.get("flow_content_hash") != context["flow_hash"]:
+    if decisions and not context.get("candidate_validated") and request.get("flow_content_hash") != context["flow_hash"]:
         # Persisted manual Ramp associations must be reviewed against the exact
         # server candidate generation, never carried through an unseen change.
         decisions = {}

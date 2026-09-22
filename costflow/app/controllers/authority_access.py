@@ -230,6 +230,11 @@ class AuthorityAccessMixin:
             )
             return
         loaded_at = time.monotonic()
+        previous_ledger_revision = (self.__dict__.get("_v2_permission_snapshot_binding") or {}).get("permission_revision")
+        next_ledger_revision = tuple(sorted((str(key), str(value)) for key, value in versions.items()))
+        reset_ledger = getattr(self, "_v2_reset_financial_ledger", None)
+        if previous_ledger_revision != next_ledger_revision and callable(reset_ledger):
+            reset_ledger()
         self._v2_permission_snapshot = result
         self._v2_permission_snapshot_binding = {
             "request_identity": request,
@@ -286,6 +291,9 @@ class AuthorityAccessMixin:
         self._v2_set_permission_snapshot_unavailable(str(error))
 
     def _v2_set_permission_snapshot_unavailable(self, error: str) -> None:
+        reset_ledger = getattr(self, "_v2_reset_financial_ledger", None)
+        if callable(reset_ledger):
+            reset_ledger()
         self.__dict__.pop("_v2_pending_edit_authorization", None)
         previous_state = str(
             self.__dict__.get("_v2_permission_snapshot_state") or ""

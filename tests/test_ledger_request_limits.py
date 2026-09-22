@@ -25,6 +25,7 @@ def test_body_stream_stops_before_reading_the_rest_when_oversized(declared):
 
 
 def test_ledger_limit_is_specific_to_exact_post_routes():
+    assert request_body_limit("POST", "/financial-ledgers/candidates", 64) == 16 * 1024 * 1024
     assert request_body_limit("POST", "/financial-ledgers/preview", 64) == 16 * 1024 * 1024
     assert request_body_limit("POST", "/financial-ledgers/commit", 64) == 16 * 1024 * 1024
     for method, path in (("GET", "/financial-ledgers/commit"), ("POST", "/mutations"),
@@ -56,4 +57,6 @@ def test_ledger_client_uses_dedicated_route_identity_and_rejects_before_transpor
         client.commit_mutation(payload)
     with pytest.raises(LedgerCapacityError):
         client.preview_financial_ledger(payload["payload"])
+    with pytest.raises(LedgerCapacityError):
+        client.read_financial_ledger_candidates(payload["payload"])
     assert len(sent) == 1

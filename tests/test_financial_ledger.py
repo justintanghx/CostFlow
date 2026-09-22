@@ -97,6 +97,51 @@ def test_distinct_sources_same_number_and_payee_require_confirmation():
     assert len(result[0].candidate_ids) == 2
 
 
+def test_unconfirmed_recipient_punctuation_is_not_an_identity_match():
+    groups = group_flow_leaves([_leaf("a", payee="A-B")])
+    result = compare_ledger([_line("one", payee="AB")], groups, project_id="p1", complete=True)
+    assert result[0].status == PENDING
+    exact = compare_ledger([_line("one", payee=" Ａ-ｂ ")], groups, project_id="p1", complete=True)
+    assert exact[0].status == MATCHED
+
+
+def test_shared_candidate_protection_does_not_need_foreign_project_identity():
+    groups = group_flow_leaves([{**_leaf("a", included="no"), "shared_record": True}])
+    assert groups[0].record_project_ids == ("p1",)
+    result = compare_ledger([_line("one")], groups, project_id="p1", complete=True)
+    assert result[0].status == PENDING
+    assert result[0].reason == "dynamic_change_affects_other_projects"
+
+
+def test_candidate_content_and_scope_binding_rejects_modified_response():
+    from copy import deepcopy
+
+    from costflow.services.financial_ledger import RULE_VERSION
+    from costflow.services.financial_ledger_candidates import (
+        candidate_hash,
+        candidate_request,
+        verify_candidates,
+    )
+
+    request = {"project_id": "p1", "lines": [], "previous_lines": []}
+    response = {"schema": "ledger_candidates.v1", "rule_version": RULE_VERSION,
+                "scope": {"org_id": "local", "user_id": "user", "project_id": "p1", "visible_project_ids": ["p1"]},
+                "complete": True, "rows": [], "groups": [], "read_scope": {"returned_leaf_count": 0},
+                "content_hash": candidate_hash([]), "request_hash": candidate_hash(candidate_request(request))}
+    response["candidate_revision"] = candidate_hash(response)
+    assert verify_candidates(response, request, org_id="local", user_id="user", project_id="p1") == response
+    for key, value in (("complete", False), ("candidate_revision", "old"), ("groups", [{"leaf_ids": ["missing"]}]),
+                       ("content_hash", "wrong"), ("request_hash", "other-request")):
+        changed = {**response, key: value}
+        with pytest.raises(ValueError, match="candidate"):
+            verify_candidates(changed, request, org_id="local", user_id="user", project_id="p1")
+    changed = deepcopy(response)
+    changed["scope"]["project_id"] = "unauthorized"
+    changed["candidate_revision"] = candidate_hash({k: v for k, v in changed.items() if k != "candidate_revision"})
+    with pytest.raises(ValueError, match="candidate"):
+        verify_candidates(changed, request, org_id="local", user_id="user", project_id="p1")
+
+
 def test_ambiguous_candidate_and_annotation_reference_products_are_bounded(monkeypatch):
     from business_api import ledger_comparison_refresh as refresh
     from business_api.read_models import ReadModelUnavailable

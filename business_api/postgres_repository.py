@@ -1025,6 +1025,11 @@ class PostgresBusinessRepository:
 
         return await load_flow_content_manifest(self._pool, **kwargs)
 
+    async def read_financial_ledger_candidates(self, payload: dict, *, user: UserContext) -> dict:
+        from .financial_ledger_candidates import load_candidates
+
+        return await load_candidates(self, payload, user)
+
     async def preview_financial_ledger(self, payload: dict, *, user: UserContext) -> dict:
         from .financial_ledger_accounting import prepare_repository_accounting
 

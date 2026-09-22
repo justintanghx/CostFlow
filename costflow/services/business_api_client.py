@@ -417,8 +417,12 @@ class BusinessApiClient:
         path = "/financial-ledgers/commit" if payload.get("entity_type") == "financial_ledger" else "/mutations"
         return self._request("POST", path, payload=payload)
 
+    def read_financial_ledger_candidates(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Read complete authorized candidates without starting accounting."""
+        return self._request("POST", "/financial-ledgers/candidates", payload=payload)
+
     def preview_financial_ledger(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """First cloud step, after local analysis; verify proposed accounting."""
+        """Explicit accounting step after read-only comparison."""
         return self._request("POST", "/financial-ledgers/preview", payload=payload)
 
     def import_file(

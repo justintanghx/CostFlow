@@ -8,18 +8,23 @@ from dataclasses import asdict
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QDialog, QFileDialog, QMessageBox, QProgressDialog
 
-from costflow.services.financial_ledger import (
-    RULE_VERSION,
-    flow_recipient_aliases,
-    group_flow_leaves,
-    ledger_group_content_hash,
-)
+from costflow.services.financial_ledger import RULE_VERSION
 from costflow.services.financial_ledger_draft import LedgerDraftStore
 from costflow.services.i18n import t
 from costflow.views.grid_columns import ViewMode
 
 
 class FinancialLedgerMixin:
+    def _v2_invalidate_financial_ledger_candidates(self):
+        worker = self.__dict__.get("_v2_financial_ledger_worker")
+        if worker is not None and not self.__dict__.get("_v2_financial_ledger_worker_cloud"):
+            worker.candidate_invalidated = True
+            worker.cancel()
+        dialog = self.__dict__.get("_v2_financial_ledger_dialog")
+        if dialog is not None and dialog.draft.get("candidate_revision") and not dialog.draft.get("accounting_command"):
+            dialog.draft["complete"] = False
+            dialog._recalculate()
+
     def _v2_reset_financial_ledger(self):
         worker = self.__dict__.get("_v2_financial_ledger_worker")
         if worker is not None:
@@ -30,23 +35,29 @@ class FinancialLedgerMixin:
             dialog.deleteLater()
 
     @staticmethod
-    def _v2_ledger_local_authority(runtime, identity, draft):
-        from costflow.services.cloud_runtime import CloudScope
+    def _v2_read_ledger_candidates(client, identity, draft, cancelled):
+        from costflow.services.financial_ledger_candidates import (
+            candidate_request,
+            verify_candidates,
+        )
 
-        scope = CloudScope(identity[1], identity[0], "__org__", "flow")
-        snapshot = runtime.peek_verified_snapshot(scope) if runtime is not None else None
-        if snapshot is None:
-            return {**draft, "complete": False}
-        rows = [row.get("values", row) for row in snapshot.payload["rows"]]
-        groups = group_flow_leaves(rows)
-        changed = str(draft.get("flow_revision") or "") != snapshot.manifest.revision
-        return {
-            **draft, "groups": [{**asdict(group), "amount": str(group.amount)} for group in groups],
-            "aliases": flow_recipient_aliases(rows),
-            "complete": True, "flow_revision": snapshot.manifest.revision,
-            "flow_content_hash": ledger_group_content_hash(groups),
-            "decisions": {} if changed else draft.get("decisions", {}),
-        }
+        if cancelled():
+            raise InterruptedError("ledger analysis cancelled")
+        request = candidate_request(draft)
+        value = client.read_financial_ledger_candidates(request)
+        verify_candidates(value, request, org_id=identity[0], user_id=identity[1], project_id=identity[2])
+        if cancelled():
+            raise InterruptedError("ledger analysis cancelled")
+        changed = draft.get("candidate_revision") != value["candidate_revision"]
+        return {**draft, "groups": value["groups"], "aliases": value["aliases"],
+                "complete": True, "rule_version": RULE_VERSION, "flow_content_hash": value["flow_content_hash"],
+                "candidate_revision": value["candidate_revision"], "candidate_scope": value["scope"],
+                "decisions": {} if changed else draft.get("decisions", {})}
+
+    def _v2_financial_ledger_client(self):
+        from costflow.services.business_api_client import build_business_api_client_from_cloud
+
+        return build_business_api_client_from_cloud(self._costflow_db, self.__dict__.get("_costflow_cloud"))
 
     def _v2_update_financial_ledger_buttons(self):
         toolbar = getattr(self, "_v2_top_toolbar", None)
@@ -64,6 +75,8 @@ class FinancialLedgerMixin:
             str(self.__dict__.get("_v2_cloud_account_id") or ""),
             str(self.__dict__.get("_v2_cloud_project_id") or ""),
             int(self.__dict__.get("_v2_cloud_transport_epoch") or 0),
+            tuple(sorted(self.__dict__.get("_v2_cloud_authorized_project_ids") or ())),
+            (self.__dict__.get("_v2_permission_snapshot_binding") or {}).get("permission_revision"),
         )
 
     def _v2_financial_ledger_project(self):
@@ -90,7 +103,7 @@ class FinancialLedgerMixin:
             return
         if old.get("accounting_command"):
             QMessageBox.information(self, t("ledger.title"), t("ledger.retry_pending"))
-            self._v2_ledger_local_loaded(identity, old)
+            self._v2_reopen_financial_ledger()
             return
         path, _ = QFileDialog.getOpenFileName(
             self, t("ledger.import"), "", "Excel (*.xlsx *.xlsm)",
@@ -109,38 +122,33 @@ class FinancialLedgerMixin:
         except Exception as error:
             self._v2_ledger_failed(identity, error)
             return
-        runtime = self.__dict__.get("_v2_cloud_runtime")
+        try:
+            client = self._v2_financial_ledger_client()
+        except Exception as error:
+            self._v2_ledger_failed(identity, error)
+            return
         store = self._v2_financial_ledger_store()
 
         def analyze(cancelled):
-            from costflow.services.cloud_runtime import CloudScope
             from costflow.services.financial_ledger_import import parse_ledger_file
 
             parsed = parse_ledger_file(path, mappings, cancelled=cancelled)
             old = store.load(org_id=identity[0], user_id=identity[1], project_id=identity[2]) or {}
-            scope = CloudScope(identity[1], identity[0], "__org__", "flow")
-            snapshot = runtime.peek_verified_snapshot(scope) if runtime is not None else None
-            rows = [row.get("values", row) for row in snapshot.payload["rows"]] if snapshot else []
-            groups = group_flow_leaves(rows)
             if cancelled():
                 raise InterruptedError("ledger analysis cancelled")
-            return {
+            draft = {
                 "project_id": identity[2], "phase": "local", "mode": mode,
                 "rule_version": RULE_VERSION, "file_name": parsed.file_name,
                 "file_sha256": parsed.file_sha256,
                 "mappings": [asdict(item) for item in mappings],
                 "lines": [asdict(line) for line in parsed.lines], "blank_rows": parsed.blank_rows,
-                "groups": [{**asdict(group), "amount": str(group.amount)} for group in groups],
-                "aliases": flow_recipient_aliases(rows),
-                "complete": snapshot is not None,
-                "flow_revision": snapshot.manifest.revision if snapshot else "",
-                "flow_content_hash": ledger_group_content_hash(groups) if snapshot else "",
                 "previous_lines": old.get("published_lines", []),
                 "base_ledger_revision": old.get("published_revision", 0),
                 "published_lines": old.get("published_lines", []),
                 "published_revision": old.get("published_revision", 0),
                 "decisions": {}, "prior_links": {},
             }
+            return self._v2_read_ledger_candidates(client, identity, draft, cancelled)
 
         self._v2_run_ledger_worker(identity, analyze, self._v2_ledger_local_loaded)
 
@@ -149,11 +157,17 @@ class FinancialLedgerMixin:
         if identity is None:
             return
         store = self._v2_financial_ledger_store()
-        runtime = self.__dict__.get("_v2_cloud_runtime")
+        try:
+            client = self._v2_financial_ledger_client()
+        except Exception as error:
+            self._v2_ledger_failed(identity, error)
+            return
 
-        def reopen(_cancelled):
+        def reopen(cancelled):
             draft = store.load(org_id=identity[0], user_id=identity[1], project_id=identity[2])
-            return self._v2_ledger_local_authority(runtime, identity, draft) if draft else None
+            # Revalidate display scope even when an uncertain explicit commit
+            # retains its separate, exact idempotent retry command.
+            return self._v2_read_ledger_candidates(client, identity, draft, cancelled) if draft else None
 
         self._v2_run_ledger_worker(
             identity, reopen, self._v2_ledger_local_loaded,
@@ -175,6 +189,7 @@ class FinancialLedgerMixin:
         progress.setAutoClose(False)
         progress.canceled.connect(worker.cancel)
         self._v2_financial_ledger_worker = worker
+        self._v2_financial_ledger_worker_cloud = cloud
         # Closing a finished QProgressDialog can emit canceled. Disconnect the
         # user's cancel action before normal completion closes the dialog.
         worker.finished.connect(lambda: progress.canceled.disconnect(worker.cancel))
@@ -182,6 +197,11 @@ class FinancialLedgerMixin:
         worker.finished.connect(progress.deleteLater)
         worker.finished.connect(lambda: self._v2_ledger_worker_finished(worker))
         def deliver():
+            if identity != self._v2_financial_ledger_identity():
+                return
+            if getattr(worker, "candidate_invalidated", False):
+                self._v2_ledger_failed(identity, ValueError("Ledger candidates changed; reopen and review"))
+                return
             if worker.cancelled.is_set():
                 return
             if worker.error is not None:
@@ -234,20 +254,25 @@ class FinancialLedgerMixin:
     def _v2_ledger_failed(self, identity, error):
         if identity != self._v2_financial_ledger_identity():
             return
+        if getattr(error, "code", "") in {"ledger_candidates_changed", "ledger_projection_pending", "ledger_candidates_unavailable"}:
+            self._v2_invalidate_financial_ledger_candidates()
         if getattr(error, "code", "") in {
             "ledger_preview_stale", "ledger_version_stale", "ledger_requires_review",
             "ledger_rules_changed", "revision_conflict", "invalid_mutation_request",
-            "ledger_capacity_exceeded", "request_body_too_large",
+            "ledger_capacity_exceeded", "request_body_too_large", "ledger_candidates_changed",
         }:
             store = self._v2_financial_ledger_store()
             draft = store.load(org_id=identity[0], user_id=identity[1], project_id=identity[2]) or {}
             if draft.get("accounting_command"):
                 draft.pop("accounting_command", None)
                 draft.pop("accounting_mutation_id", None)
+                if getattr(error, "code", "") == "ledger_candidates_changed":
+                    draft["complete"] = False
                 store.save(org_id=identity[0], user_id=identity[1], project_id=identity[2], draft=draft)
                 dialog = self.__dict__.get("_v2_financial_ledger_dialog")
                 if dialog is not None:
                     dialog.draft = draft
+                    dialog._recalculate()
         from costflow.services.error_guard import safe_error_message
 
         QMessageBox.warning(self, t("ledger.title"), safe_error_message(
@@ -277,7 +302,7 @@ class FinancialLedgerMixin:
         payload = {key: draft.get(key) for key in (
             "project_id", "mode", "rule_version", "file_name", "file_sha256", "mappings",
             "lines", "base_ledger_revision", "decisions", "prior_links",
-            "flow_revision", "flow_content_hash",
+            "flow_revision", "flow_content_hash", "candidate_revision", "previous_lines",
             "currency", "currency_confirmed",
         )}
         from costflow.services.i18n import current_language

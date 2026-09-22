@@ -2199,6 +2199,23 @@ def create_app(
             has_more=len(page) > limit,
         )
 
+    @app.post("/financial-ledgers/candidates")
+    async def read_financial_ledger_candidates(
+        body: dict[str, Any], user: UserContext = Depends(_require_user),
+    ) -> dict[str, Any]:
+        _require_project_access([str(body.get("project_id") or "").strip()], user)
+        reader = getattr(app.state.repository, "read_financial_ledger_candidates", None)
+        if not callable(reader):
+            raise HTTPException(503, detail={"code": "ledger_candidates_unavailable"})
+        try:
+            return await reader(body, user=user)
+        except MutationRejected as exc:
+            raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+        except ReadModelUnavailable as exc:
+            raise HTTPException(409, detail={"code": "ledger_projection_pending", "message": str(exc)}) from exc
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, detail={"code": getattr(exc, "code", "invalid_ledger_request"), "message": str(exc)}) from exc
+
     @app.post("/financial-ledgers/preview")
     async def preview_financial_ledger(
         body: dict[str, Any], user: UserContext = Depends(_require_user),

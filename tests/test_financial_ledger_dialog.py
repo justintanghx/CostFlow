@@ -1,7 +1,9 @@
 import json
+import threading
 from copy import deepcopy
 from dataclasses import asdict
 
+import pytest
 from openpyxl import Workbook
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QMessageBox, QWidget
@@ -33,6 +35,174 @@ def test_currency_confirmation_is_explicit_persisted_and_required_before_account
     assert requests[-1]["currency_confirmed"] is True
     dialog.currency_confirm.setChecked(False)
     assert not dialog.next_button.isEnabled() and saved[-1]["currency_confirmed"] is False
+
+
+def test_rejected_candidate_command_requires_fresh_read_before_reactivation(qtbot, tmp_path, monkeypatch):
+    from costflow.services.business_api_client import BusinessApiError
+
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: warnings.append(True))
+
+    class Window(FinancialLedgerMixin, QWidget):
+        def __init__(self):
+            super().__init__()
+            self._v2_cloud_org_id, self._v2_cloud_account_id, self._v2_cloud_project_id = "local", "user", "p1"
+            self.store = LedgerDraftStore(root=tmp_path)
+
+        def _v2_financial_ledger_store(self):
+            return self.store
+
+    window = Window()
+    qtbot.addWidget(window)
+    draft = {**_draft(), "candidate_revision": "old", "accounting_command": {"old": True},
+             "accounting_mutation_id": "old-command"}
+    window.store.save(org_id="local", user_id="user", project_id="p1", draft=draft)
+    dialog = window._v2_financial_ledger_dialog = LedgerAnalysisDialog(draft, window)
+    qtbot.addWidget(dialog)
+    assert dialog.next_button.isEnabled()
+    window._v2_ledger_failed(window._v2_financial_ledger_identity(),
+        BusinessApiError("Candidates changed", code="ledger_candidates_changed"))
+    assert warnings and not dialog.next_button.isEnabled()
+    saved = window.store.load(org_id="local", user_id="user", project_id="p1")
+    assert not saved["complete"] and "accounting_command" not in saved
+    assert saved["lines"] == json.loads(json.dumps(draft["lines"]))
+
+
+def test_uncertain_command_reopen_revalidates_candidates_without_changing_retry(qtbot, tmp_path, monkeypatch):
+    calls = []
+    command = {"idempotency_key": "exact-retry", "payload": {"candidate_revision": "old"}}
+
+    class Window(FinancialLedgerMixin, QWidget):
+        def __init__(self):
+            super().__init__()
+            self._v2_cloud_org_id, self._v2_cloud_account_id, self._v2_cloud_project_id = "local", "user", "p1"
+            self._v2_view_mode = ViewMode.COST_CODE
+            self.store = LedgerDraftStore(root=tmp_path)
+
+        def _v2_financial_ledger_store(self):
+            return self.store
+
+        def _v2_financial_ledger_client(self):
+            return object()
+
+        def _v2_retain_cloud_worker(self, _worker):
+            pass
+
+        def _v2_read_ledger_candidates(self, client, identity, draft, cancelled):
+            calls.append(deepcopy(draft["accounting_command"]))
+            return {**draft, "candidate_revision": "fresh", "complete": True}
+
+    window = Window()
+    qtbot.addWidget(window)
+    draft = {**_draft(), "candidate_revision": "old", "accounting_command": command}
+    window.store.save(org_id="local", user_id="user", project_id="p1", draft=draft)
+    window._v2_reopen_financial_ledger()
+    qtbot.waitUntil(lambda: hasattr(window, "_v2_financial_ledger_dialog"), timeout=5000)
+    assert calls == [command]
+    saved = window.store.load(org_id="local", user_id="user", project_id="p1")
+    assert saved["candidate_revision"] == "fresh" and saved["accounting_command"] == command
+    window._v2_financial_ledger_dialog.close()
+
+
+@pytest.mark.parametrize("change", ["cancel", "project", "session", "permissions", "source"])
+def test_candidate_worker_never_activates_cancelled_or_obsolete_response(qtbot, tmp_path, monkeypatch, change):
+    entered, release = threading.Event(), threading.Event()
+    delivered, warnings = [], []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: warnings.append(True))
+
+    class Window(FinancialLedgerMixin, QWidget):
+        def __init__(self):
+            super().__init__()
+            self._v2_cloud_org_id, self._v2_cloud_account_id, self._v2_cloud_project_id = "local", "user", "p1"
+            self.store = LedgerDraftStore(root=tmp_path)
+
+        def _v2_retain_cloud_worker(self, _worker):
+            pass
+
+    window = Window()
+    qtbot.addWidget(window)
+    original = _draft()
+    window.store.save(org_id="local", user_id="user", project_id="p1", draft=original)
+
+    def read(_cancelled):
+        entered.set()
+        assert release.wait(5)
+        return {"complete": True}
+
+    window._v2_run_ledger_worker(window._v2_financial_ledger_identity(), read, lambda *args: delivered.append(args))
+    try:
+        qtbot.waitUntil(entered.is_set, timeout=5000)
+        if change == "cancel":
+            window._v2_financial_ledger_worker.cancel()
+        elif change == "project":
+            window._v2_cloud_project_id = "p2"
+        elif change == "session":
+            window._v2_cloud_transport_epoch = 1
+        elif change == "permissions":
+            window._v2_permission_snapshot_binding = {"permission_revision": (("p1", "revoked"),)}
+        else:
+            window._v2_invalidate_financial_ledger_candidates()
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: window._v2_financial_ledger_worker is None, timeout=5000)
+    assert not delivered
+    assert bool(warnings) is (change == "source")
+    assert window.store.load(org_id="local", user_id="user", project_id="p1") == json.loads(json.dumps(original))
+
+
+def test_candidate_failure_is_visible_and_does_not_replace_private_draft(qtbot, tmp_path, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: warnings.append(True))
+
+    class Window(FinancialLedgerMixin, QWidget):
+        def __init__(self):
+            super().__init__()
+            self._v2_cloud_org_id, self._v2_cloud_account_id, self._v2_cloud_project_id = "local", "user", "p1"
+            self._v2_view_mode = ViewMode.COST_CODE
+            self.store = LedgerDraftStore(root=tmp_path)
+
+        def _v2_financial_ledger_store(self):
+            return self.store
+
+        def _v2_financial_ledger_client(self):
+            return self
+
+        def read_financial_ledger_candidates(self, _request):
+            raise BusinessApiUnavailable("Candidate service unavailable")
+
+        def _v2_retain_cloud_worker(self, _worker):
+            pass
+
+    window = Window()
+    qtbot.addWidget(window)
+    draft = _draft()
+    window.store.save(org_id="local", user_id="user", project_id="p1", draft=draft)
+    window._v2_reopen_financial_ledger()
+    qtbot.waitUntil(lambda: bool(warnings), timeout=5000)
+    assert not hasattr(window, "_v2_financial_ledger_dialog")
+    assert window.store.load(org_id="local", user_id="user", project_id="p1") == json.loads(json.dumps(draft))
+
+
+def test_real_scope_notification_invalidates_open_candidate_dialog(main_window, monkeypatch):
+    from types import SimpleNamespace
+
+    from costflow.services.cloud_runtime import CloudScope
+
+    scope = CloudScope("user", "local", "p1", "cost_code")
+    main_window._v2_view_mode = ViewMode.COST_CODE
+    main_window._v2_cloud_change_generation = 4
+    main_window._v2_cloud_change_scope = scope
+    main_window._v2_cloud_authority_state = None
+    monkeypatch.setattr(main_window, "_v2_cloud_scope_for_mode", lambda _mode: scope)
+    dialog = LedgerAnalysisDialog({**_draft(), "candidate_revision": "verified-generation"}, main_window)
+    main_window._v2_financial_ledger_dialog = dialog
+    assert dialog.next_button.isEnabled()
+    event = SimpleNamespace(scope=scope, event_type="snapshot_reloaded", project_delta_applied=False)
+    main_window._v2_on_cloud_scope_changed(3, scope, event)
+    assert dialog.draft["complete"]
+    main_window._v2_on_cloud_scope_changed(4, scope, event)
+    assert dialog.draft["complete"] is False and not dialog.next_button.isEnabled()
+    main_window._v2_reset_financial_ledger()
 
 
 def _draft():

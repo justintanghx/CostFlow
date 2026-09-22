@@ -4780,6 +4780,9 @@ class CloudAuthorityMixin:
         target_scope = self._v2_cloud_scope_for_mode(mode)
         if _cloud_scope_identity(scope) != _cloud_scope_identity(target_scope):
             return
+        invalidate_ledger = getattr(self, "_v2_invalidate_financial_ledger_candidates", None)
+        if callable(invalidate_ledger):
+            invalidate_ledger()
         if getattr(event, "project_delta_applied", False) and self._v2_request_committed_project_display(event):
             return
         if str(getattr(event, "event_type", "") or "") == "stream_disconnected":

@@ -7,7 +7,7 @@ MAX_LEDGER_SCAN_ROWS = 200_000
 MAX_LEDGER_MAPPINGS = 64
 MAX_LEDGER_FIELD_CHARS = 16_000
 MAX_LEDGER_REQUEST_BYTES = 16 * 1024 * 1024
-LEDGER_REQUEST_PATHS = frozenset({"/financial-ledgers/preview", "/financial-ledgers/commit"})
+LEDGER_REQUEST_PATHS = frozenset({"/financial-ledgers/candidates", "/financial-ledgers/preview", "/financial-ledgers/commit"})
 
 
 class LedgerCapacityError(ValueError):

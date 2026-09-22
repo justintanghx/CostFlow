@@ -19,7 +19,7 @@ from typing import Any
 
 from .financial_ledger_limits import check_ledger_rows
 
-RULE_VERSION = "financial-ledger.v1"
+RULE_VERSION = "financial-ledger.v2"
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
 
@@ -83,7 +83,7 @@ def identifier(value: Any, *, number_format: str = "") -> str:
 
 def normalize_payee(value: Any) -> str:
     text = unicodedata.normalize("NFKC", str(value or "")).casefold()
-    return "".join(character for character in text if character.isalnum())
+    return "".join(text.split())
 
 
 def recipient_key(name: str, vendor_id: str = "", aliases=None) -> str:
@@ -145,10 +145,14 @@ class FlowGroup:
     amount: Decimal
     included: bool | None
     record_project_ids: tuple[str, ...] = ()
+    shared_record: bool = False
 
 
 def ledger_group_content_hash(groups, *, include_dynamic=True):
     values = [asdict(group) for group in sorted(groups, key=lambda group: group.group_id)]
+    for value in values:
+        if not value.get("shared_record"):
+            value.pop("shared_record", None)
     if not include_dynamic:
         for value in values:
             value.pop("included")
@@ -236,6 +240,7 @@ def group_flow_leaves(rows, *, aliases=None) -> tuple[FlowGroup, ...]:
             record_project_ids=tuple(sorted(set().union(*(
                 record_projects[(key[1], item[2])] for item in members
             )))),
+            shared_record=any(item[0].get("shared_record", False) for item in members),
         ))
     return tuple(result)
 
@@ -254,7 +259,7 @@ def _compare_group(lines, group, project_id):
     if group.included is None:
         return replace(result, status=PENDING, reason="dynamic_membership_unknown")
     if not group.included:
-        if set(group.record_project_ids) - {project_id}:
+        if group.shared_record or set(group.record_project_ids) - {project_id}:
             return replace(result, status=PENDING, reason="dynamic_change_affects_other_projects")
         return replace(result, status=EXCLUDED)
     return replace(result, status=MATCHED if amount == group.amount else MISMATCH)

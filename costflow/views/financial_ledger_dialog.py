@@ -380,7 +380,10 @@ class LedgerAnalysisDialog(QDialog):
         if not self.draft.get("complete"):
             text += "\n" + t("ledger.scope_incomplete")
         self.summary.setText(text)
-        self.next_button.setEnabled(self.currency_confirm.isChecked() and not merged.unresolved and not any(line.issues for line in effective))
+        self.next_button.setEnabled(self.currency_confirm.isChecked() and not merged.unresolved
+            and not any(line.issues for line in effective)
+            and (not self.draft.get("candidate_revision") or bool(self.draft.get("complete"))
+                 or bool(self.draft.get("accounting_command"))))
         self.draftChanged.emit(self.current_draft())
 
     def _selected_line(self):
