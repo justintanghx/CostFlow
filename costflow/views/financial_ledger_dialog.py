@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -46,6 +47,15 @@ from costflow.services.financial_ledger import (
     comparison_text,
     merge_ledger_lines,
     prior_line_candidates,
+    recipient_key,
+)
+from costflow.services.financial_ledger_decisions import (
+    CATEGORIES,
+    USER_EXCLUDED,
+    accounting_unavailable,
+    category,
+    decision_comparisons,
+    revalidate_decisions,
 )
 from costflow.services.financial_ledger_import import (
     LEDGER_FIELDS,
@@ -53,6 +63,7 @@ from costflow.services.financial_ledger_import import (
     SheetMapping,
 )
 from costflow.services.i18n import current_language, t
+from costflow.views.financial_ledger_decisions import LedgerDecisionEditor
 
 
 def _bound(dialog, width, height):
@@ -249,6 +260,7 @@ class LedgerTableModel(QAbstractTableModel):
 class LedgerAnalysisDialog(QDialog):
     draftChanged = pyqtSignal(object)
     accountingRequested = pyqtSignal(object)
+    refreshRequested = pyqtSignal()
 
     def __init__(self, draft, parent=None):
         super().__init__(parent)
@@ -259,6 +271,8 @@ class LedgerAnalysisDialog(QDialog):
         self.groups = tuple(FlowGroup(**{**group, "amount": Decimal(group["amount"])})
                             for group in draft.get("groups", ()))
         self.decisions = dict(draft.get("decisions") or {})
+        self.match_decisions = list(draft.get("match_decisions") or [])
+        self._locating = False
         self.prior_links = dict(draft.get("prior_links") or {})
         outer = QVBoxLayout(self)
         self.phase = QLabel(t("ledger." + str(draft.get("phase") or "local")), self)
@@ -271,19 +285,26 @@ class LedgerAnalysisDialog(QDialog):
         self.currency_confirm.setEnabled(not draft.get("accounting_command"))
         self.currency_confirm.toggled.connect(lambda _: self._recalculate())
         outer.addWidget(self.currency_confirm)
+        self.category_filter = QComboBox(self)
+        self.category_filter.addItem(t("ledger.category.all"), "")
+        for key in CATEGORIES:
+            self.category_filter.addItem(t("ledger.category." + key), key)
+        self.category_filter.currentIndexChanged.connect(self._filter_category)
+        outer.addWidget(self.category_filter)
         splitter = QSplitter(self)
         self.left, self.right = QTableView(splitter), QTableView(splitter)
         self.left_model = LedgerTableModel(("source", "ledger_type", "payment_date", "flow_no",
-                                           "payee", "raw_amount", "cost", "comparison", "category",
+                                           "payee", "raw_amount", "cost", "comparison", "difference", "decision", "category",
                                            "category2", "bank_card", "other", "other2"), self)
-        self.right_model = LedgerTableModel(("flow_no", "payee", "flow_amount", "comparison"), self)
+        self.right_model = LedgerTableModel(("flow_no", "payee", "project", "raw_cost_code", "leaf_id", "flow_amount", "comparison"), self)
         for table, model in ((self.left, self.left_model), (self.right, self.right_model)):
             table.setModel(model)
             table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-            table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+            table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
             table.setAlternatingRowColors(True)
             table.horizontalHeader().setStretchLastSection(True)
         self.left.selectionModel().currentRowChanged.connect(self._selection_changed)
+        self.right.clicked.connect(self._right_clicked)
         outer.addWidget(splitter, 1)
         self.details = QLabel(self)
         self.details.setWordWrap(True)
@@ -305,19 +326,53 @@ class LedgerAnalysisDialog(QDialog):
         row.addWidget(confirm_prior)
         choices.addRow(t("ledger.prior"), row)
         outer.addLayout(choices)
+        self.decision_list = QComboBox(self)
+        self.decision_list.activated.connect(lambda _: self._choose_saved_decision())
+        outer.addWidget(self.decision_list)
+        editor_box = QGroupBox(t("ledger.decision_title"), self)
+        editor_box.setCheckable(True)
+        editor_box.setChecked(False)
+        editor_layout = QVBoxLayout(editor_box)
+        self.decision_editor = LedgerDecisionEditor(self)
+        editor_layout.addWidget(self.decision_editor)
+        self.decision_editor.setVisible(False)
+        editor_box.toggled.connect(self.decision_editor.setVisible)
+        self.editor_box = editor_box
+        outer.addWidget(editor_box)
+        self.left.selectionModel().selectionChanged.connect(lambda *_: self._editor_selection())
+        self.right.selectionModel().selectionChanged.connect(lambda *_: self._editor_leaves())
         buttons = QDialogButtonBox(self)
         unique = buttons.addButton(t("ledger.confirm_unique"), QDialogButtonBox.ButtonRole.ActionRole)
         unique.clicked.connect(self._confirm_unique_prior)
         self.next_button = buttons.addButton(t("ledger.next"), QDialogButtonBox.ButtonRole.ActionRole)
-        self.next_button.clicked.connect(lambda: self.accountingRequested.emit(self.current_draft()))
+        self.next_button.clicked.connect(self._request_accounting)
+        self.save_button = buttons.addButton(t("ledger.decision_save"), QDialogButtonBox.ButtonRole.ActionRole)
+        self.save_button.clicked.connect(self._save_private_draft)
+        refresh = buttons.addButton(t("ledger.decision_refresh"), QDialogButtonBox.ButtonRole.ActionRole)
+        refresh.clicked.connect(self.refreshRequested.emit)
         buttons.addButton(t("common.close"), QDialogButtonBox.ButtonRole.RejectRole)
         buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)
         self._recalculate()
         _bound(self, 1320, 740)
 
+    def _editor_ready(self):
+        if self.decision_editor.dirty and not self.draft.get("accounting_command"):
+            QMessageBox.warning(self, t("ledger.title"), t("ledger.decision_unconfirmed"))
+            return False
+        return True
+
+    def _save_private_draft(self):
+        if self._editor_ready():
+            self.draftChanged.emit(self.current_draft())
+
+    def _request_accounting(self):
+        if self._editor_ready():
+            self.accountingRequested.emit(self.current_draft())
+
     def current_draft(self):
-        return {**self.draft, "decisions": dict(self.decisions), "prior_links": dict(self.prior_links),
+        return {**self.draft, "decisions": dict(self.decisions), "match_decisions": list(self.match_decisions),
+                "prior_links": dict(self.prior_links),
                 "currency": "USD", "currency_confirmed": self.currency_confirm.isChecked()}
 
     def _recalculate(self, *, reject_invalid_mapping=False):
@@ -327,10 +382,12 @@ class LedgerAnalysisDialog(QDialog):
             effective = merged.effective if not merged.unresolved else self.lines
             effective_decisions = {self.prior_links.get(key, key) if self.prior_links.get(key) != "new" else key: value
                                    for key, value in self.decisions.items()}
-            self.results = compare_ledger(
-                effective, self.groups, project_id=self.draft["project_id"],
+            if self.draft.get("complete"):
+                self.match_decisions = revalidate_decisions(self.current_draft())
+            self.results = decision_comparisons(
+                self.current_draft(), effective, self.groups,
                 complete=bool(self.draft.get("complete")) and not merged.unresolved,
-                aliases=self.draft.get("aliases"), decisions=effective_decisions,
+                legacy_decisions=effective_decisions, compare=compare_ledger,
             )
         except ValueError as error:
             if reject_invalid_mapping and merged is None:
@@ -345,6 +402,7 @@ class LedgerAnalysisDialog(QDialog):
                                  else t("ledger.comparison_failed") + "\n" + str(error))
             return
         self.by_line = {line_id: result for result in self.results for line_id in result.line_ids}
+        self.by_leaf = {leaf_id: result for result in reversed(self.results) for leaf_id in result.leaf_ids}
         self.by_group = {group_id: result for result in self.results
                          for group_id in (*result.group_ids, *result.candidate_ids)}
         self._display_lines = effective
@@ -352,38 +410,66 @@ class LedgerAnalysisDialog(QDialog):
         for line in effective:
             result = self.by_line.get(line.line_id)
             status = result.status if result else PENDING
-            text = comparison_text(result, language=current_language()) if result else t("ledger.authority_required")
+            text = t("ledger.category.user_excluded") if status == USER_EXCLUDED else comparison_text(result, language=current_language()) if result else t("ledger.authority_required")
             try:
                 cost = f"{line.cost:,.2f}"
             except ValueError:
                 cost = ""
-            tooltip = f"{line.sheet} / {line.row_number}\n{text}"
+            decision = next((d for d in self.match_decisions if line.line_id in d["line_ids"]), None)
+            state = t("ledger.decision_" + ("review" if decision and decision.get("status") == "needs_review" else "confirmed" if decision else "automatic"))
+            if not decision and line.line_id in effective_decisions:
+                state = t("ledger.decision_legacy")
+            tooltip = f"{line.sheet} / {line.row_number}\n{text}\n{state}"
+            if result:
+                reason_key = result.reason if (result.reason or "").startswith("ledger.") else "ledger.reason." + (result.reason or "")
+                tooltip += "\n" + t("ledger.decision_reason") + ": " + (t(reason_key) if result.reason else text)
             if result and result.flow_amount is not None:
-                tooltip += f"\n{t('ledger.field.cost')}: {result.ledger_amount:,.2f}; {t('ledger.field.flow_amount')}: {result.flow_amount:,.2f}"
+                tooltip += f"\n{t('ledger.field.cost')}: {result.ledger_amount:,.2f}; {t('ledger.field.flow_amount')}: {result.flow_amount:,.2f}; {t('ledger.field.difference')}: {result.difference:,.2f}"
             output.append({**asdict(line), "source": f"{line.sheet} / {line.row_number}", "cost": cost,
-                           "comparison": text, "status": status, "tooltip": tooltip,
+                           "comparison": t("ledger.category." + category(status)) + " · " + text, "status": status, "tooltip": tooltip,
+                           "difference": str(result.difference) if result and result.difference is not None else "", "decision": state,
                            "bank_card": ("•••• " + line.bank_card[-4:]) if line.bank_card else ""})
         self.left_model.replace_rows(output)
-        self.right_model.replace_rows([
-            {"flow_no": group.flow_no, "payee": group.payee, "flow_amount": f"{group.amount:,.2f}",
-             "comparison": comparison_text(self.by_group[group.group_id], language=current_language())
-             if group.group_id in self.by_group else "",
-             "status": self.by_group[group.group_id].status if group.group_id in self.by_group else "",
-             "tooltip": group.project_name}
-            for group in self.groups if group.project_id == self.draft["project_id"]
-        ])
+        candidate_rows = {r["row_id"]: r for r in self.draft.get("candidate_rows", [])}
+        right_rows = []
+        for group in self.groups:
+            for leaf_id in group.leaf_ids:
+                result = self.by_leaf.get(leaf_id) or self.by_group.get(group.group_id)
+                status = result.status if result else ""
+                right_rows.append({"flow_no": group.flow_no, "payee": group.payee,
+                    "project": group.project_name or group.project_id, "leaf_id": leaf_id, "group_id": group.group_id,
+                    "raw_cost_code": candidate_rows.get(leaf_id, {}).get("recognized_cost_code", ""),
+                    "flow_amount": str(candidate_rows[leaf_id]["split_amount"]) if leaf_id in candidate_rows else str(group.amount),
+                    "comparison": t("ledger.category." + category(status)) if status else "",
+                    "status": status, "tooltip": (group.project_name or group.project_id) + "\n" + leaf_id})
+        self.right_model.replace_rows(right_rows)
+        self.decision_list.clear()
+        self.decision_list.addItem(t("ledger.decision_history") + f" ({len(self.draft.get('decision_history', []))})", "")
+        for decision in self.match_decisions:
+            self.decision_list.addItem(
+                ", ".join(decision["line_ids"]) + " · " + t("ledger.decision_" + (
+                    "review" if decision.get("status") != "confirmed" else "confirmed")), decision["decision_id"])
+        for number, decision in enumerate(self.draft.get("decision_history", [])):
+            self.decision_list.addItem(t("ledger.decision_history") + f" #{number + 1} · " + decision.get("action", ""),
+                                       f"history:{number}")
         counts = Counter(result.status for result in self.results)
         text = t("ledger.summary").format(lines=len(effective), new=sum(counts[key] for key in NEW_COST_STATUSES),
                                           different=counts[MISMATCH], pending=counts[PENDING])
+        text += "\n" + " · ".join(t("ledger.category." + key) + ": " + str(sum(count for status, count in counts.items() if category(status) == key)) for key in CATEGORIES)
         if merged.unresolved:
             text += "\n" + t("ledger.prior_pending").format(count=len(merged.unresolved))
         if not self.draft.get("complete"):
             text += "\n" + t("ledger.scope_incomplete")
+        if accounting_unavailable(self.current_draft()):
+            text += "\n" + t("ledger.decision_accounting_unavailable")
         self.summary.setText(text)
         self.next_button.setEnabled(self.currency_confirm.isChecked() and not merged.unresolved
             and not any(line.issues for line in effective)
+            and not accounting_unavailable(self.current_draft())
             and (not self.draft.get("candidate_revision") or bool(self.draft.get("complete"))
                  or bool(self.draft.get("accounting_command"))))
+        self.editor_box.setEnabled(not self.draft.get("accounting_command"))
+        self._filter_category()
         self.draftChanged.emit(self.current_draft())
 
     def _selected_line(self):
@@ -391,6 +477,8 @@ class LedgerAnalysisDialog(QDialog):
         return self._display_lines[index.row()] if index.isValid() else None
 
     def _selection_changed(self, current, _previous):
+        if self._locating:
+            return
         self.candidates.clear()
         self.prior.clear()
         if not current.isValid():
@@ -398,11 +486,15 @@ class LedgerAnalysisDialog(QDialog):
         line = self._display_lines[current.row()]
         self.details.setText(self.left_model.rows[current.row()]["tooltip"])
         result = self.by_line.get(line.line_id)
+        decision = next((d for d in self.match_decisions if line.line_id in d["line_ids"]), None)
+        if decision:
+            self.select_decision(decision["decision_id"])
+            return
         selected_groups = (*result.group_ids, *result.candidate_ids) if result else ()
         self.right.selectionModel().clearSelection()
         first_right = None
-        for index, group in enumerate(group for group in self.groups if group.project_id == self.draft["project_id"]):
-            if group.group_id in selected_groups:
+        for index, row in enumerate(self.right_model.rows):
+            if (row["leaf_id"] in result.leaf_ids if result and result.leaf_ids else row["group_id"] in selected_groups):
                 model_index = self.right_model.index(index, 0)
                 self.right.selectionModel().select(
                     model_index, QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
@@ -412,7 +504,7 @@ class LedgerAnalysisDialog(QDialog):
         if first_right is not None:
             self.right.scrollTo(first_right)
         self.candidates.addItem(t("ledger.choose_candidate"), "")
-        if line.is_ramp:
+        if result:
             candidate_ids = result.candidate_ids or result.group_ids if result else ()
             for group in self.groups:
                 if group.group_id in candidate_ids:
@@ -421,22 +513,128 @@ class LedgerAnalysisDialog(QDialog):
                         group.group_id,
                     )
             self.candidates.addItem(t("ledger.no_match"), "no_match")
-        self.candidates.setEnabled(line.is_ramp)
-        self.confirm_match.setEnabled(line.is_ramp)
+        self.confirm_match.setText(t("ledger.legacy_confirm") if line.is_ramp and not self.match_decisions else t("ledger.confirm_match"))
+        self.candidates.setEnabled(bool(self.draft.get("candidate_proof_version")))
+        self.confirm_match.setEnabled(bool(self.draft.get("candidate_proof_version")))
         self.prior.addItem(t("ledger.choose_candidate"), "")
         self.prior.addItem(t("ledger.new_payment"), "new")
         for old in self.previous:
             self.prior.addItem(f"{old.sheet}/{old.row_number} · {old.payment_date} · {old.payee} · {old.raw_amount}", old.line_id)
 
     def _confirm_match(self):
-        if self._pending_submission():
+        if self._pending_submission() or not self._editor_ready():
             return
-        line = self._selected_line()
+        if not self.draft.get("complete"):
+            QMessageBox.warning(self, t("ledger.title"), t("ledger.decision_wait"))
+            return
         selected = self.candidates.currentData()
-        if line is not None and line.is_ramp and selected:
+        line = self._selected_line()
+        if (selected and line and line.is_ramp and not self.match_decisions
+                and len(self.decision_editor.selected_lines()) == 1):
+            if selected != "no_match":
+                group = next((g for g in self.groups if g.group_id == selected), None)
+                if group is None:
+                    return
+                aliases = self.draft.get("aliases")
+                left = recipient_key(line.payee, line.vendor_id, aliases)
+                right = recipient_key(group.payee, group.vendor_id, aliases)
+                if left.startswith("vendor:") and right.startswith("vendor:") and left != right:
+                    QMessageBox.warning(self, t("ledger.title"), t("ledger.decision_recipient_confirmation"))
+                    return
             incoming_id = next((key for key, value in self.prior_links.items() if value == line.line_id), line.line_id)
             self.decisions[incoming_id] = selected
             self._recalculate()
+            return
+        if selected == "no_match":
+            self.decision_editor.basis.setCurrentIndex(self.decision_editor.basis.findData("ledger"))
+            self.decision_editor.apply("no_match")
+        elif selected:
+            self.right.selectionModel().clearSelection()
+            for index, row in enumerate(self.right_model.rows):
+                if row["group_id"] == selected:
+                    self.right.selectionModel().select(self.right_model.index(index, 0),
+                        QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
+            self.editor_box.setChecked(True)
+            self.decision_editor.apply("confirm")
+
+    def _filter_category(self):
+        if not hasattr(self, "left_model"):
+            return
+        selected = self.category_filter.currentData()
+        self.left.selectionModel().clearSelection()
+        self.right.selectionModel().clearSelection()
+        for table, model in ((self.left, self.left_model), (self.right, self.right_model)):
+            for index, row in enumerate(model.rows):
+                table.setRowHidden(index, bool(selected and category(row.get("status")) != selected))
+
+    def _editor_selection(self):
+        if not self._locating:
+            self.decision_editor.load_selection()
+
+    def _editor_leaves(self):
+        if not self._locating:
+            self.decision_editor.load_leaves()
+
+    def _choose_saved_decision(self):
+        identity = self.decision_list.currentData()
+        if identity and identity.startswith("history:"):
+            decision = self.draft["decision_history"][int(identity.split(":")[1])]
+            QMessageBox.information(self, t("ledger.decision_history"), self._decision_detail(decision))
+        else:
+            self.select_decision(identity)
+
+    @staticmethod
+    def _decision_detail(decision):
+        action = t("ledger.decision_" + decision.get("action", "confirm"))
+        basis = t("ledger.decision_" + decision.get("cost_basis", "ledger"))
+        return (f"{action} · {basis} · {decision.get('cost_amount', '')}\n"
+                + ", ".join(decision.get("line_ids", [])) + "\n"
+                + ", ".join(decision.get("leaf_ids", [])) + "\n"
+                + "\n".join(str(a["leaf_id"]) + ": " + str(a["amount"]) for a in decision.get("allocations", []))
+                + "\n" + t(decision.get("review_reason") or "ledger.decision_private"))
+
+    def select_decision(self, identity):
+        decision = next((d for d in self.match_decisions if d["decision_id"] == identity), None)
+        if not decision:
+            return
+        self.category_filter.setCurrentIndex(0)
+        self._locating = True
+        try:
+            for table, model, field, ids in ((self.left, self.left_model, "line_id", decision["line_ids"]),
+                    (self.right, self.right_model, "leaf_id", decision.get("leaf_ids", []))):
+                table.selectionModel().clearSelection()
+                for index, row in enumerate(model.rows):
+                    if row[field] in ids:
+                        table.selectionModel().select(model.index(index, 0),
+                            QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
+                        table.scrollTo(model.index(index, 0))
+        finally:
+            self._locating = False
+        self.editor_box.setChecked(True)
+        self.decision_editor.load_selection()
+        self.details.setText(self._decision_detail(decision))
+
+    def _right_clicked(self, index):
+        if self._locating:
+            return
+        row = self.right_model.rows[index.row()]
+        result = self.by_leaf.get(row["leaf_id"]) or self.by_group.get(row["group_id"])
+        if not result or not result.line_ids:
+            self.details.setText(row["tooltip"] + "\n" + t("ledger.category." + category(result.status) if result else "ledger.category.payment_not_found")
+                + (f"\n{t('ledger.field.cost')}: {result.ledger_amount}; {t('ledger.field.flow_amount')}: {result.flow_amount}; {t('ledger.field.difference')}: {result.difference}" if result else ""))
+            return
+        self._locating = True
+        try:
+            self.left.selectionModel().clearSelection()
+            for number, line in enumerate(self._display_lines):
+                if line.line_id in result.line_ids:
+                    self.left.selectionModel().select(self.left_model.index(number, 0),
+                        QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
+                    self.left.scrollTo(self.left_model.index(number, 0))
+                    self.details.setText(self.left_model.rows[number]["tooltip"])
+        finally:
+            self._locating = False
+        self.decision_editor.load_selection()
 
     def _confirm_prior(self):
         if self._pending_submission():

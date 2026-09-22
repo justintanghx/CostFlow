@@ -48,11 +48,9 @@ class FinancialLedgerMixin:
         verify_candidates(value, request, org_id=identity[0], user_id=identity[1], project_id=identity[2])
         if cancelled():
             raise InterruptedError("ledger analysis cancelled")
-        changed = draft.get("candidate_revision") != value["candidate_revision"]
-        return {**draft, "groups": value["groups"], "aliases": value["aliases"],
-                "complete": True, "rule_version": RULE_VERSION, "flow_content_hash": value["flow_content_hash"],
-                "candidate_revision": value["candidate_revision"], "candidate_scope": value["scope"],
-                "decisions": {} if changed else draft.get("decisions", {})}
+        from costflow.services.financial_ledger_decisions import refresh_candidates
+
+        return refresh_candidates(draft, value, permission_revision=identity[5])
 
     def _v2_financial_ledger_client(self):
         from costflow.services.business_api_client import build_business_api_client_from_cloud
@@ -234,6 +232,7 @@ class FinancialLedgerMixin:
             previous.close()
         dialog = LedgerAnalysisDialog(draft, self)
         dialog.draftChanged.connect(lambda value: self._v2_save_ledger_draft(identity, value))
+        dialog.refreshRequested.connect(self._v2_reopen_financial_ledger)
         dialog.accountingRequested.connect(lambda value: self._v2_account_financial_ledger(identity, value))
         self._v2_financial_ledger_dialog = dialog
         dialog.show()
@@ -286,6 +285,11 @@ class FinancialLedgerMixin:
         if draft.get("currency") != "USD" or draft.get("currency_confirmed") is not True:
             QMessageBox.warning(self, t("ledger.title"), t("ledger.confirm_usd"))
             return
+        from costflow.services.financial_ledger_decisions import accounting_unavailable
+
+        if accounting_unavailable(draft):
+            QMessageBox.warning(self, t("ledger.title"), t("ledger.decision_accounting_unavailable"))
+            return
         client = self._v2_financial_ledger_client()
         previous_command = draft.get("accounting_command")
         if previous_command:
@@ -328,7 +332,11 @@ class FinancialLedgerMixin:
                      "previous_lines": preview.get("previous_lines", []),
                      "base_ledger_revision": preview["revision"],
                      "flow_content_hash": preview["flow_content_hash"],
-                     "decisions": {} if changed else draft.get("decisions", {})}
+                     "decisions": draft.get("decisions", {})}
+            if changed and draft.get("decisions"):
+                from costflow.services.financial_ledger_decisions import retire_legacy_decisions
+
+                fresh.update(retire_legacy_decisions(draft))
             self._v2_ledger_local_loaded(identity, fresh)
             SourceImportPreviewDialog.warning(self, t("ledger.title"), text)
             return

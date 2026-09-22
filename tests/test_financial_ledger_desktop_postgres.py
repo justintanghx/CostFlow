@@ -26,7 +26,7 @@ postgres_dsn = _postgres_dsn
 
 @pytest.mark.parametrize("postgres_dsn", ["086"], indirect=True)
 @pytest.mark.parametrize("target_scale", [False, True], ids=["empty-project", "40000-438-projects"])
-def test_file_mapping_private_reopen_then_accounting_reaches_postgres(qtbot, main_window, postgres_dsn, tmp_path, monkeypatch, target_scale, record_property):
+def test_file_mapping_private_reopen_then_accounting_reaches_postgres(qtbot, main_window, postgres_dsn, tmp_path, monkeypatch, target_scale, record_property, private_workflow=False):
     path = tmp_path / "payments.xlsx"
     book = Workbook()
     sheet = book.active
@@ -216,7 +216,8 @@ def test_file_mapping_private_reopen_then_accounting_reaches_postgres(qtbot, mai
             expected = http.portal.call(expected_candidates)
             assert {row["row_id"]: row["split_amount"] for row in received["rows"]} == expected
             assert len(expected) == 1003 and len(dialog.groups) == 1003
-            assert dialog.right_model.rowCount() == 1000
+            assert dialog.right_model.rowCount() == 1003
+            assert sum(r["project"] == "Scale Project 000" for r in dialog.right_model.rows) == 1000
             assert {row["recognized_project_id"] for row in received["rows"]} == {"project-1", "scale-001"}
             by_number = {line.flow_no: dialog.by_line[line.line_id] for line in dialog.lines if line.flow_no}
             assert by_number["FLOW-001"].status == MATCHED and by_number["FLOW-001"].ledger_amount == Decimal("80")
@@ -231,7 +232,16 @@ def test_file_mapping_private_reopen_then_accounting_reaches_postgres(qtbot, mai
             record_property("candidate_scale", "40000 source rows; 438 financial projects; 1000 local + 3 authorized foreign leaves")
             record_property("candidate_revision", received["candidate_revision"])
             record_property("candidate_scope", str(received["read_scope"]))
+            _exercise_private_controls(qtbot, window, store, user, warnings, True)
+            assert http.portal.call(read_only_state) == before
             dialog.close()
+            qtbot.waitUntil(lambda: window._v2_financial_ledger_worker is None, timeout=5000)
+            return
+        if private_workflow:
+            _exercise_private_controls(qtbot, window, store, user, warnings, False)
+            assert http.portal.call(database_state)[:2] == (0, 0)
+            assert all(url.endswith("/financial-ledgers/candidates") for _, url in requests)
+            assert path.read_bytes() == original_file and not repaints
             qtbot.waitUntil(lambda: window._v2_financial_ledger_worker is None, timeout=5000)
             return
         dialog.next_button.click()
@@ -247,3 +257,59 @@ def test_file_mapping_private_reopen_then_accounting_reaches_postgres(qtbot, mai
         assert "accounting_command" not in saved and path.read_bytes() == original_file
         dialog.close()
         qtbot.waitUntil(lambda: window._v2_financial_ledger_worker is None, timeout=5000)
+
+
+
+def _exercise_private_controls(qtbot, window, store, user, warnings, target_scale):
+    from PyQt6.QtCore import QItemSelectionModel
+
+    from costflow.services.financial_ledger_decisions import USER_EXCLUDED
+    dialog = window._v2_financial_ledger_dialog
+    original_raw = [v["raw_amount"] for v in dialog.draft["lines"]]
+    dialog.editor_box.setChecked(True)
+    dialog.left.setCurrentIndex(dialog.left_model.index(0, 0))
+    dialog.left.selectionModel().select(dialog.left_model.index(1, 0),
+        QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
+    editor = dialog.decision_editor
+    editor.basis.setCurrentIndex(editor.basis.findData("ledger"))
+    selected = editor.selected_leaves()
+    editor.buttons["confirm" if target_scale else "no_match"].click()
+    assert not warnings
+    assert len(dialog.match_decisions) == 1 and not dialog.next_button.isEnabled()
+    original = dialog.match_decisions[0]
+    assert original["status"] == "confirmed" and original["cost_amount"] == "80.00"
+    dialog.save_button.click()
+    saved = store.load(org_id="local", user_id=user.user_id, project_id="project-1")
+    assert saved["match_decisions"] == [original]
+    dialog.close()
+    window._v2_top_toolbar.btn_ledger_reopen.click()
+    qtbot.waitUntil(lambda: window._v2_financial_ledger_dialog is not dialog or bool(warnings), timeout=10000)
+    assert not warnings
+    reopened = window._v2_financial_ledger_dialog
+    assert reopened.match_decisions == [original]
+    reopened.select_decision(original["decision_id"])
+    reopened.decision_editor.buttons["exclude"].click()
+    assert next(r for r in reopened.results if r.line_ids == tuple(original["line_ids"])).status == USER_EXCLUDED
+    reopened.decision_editor.buttons["unlink"].click()
+    assert next(r for r in reopened.results if set(r.line_ids) == set(original["line_ids"])).status == "pending_confirmation"
+    reopened.decision_editor.basis.setCurrentIndex(reopened.decision_editor.basis.findData("ledger"))
+    for index, row in enumerate(reopened.right_model.rows):
+        if row["leaf_id"] in selected:
+            reopened.right.selectionModel().select(reopened.right_model.index(index, 0),
+                QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
+    reopened.decision_editor.buttons["confirm" if target_scale else "no_match"].click()
+    assert not warnings and reopened.match_decisions[0]["status"] == "confirmed"
+    assert len(reopened.current_draft()["decision_history"]) == 3
+    reopened.save_button.click()
+    stored = store.load(org_id="local", user_id=user.user_id, project_id="project-1")
+    assert [v["raw_amount"] for v in stored["lines"]] == original_raw
+    assert [Decimal(v) for v in original_raw[:2]] == [Decimal("-100"), Decimal("20")]
+    assert stored["match_decisions"][0]["cost_amount"] == "80.00"
+    assert not reopened.next_button.isEnabled()
+    reopened.close()
+
+
+@pytest.mark.parametrize("postgres_dsn", ["086"], indirect=True)
+def test_real_file_entry_private_decisions_close_reopen_without_accounting(qtbot, main_window, postgres_dsn, tmp_path, monkeypatch, record_property):
+    test_file_mapping_private_reopen_then_accounting_reaches_postgres(
+        qtbot, main_window, postgres_dsn, tmp_path, monkeypatch, False, record_property, private_workflow=True)

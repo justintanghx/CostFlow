@@ -516,3 +516,76 @@ def test_unrelated_failed_source_cannot_publish_a_new_supplier_alias(postgres_ds
         finally:
             await repository._pool.close()
     _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["086"], indirect=True)
+def test_private_decisions_revalidate_real_independent_candidate_generations(postgres_dsn):
+    from copy import deepcopy
+    from decimal import Decimal
+
+    from costflow.services.financial_ledger_candidates import verify_candidates
+    from costflow.services.financial_ledger_decisions import make_decision, refresh_candidates
+    async def scenario():
+        repository, app, headers, request, row, first, import_rows = await _start(postgres_dsn)
+        try:
+            other = {**row, "record_key": "payment:other", "request_no": "OTHER", "amount": "20", "flow_split_amount": "20"}
+            second = await import_rows([row, other], first.revision)
+            jobs = await repository.run_queued_compute_jobs(max_jobs=10)
+            assert not jobs.failed
+            other_id, absent_id = uuid.uuid4().hex, uuid.uuid4().hex
+            request["lines"].extend([asdict(PaymentLine(other_id, "Payments", 3, "-20", flow_no="OTHER", payee="Acme")),
+                                     asdict(PaymentLine(absent_id, "Payments", 4, "-8", flow_no="ABSENT", payee="Acme"))])
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as first_client, \
+                    httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as peer:
+                async def read_pair():
+                    before = await _business_hashes(repository, (*_TABLES, "business_compute_jobs"))
+                    a = await first_client.post("/financial-ledgers/candidates", headers=headers, json=request)
+                    b = await peer.post("/financial-ledgers/candidates", headers={**headers, "X-CostFlow-Actor-Session-Id": "independent-peer"}, json=request)
+                    assert a.status_code == b.status_code == 200, (a.text, b.text)
+                    assert a.json() == b.json()
+                    verify_candidates(a.json(), request, org_id="local", user_id="ledger-owner", project_id="project-1")
+                    assert await _business_hashes(repository, (*_TABLES, "business_compute_jobs")) == before
+                    return a.json()
+                initial = await read_pair()
+                draft = refresh_candidates({**request, "previous_lines": []}, initial)
+                choices = []
+                for line in request["lines"][:2]:
+                    leaf = next(r for r in initial["rows"] if r["request_no"] == line["flow_no"])
+                    choices.append(make_decision(draft, line_ids=[line["line_id"]], leaf_ids=[leaf["row_id"]],
+                        allocations=[{"leaf_id": leaf["row_id"], "project_id": "project-1", "amount": str(-Decimal(line["raw_amount"]))}]))
+                choices.append(make_decision(draft, line_ids=[absent_id], action="no_match"))
+                draft["match_decisions"] = choices
+                third = await import_rows([row, {**other, "amount": "25", "flow_split_amount": "25"}], second.revision)
+                jobs = await repository.run_queued_compute_jobs(max_jobs=10)
+                assert not jobs.failed
+                next_value = await read_pair()
+                assert next_value["candidate_revision"] != initial["candidate_revision"]
+                refreshed = refresh_candidates(draft, next_value)
+                assert [d["status"] for d in refreshed["match_decisions"]] == ["confirmed", "needs_review", "confirmed"], refreshed["match_decisions"]
+                # A newly added competitor changes uniqueness; a formerly absent
+                # flow also invalidates the no-match decision without erasing it.
+                competitor = {**row, "record_key": "payment:competitor"}
+                absent = {**row, "record_key": "payment:absent", "request_no": "ABSENT", "amount": "8", "flow_split_amount": "8"}
+                await import_rows([row, {**other, "amount": "25", "flow_split_amount": "25"}, competitor, absent], third.revision)
+                jobs = await repository.run_queued_compute_jobs(max_jobs=10)
+                assert not jobs.failed
+                final = refresh_candidates(refreshed, await read_pair())
+                assert all(d["status"] == "needs_review" for d in final["match_decisions"])
+                assert final["match_decisions"][0]["allocations"] == choices[0]["allocations"]
+                # Private decisions must not silently enter the old preview or
+                # mutation endpoint, even if a caller bypasses the Qt guard.
+                clean = await first_client.post("/financial-ledgers/preview", headers=headers, json=request)
+                assert clean.status_code == 200, clean.text
+                before = await _business_hashes(repository, (*_TABLES, "business_compute_jobs"))
+                for field in ("match_decisions", "decisions"):
+                    payload = {**request, field: choices if field == "match_decisions" else {"private": choices[0]}}
+                    rejected = await first_client.post("/financial-ledgers/preview", headers=headers, json=payload)
+                    assert rejected.status_code == 409 and rejected.json()["code"] == "ledger_decisions_not_supported", rejected.text
+                command = _command(clean.json())
+                command["payload"]["match_decisions"] = deepcopy(choices)
+                rejected = await first_client.post("/financial-ledgers/commit", headers={**headers, "Idempotency-Key": command["client_mutation_id"]}, json=command)
+                assert rejected.status_code == 409 and rejected.json()["code"] == "ledger_decisions_not_supported", rejected.text
+                assert await _business_hashes(repository, (*_TABLES, "business_compute_jobs")) == before
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())

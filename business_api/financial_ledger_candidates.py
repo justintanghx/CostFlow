@@ -121,12 +121,18 @@ async def read_candidate_inputs(cur, request, user):
 
         empty_proofs = await _build_with_transaction_reader(cur, lambda fetchall:
             proven_empty_sources(fetchall, org_id=user.org_id, source_records=tuple(sorted(empty_records))))
+    await cur.execute("select revision,ledger_lines from business_financial_ledgers where org_id=%s and project_id=%s",
+                      (user.org_id, project))
+    ledger = dict(await cur.fetchone() or {})
     return rows, vendors, {
         "schema": "ledger_candidates.v1", "rule_version": RULE_VERSION, "complete": True,
         "scope": {"org_id": user.org_id, "user_id": user.user_id,
-                  "project_id": project, "visible_project_ids": list(visible), "allow_unassigned": unrestricted},
+                  "project_id": project, "visible_project_ids": list(visible), "allow_unassigned": unrestricted, "role": user.role},
         "request_hash": candidate_hash(candidate_request(request)),
         "input_hash": candidate_hash({"sources": versions, "empty_proofs": [empty_proofs[key] for key in sorted(empty_proofs)]}),
+        "source_versions": versions,
+        "ledger_revision": int(ledger.get("revision") or 0),
+        "ledger_line_revisions": {line["line_id"]: candidate_hash(line) for line in ledger.get("ledger_lines", [])},
         "read_scope": {"project_id": project, "requested_flow_numbers": list(numbers),
                        "requested_ramp_amounts": [str(value) for value in amounts],
                        "returned_leaf_count": len(rows), "source_record_count": len(records),

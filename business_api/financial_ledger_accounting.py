@@ -467,7 +467,7 @@ async def _load_flow_comparison_inputs(cur, *, org_id, scope=None, candidate_sco
                 and ramp_leaf.recognized_project_id=leaf.recognized_project_id)=any(%s::numeric[])))"""
         params = (list(visible), project, list(numbers), project, list(amounts))
         # Expose a protection bit, never identities of unauthorized siblings.
-        extra = """,source.amount as source_amount,source.source_batch_id,
+        extra = """,source.amount as source_amount,source.source_batch_id,leaf.recognized_cost_code,
             exists(select 1 from business_flow_projection_leaf_rows sibling
             where sibling.org_id=leaf.org_id and sibling.is_leaf and sibling.source_key=leaf.source_key
               and sibling.record_key=leaf.record_key
@@ -614,9 +614,18 @@ def accounting_amounts(changes, context, lines):
     }.items()}
 
 
+def _reject_private_decisions(request):
+    legacy = request.get("decisions") or {}
+    if request.get("match_decisions") or not isinstance(legacy, dict) or any(
+            not isinstance(value, str) for value in legacy.values()):
+        raise MutationRejected(409, "ledger_decisions_not_supported",
+            "Versioned private decisions cannot be accounted by this server; P7-c is required")
+
+
 async def prepare_accounting(cur, request, user: UserContext, *, committing=False):
     from .currency import BASE_CURRENCY
 
+    _reject_private_decisions(request)
     if request.get("currency") != BASE_CURRENCY or request.get("currency_confirmed") is not True:
         raise MutationRejected(400, "ledger_currency_required", "Confirm that every ledger amount is USD; other currencies are unsupported")
     if request.get("rule_version") != RULE_VERSION:
@@ -631,6 +640,7 @@ async def prepare_repository_accounting(repository, request, user):
     """Release the read transaction before the bounded pure calculation."""
     from .currency import BASE_CURRENCY
 
+    _reject_private_decisions(request)
     if request.get("currency") != BASE_CURRENCY or request.get("currency_confirmed") is not True:
         raise MutationRejected(400, "ledger_currency_required", "Confirm that every ledger amount is USD; other currencies are unsupported")
     if request.get("rule_version") != RULE_VERSION:

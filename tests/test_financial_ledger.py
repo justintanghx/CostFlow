@@ -341,3 +341,267 @@ def test_full_import_reordering_retains_confirmed_identity_and_reports_only_own_
     with pytest.raises(ValueError, match="same prior payment"):
         merge_ledger_lines([_line("a"), _line("b")], old, mode="complete",
                            links={"a": "old-1", "b": "old-1"})
+
+
+def _decision_draft(rows=None, lines=None):
+    """A verified complete candidate response, using the production DTO shape."""
+    from dataclasses import asdict
+
+    from costflow.services.financial_ledger import RULE_VERSION, ledger_group_content_hash
+    from costflow.services.financial_ledger_candidates import (
+        candidate_hash,
+        candidate_request,
+        verify_candidates,
+    )
+    from costflow.services.financial_ledger_decisions import refresh_candidates
+    rows = [_leaf("one")] if rows is None else rows
+    rows = [{"output_revision": 1, "vendor_revision": 1, "flag_revision": 0, **row} for row in rows]
+    lines = [_line("payment")] if lines is None else lines
+    draft = {"mode": "complete", "project_id": "p1", "lines": [asdict(line) for line in lines],
+             "previous_lines": [], "currency": "USD", "currency_confirmed": True}
+    groups = group_flow_leaves(rows)
+    result = {"schema": "ledger_candidates.v1", "rule_version": RULE_VERSION, "complete": True,
+        "scope": {"org_id": "local", "user_id": "user", "project_id": "p1", "visible_project_ids": ["p1", "p2"], "role": "editor"},
+        "rows": rows, "groups": [{**asdict(g), "amount": str(g.amount)} for g in groups], "aliases": {},
+        "read_scope": {"returned_leaf_count": len(rows)}, "content_hash": candidate_hash(rows),
+        "request_hash": candidate_hash(candidate_request(draft)), "flow_content_hash": ledger_group_content_hash(groups),
+        "source_versions": [{"source_key": source, "record_key": record, "revision": 1, "input_binding": "1/test"}
+                            for source, record in sorted({(r["source_key"], r["record_key"]) for r in rows})],
+        "ledger_revision": 0, "ledger_line_revisions": {}}
+    result["candidate_revision"] = candidate_hash(result)
+    verify_candidates(result, draft, org_id="local", user_id="user", project_id="p1")
+    return refresh_candidates(draft, result)
+
+
+def _confirm(draft, **kwargs):
+    from costflow.services.financial_ledger_decisions import make_decision
+    return make_decision(draft, line_ids=["payment"], leaf_ids=["one"], cost_basis="ledger",
+        allocations=[{"leaf_id": "one", "project_id": "p1", "amount": "100.00"}], **kwargs)
+
+
+def test_versioned_decision_retains_unrelated_changes_and_copy_forward_metadata():
+    from copy import deepcopy
+
+    from costflow.services.financial_ledger_decisions import revalidate_decisions
+    draft = _decision_draft([_leaf("one"), _leaf("unrelated", number="OTHER", record="other")])
+    decision = _confirm(draft)
+    changed = deepcopy(draft)
+    changed["match_decisions"] = [decision]
+    changed["candidate_revision"] = "next-generation"
+    changed["candidate_ledger_revision"] = 17
+    changed["candidate_ledger_lines"]["unrelated-payment"] = "new"
+    changed["candidate_rows"][0]["vendor_revision"] = 50
+    changed["candidate_rows"][1]["split_amount"] = "333"
+    changed["candidate_source_versions"][0 if changed["candidate_source_versions"][0]["record_key"] == "other" else 1]["revision"] = 7
+    result = revalidate_decisions(changed)[0]
+    assert result["status"] == "confirmed"
+    assert result["candidate_revision"] == decision["candidate_revision"]
+    assert result["validated_candidate_revision"] == "next-generation"
+    assert result["expected_ledger_revision"] == 0 and result["validated_ledger_revision"] == 17
+    assert result["expected_leaf_revisions"] == decision["expected_leaf_revisions"]
+
+
+@pytest.mark.parametrize("change", ["amount", "flag", "leaf_version", "source_version", "alias", "role", "permissions", "permission_revision", "payment", "ledger_line", "deleted", "competitor"])
+def test_versioned_decision_invalidates_relevant_proof_and_keeps_original(change):
+    from copy import deepcopy
+
+    from costflow.services.financial_ledger_decisions import revalidate_decisions
+    draft = _decision_draft()
+    old = _confirm(draft)
+    changed = deepcopy(draft)
+    if change == "amount":
+        changed["candidate_rows"][0]["split_amount"] = "99"
+    if change == "flag":
+        changed["candidate_rows"][0]["include_in_dynamic"] = "no"
+    if change == "leaf_version":
+        changed["candidate_rows"][0]["output_revision"] = 2
+    if change == "source_version":
+        changed["candidate_source_versions"][0]["revision"] = 2
+    if change == "alias":
+        changed["aliases"]["abc"] = "new-vendor"
+    if change == "role":
+        changed["candidate_scope"]["role"] = "viewer"
+    if change == "permissions":
+        changed["candidate_scope"]["visible_project_ids"] = ["p1"]
+    if change == "permission_revision":
+        changed["candidate_permission_revision"] = "new"
+    if change == "payment":
+        changed["lines"][0]["raw_amount"] = "-90"
+    if change == "ledger_line":
+        changed["candidate_ledger_lines"]["payment"] = "new-version"
+    if change == "deleted":
+        changed = _decision_draft([])
+    if change == "competitor":
+        changed = _decision_draft([_leaf("one"), _leaf("new", source="other", record="other")])
+    changed["match_decisions"] = [old]
+    value = revalidate_decisions(changed)[0]
+    assert value["status"] == "needs_review"
+    assert value["leaf_ids"] == old["leaf_ids"] and value["allocations"] == old["allocations"]
+    assert value["candidate_revision"] == old["candidate_revision"]
+    # Changes cannot self-confirm later, even if they happen to revert.
+    draft["match_decisions"] = [value]
+    assert revalidate_decisions(draft)[0]["status"] == "needs_review"
+
+
+def test_no_match_proof_includes_new_candidates_and_ramp_duplicates():
+    from costflow.services.financial_ledger_decisions import make_decision, revalidate_decisions
+    for kind, number, source in (("Bank", "001", "speed_lark"), ("Ramp", "", "ramp")):
+        lines = [_line("payment", kind=kind, number=number)]
+        draft = _decision_draft([], lines)
+        decision = make_decision(draft, line_ids=["payment"], action="no_match")
+        fresh = _decision_draft([_leaf("a", number=number, source=source),
+                                 _leaf("b", number=number, source=source, record="second")], lines)
+        fresh["match_decisions"] = [decision]
+        assert revalidate_decisions(fresh)[0]["status"] == "needs_review"
+        assert len(fresh["candidate_rows"]) == 2
+
+
+def test_decision_allocations_are_exact_local_and_preserve_signed_payments():
+    from copy import deepcopy
+
+    from costflow.services.financial_ledger_decisions import make_decision
+    rows = [_leaf("one", amount="30"), _leaf("two", amount="50", record="second")]
+    draft = _decision_draft(rows, [_line("payment", amount="-100"), _line("refund", amount="20")])
+    before = deepcopy(draft)
+    allocations = [{"leaf_id": leaf, "project_id": "p1", "amount": amount} for leaf, amount in (("one", "33.33"), ("two", "46.67"))]
+    decision = make_decision(draft, line_ids=["payment", "refund"], leaf_ids=["one", "two"], allocations=allocations)
+    assert decision["cost_amount"] == "80.00" and draft == before
+    for amount in ("46.66", "46.6701", "NaN", "Infinity"):
+        with pytest.raises(ValueError):
+            make_decision(draft, line_ids=["payment", "refund"], leaf_ids=["one", "two"],
+                          allocations=[allocations[0], {**allocations[1], "amount": amount}])
+    foreign = _decision_draft([_leaf("one", project="p2")])
+    with pytest.raises(ValueError, match="cross_project"):
+        make_decision(foreign, line_ids=["payment"], leaf_ids=["one"])
+    decision = make_decision(foreign, line_ids=["payment"], leaf_ids=["one"], allow_cross_project_cost=True)
+    assert decision["allocations"] == []
+    with pytest.raises(ValueError):
+        make_decision(foreign, line_ids=["payment"], leaf_ids=["one"], allow_cross_project_cost=True,
+                      allocations=[{"leaf_id": "one", "project_id": "p2", "amount": "100"}])
+
+
+def test_private_decision_rejects_conflicting_references_and_different_recipients():
+    from costflow.services.financial_ledger_decisions import make_decision
+    draft = _decision_draft(lines=[_line("payment"), _line("second")])
+    draft["match_decisions"] = [_confirm(draft)]
+    for ids in (["payment"], ["second"]):
+        with pytest.raises(ValueError, match="duplicate"):
+            make_decision(draft, line_ids=ids, leaf_ids=["one"],
+                          allocations=[{"leaf_id": "one", "project_id": "p1", "amount": "100"}])
+    draft = _decision_draft([_leaf("one", payee="Different")])
+    with pytest.raises(ValueError, match="recipient"):
+        _confirm(draft)
+
+
+def test_private_categories_unlink_exclude_and_partial_leaf_flow_only():
+    from costflow.services.financial_ledger_decisions import (
+        CATEGORIES,
+        USER_EXCLUDED,
+        category,
+        decision_comparisons,
+        effective_lines,
+        make_decision,
+    )
+    draft = _decision_draft([_leaf("one"), _leaf("two", record="second", amount="30")])
+    for action, expected in (("unlink", PENDING), ("no_match", UNKNOWN_FLOW), ("exclude", USER_EXCLUDED)):
+        previous = draft.get("match_decisions", [])
+        decision = make_decision(draft, line_ids=["payment"], action=action,
+            decision_id=previous[0]["decision_id"] if previous else None)
+        draft["match_decisions"] = [decision]
+        results = decision_comparisons(draft, effective_lines(draft)[0], group_flow_leaves(draft["candidate_rows"]), complete=True, legacy_decisions={})
+        assert next(r for r in results if r.line_ids).status == expected
+    draft["match_decisions"] = []
+    draft["match_decisions"] = [_confirm(draft)]
+    result = decision_comparisons(draft, effective_lines(draft)[0], group_flow_leaves(draft["candidate_rows"]), complete=True, legacy_decisions={})
+    assert next(r for r in result if r.line_ids).leaf_ids == ("one",)
+    only = next(r for r in result if not r.line_ids)
+    assert only.leaf_ids == ("two",) and only.flow_amount == Decimal("30")
+    assert len(CATEGORIES) == 8 and category(NO_NUMBER) == category(UNKNOWN_FLOW)
+
+
+def test_old_ramp_decision_is_retained_as_visible_review_not_silently_cleared():
+    from costflow.services.financial_ledger_decisions import refresh_candidates
+    draft = _decision_draft([_leaf("one", source="ramp")], [_line("payment", kind="Ramp")])
+    draft["decisions"] = {"payment": draft["groups"][0]["group_id"]}
+    result = {"groups": draft["groups"], "rows": draft["candidate_rows"], "aliases": {},
+              "flow_content_hash": "new", "candidate_revision": "changed", "scope": draft["candidate_scope"]}
+    updated = refresh_candidates(draft, result)
+    assert updated["decisions"] == {} and updated["legacy_decision_archive"] == draft["decisions"]
+    assert updated["match_decisions"][0]["legacy_choice"] == draft["decisions"]["payment"]
+    assert updated["match_decisions"][0]["status"] == "needs_review"
+
+
+def test_all_eight_private_categories_keep_both_sides_and_distinct_exclusions():
+    from costflow.services.financial_ledger_decisions import (
+        CATEGORIES,
+        category,
+        decision_comparisons,
+        effective_lines,
+        make_decision,
+    )
+    rows = [_leaf("match", number="1"), _leaf("difference", number="2", amount="110", record="2"),
+        _leaf("excluded", number="3", included="no", record="3"),
+        _leaf("foreign", number="4", project="p2", record="4"),
+        _leaf("flow-only", number="6", record="6"),
+        _leaf("ambiguous-a", number="7", source="a", record="7a"),
+        _leaf("ambiguous-b", number="7", source="b", record="7b")]
+    lines = [_line(str(i), number=str(i)) for i in (1, 2, 3, 4, 5, 7, 8)]
+    draft = _decision_draft(rows, lines)
+    draft["match_decisions"] = [make_decision(draft, line_ids=["8"], action="exclude")]
+    result = decision_comparisons(draft, effective_lines(draft)[0], group_flow_leaves(rows), complete=True, legacy_decisions={})
+    assert {category(r.status) for r in result} == set(CATEGORIES)
+    assert next(r for r in result if r.line_ids == ("3",)).status == EXCLUDED
+    assert next(r for r in result if r.line_ids == ("8",)).status != EXCLUDED
+    assert next(r for r in result if r.line_ids == ("2",)).difference == Decimal("-10.00")
+    assert next(r for r in result if r.status == MISSING_PAYMENT).leaf_ids == ("flow-only",)
+    assert sum(len(r.line_ids) for r in result) == len(lines)
+
+
+def test_private_intent_edits_and_missing_proof_never_remain_confirmed():
+    from copy import deepcopy
+
+    from costflow.services.financial_ledger_decisions import revalidate_decisions
+    draft = _decision_draft()
+    decision = _confirm(draft)
+    for change in ("cost", "action", "proof"):
+        altered = deepcopy(draft)
+        altered["match_decisions"] = [deepcopy(decision)]
+        if change == "cost":
+            altered["match_decisions"][0]["cost_amount"] = "999"
+        elif change == "action":
+            altered["match_decisions"][0]["action"] = "exclude"
+        else:
+            altered["candidate_proof_version"] = 0
+        assert revalidate_decisions(altered)[0]["status"] == "needs_review"
+
+
+def test_fuzzy_private_match_needs_explicit_identity_confirmation_without_merging_vendors():
+    from costflow.services.financial_ledger_decisions import make_decision
+    draft = _decision_draft([_leaf("one", source="ramp", number="", payee="ABC Plumbing Inc")],
+                            [_line("payment", number="", kind="Ramp", payee="ABC Plumbng")])
+    with pytest.raises(ValueError, match="recipient_confirmation"):
+        _confirm(draft)
+    value = _confirm(draft, confirm_recipient_identity=True)
+    assert value["confirm_recipient_identity"] and draft["candidate_rows"][0]["recognized_vendor_name"] == "ABC Plumbing Inc"
+    # A manual naming confirmation never overrides two known vendor identities.
+    draft["lines"][0]["vendor_id"] = "vendor-one"
+    draft["candidate_rows"][0]["recognized_vendor_id"] = "vendor-two"
+    draft["groups"][0]["vendor_id"] = "vendor-two"
+    with pytest.raises(ValueError, match="recipient_confirmation"):
+        _confirm(draft, confirm_recipient_identity=True)
+    multiple = _decision_draft([_leaf("one"), _leaf("two", payee="Different", record="two")])
+    with pytest.raises(ValueError, match="recipient"):
+        make_decision(multiple, line_ids=["payment"], leaf_ids=["one", "two"], confirm_recipient_identity=True)
+
+
+def test_all_cost_bases_keep_exact_totals_without_mutating_source():
+    from copy import deepcopy
+
+    from costflow.services.financial_ledger_decisions import make_decision
+    draft = _decision_draft([_leaf("one", amount="80")])
+    original = deepcopy(draft)
+    for basis, custom, amount in (("recognized", None, "80.00"), ("ledger", None, "100.00"), ("custom", "123.45", "123.45")):
+        value = make_decision(draft, line_ids=["payment"], leaf_ids=["one"], cost_basis=basis, custom_amount=custom,
+                             allocations=[{"leaf_id": "one", "project_id": "p1", "amount": amount}])
+        assert value["cost_amount"] == amount and value["cost_basis"] == basis
+        assert draft == original

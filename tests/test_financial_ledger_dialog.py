@@ -57,8 +57,8 @@ def test_rejected_candidate_command_requires_fresh_read_before_reactivation(qtbo
     draft = {**_draft(), "candidate_revision": "old", "accounting_command": {"old": True},
              "accounting_mutation_id": "old-command"}
     window.store.save(org_id="local", user_id="user", project_id="p1", draft=draft)
+    # The registered parent owns the child; do not schedule both for teardown.
     dialog = window._v2_financial_ledger_dialog = LedgerAnalysisDialog(draft, window)
-    qtbot.addWidget(dialog)
     assert dialog.next_button.isEnabled()
     window._v2_ledger_failed(window._v2_financial_ledger_identity(),
         BusinessApiError("Candidates changed", code="ledger_candidates_changed"))
@@ -429,4 +429,178 @@ def test_next_accounting_retries_exact_uncertain_command_after_native_thread_fin
     assert saved["published_revision"] == 1
     assert "accounting_command" not in saved
     assert "accounting_command" not in dialog.current_draft()
+    dialog.close()
+
+
+def test_private_decision_native_controls_save_reopen_and_reconfirm(qtbot, tmp_path, monkeypatch):
+    from PyQt6.QtCore import QItemSelectionModel
+
+    from costflow.services.financial_ledger_decisions import USER_EXCLUDED, revalidate_decisions
+    from tests.test_financial_ledger import _decision_draft, _leaf, _line
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: warnings.append(str(_args[-1])))
+    draft = _decision_draft([_leaf("one", amount="60"), _leaf("two", amount="40", record="two")],
+                            [_line("payment", amount="-120"), _line("refund", amount="20")])
+    store = LedgerDraftStore(root=tmp_path)
+    dialog = LedgerAnalysisDialog(draft)
+    qtbot.addWidget(dialog)
+    dialog.draftChanged.connect(lambda value: store.save(org_id="local", user_id="user", project_id="p1", draft=value))
+    dialog.show()
+    dialog.editor_box.setChecked(True)
+    dialog.left.setCurrentIndex(dialog.left_model.index(0, 0))
+    dialog.left.selectionModel().select(dialog.left_model.index(1, 0),
+        QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
+    editor = dialog.decision_editor
+    assert len(editor.selected_leaves()) == 2
+    editor.basis.setCurrentIndex(editor.basis.findData("ledger"))
+    editor.allocations.item(0, 1).setText("61.11")
+    editor.allocations.item(1, 1).setText("38.89")
+    editor.buttons["confirm"].click()
+    assert not warnings and len(dialog.match_decisions) == 1
+    assert not dialog.next_button.isEnabled()
+    decision = dialog.match_decisions[0]
+    assert decision["line_ids"] == ["payment", "refund"]
+    assert decision["cost_amount"] == "100.00"
+    assert all(row["decision"] for row in dialog.left_model.rows)
+    assert dialog.category_filter.count() == 9
+    dialog.save_button.click()
+    saved = store.load(org_id="local", user_id="user", project_id="p1")
+    assert saved["match_decisions"] == dialog.match_decisions
+    assert [line["raw_amount"] for line in saved["lines"]] == ["-120", "20"]
+    dialog.close()
+    reopened = LedgerAnalysisDialog(saved)
+    qtbot.addWidget(reopened)
+    reopened.show()
+    reopened.select_decision(decision["decision_id"])
+    assert reopened.decision_editor.allocations.item(0, 1).text() == "61.11"
+    reopened.decision_editor.buttons["unlink"].click()
+    assert all(result.status == "pending_confirmation" for result in reopened.results if result.line_ids)
+    assert len(reopened.current_draft()["decision_history"]) == 1
+    reopened.decision_editor.buttons["no_match"].click()
+    assert all(result.status == "flow_not_found" for result in reopened.results if result.line_ids)
+    reopened.decision_editor.buttons["exclude"].click()
+    assert all(result.status == USER_EXCLUDED for result in reopened.results if result.line_ids)
+    assert len(reopened.current_draft()["decision_history"]) == 3
+    changed = deepcopy(saved)
+    changed["candidate_rows"][0]["split_amount"] = "59"
+    changed["match_decisions"] = revalidate_decisions(changed)
+    review = LedgerAnalysisDialog(changed)
+    qtbot.addWidget(review)
+    review.select_decision(decision["decision_id"])
+    assert not review.next_button.isEnabled()
+    assert review.match_decisions[0]["status"] == "needs_review"
+    assert "复核" in review.decision_editor.state.text() or "review" in review.decision_editor.state.text()
+    assert not warnings
+    reopened.close()
+    review.close()
+
+
+def test_private_decision_bidirectional_location_and_exact_rejection(qtbot, monkeypatch):
+    from tests.test_financial_ledger import _decision_draft, _leaf
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: warnings.append(str(_args[-1])))
+    draft = _decision_draft([_leaf("one"), _leaf("foreign", project="p2", number="OTHER", record="other")])
+    dialog = LedgerAnalysisDialog(draft)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.editor_box.setChecked(True)
+    dialog.left.setCurrentIndex(dialog.left_model.index(0, 0))
+    assert dialog.decision_editor.selected_leaves() == ["one"]
+    dialog.left.selectionModel().clearSelection()
+    dialog._right_clicked(dialog.right_model.index(0, 0))
+    assert dialog.decision_editor.selected_lines() == ["payment"]
+    editor = dialog.decision_editor
+    editor.allocations.item(0, 1).setText("99.999")
+    editor.buttons["confirm"].click()
+    assert warnings and not dialog.match_decisions
+    editor.allocations.item(0, 1).setText("100.00")
+    editor.buttons["confirm"].click()
+    assert len(dialog.match_decisions) == 1
+    assert dialog.right_model.rows[1]["project"] == "p2"
+    dialog.close()
+
+
+def test_new_private_decisions_block_legacy_accounting_and_frozen_retry_is_unchanged(qtbot, tmp_path, monkeypatch):
+    from tests.test_financial_ledger import _confirm, _decision_draft
+    warnings, calls = [], []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: warnings.append(str(_args[-1])))
+    monkeypatch.setattr(QMessageBox, "information", lambda *_args: warnings.append(str(_args[-1])))
+    class Window(FinancialLedgerMixin, QWidget):
+        def __init__(self):
+            super().__init__()
+            self._v2_cloud_org_id, self._v2_cloud_account_id, self._v2_cloud_project_id = "local", "user", "p1"
+        def _v2_financial_ledger_client(self):
+            class Client:
+                def commit_mutation(self, value):
+                    calls.append(deepcopy(value))
+                    return {}
+            return Client()
+        def _v2_run_ledger_worker(self, identity, work, success, **kwargs):
+            work(lambda: False)
+    window = Window()
+    qtbot.addWidget(window)
+    draft = _decision_draft()
+    draft["match_decisions"] = [_confirm(draft)]
+    window._v2_account_financial_ledger(window._v2_financial_ledger_identity(), draft)
+    assert warnings and not calls
+    command = {"payload": {"literal": "old"}, "idempotency_key": "same"}
+    frozen = {**draft, "accounting_command": deepcopy(command)}
+    dialog = LedgerAnalysisDialog(frozen, window)
+    dialog.select_decision(draft["match_decisions"][0]["decision_id"])
+    before = deepcopy(dialog.current_draft())
+    dialog.decision_editor.apply("exclude")
+    assert dialog.current_draft() == before
+    window._v2_account_financial_ledger(window._v2_financial_ledger_identity(), dialog.current_draft())
+    assert calls == [command]
+    dialog.close()
+
+
+def test_unconfirmed_editor_changes_are_visible_and_block_save_and_legacy_submit(qtbot, monkeypatch):
+    from tests.test_financial_ledger import _decision_draft
+    warnings, saved, requests = [], [], []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: warnings.append(str(_args[-1])))
+    dialog = LedgerAnalysisDialog(_decision_draft())
+    qtbot.addWidget(dialog)
+    dialog.draftChanged.connect(saved.append)
+    dialog.accountingRequested.connect(requests.append)
+    dialog.left.setCurrentIndex(dialog.left_model.index(0, 0))
+    dialog.decision_editor.allocations.item(0, 1).setText("99.99")
+    assert dialog.decision_editor.dirty
+    dialog.save_button.click()
+    dialog.next_button.click()
+    assert len(warnings) == 2 and not saved and not requests
+    dialog.decision_editor.allocations.item(0, 1).setText("100.00")
+    dialog.decision_editor.apply("confirm")
+    assert not dialog.decision_editor.dirty
+    saved.clear()
+    dialog.save_button.click()
+    assert len(saved) == 1 and saved[0]["match_decisions"][0]["status"] == "confirmed"
+    dialog.close()
+
+
+def test_existing_ramp_candidate_confirmation_still_uses_existing_accounting(qtbot, monkeypatch):
+    from tests.test_financial_ledger import _decision_draft, _leaf, _line
+    warnings, requested = [], []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: warnings.append(str(_args[-1])))
+    draft = _decision_draft([_leaf("one", source="ramp", number="", payee="ABC Plumbing")],
+                            [_line("payment", kind="Ramp", number="", payee="ABC Plumbng")])
+    dialog = LedgerAnalysisDialog(draft)
+    qtbot.addWidget(dialog)
+    dialog.accountingRequested.connect(requested.append)
+    dialog.left.setCurrentIndex(dialog.left_model.index(0, 0))
+    group = dialog.groups[0].group_id
+    dialog.candidates.setCurrentIndex(dialog.candidates.findData(group))
+    dialog.confirm_match.click()
+    assert not warnings and not dialog.match_decisions
+    assert dialog.decisions == {"payment": group}
+    assert dialog.next_button.isEnabled()
+    dialog.next_button.click()
+    assert requested[0]["decisions"] == {"payment": group}
+    # The general editor remains a private, versioned decision and cannot be
+    # downgraded through the compatibility button afterwards.
+    dialog.left.setCurrentIndex(dialog.left_model.index(0, 0))
+    dialog.decision_editor.recipient_confirm.setChecked(True)
+    dialog.decision_editor.apply("confirm")
+    assert not warnings and dialog.match_decisions and not dialog.decisions
+    assert not dialog.next_button.isEnabled()
     dialog.close()
