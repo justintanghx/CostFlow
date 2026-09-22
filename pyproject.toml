@@ -25,6 +25,7 @@ markers = [
     "gate_a: offline, headless, xdist-safe product quality lane",
     "gate_b: serial Qt modal, watchdog, and TLS timing lane",
     "gate_c: serial disposable PostgreSQL integration lane",
+    "performance_experiment: separately authorized performance qualification, excluded from routine candidate Gate",
     "real_qt_input_dialog: test requires the real QInputDialog modal lifecycle",
 ]
 # Note: headless Qt (QT_QPA_PLATFORM=offscreen) is set in tests/conftest.py

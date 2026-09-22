@@ -28,8 +28,11 @@ import pytest
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 
 postgres_dsn = _postgres_dsn
-pytestmark = pytest.mark.skipif(os.environ.get("COSTFLOW_RUN_V2_BASELINE") != "1",
-                                reason="explicit non-production performance run only")
+pytestmark = [
+    pytest.mark.performance_experiment,
+    pytest.mark.skipif(os.environ.get("COSTFLOW_RUN_V2_BASELINE") != "1",
+                       reason="explicit non-production performance run only"),
+]
 _LOG_LOCK = threading.Lock()
 
 

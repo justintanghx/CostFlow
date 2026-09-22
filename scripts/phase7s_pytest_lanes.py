@@ -30,10 +30,10 @@ LANE_PYTEST_ARGS = {
         "loadfile",
         "--max-worker-restart=0",
         "-m",
-        "gate_a",
+        "gate_a and not performance_experiment",
     ),
-    "b": ("--strict-markers", "-m", "gate_b"),
-    "c": ("--strict-markers", "-m", "gate_c"),
+    "b": ("--strict-markers", "-m", "gate_b and not performance_experiment"),
+    "c": ("--strict-markers", "-m", "gate_c and not performance_experiment"),
 }
 LANE_ORDER = ("a", "b", "c")
 MODULE_ISOLATED_LANES = frozenset({"b"})
@@ -203,7 +203,7 @@ def _run_lane(
             "-q",
             "--strict-markers",
             "-m",
-            f"gate_{lane}",
+            pytest_args[pytest_args.index("-m") + 1],
         ]
         collected = _run_captured(collection_command, repo)
         modules = collected_lane_modules(collected.stdout)

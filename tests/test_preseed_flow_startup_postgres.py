@@ -21,8 +21,11 @@ from tests.test_v2_performance_baseline_postgres import (
 )
 
 postgres_dsn = _postgres_dsn
-pytestmark = pytest.mark.skipif(os.environ.get("COSTFLOW_RUN_PRESEED_BASELINE") != "1",
-                                reason="explicit local preseed startup experiment only")
+pytestmark = [
+    pytest.mark.performance_experiment,
+    pytest.mark.skipif(os.environ.get("COSTFLOW_RUN_PRESEED_BASELINE") != "1",
+                       reason="explicit local preseed startup experiment only"),
+]
 
 
 @pytest.mark.parametrize("postgres_dsn", ["086_production_occ"], indirect=True)
