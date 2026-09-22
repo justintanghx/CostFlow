@@ -286,11 +286,7 @@ class FinancialLedgerMixin:
         if draft.get("currency") != "USD" or draft.get("currency_confirmed") is not True:
             QMessageBox.warning(self, t("ledger.title"), t("ledger.confirm_usd"))
             return
-        from costflow.services.business_api_client import build_business_api_client_from_cloud
-
-        client = build_business_api_client_from_cloud(
-            self._costflow_db, self.__dict__.get("_costflow_cloud"),
-        )
+        client = self._v2_financial_ledger_client()
         previous_command = draft.get("accounting_command")
         if previous_command:
             self._v2_run_ledger_worker(

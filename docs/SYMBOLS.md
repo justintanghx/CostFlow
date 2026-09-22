@@ -1915,9 +1915,9 @@ _Project ledger entry, private local drafts and explicit cloud accounting.._
 | method | `FinancialLedgerMixin._v2_save_ledger_draft `(private)`` | 242 |  |
 | method | `FinancialLedgerMixin._v2_ledger_failed `(private)`` | 254 |  |
 | method | `FinancialLedgerMixin._v2_account_financial_ledger `(private)`` | 283 |  |
-| method | `FinancialLedgerMixin._v2_ledger_accounting_preview `(private)`` | 317 |  |
-| method | `FinancialLedgerMixin._v2_confirm_ledger_accounting `(private)`` | 322 |  |
-| method | `FinancialLedgerMixin._v2_ledger_accounted `(private)`` | 363 |  |
+| method | `FinancialLedgerMixin._v2_ledger_accounting_preview `(private)`` | 313 |  |
+| method | `FinancialLedgerMixin._v2_confirm_ledger_accounting `(private)`` | 318 |  |
+| method | `FinancialLedgerMixin._v2_ledger_accounted `(private)`` | 359 |  |
 
 ### `costflow/app/controllers/grid_controller.py`
 
