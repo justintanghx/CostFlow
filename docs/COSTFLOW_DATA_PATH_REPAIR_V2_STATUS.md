@@ -19,7 +19,13 @@
 
 Gate 原阻断：两个 opt-in 实验被分入强制 C，但因未获实验授权而 skip；C 正确地拒绝 skip。现在为两模块加 `performance_experiment`，仅从常规 A／B／C 选择中排除，保留独立入口、原环境开关、非生产／时间保护及全部断言。模块隔离收集和执行使用同一表达式。不改 C 零 skip、数据库绑定或失败政策，不修改旧 RED 收据。基础正确性覆盖审计见 PLAN §12.2；没有将性能／目标规模终端资格视为普通 Gate 已覆盖。
 
-选择回归先得到 3 failed／9 passed，修复后 12 passed。前后 collect-only 比较及独立入口可选择性证据位于 `.codex/v2-phase-closeout-20260922-034134/`。最终 Gate 及实际投入以本节收尾记录和本轮对话为准；未完成前不预报通过。
+选择回归先得到 3 failed／9 passed，修复后 12 passed。前后 collect-only：A 原节点不减少，新增 12 项编排检查；B 不变；C 仅移出两个实验节点，其余 614 项保留。独立实验仍可选择但未执行；AST 对照确认实验正文、断言、fixture 和原 opt-in 保护不变。实际 runner 缺少必要数据库时在 lane 执行前拒绝。证据位于 `.codex/v2-phase-closeout-20260922-034134/`。
+
+唯一一次最终 Gate 于 03:58:45—06:27:40 UTC 执行，148.90 分钟，exit 0。绑定候选 `d831aa0eada54a3453c37748cd394e0c13e6d0ce`、tree `5ab8ecd683563e9c11214a715692d462b8d0aca9`；业务代码与起始 `1f6aa937` 完全相同。A 6642 passed／1 skipped，B 919 passed／0 skipped，C 614 passed／0 skipped，合计 **8175 passed／1 skipped／0 failure／0 error，常规 Gate 通过**。编译、强制 Ruff、真实 PostgreSQL 合同和生成文档一致性均通过；已有非阻断格式／全仓 lint 债务仍保留。
+
+A 的唯一跳过为已有 `test_real_db_sync_replay`（需 `COSTFLOW_RUN_REAL_DB_ORACLE=1`），没有新增 skip 白名单；C 零跳过。旧 `CostFlow-quality-ack-closeout-20260922-final` RED 不变。新收据为 `C:\Users\thuai\AppData\Local\Temp\CostFlow-quality-phase-closeout-20260922-final\quality-gate.json` 及该目录的 JUnit。收尾只补记本文，不改已测配置／测试／产品，也不重跑 Gate。
+
+Gate 前主动阶段 17.20 分钟；扣除工具明确等待并将其他全部墙钟保守计为主动，到 Gate 结束主动投入上界约 54 分钟，包含监控。最终总墙钟、收尾投入、资源和远端身份见同轮 `phase-result.json` 与对话；上限仍为主动 60 分钟／总墙钟 4 小时，不续期。P7 首片建议总墙钟 8 小时（主动最多 5 小时、最终 Gate 最多 3 小时），仅为待批准建议。完成收尾后暂停；没有新增性能成绩，P6 延期，P7／P8 产品实施和 P9 正式资格未推进。
 
 ### 上轮正确性收口的结果（不重写原 RED）
 
