@@ -5127,6 +5127,14 @@ class CloudAuthorityMixin:
                         self._v2_cloud_page_unavailable_reason = None
                         self._v2_update_transient_read_only_state()
                     return
+        if (own_event and (active.get("context") or {}).get("leaf_edit_observed_event") is event):
+            # The same in-flight command still owns the busy fence. Its ACK
+            # invalidates runtime authority before the completion callback
+            # requests a verified read. Starting that read here lets the ACK
+            # invalidate it mid-validation and retire the edit's own proof.
+            # Keep the exact signal for ACK matching; do not authorize data
+            # or input from SSE, and leave foreign/gap events on the read path.
+            return
         if mode == ViewMode.FLOW:
             self._v2_defer_flow_search_for_reload()
         state.invalidate(scope)

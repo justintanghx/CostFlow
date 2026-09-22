@@ -12355,7 +12355,7 @@ def test_pending_leaf_event_before_ack_stays_busy_until_the_same_signal_is_confi
         editing.release.set()
 
 
-def test_own_sse_read_started_before_ack_retains_verified_leaf_permission(loaded_window, qapp, monkeypatch):
+def test_own_sse_waits_for_ack_before_reading_and_retains_verified_leaf_permission(loaded_window, qapp, monkeypatch):
     from costflow.services.cloud_runtime import ChangeEvent, canonical_content_hash
 
     window = loaded_window
@@ -12381,12 +12381,13 @@ def test_own_sse_read_started_before_ack_retains_verified_leaf_permission(loaded
                 event_type="business-change", payload=signal, actor_id="acct", operation_id="own-operation",
                 client_mutation_id=editing.mutations[-1].client_mutation_id,
                 entity_type="split_row", entity_id="leaf-a", field_key="recognized_cost_code"))
-        assert _wait_until(qapp, read_started.is_set)
-        retained_worker = window._v2_cloud_snapshot_worker
+        assert not read_started.is_set()
+        assert window._v2_cloud_snapshot_worker is None
         assert not model.flags(cell("leaf-b", "recognized_cost_code")) & Qt.ItemFlag.ItemIsEditable
         editing.release.set()
-        assert _wait_until(qapp, lambda: bool(window._v2_cloud_leaf_edit_acks))
-        assert window._v2_cloud_snapshot_worker is retained_worker
+        assert _wait_until(qapp, lambda: bool(window._v2_cloud_leaf_edit_acks) and read_started.is_set())
+        assert window._v2_cloud_snapshot_worker is not None
+        assert not model.flags(cell("leaf-b", "recognized_cost_code")) & Qt.ItemFlag.ItemIsEditable
         release_read.set()
         wait_pending()
         assert next(iter(window._v2_cloud_leaf_edit_acks.values()))["observed_operations"] == ("own-operation",)

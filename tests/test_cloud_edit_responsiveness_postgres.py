@@ -118,6 +118,9 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
     worker_stop = threading.Event()
     worker_future = None
     beats = []
+    first_signal_received = threading.Event()
+    release_first_ack = threading.Event()
+    first_ack_held = threading.Event()
     heartbeat = QTimer()
     heartbeat.setInterval(10)
     heartbeat.timeout.connect(lambda: beats.append(time.perf_counter()))
@@ -138,6 +141,22 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                 runtime = HttpCloudRuntime(adapter,
                     cache=VerifiedSnapshotStore(tmp_path / f"cache-{account}.sqlite", protector=_Protector()))
                 runtimes.append(runtime)
+                if number == 1:
+                    submit = adapter.submit_mutation
+                    def hold_first_ack(command, *, submit=submit, **kwargs):
+                        result = submit(command, **kwargs)
+                        if not first_ack_held.is_set():
+                            first_ack_held.set()
+                            assert release_first_ack.wait(10), "first ACK was not released"
+                        return result
+                    monkeypatch.setattr(adapter, "submit_mutation", hold_first_ack)
+                    scope_changed = window._v2_on_cloud_scope_changed
+                    def observe_first_signal(generation, scope, event, *, scope_changed=scope_changed):
+                        scope_changed(generation, scope, event)
+                        active = windows[0]._v2_cloud_active_mutation or {}
+                        if (active.get("context") or {}).get("leaf_edit_observed_event") is event:
+                            first_signal_received.set()
+                    monkeypatch.setattr(window, "_v2_on_cloud_scope_changed", observe_first_signal)
                 # Admit the two demanded packets through the real HTTP route.
                 response = httpx.get(base_url + "/runtime/snapshots/manifest", trust_env=False,
                     params={"scope_key": f"project-{number}", "view_key": "cost_code"}, headers={
@@ -173,10 +192,21 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
             started = time.perf_counter()
             acknowledgments = []
             assert models[0].setData(cell(0, 0, "remark"), "first leaf note")
+            # Hold the real HTTP result until the same committed edit arrives
+            # through SSE. It must not launch a competing read which its ACK
+            # would invalidate midway through snapshot verification.
+            assert _wait_until(qapp, lambda: first_signal_received.is_set() and first_ack_held.is_set(), timeout=10)
+            assert windows[0]._v2_cloud_active_mutation is not None
+            assert windows[0]._v2_cloud_snapshot_worker is None
+            assert windows[0]._v2_cloud_loading_scope is None
+            assert not models[0].flags(cell(0, 0)) & Qt.ItemFlag.ItemIsEditable
+            assert windows[0]._v2_cloud_snapshot.payload == original_payloads[0]
+            release_first_ack.set()
             assert _wait_until(qapp, lambda: windows[0]._v2_cloud_active_mutation is None
                 and bool(windows[0]._v2_cloud_leaf_edit_acks)
                 and bool(models[0].flags(cell(0, 0)) & Qt.ItemFlag.ItemIsEditable), timeout=10), (
                     windows[0]._v2_cloud_last_mutation_error, windows[0]._v2_cloud_page_unavailable_reason)
+            assert models[0].data(cell(0, 0, "remark")) == "first leaf note"
             for index, value in enumerate(("01-01-0020", "75")):
                 before = time.perf_counter()
                 assert models[index].setData(cell(index, 0), value)
@@ -292,6 +322,7 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
             # A native teardown failure must not erase the first failed
             # financial/ACK/SSE assertion from the captured diagnostic log.
             traceback.print_exc()
+        release_first_ack.set()
         heartbeat.stop()
         worker_stop.set()
         if worker_future is not None:
