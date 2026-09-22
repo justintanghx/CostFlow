@@ -3738,6 +3738,9 @@ class CloudAuthorityMixin:
                     ),
                 )
                 self._v2_finish_cloud_preference_refresh(mode)
+                ledger_displayed = getattr(self, "_v2_ledger_authority_displayed", None)
+                if callable(ledger_displayed):
+                    ledger_displayed(snapshot)
             else:
                 state.discard(scope, generation)
             return
@@ -4017,6 +4020,9 @@ class CloudAuthorityMixin:
             reapply_local_filters(only_if_active=True)
         self._v2_overlay_leaf_edit_values()
         self._v2_update_cloud_grid_editability()
+        ledger_displayed = getattr(self, "_v2_ledger_authority_displayed", None)
+        if callable(ledger_displayed):
+            ledger_displayed(snapshot)
         if mode == ViewMode.FLOW:
             self._v2_update_header_markers()
             self._v2_update_filter_status_label()

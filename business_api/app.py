@@ -2216,6 +2216,22 @@ def create_app(
         except (ValueError, TypeError) as exc:
             raise HTTPException(400, detail={"code": getattr(exc, "code", "invalid_ledger_request"), "message": str(exc)}) from exc
 
+    @app.post("/financial-ledgers/read")
+    async def read_published_financial_ledger(body: dict[str, Any], user: UserContext = Depends(_require_user)) -> dict[str, Any]:
+        project_id = str(body.get("project_id") or "").strip()
+        if not project_id:
+            raise HTTPException(400, detail={"code": "ledger_project_required"})
+        _require_project_access([project_id], user)
+        for action in (mutation_action("upsert", "financial_ledger"), ACTION_EDIT_BUSINESS):
+            await _require_business_permission(app.state.repository, user, action=action, project_ids=[project_id])
+        reader = getattr(app.state.repository, "read_published_financial_ledger", None)
+        if not callable(reader):
+            raise HTTPException(503, detail={"code": "ledger_accounting_unavailable"})
+        try:
+            return await reader(project_id, user=user)
+        except MutationRejected as exc:
+            raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+
     @app.post("/financial-ledgers/preview")
     async def preview_financial_ledger(
         body: dict[str, Any], user: UserContext = Depends(_require_user),

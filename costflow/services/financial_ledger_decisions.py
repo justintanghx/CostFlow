@@ -258,6 +258,7 @@ def refresh_candidates(draft, value, *, permission_revision=None):
     updated = {**draft, "groups": value["groups"], "aliases": value["aliases"], "complete": True,
         "rule_version": RULE_VERSION, "flow_content_hash": value["flow_content_hash"],
         "candidate_revision": value["candidate_revision"], "candidate_scope": value["scope"],
+        "candidate_accounting_protocols": value.get("decision_protocols", []),
         "candidate_rows": value["rows"], "candidate_source_versions": value.get("source_versions", []),
         "candidate_ledger_revision": value.get("ledger_revision"),
         "candidate_ledger_lines": value.get("ledger_line_revisions", {}),
@@ -295,9 +296,14 @@ def decision_comparisons(draft, lines, groups, *, complete, legacy_decisions, co
             elif action == "no_match":
                 status = UNKNOWN_FLOW
             elif action == "confirm":
+                # An explicit selection can contain both included and excluded
+                # local leaves. Group-level mixed inclusion is not ambiguity
+                # when each selected leaf has a known, independently owned flag.
+                flags = {str(rows[i].get("include_in_dynamic", "")).strip().lower() for i in leaves}
+                known_flags = {"yes", "true", "1", "是", "no", "false", "0", "否"}
                 status = OTHER_PROJECT if any(g.project_id != draft["project_id"] for g in chosen.values()) else (
-                    EXCLUDED if any(g.included is False for g in chosen.values()) else
-                    PENDING if any(g.included is None for g in chosen.values()) else MATCHED if amount == flow else MISMATCH)
+                    PENDING if not flags <= known_flags else
+                    EXCLUDED if flags & {"no", "false", "0", "否"} else MATCHED if amount == flow else MISMATCH)
         claimed.update(leaves)
         manual.append(Comparison(status, ids, tuple(chosen), leaves, amount, flow,
             project_names=tuple(sorted({g.project_name for g in chosen.values()})),
@@ -330,4 +336,8 @@ def decision_comparisons(draft, lines, groups, *, complete, legacy_decisions, co
 def accounting_unavailable(draft):
     # A frozen uncertain command must be replayed byte-for-byte. New private
     # intent cannot alter that command or flow through the legacy preview.
-    return bool(draft.get("match_decisions")) and not draft.get("accounting_command")
+    if draft.get("accounting_command"):
+        return False
+    return bool(draft.get("match_decisions")) and (
+        "ledger_decisions.v1" not in draft.get("candidate_accounting_protocols", [])
+        or any(d.get("status") != "confirmed" or d.get("action") == "unlink" for d in draft["match_decisions"]))

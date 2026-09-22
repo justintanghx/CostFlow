@@ -46,6 +46,7 @@ def _annotations(results, lines, groups, costs, flags, project_id):
                           if by_group[identity].project_id == project_id)
         targets = [("flow", leaf) for leaf in sorted(leaves)]
         targets.extend(("off_process", costs[identity]) for identity in result.line_ids if identity in costs)
+        targets = list(dict.fromkeys(targets))
         reference_count += max(1, len(references)) * len(targets)
         if reference_count > MAX_COMPARISON_LINKS:
             raise ReadModelUnavailable("ledger comparison references exceed the bounded analysis input; review ambiguous payments")
@@ -207,7 +208,13 @@ async def refresh_ledger_comparisons(cur, job, *, input_generation=None, org_id=
                        or not referenced.intersection(result.group_ids)]
             return _annotations(results, lines, groups, costs, flags, project_id)
 
-        annotations = await _build_with_transaction_reader(cur, build)
+        if context.get("decision_protocol") == "ledger_decisions.v1":
+            from .ledger_decision_accounting import published_comparisons
+
+            manual_results, manual_groups = await published_comparisons(cur, ledger, context, org_id=org_id)
+            annotations = _annotations(manual_results, lines, manual_groups, costs, set(), project_id)
+        else:
+            annotations = await _build_with_transaction_reader(cur, build)
         await cur.execute(
             """select row_kind,row_id,status,ledger_amount,flow_amount,line_refs,project_names,reason
             from business_financial_ledger_comparisons where org_id=%s and project_id=%s and is_deleted=0 limit %s""",

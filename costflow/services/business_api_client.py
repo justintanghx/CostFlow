@@ -425,6 +425,15 @@ class BusinessApiClient:
         """Explicit accounting step after read-only comparison."""
         return self._request("POST", "/financial-ledgers/preview", payload=payload)
 
+    def read_published_financial_ledger(self, project_id: str) -> dict[str, Any]:
+        from .financial_ledger_candidates import candidate_hash
+
+        value = self._request("POST", "/financial-ledgers/read", payload={"project_id": project_id})
+        if (value.get("schema") != "published_ledger.v1" or value.get("project_id") != project_id
+                or value.get("content_hash") != candidate_hash({k: v for k, v in value.items() if k != "content_hash"})):
+            raise ValueError("Published ledger scope or content changed")
+        return value
+
     def import_file(
         self,
         *,

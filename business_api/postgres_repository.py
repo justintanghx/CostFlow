@@ -812,6 +812,11 @@ async def _derive_mutation_job_scope(
     """Freeze the exact source records affected by project authority mutations."""
     project_ids = list(_job_project_ids(body))
     entity_type = str(body.entity_type or "").strip()
+    if entity_type == "financial_ledger" and body.payload.get("decision_protocol"):
+        row_ids = [item["row_id"] for item in (authoritative.get("import_context") or {}).get("leaf_changes", [])]
+        await cur.execute("select distinct source_key,record_key from business_flow_projection_leaf_rows "
+                          "where org_id=%s and row_id=any(%s::text[]) order by source_key,record_key", ("local", row_ids))
+        return project_ids, {"source_records": [dict(row) for row in await cur.fetchall()]}
     if entity_type == "cost_code_dict":
         return project_ids, {
             "cost_code_dictionary": await cost_code_dictionary_snapshot(cur),
@@ -1036,6 +1041,23 @@ class PostgresBusinessRepository:
         public, _, _, _ = await prepare_repository_accounting(self, payload, user)
         return public
 
+    async def read_published_financial_ledger(self, project_id: str, *, user: UserContext) -> dict:
+        from .financial_ledger_accounting import _hash, _json, read_ledger
+        from .postgres_mutations import _require_project
+
+        async with self._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("set transaction isolation level repeatable read read only")
+                await _require_project(cur, project_id, user, lock=False)
+                ledger = await read_ledger(cur, project_id, org_id=user.org_id)
+                from .ledger_decision_accounting import readable_decision_context
+
+                context = await readable_decision_context(cur, ledger.get("import_context") or {}, user)
+        value = json.loads(_json({"schema": "published_ledger.v1", "org_id": user.org_id, "project_id": project_id,
+            "revision": int(ledger.get("revision") or 0), "version_id": ledger.get("version_id"),
+            "lines": ledger.get("ledger_lines") or [], "import_context": context}))
+        return {**value, "content_hash": _hash(value)}
+
     async def edit_history(self, *, user: UserContext) -> dict:
         from .edit_history import load_history
 
@@ -1081,10 +1103,16 @@ class PostgresBusinessRepository:
                 # releasing the read connection, just like the first response.
                 return await delivered_mutation_result(self._pool, replay_result)
             prepared_accounting = await prepare_repository_accounting(self, body.payload, user)
+            if any(change["kind"] == "leaf" for change in prepared_accounting[0]["changes"]):
+                impact = impact.model_copy(update={
+                    "direct_tables": [*impact.direct_tables, "split_rows"],
+                    "compute_jobs": ["rebuild_split_rows", "rebuild_vendor_resolution", "recalculate_supplier_rollups", *impact.compute_jobs]})
         conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
                 history = await load_history(cur, user, lock=True) if targets_for(body) else None
+                if prepared_accounting is not None and body.payload.get("decision_protocol"):
+                    prepared_accounting[1]["leaf_history"] = await load_history(cur, user, lock=True)
                 result = await self._commit_mutation_in_transaction(
                     cur, body, user=user, impact=impact, operation_id=operation_id,
                     diagnostics_id=diagnostics_id, history=history,

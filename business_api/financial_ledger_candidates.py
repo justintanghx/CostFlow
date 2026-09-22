@@ -17,7 +17,7 @@ from .financial_ledger_accounting import (
 from .repository import MutationRejected
 
 
-async def read_candidate_inputs(cur, request, user):
+async def read_candidate_inputs(cur, request, user, *, retained_scope=None):
     """No writes/locks/publications; also usable inside guarded accounting."""
     from .analysis_projections import _ANALYSIS_INPUT_ROW_LIMIT
     from .authority_jobs import SOURCE_FINGERPRINT_BINDING_CAPABILITY_SQL
@@ -26,6 +26,9 @@ async def read_candidate_inputs(cur, request, user):
 
     project = str(request.get("project_id") or "").strip()
     unrestricted = str(user.role).strip() in {"super_admin", "admin"}
+    # Only the internal annotation refresh supplies its persisted read boundary.
+    # A bounded system reader must not acquire new projects via an admin role.
+    allow_unassigned = unrestricted or bool(retained_scope and retained_scope.get("allow_unassigned"))
     if user.org_id != "local" or not project or project == "__org__":
         raise MutationRejected(403, "ledger_scope_denied", "an authorized project is required")
     if not unrestricted and project not in user.project_ids:
@@ -80,7 +83,7 @@ async def read_candidate_inputs(cur, request, user):
     numbers = tuple(sorted({identifier(line.flow_no) for line in lines if identifier(line.flow_no) and not line.is_ramp}))
     amounts = tuple(sorted({line.cost for line in lines if line.is_ramp}))
     rows, vendors = await _load_flow_comparison_inputs(cur, org_id=user.org_id,
-        candidate_scope=(project, (*visible, "") if unrestricted else visible, numbers, amounts))
+        candidate_scope=(project, (*visible, "") if allow_unassigned else visible, numbers, amounts))
     # Published zero-leaf sources have no candidate body. Include their exact
     # identities in the existing independent empty-source proof, within scope.
     await cur.execute("""select distinct source.source_key,source.record_key
@@ -93,7 +96,7 @@ async def read_candidate_inputs(cur, request, user):
           and not exists(select 1 from business_flow_projection_leaf_rows leaf where leaf.org_id=source.org_id
             and leaf.source_key=source.source_key and leaf.record_key=source.record_key and leaf.is_leaf)
         order by source.source_key,source.record_key limit %s""",
-        (user.org_id, list(visible), project, list(numbers), bool(amounts), _ANALYSIS_INPUT_ROW_LIMIT + 1))
+        (user.org_id, [*visible, ""] if allow_unassigned else list(visible), project, list(numbers), bool(amounts), _ANALYSIS_INPUT_ROW_LIMIT + 1))
     empty_records = {(row["source_key"], row["record_key"]) for row in await cur.fetchall()}
     records = tuple(sorted({(row["source_key"], row["record_key"]) for row in rows} | empty_records))
     if len(records) > _ANALYSIS_INPUT_ROW_LIMIT:
@@ -126,8 +129,9 @@ async def read_candidate_inputs(cur, request, user):
     ledger = dict(await cur.fetchone() or {})
     return rows, vendors, {
         "schema": "ledger_candidates.v1", "rule_version": RULE_VERSION, "complete": True,
+        "decision_protocols": ["ledger_decisions.v1"],
         "scope": {"org_id": user.org_id, "user_id": user.user_id,
-                  "project_id": project, "visible_project_ids": list(visible), "allow_unassigned": unrestricted, "role": user.role},
+                  "project_id": project, "visible_project_ids": list(visible), "allow_unassigned": allow_unassigned, "role": user.role},
         "request_hash": candidate_hash(candidate_request(request)),
         "input_hash": candidate_hash({"sources": versions, "empty_proofs": [empty_proofs[key] for key in sorted(empty_proofs)]}),
         "source_versions": versions,

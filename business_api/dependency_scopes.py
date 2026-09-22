@@ -418,6 +418,9 @@ async def _leaf_value_write_projects(cur, bodies, user):
     """
     from .postgres_mutations import _descriptor_field_key, _project_identity_for_name
 
+    if bodies and all(body.entity_type == "financial_ledger" and body.payload.get("decision_protocol") == "ledger_decisions.v1" for body in bodies):
+        return tuple(sorted({body.entity_id for body in bodies}))
+
     allowed = {"recognized_project_name", "recognized_cost_code", "split_amount",
                "include_in_dynamic", "remark", "recognized_vendor_name", "attributed_contract"}
     if not bodies or any(body.entity_type != "split_row" or body.operation != "update"
@@ -472,6 +475,9 @@ async def mutation_scope(cur, bodies, user, *, extra_project_ids=()):
             if body.payload.get("record_id"):
                 ids.add(int(body.payload["record_id"]))
         elif body.entity_type == "financial_ledger":
+            if body.payload.get("decision_protocol") == "ledger_decisions.v1":
+                row_ids.update(leaf for decision in body.payload.get("match_decisions", [])
+                               for leaf in decision.get("leaf_ids", []))
             for line in body.payload.get("lines", ()):
                 if line.get("flow_no"):
                     numbers.add(str(line["flow_no"]).strip())

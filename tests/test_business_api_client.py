@@ -21,6 +21,29 @@ from costflow.services.business_api_client import (
 )
 
 
+@pytest.mark.parametrize("change", ["schema", "scope", "content", "valid"])
+def test_published_ledger_read_rejects_changed_scope_or_content(monkeypatch, change):
+    from costflow.services.financial_ledger_candidates import candidate_hash
+
+    value = {"schema": "published_ledger.v1", "org_id": "local", "project_id": "p1", "revision": 1,
+             "version_id": "one", "lines": [], "import_context": {}}
+    value["content_hash"] = candidate_hash(value)
+    if change == "schema":
+        value["schema"] = "future.v9"
+    elif change == "scope":
+        value["project_id"] = "p2"
+        value["content_hash"] = candidate_hash({k: v for k, v in value.items() if k != "content_hash"})
+    elif change == "content":
+        value["revision"] = 2
+    client = BusinessApiClient(base_url="http://test", token_provider=lambda: "test")
+    monkeypatch.setattr(client, "_request", lambda *_args, **_kwargs: value)
+    if change == "valid":
+        assert client.read_published_financial_ledger("p1") == value
+    else:
+        with pytest.raises(ValueError, match="scope or content"):
+            client.read_published_financial_ledger("p1")
+
+
 def test_plain_http_transport_does_not_initialize_https_handler(monkeypatch) -> None:
     requested: list[str] = []
 

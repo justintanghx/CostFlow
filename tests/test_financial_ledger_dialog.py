@@ -37,6 +37,44 @@ def test_currency_confirmation_is_explicit_persisted_and_required_before_account
     assert not dialog.next_button.isEnabled() and saved[-1]["currency_confirmed"] is False
 
 
+@pytest.mark.parametrize("change", ["old_revision", "missing_metadata", "old_event", "wrong_project", "wrong_org", "wrong_user", "no_content", "loading", "valid"])
+def test_ledger_completion_requires_matching_installed_authority(qtbot, tmp_path, change):
+    from types import SimpleNamespace
+
+    class Window(FinancialLedgerMixin, QWidget):
+        def __init__(self):
+            super().__init__()
+            self._v2_cloud_org_id, self._v2_cloud_account_id, self._v2_cloud_project_id = "local", "user", "p1"
+            self.store = LedgerDraftStore(root=tmp_path)
+
+        def _v2_financial_ledger_store(self):
+            return self.store
+
+    window = Window()
+    qtbot.addWidget(window)
+    draft = {**_draft(), "phase": "committed", "published_revision": 12, "published_event_sequence": 30}
+    window.store.save(org_id="local", user_id="user", project_id="p1", draft=draft)
+    snapshot = SimpleNamespace(scope=SimpleNamespace(view_key="cost_code", project_id="p1", org_id="local", account_id="user"),
+        state="ready", content_hash="verified-content", revision=50, event_sequence=30,
+        presentation={"metadata": {"component_revisions": {"financial_ledger": 12}}})
+    if change == "old_revision":
+        snapshot.presentation["metadata"]["component_revisions"]["financial_ledger"] = 11
+    elif change == "missing_metadata":
+        snapshot.presentation = {}
+    elif change == "old_event":
+        snapshot.event_sequence = 29
+    elif change in {"wrong_project", "wrong_org", "wrong_user"}:
+        setattr(snapshot.scope, {"wrong_project": "project_id", "wrong_org": "org_id", "wrong_user": "account_id"}[change], "another")
+    elif change == "no_content":
+        snapshot.content_hash = ""
+    elif change == "loading":
+        snapshot.state = "loading"
+    window._v2_ledger_authority_displayed(snapshot)
+    saved = window.store.load(org_id="local", user_id="user", project_id="p1")
+    assert saved["phase"] == ("saved" if change == "valid" else "committed")
+    assert ("displayed_content_hash" in saved) == (change == "valid")
+
+
 def test_rejected_candidate_command_requires_fresh_read_before_reactivation(qtbot, tmp_path, monkeypatch):
     from costflow.services.business_api_client import BusinessApiError
 

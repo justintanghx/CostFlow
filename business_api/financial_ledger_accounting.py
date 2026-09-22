@@ -341,11 +341,16 @@ async def _context(cur, request, user, *, committing):
     guard = await acquire_scope(cur, scope, write=committing)
     await _require_project(cur, project_id, user, lock=committing)
     candidate_validated = False
-    if request.get("candidate_revision"):
+    candidates = None
+    ledger = await read_ledger(cur, project_id, org_id=user.org_id)
+    if (ledger.get("import_context") or {}).get("decision_protocol") and not request.get("decision_protocol"):
+        raise MutationRejected(409, "ledger_decisions_not_supported", "This ledger contains versioned decisions; use a compatible client")
+    if request.get("candidate_revision") or request.get("decision_protocol"):
         from .financial_ledger_candidates import build_candidates, read_candidate_inputs
 
-        candidates = await _accounting_cpu(build_candidates, await read_candidate_inputs(cur, request, user))
-        if request["candidate_revision"] != candidates["candidate_revision"]:
+        candidate_request = {**request, "previous_lines": ledger.get("ledger_lines") or []} if request.get("decision_protocol") else request
+        candidates = await _accounting_cpu(build_candidates, await read_candidate_inputs(cur, candidate_request, user))
+        if not request.get("decision_protocol") and request["candidate_revision"] != candidates["candidate_revision"]:
             raise MutationRejected(409, "ledger_candidates_changed", "ledger candidates changed; reopen and review")
         allowed_candidates = {group["group_id"] for group in candidates["groups"]}
         if any(value != "no_match" and value not in allowed_candidates
@@ -356,16 +361,18 @@ async def _context(cur, request, user, *, committing):
         raise MutationRejected(409, "ledger_projection_pending", "source projections are updating")
     rows, vendors = await _load_flow_comparison_inputs(cur, org_id=user.org_id, scope=scope)
     alias_rows = await _load_alias_rows(cur, org_id=user.org_id, ledger_project_ids=scope.project_ids)
-    ledger = await read_ledger(cur, project_id, org_id=user.org_id)
     await cur.execute(
         """select link.*,cost.revision as current_cost_revision,cost.is_deleted as cost_deleted,
         cost.off_process_cost_id,cost.amount,cost.cost_code,cost.payee,cost.pay_date,
-        cost.cost_item,cost.cost_desc,cost.vendor_id,
+        cost.cost_item,cost.cost_desc,cost.vendor_id,cost.include_in_dynamic,cost.raw_json,
         payment.revision as current_payment_revision,payment.is_deleted as payment_deleted,
         payment.amount as payment_amount,payment.paid_at,
         exists(select 1 from cloud_off_process_payments extra
           where extra.org_id=cost.org_id and extra.off_process_cost_id=cost.off_process_cost_id
-            and extra.payment_id<>link.payment_id and coalesce(extra.is_deleted,0)=0) as extra_payment
+            and extra.payment_id<>link.payment_id and coalesce(extra.is_deleted,0)=0
+            and not exists(select 1 from business_financial_ledger_links owned
+              where owned.org_id=extra.org_id and owned.project_id=link.project_id
+                and owned.payment_id=extra.payment_id and owned.cost_id=link.cost_id and not owned.retired)) as extra_payment
         from business_financial_ledger_links link
         left join cloud_off_process_cost cost on cost.org_id=link.org_id and cost.id=link.cost_id
         left join cloud_off_process_payments payment on payment.org_id=link.org_id and payment.payment_id=link.payment_id
@@ -387,7 +394,13 @@ async def _context(cur, request, user, *, committing):
         (user.org_id,),
     )
     dictionary = [dict(row) for row in await cur.fetchall()]
-    return {"rows": rows, "vendors": vendors, "dictionary": dictionary,
+    extra_context = {}
+    if request.get("decision_protocol"):
+        from .ledger_decision_accounting import load_decision_inputs
+
+        extra_context = await load_decision_inputs(cur, project_id, candidates, user, request)
+    return {"rows": rows, "vendors": vendors, "dictionary": dictionary, **extra_context,
+            "candidates": candidates,
             "ledger": ledger, "links": links, "flags": flags, "dependency_guard": guard,
             "alias_rows": alias_rows, "candidate_validated": candidate_validated}
 
@@ -434,9 +447,13 @@ async def ledger_flow_input_coverage(cur, scope, *, ledger_project_ids=None):
 async def _load_flow_comparison_inputs(cur, *, org_id, scope=None, candidate_scope=None):
     """Copy query results on the owning event loop; never pass a DB object out."""
     from .analysis_projections import _ANALYSIS_INPUT_ROW_LIMIT
+    from .leaf_cell_overrides import leaf_override_sql
     from .read_models import ReadModelUnavailable
 
     effective = p1_effective_in_dynamic_sql(source_alias="source", cell_alias="cell")
+    effective = leaf_override_sql("include_in_dynamic", f"case when {effective} then 'yes' else 'no' end")
+    vendor_name = leaf_override_sql("recognized_vendor_name", "coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'')")
+    vendor_id = leaf_override_sql("recognized_vendor_id", "coalesce(vendor.recognized_vendor_id,'')")
     predicate = """(%s or leaf.recognized_project_id=any(%s::text[])
           or btrim(coalesce(source.request_no,''))=any(%s::text[]) or (%s and source.source_key='ramp'))"""
     params = (scope is None or scope.global_write, list(scope.project_ids) if scope else [],
@@ -476,9 +493,10 @@ async def _load_flow_comparison_inputs(cur, *, org_id, scope=None, candidate_sco
         f"""select leaf.row_id,leaf.record_id,leaf.record_key,leaf.source_key,
         leaf.recognized_project_id,leaf.recognized_project_name,leaf.split_amount,
         source.request_no,source.payee,
-        coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'') as recognized_vendor_name,
-        coalesce(vendor.recognized_vendor_id,'') as recognized_vendor_id,
-        case when {effective} then 'yes' else 'no' end as include_in_dynamic,
+        {vendor_name} as recognized_vendor_name,
+        {vendor_id} as recognized_vendor_id,
+        {effective} as include_in_dynamic,
+        coalesce(manual.revision,0) as manual_revision,
         leaf.output_revision,coalesce(cell.revision,0) as flag_revision,
         coalesce(vendor.flow_output_revision,0) as vendor_revision,
         vendor.raw_payee as vendor_raw_payee,vendor.source_batch_id as vendor_source_batch_id,
@@ -491,6 +509,8 @@ async def _load_flow_comparison_inputs(cur, *, org_id, scope=None, candidate_sco
           and vendor.source_key=leaf.source_key and vendor.record_key=leaf.record_key
         left join cell_state cell on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
           and cell.column='include_in_dynamic' and coalesce(cell.is_deleted,0)=0
+        left join split_rows manual on manual.org_id=leaf.org_id and manual.row_id=leaf.row_id
+          and coalesce(manual.is_deleted,0)=0
         where leaf.org_id=%s and leaf.is_leaf and ({predicate})
         order by leaf.source_key,leaf.record_key,leaf.row_id limit %s""",
         (org_id, *params, _ANALYSIS_INPUT_ROW_LIMIT + 1),
@@ -616,10 +636,25 @@ def accounting_amounts(changes, context, lines):
 
 def _reject_private_decisions(request):
     legacy = request.get("decisions") or {}
-    if request.get("match_decisions") or not isinstance(legacy, dict) or any(
+    protocol = request.get("decision_protocol")
+    if (protocol and protocol != "ledger_decisions.v1") or (request.get("match_decisions") and not protocol) or not isinstance(legacy, dict) or any(
             not isinstance(value, str) for value in legacy.values()):
         raise MutationRejected(409, "ledger_decisions_not_supported",
-            "Versioned private decisions cannot be accounted by this server; P7-c is required")
+            "This decision protocol is unsupported; retain the draft and review with a compatible server")
+    if protocol:
+        if legacy:
+            raise MutationRejected(409, "ledger_decisions_invalid", "Reconfirm legacy choices as versioned decisions")
+        values = request.get("match_decisions")
+        if (not isinstance(values, list) or not values or any(not isinstance(d, dict)
+                or d.get("status") != "confirmed" or not isinstance(d.get("line_ids"), list)
+                or not isinstance(d.get("leaf_ids"), list)
+                or not isinstance(d.get("decision_id"), str)
+                or not isinstance(d.get("allocations"), list)
+                or any(not isinstance(a, dict) for a in d["allocations"])
+                or not isinstance(d.get("expected_leaf_revisions"), dict)
+                or any(not isinstance(v, dict) for v in d["expected_leaf_revisions"].values())
+                or any(not isinstance(i, str) for i in (*d["line_ids"], *d["leaf_ids"])) for d in values)):
+            raise MutationRejected(400, "ledger_decisions_invalid", "Versioned confirmed decisions are required")
 
 
 async def prepare_accounting(cur, request, user: UserContext, *, committing=False):
@@ -656,6 +691,11 @@ async def prepare_repository_accounting(repository, request, user):
 def _prepare_accounting(request, context, incoming):
     """Calculate solely from copied authoritative inputs, without a connection."""
     from .currency import BASE_CURRENCY
+
+    if request.get("decision_protocol"):
+        from .ledger_decision_accounting import prepare_decision_accounting
+
+        return prepare_decision_accounting(request, context, incoming)
 
     rows, groups, aliases = _flow_comparison_context(context["rows"], context["vendors"], context.get("alias_rows"))
     dictionary = context["dictionary"]
@@ -862,7 +902,7 @@ def _child_body(parent, entity_type, entity_id, payload, *, operation="upsert"):
     )
 
 
-async def _apply_cost(cur, parent, user, line, change, link):
+async def _apply_cost(cur, parent, user, line, change, link, *, parent_line=None):
     from .postgres_mutations import (
         apply_off_process_cost_mutation,
         apply_off_process_payment_mutation,
@@ -872,10 +912,11 @@ async def _apply_cost(cur, parent, user, line, change, link):
     cost_id = str((link or {}).get("cost_id") or uuid.uuid5(
         uuid.NAMESPACE_URL, f"costflow:ledger:{user.org_id}:{project_id}:{line.line_id}",
     ))
+    cost_line = parent_line or line
     desired = {"project_id": project_id, "cost_code": change["cost_code"],
-               "amount": change["amount"], "cost_item": line.ledger_type,
-               "cost_desc": " ".join(value for value in (line.category, line.category2, line.other, line.other2) if value),
-               "payee": line.payee, "pay_date": line.payment_date, "vendor_id": line.vendor_id,
+               "amount": change["amount"], "cost_item": cost_line.ledger_type,
+               "cost_desc": " ".join(value for value in (cost_line.category, cost_line.category2, cost_line.other, cost_line.other2) if value),
+               "payee": cost_line.payee, "pay_date": cost_line.payment_date, "vendor_id": cost_line.vendor_id,
                "include_in_dynamic": "是", "source_window": "financial_ledger"}
     await cur.execute(
         "select project_name from cloud_project_master where org_id=%s and project_id=%s",
@@ -886,8 +927,8 @@ async def _apply_cost(cur, parent, user, line, change, link):
     unchanged = bool(link and not link["retired"] and not link["cost_deleted"] and all(
         str(link.get(key) or "") == str(desired[key] or "")
         for key in ("cost_code", "payee", "cost_item", "cost_desc", "vendor_id")
-    ) and Decimal(str(link["amount"])) == line.cost
-        and str(link.get("pay_date") or "") == line.payment_date
+    ) and Decimal(str(link["amount"])) == Decimal(change["amount"])
+        and str(link.get("pay_date") or "") == cost_line.payment_date
         and Decimal(str(link["payment_amount"])) == line.cost
         and str(link.get("paid_at") or "") == line.payment_date)
     if not unchanged:
@@ -928,7 +969,7 @@ async def _apply_cost(cur, parent, user, line, change, link):
     return cost_id, not unchanged
 
 
-async def _retire_cost(cur, parent, user, line_id, link):
+async def _retire_cost(cur, parent, user, line_id, link, *, keep_parent=False):
     from .postgres_mutations import (
         apply_off_process_cost_mutation,
         apply_off_process_payment_mutation,
@@ -936,7 +977,8 @@ async def _retire_cost(cur, parent, user, line_id, link):
 
     cost_body = _child_body(parent, "off_process_cost", link["cost_id"],
                             {"project_id": parent.payload["project_id"]}, operation="delete")
-    await apply_off_process_cost_mutation(cur, cost_body, user)
+    if not keep_parent:
+        await apply_off_process_cost_mutation(cur, cost_body, user)
     payment_body = _child_body(parent, "off_process_payment", str(link["payment_id"]),
                                {"project_id": parent.payload["project_id"]}, operation="delete")
     await apply_off_process_payment_mutation(cur, payment_body, user)
@@ -946,7 +988,8 @@ async def _retire_cost(cur, parent, user, line_id, link):
     await cur.execute("select * from cloud_off_process_payments where org_id=%s and payment_id=%s",
                       (user.org_id, link["payment_id"]))
     payment = dict(await cur.fetchone())
-    await _sync_revision(cur, cost_body, cost, user)
+    if not keep_parent:
+        await _sync_revision(cur, cost_body, cost, user)
     await _sync_revision(cur, payment_body, payment, user)
     await cur.execute(
         """update business_financial_ledger_links set retired=true,
@@ -1019,15 +1062,30 @@ async def apply_financial_ledger_mutation(cur, body, user, *, prepared=None):
     project_id = body.payload["project_id"]
     line_map = {line.line_id: line for line in merged.effective}
     costs, financial_changed = {}, False
+    leaf_changes = [change for change in public["changes"] if change["kind"] == "leaf"]
+    if leaf_changes:
+        from .ledger_decision_accounting import apply_decision_leaves
+
+        await apply_decision_leaves(cur, body, user, leaf_changes, context)
+        financial_changed = True
     for change in public["changes"]:
-        if change["kind"] == "cost":
+        if change["kind"] == "leaf":
+            continue
+        if change["kind"] == "cost_group":
+            from .ledger_decision_accounting import apply_cost_group
+
+            costs.update(await apply_cost_group(cur, body, user, change, line_map, context["links"]))
+            financial_changed = True
+        elif change["kind"] == "cost":
             line_id = change["line_id"]
             costs[line_id], changed = await _apply_cost(
                 cur, body, user, line_map[line_id], change, context["links"].get(line_id),
             )
             financial_changed |= changed
         elif change["kind"] == "retire_cost":
-            await _retire_cost(cur, body, user, change["line_id"], context["links"][change["line_id"]])
+            link = context["links"][change["line_id"]]
+            await _retire_cost(cur, body, user, change["line_id"], link,
+                               keep_parent=bool(body.payload.get("decision_protocol") and link["cost_id"] in costs.values()))
             financial_changed = True
         else:
             await _apply_flag(cur, body, user, change, context["flags"].get(change["record_id"]))
@@ -1053,7 +1111,9 @@ async def apply_financial_ledger_mutation(cur, body, user, *, prepared=None):
                 cost_id = link.get("cost_id")
             if cost_id:
                 targets.append(("off_process", cost_id))
-        for kind, row_id in targets:
+        # A confirmed payment/refund group owns one parent cost annotation.
+        # Keep all payment references, but emit that target once per group.
+        for kind, row_id in dict.fromkeys(targets):
             comparison_inputs.append({"row_kind": kind, "row_id": row_id, "status": result.status,
                 "ledger_amount": result.ledger_amount, "flow_amount": result.flow_amount,
                 "line_refs": line_refs, "project_names": list(result.project_names), "reason": result.reason})
@@ -1063,6 +1123,13 @@ async def apply_financial_ledger_mutation(cur, body, user, *, prepared=None):
     import_context = {key: body.payload.get(key) for key in
                       ("file_name", "file_sha256", "mappings", "mode", "decisions", "prior_links")}
     import_context.update({"financial_changed": financial_changed, "warnings": public["warnings"]})
+    if body.payload.get("decision_protocol"):
+        from .ledger_decision_accounting import published_decisions
+
+        import_context.update(decision_protocol=body.payload["decision_protocol"],
+            match_decisions=await published_decisions(cur, context, merged, leaf_changes, org_id=user.org_id),
+            decision_scope=context["candidates"]["scope"], financial_impact=public["financial_impact"],
+            leaf_changes=leaf_changes)
     import_context["comparison_candidates_hash"] = ledger_group_content_hash(context["groups"], include_dynamic=False)
     comparison_hash = comparison_content_hash(comparison_inputs)
     previous_context = context["ledger"].get("import_context") or {}

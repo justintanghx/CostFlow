@@ -125,8 +125,10 @@ async def _start(dsn):
         await conn.execute("update cloud_project_master set project_name='16970 Cypress Way' where project_id='project-1'")
         await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values"
                            "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),('local','01-01-0010','Labor',3)")
-        await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
-                           "values(1,'contracts','recalculate_contract_rollups',0)")
+        from business_api.authority_jobs import recalculate_contract_rollups
+        async with conn.cursor() as cur:
+            await recalculate_contract_rollups(cur, {"job_id": uuid.uuid4().hex,
+                "project_ids": ["project-1"], "job_type": "recalculate_contract_rollups"})
     row = {"record_key": "payment:one", "request_no": "FLOW-001", "amount": "100", "flow_split_amount": "100",
            "payee": "Acme", "status": "Approved", "flow_type": "Payment - Project Expense (Hard Cost)",
            "desc_project": "16970 Cypress Way", "sw_project_addr": "16970 Cypress Way",
