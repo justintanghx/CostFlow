@@ -18,6 +18,10 @@
 
 当前只准备可审查的源码/迁移/协议身份和缺口。所谓phase9回退脚本的单元用例使用注入连接，不能充当本次真实恢复演练。现有 `check-fast.ps1` 已支持相关TestFiles/SourceFiles及模块独立进程，不重复实现。完整Gate正常一轮、最多两轮；仅首轮早结束且有明确修复、稳定新候选并剩余至少约三小时时允许第二轮，不拼接不同候选结果。
 
+首轮冻结提交 `477d868a3fd3357b8920cdc44a1eeec4f8de8693` / tree `7a165f7f6cdd4c87bc4e1f396f5636aab4d8c1d4`。A lane在529.57秒后得到6686通过、1失败、1既有opt-in跳过及35通过subtests；JUnit将subtests计入，共6723条。失败为三个流水提示键暴露“权威/authoritative”实现术语，既有 `test_i18n.py` 断言未改。确认失败后于B阶段停止本轮自有进程，保留原JUnit/日志，B/C未完成，首轮不能称完整Gate。原始Gate目录 `C:/Users/thuai/AppData/Local/Temp/CostFlow-p9-gate-20260923-053300`。
+
+最小修复仅调整三个提示键的中文/英文表述，保持落账、显示和核算预览确认语义；没有改业务分支、测试选集或断言。受影响检查59项通过：文案/导出23项、独立Qt流水对话框33项、独立付款对话框3项，编译/Ruff通过。稳定修复后再次运行生成文档确认无变化；第一次生成对应首轮冻结候选，未隐去该记录。第二轮开始前剩余超过五小时，满足至少三小时条件；重新冻结后运行唯一允许的第二轮完整Gate，不能与首轮结果拼接，也不再追加第三轮。
+
 Authority: user-approved V2 plan in the implementation conversation, 2026-09-12.
 Baseline: `c2f889cb7543e94df600895fc70ebdcd45969f2a`, tree
 `5c7123486c2e0d37c4718761c2080fbe5c4a514a`.
