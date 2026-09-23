@@ -255,6 +255,10 @@ class BusinessApiFlowSourceImportAdapter:
         from costflow import __version__
 
         if clean_source_key == SOURCE_RAMP:
+            if not form_key:
+                from costflow.integrations.ramp_canonical import detect_ramp_form
+
+                form_key = detect_ramp_form(file_path)
             import_mode = "snapshot"
             snapshot_mode = RAMP_SNAPSHOT_MODE
             identity_version = RAMP_IDENTITY_VERSION

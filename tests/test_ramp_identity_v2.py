@@ -11,6 +11,8 @@ from business_api.models import SourceImportRequest
 from costflow.integrations.ramp_canonical import (
     RAMP_IDENTITY_VERSION,
     RAMP_RAW_ROW_HASH_VERSION,
+    RampFormDetectionError,
+    detect_ramp_form,
     parse_ramp_artifact,
 )
 from costflow.integrations.source_ingestion import (
@@ -71,6 +73,84 @@ def _parse_one(tmp_path, row: dict[str, str], *, suffix: str = ""):
         form_key="other_ramp",
     )
     return rows[0], report
+
+
+@pytest.mark.parametrize("form", ["other_ramp", "construction_ramp"])
+@pytest.mark.parametrize("kind", ["csv", "zip", "xlsx"])
+def test_detect_ramp_form_from_headers_without_filename_or_row_values(tmp_path, form, kind):
+    import zipfile
+
+    from openpyxl import Workbook
+
+    def rename(header):
+        return "Sage Intacct " + header if form == "construction_ramp" and header in {"Cost Code ID", "Cost Code"} else header
+    headers = [rename(header) for header in reversed(OTHER_HEADERS)]
+    path = tmp_path / ("misleading-construction" if form == "other_ramp" else "misleading-other")
+    csv_path = path.with_suffix(".csv")
+    _write_csv(csv_path, headers, [{rename(k): v for k, v in OTHER_ROW.items()}])
+    selected = csv_path
+    if kind == "zip":
+        selected = path.with_suffix(".zip")
+        with zipfile.ZipFile(selected, "w") as archive:
+            archive.write(csv_path, "nested/download.csv")
+    elif kind == "xlsx":
+        selected = path.with_suffix(".xlsx")
+        book = Workbook()
+        book.active.append(headers)
+        book.active.append(["unrelated values"] * len(headers))
+        book.save(selected)
+        book.close()
+    before = selected.read_bytes()
+    assert detect_ramp_form(str(selected)) == form
+    assert selected.read_bytes() == before
+
+
+@pytest.mark.parametrize("case", ["both", "neither", "partial", "duplicate", "mixed_zip", "mixed_workbook"])
+def test_auto_ramp_scope_rejects_ambiguous_incomplete_and_mixed_tables(tmp_path, case):
+    import zipfile
+
+    from openpyxl import Workbook
+
+    construction = ["Sage Intacct " + h if h in {"Cost Code ID", "Cost Code"} else h for h in OTHER_HEADERS]
+    headers = list(OTHER_HEADERS)
+    if case == "both":
+        headers += ["Sage Intacct Cost Code ID", "Sage Intacct Cost Code"]
+    elif case == "neither":
+        headers = [h for h in headers if h not in {"Cost Code ID", "Cost Code"}]
+    elif case == "partial":
+        headers.remove("Amount")
+    elif case == "duplicate":
+        headers.append("Cost Code")
+    path = tmp_path / "input.csv"
+    _write_csv(path, headers, [])
+    if case == "mixed_zip":
+        second = tmp_path / "second.csv"
+        _write_csv(second, construction, [])
+        selected = tmp_path / "mixed.zip"
+        with zipfile.ZipFile(selected, "w") as archive:
+            archive.write(path, "other.csv")
+            archive.write(second, "construction.csv")
+        path = selected
+    elif case == "mixed_workbook":
+        book = Workbook()
+        book.active.title = "Ramp"
+        book.active.append(headers)
+        book.create_sheet("Construction").append(construction)
+        path = tmp_path / "mixed.xlsx"
+        book.save(path)
+        book.close()
+    with pytest.raises(RampFormDetectionError):
+        detect_ramp_form(str(path))
+
+
+def test_auto_ramp_scope_bounds_archive_expansion_before_extracting(tmp_path):
+    import zipfile
+
+    path = tmp_path / "large.zip"
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("data.csv", b"a" * 100_000)
+    with pytest.raises(RampFormDetectionError, match="expansion"):
+        detect_ramp_form(str(path))
 
 
 def test_identity_v2_separates_parent_identity_business_content_and_raw_audit(

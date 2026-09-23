@@ -273,11 +273,16 @@ def test_unchanged_success_clears_pending_without_invalidating_shared_cache(entr
     assert events == ["clear"]
 
 
-def test_ramp_adapter_builds_fixed_complete_form_request(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("form", ["other_ramp", "construction_ramp"])
+@pytest.mark.parametrize("automatic", [False, True])
+def test_ramp_adapter_builds_fixed_complete_form_request(tmp_path, monkeypatch, form, automatic) -> None:
     from costflow.services import business_api_source_imports as module
 
     path = tmp_path / "ramp.csv"
-    path.write_bytes(b"ramp")
+    from tests.test_ramp_identity_v2 import OTHER_HEADERS, OTHER_ROW, _write_csv
+    def rename(header):
+        return "Sage Intacct " + header if form == "construction_ramp" and header in {"Cost Code ID", "Cost Code"} else header
+    _write_csv(path, [rename(header) for header in OTHER_HEADERS], [{rename(key): value for key, value in OTHER_ROW.items()}])
     requests = []
     builder_kwargs = []
 
@@ -315,14 +320,14 @@ def test_ramp_adapter_builds_fixed_complete_form_request(tmp_path, monkeypatch) 
     lifecycle = adapter.begin_import(
         source_key="ramp",
         file_path=str(path),
-        form_key="other_ramp",
+        form_key="" if automatic else form,
         import_mode="incremental",
     )
     assert lifecycle.preview()["status"] == "awaiting_confirmation"
 
     request = requests[-1]
     assert request.import_type == "source_ramp"
-    assert request.form_key == "other_ramp"
+    assert request.form_key == form
     assert request.snapshot_mode == "complete_form"
     assert request.identity_version == "ramp.identity.v2"
     assert request.import_mode == "snapshot"
@@ -336,8 +341,10 @@ def test_ramp_adapter_builds_fixed_complete_form_request(tmp_path, monkeypatch) 
     ]
     assert revision_client.calls == [{"source_kind": "source_rows", "source_key": "ramp"}]
 
-    with pytest.raises(ValueError, match="form_key"):
+    path.write_bytes(b"invalid headers")
+    with pytest.raises(ValueError, match="identifying headers"):
         adapter.begin_import(source_key="ramp", file_path=str(path))
+    assert len(requests) == 1 and len(revision_client.calls) == 1
 
 
 @pytest.mark.parametrize("source_key", ["speed_lark", "payment_lark"])

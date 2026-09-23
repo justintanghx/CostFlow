@@ -12,6 +12,7 @@ import csv
 import hashlib
 import json
 import os
+import tempfile
 import zipfile
 from collections import Counter
 from dataclasses import dataclass
@@ -225,6 +226,51 @@ class RampParseReport:
     input_tables: tuple[str, ...]
 
 
+class RampFormDetectionError(ValueError):
+    code = "ramp_form_undetermined"
+
+
+def _check_detection_archive_size(path: str) -> None:
+    """Bound local inspection by the existing server import expansion limits."""
+    limit = 50 * 1024 * 1024
+    if Path(path).stat().st_size > limit:
+        raise RampFormDetectionError("Ramp input exceeds the import size limit")
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as archive:
+            infos = archive.infolist()
+            expanded = sum(info.file_size for info in infos)
+            compressed = sum(info.compress_size for info in infos)
+            if expanded > limit or (compressed and expanded / compressed > 100):
+                raise RampFormDetectionError("Ramp archive exceeds the import expansion limit")
+
+
+def detect_ramp_form(path: str) -> str:
+    """Identify one complete form from every input table, without guessing scope."""
+    _check_detection_archive_size(path)
+    with tempfile.TemporaryDirectory(prefix="costflow_ramp_headers_") as tmp:
+        try:
+            tables = _artifact_tables(path, extract_dir=tmp, headers_only=True)
+        except (ValueError, zipfile.BadZipFile) as exc:
+            raise RampFormDetectionError("Ramp input tables cannot be identified") from exc
+    detected: set[str] = set()
+    for _source, _sheet, headers, _values in tables:
+        cleaned = [_text(header) for header in headers]
+        candidates = [form for form, required in RAMP_FORM_REQUIRED_HEADERS.items()
+                      if all(header in cleaned for header in required)]
+        if len(candidates) != 1:
+            raise RampFormDetectionError("Ramp identifying headers do not select one form")
+        form = candidates[0]
+        if any(header and count > 1 for header, count in Counter(cleaned).items()):
+            raise RampFormDetectionError("Ramp input contains duplicate columns")
+        _mapping, _unknown, missing = _header_mapping(headers, form_key=form)
+        if missing:
+            raise RampFormDetectionError("Ramp input is missing required columns")
+        detected.add(form)
+    if len(detected) != 1:
+        raise RampFormDetectionError("Ramp input contains mixed or missing form tables")
+    return detected.pop()
+
+
 def parse_ramp_artifact(
     path: str,
     *,
@@ -282,7 +328,7 @@ def parse_ramp_artifact(
 
 
 def _artifact_tables(
-    path: str, *, extract_dir: str
+    path: str, *, extract_dir: str, headers_only: bool = False
 ) -> list[tuple[str, str, list[str], list[list[Any]]]]:
     suffix = Path(path).suffix.casefold()
     if suffix == ".zip":
@@ -303,17 +349,17 @@ def _artifact_tables(
                 target = os.path.join(extract_dir, f"ramp_{index}{Path(info.filename).suffix.casefold()}")
                 with archive.open(info) as source, open(target, "wb") as output:
                     output.write(source.read())
-                out.extend(_single_artifact_tables(target, source_name=info.filename))
+                out.extend(_single_artifact_tables(target, source_name=info.filename, headers_only=headers_only))
         return out
-    return _single_artifact_tables(path, source_name=os.path.basename(path))
+    return _single_artifact_tables(path, source_name=os.path.basename(path), headers_only=headers_only)
 
 
 def _single_artifact_tables(
-    path: str, *, source_name: str
+    path: str, *, source_name: str, headers_only: bool = False
 ) -> list[tuple[str, str, list[str], list[list[Any]]]]:
     suffix = Path(path).suffix.casefold()
     if suffix == ".csv":
-        values = _read_csv(path)
+        values = _read_csv(path, headers_only=headers_only)
         if not values:
             raise ValueError(f"Ramp table {source_name} is empty")
         return [
@@ -326,12 +372,19 @@ def _single_artifact_tables(
         ]
     if suffix not in {".xlsx", ".xlsm"}:
         raise ValueError(f"unsupported Ramp file type: {suffix}")
+    if headers_only:
+        _check_detection_archive_size(path)
     wb = load_workbook(path, read_only=True, data_only=True)
     try:
-        sheet_names = ["Ramp"] if "Ramp" in wb.sheetnames else list(wb.sheetnames)
+        sheet_names = list(wb.sheetnames) if headers_only else (["Ramp"] if "Ramp" in wb.sheetnames else list(wb.sheetnames))
         out = []
         for sheet_name in sheet_names:
-            values = [list(row) for row in wb[sheet_name].iter_rows(values_only=True)]
+            sheet = wb[sheet_name]
+            if headers_only:
+                sheet.reset_dimensions()
+                values = [list(next(sheet.iter_rows(values_only=True), ()))]
+            else:
+                values = [list(row) for row in sheet.iter_rows(values_only=True)]
             if not values or not any(_text(item) for item in values[0]):
                 continue
             out.append(
@@ -349,11 +402,13 @@ def _single_artifact_tables(
         wb.close()
 
 
-def _read_csv(path: str) -> list[list[str]]:
+def _read_csv(path: str, *, headers_only: bool = False) -> list[list[str]]:
     last_error: UnicodeDecodeError | None = None
     for encoding in ("utf-8-sig", "utf-8", "cp1252", "gbk"):
         try:
             with open(path, encoding=encoding, newline="") as stream:
+                if headers_only:
+                    return [list(next(csv.reader(stream), ()))]
                 return [list(row) for row in csv.reader(stream)]
         except UnicodeDecodeError as exc:
             last_error = exc

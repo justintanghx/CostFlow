@@ -654,35 +654,68 @@ def _install_adapter(window, monkeypatch, adapter: _Adapter) -> None:
     )
 
 
-def test_ramp_form_uses_one_dropdown_and_returns_fixed_form_key(loaded_window, monkeypatch) -> None:
-    from PyQt6.QtWidgets import QInputDialog
-
+@pytest.mark.parametrize("form,headers,label", [
+    ("other_ramp", "Cost Code ID, Cost Code", "Other Ramp"),
+    ("construction_ramp", "Sage Intacct Cost Code ID, Sage Intacct Cost Code", "Construction Ramp"),
+])
+def test_ramp_missing_form_columns_have_safe_bilingual_recovery(form, headers, label):
+    from costflow.app.controllers.refresh import (
+        _render_source_import_failure,
+        _source_import_failure_facts,
+    )
     from costflow.services import i18n
 
-    captured = {}
-
-    def choose(_parent, title, prompt, options, current, editable):
-        captured.update(
-            {
-                "title": title,
-                "prompt": prompt,
-                "options": tuple(options),
-                "current": current,
-                "editable": editable,
-            }
-        )
-        return options[1], True
-
-    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(choose))
-
-    assert loaded_window._choose_ramp_form() == "construction_ramp"
-    assert captured["title"] == i18n.t("import.ramp.form.title")
-    assert captured["prompt"] == i18n.t("import.ramp.form.prompt")
-    assert captured["options"] == (
-        i18n.t("import.ramp.form.other"),
-        i18n.t("import.ramp.form.construction"),
+    error = RawImportFailed(
+        f"secure import failed with HTTP 400: Ramp form {form} is missing required identifying headers: {headers}",
+        status=400, code="invalid_import_file", operation_id="op-columns", diagnostics_id="diag-columns",
     )
-    assert captured["editable"] is False
+    facts = _source_import_failure_facts(error)
+    language = i18n.current_language()
+    try:
+        for lang, hint in (("zh", "请核对文件与所选 Ramp 类型"), ("en", "Check the file and selected Ramp type")):
+            i18n.set_language(lang)
+            text = _render_source_import_failure(facts)
+            assert hint in text
+            expected_label = label if lang == "en" else {"other_ramp": "其他 Ramp", "construction_ramp": "施工 Ramp"}[form]
+            assert expected_label in text and headers in text
+            assert "invalid_import_file" in text and "diag-columns" in text and "op-columns" in text
+            assert "400" in text
+            assert "服务器未能完成" not in text and "server could not" not in text.lower()
+    finally:
+        i18n.set_language(language)
+
+
+def test_ramp_form_column_hint_does_not_echo_unknown_server_details():
+    from costflow.app.controllers.refresh import format_source_import_failure
+
+    error = RawImportFailed(
+        "secure import failed with HTTP 400: Ramp form other_ramp is missing required identifying headers: Cost Code, secret-payload",
+        status=400, code="invalid_import_file", diagnostics_id="diag-unknown",
+    )
+    text = format_source_import_failure(error)
+    assert "secret-payload" not in text and "Cost Code" not in text
+    assert "invalid_import_file" in text and "diag-unknown" in text
+
+
+def test_ramp_detection_failure_is_visible_before_upload(loaded_window, monkeypatch, tmp_path):
+    from PyQt6.QtWidgets import QInputDialog, QMessageBox
+
+    from costflow.services import i18n
+    from costflow.services.business_api_source_imports import BusinessApiFlowSourceImportAdapter
+
+    path = tmp_path / "mixed.csv"
+    path.write_text("Cost Code ID,Cost Code,Sage Intacct Cost Code ID,Sage Intacct Cost Code\n", encoding="utf-8")
+    cloud = type("Cloud", (), {"session_id": lambda self: "form-detection-test"})()
+    adapter = BusinessApiFlowSourceImportAdapter(loaded_window._costflow_db, cloud)
+    _install_adapter(loaded_window, monkeypatch, adapter)
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *_a, **_k: pytest.fail("must not ask for form"))
+    monkeypatch.setattr(adapter, "_source_base_revision", lambda *_a: pytest.fail("invalid type must not reach API"))
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, text: warnings.append(text))
+    assert not loaded_window._import_source_artifact_manual("ramp", artifact_path=str(path), refresh_after=False)
+    assert len(warnings) == 1
+    assert i18n.t("import.failed.ramp_form_undetermined") in warnings[0]
+    assert "ramp_form_undetermined" in warnings[0]
 
 
 def test_source_import_setup_failure_is_bilingual_and_sanitized(
@@ -1395,7 +1428,8 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
     lifecycle = _Lifecycle()
     ramp_adapter = _Adapter(lifecycle)
     _install_adapter(window, monkeypatch, ramp_adapter)
-    monkeypatch.setattr(window, "_choose_ramp_form", lambda: "other_ramp")
+    from PyQt6.QtWidgets import QInputDialog
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *_a, **_k: pytest.fail("Ramp must not ask for a form"))
     monkeypatch.setattr(
         QMessageBox,
         "question",
@@ -1411,7 +1445,7 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
 
     assert window._import_source_artifact_manual(SOURCE_RAMP) is False
 
-    assert ramp_adapter.calls == [(SOURCE_RAMP, str(path), "snapshot", "other_ramp")]
+    assert ramp_adapter.calls == [(SOURCE_RAMP, str(path), "snapshot", "")]
     assert [name for name, _thread in lifecycle.calls] == ["preview", "cancel"]
     assert all(thread_id != ui_thread for _name, thread_id in lifecycle.calls)
     assert window._manual_import_done is False

@@ -1,6 +1,22 @@
 # CostFlow data path repair V2 execution
 
-## 当前执行：P9 非生产验收与交付准备（2026-09-23）
+## 当前收口：原始 Ramp ZIP 与 Lark 来源身份（2026-09-23）
+
+06:40 UTC用户调整优先级，原8小时窗口11:19:07 UTC硬截止不变。以039014/247e2d88为实际基线，原工作区tracked干净，保留全部用户文件。最终Gate所属进程已按身份停止，49份JUnit及hash保存于 `.codex/p9-acceptance-20260923-052400/gate-implemented-cancelled.json`；A Qt原生错误、B完整FLOW断连用例失败、C未启动，不能与前两轮拼接PASS。未追加完整Gate。
+
+Ramp原始ZIP哈希：Construction `1c59d06b3d3524c819cfb6b1b87573175976a3e76eb3bf4c04f5fc04ba82f8e5`；Other `3eef0d30c36d3fe6119ac892ba81b2d419df4baeb54b90b9c92d530255caf539`。两者当前parser、流式HTTP预览、生产既有4772条来源/31条人工覆盖的只读快照配合本地预览计划均通过；同部署源码提交的本地Linux/Python3.13镜像也通过，不能把该本地镜像称生产同一image。生产仅只读诊断、容器/配置及数据库SELECT，没有生产预览POST、确认、回填或重算。出错电脑日志后来明确Other缺少专用列，日志中稍后的令牌过期与本次400分开。
+
+错配输入在真实非生产PG/Qt入口复现400，六张业务表hash不变；正确选择时原始ZIP预览→确认→2196/3116来源持久化→正常队列发布→真实MainWindow→独立冷runtime的revision/root/sequence/presentation一致。随后按用户新要求移除类型下拉框，复用同一后台worker调用canonical表头识别；没有新增导入框架、服务器协议或迁移。每个输入表均需唯一且完整类型，ZIP/XLSX本地检查有50MiB/100倍展开约束；源值、准确金额、原服务器scope/OCC/幂等/人工保护保留。类型及缺列错误使用白名单本地化提示，不回显任意服务器数据。现有验收driver改为调用实际无类型选择入口，原正确性断言保留。
+
+2316目标记录已从只读生产source_transactions、历史business_mutations输入、叶投影及本机8月31日原始导出逐层对照。两次实际输入中的四条内容字节相同，source_row整体+1使两个dup键变化；服务器按source_key/record_key增量upsert，旧键未退休。当前候选隔离PG生产OCC中用原8条审计输入复现4→6来源及4→6叶行，原字段不改。`lark-postgres-reproduction.json`明确标记 `KNOWN_PRODUCT_DEFECT_REPRODUCED_NOT_CORRECTNESS_PASS`，观察测试通过不表示业务正确。新delta协议的incremental模式也不删除缺失旧键，不能把部署新客户端当此问题修复。没有自动去重、历史迁移或生产清理；安全方案还需稳定来源身份或明确完整表单/多重集及旧键、人工状态的迁移合同。
+
+所有原始失败保留：最初PG夹具缺少020/023/024导入生命周期表，已仅在自有schema补用已有迁移；第二份Ramp测试过早用旧快照满足显示条件，改为必须观察新revision后才比较冷客户端；Lark诊断初次使用Windows Proactor导致psycopg连接拒绝，改用既有Selector运行器。没有放宽校验、修改产品重试或超时。原始ZIP/数据库私有摘录不入Git，最终受影响检查与冻结身份在本节后续收口记录。
+
+最终受影响验证去重 **166项通过**：原解析/客户端/适配器/双语120，Qt来源生命周期32（含真实PG delta worker），导入按钮10，既有真实入口driver接入3，原始ZIP完整PG/Qt路径1。最后一项要求自动选择HTTP表单、5312条源值及金额多重集一致、先导入表单不被后导入影响、正常发布后的新revision和单项目Qt/独立冷runtime根、事件序号、presentation一致；两客户端在同一测试进程，非两个签名客户端/真实JWT资格。`original-pg-qt-automatic-final.xml` 150.83秒是完整测试运行时间，不是导入性能验收。原错配矩阵400/业务hash不变也保留。Lark另1项是已知缺陷复现，明确不计业务通过数。Ruff/编译/生成文档一致性通过；最终costflow代码稳定后生成一次DEVELOPMENT/SYMBOLS。没有修复或抹去P9已中止Gate中的两个失败。
+
+07:39 UTC资源复核：本轮测试进程均退出，仅原保留影子PG容器运行；生产无写入/服务变更，原ZIP字节hash保持。新增产品及受影响检查之外没有继续优化或重跑完整Gate。Ramp优先级排查起点约06:40 UTC，至收口约60分钟；不重置原预算。完成提交推送后暂停；最终HEAD/tree、远端一致性及实际截止时间记入私有 `closeout.json`。
+
+## 历史执行：P9 非生产验收与交付准备（2026-09-23）
 
 **最新顺序调整（2026-09-23）：** 用户要求先完成全部本轮可实施的兼容与隔离恢复工作，再冻结运行最终完整Gate，覆盖先前“尽早运行/最多两轮”安排。第二轮在A仍运行时已按指令中止，所属进程退出、原影子库无其他连接，原日志保留，不能计为完整Gate。三个提示键修复和59项检查不回滚。已复用既有带身份保护的独立PG恢复夹具验证migration086及人工账本数据的真实dump/restore、完整数据/元数据读回和旧命令保护；不让旧服务端写原影子库。原8小时窗口硬截止不变，只有全部可实施项完成且至少约3小时剩余才启动新授权的一轮最终Gate。
 

@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from costflow.services import i18n
 
 
@@ -122,7 +124,8 @@ def test_manual_import_cancelled_is_noop(loaded_window, monkeypatch):
 
     window = loaded_window
     window._manual_import_done = False
-    monkeypatch.setattr(window, "_choose_ramp_form", lambda: "other_ramp")
+    from PyQt6.QtWidgets import QInputDialog
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *_a, **_k: pytest.fail("Ramp must not ask for a form"))
     # 用户取消选择文件 → 返回 False, 不标记导入。
     monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("", "")))
     assert window._import_source_artifact_manual(SOURCE_RAMP) is False

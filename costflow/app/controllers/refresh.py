@@ -265,6 +265,20 @@ def _source_import_failure_facts(error: object) -> dict:
     diagnostics_id = str(getattr(error, "diagnostics_id", "") or uuid.uuid4().hex).strip()
     operation_id = str(getattr(error, "operation_id", "") or "").strip()
     status = int(getattr(error, "status", 0) or 0)
+    ramp_columns = {}
+    if code == "invalid_import_file" and status == 400:
+        # Deployed servers report this validation with the generic import code.
+        # Accept only fixed header names; never put arbitrary server text in UI.
+        for form, allowed in (
+            ("other_ramp", ("Cost Code ID", "Cost Code")),
+            ("construction_ramp", ("Sage Intacct Cost Code ID", "Sage Intacct Cost Code")),
+        ):
+            prefix = f"secure import failed with HTTP 400: Ramp form {form} is missing required identifying headers: "
+            message = str(error_obj)
+            if message.startswith(prefix):
+                missing = message[len(prefix):].split(", ")
+                if missing and all(header in allowed for header in missing) and len(set(missing)) == len(missing):
+                    ramp_columns = {"ramp_form": form, "ramp_missing_headers": missing}
     safe_error_detail(
         error_obj,
         context="source import lifecycle failure",
@@ -275,6 +289,7 @@ def _source_import_failure_facts(error: object) -> dict:
         "diagnostics_id": diagnostics_id,
         "operation_id": operation_id,
         "status": status,
+        **ramp_columns,
     }
 
 
@@ -286,8 +301,17 @@ def _render_source_import_failure(facts: dict) -> str:
     diagnostics_id = str(facts.get("diagnostics_id") or "")
     operation_id = str(facts.get("operation_id") or "")
     status = int(facts.get("status") or 0)
+    form = str(facts.get("ramp_form") or "")
+    summary = t("import.failed.lifecycle")
+    if code == "ramp_form_undetermined":
+        summary = t("import.failed.ramp_form_undetermined")
+    if form in {"other_ramp", "construction_ramp"}:
+        summary = t("import.failed.ramp_columns").format(
+            form=t("import.ramp.form.other" if form == "other_ramp" else "import.ramp.form.construction"),
+            headers=", ".join(facts["ramp_missing_headers"]),
+        )
     lines = [
-        t("import.failed.lifecycle"),
+        summary,
         t("import.failed.code").format(code=code),
         t("import.failed.diagnostics").format(diagnostics_id=diagnostics_id),
     ]
@@ -713,11 +737,6 @@ class RefreshMixin(SourceStatusMixin):
             )
             return False
         label = SOURCE_LABELS.get(source_key, source_key)
-        form_key = ""
-        if source_key == SOURCE_RAMP:
-            form_key = self._choose_ramp_form()
-            if not form_key:
-                return False
         if source_key == SOURCE_RAMP:
             file_filter = _ui_t("file_dialog.import_ramp.filter")
         else:
@@ -750,8 +769,6 @@ class RefreshMixin(SourceStatusMixin):
             "source_detail": os.path.basename(path),
             "import_mode": import_mode,
         }
-        if form_key:
-            begin_kwargs["form_key"] = form_key
 
         def build_lifecycle():
             return import_adapter.begin_import(**begin_kwargs)
@@ -879,28 +896,6 @@ class RefreshMixin(SourceStatusMixin):
         dialog.blockSignals(True)
         dialog.close()
         dialog.deleteLater()
-
-    def _choose_ramp_form(self) -> str:
-        """Select the complete Ramp form whose provenance scope is being replaced."""
-        from PyQt6.QtWidgets import QInputDialog
-
-        from costflow.services.i18n import t
-
-        options = (
-            t("import.ramp.form.other"),
-            t("import.ramp.form.construction"),
-        )
-        choice, accepted = QInputDialog.getItem(
-            self,
-            t("import.ramp.form.title"),
-            t("import.ramp.form.prompt"),
-            options,
-            0,
-            False,
-        )
-        if not accepted:
-            return ""
-        return "construction_ramp" if choice == options[1] else "other_ramp"
 
     def _choose_ramp_ambiguity_resolutions(
         self,

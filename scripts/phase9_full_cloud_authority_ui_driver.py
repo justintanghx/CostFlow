@@ -6287,12 +6287,7 @@ def _invoke_ramp_ui_entry_result(
 
     if fixture.import_type != "source_ramp":
         raise DriverContractError("ramp_controlled_fixture_identity_invalid")
-    with patch.object(
-        window,
-        "_choose_ramp_form",
-        return_value=fixture.form_key,
-    ):
-        accepted = bool(window._import_source_artifact_manual("ramp"))
+    accepted = bool(window._import_source_artifact_manual("ramp"))
     if accepted:
         return True
     worker = getattr(window, "_manual_source_import_worker", None)

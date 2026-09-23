@@ -1653,6 +1653,14 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "服务器未能完成此次导入。",
         "en": "The server could not complete this import.",
     },
+    "import.failed.ramp_columns": {
+        "zh": "文件缺少 {form} 所需的列：{headers}。请核对文件与所选 Ramp 类型，或重新导出包含这些列的文件。此次导入未完成。",
+        "en": "The file is missing columns required for {form}: {headers}. Check the file and selected Ramp type, or export the file again with these columns. This import was not completed.",
+    },
+    "import.failed.ramp_form_undetermined": {
+        "zh": "无法从文件列唯一识别 Ramp 类型。请导出一份完整的 Construction Ramp 或 Other Ramp 文件，不要混合两类表格。此次导入未完成。",
+        "en": "The file columns do not identify one Ramp type. Export one complete Construction Ramp or Other Ramp file without mixing the two types. This import was not completed.",
+    },
     "import.failed.code": {"zh": "错误代码：{code}", "en": "Code: {code}"},
     "import.failed.diagnostics": {
         "zh": "诊断编号：{diagnostics_id}",
