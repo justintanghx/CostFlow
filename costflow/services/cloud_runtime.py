@@ -60,7 +60,7 @@ CLOUD_UI_VIEW_KEYS = frozenset(
         "off_process_cost",
     }
 )
-CLOUD_INTERNAL_SNAPSHOT_KEYS = frozenset({"ai_cost_analysis", "project_facts"})
+CLOUD_INTERNAL_SNAPSHOT_KEYS = frozenset({"ai_cost_analysis", "project_facts", "source_metadata"})
 PROJECT_FACT_VIEW_KEYS = frozenset({"cost_code", "fee_category", "supplier", "cost_summary_detail", "payment"})
 _PROJECT_VIEW_CACHE_MAX_ENTRIES = 4 * len(PROJECT_FACT_VIEW_KEYS)
 _PROJECT_VIEW_CACHE_MAX_BYTES = 128 * 1024 * 1024

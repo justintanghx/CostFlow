@@ -375,3 +375,64 @@ def test_real_heartbeat_http_failure_and_recovery_keep_temporary_errors_out_of_c
             assert not window.closed_by_session
     finally:
         QMainWindow.close(window)
+
+
+@pytest.mark.parametrize("failure", [429, 503, "disconnect"])
+def test_loopback_heartbeat_recovers_then_revocation_closes_once(qapp, active_client, monkeypatch, failure):
+    """Actual HTTP transport and background heartbeat; not real IdP/JWT qualification."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from tests.test_cloud_view_authority import _wait_until
+
+    state = {"response": failure, "requests": 0}
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            assert self.path == "/sessions/heartbeat"
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            state["requests"] += 1
+            status = state["response"]
+            if status == "disconnect":
+                self.close_connection = True
+                return
+            body = json.dumps({"active": True, "user_id": "user", "org_id": "org", "project_ids": ["project"]}
+                if status == 200 else {"code": "session_revoked" if status == 401 else "auth_backend_unavailable",
+                    "diagnostics_id": "owned-loopback-probe"}).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        def log_message(self, *_args):
+            pass
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    serving = threading.Thread(target=server.serve_forever, daemon=True)
+    serving.start()
+    cloud = active_client
+    cloud._admin_api_url_override = f"http://127.0.0.1:{server.server_port}"
+    window = _SessionWindow(cloud)
+    dialogs = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *args: dialogs.append(args[2]))
+    try:
+        window._v2_heartbeat_tick()
+        assert _wait_until(qapp, lambda: bool(window.__dict__.get("_v2_pending_presence_warning")))
+        window._v2_flush_presence_warning()
+        assert cloud.is_logged_in and not dialogs and not window.closed_by_session
+        state["response"] = 200
+        window._v2_heartbeat_tick()
+        assert _wait_until(qapp, lambda: bool(window.__dict__.get("_v2_pending_presence_recovered")))
+        window._v2_flush_presence_warning()
+        assert not window._v2_presence_unavailable_reason and cloud.current_user_id() == "user"
+        state["response"] = 401
+        window._v2_heartbeat_tick()
+        assert _wait_until(qapp, lambda: bool(window.__dict__.get("_v2_pending_session_loss")))
+        window._v2_flush_presence_warning()
+        assert len(dialogs) == 1 and window.closed_by_session and not cloud.is_logged_in
+        window._v2_flush_presence_warning()
+        assert len(dialogs) == 1
+        assert state["requests"] == 3
+    finally:
+        QMainWindow.close(window)
+        server.shutdown()
+        server.server_close()
+        serving.join(5)
+        assert not serving.is_alive()

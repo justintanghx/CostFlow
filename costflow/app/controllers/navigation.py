@@ -173,6 +173,14 @@ class NavigationMixin:
         self._nav_cloud_project_catalog_revision = str(
             getattr(snapshot, "revision", "") or ""
         )
+        cascade = self.__dict__.get("_nav_active_cascade")
+        if cascade is not None:
+            selected = cascade["scope"]
+            if getattr(selected, "scope_type", "") == "project_id" and not set(selected.keys()) <= set(catalog):
+                self._nav_active_cascade = None
+                self._nav_close_overlays()
+                if self.__dict__.get("_v2_cloud_project_id") in set(selected.keys()):
+                    self._nav_apply_scoped(selected, cascade["view_mode"], cascade["sub_mode"])
 
     def _nav_populate_cloud_scope_items(self, scope_type: str) -> bool:
         catalog = dict(getattr(self, "_nav_cloud_project_catalog", {}) or {})
@@ -438,11 +446,16 @@ class NavigationMixin:
     def _nav_narrow_view_chosen(self, view_mode: str, sub_mode: str) -> None:
         scope = getattr(self, "_nav_pending_scope", None)
         self.__dict__.pop("_nav_pending_project_navigation", None)
-        if self._nav_cloud_authority_active() and view_mode != "metrics":
+        cloud_navigation = self._nav_cloud_authority_active() and view_mode != "metrics"
+        self.__dict__.pop("_nav_pending_authoritative_cascade", None)
+        if cloud_navigation:
+            self._nav_active_cascade = None
             status, projects = self._nav_cloud_scope_resolution(scope)
             if status == "catalog_unavailable":
                 self._nav_pending_project_navigation = (
-                    scope, getattr(self, "_nav_narrow_label", ""), view_mode, sub_mode)
+                    scope, getattr(self, "_nav_narrow_label", ""), view_mode, sub_mode,
+                    (self.__dict__.get("_v2_cloud_transport_epoch"),
+                     self.__dict__.get("_v2_cloud_project_id"), self._v2_view_mode))
                 self._nav_apply_scoped(scope, view_mode, sub_mode)
                 self._v2_request_navigation_project_catalog()
                 return
@@ -463,7 +476,7 @@ class NavigationMixin:
                 sec.set_active_key(project_id)
         # 体验感#1: 记住当前末端级联状态, 供「再展开第一侧边栏直接回到此窄菜单」快速切同层级视角。
         sec = getattr(self, "_v2_second_sidebar", None)
-        self._nav_active_cascade = {
+        cascade = {
             "branch": getattr(self, "_nav_branch", ("project_type", "")),
             "projects": list(getattr(sec, "_projects", []) or []) if sec is not None else [],
             "secondary_key": getattr(sec, "_active", "") if sec is not None else "",
@@ -475,6 +488,11 @@ class NavigationMixin:
             "view_mode": view_mode,
             "sub_mode": sub_mode,
         }
+        if cloud_navigation:
+            self._nav_pending_authoritative_cascade = (
+                self.__dict__.get("_v2_cloud_transport_epoch"), tuple(sorted(projects)), view_mode, cascade)
+        else:
+            self._nav_active_cascade = cascade
         self._nav_apply_scoped(scope, view_mode, sub_mode)
         self._nav_close_overlays()
         # 选了末端视角 → 自动收起第一侧边栏(数据区最大化); 再展开会回到此窄菜单。
@@ -486,10 +504,33 @@ class NavigationMixin:
         pending = self.__dict__.pop("_nav_pending_project_navigation", None)
         if pending is None:
             return
-        scope, label, mode, sub_mode = pending
+        scope, label, mode, sub_mode, binding = pending
+        if binding != (self.__dict__.get("_v2_cloud_transport_epoch"),
+                       self.__dict__.get("_v2_cloud_project_id"), self._v2_view_mode):
+            return
         self._nav_pending_scope = scope
         self._nav_narrow_label = label
         self._nav_narrow_view_chosen(mode, sub_mode)
+
+    def _nav_complete_authoritative_navigation(self, snapshot) -> None:
+        """Remember a cloud cascade only after its actual target was installed."""
+        pending = self.__dict__.pop("_nav_pending_authoritative_cascade", None)
+        if pending is None:
+            return
+        epoch, projects, mode, cascade = pending
+        scope = snapshot.scope
+        actual = tuple(sorted(scope.project_ids)) if scope.project_id == "__org__" else (scope.project_id,)
+        if (epoch != self.__dict__.get("_v2_cloud_transport_epoch")
+                or mode != scope.view_key or actual != projects
+                or snapshot is not self.__dict__.get("_v2_cloud_snapshot")
+                or snapshot.state not in {"ready", "verified_empty"}):
+            return
+        self._nav_active_cascade = cascade
+        branch_type, branch_key = cascade["branch"]
+        self._nav_populate_cloud_scope_items(branch_type)
+        sidebar = getattr(self, "_v2_sidebar", None)
+        if sidebar is not None:
+            sidebar.set_active_scope(branch_type, branch_key)
 
     def _nav_restore_cascade(self) -> None:
         """体验感#1: 展开第一侧边栏时, 直接重开「当前末端」的第二侧栏+窄菜单(高亮当前选择),
@@ -796,6 +837,8 @@ class NavigationMixin:
         old_view_mode = getattr(getattr(self, "_v2_view_mode", None), "value", "")
         self._nav_scope = scope
         # 点全局直达项 → 收起动态成本级联浮层 + 忘记末端级联(展开侧边栏不再回到旧窄菜单)。
+        self.__dict__.pop("_nav_pending_project_navigation", None)
+        self.__dict__.pop("_nav_pending_authoritative_cascade", None)
         self._nav_active_cascade = None
         if hasattr(self, "_nav_close_overlays"):
             self._nav_close_overlays()

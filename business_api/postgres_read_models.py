@@ -4008,7 +4008,9 @@ class PostgresReadModelProvider:
         return {_text(row.get("entity_key")): _int(row.get("revision")) for row in rows}
 
     def source_metadata(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
-        return self._authority_page(
+        if self._needs_read_snapshot():
+            return self._read_consistently(lambda: self.source_metadata(limit=limit, cursor=cursor))
+        page = self._authority_page(
             read_model="source_metadata",
             table="business_source_metadata",
             select_columns=(
@@ -4022,6 +4024,13 @@ class PostgresReadModelProvider:
             limit=limit,
             cursor=cursor,
         )
+        # The successful database snapshot proves this metadata page; the
+        # runtime still checks the entire revision-bound cursor chain.
+        page["source_complete"] = True
+        page["empty_authority_verified"] = not page["rows"] and not page["has_more"]
+        page.pop("canonical_hash", None)
+        page["canonical_hash"] = _a8_canonical_hash(page)
+        return page
 
     def knowledge_base(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
         return self._authority_page(

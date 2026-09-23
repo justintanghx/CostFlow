@@ -3,8 +3,11 @@
 Extracted verbatim from ``CostFlow.py``.
 """
 
+import hashlib
 import os
+import shutil
 import time
+from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 from PyQt6.QtCore import QThread, pyqtSignal
@@ -12,7 +15,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 from costflow.paths import chrome_profile_dir
 from costflow.services.browser_runtime import launch_persistent
 from costflow.services.error_guard import record_error_diagnostic
-from costflow.text_utils import build_task_dir, clean_text, parse_int
+from costflow.text_utils import build_task_dir, clean_text, parse_int, safe_folder_name
 
 
 def download_event(
@@ -214,11 +217,46 @@ class DownloadWorker(QThread):
 
     def safe_save_download(self, download, target_dir):
         original_filename = download.suggested_filename
-        save_path = os.path.join(target_dir, original_filename)
-        if os.path.exists(save_path):
-            return original_filename, False
-        download.save_as(save_path)
+        if (not original_filename or safe_folder_name(original_filename) != original_filename):
+            raise ValueError("attachment filename is not a safe local filename")
+        directory = Path(target_dir).resolve()
+        save_path = directory / original_filename
+        if not save_path.resolve().is_relative_to(directory):
+            raise ValueError("attachment destination is outside its task directory")
+        source = Path(download.path())
+        if not self.is_running:
+            raise RuntimeError("download cancelled")
+        with source.open("rb") as incoming:
+            digest = hashlib.file_digest(incoming, "sha256").digest()
+            incoming.seek(0)
+            if save_path.exists():
+                with save_path.open("rb") as existing:
+                    if hashlib.file_digest(existing, "sha256").digest() == digest:
+                        return original_filename, False
+                raise FileExistsError("a different attachment already uses this filename")
+            created = False
+            try:
+                with save_path.open("xb") as outgoing:
+                    created = True
+                    shutil.copyfileobj(incoming, outgoing)
+                with save_path.open("rb") as saved:
+                    if hashlib.file_digest(saved, "sha256").digest() != digest:
+                        raise OSError("downloaded attachment hash mismatch")
+            except BaseException:
+                if created:
+                    save_path.unlink(missing_ok=True)
+                raise
         return original_filename, True
+
+    @staticmethod
+    def remember_download(task, filename, target_dir):
+        """Archive only files verified for this task, not unrelated directory contents."""
+        path = Path(target_dir, filename).resolve()
+        with path.open("rb") as saved:
+            digest = hashlib.file_digest(saved, "sha256").hexdigest()
+        files = dict(task.get("_download_files", ()))
+        files[str(path)] = digest
+        task["_download_files"] = list(files.items())
 
     def scan_targets_until_stable(self, page, rounds=3, pause=1.5):
         best_targets = []
@@ -616,24 +654,6 @@ class DownloadWorker(QThread):
 
             target_dir = self.get_task_dir(task)
             os.makedirs(target_dir, exist_ok=True)
-            existing_files = self.count_existing_files(target_dir)
-            if existing_files >= target_download_count:
-                if not self.complete_local_archive(task):
-                    self.failed_tasks += 1
-                    self.emit_global_stats()
-                    return
-                self.update_actual_count.emit(row_idx, existing_files)
-                self.update_task_status.emit(
-                    row_idx, download_event("download.task.already_downloaded")
-                )
-                self.update_validation.emit(
-                    row_idx, download_event("download.validation.match_skipped")
-                )
-                self.update_task_progress.emit(row_idx, existing_files, target_download_count)
-                self.skipped_tasks += 1
-                self.emit_global_stats()
-                return
-
             downloaded_in_task = 0
             skipped_same_name = 0
             failed_in_task = 0
@@ -649,6 +669,7 @@ class DownloadWorker(QThread):
                     filename, is_saved = self.trigger_ramp_receipt_download(
                         page, target, target_dir
                     )
+                    self.remember_download(task, filename, target_dir)
                     if is_saved:
                         downloaded_in_task += 1
                         self.total_success += 1
@@ -910,27 +931,7 @@ class DownloadWorker(QThread):
                             )
                             continue
 
-                        # 如果文件夹里已经存在符合数量的文件
-                        existing_files = self.count_existing_files(target_dir)
-                        if existing_files >= target_download_count and target_download_count > 0:
-                            if not self.complete_local_archive(task):
-                                self.failed_tasks += 1
-                                self.emit_global_stats()
-                                continue
-                            self.update_actual_count.emit(row_idx, existing_files)
-                            self.update_task_status.emit(
-                                row_idx, download_event("download.task.already_downloaded")
-                            )
-                            self.update_validation.emit(
-                                row_idx, download_event("download.validation.match_skipped")
-                            )
-                            self.update_task_progress.emit(
-                                row_idx, existing_files, target_download_count
-                            )
-                            self.skipped_tasks += 1
-                            self.emit_global_stats()
-                            continue
-
+                        # Existing file counts do not prove attachment identity.
                         downloaded_in_task = 0
                         skipped_same_name = 0
                         failed_in_task = 0
@@ -976,6 +977,7 @@ class DownloadWorker(QThread):
                                 filename, is_saved = self.trigger_download(
                                     context, page, target, target_dir
                                 )
+                                self.remember_download(task, filename, target_dir)
 
                                 if is_saved:
                                     downloaded_in_task += 1

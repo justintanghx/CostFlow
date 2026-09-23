@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import pytest
 from PyQt6.QtWidgets import QLabel, QWidget
 
 from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
@@ -143,3 +144,94 @@ def test_main_window_source_status_has_three_permanent_timestamps(main_window):
         assert label.text().startswith(f"{name}: ")
         assert "空闲" not in label.text()
         assert "暂无记录" not in label.text()
+
+
+def test_source_metadata_provider_merge_and_runtime_keep_identity_and_hash_guards(tmp_path):
+    from copy import deepcopy
+    from dataclasses import replace
+
+    from business_api.runtime_snapshots import merge_runtime_pages, normalize_runtime_snapshot
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+    from tests.test_cloud_runtime import _Adapter, _envelope, _manifest, _Protector, _scope
+
+    page = {"rows": [{"source_key": SOURCE_RAMP, "status": "success", "updated_at": 1788656400,
+        "revision": 1, "cursor_key": SOURCE_RAMP}], "complete": True, "revision": "1", "has_more": False, "total_count": 1, "project_ids": ["p1"]}
+    payload = normalize_runtime_snapshot("source_metadata", merge_runtime_pages("source_metadata", [page]))
+    scope = _scope(project_id="__org__", view_key="source_metadata")
+    manifest = _manifest("1", payload, 1, scope=scope)
+    def runtime(body, name):
+        return HttpCloudRuntime(_Adapter([manifest], [_envelope(manifest, body)]),
+            cache=VerifiedSnapshotStore(tmp_path / name, protector=_Protector()))
+    valid = runtime(payload, "valid.sqlite")
+    try:
+        assert valid.load_authoritative_snapshot(scope).payload["rows"][0]["values"]["source_key"] == SOURCE_RAMP
+        with pytest.raises(SnapshotVerificationError, match="account identity"):
+            valid.load_authoritative_snapshot(replace(scope, account_id="other"))
+        with pytest.raises(SnapshotVerificationError, match="supported cloud authority"):
+            valid.load_authoritative_snapshot(replace(scope, view_key="unapproved_metadata"))
+    finally:
+        valid.close()
+    altered = deepcopy(payload)
+    altered["rows"][0]["values"]["updated_at"] += 1
+    invalid = runtime(altered, "invalid.sqlite")
+    try:
+        with pytest.raises(SnapshotVerificationError, match="content hash"):
+            invalid.load_authoritative_snapshot(scope)
+    finally:
+        invalid.close()
+    with pytest.raises(ValueError, match="duplicate identity"):
+        merge_runtime_pages("source_metadata", [{**page, "rows": page["rows"] * 2}])
+    with pytest.raises(ValueError, match="no stable identity"):
+        merge_runtime_pages("source_metadata", [{**page, "rows": [{"status": "success"}]}])
+
+
+def test_session_revocation_clears_source_timestamps_and_rejects_late_reply(loaded_window):
+    w = loaded_window
+    w._v2_cloud_account_id, w._v2_cloud_org_id = "revoked-user", "org"
+    w._v2_cloud_runtime = object()
+    w._v2_reset_source_status()
+    identity, generation = w._v2_source_status_identity(), w._v2_source_status_generation
+    meta = {"source_key": SOURCE_RAMP, "status": "success", "updated_at": 1788656400}
+    w._v2_accept_source_meta(meta)
+    assert w.source_meta
+    w._v2_on_cloud_session_lost("session_revoked")
+    assert w.source_meta == {}
+    w._v2_on_source_status_loaded(generation, identity, {
+        "session_identity": (identity[0], "old-session"),
+        "snapshots": (SimpleNamespace(rows=(meta,), has_more=False, total_count=1),)})
+    assert w.source_meta == {}
+
+
+def test_finished_old_worker_cannot_publish_queued_source_status_after_account_switch(qapp):
+    from business_api.runtime_snapshots import normalize_runtime_snapshot
+    from costflow.services.cloud_runtime import canonical_snapshot_content_hash
+    from tests.test_cloud_view_authority import _Envelope, _Manifest, _wait_until
+
+    w = StatusWindow()
+    workers = []
+    w._v2_retain_cloud_worker = workers.append
+    def read(scope):
+        timestamp = 1788656400 if scope.account_id == "user-1" else 1700000000
+        payload = normalize_runtime_snapshot("source_metadata", {"rows": [{"source_key": SOURCE_RAMP,
+            "status": "success", "updated_at": timestamp, "revision": 1}], "complete": True})
+        return _Envelope(_Manifest(scope, "1", canonical_snapshot_content_hash(payload), 1), payload)
+    w._v2_cloud_runtime = SimpleNamespace(load_authoritative_snapshot=read,
+        ensure_session_ready=lambda: SimpleNamespace(active=True, user_id=w._v2_cloud_account_id, session_id="session"))
+    try:
+        w._v2_request_source_status()
+        assert workers[0].wait(3000)  # Its loaded signal is queued, not yet consumed by Qt.
+        w._v2_reset_source_status()
+        w._v2_cloud_account_id = "user-2"
+        w._v2_cloud_transport_epoch += 1
+        w._v2_request_source_status()
+        assert _wait_until(qapp, lambda: bool(w.source_meta))
+        assert w.source_meta[SOURCE_RAMP]["updated_at"] == 1700000000
+    finally:
+        for worker in workers:
+            worker.cancel()
+            assert worker.wait(3000)
+        w.close()

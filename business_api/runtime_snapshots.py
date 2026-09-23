@@ -777,6 +777,8 @@ def _provider_collection_identity(
     if row_key:
         return ("row_key", row_key)
     source_key = str(row.get("source_key") or "").strip()
+    if view_key == "source_metadata" and source_key:
+        return ("source_metadata", source_key)
     record_key = str(row.get("record_key") or "").strip()
     source_row_id = str(row.get("row_id") or "").strip()
     if source_key and record_key and source_row_id:

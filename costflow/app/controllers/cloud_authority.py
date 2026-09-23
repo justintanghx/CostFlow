@@ -1100,6 +1100,9 @@ class CloudAuthorityMixin:
         if bool(self.__dict__.get("_v2_cloud_session_loss_applied")):
             return
         self._v2_cloud_session_loss_applied = True
+        reset_source_status = getattr(self, "_v2_reset_source_status", None)
+        if callable(reset_source_status):
+            reset_source_status()
         personal_history = self.__dict__.get("_v2_undo_stack")
         if callable(getattr(personal_history, "reset", None)):
             personal_history.reset()
@@ -1662,6 +1665,7 @@ class CloudAuthorityMixin:
         self._v2_navigation_catalog_request = None
         self.__dict__.pop("_v2_pending_summary_filter_dialog", None)
         self.__dict__.pop("_nav_pending_project_navigation", None)
+        self.__dict__.pop("_nav_pending_authoritative_cascade", None)
         self.__dict__.pop("_v2_pending_metrics_scope", None)
         return generation
 
@@ -1744,6 +1748,7 @@ class CloudAuthorityMixin:
             return
         self.__dict__.pop("_v2_pending_summary_filter_dialog", None)
         self.__dict__.pop("_v2_pending_metrics_scope", None)
+        self.__dict__.pop("_nav_pending_project_navigation", None)
         complete_branch = getattr(self, "_nav_complete_pending_dynamic_branch", None)
         if callable(complete_branch):
             complete_branch()
@@ -3775,6 +3780,9 @@ class CloudAuthorityMixin:
                     ),
                 )
                 self._v2_finish_cloud_preference_refresh(mode)
+                navigation_displayed = getattr(self, "_nav_complete_authoritative_navigation", None)
+                if callable(navigation_displayed):
+                    navigation_displayed(snapshot)
                 ledger_displayed = getattr(self, "_v2_ledger_authority_displayed", None)
                 if callable(ledger_displayed):
                     ledger_displayed(snapshot)
@@ -4057,6 +4065,9 @@ class CloudAuthorityMixin:
             reapply_local_filters(only_if_active=True)
         self._v2_overlay_leaf_edit_values()
         self._v2_update_cloud_grid_editability()
+        navigation_displayed = getattr(self, "_nav_complete_authoritative_navigation", None)
+        if callable(navigation_displayed):
+            navigation_displayed(snapshot)
         ledger_displayed = getattr(self, "_v2_ledger_authority_displayed", None)
         if callable(ledger_displayed):
             ledger_displayed(snapshot)
@@ -4876,6 +4887,13 @@ class CloudAuthorityMixin:
             accept_source_meta = getattr(self, "_v2_accept_source_meta", None)
             if callable(accept_source_meta):
                 accept_source_meta(payload["source_meta"])
+            if str(getattr(event, "entity_type", "") or "") == "source_metadata":
+                # The notification updates the label immediately. Revalidate
+                # its small snapshot so restart/offline restore keeps that same
+                # authoritative success, without invalidating financial views.
+                refresh_source_status = getattr(self, "_v2_request_source_status", None)
+                if callable(refresh_source_status):
+                    refresh_source_status(force=True)
         if str(getattr(event, "entity_type", "") or "") in {"source_metadata", "edit_history"}:
             if any(ack.get("unconfirmed_operation") for ack in acks.values()):
                 self._v2_update_cloud_grid_editability()
@@ -6063,6 +6081,8 @@ class CloudAuthorityMixin:
         *,
         tone: str = "error",
     ) -> None:
+        if tone != "loading":
+            self.__dict__.pop("_nav_pending_authoritative_cascade", None)
         self._v2_clear_cloud_publication_state(mode)
         semantic_state = getattr(message, "error_state", None)
         if semantic_state:

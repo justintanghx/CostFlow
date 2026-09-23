@@ -312,13 +312,18 @@ class PrimarySidebar(QWidget):
             self._scope_btns[scope_type].append(btn)
         self._sync_scope_visibility()
 
-    def _on_scope_clicked(self, scope_type: str, scope_key: str) -> None:
+    def set_active_scope(self, scope_type: str, scope_key: str) -> None:
+        """Reflect an installed project navigation without emitting another action."""
+        self.set_active(scope_type)
         for st, btns in self._scope_btns.items():
             for b in btns:
                 is_active = (st == scope_type) and (b.property("scopeKey") == scope_key)
                 b.setProperty("active", "true" if is_active else "false")
                 b.style().unpolish(b)
                 b.style().polish(b)
+
+    def _on_scope_clicked(self, scope_type: str, scope_key: str) -> None:
+        self.set_active_scope(scope_type, scope_key)
         self.scopeChosen.emit(scope_type, scope_key)
 
     def _toggle_group(self, key: str) -> None:
