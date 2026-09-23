@@ -103,13 +103,14 @@ def prepare_decision_accounting(request, context, incoming):
     if any(line.vendor_id and candidates["aliases"].get(normalize_payee(line.payee)) != line.vendor_id for line in incoming):
         raise MutationRejected(400, "ledger_vendor_identity_invalid", "Recipient identity is not authoritative")
     previous = _lines(context["ledger"].get("ledger_lines") or [])
-    merged = merge_ledger_lines(incoming, previous, mode=request.get("mode"), links=request.get("prior_links"))
+    merged = (context["payment_review"].merged if "payment_review" in context else
+        merge_ledger_lines(incoming, previous, mode=request.get("mode"), links=request.get("prior_links")))
     if merged.unresolved:
         raise MutationRejected(409, "ledger_requires_review", "Resolve previous payment identities")
     proposed = request.get("match_decisions")
-    if not isinstance(proposed, list) or not proposed or len(proposed) > len(merged.effective):
+    if not isinstance(proposed, list) or (not proposed and merged.effective) or len(proposed) > len(merged.effective):
         raise MutationRejected(400, "ledger_decisions_invalid", "Explicit versioned decisions are required")
-    draft = {**request, "previous_lines": [asdict(line) for line in previous], "decisions": {}}
+    draft = {**request, "previous_lines": request.get("previous_lines", [asdict(line) for line in previous]), "decisions": {}}
     try:
         fresh = refresh_candidates(draft, candidates, permission_revision=request.get("candidate_permission_revision"))
         validated = fresh["match_decisions"]
@@ -335,6 +336,7 @@ async def published_decisions(cur, context, merged, changes, *, org_id):
     draft = deepcopy(context["decision_draft"])
     lines = [asdict(line) for line in merged.effective]
     draft.update(lines=lines, previous_lines=[], mode="complete", prior_links={},
+                 payment_changes=[], published_adjustments={}, published_decisions=[],
                  candidate_ledger_lines={line["line_id"]: candidate_hash(line) for line in lines})
     ids = [r["row_id"] for r in draft["candidate_rows"]]
     await cur.execute("select row_id,revision from split_rows where org_id=%s and row_id=any(%s::text[]) and coalesce(is_deleted,0)=0", (org_id, ids))

@@ -36,6 +36,7 @@ class EditHistoryLocator(QObject):
         super().__init__(history)
         self.history = history
         self.target = None
+        self.on_located = None
         self.timer = QTimer(self)
         self.timer.setInterval(100)
         self.timer.timeout.connect(self.try_locate)
@@ -43,8 +44,9 @@ class EditHistoryLocator(QObject):
     def cancel(self):
         self.timer.stop()
         self.target = None
+        self.on_located = None
 
-    def locate(self, action):
+    def locate(self, action, *, on_located=None):
         from costflow.services.scoped_views import Scope
         from costflow.views.grid_columns import ViewMode
 
@@ -68,6 +70,7 @@ class EditHistoryLocator(QObject):
             else:
                 window._nav_apply_scoped(Scope("project_id", project), mode.value)
         self.target = (dict(location), history.identity, project, mode, monotonic() + 15)
+        self.on_located = on_located
         history._hint(t("undo_history.locating"))
         self.timer.start()
         self.try_locate()
@@ -90,15 +93,19 @@ class EditHistoryLocator(QObject):
             if snapshot.state in {"ready", "verified_empty"}:
                 # Only report success against the actual published, visible UI.
                 # Inactive grids retain rows while composite widgets are shown.
+                callback = self.on_located
                 self.cancel()
                 located = self._select(window, snapshot, location, project, mode)
                 if located:
                     history._hint(t("undo_history.located"))
+                    if callback is not None:
+                        callback()
                     return
                 if not snapshot.has_more:
                     history._hint(t("undo_history.location_unavailable"))
                     return
                 self.target = (location, identity, project, mode, deadline)
+                self.on_located = callback
                 self.timer.start()
         if monotonic() >= deadline:
             self.cancel()

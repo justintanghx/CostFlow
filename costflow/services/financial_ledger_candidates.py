@@ -13,8 +13,17 @@ def candidate_hash(value):
 
 def candidate_request(draft):
     # Include all parsed payment identities, not decisions or cloud commands.
-    return {"project_id": draft["project_id"], "lines": draft["lines"],
-            "previous_lines": draft.get("previous_lines") or []}
+    request = {"project_id": draft["project_id"], "lines": draft["lines"],
+               "previous_lines": draft.get("previous_lines") or []}
+    if "adjusted_lines" in draft:
+        request["adjusted_lines"] = draft["adjusted_lines"]
+    elif draft.get("payment_changes") or draft.get("published_adjustments"):
+        from dataclasses import asdict
+
+        from .financial_ledger_adjustments import review_payments
+
+        request["adjusted_lines"] = [asdict(line) for line in review_payments(draft).merged.effective]
+    return request
 
 
 def verify_candidates(value, request, *, org_id, user_id, project_id):

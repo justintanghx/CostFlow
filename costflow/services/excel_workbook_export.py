@@ -51,6 +51,8 @@ class ExportCell:
     fg: str | None = None  # 字体色, #RRGGBB
     bold: bool = False
     hyperlink: str | None = None  # 流程原始网址(Lark/Ramp)等
+    number_format: str | None = None
+    literal: bool = False
 
 
 @dataclass
@@ -78,6 +80,7 @@ class ExportSheet:
     collapsed_rows: list[bool] = field(default_factory=list)
     # 原生 Excel 图(柱状+折线), 如付款视角的每月支付额图。从写入表的数据块生成, 非图片。
     charts: list = field(default_factory=list)  # list[ExportChart]
+    auto_filter: bool = False
 
 
 _HEADER_FILL = "DCE7F7"
@@ -117,6 +120,10 @@ def _write_sheet(ws, sheet: ExportSheet) -> None:
         for ci in range(ncols):
             ec = row[ci] if ci < len(row) else ExportCell()
             cell = ws.cell(row=excel_row, column=ci + 1, value=ec.value)
+            if ec.literal and isinstance(ec.value, str):
+                cell.data_type = "s"
+            if ec.number_format:
+                cell.number_format = ec.number_format
             align = _ALIGN.get(sheet.columns[ci].align, "left") if ci < ncols else "left"
             cell.alignment = Alignment(horizontal=align, vertical="center")
             fg = _argb(ec.fg)
@@ -165,6 +172,8 @@ def _write_sheet(ws, sheet: ExportSheet) -> None:
     fr = max(0, int(sheet.freeze_header_rows or 0))
     if fr > 0:
         ws.freeze_panes = f"A{fr + 1}"
+    if sheet.auto_filter and ncols:
+        ws.auto_filter.ref = f"A1:{get_column_letter(ncols)}{len(sheet.rows) + 1}"
     # 大纲方框显示在上方(与界面"开关行在父级"一致)。
     ws.sheet_properties.outlinePr.summaryBelow = False
 

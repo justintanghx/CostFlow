@@ -225,13 +225,13 @@ def test_file_mapping_private_reopen_then_accounting_reaches_postgres(qtbot, mai
         dialog.currency_confirm.setChecked(True)
         assert dialog.next_button.isEnabled()
         assert dialog.draft["blank_rows"] == 1
-        assert [url.rsplit("/", 1)[-1] for _, url in requests] == ["candidates"]
+        assert [url.rsplit("/", 1)[-1] for _, url in requests] == ["read", "candidates"]
         assert http.portal.call(database_state)[:2] == (0, 0)
         dialog.close()
         window._v2_top_toolbar.btn_ledger_reopen.click()
         qtbot.waitUntil(lambda: window._v2_financial_ledger_dialog is not dialog or bool(warnings), timeout=10000)
         assert not warnings
-        assert [url.rsplit("/", 1)[-1] for _, url in requests] == ["candidates", "candidates"]
+        assert [url.rsplit("/", 1)[-1] for _, url in requests] == ["read", "candidates", "candidates"]
         dialog = window._v2_financial_ledger_dialog
         assert dialog.left_model.rowCount() == (7 if target_scale else 2)
         if target_scale:
@@ -261,7 +261,8 @@ def test_file_mapping_private_reopen_then_accounting_reaches_postgres(qtbot, mai
             ramps = [dialog.by_line[line.line_id] for line in dialog.lines if line.is_ramp]
             assert len(ramps) == 2 and all(item.status == PENDING and len(item.candidate_ids) == 2 for item in ramps)
             assert http.portal.call(read_only_state) == before
-            assert all(url.endswith("/financial-ledgers/candidates") for _, url in requests)
+            assert requests[0][1].endswith("/financial-ledgers/read")
+            assert all(url.endswith("/financial-ledgers/candidates") for _, url in requests[1:])
             assert path.read_bytes() == original_file and not repaints
             record_property("candidate_scale", "40000 source rows; 438 financial projects; 1000 local + 3 authorized foreign leaves")
             record_property("candidate_revision", received["candidate_revision"])
@@ -275,7 +276,8 @@ def test_file_mapping_private_reopen_then_accounting_reaches_postgres(qtbot, mai
         if private_workflow:
             _exercise_private_controls(qtbot, window, store, user, warnings, False)
             assert http.portal.call(database_state)[:2] == (0, 0)
-            assert all(url.endswith("/financial-ledgers/candidates") for _, url in requests)
+            assert requests[0][1].endswith("/financial-ledgers/read")
+            assert all(url.endswith("/financial-ledgers/candidates") for _, url in requests[1:])
             assert path.read_bytes() == original_file and not repaints
             qtbot.waitUntil(lambda: window._v2_financial_ledger_worker is None, timeout=5000)
             return
@@ -286,7 +288,7 @@ def test_file_mapping_private_reopen_then_accounting_reaches_postgres(qtbot, mai
         qtbot.waitUntil(lambda: bool(repaints) or bool(warnings), timeout=15000)
         assert not warnings
         assert repaints == ["invalidate", "reload"]
-        assert [url.rsplit("/", 1)[-1] for _, url in requests] == ["candidates", "candidates", "preview", "commit"]
+        assert [url.rsplit("/", 1)[-1] for _, url in requests] == ["read", "candidates", "candidates", "preview", "commit"]
         count, costs, facts = http.portal.call(database_state)
         assert (count, costs) == (1, 1 if decision_accounting else 2)
         assert (facts.incurred, facts.paid, facts.dynamic) == (Decimal("80"),) * 3
@@ -393,6 +395,12 @@ def _display_ledger_terminal(qtbot, window, http, repository, user, store, tmp_p
             client=http, project_facts_schema="project_facts.v3")
         return HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(tmp_path / (name + ".sqlite")))
     active, peer = runtime("ledger-display"), runtime("ledger-peer")
+    from types import SimpleNamespace
+
+    client = window._v2_financial_ledger_client()
+    monkeypatch.setattr("costflow.services.business_api_read_models.build_business_api_client_from_cloud", lambda *_args: client)
+    window.session = SimpleNamespace(user_id=user.user_id)
+    window._costflow_cloud = SimpleNamespace(session_id=lambda: "session", is_configured=True, is_logged_in=True)
     persisted = _observe_saved_phase(monkeypatch, store)
     # ASGI in-process streams do not return until closed. This test consumes
     # independent cold runtime responses, not an SSE/two-GUI qualification.
@@ -404,6 +412,8 @@ def _display_ledger_terminal(qtbot, window, http, repository, user, store, tmp_p
     window._v2_view_mode = ViewMode.COST_CODE
     window.resize(1280, 720)
     window.show()
+    assert window._current_user_id() == user.user_id
+    assert window._v2_prefetch_business_permissions(tuple(user.project_ids))
     assert window._v2_request_authoritative_view(ViewMode.COST_CODE)
     qtbot.waitUntil(lambda: persisted.get("phase") == "saved", timeout=15000)
     scope = window._v2_cloud_scope_for_mode(ViewMode.COST_CODE)
@@ -450,6 +460,9 @@ def test_real_qt_private_decisions_preview_atomic_accounting_and_display(qtbot, 
 
 def _reopen_published_in_new_session(qtbot, window, previous_store, user, tmp_path, monkeypatch, warnings):
     previous = previous_store.load(org_id="local", user_id=user.user_id, project_id="project-1")
+    # Reopening after a normal idle interval must renew the existing lease;
+    # expiry cannot mark stale permission as current or strand completion.
+    window._v2_permission_snapshot_binding["expires_at"] = 0.0
     fresh = LedgerDraftStore(root=tmp_path / "fresh-session")
     persisted = _observe_saved_phase(monkeypatch, fresh)
     monkeypatch.setattr(window, "_v2_financial_ledger_store", lambda: fresh)
@@ -463,7 +476,17 @@ def _reopen_published_in_new_session(qtbot, window, previous_store, user, tmp_pa
     assert reopened.draft["published_decisions"] == previous["published_decisions"]
     assert reopened.draft["published_decisions"]
     assert not reopened.next_button.isEnabled()
-    qtbot.waitUntil(lambda: persisted.get("phase") == "saved", timeout=15000)
+    try:
+        qtbot.waitUntil(lambda: persisted.get("phase") == "saved", timeout=15000)
+    except Exception:
+        import time
+        binding = window.__dict__.get("_v2_permission_snapshot_binding") or {}
+        print({"reopen_phase": persisted.get("phase"),
+            "permission_state": window.__dict__.get("_v2_permission_snapshot_state"),
+            "permission_lease_current": time.monotonic() < float(binding.get("expires_at") or 0),
+            "dialog_complete": reopened.draft.get("complete"),
+            "dialog_revision": reopened.draft.get("published_revision")})
+        raise
     assert fresh.load(org_id="local", user_id=user.user_id, project_id="project-1")["phase"] == "saved"
     reopened.close()
 

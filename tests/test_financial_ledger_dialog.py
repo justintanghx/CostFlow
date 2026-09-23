@@ -37,7 +37,7 @@ def test_currency_confirmation_is_explicit_persisted_and_required_before_account
     assert not dialog.next_button.isEnabled() and saved[-1]["currency_confirmed"] is False
 
 
-@pytest.mark.parametrize("change", ["old_revision", "missing_metadata", "old_event", "wrong_project", "wrong_org", "wrong_user", "no_content", "loading", "valid"])
+@pytest.mark.parametrize("change", ["old_revision", "missing_metadata", "old_event", "wrong_project", "wrong_org", "wrong_user", "no_content", "loading", "permission_refresh", "disconnected", "valid"])
 def test_ledger_completion_requires_matching_installed_authority(qtbot, tmp_path, change):
     from types import SimpleNamespace
 
@@ -69,6 +69,8 @@ def test_ledger_completion_requires_matching_installed_authority(qtbot, tmp_path
         snapshot.content_hash = ""
     elif change == "loading":
         snapshot.state = "loading"
+    elif change in {"permission_refresh", "disconnected"}:
+        window._v2_permission_snapshot_state = "loading" if change == "permission_refresh" else "unavailable"
     window._v2_ledger_authority_displayed(snapshot)
     saved = window.store.load(org_id="local", user_id="user", project_id="p1")
     assert saved["phase"] == ("saved" if change == "valid" else "committed")

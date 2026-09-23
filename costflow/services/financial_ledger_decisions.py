@@ -24,9 +24,7 @@ from .financial_ledger import (
     ZERO,
     Comparison,
     FlowGroup,
-    PaymentLine,
     compare_ledger,
-    merge_ledger_lines,
     money,
     normalize_payee,
     recipient_key,
@@ -57,10 +55,10 @@ def exact_money(value):
 
 
 def effective_lines(draft):
-    lines = tuple(PaymentLine(**value) for value in draft["lines"])
-    merged = merge_ledger_lines(lines, tuple(PaymentLine(**v) for v in draft.get("previous_lines", [])),
-                                mode=draft["mode"], links=draft.get("prior_links"))
-    return (lines if merged.unresolved else merged.effective), not merged.unresolved
+    from .financial_ledger_adjustments import review_payments
+
+    review = review_payments(draft)
+    return (review.originals if review.merged.unresolved else review.merged.effective), not (review.merged.unresolved or review.conflicts)
 
 
 class DecisionContext:
@@ -259,6 +257,7 @@ def refresh_candidates(draft, value, *, permission_revision=None):
         "rule_version": RULE_VERSION, "flow_content_hash": value["flow_content_hash"],
         "candidate_revision": value["candidate_revision"], "candidate_scope": value["scope"],
         "candidate_accounting_protocols": value.get("decision_protocols", []),
+        "candidate_payment_edit_protocols": value.get("payment_edit_protocols", []),
         "candidate_rows": value["rows"], "candidate_source_versions": value.get("source_versions", []),
         "candidate_ledger_revision": value.get("ledger_revision"),
         "candidate_ledger_lines": value.get("ledger_line_revisions", {}),
@@ -338,6 +337,8 @@ def accounting_unavailable(draft):
     # intent cannot alter that command or flow through the legacy preview.
     if draft.get("accounting_command"):
         return False
+    if (draft.get("payment_changes") or draft.get("published_adjustments") or draft.get("private_base")) and 1 not in draft.get("candidate_payment_edit_protocols", []):
+        return True
     return bool(draft.get("match_decisions")) and (
         "ledger_decisions.v1" not in draft.get("candidate_accounting_protocols", [])
         or any(d.get("status") != "confirmed" or d.get("action") == "unlink" for d in draft["match_decisions"]))

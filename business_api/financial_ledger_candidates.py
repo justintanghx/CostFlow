@@ -34,7 +34,8 @@ async def read_candidate_inputs(cur, request, user, *, retained_scope=None):
     if not unrestricted and project not in user.project_ids:
         raise MutationRejected(403, "project_access_denied", "project access is unavailable")
     lines = (*await _accounting_cpu(_lines, request.get("lines")),
-             *await _accounting_cpu(_lines, request.get("previous_lines") or []))
+             *await _accounting_cpu(_lines, request.get("previous_lines") or []),
+             *await _accounting_cpu(_lines, candidate_request(request).get("adjusted_lines") or []))
     await cur.execute("select project_id from cloud_project_master where org_id=%s and coalesce(is_deleted,0)=0 "
                       "and (%s or project_id=any(%s::text[])) order by project_id",
                       (user.org_id, unrestricted, list(user.project_ids)))
@@ -130,6 +131,7 @@ async def read_candidate_inputs(cur, request, user, *, retained_scope=None):
     return rows, vendors, {
         "schema": "ledger_candidates.v1", "rule_version": RULE_VERSION, "complete": True,
         "decision_protocols": ["ledger_decisions.v1"],
+        "payment_edit_protocols": [1],
         "scope": {"org_id": user.org_id, "user_id": user.user_id,
                   "project_id": project, "visible_project_ids": list(visible), "allow_unassigned": allow_unassigned, "role": user.role},
         "request_hash": candidate_hash(candidate_request(request)),

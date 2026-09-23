@@ -478,10 +478,17 @@ async def mutation_scope(cur, bodies, user, *, extra_project_ids=()):
             if body.payload.get("decision_protocol") == "ledger_decisions.v1":
                 row_ids.update(leaf for decision in body.payload.get("match_decisions", [])
                                for leaf in decision.get("leaf_ids", []))
-            for line in body.payload.get("lines", ()):
+            for line in [*body.payload.get("lines", ()),
+                         *(body.payload.get("private_base") or {}).get("lines", ())]:
                 if line.get("flow_no"):
                     numbers.add(str(line["flow_no"]).strip())
                 ramp = ramp or "ramp" in str(line.get("ledger_type") or "").lower()
+            for change in [*(body.payload.get("payment_changes") or ()),
+                           *(body.payload.get("private_base") or {}).get("changes", ())]:
+                values = change.get("values") or {}
+                if values.get("flow_no"):
+                    numbers.add(str(values["flow_no"]).strip())
+                ramp = ramp or "ramp" in str(values.get("ledger_type") or "").lower()
     if ids or row_ids:
         await cur.execute("""select source_key,record_key from business_flow_projection_leaf_rows where org_id=%s
           and (record_id=any(%s::bigint[]) or row_id=any(%s::text[]))

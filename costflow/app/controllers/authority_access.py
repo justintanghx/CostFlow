@@ -129,6 +129,12 @@ class AuthorityAccessMixin:
         current = self.__dict__.get("_v2_permission_snapshot")
         if current is not None and str(getattr(current, "user_id", "")) == user_id:
             clean_projects.update(tuple(getattr(current, "project_uids", ()) or ()))
+        previous_request = self.__dict__.get("_v2_permission_snapshot_request")
+        if (isinstance(previous_request, tuple) and len(previous_request) == 4
+                and previous_request == self._v2_permission_request_identity(user_id, previous_request[1])):
+            # SSE can force another refresh while the snapshot is unavailable.
+            # Keep all already requested scopes until the identity is cleared.
+            clean_projects.update(previous_request[1])
         requested = tuple(sorted(clean_projects))
         request_identity = self._v2_permission_request_identity(user_id, requested)
         if (
@@ -174,8 +180,15 @@ class AuthorityAccessMixin:
                 cancel()
         generation = guard.begin()
         cloud = self.__dict__.get("_costflow_cloud")
+        # Retain same-session receipt identity while permissions are unavailable.
+        # No action may use this binding as a lease without a valid snapshot.
+        binding = self.__dict__.get("_v2_permission_snapshot_binding") or {}
+        if binding.get("request_identity") != request_identity:
+            self._v2_permission_snapshot_binding = None
+            reset_ledger = getattr(self, "_v2_reset_financial_ledger", None)
+            if callable(reset_ledger):
+                reset_ledger()
         self._v2_permission_snapshot = None
-        self._v2_permission_snapshot_binding = None
         self._v2_permission_snapshot_state = "loading"
         self._v2_permission_snapshot_error = ""
         self._v2_permission_snapshot_request = request_identity

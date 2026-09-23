@@ -156,6 +156,7 @@ class LedgerDecisionEditor(QWidget):
         if previous:
             dialog.draft.setdefault("decision_history", []).append(dict(previous))
         dialog.match_decisions = [d for d in dialog.match_decisions if d["decision_id"] != value["decision_id"]] + [value]
+        dialog.draft["phase"] = "local"
         # A new structured choice supersedes the old Ramp choice for these lines.
         incoming = {key for key, old in dialog.prior_links.items() if old in lines}
         for key in set(lines) | incoming:

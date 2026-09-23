@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import asdict
+from datetime import UTC
 from decimal import Decimal
 
 from PyQt6.QtCore import (
@@ -21,9 +22,11 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QListWidget,
     QMessageBox,
@@ -45,7 +48,6 @@ from costflow.services.financial_ledger import (
     PaymentLine,
     compare_ledger,
     comparison_text,
-    merge_ledger_lines,
     prior_line_candidates,
     recipient_key,
 )
@@ -261,6 +263,7 @@ class LedgerAnalysisDialog(QDialog):
     draftChanged = pyqtSignal(object)
     accountingRequested = pyqtSignal(object)
     refreshRequested = pyqtSignal()
+    flowActionRequested = pyqtSignal(str, str)
 
     def __init__(self, draft, parent=None):
         super().__init__(parent)
@@ -294,7 +297,7 @@ class LedgerAnalysisDialog(QDialog):
         splitter = QSplitter(self)
         self.left, self.right = QTableView(splitter), QTableView(splitter)
         self.left_model = LedgerTableModel(("source", "ledger_type", "payment_date", "flow_no",
-                                           "payee", "raw_amount", "cost", "comparison", "difference", "decision", "category",
+                                           "payee", "raw_amount", "effective_amount", "cost", "comparison", "difference", "decision", "category",
                                            "category2", "bank_card", "other", "other2"), self)
         self.right_model = LedgerTableModel(("flow_no", "payee", "project", "raw_cost_code", "leaf_id", "flow_amount", "comparison"), self)
         for table, model in ((self.left, self.left_model), (self.right, self.right_model)):
@@ -306,6 +309,23 @@ class LedgerAnalysisDialog(QDialog):
         self.left.selectionModel().currentRowChanged.connect(self._selection_changed)
         self.right.clicked.connect(self._right_clicked)
         outer.addWidget(splitter, 1)
+        flow_actions = QHBoxLayout()
+        self.edit_flow = QPushButton(t("ledger.edit_flow"), self)
+        self.delete_flow = QPushButton(t("ledger.delete_flow"), self)
+        self.edit_flow.clicked.connect(lambda: self._flow_action("edit"))
+        self.delete_flow.clicked.connect(lambda: self._flow_action("delete"))
+        flow_actions.addWidget(self.edit_flow)
+        flow_actions.addWidget(self.delete_flow)
+        outer.addLayout(flow_actions)
+        payment_actions = QHBoxLayout()
+        self.payment_row = QComboBox(self)
+        payment_actions.addWidget(self.payment_row, 1)
+        for action in ("correct", "delete", "restore", "keep", "source"):
+            button = QPushButton(t("ledger.payment_" + action), self)
+            button.clicked.connect(lambda _checked=False, action=action: self._payment_action(action))
+            setattr(self, "payment_" + action, button)
+            payment_actions.addWidget(button)
+        outer.addLayout(payment_actions)
         self.details = QLabel(self)
         self.details.setWordWrap(True)
         self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -350,6 +370,8 @@ class LedgerAnalysisDialog(QDialog):
         self.save_button.clicked.connect(self._save_private_draft)
         refresh = buttons.addButton(t("ledger.decision_refresh"), QDialogButtonBox.ButtonRole.ActionRole)
         refresh.clicked.connect(self.refreshRequested.emit)
+        self.export_button = buttons.addButton(t("ledger.export"), QDialogButtonBox.ButtonRole.ActionRole)
+        self.export_button.clicked.connect(self._export)
         buttons.addButton(t("common.close"), QDialogButtonBox.ButtonRole.RejectRole)
         buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)
@@ -366,6 +388,83 @@ class LedgerAnalysisDialog(QDialog):
         if self._editor_ready():
             self.draftChanged.emit(self.current_draft())
 
+    def _flow_action(self, action):
+        if self._pending_submission() or not self._editor_ready():
+            return
+        selected = self.right.selectionModel().selectedRows()
+        if len(selected) != 1 or not self.draft.get("complete"):
+            QMessageBox.information(self, t("ledger.title"), t("ledger.select_one_leaf"))
+            return
+        self.draftChanged.emit(self.current_draft())
+        self.flowActionRequested.emit(self.right_model.rows[selected[0].row()]["leaf_id"], action)
+
+    def _payment_action(self, action):
+        if self._pending_submission() or not self._editor_ready():
+            return
+        from datetime import datetime
+        from uuid import uuid4
+
+        from costflow.services.financial_ledger_adjustments import EDITABLE, review_payments
+
+        review = review_payments(self.current_draft())
+        identity = self.payment_row.currentData()
+        line = next((line for line in review.originals if line.line_id == identity), None)
+        if line is None or review.merged.unresolved:
+            QMessageBox.warning(self, t("ledger.title"), t("ledger.payment_identity_required"))
+            return
+        signature = review.conflicts.get(identity, {}).get("source_signature", line.content_signature())
+        values = {}
+        if action == "correct":
+            keys = sorted(EDITABLE)
+            labels = [t("ledger.field." + key) for key in keys]
+            label, ok = QInputDialog.getItem(self, t("ledger.payment_correct"), t("ledger.export_key"), labels, 0, False)
+            if not ok:
+                return
+            key = keys[labels.index(label)]
+            effective = next((value for value in review.merged.effective if value.line_id == identity), line)
+            value, ok = QInputDialog.getText(self, t("ledger.payment_correct"), label, text=getattr(effective, key))
+            if not ok:
+                return
+            values[key] = value
+        elif QMessageBox.question(self, t("ledger.payment_" + action), t("ledger.payment_change_confirm"),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+            return
+        change = {"change_id": uuid4().hex, "line_id": identity, "action": action, "values": values,
+            "source_signature": signature, "edited_at": datetime.now(UTC).isoformat()}
+        candidate = {**self.current_draft(), "payment_changes": [*self.draft.get("payment_changes", []), change]}
+        try:
+            review_payments(candidate)
+        except (ValueError, TypeError) as error:
+            QMessageBox.warning(self, t("ledger.title"), t(str(error)))
+            return
+        self.draft.update(payment_changes=candidate["payment_changes"], phase="local", payment_edit_protocol=1)
+        if action == "delete":
+            retired = [d for d in self.match_decisions if d["line_ids"] == [identity]]
+            self.draft.setdefault("decision_history", []).extend(retired)
+            self.match_decisions = [d for d in self.match_decisions if d not in retired]
+        if action == "correct" and set(values) & {"raw_amount", "flow_no", "payee", "ledger_type"}:
+            self.draft["complete"] = False
+        self._recalculate()
+
+    def _export(self):
+        if not self._editor_ready():
+            return
+        from costflow.services.financial_ledger_export import export_ledger
+
+        path, _ = QFileDialog.getSaveFileName(self, t("ledger.export"), "", "Excel (*.xlsx)")
+        if not path:
+            return
+        try:
+            export_ledger(self.current_draft(), path)
+        except FileExistsError:
+            QMessageBox.warning(self, t("ledger.export"), t("ledger.export_exists"))
+        except Exception as error:
+            from costflow.services.error_guard import safe_error_message
+
+            QMessageBox.warning(self, t("ledger.export"), safe_error_message(
+                "ledger.operation_failed", error, context="financial_ledger_export"))
+
     def _request_accounting(self):
         if self._editor_ready():
             self.accountingRequested.emit(self.current_draft())
@@ -378,7 +477,10 @@ class LedgerAnalysisDialog(QDialog):
     def _recalculate(self, *, reject_invalid_mapping=False):
         merged = None
         try:
-            merged = merge_ledger_lines(self.lines, self.previous, mode=self.draft["mode"], links=self.prior_links)
+            from costflow.services.financial_ledger_adjustments import review_payments
+
+            review = review_payments(self.current_draft())
+            merged = review.merged
             effective = merged.effective if not merged.unresolved else self.lines
             effective_decisions = {self.prior_links.get(key, key) if self.prior_links.get(key) != "new" else key: value
                                    for key, value in self.decisions.items()}
@@ -386,7 +488,7 @@ class LedgerAnalysisDialog(QDialog):
                 self.match_decisions = revalidate_decisions(self.current_draft())
             self.results = decision_comparisons(
                 self.current_draft(), effective, self.groups,
-                complete=bool(self.draft.get("complete")) and not merged.unresolved,
+                complete=bool(self.draft.get("complete")) and not merged.unresolved and not review.conflicts,
                 legacy_decisions=effective_decisions, compare=compare_ledger,
             )
         except ValueError as error:
@@ -406,6 +508,19 @@ class LedgerAnalysisDialog(QDialog):
         self.by_group = {group_id: result for result in self.results
                          for group_id in (*result.group_ids, *result.candidate_ids)}
         self._display_lines = effective
+        selected_payment = self.payment_row.currentData()
+        self.payment_row.clear()
+        for original in review.originals:
+            state = review.conflicts.get(original.line_id, {}).get("reason")
+            label = f"{original.sheet}/{original.row_number} · {original.payee} · {original.raw_amount}"
+            if state:
+                label += " · " + t("ledger.payment_conflict_" + state)
+            elif review.adjustments.get(original.line_id, {}).get("deleted"):
+                label += " · " + t("ledger.payment_deleted")
+            self.payment_row.addItem(label, original.line_id)
+        if self.payment_row.findData(selected_payment) >= 0:
+            self.payment_row.setCurrentIndex(self.payment_row.findData(selected_payment))
+        originals_by_id = {line.line_id: line for line in review.originals}
         output = []
         for line in effective:
             result = self.by_line.get(line.line_id)
@@ -425,7 +540,8 @@ class LedgerAnalysisDialog(QDialog):
                 tooltip += "\n" + t("ledger.decision_reason") + ": " + (t(reason_key) if result.reason else text)
             if result and result.flow_amount is not None:
                 tooltip += f"\n{t('ledger.field.cost')}: {result.ledger_amount:,.2f}; {t('ledger.field.flow_amount')}: {result.flow_amount:,.2f}; {t('ledger.field.difference')}: {result.difference:,.2f}"
-            output.append({**asdict(line), "source": f"{line.sheet} / {line.row_number}", "cost": cost,
+            output.append({**asdict(line), "raw_amount": originals_by_id[line.line_id].raw_amount,
+                           "effective_amount": line.raw_amount, "source": f"{line.sheet} / {line.row_number}", "cost": cost,
                            "comparison": t("ledger.category." + category(status)) + " · " + text, "status": status, "tooltip": tooltip,
                            "difference": str(result.difference) if result and result.difference is not None else "", "decision": state,
                            "bank_card": ("•••• " + line.bank_card[-4:]) if line.bank_card else ""})
@@ -458,16 +574,20 @@ class LedgerAnalysisDialog(QDialog):
         text += "\n" + " · ".join(t("ledger.category." + key) + ": " + str(sum(count for status, count in counts.items() if category(status) == key)) for key in CATEGORIES)
         if merged.unresolved:
             text += "\n" + t("ledger.prior_pending").format(count=len(merged.unresolved))
+        if review.conflicts:
+            text += "\n" + t("ledger.payment_conflicts").format(count=len(review.conflicts))
         if not self.draft.get("complete"):
             text += "\n" + t("ledger.scope_incomplete")
         if accounting_unavailable(self.current_draft()):
             text += "\n" + t("ledger.decision_accounting_unavailable")
         self.summary.setText(text)
         self.next_button.setEnabled(self.currency_confirm.isChecked() and not merged.unresolved
+            and not review.conflicts
             and not any(line.issues for line in effective)
             and not accounting_unavailable(self.current_draft())
             and (not self.draft.get("candidate_revision") or bool(self.draft.get("complete"))
                  or bool(self.draft.get("accounting_command"))))
+        self.export_button.setEnabled(bool(self.draft.get("complete")) and not self.draft.get("accounting_command"))
         self.editor_box.setEnabled(not self.draft.get("accounting_command"))
         self._filter_category()
         self.draftChanged.emit(self.current_draft())

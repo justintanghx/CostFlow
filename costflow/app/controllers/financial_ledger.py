@@ -26,6 +26,7 @@ class FinancialLedgerMixin:
             dialog._recalculate()
 
     def _v2_reset_financial_ledger(self):
+        self.__dict__.pop("_v2_ledger_flow_return", None)
         worker = self.__dict__.get("_v2_financial_ledger_worker")
         if worker is not None:
             worker.cancel()
@@ -88,6 +89,24 @@ class FinancialLedgerMixin:
     def _v2_financial_ledger_store(self):
         return LedgerDraftStore(root=self.script_dir())
 
+    @staticmethod
+    def _v2_ledger_draft_from_published(published, project_id):
+        context = published["import_context"]
+        originals = context.get("original_lines", published["lines"])
+        return {"project_id": project_id, "phase": "committed", "mode": "complete", "rule_version": RULE_VERSION,
+            "lines": originals, "previous_lines": originals, "published_lines": published["lines"],
+            "published_original_lines": originals, "published_adjustments": context.get("payment_adjustments", {}),
+            "authoritative_adjustments": context.get("payment_adjustments", {}),
+            "adjustment_log": context.get("adjustment_log", []), "payment_changes": [], "payment_edit_protocol": 1,
+            "published_revision": published["revision"], "published_event_sequence": 0,
+            "published_decisions": context.get("match_decisions", []), "decision_history": context.get("match_decisions", []),
+            "decision_protocol": context.get("decision_protocol"),
+            "match_decisions": context.get("match_decisions", []), "base_ledger_revision": published["revision"],
+            "currency": "USD", "currency_confirmed": False, "decisions": {},
+            "prior_links": {line["line_id"]: line["line_id"] for line in originals},
+            "file_name": context.get("file_name", ""), "file_sha256": context.get("file_sha256", ""),
+            "mappings": context.get("mappings", []), "blank_rows": 0}
+
     def _v2_import_financial_ledger(self):
         identity = self._v2_financial_ledger_project()
         if identity is None:
@@ -132,20 +151,43 @@ class FinancialLedgerMixin:
 
             parsed = parse_ledger_file(path, mappings, cancelled=cancelled)
             old = store.load(org_id=identity[0], user_id=identity[1], project_id=identity[2]) or {}
+            if not old:
+                published = client.read_published_financial_ledger(identity[2])
+                if published.get("org_id") != identity[0]:
+                    raise ValueError("Published ledger organization changed")
+                if published.get("revision"):
+                    old = self._v2_ledger_draft_from_published(published, identity[2])
             if cancelled():
                 raise InterruptedError("ledger analysis cancelled")
+            from costflow.services.financial_ledger_adjustments import (
+                review_payments,
+                stage_private_review,
+            )
+
+            private = stage_private_review(old) if old.get("lines") is not None else None
+            previous_review = review_payments(old) if private else None
             draft = {
                 "project_id": identity[2], "phase": "local", "mode": mode,
                 "rule_version": RULE_VERSION, "file_name": parsed.file_name,
                 "file_sha256": parsed.file_sha256,
                 "mappings": [asdict(item) for item in mappings],
                 "lines": [asdict(line) for line in parsed.lines], "blank_rows": parsed.blank_rows,
-                "previous_lines": old.get("published_lines", []),
+                "previous_lines": private["lines"] if private else old.get("published_original_lines", old.get("published_lines", [])),
                 "base_ledger_revision": old.get("published_revision", 0),
                 "published_lines": old.get("published_lines", []),
                 "published_revision": old.get("published_revision", 0),
-                "decisions": {}, "prior_links": {},
+                "published_original_lines": old.get("published_original_lines", old.get("published_lines", [])),
+                "published_adjustments": previous_review.adjustments if previous_review else old.get("published_adjustments", {}),
+                "authoritative_adjustments": old.get("authoritative_adjustments", old.get("published_adjustments", {})),
+                "published_decisions": old.get("published_decisions", []),
+                "decision_protocol": old.get("decision_protocol"),
+                "match_decisions": old.get("match_decisions", old.get("published_decisions", [])),
+                "decision_history": old.get("decision_history", []), "adjustment_log": old.get("adjustment_log", []),
+                "payment_changes": [], "payment_edit_protocol": 1, "reimport_review": True,
+                "decisions": old.get("decisions", {}), "prior_links": {},
             }
+            if private:
+                draft["private_base"] = private
             return self._v2_read_ledger_candidates(client, identity, draft, cancelled)
 
         self._v2_run_ledger_worker(identity, analyze, self._v2_ledger_local_loaded)
@@ -169,15 +211,7 @@ class FinancialLedgerMixin:
                     raise ValueError("Published ledger organization changed")
                 if not published.get("revision"):
                     return None
-                context = published["import_context"]
-                draft = {"project_id": identity[2], "phase": "committed", "mode": "complete", "rule_version": RULE_VERSION,
-                    "lines": published["lines"], "previous_lines": [], "published_lines": published["lines"],
-                    "published_revision": published["revision"], "published_event_sequence": 0,
-                    "published_decisions": context.get("match_decisions", []), "decision_history": context.get("match_decisions", []),
-                    "match_decisions": context.get("match_decisions", []), "base_ledger_revision": published["revision"],
-                    "currency": "USD", "currency_confirmed": False, "decisions": {}, "prior_links": {},
-                    "file_name": context.get("file_name", ""), "file_sha256": context.get("file_sha256", ""),
-                    "mappings": context.get("mappings", []), "blank_rows": 0}
+                draft = self._v2_ledger_draft_from_published(published, identity[2])
             # Revalidate display scope even when an uncertain explicit commit
             # retains its separate, exact idempotent retry command.
             return self._v2_read_ledger_candidates(client, identity, draft, cancelled) if draft else None
@@ -249,6 +283,7 @@ class FinancialLedgerMixin:
         dialog.draftChanged.connect(lambda value: self._v2_save_ledger_draft(identity, value))
         dialog.refreshRequested.connect(self._v2_reopen_financial_ledger)
         dialog.accountingRequested.connect(lambda value: self._v2_account_financial_ledger(identity, value))
+        dialog.flowActionRequested.connect(lambda leaf, action: self._v2_ledger_flow_action(identity, leaf, action))
         self._v2_financial_ledger_dialog = dialog
         dialog.show()
         dialog.raise_()
@@ -268,6 +303,45 @@ class FinancialLedgerMixin:
             self._v2_ledger_failed(identity, error)
             return False
 
+    def _v2_ledger_flow_action(self, identity, leaf, action):
+        """Navigate by stable identity, then use the ordinary verified grid."""
+        if identity != self._v2_financial_ledger_identity() or action not in {"edit", "delete"}:
+            return
+        dialog = self.__dict__.get("_v2_financial_ledger_dialog")
+        if dialog is None or not dialog.draft.get("complete") or dialog.draft.get("accounting_command"):
+            return
+        row = next((r for r in dialog.draft.get("candidate_rows", []) if r["row_id"] == leaf), None)
+        history = self.__dict__.get("_v2_undo_stack")
+        if not row or not row.get("recognized_project_id") or history is None or history.identity != history._scope():
+            QMessageBox.warning(self, t("ledger.title"), t("ledger.flow_unavailable"))
+            return
+        project = row["recognized_project_id"]
+        def open_action():
+            metadata = (self.__dict__.get("_v2_cloud_row_metadata") or {}).get(leaf) or {}
+            descriptor = (metadata.get("field_mutations") or {}).get("split_amount") or {}
+            if (self.__dict__.get("_v2_cloud_project_id") != project
+                    or descriptor.get("entity_id") != leaf or descriptor.get("entity_type") != "split_row"):
+                QMessageBox.warning(self, t("ledger.title"), t("ledger.flow_unavailable"))
+                return
+            snapshot = self.__dict__.get("_v2_cloud_snapshot")
+            self._v2_ledger_flow_return = {"org": identity[0], "user": identity[1], "origin_project": identity[2],
+                "project": project, "leaf": leaf, "action": action, "phase": "editing",
+                "amount": self._v2_cloud_row_payload(leaf).get("split_amount"),
+                "event_sequence": getattr(snapshot, "event_sequence", 0)}
+            if action == "delete":
+                self._v2_delete_split_row(leaf)
+            else:
+                grid = self._v2_dyn_grid
+                index = grid.currentIndex()
+                if index.isValid() and grid.model().flags(index) & Qt.ItemFlag.ItemIsEditable:
+                    grid.edit(index)
+                else:
+                    QMessageBox.warning(self, t("ledger.title"), t("ledger.flow_unavailable"))
+        dialog.hide()
+        history.locator.locate({"project_ids": [project], "location": {
+            "project_id": project, "view_key": "flow", "entity_type": "split_row", "entity_id": leaf,
+            "row_id": leaf, "field_key": "split_amount", "column_key": "split_amount"}}, on_located=open_action)
+
     def _v2_ledger_failed(self, identity, error):
         if identity != self._v2_financial_ledger_identity():
             return
@@ -278,6 +352,7 @@ class FinancialLedgerMixin:
             "ledger_rules_changed", "revision_conflict", "invalid_mutation_request",
             "ledger_capacity_exceeded", "request_body_too_large", "ledger_candidates_changed",
             "ledger_decisions_stale", "ledger_decisions_invalid", "ledger_decisions_not_supported",
+            "ledger_payment_review_required",
         }:
             store = self._v2_financial_ledger_store()
             draft = store.load(org_id=identity[0], user_id=identity[1], project_id=identity[2]) or {}
@@ -323,12 +398,14 @@ class FinancialLedgerMixin:
             "lines", "base_ledger_revision", "decisions", "prior_links",
             "flow_revision", "flow_content_hash", "candidate_revision", "previous_lines",
             "currency", "currency_confirmed",
+            "payment_changes", "payment_edit_protocol", "published_adjustments",
+            "private_base", "reimport_review",
         )}
         from costflow.services.i18n import current_language
 
         payload["language"] = current_language()
-        if draft.get("match_decisions"):
-            payload.update(decision_protocol="ledger_decisions.v1", match_decisions=draft["match_decisions"],
+        if draft.get("match_decisions") or draft.get("published_decisions") or draft.get("decision_protocol"):
+            payload.update(decision_protocol="ledger_decisions.v1", match_decisions=draft.get("match_decisions", []),
                            candidate_permission_revision=draft.get("candidate_permission_revision"))
         self._v2_run_ledger_worker(
             identity, lambda _cancelled: client.preview_financial_ledger(payload),
@@ -390,17 +467,35 @@ class FinancialLedgerMixin:
         if identity != self._v2_financial_ledger_identity():
             return
         authoritative = result.get("authoritative") or {}
+        context = authoritative.get("import_context") or {}
+        originals = context.get("original_lines", authoritative.get("ledger_lines", []))
         saved = {**draft, "phase": "committed",
+                 "complete": False, "decision_protocol": context.get("decision_protocol"),
                  "published_lines": authoritative.get("ledger_lines", []),
                  "published_revision": result.get("revision", 0),
                  "published_event_sequence": result.get("event_sequence", 0),
-                 "published_decisions": (authoritative.get("import_context") or {}).get("match_decisions", [])}
+                 "published_decisions": context.get("match_decisions", []),
+                 "lines": originals, "previous_lines": originals, "mode": "complete",
+                 "prior_links": {line["line_id"]: line["line_id"] for line in originals},
+                 "published_original_lines": originals, "published_adjustments": context.get("payment_adjustments", {}),
+                 "authoritative_adjustments": context.get("payment_adjustments", {}),
+                 "adjustment_log": context.get("adjustment_log", []), "payment_changes": [], "payment_edit_protocol": 1,
+                 "base_ledger_revision": result.get("revision", 0)}
         saved.pop("accounting_command", None)
         saved.pop("accounting_mutation_id", None)
+        saved.pop("private_base", None)
+        saved.pop("reimport_review", None)
         self._v2_save_ledger_draft(identity, saved)
         dialog = self.__dict__.get("_v2_financial_ledger_dialog")
         if dialog is not None:
             dialog.draft = saved
+            from costflow.services.financial_ledger import PaymentLine
+
+            dialog.lines = tuple(PaymentLine(**line) for line in saved["lines"])
+            dialog.previous = tuple(PaymentLine(**line) for line in saved["previous_lines"])
+            dialog.prior_links = dict(saved["prior_links"])
+            dialog.match_decisions = list(saved["published_decisions"])
+            dialog._recalculate()
             dialog.phase.setText(t("ledger.committed_syncing"))
         self._v2_discard_authoritative_candidate(ViewMode.COST_CODE)
         self._v2_request_authoritative_view(ViewMode.COST_CODE, preserve_verified_surface=True)
@@ -409,10 +504,43 @@ class FinancialLedgerMixin:
         """Called only after the verified matching-scope grid is installed."""
         identity = self._v2_financial_ledger_identity()
         scope = getattr(snapshot, "scope", None)
+        returning = self.__dict__.get("_v2_ledger_flow_return")
+        if returning:
+            if identity[:2] != (returning["org"], returning["user"]) or self.__dict__.get("_v2_cloud_session_loss_applied"):
+                self.__dict__.pop("_v2_ledger_flow_return", None)
+            elif getattr(snapshot, "state", None) in {"ready", "verified_empty"}:
+                if (returning["phase"] == "editing" and scope.view_key == "flow" and scope.project_id == returning["project"]
+                        and snapshot.event_sequence > returning["event_sequence"]):
+                    payload = self._v2_cloud_row_payload(returning["leaf"])
+                    changed = not payload if returning["action"] == "delete" else payload.get("split_amount") != returning["amount"]
+                    if changed:
+                        from costflow.services.scoped_views import Scope
+
+                        returning["event_sequence"] = snapshot.event_sequence
+                        returning["phase"] = "returning"
+                        self._nav_apply_scoped(Scope("project_id", returning["origin_project"]), "cost_code")
+                        return
+                elif (returning["phase"] == "returning" and scope.view_key == "cost_code"
+                      and scope.project_id == returning["origin_project"]
+                      and snapshot.event_sequence >= returning["event_sequence"]):
+                    self.__dict__.pop("_v2_ledger_flow_return", None)
+                    self._v2_reopen_financial_ledger()
         if (getattr(scope, "view_key", None) != "cost_code" or getattr(scope, "project_id", None) != identity[2]
                 or getattr(scope, "org_id", None) != identity[0] or getattr(scope, "account_id", None) != identity[1]
                 or getattr(snapshot, "state", None) not in {"ready", "verified_empty"}):
             return
+        permission_state = self.__dict__.get("_v2_permission_snapshot_state")
+        if permission_state is not None:
+            request = self.__dict__.get("_v2_permission_snapshot_request") or ()
+            if (permission_state != "ready" or len(request) != 4
+                    or not self._v2_permission_snapshot_is_current(
+                        self.__dict__.get("_v2_permission_snapshot"),
+                        user_id=identity[1], project_uids=request[1])):
+                if permission_state == "ready":
+                    # A displayed result cannot complete on an expired lease.
+                    # The normal permission callback repaints and rechecks it.
+                    self._v2_prefetch_business_permissions((identity[2],))
+                return
         draft = self._v2_financial_ledger_store().load(org_id=identity[0], user_id=identity[1], project_id=identity[2])
         if not draft or draft.get("phase") != "committed":
             return

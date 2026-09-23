@@ -9,6 +9,7 @@ import uuid
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 from dataclasses import asdict, replace
+from datetime import UTC
 from decimal import Decimal
 from threading import BoundedSemaphore
 
@@ -343,12 +344,21 @@ async def _context(cur, request, user, *, committing):
     candidate_validated = False
     candidates = None
     ledger = await read_ledger(cur, project_id, org_id=user.org_id)
+    if request.get("payment_edit_protocol") == 1 and request.get("base_ledger_revision", 0) != int(ledger.get("revision") or 0):
+        raise MutationRejected(409, "ledger_version_stale", "A newer payment review exists; reopen before editing")
+    if (ledger.get("import_context") or {}).get("payment_adjustments") and request.get("payment_edit_protocol") != 1:
+        raise MutationRejected(409, "ledger_decisions_not_supported", "This ledger contains protected payment changes")
     if (ledger.get("import_context") or {}).get("decision_protocol") and not request.get("decision_protocol"):
         raise MutationRejected(409, "ledger_decisions_not_supported", "This ledger contains versioned decisions; use a compatible client")
     if request.get("candidate_revision") or request.get("decision_protocol"):
         from .financial_ledger_candidates import build_candidates, read_candidate_inputs
 
         candidate_request = {**request, "previous_lines": ledger.get("ledger_lines") or []} if request.get("decision_protocol") else request
+        if request.get("payment_edit_protocol") == 1:
+            from costflow.services.financial_ledger_adjustments import bind_published_review
+
+            candidate_request = bind_published_review(request, ledger)
+            candidate_request.pop("adjusted_lines", None)
         candidates = await _accounting_cpu(build_candidates, await read_candidate_inputs(cur, candidate_request, user))
         if not request.get("decision_protocol") and request["candidate_revision"] != candidates["candidate_revision"]:
             raise MutationRejected(409, "ledger_candidates_changed", "ledger candidates changed; reopen and review")
@@ -635,6 +645,10 @@ def accounting_amounts(changes, context, lines):
 
 
 def _reject_private_decisions(request):
+    payment_protocol = request.get("payment_edit_protocol")
+    if ((payment_protocol is not None and (type(payment_protocol) is not int or payment_protocol != 1))
+            or (request.get("payment_changes") or request.get("private_base")) and payment_protocol != 1):
+        raise MutationRejected(409, "ledger_decisions_not_supported", "Unsupported payment change protocol")
     legacy = request.get("decisions") or {}
     protocol = request.get("decision_protocol")
     if (protocol and protocol != "ledger_decisions.v1") or (request.get("match_decisions") and not protocol) or not isinstance(legacy, dict) or any(
@@ -645,7 +659,7 @@ def _reject_private_decisions(request):
         if legacy:
             raise MutationRejected(409, "ledger_decisions_invalid", "Reconfirm legacy choices as versioned decisions")
         values = request.get("match_decisions")
-        if (not isinstance(values, list) or not values or any(not isinstance(d, dict)
+        if (not isinstance(values, list) or (not values and request.get("payment_edit_protocol") != 1) or any(not isinstance(d, dict)
                 or d.get("status") != "confirmed" or not isinstance(d.get("line_ids"), list)
                 or not isinstance(d.get("leaf_ids"), list)
                 or not isinstance(d.get("decision_id"), str)
@@ -692,6 +706,24 @@ def _prepare_accounting(request, context, incoming):
     """Calculate solely from copied authoritative inputs, without a connection."""
     from .currency import BASE_CURRENCY
 
+    if request.get("payment_edit_protocol") == 1 or request.get("payment_changes"):
+        from costflow.services.financial_ledger_adjustments import (
+            bind_published_review,
+            review_payments,
+        )
+
+        if request.get("base_ledger_revision", 0) != int(context["ledger"].get("revision") or 0):
+            raise MutationRejected(409, "ledger_version_stale", "A newer payment review exists; reopen before editing")
+        try:
+            request = bind_published_review(request, context["ledger"])
+            review = review_payments(request)
+        except (ValueError, TypeError, KeyError) as error:
+            raise MutationRejected(409, "ledger_payment_review_required", "Payment changes are stale or invalid; review again") from error
+        if review.conflicts or review.merged.unresolved:
+            raise MutationRejected(409, "ledger_payment_review_required", "Resolve each protected payment or missing-row conflict")
+        _lines([asdict(line) for line in review.merged.effective])
+        context = {**context, "payment_review": review}
+
     if request.get("decision_protocol"):
         from .ledger_decision_accounting import prepare_decision_accounting
 
@@ -716,7 +748,8 @@ def _prepare_accounting(request, context, incoming):
            for line in incoming):
         raise MutationRejected(400, "ledger_vendor_identity_invalid", "recipient identity is not authoritative")
     previous = _lines(context["ledger"].get("ledger_lines") or [])
-    merged = merge_ledger_lines(incoming, previous, mode=request.get("mode"), links=request.get("prior_links"))
+    merged = (context["payment_review"].merged if "payment_review" in context else
+        merge_ledger_lines(incoming, previous, mode=request.get("mode"), links=request.get("prior_links")))
     effective_lines = merged.effective if not merged.unresolved else incoming
     decisions = dict(request.get("decisions") or {})
     prior_links = request.get("prior_links") or {}
@@ -1123,6 +1156,16 @@ async def apply_financial_ledger_mutation(cur, body, user, *, prepared=None):
     import_context = {key: body.payload.get(key) for key in
                       ("file_name", "file_sha256", "mappings", "mode", "decisions", "prior_links")}
     import_context.update({"financial_changed": financial_changed, "warnings": public["warnings"]})
+    if "payment_review" in context:
+        from datetime import datetime
+
+        review = context["payment_review"]
+        previous_context = context["ledger"].get("import_context") or {}
+        import_context.update(original_lines=[asdict(line) for line in review.originals], payment_adjustments=review.adjustments,
+            adjustment_log=[*previous_context.get("adjustment_log", []),
+                *[{**change, "user_id": user.user_id, "committed_at": datetime.now(UTC).isoformat(),
+                   "mutation_id": body.client_mutation_id} for change in [
+                       *(body.payload.get("private_base") or {}).get("changes", []), *(body.payload.get("payment_changes") or [])]]])
     if body.payload.get("decision_protocol"):
         from .ledger_decision_accounting import published_decisions
 
