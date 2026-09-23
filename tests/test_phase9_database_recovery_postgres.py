@@ -163,6 +163,10 @@ def recovery_cluster(tmp_path_factory):
         )
         assert restarted.returncode == 0, restore._command_summary(restarted)
         cluster.wait_ready()
+        # Docker may assign a new ephemeral host port when this container restarts.
+        cluster.port = restore._loopback_port(
+            runner=subprocess.run, container_id=container_id, timeout=30
+        )
         assert cluster.sql("show server_version_num;").stdout.strip() == "150008"
         # This isolated server must support the real logical slot refusal case.
         assert cluster.sql("show wal_level;").stdout.strip() == "logical"
@@ -547,3 +551,159 @@ def test_real_pg15_complex_acl_chain_is_rejected_before_cloning(recovery_db):
     assert result.returncode != 0 and "ACL chain" in result.stderr
     assert _metadata_digest(cluster) == before
     assert cluster.identity()["datallowconn"]
+
+
+def test_v2_dump_restore_preserves_manual_decisions_and_command_guards(
+    recovery_cluster, monkeypatch, tmp_path, record_property
+):
+    """Restore current ledger data, not just an empty pre-V2 schema contract."""
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from urllib.parse import quote
+
+    import httpx
+    import psycopg
+    from psycopg import conninfo, sql
+
+    from business_api.app import create_app
+    from business_api.postgres_repository import PostgresBusinessRepository
+    from costflow.services.financial_ledger import PaymentLine
+    from costflow.services.financial_ledger_decisions import make_decision, refresh_candidates
+    from scripts.phase9_migration_rollback_reapply import _capture_state
+    from tests.test_business_api_contracts import FakeSessionChecker, _settings
+    from tests.test_business_api_postgres_roundtrip import _run_async, postgres_dsn
+    from tests.test_ledger_source_readiness_postgres import _Auth, _command, _start
+
+    cluster = recovery_cluster
+    cluster.verify()
+    cluster.sql("create database costflow_shadow template template0;")
+    cluster.sql("create database costflow_v2_restored template template0;")
+    # Roles and credentials belong exclusively to this identity-bound container.
+    cluster.sql("alter role costflow_business login password '" + cluster.password + "';")
+    endpoint = f"127.0.0.1:{cluster.port}"
+    secret = quote(cluster.password, safe="")
+    admin = f"postgresql://{restore.RESTORE_ROLE}:{secret}@{endpoint}/costflow_shadow"
+    runtime = f"postgresql://costflow_business:{secret}@{endpoint}/costflow_shadow"
+    monkeypatch.setenv("COSTFLOW_TEST_POSTGRES_TARGET", "shadow")
+    monkeypatch.setenv("COSTFLOW_TEST_POSTGRES_ADMIN_DSN", admin)
+    monkeypatch.setenv("COSTFLOW_TEST_POSTGRES_DSN", runtime)
+    monkeypatch.delenv("COSTFLOW_TEST_POSTGRES_SCHEMA", raising=False)
+    fixture = postgres_dsn.__wrapped__(SimpleNamespace(param="086_production_occ"))
+    dsn = next(fixture)
+    schema = conninfo.conninfo_to_dict(dsn)["options"].split("search_path=", 1)[1]
+    assert schema.startswith("costflow_lane_a_")
+    restored_dsn = conninfo.make_conninfo(dsn, dbname="costflow_v2_restored")
+
+    def snapshot(database):
+        with psycopg.connect(conninfo.make_conninfo(admin, dbname=database)) as conn:
+            conn.execute("set transaction read only")
+            tables = [row[0] for row in conn.execute(
+                "select tablename from pg_tables where schemaname=%s order by tablename", (schema,)
+            )]
+            assert len(tables) >= 110
+            hashes = {}
+            for table in tables:
+                query = sql.SQL("select count(*),md5(coalesce(jsonb_agg(to_jsonb(t) "
+                    "order by to_jsonb(t)::text),'[]'::jsonb)::text) from {}.{} t").format(
+                        sql.Identifier(schema), sql.Identifier(table))
+                hashes[table] = conn.execute(query).fetchone()
+            sequences = {}
+            for (name,) in conn.execute("select sequencename from pg_sequences where schemaname=%s", (schema,)):
+                sequences[name] = conn.execute(sql.SQL("select last_value,is_called from {}.{}").format(
+                    sql.Identifier(schema), sql.Identifier(name))).fetchone()
+            return {"tables": hashes, "sequences": sequences, "schema": _capture_state(conn)}
+
+    async def seed():
+        repository, app, headers, request, *_ = await _start(dsn)
+        try:
+            original = PaymentLine(**request["lines"][0])
+            request.update(payment_edit_protocol=1, base_ledger_revision=0, payment_changes=[{
+                "change_id": uuid.uuid4().hex, "line_id": original.line_id, "action": "correct",
+                "source_signature": original.content_signature(), "values": {"raw_amount": "-120"}}])
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                candidates = await client.post("/financial-ledgers/candidates", headers=headers, json=request)
+                assert candidates.status_code == 200
+                draft = refresh_candidates(request, candidates.json())
+                leaf = candidates.json()["rows"][0]["row_id"]
+                decision = make_decision(draft, line_ids=[original.line_id], leaf_ids=[leaf],
+                    allocations=[{"leaf_id": leaf, "project_id": "project-1", "amount": "120"}])
+                payload = {**request, "decision_protocol": "ledger_decisions.v1", "match_decisions": [decision],
+                    "candidate_revision": candidates.json()["candidate_revision"]}
+                preview = await client.post("/financial-ledgers/preview", headers=headers, json=payload)
+                assert preview.status_code == 200 and not preview.json()["blocked"]
+                command = _command(preview.json())
+                commit_headers = {**headers, "Idempotency-Key": command["client_mutation_id"]}
+                committed = await client.post("/financial-ledgers/commit", headers=commit_headers, json=command)
+                assert committed.status_code == 200
+                jobs = await repository.run_queued_compute_jobs(max_jobs=10)
+                assert not jobs.failed
+                read = await client.post("/financial-ledgers/read", headers=headers, json={"project_id": "project-1"})
+                assert read.status_code == 200
+                ledger = read.json()
+                assert ledger["import_context"]["decision_protocol"] == "ledger_decisions.v1"
+                assert ledger["import_context"]["original_lines"][0]["raw_amount"] == "-100"
+                assert ledger["lines"][0]["raw_amount"] == "-120"
+                assert ledger["import_context"]["payment_adjustments"][original.line_id]["values"]["raw_amount"] == "-120"
+                # Queued-job status advances after draining; compare both databases
+                # at the same completed snapshot, retaining the entire response.
+                replay = await client.post("/financial-ledgers/commit", headers=commit_headers, json=command)
+                assert replay.status_code == 200
+                assert replay.json()["authoritative"] == committed.json()["authoritative"]
+                assert [job["job_id"] for job in replay.json()["queued_jobs"]] == [
+                    job["job_id"] for job in committed.json()["queued_jobs"]]
+                return headers, request, payload, command, replay.json(), ledger
+        finally:
+            await repository._pool.close()
+
+    async def verify(saved):
+        headers, request, payload, command, receipt, expected = saved
+        repository = PostgresBusinessRepository(restored_dsn)
+        app = create_app(_settings(), auth_backend=_Auth(), repository=repository, session_checker=FakeSessionChecker())
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                read = await client.post("/financial-ledgers/read", headers=headers, json={"project_id": "project-1"})
+                assert read.status_code == 200 and read.json() == expected
+                replay = await client.post("/financial-ledgers/commit", headers={**headers,
+                    "Idempotency-Key": command["client_mutation_id"]}, json=command)
+                assert replay.status_code == 200 and replay.json() == receipt
+                legacy = {key: value for key, value in request.items() if key not in {
+                    "payment_edit_protocol", "payment_changes", "base_ledger_revision"}}
+                denied = await client.post("/financial-ledgers/preview", headers=headers, json=legacy)
+                assert denied.status_code == 409 and denied.json()["code"] == "ledger_decisions_not_supported"
+                denied = await client.post("/financial-ledgers/preview", headers=headers,
+                    json={**payload, "decision_protocol": "future.v99"})
+                assert denied.status_code == 409 and denied.json()["code"] == "ledger_decisions_not_supported"
+                stale = await client.post("/financial-ledgers/preview", headers=headers, json=payload)
+                assert stale.status_code == 409 and stale.json()["code"] == "ledger_version_stale"
+            async with repository._pool.connection() as conn:
+                raw = await (await conn.execute("select amount from source_transactions where record_key='payment:one'")).fetchone()
+                assert Decimal(raw["amount"]) == 100
+        finally:
+            await repository._pool.close()
+
+    try:
+        saved = _run_async(seed())
+        before = snapshot("costflow_shadow")
+        cluster.verify()
+        dumped = subprocess.run(["docker", "exec", cluster.container_id, "pg_dump", "-U", restore.RESTORE_ROLE,
+            "-d", "costflow_shadow", "-Fc", "--schema", schema], capture_output=True, timeout=60, check=False)
+        assert dumped.returncode == 0, restore._command_summary(dumped)
+        dump = tmp_path / "v2-ledger.dump"
+        dump.write_bytes(dumped.stdout)
+        dump_hash = hashlib.sha256(dumped.stdout).hexdigest()
+        cluster.verify()
+        restored = subprocess.run(["docker", "exec", "-i", cluster.container_id, "pg_restore", "-U", restore.RESTORE_ROLE,
+            "-d", "costflow_v2_restored", "--exit-on-error"], input=dump.read_bytes(), capture_output=True, timeout=60, check=False)
+        assert restored.returncode == 0, restore._command_summary(restored)
+        assert snapshot("costflow_v2_restored") == before
+        _run_async(verify(saved))
+        assert snapshot("costflow_v2_restored") == before
+        assert snapshot("costflow_shadow") == before
+        record_property("restored_tables", len(before["tables"]))
+        record_property("dump_sha256", dump_hash)
+        record_property("schema_sha256", before["schema"]["schema_sha256"])
+        record_property("migration_ceiling", "086_production_occ")
+        record_property("transport", "real PostgreSQL dump/restore; ASGI API; fixed test identity")
+        record_property("not_qualified", "production restore, deployed mixed versions, signed assets, real JWT")
+    finally:
+        fixture.close()

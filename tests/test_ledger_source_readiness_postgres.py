@@ -122,7 +122,14 @@ async def _start(dsn):
     repository = PostgresBusinessRepository(dsn)
     user = UserContext(user_id="ledger-owner", role="super_admin")
     async with repository._pool.connection() as conn:
-        await conn.execute("update cloud_project_master set project_name='16970 Cypress Way' where project_id='project-1'")
+        from business_api.models import MutationDryRunRequest
+        from business_api.postgres_mutations import apply_project_master_mutation
+
+        # Seed through the retained row mutation so production OCC stays enabled.
+        async with conn.cursor() as cur:
+            await apply_project_master_mutation(cur, MutationDryRunRequest(
+                operation="upsert", entity_type="project_master", entity_id="project-1",
+                client_mutation_id=uuid.uuid4().hex, payload={"field_key": "project_info_project_name", "new_value": "16970 Cypress Way"}), user)
         await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values"
                            "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),('local','01-01-0010','Labor',3)")
         from business_api.authority_jobs import recalculate_contract_rollups
