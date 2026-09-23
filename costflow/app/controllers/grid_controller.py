@@ -1127,6 +1127,11 @@ class GridMixin:
         金额逐码 = ``subject_amounts_by_code``(科目视角口径, 单一来源, 经
         ``_v2_subject_amounts_by_project`` 按 ``recognized_project_id`` 分项目); 面积走
         ``project_info_values``。合同单方一行 = 合同×项目(独立于流程筛选, 取全台账)。"""
+        if self._v2_cloud_authority_active():
+            from costflow.views.grid_columns import ViewMode
+
+            return self._v2_request_authoritative_view(
+                ViewMode.METRICS, restore_cached_surface=False)
         from costflow.services.indicator_views import (
             area_unit_rates_for_project,
             contract_unit_rates,
@@ -1301,6 +1306,7 @@ class GridMixin:
             menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
 
     def _v2_clear_metrics_scope(self) -> None:
+        self.__dict__.pop("_v2_pending_metrics_scope", None)
         self._v2_metrics_scope_pids = None
         self._v2_update_metrics_scope_button()
         self._v2_load_metrics_view()
@@ -1308,7 +1314,10 @@ class GridMixin:
     def _v2_pick_metrics_scope(self, dimension: str, title: str) -> None:
         if self._nav_cloud_authority_active():
             if not self.__dict__.get("_nav_cloud_project_catalog_revision"):
-                self._v2_pending_metrics_scope = (dimension, title)
+                self._v2_pending_metrics_scope = (
+                    dimension, title, self._v2_view_mode,
+                    self.__dict__.get("_v2_cloud_project_id"),
+                )
                 self._v2_request_navigation_project_catalog()
                 return
             catalog = self.__dict__.get("_nav_cloud_project_catalog") or {}
@@ -1321,11 +1330,20 @@ class GridMixin:
                     str(item.get(field) or "").strip() for item in catalog.values()
                     if str(item.get(field) or "").strip()})]
             if not candidates:
-                QMessageBox.information(self, title, _ui_t("ui.controller.grid_controller.v2_pick_metrics_scope.message"))
+                self._v2_metrics_scope_pids = set()
+                self._v2_update_metrics_scope_button()
+                self._v2_load_metrics_view()
                 return
+            identity = (self.__dict__.get("_v2_cloud_transport_epoch"),
+                        self.__dict__.get("_v2_cloud_project_id"), self._v2_view_mode)
             chosen = self._v2_metrics_checklist_dialog(title, candidates)
-            if not chosen:
+            if chosen is None or identity != (
+                    self.__dict__.get("_v2_cloud_transport_epoch"),
+                    self.__dict__.get("_v2_cloud_project_id"), self._v2_view_mode):
                 return
+            # A modal dialog pumps Qt events; use the current verified catalog
+            # if a directory/permission refresh completed while it was open.
+            catalog = self.__dict__.get("_nav_cloud_project_catalog") or {}
             pids = (set(chosen) & set(catalog) if dimension == "project_id" else {
                 pid for pid, item in catalog.items() if str(item.get(field) or "").strip() in chosen})
             self._v2_metrics_scope_pids = pids

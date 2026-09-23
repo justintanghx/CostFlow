@@ -526,6 +526,10 @@ class CloudAuthorityMixin:
         self._v2_cloud_selected_project_ids = (
             () if clean_project_id == "__org__" else (clean_project_id,)
         )
+        self._v2_metrics_scope_pids = None
+        update_metrics_button = getattr(self, "_v2_update_metrics_scope_button", None)
+        if callable(update_metrics_button):
+            update_metrics_button()
         self._v2_cloud_project_catalog_ids = frozenset()
         self._nav_cloud_project_catalog = {}
         self._nav_cloud_project_catalog_revision = ""
@@ -1590,6 +1594,12 @@ class CloudAuthorityMixin:
             "view_key": view_key,
         }
         selected_project_ids = tuple(self.__dict__.get("_v2_cloud_selected_project_ids") or ())
+        metrics_ids = self.__dict__.get("_v2_metrics_scope_pids")
+        if view_key == ViewMode.METRICS.value and metrics_ids is not None:
+            # None is all authorized; an explicit empty set is handled before
+            # any read, because the transport's empty tuple means all projects.
+            kwargs["project_id"] = "__org__"
+            selected_project_ids = tuple(sorted(metrics_ids))
         if (
             kwargs["project_id"] == "__org__"
             and selected_project_ids
@@ -1733,6 +1743,7 @@ class CloudAuthorityMixin:
             self._v2_handle_cloud_auth_failure(error)
             return
         self.__dict__.pop("_v2_pending_summary_filter_dialog", None)
+        self.__dict__.pop("_v2_pending_metrics_scope", None)
         complete_branch = getattr(self, "_nav_complete_pending_dynamic_branch", None)
         if callable(complete_branch):
             complete_branch()
@@ -1798,9 +1809,20 @@ class CloudAuthorityMixin:
         resume_navigation = getattr(self, "_nav_resume_pending_project_navigation", None)
         if callable(resume_navigation):
             resume_navigation()
+        metrics_ids = self.__dict__.get("_v2_metrics_scope_pids")
+        catalog_ids = set(self.__dict__.get("_nav_cloud_project_catalog") or {})
+        if metrics_ids is not None:
+            self._v2_metrics_scope_pids = set(metrics_ids) & catalog_ids
+            self._v2_update_metrics_scope_button()
         pending_metrics = self.__dict__.pop("_v2_pending_metrics_scope", None)
-        if pending_metrics is not None:
-            self._v2_pick_metrics_scope(*pending_metrics)
+        if (pending_metrics is not None
+                and pending_metrics[2:] == (
+                    self._v2_view_mode, self.__dict__.get("_v2_cloud_project_id"))):
+            self._v2_pick_metrics_scope(*pending_metrics[:2])
+        elif (getattr(self, "_v2_view_mode", None) == ViewMode.METRICS
+              and (old_catalog_ids - catalog_ids
+                   or metrics_ids is not None and set(metrics_ids) - catalog_ids)):
+            self._v2_request_authoritative_view(ViewMode.METRICS, restore_cached_surface=False)
         refresh_scoped = getattr(
             self,
             "_v2_refresh_scoped_workbench_authority",
@@ -3092,6 +3114,17 @@ class CloudAuthorityMixin:
         mode = mode or getattr(self, "_v2_view_mode", None)
         if runtime is None or grid is None or mode is None:
             return False
+        if mode != ViewMode.METRICS:
+            self.__dict__.pop("_v2_pending_metrics_scope", None)
+        elif self.__dict__.get("_v2_metrics_scope_pids") == set():
+            self._v2_retire_authoritative_view_request()
+            self._v2_publish_cloud_empty_state(
+                mode, t("scope.verified_project_empty.message"), tone="empty")
+            widget = getattr(self, "_v2_metrics_widget", None)
+            stack = getattr(self, "_v2_center_stack", None)
+            if widget is not None and stack is not None:
+                stack.setCurrentWidget(widget)
+            return True
         state = self.__dict__.get("_v2_cloud_authority_state")
         if state is None:
             state = CloudAuthorityState()
@@ -3380,6 +3413,10 @@ class CloudAuthorityMixin:
             or not isinstance(target_mode, ViewMode)
             or state is None
         ):
+            return False
+        if target_mode == ViewMode.METRICS and self.__dict__.get("_v2_metrics_scope_pids") == set():
+            # The wire's empty project tuple is the all-project cache key; it
+            # cannot represent an explicit empty metrics selection.
             return False
         scope = self._v2_cloud_scope_for_mode(target_mode)
         snapshot = state.current(scope)

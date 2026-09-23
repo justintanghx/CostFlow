@@ -375,12 +375,9 @@ def _metrics_contract_inputs(
          and imported_vendor.vendor_id=contract.vendor_id
          and coalesce(imported_vendor.is_deleted,0)=0
         where contract.org_id=%s and coalesce(contract.is_deleted,0)=0
-          and (
-            contract.project_id=any(%s::text[])
-            or line.project_id=any(%s::text[])
-          )
+          and coalesce(nullif(line.project_id,''),contract.project_id)=any(%s::text[])
         order by contract.created_at,contract.id,line.created_at,line.id""",
-        (org_id, list(project_ids), list(project_ids)),
+        (org_id, list(project_ids)),
     )
     from costflow.services.contract_ledger_split import (
         reconcile_effective_contract_line_amounts,
