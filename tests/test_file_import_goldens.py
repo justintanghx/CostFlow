@@ -305,6 +305,20 @@ def _assert_approved_ramp_identity_v2_row(row: dict[str, object]) -> None:
     assert raw_json["canonical_content_hash"] == digests["canonical_content_hash"]
 
 
+def _assert_approved_lark_parent_row(import_type: str, row: dict[str, object]) -> None:
+    """Keep the legacy whole-row Golden and bind each approved provenance addition."""
+    legacy_row = dict(row)
+    raw = json.loads(str(row["raw_json"]))
+    assert raw.pop("__lark_identity_contract") == "lark.parent.v1"
+    if import_type == "source_payment_lark":
+        assert raw.pop("__lark_source_level") == "Entity Expense"
+        assert row["source_sheet"] == "Payment Request 2026"
+        legacy_row["source_sheet"] = "legacy_analysis"
+    legacy_row["raw_json"] = json.dumps(raw, ensure_ascii=False)
+    # Extra fields or changes to any remaining raw/business field still fail.
+    assert _stable_rows_sha256([legacy_row]) == GOLDEN_ROW_SHA256[import_type]
+
+
 def test_golden_manifest_covers_all_authoritative_registered_import_types() -> None:
     expected = set(EXPECTED_IMPORT_TYPES)
     registered = set(SOURCE_IMPORT_TYPES) | set(BUSINESS_IMPORT_ENTITY_TYPES)
@@ -410,6 +424,8 @@ async def _file_import_golden_parse_and_apply(import_type: str) -> None:
     } == GOLDEN_KEY_FIELDS[import_type]
     if import_type == "source_ramp":
         _assert_approved_ramp_identity_v2_row(parsed.rows[0])
+    elif import_type in {"source_speed_lark", "source_payment_lark"}:
+        _assert_approved_lark_parent_row(import_type, parsed.rows[0])
     else:
         assert _stable_rows_sha256(parsed.rows) == GOLDEN_ROW_SHA256[import_type]
     repository = InMemoryBusinessRepository()
