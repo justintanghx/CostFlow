@@ -9,6 +9,29 @@ from tests.conftest import main_window as main_window_fixture
 pytestmark = pytest.mark.gate_b
 
 
+def test_selection_module_collection_does_not_create_qt_application():
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from PyQt6.QtWidgets import QApplication; "
+                "import tests.test_selection_stats; "
+                "assert QApplication.instance() is None, "
+                "'collection must not own the Qt application lifecycle'"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_main_window_fixture_destroys_window_and_children(qapp, tmp_path, monkeypatch):
     fixture = main_window_fixture.__wrapped__(qapp, tmp_path, monkeypatch)
     window = next(fixture)

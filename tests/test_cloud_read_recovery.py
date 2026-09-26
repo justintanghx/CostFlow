@@ -89,17 +89,28 @@ def test_complete_project_flow_recovers_after_real_http_disconnect(
     manifest = _manifest("flow-r1", payload, 1, scope=scope)
     wire = asdict(manifest) | {"scope_key": scope.project_id, "view_key": "flow"}
     requests = []
+    metadata_requests = []
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802 - stdlib HTTP hook
             parsed = urlsplit(self.path)
+            query = parse_qs(parsed.query)
+            if query.get("view_key") == ["source_metadata"]:
+                # Source status has its own lifecycle. Do not consume FLOW's
+                # socket-failure budget or return a FLOW envelope for its scope.
+                metadata_requests.append((parsed.path, query))
+                self.send_response(404)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"detail":{"code":"snapshot_unavailable"}}')
+                return
             if not parsed.path.startswith("/runtime/snapshots"):
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
                 self.wfile.write(b'{"entries":[]}')
                 return
-            requests.append((parsed.path, parse_qs(parsed.query)))
+            requests.append((parsed.path, query))
             if len(requests) <= 2:
                 # Exhaust the adapter's one safe GET retry with real socket EOF.
                 self.close_connection = True
@@ -144,7 +155,7 @@ def test_complete_project_flow_recovers_after_real_http_disconnect(
     window._v2_view_mode = ViewMode.FLOW
     try:
         assert window._v2_request_authoritative_view()
-        assert _wait_until(qapp, lambda: bool(window._v2_cloud_publication_error))
+        assert _wait_until(qapp, lambda: bool(window._v2_cloud_publication_error)), (requests, failures)
         assert window._v2_cloud_snapshot is None
         assert not window.__dict__.get("_v2_cloud_session_loss_applied")
         assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None), (requests, failures)
@@ -155,6 +166,7 @@ def test_complete_project_flow_recovers_after_real_http_disconnect(
         assert {row.raw_cells["flow_detail"] for row in shown} == {f"detail-{i}" for i in range(775)}
         assert all(query["complete_flow"] == ["true"] for _, query in requests)
         assert len(requests) == 4
+        assert metadata_requests
         assert not window._v2_cloud_publication_error
     finally:
         runtime.close()

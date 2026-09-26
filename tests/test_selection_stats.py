@@ -2,11 +2,14 @@
 
 import unittest
 
+import pytest
 from PyQt6.QtCore import QItemSelectionModel
 from PyQt6.QtGui import QStandardItem, QStandardItemModel
-from PyQt6.QtWidgets import QApplication, QLabel
+from PyQt6.QtWidgets import QLabel
 
-_app = QApplication.instance() or QApplication([])
+# These are real widget/event-loop checks, including deferred widget deletion.
+# Use the existing isolated Qt lane and let pytest-qt own QApplication.
+pytestmark = [pytest.mark.gate_b, pytest.mark.usefixtures("qapp")]
 
 
 def _model(row_values):
