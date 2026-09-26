@@ -1,6 +1,18 @@
 # CostFlow data path repair V2 execution
 
-## 当前执行：调整后范围最终收口（2026-09-26）
+## 最终收口记录：2.4.0 Gate RED（2026-09-27）
+
+最终产品/测试候选 `23309766e45758ddb81daf2c996150c0a6b492c6` / tree `e1a1e015651868a31274c892dc9c8d5475fffbd6`，沿用原分支及原目录，无worktree。最终完整Gate17:00:44.565901—18:57:14.139539 UTC，耗时116分29.574秒，自然exit1，未触发预算中止。A=6717 passed/+35 subtests/1既有skip，B=965 passed，C=656 passed/2 failed；其余强制静态与文档检查通过，既有advisory格式/lint债务保留。`quality-gate.json` SHA-256及三通道JUnit、原始console日志hash已记录在私有 `release240-repaired-final-result.json`，原失败收据不改写。
+
+- 40k台账的1002→1003分组修正已由最终Gate证实，但FLOW-001匹配仍待确认，后续核算未运行。`ledger-recipient-alias-final-diagnosis.json`使用当前 `_flow_comparison_context`→`compare_ledger` 两个真实共享函数，两个80.00叶行、相同原始Recipient与不同识别供应商生成相同失败；合成对照仅更改第二叶行原始名称即匹配。两个group身份及金额不变，排除仅因GUI转换或计入状态缺失才能发生该机制；不声称已记录失败GUI中的全部中间对象，也不将诊断对照当修复。原始值不应被篡改，身份歧义保护不应被删除，后续需要明确收款身份优先级并验证合法同父多收款方完整终点。
+- 30k COPY取消检查在最终C串行环境仍于15秒等待失败；1251行对应检查通过。前置差异写入及故障回滚已通过，未到取消注入点的具体准备阶段仍缺测。原“并行竞争”只能解释较早一次环境影响，不能再作为本次失败结论。保持原断言/超时，无隐藏重试，无性能重构。
+- 最新完整Gate中 `test_two_independent_qt_clients_account_and_receive_real_sse_then_preserve_reimport_conflict[086]` 和 `test_25208_source_inventory_uploads_only_200_changed_bodies` 的financial/flow两个终点均通过，独立证据有效；局部成功不能改写整体失败。
+- 截止资源核对：无在途Gate/pytest进程，影子库其他连接0；非系统schema仍为原三个 `costflow_lane_a_...` 和public，与最终Gate启动时完全一致。唯一运行PG容器仍为既有 `costflow-bugfix-release-pg-20260911`；未删除历史中断遗留schema、用户目录或原始证据。见 `release240-final-resource-inventory.json`。
+- 新候选源码包仅为非生产准备输入：7,887,632字节，SHA-256 `2500852c2394a2bdc850660dc66a02637f5d25cfba2b9ea2b900562e0752aab8`，1515项，版本2.4.0及086迁移读回正确、无私有用户目录。它绑定23309766且Gate失败，不能用于正式发布。已下载2.3.4官方包、公开签名CA及静态签名核验保留，未构建/签名/执行安装包或上传。
+
+窗口12:06:37起算，收口约7小时；剩余不足新完整Gate的保留时间，不追加预算或衍生修复循环。本次Gate后只有状态文档更新；代码/测试资格仍准确绑定23309766，不要求为这一说明性文档改动重跑产品Gate，也不声称新文档HEAD通过。进展提交推送后暂停：调整后V2范围和2.4.0正式交付均未完成。
+
+## 本窗口执行记录：调整后范围最终收口（2026-09-26）
 
 用户确认保留P1—P5已验证收益，延期进一步性能研究及P6，批准继续其余功能、正确性和非生产交付准备。独立窗口12:06:37—20:06:37 UTC，最多8小时，旧窗口投入独立保留。原分支基线2dabd9b/98600266，tracked干净，无旧执行者；用户目录及证据保留，不进行生产/签名/发布。
 
