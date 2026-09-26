@@ -29,7 +29,11 @@ postgres_dsn = _postgres_dsn
 
 
 async def _published_flows(repository, user, flows):
-    """Create complete ledger inputs through the shipping import/worker chain."""
+    """Create requested fixture leaves through import, recognition and workers.
+
+    Tuples describe leaf allocations, not competing source versions. A shared
+    number therefore has one synthetic parent with the declared allocation sum.
+    """
     from business_api.authority_jobs import recalculate_contract_rollups
 
     async with repository._pool.connection() as conn:
@@ -39,28 +43,51 @@ async def _published_flows(repository, user, flows):
             await cur.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
                               "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),"
                               "('local','01-01-0010','Labor',3)")
+            for index, name in enumerate(sorted({flow[2] for flow in flows})):
+                await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values('local',%s,%s)",
+                                  (f"ledger-recipient-{index}", name))
             await recalculate_contract_rollups(cur, {"job_id": uuid.uuid4().hex,
                                                      "project_ids": ["project-1"],
                                                      "job_type": "recalculate_contract_rollups"})
-    request = SourceImportRequest(
-        source_kind="source_rows", source_key="payment_lark", base_revision=0,
-        client_import_id=uuid.uuid4().hex, import_mode="snapshot",
-        rows=[{"record_key": key, "request_no": number, "payee": payee, "amount": amount,
-               "flow_split_amount": amount, "status": "Approved",
-               "flow_type": "Payment - Project Expense (Hard Cost)",
-               "desc_project": "16970 Cypress Way", "sw_project_addr": "16970 Cypress Way",
-               "desc_cost_code": "01-01-0010", "sw_cost_code": "01-01-0010"}
-              for key, number, payee, amount in flows],
-    )
+    parents = {}
+    for flow in flows:
+        parents.setdefault(flow[1], []).append(flow)
+    rows = []
+    for number, members in parents.items():
+        key, _, payee, _ = members[0]
+        rows.append({"record_key": key, "request_no": number, "payee": payee,
+            "amount": str(sum(Decimal(item[3]) for item in members)),
+            "flow_split_amount": " | ".join(item[3] for item in members), "status": "Approved",
+            "flow_type": "Payment - Project Expense (Hard Cost)",
+            "desc_project": " | ".join("16970 Cypress Way" for _ in members),
+            "sw_project_addr": " | ".join("16970 Cypress Way" for _ in members),
+            "desc_cost_code": "01-01-0010", "sw_cost_code": " | ".join("01-01-0010" for _ in members)})
+    request = SourceImportRequest(source_kind="source_rows", source_key="payment_lark", base_revision=0,
+        client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=rows)
     await repository.import_source(request, user=user, impact=ImpactGraph().resolve("import", "source_rows"),
                                    operation_id=request.client_import_id, diagnostics_id="ledger-fixture")
     result = await repository.run_queued_compute_jobs(max_jobs=5)
     assert result.completed == 5, result.model_dump()
-    async with repository._pool.connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("select record_key,record_id,row_id from business_flow_projection_leaf_rows "
-                              "where source_key='payment_lark' and is_leaf")
-            leaves = {row["record_key"]: dict(row) for row in await cur.fetchall()}
+    from tests.test_master_edit_history_postgres import _commit
+
+    leaves = {}
+    for members in parents.values():
+        async with repository._pool.connection() as conn:
+            published = await (await conn.execute(
+                "select record_key,record_id,row_id,output_revision from business_flow_projection_leaf_rows "
+                "where source_key='payment_lark' and record_key=%s and is_leaf order by sort_order,row_id",
+                (members[0][0],))).fetchall()
+        assert len(published) == len(members)
+        for member, leaf in zip(members, published, strict=True):
+            leaves[member[0]] = dict(leaf)
+            if member[2] != members[0][2]:
+                # Different recipients are explicit leaf recognition, not two
+                # conflicting source parents with the same Lark Request No.
+                await _commit(repository, user, "split_row", leaf["row_id"], operation="update",
+                    revision=leaf["output_revision"], payload={"project_id": "project-1",
+                        "field_key": "recognized_vendor_name", "new_value": member[2]})
+                jobs = await repository.run_queued_compute_jobs(max_jobs=10)
+                assert not jobs.failed, jobs.model_dump()
     assert set(leaves) == {key for key, *_ in flows}
     return leaves
 
@@ -302,7 +329,7 @@ async def _flow_accounting(dsn):
                 await cur.execute("select count(*) as count from cloud_off_process_cost")
                 assert (await cur.fetchone())["count"] == 0
                 await cur.execute("select amount from source_transactions order by record_key")
-                assert [row["amount"] for row in await cur.fetchall()] == ["100"] * 3
+                assert [Decimal(row["amount"]) for row in await cur.fetchall()] == [Decimal("200"), Decimal("100")]
         # Partial replacement of only Alpha retains Beta/Gamma and their annotations.
         replacement = {**asdict(lines[0]), "line_id": str(uuid.uuid4()), "row_number": 40}
         preview, second = await publish({

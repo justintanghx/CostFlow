@@ -50,6 +50,7 @@ def test_final_leaf_delete_restore_and_invalid_zero_proofs(postgres_dsn, monkeyp
                                    "values(1,'empty-contracts','recalculate_contract_rollups',0)")
             body = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=0,
                 client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=[{
+                    "raw_json": {"__lark_source_times": {"updated_at": "2026-09-01T00:00:00Z"}},
                     "record_key": f"speed_lark:request:empty-{index}", "request_no": f"20260911{index:04}",
                     "amount": "32.78", "flow_split_amount": "32.78", "payee": "Home Depot",
                     "status": "Approved", "flow_type": "Speed Lark", "desc_project": "16970 Cypress Way",
@@ -185,7 +186,8 @@ def test_final_leaf_delete_restore_and_invalid_zero_proofs(postgres_dsn, monkeyp
                 assert "rebuild_split_rows" in await ensure_required_projection_bootstrap_jobs(cur)
                 await cur.execute("rollback to savepoint genuinely_missing_sibling")
             changed = body.model_copy(update={"base_revision": 1, "client_import_id": uuid.uuid4().hex,
-                "import_mode": "incremental", "rows": [{**body.rows[0], "amount": "64", "flow_split_amount": "64"}]})
+                "import_mode": "incremental", "rows": [{**body.rows[0], "amount": "64", "flow_split_amount": "64",
+                    "raw_json": {"__lark_source_times": {"updated_at": "2026-09-02T00:00:00Z"}}}]})
             await repository.import_source(changed, user=user, impact=impact.resolve("import", "source_rows"),
                 operation_id=changed.client_import_id, diagnostics_id="empty-new-source-batch")
             rebuilt = await repository.run_queued_compute_jobs(max_jobs=20)

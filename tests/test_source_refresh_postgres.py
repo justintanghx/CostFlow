@@ -2141,16 +2141,18 @@ def test_large_source_copy_matches_values_and_rolls_back_failed_or_cancelled_imp
             rows = [{"record_key": f"speed_lark:request:copy-{index:05}", "request_no": f"20260910{index:05}",
                      "amount": "1.50", "flow_split_amount": "1.50", "payee": "  Source Payee  ",
                      "source_row": str(index), "source_sheet": "Raw Sheet", "imported_at": 11.5, "updated_at": 12.5,
-                     "raw_json": {"source_text": f"原始-{index}\t\\\n", "nested": [False, None, "1.50"]}}
+                     "raw_json": {"source_text": f"原始-{index}\t\\\n", "nested": [False, None, "1.50"],
+                                  "__lark_source_times": {"updated_at": "2026-09-10T01:00:00Z"}}}
                     for index in range(row_count)]
             rows[0]["source_row"] = None
             rows[1]["source_row"] = "not an integer"
             rows += [{**rows[0], "record_key": "  " + rows[0]["record_key"] + "  ",
-                      "amount": "2.50", "flow_split_amount": "2.50"}, {"record_key": " "}]
+                      "amount": "2.50", "flow_split_amount": "2.50",
+                      "raw_json": {**rows[0]["raw_json"], "__lark_source_times": {"updated_at": "2026-09-10T02:00:00Z"}}}, {"record_key": " "}]
             body = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=0,
                 client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=rows)
             first = await commit(body)
-            assert first.rows_imported == row_count + 1 and first.revision == 1 and len(first.queued_jobs) == 5
+            assert first.rows_imported == row_count and first.revision == 1 and len(first.queued_jobs) == 5
             assert copy_calls == ["compare"] and comparisons == [row_count]
             baseline = await stored()
             sources = sorted(baseline["source_transactions"], key=lambda row: row["record_key"])
@@ -2164,7 +2166,9 @@ def test_large_source_copy_matches_values_and_rolls_back_failed_or_cancelled_imp
             assert copy_calls == ["compare"]
             baseline = await stored()
             assert sorted(baseline["source_transactions"], key=lambda row: row["record_key"]) == sources
-            updated = [{**row, "amount": "3.50", "flow_split_amount": "3.50"} for row in rows]
+            updated = [{**row, "amount": "3.50", "flow_split_amount": "3.50",
+                "raw_json": {**row.get("raw_json", {}), "__lark_source_times": {"updated_at": "2026-09-10T03:00:00Z"}}}
+                for row in rows]
             changed = body.model_copy(update={"client_import_id": uuid.uuid4().hex, "base_revision": 1, "rows": updated})
             for failed_phase, error in (("storage_failure", NotNullViolation), ("copy_failure", RuntimeError)):
                 phase = failed_phase
@@ -2188,13 +2192,17 @@ def test_large_source_copy_matches_values_and_rolls_back_failed_or_cancelled_imp
             assert await stored() == baseline
             phase = "compare"
             retried = await commit(changed)
-            assert retried.revision == 2 and retried.rows_imported == row_count + 1 and len(retried.queued_jobs) == 5
+            assert retried.revision == 2 and retried.rows_imported == row_count and len(retried.queued_jobs) == 5
             assert comparisons == [row_count, row_count]
             current = sorted((await stored())["source_transactions"], key=lambda row: row["record_key"])
             assert all(row["amount"] == row["flow_split_amount"] == "3.50" for row in current)
             assert [(row["source_key"], row["record_key"], row["source_record_id"]) for row in current] == [
                 (row["source_key"], row["record_key"], row["source_record_id"]) for row in sources]
-            assert [row["raw_json"] for row in current] == [row["raw_json"] for row in sources]
+            version_metadata = {"__lark_source_times", "__lark_source_versions", "__lark_identity_contract"}
+            assert [{key: value for key, value in row["raw_json"].items() if key not in version_metadata}
+                    for row in current] == [{key: value for key, value in row["raw_json"].items() if key not in version_metadata}
+                                           for row in sources]
+            assert all(row["raw_json"]["__lark_source_times"] == {"updated_at": "2026-09-10T03:00:00Z"} for row in current)
         finally:
             await pool.close()
 
@@ -2228,7 +2236,7 @@ def test_unchanged_supplier_refresh_repairs_matching_payees_across_sources_witho
                                    "values(1,'repair-contracts','recalculate_contract_rollups',0)")
             inputs = {}
             for source_key in ("speed_lark", "payment_lark"):
-                row = {"record_key": f"{source_key}:request:repair", "request_no": "2026091101",
+                row = {"record_key": f"{source_key}:request:repair", "request_no": "2026091101" if source_key == "speed_lark" else "2026091102",
                        "amount": "10", "flow_split_amount": "10", "payee": "Acme", "status": "Approved",
                        "flow_type": "Speed Lark" if source_key == "speed_lark" else "Payment - Project Expense (Hard Cost)",
                        "desc_project": "16970 Cypress Way", "desc_cost_code": "01-01-0010",
@@ -2511,13 +2519,14 @@ def test_partial_inventory_reads_only_submitted_identities(postgres_dsn):
                     partial = await compare_source_inventory(observed, body, org_id="local")
                     assert partial.upload_record_keys == ["new-record", "partial-2"]
                     assert partial.unchanged_count == 1 and partial.removed_record_keys == []
-                    assert observed.row_counts == [2, 2]
+                    # The parent-identity lookup returns zero for rows without Request No.
+                    assert observed.row_counts == [2, 2, 0]
                     observed.row_counts.clear()
                     full = await compare_source_inventory(observed,
                         body.model_copy(update={"import_mode": "snapshot"}), org_id="local")
                     assert full.upload_record_keys == partial.upload_record_keys
                     assert full.unchanged_count == 1 and len(full.removed_record_keys) == 998
-                    assert observed.row_counts == [1000, 1000]
+                    assert observed.row_counts == [1000, 1000, 0]
                     await conn.commit()
                     await cur.execute("update source_transactions set amount='11' where record_key='partial-1'")
                     stale = await compare_source_inventory(cur, body, org_id="local")

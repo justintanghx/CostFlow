@@ -320,7 +320,8 @@ def test_two_independent_qt_clients_account_and_receive_real_sse_then_preserve_r
         repository, _app, _headers, _request, row, first, import_rows = await _start(postgres_dsn)
         async with repository._pool.connection() as conn:
             await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','peer','Peer Project')")
-        shared = {**row, "flow_split_amount": "60 | 40", "sw_project_addr": "16970 Cypress Way | Peer Project",
+        shared = {**row, "raw_json": {"__lark_source_times": {"updated_at": "2026-09-02T00:00:00Z"}},
+                  "flow_split_amount": "60 | 40", "sw_project_addr": "16970 Cypress Way | Peer Project",
             "desc_project": "16970 Cypress Way | Peer Project", "sw_cost_code": "01-01-0010 | 01-01-0010"}
         await import_rows([shared], first.revision)
         jobs = await repository.run_queued_compute_jobs(max_jobs=10)

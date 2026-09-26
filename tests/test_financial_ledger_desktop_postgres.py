@@ -99,6 +99,8 @@ def test_file_mapping_private_reopen_then_accounting_reaches_postgres(qtbot, mai
                 "select 'local','scale-'||lpad(n::text,3,'0'),'Scale Project '||lpad(n::text,3,'0') from generate_series(1,437) n")
             await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
                 "('local','01-00-0000','General',1),('local','01-01-0010','Labor',3)")
+            await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) "
+                "values('local','recipient','Recipient'),('local','other-recipient','Other Recipient')")
             from business_api.authority_jobs import recalculate_contract_rollups
             async with conn.cursor() as cur:
                 await recalculate_contract_rollups(cur, {"job_id": uuid.uuid4().hex,
@@ -110,11 +112,16 @@ def test_file_mapping_private_reopen_then_accounting_reaches_postgres(qtbot, mai
                 "amount": "100", "flow_split_amount": "100", "payee": "Acme", "status": "Approved",
                 "flow_type": "Speed Lark", "desc_project": f"Scale Project {project:03d}",
                 "sw_project_addr": f"Scale Project {project:03d}", "sw_cost_code": "01-01-0010"})
-        sources[0].update(request_no="FLOW-001", payee="Recipient", amount="80", flow_split_amount="80")
-        sources[1].update(request_no="FLOW-001", payee="Other Recipient", amount="80", flow_split_amount="80")
+        sources[0].update(request_no="FLOW-001", payee="Recipient", amount="160", flow_split_amount="80 | 80",
+            desc_project="Scale Project 000 | Scale Project 000", sw_project_addr="Scale Project 000 | Scale Project 000",
+            sw_cost_code="01-01-0010 | 01-01-0010")
         sources[2].update(request_no="PUNCT", payee="A-B", amount="10", flow_split_amount="10")
         sources[3]["request_no"] = "EXCLUDED"
-        sources[1000]["request_no"] = sources[1001]["request_no"] = "FOREIGN"
+        sources[1000].update(request_no="FOREIGN", amount="200", flow_split_amount="100 | 100",
+            desc_project="Scale Project 001 | Scale Project 002", sw_project_addr="Scale Project 001 | Scale Project 002",
+            sw_cost_code="01-01-0010 | 01-01-0010")
+        # Keep 40,000 leaves; each repeated number is one legitimate parent.
+        sources = [row for index, row in enumerate(sources) if index not in {1, 1001}]
         owner = UserContext(user_id="fixture-owner", role="super_admin")
         from costflow.integrations.ramp_canonical import _canonical_row
 
@@ -146,6 +153,18 @@ def test_file_mapping_private_reopen_then_accounting_reaches_postgres(qtbot, mai
                                            operation_id=body.client_import_id, diagnostics_id="ledger-candidate-capacity")
             jobs = await repository.run_queued_compute_jobs(max_jobs=10)
             assert jobs.completed == 5 and not jobs.failed, jobs.model_dump()
+        from tests.test_master_edit_history_postgres import _commit
+
+        async with repository._pool.connection() as conn:
+            recipient_leaves = await (await conn.execute(
+                "select row_id,output_revision from business_flow_projection_leaf_rows "
+                "where record_key='ledger-scale:00000' and is_leaf order by sort_order,row_id")).fetchall()
+        assert len(recipient_leaves) == 2
+        await _commit(repository, owner, "split_row", recipient_leaves[1]["row_id"], operation="update",
+            revision=recipient_leaves[1]["output_revision"], payload={"project_id": "project-1",
+                "field_key": "recognized_vendor_name", "new_value": "Other Recipient"})
+        jobs = await repository.run_queued_compute_jobs(max_jobs=10)
+        assert not jobs.failed, jobs.model_dump()
         async with repository._pool.connection() as conn:
             excluded = await (await conn.execute("select row_id,output_revision from business_flow_projection_leaf_rows "
                 "where record_key='ledger-scale:00003' and is_leaf")).fetchone()
@@ -154,8 +173,6 @@ def test_file_mapping_private_reopen_then_accounting_reaches_postgres(qtbot, mai
             assert count == {"n": 40000, "projects": 438}
             financial = await (await conn.execute("select count(*) as n from business_project_financial_current_read")).fetchone()
             assert financial["n"] == 438
-        from tests.test_master_edit_history_postgres import _commit
-
         await _commit(repository, owner, "split_row", excluded["row_id"], operation="update",
             revision=excluded["output_revision"], payload={"project_id": "project-1", "field_key": "include_in_dynamic", "new_value": "no"})
         jobs = await repository.run_queued_compute_jobs(max_jobs=10)
@@ -264,7 +281,7 @@ def test_file_mapping_private_reopen_then_accounting_reaches_postgres(qtbot, mai
             assert requests[0][1].endswith("/financial-ledgers/read")
             assert all(url.endswith("/financial-ledgers/candidates") for _, url in requests[1:])
             assert path.read_bytes() == original_file and not repaints
-            record_property("candidate_scale", "40000 source rows; 438 financial projects; 1000 local + 3 authorized foreign leaves")
+            record_property("candidate_scale", "39998 source parents / 40000 leaves; 438 financial projects; 1000 local + 3 authorized foreign leaves")
             record_property("candidate_revision", received["candidate_revision"])
             record_property("candidate_scope", str(received["read_scope"]))
             _exercise_private_controls(qtbot, window, store, user, warnings, True)

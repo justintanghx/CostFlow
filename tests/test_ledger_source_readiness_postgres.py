@@ -140,7 +140,8 @@ async def _start(dsn):
            "payee": "Acme", "status": "Approved", "flow_type": "Payment - Project Expense (Hard Cost)",
            "desc_project": "16970 Cypress Way", "sw_project_addr": "16970 Cypress Way",
            "desc_cost_code": "01-01-0010", "sw_cost_code": "01-01-0010",
-           "desc_reason": "null", "desc_details": "[]"}
+           "desc_reason": "null", "desc_details": "[]",
+           "raw_json": {"__lark_source_times": {"updated_at": "2026-09-01T00:00:00Z"}}}
 
     async def import_rows(rows, revision):
         request = SourceImportRequest(source_kind="source_rows", source_key="payment_lark", base_revision=revision,
@@ -194,7 +195,8 @@ def test_read_only_candidates_bind_complete_content_scope_and_reject_stale(postg
                 invalid_choice = await client.post("/financial-ledgers/preview", headers=headers,
                     json={**current, "decisions": {request["lines"][0]["line_id"]: "unseen-candidate"}})
                 assert invalid_choice.status_code == 409
-                await import_rows([{**row, "amount": "150", "flow_split_amount": "150"}], first.revision)
+                await import_rows([{**row, "amount": "150", "flow_split_amount": "150",
+                    "raw_json": {"__lark_source_times": {"updated_at": "2026-09-02T00:00:00Z"}}}], first.revision)
                 pending = await client.post("/financial-ledgers/candidates", headers=headers, json=request)
                 assert pending.status_code == 409 and pending.json()["code"] == "ledger_projection_pending", pending.text
                 jobs = await repository.run_queued_compute_jobs(max_jobs=10)
@@ -247,7 +249,8 @@ def test_read_candidates_use_server_permissions_and_one_read_only_snapshot(postg
                     await cur.execute("show transaction_isolation")
                     assert (await cur.fetchone())["transaction_isolation"] == "repeatable read"
                     result = await read(cur, **kwargs)
-                    await import_rows([{**row, "amount": "150", "flow_split_amount": "150"}], first.revision)
+                    await import_rows([{**row, "amount": "150", "flow_split_amount": "150",
+                    "raw_json": {"__lark_source_times": {"updated_at": "2026-09-02T00:00:00Z"}}}], first.revision)
                     return result
 
                 monkeypatch.setattr(candidates, "_load_flow_comparison_inputs", concurrent_update)
@@ -326,7 +329,8 @@ def test_unpublished_source_blocks_ledger_preview_commit_without_drift(postgres_
                 published = await repository.run_queued_compute_jobs(max_jobs=5)
                 assert published.items and all(item.status == "succeeded" for item in published.items), published
                 old = (await client.post("/financial-ledgers/preview", headers=headers, json=request)).json()
-                changed = await import_rows([{**row, "amount": "150", "flow_split_amount": "150"}], first.revision)
+                changed = await import_rows([{**row, "amount": "150", "flow_split_amount": "150",
+                    "raw_json": {"__lark_source_times": {"updated_at": "2026-09-02T00:00:00Z"}}}], first.revision)
                 ids = [job.job_id for job in changed.queued_jobs]
                 async with repository._pool.connection() as conn:
                     await conn.execute("update business_compute_jobs set status=%s where job_id=any(%s::text[])", (terminal, ids))
@@ -348,7 +352,8 @@ def test_unpublished_source_blocks_ledger_preview_commit_without_drift(postgres_
                 if terminal == "dead":
                     # A later genuine import/worker supersedes failed history;
                     # the failed receipts themselves are never rewritten.
-                    await import_rows([{**row, "amount": "160", "flow_split_amount": "160"}], changed.revision)
+                    await import_rows([{**row, "amount": "160", "flow_split_amount": "160",
+                    "raw_json": {"__lark_source_times": {"updated_at": "2026-09-03T00:00:00Z"}}}], changed.revision)
                 else:
                     async with repository._pool.connection() as conn:
                         await conn.execute("update business_compute_jobs set status='queued',not_before=now(),cancel_requested_at=null "
@@ -564,18 +569,24 @@ def test_private_decisions_revalidate_real_independent_candidate_generations(pos
                         allocations=[{"leaf_id": leaf["row_id"], "project_id": "project-1", "amount": str(-Decimal(line["raw_amount"]))}]))
                 choices.append(make_decision(draft, line_ids=[absent_id], action="no_match"))
                 draft["match_decisions"] = choices
-                third = await import_rows([row, {**other, "amount": "25", "flow_split_amount": "25"}], second.revision)
+                third = await import_rows([row, {**other, "amount": "25", "flow_split_amount": "25",
+                    "raw_json": {"__lark_source_times": {"updated_at": "2026-09-02T00:00:00Z"}}}], second.revision)
                 jobs = await repository.run_queued_compute_jobs(max_jobs=10)
                 assert not jobs.failed
                 next_value = await read_pair()
                 assert next_value["candidate_revision"] != initial["candidate_revision"]
                 refreshed = refresh_candidates(draft, next_value)
                 assert [d["status"] for d in refreshed["match_decisions"]] == ["confirmed", "needs_review", "confirmed"], refreshed["match_decisions"]
-                # A newly added competitor changes uniqueness; a formerly absent
-                # flow also invalidates the no-match decision without erasing it.
-                competitor = {**row, "record_key": "payment:competitor"}
+                # New same-parent leaves change the matching membership; a
+                # formerly absent flow invalidates no-match without erasing it.
+                competing_leaves = {**row, "amount": "200", "flow_split_amount": "100 | 100",
+                    "sw_project_addr": "16970 Cypress Way | 16970 Cypress Way",
+                    "desc_project": "16970 Cypress Way | 16970 Cypress Way",
+                    "sw_cost_code": "01-01-0010 | 01-01-0010",
+                    "raw_json": {"__lark_source_times": {"updated_at": "2026-09-02T00:00:00Z"}}}
                 absent = {**row, "record_key": "payment:absent", "request_no": "ABSENT", "amount": "8", "flow_split_amount": "8"}
-                await import_rows([row, {**other, "amount": "25", "flow_split_amount": "25"}, competitor, absent], third.revision)
+                await import_rows([competing_leaves, {**other, "amount": "25", "flow_split_amount": "25",
+                    "raw_json": {"__lark_source_times": {"updated_at": "2026-09-02T00:00:00Z"}}}, absent], third.revision)
                 jobs = await repository.run_queued_compute_jobs(max_jobs=10)
                 assert not jobs.failed
                 final = refresh_candidates(refreshed, await read_pair())

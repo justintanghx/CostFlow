@@ -294,10 +294,13 @@ def test_multi_leaf_reinclude_preserves_cross_project_sibling_and_history(postgr
             async with repository._pool.connection() as conn:
                 await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','peer','Peer Project')")
                 await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values('local','peer-vendor','Peer Recipient')")
-            shared = {**row, "flow_split_amount": "60 | 40", "sw_project_addr": "16970 Cypress Way | Peer Project",
-                      "desc_project": "16970 Cypress Way | Peer Project", "sw_cost_code": "01-01-0010 | 01-01-0010"}
-            extra = {**row, "record_key": "payment:second", "amount": "30", "flow_split_amount": "30"}
-            await import_rows([shared, extra], first.revision)
+            # One Lark parent, two local leaves and one cross-project sibling.
+            shared = {**row, "amount": "130", "flow_split_amount": "60 | 40 | 30",
+                      "sw_project_addr": "16970 Cypress Way | Peer Project | 16970 Cypress Way",
+                      "desc_project": "16970 Cypress Way | Peer Project | 16970 Cypress Way",
+                      "sw_cost_code": "01-01-0010 | 01-01-0010 | 01-01-0010",
+                      "raw_json": {"__lark_source_times": {"updated_at": "2026-09-02T00:00:00Z"}}}
+            await import_rows([shared], first.revision)
             jobs = await repository.run_queued_compute_jobs(max_jobs=10)
             assert not jobs.failed
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:

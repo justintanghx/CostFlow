@@ -36,7 +36,8 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
         repository = PostgresBusinessRepository(postgres_dsn)
         user = UserContext(user_id="delta-scale", role="super_admin")
         impact = ImpactGraph().resolve("import", "source_rows")
-        rows = [{"record_key": f"scale:{index:05d}", "request_no": f"20260913{index:05d}",
+        rows = [{"raw_json": {"__lark_source_times": {"updated_at": "2026-09-01T00:00:00Z"}},
+                 "record_key": f"scale:{index:05d}", "request_no": f"20260913{index:05d}",
                  "amount": "100", "flow_split_amount": "100", "payee": "Acme", "status": "Approved",
                  "flow_type": "Speed Lark", "desc_project": f"Scale Project {index % 438:03d}",
                  "sw_project_addr": f"Scale Project {index % 438:03d}", "sw_cost_code": "01-01-0010"}
@@ -86,7 +87,8 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                 before_proofs = await (await conn.execute("select project_id,input_hash from business_project_financial_snapshot_read "
                     "where output_revision=(select max(output_revision) from business_project_rollup_outputs) order by project_id")).fetchall()
                 global_before = await (await conn.execute("select revision from business_dependency_revisions where scope_key='global'")).fetchall()
-            incoming = [{**row, "amount": "101", "flow_split_amount": "101"} if index < 200 else row
+            incoming = [{**row, "amount": "101", "flow_split_amount": "101",
+                         "raw_json": {"__lark_source_times": {"updated_at": "2026-09-02T00:00:00Z"}}} if index < 200 else row
                         for index, row in enumerate(rows)]
             inventory = SourceInventoryRequest.model_validate(build_source_inventory(incoming,
                 source_key="speed_lark", base_revision=first.revision, import_mode="snapshot"))
@@ -251,7 +253,9 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                     profile.disable()
             record_property("delta_source_commit_ms", (perf_counter() - started) * 1000)
             assert changed.revision == first.revision + 1 and changed.rows_imported == 25208
-            assert len(body_reads) == 2  # Before comparison and persisted changed-content hashes.
+            # Initial comparison, accepted-parent reconciliation, persisted hashes.
+            # Every body read must still be restricted to the 200 changed keys.
+            assert len(body_reads) == 3
             assert all(set(params[1]) == set(checked.upload_record_keys) for params in body_reads)
             async with repository._pool.connection() as conn:
                 untouched_after = await (await conn.execute("select record_key,xmin::text as version "
