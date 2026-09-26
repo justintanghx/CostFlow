@@ -1653,6 +1653,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "服务器未能完成此次导入。",
         "en": "The server could not complete this import.",
     },
+    "import.lark.conflicts": {
+        "zh": "有 {count} 组 Lark 流程无法安全确定版本或合并身份，已保留原数据及人工修改。其他可确定流程继续处理。流程编号：{numbers}。请核对来源时间、内容及已有人工决定后重新导入。",
+        "en": "{count} Lark groups have unresolved versions or identity conflicts. Existing data and manual changes were preserved; other resolved flows continue. Request numbers: {numbers}. Review source timestamps, content and existing decisions before importing again.",
+    },
     "import.failed.ramp_columns": {
         "zh": "文件缺少 {form} 所需的列：{headers}。请核对文件与所选 Ramp 类型，或重新导出包含这些列的文件。此次导入未完成。",
         "en": "The file is missing columns required for {form}: {headers}. Check the file and selected Ramp type, or export the file again with these columns. This import was not completed.",
@@ -4680,6 +4684,7 @@ DYNAMIC_UI_TEMPLATES: dict[str, dict[str, str]] = {
     "status.cloud.not_refreshed": {"zh": "尚未刷新云端数据", "en": "Cloud data has not been refreshed"},
     "status.download.manual_link_sent": {"zh": "已手动发送下载链接，程序继续操作", "en": "Download link sent manually; CostFlow is continuing"},
     "status.source.timestamp_unavailable": {"zh": "暂时无法获取服务器刷新时间，保留上次成功记录", "en": "Server refresh time unavailable; last successful time retained"},
+    "status.source.conflict": {"zh": "存在来源冲突", "en": "Source conflicts retained"},
     "status.zoom.percent": {"zh": "缩放 {percent}%", "en": "Zoom {percent}%"},
     "status.zoom.percent_100": {"zh": "缩放 100%", "en": "Zoom 100%"},
     "tooltip.view_zoom_controls": {"zh": "视角内缩放: Ctrl+滚轮 或 Ctrl+加号/减号 放大缩小, Ctrl+0 复位。点此复位 100%。", "en": "Zoom within the current view: use Ctrl+mouse wheel or Ctrl+plus/minus to zoom, and Ctrl+0 to reset. Select this control to reset to 100%."},

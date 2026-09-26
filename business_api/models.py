@@ -251,7 +251,7 @@ class SourceInventoryItem(BaseModel):
 
 class SourceInventoryRequest(BaseModel):
     model_config = {"extra": "forbid"}
-    protocol: Literal["source.delta.v1"] = "source.delta.v1"
+    protocol: Literal["source.delta.v1", "source.delta.lark.v2"] = "source.delta.v1"
     source_key: str = Field(min_length=1, max_length=128)
     base_revision: int = Field(ge=0)
     import_mode: Literal["incremental", "snapshot"]
@@ -259,6 +259,8 @@ class SourceInventoryRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_identity_set(self):
+        if self.protocol == "source.delta.lark.v2" and self.source_key not in {"speed_lark", "payment_lark"}:
+            raise ValueError("Lark inventory protocol requires a Lark source")
         keys = [item.record_key for item in self.items]
         if self.source_key != self.source_key.strip() or any(key != key.strip() or not key for key in keys):
             raise ValueError("source inventory identities must be nonblank and normalized")
@@ -331,6 +333,8 @@ class SourceImportResponse(BaseModel):
     receipt_status: str = "applied"
     ramp_reconciliation: dict[str, Any] = Field(default_factory=dict)
     authoritative_readback: dict[str, Any] = Field(default_factory=dict)
+    source_conflicts: list[dict[str, Any]] = Field(default_factory=list)
+    source_identity_mappings: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ClientDiagnosticRequest(BaseModel):

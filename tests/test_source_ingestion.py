@@ -19,6 +19,69 @@ from costflow.integrations.source_ingestion import (
 )
 
 
+def test_payment_versions_keep_their_own_level_and_attachments_after_reordering(tmp_path):
+    from datetime import datetime
+
+    from costflow.integrations.lark_identity import raw_values, source_versions
+
+    for reverse in (False, True):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "Payment Request 2026"
+        sheet.append(["Request No.", "Status", "Level", "Confirm Total Amount", "Submitted at",
+                      "Completed at", "Invoice/Receipt Attachments"])
+        rows = [["versioned-payment", "Under Review", "Entity Expense", "100",
+                 datetime(2025, 9, 4, 6, 30), None, "1 attachment"],
+                ["versioned-payment", "Approved", "Project Expense (Soft Cost)", "100",
+                 datetime(2025, 9, 4, 6, 30), datetime(2025, 12, 24, 0, 52), None]]
+        for row in reversed(rows) if reverse else rows:
+            sheet.append(row)
+            if row[1] == "Under Review":
+                sheet.cell(sheet.max_row, 7).hyperlink = "https://example.invalid/old-version-only"
+        path = tmp_path / f"versions-{reverse}.xlsx"
+        workbook.save(path)
+        original = path.read_bytes()
+        selected, = transform_artifact_to_flow_rows(SOURCE_PAYMENT_LARK, str(path))
+        assert selected["status"] == "Approved"
+        assert selected["flow_type"] == "Payment - Project Expense (Soft Cost)"
+        assert not selected["url"] and selected["attachment_count"] in ("", "0")
+        assert raw_values(selected)["__lark_source_times"]["completed_at"] == "2025-12-24T00:52:00"
+        previous = next(row for row in source_versions(selected) if row["status"] == "Under Review")
+        assert previous["flow_type"] == "Payment - Entity Expense"
+        assert previous["url"] == "https://example.invalid/old-version-only"
+        assert path.read_bytes() == original
+
+
+def test_speed_latest_version_does_not_inherit_older_attachment(tmp_path):
+    from costflow.integrations.lark_identity import source_versions
+
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    for name in si.SOURCE_TO_EXPECTED_SHEETS[SOURCE_SPEED_LARK]:
+        sheet = workbook.create_sheet(name)
+        sheet.append(["Request No.", "Status"] + [f"H{i}" for i in range(3, 130)])
+    sheet = workbook["Construction Cost Request"]
+    sheet["CW1"], sheet["CX1"] = "Submitted at", "Completed at"
+    for position, status in ((2, "Under Review"), (3, "Approved")):
+        sheet.cell(position, 1).value = "speed-versions"
+        sheet.cell(position, 2).value = status
+        sheet.cell(position, 14).value = "100"
+        sheet.cell(position, 20).value = "Source Payee"
+        sheet[f"CW{position}"] = "2025-09-04 06:30"
+    sheet["CX3"] = "2025-12-24 00:52"
+    sheet["AA2"] = "1 attachment"
+    sheet["AA2"].hyperlink = "https://example.invalid/older-speed-version"
+    path = tmp_path / "speed-versions.xlsx"
+    workbook.save(path)
+    original = path.read_bytes()
+    selected, = transform_artifact_to_flow_rows(SOURCE_SPEED_LARK, str(path))
+    assert selected["status"] == "Approved" and selected["amount"] == "100"
+    assert not selected["url"] and selected["attachment_count"] in ("", "0")
+    old = next(row for row in source_versions(selected) if row["status"] == "Under Review")
+    assert old["url"] == "https://example.invalid/older-speed-version"
+    assert path.read_bytes() == original
+
+
 def test_payment_hard_cost_export_item_reasons_reach_each_amount_leaf(tmp_path, monkeypatch):
     """Actual export headers; private source values are not stored in this fixture."""
     from decimal import Decimal
@@ -362,7 +425,7 @@ class SourceIngestionTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "内容完全重复"):
                 transform_artifact_to_flow_rows(SOURCE_SPEED_LARK, path)
 
-    def test_duplicate_request_numbers_get_distinct_record_keys(self):
+    def test_duplicate_request_numbers_preserve_one_parent(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "speed.xlsx")
             wb = Workbook()
@@ -381,9 +444,9 @@ class SourceIngestionTest(unittest.TestCase):
 
             rows = transform_artifact_to_flow_rows(SOURCE_SPEED_LARK, path)
 
-        self.assertEqual(len(rows), 2)
-        self.assertEqual(len({row["record_key"] for row in rows}), 2)
-        self.assertTrue(any(":dup:" in row["record_key"] for row in rows))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["record_key"], "speed_lark:request:req-a")
+        self.assertEqual(rows[0]["status"], "Approved")
 
     def test_ramp_zip_imports_csv(self):
         with tempfile.TemporaryDirectory() as tmp:

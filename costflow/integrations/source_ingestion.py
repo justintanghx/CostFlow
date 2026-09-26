@@ -262,6 +262,8 @@ def transform_artifact_to_flow_rows(
                 tmp,
             )
         raw_rows = legacy_lark_ramp_transformer.analyze_workbook(analysis_path)
+        if source_key == SOURCE_PAYMENT_LARK:
+            _attach_payment_source_times(raw_rows, analysis_path)
         for raw in raw_rows:
             recovered = recovered_payment_rows.get(clean_cell(raw.get("流程编号/时间")))
             if recovered is None:
@@ -271,7 +273,8 @@ def transform_artifact_to_flow_rows(
             raw["__payment_flow_type"] = flow_type
             raw["__source_row"] = source_row
             raw["__source_sheet"] = SOURCE_TO_EXPECTED_SHEETS[SOURCE_PAYMENT_LARK][0]
-        return flow_rows_from_legacy_analysis(raw_rows, source_key, artifact_path)
+        return flow_rows_from_legacy_analysis(raw_rows, source_key, artifact_path,
+            attachment_map_override={} if source_key == SOURCE_PAYMENT_LARK else None)
 
 
 def transform_ramp_artifact_to_flow_rows(
@@ -519,7 +522,7 @@ def analyze_speed_lark_workbook_streaming(
     wb_formulas = load_workbook(path, read_only=True, data_only=False)
     raw_rows: list[dict[str, object]] = []
     attachments: dict[str, dict[str, str]] = {}
-    pending_references: list[tuple[str, object]] = []
+    pending_references: list[tuple[str, object, dict]] = []
     try:
         for source_sheet_name, canonical_sheet_name in analysis_sheets:
             ws_values = wb_values[source_sheet_name]
@@ -534,6 +537,7 @@ def analyze_speed_lark_workbook_streaming(
             headers = tuple(next(value_rows, ()))
             next(formula_rows, ())
             columns = _speed_header_columns(headers)
+            time_columns = _lark_time_columns(headers)
             attachment_columns = _attachment_candidate_indexes(
                 [clean_cell(value).casefold() for value in headers],
                 len(headers),
@@ -557,7 +561,10 @@ def analyze_speed_lark_workbook_streaming(
                         hyperlink_targets=hyperlink_targets,
                     )
                 )
+                if time_columns:
+                    raw_rows[-1]["__lark_source_times"] = _lark_source_times(values, time_columns)
                 request_no = clean_cell(_stream_value(values, 1))
+                raw_rows[-1]["__lark_row_attachment"] = {}
                 for zero_based_column in attachment_columns:
                     column = zero_based_column + 1
                     formula_value = _stream_value(formulas, column)
@@ -569,8 +576,9 @@ def analyze_speed_lark_workbook_streaming(
                         hyperlink_targets.get((source_sheet_name, coordinate), ""),
                     )
                     _merge_attachment(attachments, request_no, found)
+                    _merge_attachment(raw_rows[-1], "__lark_row_attachment", found)
                     if _CELL_REF_RE.search(clean_cell(formula_value)):
-                        pending_references.append((request_no, formula_value))
+                        pending_references.append((request_no, formula_value, raw_rows[-1]))
     finally:
         wb_values.close()
         wb_formulas.close()
@@ -578,17 +586,77 @@ def analyze_speed_lark_workbook_streaming(
     if pending_references:
         referenced_cells = _load_referenced_attachment_cells(
             path,
-            formulas=(formula for _request_no, formula in pending_references),
+            formulas=(formula for _request_no, formula, _raw in pending_references),
             hyperlink_targets=hyperlink_targets,
         )
-        for request_no, formula_value in pending_references:
+        for request_no, formula_value, raw in pending_references:
             resolved = _resolve_referenced_attachment(
                 formula_value,
                 referenced_cells=referenced_cells,
                 hyperlink_targets=hyperlink_targets,
             )
             _merge_attachment(attachments, request_no, resolved)
+            _merge_attachment(raw, "__lark_row_attachment", resolved)
+    # Unique requests retain the frozen streaming representation. Repeated
+    # versions must not backfill one another's absent attachment fields.
+    counts = {}
+    for raw in raw_rows:
+        number = clean_cell(raw.get("流程编号/时间"))
+        counts[number] = counts.get(number, 0) + 1
+    for raw in raw_rows:
+        if counts[clean_cell(raw.get("流程编号/时间"))] == 1:
+            raw.pop("__lark_row_attachment", None)
     return raw_rows, attachments
+
+
+def _lark_time_columns(headers):
+    aliases = {
+        "submitted_at": {"submitted at", "提交时间", "发起时间"},
+        "completed_at": {"completed at", "完成时间"},
+        "updated_at": {"updated at", "last updated at", "last modified at", "更新时间", "最后更新时间"},
+    }
+    result = {}
+    for time_field, names in aliases.items():
+        indexes = [i + 1 for i, value in enumerate(headers) if clean_cell(value).casefold() in names]
+        if len(indexes) > 1:
+            raise ValueError(f"Lark source has ambiguous {time_field} columns")
+        if indexes:
+            result[time_field] = indexes[0]
+    return result
+
+
+def _lark_source_times(values, columns):
+    return {field: value.isoformat() if isinstance(value, datetime) else clean_cell(value)
+            for field, column in columns.items() if (value := _stream_value(values, column)) is not None}
+
+
+def _attach_payment_source_times(raw_rows, path):
+    """Bind metadata to the exact frozen transformer's input sequence, with identity checks."""
+    wb = load_workbook(path, read_only=True, data_only=True)
+    try:
+        sheet = wb[SOURCE_TO_EXPECTED_SHEETS[SOURCE_PAYMENT_LARK][0]]
+        sheet.reset_dimensions()
+        rows = sheet.iter_rows(values_only=True)
+        headers = next(rows, ())
+        columns = _lark_time_columns(headers)
+        level_column = next((i + 1 for i, value in enumerate(headers) if clean_cell(value).casefold() == "level"), None)
+        attachments = load_lark_attachment_map(SOURCE_PAYMENT_LARK, path, by_source_row=True)
+        originals = [(position, values) for position, values in enumerate(rows, 2)
+                     if clean_cell(_stream_value(values, 1))]
+        if len(originals) != len(raw_rows):
+            raise ValueError("Payment source metadata does not match transformed rows")
+        for raw, (position, values) in zip(raw_rows, originals, strict=True):
+            if clean_cell(raw.get("流程编号/时间")) != clean_cell(_stream_value(values, 1)):
+                raise ValueError("Payment source metadata identity mismatch")
+            raw["__lark_source_times"] = _lark_source_times(values, columns)
+            raw["__source_row"], raw["__source_sheet"] = position, sheet.title
+            raw["__lark_row_attachment"] = attachments.get((sheet.title, position), {})
+            if level_column is not None:
+                level = clean_cell(_stream_value(values, level_column))
+                raw["__lark_source_level"] = level
+                raw["__payment_flow_type"] = PAYMENT_LEVEL_TO_FLOW_TYPE.get(level.casefold(), "Payment Lark")
+    finally:
+        wb.close()
 
 
 def _payment_analysis_with_blank_requests(
@@ -1191,6 +1259,14 @@ def flow_rows_from_legacy_analysis(
         row = flow_row_from_legacy_total(
             cleaned, source_key, artifact_path, actual_source_row, imported_at
         )
+        if source_key in {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK} and raw.get("__lark_source_times"):
+            original = json.loads(str(row["raw_json"]))
+            original["__lark_source_times"] = raw["__lark_source_times"]
+            row["raw_json"] = json.dumps(original, ensure_ascii=False)
+        if "__lark_source_level" in raw:
+            original = json.loads(str(row["raw_json"]))
+            original["__lark_source_level"] = raw["__lark_source_level"]
+            row["raw_json"] = json.dumps(original, ensure_ascii=False)
         inline_payment_flow_type = clean_cell(raw.get("__payment_flow_type"))
         if source_key == SOURCE_PAYMENT_LARK and inline_payment_flow_type:
             row["flow_type"] = inline_payment_flow_type
@@ -1201,18 +1277,18 @@ def flow_rows_from_legacy_analysis(
         request_no = clean_cell(row.get("request_no"))
         if request_no:
             detailed = level_map.get(request_no)
-            if detailed:
+            if detailed and not inline_payment_flow_type:
                 row["flow_type"] = detailed
-            attachment = attachment_map.get(request_no) or {}
-            if attachment:
-                url = clean_cell(attachment.get("url"))
-                count = clean_cell(attachment.get("attachment_count"))
-                if url and not clean_cell(row.get("url")):
-                    row["url"] = url
-                if count and not clean_cell(row.get("attachment_count")):
-                    row["attachment_count"] = count
-                if url or count:
-                    row["has_attachment"] = "Yes"
+        attachment = raw.get("__lark_row_attachment", attachment_map.get(request_no) or {})
+        if attachment:
+            url = clean_cell(attachment.get("url"))
+            count = clean_cell(attachment.get("attachment_count"))
+            if url and not clean_cell(row.get("url")):
+                row["url"] = url
+            if count and not clean_cell(row.get("attachment_count")):
+                row["attachment_count"] = count
+            if url or count:
+                row["has_attachment"] = "Yes"
         # A request number is one possible identity input, never a row-validity
         # predicate.  Any non-empty transformed Speed/Payment/Ramp row reaches
         # the total-flow authority and receives a fingerprint identity when
@@ -1420,7 +1496,7 @@ def _request_no_index(headers: list[str]) -> int | None:
     return None
 
 
-def load_lark_attachment_map(source_key: str, artifact_path: str) -> dict[str, dict[str, str]]:
+def load_lark_attachment_map(source_key: str, artifact_path: str, *, by_source_row: bool = False) -> dict:
     """Backfill Speed/Payment attachment URLs and counts from source cells."""
     ext = os.path.splitext(artifact_path)[1].lower()
     if ext not in {".xlsx", ".xlsm"}:
@@ -1431,7 +1507,7 @@ def load_lark_attachment_map(source_key: str, artifact_path: str) -> dict[str, d
     except Exception:
         return {}
     try:
-        result: dict[str, dict[str, str]] = {}
+        result: dict = {}
         expected = SOURCE_TO_EXPECTED_SHEETS.get(source_key, ())
         if source_key == SOURCE_SPEED_LARK:
             sheet_names = list(wb_formula.sheetnames)
@@ -1478,7 +1554,7 @@ def load_lark_attachment_map(source_key: str, artifact_path: str) -> dict[str, d
                     if merged.get("url") and merged.get("attachment_count"):
                         break
                 if merged.get("url") or merged.get("attachment_count"):
-                    result[request_no] = merged
+                    result[(sheet_name, row_idx) if by_source_row else request_no] = merged
         return result
     finally:
         wb_formula.close()
@@ -1572,6 +1648,10 @@ def flow_row_from_legacy_total(
 
 def ensure_unique_record_keys(rows: list[dict[str, object]]) -> None:
     import hashlib
+
+    from .lark_identity import coalesce_lark_parents
+
+    rows[:] = coalesce_lark_parents(rows)
 
     seen: dict[str, int] = {}
     for row in rows:

@@ -25,6 +25,31 @@ class StatusWindow(QWidget, RefreshMixin):
         self._v2_reset_source_status()
 
 
+def test_source_conflicts_keep_last_success_and_cannot_be_cleared_by_cached_success(qapp):
+    from costflow.services.i18n import t
+
+    clients = [StatusWindow(), StatusWindow()]
+    meta = {"source_key": "speed_lark", "status": "success", "updated_at": 1788656400}
+    try:
+        for client in clients:
+            client._v2_accept_source_meta({**meta, "status": "conflict", "updated_at": 0})
+            assert client.source_meta["speed_lark"]["status"] == "conflict"
+            client._v2_accept_source_meta(meta)
+            client._v2_accept_source_meta({**meta, "status": "conflict"})
+            client._v2_accept_source_meta(meta)
+            assert client.source_meta["speed_lark"] == {**meta, "status": "conflict"}
+            label = getattr(client, next(attr for key, _, attr in SOURCE_STATUS_LABELS if key == "speed_lark"))
+            assert t("status.source.conflict") in label.text()
+            assert t("status.source.conflict") in label.toolTip()
+            client._v2_accept_source_meta({**meta, "updated_at": meta["updated_at"] + 1})
+            assert client.source_meta["speed_lark"]["status"] == "success"
+            assert t("status.source.conflict") not in label.text()
+        assert clients[0].source_meta == clients[1].source_meta
+    finally:
+        for client in clients:
+            client.close()
+
+
 def test_source_times_converge_without_local_clock_or_progress_overwrite(qapp):
     clients = [StatusWindow(), StatusWindow()]
     meta = {"source_key": SOURCE_RAMP, "status": "success", "updated_at": 1788656400.0}

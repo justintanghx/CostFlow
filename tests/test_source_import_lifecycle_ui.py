@@ -1338,6 +1338,48 @@ def test_unchanged_source_import_updates_time_without_reloading_views(loaded_win
     assert window._manual_source_import_worker is None
 
 
+@pytest.mark.parametrize("collected", [False, True])
+def test_lark_conflicts_are_visible_without_unchanged_success(loaded_window, qapp, tmp_path, monkeypatch, collected):
+    from PyQt6.QtWidgets import QMessageBox
+
+    path = tmp_path / "conflicting.xlsx"
+    path.write_bytes(b"fixture transport")
+    lifecycle = _Lifecycle()
+    original_confirm = lifecycle.confirm
+    monkeypatch.setattr(lifecycle, "confirm", lambda: {**original_confirm(), "business_changed": collected,
+        "source_conflicts": [{"request_no": "202503040006", "reason": "source_version_ambiguous"}],
+        "source_meta": {"source_key": "speed_lark", "status": "conflict", "updated_at": 0}})
+    _install_adapter(loaded_window, monkeypatch, _Adapter(lifecycle))
+    _forbid_local_authority(monkeypatch)
+    monkeypatch.setattr(SourceImportPreviewDialog, "question", lambda *_a, **_kw: QMessageBox.StandardButton.Yes)
+    warnings, information = [], []
+    monkeypatch.setattr(SourceImportPreviewDialog, "warning", lambda *_a: warnings.append(_a[-1]))
+    monkeypatch.setattr(QMessageBox, "information", lambda *_a: information.append(_a[-1]))
+    if collected:
+        from costflow.services import business_api_read_models
+
+        monkeypatch.setattr(business_api_read_models, "business_api_read_models_enabled", lambda _db: True)
+        for name in ("finish_combined_refresh_if_ready", "_start_next_lark_source_refresh"):
+            monkeypatch.setattr(loaded_window, name, lambda: None)
+        publications = []
+        monkeypatch.setattr(loaded_window, "_start_business_api_flow_projection_refresh", lambda: publications.append("authority"))
+        monkeypatch.setattr(loaded_window, "schedule_refresh_reload", lambda: publications.append("reload"))
+        loaded_window.refresh_pending = {"speed_lark"}
+        loaded_window.refresh_successes, loaded_window.refresh_failures, loaded_window.refresh_results = [], [], {}
+        loaded_window.on_source_refresh_succeeded("speed_lark", str(path), str(path))
+        assert not loaded_window.refresh_successes and not loaded_window.refresh_pending
+        assert loaded_window.refresh_results["speed_lark"][0] == "conflict"
+        assert len(loaded_window.refresh_failures) == 1
+        assert "202503040006" in loaded_window._v2_refresh_failure_detail()
+        assert publications == ["authority", "reload"], "Accepted changes still require authoritative publication/display"
+    else:
+        assert loaded_window._import_source_artifact_manual("speed_lark", artifact_path=str(path))
+    qapp.processEvents()
+    assert len(warnings) == 1 and "202503040006" in warnings[0]
+    assert information == []
+    assert loaded_window.source_meta["speed_lark"]["status"] == "conflict"
+
+
 def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
     loaded_window, qapp, qtbot, tmp_path, monkeypatch
 ) -> None:

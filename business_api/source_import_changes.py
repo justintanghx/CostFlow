@@ -45,6 +45,21 @@ async def compare_source_inventory(cur, body, *, org_id):
                and row["record_key"] in current_rows
                and row["source_xmin"] == current_rows[row["record_key"]]
                and row["content_hash"] == incoming[row["record_key"]]}
+    if body.source_key in {"speed_lark", "payment_lark"} and matched:
+        # Even unchanged content must reconcile a legacy alias/cross-source
+        # collision. Keep ordinary unique parents on the hash-only path.
+        await cur.execute("""with numbered as (
+            select record_key,lower(btrim(request_no)) as number from source_transactions
+            where org_id=%s and source_key=%s and record_key=any(%s::text[])
+              and coalesce(is_deleted,0)=0 and lower(btrim(request_no)) not in ('','0','0.0','none','null','nan')
+        ), duplicated as (
+            select lower(btrim(request_no)) as number from source_transactions
+            where org_id=%s and source_key=any(%s::text[]) and coalesce(is_deleted,0)=0
+              and lower(btrim(request_no)) in (select number from numbered)
+            group by lower(btrim(request_no)) having count(*)>1
+        ) select numbered.record_key from numbered join duplicated using(number)""",
+            (org_id, body.source_key, list(matched), org_id, ["speed_lark", "payment_lark"]))
+        matched.difference_update(row["record_key"] for row in await cur.fetchall())
     removed = sorted(set(current_rows) - incoming.keys()) if body.import_mode == "snapshot" else []
     identity = {"protocol": body.protocol, "org_id": org_id, "source_key": body.source_key,
                 "base_revision": revision, "import_mode": body.import_mode,

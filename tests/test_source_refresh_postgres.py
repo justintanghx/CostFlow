@@ -325,7 +325,9 @@ def test_source_refresh_rejects_stale_automatic_edit_before_materializing_amount
                      "amount": "100", "flow_split_amount": "100", "payee": "Acme", "status": "Approved",
                      "flow_type": "Speed Lark", "desc_project": "16970 Cypress Way",
                      "desc_cost_code": "01-01-0010", "sw_project_addr": "16970 Cypress Way",
-                     "sw_cost_code": "01-01-0010"} for index, key in enumerate(("b", "c"), 1)]
+                     "sw_cost_code": "01-01-0010",
+                     "raw_json": {"__lark_source_times": {"updated_at": "2026-09-09T01:00:00Z"}}}
+                    for index, key in enumerate(("b", "c"), 1)]
             imported = await import_rows(rows, 0)
             completed = await repository.run_queued_compute_jobs(max_jobs=5)
             assert completed.attempted == completed.completed == 5
@@ -346,7 +348,8 @@ def test_source_refresh_rejects_stale_automatic_edit_before_materializing_amount
                         await _materialize_automatic_projection_tree(cur, body, row_id=target["row_id"])
                 assert (await read("select is_user_modified from split_rows where row_id=%s", (target["row_id"],))) == [
                     {"is_user_modified": 0}]
-            await import_rows([{**rows[0], "amount": "200", "flow_split_amount": "200"}, rows[1]], imported.revision)
+            await import_rows([{**rows[0], "amount": "200", "flow_split_amount": "200",
+                "raw_json": {"__lark_source_times": {"updated_at": "2026-09-09T02:00:00Z"}}}, rows[1]], imported.revision)
             await rejects_without_writes(target)
             fingerprint = await repository.run_queued_compute_jobs(max_jobs=1)
             assert fingerprint.completed == 1 and fingerprint.items[0].job_type == "fingerprint_source_rows"
@@ -562,7 +565,8 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
             rows = [{"record_key": f"exact:{key}", "request_no": f"20260913{index:04}",
                      "amount": "100", "flow_split_amount": amounts, "payee": "Acme", "status": "Approved",
                      "flow_type": "Speed Lark", "desc_project": projects,
-                     "sw_project_addr": projects, "sw_cost_code": "01-01-0010"}
+                     "sw_project_addr": projects, "sw_cost_code": "01-01-0010",
+                     "raw_json": {"__lark_source_times": {"updated_at": "2026-09-13T01:00:00Z"}}}
                     for index, (key, projects, amounts) in enumerate((
                         ("r0", "Project One", "100"),
                         ("r1", "Project One | Project Two", "60 | 40"),
@@ -594,6 +598,9 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
                     changed_rows = rows[1:]
                 elif field == "source_move":
                     changed_rows = [{**rows[0], "desc_project": value, "sw_project_addr": value}, *rows[1:]]
+                if field not in {"source_new", "source_delete"}:
+                    changed_rows[0] = {**changed_rows[0],
+                        "raw_json": {"__lark_source_times": {"updated_at": "2026-09-13T02:00:00Z"}}}
                 changed_request = SourceImportRequest(source_kind="source_rows", source_key="speed_lark",
                     base_revision=imported.revision, client_import_id=operation_id, import_mode="snapshot", rows=changed_rows)
                 response = await repository.import_source(changed_request, user=user, impact=impact.resolve("import", "source_rows"),
@@ -1044,7 +1051,8 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
              "flow_type": "Speed Lark" if source_key == "speed_lark" else "Payment - Project Expense (Hard Cost)",
              "desc_project": "16970 Cypress Way", "desc_cost_code": "01-01-0010",
              "sw_project_addr": "16970 Cypress Way", "sw_cost_code": "01-01-0010",
-             "source_artifact_path": "first.xlsx", "imported_at": 1, "updated_at": 1}
+             "source_artifact_path": "first.xlsx", "imported_at": 1, "updated_at": 1,
+             "raw_json": {"__lark_source_times": {"updated_at": "2026-09-06T01:00:00Z"}}}
             for index, key in enumerate(("a", "b", "c"), 1)]
     async def commit(rows, revision, *, mode="snapshot", request=None):
         body = request or SourceImportRequest(source_kind="source_rows", source_key=source_key,
@@ -1252,13 +1260,16 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                     fault.setenv("BUSINESS_SOURCE_FLOW_DELTAS", "1")
                 fault.setattr(AsyncCursor, "execute", fail_source_write)
                 with pytest.raises(RuntimeError, match="after preparation"):
-                    await commit([{**rows[0], "amount": "15", "flow_split_amount": "15"}, rows[1]], partial.revision)
+                    await commit([{**rows[0], "amount": "15", "flow_split_amount": "15",
+                        "raw_json": {"__lark_source_times": {"updated_at": "2026-09-06T02:00:00Z"}}}, rows[1]], partial.revision)
             assert await state() == before_failure
         # Change A, remove C, preserve B and its published leaf byte for byte.
         with pytest.MonkeyPatch.context() as flags:
             if automatic == "completion-prepared":
                 flags.setenv("BUSINESS_SOURCE_FLOW_DELTAS", "1")
-            changed, changed_request = await commit([{**rows[0], "amount": "15", "flow_split_amount": "15"}, rows[1]], partial.revision)
+            changed, changed_request = await commit([{**rows[0], "amount": "15", "flow_split_amount": "15",
+                "raw_json": {"__lark_source_times": {"updated_at": "2026-09-06T02:00:00Z"}}}, rows[1]], partial.revision)
+        assert not changed.source_conflicts
         if prepare_flow:
             import gzip
             import hashlib
@@ -1974,16 +1985,20 @@ def test_source_import_batch_write_preserves_identity_replay_and_later_batch_rol
             rows = [{"record_key": f"speed_lark:request:batch-{index:03}", "request_no": f"20260910{index:04}",
                      "amount": "1.50", "flow_split_amount": "1.50", "payee": "  Source Payee  ",
                      "source_row": str(index), "source_sheet": "Raw Sheet", "imported_at": 11.5, "updated_at": 12.5,
-                     "raw_json": {"source_text": f"原始-{index}", "nested": [False, None, "1.50"]}}
+                     "raw_json": {"source_text": f"原始-{index}", "nested": [False, None, "1.50"],
+                                  "__lark_source_times": {"updated_at": "2026-09-10T01:00:00Z"}}}
                     for index in range(251)]
-            # The last nonblank duplicate wins while the receipt counts both
-            # accepted input rows. Deduplication is before any batch boundary.
-            rows += [{**rows[0], "amount": "2.50", "flow_split_amount": "2.50"}, {"record_key": " "}]
+            # A later source version owns one parent before batch boundaries;
+            # physical order alone no longer resolves conflicting Lark rows.
+            rows += [{**rows[0], "amount": "2.50", "flow_split_amount": "2.50",
+                "raw_json": {**rows[0]["raw_json"], "__lark_source_times": {"updated_at": "2026-09-10T02:00:00Z"}}},
+                {"record_key": " "}]
             body = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=0,
                 client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=rows)
             first = await commit(body)
             assert batches == [100, 100, 51]
-            assert first.rows_imported == 252 and first.revision == 1 and len(first.queued_jobs) == 5
+            assert first.rows_imported == 251 and first.revision == 1 and len(first.queued_jobs) == 5
+            assert not first.source_conflicts
             baseline = await stored()
             sources = sorted(baseline["source_transactions"], key=lambda row: row["record_key"])
             assert len(sources) == 251
@@ -1997,7 +2012,9 @@ def test_source_import_batch_write_preserves_identity_replay_and_later_batch_rol
             batches.clear()
             assert await commit(body) == first
             assert batches == [] and await stored() == baseline
-            update_rows = [{**row, "amount": "3.50", "flow_split_amount": "3.50"} for row in rows]
+            update_rows = [{**row, "amount": "3.50", "flow_split_amount": "3.50",
+                "raw_json": {**row.get("raw_json", {}), "__lark_source_times": {"updated_at": "2026-09-10T03:00:00Z"}}}
+                for row in rows]
             changed = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=1,
                 client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=update_rows)
             fail_second = True
@@ -2008,14 +2025,19 @@ def test_source_import_batch_write_preserves_identity_replay_and_later_batch_rol
             fail_second = False
             batches.clear()
             retried = await commit(changed)
-            assert retried.revision == 2 and retried.rows_imported == 252 and len(retried.queued_jobs) == 5
+            assert retried.revision == 2 and retried.rows_imported == 251 and len(retried.queued_jobs) == 5
+            assert not retried.source_conflicts
             assert batches == [100, 100, 51]
             after = await stored()
             current = sorted(after["source_transactions"], key=lambda row: row["record_key"])
             assert [(row["source_key"], row["record_key"], row["source_record_id"]) for row in current] == [
                 (row["source_key"], row["record_key"], row["source_record_id"]) for row in sources]
             assert all(row["amount"] == row["flow_split_amount"] == "3.50" for row in current)
-            assert [row["raw_json"] for row in current] == [row["raw_json"] for row in sources]
+            version_metadata = {"__lark_source_times", "__lark_source_versions", "__lark_identity_contract"}
+            assert [{key: value for key, value in row["raw_json"].items() if key not in version_metadata}
+                    for row in current] == [{key: value for key, value in row["raw_json"].items() if key not in version_metadata}
+                                           for row in sources]
+            assert all(row["raw_json"]["__lark_source_times"] == {"updated_at": "2026-09-10T03:00:00Z"} for row in current)
         finally:
             await repository._pool.close()
 

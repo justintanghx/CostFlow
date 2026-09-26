@@ -685,17 +685,20 @@ def _event_scope_key(body: MutationDryRunRequest) -> str:
     return project_id if project_id else "__org__"
 
 
-async def _persist_source_success(cur, *, source_key: str, source_detail: str, rows_imported: int):
+async def _persist_source_success(cur, *, source_key: str, source_detail: str, rows_imported: int, conflict_count: int = 0):
     """The database clock records successful completion, including unchanged imports."""
     await cur.execute(
         """insert into business_source_metadata(source_key,updated_at,status,detail,excel_path)
-        values (%s,extract(epoch from clock_timestamp()),'success',%s,%s)
+        values (%s,case when %s then 0 else extract(epoch from clock_timestamp()) end,%s,%s,%s)
         on conflict(source_key) do update set
-          updated_at=excluded.updated_at,status='success',detail=excluded.detail,
+          updated_at=case when excluded.status='conflict' then business_source_metadata.updated_at else excluded.updated_at end,
+          status=excluded.status,detail=excluded.detail,
           excel_path=excluded.excel_path,revision=business_source_metadata.revision+1,
           is_deleted=0,deleted_at=null
         returning source_key,updated_at,status,detail,excel_path,revision""",
-        (source_key, f"imported {rows_imported} source rows", source_detail),
+        (source_key, bool(conflict_count), "conflict" if conflict_count else "success",
+         f"{conflict_count} Lark parent conflicts retained; {rows_imported} accepted" if conflict_count
+         else f"imported {rows_imported} source rows", source_detail),
     )
     row = await cur.fetchone()
     return SourceMetaRecord(**{key: row[key] for key in (
@@ -2659,6 +2662,17 @@ class PostgresBusinessRepository:
                 delta_import = isinstance(body, SourceDeltaCommitRequest)
                 changes = (await plan_source_delta_changes(cur, body, org_id=user.org_id) if delta_import
                            else await plan_source_import_changes(cur, body))
+                from .lark_source_reconciliation import reconcile_lark_import
+
+                changes, source_conflicts, source_identity_mappings = await reconcile_lark_import(
+                    cur, body, changes, org_id=user.org_id)
+                if source_conflicts and (not delta_import or body.inventory.protocol != "source.delta.lark.v2"):
+                    # Legacy clients do not understand partial-conflict receipts.
+                    # Roll back rather than let them display an ambiguous success.
+                    raise MutationRejected(409, "lark_source_conflict_requires_client_update",
+                        "Lark source conflicts require a client that supports explicit conflict results")
+                payload["source_conflicts"] = source_conflicts
+                payload["source_identity_mappings"] = source_identity_mappings
                 payload["source_change_counts"] = changes.observation(
                     input_rows=len(body.inventory.items) if delta_import else len(body.rows))
                 business_changed = changes.business_changed
@@ -2950,6 +2964,7 @@ class PostgresBusinessRepository:
                 source_meta, source_meta_revision = await _persist_source_success(
                     cur, source_key=source_key, source_detail=str(body.source_detail or ""),
                     rows_imported=rows_imported,
+                    conflict_count=len(source_conflicts),
                 )
                 client_id = str(body.client_import_id or idempotency_key).strip()
                 await cur.execute(
@@ -3177,6 +3192,8 @@ class PostgresBusinessRepository:
                     queued_jobs=queued_jobs,
                     business_changed=business_changed,
                     receipt_status=receipt_status,
+                    source_conflicts=source_conflicts,
+                    source_identity_mappings=source_identity_mappings,
                 )
                 payload = _source_import_payload_with_response(payload, response)
                 await cur.execute(

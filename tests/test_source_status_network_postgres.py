@@ -85,7 +85,8 @@ def _desktop(connection, url, root):
                     inspect_cache[0] = False
                     cached = runtime._cache.load_current(CloudScope(identity[0], "local", "__org__", "source_metadata"))
                     connection.send({"kind": "cache", "meta": {r["values"]["source_key"]: r["values"]
-                        for r in cached.payload["rows"]}})
+                        for r in cached.payload["rows"]}, "authority": [cached.manifest.revision,
+                        cached.manifest.content_hash, cached.manifest.event_sequence]})
                 if connection.poll():
                     command = connection.recv()
                     if command == "stop":
@@ -119,7 +120,7 @@ def _desktop(connection, url, root):
         connection.close()
 
 
-@pytest.mark.parametrize("postgres_dsn", ["086"], indirect=True)
+@pytest.mark.parametrize("postgres_dsn", ["086_production_occ"], indirect=True)
 def test_unchanged_source_import_updates_two_fresh_desktops_via_sse(postgres_dsn, tmp_path, monkeypatch, record_property):
     from business_api.app import create_app
     from business_api.change_events import PostgresChangeEventStore
@@ -278,8 +279,41 @@ def test_unchanged_source_import_updates_two_fresh_desktops_via_sse(postgres_dsn
         wait(lambda: any(v["kind"] == "status" and v["client"] == 0
             and v["meta"]["payment_lark"]["updated_at"] == updated for v in seen[start:]))
         assert run(financial_state()) == before
+        # A changed amount without source-version evidence is an explicit
+        # conflict, delivered to both clients at the retained success timestamp.
+        conflicting = [{**state["rows"][0], "amount": "999", "flow_split_amount": "999"}, *state["rows"][1:]]
+        inventory = build_source_inventory(conflicting, source_key="payment_lark",
+            base_revision=result["revision"], import_mode="snapshot")
+        operation = uuid.uuid4().hex
+        start = len(seen)
+        with httpx.Client(base_url=url, headers={**headers, "Idempotency-Key": operation}, trust_env=False) as http:
+            checked = http.post("/source/inventory", json=inventory)
+            assert checked.status_code == 200, checked.text
+            verified = checked.json()
+            response = http.post("/source/delta", json={"source_kind": "source_rows", "source_key": "payment_lark",
+                "base_revision": result["revision"], "client_import_id": operation, "import_mode": "snapshot",
+                "rows": [row for row in conflicting if row["record_key"] in verified["upload_record_keys"]],
+                "inventory": inventory, "inventory_hash": verified["inventory_hash"], "removed_record_keys": []})
+            assert response.status_code == 200, response.text
+            conflict = response.json()
+            assert not conflict["business_changed"] and not conflict["queued_jobs"] and conflict["source_conflicts"]
+            assert conflict["source_meta"]["updated_at"] == updated and conflict["source_meta"]["status"] == "conflict"
+        wait(lambda: len({v["client"] for v in seen[start:] if v["kind"] == "status"
+            and v["meta"]["payment_lark"]["status"] == "conflict"}) == 2)
+        for displayed in (v for v in seen[start:] if v["kind"] == "status" and v["meta"]["payment_lark"]["status"] == "conflict"):
+            assert displayed["meta"]["payment_lark"]["updated_at"] == updated
+            assert " · " in displayed["label"] and " · " in displayed["tooltip"]
+        start = len(seen)
+        for connection in connections:
+            connection.send("cache")
+        wait(lambda: len([v for v in seen[start:] if v["kind"] == "cache"]) == 2)
+        caches = [v for v in seen[start:] if v["kind"] == "cache"]
+        assert all(v["meta"]["payment_lark"]["status"] == "conflict" for v in caches)
+        assert caches[0]["authority"] == caches[1]["authority"]
+        assert run(financial_state()) == before
         record_property("source_timestamp_terminal", {"clients": 2, "old": original, "updated": updated,
             "fresh_process_restart": True, "financial_state_unchanged": True, "protected_projects": ["project-1", "peer"],
+            "conflict_status_converged": True, "conflict_authority": caches[0]["authority"],
             "requests": sorted(set(requests)), "real_auth_provider": False})
     finally:
         for connection, process in zip(connections, processes, strict=False):

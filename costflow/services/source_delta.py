@@ -95,7 +95,8 @@ def build_source_inventory(rows, *, source_key, base_revision, import_mode):
         if not key or key != row.get("record_key") or key in selected:
             raise ValueError("source delta requires unique stable record identities")
         selected[key] = source_content_hash(row, source_key)
-    return {"protocol": "source.delta.v1", "source_key": source_key,
+    protocol = "source.delta.lark.v2" if source_key in {"speed_lark", "payment_lark"} else "source.delta.v1"
+    return {"protocol": protocol, "source_key": source_key,
             "base_revision": base_revision, "import_mode": import_mode,
             "items": [{"record_key": key, "content_hash": selected[key]} for key in sorted(selected)]}
 
@@ -161,6 +162,8 @@ class SourceDeltaWorker:
             progress(len(rows), len(rows))
         return {"status": "awaiting_confirmation", "run_id": self.request.idempotency_key,
             "report": {"rows": len(rows), "import_mode": self.request.import_mode,
+                "source_conflicts": [json.loads(row["raw_json"])["__lark_identity_conflict"] for row in rows
+                    if isinstance(row.get("raw_json"), str) and "__lark_identity_conflict" in json.loads(row["raw_json"])],
                 "delta_upload_rows": len(needed), "identity_reconciliation": {
                     "counts": {"exact_existing": checked["unchanged_count"], "retire": len(checked["removed_record_keys"])},
                     "missing_record_keys": checked["removed_record_keys"], "confirm_allowed": True}}}

@@ -326,6 +326,8 @@ _SOURCE_IMPORT_RESULT_PAYLOAD_KEYS = frozenset(
         "ramp_reconciliation",
         "source_import_response",
         "source_change_counts",
+        "source_conflicts",
+        "source_identity_mappings",
     }
 )
 

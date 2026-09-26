@@ -126,22 +126,28 @@ class SourceStatusMixin:
     def _v2_accept_source_meta(self, meta):
         if isinstance(meta, dict) and isinstance(meta.get("values"), dict):
             meta = meta["values"]
-        if not isinstance(meta, dict) or meta.get("status") != "success":
+        if not isinstance(meta, dict) or meta.get("status") not in {"success", "conflict"}:
             return
         key = str(meta.get("source_key") or "")
         if key not in {item[0] for item in SOURCE_STATUS_LABELS}:
             return
         try:
             timestamp = float(meta.get("updated_at") or 0)
-            if not math.isfinite(timestamp) or timestamp <= 0:
+            if not math.isfinite(timestamp) or timestamp < 0 or (timestamp == 0 and meta["status"] == "success"):
                 return
             datetime.fromtimestamp(timestamp)
         except (TypeError, ValueError, OverflowError, OSError):
             return
         current = dict(self.__dict__.get("source_meta") or {})
-        if timestamp < float((current.get(key) or {}).get("updated_at") or 0):
+        previous = current.get(key) or {}
+        previous_timestamp = float(previous.get("updated_at") or 0)
+        if timestamp < previous_timestamp:
             return
-        current[key] = {"source_key": key, "updated_at": timestamp, "status": "success"}
+        # Conflict imports retain the last successful timestamp. A cached success
+        # at that timestamp cannot clear the warning; a later success can.
+        if timestamp == previous_timestamp and previous.get("status") == "conflict" and meta["status"] == "success":
+            return
+        current[key] = {"source_key": key, "updated_at": timestamp, "status": meta["status"]}
         self.source_meta = current
         self._update_source_meta_label()
 
@@ -192,4 +198,9 @@ class SourceStatusMixin:
                     f"{name}: {datetime.fromtimestamp(float(timestamp)).strftime('%m-%d %H:%M')}"
                     if timestamp else f"{name}: --"
                 )
+                if (metadata.get(key) or {}).get("status") == "conflict":
+                    from costflow.services.i18n import t
+
+                    label.setText(label.text() + " · " + t("status.source.conflict"))
+                    text += " · " + t("status.source.conflict")
                 label.setToolTip(text)

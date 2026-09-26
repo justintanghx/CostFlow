@@ -114,6 +114,14 @@ def format_ingest_summary(
     return _ui_t("refresh.ingest.segment_separator").join(parts)
 
 
+def format_lark_source_conflicts(conflicts: list[dict]) -> str:
+    from costflow.services.i18n import t
+
+    numbers = sorted({str(item.get("request_no") or "").strip() for item in conflicts} - {""})
+    shown = ", ".join(numbers[:20]) + (" …" if len(numbers) > 20 else "")
+    return t("import.lark.conflicts").format(count=len(conflicts), numbers=shown or "—")
+
+
 def format_source_import_preview(label: str, preview: dict) -> str:
     """Render aggregate durable-preview facts for the confirm prompt."""
     from costflow.services.i18n import t
@@ -180,6 +188,9 @@ def format_source_import_preview(label: str, preview: dict) -> str:
     ]
     if unsafe:
         lines.append(t("import.preview.unsafe").format(items="\n".join(map(str, unsafe))))
+    conflicts = report.get("source_conflicts") or []
+    if conflicts:
+        lines.append(format_lark_source_conflicts(conflicts))
     if retired_keys:
         # Source record keys are internal lifecycle identities. Hundreds of
         # them make the confirmation unreadable without adding a business
@@ -303,6 +314,8 @@ def _render_source_import_failure(facts: dict) -> str:
     status = int(facts.get("status") or 0)
     form = str(facts.get("ramp_form") or "")
     summary = t("import.failed.lifecycle")
+    if facts.get("source_conflicts"):
+        summary = format_lark_source_conflicts(facts["source_conflicts"])
     if code == "ramp_form_undetermined":
         summary = t("import.failed.ramp_form_undetermined")
     if form in {"other_ramp", "construction_ramp"}:
@@ -1130,6 +1143,12 @@ class RefreshMixin(SourceStatusMixin):
             accept_meta = getattr(self, "_v2_accept_source_meta", None)
             if callable(accept_meta):
                 accept_meta(response.get("source_meta"))
+        if isinstance(response, dict) and response.get("source_conflicts"):
+            from costflow.services.i18n import t
+            from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
+
+            SourceImportPreviewDialog.warning(self, t("import.title"),
+                format_lark_source_conflicts(response["source_conflicts"]))
         self._quit_manual_source_import_loop()
 
     def _on_manual_source_import_confirmed_signal(self, response: dict) -> None:
@@ -1216,7 +1235,8 @@ class RefreshMixin(SourceStatusMixin):
         response = self.__dict__.get("_manual_source_import_confirmed_response") or {}
         if response.get("business_changed") is False:
             self._manual_import_refreshed = True
-            QMessageBox.information(self, t("import.confirmed.title"), t("import.confirmed.unchanged"))
+            if not response.get("source_conflicts"):
+                QMessageBox.information(self, t("import.confirmed.title"), t("import.confirmed.unchanged"))
             return
         try:
             self.load_default_excel(startup=True)
@@ -1664,8 +1684,16 @@ class RefreshMixin(SourceStatusMixin):
                     if callable(cleanup):
                         cleanup()
         self.refresh_pending.discard(source_key)
-        self.refresh_successes.append(source_key)
-        self.refresh_results[source_key] = ("success", target_path, artifact_path)
+        conflicts = source_receipt.get("source_conflicts") or []
+        if conflicts:
+            facts = {"code": "lark_source_conflict", "source_conflicts": conflicts,
+                "diagnostics_id": source_receipt.get("diagnostics_id", ""),
+                "operation_id": source_receipt.get("operation_id", ""), "status": 0}
+            self.refresh_failures.append({"source_key": source_key, "facts": facts})
+            self.refresh_results[source_key] = ("conflict", facts)
+        else:
+            self.refresh_successes.append(source_key)
+            self.refresh_results[source_key] = ("success", target_path, artifact_path)
         if not isinstance(source_receipt.get("source_meta"), dict):
             self._set_source_meta(
                 source_key,
@@ -1684,13 +1712,14 @@ class RefreshMixin(SourceStatusMixin):
             if hasattr(self, "btn_ramp_manual_done"):
                 self.btn_ramp_manual_done.setVisible(False)
         else:
-            self.update_lark_refresh_stage("saved", 100, source_key, tone="success")
+            stage, tone = ("action_required", "warning") if conflicts else ("saved", "success")
+            self.update_lark_refresh_stage(stage, 100, source_key, tone=tone)
             self.set_source_refresh_progress(
                 source_key,
-                "saved",
+                stage,
                 100,
                 visible=True,
-                tone="success",
+                tone=tone,
             )
             self._start_next_lark_source_refresh()
         if db is not None and business_changed:
