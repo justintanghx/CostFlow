@@ -707,3 +707,182 @@ def test_v2_dump_restore_preserves_manual_decisions_and_command_guards(
         record_property("not_qualified", "production restore, deployed mixed versions, signed assets, real JWT")
     finally:
         fixture.close()
+
+
+def test_v2_upgrade_from_060_preserves_data_rolls_back_and_reapplies(
+    recovery_cluster, monkeypatch, record_property
+):
+    """Exercise shipping SQL on a nonempty 060 database in our own container."""
+    from types import SimpleNamespace
+    from urllib.parse import quote
+
+    import psycopg
+    from psycopg import sql
+
+    from scripts.phase9_migration_rollback_reapply import _capture_state
+    from scripts.phase9_shadow_gate import LEDGER_SQL, _apply_migrations, discover_migrations
+    from tests import test_business_api_postgres_roundtrip as seed
+
+    cluster = recovery_cluster
+    cluster.verify()
+    cluster.sql("create database costflow_staging template template0;")
+    cluster.sql("alter role costflow_business login password '" + cluster.password + "';")
+    endpoint = f"127.0.0.1:{cluster.port}"
+    secret = quote(cluster.password, safe="")
+    admin = f"postgresql://{restore.RESTORE_ROLE}:{secret}@{endpoint}/costflow_staging"
+    runtime = f"postgresql://costflow_business:{secret}@{endpoint}/costflow_staging"
+    monkeypatch.setenv("COSTFLOW_TEST_POSTGRES_TARGET", "staging")
+    monkeypatch.setenv("COSTFLOW_TEST_POSTGRES_ADMIN_DSN", admin)
+    monkeypatch.setenv("COSTFLOW_TEST_POSTGRES_DSN", runtime)
+    monkeypatch.delenv("COSTFLOW_TEST_POSTGRES_SCHEMA", raising=False)
+    # Reuse the CI seed's retained desktop DDL. Public is permitted only in this
+    # verified module-owned container, never in the supplied C-lane database.
+    with monkeypatch.context() as isolated:
+        isolated.setattr(seed, "_postgres_test_target", lambda *_args, **_kwargs: ("public", True))
+        fixture = seed.postgres_dsn.__wrapped__(SimpleNamespace(param="060_production_occ"))
+        next(fixture)
+        fixture.close()
+    migrations = tuple(item for item in discover_migrations() if item.version <= "060")
+    # These identities describe SQL that the fixture actually executed. Apply
+    # every remaining baseline migration through the normal migration runner.
+    executed_by_seed = {"013", "015", "016", "017", "019", "025", "026", "027", "028",
+                        *[f"{version:03d}" for version in range(31, 61)]}
+    with psycopg.connect(admin, autocommit=True) as conn:
+        conn.execute(LEDGER_SQL)
+        for migration in migrations:
+            if migration.version in executed_by_seed:
+                conn.execute("insert into phase9_shadow_migrations(migration_version,filename,sha256) values(%s,%s,%s)",
+                             (migration.version, migration.filename, migration.sha256))
+        _apply_migrations(conn, migrations, database="costflow_staging")
+        # Undo the API fixture's broad UPDATE grant on these immutable legacy
+        # stores, restoring the actual 036/058 migration ACL before readback.
+        conn.execute("revoke update on business_project_rollup_snapshot_rows,business_project_terminal_coverage from costflow_business")
+        conn.execute("""
+            insert into cloud_project_master(org_id,project_id)
+              select 'local','project-'||n from generate_series(2,438) n;
+            insert into source_transactions(source_key,record_key,request_no,amount,raw_json)
+              select 'upgrade-source','row-'||n,'request-'||n,
+                case when n%2=0 then '-100.0100' else '0.0000' end,
+                jsonb_build_object('original','source value '||n,'amount_text','100.0100')
+              from generate_series(1,40000) n;
+            insert into split_rows(org_id,row_id,record_id,record_key,level,sort_order,recognized_project_id,
+                split_amount,is_user_modified,leaf_overrides_json)
+              values('local','manual-a',1,'row-1',3,0,'project-1',90,1,'{"remark":"retain A"}'),
+                    ('local','manual-b',1,'row-1',3,1,'project-2',10,1,'{"remark":"retain B"}');
+            insert into cloud_budget_rows(id,org_id,project_id,scope_cost_code,budget_amount,remark)
+              values('budget-a','local','project-1','01-00-0000',1234.56,'manual budget');
+            insert into cloud_contract_ledger(id,org_id,project_id,contract_amount,remark)
+              values('contract-a','local','project-1',2345.67,'manual contract');
+            insert into cloud_contract_ledger_lines(id,org_id,contract_id,project_id,split_amount)
+              values('contract-line-a','local','contract-a','project-1',2000),
+                    ('contract-line-b','local','contract-a','project-2',345.67);
+            insert into business_financial_ledgers(org_id,project_id,revision,version_id,rule_version,
+                ledger_lines,import_context,flow_content_hash,updated_by)
+              values('local','project-1',7,'retained-ledger','retained-rule',
+                '[{"line_id":"payment-a","raw_amount":"-100.0100","payee":"Original payee"}]',
+                '{"manual_note":"keep this decision","source_file_name":"original.xlsx"}',
+                repeat('a',64),'original-user');
+            insert into business_project_rollup_snapshot_rows(output_revision,org_id,project_id,values)
+              values(7,'local','project-1','{"summary_dynamic_cost":123.45,"raw_amount":"100.0100"}');
+            insert into business_mutations(audit_id,operation_id,diagnostics_id,user_id,entity_key,
+                operation,entity_type,entity_id,base_revision,revision,idempotency_key)
+              values('upgrade-audit','upgrade-operation','synthetic-diagnostic','original-user','split_row:manual-a',
+                'update','split_row','manual-a',1,2,'retained-idempotency');
+            insert into business_change_events(event_id,scope_key,audit_id,operation_id,diagnostics_id,
+                operation,entity_type,entity_id,revision_scope,revision,actor_id,content_hash,delivery_sequence)
+              values('upgrade-event','project-1','upgrade-audit','upgrade-operation','synthetic-diagnostic',
+                'update','split_row','manual-a','project-1',2,'original-user',repeat('a',64),11);
+            insert into business_mutation_event_receipts(event_sequence,org_id,audit_id,delivery_sequence)
+              select event_sequence,'local','upgrade-audit',11 from business_change_events;
+            update business_event_delivery_counter set last_sequence=100 where org_id='local';
+        """)
+        tables = [row[0] for row in conn.execute("select tablename from pg_tables where schemaname='public' order by tablename")]
+        original_columns = {table: [row[0] for row in conn.execute(
+            "select column_name from information_schema.columns where table_schema='public' and table_name=%s order by ordinal_position",
+            (table,))] for table in tables if table != "phase9_shadow_migrations"}
+
+        def data_state():
+            result = {}
+            for table, columns in original_columns.items():
+                statement = sql.SQL("select count(*),md5(coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text),'[]'::jsonb)::text) "
+                    "from (select {} from public.{}) t").format(sql.SQL(',').join(map(sql.Identifier, columns)), sql.Identifier(table))
+                result[table] = conn.execute(statement).fetchone()
+            return result
+
+        def readback(contracts):
+            ledger = '\n'.join(row[0] for row in conn.execute(deploy._migration_ledger_readback_sql(contracts)))
+            shape = '\n'.join(row[0] for row in conn.execute(deploy._migration_schema_readback_sql(contracts)))
+            return deploy._parse_migration_readback(ledger_stdout=ledger, schema_stdout=shape, contracts=contracts)
+
+        baseline = _capture_state(conn)
+        data = data_state()
+        assert data['source_transactions'][0] == 40000 and data['cloud_project_master'][0] == 438
+        contracts = deploy._migration_contracts(deploy.release_226_tail.RELEASE_VERSION)
+        statement = deploy._upgrade_migration_sql(contracts)
+        for fault in ("update phase9_shadow_migrations set sha256=repeat('0',64) where migration_version='060'",
+                      "delete from phase9_shadow_migrations where migration_version='060'",
+                      "insert into phase9_shadow_migrations(migration_version,filename,sha256) values('087','unknown.sql',repeat('0',64))"):
+            conn.execute('begin')
+            conn.execute(fault)
+            with pytest.raises(psycopg.errors.RaiseException, match='installed migration ledger identity mismatch'):
+                conn.execute(statement)
+            conn.execute('rollback')
+            assert _capture_state(conn) == baseline and data_state() == data
+        failed_statement = statement.rsplit('commit;', 1)[0] + 'select 1/0;\ncommit;'
+        with pytest.raises(psycopg.errors.DivisionByZero):
+            conn.execute(failed_statement)
+        conn.execute('rollback')
+        assert _capture_state(conn) == baseline and data_state() == data
+        before_bytes = conn.execute("select pg_database_size(current_database())").fetchone()[0]
+        before_lsn = conn.execute('select pg_current_wal_insert_lsn()').fetchone()[0]
+        started = time.perf_counter()
+        conn.execute(statement)
+        elapsed = time.perf_counter() - started
+        wal_bytes = conn.execute('select pg_wal_lsn_diff(pg_current_wal_insert_lsn(),%s)', (before_lsn,)).fetchone()[0]
+        after_bytes = conn.execute("select pg_database_size(current_database())").fetchone()[0]
+        assert readback(contracts)['verified']
+        conn.execute('set search_path=pg_catalog')
+        assert readback(contracts)['verified']
+        conn.execute('set search_path=public')
+        assert data_state() == data
+        assert conn.execute('select count(distinct fingerprint_input_version) from source_transactions').fetchone()[0] == 40000
+        assert conn.execute("select scope_history_floor from business_event_delivery_counter where org_id='local'").fetchone()[0] == 100
+        assert conn.execute("select delivery_sequence from business_event_scope_heads where org_id='local' and scope_key='project-1'").fetchone()[0] == 11
+        assert conn.execute('select scope_key,previous_scope_sequence from business_mutation_event_receipts').fetchone() == (None,None)
+        assert conn.execute("select values from business_project_financial_snapshot_read where output_revision=7").fetchone()[0] == {
+            'summary_dynamic_cost': 123.45, 'raw_amount': '100.0100'}
+        old_version = conn.execute("select fingerprint_input_version from source_transactions where record_key='row-1'").fetchone()[0]
+        conn.execute("update source_transactions set remark='later authoritative source update' where record_key='row-1'")
+        new_version = conn.execute("select fingerprint_input_version from source_transactions where record_key='row-1'").fetchone()[0]
+        assert new_version != old_version
+        later = data_state()
+        conn.execute(statement)
+        assert data_state() == later and readback(contracts)['verified']
+        assert conn.execute("select fingerprint_input_version from source_transactions where record_key='row-1'").fetchone()[0] == new_version
+        for fault in (
+            'alter table business_project_financial_versions disable row level security',
+            'grant update(values) on business_project_financial_versions to costflow_business',
+            "create policy unexpected on business_flow_content_heads using(true) with check(true)",
+            'alter table source_transactions disable trigger source_fingerprint_input_version',
+            'alter table business_flow_content_nodes drop constraint business_flow_content_nodes_row_hash_check; '
+            'alter table business_flow_content_nodes add constraint business_flow_content_nodes_row_hash_check check(true)',
+            'drop index flow_content_nodes_bucket',
+            'drop index flow_content_nodes_bucket; '
+            'create index flow_content_nodes_bucket on business_flow_content_nodes(row_id)',
+        ):
+            conn.execute('begin')
+            conn.execute(fault)
+            with pytest.raises(RuntimeError, match='schema or security readback mismatch'):
+                readback(contracts)
+            conn.execute('rollback')
+        assert readback(contracts)['verified'] and data_state() == later
+        record_property('baseline', '2.3.4 / migration 060 / production OCC function')
+        record_property('candidate', '2.4.0 / migration 086')
+        record_property('source_rows', 40000)
+        record_property('projects', 438)
+        record_property('original_tables_verified', len(data))
+        record_property('migration_seconds', round(elapsed, 6))
+        record_property('database_bytes_before', before_bytes)
+        record_property('database_bytes_after', after_bytes)
+        record_property('migration_wal_bytes', int(wal_bytes))
+        record_property('not_qualified', 'synthetic local PG15.8; no production clone, signed image, GUI or reference hardware')

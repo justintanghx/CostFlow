@@ -1,5 +1,25 @@
 # CostFlow_X 版本演进
 
+## 2.4.0
+
+Candidate preparation; not yet published. Further P1–P5 performance work and P6
+project calculation controls are deferred; existing performance targets remain unmet.
+
+- Keep complete FLOW loading and validated content/version binding, with incremental
+  edits and source changes, raw source values, manual changes and project isolation.
+- Add ledger reconciliation decisions and protected manual payment corrections,
+  preserving accurate amounts, permissions, OCC and authoritative publication.
+- Retain the completed metric/filter, interaction and visible recovery improvements.
+- Detect Ramp form types from their actual headers at import. Reject ambiguous or
+  invalid files and retain the server's scope and content validation.
+- Treat a valid Lark Request No. as one parent process, select a complete source
+  version by its timestamps, and report unresolved source/history conflicts.
+- Prepare the 2.3.4-to-2.4.0 release path through migration 086, including transaction
+  rollback, data-preservation and deployment-mode readbacks. Signing, production
+  migration, real update/rollback qualification and publication remain separate.
+
+See [V2 status and qualification boundaries](docs/COSTFLOW_DATA_PATH_REPAIR_V2_STATUS.md).
+
 ## 2.3.4
 
 - Restore pure desktop attachment downloads through the original start button,

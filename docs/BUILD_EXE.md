@@ -1,11 +1,11 @@
-# CostFlow_X 2.3.3 Windows 构建与发布手册
+# CostFlow_X 2.4.0 Windows 构建与发布手册
 
 > 当前发布顺序固定为：冻结提交与版本 → 执行一次 retained Gate → 从 Windows 本地证书库签名并只生成
 > 本地产物 → 部署/smoke → 固定发布前 feed 基线 → 独立 release tail 按 feed-last 发布 → 真实更新 canary →
 > 提高最低版本 → main/tag/GitHub readback → final/terminal。
 > 发布不清空云端或本地业务数据，也不覆盖任何既有版本的标签、版本化资产或已保存的 feed/release 证据。
 
-**2.3.3 当前候选：** 云端性能与客户端保存响应修复使用显式059迁移配置；按最终提交执行完整门禁。既有发布豁免仅属历史记录，不作为2.3.3通过证据。
+**2.4.0 当前候选：** 保留V2已验证功能与P1—P5收益，进一步性能研究及P6延期。已发布2.3.4为升级基线，迁移目录至086；最终提交须通过完整门禁。当前只准备非生产交付，签名、部署及发布仍须独立授权。旧性能失败和历史Gate豁免均不改写为当前通过。
 
 **2.3.0 历史发布例外（2026-09-07）：** 用户明确要求不重复执行完整门禁。保留候选
 `e85257d2efaedb08a63072711339d6cdbcd33055` 已通过的完整门禁，本轮审计修补和发布适配只执行定向检查；
@@ -67,17 +67,17 @@ explicit i18n registry + Qt key render OK / `SELFTEST_OK`；在此之前不得�
 - 数据库迁移必须是已提交、可演练、可回读的增量迁移；生产环境不能成为迁移或回滚的第一次真实执行环境。
 - 若发布前需要清理测试夹具，只能处理本次任务明确创建且已核对绝对路径/数据库身份的临时资源；不得把它写入发布流程。
 
-## 3. 2.3.3 自动更新与发布顺序
+## 3. 2.4.0 自动更新与发布顺序
 
-`release_226_*` 文件名保留用于现有调用兼容；当前提交中的发布契约为 2.3.2 → 2.3.3。
-2.3.2 历史工具和资产仍由原不可变标签保留。
+`release_226_*` 文件名保留用于现有调用兼容；当前提交中的发布契约为 2.3.4 → 2.4.0。
+2.3.4 历史工具和资产仍由原不可变标签保留。
 
 客户端仍通过已验证的 Velopack feed 获取更新，但生成资产、生产部署与 feed 发布是三个独立事务。任何一步
 缺少 exact-H、签名、哈希、备份/回滚或 readback 证据都必须停止，不能用旧版本证据补齐。
 
 ### 3.1 冻结候选并执行 retained Gate
 
-先把 `costflow/__init__.py`、`CHANGELOG.md`、发布入口和文档冻结到 2.3.3，提交并推送候选，随后在具备真实
+先把 `costflow/__init__.py`、`CHANGELOG.md`、发布入口和文档冻结到 2.4.0，提交并推送候选，随后在具备真实
 PostgreSQL 连接的发布环境只执行一次：
 
 ```powershell
@@ -92,21 +92,21 @@ section 必须与待构建提交完全一致。`-AllowMissingPostgres` 仅供本
 当前 Build 只接受 `Cert:\CurrentUser\My` 中含私钥的证书 thumbprint，不读取文件式签名密钥或密码：
 
 ```powershell
-.\scripts\release.ps1 -Version 2.3.3 -ReleasePhase Build -DryRun -FullSetup `
+.\scripts\release.ps1 -Version 2.4.0 -ReleasePhase Build -DryRun -FullSetup `
   -ReleaseWorkspace <仓库外的新目录> `
   -SourceArchivePath <exact-H-source-archive> `
-  -DeltaBaselineNupkgPath <CostFlow-2.3.2-full.nupkg> `
-  -PreviousFeedPath <verified-2.3.2-releases.win.json> `
+  -DeltaBaselineNupkgPath <CostFlow-2.3.4-full.nupkg> `
+  -PreviousFeedPath <verified-2.3.4-releases.win.json> `
   -FullGateEvidence <exact-H-quality-gate.json> `
   -SignerThumbprint <40位证书指纹> `
   -CaCerPath <CA公钥证书>
 ```
 
 `-DryRun` 对 2.2.3+ Build 是强制的无远端写保证，不代表跳过签名或验证。该命令只在新建的仓库外目录
-生成一套资产和 `signed-build-2.3.3.json`；不能重用或覆盖 2.3.2 的文件。若签名证书、2.3.2 full nupkg
-基线、已核验的 2.3.2 公共 feed、source archive 或 Gate 回执缺失，应在产生发布字节前 fail closed。
-Build 会验证公共 feed 中的 2.3.2 Full 条目与本地 delta 基线为同一字节，保留全部历史条目，并仅为新生成的
-2.3.3 full/delta 包写入内容寻址文件名；旧版本包和旧 feed 证据不被改名或覆盖。
+生成一套资产和 `signed-build-2.4.0.json`；不能重用或覆盖 2.3.4 的文件。若签名证书、2.3.4 full nupkg
+基线、已核验的 2.3.4 公共 feed、source archive 或 Gate 回执缺失，应在产生发布字节前 fail closed。
+Build 会验证公共 feed 中的 2.3.4 Full 条目与本地 delta 基线为同一字节，保留全部历史条目，并仅为新生成的
+2.4.0 full/delta 包写入内容寻址文件名；旧版本包和旧 feed 证据不被改名或覆盖。
 
 ### 3.3 独立 release tail（部署、feed 基线、feed-last、canary、终结）
 
@@ -116,11 +116,11 @@ Build 会验证公共 feed 中的 2.3.2 Full 条目与本地 delta 基线为同�
 不追溯改变已有发布，详见 [GitHub 官方说明](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/establish-provenance-and-integrity/prevent-release-changes)。
 
 先用独立执行器完成生产等价演练、备份/回滚与磁盘预检，再部署 exact-H 服务镜像并取得 deploy、production
-smoke 回执，并以绕缓存 readback 固定发布前仍为 2.3.2 的 feed 基线。此时尚未发布 2.3.3，因此不能提前
-声称已经完成 2.3.2→2.3.3 更新 canary。`scripts/release_226_tail.py` 是这些回执的控制/验证适配器；真实
+smoke 回执，并以绕缓存 readback 固定发布前仍为 2.3.4 的 feed 基线。此时尚未发布 2.4.0，因此不能提前
+声称已经完成 2.3.4→2.4.0 更新 canary。`scripts/release_226_tail.py` 是这些回执的控制/验证适配器；真实
 COS 独占发布锁与真实写入由 `scripts/release_226_cos.py` 提供，不能把纯验证入口描述成单独一条命令即可完成线上上传。
 
-2.3.3 deploy 使用 `--release-version 2.3.3`。`--business-image` 可传入预载的不可变镜像 ID，
+2.4.0 deploy 使用 `--release-version 2.4.0`。`--business-image` 可传入预载的不可变镜像 ID，
 无需为该非密钥参数改写受保护环境文件；镜像标签不能作为正式输入。
 在任何远端写入前，还须读取镜像内置的 `com.costflow.source.commit`、`com.costflow.source.tree`
 和 `com.costflow.source.archive-sha256` 标签并与 exact-H 来源逐项相等；运行时覆盖环境变量不能代替来源证明。
@@ -130,15 +130,15 @@ COS 独占发布锁与真实写入由 `scripts/release_226_cos.py` 提供，不�
 而非更旧 rollback。部署验收后保留「新 current + 部署前 current 作为 rollback」；提高版本下限时重新
 采集这两个集合的 Gate，不沿用部署前的三集合快照。
 
-本次在既有013—058结构上使用固定的059迁移配置，部署参数必须同时提供 `--candidate-migration-profile financial-input-seals-059 --expected-previous-release-version 2.3.2`；`deferred_v1` 不能脱离该配置启用。发布前须按现有入口新鲜采集并验证预写完整备份；维护内另建同机、禁连的数据库副本，作为精确静止点回滚数据。副本不是外部备份，也不代替现有云端备份控制。
+2.4.0要求已安装迁移目录至060，验证完整目录身份后，仅在同一事务执行缺失061—086，并读回最终结构、索引、RLS及表/列权限。当前发布拒绝固定059的历史配置，不传 `--candidate-migration-profile`。若具体发布方案选择保留已验证原子编辑路径，须显式绑定 `BUSINESS_PROJECT_PUBLICATION_MODE=deferred_v1` 与 `BUSINESS_SCALAR_EDIT_MODE=atomic_v1`；默认不会自动启用，API和executor均须回读一致。发布前须按现有入口新鲜采集并验证预写完整备份；维护内另建同机、禁连的数据库副本，作为精确静止点回滚数据。副本不是外部备份，也不代替现有云端备份控制。
 
-2.3.3 恢复路径限定到已演练的 PostgreSQL15.8：先核对并停止9个应用/网关容器，拒绝未完成的外部HTTP请求、启用的cron任务、未知数据库连接、逻辑复制和预备事务，再禁止原库新连接并仅终止已核身份的pg_cron/pg_net后台进程。原库静止后创建任务专属副本，复制并核对数据库owner、ACL、角色/数据库配置及注释摘要；敏感配置正文不输出。运行固定059的事务迁移及结构/权限读回、供应商退休、候选容器就绪读回后，才恢复内部服务，最后开放Kong入口。两个一次性升级进程以本次任务名称、镜像及标签识别。
+2.4.0 恢复路径限定到已演练的 PostgreSQL15.8：先核对并停止9个应用/网关容器，拒绝未完成的外部HTTP请求、启用的cron任务、未知数据库连接、逻辑复制和预备事务，再禁止原库新连接并仅终止已核身份的pg_cron/pg_net后台进程。原库静止后创建任务专属副本，复制并核对数据库owner、ACL、角色/数据库配置及注释摘要；敏感配置正文不输出。运行061—086的事务迁移及结构/权限读回、供应商退休、候选容器就绪读回后，才恢复内部服务，最后开放Kong入口。两个一次性升级进程以本次任务名称、镜像及标签识别。
 
-维护内失败先停本次升级进程及候选写入者：未完成副本校验时只重新开放原OID；升级后则在同一事务交换库名，保留故障库，恢复原配置与旧服务，并在旧服务就绪后开放入口。入口已开放或启动结果不确定时，不自动用旧副本覆盖可能产生的新用户写入；须保留两库并根据最新数据核对恢复。配置写入失败也按已保存哈希复原，程序源码目录不移动。当前仅保留本次必要恢复资源，后续按既有存储规则与显式清单处理。
+维护内失败先停本次升级进程及候选写入者：未完成副本校验时只重新开放原OID；升级后则在同一事务交换库名，保留故障库，恢复原配置与旧服务，并在旧服务就绪后开放入口。入口已开放或启动结果不确定时，禁止用旧副本覆盖新用户写入，也不能直接启动2.3.4旧服务器；必须保留当前数据库与两库证据，采用已验证兼容的向前修复，保留V2账本决定、付款人工更正、原值、Lark身份及内容根协议。配置写入失败也按已保存哈希复原，程序源码目录不移动。当前仅保留本次必要恢复资源，后续按既有存储规则与显式清单处理。
 
 上述行为须通过真实同版本恢复及故障测试后才可执行apply。完整门禁C lane中的恢复测试使用独立任务容器，不对配置DSN执行数据库改名；发布环境预先具备固定镜像 `supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b`。测试保留真实pg_cron/pg_net、数据/权限/配置读回和第二次改名失败的原子回滚断言。
 
-2.3.3 apply 要求
+2.4.0 apply 要求
 `--provider-firewall-snapshot` 与 `--expected-provider-firewall-snapshot-sha256`：只读快照必须来自
 当前准确实例，包含全部规则，捕获时间不超过 10 分钟，并绑定预写备份中的 provider-firewall 文件。
 控制台读回必须如实标记 `console_read_only`，不得伪装成 tccli 执行或编造已删除的 8443 规则。
@@ -155,20 +155,20 @@ COS 独占发布锁与真实写入由 `scripts/release_226_cos.py` 提供，不�
 ```powershell
 python scripts/release_226_cos.py baseline `
   --phase9-env <受保护的phase9环境文件> --target prod `
-  --signed-build <signed-build-2.3.3.json> --prefix costflow/velopack `
-  --json-out <feed-baseline-2.3.2.json>
+  --signed-build <signed-build-2.4.0.json> --prefix costflow/velopack `
+  --json-out <feed-baseline-2.3.4.json>
 
 python scripts/release_226_tail.py prepare `
-  --signed-build <signed-build-2.3.3.json> `
+  --signed-build <signed-build-2.4.0.json> `
   --deploy <deploy-readback.json> `
   --smoke <production-smoke.json> `
-  --feed-baseline <feed-baseline-2.3.2.json> `
-  --json-out <promotion-prepared-2.3.3.json>
+  --feed-baseline <feed-baseline-2.3.4.json> `
+  --json-out <promotion-prepared-2.4.0.json>
 ```
 
 `promote` 默认仅 dry-run；真实 COS CLI 如下。先不带 `--apply` 和 `--confirm` 运行并核对计划，
 再以新回执文件名执行授权的 apply。只读检查同名远端对象后，apply 取得同存储桶、同发布频道共用的
-独占锁，并在锁内重新核验 feed 基线，逐个写入并回读明确列出的 2.3.3 资产，最后才写
+独占锁，并在锁内重新核验 feed 基线，逐个写入并回读明确列出的 2.4.0 资产，最后才写
 `releases.win.json`；禁止递归上传目录。任一同名资产或 feed 基线身份不一致时必须停止；取得锁后的
 异常保留锁供核验，不自动释放。
 
@@ -189,38 +189,38 @@ DELETE 只接受 204，不能把 SDK 未抛异常当成功。当前目标的真�
 ```powershell
 python scripts/release_226_cos.py promote `
   --phase9-env <受保护的phase9环境文件> --target prod `
-  --prepared-manifest <promotion-prepared-2.3.3.json> --prefix costflow/velopack `
-  --apply --confirm "PROMOTE COSTFLOW 2.3.3 FEED LAST" `
+  --prepared-manifest <promotion-prepared-2.4.0.json> --prefix costflow/velopack `
+  --apply --confirm "PROMOTE COSTFLOW 2.4.0 FEED LAST" `
   --json-out <feed-promotion-readback.json>
 ```
 
-feed-last 写入和绕缓存 readback 完成后，必须由真实已安装 2.3.2 客户端从该 feed 更新至 2.3.3，并通过
+feed-last 写入和绕缓存 readback 完成后，必须由真实已安装 2.3.4 客户端从该 feed 更新至 2.4.0，并通过
 self-test、首次启动与第二次启动激活检查；只有这份发布后 canary 通过，才允许提高 `MIN_CLIENT_VERSION`。
 `scripts/release_226_canary.py` 使用仓库外的新目录及 Windows Sandbox；它不会重用用户的已安装目录。
-需要传入 signed-build、prepared-manifest、feed-readback、从官方 2.3.2 便携包提取的已签名 Update.exe、官方已发布的 2.3.2 Setup、
-CA 公钥证书和输出路径；先用旧 Setup 在 Sandbox 中真实首装并核验 2.3.2 字节，不能在空目录用更新器代替首装。
+需要传入 signed-build、prepared-manifest、feed-readback、从官方 2.3.4 便携包提取的已签名 Update.exe、官方已发布的 2.3.4 Setup、
+CA 公钥证书和输出路径；先用旧 Setup 在 Sandbox 中真实首装并核验 2.3.4 字节，不能在空目录用更新器代替首装。
 Update.exe 必须与该基线安装后的更新器逐字节一致；不要使用新版本中重新签名的副本。
 打包和 canary 的 CA 必须来自实际签名证书链的根证书。`scripts/Test-SigningCa.ps1` 在构建前及
 Full Setup 打包前验证该绑定，不修改主机信任库，也不替代安装包的 Authenticode 检查。
 2.2.7 候选因打包 CA 与签名链不匹配而撤回更新源，资产和失败证据保留；2.2.8 继续使用已接受的
 2.2.6 feed/full 包作为升级基线，不能按目标版本号减一推算基线。
-2.3.3 使用当前正式发布的 2.3.2 feed/full 包为基线。
-正式执行的确认文本为 `RUN COSTFLOW 2.3.2 TO 2.3.3 WINDOWS SANDBOX CANARY`。
+2.4.0 使用当前正式发布的 2.3.4 feed/full 包为基线。
+正式执行的确认文本为 `RUN COSTFLOW 2.3.4 TO 2.4.0 WINDOWS SANDBOX CANARY`。
 
-canary 在隔离窗口中启动真实 2.3.2 客户端，由操作者走「检查更新 → 下载 → 安装」入口；不能直接调用
-Update.exe 应用 2.3.3 full 包来替代用户路径。验收应保留实际下载/应用日志、delta 或明确 full fallback
+canary 在隔离窗口中启动真实 2.3.4 客户端，由操作者走「检查更新 → 下载 → 安装」入口；不能直接调用
+Update.exe 应用 2.4.0 full 包来替代用户路径。验收应保留实际下载/应用日志、delta 或明确 full fallback
 结果，并把安装后的 CostFlow.exe SHA-256/大小与已签名 full nupkg 内的唯一 EXE 对比；同签名但不同
 字节也必须失败。人工点击本身不是通过证据。
 操作说明保留在 `ATTENDED-CANARY.txt` 并由执行者提示，不依赖 Sandbox 中的记事本组件。
 第二次启动前必须验证主窗口确实已最小化且不在前台，再验证第二次启动恢复并激活原窗口。
 
-随后由 `scripts/release_226_finalize.py` 以非 force fast-forward 更新 main、创建 annotated `v2.3.3`，
+随后由 `scripts/release_226_finalize.py` 以非 force fast-forward 更新 main、创建 annotated `v2.4.0`，
 按「创建草稿 → 无覆盖逐项上传 → 完整草稿读回 → 公开发布 → 不可变读回」完成 GitHub Release。
 精确身份的未完成草稿可续传；已公开但非不可变的发布会被拒绝。该入口默认 dry-run，正式确认文本为
-`FINALIZE COSTFLOW 2.3.3`。最后由 `release_226_tail.py finalize` 与 `terminal` 验证全部终结回执。
-公共 `v2.3.2` 标签、版本化资产、feed 快照和历史证据在全过程保持不变。
+`FINALIZE COSTFLOW 2.4.0`。最后由 `release_226_tail.py finalize` 与 `terminal` 验证全部终结回执。
+公共 `v2.3.4` 标签、版本化资产、feed 快照和历史证据在全过程保持不变。
 
-若发布后需要恢复更新源，以下入口只恢复准备清单中已经绑定的 2.3.2 feed，不接受另选旧文件，
+若发布后需要恢复更新源，以下入口只恢复准备清单中已经绑定的 2.3.4 feed，不接受另选旧文件，
 也不改服务镜像、业务数据或最低客户端版本。若版本下限已经提高，必须先按对应服务恢复方案核验
 旧客户端仍可使用，不能把 feed-only 成功当作整个系统回滚成功。先去掉 `--apply/--confirm` 只读预检；
 实际恢复与推广共用同一频道锁，锁内核验当前 feed 只能是该候选或其已绑定的旧 feed，同时验证旧版
@@ -229,12 +229,12 @@ Update.exe 应用 2.3.3 full 包来替代用户路径。验收应保留实际下
 ```powershell
 python scripts/release_226_cos.py restore-feed `
   --phase9-env <受保护的phase9环境文件> --target prod `
-  --prepared-manifest <promotion-prepared-2.3.3.json> --prefix costflow/velopack `
-  --apply --confirm "RESTORE COSTFLOW 2.3.2 FEED" `
+  --prepared-manifest <promotion-prepared-2.4.0.json> --prefix costflow/velopack `
+  --apply --confirm "RESTORE COSTFLOW 2.3.4 FEED" `
   --json-out <feed-restore-readback.json>
 ```
 
-从 `deferred_v1` 返回2.3.2前，停止新的写入并处理完物化任务，由仍运行的候选完成全量 eager 发布；保留059和上线后已接受的修改。详见 [CLOUD_PUBLICATION_CLIENT_BOUNDARY.md](CLOUD_PUBLICATION_CLIENT_BOUNDARY.md)。
+从 `deferred_v1` 返回2.3.4前，停止新的写入并处理完物化任务，由仍运行的候选完成全量 eager 发布；保留059和上线后已接受的修改。详见 [CLOUD_PUBLICATION_CLIENT_BOUNDARY.md](CLOUD_PUBLICATION_CLIENT_BOUNDARY.md)。
 
 ## 4. 历史 Inno Setup 路径（不用于当前正式发布）
 `CostFlow.iss` 已写好。装好 Inno Setup 6 后构建：

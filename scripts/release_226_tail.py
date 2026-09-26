@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed, 2.3.4-only release-tail adapter for CostFlow.
+"""Fail-closed, 2.4.0-only release-tail adapter for CostFlow.
 
 The module deliberately separates immutable local preparation from external
 effects.  Object-store writes are possible only through an injected adapter,
@@ -400,7 +400,7 @@ def _validate_signed_build(
         previous_full["bytes"] != baseline["bytes"]
         or previous_full["sha256"] != baseline["sha256"]
     ):
-        raise ValueError("signed build 2.3.3 baseline bytes do not match the previous feed")
+        raise ValueError("signed build 2.3.4 baseline bytes do not match the previous feed")
 
     current_raw, current_rows = _load_feed_rows(
         Path(by_label["feed"]["path"]), label="signed build release feed"
@@ -411,7 +411,7 @@ def _validate_signed_build(
         (RELEASE_VERSION, "Full"),
         (RELEASE_VERSION, "Delta"),
     ]:
-        raise ValueError("signed build release feed must begin with the 2.3.4 Full and Delta")
+        raise ValueError("signed build release feed must begin with the 2.4.0 Full and Delta")
     _require_feed_matches_local(
         _single_feed_row(
             current_rows,
@@ -521,7 +521,7 @@ def _validate_feed_baseline(
     if payload.get("release_version") != RELEASE_VERSION:
         raise ValueError(f"feed baseline release_version must equal {RELEASE_VERSION}")
     if payload.get("previous_release_version") != PREVIOUS_VERSION:
-        raise ValueError("feed baseline previous release must equal 2.3.3")
+        raise ValueError("feed baseline previous release must equal 2.3.4")
     if _normalize_binding(payload.get("binding"), label="feed baseline") != dict(binding):
         raise ValueError("feed baseline release binding mismatch")
     if (
@@ -572,7 +572,7 @@ def _validate_feed_baseline(
         or baseline_remote.get("cache_bypassed") is not True
         or not str(baseline_remote.get("verified_at") or "").strip()
     ):
-        raise ValueError("feed baseline 2.3.3 full-package identity is incomplete or drifted")
+        raise ValueError("feed baseline 2.3.4 full-package identity is incomplete or drifted")
     return {
         **_file_descriptor(resolved),
         "schema": FEED_BASELINE_SCHEMA,

@@ -82,7 +82,8 @@ def test_formal_current_upgrade_readback_retry_and_current_data_recovery(postgre
                      "(org_id,project_id,revision,view_key,contract_version,payload,manifest,content_hash,included_terminal_jobs) "
                      "values('local','upgrade-coverage',1,'cost_code','test','{}','{}',%s,%s)",
                      ('a' * 64, Jsonb(['before-upgrade'])))
-        contracts = deploy._migration_contracts(deploy.release_226_tail.RELEASE_VERSION)
+        # Retain the historical 056-to-060 upgrade/rollback contract.
+        contracts = deploy._migration_contracts("2.3.4")
         assert tuple(item['version'] for item in contracts) == tuple(
             f'{number:03d}' for number in range(45, 61)
         )

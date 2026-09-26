@@ -401,9 +401,9 @@ async def _assert_postgres_ramp_idempotent_receipt(postgres_dsn: str) -> None:
 @pytest.fixture
 def postgres_dsn(request):
     migration_ceiling = getattr(request, "param", "077")
-    production_occ = migration_ceiling in {"production_occ", "086_production_occ"}
+    production_occ = migration_ceiling in {"production_occ", "060_production_occ", "086_production_occ"}
     if production_occ:
-        migration_ceiling = "086" if migration_ceiling == "086_production_occ" else "077"
+        migration_ceiling = "077" if migration_ceiling == "production_occ" else migration_ceiling.split("_", 1)[0]
     assert migration_ceiling in {"055", "056", "057", "058", "059", "060", "061", "062", "063", "064", "065", "066", "067", "068", "069", "070", "071", "072", "073", "074", "075", "076", "077", "078", "079", "080", "081", "082", "083", "084", "085", "086"}
     base_dsn = os.environ.get(_RUNTIME_DSN_ENV)
     if not base_dsn:

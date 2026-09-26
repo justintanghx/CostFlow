@@ -167,7 +167,7 @@ def _load_product_recovery_signed_build(
     *,
     git_output: Callable[[list[str]], str] = _git_output,
 ) -> dict[str, Any]:
-    """Validate the 2.3.4 signed manifest and the current exact-H checkout."""
+    """Validate the 2.4.0 signed manifest and the current exact-H checkout."""
 
     signed, binding, _assets, asset_set_sha256 = release_226_tail._validate_signed_build(
         path
@@ -198,7 +198,7 @@ def _load_product_recovery_floor_chain(
     feed_promotion_readback_path: Path,
     post_promotion_canary_path: Path,
 ) -> dict[str, Any]:
-    """Validate the complete 2.3.4 feed and canary chain before a floor write."""
+    """Validate the complete 2.4.0 feed and canary chain before a floor write."""
 
     signed = _load_product_recovery_signed_build(signed_build_manifest_path)
     prepared = release_226_tail.load_prepared_manifest(prepared_manifest_path)
@@ -254,7 +254,7 @@ def _product_recovery_deploy_report(
     deployment_readback: Mapping[str, Any],
     rollback_report: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Build the detailed outer deploy receipt consumed by the 2.3.4 tail."""
+    """Build the detailed outer deploy receipt consumed by the 2.4.0 tail."""
 
     return {
         "schema": PRODUCT_RECOVERY_DEPLOY_SCHEMA,
@@ -800,7 +800,7 @@ def promote_min_client_floor(
     if target_floor == release_226_tail.RELEASE_VERSION:
         if signed_build_manifest_path is None or post_promotion_canary_path is None:
             raise ValueError(
-                "2.3.4 floor promotion requires signed build and post-promotion canary"
+                "2.4.0 floor promotion requires signed build and post-promotion canary"
             )
         successor_chain = _load_product_recovery_floor_chain(
             signed_build_manifest_path=signed_build_manifest_path,
@@ -1263,19 +1263,22 @@ def _business_environment_block(block: str) -> str:
 
 
 def _publication_environment_block(block: str) -> str:
-    key = "BUSINESS_PROJECT_PUBLICATION_MODE"
-    expected = f'      {key}: "${{{key}:-eager}}"'
-    matches = list(re.finditer(rf"(?m)^      {key}:\s*.*$", block))
-    if len(matches) > 1:
-        raise RuntimeError(f"managed compose service has duplicate environment key: {key}")
-    if matches:
-        match = matches[0]
-        return block[:match.start()] + expected + block[match.end():]
-    marker = "    environment:\n"
-    if marker in block:
-        return block.replace(marker, marker + expected + "\n", 1)
-    header_end = block.find("\n") + 1
-    return block[:header_end] + marker + expected + "\n" + block[header_end:]
+    for key, default in (("BUSINESS_PROJECT_PUBLICATION_MODE", "eager"), ("BUSINESS_SCALAR_EDIT_MODE", "")):
+        expected = f'      {key}: "${{{key}:-{default}}}"'
+        matches = list(re.finditer(rf"(?m)^      {key}:\s*.*$", block))
+        if len(matches) > 1:
+            raise RuntimeError(f"managed compose service has duplicate environment key: {key}")
+        if matches:
+            match = matches[0]
+            block = block[:match.start()] + expected + block[match.end():]
+        else:
+            marker = "    environment:\n"
+            if marker in block:
+                block = block.replace(marker, marker + expected + "\n", 1)
+            else:
+                header_end = block.find("\n") + 1
+                block = block[:header_end] + marker + expected + "\n" + block[header_end:]
+    return block
 
 
 def _compose_patched(text: str) -> str:
@@ -1376,6 +1379,7 @@ def _deploy_env_updates(values: dict[str, str], *, target: str) -> dict[str, str
         updates["COSTFLOW_BUSINESS_IMAGE"] = image
     updates.update(BUSINESS_API_ENV_DEFAULTS)
     updates["BUSINESS_PROJECT_PUBLICATION_MODE"] = _requested_publication_mode(values)
+    updates["BUSINESS_SCALAR_EDIT_MODE"] = _requested_scalar_edit_mode(values)
     return updates
 
 
@@ -1386,11 +1390,20 @@ def _requested_publication_mode(values: Mapping[str, str]) -> str:
     return mode
 
 
+def _requested_scalar_edit_mode(values: Mapping[str, str]) -> str:
+    mode = values.get("BUSINESS_SCALAR_EDIT_MODE", "")
+    if mode not in {"", "atomic_v1"}:
+        raise ValueError("BUSINESS_SCALAR_EDIT_MODE must be empty or atomic_v1")
+    if mode == "atomic_v1" and _requested_publication_mode(values) != "deferred_v1":
+        raise ValueError("atomic_v1 requires BUSINESS_PROJECT_PUBLICATION_MODE=deferred_v1")
+    return mode
+
+
 def _validate_candidate_profile(profile: str | None, release_version: str) -> None:
     if profile is not None and (
         profile != CANDIDATE_059_PROFILE or release_version != release_226_tail.RELEASE_VERSION
     ):
-        raise ValueError("candidate migration profile requires the signed 2.3.4 deployment path")
+        raise ValueError("candidate migration profile requires the signed 2.4.0 deployment path")
 
 
 def _validate_publication_mode_migrations(
@@ -1399,8 +1412,10 @@ def _validate_publication_mode_migrations(
     _validate_candidate_profile(candidate_migration_profile, release_version)
     versions = {item["version"] for item in _migration_contracts(
         release_version, candidate_migration_profile=candidate_migration_profile)}
-    if release_version == release_226_tail.RELEASE_VERSION and "060" not in versions:
-        raise RuntimeError("current release requires migration 060; omit the legacy 059-only profile")
+    if _requested_scalar_edit_mode(values) == "atomic_v1" and "086" not in versions:
+        raise RuntimeError("atomic_v1 requires qualified migrations through 086")
+    if release_version == release_226_tail.RELEASE_VERSION and "086" not in versions:
+        raise RuntimeError("current release requires migration 086; omit the legacy 059-only profile")
     if _requested_publication_mode(values) == "deferred_v1" and "059" not in versions:
         raise RuntimeError("deferred_v1 requires qualified migration 059; this deployment contract does not apply it")
 
@@ -1678,12 +1693,12 @@ def _validate_apply_rollback_inputs(
     operator = _required_apply_value(operator_identity, option="--operator-identity")
     if release_version == release_226_tail.RELEASE_VERSION:
         if public_8443_reopen_evidence is not None:
-            raise ValueError("2.3.4 provider firewall snapshot cannot use public 8443 reopen evidence")
+            raise ValueError("2.4.0 provider firewall snapshot cannot use public 8443 reopen evidence")
         if provider_firewall_snapshot is None:
-            raise SystemExit("--provider-firewall-snapshot is required for release 2.3.4")
+            raise SystemExit("--provider-firewall-snapshot is required for release 2.4.0")
         reopen_path = provider_firewall_snapshot.expanduser().resolve()
     elif provider_firewall_snapshot is not None or expected_provider_firewall_snapshot_sha256:
-        raise ValueError("provider firewall snapshot is only supported for release 2.3.4")
+        raise ValueError("provider firewall snapshot is only supported for release 2.4.0")
     elif public_8443_reopen_evidence is None:
         raise SystemExit("--public-8443-reopen-evidence is required with --apply")
     else:
@@ -2196,14 +2211,14 @@ def _rollback_payload(
             "strategy": "forward_repair",
             "prerequisite": (
                 "close ingress and stop every database client; preserve the current database, "
-                "migration 060, leaf overrides, accepted edits and financial semantics; "
+                "migrations through 086, leaf overrides, ledger decisions, original payment values, accepted edits and financial semantics; "
                 "deploy a qualified compatible forward repair, rebuild and verify project views "
                 "before reopening ingress"
             ),
             "forbidden": (
                 "never replace post-public user writes with the pre-upgrade clone; "
-                "never start the previous 2.3.3 image after accepting 2.3.4 writes, "
-                "because it cannot interpret leaf overrides and revised financial semantics"
+                "never start the previous 2.3.4 image after accepting 2.4.0 writes, "
+                "because it cannot preserve V2 ledger decisions, manual payment corrections and content-root protocols"
             ),
         }
         if candidate_migration_profile is not None:
@@ -2332,9 +2347,13 @@ def _text_sha256(value: str) -> str:
 def _parse_deployed_services(
     stdout: str, *, expected_image_id: str, require_log_rotation: bool = True,
     expected_publication_mode: str | None = None,
+    expected_scalar_edit_mode: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     if expected_publication_mode is not None:
         _requested_publication_mode({"BUSINESS_PROJECT_PUBLICATION_MODE": expected_publication_mode})
+    if expected_scalar_edit_mode is not None:
+        _requested_scalar_edit_mode({"BUSINESS_PROJECT_PUBLICATION_MODE": expected_publication_mode or "eager",
+                                     "BUSINESS_SCALAR_EDIT_MODE": expected_scalar_edit_mode})
     expected = set(_MANAGED_PRODUCTION_SERVICES)
     approved_image = _clean_image_id(expected_image_id, field="expected business image")
     services: dict[str, dict[str, Any]] = {}
@@ -2384,6 +2403,12 @@ def _parse_deployed_services(
                      if isinstance(row, str) and row.startswith("BUSINESS_PROJECT_PUBLICATION_MODE=")]
             if modes != [f"BUSINESS_PROJECT_PUBLICATION_MODE={expected_publication_mode}"]:
                 raise RuntimeError(f"{service} publication mode environment readback is not exact")
+        if expected_scalar_edit_mode is not None and service in {"business_api", "projection_job_executor"}:
+            environment = config.get("Env") if isinstance(config, dict) else None
+            modes = [row for row in (environment if isinstance(environment, list) else [])
+                     if isinstance(row, str) and row.startswith("BUSINESS_SCALAR_EDIT_MODE=")]
+            if modes != [f"BUSINESS_SCALAR_EDIT_MODE={expected_scalar_edit_mode}"]:
+                raise RuntimeError(f"{service} scalar edit mode environment readback is not exact")
         if service == "business_api":
             env_rows = config.get("Env") if isinstance(config, dict) else None
             trusted_proxy_rows = [
@@ -2406,6 +2431,8 @@ def _parse_deployed_services(
                 "max-file": str(log_options.get("max-file") or "") if isinstance(log_options, dict) else "",
             },
             "trusted_proxy_verified": trusted_proxy_verified,
+            **({"scalar_edit_mode": expected_scalar_edit_mode}
+               if expected_scalar_edit_mode is not None and service in {"business_api", "projection_job_executor"} else {}),
             **({"publication_mode": expected_publication_mode}
                if expected_publication_mode is not None and service in {"business_api", "projection_job_executor"} else {}),
             **(
@@ -2731,13 +2758,14 @@ def _migration_contracts(
     paths = MIGRATION_PATHS
     if candidate_migration_profile is not None:
         paths = (("059", ROOT / "business_api" / "sql" / CANDIDATE_059_FILENAME),)
-    elif release_version == release_226_tail.RELEASE_VERSION:
+    elif release_version in {"2.3.4", release_226_tail.RELEASE_VERSION}:
         from phase9_shadow_gate import discover_migrations
 
+        ceiling = 86 if release_version == release_226_tail.RELEASE_VERSION else 60
         paths = tuple((item.version, ROOT / "business_api" / "sql" / item.filename)
-                      for item in discover_migrations(ROOT) if "045" <= item.version <= "060")
-        if tuple(version for version, _path in paths) != tuple(f"{number:03d}" for number in range(45, 61)):
-            raise ValueError("2.3 migration catalog is incomplete")
+                      for item in discover_migrations(ROOT) if "045" <= item.version <= f"{ceiling:03d}")
+        if tuple(version for version, _path in paths) != tuple(f"{number:03d}" for number in range(45, ceiling + 1)):
+            raise ValueError("release migration catalog is incomplete")
     for version, path in paths:
         raw = path.read_bytes()
         if candidate_migration_profile is not None and "\r" in raw.decode("utf-8").replace("\r\n", "\n"):
@@ -2881,9 +2909,11 @@ def _upgrade_migration_sql(contracts: tuple[dict[str, str], ...]) -> str:
     """Validate the whole installed ledger before any DDL; safely resume a retry."""
     from phase9_shadow_gate import MIGRATION_LOCK_KEY, discover_migrations
 
-    if tuple(item["version"] for item in contracts) != tuple(f"{number:03d}" for number in range(45, 61)):
-        raise ValueError("2.3.4 requires exactly migrations 045 through 060")
-    catalog = discover_migrations(ROOT)
+    current = contracts == _migration_contracts(release_226_tail.RELEASE_VERSION)
+    if not current and contracts != _migration_contracts("2.3.4"):
+        raise ValueError("upgrade requires the exact canonical release migration catalog")
+    ceiling, baseline = ("086", "060") if current else ("060", "044")
+    catalog = tuple(item for item in discover_migrations(ROOT) if item.version <= ceiling)
     expected = []
     for migration in catalog:
         hashes = ",".join("'" + value + "'" for value in (migration.sha256, *migration.compatible_sha256))
@@ -2898,7 +2928,7 @@ begin
     select 1 from public.phase9_shadow_migrations observed full join expected
       on expected.version=observed.migration_version
     where (observed.migration_version>='013' and expected.version is null)
-       or (expected.version<='044' and observed.migration_version is null)
+       or (expected.version<='{baseline}' and observed.migration_version is null)
        or (observed.migration_version is not null and expected.version is not null
            and (observed.filename<>expected.filename or not observed.sha256=any(expected.hashes)))
   ) then
@@ -2963,6 +2993,10 @@ commit;
 
 
 def _migration_apply_command(contracts: tuple[dict[str, str], ...]) -> str:
+    if contracts and contracts[0]["version"] == "059":
+        _candidate_059_migration_sql(contracts)
+    elif contracts != _migration_contracts():
+        _upgrade_migration_sql(contracts)
     ledger_head = """
 create table if not exists public.phase9_shadow_migrations (
   migration_version text primary key,
@@ -3028,7 +3062,139 @@ select 1 from pg_constraint where conrelid={relation} and conname='split_leaf_ov
     }
 
 
+def _v2_schema_checks() -> dict[str, str]:
+    """Read back the final 086 shape, including V2 authority and cache fences."""
+    tables = {
+        "business_flow_leaf_financial_fingerprints": ("costflow_flow_leaf_financial_fingerprints", "SELECT,INSERT,UPDATE,DELETE"),
+        "business_source_content_fingerprints": ("costflow_source_content_fingerprints", "SELECT,INSERT,UPDATE,DELETE"),
+        "business_project_financial_versions": ("financial_versions_local", "SELECT,INSERT"),
+        "business_project_financial_heads": ("financial_heads_local", "SELECT,INSERT,UPDATE,DELETE"),
+        "business_project_financial_publications": ("financial_publications_local", "SELECT,INSERT"),
+        "business_project_financial_seals": ("financial_seals_local", "SELECT,INSERT"),
+        "business_project_financial_presentations": ("financial_presentations_local", "SELECT,INSERT"),
+        "business_event_scope_heads": ("event_scope_heads_local", "SELECT,INSERT,UPDATE"),
+        "business_project_content_heads": ("project_content_heads_local", "SELECT,INSERT,UPDATE,DELETE"),
+        "business_project_content_nodes": ("project_content_nodes_local", "SELECT,INSERT,UPDATE,DELETE"),
+        "business_flow_content_heads": ("flow_content_heads_local", "SELECT,INSERT,UPDATE,DELETE"),
+        "business_flow_content_nodes": ("flow_content_nodes_local", "SELECT,INSERT,UPDATE,DELETE"),
+        "business_source_flow_preparations": ("source_flow_preparations_local", "SELECT,INSERT,DELETE"),
+    }
+    checks = {}
+    privileges = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
+    for table, (policy, allowed) in tables.items():
+        grants = " and ".join(
+            ("" if privilege in allowed.split(",") else "not ")
+            + f"has_table_privilege('costflow_business',r.oid,'{privilege}')"
+            for privilege in privileges
+        )
+        for privilege in ("INSERT", "UPDATE", "REFERENCES"):
+            if privilege not in allowed.split(","):
+                grants += f" and not has_any_column_privilege('costflow_business',r.oid,'{privilege}')"
+        checks[f"v2.security.{table}"] = f"""exists (
+select 1 from pg_class r join pg_policy p on p.polrelid=r.oid
+where r.oid=to_regclass('public.{table}') and r.relkind='r' and r.relrowsecurity
+ and not r.relforcerowsecurity and p.polname='{policy}' and p.polcmd='*' and p.polpermissive
+ and p.polroles=array[(select oid from pg_roles where rolname='costflow_business')]
+ and pg_get_expr(p.polqual,p.polrelid)='(org_id = ''local''::text)'
+ and pg_get_expr(p.polwithcheck,p.polrelid)='(org_id = ''local''::text)'
+ and (select count(*) from pg_policy where polrelid=r.oid)=1 and {grants}
+ and not has_table_privilege('anon',r.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+ and not has_table_privilege('authenticated',r.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+ and not has_any_column_privilege('anon',r.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+ and not has_any_column_privilege('authenticated',r.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+ and not exists(select 1 from aclexplode(r.relacl) a where a.grantee=0)
+ and not exists(select 1 from pg_attribute c cross join lateral aclexplode(c.attacl) a
+                where c.attrelid=r.oid and a.grantee=0))"""
+    columns = {
+        "business_flow_leaf_financial_fingerprints": "input_active published_project_id output_hash",
+        "business_source_snapshot_manifests": "hash_schema",
+        "business_project_rollup_outputs": "storage_schema content_hash_schema",
+        "business_project_financial_publications": "input_hash presentation_hash",
+        "business_event_delivery_counter": "scope_history_floor",
+        "business_change_events": "previous_scope_sequence",
+        "business_mutation_event_receipts": "scope_key previous_scope_sequence",
+        "business_project_content_heads": "delta_sequence last_operation_id edit_metadata",
+        "business_flow_content_heads": "snapshot_metadata snapshot_metadata_hash input_hash edit_context data_input_hash",
+        "business_source_fingerprint_rows": "input_binding",
+    }
+    for table, names in columns.items():
+        for name in names.split():
+            checks[f"v2.column.{table}.{name}"] = (
+                "exists(select 1 from information_schema.columns "
+                f"where table_schema='public' and table_name='{table}' and column_name='{name}')"
+            )
+    indexes = {
+        "flow_leaf_financial_source_idx": ("business_flow_leaf_financial_fingerprints", "USING btree (org_id, source_key, record_key)"),
+        "project_content_nodes_bucket": ("business_project_content_nodes", "USING btree (org_id, project_id, bucket_id, node_key)"),
+        "flow_content_nodes_bucket": ("business_flow_content_nodes", "USING btree (org_id, scope_hash, bucket_id, row_id)"),
+        "business_compute_jobs_source_records_gin": ("business_compute_jobs", "USING gin (public.business_source_job_record_tokens(request_scope)) WITH (fastupdate=off) WHERE (job_type = ANY (ARRAY['fingerprint_source_rows'::text, 'rebuild_split_rows'::text, 'rebuild_project_resolution'::text, 'rebuild_vendor_resolution'::text])) AND request_scope ? 'source_records'::text"),
+        "business_compute_jobs_legacy_source_scope_idx": ("business_compute_jobs", "USING btree (job_type, job_id) WHERE (job_type = ANY (ARRAY['fingerprint_source_rows'::text, 'rebuild_split_rows'::text, 'rebuild_project_resolution'::text, 'rebuild_vendor_resolution'::text])) AND NOT request_scope ? 'source_records'::text"),
+        "business_adjustment_history_reference_idx": ("business_adjustment_history", "USING btree (reference_key)"),
+        "business_adjustment_history_row_idx": ("business_adjustment_history", "USING btree ((payload ->> 'row_id'::text)) WHERE (payload ->> 'row_id'::text) IS NOT NULL"),
+        "business_adjustment_history_record_idx": ("business_adjustment_history", "USING btree ((payload ->> 'record_id'::text)) WHERE (payload ->> 'record_id'::text) IS NOT NULL"),
+        "cloud_vendor_master_contract_name_idx": ("cloud_vendor_master", "USING btree (org_id, lower(btrim(vendor_name)), vendor_id) INCLUDE (vendor_name) WHERE COALESCE(is_deleted, 0) = 0"),
+    }
+    for name, (table, shape) in indexes.items():
+        # PostgreSQL's pretty deparser qualifies only objects outside search_path.
+        # Build the expected spelling from the exact relation/function OIDs so
+        # both maintenance and normal sessions verify the same index definition.
+        arguments = "i.indrelid::regclass"
+        if "public.business_source_job_record_tokens" in shape:
+            shape = shape.replace("public.business_source_job_record_tokens", "%s")
+            arguments += ",to_regproc('public.business_source_job_record_tokens')"
+        definition = f"CREATE INDEX {name} ON %s {shape}".replace("'", "''")
+        checks[f"v2.index.{name}"] = f"""exists (
+select 1 from pg_index i where i.indexrelid=to_regclass('public.{name}')
+ and i.indrelid=to_regclass('public.{table}') and i.indisvalid and i.indisready
+ and pg_get_indexdef(i.indexrelid,0,true)=format('{definition}',{arguments}))"""
+    constraints = {
+        ("business_project_runtime_snapshots", "business_project_runtime_snapshots_pkey"):
+            "PRIMARY KEY (org_id, project_id, revision, view_key, contract_version, content_hash)",
+        ("business_project_runtime_snapshots", "project_runtime_body_present"):
+            "CHECK (((payload IS NOT NULL) OR ((payload_gzip IS NOT NULL) AND (octet_length(payload_gzip) > 0))))",
+        ("business_flow_content_nodes", "business_flow_content_nodes_row_hash_check"):
+            "CHECK (((length(row_hash) = 64) AND (row_hash !~ '[^0-9a-f]'::text)))",
+        ("business_project_content_heads", "business_project_content_heads_manifest_check"):
+            "CHECK (((jsonb_typeof(manifest) = 'object'::text) AND COALESCE(((manifest ->> 'schema'::text) = ANY (ARRAY['project_bucket_root.v1'::text, 'project_bucket_root.v2'::text])), false)))",
+        ("business_flow_content_heads", "flow_snapshot_metadata_binding"):
+            "CHECK ((((snapshot_metadata IS NULL) AND (snapshot_metadata_hash IS NULL) AND (input_hash IS NULL)) OR ((snapshot_metadata IS NOT NULL) AND (jsonb_typeof(snapshot_metadata) = 'object'::text) AND (snapshot_metadata_hash IS NOT NULL) AND (snapshot_metadata_hash ~ '^[0-9a-f]{64}$'::text) AND (input_hash IS NOT NULL) AND (input_hash ~ '^[0-9a-f]{64}$'::text))))",
+    }
+    for (table, name), definition in constraints.items():
+        escaped = definition.replace("'", "''")
+        checks[f"v2.constraint.{name}"] = f"""exists (
+select 1 from pg_constraint c where c.conrelid=to_regclass('public.{table}')
+ and c.conname='{name}' and c.convalidated and c.conislocal and c.coninhcount=0
+ and pg_get_constraintdef(c.oid,false)='{escaped}')"""
+    checks["v2.source_input_version"] = """exists (
+select 1 from pg_attribute a join pg_attrdef d on d.adrelid=a.attrelid and d.adnum=a.attnum
+where a.attrelid=to_regclass('public.source_transactions') and a.attname='fingerprint_input_version'
+ and not a.attisdropped and a.attnotnull and format_type(a.atttypid,a.atttypmod)='uuid'
+ and a.attidentity='' and a.attgenerated='' and pg_get_expr(d.adbin,d.adrelid)='gen_random_uuid()')
+and exists(select 1 from pg_trigger t join pg_proc p on p.oid=t.tgfoid
+ where t.tgrelid=to_regclass('public.source_transactions') and t.tgname='source_fingerprint_input_version'
+ and t.tgenabled='O' and t.tgtype=23 and not t.tgisinternal
+ and p.oid=to_regprocedure('public.advance_source_fingerprint_input_version()') and not p.prosecdef
+ and regexp_replace(p.prosrc,'[[:space:]]','','g')=
+ 'beginnew.fingerprint_input_version:=gen_random_uuid();returnnew;end;')"""
+    for view in ("business_project_financial_snapshot_read", "business_project_financial_current_read"):
+        checks[f"v2.view.{view}"] = f"""exists (
+select 1 from pg_class r where r.oid=to_regclass('public.{view}') and r.relkind='v'
+ and r.reloptions @> array['security_invoker=true']
+ and has_table_privilege('costflow_business',r.oid,'SELECT')
+ and not has_table_privilege('costflow_business',r.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+ and not has_table_privilege('anon',r.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+ and not has_table_privilege('authenticated',r.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+ and not has_any_column_privilege('costflow_business',r.oid,'INSERT,UPDATE,REFERENCES')
+ and not has_any_column_privilege('anon',r.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+ and not has_any_column_privilege('authenticated',r.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+ and not exists(select 1 from aclexplode(r.relacl) a where a.grantee=0))"""
+    return checks
+
+
 _MIGRATION_SCHEMA_TOKENS = {
+    # Intermediate V2 shapes are superseded; shipping readback verifies final 086.
+    **{f"{number:03d}": set() for number in range(61, 86)},
+    "086": set(_v2_schema_checks()),
     "059": set(_candidate_059_schema_checks()),
     "060": set(_leaf_override_schema_checks()),
     "042": {
@@ -3183,7 +3349,12 @@ def _parse_migration_readback(
     schema_lines = [line.strip() for line in schema_stdout.splitlines() if line.strip()]
     if contracts and contracts[0]["version"] in {"045", "059"}:
         if set(schema_lines) != expected_schema_tokens:
-            raise RuntimeError("2.3 migration schema or security readback mismatch")
+            missing = sorted(expected_schema_tokens - set(schema_lines))
+            unexpected = sorted(set(schema_lines) - expected_schema_tokens)
+            raise RuntimeError(
+                "release migration schema or security readback mismatch: "
+                f"missing={missing}; unexpected={unexpected}"
+            )
         return {
             "ordered_versions": [contract["version"] for contract in contracts],
             "migrations": [{key: item[key] for key in ("version", "filename", "raw_sha256", "ledger_sha256")}
@@ -3305,6 +3476,11 @@ def _migration_ledger_readback_sql(contracts: tuple[dict[str, str], ...] | None 
 
 
 def _migration_schema_readback_sql(contracts: tuple[dict[str, str], ...] | None = None) -> str:
+    if contracts is not None and contracts != _migration_contracts():
+        if contracts and contracts[0]["version"] == "059":
+            _candidate_059_migration_sql(contracts)
+        else:
+            _upgrade_migration_sql(contracts)
     if contracts and contracts[0]["version"] == "059":
         _candidate_059_migration_sql(contracts)  # Reject hand-crafted or mixed contracts before readback.
         return "\nunion all\n".join(
@@ -3312,12 +3488,15 @@ def _migration_schema_readback_sql(contracts: tuple[dict[str, str], ...] | None 
             for token, condition in _candidate_059_schema_checks().items()
         ) + "\norder by 1"
     if contracts and contracts[0]["version"] == "045":
+        _upgrade_migration_sql(contracts)  # Reject partial or altered release catalogs.
         tokens = set().union(*(_MIGRATION_SCHEMA_TOKENS[item["version"]] for item in contracts))
         tables = sorted(token.removeprefix("table.") for token in tokens if token.startswith("table."))
-        columns = sorted(token for token in tokens if token.split(".")[0] not in {"table", "schema", "security", "seal", "leaf"})
+        columns = sorted(token for token in tokens if token.split(".")[0] not in {"table", "schema", "security", "seal", "leaf", "v2"})
         table_values = ",".join(f"('{name}')" for name in tables)
         column_values = ",".join(f"('{token.split('.')[0]}','{token.split('.')[1]}')" for token in columns)
         extra_checks = {}
+        if any(item["version"] == "086" for item in contracts):
+            extra_checks.update(_v2_schema_checks())
         if any(item["version"] == "059" for item in contracts):
             extra_checks.update(_candidate_059_schema_checks())
         if any(item["version"] == "060" for item in contracts):
@@ -3795,7 +3974,7 @@ def _deploy_restart_readback(
         run_remote("database:reopen-for-upgrade", _database_sql_command(
             _reopen_upgrade_database_sql(recovery["source_identity"])), timeout=60)
         recovery["stage"] = "upgrading"
-    migration_stage = "migration:apply-045-060" if successor_release else "migration:apply-042-044"
+    migration_stage = "migration:apply-045-086" if successor_release else "migration:apply-042-044"
     if candidate_migration_profile is not None:
         migration_stage = "migration:apply-candidate-059"
     run_remote(
@@ -3881,6 +4060,7 @@ def _deploy_restart_readback(
     services = _parse_deployed_services(
         inspect_stdout, expected_image_id=expected_business_image_id,
         expected_publication_mode=_requested_publication_mode(values),
+        expected_scalar_edit_mode=_requested_scalar_edit_mode(values),
     )
     # A second `compose run` inherits the service's static IP and conflicts
     # with the running API. Verify the new containers first, then execute the
@@ -3935,7 +4115,7 @@ def _deploy_restart_readback(
                 "pass",
                 ("fixed candidate migration 059 verified in one hash-bound transaction"
                  if candidate_migration_profile else
-                 "missing migrations 045 through 060 applied in one hash-bound transaction"
+                 "missing migrations 061 through 086 applied after verified 060 in one hash-bound transaction"
                  if successor_release else "migrations 042 through 044 applied in one hash-bound transaction"),
             ),
             _step(
@@ -4393,7 +4573,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.release_version == release_226_tail.RELEASE_VERSION:
             if args.signed_build_manifest is None or args.post_promotion_canary is None:
                 raise SystemExit(
-                    "2.3.4 MIN_CLIENT_VERSION promotion requires "
+                    "2.4.0 MIN_CLIENT_VERSION promotion requires "
                     "--signed-build-manifest and --post-promotion-canary"
                 )
             successor_floor = _load_product_recovery_floor_chain(
@@ -4577,7 +4757,7 @@ def main(argv: list[str] | None = None) -> int:
                 field="expected current business image",
             )
             if args.signed_build_manifest is None:
-                raise SystemExit("--signed-build-manifest is required for release 2.3.4")
+                raise SystemExit("--signed-build-manifest is required for release 2.4.0")
             product_recovery = _load_product_recovery_signed_build(
                 args.signed_build_manifest
             )

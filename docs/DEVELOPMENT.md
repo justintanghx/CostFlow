@@ -11,7 +11,7 @@
 | **Companion docs** | [`AGENTS.md`](../AGENTS.md), [`STORAGE_LIFECYCLE_RUNBOOK.md`](STORAGE_LIFECYCLE_RUNBOOK.md), [`docs/SYMBOLS.md`](SYMBOLS.md), [`docs/ui_redesign/README.md`](ui_redesign/README.md) |
 | **Regeneration** | `python scripts/gen_docs.py` updates §8 and [`SYMBOLS.md`](SYMBOLS.md) |
 | **Verification** | `python scripts/gen_docs.py --check` (also in `check.ps1`, pre-commit, CI) |
-| **Verified against** | Device-private/migration SQLite `SCHEMA_VERSION=34`; candidate PostgreSQL application migration catalogue through 060; 2.3.4 requires 059 and 060 with deployment qualification separate; production migration and deployment acceptance recorded separately; module counts from §8 autogen block |
+| **Verified against** | Device-private/migration SQLite `SCHEMA_VERSION=34`; 2.4.0 candidate PostgreSQL application migration catalogue through 086, upgrading a verified 060 baseline; production migration and deployment acceptance remain separate; module counts from §8 autogen block |
 Table of contents
 0. [Document metadata](#0-document-metadata)
 0.5. [AI and contributor onboarding](#05-ai-and-contributor-onboarding)
@@ -418,12 +418,13 @@ spent in final locked validation and writes. See
 [`CLOUD_PUBLICATION_CLIENT_BOUNDARY.md`](CLOUD_PUBLICATION_CLIENT_BOUNDARY.md)
 for the compatibility, consistency and deployment boundaries.
 
-The 2.3.4 deployment uses the complete 045–060 migration catalog. It validates
-installed hashes, applies only missing migrations in a transaction with writers
-stopped, then checks the 059 input seals and 060 leaf-override column and object
-constraint, including retained seal permissions and RLS. The legacy
+The 2.4.0 deployment uses the complete 045–086 migration catalog. It requires
+the installed baseline through 060, validates installed hashes, and applies only
+missing migrations in a transaction with writers stopped. Readback checks retained
+059/060 contracts and the final V2 tables, RLS, table and column permissions,
+constraints, indexes, source fingerprint trigger, and financial read views. The legacy
 `financial-input-seals-059` profile remains a fixed qualification helper; current
-release entry points reject it because it omits 060. Production acceptance remains
+release entry points reject it because it omits the V2 migrations. Production acceptance remains
 bound to the signed source/image, backup, maintenance and restart readbacks.
 Returning from deferred mode requires stopping admissions and finishing or
 cancelling materialization jobs. An old database clone cannot replace post-reopen
@@ -506,23 +507,26 @@ splits, contract attribution or financial projections locally.
   PostgreSQL for shared business data. SQLite may contain only allowlisted
   device-private state and is never a shared-business fallback.
 - Entry point: `python CostFlow.py` (thin launcher) or `python -m costflow`.
-The active 2.3.4 candidate release authority is the exact-H retained Gate, the
+The active 2.4.0 candidate release authority is the exact-H retained Gate, the
 certificate-store-only signed local Build manifest, and the independently
 authorized receipts validated by `scripts/release_226_tail.py`. The public
-v2.3.3 tag, versioned assets and captured feed/release evidence are immutable
-release history and cannot be overwritten or relabelled as 2.3.4 evidence. The
+v2.3.4 tag, versioned assets and captured feed/release evidence are immutable
+release history and cannot be overwritten or relabelled as 2.4.0 evidence. The
 live feed may advance only after the new versioned assets pass remote readback.
 The formal successor deployment validates the installed migration ledger and
-applies only missing migrations045–060 in one transaction with every database
-client stopped. Readback covers057 tenant permissions,058 coverage references,059 input seals,
-and060 leaf-override type/default/constraint.
+requires the verified 060 baseline and applies only missing migrations061–086 in
+one transaction with every database client stopped. Readback retains the legacy
+permission and seal checks and verifies the final V2 authority/cache structures.
+Both API and executor receive and read back the same publication and scalar-edit
+modes. Scalar mode defaults to empty; explicit `atomic_v1` requires `deferred_v1`
+and the complete 086 catalogue. Preparing these controls does not enable them in production.
 Before public ingress reopens, recovery can restore the protected database clone.
 After public writes resume, recovery must retain the current database: stop all
-writers, run the hash-bound coverage-array restore SQL in the rollback receipt,
-restore only a verified image/configuration that preserves current leaf overrides
-and financial semantics, rebuild project views, and check readiness before reopening
-ingress. Otherwise use a forward repair. Never replace subsequent edits with the old
-clone. Shared coverage/schema remain available for re-upgrade.
+writers and deploy a qualified compatible forward repair that preserves leaf
+overrides, V2 ledger decisions, manual payment corrections, original payment values,
+content-root protocols and financial semantics. Rebuild and verify project views
+before reopening ingress. The previous 2.3.4 server is not a qualified post-write
+rollback. Never replace subsequent edits with the old clone.
 The 2.2.2 and 2.2.3 plans and their receipts likewise remain historical, not a
 current Gate, action inventory, or future execution authority.
 The `docs/ui_redesign/` documents define its field, PostgreSQL, formula,
@@ -3126,7 +3130,7 @@ Historical migration/sync coverage retained for regression only:
 
 `check.ps1` is the single retained product quality Gate. Development uses
 focused tests and touched-file checks; the complete Gate runs once after the
-2.3.3 candidate version, documentation, and release entry are frozen. It runs
+2.4.0 candidate version, documentation, and release entry are frozen. It runs
 compile/import validation, active pytest lanes, serial Qt/TLS coverage, a
 required disposable-PostgreSQL lane in release qualification, Ruff, generated
 documentation validation, JUnit, and a real exit code. Retired 2.2.2 formal
@@ -3145,14 +3149,14 @@ The GitHub finalizer preflights repository release immutability before any
 remote write. It creates or resumes an exact draft, uploads without clobber,
 checks the complete draft asset set, and only then publishes and verifies the
 immutable release. It never enables the repository setting implicitly.
-For 2.3.3 those later transactions are controlled by
+For 2.4.0 those later transactions are controlled by
 `scripts/release_226_tail.py`: it validates the exact-H signed build, deploy,
-smoke, pre-promotion 2.3.2 feed baseline, post-promotion 2.3.2-to-2.3.3 update
+smoke, pre-promotion 2.3.4 feed baseline, post-promotion 2.3.4-to-2.4.0 update
 canary, and finalization readbacks; defaults promotion to dry-run; requires the
 conditional `scripts/release_226_cos.py` adapter for real COS writes; and
 publishes only explicitly named assets with `releases.win.json` last. It never
 clears business data, recursively uploads a directory, or reuses the immutable
-v2.3.2 tag/versioned assets/captured feed evidence as current proof. Any
+v2.3.4 tag/versioned assets/captured feed evidence as current proof. Any
 non-Build 2.2.3+ invocation of `release.ps1` fails closed and points the operator
 to that independent tail; the frozen 2.2.2 phase implementation remains
 historical compatibility code.
