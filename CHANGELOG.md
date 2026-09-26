@@ -10,6 +10,8 @@ project calculation controls are deferred; existing performance targets remain u
 - Add ledger reconciliation decisions and protected manual payment corrections,
   preserving accurate amounts, permissions, OCC and authoritative publication.
 - Retain the completed metric/filter, interaction and visible recovery improvements.
+- Keep ledger previews valid through unrelated foreign-project code edits while
+  retaining local revision and matching-content validation.
 - Detect Ramp form types from their actual headers at import. Reject ambiguous or
   invalid files and retain the server's scope and content validation.
 - Treat a valid Lark Request No. as one parent process, select a complete source

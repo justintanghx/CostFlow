@@ -220,7 +220,10 @@ def test_foreign_code_edit_preserves_ledger_preview_through_worker_windows(postg
                     assert (binding["output_revision"] > binding["flow_output_revision"]) == (stage == "flow_only")
                 after = await client.post("/financial-ledgers/preview", headers=headers, json=request)
                 assert after.status_code == 200, after.text
-                assert after.json()["preview_hash"] == before["preview_hash"]
+                assert after.json()["preview_hash"] == before["preview_hash"], {
+                    key: (before.get(key), after.json().get(key))
+                    for key in before if before.get(key) != after.json().get(key)
+                }
                 assert after.json()["aliases"] == before["aliases"]
                 key = uuid.uuid4().hex
                 saved = await client.post("/financial-ledgers/commit", headers={**headers, "Idempotency-Key": key}, json={

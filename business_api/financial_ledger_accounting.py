@@ -737,9 +737,12 @@ def _prepare_accounting(request, context, incoming):
                      if row["recognized_project_id"] == request["project_id"]}
     # Vendor output_revision is advanced for every record by copy-forward.
     # The rows instead carry the actual published identity and leaf binding;
-    # external code-only binding advances do not change matching semantics.
+    # External code-only edits also advance the manual row revision without
+    # changing matching. Bind foreign rows to their published matching facts;
+    # retain local OCC revisions because accounting may write those records.
     authority_rows = [row if (row["source_key"], row["record_key"]) in local_records else
-                      {key: value for key, value in row.items() if key not in {"output_revision", "vendor_revision"}}
+                      {key: value for key, value in row.items()
+                       if key not in {"output_revision", "vendor_revision", "manual_revision"}}
                       for row in rows]
     context = {**context, "groups": groups, "aliases": aliases, "index": index,
                "flow_hash": ledger_group_content_hash(groups),
