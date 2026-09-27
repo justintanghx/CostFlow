@@ -45,7 +45,8 @@ TEST_COMPOSE_CHAIN = [
     "/srv/costflow-224-efd4a659/server-e4c0fc00.override.yml",
     "/srv/costflow-224-9c638341/server-9c638341.override.yml",
     "/srv/costflow-224-52787d37/server-52787d37.override.yml",
-    "/srv/costflow-224-52787d37/server-login-proxy-hotfix.override.yml",
+    # The released 2.3.4 image-only override is a genuine JSON Compose file.
+    "/srv/costflow-234-c2f889cb/business-image-only.override.json",
 ]
 TEST_DEPLOYED_CHAIN = [*TEST_COMPOSE_CHAIN, "/srv/supabase/docker/.costflow-rollback/current/candidate.override.yml"]
 BACKUP_TARGET = "9" * 64
@@ -61,6 +62,48 @@ SUCCESSOR_DESTINATION = {
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("privileged_ok", [True, False])
+def test_protected_compose_read_keeps_validation_on_privilege_fallback(privileged_ok):
+    path = "/srv/old release/compose.json"
+    calls = []
+
+    def run_ssh(values, command, **kwargs):
+        calls.append(command)
+        if len(calls) == 1 or not privileged_ok:
+            return subprocess.CompletedProcess([], 1, "", "Permission denied")
+        return subprocess.CompletedProcess([], 0, f"42\n{'a' * 64}  {path}\n", "")
+
+    if privileged_ok:
+        assert deploy._read_compose_descriptor({}, path, run_ssh=run_ssh) == {
+            "path": path, "bytes": 42, "sha256": "a" * 64,
+        }
+    else:
+        with pytest.raises(RuntimeError, match="readback is incomplete"):
+            deploy._read_compose_descriptor({}, path, run_ssh=run_ssh)
+    # Privilege changes only who reads; the regular-file/non-symlink/hash checks
+    # are the exact original command, including quoted paths containing spaces.
+    assert shlex.split(calls[1]) == ["sudo", "-n", "sh", "-c", calls[0]]
+
+
+@pytest.mark.parametrize("privileged_ok", [True, False])
+def test_protected_backup_copy_fails_closed_if_elevated_read_fails(monkeypatch, privileged_ok):
+    calls = []
+
+    def run_ssh(values, command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(
+            [], 0 if len(calls) == 2 and privileged_ok else 1, "", "Permission denied",
+        )
+
+    monkeypatch.setattr(deploy, "_ssh", run_ssh)
+    if privileged_ok:
+        deploy._copy_remote_file({}, "/srv/root-only/config", "/srv/operator/backup")
+    else:
+        with pytest.raises(RuntimeError, match="Permission denied"):
+            deploy._copy_remote_file({}, "/srv/root-only/config", "/srv/operator/backup")
+    assert len(calls) == 2
 
 
 def _successor_binding(tmp_path: Path) -> dict[str, str]:

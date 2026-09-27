@@ -1,7 +1,8 @@
 # CostFlow 2.4.0 release status
 
-Updated 2026-09-27 10:17 UTC. **Signed local assets are ready; production release
-awaits the reviewed zero-fee storage transition, fresh capacity preflight and final delivery qualifications.** No 2.4.0 production migration, deployment,
+Updated 2026-09-27 14:14 UTC. **Signed local assets are ready; the approved zero-fee
+backup transition and five-file cleanup are complete. Production release still
+awaits fresh capacity/image preflight and final delivery qualifications.** No 2.4.0 production migration, deployment,
 asset upload, feed promotion, version-floor change, main update or tag/release
 creation has occurred. The user authorized packaging and release, then requested
 that remaining V2 work be completed before publication. Further P1–P5 performance
@@ -51,7 +52,7 @@ the local Docker manifest-list identity is
 The eventual loaded production image must be read back, not inferred from the
 manifest-list ID. No image was loaded or built on production.
 
-## Actual production blockers
+## Initial production blockers (historical capture; current transition below)
 
 Read-only capture at 05:44 UTC found 12965244928 bytes free (about 12.07 GiB),
 68% root usage, and 5219314420 bytes in the backup directory (about 4.86 GiB).
@@ -64,8 +65,8 @@ exception was explicitly limited to that image-only release and is not reused.
 Production remains on source `c2f889cb`, migration 060, with 34411 source rows,
 4193678127 database bytes and zero queued/leased/running compute jobs at the
 read-only capture. V2 requires migration 086 and a verified recovery path; merely
-replacing the desktop or server image is insufficient. Current application images,
-backups, configuration, database and user files were not modified.
+replacing the desktop or server image is insufficient. At that initial capture,
+application images, backups, configuration, database and user files were unchanged.
 
 The existing 05:00 UTC production dump is 1726593002 bytes. Its archive header was
 read successfully, but the slow local transfer was interrupted at 222920704 bytes
@@ -256,10 +257,13 @@ build. An initial probe named a nonexistent executor module; the corrected probe
 used the actual Compose entrypoints and passed. Neither required product changes
 or rebuilding signed bytes.
 
-## Concrete zero-fee storage transition (prepared, not applied)
+## Concrete zero-fee storage transition (approved and applied, 2026-09-27)
 
-The user forbids expansion or increased fees. No purchase, production write or
-cleanup has occurred. The existing 40 GiB instance, backup schedules and numerical
+The user forbids expansion or increased fees and approved this literal transition.
+Both backup scripts are installed with exact original rollback copies; the five
+files below were retired only after their identity/recovery checks passed. No
+purchase, business-data change or service deployment occurred. The existing
+40 GiB instance, backup schedules and numerical
 deploy gates remain the boundary. The previous expansion proposal is superseded.
 
 Two existing backup producers can retain the same content and schedules using
@@ -300,8 +304,9 @@ business/history rows, prune Docker, or retire current/rollback images.
 
 ### Literal conditional cleanup manifest
 
-These five files are proposed for explicit review; none has been deleted. Each
-requires fresh literal path/type/size/SHA verification. No directory is removed.
+These five files were explicitly approved and retired at 2026-09-27 13:21 UTC.
+Every literal path/type/size/SHA was freshly verified before deletion. The
+retirement recovered 3797924775 bytes; no directory or loaded image was removed.
 
 | File | SHA-256 | Required condition before retiring this file |
 |---|---|---|
@@ -347,3 +352,142 @@ existing release root's `rehearsal/` and `storage-policy/`. Product sources and
 signed assets remain unchanged; no generated product documentation update is
 needed for these operational-tool changes. Production deployment, formal auth,
 signed update/canary, feed/floor/main/tag/release readback remain pending.
+
+### Additional installed-image preflight (review required)
+
+The fresh Docker inventory also contains four historical images outside the
+current/one-rollback sets. They were NOT in the approved five-file manifest and
+remain installed. All running and stopped containers were checked; none references
+these four IDs. The retained deployment gate requires an exact installed-image
+inventory, so these cannot be omitted from evidence or relabeled as current.
+
+| Proposed image retirement | Exact image ID |
+|---|---|
+| `costflow-business-api:perf-4368969c-20260909` | `sha256:6a62b3259d8e638da642e1da48a1a45a413fb97266a08c90f6be7bd8d6b82adf` |
+| `costflow-business-api:perf-95d623fb-20260909` | `sha256:723005c4c2cf527bb79c4bad5c960ac2107206b73979b334d70c6a33b69176d0` |
+| `costflow-admin-api:224-final-52787d37` | `sha256:4cc3fb204163194b9c8466bc458b44b2e35f91d996fa02ffacebb3be55c3e0f1` |
+| `costflow-admin-api:224-final-9c638341` | `sha256:9dccc0f3774f2559a36b0a4d9627e19e60cb12fc3ef77b8f9a313bffce3ce85b` |
+
+If approved, recheck exact IDs/tags and all container references, then use
+individual non-force `docker image rm` operations. No prune, filesystem deletion,
+container/volume removal or current/rollback image removal is proposed. Preserve
+business current `7f16ee611f8c`, rollback `8d2fce079486`; Admin current `86a477d88771`,
+rollback `1da76e255496`; AI current `bd30c9a1f7e0`, rollback `ff1fa8fe191d`; and all
+five infrastructure images. Shared layers mean the displayed virtual image sizes
+are not a promise of reclaimed disk space. This proposal introduces no fees.
+
+### Applied transition readback
+
+Both approved script hashes above are installed. Exact original files remain at
+`/opt/costflow/backup.sh.pre-240-20260927` and
+`/home/ubuntu/cf-backup.sh.pre-240-20260927`, with original ownership/modes retained.
+The native 21:00 hourly run produced a complete 200896855-byte `.dump.zst`.
+Hourly cron, daily 03:00 cluster export and 01:30 OneDrive copy remain unchanged;
+the existing offsite script copies instead of synchronizing deletions, retaining
+hourly points for 30 days and daily points for 180 days.
+
+Two transition artifacts passed server checksum/decode checks and complete
+OneDrive download plus SHA-256 readback:
+
+| Existing offsite daily destination filename | Bytes | SHA-256 |
+|---|---:|---|
+| `costflow-20260927-release240-205200.dump.zst` | 200896853 | `f53880eb8102f7cde2744e77bde43e81e37841743236f0df5941ea9777f6a82d` |
+| `costflow-20260927-030001.sql.zst` | 199700065 | `641349ec49dce42496a38f364deb75a48cef25ffcad69f1845830fccdc2a287f` |
+
+The original midnight recovery point remains in OneDrive with the same object
+identity/hash metadata; its full retained local archive was freshly rehashed to
+`a1270f48b946d45ffd5a0030fe7c9d0b513f3a512466865c53356c65f59b8c10`.
+The cluster conversion retains the original SQL content and original file age.
+Slow server readback streams were stopped by exact task process identity; their
+timeout/partial-hash receipts remain FAILED. Existing bounded range-download
+verification completed both full files; interrupted transfer ranges and first
+failure records remain available. A partial hash is never accepted as readback.
+
+Immediately after cleanup, root available space was 17898065920 bytes (16.669 GiB)
+and `/opt/costflow/backups` used 2167922199 bytes. The 6 GiB deployment reserve would
+leave only 10.669 GiB, so that observation does NOT pass the 12 GiB projected floor.
+The uncompressed 20:00 hourly archive remains until normal rotation; no early
+hourly deletion, lowered reserve or capacity exception is authorized.
+
+At 14:13:55 UTC, after the normal 22:00 local hourly rotation, available space was
+19405422592 bytes (18.073 GiB), projected after the unchanged 6 GiB reserve
+12962971648 bytes (12.073 GiB), backup directory 642226051 bytes (0.598 GiB),
+and the retained gate's calculated usage 54%. Both remaining hourly `.dump.zst`
+files passed complete compression checksum verification. These capacity fields
+pass, with only about 75 MiB above the projected floor; they must be captured
+again immediately before deployment. This is not a complete deploy-gate pass:
+the four extra installed images still await the separately requested retirement
+approval, and other fresh preflight components remain mandatory.
+Evidence: external `storage-policy/post-2200-rotation-readback.json`. Its command
+parser correctly recognizes `rclone --config ... copy`; the earlier
+`unchanged-offsite-schedule.json` parser incorrectly reported `uses_copy:false`
+because it expected `copy` immediately after `rclone`. The script itself was
+unchanged, and its SHA remains `3af85ba4f7821de4967ffb20970d1338c33491fe7ac5c0019165bf40935aac75`.
+
+### Shipping installation input diagnosis
+
+The canary version named 2.3.4 while its Setup/Full constants still bound 2.3.3.
+Operational tooling now binds actual published 2.3.4 bytes: Setup 187505296 bytes,
+SHA `b888249d776b3d12276f47b5a465043377d918380c5f3832cec222b923ea750e`, and Full
+183035399 bytes, SHA `227e0f40bb3cf07b73b8926f4f9fdefd1d9114c95923fb042ff0e6a274fbe97c`.
+Actual Setup download, Authenticode and metadata were checked, not only mocked tests.
+
+The default public CA file has root thumbprint `39FF2D05329E5FDAD1FBA342AE75715DE63B4058`;
+the published Setup/application signer instead chains to the retained public root
+`87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4`. Both prior failed isolated runs remain.
+A network-enabled control did not resolve the wrong trust input; that exploratory
+network option was removed, retaining the original offline baseline rehearsal.
+
+Two genuine Setup installations independently produced updater SHA
+`df8295eebecffb908fa867740473e9d23de8d3c3975b00111fd1e0c94c63c9be`
+(3874440 bytes, Authenticode Valid, signer `91BBE2E6D18AB05DBF80BC02DDE18C358D58E896`).
+The user's existing updater is a different signed binary, SHA `c4e5ad038e362adc9fb1550bca06165581e9037d473862e6f4e8ee9a382a2c6c`.
+It was read/copied only, never changed. The genuine installer output is retained
+as a hash-bound witness for the independent clean baseline verification. The
+installer still creates its own updater; no binary/package is copied into an
+installation, and updater hash/signature/version assertions remain mandatory.
+These are release-harness inputs and diagnostics, not rebuilt product assets.
+
+At 13:46:21 UTC a new, independent offline Windows Sandbox installation passed
+the unchanged baseline terminal using the genuine updater reference and matching
+public CA. Setup exited 0; installed version is 2.3.4; seeded package, application,
+native updater, source-after hashes and signatures all match. The application
+SHA is `c1af54d77f7a696e5c5bce64be6436a3f1cb52c9730ff67847cec223b0950844`.
+The sandbox processes terminated and the user's installation was untouched.
+This proves the real baseline installation, not 2.4.0 GUI/login/update acceptance.
+Retained canary focused checks: 56 passed; Ruff passed. The original full product
+Gate remains bound to the frozen product, and is not claimed to cover these later
+operational-tool changes. No product/generated-symbol documentation change is needed.
+
+### Existing Compose chain and real background completion
+
+The current three managed services share 17 ordered Compose files. The final
+2.3.4 override is JSON, and six historical paths require privileged reads. The
+deployment tool now accepts the genuine JSON format and uses non-interactive
+privileged reads when necessary, keeping the regular-file, non-symlink, size,
+hash and complete-chain checks. Backup destinations retain the operator shell's
+private creation mode; generated configuration rollback uses elevated writes
+with mandatory before/after hashes. No old configuration ownership or mode was
+changed. The live full-chain hashes and native Docker Compose parsing passed
+read-only (`storage-policy/deploy-configuration-readonly-plan.json`).
+
+A local Linux fixture exercised actual permission denial, protected source
+read/copy, the generated restore command, rejection of a tampered backup, and
+rejection of missing files/symlinks. Initial operations ran as `nobody` and the
+privileged branch under the existing WSL root; this does not claim a local sudo
+policy identical to production. Production's existing `sudo -n` read path was
+verified separately. Focused deployment checks: 61 passed, 156 deselected; Ruff
+passed. Evidence: `rehearsal/protected-config-permission-result.json`.
+
+The frozen prebuilt image also completed the natural bootstrap chain against
+the isolated restored 34411-source-row database: fingerprinting, split rebuild,
+vendor resolution, supplier rollups and project rollups all reached persisted
+`succeeded` status. The final bounded observation took 516 seconds for the
+remaining work; it is not the total bootstrap duration, because earlier probes
+had completed fingerprinting and split rebuilding. The earlier short probes
+remain failed/incomplete records. The native executor exited 0 and the owned
+database container was stopped. No manual queue/version advance was used.
+Retention's real apply loop had independently completed a zero-deletion cycle.
+Evidence: `rehearsal/prebuilt-bootstrap-completion-result.json` and the earlier
+queue/process receipts. These prove nonproduction process/background execution,
+not production performance, IdP, GUI or update-canary acceptance.

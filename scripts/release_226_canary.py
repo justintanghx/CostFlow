@@ -46,10 +46,10 @@ APPLY_CONFIRMATION = f"RUN COSTFLOW {PREVIOUS_VERSION} TO {RELEASE_VERSION} WIND
 DEFAULT_SANDBOX_EXE = Path(r"C:\Windows\System32\WindowsSandbox.exe")
 DEFAULT_CA_CERTIFICATE = Path(r"C:\CostFlowSigningCerts\costflow_ca.cer")
 BASELINE_SETUP_NAME = f"CostFlow-win-Setup-{PREVIOUS_VERSION}.exe"
-BASELINE_SETUP_BYTES = 183634120
-BASELINE_SETUP_SHA256 = "74d8620382fb11ffb37648cb412f89f5ba18615402ac24e65568c50dcb580b32"
-BASELINE_FULL_BYTES = 179164217
-BASELINE_FULL_SHA256 = "c66b5865a10a19dd2fe7e357dd93e7c85240333c0a59be8cee723ca894983585"
+BASELINE_SETUP_BYTES = 187505296
+BASELINE_SETUP_SHA256 = "b888249d776b3d12276f47b5a465043377d918380c5f3832cec222b923ea750e"
+BASELINE_FULL_BYTES = 183035399
+BASELINE_FULL_SHA256 = "227e0f40bb3cf07b73b8926f4f9fdefd1d9114c95923fb042ff0e6a274fbe97c"
 _HEX40 = re.compile(r"[0-9a-f]{40}")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _SAFE_PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.nupkg", re.IGNORECASE)
@@ -456,6 +456,7 @@ try {
   if ($updaterSignature.Status -ne 'Valid') { throw 'updater Authenticode invalid' }
   $setupSignature = Get-AuthenticodeSignature -LiteralPath $baselineSetup
   $canaryObservations.baseline_setup_signature = [string]$setupSignature.Status
+  $canaryObservations.baseline_setup_signature_message = [string]$setupSignature.StatusMessage
   $canaryObservations.baseline_setup_signer = [string]$setupSignature.SignerCertificate.Thumbprint
   if ($setupSignature.Status -ne 'Valid') { throw 'baseline Setup Authenticode invalid' }
   $clientLogRoot = Join-Path $env:APPDATA 'CostFlow'
@@ -485,6 +486,10 @@ try {
   if ($baselineVersion -ne [string]$canaryInput.previous_release_version) { throw 'baseline version mismatch' }
   $failedStep = 'baseline_updater_hash'
   $installedUpdater = Join-Path $installRoot 'Update.exe'
+  $installedUpdaterSignature = Get-AuthenticodeSignature -LiteralPath $installedUpdater
+  $canaryObservations.baseline_updater_signature = [string]$installedUpdaterSignature.Status
+  if ($installedUpdaterSignature.Status -ne 'Valid') { throw 'installed baseline updater Authenticode invalid' }
+  $canaryObservations.baseline_native_updater = Save-ClientLog $installedUpdater 'baseline.native-updater.exe'
   Assert-Hash $installedUpdater $canaryInput.updater.sha256 'installed updater'
   $failedStep = 'baseline_package_hash'
   $seededBaseline = Join-Path $packageDir 'CostFlow-2.3.4-full.nupkg'

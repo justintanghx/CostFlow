@@ -636,6 +636,13 @@ def _read_remote_text(values: dict[str, str], remote_path: str) -> str:
 def _copy_remote_file(values: dict[str, str], source: str, dest: str) -> None:
     completed = _ssh(values, f"cp {shlex.quote(source)} {shlex.quote(dest)}")
     if completed.returncode != 0:
+        # Historical release directories can be root-only. Keep the new backup
+        # private and owned by the SSH operator; elevate only the source read.
+        completed = _ssh(
+            values,
+            f"umask 077; sudo -n cat -- {shlex.quote(source)} > {shlex.quote(dest)}",
+        )
+    if completed.returncode != 0:
         raise RuntimeError(
             (completed.stderr or completed.stdout or "").strip() or f"cannot copy {source}"
         )
@@ -1592,7 +1599,7 @@ def _compose_paths(paths: list[str]) -> list[str]:
         if (
             not parsed.is_absolute() or str(parsed) != path or ".." in parsed.parts
             or "\\" in path or any(ord(char) < 32 for char in path)
-            or parsed.suffix not in {".yml", ".yaml"}
+            or parsed.suffix not in {".yml", ".yaml", ".json"}
         ):
             raise RuntimeError("compose config chain contains an unsafe absolute path")
     return paths
@@ -1616,6 +1623,10 @@ def _read_compose_descriptor(
         f"stat -c '%s' -- {quoted} && sha256sum -- {quoted}"
     )
     result = (run_ssh or _ssh)(values, command, timeout=120)
+    if result.returncode != 0:
+        result = (run_ssh or _ssh)(
+            values, "sudo -n sh -c " + shlex.quote(command), timeout=120
+        )
     lines = result.stdout.strip().splitlines()
     if result.returncode != 0 or len(lines) != 2 or not lines[0].isdigit() or int(lines[0]) <= 0:
         raise RuntimeError("compose config file readback is incomplete")
@@ -2179,7 +2190,9 @@ def _rollback_payload(
         if len(restores) == 1:
             payload["commands"].pop("restore_remote_shell")
         else:
-            payload["commands"]["restore_remote_shell"] = "; ".join(restores)
+            payload["commands"]["restore_remote_shell"] = (
+                "sudo -n sh -c " + shlex.quote("; ".join(restores))
+            )
         original_plan = dict(plan, compose_chain=preserved.get("compose_chain", plan.get("compose_chain", [])))
         old_compose = _compose_command(original_plan)
         prefix = f"cd {shlex.quote(server_dir)} && "
