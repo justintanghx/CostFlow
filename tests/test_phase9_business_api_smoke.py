@@ -283,6 +283,10 @@ def test_build_smoke_report_covers_public_security_and_credentialed_checks(monke
     login_order: list[str] = []
 
     def fake_request(method: str, url: str, **kwargs):
+        if url.endswith("/auth/v1/health"):
+            assert kwargs["headers"] == {"apikey": "public-anon-fixture"}
+        else:
+            assert "apikey" not in (kwargs.get("headers") or {})
         if method == "POST" and url.endswith("/auth/login"):
             login_order.append(str(kwargs["json_body"]["username"]))
         queue = responses[(method, url)]
@@ -293,6 +297,7 @@ def test_build_smoke_report_covers_public_security_and_credentialed_checks(monke
     report = mod.build_smoke_report(
         base_url="https://srv/business-api",
         target="staging",
+        auth_anon_key="public-anon-fixture",
         admin_username="admin",
         admin_password="admin-pass",
         editor_username="editor",
@@ -303,6 +308,7 @@ def test_build_smoke_report_covers_public_security_and_credentialed_checks(monke
     )
 
     assert report.ready is True
+    assert "public-anon-fixture" not in json.dumps(report.to_dict())
     assert report.blocking_failures == ()
     names = {check.name: check for check in report.checks}
     assert names["public:health"].status == "pass"

@@ -586,3 +586,20 @@ No other image or filesystem deletion is proposed.
 The complete deployment-tool module subsequently passed **221 tests** on the
 final transport/permission corrections. This is operational-tool qualification,
 not a replacement or repeat of the frozen full product Gate.
+
+
+Recovery readback found one additional smoke-input mismatch: the existing
+Supabase Auth gateway requires the application's public anon API key for its
+health route. Without it the gateway correctly returns 401; with the existing
+configured anon key the actual route returned 200. The smoke tool now supplies
+that key only to the Auth health request and never records it in receipts.
+It still requires 200 and changes no production gateway/authentication policy.
+All 15 smoke-tool tests and Ruff passed, including key scoping and non-disclosure.
+
+The four restored public entry health checks passed. The first additional
+credentialed recovery probe ran its synthetic lockout check but its temporary
+wrapper failed to serialize the dataclass result; that missing report is not a
+pass. The next captured probe retained the resulting 429 failures and skipped
+credentialed paths as FAILED. Read-only server state confirmed the expected
+username/IP lock expires at 15:36:38 UTC. No lock rows were cleared, expiry moved,
+credentialed assertion skipped for acceptance, or security rule relaxed.

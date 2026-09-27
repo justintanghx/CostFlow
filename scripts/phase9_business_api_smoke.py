@@ -326,6 +326,7 @@ def build_smoke_report(
     client_version: str,
     invalid_login_limit: int,
     public_origin: str = "",
+    auth_anon_key: str = "",
     system_public_ca: bool = True,
     hostname_verified: bool = True,
     ssl_context: ssl.SSLContext | None = None,
@@ -337,7 +338,10 @@ def build_smoke_report(
     public_results: dict[str, HttpResult] = {}
     observed_at = _utc_now().isoformat()
     for entry_name, url in public_urls.items():
-        result = _request("GET", url, ssl_context=ssl_context)
+        # The existing Supabase gateway requires the application's public anon
+        # key even for Auth health. Do not change gateway policy or accept 401.
+        headers = {"apikey": auth_anon_key} if entry_name == "supabase_auth" and auth_anon_key else None
+        result = _request("GET", url, headers=headers, ssl_context=ssl_context)
         public_results[entry_name] = result
         checks.append(
             _check(
@@ -1044,6 +1048,7 @@ def main(argv: list[str] | None = None) -> int:
     report = build_smoke_report(
         base_url=base_url,
         public_origin=args.public_origin,
+        auth_anon_key=str(env_values.get("PHASE9_SUPABASE_ANON_KEY") or "").strip(),
         target=args.target,
         admin_username=admin_username,
         admin_password=admin_password,
