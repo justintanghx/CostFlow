@@ -491,3 +491,31 @@ Retention's real apply loop had independently completed a zero-deletion cycle.
 Evidence: `rehearsal/prebuilt-bootstrap-completion-result.json` and the earlier
 queue/process receipts. These prove nonproduction process/background execution,
 not production performance, IdP, GUI or update-canary acceptance.
+
+
+### 14:48 UTC continuation: approved images and first apply refusal
+
+The user explicitly directed continuation after the four-image approval hold.
+All four previously listed IDs/tags and every running/stopped container reference
+were rechecked, then removed individually without force. Every other installed
+image, container, volume and directory was preserved; actual freed space was
+77398016 bytes. The frozen image was streamed directly into Docker without
+retaining another server archive; loaded tag and source labels were verified.
+
+The complete pre-load capacity/backup/image gate passed. The fixed total 6 GiB
+budget includes image preparation: 245182464 bytes had already been consumed
+when the remaining deployment reserve was calculated as 6197268480 bytes.
+This accounts for completed work once; it does not reduce the total budget.
+Seven prewrite backup components and the actual provider firewall API readback
+passed; the formal current COS feed and its complete baseline package were read.
+
+The first apply stopped before configuration writes, service maintenance or
+migration because the existing rollback parent is root-owned 0755. The tool now
+creates only a missing run-specific child using existing sudo authority, mode
+0700 and the SSH operator's UID/GID; it does not change the existing parent.
+A real Linux rehearsal also exposed the old shell AND-list allowing an early
+absence-check failure to continue. Every protected-file test is now a separate
+fail-fast command. The generated command's replay is rejected and the existing
+archive remains byte-identical; an enduring real-shell regression covers it.
+The failed attempt and local rehearsal remain under the external deployment and
+rehearsal evidence directories. No product assets were rebuilt or re-signed.

@@ -106,6 +106,27 @@ def test_protected_backup_copy_fails_closed_if_elevated_read_fails(monkeypatch, 
     assert len(calls) == 2
 
 
+def test_rollback_archive_refuses_existing_first_backup_in_real_shell(tmp_path, monkeypatch):
+    (tmp_path / "business_api").mkdir()
+    (tmp_path / "business_api" / "source.py").write_text("retained source")
+    stamp = datetime(2026, 9, 27, 15, 0, tzinfo=UTC)
+    backup = tmp_path / ".costflow-rollback" / "business-api-20260927T150000Z"
+    backup.mkdir(parents=True)
+    archive = backup / "business_api.before.tar.gz"
+    archive.write_bytes(b"existing recovery point must survive")
+    root = tmp_path.as_posix()
+    if sys.platform == "win32" and not os.environ.get("COSTFLOW_TEST_BASH"):
+        root = "/mnt/" + root[0].lower() + root[2:]
+
+    def run_ssh(values, command, **kwargs):
+        return subprocess.run(_real_bash_command("-c", command), capture_output=True, text=True)
+
+    monkeypatch.setattr(deploy, "_ssh", run_ssh)
+    with pytest.raises(RuntimeError):
+        deploy._preserve_remote_rollback_bundle({}, {"server_dir": root}, generated_at=stamp)
+    assert archive.read_bytes() == b"existing recovery point must survive"
+
+
 def _successor_binding(tmp_path: Path) -> dict[str, str]:
     archive = tmp_path / "CostFlow-2.4.0-source.zip"
     if not archive.exists():

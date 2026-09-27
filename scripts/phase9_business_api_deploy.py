@@ -1959,10 +1959,13 @@ def _preserve_remote_rollback_bundle(
     protected_paths.extend(
         f"{root}/compose-{index}.before" for index in range(1, len(plan.get("compose_chain", [])))
     )
-    ensure_absent = " && ".join(f"test ! -e {shlex.quote(path)}" for path in protected_paths)
+    ensure_absent = "; ".join(f"test ! -e {shlex.quote(path)}" for path in protected_paths)
     archive_command = (
         "set -eu; umask 077; "
-        f"mkdir -p {shlex.quote(root)}; {ensure_absent}; "
+        f"if ! mkdir -p {shlex.quote(root)}; then "
+        f"test ! -e {shlex.quote(root)}; test ! -L {shlex.quote(root)}; "
+        "sudo -n install -d -m 700 -o \"$(id -u)\" -g \"$(id -g)\" -- "
+        f"{shlex.quote(root)}; fi; {ensure_absent}; "
         f"test -d {shlex.quote(f'{server_dir}/business_api')}; "
         f"tar -C {shlex.quote(server_dir)} -czf {shlex.quote(source_archive)} "
         "business_api; "
