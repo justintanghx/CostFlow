@@ -662,9 +662,12 @@ try {
   $selfStdout = Join-Path $evidenceRoot 'self-test.stdout.txt'
   $selfStderr = Join-Path $evidenceRoot 'self-test.stderr.txt'
   $self = Start-Process -FilePath $appExe -ArgumentList @('--self-test',$selfReceipt) -PassThru -RedirectStandardOutput $selfStdout -RedirectStandardError $selfStderr
+  $selfHandle = $self.Handle
   if (-not $self.WaitForExit(180000)) { Stop-Process -Id $self.Id -Force -ErrorAction SilentlyContinue; throw 'self-test timeout' }
   $selfText = ((Get-Content -LiteralPath $selfReceipt -Raw -ErrorAction SilentlyContinue) + "`n" + (Get-Content -LiteralPath $selfStdout -Raw -ErrorAction SilentlyContinue) + "`n" + (Get-Content -LiteralPath $selfStderr -Raw -ErrorAction SilentlyContinue))
-  if ($self.ExitCode -ne 0 -or $selfText -notmatch 'SELFTEST_OK') { throw 'self-test failed' }
+  $selfExitCode = $self.ExitCode
+  $canaryObservations.self_test_exit_code = $selfExitCode
+  if ($null -eq $selfExitCode -or $selfExitCode -ne 0 -or $selfText -notmatch 'SELFTEST_OK') { throw 'self-test failed' }
 
   $failedStep = 'second_launch_activation'
   if (-not [CostFlowCanaryWindowProbe]::Minimize($mainHwnd)) { throw 'first GUI did not minimize' }
@@ -677,8 +680,11 @@ try {
   }
   $canaryObservations.second_launch_precondition = [ordered]@{main_window_minimized=$true; foreground_is_not_main=$true}
   $second = Start-Process -FilePath $appExe -PassThru
+  $secondHandle = $second.Handle
   $secondExited = $second.WaitForExit(20000)
-  if (-not $secondExited -or $second.ExitCode -ne 0) { throw 'second launch did not exit cleanly' }
+  $secondExitCode = $second.ExitCode
+  $canaryObservations.second_launch_exit_code = $secondExitCode
+  if (-not $secondExited -or $null -eq $secondExitCode -or $secondExitCode -ne 0) { throw 'second launch did not exit cleanly' }
   $activationDeadline = [DateTime]::UtcNow.AddSeconds(10)
   $secondLaunchOk = $false
   while ([DateTime]::UtcNow -lt $activationDeadline -and -not $secondLaunchOk) {
@@ -1167,7 +1173,10 @@ def _validate_shipping_update(
         if any(message.startswith((*fallback_markers, "vp_download direct full asset")) for message in messages[start:]):
             raise CanaryError("shipping client delta witness contains a fallback")
         require_after(f"vp_download delta got {delta['name']}; patch base={PREVIOUS_VERSION} → reconstruct full")
-        require_after(f"vp_download DONE (delta→recon full) {reconstructed_name} size={applied['bytes']} base={PREVIOUS_VERSION}")
+        done = f"vp_download DONE (verified delta→full) {reconstructed_name} size={applied['bytes']} base={PREVIOUS_VERSION}"
+        if done not in messages[cursor + 1:]:
+            done = f"vp_download DONE (delta→recon full) {reconstructed_name} size={applied['bytes']} base={PREVIOUS_VERSION}"
+        require_after(done)
         expected_download = delta
     elif applied.get("name") == full["name"]:
         route = "full_fallback"
@@ -1183,14 +1192,32 @@ def _validate_shipping_update(
     else:
         raise CanaryError("shipping client applied package name is outside the update chain")
     install_modes = [mode for mode in ("manual", "forced") if f"on_finished installing_shown ({mode})" in messages[cursor + 1:]]
-    if len(install_modes) != 1:
+    login_entry = not any(message.startswith("on_finished ") for message in messages[start:])
+    if not login_entry and len(install_modes) != 1:
         raise CanaryError("shipping client update did not reach one GUI install callback")
-    mode = install_modes[0]
-    require_after(f"on_finished installing_shown ({mode})")
-    require_after(f"on_finished sync_done ({mode})")
+    mode = "login" if login_entry else install_modes[0]
+    if not login_entry:
+        require_after(f"on_finished installing_shown ({mode})")
+        require_after(f"on_finished sync_done ({mode})")
     require_after(f"vp_spawn_apply Popen waitPid={baseline_pid} silent=False norestart=False elevated=False pkg={applied['name']}")
-    require_after(f"on_finished apply_spawned ({mode})")
-    require_after(f"on_finished os_exit ({mode})")
+    if login_entry:
+        # The signed login panel has no main-window on_finished log callbacks.
+        # Require independent native updater completion/restart evidence instead,
+        # bound to the apply PID already observed as the old GUI's child.
+        native = Path(logs["velopack_log"]["path"]).read_text(encoding="utf-8-sig")
+        native_rows = [line for line in native.splitlines() if line.startswith(f"[update:{apply_pid}] ")]
+        native_cursor = -1
+        for marker in (f"Package version {RELEASE_VERSION} applied successfully.",
+                       "Setting environment variable: VELOPACK_RESTART=true", "About to launch:"):
+            native_cursor = next((i for i in range(native_cursor + 1, len(native_rows))
+                                  if marker in native_rows[i]), -1)
+            if native_cursor < 0:
+                raise CanaryError("shipping client login update lacks native completion/restart evidence")
+        if "CostFlow.exe" not in native_rows[native_cursor] or "--veloapp-" in native_rows[native_cursor]:
+            raise CanaryError("shipping client login update did not restart the application")
+    else:
+        require_after(f"on_finished apply_spawned ({mode})")
+        require_after(f"on_finished os_exit ({mode})")
     downloaded = _mapping(evidence.get("downloaded_package"), field="shipping client downloaded package")
     if any(downloaded.get(field) != expected_download[field] for field in ("name", "bytes", "sha256")):
         raise CanaryError("shipping client downloaded package does not match its witnessed route")

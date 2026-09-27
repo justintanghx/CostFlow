@@ -834,3 +834,22 @@ hashes; installed EXE bytes, Authenticode, process lineage and GUI terminals rem
 mandatory. Downstream floor/finalization revalidate the retained archive. Added
 tests reject changed, additional and missing content; all 79 canary/content checks
 and Ruff pass. The fifth complete GUI update run is pending; no floor promotion.
+
+The fifth run exercised `guest_loopback_proxy_disabled=true`, then completed the
+real login-panel delta update, auto-restart, installed version, exact EXE bytes
+and Authenticode checks. It failed the harness self-test exit-code check although
+the actual receipt contains SELFTEST_OK. An independent same-signed-binary PS5
+reproduction (`promotion/self-exit-diagnostic-01/result.json`) returned null without
+holding Process.Handle and zero with the handle held; both processes truly exited
+and wrote SELFTEST_OK. Self-test and second-launch now hold their process handles
+and explicitly reject missing/nonzero exit codes, recording both exit codes.
+
+The retained real client log also established that v2.3.4's login update panel
+uses `verified delta→full` and directly spawns apply; it does not emit the main
+window's on_finished callbacks. The published c2f889cb source confirms this path.
+The harness accepts that exact entry only with ordered PID-bound native package
+completion, VELOPACK_RESTART and application relaunch evidence, in addition to
+the observed baseline-GUI → updater → candidate process chain. Main-window
+callback assertions remain for their own route. Wrong PID, absent completion and
+hook-only launch are rejected. All 148 canary/tail checks and Ruff pass; sixth
+complete update run is pending. No product or signed artifact changed.

@@ -402,6 +402,38 @@ def test_shipping_reconstructed_archive_requires_all_signed_content(tmp_path, mo
             canary.run_canary(**_run_kwargs(inputs), apply=True, confirmation=canary.APPLY_CONFIRMATION, runner=runner)
 
 
+@pytest.mark.parametrize("mode", ["valid", "wrong_pid", "missing_completion", "hook_only"])
+def test_login_update_requires_pid_bound_native_completion_and_restart(tmp_path, monkeypatch, mode):
+    inputs = _fixture(tmp_path, monkeypatch)
+
+    def runner(context):
+        evidence = _runner_evidence(context)
+        witness = evidence["shipping_update"]
+        log = Path(witness["update_log"]["path"])
+        lines = [line.replace("DONE (delta→recon full)", "DONE (verified delta→full)")
+                 for line in log.read_text(encoding="utf-8").splitlines() if " on_finished " not in line]
+        log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        witness["update_log"] = _descriptor(log)
+        native = Path(witness["velopack_log"]["path"])
+        pid = witness["apply_pid"] + (1 if mode == "wrong_pid" else 0)
+        messages = ["Package version 2.4.0 applied successfully.",
+                    "Setting environment variable: VELOPACK_RESTART=true", "About to launch: CostFlow.exe"]
+        if mode == "missing_completion":
+            messages.pop(0)
+        if mode == "hook_only":
+            messages[-1] += " --veloapp-updated"
+        native.write_text("\n".join(f"[update:{pid}] [12:00:00] [INFO] {message}" for message in messages), encoding="utf-8")
+        witness["velopack_log"] = _descriptor(native)
+        return evidence
+
+    if mode == "valid":
+        result = canary.run_canary(**_run_kwargs(inputs), apply=True, confirmation=canary.APPLY_CONFIRMATION, runner=runner)
+        assert result["runner_evidence"]["shipping_update"]["gui_install_mode"] == "login"
+    else:
+        with pytest.raises(canary.CanaryError, match="login update"):
+            canary.run_canary(**_run_kwargs(inputs), apply=True, confirmation=canary.APPLY_CONFIRMATION, runner=runner)
+
+
 def test_raw_package_apply_cannot_qualify_without_shipping_client_update_chain(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -833,6 +865,10 @@ def test_staged_runner_exposes_precise_sanitized_baseline_failures(
     assert "$result.script_line" in script
     assert "$_.Exception.Message" not in script
     assert "$null -eq $setupExitCode" in script
+    for name in ("self", "second"):
+        assert f"${name}Handle = ${name}.Handle" in script
+    assert "$null -eq $selfExitCode" in script
+    assert "$null -eq $secondExitCode" in script
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="PowerShell parser is Windows-only")
