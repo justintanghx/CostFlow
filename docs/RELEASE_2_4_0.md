@@ -1,14 +1,16 @@
 # CostFlow 2.4.0 release status
 
-Updated 2026-09-27 16:14 UTC. **Signed assets remain frozen. Attempt-04 completed
+Updated 2026-09-27 16:29 UTC. **Signed assets remain frozen. Attempt-04 completed
 migration and started the candidate, but strict mode-environment readback rejected
 it. Automatic database cutback again restored 2.3.4 and reopened the public entry.**
 The missing mode forwarding in the release Compose override is now fixed and
 independently verified below. No asset upload, feed promotion, version-floor
 change, main update or tag/release creation has occurred. The previously approved
 closed database (OID 262624) was deleted after backup verification; this fourth
-attempt left a different closed database, OID 322906, which is being backed up
-and has not been approved for deletion. The live database is OID 322933. Details
+attempt left a different closed database, OID 322906, whose complete offsite
+download/hash verification has now passed. Its deletion and the separately
+described floor-only capacity policy revision are awaiting explicit approval.
+Neither has been executed. The live database is OID 322933. Details
 and failed receipts are retained below. The user authorized packaging and release, then requested
 that remaining V2 work be completed before publication. Further P1–P5 performance
 research and P6 remain deferred under the previously agreed scope.
@@ -663,3 +665,51 @@ Evidence: external release directory `deployment/attempt-04/`,
 `deployment/approved-failed-database-retirement.json`,
 `rehearsal/scalar-compose-red.json`, `rehearsal/scalar-compose-green.json`, and
 `rehearsal/scalar-runtime/result.json`.
+
+
+### Remaining whole-release capacity decision (not implemented)
+
+A read-only check of the retained version-floor entry found that it reuses the
+full deployment gate: 15 GiB available and at most 65% root usage. This applies
+again after the deployment has retained its complete database recovery clone.
+At 16:26:32 UTC the server had 14383484928 bytes available. Removing only the new
+failed database would yield approximately 18542813999 bytes; reserving another
+current-size recovery clone yields a conservative 14349135872 bytes (13.36 GiB),
+1756991488 bytes below the later 15 GiB gate. Thus deleting the failed database
+alone does not establish a complete release path. No further deployment should
+be started on that assumption.
+
+Read-only Docker inventory found only about 9.5 MB build cache; the existing
+conditionally approved old business image has about 11 MB unique content. Neither
+covers this gap. The active database, verified recovery clone, current and one
+rollback images, existing backup retention and filesystem reserve must not be
+silently sacrificed to meet a number. No filesystem reserve has been changed.
+
+Concrete policy proposal, requiring explicit user approval before implementation:
+keep full deployments at the existing 15 GiB/65% initial capacity gate and the
+fixed six-GiB release budget. Only the later minimum-client-version operation,
+which edits the existing configuration and recreates the same verified API image
+with --no-build --pull never (no migration, clone, or image acquisition), would
+use a separate operation selector in the same gate implementation: at least
+13 GiB available before the operation, at least 1 GiB reserved for it, at least
+12 GiB projected afterward, and at most 67% root usage. This is a numerical
+policy revision, not an existing pass or an automatically authorized exception.
+All freshness, backup, exact image inventories, signed canary, TLS, rollback and
+runtime readback assertions stay required. A payload must not be able to select
+this smaller operation budget for a full deployment. The database recovery clone
+remains intact. Negative phase/capacity tests and a local same-image restart/
+rollback rehearsal must pass before this path can be used.
+
+The new failed-database cleanup proposal is separately bound to name
+`costflow_230_failed_6c80c47c65e3e79fb192`, OID 322906, zero sessions/closed state,
+and protected live postgres OID 322933. Its 201676955-byte custom export has
+SHA-256 `fe3e357bff51eadd0a187dc51016f6762f12df8dded0939725f30ea9d4cb09b6`;
+copy to the existing OneDrive daily destination completed at 16:25:07 UTC.
+Independent full download/hash verification subsequently completed in 211 seconds:
+all 201676955 bytes and the exact SHA-256 above passed. Receipt:
+`rehearsal/pre240-attempt04-offsite-readback/result.json`. The two exact decisions
+were presented together to the user at 16:29 UTC. No cleanup of this new object
+or floor-gate policy change has been authorized or executed.
+Evidence: `deployment/recovery-retirement-attempt04-manifest.json`,
+`deployment/floor-capacity-readonly-proposal.json`, and
+`deployment/attempt-04/failed-database-export.json` in the external release root.
