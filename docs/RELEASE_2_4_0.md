@@ -112,6 +112,47 @@ unchanged. A reviewed production storage/backup-retention change is required
 before this release can advance; general continuation is not treated as an exact
 cleanup manifest or permission to weaken recovery protection.
 
+### Approved planning direction and pending provider quote, 2026-09-27 07:15 UTC
+
+The user approved continuing with a production storage and backup-space policy
+adjustment while preserving existing backup coverage. This authorizes preparing
+the concrete change, not an unpriced purchase or an unannounced shutdown.
+Read-only recheck at 07:14 UTC found 12977885184 root bytes available (68% used),
+5219606528 backup-directory bytes, the same fully allocated 40 GiB disk and all
+ten existing containers running.
+
+The proposed target is an 80 GiB system disk and a 10 GiB backup-directory ceiling.
+Keep the existing hourly/daily retention and OneDrive schedule. Five overlapping
+dump-sized files during midnight rotation are about 8.04 GiB at today's size;
+10 GiB provides a bounded directory allowance rather than removing that check.
+Retain the separate root-free, projected-free, usage, backup freshness, target,
+hash/readback and exact image checks. Reserve a provisional additional 18 GiB
+for the approximately 3.91 GiB recovery clone, WAL, migration growth, backup/export
+overlap, image loading and operational growth. Combined with the retained 12 GiB
+post-deployment floor, that proposal requires at least 30 GiB free before the
+operation. The 18 GiB allowance is planning headroom, not a measured upper bound:
+the production-data rehearsal must check it before deployment, and any excess
+requires a revised budget rather than omitting costs.
+
+Tencent's current [Lighthouse upgrade procedure](https://cloud.tencent.com/document/product/1207/51730)
+states that system-disk expansion can accompany a package upgrade, potentially
+requires shutdown/restart, and packages cannot be downgraded. The selected
+instance's actual eligible package, supplementary charge, renewal price and
+maintenance window remain unconfirmed. The available browser is at the Tencent
+login page; user login is needed to obtain the account-specific quote. No order,
+shutdown, disk operation, backup deletion or gate-code change has been performed.
+
+Before execution, bind the instance identity and exact offered package/price;
+verify backup/recovery readiness and obtain the concrete paid-operation and
+maintenance authorization. After expansion, read back the actual block device,
+filesystem, free space and existing service/image identities. If partition growth
+did not occur, diagnose it before any filesystem command. Infrastructure recovery
+uses the verified backup/snapshot and service recovery path; do not promise a
+package downgrade or disk shrink. Then implement and verify the approved capacity
+policy in release tooling, preserving the signed product bytes and explicitly
+binding the deployment-tool revision separately. Storage expansion is release
+capacity work, not evidence that the deferred V2 performance targets passed.
+
 1. Resolve the capacity/backup-retention decision and qualify actual production-data
    upgrade, recovery, old-client/server compatibility and signed installation/update.
 2. Pass fresh backup/image/capacity preflight, deploy the prebuilt image and migration
