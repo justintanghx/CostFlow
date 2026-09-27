@@ -21,6 +21,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -64,9 +65,13 @@ FORMAL_SMOKE_REQUIRED_STATIC_CHECKS = frozenset(
         "security:missing_bearer_rejected",
         "security:invalid_login_lockout",
         "auth:admin_me",
+        "session:admin_start",
+        "session:admin_end",
         "read:impact_manifest",
         "write:mutation_validate",
         "auth:editor_me",
+        "session:editor_start",
+        "session:editor_end",
         "read:permissions_self",
         "read:projects",
         "read:vendors",
@@ -245,11 +250,40 @@ def _public_health_urls(base_url: str, explicit_public_origin: str = "") -> dict
     return {name: f"{origin}{path}" for name, path in DOMAIN_HEALTH_PATHS.items()}
 
 
-def _version_headers(version: str, *, token: str = "") -> dict[str, str]:
+def _version_headers(version: str, *, token: str = "", session_id: str = "") -> dict[str, str]:
     headers = {"X-CostFlow-Client-Version": version}
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    if session_id:
+        headers["X-CostFlow-Actor-Session-Id"] = session_id
     return headers
+
+
+def _session_check(
+    admin_base_url: str, *, role: str, token: str, session_id: str,
+    version: str, start: bool, ssl_context: ssl.SSLContext | None,
+) -> SmokeCheck:
+    """Use the same session registration/end routes as the shipping client."""
+    body = {"session_id": session_id}
+    if start:
+        body.update(device_name="CostFlow release smoke", machine_id=session_id, app_version=version)
+    result = _request(
+        "POST", f"{admin_base_url}/sessions/{'heartbeat' if start else 'end'}",
+        headers=_version_headers(version, token=token), json_body=body, ssl_context=ssl_context,
+    )
+    check = _check(
+        f"session:{role}_{'start' if start else 'end'}", result, expect_status=200,
+        detail_ok="smoke session registered" if start else "smoke session ended",
+        detail_fail="smoke session lifecycle failed",
+    )
+    if check.status == "pass":
+        try:
+            payload = json.loads(result.body)
+        except (ValueError, TypeError):
+            payload = {}
+        if not isinstance(payload, dict) or payload.get("ok") is not True or (start and payload.get("active") is not True):
+            return SmokeCheck(check.name, "fail", "session response did not confirm authority", 200, "active session")
+    return check
 
 
 def _login(
@@ -470,13 +504,18 @@ def build_smoke_report(
         )
         checks.append(login_check)
         if admin_token:
+            admin_session_id = str(uuid.uuid4())
+            checks.append(_session_check(
+                public_urls["admin_api"].removesuffix("/health"), role="admin", token=admin_token,
+                session_id=admin_session_id, version=client_version, start=True, ssl_context=ssl_context,
+            ))
             checks.append(
                 _check(
                     "auth:admin_me",
                     _request(
                         "GET",
                         f"{base_url}/auth/me",
-                        headers=_version_headers(client_version, token=admin_token),
+                        headers=_version_headers(client_version, token=admin_token, session_id=admin_session_id),
                         ssl_context=ssl_context,
                     ),
                     expect_status=200,
@@ -490,7 +529,7 @@ def build_smoke_report(
                     _request(
                         "GET",
                         f"{base_url}/impact/manifest",
-                        headers=_version_headers(client_version, token=admin_token),
+                        headers=_version_headers(client_version, token=admin_token, session_id=admin_session_id),
                         ssl_context=ssl_context,
                     ),
                     expect_status=200,
@@ -504,7 +543,7 @@ def build_smoke_report(
                     _request(
                         "POST",
                         f"{base_url}/mutations/validate",
-                        headers=_version_headers(client_version, token=admin_token),
+                        headers=_version_headers(client_version, token=admin_token, session_id=admin_session_id),
                         json_body={
                             "operation": "delete",
                             "entity_type": "unknown",
@@ -519,6 +558,10 @@ def build_smoke_report(
                     detail_fail="mutation validate route failed",
                 )
             )
+            checks.append(_session_check(
+                public_urls["admin_api"].removesuffix("/health"), role="admin", token=admin_token,
+                session_id=admin_session_id, version=client_version, start=False, ssl_context=ssl_context,
+            ))
         else:
             checks.extend(
                 [
@@ -562,13 +605,18 @@ def build_smoke_report(
         )
         checks.append(login_check)
         if editor_token:
+            editor_session_id = str(uuid.uuid4())
+            checks.append(_session_check(
+                public_urls["admin_api"].removesuffix("/health"), role="editor", token=editor_token,
+                session_id=editor_session_id, version=client_version, start=True, ssl_context=ssl_context,
+            ))
             checks.append(
                 _check(
                     "auth:editor_me",
                     _request(
                         "GET",
                         f"{base_url}/auth/me",
-                        headers=_version_headers(client_version, token=editor_token),
+                        headers=_version_headers(client_version, token=editor_token, session_id=editor_session_id),
                         ssl_context=ssl_context,
                     ),
                     expect_status=200,
@@ -582,7 +630,7 @@ def build_smoke_report(
                     _request(
                         "GET",
                         f"{base_url}/read-models/permissions/self",
-                        headers=_version_headers(client_version, token=editor_token),
+                        headers=_version_headers(client_version, token=editor_token, session_id=editor_session_id),
                         ssl_context=ssl_context,
                     ),
                     expected_read_model="permission_self",
@@ -602,7 +650,7 @@ def build_smoke_report(
                         _request(
                             "GET",
                             f"{base_url}{path}",
-                            headers=_version_headers(client_version, token=editor_token),
+                            headers=_version_headers(client_version, token=editor_token, session_id=editor_session_id),
                             ssl_context=ssl_context,
                         ),
                         expected_read_model=expected_read_model,
@@ -614,7 +662,7 @@ def build_smoke_report(
                     _request(
                         "POST",
                         f"{base_url}/diagnostics/client-errors",
-                        headers=_version_headers(client_version, token=editor_token),
+                        headers=_version_headers(client_version, token=editor_token, session_id=editor_session_id),
                         json_body={
                             "severity": "info",
                             "component": "phase9-smoke",
@@ -629,6 +677,10 @@ def build_smoke_report(
                     detail_fail="diagnostics write failed",
                 )
             )
+            checks.append(_session_check(
+                public_urls["admin_api"].removesuffix("/health"), role="editor", token=editor_token,
+                session_id=editor_session_id, version=client_version, start=False, ssl_context=ssl_context,
+            ))
         else:
             checks.extend(
                 [

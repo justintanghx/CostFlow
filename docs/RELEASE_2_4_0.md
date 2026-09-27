@@ -1,19 +1,24 @@
 # CostFlow 2.4.0 release status
 
-Updated 2026-09-27 16:29 UTC. **Signed assets remain frozen. Attempt-04 completed
-migration and started the candidate, but strict mode-environment readback rejected
-it. Automatic database cutback again restored 2.3.4 and reopened the public entry.**
-The missing mode forwarding in the release Compose override is now fixed and
-independently verified below. No asset upload, feed promotion, version-floor
-change, main update or tag/release creation has occurred. The previously approved
-closed database (OID 262624) was deleted after backup verification; this fourth
-attempt left a different closed database, OID 322906, whose complete offsite
-download/hash verification has now passed. Its deletion and the separately
-described floor-only capacity policy revision are awaiting explicit approval.
-Neither has been executed. The live database is OID 322933. Details
-and failed receipts are retained below. The user authorized packaging and release, then requested
-that remaining V2 work be completed before publication. Further P1–P5 performance
-research and P6 remain deferred under the previously agreed scope.
+Updated 2026-09-27 17:20 UTC. **Attempt-05 deployment passed: the frozen
+2.4.0 image is running, migrations 061–086 were applied and read back, and the
+complete rollback database/configuration remain retained.** User-approved exact
+retirement of closed failed database OID 322906 completed after backup readback;
+the live database OID 322933 was protected. The separately approved floor-only
+capacity policy and its isolated real PostgreSQL/API restart/rollback rehearsal
+passed; the full deployment capacity policy was not lowered.
+
+Formal public smoke has not passed yet: both test accounts logged in successfully,
+but the retained smoke harness omitted the shipping client's Admin session
+heartbeat and actor-session header, causing protected requests to return 401.
+The harness now exercises registration, bound requests and session end; its
+regression failed before correction and 21 focused checks plus Ruff pass. Live
+reverification waits for the synthetic security test's normal IP lockout expiry
+at 17:27:21 UTC; no lockout state is edited. Original failed smoke evidence is
+retained. No payload/feed/floor/main/tag/release promotion has occurred.
+
+Further P1–P5 performance research and P6 remain deferred under the agreed scope.
+Earlier sections record historical failures and authorizations, not current blocks.
 
 ## Frozen candidate and verification
 

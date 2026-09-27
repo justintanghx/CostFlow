@@ -207,6 +207,24 @@ def test_default_smoke_client_version_matches_committed_release() -> None:
     assert mod.DEFAULT_CLIENT_VERSION == __version__
 
 
+@pytest.mark.parametrize("start,status,body", [
+    (True, 401, '{"code":"invalid_token"}'),
+    (True, 200, '{"ok":true,"active":false}'),
+    (True, 200, '[]'),
+    (True, 200, 'not-json'),
+    (False, 503, '{}'),
+    (False, 200, '{"ok":false}'),
+])
+def test_smoke_session_lifecycle_rejects_unconfirmed_authority(monkeypatch, start, status, body):
+    monkeypatch.setattr(mod, "_request", lambda *args, **kwargs: mod.HttpResult(status, body, {}))
+    result = mod._session_check(
+        "https://srv/admin-api", role="editor", token="secret-token",
+        session_id="owned-session", version=__version__, start=start, ssl_context=None,
+    )
+    assert result.status == "fail"
+    assert "secret-token" not in json.dumps(result.to_dict())
+
+
 def test_base_url_defaults_to_supabase_business_api_suffix() -> None:
     assert (
         mod._base_url({"PHASE9_SUPABASE_URL": "https://127.0.0.1:8443"}, "")
@@ -281,8 +299,26 @@ def test_build_smoke_report_covers_public_security_and_credentialed_checks(monke
     }
 
     login_order: list[str] = []
+    sessions: dict[str, str] = {}
+    ended: set[str] = set()
 
     def fake_request(method: str, url: str, **kwargs):
+        headers = kwargs.get("headers") or {}
+        bearer = headers.get("Authorization", "")
+        if url.endswith("/sessions/heartbeat"):
+            assert url == "https://srv/admin-api/sessions/heartbeat"
+            session_id = kwargs["json_body"]["session_id"]
+            assert session_id and session_id not in sessions.values()
+            sessions[bearer] = session_id
+            return mod.HttpResult(200, '{"ok":true,"active":true}', {})
+        if url.endswith("/sessions/end"):
+            assert kwargs["json_body"]["session_id"] == sessions[bearer]
+            ended.add(bearer)
+            return mod.HttpResult(200, '{"ok":true}', {})
+        if bearer:
+            assert bearer in sessions, "protected call before session registration"
+            assert headers.get("X-CostFlow-Actor-Session-Id") == sessions[bearer]
+            assert bearer not in ended
         if url.endswith("/auth/v1/health"):
             assert kwargs["headers"] == {"apikey": "public-anon-fixture"}
         else:
@@ -308,6 +344,7 @@ def test_build_smoke_report_covers_public_security_and_credentialed_checks(monke
     )
 
     assert report.ready is True
+    assert ended == {"Bearer admin-token", "Bearer editor-token"}
     assert "public-anon-fixture" not in json.dumps(report.to_dict())
     assert report.blocking_failures == ()
     names = {check.name: check for check in report.checks}
