@@ -635,7 +635,10 @@ try {
   $directApplied = Join-Path $packageDir ([string]$canaryInput.packages.full_nupkg.name)
   if ((Test-Path -LiteralPath $reconstructedApplied) -eq (Test-Path -LiteralPath $directApplied)) { throw 'shipping apply package is missing or ambiguous' }
   if (Test-Path -LiteralPath $reconstructedApplied) {
-    $appliedPackage = Get-PackageDescriptor $reconstructedApplied $canaryInput.packages.full_nupkg
+    # Recompression changes ZIP bytes. The host revalidates every member against
+    # the immutable signed full package before accepting this copied witness.
+    $appliedPackage = Save-ClientLog $reconstructedApplied $reconstructedName
+    $appliedPackage.name = $reconstructedName
     $downloadedPackage = Get-PackageDescriptor (Join-Path $clientDownloadDir ([string]$canaryInput.packages.delta_nupkg.name)) $canaryInput.packages.delta_nupkg
   } else {
     $appliedPackage = Get-PackageDescriptor $directApplied $canaryInput.packages.full_nupkg
@@ -1132,9 +1135,24 @@ def _validate_shipping_update(
     full = context["packages"]["full_nupkg"]
     delta = context["packages"]["delta_nupkg"]
     applied = _mapping(witness.get("applied_package"), field="shipping client applied package")
-    if any(applied.get(field) != full[field] for field in ("bytes", "sha256")):
-        raise CanaryError("shipping client applied package does not match the signed full package")
     reconstructed_name = f"CostFlow-{RELEASE_VERSION}-full.nupkg"
+    if any(applied.get(field) != full[field] for field in ("bytes", "sha256")):
+        if applied.get("name") != reconstructed_name:
+            raise CanaryError("shipping client applied package does not match the signed full package")
+        descriptor = _validated_descriptor(applied, label="reconstructed signed full package")
+        expected_path = Path(context["test_root"]) / "evidence" / reconstructed_name
+        if Path(descriptor["path"]) != expected_path.resolve():
+            raise CanaryError("reconstructed signed full package escaped fresh evidence")
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from costflow.services.package_content import package_content_digest
+
+        trusted = _validated_descriptor(full, label="signed full package")
+        try:
+            if package_content_digest(descriptor["path"]) != package_content_digest(trusted["path"]):
+                raise CanaryError("reconstructed content differs from signed full package")
+        except (OSError, ValueError, zipfile.BadZipFile) as exc:
+            raise CanaryError("reconstructed signed full package is invalid") from exc
     cursor = start
 
     def require_after(message: str) -> None:
@@ -1149,7 +1167,7 @@ def _validate_shipping_update(
         if any(message.startswith((*fallback_markers, "vp_download direct full asset")) for message in messages[start:]):
             raise CanaryError("shipping client delta witness contains a fallback")
         require_after(f"vp_download delta got {delta['name']}; patch base={PREVIOUS_VERSION} → reconstruct full")
-        require_after(f"vp_download DONE (delta→recon full) {reconstructed_name} size={full['bytes']} base={PREVIOUS_VERSION}")
+        require_after(f"vp_download DONE (delta→recon full) {reconstructed_name} size={applied['bytes']} base={PREVIOUS_VERSION}")
         expected_download = delta
     elif applied.get("name") == full["name"]:
         route = "full_fallback"

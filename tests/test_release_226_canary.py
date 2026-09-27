@@ -375,6 +375,33 @@ def test_canary_rejects_different_installed_exe_with_the_same_valid_signer(
     assert not inputs["output"].exists()
 
 
+@pytest.mark.parametrize("mode", ["same_content", "changed", "extra", "missing"])
+def test_shipping_reconstructed_archive_requires_all_signed_content(tmp_path, monkeypatch, mode):
+    inputs = _fixture(tmp_path, monkeypatch)
+
+    def runner(context):
+        evidence = _runner_evidence(context)
+        witness = evidence["shipping_update"]
+        path = Path(context["test_root"]) / "evidence" / "CostFlow-2.4.0-full.nupkg"
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            if mode != "missing":
+                archive.writestr("lib/app/CostFlow.exe", b"changed" if mode == "changed" else SIGNED_EXE_BYTES)
+            if mode == "extra":
+                archive.writestr("lib/app/extra.dll", b"unapproved")
+        previous_size = witness["applied_package"]["bytes"]
+        witness["applied_package"] = {"name": "CostFlow-2.4.0-full.nupkg", **_descriptor(path)}
+        log = Path(witness["update_log"]["path"])
+        log.write_text(log.read_text(encoding="utf-8").replace(f"size={previous_size}", f"size={path.stat().st_size}"), encoding="utf-8")
+        witness["update_log"] = _descriptor(log)
+        return evidence
+
+    if mode == "same_content":
+        assert canary.run_canary(**_run_kwargs(inputs), apply=True, confirmation=canary.APPLY_CONFIRMATION, runner=runner)["ready"]
+    else:
+        with pytest.raises(canary.CanaryError, match="signed full package"):
+            canary.run_canary(**_run_kwargs(inputs), apply=True, confirmation=canary.APPLY_CONFIRMATION, runner=runner)
+
+
 def test_raw_package_apply_cannot_qualify_without_shipping_client_update_chain(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -813,3 +813,24 @@ The fourth complete run is in progress. No successful update or floor promotion
 is claimed yet. The first five new fixture cases hit host PowerShell script-file
 execution policy; the fixture now uses the existing command-mode test approach
 without changing execution policy or touching real registry settings.
+
+The fourth run passed the public feed precheck and the real 2.3.4 GUI downloaded,
+applied and auto-restarted the candidate. It failed at reconstructed-package
+readback: the harness incorrectly required recompressed ZIP bytes to equal the
+published full ZIP. Its proxy observation was already disabled, so that run alone
+does not demonstrate that the new proxy mutation branch executed.
+
+An independent reconstruction with the same immutable baseline, delta and genuine
+Update.exe reproduced the exact failed Sandbox hash `6c3a6f9e...`. All 2,610 file
+names, lengths and contents (409,757,411 bytes) equal the signed full package;
+both content digests are `fa85339d482c8645ebaff19aa214bab9ec7b7338636572bf23c16443ddfaf40e`.
+Evidence: `promotion/reconstruction-diagnostic-01/result.json` under the release
+root. This is diagnostic evidence, not a replacement shipping canary.
+
+The harness retains the actual reconstructed archive in fresh Sandbox evidence
+and reuses the already-gated product package-content verifier against the
+immutable full package. Downloaded delta/full assets still require exact byte
+hashes; installed EXE bytes, Authenticode, process lineage and GUI terminals remain
+mandatory. Downstream floor/finalization revalidate the retained archive. Added
+tests reject changed, additional and missing content; all 79 canary/content checks
+and Ruff pass. The fifth complete GUI update run is pending; no floor promotion.
