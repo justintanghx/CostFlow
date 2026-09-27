@@ -1,22 +1,20 @@
 # CostFlow 2.4.0 release status
 
-Updated 2026-09-27 17:20 UTC. **Attempt-05 deployment passed: the frozen
-2.4.0 image is running, migrations 061–086 were applied and read back, and the
-complete rollback database/configuration remain retained.** User-approved exact
-retirement of closed failed database OID 322906 completed after backup readback;
-the live database OID 322933 was protected. The separately approved floor-only
-capacity policy and its isolated real PostgreSQL/API restart/rollback rehearsal
-passed; the full deployment capacity policy was not lowered.
+Updated 2026-09-27 17:31 UTC. **Attempt-05 deployment and formal production
+smoke passed.** The frozen 2.4.0 image is running, migrations 061–086 are verified,
+and the complete rollback database/configuration remain retained. Formal smoke
+has 32 passing checks and no skip/failure. The initial 401 was confirmed as a
+smoke-harness omission: the shipping client's Admin session registration and
+actor-session header were missing. Production RED/GREEN/ended-session rejection
+proof passed with unchanged product authentication; 21 focused tooling tests and
+Ruff pass. All prior failed evidence remains unchanged.
 
-Formal public smoke has not passed yet: both test accounts logged in successfully,
-but the retained smoke harness omitted the shipping client's Admin session
-heartbeat and actor-session header, causing protected requests to return 401.
-The harness now exercises registration, bound requests and session end; its
-regression failed before correction and 21 focused checks plus Ruff pass. Live
-reverification waits for the synthetic security test's normal IP lockout expiry
-at 17:27:21 UTC; no lockout state is edited. Original failed smoke evidence is
-retained. No payload/feed/floor/main/tag/release promotion has occurred.
-
+Signed payload publication/readback is now running; feed promotion is last.
+Real desktop update, minimum-version promotion and main/tag/Release readback
+are still pending. The user approved autonomous login and completing the release.
+No expansion or new paid infrastructure is used. Exact retirement of failed
+closed database OID322906 and the separately bounded floor-only capacity policy
+were approved and verified; complete deployment capacity gates were not lowered.
 Further P1–P5 performance research and P6 remain deferred under the agreed scope.
 Earlier sections record historical failures and authorizations, not current blocks.
 
@@ -750,3 +748,28 @@ those failed harnesses were retained and corrected before the passing real-PG
 run. The task API container was removed after exact identity checks, and the
 existing isolated restore database container was stopped. Evidence:
 `rehearsal/floor-restart-postgres-02/result.json`.
+
+## Release-smoke session integration qualification (2026-09-27)
+
+The production run in `deployment/attempt-05/smoke.json` remains failed and
+unchanged. The focused regression demonstrates the missing registration/header
+before the repair. All 21 maintained smoke checks and Ruff pass after the tooling
+repair. An extra explicit run of the tail tests plus the retired 2.2.2 contract
+module returned 147 passed and one stale lane-expression assertion in
+`test_release_222_contract.py`; that file has been in the retained historical
+`collect_ignore` set since 2.2.3. It was not newly excluded or edited. This extra
+run is not described as all-green and does not replace the frozen product Gate.
+
+Read-only production confirmation after attempt-05: migration086, 34411 source
+rows, no active compute jobs, live postgres OID322933. Retained closed rollback
+is `costflow_230_rollback_144745af577445542a0e` OID328403. The 18-file Compose
+chain resolves the requested future 2.4.0 floor with the unchanged 9abff2 image;
+this is configuration preflight, not a floor promotion receipt.
+
+Live session boundary proof at 17:28:04 UTC passed on the unchanged deployed
+product: valid token without actor session returns 401 `actor_session_id_required`,
+registration through the real Admin heartbeat changes the same request to 200,
+and ending that test-owned session returns 401 `session_unknown`. Tokens and
+credentials are absent from the proof receipt. The first diagnostic probe used
+the wrong error-envelope level; it was corrected to read the actual `error.code`,
+without changing responses or authority. Formal full smoke is run separately.
