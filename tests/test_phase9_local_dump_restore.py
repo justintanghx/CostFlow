@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shlex
 import subprocess
 import sys
 from io import StringIO
@@ -415,6 +416,29 @@ def test_apply_fails_if_application_gate_does_not_publish_exact_stdout_artifact(
     evidence = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
     assert evidence["error_code"] == "application_restore_evidence_mismatch"
     assert evidence["cleanup"]["status"] == "passed"
+
+
+def test_restore_health_probe_cannot_outlive_its_shell(tmp_path: Path) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    runner = SuccessfulDocker(dump_sha256=dump_sha256)
+    mod._create_container(
+        runner=runner,
+        dump_path=dump_path,
+        dump_sha256=dump_sha256,
+        image=IMAGE,
+        container_name=runner.container_name,
+        run_id=RUN_ID,
+        password=SECRET,
+        timeout=30,
+    )
+    command = runner.calls[0][0]
+    probe = shlex.split(command[command.index("--health-cmd") + 1])
+    assert probe[:2] == ["exec", "pg_isready"]
+    inner_timeout = float(probe[probe.index("-t") + 1])
+    outer_timeout = command[command.index("--health-timeout") + 1]
+    assert outer_timeout.endswith("s")
+    assert 0 < inner_timeout < float(outer_timeout[:-1])
+    assert "--no-healthcheck" not in command
 
 
 def test_explicit_no_owner_and_no_acl_flags_are_forwarded(tmp_path: Path) -> None:

@@ -30,6 +30,7 @@ from phase9_postgres_prepare import (  # noqa: E402
     BACKUP_HOURLY_DIR,
     BACKUP_SCRIPT_PATH,
     _docker_cmd,
+    _latest_backup_command,
     _ssh_base,
 )
 from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
@@ -89,11 +90,11 @@ def _psql(values: dict[str, str], sql: str, *, database: str = "postgres", timeo
 def _latest_backup(values: dict[str, str]) -> dict[str, str]:
     hourly = _remote_text(
         values,
-        f"ls -1t {shlex.quote(BACKUP_HOURLY_DIR)}/costflow-*.dump 2>/dev/null | head -n 1 || true",
+        _latest_backup_command(BACKUP_HOURLY_DIR),
     )
     daily = _remote_text(
         values,
-        f"ls -1t {shlex.quote(BACKUP_DAILY_DIR)}/costflow-*.dump 2>/dev/null | head -n 1 || true",
+        _latest_backup_command(BACKUP_DAILY_DIR),
     )
     chosen = daily or hourly
     return {"hourly": hourly, "daily": daily, "chosen_for_restore": chosen}
@@ -259,6 +260,12 @@ def run_restore_drill(values: dict[str, str], *, timestamp: str) -> dict[str, An
     backup = backups["chosen_for_restore"]
     if not backup:
         return {"passed": False, "reason": "no backup dump found", "latest_backup": backups}
+    if backup.endswith(".dump.zst"):
+        read_backup = f"zstd -q -dc --long=27 -- {shlex.quote(backup)}"
+    elif backup.endswith(".dump"):
+        read_backup = f"cat -- {shlex.quote(backup)}"
+    else:
+        raise ValueError("unsupported complete backup format")
     safe_timestamp = re.sub(r"[^A-Za-z0-9_]", "_", timestamp)
     drill_db = f"cf_restore_{hashlib.sha1(safe_timestamp.encode('utf-8')).hexdigest()[:12]}"
     server_dir = _server_dir(values)
@@ -275,13 +282,13 @@ def run_restore_drill(values: dict[str, str], *, timestamp: str) -> dict[str, An
             f"compose -f {shlex.quote(compose_file)} exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q"
         )
         + " && "
-        f"cat {shlex.quote(backup)} | "
+        f"{read_backup} | "
         + _docker_cmd(
             f"compose -f {shlex.quote(compose_file)} exec -T db "
             f"pg_restore -U postgres -d {shlex.quote(drill_db)} --schema=public --no-owner --no-privileges"
         )
     )
-    completed = _remote(values, restore_command, timeout=600)
+    completed = _remote(values, "bash -o pipefail -c " + shlex.quote(restore_command), timeout=600)
     table_count = ""
     drop_status = "not_attempted"
     try:

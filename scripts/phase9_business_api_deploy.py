@@ -2612,6 +2612,8 @@ def _database_clone_sql(*, run_token: str, source_identity: Mapping[str, Any]) -
 
     CREATE DATABASE requires autocommit, hence the single bounded \\gexec.
     The caller must keep all nine application entry points stopped throughout.
+    The pinned PostgreSQL 15.8 FILE_COPY strategy bounds clone WAL growth; its
+    checkpoints are acceptable while these entry points are already quiesced.
     """
     rollback, failed = _database_recovery_names(run_token)
     source = _parse_database_recovery_identity(json.dumps(dict(source_identity)))
@@ -2635,7 +2637,7 @@ end $preflight$;
 create temporary table costflow_recovery_database as select * from pg_database where oid={source['oid']};
 create temporary table costflow_recovery_settings as select * from pg_db_role_setting where setdatabase={source['oid']};
 create temporary table costflow_recovery_comment as select shobj_description({source['oid']},'pg_database') as comment;
-""" + _database_close_connections_sql(source) + f"""select format('create database %I with template postgres owner %I connection limit %s allow_connections false is_template false',
+""" + _database_close_connections_sql(source) + f"""select format('create database %I with template postgres strategy file_copy owner %I connection limit %s allow_connections false is_template false',
  '{rollback}',pg_get_userbyid(datdba),datconnlimit) from costflow_recovery_database
 \\gexec
 begin;

@@ -3707,6 +3707,17 @@ def _database_identity(**updates: object) -> dict[str, object]:
     }
 
 
+def test_database_clone_bounds_wal_without_reopening_source_or_recovery() -> None:
+    sql = deploy._database_clone_sql(
+        run_token="20260927storage01", source_identity=_database_identity()
+    )
+    assert "with template postgres strategy file_copy owner %I" in sql
+    assert "connection limit %s allow_connections false is_template false" in sql
+    assert sql.index("alter database postgres allow_connections false") < sql.index("create database %I")
+    assert "allow_connections true" not in sql
+    assert "database recovery clone metadata mismatch" in sql
+
+
 @pytest.mark.parametrize("token", ["postgres", "template1", "../20260907aaaa", "20260907;select1", "A" * 12, "a" * 25])
 def test_database_recovery_rejects_non_task_names(token: str) -> None:
     with pytest.raises(ValueError, match="token"):

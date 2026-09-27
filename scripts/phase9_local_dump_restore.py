@@ -530,6 +530,13 @@ def _create_container(
             f"costflow.restore.dump_sha256={dump_sha256}",
             "--publish",
             "127.0.0.1::5432",
+            # The image's shell probe can orphan pg_isready when Docker times
+            # it out during a database clone. PostgreSQL as PID 1 then mistakes
+            # that child's exit 2 for a crashed backend and restarts the cluster.
+            "--health-cmd",
+            "exec pg_isready -U postgres -h localhost -t 1",
+            "--health-timeout",
+            "2s",
             "--env-file",
             str(env_file),
             "--mount",

@@ -232,8 +232,16 @@ def _remote_role_exists(values: dict[str, str], compose_file: str, *, role_name:
     return bool(output.strip())
 
 
+def _latest_backup_command(path: str) -> str:
+    directory = shlex.quote(path)
+    return (
+        f"ls -1t {directory}/costflow-*.dump {directory}/costflow-*.dump.zst "
+        "2>/dev/null | head -n 1"
+    )
+
+
 def _latest_backup_file(values: dict[str, str], path: str) -> str:
-    command = f"ls -1t {shlex.quote(path)}/costflow-*.dump 2>/dev/null | head -n 1"
+    command = _latest_backup_command(path)
     try:
         return _run_remote_capture(values, command)
     except RuntimeError:

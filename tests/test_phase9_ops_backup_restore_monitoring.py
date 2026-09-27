@@ -1,12 +1,53 @@
 from __future__ import annotations
 
+import shlex
+import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import phase9_ops_backup_restore_monitoring as mod  # noqa: E402
+
+
+@pytest.mark.parametrize("suffix,reader", [(".dump", "cat --"), (".dump.zst", "zstd -q -dc --long=27 --")])
+@pytest.mark.parametrize("restore_rc", [0, 1])
+def test_restore_reads_complete_formats_and_rejects_pipeline_failure(monkeypatch, suffix, reader, restore_rc):
+    backup = "/opt/costflow/backups/daily/costflow-20260927" + suffix
+    monkeypatch.setattr(mod, "_latest_backup", lambda _: {"chosen_for_restore": backup})
+    commands = []
+
+    def remote(_values, command, *, timeout):
+        commands.append(command)
+        return subprocess.CompletedProcess([], restore_rc if len(commands) == 1 else 0, "", "")
+
+    monkeypatch.setattr(mod, "_remote", remote)
+    monkeypatch.setattr(mod, "_psql", lambda *args, **kwargs: "12")
+    result = mod.run_restore_drill({"PHASE9_SERVER_SUPABASE_DIR": "/srv/supabase"}, timestamp="format-test")
+    assert result["passed"] is (restore_rc == 0)
+    shell = shlex.split(commands[0])
+    assert shell[:4] == ["bash", "-o", "pipefail", "-c"]
+    assert reader + " " + backup in shell[4]
+    assert result["drop_status"] == "pass"
+
+
+def test_backup_inventory_accepts_both_complete_formats(monkeypatch):
+    commands = []
+
+    def remote(_values, command):
+        commands.append(command)
+        return "/opt/costflow/backups/daily/costflow-20260927.dump.zst"
+
+    monkeypatch.setattr(mod, "_remote_text", remote)
+    result = mod._latest_backup({})
+    assert result["chosen_for_restore"].endswith(".dump.zst")
+    assert len(commands) == 2
+    for command in commands:
+        assert "/costflow-*.dump " in command and "/costflow-*.dump.zst " in command
+        assert ".tmp" not in command and ".partial" not in command
 
 
 def test_build_report_requires_all_gate_fields(monkeypatch, tmp_path: Path) -> None:

@@ -1,7 +1,7 @@
 # CostFlow 2.4.0 release status
 
-Updated 2026-09-27 05:44 UTC. **Signed local assets are ready; production release
-is blocked by capacity preflight.** No 2.4.0 production migration, deployment,
+Updated 2026-09-27 10:17 UTC. **Signed local assets are ready; production release
+awaits the reviewed zero-fee storage transition, fresh capacity preflight and final delivery qualifications.** No 2.4.0 production migration, deployment,
 asset upload, feed promotion, version-floor change, main update or tag/release
 creation has occurred. The user authorized packaging and release, then requested
 that remaining V2 work be completed before publication. Further P1–P5 performance
@@ -13,8 +13,8 @@ research and P6 remain deferred under the previously agreed scope.
 - Tree: `0d560d6870ed575225b729095fd5ed3ffadc568a`.
 - Retained full Gate: 8344 passed, zero failures/errors, 35 additional subtests,
   one existing manual opt-in skip; real PostgreSQL lane 658 passed with zero skip.
-- Later task-branch changes are status documentation only. Build inputs are the
-  exact passed archive, verified byte-for-byte across 1474 files (1515 ZIP entries
+- Product build inputs remain the exact passed archive; the later local restore
+  health-probe repair is separately qualified operational tooling. The archive is verified byte-for-byte across 1474 files (1515 ZIP entries
   including directories). Isolated build-only Git metadata binds the real
   commit/tree without switching or modifying the primary checkout, or registering
   another task worktree. No Gate waiver or result rewriting was used.
@@ -70,11 +70,94 @@ backups, configuration, database and user files were not modified.
 The existing 05:00 UTC production dump is 1726593002 bytes. Its archive header was
 read successfully, but the slow local transfer was interrupted at 222920704 bytes
 while the required capacity decision is pending. The partial file and interruption
-record are retained, explicitly unqualified. No full restore or production-data
-upgrade/recovery pass is claimed. This does not invalidate the completed synthetic
+record are retained, explicitly unqualified. At that checkpoint no full restore or production-data
+upgrade/recovery pass had been established; subsequent results are below. This
+does not invalidate the completed synthetic
 060-to-086 rehearsal and retained PostgreSQL Gate, whose environment limits remain.
 
 ## Remaining delivery work
+
+### Current authority: existing infrastructure only, 2026-09-27
+
+The user explicitly rejected expansion and additional charges. The 80 GiB
+proposal below is superseded and must not be executed. No paid order, package
+upgrade, new disk, or production restart was submitted. Continue on the existing
+40 GiB host, retaining the signed candidate, backup coverage and recovery checks.
+The next evidence is a complete existing-backup restore and measured migration/
+recovery footprint, plus individually reviewed obsolete release artifacts.
+Historical financial snapshots are not disposable merely because they occupy
+space: migrations 067--069 retain revision-bound access to them. Do not delete
+that history or treat PostgreSQL row-count estimates as actual empty-table proof.
+Any cleanup still requires its exact reviewed manifest; the current numerical
+deployment gates have not been changed.
+
+### Existing-host validation, 2026-09-27
+
+The existing daily archive was downloaded completely from the already operated
+OneDrive backup location: 1726592927 bytes, SHA-256
+`a1270f48b946d45ffd5a0030fe7c9d0b513f3a512466865c53356c65f59b8c10`,
+matching the original server file. Earlier partial transfers remain unqualified.
+An isolated, network-disconnected PostgreSQL 15.8 container restored all archive
+sections, owners and ACLs. Fresh-image prerequisites included existing source
+roles and the source-identical GraphQL wrapper that Supabase records as an
+extension member: pg_dump includes its ACL but omits its definition. Its single
+ACL entry was reordered and then restored; no archive assertion was discarded.
+The restored database has 34411 source rows, 440 project-master rows, 46536
+historical rollup rows, 876 runtime snapshots and migration ceiling 060. Both
+production and this restore have no cron.job relation; the pending HTTP queue is
+empty. This is a database-archive restore, not complete cluster/IdP qualification.
+
+A full custom export with internal compression disabled, streamed through zstd
+level 3 with a 128 MiB long-distance window, produced 205138189 bytes versus the
+original archive's 1726592927 bytes (88.1% smaller). The 6042235454-byte raw stream
+was decoded and verified byte-for-byte by SHA-256
+`507e56352adeb04719bdcb3ce2d928b03b3eaac291338fe95e473e6055319008`.
+Local export took 263.896 seconds and added 147591168 RSS bytes. These are local
+operational measurements, not production throughput or V2 performance acceptance.
+The original backup counts/frequencies, all historical data and numerical deploy
+gates are unchanged. Applying a new backup format still needs exact scripts,
+restore/readback qualification and a reviewed transition/recovery procedure.
+
+Creating a production-data recovery clone exposed an inherited-image health
+probe defect in the local rehearsal. The image's CMD-SHELL pg_isready probe has
+an outer Docker timeout of two seconds, shorter than pg_isready's default.
+During cloning, Docker kills the shell and leaves an orphaned pg_isready child.
+PostgreSQL runs as PID 1 and interprets that child's exit 2 as a crashed server
+process, restarting the cluster. A process trace identified pg_isready PID 274
+as the same PID in the crash log. Production overrides the image with a direct
+CMD probe and a five-second outer timeout; do not attribute this local failure
+to production or to WAL_LOG versus FILE_COPY.
+
+The local restore tool now explicitly uses `exec pg_isready ... -t 1` inside a
+retained two-second outer bound. Health checks remain enabled; this changes
+neither product nor production settings. The new command-boundary regression
+failed before the repair; all 18 focused checks and Ruff pass after it. A fresh
+container created by this exact tool revision restored the entire decoded archive
+(pre-data/data/post-data: all exit 0) and passed both clone strategies and recovery.
+The baseline fingerprints match the original archive for all original columns in
+107 public tables; no PostgreSQL restart occurred in any measured stage.
+
+One earlier FILE_COPY clone completed. Using its verified identity, the actual
+060-to-086 upgrade, injected migration failure rollback and database cutback
+passed. Upgrade took 12.791 seconds and generated 83529000 WAL bytes; cutback
+took 8.399 seconds and generated 142792 WAL bytes. The schema, migration ledger
+and all original columns in 107 public tables match after cutback. These are
+local diagnostics and do not erase earlier failures. The repaired fresh-container run subsequently passed: default WAL_LOG clone
+25.693 s / 3351906704 WAL bytes; FILE_COPY clone 16.807 s / 615024 WAL bytes;
+060-to-086 upgrade 9.119 s / 83161536 WAL bytes; actual cutbacks 8.336 s and
+8.349 s. Injected migration failure rolled back. Schema, migration ledger and
+all original public-table columns match after cutback. These local results do
+not promise production timings; the compact restored database is smaller than
+the live 4193678127-byte database and cannot substitute for that capacity input.
+No production mutation or new infrastructure charge occurred.
+
+The operational deploy helper now explicitly selects FILE_COPY inside its existing
+PostgreSQL 15.8 identity/quiescence/ACL/settings/recovery guards. The local restore
+probe and deployment checks pass together (231 tests); backup inspection and
+restore-stream checks pass (22 tests). Complete `.dump` and `.dump.zst` files are
+recognized, and decoder failure cannot be treated as restore success. This is
+a separately qualified operational-tool revision, not a new product build or
+a claim that the earlier full Gate executed these later tool changes.
 
 ### Capacity follow-up, 2026-09-27 06:12 UTC
 
@@ -112,7 +195,7 @@ unchanged. A reviewed production storage/backup-retention change is required
 before this release can advance; general continuation is not treated as an exact
 cleanup manifest or permission to weaken recovery protection.
 
-### Approved planning direction and pending provider quote, 2026-09-27 07:15 UTC
+### Superseded expansion proposal, 2026-09-27 07:15 UTC
 
 The user approved continuing with a production storage and backup-space policy
 adjustment while preserving existing backup coverage. This authorizes preparing
@@ -172,3 +255,95 @@ retained; running the unchanged source under installed PowerShell 7 completed th
 build. An initial probe named a nonexistent executor module; the corrected probe
 used the actual Compose entrypoints and passed. Neither required product changes
 or rebuilding signed bytes.
+
+## Concrete zero-fee storage transition (prepared, not applied)
+
+The user forbids expansion or increased fees. No purchase, production write or
+cleanup has occurred. The existing 40 GiB instance, backup schedules and numerical
+deploy gates remain the boundary. The previous expansion proposal is superseded.
+
+Two existing backup producers can retain the same content and schedules using
+streaming zstd level 3, one worker, a 128 MiB long-distance window and checksums:
+
+- `/opt/costflow/backup.sh`: complete `pg_dump -Fc -Z0` archive -> `.dump.zst`.
+  Complete local export/restoration qualified 205138189 compressed bytes versus
+  1726592927 bytes for the existing archive. Original source/metadata are retained.
+- `/home/ubuntu/cf-backup.sh`: retain `pg_dumpall`, compress to `.sql.zst`.
+  A read-only pass over the actual existing cluster SQL archive produced
+  199700065 bytes versus 1732470280 gzip bytes. Decoded SQL SHA-256 is unchanged:
+  `7375ff18ca8568b37562b8c12189598331fb9712fb9334852a593d8e6575b058`.
+  The on-server encode/decode/hash pass took 107.78 s; reported maximum child RSS
+  was 151604 KiB (not aggregate pipeline memory). This proves lossless format
+  conversion, not an independently qualified full cluster/IdP restore.
+
+Both prepared scripts passed `bash -n` as LF bytes. They verify the compression
+checksum before publishing `.tmp`, preserve hourly 70-minute/daily 1430-minute
+retention, and recognize both old and new complete formats. The cluster script
+also gains `set -euo pipefail`, so a failed dump cannot publish an apparently
+successful compressed archive. OneDrive destination and frequency stay unchanged;
+new transition artifacts require explicit upload/readback on that existing path.
+No second backup stack or paid service is introduced.
+
+The exact original -> prepared script SHA-256 bindings are:
+
+- `backup.sh`: `e37f82ffa89e18911987201477f6ba8176890c011fde0e9fad4dd031cd8ebc75`
+  -> `67892ba789ed7bb5a8d7db828f7f913888ccc8c970de6d3a0289626022df6621`.
+- `cf-backup.sh`: `409bba872ed43ff6be3b95390dfb2e124181ff43323ce1f06ccb85d8487ee4d6`
+  -> `aa1c41a3d8071000eefcbb2d361135925fd9c0a496e0d1b745fb31fe868e5c08`.
+
+Before switching either script, preserve and hash-bind its exact original bytes,
+owner and mode. A failed new export leaves the old complete archives usable.
+Rollback restores those exact scripts; new compressed archives remain readable
+using `zstd -dc --long=27`, followed by the appropriate retained restore entry.
+Do not overwrite an uncertain remote artifact, change cron frequency, delete
+business/history rows, prune Docker, or retire current/rollback images.
+
+### Literal conditional cleanup manifest
+
+These five files are proposed for explicit review; none has been deleted. Each
+requires fresh literal path/type/size/SHA verification. No directory is removed.
+
+| File | SHA-256 | Required condition before retiring this file |
+|---|---|---|
+| `/opt/costflow/backups/daily/costflow-20260927.dump` | `a1270f48b946d45ffd5a0030fe7c9d0b513f3a512466865c53356c65f59b8c10` | Original point remains in verified existing OneDrive and the restored local evidence; a fresh compressed daily recovery point must be verified first. |
+| `/home/ubuntu/backups/costflow-20260927-030001.sql.gz` | `1fbce95bb55d2f5f8812f3513d13ff5d41747f32fe80dd80fe2c66ac5b2ff27f` | Preserve the exact same decoded SQL in a verified `.sql.zst`, with the decoded SHA above. |
+| `/home/ubuntu/costflow-233-95d623fb-20260909/candidate-image.tar` | `18ef74baa93590342f8caf45a59397821d426f9f5f552e9d0b1e0f4ba91d04b4` | Only obsolete transport archive; retain the directory, Compose files and all current/rollback images. |
+| `/home/ubuntu/costflow-233-4368969c-20260909/candidate-image.tar` | `9c155e1c6f9dc701d45db7611f0949eb9d71e099920fcb089337ef99f29aa83e` | Same restriction; neither a live image nor current/rollback archive. |
+| `/home/ubuntu/costflow-232-7bd2a483-20260908/candidate-image.tar` | `edb054f69c1550e4b05998670cc3dad7952fc48b616e1431f3cf89ba263021f8` | Same restriction; neither a live image nor current/rollback archive. |
+
+Existing hourly archives retain their ordinary schedule/expiry; do not delete
+unverified hourly recovery points early. Consequently rotation may need to
+complete before the forecast becomes true. The daily transition adds a fresh,
+accurately timestamped point; it does not relabel today's new content as the old
+midnight backup. The old midnight point remains independently recoverable.
+
+At the 13010575360-byte available-space snapshot, three compressed primary
+archives, the losslessly converted cluster archive and the three retired transport
+archives project about 18.11 GiB available. Reserve 6 GiB for the live 4.19 GB
+source database clone, candidate loaded image plus transport archive, migration
+and WAL growth, backup overlap and operating growth. This projects about
+12.11 GiB remaining, above the retained 12 GiB floor but with little forecast
+margin. This is NOT a passing gate: require a fresh live readback after the
+transition, use actual file/image/database sizes and abort deployment if the
+forecast or any other readiness check fails. No numerical threshold is lowered.
+
+The frozen prebuilt image additionally connected to the isolated migrated data
+using actual synchronous and asynchronous psycopg, read 34411 source rows and 440
+project-master rows, and ran the real Uvicorn process with production repository
+configuration. Its IdP remains intentionally unconfigured; this is not auth,
+real signed GUI update, or complete production readiness. An earlier probe
+incorrectly equated `/health.configured` with DB readiness; its failed assertion
+is retained. That field denotes IdP configuration, and the corrected report
+explicitly records `real_idp_qualified=false`.
+
+An attempted full SQL-compression download hit its ten-minute transfer bound;
+the partial file remains unqualified. The subsequent hash-only server-side pass
+avoided bulk transport and passed. Two initial hash-only commands failed before
+execution because Windows text-mode stdin introduced CRLF; the LF byte-mode pass
+is the successful evidence. These failures are retained, not overwritten.
+
+Evidence/scripts and the machine-readable five-file manifest are under the
+existing release root's `rehearsal/` and `storage-policy/`. Product sources and
+signed assets remain unchanged; no generated product documentation update is
+needed for these operational-tool changes. Production deployment, formal auth,
+signed update/canary, feed/floor/main/tag/release readback remain pending.
