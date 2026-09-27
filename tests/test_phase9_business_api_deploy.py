@@ -119,12 +119,46 @@ def test_rollback_archive_refuses_existing_first_backup_in_real_shell(tmp_path, 
         root = "/mnt/" + root[0].lower() + root[2:]
 
     def run_ssh(values, command, **kwargs):
-        return subprocess.run(_real_bash_command("-c", command), capture_output=True, text=True)
+        return subprocess.run(
+            _real_bash_command("-c", command), capture_output=True,
+            text=True, encoding="utf-8", errors="replace",
+        )
 
     monkeypatch.setattr(deploy, "_ssh", run_ssh)
     with pytest.raises(RuntimeError):
         deploy._preserve_remote_rollback_bundle({}, {"server_dir": root}, generated_at=stamp)
     assert archive.read_bytes() == b"existing recovery point must survive"
+
+
+@pytest.mark.parametrize("identity_drift", [False, True])
+def test_database_client_action_ignores_only_blank_fallback_lines(tmp_path, identity_drift):
+    state = tmp_path / "running.txt"
+    state.write_text("true\n")
+    state_path = state.as_posix()
+    if sys.platform == "win32" and not os.environ.get("COSTFLOW_TEST_BASH"):
+        state_path = "/mnt/" + state_path[0].lower() + state_path[2:]
+    client = {"id": "a" * 64, "name": "/probe", "image": "sha256:" + "b" * 64}
+    observed = "|".join(client[key] for key in ("id", "name", "image"))
+    if identity_drift:
+        observed += "-drift"
+    script = f"""
+state_file={shlex.quote(state_path)}
+docker() {{ printf '\\n'; return 1; }}
+sudo() {{
+ shift; shift
+ if [ "$1" = inspect ]; then
+   if [ "$3" = '{{{{.State.Running}}}}' ]; then cat "$state_file"
+   else printf '%s\\n' {shlex.quote(observed)}; fi
+ elif [ "$1" = stop ]; then printf 'false\\n' > "$state_file"
+ else return 91; fi
+}}
+{deploy._database_clients_action_command([client], 'stop')}
+"""
+    result = subprocess.run(
+        _real_bash_command("-s"), input=script.encode("utf-8"), capture_output=True,
+    )
+    assert (result.returncode == 0) is not identity_drift
+    assert state.read_text().strip() == ("true" if identity_drift else "false")
 
 
 def _successor_binding(tmp_path: Path) -> dict[str, str]:

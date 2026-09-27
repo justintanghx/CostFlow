@@ -519,3 +519,21 @@ fail-fast command. The generated command's replay is rejected and the existing
 archive remains byte-identical; an enduring real-shell regression covers it.
 The failed attempt and local rehearsal remain under the external deployment and
 rehearsal evidence directories. No product assets were rebuilt or re-signed.
+
+
+The second apply preserved all configuration backups but stopped at the first
+container identity guard, before the actual stop command. The unprivileged
+Docker inspect emitted a blank stdout line on permission denial; the sudo
+fallback appended the correct identity, making the exact shell comparison fail.
+All nine current container IDs, names, images and running states were independently
+read back unchanged. No database clone or migration started. The automated
+recovery also encountered the same guard and remains recorded as incomplete;
+the 19 original configuration files were then explicitly restored using the
+generated hash-checked restore command and independently rehashed (15:07 UTC).
+
+The client stop/start guard now discards only completely empty output lines,
+retaining exact nonempty identities and state checks. Real-shell regression
+covers both the permission-fallback blank line and rejection of identity drift.
+The affected deployment/recovery selection passed 43 checks; the earlier WSL
+CRLF/diagnostic encoding failures are retained as test-harness failures, corrected
+without changing product or identity assertions.

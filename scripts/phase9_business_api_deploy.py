@@ -3728,12 +3728,15 @@ def _database_clients_action_command(clients: list[dict[str, Any]], action: str)
         identity = client["id"]
         if not re.fullmatch(r"[0-9a-f]{64}", str(identity)):
             raise ValueError("database client action identity is invalid")
-        observed = _docker_cmd("inspect --format '{{.Id}}|{{.Name}}|{{.Image}}' " + identity)
+        # An unprivileged Docker inspect can emit a blank stdout line before
+        # failing. The sudo fallback then appends the real result. Discard only
+        # empty lines; keep every identity field and every nonempty result exact.
+        observed = _docker_cmd("inspect --format '{{.Id}}|{{.Name}}|{{.Image}}' " + identity) + " | sed '/^$/d'"
         expected = "|".join(str(client[key]) for key in ("id", "name", "image"))
         commands.append(f'test "$( {observed} )" = {shlex.quote(expected)}')
     ids = " ".join(client["id"] for client in clients)
     commands.append(_docker_cmd(f"{action} " + ("--time 60 " if action == "stop" else "") + ids) + " >/dev/null")
-    states = _docker_cmd("inspect --format '{{.State.Running}}' " + ids)
+    states = _docker_cmd("inspect --format '{{.State.Running}}' " + ids) + " | sed '/^$/d'"
     expected_state = "false" if action == "stop" else "true"
     commands.append(f'test "$( {states} | sort -u )" = {expected_state}')
     return "; ".join(commands)
