@@ -76,6 +76,42 @@ upgrade/recovery pass is claimed. This does not invalidate the completed synthet
 
 ## Remaining delivery work
 
+### Capacity follow-up, 2026-09-27 06:12 UTC
+
+The user's continuation was interpreted as resolving capacity while retaining the
+deployment thresholds, not accepting the historical image-only exception.
+Read-only inventory found one fully allocated 40 GiB disk, no second durable
+filesystem, and 12963233792 bytes available on root. Docker reports only
+742.2 MB reclaimable, including images whose rollback eligibility still needs
+individual review; this is not an approved deletion list.
+
+The backup excess is recurring, not just old release debris. The existing hourly
+script retains dumps for 70 minutes and daily dumps for 1430 minutes. At the
+capture it retained two hourly dumps of 1726593002 bytes each and one daily dump
+of 1726592927 bytes, already exceeding the 3 GiB backup-directory ceiling. The
+separate daily SQL export occupies another 1732470280 bytes. Deleting one old
+file without addressing retention would not make the next backup cycle compliant.
+The database is approximately 3.91 GiB; its required recovery clone, candidate
+image, migration growth and WAL must also fit the projected-free-space gate.
+
+The existing OneDrive daily archive `daily/costflow-20260927.dump` has the same
+1726592927-byte size and QuickXor value as the server copy. Server SHA-256 is
+`a1270f48b946d45ffd5a0030fe7c9d0b513f3a512466865c53356c65f59b8c10`.
+This is inventory/checksum evidence, not a full remote SHA-256 readback or restore.
+The 13:00 local-time hourly dump was absent from the queried OneDrive path;
+the existing upload job runs daily at 01:30, not after every hourly backup.
+Do not assume an hourly archive is offsite before deleting its local copy.
+
+A read-only direct OneDrive download was also attempted. Its observed throughput
+was about 0.09 MiB/s, implying over five hours for this archive. Only the
+identity-checked task-owned local transfer processes were stopped; the 22020096
+downloaded bytes remain as an explicitly unqualified `.partial` file. No backup
+was deleted, retention changed, disk resized, image removed, or production
+service/database/feed modified. The signed assets and successful Gate remain
+unchanged. A reviewed production storage/backup-retention change is required
+before this release can advance; general continuation is not treated as an exact
+cleanup manifest or permission to weaken recovery protection.
+
 1. Resolve the capacity/backup-retention decision and qualify actual production-data
    upgrade, recovery, old-client/server compatibility and signed installation/update.
 2. Pass fresh backup/image/capacity preflight, deploy the prebuilt image and migration
