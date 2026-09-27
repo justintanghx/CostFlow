@@ -1675,7 +1675,13 @@ def _verify_compose_chain(
             raise RuntimeError("compose config file changed after preflight")
 
 
-def _candidate_compose_override(image: str, binding: Mapping[str, Any]) -> str:
+def _candidate_compose_override(
+    image: str, binding: Mapping[str, Any], *, values: Mapping[str, str],
+) -> str:
+    modes = {
+        "BUSINESS_PROJECT_PUBLICATION_MODE": _requested_publication_mode(values),
+        "BUSINESS_SCALAR_EDIT_MODE": _requested_scalar_edit_mode(values),
+    }
     identity = {
         "COSTFLOW_IMAGE_SOURCE_COMMIT": _clean_git_oid(binding.get("commit"), field="candidate commit"),
         "COSTFLOW_IMAGE_SOURCE_TREE": _clean_git_oid(binding.get("tree"), field="candidate tree"),
@@ -1688,6 +1694,11 @@ def _candidate_compose_override(image: str, binding: Mapping[str, Any]) -> str:
             "    build: !reset null", "    pull_policy: never", "    environment:",
         ])
         lines.extend(f'      {key}: "{value}"' for key, value in identity.items())
+        if service in {"business_api", "projection_job_executor"}:
+            # Successor releases retain the whole legacy Compose chain instead
+            # of patching its base file. Pass both selected modes explicitly,
+            # including the empty scalar mode, through this final override.
+            lines.extend(f'      {key}: "{value}"' for key, value in modes.items())
         lines.extend([
             "    logging:", "      driver: json-file",
             '      options: {max-size: "10m", max-file: "3"}',
@@ -4425,7 +4436,9 @@ def apply_plan(
             )
 
         if release_version == release_226_tail.RELEASE_VERSION:
-            override_text = _candidate_compose_override(business_image_id, release_source_binding)
+            override_text = _candidate_compose_override(
+                business_image_id, release_source_binding, values=values,
+            )
             override_path = f"{preserved['root']}/candidate.override.yml"
             absent = _ssh(values, f"test ! -e {shlex.quote(override_path)}", timeout=60)
             if absent.returncode != 0:

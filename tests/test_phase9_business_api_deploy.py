@@ -4197,6 +4197,30 @@ def test_v2_upgrade_rejects_partial_reordered_or_altered_catalog_before_executio
             deploy._migration_schema_readback_sql(invalid)
 
 
+@pytest.mark.parametrize("publication,scalar", [
+    ("eager", ""), ("deferred_v1", ""), ("deferred_v1", "atomic_v1"),
+])
+def test_candidate_override_passes_requested_modes_through_legacy_compose(publication, scalar):
+    binding = {"commit": "a" * 40, "tree": "b" * 40,
+               "source_archive_sha256": "c" * 64}
+    values = {"BUSINESS_PROJECT_PUBLICATION_MODE": publication,
+              "BUSINESS_SCALAR_EDIT_MODE": scalar}
+    rendered = deploy._candidate_compose_override(CURRENT_IMAGE, binding, values=values)
+    for service in ("business_api", "projection_job_executor"):
+        section = rendered.split(f"  {service}:\n", 1)[1]
+        lines = []
+        for line in section.splitlines():
+            if line.startswith("  ") and not line.startswith("    "):
+                break
+            lines.append(line)
+        section = "\n".join(lines)
+        assert f'BUSINESS_PROJECT_PUBLICATION_MODE: "{publication}"' in section
+        assert f'BUSINESS_SCALAR_EDIT_MODE: "{scalar}"' in section
+    with pytest.raises(ValueError):
+        deploy._candidate_compose_override(CURRENT_IMAGE, binding,
+            values={"BUSINESS_SCALAR_EDIT_MODE": "atomic_v1"})
+
+
 def test_scalar_release_configuration_preserves_opt_in_and_requires_v2_dependencies():
     key = "BUSINESS_SCALAR_EDIT_MODE"
     assert _deploy_env_updates({}, target="prod")[key] == ""

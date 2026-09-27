@@ -1,15 +1,15 @@
 # CostFlow 2.4.0 release status
 
-Updated 2026-09-27 15:39 UTC. **Signed assets remain frozen. Three deployment
-attempts failed; the third entered maintenance and cloned the database, then
-failed before migration SQL execution. Automatic database cutback restored
-2.3.4 and reopened the public entry.** The candidate image is loaded but not
-serving production. No asset upload, feed promotion, version-floor change, main
-update or tag/release creation has occurred. The four separately approved obsolete
-images have been removed. The closed failure database now has a fully downloaded,
-hash-verified offsite backup; retiring that exact database requires the new
-cleanup approval before capacity can qualify for another deployment. Details and
-failed receipts are retained below. The user authorized packaging and release, then requested
+Updated 2026-09-27 16:14 UTC. **Signed assets remain frozen. Attempt-04 completed
+migration and started the candidate, but strict mode-environment readback rejected
+it. Automatic database cutback again restored 2.3.4 and reopened the public entry.**
+The missing mode forwarding in the release Compose override is now fixed and
+independently verified below. No asset upload, feed promotion, version-floor
+change, main update or tag/release creation has occurred. The previously approved
+closed database (OID 262624) was deleted after backup verification; this fourth
+attempt left a different closed database, OID 322906, which is being backed up
+and has not been approved for deletion. The live database is OID 322933. Details
+and failed receipts are retained below. The user authorized packaging and release, then requested
 that remaining V2 work be completed before publication. Further P1–P5 performance
 research and P6 remain deferred under the previously agreed scope.
 
@@ -621,3 +621,45 @@ pass. The next captured probe retained the resulting 429 failures and skipped
 credentialed paths as FAILED. Read-only server state confirmed the expected
 username/IP lock expires at 15:36:38 UTC. No lock rows were cleared, expiry moved,
 credentialed assertion skipped for acceptance, or security rule relaxed.
+
+
+### Attempt-04: strict Compose mode readback caught a release wiring defect
+
+The user approved the previous two-object retirement proposal on September 28
+local time. Exact database OID 262624 was closed, had zero sessions and retained
+both local and fully verified OneDrive exports. Non-FORCE DROP reclaimed
+4193824768 bytes; all other database identities were unchanged. Old image
+`8d2fce079486` remains, pending the already-approved successful-deploy/canary
+condition. No broad prune, volume or directory removal occurred.
+
+Fresh hourly backup, provider firewall, exact images and unchanged capacity gates
+passed. Attempt-04 used the fixed six-GiB total deployment budget, including
+726298624 bytes already consumed since its immutable preparation baseline. The
+projected remaining free space was 13037346816 bytes. A new FILE_COPY recovery
+clone passed identity/metadata verification. The candidate reached container
+readback, where `business_api scalar edit mode environment readback is not exact`
+correctly failed release qualification. Automatic cutback restored the verified
+clone as live postgres OID 322933 and reopened the public entry. Attempt-04 is
+FAILED, not a partial release success.
+
+A read-only reproduction using the actual 17-file Compose chain showed that the
+candidate override carried source identity but omitted both selected mode fields.
+The old base-file patch path adds the scalar variable, but successor deployment
+intentionally preserves that base and appends an override. Consequently the
+container had no scalar environment key although exact readback required even
+an explicitly empty value. The repair forwards the validated publication and
+scalar modes in the final override for both API and executor; it does not relax
+readback or activate a new experimental mode. The same real Compose merge changed
+from RED to GREEN for requested eager/empty. Six real network-disabled container
+checks also passed across eager/empty, deferred/empty and deferred/atomic modes.
+The full deployment-tool module passed 224 tests. Product source, signed assets
+and the frozen product Gate were not changed or rerun.
+
+New closed failure database `costflow_230_failed_6c80c47c65e3e79fb192`, OID 322906,
+is 4159329071 bytes and had zero sessions in recovery readback. This is a distinct
+object from the already-deleted approved database. It remains preserved; its
+full export/offsite backup is in progress. No subsequent deployment has started.
+Evidence: external release directory `deployment/attempt-04/`,
+`deployment/approved-failed-database-retirement.json`,
+`rehearsal/scalar-compose-red.json`, `rehearsal/scalar-compose-green.json`, and
+`rehearsal/scalar-runtime/result.json`.
