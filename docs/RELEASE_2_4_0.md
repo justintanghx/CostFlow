@@ -1,7 +1,7 @@
 # CostFlow 2.4.0 release status
 
-Updated 2026-09-27 19:08 UTC. **Deployment, real desktop update and minimum
-version promotion passed; GitHub asset publication is running.** The frozen
+Updated 2026-09-27 19:36 UTC. **The approved 2.4.0 release is complete;
+the final terminal receipt is ready/passed.** The frozen
 2.4.0 image is running, migrations 061–086 are verified,
 and the complete rollback database/configuration remain retained. Formal smoke
 has 32 passing checks and no skip/failure. The initial 401 was confirmed as a
@@ -15,14 +15,19 @@ published last. The sixth genuine 2.3.4→2.4.0 login-page delta update passed a
 18:55:51 UTC, including exact installed image/signature, all-package content,
 self-test exit 0 and second-launch activation/exit 0. Floor promotion passed
 at 18:59 UTC with fresh backup/capacity evidence and same-image restart readback.
-GitHub main/tag promotion and draft creation have run; asset upload and final
-independent download readbacks are still pending. The user approved autonomous
-operation and completing the release.
+GitHub main/tag promotion, immutable Release publication and complete independent
+download/hash readback of all five assets passed. The final release-tail checks
+also passed. The user approved autonomous operation and completing the release.
 No expansion or new paid infrastructure is used. Exact retirement of failed
 closed database OID322906 and the separately bounded floor-only capacity policy
 were approved and verified; complete deployment capacity gates were not lowered.
 Further P1–P5 performance research and P6 remain deferred under the agreed scope.
 Earlier sections record historical failures and authorizations, not current blocks.
+
+- Release: https://github.com/justintanghx/CostFlow/releases/tag/v2.4.0
+- Full installer: https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.0.exe
+- Final evidence: `promotion/terminal.json` under the release root below;
+  SHA-256 `e0aaf5841dbc500fb24188f556f330916aeaac015ec0e7ea2b63507fb127b15e`.
 
 ## Frozen candidate and verification
 
@@ -889,3 +894,37 @@ no credentials/configuration were copied or changed. The first two finalizers
 failed before remote mutation. `github-finalization-03` is performing the normal
 immutable publication and full download readback. GitHub transfer is slow but
 progressing; this is not yet a completed final release receipt.
+
+## Final delivery (2026-09-27 19:36 UTC / 2026-09-28 03:36 Beijing)
+
+The GitHub Release is published, non-draft and immutable with all five exact
+signed assets. Each asset was independently downloaded in full and matched the
+signed manifest's bytes and SHA-256. `promotion/github-finalization-03/` contains
+the three main/tag/GitHub readbacks plus those downloaded files. Finalization
+exited zero. `promotion/finalized.json` is ready/validated and the subsequent
+`promotion/terminal.json` is ready/passed, with no substituted stage evidence.
+
+Fresh remote readback confirms main and the annotated v2.4.0 tag target are
+`69f8f8849f0583e74b34e57601b86b024e11ec6c`, tree
+`0d560d6870ed575225b729095fd5ed3ffadc568a`; the tag object is
+`90a71a2c144e22c06656220457d1e3550e9bc940`. Later fixes are release tooling,
+tests and operating records on `codex/costflow-data-path-repair-v2`, separately
+verified and pushed; they did not rebuild, re-sign or relabel the frozen product.
+No additional product Gate or generated product-document run was needed for
+these tooling/documentation-only changes. The retained product Gate remains
+8,344 passed, 35 additional subtests and one existing manual opt-in skip, with
+658 real PostgreSQL tests passing without skips; production smoke is 32/32.
+
+All task Sandbox sessions/windows and temporary test-login inputs are closed or
+cleared. Failed and successful raw evidence, signed build inputs, original user
+files, `.codex/` and `.costflow-release/` remain retained. No broad cleanup,
+worktree creation, primary checkout switch, infrastructure expansion or new paid
+service occurred. Current plus verified rollback server resources are retained;
+only the explicitly approved failed database and obsolete image were retired.
+This release turn ran approximately 2h38m including installation and network waits.
+
+This completes the authorized packaging/release task. It does not convert the
+original reference-environment performance targets into a pass: additional
+P1–P5 performance research and P6 remain deferred. Existing real long-lived IdP
+refresh/sleep/third-party environment gaps and historical source conflicts remain
+recorded, without automatic follow-up implementation or cleanup authorization.
