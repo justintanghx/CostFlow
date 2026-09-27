@@ -1,10 +1,15 @@
 # CostFlow 2.4.0 release status
 
-Updated 2026-09-27 14:14 UTC. **Signed local assets are ready; the approved zero-fee
-backup transition and five-file cleanup are complete. Production release still
-awaits fresh capacity/image preflight and final delivery qualifications.** No 2.4.0 production migration, deployment,
-asset upload, feed promotion, version-floor change, main update or tag/release
-creation has occurred. The user authorized packaging and release, then requested
+Updated 2026-09-27 15:39 UTC. **Signed assets remain frozen. Three deployment
+attempts failed; the third entered maintenance and cloned the database, then
+failed before migration SQL execution. Automatic database cutback restored
+2.3.4 and reopened the public entry.** The candidate image is loaded but not
+serving production. No asset upload, feed promotion, version-floor change, main
+update or tag/release creation has occurred. The four separately approved obsolete
+images have been removed. The closed failure database now has a fully downloaded,
+hash-verified offsite backup; retiring that exact database requires the new
+cleanup approval before capacity can qualify for another deployment. Details and
+failed receipts are retained below. The user authorized packaging and release, then requested
 that remaining V2 work be completed before publication. Further P1–P5 performance
 research and P6 remain deferred under the previously agreed scope.
 
@@ -50,7 +55,8 @@ database/authentication readiness. Docker archive SHA-256 is
 the local Docker manifest-list identity is
 `sha256:4a4617b57fafc01a21c783d40a29f0d62dc95b40b6495017d08eee0143deff78`.
 The eventual loaded production image must be read back, not inferred from the
-manifest-list ID. No image was loaded or built on production.
+manifest-list ID. The archive was subsequently loaded and its config ID verified
+on production; no production build was performed.
 
 ## Initial production blockers (historical capture; current transition below)
 
@@ -561,8 +567,12 @@ A complete custom-format export of the closed failed database has been created:
 `/opt/costflow/backups/daily/costflow-20260927-pre240-1511.dump.zst`, 200898221 bytes,
 SHA-256 `218a9d9ce758b3584956c3b24c3fc9242b85df26dacdf9a5c47edd596806406f`.
 Compression checksum and decoded archive catalog passed; export connection access
-was closed again. Copy to the existing OneDrive daily destination and full
-independent download verification are in progress, not yet claimed complete.
+was closed again. Copy to the existing OneDrive daily destination completed at
+15:28:50 UTC. Independent full download then verified all 200898221 bytes and
+the exact SHA-256 above (311 seconds); receipt is
+`rehearsal/pre240-failed-offsite-readback/result.json` in the external release
+evidence directory. This satisfies the proposed retirement's offsite backup
+precondition, but does not authorize the database deletion.
 
 ### Concrete recovery-space retirement proposal
 
@@ -582,6 +592,14 @@ would also need separate retirement approval to meet the current-plus-one-rollba
 inventory. Keep candidate `9abff2effd64` and previous current `7f16ee611f8c`;
 recheck all running/stopped container references before non-force image removal.
 No other image or filesystem deletion is proposed.
+
+Both exact objects and conditions were presented together for user approval.
+While that approval is pending, fresh read-only checks found 34411 source rows,
+migration 060, zero active compute jobs, all services running, 12 installed
+images and 14762209280 bytes free. The 23:00 local hourly export completed at
+15:01:23 UTC and passed its checksum. Capacity remains below the unchanged
+15 GiB pre-deployment threshold. Attempt-04 preparation code is saved but has
+not been run; it refreshes backup and firewall evidence before any deployment.
 
 The complete deployment-tool module subsequently passed **221 tests** on the
 final transport/permission corrections. This is operational-tool qualification,
