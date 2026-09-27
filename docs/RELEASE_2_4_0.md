@@ -1,0 +1,97 @@
+# CostFlow 2.4.0 release status
+
+Updated 2026-09-27 05:44 UTC. **Signed local assets are ready; production release
+is blocked by capacity preflight.** No 2.4.0 production migration, deployment,
+asset upload, feed promotion, version-floor change, main update or tag/release
+creation has occurred. The user authorized packaging and release, then requested
+that remaining V2 work be completed before publication. Further P1–P5 performance
+research and P6 remain deferred under the previously agreed scope.
+
+## Frozen candidate and verification
+
+- Product candidate: `69f8f8849f0583e74b34e57601b86b024e11ec6c`.
+- Tree: `0d560d6870ed575225b729095fd5ed3ffadc568a`.
+- Retained full Gate: 8344 passed, zero failures/errors, 35 additional subtests,
+  one existing manual opt-in skip; real PostgreSQL lane 658 passed with zero skip.
+- Later task-branch changes are status documentation only. Build inputs are the
+  exact passed archive, verified byte-for-byte across 1474 files (1515 ZIP entries
+  including directories). Isolated build-only Git metadata binds the real
+  commit/tree without switching or modifying the primary checkout, or registering
+  another task worktree. No Gate waiver or result rewriting was used.
+- The retained build entry generated and signed the asset set once. Certificate
+  `91BBE2E6D18AB05DBF80BC02DDE18C358D58E896` and its CA chain passed; application,
+  Setup and Full Setup Authenticode are Valid. Portable and Full package contain
+  the same signed application bytes. Packaged `--self-test` exited 0 with
+  `SELFTEST_OK`, including native imports and Qt offscreen initialization.
+
+| Asset | Bytes | SHA-256 |
+|---|---:|---|
+| CostFlow-Full-Setup-2.4.0.exe | 181139224 | `49eaad40027b2cf2fc3812c445cb0b4482bbd7abb264be9350766375434cdb36` |
+| CostFlow-win-Setup-2.4.0.exe | 184093800 | `ea9e3ccd23713e9d5a344a9aba2c2b4bd869840f8cfe8f07fca2437a3a21a6a9` |
+| CostFlow-win-Portable-2.4.0.zip | 179622694 | `92f0a0fe0d5bddde6e397ef8e6abe2f341b1d341c9936aa307a9d7086d23fa8c` |
+| CostFlow-2.4.0-4ea6ae8ed6de-full.nupkg | 179623904 | `4ea6ae8ed6dec6de5912108888950e84495dd24717b63b508f1809b0358faa9d` |
+| CostFlow-2.4.0-a160857d08ec-delta.nupkg | 112326053 | `a160857d08ec9cee1985373e5ffef009116f3195c795aec8bf2c39c439bd1c02` |
+
+Signed-build manifest SHA-256:
+`2299ad3e6e60ffd5321d2010eac52a7d80af549f4472f6f04d9bd0643f336972`.
+Prepared feed SHA-256:
+`e8c5c7539505833070bd17cbfe8367044cef4a15a58257a92cb555702ee516d3`.
+These are local preparation artifacts, not public release readbacks.
+
+The server image was built locally from the same archive. Its real API, repository,
+executor and retention modules import successfully under Python 3.13.15,
+psycopg 3.2.3 and orjson 3.12.0. An isolated network-disabled development process
+returned health/version responses and was stopped; this is not production
+database/authentication readiness. Docker archive SHA-256 is
+`704aeaacfdb12560fca1016b766566458b3a2b2a1849588ea7d0b3a2b32c901c`
+(113348096 bytes). Archive config image ID is
+`sha256:9abff2effd64af7a63416e8ca6c00fc4dcc31f36ea7544b9fe1a7e5a86ffbcb8`;
+the local Docker manifest-list identity is
+`sha256:4a4617b57fafc01a21c783d40a29f0d62dc95b40b6495017d08eee0143deff78`.
+The eventual loaded production image must be read back, not inferred from the
+manifest-list ID. No image was loaded or built on production.
+
+## Actual production blockers
+
+Read-only capture at 05:44 UTC found 12965244928 bytes free (about 12.07 GiB),
+68% root usage, and 5219314420 bytes in the backup directory (about 4.86 GiB).
+The retained deployment contract requires at least 15 GiB free before deployment,
+at least 12 GiB projected after deployment, at most 65% root usage and at most
+3 GiB in the backup directory. All three directly observed checks fail; projected
+migration/recovery space is not yet qualified. The historical 2.3.4 capacity
+exception was explicitly limited to that image-only release and is not reused.
+
+Production remains on source `c2f889cb`, migration 060, with 34411 source rows,
+4193678127 database bytes and zero queued/leased/running compute jobs at the
+read-only capture. V2 requires migration 086 and a verified recovery path; merely
+replacing the desktop or server image is insufficient. Current application images,
+backups, configuration, database and user files were not modified.
+
+The existing 05:00 UTC production dump is 1726593002 bytes. Its archive header was
+read successfully, but the slow local transfer was interrupted at 222920704 bytes
+while the required capacity decision is pending. The partial file and interruption
+record are retained, explicitly unqualified. No full restore or production-data
+upgrade/recovery pass is claimed. This does not invalidate the completed synthetic
+060-to-086 rehearsal and retained PostgreSQL Gate, whose environment limits remain.
+
+## Remaining delivery work
+
+1. Resolve the capacity/backup-retention decision and qualify actual production-data
+   upgrade, recovery, old-client/server compatibility and signed installation/update.
+2. Pass fresh backup/image/capacity preflight, deploy the prebuilt image and migration
+   under the retained recovery procedure, and verify authoritative business smoke.
+3. Upload immutable assets, publish feed last, complete the real 2.3.4-to-2.4.0
+   canary, then version floor and main/tag/GitHub Release/download readbacks.
+
+Real IdP/session/sleep and third-party entry qualifications remain unverified;
+packaged self-test is not a replacement. Original reference-environment performance
+targets, deferred P6, and unresolved historical Lark conflicts/unauthorized cleanup
+remain separately documented. No new continuous implementation or A/B work started.
+
+Local evidence and frozen assets are under
+`C:/Users/thuai/AppData/Local/Temp/CostFlow-240-release-69f8f884-20260927/`.
+Initial Windows PowerShell 5 UTF-8 parse failure occurred before build and is
+retained; running the unchanged source under installed PowerShell 7 completed the
+build. An initial probe named a nonexistent executor module; the corrected probe
+used the actual Compose entrypoints and passed. Neither required product changes
+or rebuilding signed bytes.
