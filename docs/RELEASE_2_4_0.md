@@ -786,9 +786,8 @@ but failed the test harness's initial `Invoke-WebRequest` feed precheck, before
 login or update. The second captured `ConnectFailure`/`ConnectionRefused`.
 Three bounded isolated network probes included the same request, launcher and
 baseline-install path; they observed ProxyEnable=0, no loopback proxy, and
-successful public GETs. The original host-proxy hypothesis was disproved. The
-exact reason for the IWR-only discrepancy was not established; it is not called
-a product fix or a successful update.
+successful public GETs. Those probes did not capture the failing sandbox's
+proxy state, so they could not exclude a per-session proxy difference.
 
 The harness feed precheck now uses one native HttpWebRequest GET with system
 TLS/proxy policy, no redirects or retry, unchanged 60-second limits, exclusive
@@ -798,4 +797,19 @@ per scenario and rejection of redirects, 401 and changed content. All 60 retaine
 canary-tool checks and Ruff pass. The first host protocol-test run exposed a
 PowerShell 5 module-autoload difference; it now explicitly imports its built-in
 Utility module and verifies the specific failure reason, not merely nonzero exit.
-The third complete Sandbox run is in progress; no floor promotion yet.
+The third complete Sandbox run also failed with ConnectFailure/ConnectionRefused;
+the failure was therefore not IWR-specific. A single-first-request diagnostic
+using the retained runner and complete Sandbox configuration then reproduced it
+and captured the actual failed request's proxy: 127.0.0.1:7890, ProxyEnable=1.
+Successful probes had ProxyEnable=0. This establishes a guest-local inaccessible
+proxy as the connection-refusal cause in that reproduction.
+
+The harness now disables only an enabled simple loopback proxy inside the
+disposable WDAGUtilityAccount guest, verifies the registry readback, and refreshes
+that PowerShell process's proxy. Host settings and remote proxies are preserved;
+TLS, timeout, download hashes and the shipping GUI update assertions are unchanged.
+All 65 canary-tool checks pass, including guest identity and remote-proxy guards.
+The fourth complete run is in progress. No successful update or floor promotion
+is claimed yet. The first five new fixture cases hit host PowerShell script-file
+execution policy; the fixture now uses the existing command-mode test approach
+without changing execution policy or touching real registry settings.

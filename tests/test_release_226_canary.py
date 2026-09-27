@@ -535,6 +535,37 @@ def test_staging_writes_sandbox_only_workflow_with_explicit_root_overrides(
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="PowerShell transport is Windows-only")
+@pytest.mark.parametrize("guest,enabled,proxy,changed,passed", [
+    ("WDAGUtilityAccount", 1, "127.0.0.1:7890", True, True),
+    ("WDAGUtilityAccount", 1, "localhost:7890", True, True),
+    ("WDAGUtilityAccount", 0, "127.0.0.1:7890", False, True),
+    ("WDAGUtilityAccount", 1, "proxy.example:8080", False, True),
+    ("HostUser", 1, "127.0.0.1:7890", False, False),
+])
+def test_guest_proxy_setup_is_scoped_and_preserves_remote_proxy(tmp_path, guest, enabled, proxy, changed, passed):
+    script = tmp_path / "network.ps1"
+    function = canary._SANDBOX_POWERSHELL.split("function Initialize-SandboxNetwork {", 1)[1].split("\n}\n", 1)[0]
+    script.write_text(
+        "$ErrorActionPreference='Stop';$canaryObservations=[ordered]@{};"
+        f"$env:USERNAME='{guest}';$settings=[pscustomobject]@{{ProxyEnable={enabled};ProxyServer='{proxy}'}};"
+        "$writes=0;function Get-ItemProperty {param($LiteralPath) $settings};"
+        "function Set-ItemProperty {param($LiteralPath,$Name,$Value) "
+        "if($LiteralPath -ne 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings' -or $Name -ne 'ProxyEnable' -or $Value -ne 0){throw 'unexpected mutation'};"
+        "$script:settings.ProxyEnable=$Value;$script:writes++};"
+        "function Initialize-SandboxNetwork {" + function + "\n}\n"
+        "try {Initialize-SandboxNetwork;$ok=$true}catch{$ok=$false};"
+        "@{ok=$ok;writes=$writes;changed=$canaryObservations.guest_loopback_proxy_disabled}|ConvertTo-Json -Compress",
+        encoding="utf-8",
+    )
+    result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script.read_text(encoding="utf-8")],
+                            capture_output=True, text=True, timeout=20, check=True)
+    observed = json.loads(result.stdout)
+    assert observed["ok"] is passed
+    assert observed["writes"] == int(changed)
+    assert bool(observed["changed"]) is changed
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="PowerShell transport is Windows-only")
 @pytest.mark.parametrize("route,passed", [("/ok", True), ("/tampered", False), ("/redirect", False), ("/denied", False)])
 def test_feed_preflight_real_http_rejects_redirect_error_and_changed_bytes(tmp_path, monkeypatch, route, passed):
     inputs = _fixture(tmp_path, monkeypatch)

@@ -419,6 +419,20 @@ function Save-PublicFeed($Uri, $Destination) {
     if ($response) { $response.Close() }
   }
 }
+function Initialize-SandboxNetwork {
+  if ($env:USERNAME -ne 'WDAGUtilityAccount') { throw 'network setup requires Windows Sandbox guest' }
+  $settingsPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+  $settings = Get-ItemProperty -LiteralPath $settingsPath
+  $script:canaryObservations.guest_loopback_proxy_disabled = $false
+  # A host loopback listener is unreachable from the disposable guest. Keep
+  # real remote proxies and all host configuration unchanged.
+  if ($settings.ProxyEnable -eq 1 -and [string]$settings.ProxyServer -match '^(127\.0\.0\.1|localhost):[0-9]+$') {
+    Set-ItemProperty -LiteralPath $settingsPath -Name ProxyEnable -Value 0
+    if ((Get-ItemProperty -LiteralPath $settingsPath).ProxyEnable -ne 0) { throw 'guest proxy readback failed' }
+    [System.Net.WebRequest]::DefaultWebProxy = New-Object System.Net.WebProxy
+    $script:canaryObservations.guest_loopback_proxy_disabled = $true
+  }
+}
 
 Add-Type @'
 using System;
@@ -455,6 +469,8 @@ $result = [ordered]@{
   verified_at = [DateTime]::UtcNow.ToString('o')
 }
 try {
+  $failedStep = 'sandbox_network_setup'
+  Initialize-SandboxNetwork
   $failedStep = 'input_validation'
   $canaryInput = Get-Content -LiteralPath $inputPath -Raw | ConvertFrom-Json
   $result.context_sha256 = [string]$canaryInput.context_sha256
