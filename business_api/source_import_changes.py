@@ -243,8 +243,8 @@ class SourceImportChanges:
         return bool(self.changed_rows or self.removed_keys)
 
 
-async def plan_source_import_changes(cur, body) -> SourceImportChanges:
-    """Caller holds the source collection revision lock until the import commits."""
+async def plan_source_import_changes(cur, body, *, existing_rows=None) -> SourceImportChanges:
+    """Caller holds the source lock; optional rows are its complete locked input."""
     source_key = str(body.source_key).strip()
     incoming = {}
     accepted = 0
@@ -254,11 +254,14 @@ async def plan_source_import_changes(cur, body) -> SourceImportChanges:
             incoming[key] = row  # Retain the import's existing last-row-wins rule.
             accepted += 1
     keys = list(incoming)
+    preloaded = ({row["record_key"]: row for row in existing_rows if row["source_key"] == source_key}
+                 if existing_rows is not None else None)
     changed = []
     added = restored = content_changed = provenance_only = 0
     for offset in range(0, len(keys), 512):
         batch = keys[offset:offset + 512]
-        await cur.execute("""select source.record_key,hash.content_hash
+        if preloaded is None:
+            await cur.execute("""select source.record_key,hash.content_hash
             from source_transactions source
             join business_source_content_fingerprints hash
               on hash.org_id=source.org_id and hash.source_key=source.source_key
@@ -266,14 +269,16 @@ async def plan_source_import_changes(cur, body) -> SourceImportChanges:
             where source.source_key=%s and source.record_key=any(%s::text[])
               and coalesce(source.is_deleted,0)=0 and hash.schema_version='source.content.v1'""",
             (source_key, batch))
-        trusted = {row["record_key"]: row["content_hash"] for row in await cur.fetchall()}
-        batch = [key for key in batch if trusted.get(key) != source_content_hash(incoming[key], source_key)]
-        if not batch:
-            continue
-        await cur.execute(f"select {', '.join(FLOW_TRANSACTION_COLUMNS)},is_deleted "
-                          "from source_transactions where source_key=%s and record_key=any(%s::text[])",
-                          (source_key, batch))
-        current = {row["record_key"]: dict(row) for row in await cur.fetchall()}
+            trusted = {row["record_key"]: row["content_hash"] for row in await cur.fetchall()}
+            batch = [key for key in batch if trusted.get(key) != source_content_hash(incoming[key], source_key)]
+            if not batch:
+                continue
+            await cur.execute(f"select {', '.join(FLOW_TRANSACTION_COLUMNS)},is_deleted "
+                              "from source_transactions where source_key=%s and record_key=any(%s::text[])",
+                              (source_key, batch))
+            current = {row["record_key"]: dict(row) for row in await cur.fetchall()}
+        else:
+            current = preloaded
         for key in batch:
             old = current.get(key)
             new_row = incoming[key]

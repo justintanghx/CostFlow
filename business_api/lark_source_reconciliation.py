@@ -94,10 +94,12 @@ async def reconcile_lark_import(cur, body, changes, *, org_id):
     incoming = coalesce_lark_parents(submitted, canonical_keys=False)
     numbers = sorted({request_number(row.get("request_no")) for row in incoming} - {""})
     incoming_keys = {str(row.get("record_key") or "").strip() for row in incoming} - {""}
+    # Set subqueries keep large membership probes hashable under this OR,
+    # avoiding per-row array scans without changing the locked source rows.
     await cur.execute('''select * from source_transactions where org_id=%s and (
-          (source_key=any(%s::text[]) and lower(btrim(request_no))=any(%s::text[]))
-          or record_key=any(%s::text[])
-          or (source_key=%s and record_key=any(%s::text[])))
+          (source_key=any(%s::text[]) and lower(btrim(request_no)) in (select unnest(%s::text[])))
+          or record_key in (select unnest(%s::text[]))
+          or (source_key=%s and record_key in (select unnest(%s::text[]))))
         order by source_key,record_key for update''',
         (org_id, sorted(LARK_SOURCES), numbers, sorted(incoming_keys), body.source_key, changes.removed_keys))
     existing = [dict(row) for row in await cur.fetchall()]
@@ -179,7 +181,10 @@ async def reconcile_lark_import(cur, body, changes, *, org_id):
         held_removals[numbers_by_key.get(key, "")].append(key)
     for number, keys in held_removals.items():
         conflicts.append({"request_no": number, "reason": "protected_snapshot_removal", "record_keys": keys})
-    planned = await plan_source_import_changes(cur, body.model_copy(update={"rows": accepted, "import_mode": "incremental"}))
+    # This same transaction already locked every submitted key and possible
+    # surviving parent. Reuse those values, retaining the full content comparison.
+    planned = await plan_source_import_changes(cur,
+        body.model_copy(update={"rows": accepted, "import_mode": "incremental"}), existing_rows=existing)
     inventory = getattr(body, "inventory", None)
     unchanged = max(0, len(inventory.items) - len(body.rows)) if inventory is not None else 0
     return replace(planned, removed_keys=sorted(removed),

@@ -463,6 +463,12 @@ imports do not advance business dependency versions. Mutation receipts and
 privacy-preserving SSE signals each bind their own exact payload hash; notification
 scope is verified independently of that hash.
 
+Lark parent reconciliation locks matching source identities in the existing import
+transaction using hashable set membership. Its accepted-parent difference pass
+reuses those locked rows and retains the same normalized content comparison,
+deletion protection and source-version checks; it does not reload their bodies.
+Other callers retain the existing bounded fingerprint/body reads.
+
 Ledger previews, final accounting and background comparisons share an explicit
 candidate-record input check. Current source fingerprints, leaf batches, vendor
 bindings and the latest job per record/family must agree; failed or cancelled
@@ -470,6 +476,10 @@ rebuilds cannot join old split amounts to new source identities. The check cover
 cross-project numbers, unknown-project records and Ramp candidates without adding
 an organization-wide readiness scan. Shared supplier aliases use coherent published
 names, preserving existing whitespace normalization and excluding mixed versions.
+Exact confirmed recipient names take precedence over inferred raw-payee aliases:
+a split recipient override does not rename the source parent's payee. Duplicate
+confirmed names and nonunique inferred aliases remain unresolved; source fields
+are unchanged. Preview and accounting use the same identity construction.
 
 Ledger annotation publication uses one scoped batch statement: retire absent
 identities, insert new identities and update changed bodies. Unchanged rows retain

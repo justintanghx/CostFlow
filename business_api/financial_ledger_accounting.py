@@ -590,14 +590,19 @@ async def _load_alias_rows(cur, *, org_id, ledger_project_ids=None):
 
 def _flow_comparison_context(rows, vendors, alias_rows=None):
     groups = group_flow_leaves(rows)
-    alias_candidates = defaultdict(set)
+    confirmed_names, source_aliases = defaultdict(set), defaultdict(set)
     for row in rows if alias_rows is None else alias_rows:
         if row["recognized_vendor_id"]:
-            for name in (row["recognized_vendor_name"], row["payee"]):
+            for names, name in ((confirmed_names, row["recognized_vendor_name"]), (source_aliases, row["payee"])):
                 if normalize_payee(name):
-                    alias_candidates[normalize_payee(name)].add(row["recognized_vendor_id"])
+                    names[normalize_payee(name)].add(row["recognized_vendor_id"])
     for row in vendors:
-        alias_candidates[normalize_payee(row["vendor_name"])].add(row["vendor_id"])
+        if normalize_payee(row["vendor_name"]):
+            confirmed_names[normalize_payee(row["vendor_name"])].add(row["vendor_id"])
+    # A split's raw parent payee is not a renaming of its manually confirmed
+    # recipient. Exact confirmed names retain their identity; only other raw
+    # names may be inferred as aliases. Duplicate confirmed names stay ambiguous.
+    alias_candidates = {**source_aliases, **confirmed_names}
     aliases = {key: next(iter(values)) for key, values in alias_candidates.items() if len(values) == 1}
     return rows, groups, aliases
 

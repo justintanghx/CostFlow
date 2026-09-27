@@ -221,6 +221,16 @@ def test_source_change_categories_and_transaction_work_counts(postgres_dsn):
                     assert observed.statement_count == 3
                     assert after["rows_read"] > before["rows_read"]
                     assert after["rows_written"] == before["rows_written"]
+                    from dataclasses import replace
+
+                    await cur.execute("select * from source_transactions where source_key='count-source' for update")
+                    locked = [dict(row) for row in await cur.fetchall()]
+                    locked.append({**locked[0], "source_key": "unrelated", "amount": "9999"})
+                    reads = observed.statement_count
+                    reused = await plan_source_import_changes(observed,
+                        body.model_copy(update={"import_mode": "incremental"}), existing_rows=locked)
+                    assert reused == replace(changes, removed_keys=[])
+                    assert observed.statement_count == reads
                     await observed.execute("update source_transactions set amount='30' "
                         "where source_key='count-source' and record_key='content'")
                     written = await _transaction_tuple_counts(cur)

@@ -102,6 +102,7 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                 rows=incoming[:200], inventory=inventory, inventory_hash=checked.inventory_hash)
             assert len(json.dumps(commit.model_dump()).encode()) < len(json.dumps(initial.model_dump()).encode())
             body_reads, sql_times, publisher_body_scopes, rollup_reads = [], {}, [], []
+            locked_parent_reads = []
             diagnostic_queries = {}
             execute = AsyncCursor.execute
             generation_diagnostics = []
@@ -232,6 +233,8 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                     publisher_body_scopes.append(set(params[2]))
                 query_started = perf_counter()
                 result = await execute(cur, sql, params, **kwargs)
+                if normalized.startswith("select * from source_transactions where org_id") and "for update" in normalized:
+                    locked_parent_reads.append((params, cur.pgresult.ntuples))
                 stats = sql_times.setdefault(normalized, [0, 0.0])
                 stats[0] += 1
                 stats[1] += (perf_counter() - query_started) * 1000
@@ -253,10 +256,13 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                     profile.disable()
             record_property("delta_source_commit_ms", (perf_counter() - started) * 1000)
             assert changed.revision == first.revision + 1 and changed.rows_imported == 25208
-            # Initial comparison, accepted-parent reconciliation, persisted hashes.
-            # Every body read must still be restricted to the 200 changed keys.
-            assert len(body_reads) == 3
+            # Initial comparison and persisted hashes; reconciliation reuses its
+            # locked parents instead of reading the same bodies a third time.
+            assert len(body_reads) == 2
             assert all(set(params[1]) == set(checked.upload_record_keys) for params in body_reads)
+            assert len(locked_parent_reads) == 1
+            parent_params, parent_count = locked_parent_reads[0]
+            assert parent_count == 200 and set(parent_params[3]) == set(checked.upload_record_keys)
             async with repository._pool.connection() as conn:
                 untouched_after = await (await conn.execute("select record_key,xmin::text as version "
                     "from source_transactions where record_key>='scale:00200' order by record_key")).fetchall()

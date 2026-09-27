@@ -528,6 +528,9 @@ def _account_target_scale(qtbot, window, http, repository, user, store, tmp_path
     qtbot.waitUntil(lambda: window._v2_financial_ledger_dialog is not closed or bool(warnings), timeout=10000)
     assert not warnings
     dialog = window._v2_financial_ledger_dialog
+    expected_amounts = {leaf: Decimal("90") if group.vendor_id == "recipient" else Decimal("80")
+                       for group in dialog.groups if group.flow_no == "FLOW-001" for leaf in group.leaf_ids}
+    assert len(expected_amounts) == 2 and sorted(expected_amounts.values()) == [Decimal("80"), Decimal("90")]
     _choose_accounting_decisions(dialog, target_scale=True)
     assert not warnings and len(dialog.match_decisions) == 6 and dialog.next_button.isEnabled()
     preview_state = http.portal.call(read_only_state)
@@ -552,12 +555,14 @@ def _account_target_scale(qtbot, window, http, repository, user, store, tmp_path
     assert http.portal.call(isolation) == before
     async def amounts():
         async with repository._pool.connection() as conn:
-            return await (await conn.execute("select split_amount from business_flow_projection_leaf_rows where record_key='ledger-scale:00000' and is_leaf")).fetchone()
-    assert Decimal(http.portal.call(amounts)["split_amount"]) == 90
+            rows = await (await conn.execute("select row_id,split_amount from business_flow_projection_leaf_rows "
+                "where record_key='ledger-scale:00000' and is_leaf")).fetchall()
+            return {row["row_id"]: Decimal(row["split_amount"]) for row in rows}
+    assert http.portal.call(amounts) == expected_amounts
     saved = store.load(org_id="local", user_id=user.user_id, project_id="project-1")
     assert len(saved["published_lines"]) == 7 and len(saved["published_decisions"]) == 6
     assert sum(d["action"] == "exclude" for d in saved["published_decisions"]) == 5
-    record_property("accounted_scope", "40000 source rows; 438 active projects; one local leaf 80 to 90; 437 project facts unchanged")
+    record_property("accounted_scope", "39998 source parents / 40000 leaves; 438 active projects; one local leaf 80 to 90; sibling remains 80; 437 project facts unchanged")
     record_property("displayed_content_hash", snapshot.content_hash)
     record_property("displayed_event_sequence", snapshot.event_sequence)
     _reopen_published_in_new_session(qtbot, window, store, user, tmp_path, monkeypatch, warnings)

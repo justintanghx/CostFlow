@@ -38,6 +38,46 @@ def _leaf(identity, *, amount="100", payee="ABC", number="001", source="speed_la
             "split_amount": amount, "include_in_dynamic": included}
 
 
+@pytest.mark.parametrize("raw_payee", ["Recipient", "  RECIPIENT\u00a0", "Shared Alias"])
+def test_confirmed_recipient_names_do_not_become_aliases_of_other_split_recipients(raw_payee):
+    from business_api.financial_ledger_accounting import _flow_comparison_context
+
+    rows = [{**_leaf("one", amount="80", payee="Recipient"), "payee": raw_payee,
+             "recognized_vendor_id": "recipient"},
+            {**_leaf("two", amount="80", payee="Other Recipient"), "payee": raw_payee,
+             "recognized_vendor_id": "other"}]
+    vendors = [{"vendor_id": "recipient", "vendor_name": "Recipient"},
+               {"vendor_id": "other", "vendor_name": "Other Recipient"}]
+    original = [dict(row) for row in rows]
+    _, groups, aliases = _flow_comparison_context(rows, vendors)
+    lines = [_line("paid", amount="-100", payee="Recipient"),
+             _line("refund", amount="20", payee="Recipient")]
+    results = compare_ledger(lines, groups, project_id="p1", complete=True, aliases=aliases)
+    assert results[0].status == MATCHED and results[0].leaf_ids == ("one",)
+    assert results[0].ledger_amount == results[0].flow_amount == Decimal("80")
+    assert results[1].status == MISSING_PAYMENT and results[1].leaf_ids == ("two",)
+    assert rows == original
+    if raw_payee == "Shared Alias":
+        _, single_group, unique_aliases = _flow_comparison_context(rows[:1], vendors)
+        assert compare_ledger([_line("unique", amount="-80", payee=raw_payee)], single_group,
+                              project_id="p1", complete=True, aliases=unique_aliases)[0].status == MATCHED
+        ambiguous = compare_ledger([_line("alias", amount="-80", payee=raw_payee)], groups,
+                                   project_id="p1", complete=True, aliases=aliases)
+        assert ambiguous[0].status == PENDING and len(ambiguous[0].candidate_ids) == 2
+
+
+def test_duplicate_confirmed_recipient_name_cannot_be_resolved_by_one_source_alias():
+    from business_api.financial_ledger_accounting import _flow_comparison_context
+
+    rows = [{**_leaf("one", payee="Recipient"), "payee": "Recipient", "recognized_vendor_id": "one"}]
+    vendors = [{"vendor_id": "one", "vendor_name": "Recipient"},
+               {"vendor_id": "two", "vendor_name": " RECIPIENT "}]
+    _, groups, aliases = _flow_comparison_context(rows, vendors)
+    assert "recipient" not in aliases
+    assert compare_ledger([_line("paid", payee="Recipient")], groups,
+                          project_id="p1", complete=True, aliases=aliases)[0].status == PENDING
+
+
 def test_ledger_capacity_covers_all_sheets_and_retained_partial_rows(tmp_path, monkeypatch):
     from costflow.services import financial_ledger_limits as limits
 
