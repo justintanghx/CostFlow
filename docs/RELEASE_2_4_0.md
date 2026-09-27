@@ -1,7 +1,8 @@
 # CostFlow 2.4.0 release status
 
-Updated 2026-09-27 17:31 UTC. **Attempt-05 deployment and formal production
-smoke passed.** The frozen 2.4.0 image is running, migrations 061–086 are verified,
+Updated 2026-09-27 19:08 UTC. **Deployment, real desktop update and minimum
+version promotion passed; GitHub asset publication is running.** The frozen
+2.4.0 image is running, migrations 061–086 are verified,
 and the complete rollback database/configuration remain retained. Formal smoke
 has 32 passing checks and no skip/failure. The initial 401 was confirmed as a
 smoke-harness omission: the shipping client's Admin session registration and
@@ -9,9 +10,14 @@ actor-session header were missing. Production RED/GREEN/ended-session rejection
 proof passed with unchanged product authentication; 21 focused tooling tests and
 Ruff pass. All prior failed evidence remains unchanged.
 
-Signed payload publication/readback is now running; feed promotion is last.
-Real desktop update, minimum-version promotion and main/tag/Release readback
-are still pending. The user approved autonomous login and completing the release.
+All five COS payloads passed complete public download/hash readback; feed was
+published last. The sixth genuine 2.3.4→2.4.0 login-page delta update passed at
+18:55:51 UTC, including exact installed image/signature, all-package content,
+self-test exit 0 and second-launch activation/exit 0. Floor promotion passed
+at 18:59 UTC with fresh backup/capacity evidence and same-image restart readback.
+GitHub main/tag promotion and draft creation have run; asset upload and final
+independent download readbacks are still pending. The user approved autonomous
+operation and completing the release.
 No expansion or new paid infrastructure is used. Exact retirement of failed
 closed database OID322906 and the separately bounded floor-only capacity policy
 were approved and verified; complete deployment capacity gates were not lowered.
@@ -853,3 +859,33 @@ the observed baseline-GUI → updater → candidate process chain. Main-window
 callback assertions remain for their own route. Wrong PID, absent completion and
 hook-only launch are rejected. All 148 canary/tail checks and Ruff pass; sixth
 complete update run is pending. No product or signed artifact changed.
+
+## Real update and floor terminal (2026-09-27 18:59 UTC)
+
+`promotion/canary.json` is ready/passed, bound to `windows-canary-06`. The real
+signed login-page entry downloaded the exact delta, reconstructed and applied
+the package, and automatically restarted 2.4.0 through the observed updater PID.
+All content, installed image/signature, SELFTEST_OK with exit 0, and second-launch
+foreground/exit 0 checks passed. Guest loopback proxy remediation was exercised.
+No login credentials were needed: the shipped login page exposes the update
+entry before authentication. Test windows were closed and unused private login
+inputs cleared. The previous five failed runs remain failed and retained.
+
+Only the previously approved unreferenced image `8d2fce079486...` was retired
+after this successful canary; other image identities were unchanged. The first
+helper invocation correctly rejected the operational checkout's different HEAD
+before any remote action. Running against the verified frozen build Git metadata
+then passed; the primary checkout was neither switched nor reset.
+
+The fresh floor gate observed 14,061,047,808 bytes free and 12,987,305,984 projected
+after its 1 GiB reserve. `promotion/floor.json` is ready/passed; the minimum version
+is 2.4.0, with same-image service restart and public readback. The original env
+backup and complete database rollback remain protected.
+
+GitHub preflight initially failed because the WindowsApps Python launcher could
+not see the existing GitHub CLI roaming configuration. Direct native Python
+3.14 with UTF-8 could read that same configuration and authenticate successfully;
+no credentials/configuration were copied or changed. The first two finalizers
+failed before remote mutation. `github-finalization-03` is performing the normal
+immutable publication and full download readback. GitHub transfer is slow but
+progressing; this is not yet a completed final release receipt.
