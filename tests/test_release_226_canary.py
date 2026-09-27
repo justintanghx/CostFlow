@@ -6,7 +6,9 @@ import json
 import shutil
 import subprocess
 import sys
+import threading
 import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -516,7 +518,7 @@ def test_staging_writes_sandbox_only_workflow_with_explicit_root_overrides(
     input_payload = json.loads(staged["input_path"].read_text(encoding="utf-8"))
     assert "--installto" in script
     assert "baseline Setup" in script
-    assert "Invoke-WebRequest" in script
+    assert "Save-PublicFeed $feedUri $feedDownload" in script
     assert "Get-AuthenticodeSignature" in script
     assert "SELFTEST_OK" in script
     assert "FindMainWindow" in script
@@ -530,6 +532,54 @@ def test_staging_writes_sandbox_only_workflow_with_explicit_root_overrides(
         "bytes": len(SIGNED_EXE_BYTES),
         "sha256": hashlib.sha256(SIGNED_EXE_BYTES).hexdigest(),
     }
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="PowerShell transport is Windows-only")
+@pytest.mark.parametrize("route,passed", [("/ok", True), ("/tampered", False), ("/redirect", False), ("/denied", False)])
+def test_feed_preflight_real_http_rejects_redirect_error_and_changed_bytes(tmp_path, monkeypatch, route, passed):
+    inputs = _fixture(tmp_path, monkeypatch)
+    staged = canary.stage_windows_sandbox(canary.build_canary_context(**_run_kwargs(inputs)))
+    calls = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            calls.append((self.path, self.headers.get("Cache-Control")))
+            self.send_response(302 if self.path == "/redirect" else 401 if self.path == "/denied" else 200)
+            if self.path == "/redirect":
+                self.send_header("Location", "/ok")
+            self.end_headers()
+            self.wfile.write(b"changed" if self.path == "/tampered" else b"bound feed")
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    def quote(value):
+        return "'" + str(value).replace("'", "''") + "'"
+    output = tmp_path / "download.json"
+    command = (
+        "$ErrorActionPreference='Stop';$tokens=$null;$errors=$null;$canaryObservations=[ordered]@{};$failedStep='feed_check';"
+        "Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Utility\\Microsoft.PowerShell.Utility.psd1');"
+        f"$ast=[System.Management.Automation.Language.Parser]::ParseFile({quote(staged['script_path'])},[ref]$tokens,[ref]$errors);"
+        "foreach($name in @('Save-PublicFeed','Assert-Hash')){$function=$ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true);Invoke-Expression $function.Extent.Text};"
+        f"Save-PublicFeed 'http://127.0.0.1:{server.server_port}{route}' {quote(output)};"
+        f"Assert-Hash {quote(output)} '{hashlib.sha256(b'bound feed').hexdigest()}' 'feed'"
+    )
+    try:
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, check=False)
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
+    assert (result.returncode == 0) is passed, result.stderr
+    assert calls == [(route, "no-cache, no-store")]
+    if passed:
+        assert output.read_bytes() == b"bound feed"
+    else:
+        assert {"/tampered": "hash mismatch", "/redirect": "feed HTTP status invalid", "/denied": "401"}[route] in result.stderr
 
 
 def test_output_is_create_only(

@@ -398,6 +398,27 @@ function Save-ClientLog($Source, $Name) {
   Copy-Item -LiteralPath $Source -Destination $destination
   [ordered]@{ path=(Join-Path (Join-Path ([string]$canaryInput.host_test_root) 'evidence') $Name); bytes=(Get-Item -LiteralPath $destination).Length; sha256=(Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant() }
 }
+function Save-PublicFeed($Uri, $Destination) {
+  # One request using system TLS/proxy policy. Never retry, redirect or replace
+  # the shipping application's own later feed/package download.
+  $request = [System.Net.HttpWebRequest]::Create($Uri)
+  $request.AllowAutoRedirect = $false
+  $request.Timeout = 60000
+  $request.ReadWriteTimeout = 60000
+  $request.Headers['Cache-Control'] = 'no-cache, no-store'
+  $response = $null; $inputStream = $null; $outputStream = $null
+  try {
+    $response = $request.GetResponse()
+    if ([int]$response.StatusCode -ne 200) { throw 'feed HTTP status invalid' }
+    $inputStream = $response.GetResponseStream()
+    $outputStream = [System.IO.File]::Open($Destination, [System.IO.FileMode]::CreateNew)
+    $inputStream.CopyTo($outputStream)
+  } finally {
+    if ($outputStream) { $outputStream.Dispose() }
+    if ($inputStream) { $inputStream.Dispose() }
+    if ($response) { $response.Close() }
+  }
+}
 
 Add-Type @'
 using System;
@@ -522,8 +543,7 @@ try {
   $challenge = [Guid]::NewGuid().ToString('N')
   $feedDownload = Join-Path $downloadDir 'releases.win.json'
   $feedUri = [string]$canaryInput.feed_url + '?costflow_canary=' + $challenge
-  $feedResponse = Invoke-WebRequest -Uri $feedUri -UseBasicParsing -TimeoutSec 60 -MaximumRedirection 0 -Headers @{'Cache-Control'='no-cache, no-store'} -OutFile $feedDownload -PassThru
-  if ([int]$feedResponse.StatusCode -ne 200) { throw 'feed HTTP status invalid' }
+  Save-PublicFeed $feedUri $feedDownload
   Assert-Hash $feedDownload $canaryInput.feed.sha256 'production feed'
   if ((Get-Item -LiteralPath $feedDownload).Length -ne [int64]$canaryInput.feed.bytes) { throw 'feed size mismatch' }
   $feed = Get-Content -LiteralPath $feedDownload -Raw | ConvertFrom-Json
@@ -684,6 +704,12 @@ catch {
     if ($inner -is [System.Xml.XmlException]) {
       $canaryObservations.xml_error_line = $inner.LineNumber
       $canaryObservations.xml_error_position = $inner.LinePosition
+    }
+    if ($inner -is [System.Net.WebException]) {
+      $canaryObservations.web_error_status = $inner.Status.ToString()
+    }
+    if ($inner -is [System.Net.Sockets.SocketException]) {
+      $canaryObservations.socket_error_code = $inner.SocketErrorCode.ToString()
     }
     $inner = $inner.InnerException
   }

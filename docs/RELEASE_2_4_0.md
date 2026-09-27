@@ -773,3 +773,29 @@ and ending that test-owned session returns 401 `session_unknown`. Tokens and
 credentials are absent from the proof receipt. The first diagnostic probe used
 the wrong error-envelope level; it was corrected to read the actual `error.code`,
 without changing responses or authority. Formal full smoke is run separately.
+
+## Public feed and desktop transport qualification (2026-09-27)
+
+At 17:35:16 UTC, all five signed payloads completed public full-download SHA-256
+readback; the feed was published last with no-cache/no-store and its expected
+`e8c5c753...` hash. The owned publication lock was released by the retained tool.
+The exact prepared/feed receipts remain under the release root's `promotion/`.
+
+The first two full Sandbox runs passed genuine 2.3.4 install/signature/byte checks
+but failed the test harness's initial `Invoke-WebRequest` feed precheck, before
+login or update. The second captured `ConnectFailure`/`ConnectionRefused`.
+Three bounded isolated network probes included the same request, launcher and
+baseline-install path; they observed ProxyEnable=0, no loopback proxy, and
+successful public GETs. The original host-proxy hypothesis was disproved. The
+exact reason for the IWR-only discrepancy was not established; it is not called
+a product fix or a successful update.
+
+The harness feed precheck now uses one native HttpWebRequest GET with system
+TLS/proxy policy, no redirects or retry, unchanged 60-second limits, exclusive
+output creation and the same full hash/size checks. The shipping client still
+must perform its own actual update. Real HTTP protocol checks prove one request
+per scenario and rejection of redirects, 401 and changed content. All 60 retained
+canary-tool checks and Ruff pass. The first host protocol-test run exposed a
+PowerShell 5 module-autoload difference; it now explicitly imports its built-in
+Utility module and verifies the specific failure reason, not merely nonzero exit.
+The third complete Sandbox run is in progress; no floor promotion yet.
