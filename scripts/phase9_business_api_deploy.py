@@ -4696,6 +4696,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         promotion_gate = load_production_deploy_gate(
             args.production_deploy_gate,
+            **({"expected_operation": "version_floor"}
+               if args.release_version == release_226_tail.RELEASE_VERSION else {}),
             expected_sha256=_required_apply_value(
                 args.expected_production_deploy_gate_sha256,
                 option="--expected-production-deploy-gate-sha256",

@@ -67,6 +67,59 @@ def _payload() -> dict[str, object]:
     }
 
 
+@pytest.mark.parametrize("case", ["valid", "wrong-caller", "missing-operation",
+    "insufficient-free", "insufficient-reserve", "insufficient-after", "usage",
+    "candidate", "stale-backup", "wrong-target"])
+def test_floor_capacity_is_bounded_and_cannot_authorize_deployment(case):
+    payload = _payload()
+    payload.update(operation="version_floor", root_free_bytes=13 * 1024**3,
+                   root_usage_percent=67, projected_deploy_bytes=1024**3,
+                   projected_post_deploy_free_bytes=12 * 1024**3)
+    operation = "version_floor"
+    candidates = []
+    if case == "wrong-caller":
+        operation = "deployment"
+    elif case == "missing-operation":
+        payload.pop("operation")
+    elif case == "insufficient-free":
+        payload["root_free_bytes"] -= 1
+        payload["projected_post_deploy_free_bytes"] -= 1
+    elif case == "insufficient-reserve":
+        payload["projected_deploy_bytes"] -= 1
+        payload["projected_post_deploy_free_bytes"] += 1
+    elif case == "insufficient-after":
+        payload["projected_deploy_bytes"] += 1
+        payload["projected_post_deploy_free_bytes"] -= 1
+    elif case == "usage":
+        payload["root_usage_percent"] = 68
+    elif case == "candidate":
+        candidates = [CANDIDATE]
+        payload["images"]["candidate"] = candidates
+        payload["images"]["installed"].append(CANDIDATE)
+    elif case == "stale-backup":
+        payload["backups"]["hourly"]["completed_at"] = "2026-09-02T05:00:00+00:00"
+    elif case == "wrong-target":
+        payload["backups"]["hourly"]["target_sha256"] = "8" * 64
+
+    def validate():
+        return validate_production_deploy_gate(payload,
+            expected_current_image_ids=[CURRENT], expected_rollback_image_ids=[ROLLBACK],
+            required_service_images={"business_api": CURRENT},
+            required_rollback_service_images={"business_api": ROLLBACK},
+            expected_backup_target_sha256=BACKUP_TARGET,
+            expected_candidate_image_ids=candidates, expected_operation=operation, now=NOW)
+
+    if case == "valid":
+        assert validate()["operation"] == "version_floor"
+        # Relabeling as deployment still cannot lower the deployment thresholds.
+        payload["operation"] = operation = "deployment"
+        with pytest.raises(ValueError, match="root filesystem"):
+            validate()
+    else:
+        with pytest.raises(ValueError):
+            validate()
+
+
 def test_gate_accepts_fresh_exact_disk_backup_and_image_evidence() -> None:
     result = validate_production_deploy_gate(
         _payload(),

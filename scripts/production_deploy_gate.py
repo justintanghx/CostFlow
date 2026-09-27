@@ -19,6 +19,9 @@ SCHEMA = "costflow.production_deploy_gate.v1"
 MIN_ROOT_FREE_BYTES = 15 * 1024**3
 MIN_PROJECTED_FREE_BYTES = 12 * 1024**3
 MAX_ROOT_USAGE_PERCENT = 65
+MIN_FLOOR_FREE_BYTES = 13 * 1024**3
+MIN_FLOOR_OPERATION_BYTES = 1024**3
+MAX_FLOOR_USAGE_PERCENT = 67
 MAX_BACKUP_DIR_BYTES = 3 * 1024**3
 MAX_EVIDENCE_AGE = timedelta(minutes=10)
 MAX_HOURLY_AGE = timedelta(hours=2)
@@ -131,6 +134,7 @@ def validate_production_deploy_gate(
     required_rollback_service_images: Mapping[str, str],
     expected_backup_target_sha256: str,
     expected_candidate_image_ids: Iterable[str] = (),
+    expected_operation: str = "deployment",
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Fail closed unless live evidence satisfies every deployment gate."""
@@ -139,6 +143,11 @@ def validate_production_deploy_gate(
         raise ValueError(f"production deploy gate schema must equal {SCHEMA}")
     if payload.get("ready") is not True:
         raise ValueError("production deploy gate is not ready")
+    if expected_operation not in {"deployment", "version_floor"}:
+        raise ValueError("unsupported production gate operation")
+    if payload.get("operation", "deployment") != expected_operation:
+        raise ValueError("production gate operation does not match the caller")
+    floor_only = expected_operation == "version_floor"
     checked_at = (now or datetime.now(UTC)).astimezone(UTC)
     approved_backup_target = str(expected_backup_target_sha256 or "").strip().lower()
     if not _SHA256.fullmatch(approved_backup_target):
@@ -167,8 +176,12 @@ def validate_production_deploy_gate(
     calculated_usage = round((root_total - root_free) * 100 / root_total)
     if abs(calculated_usage - root_usage) > 1:
         raise ValueError("root filesystem evidence is inconsistent")
-    if root_free < MIN_ROOT_FREE_BYTES or root_usage > MAX_ROOT_USAGE_PERCENT:
+    minimum_free = MIN_FLOOR_FREE_BYTES if floor_only else MIN_ROOT_FREE_BYTES
+    maximum_usage = MAX_FLOOR_USAGE_PERCENT if floor_only else MAX_ROOT_USAGE_PERCENT
+    if root_free < minimum_free or root_usage > maximum_usage:
         raise ValueError("root filesystem does not satisfy the deployment gate")
+    if floor_only and projected_bytes < MIN_FLOOR_OPERATION_BYTES:
+        raise ValueError("version floor requires at least 1 GiB operation reserve")
     if projected_free != root_free - projected_bytes:
         raise ValueError("projected post-deploy free space is inconsistent")
     if projected_free < MIN_PROJECTED_FREE_BYTES:
@@ -208,6 +221,8 @@ def validate_production_deploy_gate(
     expected_current = clean_image_ids(expected_current_image_ids, field="expected current")
     expected_rollback = clean_image_ids(expected_rollback_image_ids, field="expected rollback")
     approved_candidates = tuple(expected_candidate_image_ids)
+    if floor_only and (approved_candidates or "candidate" in images):
+        raise ValueError("version floor cannot introduce a candidate image")
     expected_candidate = (
         clean_image_ids(approved_candidates, field="expected candidate")
         if approved_candidates
@@ -258,6 +273,7 @@ def validate_production_deploy_gate(
 
     return {
         "schema": SCHEMA,
+        "operation": expected_operation,
         "captured_at": captured_at,
         "root_total_bytes": root_total,
         "root_free_bytes": root_free,
@@ -290,6 +306,7 @@ def load_production_deploy_gate(
     required_rollback_service_images: Mapping[str, str],
     expected_backup_target_sha256: str,
     expected_candidate_image_ids: Iterable[str] = (),
+    expected_operation: str = "deployment",
     now: datetime | None = None,
 ) -> dict[str, Any]:
     if path is None:
@@ -311,6 +328,7 @@ def load_production_deploy_gate(
         expected_current_image_ids=expected_current_image_ids,
         expected_rollback_image_ids=expected_rollback_image_ids,
         expected_candidate_image_ids=expected_candidate_image_ids,
+        expected_operation=expected_operation,
         required_service_images=required_service_images,
         required_rollback_service_images=required_rollback_service_images,
         expected_backup_target_sha256=expected_backup_target_sha256,
@@ -324,6 +342,8 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence", type=Path)
+    parser.add_argument("--operation", choices=("deployment", "version_floor"),
+                        default="deployment")
     parser.add_argument("--expected-sha256", required=True)
     parser.add_argument("--expected-current-image-id", action="append", required=True)
     parser.add_argument("--expected-rollback-image-id", action="append", required=True)
@@ -346,6 +366,7 @@ def main(argv: list[str] | None = None) -> int:
         rollback_bindings[service.strip()] = image.strip()
     result = load_production_deploy_gate(
         args.evidence,
+        expected_operation=args.operation,
         expected_sha256=args.expected_sha256,
         expected_current_image_ids=args.expected_current_image_id,
         expected_rollback_image_ids=args.expected_rollback_image_id,

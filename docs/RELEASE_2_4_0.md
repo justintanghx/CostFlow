@@ -713,3 +713,35 @@ or floor-gate policy change has been authorized or executed.
 Evidence: `deployment/recovery-retirement-attempt04-manifest.json`,
 `deployment/floor-capacity-readonly-proposal.json`, and
 `deployment/attempt-04/failed-database-export.json` in the external release root.
+
+
+### Approved bounded floor policy and recovery cleanup executed
+
+The user explicitly approved both remaining decisions and unattended login using
+existing test credentials. The new closed failure database OID 322906 was
+rechecked against its exact name, closed/zero-session state and complete local/
+OneDrive hash-bound export, then dropped without FORCE. It reclaimed
+4152864768 bytes; live postgres OID 322933 and all other database identities were
+unchanged. All backup copies remain. Receipt:
+`deployment/approved-attempt04-database-retirement.json`.
+
+The shared capacity validator now binds the operation to its caller. Only the
+2.4.0 version-floor entry selects `version_floor`, requiring explicit matching
+evidence, 13 GiB initially, at least 1 GiB reserved, 12 GiB projected afterward,
+and at most 67% usage. It rejects candidate images. Full deployment continues
+to select `deployment` by default and rejects floor evidence, including attempts
+to relabel insufficient capacity. Backup, freshness, identity and rollback
+checks remain unchanged. Gate/deploy focused checks: 250 passed; Ruff passed.
+
+A real frozen-image API process with the previously restored, network-isolated
+PostgreSQL verified three separate same-image containers: before 2.3.4, promoted
+2.4.0, then restored 2.3.4 after a deliberately rejected readback. Each actual
+`/meta/version` response matched; largest observed writable layer was 4096 bytes.
+The one-GiB operation reserve remains mandatory, not replaced by this observation.
+This does not claim IdP or production canary qualification. The initial isolated
+harness lacked the required DB configuration and a second harness checked the
+nominal Docker network mode instead of its disconnected network membership;
+those failed harnesses were retained and corrected before the passing real-PG
+run. The task API container was removed after exact identity checks, and the
+existing isolated restore database container was stopped. Evidence:
+`rehearsal/floor-restart-postgres-02/result.json`.

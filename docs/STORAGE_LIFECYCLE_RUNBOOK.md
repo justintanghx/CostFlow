@@ -134,6 +134,18 @@ prepares rollback to the immediately preceding current image. After acceptance,
 retain new current plus that rollback; the version-floor gate uses a fresh
 two-set inventory with no candidate.
 
+For the user-approved 2.4.0 minimum-client-version promotion only, the gate
+evidence must explicitly declare `operation: version_floor` and the caller must
+select the same operation. This step only changes the existing configuration
+and recreates the same verified API image after the signed update canary. It
+requires at least 13 GiB available, at least 1 GiB operation reserve, at least
+12 GiB projected afterward and at most 67% root usage. Full deployment retains
+the 15 GiB/65% thresholds and its approved deployment budget. A floor receipt
+cannot authorize a full deployment or introduce a candidate image. Backup,
+freshness, exact image identities, rollback and runtime checks are unchanged;
+the database recovery clone remains intact. The read-only gate CLI accepts
+`--operation version_floor`; this is not an option on the full deploy entry.
+
 The deployment entries require the same evidence path/hash and the same exact
 image IDs. They accept only a preloaded full `sha256:<image-id>` or
 `repository@sha256:<digest>` reference, use Compose `--no-build --pull never`,
