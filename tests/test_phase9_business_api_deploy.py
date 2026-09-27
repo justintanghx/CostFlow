@@ -161,6 +161,20 @@ sudo() {{
     assert state.read_text().strip() == ("true" if identity_drift else "false")
 
 
+def test_long_ssh_command_reaches_real_shell_through_binary_stdin(monkeypatch):
+    # Replace only the remote transport with the real local Bash process. This
+    # still crosses Windows CreateProcess with a command larger than its limit.
+    shell = _real_bash_command()
+    monkeypatch.setattr(
+        deploy, "_ssh_base", lambda values: [*shell, "-c", 'exec "$BASH" -s', "local-ssh"],
+    )
+    payload = "x" * 70000
+    command = f"value='{payload}'\ntest ${{#value}} -eq 70000\nprintf 'long-command-ready\\n'"
+    result = deploy._ssh({}, command)
+    assert result.returncode == 0
+    assert result.stdout == "long-command-ready\n"
+
+
 def _successor_binding(tmp_path: Path) -> dict[str, str]:
     archive = tmp_path / "CostFlow-2.4.0-source.zip"
     if not archive.exists():

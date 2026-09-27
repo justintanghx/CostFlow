@@ -537,3 +537,52 @@ covers both the permission-fallback blank line and rejection of identity drift.
 The affected deployment/recovery selection passed 43 checks; the earlier WSL
 CRLF/diagnostic encoding failures are retained as test-harness failures, corrected
 without changing product or identity assertions.
+
+
+The third attempt entered controlled maintenance and verified a complete
+pre-upgrade database clone. Windows then refused to create the SSH process for
+the 109854-character migration command (WinError 206); migration SQL was never
+sent. The rehearsed automatic cutback completed successfully, restored the
+previous release and reopened public entry at approximately 15:12 UTC. The old
+source OID 262624 is now the closed failed database; live `postgres` uses verified
+clone OID 322906. All ten services are running again. This is a failed deploy with
+a verified recovery, not release acceptance.
+
+Long SSH commands now travel as exact UTF-8 bytes on stdin to remote `bash -s`,
+avoiding both the Windows argument limit and CRLF rewriting. The complete
+109854-character generated migration command was executed against the owned
+isolated PostgreSQL container through the same Windows/binary-stdin/Linux-shell
+boundary. Its existing 086 ledger remained identical; exit 0, 10.651 seconds.
+The earlier complete 060-to-086 schema migration rehearsal remains the migration
+behavior evidence. The owned container was stopped. Focused checks: 44 passed;
+Ruff passed. No product source or signed assets changed.
+
+A complete custom-format export of the closed failed database has been created:
+`/opt/costflow/backups/daily/costflow-20260927-pre240-1511.dump.zst`, 200898221 bytes,
+SHA-256 `218a9d9ce758b3584956c3b24c3fc9242b85df26dacdf9a5c47edd596806406f`.
+Compression checksum and decoded archive catalog passed; export connection access
+was closed again. Copy to the existing OneDrive daily destination and full
+independent download verification are in progress, not yet claimed complete.
+
+### Concrete recovery-space retirement proposal
+
+Only after that exact archive has passed independent OneDrive download/hash
+verification, the next approved cleanup would drop this closed database:
+`costflow_230_failed_70c31c6823d5f245e290`, OID **262624**, observed size
+**4193678127 bytes**. It is the former source preserved by attempt-03 cutback;
+no migration or post-reopen user writes reached it. Recheck exact name/OID,
+closed connections, zero sessions, unchanged live `postgres` OID 322906, and the
+backup hash immediately before a non-FORCE DROP. Never target `postgres`, roles,
+volumes, another database or the original offsite backups. This proposal is
+pending explicit approval; no database has been dropped.
+
+After a successful 2.4.0 deployment and canary, the then-extra business rollback
+image `sha256:8d2fce079486a02dd7409d34a6ab11149bf8640d91a84d93d038870199c10c00`
+would also need separate retirement approval to meet the current-plus-one-rollback
+inventory. Keep candidate `9abff2effd64` and previous current `7f16ee611f8c`;
+recheck all running/stopped container references before non-force image removal.
+No other image or filesystem deletion is proposed.
+
+The complete deployment-tool module subsequently passed **221 tests** on the
+final transport/permission corrections. This is operational-tool qualification,
+not a replacement or repeat of the frozen full product Gate.

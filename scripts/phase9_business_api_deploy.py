@@ -538,7 +538,8 @@ def _scp_base(values: dict[str, str]) -> list[str]:
 
 
 def _run(
-    cmd: list[str], *, text: bool = True, timeout: int = 60
+    cmd: list[str], *, text: bool = True, timeout: int = 60,
+    input_bytes: bytes | None = None,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         cmd,
@@ -548,12 +549,25 @@ def _run(
         encoding="utf-8" if text else None,
         errors="replace" if text else None,
         timeout=timeout,
+        input=input_bytes,
     )
 
 
 def _ssh(
     values: dict[str, str], remote_cmd: str, *, timeout: int = 60
 ) -> subprocess.CompletedProcess[str]:
+    if len(remote_cmd) > 16000:
+        # Windows process creation limits argv size. Stream the exact long
+        # command as UTF-8 bytes so Windows also cannot rewrite LF into CRLF.
+        result = _run(
+            [*_ssh_base(values), "bash", "-s"], text=False, timeout=timeout,
+            input_bytes=(remote_cmd + "\n").encode("utf-8"),
+        )
+        return subprocess.CompletedProcess(
+            result.args, result.returncode,
+            result.stdout.decode("utf-8", errors="replace"),
+            result.stderr.decode("utf-8", errors="replace"),
+        )
     return _run([*_ssh_base(values), remote_cmd], timeout=timeout)
 
 
