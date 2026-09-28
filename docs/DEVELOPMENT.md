@@ -3517,6 +3517,17 @@ Changed conditions rebuild the display; confirmation still updates authoritative
 state, editability, banners, footer bindings and the event cursor. These guarantees
 do not establish the full-load latency or sustained-memory performance targets.
 
+After complete FLOW validation, column candidates, cascading header filters,
+text/number conditions, sorting and displayed-cell search consume the local Grid
+rows. Candidate enumeration accepts the Mapping interface, including lazy
+`FlowDisplayCells`; requiring a concrete `dict` incorrectly turns every shared
+display value into a blank. It does not materialize a second full-table dictionary
+or request a server query. Search follows the current filtered display scope.
+Incomplete or invalidated authority still follows the existing validation/loading
+boundary. A 40,003-row UI regression checks last-row candidates, search navigation,
+filter confirmation, text/negative-number conditions and sorting with cloud query,
+snapshot reload and prefetch forbidden during those local actions.
+
 ### Canonical financial baseline for scalar edits
 
 Staged atomic scalar-edit publications use `project_facts.v3`. It stores complete

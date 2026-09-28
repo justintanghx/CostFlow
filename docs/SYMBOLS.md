@@ -1835,62 +1835,62 @@ _Filtering, header-state and search behavior for the CostFlow main window.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `FilteringMixin` | 64 | Project / combo / source / header filters, persistence and search. |
-| method | `FilteringMixin._v2_apply_filters `(private)`` | 67 | Debounced entry point; use ``immediate=True`` during workbook restore. |
-| method | `FilteringMixin._v2_apply_filters_impl `(private)`` | 81 | Apply v2 filter chain on top of the legacy ``filtered_records`` |
-| method | `FilteringMixin._v2_apply_cloud_filters_locally `(private)`` | 199 | Apply the legacy filter panel to verified rows without cloud I/O. |
-| method | `FilteringMixin._v2_cloud_panel_filter_state `(private)`` | 330 | Read the project, source, status and combination conditions together. |
-| method | `FilteringMixin._v2_cloud_panel_matching_row_ids `(private)`` | 385 | Use the same panel intersection for rendering and header candidates. |
-| method | `FilteringMixin._v2_flow_server_query_filters `(private)`` | 426 | Compile active FLOW filters onto the complete server projection. |
-| method | `FilteringMixin._v2_copy_header_filter_spec `(private)`` | 650 |  |
-| method | `FilteringMixin._v2_flow_text_filter `(private)`` | 663 |  |
-| method | `FilteringMixin._v2_merge_flow_query_specs `(private)`` | 678 |  |
-| method | `FilteringMixin._v2_normalize_flow_header_filter `(private)`` | 728 |  |
-| method | `FilteringMixin._v2_set_incomplete_flow_filter_banner `(private)`` | 813 |  |
-| method | `FilteringMixin._v2_cloud_row_matches_combo `(private)`` | 827 | Evaluate ComboFilterPanel terms against one verified GridRow. |
-| method | `FilteringMixin._v2_project_filter_signature `(private)`` | 896 |  |
-| method | `FilteringMixin._v2_handle_project_filter_change `(private)`` | 905 |  |
-| method | `FilteringMixin._v2_clear_project_scoped_state `(private)`` | 932 |  |
-| method | `FilteringMixin._v2_show_project_select_hint `(private)`` | 957 |  |
-| method | `FilteringMixin._v2_combo_field_values `(private)`` | 971 | Map grid column keys to values matching what the v2 grid displays. |
-| method | `FilteringMixin._v2_record_matches_combo `(private)`` | 1020 | Apply all ComboFilterPanel conditions to a Record. All conditions |
-| method | `FilteringMixin._v2_record_matches_combo_condition `(private)`` | 1030 |  |
-| method | `FilteringMixin._v2_project_filter_match `(private)`` | 1072 | Match project filter terms against each ``\|``-separated token. |
-| method | `FilteringMixin._v2_make_project_matcher `(private)`` | 1102 | Memoized, per-pass equivalent of :meth:`_v2_project_filter_match`. |
-| method | `FilteringMixin._v2_compute_project_hide_ids `(private)`` | 1164 | 项目筛选 = 按「识别项目名称」**叶子级**过滤 (owner 口径 2026-06-06)。 |
-| method | `FilteringMixin._v2_persist_active_filters `(private)`` | 1212 | 保存当前的项目/组合/数据源/表头筛选到 user_prefs，按用户隔离。 |
-| method | `FilteringMixin._v2_flush_active_filters `(private)`` | 1234 |  |
-| method | `FilteringMixin._v2_collect_project_filter_payload `(private)`` | 1245 |  |
-| method | `FilteringMixin._v2_collect_combo_filter_payload `(private)`` | 1253 |  |
-| method | `FilteringMixin._v2_collect_source_filter_payload `(private)`` | 1280 |  |
-| method | `FilteringMixin._v2_collect_header_filter_payload `(private)`` | 1298 | 收集表头筛选 + 多级排序（按视角独立）。 |
-| method | `FilteringMixin._v2_restore_active_filters `(private)`` | 1322 | 启动后调用，按持久化的设置还原 4 类筛选。 |
-| method | `FilteringMixin._v2_restore_source_filter `(private)`` | 1366 |  |
-| method | `FilteringMixin._v2_restore_header_filter `(private)`` | 1392 |  |
-| method | `FilteringMixin._v2_resolve_header_owner `(private)`` | 1423 |  |
-| method | `FilteringMixin._v2_owner_header_filters `(private)`` | 1426 |  |
-| method | `FilteringMixin._v2_owner_header_sorts `(private)`` | 1435 |  |
-| method | `FilteringMixin._v2_owner_base_rows `(private)`` | 1444 |  |
-| method | `FilteringMixin._v2_owner_on_header_changed `(private)`` | 1458 |  |
-| method | `FilteringMixin._v2_show_grid_header_menu `(private)`` | 1468 | Open the Excel-style sort + filter menu under the clicked header. |
-| method | `FilteringMixin._v2_restore_combo_filter `(private)`` | 1570 |  |
-| method | `FilteringMixin._v2_restore_project_filter `(private)`` | 1612 |  |
-| method | `FilteringMixin._v2_apply_header_filters `(private)`` | 1637 | Apply column-header sort + filter specs to the grid in-place. |
-| method | `FilteringMixin._v2_update_header_markers `(private)`` | 1678 |  |
-| method | `FilteringMixin._v2_update_sort_status_label `(private)`` | 1690 |  |
-| method | `FilteringMixin._v2_clear_all_header_sorts `(private)`` | 1715 | 清空当前视角的全部多级排序条件并立即刷新。 |
-| method | `FilteringMixin._v2_clear_all_header_filters `(private)`` | 1726 | Clear only column-header filters for the active view (keep sorts). |
-| method | `FilteringMixin._v2_update_filter_status_label `(private)`` | 1737 | Refresh the grid-bar label summarising active view filters. |
-| method | `FilteringMixin._v2_clear_all_view_filters `(private)`` | 1781 | Clear combo/header/summary-display filters for the active view. |
-| method | `FilteringMixin._v2_apply_header_filters_to_rows `(private)`` | 1802 | Apply persisted v2 header filters/sorts to freshly built GridRows. |
-| method | `FilteringMixin._v2_keep_just_added_ledger_rows `(private)`` | 1845 | 条 26: 把刚新增、被当前列筛选挡掉的合同台账行补回筛选结果末尾, 使其在简约界面里可编辑。 |
-| method | `FilteringMixin._v2_ledger_mark_just_added `(private)`` | 1887 | 条 26: 标记刚在合同台账新增的合同(或新增明细的合同), 使其行在当前列筛选下也显示供编辑。 |
-| method | `FilteringMixin.apply_filters` | 1902 |  |
-| method | `FilteringMixin._v2_update_sort_status_label `(private)`` | 1977 |  |
-| method | `FilteringMixin._v2_update_filter_status_label `(private)`` | 2007 | Refresh the grid-bar label summarising active view filters. |
-| method | `FilteringMixin.jump_to_cell` | 2053 |  |
-| method | `FilteringMixin._v2_jump_to_cell `(private)`` | 2065 |  |
-| method | `FilteringMixin.show_search_dialog` | 2082 |  |
+| class | `FilteringMixin` | 65 | Project / combo / source / header filters, persistence and search. |
+| method | `FilteringMixin._v2_apply_filters `(private)`` | 68 | Debounced entry point; use ``immediate=True`` during workbook restore. |
+| method | `FilteringMixin._v2_apply_filters_impl `(private)`` | 82 | Apply v2 filter chain on top of the legacy ``filtered_records`` |
+| method | `FilteringMixin._v2_apply_cloud_filters_locally `(private)`` | 200 | Apply the legacy filter panel to verified rows without cloud I/O. |
+| method | `FilteringMixin._v2_cloud_panel_filter_state `(private)`` | 331 | Read the project, source, status and combination conditions together. |
+| method | `FilteringMixin._v2_cloud_panel_matching_row_ids `(private)`` | 386 | Use the same panel intersection for rendering and header candidates. |
+| method | `FilteringMixin._v2_flow_server_query_filters `(private)`` | 427 | Compile active FLOW filters onto the complete server projection. |
+| method | `FilteringMixin._v2_copy_header_filter_spec `(private)`` | 651 |  |
+| method | `FilteringMixin._v2_flow_text_filter `(private)`` | 664 |  |
+| method | `FilteringMixin._v2_merge_flow_query_specs `(private)`` | 679 |  |
+| method | `FilteringMixin._v2_normalize_flow_header_filter `(private)`` | 729 |  |
+| method | `FilteringMixin._v2_set_incomplete_flow_filter_banner `(private)`` | 814 |  |
+| method | `FilteringMixin._v2_cloud_row_matches_combo `(private)`` | 828 | Evaluate ComboFilterPanel terms against one verified GridRow. |
+| method | `FilteringMixin._v2_project_filter_signature `(private)`` | 897 |  |
+| method | `FilteringMixin._v2_handle_project_filter_change `(private)`` | 906 |  |
+| method | `FilteringMixin._v2_clear_project_scoped_state `(private)`` | 933 |  |
+| method | `FilteringMixin._v2_show_project_select_hint `(private)`` | 958 |  |
+| method | `FilteringMixin._v2_combo_field_values `(private)`` | 972 | Map grid column keys to values matching what the v2 grid displays. |
+| method | `FilteringMixin._v2_record_matches_combo `(private)`` | 1021 | Apply all ComboFilterPanel conditions to a Record. All conditions |
+| method | `FilteringMixin._v2_record_matches_combo_condition `(private)`` | 1031 |  |
+| method | `FilteringMixin._v2_project_filter_match `(private)`` | 1073 | Match project filter terms against each ``\|``-separated token. |
+| method | `FilteringMixin._v2_make_project_matcher `(private)`` | 1103 | Memoized, per-pass equivalent of :meth:`_v2_project_filter_match`. |
+| method | `FilteringMixin._v2_compute_project_hide_ids `(private)`` | 1165 | 项目筛选 = 按「识别项目名称」**叶子级**过滤 (owner 口径 2026-06-06)。 |
+| method | `FilteringMixin._v2_persist_active_filters `(private)`` | 1213 | 保存当前的项目/组合/数据源/表头筛选到 user_prefs，按用户隔离。 |
+| method | `FilteringMixin._v2_flush_active_filters `(private)`` | 1235 |  |
+| method | `FilteringMixin._v2_collect_project_filter_payload `(private)`` | 1246 |  |
+| method | `FilteringMixin._v2_collect_combo_filter_payload `(private)`` | 1254 |  |
+| method | `FilteringMixin._v2_collect_source_filter_payload `(private)`` | 1281 |  |
+| method | `FilteringMixin._v2_collect_header_filter_payload `(private)`` | 1299 | 收集表头筛选 + 多级排序（按视角独立）。 |
+| method | `FilteringMixin._v2_restore_active_filters `(private)`` | 1323 | 启动后调用，按持久化的设置还原 4 类筛选。 |
+| method | `FilteringMixin._v2_restore_source_filter `(private)`` | 1367 |  |
+| method | `FilteringMixin._v2_restore_header_filter `(private)`` | 1393 |  |
+| method | `FilteringMixin._v2_resolve_header_owner `(private)`` | 1424 |  |
+| method | `FilteringMixin._v2_owner_header_filters `(private)`` | 1427 |  |
+| method | `FilteringMixin._v2_owner_header_sorts `(private)`` | 1436 |  |
+| method | `FilteringMixin._v2_owner_base_rows `(private)`` | 1445 |  |
+| method | `FilteringMixin._v2_owner_on_header_changed `(private)`` | 1459 |  |
+| method | `FilteringMixin._v2_show_grid_header_menu `(private)`` | 1469 | Open the Excel-style sort + filter menu under the clicked header. |
+| method | `FilteringMixin._v2_restore_combo_filter `(private)`` | 1571 |  |
+| method | `FilteringMixin._v2_restore_project_filter `(private)`` | 1613 |  |
+| method | `FilteringMixin._v2_apply_header_filters `(private)`` | 1638 | Apply column-header sort + filter specs to the grid in-place. |
+| method | `FilteringMixin._v2_update_header_markers `(private)`` | 1679 |  |
+| method | `FilteringMixin._v2_update_sort_status_label `(private)`` | 1691 |  |
+| method | `FilteringMixin._v2_clear_all_header_sorts `(private)`` | 1716 | 清空当前视角的全部多级排序条件并立即刷新。 |
+| method | `FilteringMixin._v2_clear_all_header_filters `(private)`` | 1727 | Clear only column-header filters for the active view (keep sorts). |
+| method | `FilteringMixin._v2_update_filter_status_label `(private)`` | 1738 | Refresh the grid-bar label summarising active view filters. |
+| method | `FilteringMixin._v2_clear_all_view_filters `(private)`` | 1782 | Clear combo/header/summary-display filters for the active view. |
+| method | `FilteringMixin._v2_apply_header_filters_to_rows `(private)`` | 1803 | Apply persisted v2 header filters/sorts to freshly built GridRows. |
+| method | `FilteringMixin._v2_keep_just_added_ledger_rows `(private)`` | 1846 | 条 26: 把刚新增、被当前列筛选挡掉的合同台账行补回筛选结果末尾, 使其在简约界面里可编辑。 |
+| method | `FilteringMixin._v2_ledger_mark_just_added `(private)`` | 1888 | 条 26: 标记刚在合同台账新增的合同(或新增明细的合同), 使其行在当前列筛选下也显示供编辑。 |
+| method | `FilteringMixin.apply_filters` | 1903 |  |
+| method | `FilteringMixin._v2_update_sort_status_label `(private)`` | 1978 |  |
+| method | `FilteringMixin._v2_update_filter_status_label `(private)`` | 2008 | Refresh the grid-bar label summarising active view filters. |
+| method | `FilteringMixin.jump_to_cell` | 2054 |  |
+| method | `FilteringMixin._v2_jump_to_cell `(private)`` | 2066 |  |
+| method | `FilteringMixin.show_search_dialog` | 2083 |  |
 
 ### `costflow/app/controllers/financial_ledger.py`
 

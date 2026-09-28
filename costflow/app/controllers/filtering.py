@@ -12,6 +12,7 @@ View widgets / engines (``ProjectFilterWidget``, ``ComboFilterPanel``,
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QAbstractItemView, QDialog
@@ -1527,8 +1528,8 @@ class FilteringMixin:
         except Exception as e:
             print(f"_v2_show_grid_header_menu cascade warning: {e}")
         for row in candidate_rows:
-            cell_values = getattr(row, "cells", row if isinstance(row, dict) else {})
-            v = cell_values.get(col_key, "") if isinstance(cell_values, dict) else ""
+            cell_values = getattr(row, "cells", row if isinstance(row, Mapping) else {})
+            v = cell_values.get(col_key, "") if isinstance(cell_values, Mapping) else ""
             if v is not None:
                 sv = str(v)
                 if sv not in seen:

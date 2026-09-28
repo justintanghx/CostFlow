@@ -1,9 +1,9 @@
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtCore import QPoint, Qt, QTimer
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QDialog
+from PyQt6.QtWidgets import QDialog, QDialogButtonBox
 
 from costflow.services.cloud_runtime import MutationCommand
 from costflow.views.combo_filter import ComboCondition
@@ -109,7 +109,15 @@ def test_financial_scope_and_summary_use_confirmed_combo(loaded_window, monkeypa
     assert any("组合筛选" in line for line in window._v2_active_filter_summary_lines())
 
 
-def test_combo_then_header_keeps_intersection(loaded_window, qapp, monkeypatch):
+@pytest.mark.parametrize("shared_flow_cells", [False, True])
+def test_combo_then_header_keeps_intersection(loaded_window, qapp, monkeypatch, shared_flow_cells):
+    from costflow.services.flow_column_values import (
+        FlowCellOverlay,
+        FlowDisplayCache,
+        FlowDisplayCells,
+        pack_flow_values,
+    )
+
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _Runtime({"flow": _envelope(scope)})
@@ -126,15 +134,21 @@ def test_combo_then_header_keeps_intersection(loaded_window, qapp, monkeypatch):
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
     rows = []
+    layouts = {}
+    display_cache = FlowDisplayCache(lambda _key, value, _raw: str(value or ""))
     for i in range(500):
         cells = {
             "flow_detail": "fram" if i < 5 else "plumbing",
             "flow_status": ("Approved", "Under Review", "Rejected")[i % 3],
             "recognized_cost_code": "01-00-0000",
         }
+        raw_cells = dict(cells)
+        if shared_flow_cells:
+            raw_cells = FlowCellOverlay(pack_flow_values(raw_cells, layouts))
+            cells = FlowDisplayCells(raw_cells, cells, display_cache)
         rows.append(
             GridRow(
-                row_id=f"flow-{i}", record_id=i + 1, level=1, cells=cells, raw_cells=dict(cells)
+                row_id=f"flow-{i}", record_id=i + 1, level=1, cells=cells, raw_cells=raw_cells
             )
         )
     window._v2_base_grid_rows = rows
@@ -211,6 +225,119 @@ def test_no_checked_values_does_not_mean_all(qapp):
         assert dlg.result_spec().selected_values == set()
     finally:
         dlg.deleteLater()
+
+
+@pytest.mark.real_qt_input_dialog
+def test_complete_shared_flow_queries_all_rows_locally(loaded_window, qapp, monkeypatch):
+    """The shipped FLOW projection must remain queryable beyond the visible rows."""
+    from costflow.services.flow_column_values import FlowDisplayCells, pack_flow_values
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime, account_id="acct", org_id="org", project_id="project",
+        authorized_project_ids=("project",), scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    layouts = {}
+    source_rows = [
+        {"row_key": f"flow-{i}", "values": pack_flow_values({
+            "flow_detail": f"Detail-{i:05d}", "request_no": f"REQ-{i:05d}",
+            "payee": "Last payee" if i == 40_002 else "First payee",
+            "flow_amount": -12.5 if i == 40_002 else 0,
+        }, layouts)}
+        for i in range(40_003)
+    ]
+    rows, _flat, _metadata = window._v2_cloud_grid_rows_with_metadata(
+        SimpleNamespace(rows=source_rows, presentation={}, payload={}, revision="flow-r1"), ViewMode.FLOW,
+    )
+    assert all(isinstance(row.cells, FlowDisplayCells) for row in rows)
+    window._v2_base_grid_rows = rows
+    window._v2_cloud_flow_base_rows = rows
+    window._v2_cloud_flow_base_total_count = len(rows)
+    window._v2_cloud_flow_base_next_cursor = ""
+    window._v2_cloud_flow_base_verified_complete = True
+    window._v2_flow_group_by_cost_code = False
+    window._v2_hide_split_rows = False
+    window._v2_project_filter = None
+    window._v2_combo_panel = None
+    window._v2_grid_header_filters = {}
+    window._v2_grid_header_sorts = {}
+    monkeypatch.setattr(window, "selected_sources", lambda: [])
+    monkeypatch.setattr(window, "selected_statuses", lambda: [])
+    monkeypatch.setattr(window, "_v2_cloud_financial_binding", lambda *a, **k: (SimpleNamespace(), None))
+    monkeypatch.setattr(window, "_v2_publish_cloud_financial_surfaces", lambda _display: None)
+
+    def forbidden_io(*_args, **_kwargs):
+        pytest.fail("complete local FLOW operation attempted cloud I/O")
+
+    monkeypatch.setattr(runtime, "load_authoritative_snapshot", forbidden_io)
+    monkeypatch.setattr(window, "_v2_request_flow_query", forbidden_io)
+    monkeypatch.setattr(window, "_v2_start_flow_prefetch", forbidden_io)
+    assert window._v2_flow_base_is_complete()
+    assert window._v2_apply_cloud_filters_locally()
+    inspected = {}
+    original_exec = ExcelHeaderMenu.exec
+
+    def inspect_menu(dialog):
+        inspected[dialog._column_key] = {
+            dialog.list_widget.item(i).data(Qt.ItemDataRole.UserRole)
+            for i in range(dialog.list_widget.count())
+        }
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(ExcelHeaderMenu, "exec", inspect_menu)
+    for key in ("flow_detail", "request_no", "payee", "flow_amount"):
+        window._v2_show_grid_header_menu(key, QPoint(100, 100))
+        assert inspected[key] == {str(row.cells.get(key, "")) for row in rows}
+    assert len(inspected["request_no"]) == 40_003
+    assert "REQ-40002" in inspected["request_no"]
+    window.show_search_dialog()
+    dialog = window.search_dialog
+    dialog.txt_query.setText("REQ-40002")
+    dialog.search_all()
+    assert dialog.matches == [("v2", "flow-40002", "request_no")]
+    assert window._v2_dyn_grid.currentIndex().row() == 40_002
+    dialog.close()
+
+    def choose_payee(dialog):
+        def confirm():
+            dialog._set_all(False)
+            for index in range(dialog.list_widget.count()):
+                item = dialog.list_widget.item(index)
+                if item.data(Qt.ItemDataRole.UserRole) == "Last payee":
+                    item.setCheckState(Qt.CheckState.Checked)
+            buttons = dialog.findChild(QDialogButtonBox)
+            apply = next(button for button in buttons.buttons()
+                         if buttons.buttonRole(button) == QDialogButtonBox.ButtonRole.AcceptRole)
+            QTest.mouseClick(apply, Qt.MouseButton.LeftButton)
+
+        QTimer.singleShot(0, confirm)
+        return original_exec(dialog)
+
+    monkeypatch.setattr(ExcelHeaderMenu, "exec", choose_payee)
+    window._v2_show_grid_header_menu("payee", QPoint(100, 100))
+    assert window._v2_grid_header_filters["payee"].selected_values == {"Last payee"}
+    assert [row.row_id for row in window._v2_dyn_grid.grid_model().rows()] == ["flow-40002"]
+    window._v2_grid_header_filters.clear()
+    for spec in (
+        HeaderFilterSpec(column_key="request_no", text_query="40002"),
+        HeaderFilterSpec(column_key="flow_amount", num_min=-13, num_max=-12),
+    ):
+        window._v2_grid_header_filters = {spec.column_key: spec}
+        window._v2_owner_on_header_changed(window)
+        assert [row.row_id for row in window._v2_dyn_grid.grid_model().rows()] == ["flow-40002"]
+    window._v2_grid_header_filters.clear()
+    window._v2_grid_header_sorts = {"request_no": "desc"}
+    window._v2_owner_on_header_changed(window)
+    visible = window._v2_dyn_grid.grid_model().rows()
+    assert len(visible) == 40_003
+    assert visible[0].row_id == "flow-40002"
+    assert visible[-1].row_id == "flow-0"
+    assert len(rows[0].cells.cache.entries) <= rows[0].cells.cache.limit
 
 
 def test_search_selection_excludes_hidden_values(qapp):
