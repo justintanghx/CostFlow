@@ -517,11 +517,15 @@ splits, contract attribution or financial projections locally.
   PostgreSQL for shared business data. SQLite may contain only allowlisted
   device-private state and is never a shared-business fallback.
 - Entry point: `python CostFlow.py` (thin launcher) or `python -m costflow`.
-The active 2.4.0 candidate release authority is the exact-H retained Gate, the
+The active 2.4.1 candidate is a desktop-only patch over the deployed 2.4.0 server.
+Its release authority is the product-owner-approved focused Gate exception, the
 certificate-store-only signed local Build manifest, and the independently
 authorized receipts validated by `scripts/release_226_tail.py`. The public
-v2.3.4 tag, versioned assets and captured feed/release evidence are immutable
-release history and cannot be overwritten or relabelled as 2.4.0 evidence. The
+v2.4.0 tag, versioned assets and captured feed/release evidence are immutable
+release history and cannot be overwritten or relabelled as 2.4.1 evidence.
+The 2.4.1 patch retains migration 086 and minimum client version 2.4.0; no
+server deployment or floor restart is required when retained-server compatibility
+and fresh version/health readbacks pass. See `docs/RELEASE_2_4_1.md`. The
 live feed may advance only after the new versioned assets pass remote readback.
 The formal successor deployment validates the installed migration ledger and
 requires the verified 060 baseline and applies only missing migrations061–086 in

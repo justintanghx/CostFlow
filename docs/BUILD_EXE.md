@@ -1,4 +1,8 @@
-# CostFlow_X 2.4.0 Windows 构建与发布手册
+# CostFlow_X 2.4.1 Windows 构建与发布手册
+
+**2.4.1 补丁发布：** 本地 FLOW 列筛选与访问令牌续期修复，用户明确批准只做相关 Gate。使用已发布 2.4.0 的签名安装包和 full 包作为升级基线；`release.ps1 -Version 2.4.1 -ProductOwnerGateWaiver` 显式记录完整 Gate 豁免。签名、哈希、COS 锁与 feed-last、真实 Sandbox 升级、GitHub 全量资产读回均保留。后端源码一致性与新鲜健康/版本读回通过后，保留现有 2.4.0 服务、086 数据库和最低版本，不为桌面补丁执行迁移或重启。具体事实见 [RELEASE_2_4_1.md](RELEASE_2_4_1.md)。
+
+下文 2.4.0 全栈升级流程保留为历史操作记录，不是本补丁的部署授权。当前 `release_226_*` 工具绑定 2.4.0 → 2.4.1。
 
 > 当前发布顺序固定为：冻结提交与版本 → 执行一次 retained Gate → 从 Windows 本地证书库签名并只生成
 > 本地产物 → 部署/smoke → 固定发布前 feed 基线 → 独立 release tail 按 feed-last 发布 → 真实更新 canary →

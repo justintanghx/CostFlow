@@ -1,5 +1,12 @@
 # CostFlow_X 版本演进
 
+## 2.4.1
+
+- Fix column-filter choices for complete local FLOW caches backed by shared display mappings; filtering, search and sorting consume the verified local data.
+- Renew server-rejected access tokens once through the shared session refresh path without closing an otherwise valid session or discarding its verified FLOW cache. Explicit revocation and rejected refresh credentials still require authentication.
+- Desktop-only patch over 2.4.0: retain the deployed server, migration 086 and minimum client version 2.4.0.
+- Qualification: product-owner-authorized focused Gate only; no new full Gate pass. Historical full-Gate failures and remaining V2 performance/environment qualifications remain recorded.
+
 ## 2.4.0
 
 Candidate preparation; not yet published. Further P1–P5 performance work and P6

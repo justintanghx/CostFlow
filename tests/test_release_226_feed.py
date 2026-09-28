@@ -33,18 +33,18 @@ def _asset(path: Path, *, version: str, package_type: str) -> dict[str, object]:
 
 
 def _inputs(tmp_path: Path) -> dict[str, Path]:
-    baseline = tmp_path / "CostFlow-2.3.4-full.nupkg"
-    full = tmp_path / "CostFlow-2.4.0-full.nupkg"
-    delta = tmp_path / "CostFlow-2.4.0-delta.nupkg"
-    baseline.write_bytes(b"accepted 2.3.4 full")
+    baseline = tmp_path / "CostFlow-2.4.0-full.nupkg"
+    full = tmp_path / "CostFlow-2.4.1-full.nupkg"
+    delta = tmp_path / "CostFlow-2.4.1-delta.nupkg"
+    baseline.write_bytes(b"accepted 2.4.0 full")
     import zipfile
 
     with zipfile.ZipFile(full, "w") as package:
-        package.writestr("lib/app/CostFlow.exe", b"new 2.4.0 full")
-    delta.write_bytes(b"new 2.4.0 delta")
+        package.writestr("lib/app/CostFlow.exe", b"new 2.4.1 full")
+    delta.write_bytes(b"new 2.4.1 delta")
     remote_baseline = {
-        **_asset(baseline, version="2.3.4", package_type="Full"),
-        "FileName": f"CostFlow-2.3.4-{_sha256(baseline)[:12]}-full.nupkg",
+        **_asset(baseline, version="2.4.0", package_type="Full"),
+        "FileName": f"CostFlow-2.4.0-{_sha256(baseline)[:12]}-full.nupkg",
     }
     previous = _write_json(
         tmp_path / "previous-feed.json",
@@ -53,9 +53,9 @@ def _inputs(tmp_path: Path) -> dict[str, Path]:
                 remote_baseline,
                 {
                     "PackageId": "CostFlow",
-                    "Version": "2.3.4",
+                    "Version": "2.4.0",
                     "Type": "Delta",
-                    "FileName": "CostFlow-2.3.4-123456789abc-delta.nupkg",
+                    "FileName": "CostFlow-2.4.0-123456789abc-delta.nupkg",
                     "SHA1": "1" * 40,
                     "SHA256": "2" * 64,
                     "Size": 123,
@@ -76,9 +76,9 @@ def _inputs(tmp_path: Path) -> dict[str, Path]:
         tmp_path / "releases.win.json",
         {
             "Assets": [
-                _asset(full, version="2.4.0", package_type="Full"),
-                _asset(delta, version="2.4.0", package_type="Delta"),
-                _asset(baseline, version="2.3.4", package_type="Full"),
+                _asset(full, version="2.4.1", package_type="Full"),
+                _asset(delta, version="2.4.1", package_type="Delta"),
+                _asset(baseline, version="2.4.0", package_type="Full"),
             ]
         },
     )
@@ -104,14 +104,14 @@ def test_prepare_release_feed_content_addresses_new_packages_and_preserves_histo
         delta_nupkg_path=paths["delta"],
     )
 
-    expected_full = tmp_path / f"CostFlow-2.4.0-{_sha256(result['full'])[:12]}-full.nupkg"
-    expected_delta = tmp_path / f"CostFlow-2.4.0-{_sha256(result['delta'])[:12]}-delta.nupkg"
+    expected_full = tmp_path / f"CostFlow-2.4.1-{_sha256(result['full'])[:12]}-full.nupkg"
+    expected_delta = tmp_path / f"CostFlow-2.4.1-{_sha256(result['delta'])[:12]}-delta.nupkg"
     assert result["full"] == expected_full
     assert result["delta"] == expected_delta
     assert expected_full.is_file() and expected_delta.is_file()
     assert not paths["full"].exists() and not paths["delta"].exists()
     feed = json.loads(paths["generated"].read_text(encoding="utf-8"))
-    assert [row["Version"] for row in feed["Assets"]] == ["2.4.0", "2.4.0", "2.3.4", "2.3.4", "2.2.4"]
+    assert [row["Version"] for row in feed["Assets"]] == ["2.4.1", "2.4.1", "2.4.0", "2.4.0", "2.2.4"]
     assert feed["Assets"][0]["FileName"] == expected_full.name
     from costflow.services.package_content import package_content_digest
 
@@ -154,7 +154,7 @@ def test_prepare_release_feed_rejects_drift_before_renaming(
 
 def test_prepare_release_feed_refuses_existing_content_addressed_target(tmp_path: Path) -> None:
     paths = _inputs(tmp_path)
-    target = tmp_path / f"CostFlow-2.4.0-{_sha256(paths['full'])[:12]}-full.nupkg"
+    target = tmp_path / f"CostFlow-2.4.1-{_sha256(paths['full'])[:12]}-full.nupkg"
     target.write_bytes(b"existing")
 
     with pytest.raises(ValueError, match="already exists"):
@@ -180,7 +180,7 @@ def test_baseline_preflight_needs_no_built_assets_and_never_writes(
         if mutation == "hash":
             payload["Assets"][0]["SHA256"] = "0" * 64
         elif mutation == "version":
-            payload["Assets"][0]["Version"] = "2.4.0"
+            payload["Assets"][0]["Version"] = "2.4.1"
         else:
             payload = {"Assets": []}
         _write_json(paths["previous"], payload)
@@ -207,12 +207,12 @@ def test_build_checks_baseline_before_generating_or_signing_assets() -> None:
 @pytest.mark.parametrize(
     ("requested", "current", "previous", "accepted"),
     [
-        ("2.3.4", "2.3.4", "2.3.1", True),
-        ("3.0.0", "3.0.0", "2.3.4", True),
-        ("2.3.1", "2.3.4", "2.3.1", False),
-        ("2.4.0", "2.3.4", "2.3.1", False),
-        ("2.3.4", "2.3.4", "2.4.0", False),
-        ("2.3.4", "2.3.4", "2.3.4", False),
+        ("2.4.0", "2.4.0", "2.3.1", True),
+        ("3.0.0", "3.0.0", "2.4.0", True),
+        ("2.3.1", "2.4.0", "2.3.1", False),
+        ("2.4.1", "2.4.0", "2.3.1", False),
+        ("2.4.0", "2.4.0", "2.4.1", False),
+        ("2.4.0", "2.4.0", "2.4.0", False),
     ],
 )
 def test_real_build_version_guard_accepts_minor_but_binds_current_and_older_baseline(
@@ -248,5 +248,5 @@ def test_v2_application_and_release_versions_match_the_approved_upgrade_baseline
     from costflow import __version__
     from scripts.release_226_feed import PREVIOUS_VERSION, RELEASE_VERSION
 
-    assert RELEASE_VERSION == __version__ == "2.4.0"
-    assert PREVIOUS_VERSION == "2.3.4"
+    assert RELEASE_VERSION == __version__ == "2.4.1"
+    assert PREVIOUS_VERSION == "2.4.0"
