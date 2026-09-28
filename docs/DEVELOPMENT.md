@@ -517,7 +517,7 @@ splits, contract attribution or financial projections locally.
   PostgreSQL for shared business data. SQLite may contain only allowlisted
   device-private state and is never a shared-business fallback.
 - Entry point: `python CostFlow.py` (thin launcher) or `python -m costflow`.
-The active 2.4.2 candidate is a desktop-only patch over the deployed 2.4.0 server.
+The published 2.4.2 release is a desktop-only patch over the deployed 2.4.0 server.
 Its release authority is the product-owner-approved focused Gate exception, the
 certificate-store-only signed local Build manifest, and the independently
 authorized receipts validated by `scripts/release_226_tail.py`. The public
