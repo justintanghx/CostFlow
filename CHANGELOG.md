@@ -1,5 +1,12 @@
 # CostFlow_X 版本演进
 
+## 2.4.2
+
+- Prepare complete cached FLOW grouping on the existing snapshot worker before online validation; display the verified cache while cloud HTTP remains pending.
+- Keep complete-cache local filtering and search available during freshness checks, while business editing stays read-only until authority is confirmed.
+- Bind prepared display rows to scope, generation, language, columns and grouping settings; preserve canonical amounts, metadata and cache integrity.
+- Desktop patch with focused Gate only. Retain server migration 086 and minimum client version 2.4.0; upgrade baseline is the immutable 2.4.1 package.
+
 ## 2.4.1
 
 - Fix column-filter choices for complete local FLOW caches backed by shared display mappings; filtering, search and sorting consume the verified local data.

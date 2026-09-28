@@ -151,6 +151,211 @@ _PREPARED_FACT_GRID_MODES = frozenset({ViewMode.COST_CODE, ViewMode.SUPPLIER,
 
 
 @dataclass(frozen=True)
+class _FlowDisplayProjection:
+    rows: list
+    flat_layout: bool
+    metadata: dict
+    derived_ids: set
+
+
+def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derived_ids=(),
+                          group_by_cost_code=False, hide_split_rows=False, language="zh",
+                          retained_children=None, cancelled=None):
+    """Pure display preparation, safe on the snapshot worker before HTTP validation."""
+    canonical_rows = list(rows or ())
+    if mode != ViewMode.FLOW:
+        return _FlowDisplayProjection(canonical_rows, bool(flat_layout), dict(metadata), set())
+
+    # Derived row metadata belongs only to the current local repaint.  It
+    # must never accumulate in the canonical snapshot metadata as the user
+    # sorts or filters the same rows.
+    canonical_metadata = dict(metadata)
+    for row_id in derived_ids:
+        canonical_metadata.pop(str(row_id), None)
+    derived_row_ids = set()
+
+    display_rows = canonical_rows
+    if hide_split_rows:
+        display_rows = [
+            # Grouping below creates the private display child once. Keep
+            # references here instead of allocating a discarded first copy.
+            row if group_by_cost_code else copy.deepcopy(row)
+            for row in canonical_rows
+            if not row.is_group
+            and str(row.raw_cells.get("row_kind") or "") != "group"
+        ]
+
+    if not group_by_cost_code:
+        return _FlowDisplayProjection(display_rows, True if hide_split_rows else bool(flat_layout), canonical_metadata, derived_row_ids)
+
+    from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
+    from costflow.schema import split_multi_token
+
+    buckets: dict[str, list[GridRow]] = {}
+    for row in display_rows:
+        if cancelled is not None and cancelled.is_set():
+            raise RuntimeError("FLOW display preparation cancelled")
+        row_kind = str(row.raw_cells.get("row_kind") or "").strip().casefold()
+        if row.is_group or row_kind in {"group", "header"}:
+            continue
+        raw_code = str(
+            row.raw_cells.get("recognized_cost_code_key")
+            or row.raw_cells.get("_source_recognized_cost_code")
+            or row.raw_cells.get("flow_cost_code")
+            or row.raw_cells.get("_source_sw_cost_code")
+            or row.raw_cells.get("cost_code")
+            or row.raw_cells.get("sw_cost_code")
+            or row.raw_cells.get("recognized_cost_code")
+            or ""
+        ).strip()
+        codes = list(
+            dict.fromkeys(
+                str(value).strip()
+                for value in split_multi_token(raw_code)
+                if str(value).strip()
+            )
+        )
+        # One projected leaf carries one business amount.  A legacy or
+        # unresolved ``A | B`` value does not carry an allocation vector,
+        # so fanning that leaf into every display bucket duplicates money.
+        # The production rollup/analysis contract assigns this anomalous
+        # single amount to the first canonical token until the source row
+        # is explicitly resolved into separate leaves.
+        code = codes[0] if codes else UNCATEGORIZED_COST_CODE_BUCKET_ID
+        buckets.setdefault(code, []).append(row)
+
+    def amount(row: GridRow, key: str) -> Decimal:
+        raw = row.raw_cells.get(key)
+        if raw in {None, ""}:
+            raw = row.cells.get(key, "")
+        try:
+            value = Decimal(str(raw or "0").replace(",", "").strip() or "0")
+        except (InvalidOperation, ValueError):
+            return Decimal(0)
+        return value if value.is_finite() else Decimal(0)
+
+    ordered_codes = sorted(
+        buckets,
+        key=lambda value: (
+            value == UNCATEGORIZED_COST_CODE_BUCKET_ID,
+            value.casefold(),
+        ),
+    )
+    grouped_rows: list[GridRow] = []
+    for code in ordered_codes:
+        bucket = buckets[code]
+        group_id = "__local_flow_cost_code__:" + hashlib.sha256(
+            code.encode("utf-8")
+        ).hexdigest()[:20]
+        leaf_rows = list(bucket)
+        flow_by_record: dict[object, Decimal] = {}
+        for row in bucket:
+            if cancelled is not None and cancelled.is_set():
+                raise RuntimeError("FLOW display preparation cancelled")
+            identity: object = row.record_id
+            if int(row.record_id) < 0:
+                identity = (
+                    row.source_key,
+                    row.record_key,
+                    row.source_row_id,
+                    row.row_id,
+                )
+            flow_by_record.setdefault(identity, amount(row, "flow_amount"))
+        flow_total = sum(flow_by_record.values(), Decimal(0))
+        split_total = sum(
+            (amount(row, "split_amount") for row in leaf_rows),
+            Decimal(0),
+        )
+        description = next(
+            (
+                str(
+                    row.raw_cells.get("recognized_cost_code_description")
+                    or ""
+                ).strip()
+                for row in bucket
+                if str(
+                    row.raw_cells.get("recognized_cost_code_description")
+                    or ""
+                ).strip()
+            ),
+            "",
+        )
+        label = (
+            t_for_language("bucket.cost_code.uncategorized", language)
+            if code == UNCATEGORIZED_COST_CODE_BUCKET_ID
+            else f"{code} {description}"
+            if description
+            else code
+        )
+        amount_cells = {
+            "flow_amount": _display_value(flow_total, is_amount=True)
+            if complete
+            else "",
+            "split_amount": _display_value(split_total, is_amount=True)
+            if complete
+            else "",
+        }
+        header = GridRow(
+            row_id=group_id,
+            record_id=-1,
+            level=0,
+            is_group=True,
+            background="#ECEFF1",
+            cost_code_level=1,
+            cells={
+                "recognized_cost_code": label,
+                "flow_detail": description,
+                **amount_cells,
+            },
+            raw_cells={
+                "row_kind": "header",
+                "recognized_cost_code": code,
+                "recognized_cost_code_desc": description,
+                "flow_amount": flow_total if complete else None,
+                "split_amount": split_total if complete else None,
+                "flow_count": len(flow_by_record),
+            },
+            readonly_override={
+                column.key for column in visible_columns(ViewMode.FLOW, set())
+            },
+            cell_bold={
+                "recognized_cost_code",
+                "flow_amount",
+                "split_amount",
+            },
+        )
+        if code != UNCATEGORIZED_COST_CODE_BUCKET_ID and not description:
+            header.cell_backgrounds["recognized_cost_code"] = (
+                ui_colors.RECOGNITION_UNMATCHED
+            )
+        grouped_rows.append(header)
+        derived_metadata: dict[str, dict[str, Any]] = {}
+        bucket_derived_ids: set[str] = set()
+        for row in bucket:
+            if cancelled is not None and cancelled.is_set():
+                raise RuntimeError("FLOW display preparation cancelled")
+            canonical_row_id = str(row.row_id)
+            # Each canonical leaf belongs to exactly one display bucket.
+            # Code edits move that same leaf; its identity must not change
+            # with its parent or Qt will discard persistent selections.
+            child = (retained_children or {}).get(canonical_row_id)
+            if child is None or child.parent_row_key != group_id:
+                child = copy.deepcopy(row)
+                child.cost_code_level = 2
+                child.row_id = f"{canonical_row_id}::local-cost-code::leaf"
+                child.parent_row_key = group_id
+                child.raw_cells["_canonical_row_id"] = canonical_row_id
+            canonical_meta = canonical_metadata.get(canonical_row_id)
+            if canonical_meta is not None:
+                derived_metadata[child.row_id] = canonical_meta
+                bucket_derived_ids.add(child.row_id)
+            grouped_rows.append(child)
+        canonical_metadata.update(derived_metadata)
+        derived_row_ids.update(bucket_derived_ids)
+    return _FlowDisplayProjection(grouped_rows, False, canonical_metadata, derived_row_ids)
+
+
+@dataclass(frozen=True)
 class _CloudGridContext:
     mode: ViewMode
     hidden_keys: frozenset[str]
@@ -158,10 +363,12 @@ class _CloudGridContext:
     language: str
     is_admin: bool
     candidate_sources: dict
+    group_by_cost_code: bool = False
+    hide_split_rows: bool = False
 
     @property
     def identity(self):
-        return (self.mode, self.hidden_keys, self.language, self.is_admin,
+        return (self.mode, self.hidden_keys, self.language, self.is_admin, self.group_by_cost_code, self.hide_split_rows,
                 tuple((column.key, column.is_amount, column.is_percent) for column in self.columns))
 
 
@@ -172,6 +379,7 @@ class _PreparedCloudGrid:
     rows: list
     flat_layout: bool
     metadata: dict
+    display: _FlowDisplayProjection | None = None
 
 
 def _capture_cloud_grid_context(window, mode, *, hidden_keys=None, candidate_fallback=True):
@@ -180,7 +388,9 @@ def _capture_cloud_grid_context(window, mode, *, hidden_keys=None, candidate_fal
     current = getattr(window, "_v2_cloud_snapshot", None) if candidate_fallback else None
     fallback = (getattr(current, "payload", {}) or {}).get("candidate_sources") or {}
     return _CloudGridContext(mode, hidden, tuple(visible_columns(mode, set(hidden))), current_language(),
-                             bool(admin()) if callable(admin) else False, copy.deepcopy(fallback))
+                             bool(admin()) if callable(admin) else False, copy.deepcopy(fallback),
+                             mode == ViewMode.FLOW and bool(getattr(window, "_v2_flow_group_by_cost_code", False)),
+                             mode == ViewMode.FLOW and bool(getattr(window, "_v2_hide_split_rows", False)))
 
 
 def _prepare_cloud_grid(context, snapshot, *, cancelled=None):
@@ -188,7 +398,11 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None):
         return None  # Legacy views retain their existing presentation entry.
     rows, flat, metadata = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
         None, snapshot, context.mode, prepared_context=context, cancelled=cancelled)
-    return _PreparedCloudGrid(context, snapshot_presentation_identity(snapshot), rows, flat, metadata)
+    display = (_prepare_flow_display(rows, context.mode, flat,
+        complete=CloudAuthorityMixin._v2_snapshot_is_locally_complete(snapshot), metadata=metadata,
+        group_by_cost_code=context.group_by_cost_code, hide_split_rows=context.hide_split_rows,
+        language=context.language, cancelled=cancelled) if context.mode == ViewMode.FLOW else None)
+    return _PreparedCloudGrid(context, snapshot_presentation_identity(snapshot), rows, flat, metadata, display)
 
 
 def _localized_missing_requirements(requirements) -> str:
@@ -2501,7 +2715,7 @@ class CloudAuthorityMixin:
         if getattr(self, "_v2_view_mode", None) != ViewMode.FLOW:
             return False
         loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
-        if loading_scope is None and self._v2_flow_base_is_complete():
+        if self._v2_flow_base_is_complete():
             return False
         self._v2_cloud_flow_complete_action = action if callable(action) else None
         self._v2_set_data_state_banner(
@@ -3889,12 +4103,20 @@ class CloudAuthorityMixin:
             if retained is not None:
                 display_rows, display_flat_layout = retained["rows"], retained["display_flat_layout"]
             else:
-                display_rows, display_flat_layout = self._v2_cloud_local_display_rows(
-                    rows,
-                    mode,
-                    flat_layout,
-                    complete=presentation_complete,
-                )
+                pending = self.__dict__.get("_v2_cloud_prepared_grid")
+                prepared = pending[1] if pending is not None and pending[0] == generation else None
+                if (prepared is not None and prepared.display is not None
+                        and prepared.snapshot_identity == snapshot_presentation_identity(snapshot)
+                        and prepared.context.identity == _capture_cloud_grid_context(self, mode, candidate_fallback=False).identity
+                        and len(rows) == len(prepared.rows)
+                        and all(left is right for left, right in zip(rows, prepared.rows, strict=True))):
+                    display_rows, display_flat_layout = prepared.display.rows, prepared.display.flat_layout
+                    self._v2_cloud_row_metadata = prepared.display.metadata
+                    self._v2_cloud_derived_row_ids = set(prepared.display.derived_ids)
+                else:
+                    display_rows, display_flat_layout = self._v2_cloud_local_display_rows(
+                        rows, mode, flat_layout, complete=presentation_complete,
+                    )
             incremental = self.__dict__.get("_v2_cloud_incremental_installation")
             source = getattr(snapshot, "source_manifest", None)
             if (incremental is not None and incremental["generation"] == generation
@@ -6336,210 +6558,21 @@ class CloudAuthorityMixin:
         self._v2_cloud_flow_presentation_source_flat_layout = bool(flat_layout)
 
     def _v2_cloud_local_display_rows(
-        self,
-        rows,
-        mode: ViewMode,
-        flat_layout: bool,
-        *,
-        complete: bool = False,
+        self, rows, mode: ViewMode, flat_layout: bool, *, complete: bool = False,
         retained_children=None,
     ) -> tuple[list[GridRow], bool]:
-        """Apply device-local FLOW presentation without changing authority rows.
-
-        The server snapshot, paging hashes, metadata and financial binding stay
-        canonical.  Hide/group controls only derive a display list from that
-        verified in-memory row set, so clicking them cannot start a download or
-        turn a query working set into the new authority base.
-        """
-
-        canonical_rows = list(rows or ())
-        if mode != ViewMode.FLOW:
-            return canonical_rows, bool(flat_layout)
-
-        # Derived row metadata belongs only to the current local repaint.  It
-        # must never accumulate in the canonical snapshot metadata as the user
-        # sorts or filters the same rows.
-        canonical_metadata = dict(self.__dict__.get("_v2_cloud_row_metadata") or {})
-        for row_id in set(self.__dict__.get("_v2_cloud_derived_row_ids") or ()):
-            canonical_metadata.pop(str(row_id), None)
-        self._v2_cloud_row_metadata = canonical_metadata
-        self._v2_cloud_derived_row_ids = set()
-
-        display_rows = canonical_rows
-        group_by_cost_code = bool(getattr(self, "_v2_flow_group_by_cost_code", False))
-        if bool(getattr(self, "_v2_hide_split_rows", False)):
-            display_rows = [
-                # Grouping below creates the private display child once. Keep
-                # references here instead of allocating a discarded first copy.
-                row if group_by_cost_code else copy.deepcopy(row)
-                for row in canonical_rows
-                if not row.is_group
-                and str(row.raw_cells.get("row_kind") or "") != "group"
-            ]
-
-        if not group_by_cost_code:
-            return display_rows, True if bool(getattr(self, "_v2_hide_split_rows", False)) else bool(flat_layout)
-
-        from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
-        from costflow.schema import split_multi_token
-
-        buckets: dict[str, list[GridRow]] = {}
-        for row in display_rows:
-            row_kind = str(row.raw_cells.get("row_kind") or "").strip().casefold()
-            if row.is_group or row_kind in {"group", "header"}:
-                continue
-            raw_code = str(
-                row.raw_cells.get("recognized_cost_code_key")
-                or row.raw_cells.get("_source_recognized_cost_code")
-                or row.raw_cells.get("flow_cost_code")
-                or row.raw_cells.get("_source_sw_cost_code")
-                or row.raw_cells.get("cost_code")
-                or row.raw_cells.get("sw_cost_code")
-                or row.raw_cells.get("recognized_cost_code")
-                or ""
-            ).strip()
-            codes = list(
-                dict.fromkeys(
-                    str(value).strip()
-                    for value in split_multi_token(raw_code)
-                    if str(value).strip()
-                )
-            )
-            # One projected leaf carries one business amount.  A legacy or
-            # unresolved ``A | B`` value does not carry an allocation vector,
-            # so fanning that leaf into every display bucket duplicates money.
-            # The production rollup/analysis contract assigns this anomalous
-            # single amount to the first canonical token until the source row
-            # is explicitly resolved into separate leaves.
-            code = codes[0] if codes else UNCATEGORIZED_COST_CODE_BUCKET_ID
-            buckets.setdefault(code, []).append(row)
-
-        def amount(row: GridRow, key: str) -> Decimal:
-            raw = row.raw_cells.get(key)
-            if raw in {None, ""}:
-                raw = row.cells.get(key, "")
-            try:
-                value = Decimal(str(raw or "0").replace(",", "").strip() or "0")
-            except (InvalidOperation, ValueError):
-                return Decimal(0)
-            return value if value.is_finite() else Decimal(0)
-
-        ordered_codes = sorted(
-            buckets,
-            key=lambda value: (
-                value == UNCATEGORIZED_COST_CODE_BUCKET_ID,
-                value.casefold(),
-            ),
+        """Derive this device's display without changing canonical authority."""
+        result = _prepare_flow_display(
+            rows, mode, flat_layout, complete=complete,
+            metadata=self.__dict__.get("_v2_cloud_row_metadata") or {},
+            derived_ids=self.__dict__.get("_v2_cloud_derived_row_ids") or (),
+            group_by_cost_code=bool(getattr(self, "_v2_flow_group_by_cost_code", False)),
+            hide_split_rows=bool(getattr(self, "_v2_hide_split_rows", False)),
+            language=current_language(), retained_children=retained_children,
         )
-        grouped_rows: list[GridRow] = []
-        for code in ordered_codes:
-            bucket = buckets[code]
-            group_id = "__local_flow_cost_code__:" + hashlib.sha256(
-                code.encode("utf-8")
-            ).hexdigest()[:20]
-            leaf_rows = list(bucket)
-            flow_by_record: dict[object, Decimal] = {}
-            for row in bucket:
-                identity: object = row.record_id
-                if int(row.record_id) < 0:
-                    identity = (
-                        row.source_key,
-                        row.record_key,
-                        row.source_row_id,
-                        row.row_id,
-                    )
-                flow_by_record.setdefault(identity, amount(row, "flow_amount"))
-            flow_total = sum(flow_by_record.values(), Decimal(0))
-            split_total = sum(
-                (amount(row, "split_amount") for row in leaf_rows),
-                Decimal(0),
-            )
-            description = next(
-                (
-                    str(
-                        row.raw_cells.get("recognized_cost_code_description")
-                        or ""
-                    ).strip()
-                    for row in bucket
-                    if str(
-                        row.raw_cells.get("recognized_cost_code_description")
-                        or ""
-                    ).strip()
-                ),
-                "",
-            )
-            label = (
-                t("bucket.cost_code.uncategorized")
-                if code == UNCATEGORIZED_COST_CODE_BUCKET_ID
-                else f"{code} {description}"
-                if description
-                else code
-            )
-            amount_cells = {
-                "flow_amount": _display_value(flow_total, is_amount=True)
-                if complete
-                else "",
-                "split_amount": _display_value(split_total, is_amount=True)
-                if complete
-                else "",
-            }
-            header = GridRow(
-                row_id=group_id,
-                record_id=-1,
-                level=0,
-                is_group=True,
-                background="#ECEFF1",
-                cost_code_level=1,
-                cells={
-                    "recognized_cost_code": label,
-                    "flow_detail": description,
-                    **amount_cells,
-                },
-                raw_cells={
-                    "row_kind": "header",
-                    "recognized_cost_code": code,
-                    "recognized_cost_code_desc": description,
-                    "flow_amount": flow_total if complete else None,
-                    "split_amount": split_total if complete else None,
-                    "flow_count": len(flow_by_record),
-                },
-                readonly_override={
-                    column.key for column in visible_columns(ViewMode.FLOW, set())
-                },
-                cell_bold={
-                    "recognized_cost_code",
-                    "flow_amount",
-                    "split_amount",
-                },
-            )
-            if code != UNCATEGORIZED_COST_CODE_BUCKET_ID and not description:
-                header.cell_backgrounds["recognized_cost_code"] = (
-                    ui_colors.RECOGNITION_UNMATCHED
-                )
-            grouped_rows.append(header)
-            derived_metadata: dict[str, dict[str, Any]] = {}
-            derived_row_ids: set[str] = set()
-            for row in bucket:
-                canonical_row_id = str(row.row_id)
-                # Each canonical leaf belongs to exactly one display bucket.
-                # Code edits move that same leaf; its identity must not change
-                # with its parent or Qt will discard persistent selections.
-                child = (retained_children or {}).get(canonical_row_id)
-                if child is None or child.parent_row_key != group_id:
-                    child = copy.deepcopy(row)
-                    child.cost_code_level = 2
-                    child.row_id = f"{canonical_row_id}::local-cost-code::leaf"
-                    child.parent_row_key = group_id
-                    child.raw_cells["_canonical_row_id"] = canonical_row_id
-                canonical_meta = canonical_metadata.get(canonical_row_id)
-                if canonical_meta is not None:
-                    derived_metadata[child.row_id] = canonical_meta
-                    derived_row_ids.add(child.row_id)
-                grouped_rows.append(child)
-            canonical_metadata.update(derived_metadata)
-            self._v2_cloud_row_metadata = canonical_metadata
-            self._v2_cloud_derived_row_ids.update(derived_row_ids)
-        return grouped_rows, False
+        self._v2_cloud_row_metadata = result.metadata
+        self._v2_cloud_derived_row_ids = result.derived_ids
+        return result.rows, result.flat_layout
 
     def _v2_apply_current_cloud_flow_presentation(self, *, footer=None, incremental=False, changed_rows=None) -> bool:
         """Repaint current verified FLOW rows locally; never request authority."""

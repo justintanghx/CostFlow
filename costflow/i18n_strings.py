@@ -1495,8 +1495,8 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "en": "Loaded rows subtotal",
     },
     "status.cloud.loading_snapshot": {
-        "zh": "正在加载云端数据（只读）…",
-        "en": "Loading cloud data (read-only)…",
+        "zh": "正在准备数据，优先读取本地缓存（只读）…",
+        "en": "Preparing data, checking the local cache first (read-only)…",
     },
     "status.cloud.project_preparation.preparing": {
         "zh": "正在准备项目视图 {done}/{total}…",
