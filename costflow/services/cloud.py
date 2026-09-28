@@ -320,9 +320,8 @@ class CloudClient:
         self.db = db
         self._auth_lock = threading.RLock()
         self._client_lock = threading.RLock()
-        # supabase-py refreshes its in-memory session independently.  Serialize
-        # adoption of those rotated tokens so Business/Admin callers never race
-        # while publishing an access/refresh-token pair.
+        # Heartbeat and request callers share one refresh owner. SDK timers are
+        # disabled so rotating refresh credentials cannot race this lock.
         self._session_refresh_lock = threading.Lock()
         self._admin_api_url_override = str(admin_api_url or "").strip().rstrip("/")
         self._client = None
@@ -425,22 +424,21 @@ class CloudClient:
             if not self._configured:
                 raise RuntimeError("尚未配置 Supabase URL / Anon Key")
             from supabase import create_client
+            from supabase.lib.client_options import SyncClientOptions
 
             url = self._setting(CONFIG_KEYS["url"])
             key = self._setting(CONFIG_KEYS["anon_key"])
-            options = None
+            options = SyncClientOptions(auto_refresh_token=False)
             if str(url or "").lower().startswith("https"):
                 try:
                     import httpx
-                    from supabase.lib.client_options import SyncClientOptions
-
                     options = SyncClientOptions(
+                        auto_refresh_token=False,
                         httpx_client=httpx.Client(verify=_httpx_verify_value(), trust_env=False)
                     )
                 except Exception as e:
                     print(f"cloud TLS option warning: {e}")
-                    options = None
-            self._client = create_client(url, key, options) if options else create_client(url, key)
+            self._client = create_client(url, key, options)
             return self._client
 
     def _discard_supabase_client(self) -> None:
@@ -748,13 +746,13 @@ class CloudClient:
             and expiry <= int(time.time()) + SESSION_REFRESH_MARGIN_SECONDS
         )
 
-    def _synchronize_supabase_session(self) -> None:
-        """Adopt access/refresh tokens rotated by supabase-py's auto-refresh.
+    def _synchronize_supabase_session(self, *, rejected_access_token: str = "") -> None:
+        """Renew/adopt SDK access and refresh tokens under one desktop lock.
 
         The Business API publishes a session only after authoritative heartbeat
-        and scope checks.  supabase-py subsequently owns refresh-token rotation;
-        without this bridge, Admin heartbeat and Business clients keep sending
-        the original one-hour JWT even though the SDK has already refreshed it.
+        and scope checks. Heartbeats and authenticated requests drive the SDK's
+        refresh flow here, rather than racing its independent timer. Published
+        Business/Admin credentials always adopt the same rotated token pair.
         """
         with self._auth_lock:
             if (
@@ -772,6 +770,8 @@ class CloudClient:
                     return
                 published_access_token = str(self._business_access_token)
                 published_refresh_token = str(self._business_refresh_token)
+                if rejected_access_token and published_access_token != rejected_access_token:
+                    return  # Another request already renewed this token.
             try:
                 # get_session() is local when the JWT is current and performs
                 # the SDK's supported refresh flow when it is near expiry.
@@ -817,7 +817,8 @@ class CloudClient:
             ).strip()
             if not session_access_token:
                 session_access_token = published_access_token
-            if self._session_needs_refresh(session or object(), session_access_token):
+            if (self._session_needs_refresh(session or object(), session_access_token)
+                    or (rejected_access_token and session_access_token == rejected_access_token)):
                 try:
                     refreshed = self._ensure_client().auth.refresh_session(
                         session_refresh_token
@@ -848,6 +849,32 @@ class CloudClient:
                     return
                 self._business_access_token = access_token
                 self._business_refresh_token = refresh_token
+
+    def refresh_access_token(self, rejected_access_token: str) -> str:
+        """Renew a server-rejected JWT once, sharing the existing rotation lock.
+
+        Local clock/SDK expiry estimates cannot overrule a server rejection.
+        A different login must never inherit the rejected request's authority.
+        """
+        expected_user_id = self._jwt_subject(rejected_access_token)
+        with self._auth_lock:
+            if not self._session_ready or not self._business_refresh_token:
+                return ""
+            if not expected_user_id or self._user_id != expected_user_id:
+                raise CloudSessionReadyError(
+                    "request authentication was superseded",
+                    code="session_refresh_unavailable",
+                )
+        self._synchronize_supabase_session(rejected_access_token=rejected_access_token)
+        with self._auth_lock:
+            token = str(self._business_access_token or "")
+            if (not self._session_ready or self._user_id != expected_user_id
+                    or not token or token == rejected_access_token):
+                raise CloudSessionReadyError(
+                    "access token renewal did not produce current credentials",
+                    code="session_refresh_unavailable",
+                )
+            return token
 
     def _raise_session_refresh_failure(self, error, expected_user_id, expected_access, expected_refresh):
         with self._auth_lock:
@@ -1556,6 +1583,7 @@ class CloudClient:
         payload: dict | None = None,
         *,
         access_token: str | None = None,
+        _auth_retry: bool = True,
     ) -> Any:
         """Call the admin helper with the caller's token; raise a friendly error.
 
@@ -1602,6 +1630,13 @@ class CloudClient:
             if isinstance(detail, dict):
                 code = str(detail.get("code") or code)
                 detail = detail.get("message") or str(detail)
+            if (rsp.status_code == 401 and code in {"invalid_token", "token_expired"}
+                    and _auth_retry and (access_token is None or path == "/sessions/heartbeat")):
+                renewed = self.refresh_access_token(token)
+                if renewed:
+                    return self._admin_request(
+                        method, path, payload, access_token=renewed, _auth_retry=False,
+                    )
             if path == "/sessions/heartbeat":
                 if (rsp.status_code in {408, 425, 429} or rsp.status_code >= 500) and code not in {
                     "auth_backend_unavailable", "session_backend_unavailable", "session_refresh_unavailable",

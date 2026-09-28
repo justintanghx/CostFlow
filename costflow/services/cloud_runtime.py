@@ -3295,6 +3295,7 @@ class HttpxCloudRuntimeAdapter:
         *,
         base_url: str,
         token_provider: Callable[[], str],
+        token_refresher: Callable[[str], str] | None = None,
         session_id_provider: Callable[[], str],
         session_registrar: Callable[[], SessionReady],
         session_ready_provider: Callable[[], SessionReady] | None = None,
@@ -3339,6 +3340,7 @@ class HttpxCloudRuntimeAdapter:
         self._project_facts_schema = project_facts_schema
         self._base_url = str(base_url or "").rstrip("/")
         self._token_provider = token_provider
+        self._token_refresher = token_refresher
         self._session_id_provider = session_id_provider
         self._session_registrar = session_registrar
         self._session_ready_provider = session_ready_provider or session_registrar
@@ -3638,6 +3640,7 @@ class HttpxCloudRuntimeAdapter:
         stop_event: threading.Event | None,
         admission_event: threading.Event | None,
         session_retry: bool,
+        token_retry: bool = True,
     ) -> Iterable[ChangeEvent]:
         if stop_event is not None and stop_event.is_set():
             if admission_event is not None:
@@ -3663,6 +3666,18 @@ class HttpxCloudRuntimeAdapter:
                 if status >= 400:
                     payload = _response_payload(response)
                     code = str(payload.get("code") or "http_error")
+                    if (status == 401 and code in {"invalid_token", "token_expired"}
+                            and token_retry and self._token_refresher is not None):
+                        rejected = headers["Authorization"].removeprefix("Bearer ")
+                        token = self._token(rejected)
+                        if token and token != rejected:
+                            response.close()
+                            yield from self._stream_scope_changes(
+                                scope, last_event_id=last_event_id, stop_event=stop_event,
+                                admission_event=admission_event, session_retry=session_retry,
+                                token_retry=False,
+                            )
+                            return
                     if (
                         status == 401
                         and code == "session_unknown"
@@ -3752,8 +3767,10 @@ class HttpxCloudRuntimeAdapter:
         _flow_root: bool = False,
         _flow_bucket_rows: bool = False,
         _transport_retry: bool = True,
+        _token_retry: bool = True,
+        _retry_headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        headers = self._headers()
+        headers = dict(_retry_headers) if _retry_headers is not None else self._headers()
         if _flow_bundle_manifest:
             headers["X-CostFlow-Flow-Bundle"] = "flow_bundle.v1"
             if self._flow_row_profiles_enabled:
@@ -3796,6 +3813,7 @@ class HttpxCloudRuntimeAdapter:
                     _session_retry=_session_retry, _transport_retry=False, _stream_flow_bundle=_stream_flow_bundle,
                     _flow_bundle_manifest=_flow_bundle_manifest,
                     _flow_root=_flow_root, _flow_bucket_rows=_flow_bucket_rows,
+                    _token_retry=_token_retry, _retry_headers=headers,
                 )
             error = CloudRuntimeError(f"cloud runtime unavailable: {exc}")
             error.code = "transport_unavailable"
@@ -3811,6 +3829,20 @@ class HttpxCloudRuntimeAdapter:
                 raise SnapshotVerificationError("server did not honor the negotiated FLOW row checksum")
             return payload
         code = str(payload.get("code") or "http_error")
+        if (status == 401 and code in {"invalid_token", "token_expired"}
+                and _token_retry and self._token_refresher is not None):
+            rejected = headers["Authorization"].removeprefix("Bearer ")
+            token = self._token(rejected)
+            if token and token != rejected:
+                return self._request(
+                    method, path, params=params, json_body=json_body,
+                    idempotency_key=idempotency_key, expected_user_id=expected_user_id,
+                    _session_retry=_session_retry, _transport_retry=_transport_retry,
+                    _stream_flow_bundle=_stream_flow_bundle, _flow_bundle_manifest=_flow_bundle_manifest,
+                    _flow_root=_flow_root, _flow_bucket_rows=_flow_bucket_rows,
+                    _token_retry=False,
+                    _retry_headers={**headers, "Authorization": f"Bearer {token}"},
+                )
         if status == 401 and code == "session_unknown" and _session_retry:
             ready = self._session_registrar()
             _require_edit_user(ready, expected_user_id)
@@ -3833,14 +3865,15 @@ class HttpxCloudRuntimeAdapter:
                 _flow_bundle_manifest=_flow_bundle_manifest,
                 _flow_root=_flow_root, _flow_bucket_rows=_flow_bucket_rows,
                 _transport_retry=_transport_retry,
+                _token_retry=_token_retry,
             )
         raise self._error_from_response(status, payload)
 
-    def _headers(self) -> dict[str, str]:
-        from costflow import __version__
-
+    def _token(self, rejected_access_token: str = "") -> str:
         try:
-            token = str(self._token_provider() or "").strip()
+            if rejected_access_token and self._token_refresher is not None:
+                return str(self._token_refresher(rejected_access_token) or "").strip()
+            return str(self._token_provider() or "").strip()
         except Exception as exc:
             if str(getattr(exc, "code", "") or "") in {"session_revoked", "session_expired", "invalid_token", "token_expired"}:
                 raise CloudRuntimeAuthError(
@@ -3854,6 +3887,11 @@ class HttpxCloudRuntimeAdapter:
             error.status_code = 0
             error.diagnostics_id = str(getattr(exc, "diagnostics_id", "") or "")
             raise error from exc
+
+    def _headers(self) -> dict[str, str]:
+        from costflow import __version__
+
+        token = self._token()
         session_id = str(self._session_id_provider() or "").strip()
         if not token or not session_id:
             raise CloudRuntimeAuthError(
@@ -4102,6 +4140,7 @@ def build_cloud_runtime(
     adapter = HttpxCloudRuntimeAdapter(
         base_url=base_url or bound_base_url or load_business_api_url(db),
         token_provider=lambda: str(cloud._access_token() if cloud is not None else ""),
+        token_refresher=getattr(cloud, "refresh_access_token", None),
         session_id_provider=lambda: str(cloud.session_id() if cloud is not None else ""),
         session_registrar=reregister,
         session_ready_provider=current_ready,

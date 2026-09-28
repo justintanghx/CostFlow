@@ -40,6 +40,180 @@ class _SessionWindow(CloudAuthorityMixin, QMainWindow):
         return super().close()
 
 
+@pytest.mark.parametrize("entry", ["heartbeat", "business", "runtime", "sse", "upload"])
+@pytest.mark.parametrize("outcome", ["renewed", "rejected_again", "outage", "revoked", "revoked_before_refresh"])
+def test_server_rejected_access_token_renews_once_before_session_loss(
+    qapp, active_client, tmp_path, monkeypatch, entry, outcome,
+):
+    import base64
+
+    cloud = active_client
+    terminal = outcome in {"rejected_again", "revoked", "revoked_before_refresh"}
+    expected_code = ("session_refresh_unavailable" if outcome == "outage" else
+                     "session_revoked" if outcome.startswith("revoked") else "invalid_token")
+
+    def token(suffix):
+        # The desktop clock still considers the rejected access token current.
+        payload = base64.urlsafe_b64encode(json.dumps({
+            "sub": "user", "exp": int(time.time()) + 3600,
+        }).encode()).decode().rstrip("=")
+        return f"eyJhbGciOiJub25lIn0.{payload}.{suffix}"
+
+    old_token, renewed_token = token("old"), token("renewed")
+    cloud._business_access_token = old_token
+    cloud._business_refresh_token = "refresh-1"
+    refreshes, requests, dialogs = [], [], []
+
+    class Auth:
+        def get_session(self):
+            return SimpleNamespace(access_token=cloud._business_access_token,
+                                   refresh_token=cloud._business_refresh_token,
+                                   user=SimpleNamespace(id="user"))
+
+        def refresh_session(self, refresh_token):
+            refreshes.append(refresh_token)
+            if outcome == "outage":
+                raise OSError("temporary refresh outage")
+            if outcome == "revoked":
+                from supabase_auth.errors import AuthApiError
+
+                raise AuthApiError("refresh was revoked", 400, "refresh_token_not_found")
+            return SimpleNamespace(access_token=renewed_token, refresh_token="refresh-2",
+                                   user=SimpleNamespace(id="user"))
+
+    cloud._client = SimpleNamespace(auth=Auth())
+    original_client = httpx.Client
+
+    def respond(request):
+        requests.append(request)
+        if request.headers["Authorization"] == f"Bearer {old_token}" or outcome == "rejected_again":
+            return httpx.Response(401, json={"detail": {
+                "code": "session_revoked" if outcome == "revoked_before_refresh" else "invalid_token",
+                "message": "login token is invalid or expired",
+            }})
+        assert request.headers["Authorization"] == f"Bearer {renewed_token}"
+        if entry == "sse":
+            return httpx.Response(200, text=": heartbeat\n\n", headers={"Content-Type": "text/event-stream"})
+        if entry == "upload":
+            return httpx.Response(200, json={
+                "run_id": "run-1", "status": "awaiting_confirmation", "preview_token": "preview-1",
+            })
+        return httpx.Response(200, json={"active": True, "user_id": "user"})
+
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: original_client(
+        transport=httpx.MockTransport(respond), **kwargs,
+    ))
+
+    class ImmediateThread:
+        def __init__(self, *, target, daemon):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    monkeypatch.setattr(threading, "Thread", ImmediateThread)
+    monkeypatch.setattr(QTimer, "singleShot", lambda *args: None)
+    monkeypatch.setattr(QMessageBox, "critical", lambda *args: dialogs.append(args[2]))
+    monkeypatch.setattr("costflow.app.controllers.cloud_authority.log_exception", lambda *args, **kwargs: None)
+    window = _SessionWindow(cloud)
+    runtime = None
+    cloud._costflow_business_api_auth_failure_callback = window._v2_queue_business_api_session_lost
+    cloud._costflow_business_api_session_boundary_callback = lambda *_args: pytest.fail(
+        "access-token renewal must not invalidate/reload the complete local FLOW cache",
+    )
+    try:
+        def request():
+            nonlocal runtime
+            if entry == "heartbeat":
+                window._v2_heartbeat_tick()
+            elif entry == "business":
+                def transport(method, url, headers, body):
+                    response = respond(httpx.Request(method, url, headers=headers, content=body))
+                    return response.status_code, response.text
+
+                api = build_business_api_client_from_cloud(None, cloud, transport=transport)
+                api._request("POST", "/mutations", payload={"idempotency_key": "edit-1", "amount": "1.50"})
+            elif entry == "upload":
+                from costflow.services.raw_file_import_client import (
+                    RawImportRequest,
+                    build_raw_file_import_client_from_cloud,
+                )
+
+                path = tmp_path / "upload.csv"
+                path.write_bytes(b"request,amount\n1,1.50\n")
+
+                def transport(method, url, headers, body, timeout):
+                    response = respond(httpx.Request(method, url, headers=headers, content=b"".join(body)))
+                    return response.status_code, response.content
+
+                client = build_raw_file_import_client_from_cloud(None, cloud, transport=transport)
+                result = client.upload(RawImportRequest(
+                    import_type="source_speed_lark", file_path=str(path), org_id="org",
+                    actor_session_id=cloud.session_id(), idempotency_key="upload-1",
+                ))
+                assert result["run_id"] == "run-1"
+            else:
+                from costflow.services.cloud_runtime import CloudScope
+
+                runtime = build_cloud_runtime(None, cloud, cache=VerifiedSnapshotStore(tmp_path / "cache.sqlite"))
+                runtime._adapter.set_session_boundary_callback(cloud._costflow_business_api_session_boundary_callback)
+                if entry == "runtime":
+                    runtime._adapter._request("POST", "/mutations", json_body={"amount": "1.50"},
+                                              idempotency_key="edit-1", expected_user_id="user")
+                else:
+                    assert list(runtime._adapter.stream_scope_changes(
+                        CloudScope("user", "org", "project", "flow"), last_event_id=73,
+                    )) == []
+
+        if outcome != "renewed" and entry != "heartbeat":
+            with pytest.raises(Exception) as caught:
+                request()
+            assert caught.value.code == expected_code
+            if terminal and entry in {"runtime", "sse"}:
+                window._v2_handle_cloud_auth_failure(caught.value)
+        else:
+            request()
+        window._v2_flush_presence_warning()
+        assert window.closed_by_session is terminal
+        assert bool(dialogs) is terminal
+        assert cloud.is_session_ready is not terminal
+        assert refreshes == ([] if outcome == "revoked_before_refresh" else ["refresh-1"])
+        assert len(requests) == (2 if outcome in {"renewed", "rejected_again"} else 1)
+        if len(requests) == 2:
+            assert requests[0].content == requests[1].content
+            for key in ("Idempotency-Key", "X-CostFlow-Actor-Session-Id", "Last-Event-ID"):
+                assert requests[0].headers.get(key) == requests[1].headers.get(key)
+            if entry != "sse":
+                assert requests[0].headers.get("X-CostFlow-Operation-Id") == requests[1].headers.get("X-CostFlow-Operation-Id")
+        if outcome == "renewed":
+            assert cloud._business_refresh_token == "refresh-2"
+        if outcome == "outage":
+            assert cloud._business_refresh_token == "refresh-1"
+    finally:
+        if runtime is not None:
+            runtime.close()
+        QMainWindow.close(window)
+
+
+def test_admin_step_up_rejection_never_substitutes_an_ordinary_login_token(active_client, monkeypatch):
+    cloud = active_client
+    original_client = httpx.Client
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        assert request.headers["Authorization"] == "Bearer pinned-step-up-token"
+        return httpx.Response(401, json={"code": "invalid_token"})
+
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: original_client(
+        transport=httpx.MockTransport(respond), **kwargs,
+    ))
+    monkeypatch.setattr(cloud, "refresh_access_token", lambda *_args: pytest.fail("cannot replace step-up proof"))
+    with pytest.raises(RuntimeError):
+        cloud.admin_reset_password("target-user", "local-test-password", access_token="pinned-step-up-token")
+    assert len(requests) == 1
+
+
 @pytest.mark.parametrize("entry", ["heartbeat", "runtime", "business"])
 @pytest.mark.parametrize("sdk_entry", ["get_session", "refresh_session"])
 @pytest.mark.parametrize("sdk_code,status,terminal_code", [

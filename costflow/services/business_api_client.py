@@ -132,6 +132,7 @@ class BusinessApiClient:
         *,
         base_url: str,
         token_provider: Callable[[], str | None] | None = None,
+        token_refresher: Callable[[str], str] | None = None,
         version_provider: Callable[[], str] | None = None,
         transport: Transport | None = None,
         timeout: int = 30,
@@ -145,6 +146,7 @@ class BusinessApiClient:
     ) -> None:
         self._base_url = str(base_url or "").rstrip("/")
         self._token_provider = token_provider or (lambda: None)
+        self._token_refresher = token_refresher
         self._version_provider = version_provider or _default_version
         self._transport = transport
         self._timeout = timeout
@@ -599,8 +601,10 @@ class BusinessApiClient:
         params.append(("offset", str(offset)))
         return self._request("GET", "/diagnostics/client-events", params=params)
 
-    def _token(self) -> str:
+    def _token(self, rejected_access_token: str = "") -> str:
         try:
+            if rejected_access_token and self._token_refresher is not None:
+                return str(self._token_refresher(rejected_access_token) or "")
             return str(self._token_provider() or "")
         except Exception as exc:
             if is_temporary_session_failure(exc):
@@ -812,7 +816,18 @@ class BusinessApiClient:
         auth_required: bool,
         timeout_seconds: float | None = None,
     ) -> RawHttpResponse:
-        """Re-register exactly once for the server's explicit session_unknown code."""
+        """Renew rejected access or re-register a missing session, once per response."""
+        if (auth_required and response.status == 401
+                and _error_code(response.text) in {"invalid_token", "token_expired"}
+                and self._token_refresher is not None):
+            rejected = headers.get("Authorization", "").removeprefix("Bearer ")
+            token = self._token(rejected)
+            if token and token != rejected:
+                return self._raw_request(
+                    method, url, headers={**headers, "Authorization": f"Bearer {token}"},
+                    body=body, timeout_seconds=timeout_seconds,
+                )
+            return response
         if (
             not auth_required
             or response.status != 401
@@ -1051,6 +1066,7 @@ def build_business_api_client(
     token_provider: Callable[[], str | None] | None = None,
     *,
     base_url: str | None = None,
+    token_refresher: Callable[[str], str] | None = None,
     version_provider: Callable[[], str] | None = None,
     transport: Transport | None = None,
     timeout: int = 30,
@@ -1064,6 +1080,7 @@ def build_business_api_client(
     return BusinessApiClient(
         base_url=base_url or load_business_api_url(db),
         token_provider=token_provider,
+        token_refresher=token_refresher,
         version_provider=version_provider,
         transport=transport,
         timeout=timeout,
@@ -1110,6 +1127,7 @@ def build_business_api_client_from_cloud(
     return build_business_api_client(
         db,
         token_provider,
+        token_refresher=getattr(cloud, "refresh_access_token", None),
         base_url=bound_base_url or None,
         version_provider=version_provider,
         transport=transport,

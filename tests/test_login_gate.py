@@ -660,8 +660,9 @@ def test_cloud_client_builds_supabase_httpx_client_with_system_ca(tmp_path, monk
             seen["trust_env"] = trust_env
 
     class _FakeOptions:
-        def __init__(self, httpx_client=None):
+        def __init__(self, httpx_client=None, auto_refresh_token=True):
             seen["httpx_client"] = httpx_client
+            seen["auto_refresh_token"] = auto_refresh_token
 
     def _fake_create_client(url, key, options=None):
         seen["url"] = url
@@ -689,6 +690,7 @@ def test_cloud_client_builds_supabase_httpx_client_with_system_ca(tmp_path, monk
     assert seen["verify"].check_hostname is True
     assert seen["verify"].verify_mode == ssl.CERT_REQUIRED
     assert seen["trust_env"] is False
+    assert seen["auto_refresh_token"] is False
     db.close()
 
 

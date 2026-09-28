@@ -878,7 +878,8 @@ def test_corrupt_bundle_never_returns_candidate(fault):
 
 
 @pytest.mark.parametrize("profiles,factory", [(False, False), (True, False), (True, True)])
-def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences(profiles, factory, monkeypatch, tmp_path):
+@pytest.mark.parametrize("expired_access", [False, True])
+def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences(profiles, factory, expired_access, monkeypatch, tmp_path):
     import httpx
 
     metadata, payload, encoded = _fixture()
@@ -886,6 +887,12 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
     if profiles:
         encoded = encode_flow_bundle(metadata, payload, row_encoding=encoding)
     calls = []
+    tokens = ["token"]
+
+    def renew(rejected):
+        assert rejected == tokens[0] == "token"
+        tokens[0] = "renewed-token"
+        return tokens[0]
 
     class Stream(httpx.SyncByteStream):
         def __iter__(self):
@@ -905,6 +912,9 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
             assert request.headers["X-CostFlow-Flow-Bundle"] == "flow_bundle.v1"
             assert request.headers.get("X-CostFlow-Flow-Row-Encoding") == (encoding if profiles else None)
             assert request.headers["X-CostFlow-Expected-User-Id"] == "u1"
+            if expired_access and len(calls) == 1:
+                return httpx.Response(401, json={"code": "invalid_token"})
+            assert request.headers["Authorization"] == f"Bearer {tokens[0]}"
             return Response(200, headers={"Content-Encoding": "gzip", "X-CostFlow-Flow-Bundle": "flow_bundle.v1",
                 "Content-Type": "application/x-costflow-flow-bundle+ndjson"}, stream=Stream())
         assert request.url.path == "/runtime/flow/preferences"
@@ -923,13 +933,13 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
 
         monkeypatch.setattr(httpx, "Client", client_factory)
         cloud = SimpleNamespace(is_session_ready=True, current_user_id=lambda: "u1",
-            session_id=lambda: "s1", _access_token=lambda: "token")
+            session_id=lambda: "s1", _access_token=lambda: tokens[0], refresh_access_token=renew)
         runtime = build_cloud_runtime(None, cloud, base_url="https://test", verify=False,
             cache=VerifiedSnapshotStore(tmp_path / "cache.sqlite"))
         adapter = runtime._adapter
     else:
         client = httpx.Client(transport=httpx.MockTransport(handler))
-        adapter = HttpxCloudRuntimeAdapter(base_url="https://test", token_provider=lambda: "token",
+        adapter = HttpxCloudRuntimeAdapter(base_url="https://test", token_provider=lambda: tokens[0], token_refresher=renew,
             session_id_provider=lambda: "s1", session_registrar=lambda: SessionReady("u1", "s1", True),
             client=client, flow_bundle_enabled=True, flow_row_profiles_enabled=profiles)
     try:
@@ -937,17 +947,20 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
         assert result.payload == {**payload, "preferences": {"hidden": ["remark"]}}
         assert isinstance(result.payload["rows"], FlowRowStore)
         assert result.payload["rows"].bucket_index.row_count == len(payload["rows"])
-        assert len(calls) == 2
+        assert len(calls) == 2 + int(expired_access)
+        if expired_access:
+            assert calls[0].headers["X-CostFlow-Operation-Id"] == calls[1].headers["X-CostFlow-Operation-Id"]
+            assert calls[0].url == calls[1].url
         encoded = encoded[:-3]
         with pytest.raises(SnapshotVerificationError):
             adapter._request_published_snapshot(CloudScope("u1", "local", "p1", "flow"),
                 "/runtime/snapshots", params={"scope_key": "p1", "view_key": "flow", "complete_flow": "true"})
-        assert len(calls) == 3  # No full download retry and no preference read after corrupt transport.
+        assert len(calls) == 3 + int(expired_access)  # No retry or preference read after corrupt transport.
     finally:
         adapter.close()
 
 
-@pytest.mark.parametrize("retry", ["session", "transport"])
+@pytest.mark.parametrize("retry", ["session", "transport", "token"])
 @pytest.mark.parametrize("encoding", ["normalized-row-arrays.v4", "normalized-row-arrays.v5", "normalized-row-arrays.v6"])
 def test_bundle_manifest_retry_preserves_representation_negotiation(retry, encoding):
     import httpx
@@ -964,10 +977,13 @@ def test_bundle_manifest_retry_preserves_representation_negotiation(retry, encod
         if len(calls) == 1:
             if retry == "transport":
                 raise httpx.ConnectError("fixture reconnect")
+            if retry == "token":
+                return httpx.Response(401, json={"code": "token_expired"})
             return httpx.Response(401, json={"code": "session_unknown"})
         return httpx.Response(200, json=metadata)
 
     adapter = HttpxCloudRuntimeAdapter(base_url="https://test", token_provider=lambda: "token",
+        token_refresher=lambda rejected: "renewed-token",
         session_id_provider=lambda: "s1", session_registrar=lambda: SessionReady("u1", "s1", True),
         client=httpx.Client(transport=httpx.MockTransport(handler)), flow_bundle_enabled=True,
         flow_row_profiles_enabled=True, flow_edit_groups_enabled=encoding != "normalized-row-arrays.v4",
@@ -976,6 +992,8 @@ def test_bundle_manifest_retry_preserves_representation_negotiation(retry, encod
         manifest = adapter.fetch_snapshot_manifest(CloudScope("u1", "local", "p1", "flow"))
         assert manifest.content_hash == metadata["content_hash"]
         assert len(calls) == 2
+        if retry == "token":
+            assert calls[1].headers["Authorization"] == "Bearer renewed-token"
     finally:
         adapter.close()
 

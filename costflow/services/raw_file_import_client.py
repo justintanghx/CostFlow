@@ -116,6 +116,7 @@ class RawFileImportClient:
         *,
         base_url: str,
         token_provider: Callable[[], str],
+        token_refresher: Callable[[str], str] | None = None,
         session_registrar: Callable[[], dict[str, Any]] | None = None,
         session_boundary_callback: Callable[[dict[str, Any]], None] | None = None,
         auth_failure_callback: Callable[[RawImportFailed], None] | None = None,
@@ -127,6 +128,7 @@ class RawFileImportClient:
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._token_provider = token_provider
+        self._token_refresher = token_refresher
         self._session_registrar = session_registrar
         self._session_boundary_callback = session_boundary_callback
         self._auth_failure_callback = auth_failure_callback
@@ -325,6 +327,7 @@ class RawFileImportClient:
     ) -> dict[str, Any]:
         attempt = 0
         session_retried = False
+        token_retried = False
         effective_retries = (
             self._retries
             if retry_limit is None
@@ -367,6 +370,29 @@ class RawFileImportClient:
             if 200 <= status < 300:
                 return _decode_response(body)
             failure = _response_failure(status, body, headers=headers)
+            if (status == 401 and failure.code in {"invalid_token", "token_expired"}
+                    and not token_retried and self._token_refresher is not None):
+                from .cloud import is_temporary_session_failure
+
+                rejected = headers.get("Authorization", "").removeprefix("Bearer ")
+                try:
+                    token = self._token_refresher(rejected)
+                except Exception as exc:
+                    temporary = is_temporary_session_failure(exc)
+                    error = RawImportFailed(
+                        "secure import access token renewal failed",
+                        status=503 if temporary else 401,
+                        code=str(getattr(exc, "code", "") or "session_refresh_unavailable"),
+                        operation_id=headers["X-CostFlow-Operation-Id"],
+                        diagnostics_id=str(getattr(exc, "diagnostics_id", "")
+                                           or headers["X-CostFlow-Diagnostics-Id"]),
+                        retryable=temporary,
+                    )
+                    raise (error if temporary else self._auth_failure(error)) from exc
+                if token and token != rejected:
+                    headers = {**headers, "Authorization": f"Bearer {token}"}
+                    token_retried = True
+                    continue
             if (
                 status == 401
                 and failure.code == "session_unknown"
@@ -573,6 +599,7 @@ def build_raw_file_import_client_from_cloud(
     return RawFileImportClient(
         base_url=bound_base_url or load_business_api_url(db),
         token_provider=token_provider,
+        token_refresher=getattr(cloud, "refresh_access_token", None),
         session_registrar=session_registrar,
         session_boundary_callback=session_boundary_callback,
         auth_failure_callback=auth_failure_callback,
