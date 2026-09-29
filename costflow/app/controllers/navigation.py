@@ -607,6 +607,9 @@ class NavigationMixin:
         - 主数据(项目信息/合同台账/无流程付款): 走 _nav_filter_master_rows + _nav_scope。
         - 指标分析: 永远请求全组织组合视图；级联范围只保留为标题上下文。
         """
+        commit_editor = getattr(getattr(self, "_v2_dyn_grid", None), "commit_active_editor", None)
+        if callable(commit_editor):
+            commit_editor()
         if self._nav_cloud_authority_active():
             if view_mode == "metrics":
                 self._nav_scope = scope
@@ -834,6 +837,9 @@ class NavigationMixin:
     # ---- 唯一入口 --------------------------------------------------------
     def _nav_apply(self, scope, view_mode: str) -> None:
         """选范围 + 选视角 → 驱动既有刷新。全局直达项(scope=None)走这里。"""
+        commit_editor = getattr(getattr(self, "_v2_dyn_grid", None), "commit_active_editor", None)
+        if callable(commit_editor):
+            commit_editor()
         old_view_mode = getattr(getattr(self, "_v2_view_mode", None), "value", "")
         self._nav_scope = scope
         # 点全局直达项 → 收起动态成本级联浮层 + 忘记末端级联(展开侧边栏不再回到旧窄菜单)。

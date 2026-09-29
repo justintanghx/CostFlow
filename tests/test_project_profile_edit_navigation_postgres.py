@@ -7,6 +7,8 @@ from dataclasses import replace
 import pytest
 from fastapi.testclient import TestClient
 from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QLineEdit
 
 from business_api.app import create_app
 from business_api.change_events import PostgresChangeEventStore
@@ -35,7 +37,8 @@ postgres_dsn = _postgres_dsn
 
 @pytest.mark.parametrize("postgres_dsn", ["086_production_occ"], indirect=True)
 @pytest.mark.parametrize("mode", [ViewMode.COST_SUMMARY, ViewMode.PROJECT_INFO])
-def test_profile_grid_edits_survive_navigation(loaded_window, qapp, postgres_dsn, tmp_path, monkeypatch, mode):
+@pytest.mark.parametrize("entry", ["model", "keyboard", "navigate", "toolbar", "scope"])
+def test_profile_grid_edits_survive_navigation(loaded_window, qapp, postgres_dsn, tmp_path, monkeypatch, mode, entry):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "eager")
     user = UserContext(user_id="profile-edit-test", role="super_admin")
     limited = UserContext(user_id="limited-editor", role="editor", project_ids=["other-project"])
@@ -110,6 +113,8 @@ def test_profile_grid_edits_survive_navigation(loaded_window, qapp, postgres_dsn
                    ("latest_progress", "Updated Progress"), ("area_type", "living_area")]
         if mode == ViewMode.PROJECT_INFO:
             changes.extend((("house_type", "3B2B"), ("floor_count", 2), ("main_living_area", 1200)))
+        if entry != "model":
+            changes = changes[:3]
         for field, value in changes:
             prefix = "summary_" if mode == ViewMode.COST_SUMMARY else "project_info_"
             model = w._v2_dyn_grid.grid_model()
@@ -117,7 +122,43 @@ def test_profile_grid_edits_survive_navigation(loaded_window, qapp, postgres_dsn
             col = next(i for i, c in enumerate(model.columns()) if c.key == prefix + field)
             assert _wait_until(qapp, lambda model=model, row=row, col=col:
                               bool(model.flags(model.index(row, col)) & Qt.ItemFlag.ItemIsEditable)), (field, w.lbl_table_hint.text())
-            assert model.setData(model.index(row, col), value, Qt.ItemDataRole.EditRole)
+            if entry == "model":
+                assert model.setData(model.index(row, col), value, Qt.ItemDataRole.EditRole)
+            else:
+                grid = w._v2_dyn_grid
+                index = model.index(row, col)
+                grid.scrollTo(index)
+                grid.setCurrentIndex(index)
+                grid.setFocus()
+                grid.edit(index)
+                qapp.processEvents()
+                editor = qapp.focusWidget()
+                assert isinstance(editor, QLineEdit), type(editor)
+                if entry == "keyboard" and field == "project_type":
+                    before = http.portal.call(profile)
+                    editor.selectAll()
+                    QTest.keyClicks(editor, "Discarded edit")
+                    QTest.keyClick(editor, Qt.Key.Key_Escape)
+                    grid.commit_active_editor()
+                    assert not commands
+                    assert http.portal.call(profile) == before
+                    grid.edit(index)
+                    qapp.processEvents()
+                    editor = qapp.focusWidget()
+                    assert isinstance(editor, QLineEdit)
+                editor.selectAll()
+                QTest.keyClicks(editor, str(value))
+                if entry == "keyboard":
+                    QTest.keyClick(editor, Qt.Key.Key_Return)
+                else:
+                    target = "project_info" if mode == ViewMode.COST_SUMMARY else "cost_summary"
+                    if entry == "navigate":
+                        QTest.mouseClick(w._v2_primary_sidebar._buttons[target], Qt.MouseButton.LeftButton)
+                    elif entry == "toolbar":
+                        w._v2_on_view_mode_changed(ViewMode(target))
+                    else:
+                        w._nav_apply_scoped(None, target)
+                qapp.processEvents()
             assert _wait_until(qapp, lambda: not any(worker.isRunning() for worker in w._v2_cloud_workers), timeout=10)
             assert _wait_until(qapp, lambda: w._v2_cloud_active_mutation is None), w.lbl_table_hint.text()
             assert http.portal.call(profile)[field] == value, (w.lbl_table_hint.text(), mutation_responses)

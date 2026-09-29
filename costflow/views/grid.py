@@ -70,6 +70,7 @@ from PyQt6.QtGui import (
     QStandardItemModel,
 )
 from PyQt6.QtWidgets import (
+    QAbstractItemDelegate,
     QAbstractItemView,
     QApplication,
     QComboBox,
@@ -3545,6 +3546,21 @@ class Grid(QTableView):
 
     def grid_model(self) -> GridModel:
         return self._model
+
+    def commit_active_editor(self) -> None:
+        """Submit an open editor before navigation discards its model/index."""
+        if self.state() != QAbstractItemView.State.EditingState:
+            return
+        editor = self.indexWidget(self.currentIndex())
+        if editor is None:
+            return
+        # Use the delegate and normal cellEdited path while the old view's
+        # authority metadata is still current. This does not bypass validation
+        # or treat the local text as a successful server write.
+        self.commitData(editor)
+        if (self.state() == QAbstractItemView.State.EditingState
+                and self.indexWidget(self.currentIndex()) is editor):
+            self.closeEditor(editor, QAbstractItemDelegate.EndEditHint.NoHint)
 
     def retranslate_headers(self) -> None:
         """Redraw stable key-based grid headers after a language change."""

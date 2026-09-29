@@ -1,4 +1,121 @@
-# CostFlow 2.4.5 project profile editing repair
+# CostFlow 2.4.5 project profile and import preview repair
+
+**Reopened after the owner's 2026-09-29 report:** S0002 still reverts on the
+business terminal. GitHub finalization was stopped during asset upload and
+release `399001741` remains a draft; the already promoted COS feed and API
+image are unchanged. The prior focused results below do not close this new
+reproduction. Real editor commit/navigation coverage is being added. A fresh
+read-only production check still found S0002 profile revision 3 and no recent
+mutation for that project. Final `terminal.json` does not yet exist.
+
+## Published candidate and qualification
+
+The released product source is `336b9983e44f358c4497cf3879104ee278a688bf`,
+tree `4e96e7b2867d015f283a9ebbd4b4a13536eca807`. The release archive SHA-256 is
+`3cae0ebf78edb6b35863085f021a5a7893edc34c6dcbca3345355a64df836c5e`.
+The task branch is `codex/costflow-data-path-repair-v2`. Subsequent commits
+`502f0ab715e95f2788355e434ddf6a2d7530d454` and
+`4f4a5df80a614120afc006869bb1765d24c3df0f` correct test cancellation injection
+and immutable 2.4.4 canary fixture hashes respectively; neither changes product
+bytes. Signed assets were built once from the frozen product source.
+
+The user's decision not to confirm an inadequate preview was correct. Absence
+of a production submission did not explain or disprove the preview bug. Lark
+previews previously reported transport inventory counts without calculating
+business additions and updates, and missing UI counts could appear as zero.
+Both Lark sources now run the actual reconciliation rules in a read-only
+transaction before confirmation. The preview hash binds counts, source,
+revision, inventory, changed content, removals, conflicts and mappings; commit
+rechecks that binding under its existing locks. Unknown counts are explicitly
+unverified, never silently zero. Ramp retains its existing raw-file identity
+preview and receives the same missing-count protection. Cancel does not import.
+The previous server rejects the preview-only marker, preventing a preview from
+becoming a write during rollback.
+
+Project profile repair binds editable cells to profile OCC revisions rather
+than financial publication revisions, rejects explicit conflicts correctly,
+and prevents navigation from reusing invalidated snapshots. Cost Summary's
+four profile fields and Project Info's seven fields are covered. Financial
+amounts, permissions, idempotency, raw-source values and project isolation
+remain protected.
+
+Evidence root:
+`C:/Users/thuai/AppData/Local/Temp/CostFlow-245-preview-release-20260929`.
+
+- `final-focused-qualification.json`: 794 unique passed focused checks and no
+  unresolved final failures/skips. The owner explicitly authorized related Gate
+  only; this is not a full product Gate or V2 performance acceptance.
+- Real Qt, HTTP and PostgreSQL original-source checks: Speed Lark's available
+  older file contained 24,078 preview inputs, with 24,076 new records and two
+  protected conflicts; reimport had zero new and 24,076 unchanged. Payment Lark
+  added 4,347 and its repeat added zero. Ramp Construction (2,196) and Other
+  (3,116) exercised the real import entry. Persistence, raw amounts, authority
+  publication and independent-client convergence were checked. The user's
+  exact 25,288-row file was unavailable and was not imported or declared tested.
+- Original failures remain in their receipts: concurrent database job-claim
+  checks passed when isolated; Ramp's missing fixture was corrected; the
+  30,000-row COPY cancellation test now injects cancellation at the intended
+  row instead of timing out during preparation. The 1,251/30,000-row rollback,
+  pool, source-amount and retry assertions remain intact and pass. Product
+  timeouts and correctness checks were not weakened.
+- Actual immutable Linux API image, PostgreSQL, authority jobs, profile edits,
+  permission/OCC/idempotency rejections, read-only previews, compressed large
+  requests and 2.4.4 rollback compatibility passed. Generated architecture docs
+  were updated after the final product shape; later changes are tests/tools/docs.
+
+## Deployment and update evidence
+
+- Production API, projection executor and retention service use image
+  `sha256:5583bf034e379bb7c4edca3eda4f15d36ea64307167d366ca441ec156ea25763`.
+  Migration 086, eager publication and minimum client 2.4.0 remain unchanged.
+  The verified 2.4.4 rollback image is
+  `sha256:9ffbb3dc3598016b496567317431a7beb31570b17e9c6925242b12cd61b3b275`.
+- Fresh accepted hourly/daily backups and exact target identities were checked.
+  Normal 15 GiB free-space qualification was not met. The owner explicitly
+  approved this release's 13 GiB before / 1 GiB reserve / 12 GiB projected after
+  exception with at most 65% usage. A failed 66% preflight caused no deploy;
+  only the hash-verified task transfer archive was removed after image load.
+  A fresh preflight then passed at 13.625 GiB. No expansion or paid capacity
+  was introduced; local archive and rollback remain available.
+- `smoke-public.json`: 36 checks passed against `https://api.costflowx.com`.
+  The first smoke used an obsolete protected-environment route and its failure
+  is retained. No TLS check was relaxed. Production source rows remained
+  34,411; no production business import was performed for these tests.
+- COS assets were uploaded and read back before the feed was promoted last.
+  Signed Setup SHA-256:
+  `93668959de068b78ea93143ae84fec8eecd05a8b8162fd7438e892dbbbd1d200`.
+  Feed SHA-256:
+  `7f7e92c865c5ce823cbed2b2b040b6fae731737fcfadfa442bc4d20e8f47785f`.
+  Signer: `91BBE2E6D18AB05DBF80BC02DDE18C358D58E896`.
+- `canary-03.json`: the signed installed 2.4.4 GUI downloaded the public delta,
+  applied it, exited and automatically restarted into signed 2.4.5. Package
+  contents, installed image, SELFTEST and second-launch activation passed;
+  task processes were terminated. Previous canary timeout/startup failures are
+  retained. The final attempt ran the unchanged retained guest script once
+  after Sandbox's logon bootstrap did not start it. No manual updater apply or
+  candidate-file copy replaced the GUI path. Its delta download took about
+  three seconds; local package reconstruction took longer while the UI still
+  said downloading. This is an observed updater status limitation, not a
+  performance acceptance result.
+- `floor.json` confirms the unchanged 2.4.0 floor after the canary, without
+  configuration writes. GitHub finalization and full asset readback remain
+  incomplete following the reopened report above.
+- GitHub Actions run `36550403102` for the frozen product commit did not start
+  either Windows or PostgreSQL jobs: the provider reported failed account
+  payments or a spending limit. CI is not green. Local related checks and the
+  real release rehearsal above are the qualification evidence; no payment,
+  spending-limit increase or full-Gate substitute was attempted.
+
+The isolated local PostgreSQL container
+`costflow-bugfix-release-pg-20260911` was stopped after its tests and zero active
+client connections were verified, to release memory for Sandbox. Its data is
+preserved. No new worktree was created. Existing `.codex/`, `.costflow-release/`,
+source files and earlier receipts remain intact. Ordinary task outputs retain
+the seven-day lifecycle and release evidence the successor/30-day lifecycle;
+no broad cleanup was performed. V2 performance goals and unrelated backlog
+remain outside this bugfix release.
+
+## Historical preparation checkpoint (not the final release state)
 
 The first signed candidate below was withheld after the user clarified that the
 import concern was the confirmation preview itself. Its files remain immutable

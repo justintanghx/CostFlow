@@ -4276,6 +4276,9 @@ class GridMixin:
         ViewMode value (passed from TopToolbar dispatcher) or None to cycle."""
         if self._v2_dyn_grid is None or self._v2_view_mode is None:
             return
+        commit_editor = getattr(self._v2_dyn_grid, "commit_active_editor", None)
+        if callable(commit_editor):
+            commit_editor()
         try:
             from costflow.views.grid_columns import ViewMode
 

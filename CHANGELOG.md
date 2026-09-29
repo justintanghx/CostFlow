@@ -1,5 +1,10 @@
 # CostFlow_X 版本演进
 
+## 2.4.6
+
+- Commit an open cell editor through the existing save path before changing view or project scope. Clicking navigation no longer discards typed project type, cost owner or progress values; Escape still cancels without writing.
+- Add real keyboard and navigation regressions covering PostgreSQL persistence, view revisit and independent-client convergence. This closes a gap in 2.4.5's model-level editing checks.
+
 ## 2.4.5
 
 - Show server-verified new, updated, unchanged, reactivated, removed and conflicted source records before Lark import confirmation. Preview is read-only, shares the commit reconciliation rules and binds confirmation to the verified differences. Missing counts are shown as unknown, never as zero, including Ramp previews.
