@@ -3641,6 +3641,20 @@ class CloudAuthorityMixin:
         snapshot = state.current(scope)
         if snapshot is None:
             return False
+        is_current = getattr(runtime, "is_view_snapshot_current", None)
+        if callable(is_current):
+            if not is_current(snapshot):
+                # Mutations/SSE invalidate runtime dependencies, including views
+                # that were not visible when the change arrived. A retained UI
+                # snapshot must respect that boundary before local reuse.
+                state.invalidate(scope)
+                return False
+            # The target has current authority even if the previous view was
+            # showing a last-known surface while its own request was pending.
+            self._v2_cloud_showing_last_known = False
+            page_reason = self.__dict__.get("_v2_cloud_page_unavailable_reason")
+            if isinstance(page_reason, dict) and page_reason.get("message_key") == "status.cloud.last_known_readonly":
+                self._v2_cloud_page_unavailable_reason = ""
         worker = self.__dict__.get("_v2_cloud_snapshot_worker")
         if worker is not None and worker.isRunning():
             # A worker for another view must not turn a cached view switch into

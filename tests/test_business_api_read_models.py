@@ -1824,6 +1824,8 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
         observed_queries.append(query.casefold())
         observed_calls.append((" ".join(query.casefold().split()), params))
         lowered = " ".join(query.casefold().split())
+        if "from unnest" in lowered and "left join cloud_project_profile" in lowered:
+            return [{"project_id": "project-1", "project_type": "Spec", "cost_owner": "Owner A", "revision": 4}]
         if "business_project_financial_snapshot_read" in lowered:
             return [
                 {
@@ -1928,6 +1930,7 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
         "project_info:project-1:custom_note": 2,
     }
     assert cost_summary["rows"][0]["values"]["summary_project_name"] == "Alpha"
+    assert cost_summary["rows"][0]["profile_revision"] == 4
     assert cost_summary["rows"][0]["values"]["summary_paid_amount"] == 120.0
     assert cost_summary["rows"][0]["values"]["summary_budget_amount"] == 1000.0
     assert not any("from business_flow_projection_leaf_rows" in query for query in observed_queries)
@@ -1945,7 +1948,8 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
     }
 
 
-def test_postgres_cost_summary_reads_one_complete_immutable_projection() -> None:
+@pytest.mark.parametrize("profile_type", ["Spec", "Changed"])
+def test_postgres_cost_summary_reads_one_complete_immutable_projection(profile_type) -> None:
     from business_api.change_events import canonical_content_hash
     from business_api.postgres_read_models import PostgresReadModelProvider
 
@@ -1980,6 +1984,8 @@ def test_postgres_cost_summary_reads_one_complete_immutable_projection() -> None
     def runner(query: str, params: tuple) -> list[dict]:
         lowered = " ".join(query.casefold().split())
         observed.append(lowered)
+        if "from unnest" in lowered and "left join cloud_project_profile" in lowered:
+            return [{"project_id": pid, "project_type": profile_type, "cost_owner": "Owner A", "revision": 3} for pid in params[0]]
         if "business_project_financial_snapshot_read" in lowered:
             return [
                 {
@@ -2022,16 +2028,24 @@ def test_postgres_cost_summary_reads_one_complete_immutable_projection() -> None
         display_name="Tester",
         project_ids=["project-1"],
     )
-    view = PostgresReadModelProvider(
+    provider = PostgresReadModelProvider(
         "postgresql://example",
         query_runner=runner,
-    ).cost_summary(user=user)
+    )
+    if profile_type != "Spec":
+        from business_api.read_models import ReadModelPending
+
+        with pytest.raises(ReadModelPending, match="profile publication is pending"):
+            provider.cost_summary(user=user)
+        return
+    view = provider.cost_summary(user=user)
 
     assert view["projection_revision"] == "cost_summary:19"
     assert view["content_hash"] == content_hash
     assert view["rows"][0]["values"] == values
     assert view["eligible_project_ids"] == ["project-1"]
     assert view["rows"][0]["project_revision"] == 19
+    assert view["rows"][0]["profile_revision"] == 3
     assert any("business_project_financial_snapshot_read" in query for query in observed)
 
 

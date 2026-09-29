@@ -41,7 +41,7 @@ from .project_analysis_outputs import (
     read_contract_links,
     read_project_analysis_page,
 )
-from .read_models import InvalidReadModelCursor, ReadModelUnavailable
+from .read_models import InvalidReadModelCursor, ReadModelPending, ReadModelUnavailable
 from .widget_projections import (
     cost_report_widget_payload,
     payment_widget_payload,
@@ -968,7 +968,7 @@ class PostgresReadModelProvider:
     ) -> dict[str, Any]:
         from .deferred_project_publication import deferred_publication_enabled
 
-        if deferred_publication_enabled() and self._needs_read_snapshot():
+        if self._needs_read_snapshot():
             return self._read_consistently(lambda include_unconfirmed=include_unconfirmed: self.cost_summary(
                 user=user, project_ids=project_ids, project_types=project_types, cost_owners=cost_owners,
                 include_unconfirmed=include_unconfirmed, cached_only=cached_only))
@@ -978,6 +978,17 @@ class PostgresReadModelProvider:
             self.require_runtime_project_inputs({"scope_key": "__org__", "project_ids": requested_project_ids})
         snapshot = self._project_rollup_snapshot()
         output_revision = _int(snapshot.get("output_revision"))
+        # Publication revisions describe financial outputs, not the editable
+        # profile row. Bind the unchanged displayed values to their real OCC
+        # token in this read transaction; never rebase a stale display silently.
+        profiles = {row["project_id"]: row for row in self._fetchall(
+            """select ids.project_id,coalesce(r.revision,pp.revision,0) as revision,
+                      pp.project_type,pp.cost_owner,pp.latest_progress,pp.area_type,pp.is_deleted
+               from unnest(%s::text[]) as ids(project_id)
+               left join cloud_project_profile pp on pp.org_id=%s and pp.project_id=ids.project_id
+               left join business_revisions r on r.entity_key='project_profile:' || ids.project_id""",
+            ([row["project_id"] for row in snapshot["rows"]], self._org_id),
+        )}
         active_custom_columns = self._custom_columns("cost_summary")
         all_custom_columns = self._custom_columns("cost_summary", include_deleted=True)
         rows: list[dict[str, Any]] = []
@@ -1000,6 +1011,14 @@ class PostgresReadModelProvider:
             values = _json_dict(row.get("values"))
             if requested_project_ids and project_id not in requested_project_ids:
                 continue
+            profile = profiles.get(project_id)
+            if profile is None:
+                raise ReadModelUnavailable("cost summary profile edit authority is missing")
+            for field in ("project_type", "cost_owner", "latest_progress", "area_type"):
+                raw = profile.get(field) if not profile.get("is_deleted") else None
+                displayed = _normalize_area_type(raw or "building_area") if field == "area_type" else _text(raw)
+                if values.get("summary_" + field, displayed) != displayed:
+                    raise ReadModelPending("cost summary profile publication is pending")
             # Older snapshots only contain display-eligible rows.  Newer
             # snapshots retain every project's financial authority and carry
             # this explicit presentation flag; only the Cost Summary view
@@ -1022,7 +1041,7 @@ class PostgresReadModelProvider:
                     "values": values,
                     "lineage": {},
                     "project_revision": output_revision,
-                    "profile_revision": output_revision,
+                    "profile_revision": _int(profile["revision"]),
                 }
             )
             included_project_ids.append(project_id)

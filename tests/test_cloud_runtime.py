@@ -1087,6 +1087,26 @@ def _envelope(manifest, payload):
     return SnapshotEnvelope(manifest=manifest, payload=payload)
 
 
+def test_retained_ui_generation_respects_runtime_invalidation_without_io(tmp_path):
+    from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
+
+    scope = _scope(view_key="project_info")
+    first = _ui_payload([{"project_name": "Before"}], view_key="project_info")
+    second = _ui_payload([{"project_name": "After"}], view_key="project_info")
+    m1, m2 = _manifest("r1", first, 1, scope=scope), _manifest("r2", second, 2, scope=scope)
+    adapter = _Adapter([m1, m2], [_envelope(m1, first), _envelope(m2, second)])
+    runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(tmp_path / "views.sqlite"))
+    old = runtime.load_authoritative_snapshot(scope).manifest
+    assert runtime.is_view_snapshot_current(old)
+    runtime.invalidate_snapshot(scope)
+    assert not runtime.is_view_snapshot_current(old)
+    assert (adapter.manifest_calls, adapter.snapshot_calls) == (1, 1)
+    new = runtime.load_authoritative_snapshot(scope).manifest
+    assert runtime.is_view_snapshot_current(new)
+    assert not runtime.is_view_snapshot_current(old)
+    assert (adapter.manifest_calls, adapter.snapshot_calls) == (2, 2)
+
+
 def test_verified_warm_cache_is_usable_until_runtime_scope_invalidation(tmp_path):
     from costflow.services.cloud_runtime import (
         CloudRuntimeError,

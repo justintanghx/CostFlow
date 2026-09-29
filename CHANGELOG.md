@@ -1,5 +1,11 @@
 # CostFlow_X 版本演进
 
+## Unreleased
+
+- Fix Cost Summary profile edits (project type, cost owner, progress and area type) using the profile's own revision instead of the financial publication revision; reject mismatched display content before issuing an editable snapshot.
+- Respect runtime invalidation when returning to a cached view. Reuse current cached views locally and clear only their obsolete last-known read-only marker.
+- Treat explicit HTTP revision conflicts as rejected edits, so they do not remain in the uncertain-operation slot and block subsequent editing.
+
 ## 2.4.4
 
 - Preserve real source deltas larger than 8 MiB using negotiated, bounded lossless transport; retain one atomic commit and all permission, version, hash and idempotency checks.

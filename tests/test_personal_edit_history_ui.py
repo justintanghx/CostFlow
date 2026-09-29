@@ -365,6 +365,30 @@ def test_definitively_rejected_history_request_does_not_block_future_edits(qtbot
         assert window.lbl_table_hint.text() == t("undo_history.capacity")
 
 
+def test_http_revision_conflict_clears_pending_forward_edit(tmp_path):
+    from costflow.services.cloud_runtime import (
+        CloudRuntimeConflictError,
+        HttpxCloudRuntimeAdapter,
+        MutationCommand,
+    )
+    from costflow.services.pending_edit import pending_edit_request, submit_pending_edit
+
+    class RejectedRuntime:
+        def submit_mutation(self, command, *, expected_user_id):
+            raise HttpxCloudRuntimeAdapter._error_from_response(409, {
+                "code": "revision_conflict", "message": "newer edit exists", "current_revision": 3,
+            })
+
+    command = MutationCommand(operation="upsert", entity_type="project_profile", entity_id="project-1",
+        field_key="summary_cost_owner", expected_revision="1", revision_scope="row",
+        payload={"field_key": "cost_owner", "new_value": "Owner"}, idempotency_key="edit", client_mutation_id="edit")
+    store = PendingHistoryStore(tmp_path)
+    identity = ("org", "alice")
+    with pytest.raises(CloudRuntimeConflictError):
+        submit_pending_edit(RejectedRuntime(), pending_edit_request((command,)), store, identity)
+    assert store.read(identity) is None
+
+
 def test_history_http_boundary_sends_session_and_retry_identity(tmp_path):
     import httpx
 

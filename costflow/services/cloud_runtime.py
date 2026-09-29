@@ -125,6 +125,8 @@ class CloudRuntimeAuthError(CloudRuntimeError):
 class CloudRuntimeConflictError(CloudRuntimeError):
     """Authoritative revision conflict that the UI must resolve explicitly."""
 
+    status_code = 409
+
     def __init__(
         self,
         message: str,
@@ -2093,6 +2095,18 @@ class HttpCloudRuntime:
         )
         self._require_authority_epoch(invalidation, scope)
         return complete
+
+    def is_view_snapshot_current(self, snapshot) -> bool:
+        """Check a retained UI generation locally without reading or hashing rows."""
+        manifest = getattr(snapshot, "source_manifest", None) or snapshot
+        scope = manifest.scope
+        key = _scope_key(scope)
+        with self._authority_lock:
+            current = self._memory_snapshots.get(key)
+            return bool(not self._closed and current is not None
+                        and self._scope_epoch(scope) == self._scope_validation_versions.get(key, 0)
+                        and str(current.manifest.revision) == str(manifest.revision)
+                        and current.manifest.content_hash == manifest.content_hash)
 
     def load_last_known_snapshot(self, scope: CloudScope) -> SnapshotEnvelope | None:
         """Read complete verified bytes for display only, without granting freshness.
