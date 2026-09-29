@@ -517,16 +517,17 @@ splits, contract attribution or financial projections locally.
   PostgreSQL for shared business data. SQLite may contain only allowlisted
   device-private state and is never a shared-business fallback.
 - Entry point: `python CostFlow.py` (thin launcher) or `python -m costflow`.
-The published 2.4.2 release is a desktop-only patch over the deployed 2.4.0 server.
-Its release authority is the product-owner-approved focused Gate exception, the
-certificate-store-only signed local Build manifest, and the independently
-authorized receipts validated by `scripts/release_226_tail.py`. The public
-v2.4.1 tag, versioned assets and captured feed/release evidence are immutable
-release history and cannot be overwritten or relabelled as 2.4.2 evidence.
-The 2.4.2 patch retains migration 086 and minimum client version 2.4.0; no
-server deployment or floor restart is required when retained-server compatibility
-and fresh version/health readbacks pass. See `docs/RELEASE_2_4_2.md`. The
-live feed may advance only after the new versioned assets pass remote readback.
+The 2.4.3 patch aligns the public source inventory/delta proxy limit with the
+existing 8 MiB desktop/API contract. Include
+`business_api/nginx-source-delta.snippet.conf` in the API TLS server and verify
+both content-length and chunked requests through the public boundary. Other
+routes retain their existing limits. Original config, syntax check, rollback
+and public readback are required; application-image compatibility does not
+substitute for ingress evidence. See `docs/RELEASE_2_4_3.md`.
+The product-owner-approved focused Gate exception applies to this patch. Its
+signed desktop baseline is immutable 2.4.2; API images, migration 086 and floor
+2.4.0 are retained with fresh readbacks. Historical tags/assets/evidence must
+not be overwritten. The live feed advances only after new asset readbacks.
 The formal successor deployment validates the installed migration ledger and
 requires the verified 060 baseline and applies only missing migrations061–086 in
 one transaction with every database client stopped. Readback retains the legacy

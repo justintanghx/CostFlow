@@ -1,5 +1,11 @@
 # CostFlow_X 版本演进
 
+## 2.4.3
+
+- Fix source-update HTTP 413 at the public Nginx ingress: only source inventory and delta routes receive the existing client/API 8 MiB limit; ordinary routes retain their limits.
+- Verify actual-size and chunked requests through real Nginx, oversize rejection, and the existing 40,000-identity/200-changed-row API boundary. No business-data, migration, API-image or capacity change.
+- Patch qualification uses the explicitly approved focused Gate; signed update baseline is immutable 2.4.2.
+
 ## 2.4.2
 
 - Prepare complete cached FLOW grouping on the existing snapshot worker before online validation; display the verified cache while cloud HTTP remains pending.

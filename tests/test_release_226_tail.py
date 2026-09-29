@@ -13,8 +13,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE_PATH = ROOT / "scripts" / "release_226_tail.py"
-VERSION = "2.4.2"
-PREVIOUS_VERSION = "2.4.1"
+VERSION = "2.4.3"
+PREVIOUS_VERSION = "2.4.2"
 COMMIT = "a" * 40
 TREE = "b" * 40
 SIGNER = "C" * 40
@@ -183,19 +183,19 @@ def _feed_row(
 
 
 def _release_inputs(tmp_path: Path) -> dict[str, Any]:
-    source_archive = tmp_path / "CostFlow-2.4.2-source.zip"
-    source_archive.write_bytes(b"source archive 2.4.2")
+    source_archive = tmp_path / "CostFlow-2.4.3-source.zip"
+    source_archive.write_bytes(b"source archive 2.4.3")
     full_gate = tmp_path / "quality-gate.json"
     _write_json(full_gate, {"schema": "costflow.quality_gate.v2", "terminal_status": "passed"})
 
-    baseline_bytes = _package_bytes(b"baseline-full-2.4.1")
-    full_bytes = _package_bytes(b"full-2.4.2")
-    delta_bytes = b"delta-2.4.2"
+    baseline_bytes = _package_bytes(b"baseline-full-2.4.2")
+    full_bytes = _package_bytes(b"full-2.4.3")
+    delta_bytes = b"delta-2.4.3"
     remote_baseline_name = (
-        f"CostFlow-2.4.1-{_sha256_bytes(baseline_bytes)[:12]}-full.nupkg"
+        f"CostFlow-2.4.2-{_sha256_bytes(baseline_bytes)[:12]}-full.nupkg"
     )
-    full_name = f"CostFlow-2.4.2-{_sha256_bytes(full_bytes)[:12]}-full.nupkg"
-    delta_name = f"CostFlow-2.4.2-{_sha256_bytes(delta_bytes)[:12]}-delta.nupkg"
+    full_name = f"CostFlow-2.4.3-{_sha256_bytes(full_bytes)[:12]}-full.nupkg"
+    delta_name = f"CostFlow-2.4.3-{_sha256_bytes(delta_bytes)[:12]}-delta.nupkg"
     previous_feed_payload = {
         "Assets": [
             _feed_row(
@@ -233,10 +233,10 @@ def _release_inputs(tmp_path: Path) -> dict[str, Any]:
         + "\n"
     ).encode()
     asset_specs = [
-        ("setup", "CostFlow-win-Setup-2.4.2.exe", b"setup-2.4.2"),
-        ("portable", "CostFlow-win-Portable-2.4.2.zip", b"portable-2.4.2"),
-        ("full_setup", "CostFlow-Full-Setup-2.4.2.exe", b"full-setup-2.4.2"),
-        ("baseline_full_nupkg", "CostFlow-2.4.1-full.nupkg", baseline_bytes),
+        ("setup", "CostFlow-win-Setup-2.4.3.exe", b"setup-2.4.3"),
+        ("portable", "CostFlow-win-Portable-2.4.3.zip", b"portable-2.4.3"),
+        ("full_setup", "CostFlow-Full-Setup-2.4.3.exe", b"full-setup-2.4.3"),
+        ("baseline_full_nupkg", "CostFlow-2.4.2-full.nupkg", baseline_bytes),
         ("full_nupkg", full_name, full_bytes),
         ("delta_nupkg", delta_name, delta_bytes),
         ("feed", "releases.win.json", feed_bytes),
@@ -258,7 +258,7 @@ def _release_inputs(tmp_path: Path) -> dict[str, Any]:
     previous_feed_path = tmp_path / "releases.win.previous.json"
     previous_feed_path.write_bytes(previous_feed)
     signed_build = _write_json(
-        tmp_path / "signed-build-2.4.2.json",
+        tmp_path / "signed-build-2.4.3.json",
         {
             "schema": "costflow.product_recovery_signed_build.v1",
             "ready": True,
@@ -340,7 +340,7 @@ def _prepare(
         signed = json.loads(inputs["signed_build"].read_text(encoding="utf-8"))
         signed["full_gate"] = full_gate
         _write_json(inputs["signed_build"], signed)
-    output = tmp_path / "promotion-prepared-2.4.2.json"
+    output = tmp_path / "promotion-prepared-2.4.3.json"
     manifest = module.prepare_promotion(
         signed_build_path=inputs["signed_build"],
         deploy_path=inputs["deploy"],
@@ -427,7 +427,7 @@ def test_prepare_is_strictly_bound_to_226_and_feed_last(tmp_path: Path) -> None:
     assert manifest["expected_previous_feed_sha256"] == _sha256_bytes(inputs["previous_feed"])
     assert "canary" not in manifest["evidence"]
     assert manifest["upload_order"][-1] == "releases.win.json"
-    assert "CostFlow-2.4.1-full.nupkg" not in manifest["upload_order"]
+    assert "CostFlow-2.4.2-full.nupkg" not in manifest["upload_order"]
     assert manifest["remote_writes"] is False
     assert module.load_prepared_manifest(prepared_path) == manifest
 
@@ -454,7 +454,7 @@ def test_signed_build_rejects_feed_history_or_content_address_drift(tmp_path: Pa
     feed = next(item for item in inputs["assets"] if item["label"] == "feed")
     feed_path = Path(feed["path"])
     payload = json.loads(feed_path.read_text(encoding="utf-8"))
-    payload["Assets"][0]["FileName"] = "CostFlow-2.4.2-badbadbadbad-full.nupkg"
+    payload["Assets"][0]["FileName"] = "CostFlow-2.4.3-badbadbadbad-full.nupkg"
     _write_json(feed_path, payload)
     feed["bytes"] = feed_path.stat().st_size
     feed["sha256"] = _sha256(feed_path)
@@ -544,7 +544,7 @@ def test_prepare_cli_requires_the_feed_baseline_receipt(tmp_path: Path) -> None:
     ("target", "value"),
     [
         ("signed_schema", "costflow.signed_build.v1"),
-        ("signed_version", "2.4.1"),
+        ("signed_version", "2.4.2"),
         ("deploy_commit", "d" * 40),
         ("smoke_tree", "e" * 40),
         ("feed_baseline_archive", "f" * 64),
@@ -672,11 +672,11 @@ def test_target_feed_cannot_precede_missing_target_assets(tmp_path: Path) -> Non
 @pytest.mark.parametrize(
     "drift_name",
     [
-        "CostFlow-win-Setup-2.4.2.exe",
-        "CostFlow-win-Portable-2.4.2.zip",
-        "CostFlow-Full-Setup-2.4.2.exe",
+        "CostFlow-win-Setup-2.4.3.exe",
+        "CostFlow-win-Portable-2.4.3.zip",
+        "CostFlow-Full-Setup-2.4.3.exe",
         "full_nupkg",
-        f"CostFlow-2.4.2-{_sha256_bytes(b'delta-2.4.2')[:12]}-delta.nupkg",
+        f"CostFlow-2.4.3-{_sha256_bytes(b'delta-2.4.3')[:12]}-delta.nupkg",
         "releases.win.json",
     ],
 )
@@ -892,7 +892,7 @@ def _finalize_inputs(
         {
             **common,
             "schema": "costflow.product_recovery_tag.v1",
-            "name": "v2.4.2",
+            "name": "v2.4.3",
             "target_commit": COMMIT,
             "object_type": "tag",
             "annotated": True,
@@ -912,7 +912,7 @@ def _finalize_inputs(
         {
             **common,
             "schema": "costflow.product_recovery_github_release.v1",
-            "tag": "v2.4.2",
+            "tag": "v2.4.3",
             "target_commit": COMMIT,
             "draft": False,
             "prerelease": False,
@@ -1090,7 +1090,7 @@ def test_finalize_requires_floor_to_follow_and_bind_the_update_canary(
 @pytest.mark.parametrize(
     ("name", "field", "value"),
     [
-        ("floor", "remote_env_readback", "2.4.1"),
+        ("floor", "remote_env_readback", "2.4.2"),
         ("canary", "asset_set_sha256", "0" * 64),
         ("feed", "feed_readback.sha256", "1" * 64),
         ("main", "fast_forward", False),

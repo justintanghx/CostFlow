@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tencent COS adapter for the fail-closed CostFlow 2.4.2 release tail."""
+"""Tencent COS adapter for the fail-closed CostFlow 2.4.3 release tail."""
 
 from __future__ import annotations
 
@@ -618,7 +618,7 @@ def create_feed_baseline(
     prefix: str = "",
     output_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Bind the signed build to the verified, no-cache 2.4.1 production feed."""
+    """Bind the signed build to the verified, no-cache 2.4.2 production feed."""
 
     _signed, binding, assets, asset_set_sha256 = release_226_tail._validate_signed_build(
         signed_build_path
@@ -637,7 +637,7 @@ def create_feed_baseline(
         or baseline_readback["sha256"] != feed_baseline["sha256"]
     ):
         raise CosObjectStoreError(
-            "COS remote 2.4.1 full package does not match the signed-build baseline"
+            "COS remote 2.4.2 full package does not match the signed-build baseline"
         )
     receipt = {
         "schema": release_226_tail.FEED_BASELINE_SCHEMA,
@@ -715,7 +715,7 @@ def _attach_public_readback_evidence(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the 2.4.2 promotion tail with an explicitly selected COS target."""
+    """Run the 2.4.3 promotion tail with an explicitly selected COS target."""
 
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
