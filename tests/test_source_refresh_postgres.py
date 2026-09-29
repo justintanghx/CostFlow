@@ -2086,7 +2086,10 @@ def test_large_source_copy_matches_values_and_rolls_back_failed_or_cancelled_imp
                 raise RuntimeError("synthetic source COPY interruption")
             elif phase == "cancel":
                 cancel_entered.set()
-                await asyncio.Event().wait()
+                # Cancel at the COPY boundary itself: preparing a large source
+                # is not part of this cancellation/rollback contract.
+                asyncio.current_task().cancel()
+                await asyncio.sleep(0)
         await write_row(self, row)
 
     async def compared_copy(cur, statement, rows):
@@ -2191,10 +2194,9 @@ def test_large_source_copy_matches_values_and_rolls_back_failed_or_cancelled_imp
             cancel_entered = asyncio.Event()
             pending = asyncio.create_task(commit(changed))
             try:
-                await asyncio.wait_for(cancel_entered.wait(), timeout=15)
-                pending.cancel()
                 with pytest.raises(asyncio.CancelledError):
                     await pending
+                assert cancel_entered.is_set(), "Cancellation must occur inside COPY"
             finally:
                 if not pending.done():
                     pending.cancel()
