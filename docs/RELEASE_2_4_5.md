@@ -1,12 +1,15 @@
 # CostFlow 2.4.5 project profile and import preview repair
 
-**Reopened after the owner's 2026-09-29 report:** S0002 still reverts on the
-business terminal. GitHub finalization was stopped during asset upload and
-release `399001741` remains a draft; the already promoted COS feed and API
-image are unchanged. The prior focused results below do not close this new
-reproduction. Real editor commit/navigation coverage is being added. A fresh
-read-only production check still found S0002 profile revision 3 and no recent
-mutation for that project. Final `terminal.json` does not yet exist.
+**Reopened after the owner's 2026-09-29 report:** S0002 still reverted on the
+2.4.5 business terminal. GitHub finalization was stopped during asset upload;
+release `399001741` remains a draft and no 2.4.5 final `terminal.json` exists.
+The prior focused results below did not close this reproduction: they called
+the model directly and missed navigation with an open editor. Read-only
+production inspection found S0002 profile revision 3 and no recent mutation.
+[The 2.4.6 successor](RELEASE_2_4_6.md) commits the real editor before navigation,
+adds the missing keyboard/sidebar regression, and has passed the actual
+installed 2.4.5-to-2.4.6 update. COS now serves 2.4.6; the compatible 2.4.5 API
+image is retained. Historical checkpoints below are not current release status.
 
 ## Published candidate and qualification
 
