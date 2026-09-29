@@ -41,7 +41,7 @@ def test_delta_qt_worker_uses_real_workbook_http_and_postgres(postgres_dsn, tmp_
             from costflow.app.controllers.refresh import format_source_import_preview
 
             assert threading.get_ident() == ui_thread
-            assert calls == ["/source/inventory"] and invalidations == []
+            assert calls == ["/source/inventory", "/source/delta?preview=true"] and invalidations == []
             dialog = SourceImportPreviewDialog(None, "Import", format_source_import_preview("Payment", preview))
             qtbot.addWidget(dialog)
             dialog.show()

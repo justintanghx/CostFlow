@@ -520,6 +520,18 @@ server jobs and published as revision/hash-bound facts and bounded read models.
 The desktop performs filtering, sorting, grouping and display formatting
 only on already verified authoritative facts; it does not rebuild shared recognition,
 splits, contract attribution or financial projections locally.
+
+Lark import confirmation shows business differences, not just transport inventory
+counts. After capability discovery, the desktop sends only the required delta
+bodies to `/source/delta?preview=true` with `preview_only=true`. The server runs
+the existing content and Lark identity reconciliation in a repeatable-read,
+read-only transaction. Preview does not persist source rows, jobs or revisions.
+The regular commit recomputes the same differences under its write fences and
+rejects a changed preview hash. Both paths retain the same permission, session,
+version, bounded compression and content checks. The explicit body marker makes
+old servers reject a preview during rollback instead of importing it. Ramp keeps
+its existing durable identity-reconciliation preview; absent counts are unknown,
+never inferred to be zero. Original fields and financial authority are unchanged.
 - Language/runtime: Python 3.13+, PyQt6 GUI.
 - External engines: `openpyxl`/`pandas` for tabular files, `playwright` for
   user-session source acquisition, `keyring` for credential references and

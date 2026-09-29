@@ -585,9 +585,9 @@ _界面词条表(大改造III req#4, E 批) —— ``key → {"zh", "en"}``。._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `all_strings` | 5687 |  |
-| function | `_explicit_grid_strings `(private)`` | 5717 | Materialize stable keys for all fourteen-view grid headers. |
-| function | `install` | 5733 | Register the explicit key registry in the global translator. |
+| function | `all_strings` | 5692 |  |
+| function | `_explicit_grid_strings `(private)`` | 5722 | Materialize stable keys for all fourteen-view grid headers. |
+| function | `install` | 5738 | Register the explicit key registry in the global translator. |
 
 ### `costflow/loader.py`
 
@@ -2247,64 +2247,64 @@ _Lark / Ramp data-refresh orchestration for the main window.._
 | function | `format_ingest_summary` | 75 | R13: 数据源导入/更新摘要——本次行数 + 新增条数 + 涉及项目(大概内容)。manual 与 online 共用。 |
 | function | `format_lark_source_conflicts` | 117 |  |
 | function | `format_source_import_preview` | 125 | Render aggregate durable-preview facts for the confirm prompt. |
-| function | `_source_import_failure_facts `(private)`` | 270 | Log a raw source failure once and return language-neutral UI facts. |
-| function | `_render_source_import_failure `(private)`` | 307 | Render language-neutral failure facts in the active UI language. |
-| function | `format_source_import_failure` | 343 | Expose safe lifecycle diagnostics without credentials or payloads. |
-| class | `RefreshMixin` | 348 | Sequences Lark/Ramp refresh workers and reacts to their Qt signals. |
-| method | `RefreshMixin._v2_source_refresh_states `(private)`` | 351 |  |
-| method | `RefreshMixin._v2_source_status_style `(private)`` | 359 |  |
-| method | `RefreshMixin._v2_set_source_refresh_state `(private)`` | 368 |  |
-| method | `RefreshMixin._v2_render_source_refresh_state `(private)`` | 389 |  |
-| method | `RefreshMixin._v2_render_source_refresh_statuses `(private)`` | 416 |  |
-| method | `RefreshMixin._v2_record_source_refresh_failure `(private)`` | 436 |  |
-| method | `RefreshMixin._v2_refresh_failure_detail `(private)`` | 464 |  |
-| method | `RefreshMixin._v2_normalize_source_key `(private)`` | 490 |  |
-| method | `RefreshMixin._v2_source_list_text `(private)`` | 499 |  |
-| method | `RefreshMixin._v2_render_refresh_overall_state `(private)`` | 506 |  |
-| method | `RefreshMixin._build_flow_source_import_adapter `(private)`` | 551 |  |
-| method | `RefreshMixin._mark_business_api_source_unavailable `(private)`` | 588 | Keep source refresh fail-closed when the cloud import boundary is unavailable. |
-| method | `RefreshMixin.ask_initial_lark_refresh` | 594 | Startup data-refresh prompt (Batch B2: costflow.StartupDialog)。 |
-| method | `RefreshMixin.ask_manual_data_refresh` | 667 | Manual data-refresh prompt (Batch B2: costflow.StartupDialog). |
-| method | `RefreshMixin._import_source_artifact_manual `(private)`` | 723 | Run the explicit server preview/confirm/cancel lifecycle for a source file. |
-| method | `RefreshMixin._on_manual_source_import_progress `(private)`` | 863 |  |
-| method | `RefreshMixin._cancel_manual_source_import `(private)`` | 889 |  |
-| method | `RefreshMixin._close_manual_source_import_progress `(private)`` | 904 |  |
-| method | `RefreshMixin._choose_ramp_ambiguity_resolutions `(private)`` | 913 | Collect explicit pair/new choices; cancellation leaves authority untouched. |
-| method | `RefreshMixin._on_manual_source_import_preview `(private)`` | 1065 |  |
-| method | `RefreshMixin._on_manual_source_import_preview_signal `(private)`` | 1122 |  |
-| method | `RefreshMixin._on_manual_source_import_confirmed `(private)`` | 1127 |  |
-| method | `RefreshMixin._on_manual_source_import_confirmed_signal `(private)`` | 1154 |  |
-| method | `RefreshMixin._on_manual_source_import_cancelled `(private)`` | 1159 |  |
-| method | `RefreshMixin._on_manual_source_import_cancelled_signal `(private)`` | 1178 |  |
-| method | `RefreshMixin._on_manual_source_import_failed `(private)`` | 1183 |  |
-| method | `RefreshMixin._on_manual_source_import_failed_signal `(private)`` | 1202 |  |
-| method | `RefreshMixin._on_manual_source_import_worker_finished `(private)`` | 1207 |  |
-| method | `RefreshMixin._on_manual_source_import_worker_finished_signal `(private)`` | 1226 |  |
-| method | `RefreshMixin._refresh_after_manual_source_import `(private)`` | 1231 |  |
-| method | `RefreshMixin._quit_manual_source_import_loop `(private)`` | 1257 |  |
-| method | `RefreshMixin.refresh_active` | 1262 |  |
-| method | `RefreshMixin._r13_all_flow_keys `(private)`` | 1269 | 全部流程 record_key(R13 online: 刷新前后 diff 出新增)。 |
-| method | `RefreshMixin._r13_projects_for_keys `(private)`` | 1296 | 这些 record_key 涉及的项目(desc_project_addr 去重, 大概内容)。 |
-| method | `RefreshMixin.start_lark_data_refresh` | 1331 |  |
-| method | `RefreshMixin._start_next_lark_source_refresh `(private)`` | 1452 |  |
-| method | `RefreshMixin._create_source_refresh_worker `(private)`` | 1496 |  |
-| method | `RefreshMixin.set_refresh_ui` | 1523 |  |
-| method | `RefreshMixin.restore_after_refresh` | 1541 |  |
-| method | `RefreshMixin.on_lark_refresh_progress` | 1546 |  |
-| method | `RefreshMixin.update_lark_refresh_stage` | 1555 |  |
-| method | `RefreshMixin.on_lark_source_refresh_progress` | 1568 |  |
-| method | `RefreshMixin.set_source_refresh_progress` | 1580 |  |
-| method | `RefreshMixin.on_ramp_refresh_progress` | 1596 |  |
-| method | `RefreshMixin.update_ramp_refresh_stage` | 1605 |  |
-| method | `RefreshMixin.show_lark_refresh_login_warning` | 1614 |  |
-| method | `RefreshMixin.show_ramp_refresh_action_warning` | 1621 |  |
-| method | `RefreshMixin.confirm_ramp_manual_download_link` | 1636 |  |
-| method | `RefreshMixin.on_source_refresh_succeeded` | 1650 |  |
-| method | `RefreshMixin._start_next_collected_source_import `(private)`` | 1737 |  |
-| method | `RefreshMixin.on_source_refresh_failed` | 1749 |  |
-| method | `RefreshMixin.schedule_refresh_reload` | 1762 |  |
-| method | `RefreshMixin._run_scheduled_refresh_reload `(private)`` | 1769 |  |
-| method | `RefreshMixin.finish_combined_refresh_if_ready` | 1786 |  |
+| function | `_source_import_failure_facts `(private)`` | 280 | Log a raw source failure once and return language-neutral UI facts. |
+| function | `_render_source_import_failure `(private)`` | 317 | Render language-neutral failure facts in the active UI language. |
+| function | `format_source_import_failure` | 353 | Expose safe lifecycle diagnostics without credentials or payloads. |
+| class | `RefreshMixin` | 358 | Sequences Lark/Ramp refresh workers and reacts to their Qt signals. |
+| method | `RefreshMixin._v2_source_refresh_states `(private)`` | 361 |  |
+| method | `RefreshMixin._v2_source_status_style `(private)`` | 369 |  |
+| method | `RefreshMixin._v2_set_source_refresh_state `(private)`` | 378 |  |
+| method | `RefreshMixin._v2_render_source_refresh_state `(private)`` | 399 |  |
+| method | `RefreshMixin._v2_render_source_refresh_statuses `(private)`` | 426 |  |
+| method | `RefreshMixin._v2_record_source_refresh_failure `(private)`` | 446 |  |
+| method | `RefreshMixin._v2_refresh_failure_detail `(private)`` | 474 |  |
+| method | `RefreshMixin._v2_normalize_source_key `(private)`` | 500 |  |
+| method | `RefreshMixin._v2_source_list_text `(private)`` | 509 |  |
+| method | `RefreshMixin._v2_render_refresh_overall_state `(private)`` | 516 |  |
+| method | `RefreshMixin._build_flow_source_import_adapter `(private)`` | 561 |  |
+| method | `RefreshMixin._mark_business_api_source_unavailable `(private)`` | 598 | Keep source refresh fail-closed when the cloud import boundary is unavailable. |
+| method | `RefreshMixin.ask_initial_lark_refresh` | 604 | Startup data-refresh prompt (Batch B2: costflow.StartupDialog)。 |
+| method | `RefreshMixin.ask_manual_data_refresh` | 677 | Manual data-refresh prompt (Batch B2: costflow.StartupDialog). |
+| method | `RefreshMixin._import_source_artifact_manual `(private)`` | 733 | Run the explicit server preview/confirm/cancel lifecycle for a source file. |
+| method | `RefreshMixin._on_manual_source_import_progress `(private)`` | 873 |  |
+| method | `RefreshMixin._cancel_manual_source_import `(private)`` | 899 |  |
+| method | `RefreshMixin._close_manual_source_import_progress `(private)`` | 914 |  |
+| method | `RefreshMixin._choose_ramp_ambiguity_resolutions `(private)`` | 923 | Collect explicit pair/new choices; cancellation leaves authority untouched. |
+| method | `RefreshMixin._on_manual_source_import_preview `(private)`` | 1075 |  |
+| method | `RefreshMixin._on_manual_source_import_preview_signal `(private)`` | 1132 |  |
+| method | `RefreshMixin._on_manual_source_import_confirmed `(private)`` | 1137 |  |
+| method | `RefreshMixin._on_manual_source_import_confirmed_signal `(private)`` | 1164 |  |
+| method | `RefreshMixin._on_manual_source_import_cancelled `(private)`` | 1169 |  |
+| method | `RefreshMixin._on_manual_source_import_cancelled_signal `(private)`` | 1188 |  |
+| method | `RefreshMixin._on_manual_source_import_failed `(private)`` | 1193 |  |
+| method | `RefreshMixin._on_manual_source_import_failed_signal `(private)`` | 1212 |  |
+| method | `RefreshMixin._on_manual_source_import_worker_finished `(private)`` | 1217 |  |
+| method | `RefreshMixin._on_manual_source_import_worker_finished_signal `(private)`` | 1236 |  |
+| method | `RefreshMixin._refresh_after_manual_source_import `(private)`` | 1241 |  |
+| method | `RefreshMixin._quit_manual_source_import_loop `(private)`` | 1267 |  |
+| method | `RefreshMixin.refresh_active` | 1272 |  |
+| method | `RefreshMixin._r13_all_flow_keys `(private)`` | 1279 | 全部流程 record_key(R13 online: 刷新前后 diff 出新增)。 |
+| method | `RefreshMixin._r13_projects_for_keys `(private)`` | 1306 | 这些 record_key 涉及的项目(desc_project_addr 去重, 大概内容)。 |
+| method | `RefreshMixin.start_lark_data_refresh` | 1341 |  |
+| method | `RefreshMixin._start_next_lark_source_refresh `(private)`` | 1462 |  |
+| method | `RefreshMixin._create_source_refresh_worker `(private)`` | 1506 |  |
+| method | `RefreshMixin.set_refresh_ui` | 1533 |  |
+| method | `RefreshMixin.restore_after_refresh` | 1551 |  |
+| method | `RefreshMixin.on_lark_refresh_progress` | 1556 |  |
+| method | `RefreshMixin.update_lark_refresh_stage` | 1565 |  |
+| method | `RefreshMixin.on_lark_source_refresh_progress` | 1578 |  |
+| method | `RefreshMixin.set_source_refresh_progress` | 1590 |  |
+| method | `RefreshMixin.on_ramp_refresh_progress` | 1606 |  |
+| method | `RefreshMixin.update_ramp_refresh_stage` | 1615 |  |
+| method | `RefreshMixin.show_lark_refresh_login_warning` | 1624 |  |
+| method | `RefreshMixin.show_ramp_refresh_action_warning` | 1631 |  |
+| method | `RefreshMixin.confirm_ramp_manual_download_link` | 1646 |  |
+| method | `RefreshMixin.on_source_refresh_succeeded` | 1660 |  |
+| method | `RefreshMixin._start_next_collected_source_import `(private)`` | 1747 |  |
+| method | `RefreshMixin.on_source_refresh_failed` | 1759 |  |
+| method | `RefreshMixin.schedule_refresh_reload` | 1772 |  |
+| method | `RefreshMixin._run_scheduled_refresh_reload `(private)`` | 1779 |  |
+| method | `RefreshMixin.finish_combined_refresh_if_ready` | 1796 |  |
 
 ### `costflow/app/controllers/resource_retirement.py`
 
@@ -6399,9 +6399,9 @@ _Desktop encoding for source.delta.v1; server always verifies supplied hashes.._
 | method | `SourceDeltaWorker.cancel` | 115 |  |
 | method | `SourceDeltaWorker._check_cancelled `(private)`` | 119 |  |
 | method | `SourceDeltaWorker._post `(private)`` | 125 |  |
-| method | `SourceDeltaWorker.preview` | 145 |  |
-| method | `SourceDeltaWorker.confirm` | 187 |  |
-| method | `SourceDeltaWorker.cancel_preview` | 197 |  |
+| method | `SourceDeltaWorker.preview` | 146 |  |
+| method | `SourceDeltaWorker.confirm` | 205 |  |
+| method | `SourceDeltaWorker.cancel_preview` | 215 |  |
 
 ### `costflow/services/source_delta_wire.py`
 

@@ -1,5 +1,10 @@
 # CostFlow 2.4.5 project profile editing repair
 
+The first signed candidate below was withheld after the user clarified that the
+import concern was the confirmation preview itself. Its files remain immutable
+and were not promoted. The revised candidate also supplies read-only Lark
+business-difference previews and fixes missing-count rendering for all sources.
+
 This candidate fixes project profile edits reverting after navigation. It is
 not published merely by building or pushing this document.
 
@@ -22,11 +27,13 @@ The 2.4.5 packaging change additionally exercises retained release and source
 confirmation checks; no new full Gate or V2 performance acceptance is claimed.
 Generated architecture documentation was checked after the final version change.
 
-The reported 25,288-row Speed Lark message is an awaiting-confirmation preview,
-not an inserted-row result. Read-only production inspection found no mutation
-for `source_speed_lark-cd813ca5f0894a1a8ecda74fb107bc2c`. The two ambiguous Lark
-workflows remain protected. The exact newer file and a completed confirmation
-result are not available, so that user's final import outcome is unverified.
+The reported 25,288-row Speed Lark message is an awaiting-confirmation preview.
+The user deliberately did not confirm because the preview was insufficient to
+decide whether new data existed. Its zero was an unchanged-content count, while
+new/updated business counts were not calculated. No production commit was
+expected, and absence of a commit is not evidence against the reported preview
+problem. The revised preview now computes differences with the actual commit
+rules before asking for confirmation and preserves the two ambiguous workflows.
 Speed Lark, Payment Lark and Ramp share the retained confirmation UI; both Lark
 sources use the delta route and Ramp uses its raw-file lifecycle.
 
@@ -39,7 +46,7 @@ The old one-time 2.4.4 capacity exception does not amend the normal 15 GiB gate.
 Local immutable evidence root:
 `C:/Users/thuai/AppData/Local/Temp/CostFlow-245-release-20260929`.
 
-## Verified candidate, awaiting production capacity decision
+## First verified candidate, withheld before deployment
 
 - Frozen signed source: `da69334ed8bdf77a62f17aea96b347dc391bccfe`, tree
   `d815f67ddd3c62e29ba5f4fadc624397fee210f6`.

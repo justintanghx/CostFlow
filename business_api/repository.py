@@ -345,6 +345,10 @@ def _compact_source_inventory(payload: dict[str, object]) -> dict[str, object]:
     already belong to the versioned source inventory and are not business edits.
     The same normalization accepts historical audits containing the full list.
     """
+    if not payload.get("preview_hash"):
+        payload = {key: value for key, value in payload.items() if key != "preview_hash"}
+    if payload.get("preview_only") is False:
+        payload = {key: value for key, value in payload.items() if key != "preview_only"}
     inventory = payload.get("inventory")
     if isinstance(inventory, Mapping) and isinstance(inventory.get("items"), list):
         items = inventory["items"]

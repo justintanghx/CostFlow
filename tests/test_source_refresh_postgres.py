@@ -125,7 +125,8 @@ def test_source_inventory_http_requires_permission_and_valid_identity(postgres_d
         calls = []
 
         def transport(method, url, request_headers, chunks, timeout):
-            route = urlsplit(url).path
+            parsed = urlsplit(url)
+            route = parsed.path + ("?" + parsed.query if parsed.query else "")
             calls.append(route)
             response = client.request(method, route, headers=request_headers, content=b"".join(chunks))
             return response.status_code, response.content
@@ -137,7 +138,7 @@ def test_source_inventory_http_requires_permission_and_valid_identity(postgres_d
         worker = SourceDeltaWorker(raw_client, raw_request, source_key="payment_lark")
         if worker_runner is None:
             preview = worker.preview()
-            assert calls == ["/source/inventory"]
+            assert calls == ["/source/inventory", "/source/delta?preview=true"]
             terminal = worker.confirm()
         else:
             preview, terminal = worker_runner(worker, calls)
@@ -146,7 +147,7 @@ def test_source_inventory_http_requires_permission_and_valid_identity(postgres_d
         assert terminal["status"] == "succeeded" and terminal["rows_imported"] == 1
         resumed = SourceDeltaWorker(raw_client, raw_request, source_key="payment_lark", resume_existing=True)
         assert resumed.preview() == terminal
-        assert calls == ["/source/inventory", "/source/delta", "/source/delta/result"]
+        assert calls == ["/source/inventory", "/source/delta?preview=true", "/source/delta", "/source/delta/result"]
         from dataclasses import replace
 
         from costflow.services.raw_file_import_client import ImportCancelled

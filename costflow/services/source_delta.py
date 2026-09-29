@@ -130,10 +130,11 @@ class SourceDeltaWorker:
             encode_compressed_source_delta,
         )
 
+        route = path.split("?", 1)[0]
         try:
-            encoded = encode_source_delta_request(body) if path in SOURCE_DELTA_REQUEST_PATHS else _json_body(body)
+            encoded = encode_source_delta_request(body) if route in SOURCE_DELTA_REQUEST_PATHS else _json_body(body)
         except RawImportFailed as exc:
-            if (path != "/source/delta" or self.commit_encoding != SOURCE_DELTA_ENCODING
+            if (route != "/source/delta" or self.commit_encoding != SOURCE_DELTA_ENCODING
                     or exc.code != "request_body_too_large"):
                 raise
             try:
@@ -176,13 +177,30 @@ class SourceDeltaWorker:
             "inventory_hash": checked["inventory_hash"], "removed_record_keys": checked["removed_record_keys"]}
         if progress:
             progress(len(rows), len(rows))
-        return {"status": "awaiting_confirmation", "run_id": self.request.idempotency_key,
+        result = {"status": "awaiting_confirmation", "run_id": self.request.idempotency_key,
             "report": {"rows": len(rows), "import_mode": self.request.import_mode,
                 "source_conflicts": [json.loads(row["raw_json"])["__lark_identity_conflict"] for row in rows
                     if isinstance(row.get("raw_json"), str) and "__lark_identity_conflict" in json.loads(row["raw_json"])],
                 "delta_upload_rows": len(needed), "identity_reconciliation": {
                     "counts": {"exact_existing": checked["unchanged_count"], "retire": len(checked["removed_record_keys"])},
                     "missing_record_keys": checked["removed_record_keys"], "confirm_allowed": True}}}
+        if checked.get("preview_supported") is True:
+            preview = self._post("/source/delta?preview=true", {**self.commit_body, "preview_only": True})
+            self._check_cancelled()
+            counts = preview.get("counts")
+            preview_hash = preview.get("preview_hash", "")
+            required = {"added_rows", "restored_rows", "content_changed_rows", "provenance_only_rows",
+                        "removed_rows", "unchanged_rows"}
+            if (preview.get("status") != "awaiting_confirmation" or preview.get("source_key") != self.source_key
+                    or preview.get("base_revision") != self.request.base_revision
+                    or not isinstance(counts, dict) or not required.issubset(counts)
+                    or any(type(counts[k]) is not int or counts[k] < 0 for k in required)
+                    or len(preview_hash) != 64 or any(c not in "0123456789abcdef" for c in preview_hash)):
+                raise ValueError("source preview returned an invalid scope or change summary")
+            self.commit_body["preview_hash"] = preview_hash
+            result["report"]["source_change_counts"] = counts
+            result["report"]["source_conflicts"] = preview.get("source_conflicts", [])
+        return result
 
     def confirm(self, *, ramp_resolutions=None):
         self._check_cancelled()

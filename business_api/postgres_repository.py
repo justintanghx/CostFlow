@@ -2666,6 +2666,13 @@ class PostgresBusinessRepository:
 
                 changes, source_conflicts, source_identity_mappings = await reconcile_lark_import(
                     cur, body, changes, org_id=user.org_id)
+                if delta_import and body.preview_hash:
+                    from .source_import_changes import source_delta_preview
+
+                    preview = source_delta_preview(body, changes, source_conflicts, source_identity_mappings)
+                    if body.preview_hash != preview.preview_hash:
+                        raise MutationRejected(409, "source_preview_changed",
+                            "Source differences changed; preview again before confirming")
                 if source_conflicts and (not delta_import or body.inventory.protocol != "source.delta.lark.v2"):
                     # Legacy clients do not understand partial-conflict receipts.
                     # Roll back rather than let them display an ambiguous success.
@@ -3224,6 +3231,21 @@ class PostgresBusinessRepository:
             raise ValueError("source delta commit requires a validated inventory")
         return await self.import_source(body, user=user, impact=impact,
             operation_id=operation_id, diagnostics_id=diagnostics_id)
+
+    async def preview_source_delta(self, body, *, user):
+        from .lark_source_reconciliation import reconcile_lark_import
+        from .source_import_changes import plan_source_delta_changes, source_delta_preview
+
+        if body.source_key == "ramp":
+            raise ValueError("Ramp requires its dedicated identity reconciliation preview")
+        conn = await self._pool.acquire()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute("set transaction isolation level repeatable read read only")
+                changes = await plan_source_delta_changes(cur, body, org_id=user.org_id)
+                changes, conflicts, mappings = await reconcile_lark_import(
+                    cur, body, changes, org_id=user.org_id, lock_rows=False)
+                return source_delta_preview(body, changes, conflicts, mappings)
 
     async def compare_source_inventory(self, body, *, user):
         from .source_import_changes import compare_source_inventory

@@ -278,6 +278,16 @@ class SourceInventoryResponse(BaseModel):
     upload_record_keys: list[str]
     removed_record_keys: list[str]
     unchanged_count: int
+    preview_supported: bool = False
+
+
+class SourceDeltaPreviewResponse(BaseModel):
+    status: Literal["awaiting_confirmation"] = "awaiting_confirmation"
+    source_key: str
+    base_revision: int
+    preview_hash: str
+    counts: dict[str, int]
+    source_conflicts: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class SourceDeltaResultRequest(BaseModel):
@@ -292,6 +302,8 @@ class SourceDeltaCommitRequest(SourceImportRequest):
     inventory: SourceInventoryRequest
     inventory_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
     removed_record_keys: list[str] = Field(default_factory=list, max_length=100000)
+    preview_hash: str = Field(default="", pattern=r"^$|^[0-9a-f]{64}$")
+    preview_only: bool = False
 
     @model_validator(mode="after")
     def validate_inventory_binding(self):

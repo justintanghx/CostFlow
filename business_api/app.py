@@ -71,6 +71,7 @@ from .models import (
     RuntimeSnapshotManifest,
     SourceDeltaCommitRequest,
     SourceDeltaCompressedRequest,
+    SourceDeltaPreviewResponse,
     SourceDeltaResultRequest,
     SourceImportRequest,
     SourceImportResponse,
@@ -3194,11 +3195,12 @@ def create_app(
             raise HTTPException(404, detail={"code": "source_delta_not_found"})
         return result
 
-    @app.post("/source/delta", response_model=SourceImportResponse)
+    @app.post("/source/delta", response_model=SourceImportResponse | SourceDeltaPreviewResponse)
     async def commit_source_delta(
         body: SourceDeltaCommitRequest | SourceDeltaCompressedRequest, request: Request,
+        preview: bool = False,
         user: UserContext = Depends(_require_user),
-    ) -> SourceImportResponse:
+    ) -> SourceImportResponse | SourceDeltaPreviewResponse:
         repository = app.state.repository
         await _require_business_permission(repository, user, action=ACTION_IMPORT_SOURCE_DATA, project_ids=[])
         if isinstance(body, SourceDeltaCompressedRequest):
@@ -3217,6 +3219,10 @@ def create_app(
             except ValueError as exc:
                 raise HTTPException(400, detail={"code": "invalid_source_delta",
                     "message": "invalid compressed source delta"}) from exc
+        # Old servers reject this unknown body field instead of accidentally
+        # committing a preview if a rollback occurs after capability discovery.
+        if preview != body.preview_only:
+            raise HTTPException(400, detail={"code": "source_preview_mode_mismatch"})
         session_id = request.headers.get("X-CostFlow-Actor-Session-Id", "").strip()
         if not session_id or (body.actor_session_id and body.actor_session_id != session_id):
             raise HTTPException(400, detail={"code": "actor_session_id_mismatch"})
@@ -3227,6 +3233,11 @@ def create_app(
             raise HTTPException(501, detail={"code": "source_delta_unavailable"})
         operation_id, diagnostics_id = _ids(request)
         try:
+            if preview:
+                preview_source = getattr(repository, "preview_source_delta", None)
+                if not callable(preview_source):
+                    raise HTTPException(501, detail={"code": "source_preview_unavailable"})
+                return await preview_source(body, user=user)
             return await commit(body, user=user, impact=app.state.impact_graph.resolve("import", "source_rows"),
                 operation_id=operation_id, diagnostics_id=diagnostics_id)
         except RevisionConflict as exc:

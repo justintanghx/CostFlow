@@ -74,7 +74,7 @@ async def protected_lark_keys(cur, rows, *, org_id):
     return protected
 
 
-async def reconcile_lark_import(cur, body, changes, *, org_id):
+async def reconcile_lark_import(cur, body, changes, *, org_id, lock_rows=True):
     if body.source_key not in LARK_SOURCES:
         return changes, [], []
     # The retained source schema/RLS is explicitly single-organization. Never
@@ -100,7 +100,7 @@ async def reconcile_lark_import(cur, body, changes, *, org_id):
           (source_key=any(%s::text[]) and lower(btrim(request_no)) in (select unnest(%s::text[])))
           or record_key in (select unnest(%s::text[]))
           or (source_key=%s and record_key in (select unnest(%s::text[]))))
-        order by source_key,record_key for update''',
+        order by source_key,record_key''' + (" for update" if lock_rows else ""),
         (org_id, sorted(LARK_SOURCES), numbers, sorted(incoming_keys), body.source_key, changes.removed_keys))
     existing = [dict(row) for row in await cur.fetchall()]
     grouped = defaultdict(list)

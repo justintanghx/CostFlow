@@ -78,7 +78,7 @@ async def compare_source_inventory(cur, body, *, org_id):
                 "items": [[key, incoming[key]] for key in keys]}
     return SourceInventoryResponse(source_key=body.source_key, base_revision=revision,
         inventory_hash=canonical_content_hash(identity), upload_record_keys=sorted(set(keys) - matched),
-        removed_record_keys=removed, unchanged_count=len(matched))
+        removed_record_keys=removed, unchanged_count=len(matched), preview_supported=body.source_key != "ramp")
 
 
 async def persist_source_content_fingerprints(cur, *, source_key, record_keys):
@@ -341,6 +341,22 @@ async def plan_source_delta_changes(cur, body, *, org_id):
     # already been derived from the complete, validated inventory above.
     changes = await plan_source_import_changes(cur, body.model_copy(update={"import_mode": "incremental"}))
     return replace(changes, removed_keys=checked.removed_record_keys, accepted_count=len(body.inventory.items))
+
+
+def source_delta_preview(body, changes, conflicts, mappings):
+    """Bind confirmation counts to the same reconciled rows used by commit."""
+    from .change_events import canonical_content_hash
+    from .models import SourceDeltaPreviewResponse
+
+    counts = changes.observation(input_rows=len(body.inventory.items))
+    counts["unchanged_rows"] = max(0, changes.accepted_count - len(changes.changed_rows))
+    identity = {"source_key": body.source_key, "base_revision": body.base_revision,
+                "inventory_hash": body.inventory_hash, "counts": counts,
+                "changed": sorted((row["record_key"], source_content_hash(row, body.source_key))
+                                  for row in changes.changed_rows),
+                "removed": sorted(changes.removed_keys), "conflicts": conflicts, "mappings": mappings}
+    return SourceDeltaPreviewResponse(source_key=body.source_key, base_revision=body.base_revision,
+        preview_hash=canonical_content_hash(identity), counts=counts, source_conflicts=conflicts)
 
 
 async def supports_resolved_source_scope(cur, *, org_id, source_key, record_keys):

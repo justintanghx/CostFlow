@@ -2,6 +2,7 @@
 
 ## 2.4.5
 
+- Show server-verified new, updated, unchanged, reactivated, removed and conflicted source records before Lark import confirmation. Preview is read-only, shares the commit reconciliation rules and binds confirmation to the verified differences. Missing counts are shown as unknown, never as zero, including Ramp previews.
 - Fix Cost Summary profile edits (project type, cost owner, progress and area type) using the profile's own revision instead of the financial publication revision; reject mismatched display content before issuing an editable snapshot.
 - Respect runtime invalidation when returning to a cached view. Reuse current cached views locally and clear only their obsolete last-known read-only marker.
 - Treat explicit HTTP revision conflicts as rejected edits, so they do not remain in the uncertain-operation slot and block subsequent editing.

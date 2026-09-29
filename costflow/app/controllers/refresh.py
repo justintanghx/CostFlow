@@ -164,11 +164,15 @@ def format_source_import_preview(label: str, preview: dict) -> str:
         "exact_existing",
         reconciliation.get("reliable_matches", 0),
     )
-    new_rows = counts.get("new", reconciliation.get("new_rows", 0))
+    new_rows = counts.get("new", reconciliation.get("new_rows"))
     retired = counts.get("retire", reconciliation.get("missing_rows", 0))
     confirm_allowed = reconciliation.get("confirm_allowed", True) is True
+    changes = report.get("source_change_counts")
+    summary_key = ("import.preview.business_summary" if isinstance(changes, dict) else
+                   "import.preview.delta_summary" if "delta_upload_rows" in report else "import.preview.summary")
+    changes = changes if isinstance(changes, dict) else {}
     lines = [
-        t("import.preview.delta_summary" if "delta_upload_rows" in report else "import.preview.summary").format(
+        t(summary_key).format(
             label=label,
             rows=int(rows or 0),
             rows_skipped=int(rows_skipped or 0),
@@ -176,7 +180,13 @@ def format_source_import_preview(label: str, preview: dict) -> str:
             form_key=form_text,
             exact_existing=int(exact_existing or 0),
             upload_rows=int(report.get("delta_upload_rows") or 0),
-            new_rows=int(new_rows or 0),
+            new_rows=int(new_rows) if new_rows is not None else t("import.preview.not_checked"),
+            added_rows=changes.get("added_rows", t("import.preview.not_checked")),
+            updated_rows=int(changes.get("content_changed_rows", 0)) + int(changes.get("provenance_only_rows", 0)),
+            unchanged_rows=changes.get("unchanged_rows", 0),
+            restored_rows=changes.get("restored_rows", 0),
+            removed_rows=changes.get("removed_rows", 0),
+            conflict_groups=len(report.get("source_conflicts") or []),
             amount_changes=int(counts.get("amount_only_change") or 0),
             retired=int(retired or 0),
             reactivated=int(counts.get("reactivate") or 0),

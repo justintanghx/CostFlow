@@ -1561,8 +1561,13 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "en": "Confirm Import Preview",
     },
     "import.preview.delta_summary": {
-        "zh": "{label} 导入预览\n记录：{rows}\n模式：{import_mode}\n内容未变：{exact_existing}\n需上传并核对：{upload_rows}\n缺失并将移除：{retired}\n导入编号：{run_id}",
-        "en": "{label} import preview\nRecords: {rows}\nMode: {import_mode}\nUnchanged content: {exact_existing}\nUpload and verify: {upload_rows}\nMissing records to remove: {retired}\nImport ID: {run_id}",
+        "zh": "{label} 导入预览\n记录：{rows}\n模式：{import_mode}\n已确认内容相同：{exact_existing}\n待核对（含新增或修改）：{upload_rows}\n新增、修改数量：尚未核对，不能视为 0\n缺失记录：{retired}\n服务器尚未提供业务差异预览；以上不是最终导入统计。\n导入编号：{run_id}",
+        "en": "{label} import preview\nRecords: {rows}\nMode: {import_mode}\nConfirmed identical content: {exact_existing}\nTo compare (new or changed): {upload_rows}\nNew/updated counts: not yet checked, not zero\nMissing records: {retired}\nThe server has not supplied a business-difference preview; these are not final import counts.\nImport ID: {run_id}",
+    },
+    "import.preview.not_checked": {"zh": "尚未核对", "en": "Not yet checked"},
+    "import.preview.business_summary": {
+        "zh": "{label} 导入预览（服务器已核对，尚未导入）\n记录：{rows}\n模式：{import_mode}\n新增：{added_rows}\n修改已有记录：{updated_rows}\n内容未变：{unchanged_rows}\n重新启用：{restored_rows}\n将移除：{removed_rows}\n冲突并保留原数据：{conflict_groups} 组\n确认后才会提交上述变化；取消不修改数据。\n导入编号：{run_id}",
+        "en": "{label} import preview (server verified; not imported)\nRecords: {rows}\nMode: {import_mode}\nNew: {added_rows}\nUpdated existing records: {updated_rows}\nUnchanged: {unchanged_rows}\nReactivated: {restored_rows}\nTo remove: {removed_rows}\nConflicts preserving existing data: {conflict_groups} groups\nThese changes are submitted only after confirmation; cancel leaves data unchanged.\nImport ID: {run_id}",
     },
     "status.flow_financial_unavailable": {
         "zh": "流程总数 {flows:,} | 财务汇总暂不可用",
