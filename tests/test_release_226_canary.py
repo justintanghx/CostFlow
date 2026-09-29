@@ -18,8 +18,8 @@ import pytest
 from scripts import release_226_canary as canary
 from scripts import release_226_tail as real_tail
 
-VERSION = "2.4.4"
-PREVIOUS_VERSION = "2.4.3"
+VERSION = "2.4.5"
+PREVIOUS_VERSION = "2.4.4"
 SIGNER = "A" * 40
 SIGNED_EXE_BYTES = b"exact signed CostFlow executable"
 BASELINE_EXE_BYTES = b"exact previous signed CostFlow executable"
@@ -50,13 +50,13 @@ def _fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     baseline_setup.write_bytes(b"immutable previous signed Setup")
     monkeypatch.setattr(canary, "BASELINE_SETUP_BYTES", baseline_setup.stat().st_size)
     monkeypatch.setattr(canary, "BASELINE_SETUP_SHA256", _sha256(baseline_setup))
-    baseline = tmp_path / "CostFlow-2.4.3-full.nupkg"
+    baseline = tmp_path / "CostFlow-2.4.4-full.nupkg"
     with zipfile.ZipFile(baseline, "w") as package:
         package.writestr("lib/app/CostFlow.exe", BASELINE_EXE_BYTES)
-    full = tmp_path / "CostFlow-2.4.4-aaaaaaaaaaaa-full.nupkg"
+    full = tmp_path / "CostFlow-2.4.5-aaaaaaaaaaaa-full.nupkg"
     with zipfile.ZipFile(full, "w") as package:
         package.writestr("lib/app/CostFlow.exe", SIGNED_EXE_BYTES)
-    delta = tmp_path / "CostFlow-2.4.4-bbbbbbbbbbbb-delta.nupkg"
+    delta = tmp_path / "CostFlow-2.4.5-bbbbbbbbbbbb-delta.nupkg"
     delta.write_bytes(b"delta package")
     feed = tmp_path / "releases.win.json"
     feed.write_bytes(b'{"Assets":[]}\n')
@@ -121,14 +121,14 @@ def _fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 def _runner_evidence(context: dict[str, Any]) -> dict[str, Any]:
     package = context["packages"]["delta_nupkg"]
     full = context["packages"]["full_nupkg"]
-    reconstructed_name = "CostFlow-2.4.4-full.nupkg"
+    reconstructed_name = "CostFlow-2.4.5-full.nupkg"
     evidence_dir = Path(context["test_root"]) / "evidence"
     evidence_dir.mkdir(parents=True, exist_ok=True)
     update_log = evidence_dir / "client-update.log"
     messages = [
         f"vp_download START url={context['feed_url'].rsplit('/', 1)[0]} out=C:\\Users\\WDAGUtilityAccount\\AppData\\Local\\Temp\\costflow_velopack_fixture prefer_delta=True",
-        f"vp_download delta got {package['name']}; patch base=2.4.3 → reconstruct full",
-        f"vp_download DONE (delta→recon full) {reconstructed_name} size={full['bytes']} base=2.4.3",
+        f"vp_download delta got {package['name']}; patch base=2.4.4 → reconstruct full",
+        f"vp_download DONE (delta→recon full) {reconstructed_name} size={full['bytes']} base=2.4.4",
         "on_finished installing_shown (manual)",
         "on_finished sync_done (manual)",
         f"vp_spawn_apply Popen waitPid=123 silent=False norestart=False elevated=False pkg={reconstructed_name}",
@@ -382,14 +382,14 @@ def test_shipping_reconstructed_archive_requires_all_signed_content(tmp_path, mo
     def runner(context):
         evidence = _runner_evidence(context)
         witness = evidence["shipping_update"]
-        path = Path(context["test_root"]) / "evidence" / "CostFlow-2.4.4-full.nupkg"
+        path = Path(context["test_root"]) / "evidence" / "CostFlow-2.4.5-full.nupkg"
         with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             if mode != "missing":
                 archive.writestr("lib/app/CostFlow.exe", b"changed" if mode == "changed" else SIGNED_EXE_BYTES)
             if mode == "extra":
                 archive.writestr("lib/app/extra.dll", b"unapproved")
         previous_size = witness["applied_package"]["bytes"]
-        witness["applied_package"] = {"name": "CostFlow-2.4.4-full.nupkg", **_descriptor(path)}
+        witness["applied_package"] = {"name": "CostFlow-2.4.5-full.nupkg", **_descriptor(path)}
         log = Path(witness["update_log"]["path"])
         log.write_text(log.read_text(encoding="utf-8").replace(f"size={previous_size}", f"size={path.stat().st_size}"), encoding="utf-8")
         witness["update_log"] = _descriptor(log)
@@ -416,7 +416,7 @@ def test_login_update_requires_pid_bound_native_completion_and_restart(tmp_path,
         witness["update_log"] = _descriptor(log)
         native = Path(witness["velopack_log"]["path"])
         pid = witness["apply_pid"] + (1 if mode == "wrong_pid" else 0)
-        messages = ["Package version 2.4.4 applied successfully.",
+        messages = ["Package version 2.4.5 applied successfully.",
                     "Setting environment variable: VELOPACK_RESTART=true", "About to launch: CostFlow.exe"]
         if mode == "missing_completion":
             messages.pop(0)
@@ -458,8 +458,8 @@ def test_raw_package_apply_cannot_qualify_without_shipping_client_update_chain(
     [
         ("prefer_delta=True", "prefer_delta=False"),
         ("pid=123", "pid=999"),
-        ("patch base=2.4.3", "patch base=2.2.4"),
-        ("CostFlow-2.4.4-bbbbbbbbbbbb-delta.nupkg", "CostFlow-2.4.4-wrong-delta.nupkg"),
+        ("patch base=2.4.4", "patch base=2.2.4"),
+        ("CostFlow-2.4.5-bbbbbbbbbbbb-delta.nupkg", "CostFlow-2.4.5-wrong-delta.nupkg"),
         ("on_finished apply_spawned (manual)", "missing apply spawn callback"),
         ("on_finished os_exit (manual)", "missing old process exit"),
         ("waitPid=123", "waitPid=999"),
@@ -504,7 +504,7 @@ def test_shipping_client_explicit_full_fallback_retains_exact_package_proof(
             f"2026-09-03T08:00:01 pid=123 vp_download delta attempt failed → full fallback: {reason}",
             f"2026-09-03T08:00:02 pid=123 vp_download direct full asset {full['name']}",
         ]
-        path.write_text("\n".join(lines).replace("pkg=CostFlow-2.4.4-full.nupkg", f"pkg={full['name']}") + "\n", encoding="utf-8")
+        path.write_text("\n".join(lines).replace("pkg=CostFlow-2.4.5-full.nupkg", f"pkg={full['name']}") + "\n", encoding="utf-8")
         witness["update_log"] = _descriptor(path)
         witness["applied_package"]["name"] = full["name"]
         evidence["downloaded_package"] = {field: full[field] for field in ("name", "bytes", "sha256")}
@@ -723,7 +723,7 @@ def test_sandbox_appx_launcher_exit_keeps_waiting_for_its_exact_remote_session(
     ca = tmp_path / "ca.cer"
     ca.write_bytes(b"public CA")
     context["ca_certificate"] = _descriptor(ca)
-    config = inputs["test_root"] / "CostFlow-2.4.4-canary.wsb"
+    config = inputs["test_root"] / "CostFlow-2.4.5-canary.wsb"
     remote_exe = r"C:\Program Files\WindowsApps\MicrosoftWindows.WindowsSandbox_test\WindowsSandboxRemoteSession.exe"
     own = {"pid": 1234, "created_at": "2026-09-04T01:00:00Z", "executable": remote_exe,
            "command_line": subprocess.list2cmdline([remote_exe, str(config)])}
@@ -761,7 +761,7 @@ def test_sandbox_timeout_closes_only_the_matching_config_session(
     ca = tmp_path / "ca.cer"
     ca.write_bytes(b"public CA")
     context["ca_certificate"] = _descriptor(ca)
-    config = inputs["test_root"] / "CostFlow-2.4.4-canary.wsb"
+    config = inputs["test_root"] / "CostFlow-2.4.5-canary.wsb"
     remote_exe = r"C:\Program Files\WindowsApps\MicrosoftWindows.WindowsSandbox_test\WindowsSandboxRemoteSession.exe"
     own = {"pid": 321, "created_at": "2026-09-04T01:00:00Z", "executable": remote_exe,
            "command_line": subprocess.list2cmdline([remote_exe, str(config)])}
