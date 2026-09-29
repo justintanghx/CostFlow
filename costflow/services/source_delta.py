@@ -110,6 +110,7 @@ class SourceDeltaWorker:
         self.cancelled = threading.Event()
         self.commit_body = None
         self.result = None
+        self.commit_encoding = ""
 
     def cancel(self):
         self.cancelled.set()
@@ -122,9 +123,23 @@ class SourceDeltaWorker:
             raise ImportCancelled("source delta import cancelled")
 
     def _post(self, path, body):
-        from .raw_file_import_client import _json_body
+        from .raw_file_import_client import RawImportFailed, _json_body
+        from .source_delta_wire import (
+            SOURCE_DELTA_ENCODING,
+            SourceDeltaSizeError,
+            encode_compressed_source_delta,
+        )
 
-        encoded = encode_source_delta_request(body) if path in SOURCE_DELTA_REQUEST_PATHS else _json_body(body)
+        try:
+            encoded = encode_source_delta_request(body) if path in SOURCE_DELTA_REQUEST_PATHS else _json_body(body)
+        except RawImportFailed as exc:
+            if (path != "/source/delta" or self.commit_encoding != SOURCE_DELTA_ENCODING
+                    or exc.code != "request_body_too_large"):
+                raise
+            try:
+                encoded = encode_compressed_source_delta(body, wire_limit=MAX_SOURCE_DELTA_REQUEST_BYTES)
+            except SourceDeltaSizeError as size_error:
+                raise RawImportFailed(str(size_error), status=413, code="request_body_too_large") from size_error
         return self.client._send_json(self.request, path=path, body=encoded)
 
     def preview(self, *, progress=None):
@@ -148,6 +163,7 @@ class SourceDeltaWorker:
         inventory = build_source_inventory(rows, source_key=self.source_key,
             base_revision=self.request.base_revision, import_mode=self.request.import_mode)
         checked = self._post("/source/inventory", inventory)
+        self.commit_encoding = checked.get("commit_encoding", "")
         self._check_cancelled()
         needed = set(checked["upload_record_keys"])
         if not needed.issubset({row["record_key"] for row in rows}):

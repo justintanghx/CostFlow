@@ -1,5 +1,11 @@
 # CostFlow_X 版本演进
 
+## 2.4.4
+
+- Preserve real source deltas larger than 8 MiB using negotiated, bounded lossless transport; retain one atomic commit and all permission, version, hash and idempotency checks.
+- Compare stored source content when fingerprints are missing or stale, rather than requesting every unchanged row. No read backfills or rewrites the source.
+- Qualify both Lark sources and both Ramp forms through related focused checks. The wire limit remains 8 MiB; decompression is authorized first and bounded to 128 MiB. No infrastructure expansion or migration.
+
 ## 2.4.3
 
 - Fix source-update HTTP 413 at the public Nginx ingress: only source inventory and delta routes receive the existing client/API 8 MiB limit; ordinary routes retain their limits.

@@ -70,6 +70,7 @@ from .models import (
     RuntimeSnapshotEnvelope,
     RuntimeSnapshotManifest,
     SourceDeltaCommitRequest,
+    SourceDeltaCompressedRequest,
     SourceDeltaResultRequest,
     SourceImportRequest,
     SourceImportResponse,
@@ -3195,11 +3196,27 @@ def create_app(
 
     @app.post("/source/delta", response_model=SourceImportResponse)
     async def commit_source_delta(
-        body: SourceDeltaCommitRequest, request: Request,
+        body: SourceDeltaCommitRequest | SourceDeltaCompressedRequest, request: Request,
         user: UserContext = Depends(_require_user),
     ) -> SourceImportResponse:
         repository = app.state.repository
         await _require_business_permission(repository, user, action=ACTION_IMPORT_SOURCE_DATA, project_ids=[])
+        if isinstance(body, SourceDeltaCompressedRequest):
+            from costflow.services.source_delta_wire import (
+                SourceDeltaSizeError,
+                decode_source_delta,
+            )
+
+            try:
+                # Authorization precedes expansion. The resulting model follows
+                # exactly the same session/version/hash/atomic commit path.
+                body = SourceDeltaCommitRequest.model_validate_json(decode_source_delta(body.payload))
+            except SourceDeltaSizeError as exc:
+                raise HTTPException(413, detail={"code": "request_body_too_large",
+                    "message": str(exc)}) from exc
+            except ValueError as exc:
+                raise HTTPException(400, detail={"code": "invalid_source_delta",
+                    "message": "invalid compressed source delta"}) from exc
         session_id = request.headers.get("X-CostFlow-Actor-Session-Id", "").strip()
         if not session_id or (body.actor_session_id and body.actor_session_id != session_id):
             raise HTTPException(400, detail={"code": "actor_session_id_mismatch"})

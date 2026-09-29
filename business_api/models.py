@@ -271,6 +271,7 @@ class SourceInventoryRequest(BaseModel):
 
 class SourceInventoryResponse(BaseModel):
     protocol: Literal["source.delta.v1"] = "source.delta.v1"
+    commit_encoding: Literal["source.delta.gzip.v1"] = "source.delta.gzip.v1"
     source_key: str
     base_revision: int
     inventory_hash: str
@@ -299,6 +300,12 @@ class SourceDeltaCommitRequest(SourceImportRequest):
         ):
             raise ValueError("source delta inventory scope does not match the commit")
         return self
+
+
+class SourceDeltaCompressedRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    encoding: Literal["source.delta.gzip.v1"]
+    payload: str = Field(min_length=1, max_length=8 * 1024 * 1024)
 
 
 class SourceRevisionResponse(BaseModel):

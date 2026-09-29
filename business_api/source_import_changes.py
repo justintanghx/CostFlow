@@ -40,11 +40,23 @@ async def compare_source_inventory(cur, body, *, org_id):
     current_rows = {row["record_key"]: row["source_xmin"] for row in await cur.fetchall()}
     await cur.execute("""select record_key,content_hash,source_xmin from business_source_content_fingerprints
         where org_id=%s and source_key=%s and schema_version='source.content.v1'""" + predicate, params)
-    matched = {row["record_key"] for row in await cur.fetchall()
+    trusted = {row["record_key"]: row["content_hash"] for row in await cur.fetchall()
                if row["record_key"] in incoming
                and row["record_key"] in current_rows
-               and row["source_xmin"] == current_rows[row["record_key"]]
-               and row["content_hash"] == incoming[row["record_key"]]}
+               and row["source_xmin"] == current_rows[row["record_key"]]}
+    matched = {key for key, content_hash in trusted.items() if content_hash == incoming[key]}
+    # A missing/stale cache entry does not prove that a source changed. Legacy
+    # databases may have no entries at all. Compare their stored business values
+    # in this same read-only snapshot, without backfilling or requesting every
+    # unchanged body from the desktop. Valid cached mismatches need no reread.
+    uncached = [key for key in keys if key in current_rows and key not in trusted]
+    for offset in range(0, len(uncached), 512):
+        await cur.execute(f"select {', '.join(FLOW_TRANSACTION_COLUMNS)} "
+            "from source_transactions where org_id=%s and source_key=%s "
+            "and record_key=any(%s::text[]) and coalesce(is_deleted,0)=0",
+            (org_id, body.source_key, uncached[offset:offset + 512]))
+        matched.update(row["record_key"] for row in await cur.fetchall()
+            if source_content_hash(dict(row), body.source_key) == incoming[row["record_key"]])
     if body.source_key in {"speed_lark", "payment_lark"} and matched:
         # Even unchanged content must reconcile a legacy alias/cross-source
         # collision. Keep ordinary unique parents on the hash-only path.
