@@ -1191,3 +1191,35 @@ def test_desktop_patch_retains_only_proven_compatible_floor(tmp_path: Path, faul
     else:
         result = module._validate_floor(paths["floor"], prepared=prepared, canary_path=paths["canary"])
         assert result["sha256"] == _sha256(paths["floor"])
+
+
+@pytest.mark.parametrize("fault", [None, "mode", "remote_writes", "migration_changed",
+    "min_client_version_before", "min_client_version", "installed_image", "server_image",
+    "business_api_readback", "post_promotion_canary", "deployment_evidence"])
+def test_image_patch_retains_only_bound_compatible_floor(tmp_path: Path, fault: str | None) -> None:
+    module, _inputs, paths, prepared_path = _finalize_inputs(tmp_path)
+    prepared = module.load_prepared_manifest(prepared_path)
+    deploy_path = Path(prepared["evidence"]["deploy"]["path"])
+    deploy = json.loads(deploy_path.read_text(encoding="utf-8"))
+    image = "sha256:" + "d" * 64
+    deploy.update(mode="image_only_deployment", remote_writes=True, migration_changed=False,
+                  min_client_version_before="2.4.0", min_client_version="2.4.0", installed_image=image)
+    if fault in {"mode", "remote_writes", "migration_changed", "min_client_version_before",
+                 "min_client_version", "installed_image"}:
+        deploy[fault] = "drifted"
+    _write_json(deploy_path, deploy)
+    prepared["evidence"]["deploy"].update(module._file_descriptor(deploy_path))
+    floor = json.loads(paths["floor"].read_text(encoding="utf-8"))
+    floor.update(mode="retained_compatible_floor", before="2.4.0", requested="2.4.0",
+                 remote_env_readback="2.4.0", business_api_readback="2.4.0", server_image=image,
+                 remote_writes=False, service_restart_readback=False, verified_after_canary=True,
+                 deployment_evidence=prepared["evidence"]["deploy"])
+    if fault in {"server_image", "business_api_readback", "post_promotion_canary", "deployment_evidence"}:
+        floor[fault] = "drifted"
+    _write_json(paths["floor"], floor)
+    if fault:
+        with pytest.raises(ValueError, match="retained compatible floor"):
+            module._validate_floor(paths["floor"], prepared=prepared, canary_path=paths["canary"])
+    else:
+        assert module._validate_floor(paths["floor"], prepared=prepared,
+                                      canary_path=paths["canary"])["sha256"] == _sha256(paths["floor"])

@@ -1,7 +1,7 @@
 # CostFlow 2.4.4 source delta patch candidate
 
-Status: local repair and focused qualification passed; packaging preparation,
-not published. Production deployment capacity preflight remains unsatisfied.
+Status: local repair, focused qualification and signed packaging passed;
+production image replacement and release verification in progress.
 The user requested repair, minimum related Gate and release, and explicitly
 included Speed Lark, Payment Lark and Ramp. No full Gate or broad V2 performance
 implementation is resumed. No paid capacity or migration is planned.
@@ -87,5 +87,17 @@ Rollback is the unchanged production image
 `sha256:9abff2effd64af7a63416e8ca6c00fc4dcc31f36ea7544b9fe1a7e5a86ffbcb8`.
 Fresh hourly and daily archives passed complete checksum calculation and zstd
 validation. The one-time proposed image-only capacity exception is separately
-marked **not authorized** in `deployment-proposal.json`; the usual 15 GiB check
-remains failed. No production image/feed/tag/release has been changed.
+originally marked **not authorized** in `deployment-proposal.json`; that immutable
+proposal is retained. The user subsequently approved it with “批准，抓紧发布”.
+The one-time 2.4.4 image replacement requires 13 GiB free before, a 1 GiB reserve,
+12 GiB projected free afterward, at most 65% usage, fresh readable backups and
+exact configuration/current/rollback identities. It does not relax the general
+15 GiB policy. No migration, paid expansion or business-data deletion is allowed.
+
+The image-only rollout preserves the compatible 2.4.0 client floor. Release-tail
+validation now binds an unchanged floor to the actual new image/deploy receipt
+and post-promotion canary, rather than falsely declaring the server unchanged or
+raising the floor to force existing clients out. These operating-tool changes
+are separate from the frozen signed product candidate; 112 related tail/finalizer
+checks passed, including 11 new successful/drift-rejection floor cases. Ten
+additional preflight boundary/backup/target/configuration checks passed.

@@ -1195,6 +1195,33 @@ def _validate_floor(
         schema="costflow.product_recovery_floor.v1",
         prepared=prepared,
     )
+    if payload.get("mode") == "retained_compatible_floor":
+        # An image-only compatible patch can retain the floor without pretending
+        # that the application image was retained or restarting it a second time.
+        deploy = prepared["evidence"]["deploy"]
+        _path, deployed = _load_json(Path(deploy["path"]), label="image deployment")
+        image = str(deployed.get("installed_image") or "")
+        expected = {
+            "before": "2.4.0", "requested": "2.4.0",
+            "remote_env_readback": "2.4.0", "business_api_readback": "2.4.0",
+            "remote_writes": False, "service_restart_readback": False,
+            "verified_after_canary": True,
+            "feed_sha256": prepared["feed"]["sha256"],
+            "deployment_evidence": deploy,
+            "post_promotion_canary": _file_descriptor(canary_path),
+            "server_image": image,
+        }
+        if (
+            deployed.get("mode") != "image_only_deployment"
+            or deployed.get("remote_writes") is not True
+            or deployed.get("min_client_version_before") != "2.4.0"
+            or deployed.get("min_client_version") != "2.4.0"
+            or deployed.get("migration_changed") is not False
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", image) is None
+            or any(payload.get(field) != value for field, value in expected.items())
+        ):
+            raise ValueError("retained compatible floor after image deployment is incomplete or drifted")
+        return {**_file_descriptor(resolved), "schema": payload["schema"]}
     if payload.get("mode") == "retained_compatible_server":
         # A desktop-only patch need not restart or raise the compatible server's
         # floor. Bind this exception to its independently retained-server proof.
