@@ -59,3 +59,33 @@ Read-only production capacity on 2026-09-29: 14,698,754,048 available bytes
 `scripts/production_deploy_gate.py` requires 15 GiB free before an application
 deployment and 12 GiB projected free afterward. No deployment, paid expansion,
 data deletion or silent capacity-threshold exception has been performed.
+
+The immutable signed build and packaged self-test are ready. Source commit:
+`fe1c1d3d5046abc653b5dee7af5b77a6c87ea2bc`; tree:
+`bf21dd5f6c2266842475aa13d7b6993f6c1b27af`. Source archive SHA-256:
+`8611af7148126c0a2a497aa12cf3524d2b894107e4a40ef981084e72f4bdbcf2`.
+Artifacts and proposal are under
+`C:/Users/thuai/AppData/Local/Temp/CostFlow-244-release-20260929`.
+All signed-manifest assets were rehashed; Authenticode is Valid with signer
+`91BBE2E6D18AB05DBF80BC02DDE18C358D58E896`. The packaged executable contains the
+new transport module, exits 0 with SELFTEST_OK, and has SHA-256
+`fd8c43faeabda042d7db96a059f4a893cf4d2da19a358da07062d72ef37c8f4a`.
+
+An additional immutable Linux image test passed actual compressed API/psycopg
+commit, idempotent replay and all five authority jobs. The preceding production
+image then read the same source bytes successfully; the candidate read them again.
+Total focused checks: **376 passed**. Its first rehearsal correctly rejected an
+incomplete empty project/supplier baseline; the test was corrected to seed the
+project and contract authority through retained routines, with no product or
+assertion change. Earlier failure evidence is retained.
+
+Candidate image config ID:
+`sha256:9ffbb3dc3598016b496567317431a7beb31570b17e9c6925242b12cd61b3b275`;
+archive 112,814,896 bytes, SHA-256
+`4e9fd4a54876fb7b1f4a9ccd7716fdcf891c587af8113911e8cb46577f5d2389`.
+Rollback is the unchanged production image
+`sha256:9abff2effd64af7a63416e8ca6c00fc4dcc31f36ea7544b9fe1a7e5a86ffbcb8`.
+Fresh hourly and daily archives passed complete checksum calculation and zstd
+validation. The one-time proposed image-only capacity exception is separately
+marked **not authorized** in `deployment-proposal.json`; the usual 15 GiB check
+remains failed. No production image/feed/tag/release has been changed.
