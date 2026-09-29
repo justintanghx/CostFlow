@@ -1,7 +1,8 @@
-# CostFlow 2.4.4 source delta patch candidate
+# CostFlow 2.4.4 source delta patch release
 
-Status: local repair, focused qualification and signed packaging passed;
-production image replacement and release verification in progress.
+Status: published on 2026-09-29. Production image replacement, signed asset
+readback, feed-last promotion, actual shipping upgrade and GitHub finalization
+passed. Capacity used the explicit one-time exception recorded below.
 The user requested repair, minimum related Gate and release, and explicitly
 included Speed Lark, Payment Lark and Ramp. No full Gate or broad V2 performance
 implementation is resumed. No paid capacity or migration is planned.
@@ -54,11 +55,12 @@ correctness evidence, not production import, real-network GUI performance or
 V2 latency qualification. Neither production source data nor its fingerprints
 were modified during diagnosis.
 
-Read-only production capacity on 2026-09-29: 14,698,754,048 available bytes
+Before release approval, read-only production capacity was 14,698,754,048 available bytes
 (about 13.69 GiB), 64% root usage, and 608,556,590 backup-directory bytes.
 `scripts/production_deploy_gate.py` requires 15 GiB free before an application
 deployment and 12 GiB projected free afterward. No deployment, paid expansion,
-data deletion or silent capacity-threshold exception has been performed.
+data deletion or silent capacity-threshold exception had been performed at that
+checkpoint; the subsequently approved exception and execution are recorded below.
 
 The immutable signed build and packaged self-test are ready. Source commit:
 `fe1c1d3d5046abc653b5dee7af5b77a6c87ea2bc`; tree:
@@ -101,3 +103,57 @@ raising the floor to force existing clients out. These operating-tool changes
 are separate from the frozen signed product candidate; 112 related tail/finalizer
 checks passed, including 11 new successful/drift-rejection floor cases. Ten
 additional preflight boundary/backup/target/configuration checks passed.
+
+## Completed release
+
+- Signed product/main/annotated `v2.4.4` target:
+  `fe1c1d3d5046abc653b5dee7af5b77a6c87ea2bc`; tree
+  `bf21dd5f6c2266842475aa13d7b6993f6c1b27af`. Tag object:
+  `62872e3c911db6b11bdf40eeb04ef9e42bcb697f`.
+- Production API, projection executor and diagnostic-retention services run
+  image `sha256:9ffbb3dc3598016b496567317431a7beb31570b17e9c6925242b12cd61b3b275`.
+  The previous image and exact original Compose chain remain the rollback.
+  Four affected deployed modules match the frozen source byte hashes. Other
+  services were not restarted; migration 086, source row count 34,411 and all
+  existing switches were retained. Production smoke passed all 36 checks.
+- Fresh deployment preflight passed the approved exception, not the original
+  15 GiB requirement. Post-deployment available space was 14,611,742,720 bytes
+  (13.61 GiB); hourly and daily backups passed SHA-256 and zstd readback. No paid
+  expansion, database migration, production business import or data deletion ran.
+- COS assets were uploaded without overwriting payloads; the feed was published
+  last under its channel lock. Feed SHA-256:
+  `cff45d654f63ae151b74abd2a92d081b9b5d76a16d1276aeb895f22b36ce14c6`.
+- A fresh Windows Sandbox installed the immutable 2.4.3 Setup, then used its
+  real GUI update button. The 1,063,576-byte delta was downloaded, reconstructed
+  content matched the signed full package, the native updater applied it and
+  automatically restarted 2.4.4. Signature, self-test and second launch passed.
+  This was a successful delta route, without full fallback. Sandbox shut down.
+- After the canary, live environment and public API both retained client floor
+  2.4.0. No additional floor restart or forced floor promotion occurred.
+- GitHub Release 398856699 is published and immutable:
+  https://github.com/justintanghx/CostFlow/releases/tag/v2.4.4 . All five public
+  attachments were fully downloaded and their sizes/SHA-256 matched the signed
+  manifest. `terminal.json` reports `passed`.
+- GitHub CI run 36528065726 could not start its Windows/PostgreSQL jobs because
+  of account payment/spending-limit restrictions. It is **not a CI pass**. No
+  billing changes were made. The explicitly authorized focused Gate remains the
+  qualification basis; no new full-Gate or V2 performance acceptance is claimed.
+
+The packaging checkout's shallow history was supplemented from the local
+repository solely for ancestry verification; source files and signed assets
+were unchanged. GitHub tag-based upload initially returned “release not found”
+for four assets although the draft existed. Exact numeric-draft-ID HTTP/1 uploads
+completed the missing assets after readback, preserving the successful portable
+upload. No release/tag/asset was replaced; failed attempt logs remain in the
+release directory.
+
+Operating-tool commit `3384ecd6d93069b773eaada2bf87722e6ad5bb78` and this closeout
+remain on `codex/costflow-data-path-repair-v2`, separate from the frozen product
+source. No `costflow/` code changed after signing, so generated architecture docs
+did not need regeneration. Pre-existing `.codex/` and `.costflow-release/` were
+preserved. Only the pre-existing shadow PostgreSQL container remains running;
+temporary test containers and the canary VM are closed. Release evidence stays
+under the recorded release root with the runbook's successor-acceptance/30-day
+retention; this task performed no broad cleanup. Broader V2 performance debt and
+the original failing PC's exact newer source file remain outside this patch's
+verification claims.
