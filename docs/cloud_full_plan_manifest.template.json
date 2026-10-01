@@ -1,0 +1,120 @@
+{
+  "schema": "costflow.cloud_full_plan_preflight.v1",
+  "source": {
+    "commit": "",
+    "tree": "",
+    "lock_sha256": ""
+  },
+  "staging": {
+    "provider": "",
+    "account_ref": "",
+    "resource_id": "",
+    "region": "",
+    "api_url": "",
+    "tls_hostname": "",
+    "test_data_kind": "",
+    "isolation": {
+      "path": "",
+      "sha256": ""
+    },
+    "tls": {
+      "path": "",
+      "sha256": ""
+    },
+    "test_data": {
+      "path": "",
+      "sha256": ""
+    },
+    "credential_binding": {
+      "path": "",
+      "sha256": ""
+    },
+    "approval": {
+      "path": "",
+      "sha256": ""
+    }
+  },
+  "windows": {
+    "provider": "",
+    "vm_id": "",
+    "os_edition": "",
+    "test_user_ref": "",
+    "dpapi_policy": "",
+    "updater_channel": "",
+    "license": {
+      "path": "",
+      "sha256": ""
+    },
+    "access": {
+      "path": "",
+      "sha256": ""
+    },
+    "credential_binding": {
+      "path": "",
+      "sha256": ""
+    },
+    "baseline_installer": {
+      "path": "",
+      "sha256": ""
+    },
+    "candidate_installer": {
+      "path": "",
+      "sha256": ""
+    },
+    "rollback_installer": {
+      "path": "",
+      "sha256": ""
+    },
+    "approval": {
+      "path": "",
+      "sha256": ""
+    }
+  },
+  "signing": {
+    "subject": "",
+    "certificate_thumbprint": "",
+    "service": "",
+    "subject_eligibility": {
+      "path": "",
+      "sha256": ""
+    },
+    "key_custody": {
+      "path": "",
+      "sha256": ""
+    },
+    "approval": {
+      "path": "",
+      "sha256": ""
+    }
+  },
+  "restore": {
+    "production_provider": "",
+    "production_instance_id": "",
+    "database_target_ref": "",
+    "isolated_target_id": "",
+    "read_only_access": {
+      "path": "",
+      "sha256": ""
+    },
+    "backup_target": {
+      "path": "",
+      "sha256": ""
+    },
+    "backup_completion": {
+      "path": "",
+      "sha256": ""
+    },
+    "target_isolation": {
+      "path": "",
+      "sha256": ""
+    },
+    "expected_business_manifest": {
+      "path": "",
+      "sha256": ""
+    },
+    "approval": {
+      "path": "",
+      "sha256": ""
+    }
+  }
+}
