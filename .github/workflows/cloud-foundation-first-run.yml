@@ -1,5 +1,5 @@
-# Approved Windows-only follow-up; fixed corrected source, no retry.
-name: CostFlow approved Windows follow-up (one attempt)
+# Approved financial batch; fixed source and one attempt, no unrelated tests.
+name: CostFlow bounded financial qualification
 permissions:
   contents: read
 concurrency:
@@ -12,11 +12,13 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONUTF8: '1'
+      COSTFLOW_TEST_POSTGRES_DSN: postgresql://costflow_business@127.0.0.1:55439/costflow_shadow
+      COSTFLOW_TEST_POSTGRES_ADMIN_DSN: postgresql://postgres@127.0.0.1:55439/costflow_shadow
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       with:
         persist-credentials: false
-        ref: 88ee40f55796f21918aee23c0cc50b58807fb5af
+        ref: 0e98b7eb99d8018d4f28f4f36b189c93c51da8e9
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
         python-version-file: .python-version
@@ -30,16 +32,35 @@ jobs:
       run: |-
         & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/cloud_dev.py doctor
         exit $LASTEXITCODE
-    - name: Foundation contracts
-      if: '!cancelled() && steps.setup.outcome == ''success'''
-      run: |-
-        & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" -m pytest -q tests/test_cloud_dev_contract.py --junitxml="$env:RUNNER_TEMP/costflow-contract.xml"
+    - name: Start isolated PG17.11
+      id: db
+      run: |
+        $pgTask = Join-Path $env:RUNNER_TEMP 'costflow-financial-postgres'
+        if (Test-Path -LiteralPath $pgTask) { throw 'Unexpected existing database directory' }
+        if (-not (Test-Path -LiteralPath (Join-Path $env:PGBIN 'initdb.exe'))) { throw 'PostgreSQL tools missing' }
+        $version = & "$env:PGBIN/postgres.exe" --version
+        if ($LASTEXITCODE -ne 0 -or $version -notmatch '^postgres \(PostgreSQL\) 17\.11$') { throw "Expected PostgreSQL 17.11; got $version" }
+        & "$env:PGBIN/initdb.exe" -D $pgTask -U postgres --auth=trust --encoding=UTF8 --locale=C
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & "$env:PGBIN/pg_ctl.exe" -D $pgTask -l "$env:RUNNER_TEMP/costflow-financial-postgres.log" -o '-h 127.0.0.1 -p 55439' -w start
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & "$env:PGBIN/createdb.exe" -h 127.0.0.1 -p 55439 -U postgres costflow_shadow
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & "$env:PGBIN/psql.exe" -X -h 127.0.0.1 -p 55439 -U postgres -d costflow_shadow -v ON_ERROR_STOP=1 -f .devcontainer/init-test-db.sql
         exit $LASTEXITCODE
-    - name: Focused smoke
-      if: '!cancelled() && steps.setup.outcome == ''success'''
+    - name: Financial Windows qualification (19 cases)
+      if: '!cancelled() && steps.db.outcome == ''success'''
       run: |-
-        & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/cloud_dev.py smoke --output "$env:RUNNER_TEMP/costflow-smoke"
+        & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/cloud_dev.py finance-windows --output "$env:RUNNER_TEMP/costflow-finance"
         exit $LASTEXITCODE
+    - name: Stop isolated PostgreSQL
+      if: always()
+      run: |
+        $pgTask = Join-Path $env:RUNNER_TEMP 'costflow-financial-postgres'
+        if (Test-Path -LiteralPath (Join-Path $pgTask 'postmaster.pid')) {
+          & "$env:PGBIN/pg_ctl.exe" -D $pgTask -m fast -w stop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
     - name: Bound report archive
       id: reports
       if: always()
@@ -49,7 +70,7 @@ jobs:
         root = pathlib.Path(os.environ['RUNNER_TEMP'])
         stage = root / 'costflow-report-artifact'
         stage.mkdir(exist_ok=False)
-        allowed = ['costflow-contract.xml', 'costflow-smoke/junit.xml', 'costflow-smoke/identity.json', 'costflow-pg/junit.xml', 'costflow-pg/identity.json']
+        allowed = ['costflow-finance/junit.xml', 'costflow-finance/identity.json']
         files = []
         for name in allowed:
             source = root / name
@@ -61,7 +82,7 @@ jobs:
         if sum(source.stat().st_size for _, source in files) > limit:
             raise RuntimeError('Reports exceed per-job byte budget; no upload')
         identity = {'tested_commit': subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip(), 'workflow_commit': os.environ['GITHUB_SHA'], 'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'platform': os.name, 'release_qualified': False, 'reports': {name: {'bytes': source.stat().st_size, 'sha256': hashlib.sha256(source.read_bytes()).hexdigest()} for name, source in files}}
-        assert identity['tested_commit'] == '88ee40f55796f21918aee23c0cc50b58807fb5af'
+        assert identity['tested_commit'] == '0e98b7eb99d8018d4f28f4f36b189c93c51da8e9'
         archive = stage / 'reports.zip'
         with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as z:
             z.writestr('run-identity.json', json.dumps(identity, indent=2))
@@ -73,12 +94,94 @@ jobs:
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
       if: always() && steps.reports.outcome == 'success'
       with:
-        name: windows-followup-${{ github.run_id }}
+        name: financial-windows-${{ github.run_id }}
         path: ${{ runner.temp }}/costflow-report-artifact/reports.zip
         retention-days: 7
         compression-level: 0
         if-no-files-found: error
-    if: github.event.before == 'f1ece89ad99eb069ac0685898b3db029d0b74e4f' && github.run_attempt == 1
+    if: github.event.before == 'fca65ca3143f1672aa49e591bc43c939ac4b652e' && github.run_attempt == 1
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres@sha256:8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809
+        env:
+          POSTGRES_DB: costflow_shadow
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+        - 127.0.0.1:55439:5432
+        options: --health-cmd "pg_isready -U postgres -d costflow_shadow" --health-interval 5s --health-timeout 5s --health-retries
+          12
+    env:
+      QT_QPA_PLATFORM: offscreen
+      COSTFLOW_TEST_POSTGRES_DSN: postgresql://costflow_business@127.0.0.1:55439/costflow_shadow
+      COSTFLOW_TEST_POSTGRES_ADMIN_DSN: postgresql://postgres@127.0.0.1:55439/costflow_shadow
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        persist-credentials: false
+        ref: 0e98b7eb99d8018d4f28f4f36b189c93c51da8e9
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version-file: .python-version
+    - name: Install OS libraries
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libegl1 libgl1 libglib2.0-0 libxkbcommon-x11-0 libxcb-cursor0
+    - name: Locked setup
+      id: setup
+      run: python scripts/cloud_dev.py setup --venv "$RUNNER_TEMP/costflow-venv"
+    - name: Identity
+      if: '!cancelled() && steps.setup.outcome == ''success'''
+      run: '"$RUNNER_TEMP/costflow-venv/bin/python" scripts/cloud_dev.py doctor'
+    - name: Create disposable database role
+      run: '"$RUNNER_TEMP/costflow-venv/bin/python" -c "import psycopg; from pathlib import Path; c=psycopg.connect(''postgresql://postgres@127.0.0.1:55439/costflow_shadow'',autocommit=True);
+        c.execute(Path(''.devcontainer/init-test-db.sql'').read_text()); c.close()"'
+      id: db
+      if: '!cancelled() && steps.setup.outcome == ''success'''
+    - name: Financial PG15.8 qualification (33 cases)
+      if: '!cancelled() && steps.db.outcome == ''success'''
+      run: '"$RUNNER_TEMP/costflow-venv/bin/python" scripts/cloud_dev.py finance-pg --output "$RUNNER_TEMP/costflow-finance"'
+    - name: Bound report archive
+      id: reports
+      if: always()
+      shell: python
+      run: |
+        import hashlib, json, os, pathlib, subprocess, zipfile
+        root = pathlib.Path(os.environ['RUNNER_TEMP'])
+        stage = root / 'costflow-report-artifact'
+        stage.mkdir(exist_ok=False)
+        allowed = ['costflow-finance/junit.xml', 'costflow-finance/identity.json']
+        files = []
+        for name in allowed:
+            source = root / name
+            if source.exists():
+                if source.is_symlink() or not source.is_file():
+                    raise RuntimeError('Refusing nonregular report')
+                files.append((name, source))
+        limit = 49 * 1024 * 1024
+        if sum(source.stat().st_size for _, source in files) > limit:
+            raise RuntimeError('Reports exceed per-job byte budget; no upload')
+        identity = {'tested_commit': subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip(), 'workflow_commit': os.environ['GITHUB_SHA'], 'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'platform': os.name, 'release_qualified': False, 'reports': {name: {'bytes': source.stat().st_size, 'sha256': hashlib.sha256(source.read_bytes()).hexdigest()} for name, source in files}}
+        assert identity['tested_commit'] == '0e98b7eb99d8018d4f28f4f36b189c93c51da8e9'
+        archive = stage / 'reports.zip'
+        with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as z:
+            z.writestr('run-identity.json', json.dumps(identity, indent=2))
+            for name, source in files:
+                z.write(source, name)
+        if archive.stat().st_size > limit:
+            raise RuntimeError('Archive exceeds per-job budget; no upload')
+        print(json.dumps({'archive_bytes': archive.stat().st_size, 'run_id': identity['run_id'], 'tested_commit': identity['tested_commit']}))
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      if: always() && steps.reports.outcome == 'success'
+      with:
+        name: financial-linux-${{ github.run_id }}
+        path: ${{ runner.temp }}/costflow-report-artifact/reports.zip
+        retention-days: 7
+        compression-level: 0
+        if-no-files-found: error
+    if: github.event.before == 'fca65ca3143f1672aa49e591bc43c939ac4b652e' && github.run_attempt == 1
 'on':
   push:
     branches:
