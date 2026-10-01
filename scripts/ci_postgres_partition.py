@@ -11,6 +11,10 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from scripts.phase7s_pytest_lanes import complete_junit  # noqa: E402
+
 DOCKER_RECOVERY = "tests/test_phase9_database_recovery_postgres.py"
 
 
@@ -19,6 +23,8 @@ def git(*args: str) -> str:
 
 
 def run_partition(platform: str, output: Path, *, collect_only: bool) -> int:
+    if os.environ.get("PYTEST_ADDOPTS", "").strip():
+        raise ValueError("Remove PYTEST_ADDOPTS for complete qualification")
     output.mkdir(parents=True, exist_ok=False)
     collected = subprocess.run(
         [
@@ -29,7 +35,7 @@ def run_partition(platform: str, output: Path, *, collect_only: bool) -> int:
             "-q",
             "--strict-markers",
             "-m",
-            "gate_c",
+            "gate_c and not performance_experiment",
         ],
         cwd=ROOT,
         capture_output=True,
@@ -53,6 +59,7 @@ def run_partition(platform: str, output: Path, *, collect_only: bool) -> int:
     receipt = {
         "source_commit": git("rev-parse", "HEAD"),
         "source_tree": git("rev-parse", "HEAD^{tree}"),
+        "source_dirty": bool(git("status", "--porcelain")),
         "platform": platform,
         "all_nodeids": universe,
         "selected_nodeids": selected,
@@ -75,7 +82,7 @@ def run_partition(platform: str, output: Path, *, collect_only: bool) -> int:
             "pytest",
             "--strict-markers",
             "-m",
-            "gate_c",
+            "gate_c and not performance_experiment",
             *selection,
             "--junitxml=" + str(output.resolve() / "junit.xml"),
             "--durations=10",
@@ -107,6 +114,7 @@ def run_partition(platform: str, output: Path, *, collect_only: bool) -> int:
             and counts["tests"] == len(selected)
             and receipt["executed_nodeids_match"]
             and not any(counts[key] for key in ("failures", "errors", "skipped"))
+            and complete_junit(junit, selected)
         )
     destination.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
     return 0 if receipt["passed"] else 1
@@ -117,6 +125,7 @@ def verify(paths: list[Path]) -> None:
     assert len(receipts) == 2 and {r["platform"] for r in receipts} == {"windows", "linux"}
     first, second = receipts
     assert all(r["executed"] and r["passed"] for r in receipts)
+    assert all(r.get("source_dirty") is False for r in receipts), "Missing or dirty CI identity"
     for key in ("source_commit", "source_tree", "all_nodeids"):
         assert first[key] == second[key], "CI partitions were collected from different candidates"
     a, b = (set(r["selected_nodeids"]) for r in receipts)

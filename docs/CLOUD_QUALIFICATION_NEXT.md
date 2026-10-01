@@ -1,5 +1,9 @@
 # 财务资格验证计划与后续门禁
 
+下一轮完整回归/恢复的最新本地审计、精确分区、预算拆批与未完成资格见
+[CLOUD_REGRESSION_RESTORE_NEXT.md](CLOUD_REGRESSION_RESTORE_NEXT.md)。
+这是本地准备，不授权第四次 CI、push 或 PR；下文 P1 时间预算为此前建议。
+
 更新：计划中的P0已获批准并于run36822848577通过（Windows19/PG15.8 33），无重试。
 准确提交、耗时、费用估算和限制见 `CLOUD_DEVELOPMENT_HANDOFF.md` 最新终态。
 下文保留触发前的预算/准备记录；后续P1–P3不是自动执行授权。

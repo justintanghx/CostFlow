@@ -56,3 +56,47 @@ def test_explicit_postgres_gate_remains_fail_closed(counts, exit_code, status):
 def test_candidate_gate_requires_both_postgres_bindings(runtime, admin):
     with pytest.raises(lanes.LaneConfigurationError):
         lanes.postgres_binding_mode(runtime_dsn=runtime, admin_dsn=admin, require_postgres=True)
+
+
+@pytest.mark.parametrize("defect", ["none", "missing", "duplicate", "extra", "skip", "failure", "error", "counts"])
+def test_complete_junit_rejects_false_green(tmp_path, defect):
+    case = '<testcase classname="tests.test_retained" name="test_real"/>'
+    cases = case
+    count = 1
+    if defect == "missing":
+        cases = ""
+    elif defect == "duplicate":
+        cases += case
+    elif defect == "extra":
+        cases += '<testcase classname="tests.test_retained" name="test_other"/>'
+    elif defect in ("skip", "failure", "error"):
+        tag = "skipped" if defect == "skip" else defect
+        cases = case.replace('/>', f'><{tag}/></testcase>')
+    elif defect == "counts":
+        count = 2
+    path = tmp_path / "junit.xml"
+    path.write_text(f'<testsuite tests="{count}" failures="0" errors="0" skipped="0">{cases}</testsuite>')
+    assert lanes.complete_junit(path, ["tests/test_retained.py::test_real"]) == (defect == "none")
+
+
+def test_strict_lane_rejects_inherited_selection_before_execution(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k one_case")
+    with pytest.raises(lanes.LaneConfigurationError, match="PYTEST_ADDOPTS"):
+        lanes._run_lane(tmp_path, tmp_path, "a", postgres_mode="explicit_dsn", strict_coverage=True)
+
+
+def test_strict_lane_collects_and_checks_actual_nodes(tmp_path, monkeypatch):
+    def run(command, repo):
+        if "--collect-only" in command:
+            return subprocess.CompletedProcess(command, 0, "tests/test_retained.py::test_real\n", "")
+        junit = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("--junit-xml=")))
+        junit.write_text('<testsuite tests="1" failures="0" errors="0" skipped="0">'
+                         '<testcase classname="tests.test_retained" name="test_wrong"/></testsuite>')
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    stream = SimpleNamespace(reconfigure=lambda **kwargs: None, write=lambda value: None)
+    monkeypatch.setattr(lanes, "sys", SimpleNamespace(executable=sys.executable, stdout=stream, stderr=stream))
+    monkeypatch.setattr(lanes, "_run_captured", run)
+    result = lanes._run_lane(tmp_path, tmp_path, "a", postgres_mode="explicit_dsn", strict_coverage=True)
+    assert not result["ready"]
+    assert result["collected_nodeids"] == ["tests/test_retained.py::test_real"]

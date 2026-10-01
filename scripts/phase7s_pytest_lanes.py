@@ -92,6 +92,27 @@ def _junit_counts(path: Path) -> dict[str, int]:
     }
 
 
+def complete_junit(path: Path, nodeids: list[str]) -> bool:
+    """Prove exact execution, including duplicate cases and child outcomes."""
+    if not path.is_file() or not nodeids or len(set(nodeids)) != len(nodeids):
+        return False
+    root = ET.parse(path).getroot()
+    cases = list(root.iter("testcase"))
+    expected = set()
+    for node in nodeids:
+        module, *classes, name = node.split("::")
+        expected.add((".".join([module[:-3].replace("/", "."), *classes]), name))
+    actual = {(case.get("classname"), case.get("name")) for case in cases}
+    counts = _junit_counts(path)
+    return (
+        len(expected) == len(nodeids) == len(cases) == counts["tests"]
+        and actual == expected
+        and not any(counts[key] for key in ("failures", "errors", "skipped"))
+        and not any(case.find(tag) is not None for case in cases
+                    for tag in ("failure", "error", "skipped"))
+    )
+
+
 def _write_json(path: Path, payload: Any) -> None:
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
@@ -178,7 +199,10 @@ def _run_lane(
     *,
     postgres_mode: str,
     workers: int = DEFAULT_WORKERS,
+    strict_coverage: bool = False,
 ) -> dict[str, Any]:
+    if strict_coverage and os.environ.get("PYTEST_ADDOPTS", "").strip():
+        raise LaneConfigurationError("Remove PYTEST_ADDOPTS for complete qualification")
     pytest_args = list(LANE_PYTEST_ARGS[lane])
     if lane == "a":
         pytest_args[pytest_args.index("-n") + 1] = str(workers)
@@ -193,6 +217,18 @@ def _run_lane(
     stdout_chunks: list[str] = []
     stderr_chunks: list[str] = []
     exit_code = 0
+    nodeids: list[str] = []
+
+    if strict_coverage:
+        collection = _run_captured([
+            sys.executable, "-m", "pytest", "--collect-only", "-q", "--strict-markers",
+            "-m", pytest_args[pytest_args.index("-m") + 1],
+        ], repo)
+        nodeids = [line.strip() for line in collection.stdout.splitlines()
+                   if line.startswith("tests/") and "::" in line]
+        _write_json(lane_root / "collected-nodeids.json", nodeids)
+        if collection.returncode or not nodeids:
+            raise LaneConfigurationError("Complete lane collection failed; execution refused")
 
     if lane in MODULE_ISOLATED_LANES:
         collection_command = [
@@ -279,6 +315,8 @@ def _run_lane(
         counts=counts,
         postgres_mode=postgres_mode,
     )
+    if strict_coverage and not complete_junit(junit, nodeids):
+        ready, status = False, "incomplete_node_coverage_or_outcome"
     return {
         "lane": lane.upper(),
         "commands": commands,
@@ -287,6 +325,8 @@ def _run_lane(
         "counts": counts,
         "status": status,
         "ready": ready,
+        "strict_coverage": strict_coverage,
+        "collected_nodeids": nodeids,
         "junit": str(junit.resolve()) if junit.is_file() else "",
         "stdout": str(stdout_path.resolve()),
         "stderr": str(stderr_path.resolve()),
@@ -298,6 +338,8 @@ def main() -> int:
     parser.add_argument("--lane", choices=(*LANE_ORDER, "all"), required=True)
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--require-postgres", action="store_true")
+    parser.add_argument("--strict-coverage", action="store_true",
+                        help="Require exact collected JUnit nodes and no skips in every lane")
     parser.add_argument("--workers", type=int, choices=(2, 4, 8), default=DEFAULT_WORKERS)
     args = parser.parse_args()
 
@@ -313,7 +355,8 @@ def main() -> int:
     )
     selected = LANE_ORDER if args.lane == "all" else (args.lane,)
     lanes = [
-        _run_lane(repo, evidence_dir, lane, postgres_mode=postgres_mode, workers=args.workers)
+        _run_lane(repo, evidence_dir, lane, postgres_mode=postgres_mode, workers=args.workers,
+                  strict_coverage=args.strict_coverage)
         for lane in selected
     ]
     summary = {
@@ -322,6 +365,12 @@ def main() -> int:
         "postgres_binding_mode": postgres_mode,
         "ready": all(lane["ready"] for lane in lanes),
         "lanes": lanes,
+        "source_commit": subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip(),
+        "source_tree": subprocess.check_output(
+            ["git", "rev-parse", "HEAD^{tree}"], cwd=repo, text=True).strip(),
+        "source_dirty": bool(subprocess.check_output(
+            ["git", "status", "--porcelain"], cwd=repo)),
     }
     _write_json(evidence_dir / "pytest-lanes.json", summary)
     return 0 if summary["ready"] else 1
