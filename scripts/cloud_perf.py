@@ -32,7 +32,8 @@ def require_local_daemon() -> None:
 def docker(*args: str) -> str:
     require_local_daemon()
     env = {key: value for key, value in os.environ.items() if key not in {"DOCKER_HOST", "DOCKER_CONTEXT"}}
-    return subprocess.check_output(["docker", "--host", "unix:///var/run/docker.sock", *args], env=env, text=True).strip()
+    return subprocess.check_output(["docker", "--host", "unix:///var/run/docker.sock", *args], env=env,
+                                   stderr=subprocess.STDOUT if args and args[0] == "logs" else None, text=True).strip()
 
 
 def inspect(kind: str, ids: list[str]) -> list[dict]:
