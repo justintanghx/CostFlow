@@ -1,5 +1,5 @@
-# Approved financial batch; fixed source and one attempt, no unrelated tests.
-name: CostFlow bounded financial qualification
+# LOCAL PREPARATION ONLY: one guarded C batch; publishing requires new approval.
+name: CostFlow bounded complete C qualification (approval required)
 permissions:
   contents: read
 concurrency:
@@ -8,101 +8,120 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONUTF8: '1'
       COSTFLOW_TEST_POSTGRES_DSN: postgresql://costflow_business@127.0.0.1:55439/costflow_shadow
       COSTFLOW_TEST_POSTGRES_ADMIN_DSN: postgresql://postgres@127.0.0.1:55439/costflow_shadow
+      PYTHONFAULTHANDLER: '1'
+      PYTEST_ADDOPTS: ''
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       with:
         persist-credentials: false
-        ref: 0e98b7eb99d8018d4f28f4f36b189c93c51da8e9
+        ref: ed1f2c3c5195e054f063146082daeec83758964e
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
         python-version-file: .python-version
     - name: Locked setup
       id: setup
-      run: |-
-        python scripts/cloud_dev.py setup --venv "$env:RUNNER_TEMP/costflow-venv"
-        exit $LASTEXITCODE
+      run: 'python scripts/cloud_dev.py setup --venv "$env:RUNNER_TEMP/costflow-venv"
+
+        exit $LASTEXITCODE'
     - name: Identity
       if: '!cancelled() && steps.setup.outcome == ''success'''
-      run: |-
-        & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/cloud_dev.py doctor
-        exit $LASTEXITCODE
+      run: '& "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/cloud_dev.py doctor
+
+        exit $LASTEXITCODE'
     - name: Start isolated PG17.11
       id: db
-      run: |
-        $pgTask = Join-Path $env:RUNNER_TEMP 'costflow-financial-postgres'
-        if (Test-Path -LiteralPath $pgTask) { throw 'Unexpected existing database directory' }
-        if (-not (Test-Path -LiteralPath (Join-Path $env:PGBIN 'initdb.exe'))) { throw 'PostgreSQL tools missing' }
+      run: '$pgTask = Join-Path $env:RUNNER_TEMP ''costflow-financial-postgres''
+
+        if (Test-Path -LiteralPath $pgTask) { throw ''Unexpected existing database directory'' }
+
+        if (-not (Test-Path -LiteralPath (Join-Path $env:PGBIN ''initdb.exe''))) { throw ''PostgreSQL tools missing''
+        }
+
         $version = & "$env:PGBIN/postgres.exe" --version
-        if ($LASTEXITCODE -ne 0 -or $version -notmatch '^postgres \(PostgreSQL\) 17\.11$') { throw "Expected PostgreSQL 17.11; got $version" }
+
+        if ($LASTEXITCODE -ne 0 -or $version -notmatch ''^postgres \(PostgreSQL\) 17\.11$'') { throw "Expected PostgreSQL
+        17.11; got $version" }
+
         & "$env:PGBIN/initdb.exe" -D $pgTask -U postgres --auth=trust --encoding=UTF8 --locale=C
+
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & "$env:PGBIN/pg_ctl.exe" -D $pgTask -l "$env:RUNNER_TEMP/costflow-financial-postgres.log" -o '-h 127.0.0.1 -p 55439' -w start
+
+        & "$env:PGBIN/pg_ctl.exe" -D $pgTask -l "$env:RUNNER_TEMP/costflow-financial-postgres.log" -o ''-h 127.0.0.1
+        -p 55439'' -w start
+
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
         & "$env:PGBIN/createdb.exe" -h 127.0.0.1 -p 55439 -U postgres costflow_shadow
+
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
         & "$env:PGBIN/psql.exe" -X -h 127.0.0.1 -p 55439 -U postgres -d costflow_shadow -v ON_ERROR_STOP=1 -f .devcontainer/init-test-db.sql
+
         exit $LASTEXITCODE
-    - name: Financial Windows qualification (19 cases)
+
+        '
+    - name: Validate binding and prepare empty synthetic public schema
+      id: prepare
       if: '!cancelled() && steps.db.outcome == ''success'''
-      run: |-
-        & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/cloud_dev.py finance-windows --output "$env:RUNNER_TEMP/costflow-finance"
-        exit $LASTEXITCODE
+      run: '& "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" -c "from scripts.cloud_dev import check_qualification_database;
+        check_qualification_database(''finance-windows'')"
+
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/prepare_ci_postgres.py
+
+        exit $LASTEXITCODE'
+    - name: Complete C windows partition
+      if: '!cancelled() && steps.prepare.outcome == ''success'''
+      run: '& "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/ci_postgres_partition.py --platform windows
+        --output "$env:RUNNER_TEMP/costflow-c"
+
+        exit $LASTEXITCODE'
     - name: Stop isolated PostgreSQL
       if: always()
-      run: |
-        $pgTask = Join-Path $env:RUNNER_TEMP 'costflow-financial-postgres'
-        if (Test-Path -LiteralPath (Join-Path $pgTask 'postmaster.pid')) {
-          & "$env:PGBIN/pg_ctl.exe" -D $pgTask -m fast -w stop
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        }
+      run: "$pgTask = Join-Path $env:RUNNER_TEMP 'costflow-financial-postgres'\nif (Test-Path -LiteralPath (Join-Path\
+        \ $pgTask 'postmaster.pid')) {\n  & \"$env:PGBIN/pg_ctl.exe\" -D $pgTask -m fast -w stop\n  if ($LASTEXITCODE\
+        \ -ne 0) { exit $LASTEXITCODE }\n}\n"
     - name: Bound report archive
       id: reports
       if: always()
       shell: python
-      run: |
-        import hashlib, json, os, pathlib, subprocess, zipfile
-        root = pathlib.Path(os.environ['RUNNER_TEMP'])
-        stage = root / 'costflow-report-artifact'
-        stage.mkdir(exist_ok=False)
-        allowed = ['costflow-finance/junit.xml', 'costflow-finance/identity.json']
-        files = []
-        for name in allowed:
-            source = root / name
-            if source.exists():
-                if source.is_symlink() or not source.is_file():
-                    raise RuntimeError('Refusing nonregular report')
-                files.append((name, source))
-        limit = 49 * 1024 * 1024
-        if sum(source.stat().st_size for _, source in files) > limit:
-            raise RuntimeError('Reports exceed per-job byte budget; no upload')
-        identity = {'tested_commit': subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip(), 'workflow_commit': os.environ['GITHUB_SHA'], 'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'platform': os.name, 'release_qualified': False, 'reports': {name: {'bytes': source.stat().st_size, 'sha256': hashlib.sha256(source.read_bytes()).hexdigest()} for name, source in files}}
-        assert identity['tested_commit'] == '0e98b7eb99d8018d4f28f4f36b189c93c51da8e9'
-        archive = stage / 'reports.zip'
-        with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as z:
-            z.writestr('run-identity.json', json.dumps(identity, indent=2))
-            for name, source in files:
-                z.write(source, name)
-        if archive.stat().st_size > limit:
-            raise RuntimeError('Archive exceeds per-job budget; no upload')
-        print(json.dumps({'archive_bytes': archive.stat().st_size, 'run_id': identity['run_id'], 'tested_commit': identity['tested_commit']}))
+      run: "import hashlib, json, os, pathlib, subprocess, zipfile\nroot = pathlib.Path(os.environ['RUNNER_TEMP'])\n\
+        stage = root / 'costflow-report-artifact'\nstage.mkdir(exist_ok=False)\nallowed = ['costflow-c/junit.xml',\
+        \ 'costflow-c/partition.json']\nfiles = []\nfor name in allowed:\n    source = root / name\n    if source.exists():\n\
+        \        if source.is_symlink() or not source.is_file():\n            raise RuntimeError('Refusing nonregular\
+        \ report')\n        files.append((name, source))\nlimit = 49 * 1024 * 1024\nif sum(source.stat().st_size\
+        \ for _, source in files) > limit:\n    raise RuntimeError('Reports exceed per-job byte budget; no upload')\n\
+        identity = {'tested_commit': subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip(), 'source_tree':\
+        \ subprocess.check_output(['git','rev-parse','HEAD^{tree}'], text=True).strip(), 'dirty': bool(subprocess.check_output(['git','status','--porcelain'])),\
+        \ 'image_os': os.environ.get('ImageOS'), 'image_version': os.environ.get('ImageVersion'), 'workflow_commit':\
+        \ os.environ['GITHUB_SHA'], 'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],\
+        \ 'platform': os.name, 'release_qualified': False, 'reports': {name: {'bytes': source.stat().st_size, 'sha256':\
+        \ hashlib.sha256(source.read_bytes()).hexdigest()} for name, source in files}}\nassert identity['tested_commit']\
+        \ == 'ed1f2c3c5195e054f063146082daeec83758964e'\nassert not identity['dirty'], 'Refusing dirty candidate'\n\
+        archive = stage / 'reports.zip'\nwith zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as\
+        \ z:\n    z.writestr('run-identity.json', json.dumps(identity, indent=2))\n    for name, source in files:\n\
+        \        z.write(source, name)\nif archive.stat().st_size > limit:\n    raise RuntimeError('Archive exceeds\
+        \ per-job budget; no upload')\nprint(json.dumps({'archive_bytes': archive.stat().st_size, 'run_id': identity['run_id'],\
+        \ 'tested_commit': identity['tested_commit']}))\n"
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
       if: always() && steps.reports.outcome == 'success'
       with:
-        name: financial-windows-${{ github.run_id }}
+        name: c-windows-${{ github.run_id }}
         path: ${{ runner.temp }}/costflow-report-artifact/reports.zip
         retention-days: 7
         compression-level: 0
         if-no-files-found: error
-    if: github.event.before == 'fca65ca3143f1672aa49e591bc43c939ac4b652e' && github.run_attempt == 1
+    if: github.event.before == '5d7f100b0ddc8632d7b65a65cd9472d51eb861f5' && github.run_attempt == 1
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres@sha256:8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809
@@ -111,24 +130,28 @@ jobs:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
         - 127.0.0.1:55439:5432
-        options: --health-cmd "pg_isready -U postgres -d costflow_shadow" --health-interval 5s --health-timeout 5s --health-retries
-          12
+        options: --health-cmd "pg_isready -U postgres -d costflow_shadow" --health-interval 5s --health-timeout
+          5s --health-retries 12
     env:
       QT_QPA_PLATFORM: offscreen
       COSTFLOW_TEST_POSTGRES_DSN: postgresql://costflow_business@127.0.0.1:55439/costflow_shadow
       COSTFLOW_TEST_POSTGRES_ADMIN_DSN: postgresql://postgres@127.0.0.1:55439/costflow_shadow
+      PYTHONFAULTHANDLER: '1'
+      PYTEST_ADDOPTS: ''
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       with:
         persist-credentials: false
-        ref: 0e98b7eb99d8018d4f28f4f36b189c93c51da8e9
+        ref: ed1f2c3c5195e054f063146082daeec83758964e
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
         python-version-file: .python-version
     - name: Install OS libraries
-      run: |
-        sudo apt-get update
+      run: 'sudo apt-get update
+
         sudo apt-get install -y libegl1 libgl1 libglib2.0-0 libxkbcommon-x11-0 libxcb-cursor0
+
+        '
     - name: Locked setup
       id: setup
       run: python scripts/cloud_dev.py setup --venv "$RUNNER_TEMP/costflow-venv"
@@ -140,48 +163,145 @@ jobs:
         c.execute(Path(''.devcontainer/init-test-db.sql'').read_text()); c.close()"'
       id: db
       if: '!cancelled() && steps.setup.outcome == ''success'''
-    - name: Financial PG15.8 qualification (33 cases)
+    - name: Validate binding and prepare empty synthetic public schema
+      id: prepare
       if: '!cancelled() && steps.db.outcome == ''success'''
-      run: '"$RUNNER_TEMP/costflow-venv/bin/python" scripts/cloud_dev.py finance-pg --output "$RUNNER_TEMP/costflow-finance"'
+      run: '"$RUNNER_TEMP/costflow-venv/bin/python" -c "from scripts.cloud_dev import check_qualification_database;
+        check_qualification_database(''finance-pg'')"
+
+        "$RUNNER_TEMP/costflow-venv/bin/python" scripts/prepare_ci_postgres.py'
+    - name: Pull exact recovery image; stop on storage or registry failure
+      id: recovery_image
+      if: '!cancelled() && steps.prepare.outcome == ''success'''
+      timeout-minutes: 15
+      run: 'df -h / /var/lib/docker
+
+        df -i / /var/lib/docker
+
+        docker info --format ''{{.DockerRootDir}} {{.Driver}}''
+
+        docker pull supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b
+
+        docker image inspect supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b
+        --format ''{{.Id}} {{.Size}}''
+
+        df -h /var/lib/docker'
+    - name: Complete C linux partition
+      if: '!cancelled() && steps.prepare.outcome == ''success'' && steps.recovery_image.outcome == ''success'''
+      run: '"$RUNNER_TEMP/costflow-venv/bin/python" scripts/ci_postgres_partition.py --platform linux --output "$RUNNER_TEMP/costflow-c"'
     - name: Bound report archive
       id: reports
       if: always()
       shell: python
-      run: |
-        import hashlib, json, os, pathlib, subprocess, zipfile
-        root = pathlib.Path(os.environ['RUNNER_TEMP'])
-        stage = root / 'costflow-report-artifact'
-        stage.mkdir(exist_ok=False)
-        allowed = ['costflow-finance/junit.xml', 'costflow-finance/identity.json']
-        files = []
-        for name in allowed:
-            source = root / name
-            if source.exists():
-                if source.is_symlink() or not source.is_file():
-                    raise RuntimeError('Refusing nonregular report')
-                files.append((name, source))
-        limit = 49 * 1024 * 1024
-        if sum(source.stat().st_size for _, source in files) > limit:
-            raise RuntimeError('Reports exceed per-job byte budget; no upload')
-        identity = {'tested_commit': subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip(), 'workflow_commit': os.environ['GITHUB_SHA'], 'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'platform': os.name, 'release_qualified': False, 'reports': {name: {'bytes': source.stat().st_size, 'sha256': hashlib.sha256(source.read_bytes()).hexdigest()} for name, source in files}}
-        assert identity['tested_commit'] == '0e98b7eb99d8018d4f28f4f36b189c93c51da8e9'
-        archive = stage / 'reports.zip'
-        with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as z:
-            z.writestr('run-identity.json', json.dumps(identity, indent=2))
-            for name, source in files:
-                z.write(source, name)
-        if archive.stat().st_size > limit:
-            raise RuntimeError('Archive exceeds per-job budget; no upload')
-        print(json.dumps({'archive_bytes': archive.stat().st_size, 'run_id': identity['run_id'], 'tested_commit': identity['tested_commit']}))
+      run: "import hashlib, json, os, pathlib, subprocess, zipfile\nroot = pathlib.Path(os.environ['RUNNER_TEMP'])\n\
+        stage = root / 'costflow-report-artifact'\nstage.mkdir(exist_ok=False)\nallowed = ['costflow-c/junit.xml',\
+        \ 'costflow-c/partition.json']\nfiles = []\nfor name in allowed:\n    source = root / name\n    if source.exists():\n\
+        \        if source.is_symlink() or not source.is_file():\n            raise RuntimeError('Refusing nonregular\
+        \ report')\n        files.append((name, source))\nlimit = 49 * 1024 * 1024\nif sum(source.stat().st_size\
+        \ for _, source in files) > limit:\n    raise RuntimeError('Reports exceed per-job byte budget; no upload')\n\
+        identity = {'tested_commit': subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip(), 'source_tree':\
+        \ subprocess.check_output(['git','rev-parse','HEAD^{tree}'], text=True).strip(), 'dirty': bool(subprocess.check_output(['git','status','--porcelain'])),\
+        \ 'image_os': os.environ.get('ImageOS'), 'image_version': os.environ.get('ImageVersion'), 'workflow_commit':\
+        \ os.environ['GITHUB_SHA'], 'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],\
+        \ 'platform': os.name, 'release_qualified': False, 'reports': {name: {'bytes': source.stat().st_size, 'sha256':\
+        \ hashlib.sha256(source.read_bytes()).hexdigest()} for name, source in files}}\nassert identity['tested_commit']\
+        \ == 'ed1f2c3c5195e054f063146082daeec83758964e'\nassert not identity['dirty'], 'Refusing dirty candidate'\n\
+        archive = stage / 'reports.zip'\nwith zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as\
+        \ z:\n    z.writestr('run-identity.json', json.dumps(identity, indent=2))\n    for name, source in files:\n\
+        \        z.write(source, name)\nif archive.stat().st_size > limit:\n    raise RuntimeError('Archive exceeds\
+        \ per-job budget; no upload')\nprint(json.dumps({'archive_bytes': archive.stat().st_size, 'run_id': identity['run_id'],\
+        \ 'tested_commit': identity['tested_commit']}))\n"
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
       if: always() && steps.reports.outcome == 'success'
       with:
-        name: financial-linux-${{ github.run_id }}
+        name: c-linux-${{ github.run_id }}
         path: ${{ runner.temp }}/costflow-report-artifact/reports.zip
         retention-days: 7
         compression-level: 0
         if-no-files-found: error
-    if: github.event.before == 'fca65ca3143f1672aa49e591bc43c939ac4b652e' && github.run_attempt == 1
+    if: github.event.before == '5d7f100b0ddc8632d7b65a65cd9472d51eb861f5' && github.run_attempt == 1
+  accounting:
+    needs:
+    - windows
+    - linux
+    if: always() && !cancelled() && github.event.before == '5d7f100b0ddc8632d7b65a65cd9472d51eb861f5' && github.run_attempt
+      == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        persist-credentials: false
+        ref: ed1f2c3c5195e054f063146082daeec83758964e
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version-file: .python-version
+    - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+      with:
+        name: c-windows-${{ github.run_id }}
+        path: ${{ runner.temp }}/download-windows
+    - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+      with:
+        name: c-linux-${{ github.run_id }}
+        path: ${{ runner.temp }}/download-linux
+    - name: Verify archives, JUnit, identities and complete C union
+      shell: python
+      run: "import hashlib, json, os, pathlib, subprocess, sys, zipfile\nsys.path.insert(0, str(pathlib.Path.cwd()))\n\
+        from scripts.phase7s_pytest_lanes import complete_junit\nroot = pathlib.Path(os.environ['RUNNER_TEMP'])\n\
+        expected_commit = 'ed1f2c3c5195e054f063146082daeec83758964e'\nexpected_tree = subprocess.check_output(['git',\
+        \ 'rev-parse', 'HEAD^{tree}'], text=True).strip()\nreceipts = []\nfor platform, count in [('windows', 720),\
+        \ ('linux', 14)]:\n    archive = root / ('download-' + platform) / 'reports.zip'\n    if archive.stat().st_size\
+        \ > 49 * 1024 * 1024:\n        raise RuntimeError('Artifact archive exceeds bound')\n    destination = root\
+        \ / ('verified-' + platform)\n    destination.mkdir(exist_ok=False)\n    with zipfile.ZipFile(archive) as\
+        \ z:\n        names = z.namelist()\n        allowed = {'run-identity.json', 'costflow-c/partition.json',\
+        \ 'costflow-c/junit.xml'}\n        if len(names) != len(allowed) or set(names) != allowed:\n           \
+        \ raise RuntimeError('Unexpected, missing or duplicate archive members')\n        if sum(i.file_size for\
+        \ i in z.infolist()) > 50 * 1024 * 1024:\n            raise RuntimeError('Expanded evidence exceeds bound')\n\
+        \        identity = json.loads(z.read('run-identity.json'))\n        assert identity['tested_commit'] ==\
+        \ expected_commit and identity['source_tree'] == expected_tree\n        assert identity['dirty'] is False\
+        \ and identity['run_id'] == os.environ['GITHUB_RUN_ID']\n        assert identity['run_attempt'] == '1' and\
+        \ identity['workflow_commit'] == os.environ['GITHUB_SHA']\n        assert identity['platform'] == ('nt'\
+        \ if platform == 'windows' else 'posix')\n        assert set(identity['reports']) == allowed - {'run-identity.json'}\n\
+        \        for name in sorted(allowed - {'run-identity.json'}):\n            data = z.read(name)\n       \
+        \     descriptor = identity['reports'][name]\n            assert descriptor['bytes'] == len(data) and descriptor['sha256']\
+        \ == hashlib.sha256(data).hexdigest()\n            (destination / pathlib.PurePosixPath(name).name).write_bytes(data)\n\
+        \    receipt = json.loads((destination / 'partition.json').read_text())\n    assert receipt['source_commit']\
+        \ == expected_commit and receipt['source_tree'] == expected_tree\n    assert receipt['platform'] == platform\
+        \ and receipt['exit_code'] == 0\n    assert len(receipt['selected_nodeids']) == count and len(receipt['all_nodeids'])\
+        \ == 734\n    assert complete_junit(destination / 'junit.xml', receipt['selected_nodeids'])\n    receipts.append(str(destination\
+        \ / 'partition.json'))\nsummary = root / 'aggregate'\nsummary.mkdir(exist_ok=False)\nresult = subprocess.run([sys.executable,\
+        \ 'scripts/ci_postgres_partition.py', '--verify', *receipts], capture_output=True, text=True)\n(summary\
+        \ / 'summary.json').write_text(result.stdout, encoding='utf-8')\nsys.stdout.write(result.stdout)\nsys.stderr.write(result.stderr)\n\
+        if result.returncode:\n    raise SystemExit(result.returncode)\n"
+    - name: Bound report archive
+      id: reports
+      if: always()
+      shell: python
+      run: "import hashlib, json, os, pathlib, subprocess, zipfile\nroot = pathlib.Path(os.environ['RUNNER_TEMP'])\n\
+        stage = root / 'costflow-report-artifact'\nstage.mkdir(exist_ok=False)\nallowed = ['aggregate/summary.json']\n\
+        files = []\nfor name in allowed:\n    source = root / name\n    if source.exists():\n        if source.is_symlink()\
+        \ or not source.is_file():\n            raise RuntimeError('Refusing nonregular report')\n        files.append((name,\
+        \ source))\nlimit = 49 * 1024 * 1024\nif sum(source.stat().st_size for _, source in files) > limit:\n  \
+        \  raise RuntimeError('Reports exceed per-job byte budget; no upload')\nidentity = {'tested_commit': subprocess.check_output(['git','rev-parse','HEAD'],\
+        \ text=True).strip(), 'source_tree': subprocess.check_output(['git','rev-parse','HEAD^{tree}'], text=True).strip(),\
+        \ 'dirty': bool(subprocess.check_output(['git','status','--porcelain'])), 'image_os': os.environ.get('ImageOS'),\
+        \ 'image_version': os.environ.get('ImageVersion'), 'workflow_commit': os.environ['GITHUB_SHA'], 'run_id':\
+        \ os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'platform': os.name, 'release_qualified':\
+        \ False, 'reports': {name: {'bytes': source.stat().st_size, 'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}\
+        \ for name, source in files}}\nassert identity['tested_commit'] == 'ed1f2c3c5195e054f063146082daeec83758964e'\n\
+        assert not identity['dirty'], 'Refusing dirty candidate'\narchive = stage / 'reports.zip'\nwith zipfile.ZipFile(archive,\
+        \ 'w', compression=zipfile.ZIP_DEFLATED) as z:\n    z.writestr('run-identity.json', json.dumps(identity,\
+        \ indent=2))\n    for name, source in files:\n        z.write(source, name)\nif archive.stat().st_size >\
+        \ limit:\n    raise RuntimeError('Archive exceeds per-job budget; no upload')\nprint(json.dumps({'archive_bytes':\
+        \ archive.stat().st_size, 'run_id': identity['run_id'], 'tested_commit': identity['tested_commit']}))\n"
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      if: always() && steps.reports.outcome == 'success'
+      with:
+        name: c-accounting-${{ github.run_id }}
+        path: ${{ runner.temp }}/costflow-report-artifact/reports.zip
+        retention-days: 7
+        compression-level: 0
+        if-no-files-found: error
 'on':
   push:
     branches:

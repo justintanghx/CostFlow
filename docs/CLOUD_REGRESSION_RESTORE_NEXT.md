@@ -56,8 +56,9 @@ it enforces clean source, Python/lock checks, disposable DB routing and exact
 PG version; aggregate verification rejects dirty, missing or inconsistent
 Python/PG/lock identities. No product/assertion/lock changes.
 
-No workflow event or job was changed. The existing push bootstrap still points
-at the completed financial batch. It must not be reused unchanged.
+The initial preparation left the workflow unchanged. The local follow-up now
+prepares the guarded C-only bootstrap described in the final section below;
+it has not been pushed or triggered.
 
 ## Jobs, bounds and runtime evidence
 
@@ -133,11 +134,15 @@ Windows: check PGBIN initdb/pg_ctl/psql/createdb executables and **17.11** befor
 creating a fresh RUNNER_TEMP cluster with trust limited to loopback, UTF8 and
 locale C. Reuse the completed financial workflow's creation/always-stop steps.
 Validate server_version_num=170011 (the existing finance-windows database
-preflight is reusable). Put the venv on PATH, verify native PowerShell plus
+preflight is reused by the C runner). For later A/B jobs, put the venv on PATH,
+verify native PowerShell plus
 `COSTFLOW_TEST_BASH=C:\Program Files\Git\bin\bash.exe`, and verify Bash can run
 `python3 -c "import json"`. Import qcloud_cos and supabase. Install Chromium
 using the locked Playwright package (`python -m playwright install chromium`);
-record actual browser revision. No personal browser profile/Excel login.
+record actual browser revision. The C-only fixture/module audit found no
+Playwright/Chromium/Bash/PowerShell test invocation, so the prepared C-only
+workflow omits the browser download and A/B-specific shell probe. No personal
+browser profile/Excel login.
 
 Linux: install existing EGL/GL/glib/xkbcommon-x11/xcb-cursor libraries; Docker
 daemon with loopback publishing, exec, restart, inspect and ID-bound removal.
@@ -270,7 +275,7 @@ Ordinary evidence expires after 7 days; no deletion is authorized by this plan.
 Future approval would cover exactly: publish the reviewed local preparation
 commit plus one guarded bootstrap entry to the existing development branch;
 one run, attempt1, three jobs 90/60/5 minutes, capped artifacts above, no retries.
-Before that approval, prepare/review the concrete bootstrap diff, pin its tested
+Before that approval, review the prepared concrete bootstrap diff and its pinned
 commit, verify current remote-before and absent duplicate runs, confirm monitor
 access and budget. If the remote has moved, stop and reconcile without force.
 Do not touch main, open a PR, trigger existing main/PR CI, change auth/settings,
@@ -335,13 +340,42 @@ substitution, quota bypass, new credential or broad cleanup is authorized.
 Complete expanded image size and peak restore disk usage remain unmeasured.
 
 Readiness: **the C test scope needs approval, not additional user fixture input**.
-The six-file local preparation is reviewable and tested; the existing financial
-bootstrap remains unchanged and must not be triggered as though it were this
-batch. A concrete reviewed bootstrap diff still must implement the 90/60/5
-caps, fixed tested commit, before/attempt guard, setup/status propagation,
-bounded artifact packaging/download and aggregate requirements above before
-execution is authorized. The Python partition/aggregate contracts were tested
-locally; actual Windows full-C execution, Docker recovery, GitHub job-condition
-behavior, artifact roundtrip and complete combined timing have not been tested.
-Treat the 20–75/10–45 minute ranges as low-confidence allowances; 90/60 are
-maximum cutoffs, not predicted runtimes or completion guarantees.
+The original six-file local preparation plus the follow-up workflow edit are
+reviewable. A concrete C-only bootstrap is now prepared locally (not pushed):
+`.github/workflows/cloud-foundation-first-run.yml`, fixed test commit
+`ed1f2c3c5195e054f063146082daeec83758964e`, tree
+`7183f7bbf24a9343f953186a36ffe060934b2f95`. The event remains a push to the exact
+existing development branch with the exact workflow path filter; each job
+requires before=`5d7f100b0ddc8632d7b65a65cd9472d51eb861f5` and attempt1.
+The 90/60/5 minute caps, setup/status propagation, bounded artifact packaging,
+download and aggregate checks are implemented. The Linux image pull has a
+15-minute step cap within its 60-minute job. It uses download-artifact v6 SHA
+`018cc2cf5baa6db3ef3c5f8a56943fffe632ef53`, resolved read-only from its official tag.
+No remote publication is authorized by creating this local diff.
+
+The aggregate checks exact archive members (no extraction paths), sizes, hashes,
+run/attempt/workflow/source identity, actual JUnit nodes and child outcomes,
+Windows720/Linux14 and the 734-node union; it then invokes the existing partition
+verifier for source/environment/partition consistency. It uses Python3.13.7 and
+stdlib only. All jobs preserve failed status; aggregate runs after failed test
+jobs and rejects absent reports. The report whitelist is C JUnit/partition plus
+run identity, with aggregate summary as the third artifact. No raw DB log/dump.
+
+Local workflow validation parsed YAML, compiled all embedded Python, checked
+branch/path/before/attempt/ref/action SHA/cap/retention settings, and exercised
+archive-to-aggregate plumbing in a clean detached worktree at the pinned source.
+Four **synthetic plumbing** cases behaved correctly: complete reports accepted;
+modified report hash, hidden skipped testcase despite zero suite counters, and
+missing artifact rejected. These generated JUnit reports are explicitly fake
+harness data, never evidence that 734 product tests ran. Evidence is
+`/workspace/qualification-evidence/workflow-simulation/checks.json`.
+The archive simulation substitutes Windows platform metadata on Linux; it does
+not test Windows filesystem or PowerShell semantics.
+
+Actual Windows full-C execution, native PowerShell job setup, Docker recovery,
+GitHub job-condition evaluation, remote artifact transport and complete combined
+timing remain untested. Treat the 20–75/10–45 minute ranges as low-confidence
+allowances; 90/60 are maximum cutoffs, not predicted runtimes or completion
+promises. Before execution, recheck remote-before/no duplicate runs, readable
+monitoring, rates/usage and approve exactly one push/run with no retries. If the
+branch moved, reconcile and review a new guard rather than force-pushing.
