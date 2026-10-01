@@ -414,9 +414,28 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                     await c.execute(
                         "insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) values(1,'workload-contracts','recalculate_contract_rollups',0)"
                     )
+                else:
+                    # Same shipping empty-FLOW prerequisite as the financial PG fixture;
+                    # never invent a revision or bypass the projection's scope guard.
+                    from business_api.flow_projection_jobs import rebuild_flow_projection
+                    counts = await (await c.execute("select (select count(*) from source_transactions) as sources,"
+                        "(select count(*) from business_flow_projection_leaf_rows) as leaves")).fetchone()
+                    assert counts == {"sources": 0, "leaves": 0}, counts
+                    async with c.cursor() as cur:
+                        initial = await rebuild_flow_projection(cur, {
+                            "job_id": uuid.uuid4().hex, "job_type": "rebuild_split_rows"})
+                    assert initial.output_revision > 0
+                    assert (initial.detail_rows, initial.rollup_rows, initial.leaf_rows) == (0, 0, 0)
+                    initialization = {"method": "shipping rebuild_flow_projection on owned empty schema",
+                        "output_revision": initial.output_revision, "detail_rows": initial.detail_rows,
+                        "rollup_rows": initial.rollup_rows, "leaf_rows": initial.leaf_rows,
+                        "pristine_worker_only_bootstrap_qualified": False}
+            return initialization if remote else None
 
-        client.portal.call(seed)
+        initialization = client.portal.call(seed)
         if remote:
+            out["initialization"] = initialization
+            (ROOT / "empty-flow-initialization.json").write_text(json.dumps(initialization, indent=2))
             Path("/run/costflow/seed-ready").touch()
             client.portal.call(drain, "initial-bootstrap", (
                 "rebuild_vendor_resolution", "recalculate_supplier_rollups",

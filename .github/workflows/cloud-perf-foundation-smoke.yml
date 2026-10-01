@@ -117,7 +117,7 @@ jobs:
           names = ['stack.json', 'compose-resolved.json', 'image-environment-rejection.json', 'runtime-inspection.json', 'failure-inspection.json', 'container-environment.json', 'container-resources.jsonl', 'junit.xml', 'result-1000.json', 'owned-removal-list.json', 'api.log', 'worker.log', 'postgres.log', 'driver.log']
           pairs = [(p, 'setup/' + p.name) for p in logs.iterdir() if p.is_file() and not p.is_symlink()] if logs.exists() else []
           pairs += [(output / name, 'smoke/' + name) for name in names if (output / name).is_file() and not (output / name).is_symlink()]
-          driver_names = ['container-environment.json', 'compute-job-terminal.json', 'junit.xml', 'result-1000.json']
+          driver_names = ['container-environment.json', 'empty-flow-initialization.json', 'compute-job-terminal.json', 'junit.xml', 'result-1000.json']
           pairs += [(output / 'driver-output' / name, 'smoke/driver-output/' + name) for name in driver_names if (output / 'driver-output' / name).is_file() and not (output / 'driver-output' / name).is_symlink()]
           total = sum(p.stat().st_size for p, _ in pairs)
           if total > 32 << 20:

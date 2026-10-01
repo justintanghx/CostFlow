@@ -1,5 +1,15 @@
 # Existing-service cloud performance foundation — 2026-10-01
 
+Current follow-up finding: run36858035764 reached real locked services, PG15.8,
+resource guards and seed commit, but project bootstrap failed with
+`scope status flow identity is unavailable`; three other bootstrap types
+succeeded. No source/editor/snapshot success is claimed. The pristine worker-only
+bootstrap gap is retained. The local next fixture uses the existing shipping
+empty-FLOW initializer, as in `test_financial_ledger_desktop_postgres.py`, with
+positive real revision and zero-count assertions before releasing the real
+worker. This qualifies an explicitly initialized fixture only, not pristine
+installation. No product identity/availability guard is changed.
+
 ## Local diagnosis of the approved run's precreation failure
 
 Ordinary anonymous read-only Docker Registry requests recovered both exact pinned
