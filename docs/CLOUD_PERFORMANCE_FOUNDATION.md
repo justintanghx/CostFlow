@@ -1,5 +1,11 @@
 # Existing-service cloud performance foundation — 2026-10-01
 
+Latest terminal: [run36851948254](https://github.com/justintanghx/CostFlow/actions/runs/36851948254),
+attempt1, **failed before container creation**. Official pulls and locked build
+passed; an unknown image environment name was rejected. Runtime/service/workload
+qualification is still absent. Read the terminal section below before the earlier
+prepared-only handoff.
+
 This is the current foundation handoff. Prior CI/regression receipts remain evidence;
 full A/B/C is deferred until a stable candidate and new explicit approval. This work
 adds local orchestration, not a fourth/fifth CI authorization or release readiness.
@@ -255,3 +261,59 @@ unknown bindings/environment names and other fingerprint values still fail
 without printing values.26 guard contracts passed, including independent review.
 The current official Dockerfile proves this public metadata convention, not the
 still-unresolved Python3.13.7 image digest or runtime startup.
+
+## Approved one-shot Docker run terminal — 2026-10-01
+
+The user subsequently approved exactly the prepared push/run. Remote before was
+`c2ed68528498d944b0ec04c1b20ed26f04cb70d3`, executed source
+`22abdcded067e354db01070029c0a33a67707ca1`, entry/published development tip
+`ba5a5885c76d4f3eabc09463b0d7cf7f71671c30`. Main stayed
+`1178b2ccca247d526ae3dd564d209f341b588ab3`. Prepush all five prior branch runs were
+completed; after push exactly one new run/one Linux job/attempt1 was confirmed.
+Other workflow files remained byte-identical, so no Windows/full gate was triggered.
+
+Run36851948254: job103seconds (10:53:43–10:55:26UTC), run107seconds. Source/Python/
+disk preflight passed; both official pulls passed in8seconds; existing locked
+image built in74seconds and its build-time pip check passed. Runner recorded
+Docker28.0.4, Compose2.38.2, cgroupv2 memory/swap controls,2CPU/8,323,969,024bytes RAM,
+13,408,903,168bytes free disk. These are capability/setup observations, not actual
+runtime resource-limit proof.
+
+Actual build outputs:
+
+- Python base `python@sha256:adafcc17694d715c905b4c7bebd96907a1fd5cf183395f0ebc4d3428bd22d92d`.
+- Built development image `sha256:41245a96d665326e796132c80b9ef7c972993ec6b1931dc3e14d924bb12124dc`, size2,314,057,759bytes.
+- PG pull used the planned immutable15.8 digest; its actual imageID was not retained
+  and no server was started. Image archives were not published/retained.
+
+The smoke step failed at `checked_image_environment`, before state `starting`
+and before Composeup, with `Image embeds unexpected environment; do not expose
+it in artifacts`. The log/artifact did **not** retain the unknown name or which
+image rejected it; a public build-metadata field is plausible but remains an
+inference. Do not expand the allowlist based on that guess. Cleanup succeeded
+with an empty containers/networks/volumes removal list, and `stack.verified` stayed
+false. There is no JUnit, result-1000, runtime inspection, API health, telemetry,
+actual caps or running-service shutdown evidence. Expected workloadcases1,
+executed0; this is neither a pass nor a skipped-coverage substitute.
+
+Artifact11156162412 is22,786bytes including outer packaging; inner ZIP22,616bytes,
+ten manifest members/raw102,963bytes. All inner SHA256/size entries and the outer
+artifact digest verified independently. Retention expires2026-10-08 10:55:24UTC.
+Local evidence is `/workspace/costflow-container-ci-20261001/final-receipt.json`;
+readable logs/artifact contents are sibling files. No second push/retry/CI or
+registry-control bypass was performed.
+
+Observed103seconds implies two rounded standard Linux minutes: estimatedcompute
+$0.012. Artifact seven-day storage estimate≤$0.000001327 (no free allowance and
+28-day month). Prior estimate$0.940009418 plus this attempt and$0.50buffer gives
+approximately$1.452011 of the original$2 envelope. TimingAPI reports billable0
+and run107000ms; neither proves free usage or exact account quota. Actual bill,
+free-minute debit and remaining account quota remain unknown.
+
+Small safe repair completed **only locally, unpushed**: retain the exact same
+allowlist/rejection but report canonical sorted unknown names, a validated image
+ID and fixed development/Postgres family. Malformed/overlong names are represented
+by count, and values never appear.29 guard contracts passed, including credential
+sentinel/log-injection negatives; independent review passed. This improves a
+future diagnostic, not the failed run. Identify the exact pinned image's rejected
+metadata before changing policy; another paid execution needs new approval.

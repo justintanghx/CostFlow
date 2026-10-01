@@ -1,8 +1,9 @@
 # 云端开发交接 — 2026-10-01
 
 当前基础实施状态以 [隔离性能栈交接](CLOUD_PERFORMANCE_FOUNDATION.md) 和
-`.devcontainer/perf/foundation.json` 为准：新编排仅本地完成，容器启动/限额尚未实跑；
-保留此前候选与CI证据，完整A/B/C和付费执行未获本次授权。
+`.devcontainer/perf/foundation.json` 为准：编排已推送，获批run36851948254拉取/构建通过，
+但启动前镜像环境检查失败，容器路径尚未验证。仅本地诊断修复未推送；
+完整A/B/C及下一次付费执行仍需新的批准。
 
 ## 财务资格批次已完成（最新终态）
 

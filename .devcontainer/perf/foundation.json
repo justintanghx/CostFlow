@@ -20,12 +20,18 @@
     "editors": 4
   },
   "authentication": "synthetic test backend only; no GoTrue/JWT security qualification",
-  "verification_status": "configuration and guard tests verified; native PG17.11 small diagnostic verified; actual Docker startup/resource enforcement and 30k workload not executed",
+  "verification_status": "approved run36851948254: official pulls/locked build passed; unexpected image environment rejected before container creation; no Docker runtime/workload qualification",
   "release_qualified": false,
-  "authorization": "local foundation implementation only; no push, CI, paid resources, production or security changes",
+  "authorization": "one prepared push/Linux Docker smoke approved and consumed; no retry/next paid execution authorized",
   "ordinary_evidence_retention_days": 7,
   "retained_foundation_checkpoint": "730773aea05d975e23c8375117562f1f321ed5b8",
   "prepared_runner_source": "Immutable SOURCE_SHA and checkout ref in the guarded entry; actual HEAD/tree/content hash in per-run receipts",
-  "latest_official_pull_retry": "exact PG15.8 digest: unauthenticated Docker Hub pull rate limit; no layers/build/containers",
-  "python_base_digest": "unresolved; resolve once via ordinary official pull and record before build"
+  "latest_official_pull_retry": "local rate-limited; approved GitHub run official PG/Python pulls succeeded",
+  "python_base_digest": "python@sha256:adafcc17694d715c905b4c7bebd96907a1fd5cf183395f0ebc4d3428bd22d92d",
+  "built_image_id": "sha256:41245a96d665326e796132c80b9ef7c972993ec6b1931dc3e14d924bb12124dc",
+  "built_image_size_bytes": 2314057759,
+  "image_archive_retained": false,
+  "published_entry_commit": "ba5a5885c76d4f3eabc09463b0d7cf7f71671c30",
+  "executed_source_commit": "22abdcded067e354db01070029c0a33a67707ca1",
+  "qualification_run": "https://github.com/justintanghx/CostFlow/actions/runs/36851948254"
 }

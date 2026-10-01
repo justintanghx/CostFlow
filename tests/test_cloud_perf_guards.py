@@ -135,3 +135,25 @@ def test_image_cannot_embed_bindings_or_unreviewed_fingerprint(entry):
     from scripts.cloud_perf import checked_image_environment
     with pytest.raises(RuntimeError):
         checked_image_environment({"Config": {"Env": [entry]}})
+
+
+def test_image_rejection_reports_names_and_identity_without_values():
+    from scripts.cloud_perf import checked_image_environment
+    sentinel = "credential-value-must-never-appear"
+    image_id = "sha256:" + "a" * 64
+    with pytest.raises(RuntimeError) as caught:
+        checked_image_environment({"Id": image_id, "Config": {"Env": ["SERVICE_ROLE_KEY=" + sentinel, "BUSINESS_DB_DSN=" + sentinel]}})
+    message = str(caught.value)
+    assert image_id in message
+    assert '"unknown_names": ["BUSINESS_DB_DSN", "SERVICE_ROLE_KEY"]' in message
+    assert sentinel not in message
+
+
+@pytest.mark.parametrize("name", ["unsafe\nlog-injection", "A" * 65])
+def test_image_rejection_hides_malformed_or_overlong_names(name):
+    from scripts.cloud_perf import checked_image_environment
+    with pytest.raises(RuntimeError) as caught:
+        checked_image_environment({"Id": "untrusted-image-id\n", "Config": {"Env": [name + "=hidden-value"]}})
+    message = str(caught.value)
+    assert '"unknown_names": []' in message and '"unreported_name_count": 1' in message
+    assert name not in message and "hidden-value" not in message and "untrusted-image-id" not in message
