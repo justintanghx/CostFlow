@@ -4,7 +4,7 @@ ARG COSTFLOW_PYTHON_BASE=python:3.13.7-slim-bookworm
 FROM ${COSTFLOW_PYTHON_BASE}
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 QT_QPA_PLATFORM=offscreen
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git bash ca-certificates build-essential libegl1 libgl1 libglib2.0-0 libfontconfig1 libxkbcommon-x11-0 libxcb-cursor0 \
+    git bash ca-certificates build-essential libegl1 libgl1 libglib2.0-0 libfontconfig1 libdbus-1-3 libxkbcommon-x11-0 libxcb-cursor0 \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements/cloud-dev.lock /tmp/cloud-dev.lock
 COPY requirements/cloud-build.lock /tmp/cloud-build.lock
