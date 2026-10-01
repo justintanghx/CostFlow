@@ -46,6 +46,14 @@ def main() -> None:
     os.environ["BUSINESS_DB_DSN"] = dsn
     stop_path = path.parent / "stop"
     if args.service == "worker":
+        deadline = time.monotonic() + 180
+        while not (path.parent / "seed-ready").exists():
+            if stop_path.exists():
+                (path.parent / "worker-stopped").touch()
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Synthetic seed commit timed out")
+            time.sleep(0.25)
         def stop_worker():
             while not stop_path.exists():
                 time.sleep(0.25)

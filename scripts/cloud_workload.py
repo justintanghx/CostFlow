@@ -29,6 +29,11 @@ from tests.test_business_api_contracts import FakeSessionChecker, _settings
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 
 
+def remote_jobs_complete(statuses, required_types=()):
+    return (set(required_types) <= {r["job_type"] for r in statuses if r["status"] in ("succeeded", "done")}
+            and all(r["status"] in ("succeeded", "done", "cancelled") for r in statuses))
+
+
 @pytest.fixture
 def postgres_dsn(request):
     if os.environ.get("WORKLOAD_REMOTE_API"):
@@ -75,11 +80,25 @@ def postgres_dsn(request):
         if remote:
             directory = Path("/run/costflow")
             (directory / "stop").touch()
-            deadline = time.monotonic() + 75
-            while not all((directory / (service + "-stopped")).exists() for service in ("api", "worker")):
-                if time.monotonic() >= deadline:
-                    raise RuntimeError("Services did not stop before schema cleanup; retain stack for inspection")
-                time.sleep(0.25)
+            try:
+                deadline = time.monotonic() + 75
+                while not all((directory / (service + "-stopped")).exists() for service in ("api", "worker")):
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("Services did not stop before schema cleanup; retain stack for inspection")
+                    time.sleep(0.25)
+            finally:
+                # Before fixture.close drops the schema, retain failures even during seed.
+                # Every row belongs to this newly created synthetic-only schema.
+                try:
+                    from psycopg.rows import dict_row
+                    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+                        counts = conn.execute("select job_type,status,count(*) as n from business_compute_jobs group by job_type,status").fetchall()
+                        errors = conn.execute("select job_type,status,left(last_error,1000) as last_error from business_compute_jobs where status not in ('succeeded','done','cancelled') order by job_type,status limit 100").fetchall()
+                    (Path(os.environ["WORKLOAD_OUTPUT"]) / "compute-job-terminal.json").write_text(json.dumps(
+                        {"scope": "owned synthetic schema only", "counts": counts, "nonterminal_or_failed": errors,
+                         "error_rows_limit": 100}, default=str, indent=2))
+                except Exception as exc:
+                    print(json.dumps({"compute_diagnostic_capture": "unavailable", "error_type": type(exc).__name__}))
         fixture.close()
 
 
@@ -305,7 +324,7 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
         )
         return response
 
-    async def drain(label):
+    async def drain(label, required_types=()):
         token = phase.set(label)
         t = time.perf_counter()
         runs = []
@@ -315,10 +334,10 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                 while True:
                     async with repo._pool.connection() as c:
                         statuses = await (await c.execute(
-                            "select status,count(*) as n from business_compute_jobs group by status"
+                            "select job_type,status,count(*) as n from business_compute_jobs group by job_type,status"
                         )).fetchall()
                     assert not any(r["status"] == "failed" for r in statuses), statuses
-                    if all(r["status"] in ("succeeded", "done", "cancelled") for r in statuses):
+                    if remote_jobs_complete(statuses, required_types):
                         break
                     assert time.monotonic() < deadline, statuses
                     await asyncio.sleep(0.25)
@@ -391,11 +410,17 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                 await c.execute(
                     "insert into cloud_cost_code_dict(org_id,code,description,level) values('local','01-00-0000','General',1),('local','01-01-0010','Original',3)"
                 )
-                await c.execute(
-                    "insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) values(1,'workload-contracts','recalculate_contract_rollups',0)"
-                )
+                if not remote:
+                    await c.execute(
+                        "insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) values(1,'workload-contracts','recalculate_contract_rollups',0)"
+                    )
 
         client.portal.call(seed)
+        if remote:
+            Path("/run/costflow/seed-ready").touch()
+            client.portal.call(drain, "initial-bootstrap", (
+                "rebuild_vendor_resolution", "recalculate_supplier_rollups",
+                "recalculate_project_rollups", "recalculate_contract_rollups"))
         watch = threading.Thread(target=monitor)
         watch.start()
         rows = [

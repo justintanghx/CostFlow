@@ -344,7 +344,15 @@ def main() -> int:
                     raise RuntimeError("Evidence size bound exceeded; stop owned services")
                 terminal = next(c for c in current if c["Id"] == driver)["State"]
                 if terminal["Status"] == "running" and any(c["State"]["Status"] == "exited" for c in current if c["Id"] != driver):
-                    stopping = docker("exec", driver, "python", "-c", "from pathlib import Path; print(Path('/run/costflow/stop').exists())")
+                    try:
+                        stopping = docker("exec", driver, "python", "-c", "from pathlib import Path; print(Path('/run/costflow/stop').exists())")
+                    except subprocess.CalledProcessError:
+                        latest_driver = inspect("container", [driver])[0]["State"]
+                        if latest_driver["Status"] == "exited":
+                            if latest_driver["ExitCode"] != 0:
+                                raise RuntimeError("Synthetic workload failed; retain evidence and teardown owned resources") from None
+                            continue  # Next iteration enforces JUnit and clean service exits.
+                        raise
                     if stopping != "True":
                         raise RuntimeError("Service stopped before the driver's explicit shutdown boundary")
                 if terminal["Status"] == "exited":

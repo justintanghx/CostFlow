@@ -262,3 +262,27 @@ def test_output_handoff_refuses_symlink_and_existing_files(tmp_path):
         prepare_driver_output(other)
     assert other.stat().st_mode == before
     assert (other / "retained.txt").read_text() == "retained"
+
+
+def test_worker_seed_wait_honors_failure_shutdown(monkeypatch):
+    from scripts import cloud_perf_service as service
+    monkeypatch.setenv("COSTFLOW_SYNTHETIC_STACK", "1")
+    monkeypatch.setattr("sys.argv", ["cloud_perf_service", "worker"])
+    monkeypatch.setattr(service.Path, "exists", lambda path: path.name in {"schema-dsn", "stop"})
+    monkeypatch.setattr(service, "checked_dsn", lambda path: "synthetic-unused-binding")
+    touched = []
+    monkeypatch.setattr(service.Path, "touch", lambda path: touched.append(str(path)))
+    service.main()
+    assert touched == ["/run/costflow/worker-stopped"]
+
+
+def test_bootstrap_requires_all_expected_real_jobs_without_failed_jobs():
+    from scripts.cloud_workload import remote_jobs_complete
+    required = ("rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups", "recalculate_contract_rollups")
+    assert not remote_jobs_complete([], required)
+    rows = [{"job_type": name, "status": "succeeded"} for name in required]
+    assert not remote_jobs_complete(rows[:-1], required)
+    assert remote_jobs_complete(rows, required)
+    for status in ("queued", "running", "failed", "cancelled"):
+        rows[-1]["status"] = status
+        assert not remote_jobs_complete(rows, required)
