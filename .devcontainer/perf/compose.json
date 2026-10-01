@@ -1,0 +1,224 @@
+{
+  "services": {
+    "postgres": {
+      "image": "${COSTFLOW_PERF_POSTGRES_IMAGE:?Use a reviewed postgres 15.8 image digest}",
+      "command": [
+        "postgres",
+        "-c",
+        "listen_addresses=127.0.0.1",
+        "-c",
+        "shared_buffers=256MB",
+        "-c",
+        "max_connections=40"
+      ],
+      "restart": "no",
+      "cpus": 1.5,
+      "mem_limit": "1536m",
+      "memswap_limit": "1536m",
+      "pids_limit": 128,
+      "environment": {
+        "POSTGRES_DB": "costflow_shadow",
+        "POSTGRES_HOST_AUTH_METHOD": "trust"
+      },
+      "volumes": [
+        "database:/var/lib/postgresql/data",
+        "${COSTFLOW_PERF_SOURCE:?}/.devcontainer/init-test-db.sql:/docker-entrypoint-initdb.d/roles.sql:ro"
+      ],
+      "networks": [
+        "isolated"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "pg_isready",
+          "-h",
+          "127.0.0.1",
+          "-U",
+          "postgres",
+          "-d",
+          "costflow_shadow"
+        ],
+        "interval": "2s",
+        "timeout": "2s",
+        "retries": 30
+      },
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "labels": {
+        "org.costflow.synthetic": "1"
+      },
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "2m",
+          "max-file": "1"
+        }
+      }
+    },
+    "api": {
+      "image": "${COSTFLOW_PERF_IMAGE:?Use an already built locked development image}",
+      "working_dir": "/workspace/CostFlow",
+      "network_mode": "service:postgres",
+      "restart": "no",
+      "volumes": [
+        "${COSTFLOW_PERF_SOURCE:?}:/workspace/CostFlow:ro",
+        "runtime:/run/costflow"
+      ],
+      "environment": {
+        "COSTFLOW_SYNTHETIC_STACK": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "BUSINESS_PROJECT_PUBLICATION_MODE": "deferred_v1",
+        "QT_QPA_PLATFORM": "offscreen"
+      },
+      "pids_limit": 128,
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "cap_drop": [
+        "ALL"
+      ],
+      "cpus": 1,
+      "mem_limit": "768m",
+      "memswap_limit": "768m",
+      "depends_on": {
+        "postgres": {
+          "condition": "service_healthy"
+        }
+      },
+      "command": [
+        "python",
+        "-m",
+        "scripts.cloud_perf_service",
+        "api"
+      ],
+      "labels": {
+        "org.costflow.synthetic": "1"
+      },
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "2m",
+          "max-file": "1"
+        }
+      }
+    },
+    "worker": {
+      "image": "${COSTFLOW_PERF_IMAGE:?Use an already built locked development image}",
+      "working_dir": "/workspace/CostFlow",
+      "network_mode": "service:postgres",
+      "restart": "no",
+      "volumes": [
+        "${COSTFLOW_PERF_SOURCE:?}:/workspace/CostFlow:ro",
+        "runtime:/run/costflow"
+      ],
+      "environment": {
+        "COSTFLOW_SYNTHETIC_STACK": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "BUSINESS_PROJECT_PUBLICATION_MODE": "deferred_v1",
+        "QT_QPA_PLATFORM": "offscreen"
+      },
+      "pids_limit": 128,
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "cap_drop": [
+        "ALL"
+      ],
+      "cpus": 0.75,
+      "mem_limit": "768m",
+      "memswap_limit": "768m",
+      "depends_on": {
+        "postgres": {
+          "condition": "service_healthy"
+        }
+      },
+      "command": [
+        "python",
+        "-m",
+        "scripts.cloud_perf_service",
+        "worker"
+      ],
+      "labels": {
+        "org.costflow.synthetic": "1"
+      },
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "2m",
+          "max-file": "1"
+        }
+      }
+    },
+    "driver": {
+      "image": "${COSTFLOW_PERF_IMAGE:?Use an already built locked development image}",
+      "working_dir": "/workspace/CostFlow",
+      "network_mode": "service:postgres",
+      "restart": "no",
+      "volumes": [
+        "${COSTFLOW_PERF_SOURCE:?}:/workspace/CostFlow:ro",
+        "runtime:/run/costflow",
+        "${COSTFLOW_PERF_OUTPUT:?}:/output"
+      ],
+      "environment": {
+        "COSTFLOW_SYNTHETIC_STACK": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "BUSINESS_PROJECT_PUBLICATION_MODE": "deferred_v1",
+        "QT_QPA_PLATFORM": "offscreen",
+        "COSTFLOW_TEST_POSTGRES_DSN": "postgresql://costflow_business@127.0.0.1:5432/costflow_shadow",
+        "COSTFLOW_TEST_POSTGRES_ADMIN_DSN": "postgresql://postgres@127.0.0.1:5432/costflow_shadow",
+        "WORKLOAD_REMOTE_API": "http://127.0.0.1:8080",
+        "WORKLOAD_SCHEMA_FILE": "/run/costflow/schema-dsn",
+        "WORKLOAD_OUTPUT": "/output",
+        "WORKLOAD_ROWS": "${COSTFLOW_PERF_ROWS:-30000}"
+      },
+      "pids_limit": 128,
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "cap_drop": [
+        "ALL"
+      ],
+      "cpus": 0.25,
+      "mem_limit": "512m",
+      "memswap_limit": "512m",
+      "depends_on": {
+        "postgres": {
+          "condition": "service_healthy"
+        }
+      },
+      "command": [
+        "python",
+        "-m",
+        "pytest",
+        "scripts/cloud_workload.py",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "--override-ini",
+        "addopts=",
+        "--junitxml=/output/junit.xml"
+      ],
+      "user": "0:0",
+      "labels": {
+        "org.costflow.synthetic": "1"
+      },
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "2m",
+          "max-file": "1"
+        }
+      }
+    }
+  },
+  "networks": {
+    "isolated": {
+      "internal": true
+    }
+  },
+  "volumes": {
+    "database": {},
+    "runtime": {}
+  }
+}

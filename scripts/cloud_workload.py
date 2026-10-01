@@ -8,6 +8,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
 
@@ -23,14 +24,63 @@ from business_api.postgres_repository import PostgresBusinessRepository
 from costflow.services.source_delta import build_source_inventory
 from costflow.services.source_delta_wire import encode_compressed_source_delta
 from scripts.cloud_dev import check_test_database
+from scripts.release_226_tail import RELEASE_VERSION
 from tests.test_business_api_contracts import FakeSessionChecker, _settings
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 
 
 @pytest.fixture
 def postgres_dsn(request):
+    if os.environ.get("WORKLOAD_REMOTE_API"):
+        gate = Path("/run/costflow/resources-verified")
+        deadline = time.monotonic() + 180
+        while not gate.exists():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Runtime resource inspection did not authorize synthetic writes")
+            time.sleep(0.25)
     check_test_database()
-    yield from _postgres_dsn.__wrapped__(request)
+    migration = os.environ.get("WORKLOAD_MIGRATION", "086" if os.environ.get("WORKLOAD_REMOTE_API") else "077")
+    if migration not in {"077", "086"}:
+        raise RuntimeError("Unsupported synthetic migration ceiling")
+    if migration == "086":
+        request.param = "086_production_occ"
+    fixture = _postgres_dsn.__wrapped__(request)
+    dsn = next(fixture)
+    remote = os.environ.get("WORKLOAD_REMOTE_API")
+    try:
+        if remote:
+            if remote != "http://127.0.0.1:8080" or os.environ.get("COSTFLOW_SYNTHETIC_STACK") != "1":
+                raise RuntimeError("Only the isolated loopback synthetic API is supported")
+            if os.environ.get("FIXED_ARRIVAL") == "1" or os.environ.get("FAIR_RECOVER") == "1":
+                raise RuntimeError("In-process scheduling/recovery controls do not apply to remote services")
+            schema_file = Path(os.environ["WORKLOAD_SCHEMA_FILE"])
+            if str(schema_file) != "/run/costflow/schema-dsn":
+                raise RuntimeError("Unexpected shared synthetic runtime path")
+            schema_file.parent.chmod(0o777)  # Empty owned runtime volume; contains synthetic bindings only.
+            schema_file.write_text(dsn)
+            import httpx
+            deadline = time.monotonic() + 180
+            while True:
+                try:
+                    with httpx.Client(trust_env=False, timeout=2) as client:
+                        if client.get(remote + "/ready").status_code == 200:
+                            break
+                except httpx.HTTPError:
+                    pass
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Synthetic API readiness timed out")
+                time.sleep(0.25)
+        yield dsn
+    finally:
+        if remote:
+            directory = Path("/run/costflow")
+            (directory / "stop").touch()
+            deadline = time.monotonic() + 75
+            while not all((directory / (service + "-stopped")).exists() for service in ("api", "worker")):
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Services did not stop before schema cleanup; retain stack for inspection")
+                time.sleep(0.25)
+        fixture.close()
 
 
 ROOT = Path(os.environ.get("WORKLOAD_OUTPUT", "."))
@@ -44,9 +94,12 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
         "Use scripts/cloud_dev.py workload with a new output directory"
     )
     n = int(os.environ.get("WORKLOAD_ROWS", "1000"))
+    assert n >= 4 and n % 2 == 0, "Need an even source count >=4 for exact 1.5x leaf accounting"
+    remote = os.environ.get("WORKLOAD_REMOTE_API")
     changes = [min(100, n), min(1000, n)]
     tag = str(n)
     out = {
+        "migration_ceiling": os.environ.get("WORKLOAD_MIGRATION", "086" if remote else "077"),
         "source_rows": n,
         "target_leaf_rows": n * 3 // 2,
         "changes": changes,
@@ -64,6 +117,11 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
 
     repo = PostgresBusinessRepository(postgres_dsn)
     fixed = os.environ.get("FIXED_ARRIVAL") == "1"
+    out["execution_boundary"] = (
+        "separate real API/worker/PG containers; synthetic authentication; network observers, no GUI"
+        if remote else "in-process TestClient API/direct worker drain; no service quota or GUI proof"
+    )
+    out["sql_trace_boundary"] = "driver queries only" if remote else "in-process API and driver"
     out["fixed_arrival"] = fixed
     out["admission_order"] = []
     out["commits"] = []
@@ -187,7 +245,7 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
             phase.reset(token)
 
     stop = threading.Event()
-    out["memory_scope"] = "Python client/API process tree only; PostgreSQL/host memory excluded"
+    out["memory_scope"] = ("driver process only; separate container resources recorded by cloud_perf" if remote else "Python client/API process tree only; PostgreSQL/host memory excluded")
 
     def monitor():
         with psycopg.connect(postgres_dsn, autocommit=True) as c:
@@ -220,7 +278,7 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
     def request(client, label, path, body, user="source", key=None):
         h = {
             "Authorization": "Bearer " + user,
-            "X-CostFlow-Client-Version": "2.4.6",
+            "X-CostFlow-Client-Version": RELEASE_VERSION,
             "X-CostFlow-Actor-Session-Id": user,
             "X-Diag-Phase": label,
             "Content-Type": "application/json",
@@ -252,6 +310,19 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
         t = time.perf_counter()
         runs = []
         try:
+            if remote:
+                deadline = time.monotonic() + 1200
+                while True:
+                    async with repo._pool.connection() as c:
+                        statuses = await (await c.execute(
+                            "select status,count(*) as n from business_compute_jobs group by status"
+                        )).fetchall()
+                    assert not any(r["status"] == "failed" for r in statuses), statuses
+                    if all(r["status"] in ("succeeded", "done", "cancelled") for r in statuses):
+                        break
+                    assert time.monotonic() < deadline, statuses
+                    await asyncio.sleep(0.25)
+                return
             for _ in range(120):
                 from business_api.models import ComputeJobRunResponse
 
@@ -297,7 +368,20 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
             )
             phase.reset(token)
 
-    with TestClient(app) as client:
+    @contextmanager
+    def workload_client():
+        with TestClient(app) as local:
+            if not remote:
+                yield local
+                return
+            import httpx
+            with httpx.Client(base_url=remote, trust_env=False, timeout=180) as network:
+                # Local portal owns only the driver's diagnostic repository/event loop.
+                # Every HTTP request and observer snapshot uses the separate real API.
+                network.portal = local.portal
+                yield network
+
+    with workload_client() as client:
 
         async def seed():
             async with repo._pool.connection() as c:
@@ -595,7 +679,7 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
             snapshots = []
             for observer in ["observer-a", "observer-b"]:
                 adapter = HttpxCloudRuntimeAdapter(
-                    base_url="http://testserver",
+                    base_url=remote or "http://testserver",
                     token_provider=lambda: observer,  # noqa: B023 - all users joined before next round
                     session_id_provider=lambda: observer,  # noqa: B023 - all users joined before next round
                     session_registrar=lambda: SessionReady(observer, observer, True),  # noqa: B023 - all users joined before next round  # noqa: B023 - all users joined before next round

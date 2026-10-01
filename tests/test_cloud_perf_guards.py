@@ -1,0 +1,124 @@
+"""Fail-closed container isolation checks, without a Docker daemon or images."""
+from __future__ import annotations
+
+import copy
+
+import pytest
+
+from scripts.cloud_perf import LABEL, LIMITS, ROOT, validate_runtime
+from scripts.cloud_perf_service import checked_dsn
+
+
+def stack():
+    state = {"project": "costflow-perf-012345abcdef", "output": "/tmp/owned-costflow-output"}
+    containers = []
+    for service, (cpu, memory) in LIMITS.items():
+        mounts = [{"Type": "volume", "Destination": "/var/lib/postgresql/data" if service == "postgres" else "/run/costflow", "Name": state["project"] + "_database"}]
+        if service == "postgres":
+            mounts.append({"Type": "bind", "Destination": "/docker-entrypoint-initdb.d/roles.sql", "Source": str(ROOT / ".devcontainer/init-test-db.sql"), "RW": False})
+        else:
+            mounts.append({"Type": "bind", "Destination": "/workspace/CostFlow", "Source": str(ROOT), "RW": False})
+        if service == "driver":
+            mounts.append({"Type": "bind", "Destination": "/output", "Source": state["output"], "RW": True})
+        containers.append({"Id": service + "-id", "Config": {"Labels": {LABEL: state["project"], "com.docker.compose.service": service, "org.costflow.synthetic": "1"}},
+                           "State": {"Status": "running", "OOMKilled": False}, "RestartCount": 0, "Mounts": mounts,
+                           "HostConfig": {"NanoCpus": cpu, "Memory": memory, "MemorySwap": memory, "PidsLimit": 128,
+                                          "NetworkMode": state["project"] + "_isolated" if service == "postgres" else "container:postgres-id",
+                                          "RestartPolicy": {"Name": "no"}, "SecurityOpt": ["no-new-privileges:true"],
+                                          "LogConfig": {"Type": "json-file", "Config": {"max-size": "2m", "max-file": "1"}}}})
+    networks = [{"Internal": True, "Labels": {LABEL: state["project"]}}]
+    return state, containers, networks
+
+
+def test_owned_caps_and_loopback_namespace_accepted():
+    validate_runtime(*stack())
+    assert sum(cpu for cpu, _ in LIMITS.values()) <= 4e9
+    assert sum(memory for _, memory in LIMITS.values()) <= 4 << 30
+
+
+@pytest.mark.parametrize("change", [
+    lambda c: c[1]["HostConfig"].update(MemorySwap=-1),
+    lambda c: c[1]["HostConfig"].update(NanoCpus=0),
+    lambda c: c[1]["HostConfig"].update(PortBindings={"8080/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8080"}]}),
+    lambda c: c[1]["HostConfig"].update(NetworkMode="host"),
+    lambda c: c[1]["HostConfig"].update(Privileged=True),
+    lambda c: c[1]["Mounts"][1].update(RW=True),
+    lambda c: c[1]["Mounts"].append({"Type": "bind", "Source": "/var/run/docker.sock", "Destination": "/var/run/docker.sock", "RW": True}),
+    lambda c: c[1]["Config"]["Labels"].update({LABEL: "another-project"}),
+    lambda c: c[1]["State"].update(OOMKilled=True),
+    lambda c: c[1]["State"].update(Status="exited", ExitCode=1),
+])
+def test_unsafe_runtime_rejected(change):
+    state, containers, networks = stack()
+    containers = copy.deepcopy(containers)
+    change(containers)
+    with pytest.raises(RuntimeError):
+        validate_runtime(state, containers, networks)
+
+
+@pytest.mark.parametrize("dsn", [
+    "postgresql://costflow_business@public.example:5432/costflow_shadow",
+    "postgresql://postgres@127.0.0.1:5432/costflow_shadow",
+    "host=127.0.0.1 port=5432 user=costflow_business dbname=production",
+    "host=127.0.0.1 port=5432 user=costflow_business dbname=costflow_shadow password=secret options='-c search_path=public'",
+])
+def test_service_rejects_external_privileged_or_unscoped_binding(tmp_path, dsn):
+    path = tmp_path / "schema-dsn"
+    path.write_text(dsn)
+    with pytest.raises(RuntimeError):
+        checked_dsn(path)
+
+
+def test_service_accepts_only_scoped_synthetic_binding(tmp_path):
+    path = tmp_path / "schema-dsn"
+    dsn = "host=127.0.0.1 port=5432 user=costflow_business dbname=costflow_shadow options='-c search_path=costflow_lane_a_" + "a" * 32 + "'"
+    path.write_text(dsn)
+    assert checked_dsn(path) == dsn
+
+
+def configured_stack():
+    from scripts.cloud_perf import validate_configuration
+    state = {"project": "costflow-perf-012345abcdef", "output": "/tmp/owned-costflow-output"}
+    config = {
+        "networks": {"isolated": {"name": state["project"] + "_isolated", "ipam": {}, "internal": True}},
+        "volumes": {name: {"name": state["project"] + "_" + name} for name in ("database", "runtime")},
+        "services": {name: {"cpus": cpu / 1e9, "mem_limit": memory, "memswap_limit": memory, "pids_limit": 128,
+                            "restart": "no", "volumes": []} for name, (cpu, memory) in LIMITS.items()},
+    }
+    config["services"]["driver"]["environment"] = {"WORKLOAD_OUTPUT": "/output"}
+    config["services"]["driver"]["volumes"] = [{"type": "bind", "source": state["output"], "target": "/output"}]
+    validate_configuration(config, state)
+    return config, state
+
+
+@pytest.mark.parametrize("change", [
+    lambda c: c["volumes"]["database"].update(external=True),
+    lambda c: c["volumes"]["database"].update(name="production-data"),
+    lambda c: c["networks"]["isolated"].update(external=True),
+    lambda c: c["networks"]["isolated"].update(name="production-network"),
+    lambda c: c["services"]["driver"]["volumes"][0].update(source="/production"),
+])
+def test_unsafe_configuration_rejected_before_creation(change):
+    from scripts.cloud_perf import validate_configuration
+    config, state = configured_stack()
+    change(config)
+    with pytest.raises(RuntimeError):
+        validate_configuration(config, state)
+
+
+def test_remote_docker_context_rejected(monkeypatch):
+    from scripts.cloud_perf import require_local_daemon
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    monkeypatch.setattr("scripts.cloud_perf.subprocess.check_output", lambda *a, **k: '"tcp://remote:2375"')
+    with pytest.raises(RuntimeError):
+        require_local_daemon()
+
+
+def test_context_cannot_override_explicit_local_socket(monkeypatch):
+    from scripts.cloud_perf import docker
+    monkeypatch.setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+    monkeypatch.setenv("DOCKER_CONTEXT", "remote-context")
+    calls = []
+    monkeypatch.setattr("scripts.cloud_perf.subprocess.check_output", lambda args, **kwargs: calls.append(args) or "ok")
+    assert docker("info") == "ok"
+    assert calls == [["docker", "--host", "unix:///var/run/docker.sock", "info"]]

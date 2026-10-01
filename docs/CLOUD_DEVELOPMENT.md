@@ -1,5 +1,9 @@
 # GitHub 优先、仅云端执行的开发基础
 
+当前基础实施状态以 [隔离性能栈交接](CLOUD_PERFORMANCE_FOUNDATION.md) 和
+`.devcontainer/perf/foundation.json` 为准：新编排仅本地完成，容器启动/限额尚未实跑；
+保留此前候选与CI证据，完整A/B/C和付费执行未获本次授权。
+
 状态：2026-10-01，首次定向CI的Linux通过、Windows锁文件校验失败；最小换行修复后，
 第二次Windows-only CI的18项契约（含真实DPAPI）及308项冒烟通过。
 之后财务定向批次Windows19项、Linux PG15.8 33项均通过；详见交接最新终态。
