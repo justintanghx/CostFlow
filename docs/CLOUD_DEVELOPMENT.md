@@ -2,7 +2,8 @@
 
 状态：2026-10-01，首次定向CI的Linux通过、Windows锁文件校验失败；最小换行修复后，
 第二次Windows-only CI的18项契约（含真实DPAPI）及308项冒烟通过。
-终态说明仅本地补记，未再推送；未创建staging或部署，完整产品gate仍未取得通过资格。
+之后财务定向批次Windows19项、Linux PG15.8 33项均通过；详见交接最新终态。
+未创建staging或部署，完整产品gate仍未取得通过资格。
 先读 [当前交接与非绿门禁](CLOUD_DEVELOPMENT_HANDOFF.md) 和 `AGENTS.md`。
 本方案不依赖开发者个人电脑、某个 AI 的历史对话或专属工作目录。
 

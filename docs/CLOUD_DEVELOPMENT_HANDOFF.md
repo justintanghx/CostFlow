@@ -1,5 +1,26 @@
 # 云端开发交接 — 2026-10-01
 
+## 财务资格批次已完成（最新终态）
+
+[run36822848577](https://github.com/justintanghx/CostFlow/actions/runs/36822848577)
+于2026-10-01 06:10:50 UTC成功结束，attempt1，无重试。
+入口 `d17975ab001941c44d74b396b7321fbea5768c30`，固定测试
+`0e98b7eb99d8018d4f28f4f36b189c93c51da8e9`，两个job读回干净checkout。
+Windows2025/原生PG17.11：19 passed，pytest236.15秒，job395秒；
+Linux/固定digest PG15.8：33 passed，pytest73.56秒，job160秒。
+两者严格匹配固定nodeid集合，无失败/错误/跳过。原五项财务入口及40k参数均完成，
+不再停在Linux DPAPI前置阻断；这是hosted Windows offscreen资格，不是现场GUI验收。
+Windows临时PG正常停止，Linux容器清理成功，没有后台自有测试。
+
+Windows8条警告为5项record_property/xunit2格式提示及3项依赖弃用；Linux1项依赖弃用。
+不隐藏警告、不修改财务断言，没有新增产品修复或复测。两份报告共5672字节，保留7天。
+API billable.total_ms仍返回0，账单金额未知。按任务分钟向上取整、本批计算费估算
+$0.088（Windows7分钟、Linux3分钟），三批累计$0.162；五份报告共23149字节，
+七天存储估算低于$0.000002。另留$0.50税费/计量缓冲，未把缓冲当实收税额。
+本地回执 `/workspace/costflow-financial-ci-20261001/final-receipt.json`。
+完整A/B/C、Docker恢复、安装升级、真实交互GUI、4GB整机与生产现场仍未取得完整资格。
+本批已结束，不自动扩大付费运行；以下保留准备/批准前历史。
+
 财务资格批次已获用户批准：固定测试本地准备提交
 `0e98b7eb99d8018d4f28f4f36b189c93c51da8e9`，Windows19项/45分钟、Linux PG15.8 33项/30分钟。
 只在原累计$2内处理本批必要修复与复测；每次触发前重新核算最坏累计费用，
