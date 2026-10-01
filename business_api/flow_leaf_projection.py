@@ -90,6 +90,7 @@ class FlowLeafProjectionRow:
     is_user_modified: bool
     source_batch_id: str
     output_revision: int
+    amount_user_modified: bool | None = None  # transient input provenance, not a SQL column
 
 
 @dataclass(frozen=True)
@@ -120,6 +121,7 @@ _PACKED_MANUAL_ROW_FIELDS = (
     "warning_flags",
     "is_user_modified",
     "is_deleted",
+    "leaf_overrides_json",
 )
 PackedManualProjectionRow = tuple[Any, ...]
 
@@ -2131,6 +2133,8 @@ def _manual_projection_rows(
     manual_rows: list[dict[str, Any]] | tuple[PackedManualProjectionRow, ...],
     output_revision: int,
 ) -> list[FlowLeafProjectionRow]:
+    from .split_edit_inputs import amount_override_mode
+
     retained_rows = [_unpack_manual_projection_row(packed) for packed in manual_rows]
     unpacked_rows = [row for row in retained_rows if not _int(row.get("is_deleted"))]
     # Deleting the last child leaves an empty group, not a resurrected expense.
@@ -2163,6 +2167,7 @@ def _manual_projection_rows(
             split_basis=_text(row.get("split_basis")),
             warning_flags=_warning_flags(row.get("warning_flags")),
             is_user_modified=bool(_int(row.get("is_user_modified"))),
+            amount_user_modified=amount_override_mode(row),
             source_batch_id=_text(source.get("source_batch_id")),
             output_revision=output_revision,
         )
@@ -2196,10 +2201,9 @@ def project_manual_leaf_update(current: FlowLeafProjectionRow, manual: FlowLeafP
 
 
 def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProjectionRow) -> FlowLeafProjectionRow:
-    # ``is_user_modified`` is deliberately row-scoped because it also
-    # protects user-entered topology and split amounts.  It is not
-    # recognition provenance: editing only an amount must still allow a
-    # later project/cost master refresh to update automatic recognition.
+    # The row flag still protects topology. New inputs carry separate amount
+    # provenance; unknown historical inputs retain the conservative row rule.
+    # Neither flag substitutes for project/cost recognition provenance.
     project_is_manual = manual.recognized_project_state in {
         "user",
         "manual_override",
@@ -2207,7 +2211,8 @@ def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProject
     cost_code_is_manual = manual.recognized_cost_code_state == "user"
     return replace(
         manual,
-        split_amount=manual.split_amount if manual.is_user_modified else automatic.split_amount,
+        split_amount=(manual.split_amount if (manual.is_user_modified if manual.amount_user_modified is None
+                                              else manual.amount_user_modified) else automatic.split_amount),
         recognized_project_id=(
             manual.recognized_project_id
             if project_is_manual

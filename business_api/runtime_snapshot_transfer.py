@@ -196,7 +196,10 @@ def _preencode_json(values, *, max_bytes, canonical):
 
 def encode_published_payload(payload, *, shared_subtrees=None):
     """C-encode bounded subtrees without retaining another full JSON string."""
-    return _encode_payload(payload, shared_subtrees=shared_subtrees, canonical=False)[0]
+    # Like bundle frames, ordinary nested rows can be encoded as one bounded
+    # fact. The 64 KiB subtree cap and total transfer limits still apply.
+    nodes = 4096 if payload.get("view_key") == "flow" else 256
+    return _encode_payload(payload, shared_subtrees=shared_subtrees, canonical=False, max_nodes=nodes)[0]
 
 
 def encode_project_facts(payload, *, shared_subtrees=None, include_size=False):
@@ -207,14 +210,14 @@ def encode_project_facts(payload, *, shared_subtrees=None, include_size=False):
     return result if include_size else result[:2]
 
 
-def _encode_payload(payload, *, shared_subtrees, canonical):
+def _encode_payload(payload, *, shared_subtrees, canonical, max_nodes=256):
     target = io.BytesIO()
     pending = bytearray()
     total = 0
     digest = hashlib.sha256() if canonical else None
     with gzip.GzipFile(fileobj=target, mode="wb", compresslevel=1, mtime=0) as stream:
         for data in _bounded_json_parts({key: value for key, value in payload.items() if key != "preferences"},
-                                        set(), shared_subtrees, canonical=canonical):
+                                        set(), shared_subtrees, canonical=canonical, max_nodes=max_nodes):
             total += len(data)
             if total > MAX_JSON_BYTES:
                 raise ReadModelUnavailable("project desktop JSON exceeds its bounded byte capacity")

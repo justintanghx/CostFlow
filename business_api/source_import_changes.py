@@ -60,7 +60,12 @@ async def compare_source_inventory(cur, body, *, org_id):
     if body.source_key in {"speed_lark", "payment_lark"} and matched:
         # Even unchanged content must reconcile a legacy alias/cross-source
         # collision. Keep ordinary unique parents on the hash-only path.
-        await cur.execute("""with numbered as (
+        # Count all active physical records per normalized number before filtering.
+        # A self-join can repeat scans/aggregation quadratically on stale stats.
+        if len(matched) == 1:
+            # Preserve the original single-match plan; full window counting costs
+            # more for one match in a large organization. Both return the same set.
+            await cur.execute("""with numbered as (
             select record_key,lower(btrim(request_no)) as number from source_transactions
             where org_id=%s and source_key=%s and record_key=any(%s::text[])
               and coalesce(is_deleted,0)=0 and lower(btrim(request_no)) not in ('','0','0.0','none','null','nan')
@@ -70,7 +75,17 @@ async def compare_source_inventory(cur, body, *, org_id):
               and lower(btrim(request_no)) in (select number from numbered)
             group by lower(btrim(request_no)) having count(*)>1
         ) select numbered.record_key from numbered join duplicated using(number)""",
-            (org_id, body.source_key, list(matched), org_id, ["speed_lark", "payment_lark"]))
+                (org_id, body.source_key, list(matched), org_id, ["speed_lark", "payment_lark"]))
+        else:
+            await cur.execute("""with counted as materialized (
+                select source_key,record_key,lower(btrim(request_no)) as number,
+                    count(*) over(partition by lower(btrim(request_no))) as parent_count
+                from source_transactions
+                where org_id=%s and source_key=any(%s::text[]) and coalesce(is_deleted,0)=0
+            ) select record_key from counted
+              where source_key=%s and record_key=any(%s::text[]) and parent_count>1
+                and number not in ('','0','0.0','none','null','nan')""",
+                (org_id, ["speed_lark", "payment_lark"], body.source_key, list(matched)))
         matched.difference_update(row["record_key"] for row in await cur.fetchall())
     removed = sorted(set(current_rows) - incoming.keys()) if body.import_mode == "snapshot" else []
     identity = {"protocol": body.protocol, "org_id": org_id, "source_key": body.source_key,
@@ -83,9 +98,12 @@ async def compare_source_inventory(cur, body, *, org_id):
 
 async def persist_source_content_fingerprints(cur, *, source_key, record_keys):
     for offset in range(0, len(record_keys), 512):
+        # Generic prepared plans can repeatedly scan a newly imported source
+        # with linear array membership checks. Keep this read unprepared;
+        # do not change connection-wide planning or transactional semantics.
         await cur.execute(f"select {', '.join(FLOW_TRANSACTION_COLUMNS)},xmin::text as source_xmin "
             "from source_transactions where source_key=%s and record_key=any(%s::text[]) "
-            "and coalesce(is_deleted,0)=0", (source_key, record_keys[offset:offset + 512]))
+            "and coalesce(is_deleted,0)=0", (source_key, record_keys[offset:offset + 512]), prepare=False)
         rows = await cur.fetchall()
         if rows:
             await cur.execute("""insert into business_source_content_fingerprints

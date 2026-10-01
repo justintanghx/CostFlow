@@ -83,6 +83,7 @@ def test_server_rejected_access_token_renews_once_before_session_loss(
 
     cloud._client = SimpleNamespace(auth=Auth())
     original_client = httpx.Client
+    original_async_client = httpx.AsyncClient
 
     def respond(request):
         requests.append(request)
@@ -101,6 +102,9 @@ def test_server_rejected_access_token_renews_once_before_session_loss(
         return httpx.Response(200, json={"active": True, "user_id": "user"})
 
     monkeypatch.setattr(httpx, "Client", lambda **kwargs: original_client(
+        transport=httpx.MockTransport(respond), **kwargs,
+    ))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original_async_client(
         transport=httpx.MockTransport(respond), **kwargs,
     ))
 
@@ -403,6 +407,8 @@ def test_temporary_session_failure_never_reaches_forced_close_dialog(
             return httpx.Response(status, json={"code": "session_unknown"} if status == 401 else {"payload": []})
 
         runtime._adapter._client = httpx.Client(transport=httpx.MockTransport(respond))
+        runtime._adapter._snapshot_client_factory = lambda: httpx.AsyncClient(
+            transport=httpx.MockTransport(respond))
         def request():
             return runtime._adapter._request("GET", "/read-models/projects")
     else:
@@ -466,6 +472,8 @@ def test_rejected_session_still_reaches_forced_close_dialog(
         runtime._adapter._client = httpx.Client(transport=httpx.MockTransport(
             lambda request: httpx.Response(401, json={"code": "session_unknown"}),
         ))
+        runtime._adapter._snapshot_client_factory = lambda: httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda request: httpx.Response(401, json={"code": "session_unknown"})))
         def request():
             return runtime._adapter._request("GET", "/read-models/projects")
     else:

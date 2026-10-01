@@ -369,15 +369,25 @@ class PostgresReadModelProvider:
                    if candidate_states is not None else self._fetchall(
             f"""with records as materialized (
               {records_sql}
+            ), record_batches as materialized (
+              -- Bound each GIN overlap search; unioning the matching job IDs
+              -- preserves pair identity and all latest/failed/coalesced checks.
+              select array_agg(token) as tokens from (
+                select jsonb_build_array(selected.source_key,selected.record_key)::text as token,
+                  (row_number() over ()-1)/128 as batch
+                from (select distinct source_key,record_key from records) selected
+              ) numbered group by batch
             ), scoped_job_ids as materialized (
-              select job_id from business_compute_jobs
-              where job_type in ('fingerprint_source_rows','rebuild_split_rows',
-                'rebuild_project_resolution','rebuild_vendor_resolution')
-                and request_scope ? 'source_records'
-                and business_source_job_record_tokens(request_scope) && array(
-                  select jsonb_build_array(selected.source_key,selected.record_key)::text
-                  from (select distinct source_key,record_key from records) selected
-                )
+              select distinct job.job_id from record_batches batch cross join lateral (
+                select job_id from business_compute_jobs
+                where job_type in ('fingerprint_source_rows','rebuild_split_rows',
+                  'rebuild_project_resolution','rebuild_vendor_resolution')
+                  and request_scope ? 'source_records'
+                  and business_source_job_record_tokens(request_scope) && batch.tokens
+                -- Keep the overlap as a parameterized lookup, not a join
+                -- filter that repeatedly expands job JSON before ANALYZE.
+                offset 0
+              ) job
               union all
               select job_id from business_compute_jobs
               where job_type in ('fingerprint_source_rows','rebuild_split_rows',

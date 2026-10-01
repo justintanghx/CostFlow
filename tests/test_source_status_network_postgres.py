@@ -58,6 +58,7 @@ def _desktop(connection, url, root):
     try:
         adapter = HttpxCloudRuntimeAdapter(base_url=url, token_provider=lambda: identity[0],
             session_id_provider=lambda: "source-status-session", client=httpx.Client(trust_env=False),
+            sse_client_factory=lambda: httpx.AsyncClient(trust_env=False),
             session_registrar=lambda: SessionReady(identity[0], "source-status-session", True))
         runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(root / "cache.sqlite", protector=_Protector()))
         def configure():
@@ -208,6 +209,7 @@ def test_unchanged_source_import_updates_two_fresh_desktops_via_sse(postgres_dsn
         from tests.test_cloud_runtime import _Protector
         probe = HttpCloudRuntime(HttpxCloudRuntimeAdapter(base_url=url, token_provider=lambda: "source-status-user",
             session_id_provider=lambda: "source-status-session", client=httpx.Client(trust_env=False),
+            sse_client_factory=lambda: httpx.AsyncClient(trust_env=False),
             session_registrar=lambda: SessionReady("source-status-user", "source-status-session", True)),
             cache=VerifiedSnapshotStore(tmp_path / "probe.sqlite", protector=_Protector()))
         try:
@@ -252,7 +254,10 @@ def test_unchanged_source_import_updates_two_fresh_desktops_via_sse(postgres_dsn
         expected = datetime.fromtimestamp(updated)
         for displayed in (v for v in seen if v["kind"] == "status" and v["meta"]["payment_lark"]["updated_at"] == updated):
             assert displayed["label"] == f"Payment Lark: {expected:%m-%d %H:%M}"
-            assert displayed["tooltip"] == f"Payment Lark: {expected:%Y-%m-%d %H:%M:%S}"
+            assert displayed["tooltip"].splitlines()[0] == f"Payment Lark: {expected:%Y-%m-%d %H:%M:%S}"
+            from costflow.services.source_import_outcome import source_timestamp_explanation
+
+            assert source_timestamp_explanation() in displayed["tooltip"]
         for connection in connections:
             connection.send("cache")
         wait(lambda: len([v for v in seen if v["kind"] == "cache"]) == 2)

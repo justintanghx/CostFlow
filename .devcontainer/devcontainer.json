@@ -1,0 +1,10 @@
+{
+  "name": "CostFlow Linux cloud development (not desktop qualification)",
+  "dockerComposeFile": "compose.yaml",
+  "service": "dev",
+  "runServices": ["postgres", "dev"],
+  "workspaceFolder": "/workspace/CostFlow",
+  "remoteUser": "developer",
+  "overrideCommand": false,
+  "shutdownAction": "stopCompose"
+}

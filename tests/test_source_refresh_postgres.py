@@ -1151,11 +1151,11 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
             def __init__(self, cursor):
                 self.cursor, self.body_queries, self.queries = cursor, [], []
 
-            async def execute(self, sql, params=()):
+            async def execute(self, sql, params=(), **kwargs):
                 self.queries.append(sql)
                 if "raw_json" in sql and "from source_transactions" in sql:
                     self.body_queries.append(params)
-                return await self.cursor.execute(sql, params)
+                return await self.cursor.execute(sql, params, **kwargs)
 
             def __getattr__(self, name):
                 return getattr(self.cursor, name)

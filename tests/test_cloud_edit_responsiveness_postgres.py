@@ -137,7 +137,8 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                     token_provider=lambda account=account: account,
                     session_id_provider=lambda account=account: f"session-{account}",
                     session_registrar=lambda account=account: SessionReady(account, f"session-{account}", True),
-                    client=httpx.Client(trust_env=False))
+                    client=httpx.Client(trust_env=False),
+                        sse_client_factory=lambda: httpx.AsyncClient(trust_env=False))
                 runtime = HttpCloudRuntime(adapter,
                     cache=VerifiedSnapshotStore(tmp_path / f"cache-{account}.sqlite", protector=_Protector()))
                 runtimes.append(runtime)

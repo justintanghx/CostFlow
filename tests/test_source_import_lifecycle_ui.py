@@ -1368,9 +1368,9 @@ def test_lark_conflicts_are_visible_without_unchanged_success(loaded_window, qap
         loaded_window.refresh_successes, loaded_window.refresh_failures, loaded_window.refresh_results = [], [], {}
         loaded_window.on_source_refresh_succeeded("speed_lark", str(path), str(path))
         assert not loaded_window.refresh_successes and not loaded_window.refresh_pending
-        assert loaded_window.refresh_results["speed_lark"][0] == "conflict"
-        assert len(loaded_window.refresh_failures) == 1
-        assert "202503040006" in loaded_window._v2_refresh_failure_detail()
+        assert loaded_window.refresh_results["speed_lark"][0] == "retained"
+        assert loaded_window.refresh_failures == [], "Committed partial updates are not request failures"
+        assert loaded_window.refresh_results["speed_lark"][1]["source_conflicts"][0]["request_no"] == "202503040006"
         assert publications == ["authority", "reload"], "Accepted changes still require authoritative publication/display"
     else:
         assert loaded_window._import_source_artifact_manual("speed_lark", artifact_path=str(path))
