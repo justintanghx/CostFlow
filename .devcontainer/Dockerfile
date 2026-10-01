@@ -12,7 +12,6 @@ RUN python -m venv /opt/costflow-venv \
     && /opt/costflow-venv/bin/python -m pip install --require-hashes --only-binary=:all: -r /tmp/cloud-build.lock \
     && /opt/costflow-venv/bin/python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=crcmod -r /tmp/cloud-dev.lock \
     && /opt/costflow-venv/bin/python -m pip check \
-    && /opt/costflow-venv/bin/python -c "from PySide6 import QtCore, QtGui, QtWidgets" \
     && /opt/costflow-venv/bin/python -c "from PyQt6 import QtCore, QtGui, QtWidgets" \
     && useradd --create-home --uid 1000 developer
 ENV PATH=/opt/costflow-venv/bin:$PATH
