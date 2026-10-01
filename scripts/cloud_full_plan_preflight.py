@@ -181,7 +181,10 @@ def main() -> int:
             parser.error("output already exists")
         args.output.write_text(result, encoding="utf-8")
     print(result, end="")
-    return 0 if report["status"] == "evidence_bound_unverified" else 2
+    # Evidence binding is an inventory result, never an execution gate.  A
+    # shell chain must not interpret even a complete manifest as permission to
+    # start CI, staging, signing, restore, or production work.
+    return 3 if report["status"] == "evidence_bound_unverified" else 2
 
 
 if __name__ == "__main__":

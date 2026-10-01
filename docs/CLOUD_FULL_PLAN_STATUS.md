@@ -57,8 +57,10 @@ python scripts/cloud_full_plan_preflight.py --manifest <private-manifest.json> -
 
 Missing fields, unreadable or changed evidence, dirty source and absent approval
 records yield exit 2 with field names only. A complete set yields
-`evidence_bound_unverified`, **never a PASS or authority to execute**. Operator
-review and the existing executable gates remain necessary. The provided blank
+`evidence_bound_unverified` and exit 3, **never a PASS or authority to execute**.
+Both outcomes are nonzero so a shell chain cannot treat this inventory as an
+execution gate. Operator review and the existing executable gates remain
+necessary. The provided blank
 template is deliberately blocked.
 
 ## Existing execution and acceptance owners

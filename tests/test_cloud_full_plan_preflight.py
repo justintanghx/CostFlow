@@ -3,9 +3,10 @@
 import copy
 import hashlib
 import json
+import sys
 from pathlib import Path
 
-from scripts.cloud_full_plan_preflight import FIELDS, ROOT, evaluate
+from scripts.cloud_full_plan_preflight import FIELDS, ROOT, evaluate, main
 
 TEMPLATE = ROOT / "docs" / "cloud_full_plan_manifest.template.json"
 IDENTITY = ("a" * 40, "b" * 40, True)
@@ -76,3 +77,18 @@ def test_additional_spending_and_missing_overage_guard_fail_closed(tmp_path):
     result = evaluate(manifest, identity=IDENTITY)
     assert result["status"] == "blocked"
     assert {"cost_policy.max_incremental_usd", "cost_policy.overage_block"} <= set(result["blockers"])
+
+
+def test_cli_never_returns_success_for_unverified_evidence(tmp_path, monkeypatch, capsys):
+    manifest, _ = _filled(tmp_path)
+    input_path = tmp_path / "manifest.json"
+    output_path = tmp_path / "report.json"
+    input_path.write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setattr("scripts.cloud_full_plan_preflight.source_identity", lambda: IDENTITY)
+    monkeypatch.setattr(sys, "argv", ["preflight", "--manifest", str(input_path), "--output", str(output_path)])
+
+    assert main() == 3
+    report = json.loads(output_path.read_text(encoding="utf-8"))
+    assert report["status"] == "evidence_bound_unverified"
+    assert report["operational_gates_verified"] is False
+    assert json.loads(capsys.readouterr().out) == report
