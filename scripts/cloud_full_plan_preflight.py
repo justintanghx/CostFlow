@@ -66,7 +66,7 @@ def source_identity() -> tuple[str, str, bool]:
 def evaluate(manifest: object, *, identity: tuple[str, str, bool]) -> dict:
     """Return only field names and verdicts; never echo supplied values."""
     blockers: list[str] = []
-    if not isinstance(manifest, dict) or set(manifest) != {"schema", "source", *FIELDS}:
+    if not isinstance(manifest, dict) or set(manifest) != {"schema", "source", "cost_policy", *FIELDS}:
         return {"schema": SCHEMA, "status": "blocked", "blockers": ["manifest.shape"]}
     if manifest["schema"] != SCHEMA:
         blockers.append("manifest.schema")
@@ -83,9 +83,23 @@ def evaluate(manifest: object, *, identity: tuple[str, str, bool]) -> dict:
         ):
             blockers.append("source.lock_sha256")
 
-    for section, spec in FIELDS.items():
+    cost = manifest["cost_policy"]
+    if not isinstance(cost, dict) or set(cost) != {
+        "max_incremental_usd", "existing_resources_only", "included_usage", "overage_block",
+    }:
+        blockers.append("cost_policy.shape")
+    else:
+        if type(cost["max_incremental_usd"]) is not int or cost["max_incremental_usd"] != 0:
+            blockers.append("cost_policy.max_incremental_usd")
+        if cost["existing_resources_only"] is not True:
+            blockers.append("cost_policy.existing_resources_only")
+
+    sections = {**FIELDS, "cost_policy": {"text": (), "evidence": ("included_usage", "overage_block")}}
+    for section, spec in sections.items():
         values = manifest[section]
-        if not isinstance(values, dict) or set(values) != set(spec["text"]) | set(spec["evidence"]):
+        expected = (set(spec["text"]) | set(spec["evidence"])
+                    | ({"max_incremental_usd", "existing_resources_only"} if section == "cost_policy" else set()))
+        if not isinstance(values, dict) or set(values) != expected:
             blockers.append(f"{section}.shape")
             continue
         for field in spec["text"]:

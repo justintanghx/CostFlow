@@ -20,6 +20,8 @@ def _filled(tmp_path: Path):
     record = tmp_path / "operator-record.json"
     record.write_text('{"status":"illustrative; not accepted"}\n', encoding="utf-8")
     evidence = {"path": str(record), "sha256": hashlib.sha256(record.read_bytes()).hexdigest()}
+    manifest["cost_policy"]["included_usage"] = dict(evidence)
+    manifest["cost_policy"]["overage_block"] = dict(evidence)
     for section, spec in FIELDS.items():
         for field in spec["text"]:
             manifest[section][field] = f"{section}-{field}"
@@ -65,3 +67,12 @@ def test_same_restore_target_and_unexpected_secret_field_fail_closed(tmp_path):
     result = evaluate(manifest, identity=IDENTITY)
     assert "windows.shape" in result["blockers"]
     assert "must not be recorded" not in str(result)
+
+
+def test_additional_spending_and_missing_overage_guard_fail_closed(tmp_path):
+    manifest, _ = _filled(tmp_path)
+    manifest["cost_policy"]["max_incremental_usd"] = 1
+    manifest["cost_policy"]["overage_block"] = {"path": "", "sha256": ""}
+    result = evaluate(manifest, identity=IDENTITY)
+    assert result["status"] == "blocked"
+    assert {"cost_policy.max_incremental_usd", "cost_policy.overage_block"} <= set(result["blockers"])

@@ -5,6 +5,18 @@
     "tree": "",
     "lock_sha256": ""
   },
+  "cost_policy": {
+    "max_incremental_usd": 0,
+    "existing_resources_only": true,
+    "included_usage": {
+      "path": "",
+      "sha256": ""
+    },
+    "overage_block": {
+      "path": "",
+      "sha256": ""
+    }
+  },
   "staging": {
     "provider": "",
     "account_ref": "",
