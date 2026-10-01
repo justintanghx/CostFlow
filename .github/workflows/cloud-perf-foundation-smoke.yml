@@ -14,12 +14,12 @@ jobs:
     if: >-
       github.event_name == 'push' &&
       github.ref == 'refs/heads/cloud/costflow-foundation-20261001' &&
-      github.event.before == '2cc9a50b6fcafa4157882805f299343c8d04e5a0' &&
+      github.event.before == 'ee388fec0702eb21442f8e5fec6369fa6aea090c' &&
       github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      SOURCE_SHA: a74b0aa0f651fe666c13de34f37c7a170d1a122d
+      SOURCE_SHA: 561b4fd77bff03b4af5170b9f0fdf25304369c18
       POSTGRES_IMAGE: postgres@sha256:8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809
       PYTHON_BASE_TAG: python@sha256:adafcc17694d715c905b4c7bebd96907a1fd5cf183395f0ebc4d3428bd22d92d
       PIP_NO_CACHE_DIR: '1'
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         timeout-minutes: 2
         with:
-          ref: a74b0aa0f651fe666c13de34f37c7a170d1a122d
+          ref: 561b4fd77bff03b4af5170b9f0fdf25304369c18
           fetch-depth: 1
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
