@@ -1,0 +1,8 @@
+# Strict dependency hashes bind LF bytes on every checkout platform.
+/requirements.txt text eol=lf
+/requirements-dev.txt text eol=lf
+/business_api/requirements.txt text eol=lf
+/requirements/cloud-dev.in text eol=lf
+/requirements/cloud-build.in text eol=lf
+/requirements/cloud-dev.lock text eol=lf
+/requirements/cloud-build.lock text eol=lf
