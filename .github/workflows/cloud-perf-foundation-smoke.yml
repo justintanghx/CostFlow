@@ -1,0 +1,144 @@
+# Prepared only: publishing this guarded entry requires a new explicit approval.
+name: CostFlow isolated existing-service foundation smoke
+'on':
+  push:
+    branches: [cloud/costflow-foundation-20261001]
+    paths: [.github/workflows/cloud-perf-foundation-smoke.yml]
+permissions:
+  contents: read
+concurrency:
+  group: costflow-isolated-foundation-smoke
+  cancel-in-progress: false
+jobs:
+  linux-container-smoke:
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/cloud/costflow-foundation-20261001' &&
+      github.event.before == 'c2ed68528498d944b0ec04c1b20ed26f04cb70d3' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SOURCE_SHA: c1b441fb9da7b0a400be56aa37e0ba302049f234
+      POSTGRES_IMAGE: postgres@sha256:8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809
+      PYTHON_BASE_TAG: python:3.13.7-slim-bookworm
+      PIP_NO_CACHE_DIR: '1'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        timeout-minutes: 2
+        with:
+          ref: c1b441fb9da7b0a400be56aa37e0ba302049f234
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        timeout-minutes: 3
+        with:
+          python-version-file: .python-version
+      - name: Source, disk and local Docker preflight
+        timeout-minutes: 1
+        env:
+          ENTRY_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test -z "$(git status --porcelain)"
+          mkdir "$RUNNER_TEMP/costflow-foundation-logs"
+          python - <<'PY'
+          import json, os, pathlib, shutil
+          from scripts.cloud_dev import check_python, check_locks, identity
+          from scripts.cloud_perf import docker, require_local_daemon
+          check_python(); check_locks(); require_local_daemon()
+          info = json.loads(docker('info', '--format', '{{json .}}'))
+          free = shutil.disk_usage(info['DockerRootDir']).free
+          selected = {key: info.get(key) for key in ('ServerVersion', 'Driver', 'DockerRootDir', 'CgroupVersion', 'MemoryLimit', 'SwapLimit', 'NCPU', 'MemTotal')}
+          receipt = {'source': identity(), 'entry_sha': os.environ['ENTRY_SHA'], 'run_id': os.environ['RUN_ID'], 'attempt': os.environ['RUN_ATTEMPT'], 'docker': selected, 'compose_version': docker('compose', 'version', '--short'), 'docker_root_free_bytes': free, 'minimum_free_bytes': 10 << 30}
+          pathlib.Path(os.environ['RUNNER_TEMP'], 'costflow-foundation-logs', 'preflight.json').write_text(json.dumps(receipt, indent=2))
+          if free < 10 << 30:
+              raise RuntimeError('Insufficient disk; no unrelated image/cache cleanup allowed')
+          if str(info.get('CgroupVersion')) != '2' or not info.get('MemoryLimit') or not info.get('SwapLimit'):
+              raise RuntimeError('Required ordinary container controls unavailable')
+          PY
+      - name: One ordinary official pull for each prerequisite
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=10s 90s docker --host unix:///var/run/docker.sock pull "$POSTGRES_IMAGE" > "$RUNNER_TEMP/costflow-foundation-logs/postgres-pull.log" 2>&1
+          timeout --signal=TERM --kill-after=10s 90s docker --host unix:///var/run/docker.sock pull "$PYTHON_BASE_TAG" > "$RUNNER_TEMP/costflow-foundation-logs/python-pull.log" 2>&1
+          docker --host unix:///var/run/docker.sock image inspect "$PYTHON_BASE_TAG" --format '{{index .RepoDigests 0}}' > "$RUNNER_TEMP/costflow-foundation-logs/python-base-digest.txt"
+          python - <<'PY'
+          import os, pathlib, re
+          value = pathlib.Path(os.environ['RUNNER_TEMP'], 'costflow-foundation-logs', 'python-base-digest.txt').read_text().strip()
+          if not re.fullmatch(r'(?:docker.io/library/)?python@sha256:[0-9a-f]{64}', value):
+              raise RuntimeError('Unexpected official Python image digest')
+          PY
+      - name: Build existing locked image from minimal context
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/costflow-foundation-build/requirements"
+          cp requirements/cloud-build.lock requirements/cloud-dev.lock "$RUNNER_TEMP/costflow-foundation-build/requirements/"
+          base_digest=$(cat "$RUNNER_TEMP/costflow-foundation-logs/python-base-digest.txt")
+          timeout --signal=TERM --kill-after=10s 900s docker --host unix:///var/run/docker.sock build --pull=false --build-arg COSTFLOW_PYTHON_BASE="$base_digest" --iidfile "$RUNNER_TEMP/costflow-foundation-logs/built-image-id.txt" -f .devcontainer/Dockerfile "$RUNNER_TEMP/costflow-foundation-build" > "$RUNNER_TEMP/costflow-foundation-logs/build.log" 2>&1
+          python - <<'PY'
+          import hashlib, json, os, pathlib
+          from scripts.cloud_perf import docker
+          logs = pathlib.Path(os.environ['RUNNER_TEMP'], 'costflow-foundation-logs')
+          image = logs.joinpath('built-image-id.txt').read_text().strip()
+          info = json.loads(docker('image', 'inspect', image))[0]
+          paths = ['.devcontainer/Dockerfile', 'requirements/cloud-build.lock', 'requirements/cloud-dev.lock']
+          receipt = {'image_id': info['Id'], 'image_size_bytes': info['Size'], 'python_base_digest': logs.joinpath('python-base-digest.txt').read_text().strip(), 'source_sha': os.environ['SOURCE_SHA'], 'build_input_sha256': {name: hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() for name in paths}}
+          logs.joinpath('build-receipt.json').write_text(json.dumps(receipt, indent=2))
+          PY
+      - name: Actual isolated API, worker, PostgreSQL and four-editor smoke
+        run: |
+          set -euo pipefail
+          image_id=$(cat "$RUNNER_TEMP/costflow-foundation-logs/built-image-id.txt")
+          python -m scripts.cloud_perf prepare --image "$image_id" --rows 1000 --output "$RUNNER_TEMP/costflow-container-smoke"
+          timeout --signal=TERM --kill-after=10s 720s python -m scripts.cloud_perf run --output "$RUNNER_TEMP/costflow-container-smoke" --timeout 480
+          python -m scripts.cloud_perf status --output "$RUNNER_TEMP/costflow-container-smoke"
+      - name: Stop and retire only ownership-matched task resources
+        if: always()
+        run: |
+          set -euo pipefail
+          if test -f "$RUNNER_TEMP/costflow-container-smoke/stack.json"; then
+            timeout --signal=TERM --kill-after=10s 180s python -m scripts.cloud_perf teardown --output "$RUNNER_TEMP/costflow-container-smoke"
+          fi
+      - name: Package bounded synthetic evidence
+        id: package
+        timeout-minutes: 1
+        if: always()
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          root = pathlib.Path(os.environ['RUNNER_TEMP'])
+          logs = root / 'costflow-foundation-logs'
+          output = root / 'costflow-container-smoke'
+          names = ['stack.json', 'compose-resolved.json', 'runtime-inspection.json', 'container-environment.json', 'container-resources.jsonl', 'junit.xml', 'result-1000.json', 'owned-removal-list.json', 'api.log', 'worker.log', 'postgres.log', 'driver.log']
+          pairs = [(p, 'setup/' + p.name) for p in logs.iterdir() if p.is_file() and not p.is_symlink()] if logs.exists() else []
+          pairs += [(output / name, 'smoke/' + name) for name in names if (output / name).is_file() and not (output / name).is_symlink()]
+          total = sum(p.stat().st_size for p, _ in pairs)
+          if total > 32 << 20:
+              raise RuntimeError('Evidence exceeds32MiB; do not silently truncate or mark qualified')
+          archive = root / 'costflow-container-smoke.pending.zip'
+          accepted = root / 'costflow-container-smoke.zip'
+          if archive.exists() or accepted.exists():
+              raise RuntimeError('Refuse overwriting existing evidence archive')
+          manifest = {name: {'bytes': p.stat().st_size, 'sha256': hashlib.sha256(p.read_bytes()).hexdigest()} for p, name in pairs}
+          with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as z:
+              for p, name in pairs:
+                  z.write(p, name)
+              z.writestr('manifest.json', json.dumps(manifest, indent=2))
+          if archive.stat().st_size > 31 << 20:
+              raise RuntimeError('Archive exceeds31MiB; leave upload packaging headroom')
+          archive.rename(accepted)
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        timeout-minutes: 2
+        if: always() && steps.package.outcome == 'success'
+        with:
+          name: costflow-container-smoke-${{ github.run_id }}-attempt1
+          path: ${{ runner.temp }}/costflow-container-smoke.zip
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0

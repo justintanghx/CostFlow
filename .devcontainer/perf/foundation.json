@@ -10,10 +10,22 @@
   "postgres": "15.8",
   "postgres_image": "postgres@sha256:8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809",
   "migration_ceiling": "086",
-  "default_workload": {"source_rows": 30000, "leaf_rows": 45000, "changes": [100, 1000], "editors": 4},
+  "default_workload": {
+    "source_rows": 30000,
+    "leaf_rows": 45000,
+    "changes": [
+      100,
+      1000
+    ],
+    "editors": 4
+  },
   "authentication": "synthetic test backend only; no GoTrue/JWT security qualification",
   "verification_status": "configuration and guard tests verified; native PG17.11 small diagnostic verified; actual Docker startup/resource enforcement and 30k workload not executed",
   "release_qualified": false,
   "authorization": "local foundation implementation only; no push, CI, paid resources, production or security changes",
-  "ordinary_evidence_retention_days": 7
+  "ordinary_evidence_retention_days": 7,
+  "retained_foundation_checkpoint": "730773aea05d975e23c8375117562f1f321ed5b8",
+  "prepared_runner_source": "c1b441fb9da7b0a400be56aa37e0ba302049f234",
+  "latest_official_pull_retry": "exact PG15.8 digest: unauthenticated Docker Hub pull rate limit; no layers/build/containers",
+  "python_base_digest": "unresolved; resolve once via ordinary official pull and record before build"
 }

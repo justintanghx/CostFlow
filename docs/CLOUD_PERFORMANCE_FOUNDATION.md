@@ -219,8 +219,11 @@ The tracked source is about31.7MB; checkout and image build remain separate.
 No existing local image/tar needs transfer. Runner host orchestration needs only
 Python3.13.7 standard library; actual service dependencies are installed and
 verified in the built image, avoiding a redundant host1.3GiB installation.
-Pulls each have180s limits, build has20minutes, smoke has10minutes plus bounded
-startup/stop, cleanup is bounded, and the overall job caps all phases at45minutes.
+Prepared runner pulls each have90s limits, build has15minutes, smoke has8minutes
+plus bounded startup/stop (12-minute outer cap), cleanup has3minutes. Checkout/
+Python setup/preflight/package/upload have explicit2/3/1/1/2-minute step caps.
+These leave roughly2minutes of scheduling/grace headroom inside the45-minute job;
+its hard timeout can still truncate evidence, which cannot count as qualification.
 There is no defensible measured Docker-build/service-smoke runtime yet. Prior
 native1k13.73s is diagnostic only;45minutes is a cost bound, not a runtime forecast.
 The private standard Linux runner has2CPU/8GiB: inspected container ceilings
@@ -233,3 +236,13 @@ conservative28-day month≤$0.001954; proposed added maximum≤$0.271954 before 
 Retaining the original$0.50 uncertainty buffer and prior compute estimate
 $0.940009418 gives≤$1.711963 of the original$2 envelope. Actual billing remains
 unknown; this budget calculation does not authorize execution.
+
+The prepared entry is `.github/workflows/cloud-perf-foundation-smoke.yml`; its
+fixed source is `c1b441fb9da7b0a400be56aa37e0ba302049f234`, a descendant of retained
+`730773aea05d975e23c8375117562f1f321ed5b8`. The workflow entrySHA and executed
+sourceSHA are both recorded. YAML, embedded Python, shell syntax and upload-bound
+negative behavior are locally checked; GitHub execution itself is **not verified**.
+Compose2.40.3/Docker28.4.0 are the tested local versions; runner versions are
+recorded before any pull, and required cgroup/memory/swap controls fail closed.
+This prepared job includes exactly one workload case and no historical gate
+manifests. It cannot be called full regression, full restore or release proof.
