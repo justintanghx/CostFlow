@@ -26,8 +26,8 @@ Fresh Linux collection, before these new orchestration contracts:
 | Total retained | 8,622 | — | Disjoint A/B/C node sets |
 | Separately authorized experiments | 2 | 2 | Excluded by existing retained contract |
 
-The added 12 orchestration contract cases increase A to **6,931** and total
-retained to **8,634** (all discovery including experiments: 8,636). B/C unchanged.
+The added 20 orchestration contract cases increase A to **6,939** and total
+retained to **8,642** (all discovery including experiments: 8,644). B/C unchanged.
 Exact node inventory is in `/workspace/qualification-evidence/inventory.json`;
 C node lists are `c-linux/partition.json` and `c-windows/partition.json` there.
 Those C receipts say `executed=false`; collection is not a test pass.
@@ -51,8 +51,10 @@ reject failures/errors/skips including child outcomes even if suite counters
 claim zero. Existing default local lane behavior is preserved. B remains
 module-isolated and runs later modules after ordinary test failures.
 Lane summaries now carry commit/tree/dirty state. Reject `PYTEST_ADDOPTS` in
-strict lanes and C partitions. C reuses the exact JUnit verifier and aggregate
-verification rejects dirty receipts. No product/assertion/lock changes.
+strict lanes and C partitions. C reuses the exact JUnit verifier. Before execution
+it enforces clean source, Python/lock checks, disposable DB routing and exact
+PG version; aggregate verification rejects dirty, missing or inconsistent
+Python/PG/lock identities. No product/assertion/lock changes.
 
 No workflow event or job was changed. The existing push bootstrap still points
 at the completed financial batch. It must not be reused unchanged.
@@ -181,7 +183,7 @@ fails. Require both expected artifacts; verify hashes from their archive identit
 same clean source commit/tree, same lock identities, exit codes, full C universe
 734, Windows720/Linux14, disjoint union and zero skip/error/failure. C's verifier
 already enforces the core partition check. For A/B also require strict summaries,
-their exact JUnit/node matches, A6931/B969 and mutually disjoint node sets whose
+their exact JUnit/node matches, A6939/B969 and mutually disjoint node sets whose
 union with C equals all retained collection. Missing artifacts or timeouts fail.
 Do not set continue-on-error on final gate/aggregate. Preserve all failed node IDs
 and exception categories; a shared fixture failure is not many independent defects.
@@ -259,7 +261,7 @@ Python installed under `/workspace/qualification-python`; isolated venv
 `/workspace/qualification-venv`; no global Python/environment rewrite.
 Locked setup/pip check, collection, static compile/docs, maintained tests Ruff,
 22-file committed touched-source Ruff and local changed-file Ruff passed.
-Focused orchestration: 48 passed/1 real-Windows DPAPI skip; restore helper
+Focused orchestration: 56 passed/1 real-Windows DPAPI skip; restore helper
 contracts: 33 passed. These are local tool checks, not A/B/C qualification.
 Evidence root `/workspace/qualification-evidence`; setup/pull logs are
 `/workspace/qualification-setup.log` and `/workspace/qualification-image-pull.log`.
@@ -277,3 +279,69 @@ dispatchable from a nondefault branch; use the already established guarded
 bootstrap only after explicit authorization. This local plan does not grant it.
 
 Final result remains **NOT RELEASE READY** even if the recommended C batch passes.
+
+## Pre-approval clarification: C inputs versus release evidence
+
+**None of the 720 Windows or 14 Linux C nodes requires the missing real-SQLite
+oracle input or formal application-restore evidence package. No additional user
+data is needed for this C batch.** A second collection with both synthetic
+loopback DSN bindings present produced 734 unique C nodes, zero skip/skipif/xfail
+markers, and repository fixture definitions from only conftest.py,
+test_business_api_postgres_roundtrip.py, test_phase9_shadow_postgres_gate.py and
+test_phase9_database_recovery_postgres.py. Evidence:
+`/workspace/qualification-evidence/c-prerequisites.json` and
+`c-prerequisites-collection.log`. This collection never connected to a database.
+
+The first two DB fixture modules skip when runtime DSNs are absent, which the
+new partition execution preflight now rejects before any pytest process. They
+seed isolated schemas or probe the prepared synthetic public baseline; no real
+business dump is read. Recovery's 14 cases construct their own identities,
+data, roles and dump inside the verified container. Repository fixtures already
+exercise the intended synthetic contract; no replacement fixture is required.
+They legitimately prove shipping SQL/API behavior on synthetic data, including
+restore/readback and 060→086 rollback/reapply. They do not prove a production
+backup's completeness, private-user decryption, external backup policy or
+formal application/installed-client restore. Those are later release evidence
+gaps, not execution blockers for these 734 nodes.
+
+The three missing real-SQLite oracle cases are A-only; clean hosted runners will
+skip those without explicitly supplied legitimate inputs. Creating synthetic
+stand-ins would change their real-input qualification claim and is not proposed.
+The formal application-restore wrapper is excluded by the existing historical
+collect_ignore contract and is not invoked by these 14 recovery nodes. Its
+missing manifests/scenario/gate block a future invocation of that wrapper only.
+There is no identified missing-input forced skip/failure within C once setup is
+correct; actual product assertions, resource/time limits and runtime compatibility
+can still fail. Zero collection skip markers does not prove zero runtime skips.
+
+Windows version evidence: completed run36822848577 reported native PG17.11.
+The official Windows2025 image inventory checked 2026-10-01 also lists PG17.11
+and image version 20260922.270.2:
+https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md .
+That is not inspection of a future allocated VM. Require both postgres.exe
+17.11 and connected server_version_num=170011; fail before tests on drift.
+The 720 C tests do not assert PG15 specifically; running them on native PG17.11
+matches the retained Windows lane but does not give those 720 tests PG15 proof.
+The plain Linux PG15.8 service and Supabase PG15.8 recovery image are distinct
+fixed digests listed above. The actual recovery fixture separately asserts
+150008 inside its owned container, logical WAL and both extension workers.
+
+Local ENOSPC belongs to this environment's managed Docker layer registration;
+local registry rate limit belongs to its unauthenticated registry request path.
+Neither proves the same failure will occur on a clean hosted runner, nor proves
+that hosted storage or pull quota is sufficient. Keep an ordinary bounded pull
+as a paid-job setup prerequisite and stop on failure. No retries, mirror/tag
+substitution, quota bypass, new credential or broad cleanup is authorized.
+Complete expanded image size and peak restore disk usage remain unmeasured.
+
+Readiness: **the C test scope needs approval, not additional user fixture input**.
+The six-file local preparation is reviewable and tested; the existing financial
+bootstrap remains unchanged and must not be triggered as though it were this
+batch. A concrete reviewed bootstrap diff still must implement the 90/60/5
+caps, fixed tested commit, before/attempt guard, setup/status propagation,
+bounded artifact packaging/download and aggregate requirements above before
+execution is authorized. The Python partition/aggregate contracts were tested
+locally; actual Windows full-C execution, Docker recovery, GitHub job-condition
+behavior, artifact roundtrip and complete combined timing have not been tested.
+Treat the 20–75/10–45 minute ranges as low-confidence allowances; 90/60 are
+maximum cutoffs, not predicted runtimes or completion guarantees.

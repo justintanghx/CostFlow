@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from scripts import cloud_dev  # noqa: E402
 from scripts.phase7s_pytest_lanes import complete_junit  # noqa: E402
 
 DOCKER_RECOVERY = "tests/test_phase9_database_recovery_postgres.py"
@@ -22,9 +23,26 @@ def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
 
 
+def execution_environment(platform: str) -> dict:
+    """Fail before fixtures if the candidate, locks, OS or DB binding drift."""
+    if (os.name == "nt") != (platform == "windows"):
+        raise RuntimeError("Wrong execution platform")
+    cloud_dev.check_python()
+    cloud_dev.check_locks()
+    result = cloud_dev.identity()
+    if result["dirty"]:
+        raise RuntimeError("C qualification requires a clean committed candidate")
+    command = "finance-windows" if platform == "windows" else "finance-pg"
+    # Reuse the already exercised loopback/role/routing and exact PG version checks.
+    cloud_dev.check_qualification_database(command)
+    result["postgres_version_num"] = cloud_dev.QUALIFICATION_PG[command]
+    return result
+
+
 def run_partition(platform: str, output: Path, *, collect_only: bool) -> int:
     if os.environ.get("PYTEST_ADDOPTS", "").strip():
         raise ValueError("Remove PYTEST_ADDOPTS for complete qualification")
+    environment = None if collect_only else execution_environment(platform)
     output.mkdir(parents=True, exist_ok=False)
     collected = subprocess.run(
         [
@@ -60,6 +78,7 @@ def run_partition(platform: str, output: Path, *, collect_only: bool) -> int:
         "source_commit": git("rev-parse", "HEAD"),
         "source_tree": git("rev-parse", "HEAD^{tree}"),
         "source_dirty": bool(git("status", "--porcelain")),
+        "environment": environment,
         "platform": platform,
         "all_nodeids": universe,
         "selected_nodeids": selected,
@@ -126,6 +145,15 @@ def verify(paths: list[Path]) -> None:
     first, second = receipts
     assert all(r["executed"] and r["passed"] for r in receipts)
     assert all(r.get("source_dirty") is False for r in receipts), "Missing or dirty CI identity"
+    for receipt in receipts:
+        environment = receipt.get("environment") or {}
+        expected_pg = 170011 if receipt["platform"] == "windows" else 150008
+        assert environment.get("postgres_version_num") == expected_pg, "Wrong or absent PG version"
+        assert environment.get("head") == receipt["source_commit"], "Environment source differs"
+        assert environment.get("dirty") is False, "Missing or dirty environment identity"
+        assert environment.get("python") == "3.13.7", "Wrong or absent Python version"
+        assert set(environment.get("lock_sha256", {})) == {"cloud-build.lock", "cloud-dev.lock"}
+    assert first["environment"]["lock_sha256"] == second["environment"]["lock_sha256"], "Different locks"
     for key in ("source_commit", "source_tree", "all_nodeids"):
         assert first[key] == second[key], "CI partitions were collected from different candidates"
     a, b = (set(r["selected_nodeids"]) for r in receipts)
