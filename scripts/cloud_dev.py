@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import venv
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -27,6 +28,62 @@ PG = [
     "tests/test_source_refresh_history_compat_postgres.py",
     "tests/test_source_inventory_collisions_postgres.py",
 ]
+QUALIFICATION = {
+    "finance-windows": [
+        "tests/test_financial_ledger_desktop_postgres.py",
+        "tests/test_financial_ledger_network_postgres.py",
+        "tests/test_snapshot_cancellation_network.py",
+        "tests/test_sse_cancellation_network.py",
+    ],
+    "finance-pg": [
+        "tests/test_ledger_decision_accounting_postgres.py",
+        "tests/test_financial_ledger_postgres.py",
+        "tests/test_financial_authority_postgres.py",
+        "tests/test_contract_financial_rollup_postgres.py",
+    ],
+}
+# Windows runner-native integration is deliberately distinct from PG15 proof.
+QUALIFICATION_PG = {"finance-windows": 170011, "finance-pg": 150008}
+
+
+def check_qualification_platform(command: str) -> None:
+    if os.environ.get("PYTEST_ADDOPTS", "").strip():
+        raise RuntimeError("Remove PYTEST_ADDOPTS for fixed financial qualification")
+    if command == "finance-windows" and os.name != "nt":
+        raise RuntimeError("Real Windows required for financial desktop qualification")
+
+
+def check_qualification_database(command: str) -> None:
+    import psycopg
+
+    check_test_database()
+    with psycopg.connect(os.environ["COSTFLOW_TEST_POSTGRES_DSN"]) as connection:
+        actual = int(connection.execute("show server_version_num").fetchone()[0])
+    if actual != QUALIFICATION_PG[command]:
+        raise RuntimeError(f"Qualification PostgreSQL version mismatch: {actual}")
+
+
+def require_complete_qualification(output: Path, command: str) -> None:
+    """Missing/empty/skipped reports are not successful qualification."""
+    root = ET.parse(output / "junit.xml").getroot()
+    suites = list(root.iter("testsuite"))
+    counts = {
+        key: sum(int(suite.get(key, "0")) for suite in suites)
+        for key in ("tests", "failures", "errors", "skipped")
+    }
+    cases = list(root.iter("testcase"))
+    nodes = json.loads((ROOT / "scripts/cloud_qualification_nodes.json").read_text())[command]
+    expected = set()
+    for node in nodes:
+        module, *classes, name = node.split("::")
+        expected.add((".".join([module[:-3].replace("/", "."), *classes]), name))
+    actual = {(case.get("classname"), case.get("name")) for case in cases}
+    if (not cases or counts["tests"] != len(cases) or len(cases) != len(expected)
+            or actual != expected
+            or any(counts[key] for key in ("failures", "errors", "skipped"))
+            or any(case.find(tag) is not None for case in cases
+                   for tag in ("failure", "error", "skipped"))):
+        raise RuntimeError("Incomplete financial qualification; inspect JUnit")
 
 
 def run(*args: str, env: dict | None = None) -> None:
@@ -154,7 +211,7 @@ def identity() -> dict:
 def save_identity(output: Path, command: str) -> None:
     result = identity()
     result["command"] = command
-    if command in ("pg", "workload"):
+    if command in ("pg", "workload", *QUALIFICATION):
         import psycopg
 
         with psycopg.connect(os.environ["COSTFLOW_TEST_POSTGRES_DSN"]) as connection:
@@ -171,7 +228,7 @@ def main() -> int:
         "--venv", required=True, help="New disposable virtualenv; existing paths refused"
     )
     sub.add_parser("static")
-    for name in ("smoke", "pg", "workload", "build-unsigned"):
+    for name in ("smoke", "pg", "workload", "build-unsigned", *QUALIFICATION):
         child = sub.add_parser(name)
         child.add_argument("--output", required=True)
         if name == "workload":
@@ -182,6 +239,9 @@ def main() -> int:
         return 0
     check_python()
     check_locks()
+    if args.command in QUALIFICATION:
+        check_qualification_platform(args.command)
+        check_qualification_database(args.command)
     if args.command == "setup":
         destination = Path(args.venv).resolve()
         if destination.exists():
@@ -265,7 +325,7 @@ def main() -> int:
     output = fresh_output(args.output)
     save_identity(output, args.command)
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONFAULTHANDLER": "1"}
-    selected = SMOKE if args.command == "smoke" else PG
+    selected = QUALIFICATION.get(args.command, SMOKE if args.command == "smoke" else PG)
     if args.command == "workload":
         env.update(WORKLOAD_ROWS=str(args.rows), WORKLOAD_OUTPUT=str(output), FIXED_ARRIVAL="1")
         selected = ["scripts/cloud_workload.py"]
@@ -279,6 +339,8 @@ def main() -> int:
         "--junitxml=" + str(output / "junit.xml"),
         env=env,
     )
+    if args.command in QUALIFICATION:
+        require_complete_qualification(output, args.command)
     return 0
 
 

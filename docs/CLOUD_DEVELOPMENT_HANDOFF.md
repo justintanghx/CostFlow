@@ -1,5 +1,9 @@
 # 云端开发交接 — 2026-10-01
 
+下一批财务/Windows/PG15资格的本地准备见
+[CLOUD_QUALIFICATION_NEXT.md](CLOUD_QUALIFICATION_NEXT.md)。这是未触发CI的计划与入口，
+不把本地collection或编排单测算作业务通过；第三次付费运行仍需批准。
+
 ## Windows后续验证终态（本节仅本地补记，未另行推送）
 
 [run 36815932655](https://github.com/justintanghx/CostFlow/actions/runs/36815932655)
