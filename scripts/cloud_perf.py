@@ -64,6 +64,17 @@ def inventory(state: dict) -> dict:
         ("volumes", ("volume", "ls", "-q")))}
 
 
+def checked_image_environment(image: dict) -> dict:
+    env = dict(v.split("=", 1) for v in image["Config"].get("Env", []))
+    allowed = {"PATH", "LANG", "LC_ALL", "PYTHON_VERSION", "PYTHON_SHA256", "PYTHONDONTWRITEBYTECODE", "PYTHONUNBUFFERED", "QT_QPA_PLATFORM", "PGDATA", "PG_MAJOR", "PG_VERSION", "PG_SHA256", "GOSU_VERSION", "GPG_KEY"}
+    if set(env) - allowed:
+        raise RuntimeError("Image embeds unexpected environment; do not expose it in artifacts")
+    # Official Python image exposes its public source-signing fingerprint, not credentials.
+    if "GPG_KEY" in env and env["GPG_KEY"] != "7169605F62C751356D054A26A821E680E5FA6305":
+        raise RuntimeError("Unexpected image signing fingerprint")
+    return env
+
+
 def validate_configuration(config: dict, state: dict) -> None:
     if set(config["services"]) != set(LIMITS) or len(config["networks"]) != 1:
         raise RuntimeError("Unexpected service/network set")
@@ -235,13 +246,7 @@ def main() -> int:
         if not info.get("MemoryLimit") or not info.get("SwapLimit") or str(info.get("CgroupVersion")) != "2":
             raise RuntimeError("Required cgroup v2 memory/swap controls unavailable")
         images = inspect("image", [state["image"], state["postgres_image"]])  # no pull/build workaround
-        image_env = []
-        allowed_image_env = {"PATH", "LANG", "LC_ALL", "PYTHON_VERSION", "PYTHON_SHA256", "PYTHONDONTWRITEBYTECODE", "PYTHONUNBUFFERED", "QT_QPA_PLATFORM", "PGDATA", "PG_MAJOR", "PG_VERSION", "PG_SHA256", "GOSU_VERSION"}
-        for image in images:
-            env = dict(v.split("=", 1) for v in image["Config"].get("Env", []))
-            if set(env) - allowed_image_env:
-                raise RuntimeError("Image embeds unexpected environment; do not expose it in artifacts")
-            image_env.append(env)
+        image_env = [checked_image_environment(image) for image in images]
         if images[0]["Config"].get("Entrypoint") or images[1]["Config"].get("Entrypoint") != ["docker-entrypoint.sh"]:
             raise RuntimeError("Unexpected image entrypoint")
         state["approved_images"] = {name: images[name == "postgres"]["Id"] for name in LIMITS}

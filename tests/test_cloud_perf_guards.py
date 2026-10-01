@@ -122,3 +122,16 @@ def test_context_cannot_override_explicit_local_socket(monkeypatch):
     monkeypatch.setattr("scripts.cloud_perf.subprocess.check_output", lambda args, **kwargs: calls.append(args) or "ok")
     assert docker("info") == "ok"
     assert calls == [["docker", "--host", "unix:///var/run/docker.sock", "info"]]
+
+
+def test_official_python_public_signing_fingerprint_allowed():
+    from scripts.cloud_perf import checked_image_environment
+    env = {"PYTHON_VERSION": "3.13.7", "GPG_KEY": "7169605F62C751356D054A26A821E680E5FA6305"}
+    assert checked_image_environment({"Config": {"Env": [key + "=" + value for key, value in env.items()]}}) == env
+
+
+@pytest.mark.parametrize("entry", ["BUSINESS_DB_DSN=postgresql://production", "GPG_KEY=unreviewed-value"])
+def test_image_cannot_embed_bindings_or_unreviewed_fingerprint(entry):
+    from scripts.cloud_perf import checked_image_environment
+    with pytest.raises(RuntimeError):
+        checked_image_environment({"Config": {"Env": [entry]}})
