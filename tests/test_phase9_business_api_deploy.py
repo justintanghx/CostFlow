@@ -1306,21 +1306,30 @@ def test_deferred_apply_refuses_unqualified_migration_before_any_external_action
 
 
 def _candidate_contracts():
-    return deploy._migration_contracts("2.4.0", candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
+    # The helper is bound to the current signed release; its SQL remains the
+    # immutable 059-only profile, not the current shipping migration catalog.
+    contracts = deploy._migration_contracts(
+        deploy.release_226_tail.RELEASE_VERSION, candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
+    assert [item["version"] for item in contracts] == ["059"]
+    assert contracts[0]["ledger_sha256"] == deploy.CANDIDATE_059_SHA256
+    return contracts
 
 
 def test_current_shipping_requires_086_and_legacy_059_profile_stays_fixed(monkeypatch, tmp_path):
-    assert [item["version"] for item in deploy._migration_contracts("2.4.0")] == [f"{n:03d}" for n in range(45, 87)]
+    release = deploy.release_226_tail.RELEASE_VERSION
+    assert [item["version"] for item in deploy._migration_contracts(release)] == [f"{n:03d}" for n in range(45, 87)]
     contracts = _candidate_contracts()
     assert [item["version"] for item in contracts] == ["059"]
     assert contracts[0]["ledger_sha256"] == deploy.CANDIDATE_059_SHA256
-    deploy._validate_publication_mode_migrations({"BUSINESS_PROJECT_PUBLICATION_MODE": "deferred_v1"}, "2.4.0")
+    deploy._validate_publication_mode_migrations({"BUSINESS_PROJECT_PUBLICATION_MODE": "deferred_v1"}, release)
     with pytest.raises(RuntimeError, match="requires migration 086"):
         deploy._validate_publication_mode_migrations({"BUSINESS_PROJECT_PUBLICATION_MODE": "deferred_v1"},
-            "2.4.0", candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
-    for profile, release in (("arbitrary-060", "2.4.0"), (deploy.CANDIDATE_059_PROFILE, "2.2.2")):
-        with pytest.raises(ValueError, match="signed 2.4.0"):
-            deploy._migration_contracts(release, candidate_migration_profile=profile)
+            release, candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
+    for profile, invalid_release in (("arbitrary-060", release),
+                                     (deploy.CANDIDATE_059_PROFILE, "2.2.2"),
+                                     (deploy.CANDIDATE_059_PROFILE, "2.4.0")):
+        with pytest.raises(ValueError, match=f"signed {release}"):
+            deploy._migration_contracts(invalid_release, candidate_migration_profile=profile)
     directory = tmp_path / "business_api" / "sql"
     directory.mkdir(parents=True)
     member = directory / deploy.CANDIDATE_059_FILENAME

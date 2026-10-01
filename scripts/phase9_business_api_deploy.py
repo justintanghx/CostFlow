@@ -1424,7 +1424,9 @@ def _validate_candidate_profile(profile: str | None, release_version: str) -> No
     if profile is not None and (
         profile != CANDIDATE_059_PROFILE or release_version != release_226_tail.RELEASE_VERSION
     ):
-        raise ValueError("candidate migration profile requires the signed 2.4.0 deployment path")
+        raise ValueError(
+            f"candidate migration profile requires the signed {release_226_tail.RELEASE_VERSION} deployment path"
+        )
 
 
 def _validate_publication_mode_migrations(

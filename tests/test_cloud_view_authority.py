@@ -5453,6 +5453,52 @@ def _wait_until(qapp, predicate, timeout: float = 3.0) -> bool:
     return bool(predicate())
 
 
+@pytest.mark.parametrize("failure_kind", ["publication-pending", "authority-invalidated"])
+def test_refresh_replaces_finished_worker_before_queued_failure(loaded_window, qapp, failure_kind) -> None:
+    from costflow.services.cloud_runtime import CloudRuntimeError, SnapshotVerificationError
+
+    scope = _Scope("acct", "org", "project", "flow")
+    if failure_kind == "publication-pending":
+        error = CloudRuntimeError("publication pending")
+        error.code = "runtime_snapshot_pending"
+        error.status_code = 503
+    else:
+        error = SnapshotVerificationError("cloud authority changed while the snapshot was loading")
+
+    class FailedOnceRuntime(_Runtime):
+        failed_once = False
+
+        def load_authoritative_snapshot(self, requested_scope):
+            if requested_scope == scope and not self.failed_once:
+                self.failed_once = True
+                raise error
+            return super().load_authoritative_snapshot(requested_scope)
+
+    window = loaded_window
+    window._v2_flow_group_by_cost_code = False
+    runtime = FailedOnceRuntime({"flow": _envelope(scope)})
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
+                                     authorized_project_ids=("project",), scope_factory=_Scope)
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    failed_worker = window._v2_cloud_snapshot_worker
+    # Wait without pumping GUI events: the thread is finished but its failed
+    # signal is still queued, just as a navigation refresh can race an ACK.
+    assert failed_worker.wait(2000)
+    assert not failed_worker.isRunning()
+    previous_generation = failed_worker._generation
+    assert window._v2_cloud_authority_state.is_current(scope, previous_generation)
+
+    assert window._v2_request_authoritative_view()
+    replacement = window._v2_cloud_snapshot_worker
+    assert replacement is not failed_worker
+    assert replacement._generation > previous_generation
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    assert window._v2_cloud_snapshot.scope == scope
+    assert window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == "cloud"
+    assert window._v2_cloud_authority_state.is_current(scope, replacement._generation)
+
+
 def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(loaded_window, qapp) -> None:
     window = loaded_window
     window._v2_flow_group_by_cost_code = False

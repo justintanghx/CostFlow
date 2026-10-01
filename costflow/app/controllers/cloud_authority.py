@@ -3355,10 +3355,13 @@ class CloudAuthorityMixin:
             prior_generation = int(getattr(prior, "_generation", 0) or 0)
             loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
             if (
-                prior_generation > 0 and not expected_project_root
+                prior_generation > 0 and prior.isRunning() and not expected_project_root
                 and _cloud_scope_identity(loading_scope) == _cloud_scope_identity(scope)
                 and state.is_current(scope, prior_generation)
             ):
+                # Only a running read can satisfy a fresh request. A finished
+                # worker may still have a queued failure; give its successor a
+                # new generation so that late callback cannot strand the view.
                 # An own SSE signal can start this read before its HTTP ACK.
                 # Bind a subsequently verified ACK to that retained read too;
                 # otherwise a normal publication wait discards the edit proof.
