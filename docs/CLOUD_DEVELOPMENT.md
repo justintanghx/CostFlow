@@ -1,8 +1,8 @@
 # GitHub 优先、仅云端执行的开发基础
 
-状态：2026-10-01，已发布开发分支并完成首次定向 CI（Linux通过、Windows锁文件校验失败）；
-最小换行修复已完成本地验证，用户已批准一次Windows-only后续CI（此处为触发前计划）；
-未创建staging或部署，实际运行终态见后续run记录。
+状态：2026-10-01，首次定向CI的Linux通过、Windows锁文件校验失败；最小换行修复后，
+第二次Windows-only CI的18项契约（含真实DPAPI）及308项冒烟通过。
+终态说明仅本地补记，未再推送；未创建staging或部署，完整产品gate仍未取得通过资格。
 先读 [当前交接与非绿门禁](CLOUD_DEVELOPMENT_HANDOFF.md) 和 `AGENTS.md`。
 本方案不依赖开发者个人电脑、某个 AI 的历史对话或专属工作目录。
 

@@ -1,5 +1,26 @@
 # 云端开发交接 — 2026-10-01
 
+## Windows后续验证终态（本节仅本地补记，未另行推送）
+
+[run 36815932655](https://github.com/justintanghx/CostFlow/actions/runs/36815932655)
+于2026-10-01 04:39:44 UTC成功结束，attempt 1，仅一个Windows2025任务。
+入口提交 `fca65ca3143f1672aa49e591bc43c939ac4b652e`，固定测试修复提交
+`88ee40f55796f21918aee23c0cc50b58807fb5af`。任务2分48秒、运行总历时2分52秒。
+严格哈希和锁定安装通过，contracts 18 passed（含真实DPAPI往返），smoke 308 passed。
+一条Starlette/AnyIO弃用警告，没有测试失败或跳过。未重跑Linux或启动第三次CI。
+报告artifact `11140779807` 共7539字节，2026-10-08到期。
+
+第二次timing API的WINDOWS billable.total_ms仍为0；实际账单金额未知，不能宣称免费。
+按实际任务分钟向上取整、不计免费额度，第二次估算 $0.030，连同首次 $0.044 共 $0.074；
+两轮三份报告共17477字节，七天存储估算低于 $0.000002。实际税额未知；
+此前预留的 $0.50 税费/计量缓冲仍未作为实收计入，累计估算远低于 $2。
+
+本轮证明最小换行修复在真实Windows runner上解除了setup阻断，且所选测试通过。
+它不证明此前五项财务完整流程、完整产品gate、交互Windows GUI、4GB整机或生产验收。
+此前Linux PG15.8的41项定向测试已通过，但不能替代完整迁移/恢复资格。
+没有main/PR/合并/部署、账户或权限修改。首次失败记录保留，不能被后次成功抹去。
+本地最终证据：`/workspace/costflow-crlf-20261001/final-receipt.json`。
+
 ## 最新进展：首次 CI 与本地 CRLF 修复（优先于下文历史状态）
 
 用户已批准并完成一次定向 GitHub Actions：
