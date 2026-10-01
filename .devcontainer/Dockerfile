@@ -1,6 +1,7 @@
 # Development only. Release images still use business_api/Dockerfile and its
 # provenance gate. Pin this base by reviewed digest before release qualification.
-FROM python:3.13.7-slim-bookworm
+ARG COSTFLOW_PYTHON_BASE=python:3.13.7-slim-bookworm
+FROM ${COSTFLOW_PYTHON_BASE}
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 QT_QPA_PLATFORM=offscreen
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git bash ca-certificates build-essential libegl1 libgl1 libglib2.0-0 libxkbcommon-x11-0 libxcb-cursor0 \

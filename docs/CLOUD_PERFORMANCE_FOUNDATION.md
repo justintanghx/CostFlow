@@ -168,3 +168,68 @@ provide/select the existing Shanghai Lighthouse instance ID (or verified host)
 and its existing authorized console/SSH connection route. Do not guess a host,
 reuse production DSNs or create keys/users/security rules. Production data stays
 outside this synthetic stack and Git.
+
+## Bounded official-route retry and prepared runner route
+
+A subsequent authorized local retry used a180-second bound on the exact plain
+PG15.8 digest above. It failed in0.27s with:
+
+```
+Error response from daemon: toomanyrequests: You have reached your unauthenticated pull rate limit. https://www.docker.com/increase-rate-limit
+```
+
+Docker still contains zero images, containers, volumes and build cache. The
+command executor briefly disconnected later, then `pwd`/reads resumed; no pull
+outcome was uncertain and no duplicate pull/build was submitted. The visible
+Docker-root filesystem had27GiB free, but the `vfs` driver copies layers and
+provider backing quotas may be invisible. A10GiB free-space threshold is a
+conservative planning guard based on the existing1.3GiB installed dependencies,
+base/PG images, apt, pip cache and vfs layer copies, not measured image demand.
+No Docker/cache data was deleted, no credentials changed, no mirror was used.
+
+Missing objects are exact PGimage
+`postgres@sha256:8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809`,
+Python base `python:3.13.7-slim-bookworm` (its immutable digest is **not resolved**),
+and the built locked-development image ID. There is no image archive, layer cache
+or approved imageID to import. Python uses the same blocked official registry;
+a second request or attempted build would add no useful foundation proof.
+The Dockerfile now accepts `COSTFLOW_PYTHON_BASE` so a successful ordinary pull's
+recorded `python@sha256:...` can be used for the exact build; apt remains unpinned.
+
+The smallest prepared fallback is one standard GitHub-hosted `ubuntu-24.04`
+**Docker stack smoke**, without Windows, fullA/B/C, native-PG substitution,
+30k workload, cache, production secrets or image publication. Existing `main`
+has no manual foundation workflow, and GitHub requires a manual workflow in the
+default branch. Therefore a prepared **single-push, exact-before guarded** workflow
+is used on the existing development branch; it needs new explicit approval and
+is not launched by local preparation. The new workflow path is separate from
+the old Windows follow-up path, so the proposed push need not trigger that job.
+
+Proposed approval scope: one atomic non-force push of the reviewed source plus
+its prepared entry commit to `cloud/costflow-foundation-20261001`, only if the
+remote beforeSHA is still `c2ed68528498d944b0ec04c1b20ed26f04cb70d3`; one attempt,
+one Linux job, fixed sourceSHA,45-minute job limit, ordinary officialPG/Python
+pulls then locked build,1k/1.5k/four-editor real-service smoke, caps/health/resource
+inspection, owned-resource cleanup and one32MiB artifact retained7days. No retry,
+PR/main/merge/release/deploy/account settings or other paid resource. If remote
+moved, rebind the plan before requesting approval rather than force-pushing.
+
+Minimal build context is only Dockerfile plus the two hash locks (about188KB).
+The tracked source is about31.7MB; checkout and image build remain separate.
+No existing local image/tar needs transfer. Runner host orchestration needs only
+Python3.13.7 standard library; actual service dependencies are installed and
+verified in the built image, avoiding a redundant host1.3GiB installation.
+Pulls each have180s limits, build has20minutes, smoke has10minutes plus bounded
+startup/stop, cleanup is bounded, and the overall job caps all phases at45minutes.
+There is no defensible measured Docker-build/service-smoke runtime yet. Prior
+native1k13.73s is diagnostic only;45minutes is a cost bound, not a runtime forecast.
+The private standard Linux runner has2CPU/8GiB: inspected container ceilings
+prove the configured group limits only, not throughput on a physical4CPU/4GB VM.
+
+[GitHub pricing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+checked2026-10-01 is$0.006/min for standard x64 Linux and$0.25/GiB-month artifact
+storage. Counting no free allowance:45minutes≤$0.270;32MiB seven days using a
+conservative28-day month≤$0.001954; proposed added maximum≤$0.271954 before tax.
+Retaining the original$0.50 uncertainty buffer and prior compute estimate
+$0.940009418 gives≤$1.711963 of the original$2 envelope. Actual billing remains
+unknown; this budget calculation does not authorize execution.
