@@ -286,3 +286,70 @@ def test_bootstrap_requires_all_expected_real_jobs_without_failed_jobs():
     for status in ("queued", "running", "failed", "cancelled"):
         rows[-1]["status"] = status
         assert not remote_jobs_complete(rows, required)
+
+
+@pytest.mark.parametrize("prepare_code,run_code,cleanup_code,expected,commands", [
+    (0, 0, 0, 0, ["prepare", "run", "teardown"]),
+    (0, 5, 0, 5, ["prepare", "run", "teardown"]),
+    (0, 5, 7, 5, ["prepare", "run", "teardown"]),
+    (0, 0, 7, 7, ["prepare", "run", "teardown"]),
+    (3, 0, 0, 3, ["prepare", "teardown"]),
+])
+def test_one_command_smoke_preserves_failures_and_owned_cleanup(tmp_path, monkeypatch, prepare_code, run_code, cleanup_code, expected, commands):
+    from types import SimpleNamespace
+
+    from scripts import cloud_perf
+    output = tmp_path / "new-smoke"
+    calls = []
+    def child(argv, **kwargs):
+        command = argv[3]
+        calls.append((command, argv, kwargs))
+        if command == "prepare":
+            output.mkdir()
+            (output / "stack.json").write_text("child-owned-manifest")
+        return SimpleNamespace(returncode={"prepare": prepare_code, "run": run_code, "teardown": cleanup_code}[command])
+    monkeypatch.setattr(cloud_perf.subprocess, "run", child)
+    image = "sha256:" + "a" * 64
+    assert cloud_perf.smoke(image, output, 480) == expected
+    assert [c[0] for c in calls] == commands
+    assert all(c[2] == {"cwd": ROOT, "check": False, "timeout": {"prepare": 60, "run": 720, "teardown": 180}[c[0]]} for c in calls)
+    assert calls[0][1][-6:] == ["--image", image, "--rows", "1000", "--output", str(output)]
+    assert not any(c[0] in {"build", "pull", "compose"} for c in calls)
+
+
+def test_repeated_smoke_preserves_existing_data_without_calls(tmp_path, monkeypatch):
+    from scripts import cloud_perf
+    output = tmp_path / "existing"
+    output.mkdir()
+    retained = output / "retained.txt"
+    retained.write_text("existing data")
+    monkeypatch.setattr(cloud_perf.subprocess, "run", lambda *args, **kwargs: pytest.fail("existing data was touched"))
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="existing state/data is preserved"):
+            cloud_perf.smoke("sha256:" + "a" * 64, output, 480)
+    assert retained.read_text() == "existing data"
+
+
+@pytest.mark.parametrize("cleanup_raises", [False, True])
+def test_smoke_does_not_mask_child_exception(tmp_path, monkeypatch, cleanup_raises):
+    from types import SimpleNamespace
+
+    from scripts import cloud_perf
+    output = tmp_path / "new"
+    calls = []
+    def child(argv, **kwargs):
+        command = argv[3]
+        calls.append(command)
+        if command == "prepare":
+            output.mkdir()
+            (output / "stack.json").write_text("owned")
+            return SimpleNamespace(returncode=0)
+        if command == "run":
+            raise RuntimeError("child launch failure")
+        if cleanup_raises:
+            raise RuntimeError("cleanup launch failure")
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(cloud_perf.subprocess, "run", child)
+    with pytest.raises(RuntimeError, match="child launch failure"):
+        cloud_perf.smoke("sha256:" + "a" * 64, output, 480)
+    assert calls == ["prepare", "run", "teardown"]

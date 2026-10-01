@@ -40,5 +40,9 @@
   "whole_vm_4gb_qualified": false,
   "cumulative_gross_estimated_usd": 1.0900253845942192,
   "budget_with_buffer_estimated_usd": 1.5900253845942192,
-  "actual_bill_unknown": true
+  "actual_bill_unknown": true,
+  "supported_small_entry": "python -m scripts.cloud_perf smoke --image sha256:<ACTUAL_BUILT_IMAGE_ID> --output <NEW_OUTPUT> --timeout 480",
+  "empty_flow_initialization": "automatic shipping builder in guarded driver fixture before real worker; all four bootstrap types required",
+  "repeated_entry": "existing output refused without mutation; new output creates new owned stack",
+  "wrapper_validation": "focused local checks and missing-image failure path; no additional CI; successful initialized source unchanged"
 }

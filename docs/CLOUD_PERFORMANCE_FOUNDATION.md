@@ -54,13 +54,83 @@ use; actual bill and account quota remain unknown. No further CI is needed for
 this initialized small smoke. A hypothetical further45min job plus maximum
 artifact storage and buffer would reserve$1.861978510; this is not a launch.
 
-**Remaining blocker:** pristine worker-only bootstrap without the real empty
-FLOW prerequisite failed at run36858035764 with `scope status flow identity is
-unavailable`; three other bootstrap types succeeded. Its failed JUnit and job
-error receipt are preserved. Passing the initialized fixture does not qualify
-first installation or resolve that raw-empty path. FullA/B/C, restore/migration
-qualification,30k workload, Windows/GUI, production authentication and release
-remain outside this pass. Main is unchanged; no PR, merge or deployment occurred.
+The supported guarded runner already performs empty FLOW initialization before
+worker bootstrap; no manual database step is missing. Raw worker startup on an
+uninitialized database is unsupported by this foundation entry. Its retained
+run36858035764 failure (`scope status flow identity is unavailable`) is useful
+negative evidence, not a failure of the supported initialized start. First
+installation remains separately unqualified. Full A/B/C, restore/migration,
+30k, Windows/GUI, production authentication and release remain outside this pass.
+
+## Supported clean start on another authorized Linux cloud computer
+
+Use existing GitHub authentication for the private repository. Prerequisites:
+Python exactly3.13.7, Git, Bash/GNU timeout, an ordinary local Docker Unix socket
+at `/var/run/docker.sock`, Compose v2, cgroup v2 with CPU/memory/swap controls,
+registry access and at least10GiB free disk for the2.32GB built image plus layers,
+build context and evidence. This disk allowance is a planning reserve, not a
+measured peak. The passing hosted machine had2CPUs/7.75GiB RAM; this path does
+not qualify a whole4GB machine or Windows GUI. Never overwrite another checkout.
+
+The following setup uses new task-owned paths, both existing hash locks, pinned
+official images and a minimal build context containing only the two locks:
+
+```bash
+set -euo pipefail
+costflow_start_root=$(mktemp -d /tmp/costflow-clean-start.XXXXXX)
+git clone --single-branch --branch cloud/costflow-foundation-20261001 \
+  https://github.com/justintanghx/CostFlow.git "$costflow_start_root/source"
+cd "$costflow_start_root/source"
+git rev-parse HEAD
+python3.13 scripts/cloud_dev.py setup --venv "$costflow_start_root/venv"
+"$costflow_start_root/venv/bin/python" scripts/cloud_dev.py doctor
+costflow_build_context="$costflow_start_root/build-context"
+mkdir -p "$costflow_build_context/requirements"
+cp requirements/cloud-build.lock requirements/cloud-dev.lock "$costflow_build_context/requirements/"
+timeout --signal=TERM --kill-after=10s 90s docker --host unix:///var/run/docker.sock pull \
+  python@sha256:adafcc17694d715c905b4c7bebd96907a1fd5cf183395f0ebc4d3428bd22d92d
+timeout --signal=TERM --kill-after=10s 90s docker --host unix:///var/run/docker.sock pull \
+  postgres@sha256:8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809
+timeout --signal=TERM --kill-after=10s 900s docker --host unix:///var/run/docker.sock build \
+  --pull=false \
+  --build-arg COSTFLOW_PYTHON_BASE=python@sha256:adafcc17694d715c905b4c7bebd96907a1fd5cf183395f0ebc4d3428bd22d92d \
+  --iidfile "$costflow_build_context/built-image-id.txt" \
+  -f .devcontainer/Dockerfile "$costflow_build_context"
+"$costflow_start_root/venv/bin/python" -m scripts.cloud_perf smoke \
+  --image "$(cat "$costflow_build_context/built-image-id.txt")" \
+  --output "$costflow_start_root/smoke" --timeout 480
+```
+
+After setup, the final command is the supported one-command lifecycle. It calls
+existing `prepare`, `run` and ownership-checked `teardown` as separate processes,
+preserving the existing runner's failure-stop behavior. The real driver performs
+migrations through086 and the shipping empty FLOW builder, commits revision1
+with zero counts, then releases the real worker. All four bootstrap types must
+succeed before the1k/1.5k/four-editor workload proceeds. Initialization happens
+automatically in this fixture; it is not a separate manual command. No fake
+identity, failed-job waiver or product guard change is involved.
+
+Success means the existing full small workload and teardown both passed. A
+prepare/run failure stays nonzero even if teardown succeeds; teardown failure
+also returns nonzero. Evidence stays in the output directory. Repeating the
+same command with the same output fails closed without modifying existing data;
+choose a fresh output for another isolated stack. This is not a persistent
+restart or an initializer for an existing business database. Direct Compose or
+raw `compute_projection_jobs --loop` bypasses these prerequisites and is not the
+supported foundation start. Missing seed coordination fails visibly, and the
+raw-empty project failure above remains preserved.
+
+All50 focused local guard cases pass (one existing dependency deprecation
+warning). Wrapper checks cover failure propagation, cleanup exceptions and repeat
+preservation; the missing-image command failed before resource creation and
+retired its empty owned manifest. These checks reuse the successful source's
+unchanged initialization/run logic; they are not another successful container
+run. No additional CI was launched. Fresh checkout and full locked image build
+were verified by run36858782580; local clone verification uses the already locked
+host environment, not a second fresh dependency installation. Retain ordinary
+local setup/evidence for seven days, then reconcile literal task-owned paths;
+never prune Docker or broadly delete other work. Apt packages remain unpinned,
+and no built image archive is available for reuse.
 
 ## Retained prior preparation and failure snapshots
 
@@ -215,37 +285,11 @@ therefore they are not operationally included or counted as qualified.
 `diagnostics_retention_scheduler --target prod` is deliberately excluded. No
 Redis, Node, domain, public ingress, new credentials or paid server is needed.
 
-## Rebuild and run on another authorized Linux cloud computer
+## Historical runner mechanics
 
-Use a fresh authenticated checkout of the committed task/development branch;
-never overwrite a dirty checkout. Use `.python-version` (3.13.7) and
-`scripts/cloud_dev.py setup --venv <NEW_OUTSIDE_REPO_VENV>` for the existing hash
-locked host tooling; then invoke that venv's Python below. `python -m pip check`
-and `python scripts/cloud_dev.py doctor` give the environment/source inventory.
-Existing `.devcontainer/Dockerfile` installs those same two hash locks. Its
-Python base tag and apt packages still need reviewed digest/OS pinning for
-bit-identical image rebuilding; this is development, not release provenance.
-An actual built image ID is required, and the runner rechecks Python and every
-applicable locked package version in the driver image. All services use that
-same inspected image ID.
-
-On an authorized daemon with sufficient storage and registry access, build once:
-
-```sh
-docker --host unix:///var/run/docker.sock build -f .devcontainer/Dockerfile -t costflow-cloud-locked .
-docker --host unix:///var/run/docker.sock image inspect costflow-cloud-locked --format '{{.Id}}'
-# PG image must already exist. Pulling/building is outside this task's execution.
-# Previously verified immutable reference (actual runtime must be150008):
-# postgres@sha256:8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809
-python -m scripts.cloud_perf prepare --image sha256:<ACTUAL_BUILT_IMAGE_ID> --rows 1000 --output /tmp/costflow-perf-NEW-smoke
-python -m scripts.cloud_perf run --output /tmp/costflow-perf-NEW-smoke --timeout 600
-python -m scripts.cloud_perf status --output /tmp/costflow-perf-NEW-smoke
-python -m scripts.cloud_perf teardown --output /tmp/costflow-perf-NEW-smoke
-# After successful isolated smoke, prepare a separate fresh output/owned stack:
-python -m scripts.cloud_perf prepare --image sha256:<ACTUAL_BUILT_IMAGE_ID> --rows 30000 --output /tmp/costflow-perf-NEW-30k
-python -m scripts.cloud_perf run --output /tmp/costflow-perf-NEW-30k --timeout 5400
-python -m scripts.cloud_perf teardown --output /tmp/costflow-perf-NEW-30k
-```
+Use the current supported clean-start section above. Earlier manual lifecycle,
+mutable-tag/full-context build and30k examples are superseded;30k execution
+requires separate qualification authority.
 
 Run only via the guarded entry point, not direct Compose. It pins the local Unix
 socket and removes context overrides. No image pull/build happens inside `run`;

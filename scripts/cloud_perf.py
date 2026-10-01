@@ -225,15 +225,54 @@ def save(state: dict) -> None:
     (Path(state["output"]) / "stack.json").write_text(json.dumps(state, indent=2) + "\n")
 
 
+def smoke(image: str, output: Path, timeout: int) -> int:
+    """One fresh small lifecycle; existing directories/data are never reused."""
+    if output.exists() or output.is_symlink():
+        raise RuntimeError("Smoke requires a new output directory; existing state/data is preserved")
+    prefix = [os.sys.executable, "-m", "scripts.cloud_perf"]
+    result = 1
+    cleanup = 0
+    try:
+        result = subprocess.run([*prefix, "prepare", "--image", image, "--rows", "1000",
+                                 "--output", str(output)], cwd=ROOT, check=False, timeout=60).returncode
+        if result == 0:
+            result = subprocess.run([*prefix, "run", "--output", str(output), "--timeout", str(timeout)],
+                                    cwd=ROOT, check=False, timeout=720).returncode
+    finally:
+        if (output / "stack.json").is_file():
+            try:
+                cleanup = subprocess.run([*prefix, "teardown", "--output", str(output)],
+                                         cwd=ROOT, check=False, timeout=180).returncode
+            except Exception:
+                cleanup = 1
+            if cleanup:
+                print("Owned teardown failed; retain evidence and inspect ownership", file=os.sys.stderr)
+        elif result == 0:
+            cleanup = 1
+            print("Successful child left no ownership manifest", file=os.sys.stderr)
+    return result or cleanup
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("prepare", "run", "status", "teardown", "check-environment"))
+    parser.add_argument("command", choices=("smoke", "prepare", "run", "status", "teardown", "check-environment"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--image")
     parser.add_argument("--postgres-image", default=POSTGRES_IMAGE)
-    parser.add_argument("--rows", type=int, default=30000)
-    parser.add_argument("--timeout", type=int, default=5400)
+    parser.add_argument("--rows", type=int)
+    parser.add_argument("--timeout", type=int)
     args = parser.parse_args()
+    args.rows = args.rows if args.rows is not None else (1000 if args.command == "smoke" else 30000)
+    args.timeout = args.timeout if args.timeout is not None else (480 if args.command == "smoke" else 5400)
+    if args.command == "smoke":
+        if not args.image or not re.fullmatch(r"sha256:[0-9a-f]{64}", args.image):
+            parser.error("--image requires an already-built locked image ID")
+        if args.postgres_image != POSTGRES_IMAGE or args.rows != 1000 or not 60 <= args.timeout <= 480:
+            parser.error("smoke requires the fixed PG image,1000 rows and60..480 seconds")
+        # Check the un-resolved path too: a dangling symlink must never be followed.
+        if args.output.is_symlink():
+            raise RuntimeError("Smoke requires a new nonsymlink output directory")
+        return smoke(args.image, args.output.resolve(), args.timeout)
     output = args.output.resolve()
     if args.command == "check-environment":
         check_python()

@@ -3,8 +3,11 @@
 当前隔离基础状态以 [性能栈交接](CLOUD_PERFORMANCE_FOUNDATION.md) 和
 `.devcontainer/perf/foundation.json` 为准：run36858782580已通过真实Linux容器
 1k源行/1.5k叶行/四编辑器场景，75项计算任务全部成功，无跳过。
-这依赖产品构建器完成明确的空FLOW初始化；原始空库仅启动worker仍有已保留的
-bootstrap失败。不是首次安装、Windows GUI、整机4GB或完整A/B/C资格。
+支持入口会自动调用产品构建器初始化空FLOW，再释放真实worker；无须手工初始化数据库。
+[干净克隆、锁定安装及一条命令启动](CLOUD_PERFORMANCE_FOUNDATION.md#supported-clean-start-on-another-authorized-linux-cloud-computer)
+使用 `python -m scripts.cloud_perf smoke`。相同输出路径重复调用会拒绝并保留已有数据。
+原始空库直接启动worker绕过此入口，已保留的失败不代表支持入口损坏。
+仍未取得首次安装、Windows GUI、整机4GB或完整A/B/C资格。
 累计费用估算约$1.09003，加$0.50缓冲为$1.59003/$2；实际账单未知。
 同范围必要修复及复测已获批并完成；无须再运行CI来重复此次小场景。
 
