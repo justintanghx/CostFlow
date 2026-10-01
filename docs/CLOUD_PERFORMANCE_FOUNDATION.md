@@ -237,12 +237,21 @@ Retaining the original$0.50 uncertainty buffer and prior compute estimate
 $0.940009418 gives≤$1.711963 of the original$2 envelope. Actual billing remains
 unknown; this budget calculation does not authorize execution.
 
-The prepared entry is `.github/workflows/cloud-perf-foundation-smoke.yml`; its
-fixed source is `c1b441fb9da7b0a400be56aa37e0ba302049f234`, a descendant of retained
-`730773aea05d975e23c8375117562f1f321ed5b8`. The workflow entrySHA and executed
-sourceSHA are both recorded. YAML, embedded Python, shell syntax and upload-bound
+The prepared entry is `.github/workflows/cloud-perf-foundation-smoke.yml`. Its
+fixed source is the identical immutable SHA in `SOURCE_SHA` and checkout `ref`,
+a descendant of retained `730773aea05d975e23c8375117562f1f321ed5b8`. The workflow
+entrySHA and executed sourceSHA are both recorded; source annotations do not
+attempt to predict their own commit hash. YAML, embedded Python, shell syntax and upload-bound
 negative behavior are locally checked; GitHub execution itself is **not verified**.
 Compose2.40.3/Docker28.4.0 are the tested local versions; runner versions are
 recorded before any pull, and required cgroup/memory/swap controls fail closed.
 This prepared job includes exactly one workload case and no historical gate
 manifests. It cannot be called full regression, full restore or release proof.
+
+A final official-image compatibility check found Python's public source-signing
+fingerprint in the [official Dockerfile](https://raw.githubusercontent.com/docker-library/python/master/3.13/slim-bookworm/Dockerfile).
+The image guard now accepts only `GPG_KEY=7169605F62C751356D054A26A821E680E5FA6305`;
+unknown bindings/environment names and other fingerprint values still fail
+without printing values.26 guard contracts passed, including independent review.
+The current official Dockerfile proves this public metadata convention, not the
+still-unresolved Python3.13.7 image digest or runtime startup.

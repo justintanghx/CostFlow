@@ -25,7 +25,7 @@
   "authorization": "local foundation implementation only; no push, CI, paid resources, production or security changes",
   "ordinary_evidence_retention_days": 7,
   "retained_foundation_checkpoint": "730773aea05d975e23c8375117562f1f321ed5b8",
-  "prepared_runner_source": "c1b441fb9da7b0a400be56aa37e0ba302049f234",
+  "prepared_runner_source": "Immutable SOURCE_SHA and checkout ref in the guarded entry; actual HEAD/tree/content hash in per-run receipts",
   "latest_official_pull_retry": "exact PG15.8 digest: unauthenticated Docker Hub pull rate limit; no layers/build/containers",
   "python_base_digest": "unresolved; resolve once via ordinary official pull and record before build"
 }
