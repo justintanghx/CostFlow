@@ -47,7 +47,7 @@ def environment(state: dict) -> dict:
     # No .env, credentials, production bindings or proxy variables are inherited by containers.
     env = {key: value for key, value in os.environ.items()
            if key in {"PATH", "HOME", "DOCKER_CONFIG"}}
-    env.update(COSTFLOW_PERF_SOURCE=str(ROOT), COSTFLOW_PERF_OUTPUT=state["output"],
+    env.update(COSTFLOW_PERF_SOURCE=str(ROOT), COSTFLOW_PERF_OUTPUT=state["driver_output"],
                COSTFLOW_PERF_IMAGE=state["image"], COSTFLOW_PERF_POSTGRES_IMAGE=state["postgres_image"],
                COSTFLOW_PERF_ROWS=str(state["rows"]))
     return env
@@ -132,7 +132,7 @@ def validate_configuration(config: dict, state: dict) -> None:
                             "/output": (config["services"]["driver"]["environment"]["WORKLOAD_OUTPUT"], False),
                             "/docker-entrypoint-initdb.d/roles.sql": (str(ROOT / ".devcontainer/init-test-db.sql"), True)}
                 if target == "/output":
-                    if name != "driver" or mount.get("read_only", False) or mount["source"] != state["output"]:
+                    if name != "driver" or mount.get("read_only", False) or mount["source"] != state["driver_output"]:
                         raise RuntimeError("Unexpected output mount")
                 elif target not in expected or (mount["source"], mount.get("read_only", False)) != expected[target]:
                     raise RuntimeError("Unsafe bind mount")
@@ -178,7 +178,7 @@ def validate_runtime(state: dict, containers: list[dict], networks: list[dict]) 
             if h["NetworkMode"] != "container:" + pg["Id"]:
                 raise RuntimeError("Services must share only the owned loopback namespace")
         expected = {"/workspace/CostFlow": (str(ROOT), False),
-                    "/output": (state["output"], True),
+                    "/output": (state["driver_output"], True),
                     "/docker-entrypoint-initdb.d/roles.sql": (str(ROOT / ".devcontainer/init-test-db.sql"), False)}
         actual_bind = {}
         for m in c["Mounts"]:
@@ -199,9 +199,26 @@ def validate_runtime(state: dict, containers: list[dict], networks: list[dict]) 
 def read_state(output: Path) -> dict:
     state = json.loads((output / "stack.json").read_text())
     if (state["output"] != str(output.resolve()) or not re.fullmatch(r"costflow-perf-[0-9a-f]{12}", state["project"])
-            or state["source"] != str(ROOT)):
+            or state["source"] != str(ROOT)
+            or state["driver_output"] != str(output.resolve() / "driver-output")
+            or Path(state["driver_output"]).is_symlink()
+            or output.stat().st_mode & 0o7777 != 0o700
+            or Path(state["driver_output"]).stat().st_mode & 0o7777 != 0o1777):
         raise RuntimeError("Invalid ownership manifest")
     return state
+
+
+def prepare_driver_output(output: Path) -> Path:
+    # A new private control parent hides the cross-UID synthetic-only handoff.
+    if output.is_symlink() or output.stat().st_uid != os.getuid() or any(output.iterdir()):
+        raise RuntimeError("Driver output requires a new empty task-owned nonsymlink directory")
+    output.chmod(0o700)
+    driver_output = output / "driver-output"
+    driver_output.mkdir(mode=0o700)
+    driver_output.chmod(0o1777)
+    if output.stat().st_mode & 0o7777 != 0o700 or driver_output.stat().st_mode & 0o7777 != 0o1777:
+        raise RuntimeError("Synthetic output permission handoff failed")
+    return driver_output
 
 
 def save(state: dict) -> None:
@@ -250,7 +267,10 @@ def main() -> int:
         if args.rows < 4 or args.rows % 2 or args.rows > 30000:
             parser.error("--rows must be even, 4..30000")
         output = fresh_output(output)
+        driver_output = prepare_driver_output(output)
         state = {"project": "costflow-perf-" + uuid.uuid4().hex[:12], "output": str(output),
+                 "driver_output": str(driver_output),
+                 "output_permissions": {"control_parent": "0700", "synthetic_driver_child": "01777"},
                  "source": str(ROOT), "image": args.image, "postgres_image": args.postgres_image,
                  "rows": args.rows, "identity": identity(), "status": "prepared-not-running",
                  "resource_boundary": "4 containers total 3.5 CPU/3584 MiB; host/daemon outside cap",
@@ -319,7 +339,8 @@ def main() -> int:
                 validate_runtime(state, current, inspect("network", owned["networks"]))
                 trace.write(json.dumps({"monotonic": time.monotonic(), "stats": docker("stats", "--no-stream", "--format", "{{json .}}", *owned["containers"]).splitlines()}) + "\n")
                 trace.flush()
-                if trace.tell() > 8 << 20 or sum(p.stat().st_size for p in output.iterdir() if p.is_file()) > 32 << 20:
+                if trace.tell() > 8 << 20 or sum(p.stat().st_size for directory in (output, Path(state["driver_output"]))
+                                               for p in directory.iterdir() if p.is_file()) > 32 << 20:
                     raise RuntimeError("Evidence size bound exceeded; stop owned services")
                 terminal = next(c for c in current if c["Id"] == driver)["State"]
                 if terminal["Status"] == "running" and any(c["State"]["Status"] == "exited" for c in current if c["Id"] != driver):
@@ -333,7 +354,7 @@ def main() -> int:
                 if time.monotonic() >= deadline:
                     raise RuntimeError("Workload timeout; no successful performance qualification")
                 time.sleep(2)
-        report = ET.parse(output / "junit.xml").getroot()
+        report = ET.parse(Path(state["driver_output"]) / "junit.xml").getroot()
         cases = list(report.iter("testcase"))
         if len(cases) != 1 or any(case.find(tag) is not None for case in cases for tag in ("failure", "error", "skipped")):
             raise RuntimeError("Incomplete/skipped synthetic workload")

@@ -12,7 +12,7 @@ from scripts.cloud_perf_service import checked_dsn
 
 
 def stack():
-    state = {"project": "costflow-perf-012345abcdef", "output": "/tmp/owned-costflow-output"}
+    state = {"project": "costflow-perf-012345abcdef", "output": "/tmp/owned-costflow-output", "driver_output": "/tmp/owned-costflow-output/driver-output"}
     containers = []
     for service, (cpu, memory) in LIMITS.items():
         mounts = [{"Type": "volume", "Destination": "/var/lib/postgresql/data" if service == "postgres" else "/run/costflow", "Name": state["project"] + "_database"}]
@@ -21,7 +21,7 @@ def stack():
         else:
             mounts.append({"Type": "bind", "Destination": "/workspace/CostFlow", "Source": str(ROOT), "RW": False})
         if service == "driver":
-            mounts.append({"Type": "bind", "Destination": "/output", "Source": state["output"], "RW": True})
+            mounts.append({"Type": "bind", "Destination": "/output", "Source": state["driver_output"], "RW": True})
         containers.append({"Id": service + "-id", "Config": {"Labels": {LABEL: state["project"], "com.docker.compose.service": service, "org.costflow.synthetic": "1"}},
                            "State": {"Status": "running", "OOMKilled": False}, "RestartCount": 0, "Mounts": mounts,
                            "HostConfig": {"NanoCpus": cpu, "Memory": memory, "MemorySwap": memory, "PidsLimit": 128,
@@ -80,7 +80,7 @@ def test_service_accepts_only_scoped_synthetic_binding(tmp_path):
 
 def configured_stack():
     from scripts.cloud_perf import validate_configuration
-    state = {"project": "costflow-perf-012345abcdef", "output": "/tmp/owned-costflow-output"}
+    state = {"project": "costflow-perf-012345abcdef", "output": "/tmp/owned-costflow-output", "driver_output": "/tmp/owned-costflow-output/driver-output"}
     config = {
         "networks": {"isolated": {"name": state["project"] + "_isolated", "ipam": {}, "internal": True}},
         "volumes": {name: {"name": state["project"] + "_" + name} for name in ("database", "runtime")},
@@ -88,7 +88,7 @@ def configured_stack():
                             "restart": "no", "volumes": []} for name, (cpu, memory) in LIMITS.items()},
     }
     config["services"]["driver"]["environment"] = {"WORKLOAD_OUTPUT": "/output"}
-    config["services"]["driver"]["volumes"] = [{"type": "bind", "source": state["output"], "target": "/output"}]
+    config["services"]["driver"]["volumes"] = [{"type": "bind", "source": state["driver_output"], "target": "/output"}]
     validate_configuration(config, state)
     return config, state
 
@@ -234,3 +234,31 @@ def test_driver_missing_guard_marker_times_out_without_pytest(monkeypatch):
     monkeypatch.setattr(service.os, "execv", lambda *args: pytest.fail("unverified driver started"))
     with pytest.raises(RuntimeError, match="Runtime guards timed out"):
         service.main()
+
+
+def test_only_new_synthetic_child_is_cross_uid_writable(tmp_path):
+    from scripts.cloud_perf import prepare_driver_output
+    control = tmp_path / "owned"
+    control.mkdir()
+    child = prepare_driver_output(control)
+    assert control.stat().st_mode & 0o7777 == 0o700
+    assert child == control / "driver-output"
+    assert child.stat().st_mode & 0o7777 == 0o1777
+    with pytest.raises(RuntimeError, match="new empty"):
+        prepare_driver_output(control)
+
+
+def test_output_handoff_refuses_symlink_and_existing_files(tmp_path):
+    from scripts.cloud_perf import prepare_driver_output
+    other = tmp_path / "other"
+    other.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(other, target_is_directory=True)
+    with pytest.raises(RuntimeError, match="nonsymlink"):
+        prepare_driver_output(alias)
+    (other / "retained.txt").write_text("retained")
+    before = other.stat().st_mode
+    with pytest.raises(RuntimeError, match="new empty"):
+        prepare_driver_output(other)
+    assert other.stat().st_mode == before
+    assert (other / "retained.txt").read_text() == "retained"
