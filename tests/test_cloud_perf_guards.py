@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import copy
+import json
+from pathlib import Path
 
 import pytest
 
@@ -157,3 +159,41 @@ def test_image_rejection_hides_malformed_or_overlong_names(name):
     message = str(caught.value)
     assert '"unknown_names": []' in message and '"unreported_name_count": 1' in message
     assert name not in message and "hidden-value" not in message and "untrusted-image-id" not in message
+
+
+def official_postgres_environment():
+    return json.loads((Path(__file__).parent / "fixtures/cloud_perf_postgres_environment.json").read_text())
+
+
+def test_digest_bound_official_postgres_metadata_passes():
+    from scripts.cloud_perf import checked_image_environment
+    image = official_postgres_environment()
+    assert checked_image_environment(image, family="postgres") == dict(v.split("=", 1) for v in image["Config"]["Env"])
+
+
+@pytest.mark.parametrize("mutation,reason", [
+    ("family", "unknown_names"), ("identity", "metadata_identity_mismatch"),
+    ("value", "metadata_value_mismatch"), ("credential", "unknown_names"),
+    ("duplicate", "duplicate_names"), ("malformed", "malformed_entries"),
+])
+def test_postgres_exception_cannot_admit_malicious_metadata(mutation, reason):
+    from scripts.cloud_perf import ImageEnvironmentRejected, checked_image_environment
+    image = official_postgres_environment()
+    family = "postgres"
+    sentinel = "private-value-must-not-be-reported"
+    if mutation == "family":
+        family = "development"
+    elif mutation == "identity":
+        image["Id"] = "sha256:" + "f" * 64
+    elif mutation == "value":
+        image["Config"]["Env"] = [v if not v.startswith("DOCKER_PG_LLVM_DEPS=") else "DOCKER_PG_LLVM_DEPS=" + sentinel for v in image["Config"]["Env"]]
+    elif mutation == "credential":
+        image["Config"]["Env"].append("SERVICE_ROLE_KEY=" + sentinel)
+    elif mutation == "duplicate":
+        image["Config"]["Env"].append("PATH=" + sentinel)
+    else:
+        image["Config"]["Env"].append(sentinel)
+    with pytest.raises(ImageEnvironmentRejected) as caught:
+        checked_image_environment(image, family=family)
+    assert caught.value.detail["reason"] == reason
+    assert sentinel not in str(caught.value)

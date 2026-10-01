@@ -19,6 +19,9 @@ LIMITS = {"postgres": (1500000000, 1536 << 20), "api": (1000000000, 768 << 20),
           "worker": (750000000, 768 << 20), "driver": (250000000, 512 << 20)}
 LABEL = "com.docker.compose.project"
 POSTGRES_IMAGE = "postgres@sha256:8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809"
+# Verified official pinned index -> linux/amd64 manifest -> image config, 2026-10-01.
+POSTGRES_CONFIG_ID = "sha256:0b42deb40e1694f2595be402b1c3d9f0ab132aef0912f0904d1f3efc94edc9e1"
+POSTGRES_LLVM_METADATA_SHA256 = "9152e2e8f5537cfd19fb6d46be46bf9e42883adf36a6e897cbcd1904baf40ae1"
 
 
 def require_local_daemon() -> None:
@@ -64,22 +67,43 @@ def inventory(state: dict) -> dict:
         ("volumes", ("volume", "ls", "-q")))}
 
 
-def checked_image_environment(image: dict) -> dict:
-    env = dict(v.split("=", 1) for v in image["Config"].get("Env", []))
+class ImageEnvironmentRejected(RuntimeError):
+    def __init__(self, image: dict, family: str, reason: str, names: set[str], malformed: int = 0):
+        safe_names = sorted(name for name in names if re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", name))
+        image_id = image.get("Id", "")
+        self.detail = {
+            "image_id": image_id if isinstance(image_id, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) else "unavailable",
+            "family": family if family in {"development", "postgres"} else "unavailable",
+            "reason": reason,
+            "unknown_names": safe_names,
+            "unreported_name_count": len(names) - len(safe_names),
+            "malformed_entry_count": malformed,
+        }
+        super().__init__("Image environment rejected: " + json.dumps(self.detail, sort_keys=True))
+
+
+def checked_image_environment(image: dict, *, family: str = "development") -> dict:
+    entries = image["Config"].get("Env", []) or []
+    malformed = sum(not isinstance(v, str) or "=" not in v for v in entries)
+    if malformed:
+        raise ImageEnvironmentRejected(image, family, "malformed_entries", set(), malformed)
+    pairs = [v.split("=", 1) for v in entries]
+    env = dict(pairs)
+    if len(env) != len(pairs):
+        raise ImageEnvironmentRejected(image, family, "duplicate_names", {k for k, _ in pairs if sum(p[0] == k for p in pairs) > 1})
     allowed = {"PATH", "LANG", "LC_ALL", "PYTHON_VERSION", "PYTHON_SHA256", "PYTHONDONTWRITEBYTECODE", "PYTHONUNBUFFERED", "QT_QPA_PLATFORM", "PGDATA", "PG_MAJOR", "PG_VERSION", "PG_SHA256", "GOSU_VERSION", "GPG_KEY"}
     unknown = set(env) - allowed
+    if "DOCKER_PG_LLVM_DEPS" in unknown and family == "postgres":
+        if image.get("Id") != POSTGRES_CONFIG_ID:
+            raise ImageEnvironmentRejected(image, family, "metadata_identity_mismatch", {"DOCKER_PG_LLVM_DEPS"})
+        if hashlib.sha256(env["DOCKER_PG_LLVM_DEPS"].encode()).hexdigest() != POSTGRES_LLVM_METADATA_SHA256:
+            raise ImageEnvironmentRejected(image, family, "metadata_value_mismatch", {"DOCKER_PG_LLVM_DEPS"})
+        unknown.remove("DOCKER_PG_LLVM_DEPS")
     if unknown:
-        names = sorted(name for name in unknown if re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", name))
-        image_id = image.get("Id", "")
-        detail = {
-            "image_id": image_id if re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) else "unavailable",
-            "unknown_names": names,
-            "unreported_name_count": len(unknown) - len(names),
-        }
-        raise RuntimeError("Image environment rejected: " + json.dumps(detail, sort_keys=True))
+        raise ImageEnvironmentRejected(image, family, "unknown_names", unknown)
     # Official Python image exposes its public source-signing fingerprint, not credentials.
     if "GPG_KEY" in env and env["GPG_KEY"] != "7169605F62C751356D054A26A821E680E5FA6305":
-        raise RuntimeError("Unexpected image signing fingerprint")
+        raise ImageEnvironmentRejected(image, family, "unexpected_signing_fingerprint", {"GPG_KEY"})
     return env
 
 
@@ -257,8 +281,9 @@ def main() -> int:
         image_env = []
         for family, image in zip(("development", "postgres"), images, strict=True):
             try:
-                image_env.append(checked_image_environment(image))
-            except RuntimeError as exc:
+                image_env.append(checked_image_environment(image, family=family))
+            except ImageEnvironmentRejected as exc:
+                (output / "image-environment-rejection.json").write_text(json.dumps(exc.detail, indent=2) + "\n")
                 raise RuntimeError(f"{family} image preflight: {exc}") from exc
         if images[0]["Config"].get("Entrypoint") or images[1]["Config"].get("Entrypoint") != ["docker-entrypoint.sh"]:
             raise RuntimeError("Unexpected image entrypoint")

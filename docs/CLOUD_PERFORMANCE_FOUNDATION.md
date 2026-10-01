@@ -1,10 +1,61 @@
 # Existing-service cloud performance foundation — 2026-10-01
 
+## Local diagnosis of the approved run's precreation failure
+
+Ordinary anonymous read-only Docker Registry requests recovered both exact pinned
+indexes, their linux/amd64 manifests and image configs. Each JSON byte stream was
+SHA-256 verified against its parent descriptor. No layers were downloaded, no
+container ran, and no mirror, credentials or Docker configuration changed.
+
+The PostgreSQL index `8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809`
+selects amd64 manifest `68c8f729caca8638396647002948c0ab753fda787cbee9e887f7166169c6b87e`
+and config `0b42deb40e1694f2595be402b1c3d9f0ab132aef0912f0904d1f3efc94edc9e1`.
+Its only previously unlisted environment name is `DOCKER_PG_LLVM_DEPS`.
+The config history declares this upstream ENV and references it as package names
+in the PostgreSQL `apk` build step. This is standard build metadata, not a runtime
+database binding. The pinned Python config has no unlisted name; the development
+Dockerfile adds only the three previously allowed Python/Qt names and replaces
+PATH. Its RUN instructions cannot persist a new image Config.Env entry.
+
+The old guard at `bfbd9c09` deterministically rejects the recovered PostgreSQL
+config. The local repair accepts this single field only for the postgres family,
+the exact verified config ID and its exact value SHA-256. The generic allowlist
+is unchanged. All other unknown fields still fail before container creation.
+Malformed/duplicate entries, wrong signing fingerprint, family, ID or metadata
+value fail with names-only JSON reason and validated image identity. No rejected
+value is included. The main command retains `image-environment-rejection.json`
+before creation; the local workflow evidence list now includes this file.
+
+The test fixture copies the environment from this verified public image config.
+36 focused guard cases pass, including malicious value, identity, family,
+credential, duplicate and malformed cases. Independent review confirms the
+digest chains, before/after reproduction and fail-closed exception. The failed
+CI itself did not retain the rejected names or PostgreSQL image ID, and the
+built development image was not retained: this diagnosis establishes the exact
+pinned config's reproducible defect, not a newly observed successful CI result.
+
+Minimum useful next verification, **requiring new approval**, is one unchanged
+size 1k/four-editor isolated Linux smoke after freezing the repaired source and
+a new explicitly guarded entry. Retain existing 45min ceiling, 480s workload
+timeout, 32MiB evidence ceiling and seven-day retention. Inspect both image
+environments before creation; then require all four actual container caps,
+locked Python/PG versions, service health, complete workload assertions,
+telemetry and owned cleanup. Maximum compute remains $0.270 (45 standard Linux
+minutes at $0.006), plus at most about $0.002 storage for the artifact ceiling.
+Prior estimate after the failed run plus this maximum and $0.50 buffer is below
+$1.725 of the original $2 budget. Actual billing/account quota remains unknown.
+Do not retry the old entry: it is frozen to the old source and one consumed
+approval. No additional CI, push, full A/B/C or release qualification occurred.
+
 Latest terminal: [run36851948254](https://github.com/justintanghx/CostFlow/actions/runs/36851948254),
 attempt1, **failed before container creation**. Official pulls and locked build
 passed; an unknown image environment name was rejected. Runtime/service/workload
 qualification is still absent. Read the terminal section below before the earlier
 prepared-only handoff.
+
+Local read-only diagnosis subsequently recovered the exact official image metadata
+and established a narrow false rejection; see the diagnosis below. It does not
+change the failed run's result and has not been pushed or executed in CI.
 
 This is the current foundation handoff. Prior CI/regression receipts remain evidence;
 full A/B/C is deferred until a stable candidate and new explicit approval. This work
