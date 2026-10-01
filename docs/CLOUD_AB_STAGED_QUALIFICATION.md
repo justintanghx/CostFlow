@@ -2,7 +2,9 @@
 
 This supersedes the counts and budget recommendations in
 [CLOUD_REGRESSION_RESTORE_NEXT.md](CLOUD_REGRESSION_RESTORE_NEXT.md), not its
-retained assertions, environment isolation or recovery requirements. No new
+retained assertions, environment isolation or recovery requirements. Current deployment-fixture follow-up: [CLOUD_DEPLOY_CONTRACT_FOLLOWUP.md](CLOUD_DEPLOY_CONTRACT_FOLLOWUP.md).
+
+No new
 workflow, paid run, push, PR, main change, deployment or account setting is
 authorized. The preserved focused45 receipt is run
 [36840681496](https://github.com/justintanghx/CostFlow/actions/runs/36840681496):
@@ -14,23 +16,23 @@ authorized. The preserved focused45 receipt is run
 
 The base before this local preparation is clean commit
 `c2ed68528498d944b0ec04c1b20ed26f04cb70d3`, tree
-`ac0aed8e85a649c1e66e367cf2455f505a507acf`. Six new selection contracts bring
-current collection to **8,650 retained nodes**; discovery is 8,652 including the
+`ac0aed8e85a649c1e66e367cf2455f505a507acf`. Six selection contracts and two signed-identity regressions bring
+current collection to **8,652 retained nodes**; discovery is 8,654 including the
 two existing opt-in performance experiments. Existing 20 collect-ignore
 historical modules remain disclosed exclusions. Collect both OS environments
 again on the final committed source; drift blocks execution until reconciled.
 
 | Exact partition | Nodes | Execution |
 |---|---:|---|
-| A Windows ready | 6,933 | Two xdist workers, loadfile, no restart |
+| A Windows ready | 6,935 | Two xdist workers, loadfile, no restart |
 | A real-input oracle | 3 | Windows, genuine SQLite fixture, two workers |
 | A Nginx ingress | 9 | Linux Docker, real proxy, two workers |
 | B Windows | 971 | 96 modules, fresh process per module, serial |
 | C Windows | 720 | 81 modules, serial, native DPAPI and PG17.11 |
 | C Linux recovery | 14 | One module, identity-bound PG15.8 Docker recovery |
 
-A total is **6,945**, B **971**, C **734**. These six lists are disjoint and
-cover exactly 8,650 retained nodes. Linux collection is not Windows validation.
+A total is **6,947**, B **971**, C **734**. These six lists are disjoint and
+cover exactly 8,652 retained nodes. Linux collection is not Windows validation.
 A Windows-ready success still leaves **12 A nodes unexecuted**. Neither it nor
 focused45 can be called a full gate. Full qualification requires all six
 partitions at identical clean commit/tree and lock identities, zero nonzero
@@ -106,8 +108,9 @@ The untouched ed1f baseline deployment module had 62 failures/162 passes; repair
 Two current-release guard tests improved. Remaining message categories: 31
 ValueError, 21 AssertionError, five pytest Failed, two SystemExit, one RuntimeError.
 Many are historical release expectations or release/rollback fences; categories
-are not independent defect counts, and all 60 stay open pending individual fixes
-and native Windows qualification. They appear across A/B and remain in selection.
+are not independent defect counts, and all 60 were subsequently repaired locally by scoped current-release fixture fixes:
+226 deployment contracts now pass; see CLOUD_DEPLOY_CONTRACT_FOLLOWUP.md. Native
+Windows and complete A/B qualification remain outstanding; the nodes remain in selection.
 
 The four complete-C failures from run36829048418 were fixed and all four passed
 in focused45. Full post-fix C remains unexecuted. Earlier documented 40k financial
@@ -129,7 +132,7 @@ pass documents describe different candidates and cannot qualify the current one.
 | split-money | 64 | Splitting, persistence/cache, synthetic and real replay |
 | snapshot-transfer | 109 | Transfer, encoding, cancellation, grid export |
 | cloud-authority-navigation | 45 | Preserved focused45 selection including four original failures |
-| deployment-migration-guards | 228 | All deployment contracts plus seal migration; includes known failures |
+| deployment-migration-guards | 230 | All deployment contracts plus seal migration; retains formerly failing contracts |
 | qualification-tooling | 69 | Selection, partition, environment and feedback entry contracts |
 
 This is reviewed focused feedback, never an automatic dependency-coverage claim.
@@ -216,7 +219,7 @@ final local preparation; request an updated budget and one explicit staged batch
 at a time. A/B then complete repaired C on the unchanged final candidate. Changes
 between batches invalidate their combined full qualification. Do not replay old
 focused checks as substitutes or launch paid A/B expecting a green result while
-60 known failures remain unresolved.
+the full Windows gate remains unqualified.
 
 Exact future approval must name immutable source commit/tree, workflow identity,
 one attempt/no retry, chosen batch/node universe, Windows2025/Ubuntu24.04,

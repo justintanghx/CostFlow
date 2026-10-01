@@ -1,7 +1,7 @@
 {
   "schema": "costflow.reviewed_test_selection.v1",
   "purpose": "Focused implementation feedback only; never release qualification",
-  "inventory_base_commit": "c2ed68528498d944b0ec04c1b20ed26f04cb70d3",
+  "inventory_base_commit": "67d1823ed276b56dcd7c85e25e30b25692ed0277",
   "rules": [
     "Recollect final candidate and regenerate/review exact node lists; any node drift blocks use.",
     "Union every matching profile and every changed test module; disclose overlap.",
@@ -272,6 +272,8 @@
         "tests/test_phase9_business_api_deploy.py::test_compose_patch_updates_existing_business_api_retention_env",
         "tests/test_phase9_business_api_deploy.py::test_current_release_refuses_059_only_before_external_actions",
         "tests/test_phase9_business_api_deploy.py::test_current_shipping_requires_086_and_legacy_059_profile_stays_fixed",
+        "tests/test_phase9_business_api_deploy.py::test_current_successor_signed_fixture_rejects_historical_identity[obsolete-release]",
+        "tests/test_phase9_business_api_deploy.py::test_current_successor_signed_fixture_rejects_historical_identity[previous-feed]",
         "tests/test_phase9_business_api_deploy.py::test_database_client_action_ignores_only_blank_fallback_lines[False]",
         "tests/test_phase9_business_api_deploy.py::test_database_client_action_ignores_only_blank_fallback_lines[True]",
         "tests/test_phase9_business_api_deploy.py::test_database_clone_bounds_wal_without_reopening_source_or_recovery",
@@ -310,14 +312,14 @@
         "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.2.2-True-True-ledger]",
         "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.2.2-True-True-reopen-denied]",
         "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.2.2-True-True-schema]",
-        "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-False-True-None]",
-        "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-False-None]",
-        "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-None]",
-        "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-apply-denied]",
-        "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-apply]",
-        "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-ledger]",
-        "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-reopen-denied]",
-        "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-schema]",
+        "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.6-False-True-None]",
+        "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.6-True-False-None]",
+        "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.6-True-True-None]",
+        "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.6-True-True-apply-denied]",
+        "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.6-True-True-apply]",
+        "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.6-True-True-ledger]",
+        "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.6-True-True-reopen-denied]",
+        "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.6-True-True-schema]",
         "tests/test_phase9_business_api_deploy.py::test_deploy_rejects_incomplete_vendor_resolution_coverage_before_readiness",
         "tests/test_phase9_business_api_deploy.py::test_env_patch_appends_business_api_settings_when_missing",
         "tests/test_phase9_business_api_deploy.py::test_env_patch_replaces_existing_business_api_values",
@@ -463,11 +465,12 @@
         "tests/test_project_financial_seal_migration_postgres.py::test_leaf_override_migration_readback_rejects_schema_drift[059]"
       ],
       "counts": {
-        "gate_a": 194,
+        "gate_a": 196,
         "gate_b": 30,
         "gate_c": 4
       },
-      "review_limit": 450
+      "review_limit": 450,
+      "local_module_receipt": "226 deployment contracts passed, Linux only; sealPG four unexecuted in this stage. Evidence /workspace/costflow-deploy-followup-20261001/deploy-final.xml"
     },
     "qualification-tooling": {
       "source_paths": [
@@ -617,5 +620,6 @@
       "review_limit": 450,
       "prior_receipt": "36840681496; product commit09dc39e5123c5ee050d1aac38b2a29b9cddd1dea only"
     }
-  }
+  },
+  "inventory_context": "Base plus two current signed-identity regression nodes and eight retargeted version parameters; recollect final clean commit before use."
 }
