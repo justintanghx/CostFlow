@@ -190,14 +190,8 @@
       "command": [
         "python",
         "-m",
-        "pytest",
-        "scripts/cloud_workload.py",
-        "-q",
-        "-p",
-        "no:cacheprovider",
-        "--override-ini",
-        "addopts=",
-        "--junitxml=/output/junit.xml"
+        "scripts.cloud_perf_service",
+        "driver"
       ],
       "user": "0:0",
       "labels": {

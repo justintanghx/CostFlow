@@ -114,7 +114,7 @@ jobs:
           root = pathlib.Path(os.environ['RUNNER_TEMP'])
           logs = root / 'costflow-foundation-logs'
           output = root / 'costflow-container-smoke'
-          names = ['stack.json', 'compose-resolved.json', 'image-environment-rejection.json', 'runtime-inspection.json', 'container-environment.json', 'container-resources.jsonl', 'junit.xml', 'result-1000.json', 'owned-removal-list.json', 'api.log', 'worker.log', 'postgres.log', 'driver.log']
+          names = ['stack.json', 'compose-resolved.json', 'image-environment-rejection.json', 'runtime-inspection.json', 'failure-inspection.json', 'container-environment.json', 'container-resources.jsonl', 'junit.xml', 'result-1000.json', 'owned-removal-list.json', 'api.log', 'worker.log', 'postgres.log', 'driver.log']
           pairs = [(p, 'setup/' + p.name) for p in logs.iterdir() if p.is_file() and not p.is_symlink()] if logs.exists() else []
           pairs += [(output / name, 'smoke/' + name) for name in names if (output / name).is_file() and not (output / name).is_symlink()]
           total = sum(p.stat().st_size for p, _ in pairs)

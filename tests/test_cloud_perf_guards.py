@@ -197,3 +197,40 @@ def test_postgres_exception_cannot_admit_malicious_metadata(mutation, reason):
         checked_image_environment(image, family=family)
     assert caught.value.detail["reason"] == reason
     assert sentinel not in str(caught.value)
+
+
+def test_driver_waits_for_guards_before_exact_pytest_process(monkeypatch):
+    from scripts import cloud_perf_service as service
+    monkeypatch.setenv("COSTFLOW_SYNTHETIC_STACK", "1")
+    monkeypatch.setattr("sys.argv", ["cloud_perf_service", "driver"])
+    ready = iter([False, True])
+    paths = []
+    monkeypatch.setattr(service.Path, "exists", lambda path: paths.append(str(path)) or next(ready))
+    sleeps = []
+    monkeypatch.setattr(service.time, "sleep", lambda delay: sleeps.append(delay))
+    calls = []
+    class Replaced(Exception):
+        pass
+    def replace(binary, args):
+        calls.append((binary, args))
+        raise Replaced
+    monkeypatch.setattr(service.os, "execv", replace)
+    with pytest.raises(Replaced):
+        service.main()
+    assert paths == ["/run/costflow/resources-verified"] * 2
+    assert sleeps == [0.25]
+    assert calls == [(service.os.sys.executable, [service.os.sys.executable, "-m", "pytest", "scripts/cloud_workload.py", "-q",
+                                               "-p", "no:cacheprovider", "--override-ini", "addopts=",
+                                               "--junitxml=/output/junit.xml"])]
+
+
+def test_driver_missing_guard_marker_times_out_without_pytest(monkeypatch):
+    from scripts import cloud_perf_service as service
+    monkeypatch.setenv("COSTFLOW_SYNTHETIC_STACK", "1")
+    monkeypatch.setattr("sys.argv", ["cloud_perf_service", "driver"])
+    monkeypatch.setattr(service.Path, "exists", lambda path: False)
+    times = iter([0, 181])
+    monkeypatch.setattr(service.time, "monotonic", lambda: next(times))
+    monkeypatch.setattr(service.os, "execv", lambda *args: pytest.fail("unverified driver started"))
+    with pytest.raises(RuntimeError, match="Runtime guards timed out"):
+        service.main()

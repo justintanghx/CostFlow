@@ -27,16 +27,21 @@ def checked_dsn(path: Path) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("service", choices=("api", "worker"))
+    parser.add_argument("service", choices=("api", "worker", "driver"))
     args = parser.parse_args()
     if os.environ.get("COSTFLOW_SYNTHETIC_STACK") != "1":
         raise RuntimeError("Synthetic stack marker required")
-    path = Path("/run/costflow/schema-dsn")
+    path = Path("/run/costflow/resources-verified" if args.service == "driver" else "/run/costflow/schema-dsn")
     deadline = time.monotonic() + 180
     while not path.exists():
         if time.monotonic() >= deadline:
-            raise RuntimeError("Fixture bootstrap timed out")
+            raise RuntimeError("Runtime guards timed out" if args.service == "driver" else "Fixture bootstrap timed out")
         time.sleep(0.25)
+    if args.service == "driver":
+        os.execv(os.sys.executable, [os.sys.executable, "-m", "pytest", "scripts/cloud_workload.py", "-q",
+                                  "-p", "no:cacheprovider", "--override-ini", "addopts=",
+                                  "--junitxml=/output/junit.xml"])
+        raise RuntimeError("Driver process replacement unexpectedly returned")
     dsn = checked_dsn(path)
     os.environ["BUSINESS_DB_DSN"] = dsn
     stop_path = path.parent / "stop"

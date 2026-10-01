@@ -391,7 +391,18 @@ if __name__ == "__main__":
             ids = state.get("owned", {}).get("containers", [])
             records = inspect("container", ids)
             if ids and all(c["Config"]["Labels"].get(LABEL) == state["project"] for c in records):
-                docker("stop", "--time", "75", *ids)
+                try:
+                    snapshot = [{"Id": c["Id"], "service": c["Config"]["Labels"]["com.docker.compose.service"],
+                                 "State": {key: c["State"].get(key) for key in (
+                                     "Status", "Running", "OOMKilled", "ExitCode", "StartedAt", "FinishedAt")},
+                                 "RestartCount": c.get("RestartCount", 0),
+                                 "caps": {key: c["HostConfig"].get(key) for key in (
+                                     "NanoCpus", "Memory", "MemorySwap", "PidsLimit")}} for c in records]
+                    (parsed.output.resolve() / "failure-inspection.json").write_text(json.dumps(snapshot, indent=2) + "\n")
+                except Exception:
+                    print("Failure state snapshot unavailable; continue owned cleanup", file=os.sys.stderr)
+                finally:
+                    docker("stop", "--time", "75", *ids)
                 state["status"] = "failed-stopped-owned-containers"
                 save(state)
         raise
