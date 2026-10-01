@@ -29,6 +29,39 @@ from tests.test_business_api_contracts import FakeSessionChecker, _settings
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 
 
+def read_workload_snapshot(*, base_url, observer, transport, client=None, stop_event=None):
+    """Read through shipping client functions; never treat compatibility as DEFAULT."""
+    from costflow.services.cloud_runtime import (
+        CloudScope,
+        HttpxCloudRuntimeAdapter,
+        SessionReady,
+        _verify_snapshot,
+    )
+    from costflow.services.cloud_view_authority import validate_view_snapshot
+
+    if transport not in {"compatibility-json", "default-bundle-v6"}:
+        raise ValueError("Unknown observer transport")
+    bundle = transport == "default-bundle-v6"
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url=base_url, token_provider=lambda: observer,
+        session_id_provider=lambda: observer,
+        session_registrar=lambda: SessionReady(observer, observer, True), client=client,
+        flow_bundle_enabled=bundle, flow_row_profiles_enabled=bundle,
+        flow_edit_groups_enabled=bundle, flow_structure_aliases_enabled=bundle,
+    )
+    scope = CloudScope(observer, "local", "__org__", "flow")
+    try:
+        with adapter.snapshot_read_cycle(stop_event or threading.Event()):
+            manifest = adapter.fetch_snapshot_manifest(scope)
+            snapshot = adapter.fetch_snapshot(manifest)
+            _verify_snapshot(snapshot, expected=manifest)
+            assert validate_view_snapshot(snapshot, expected_scope=scope).state == "ready"
+            return manifest, snapshot
+    finally:
+        if client is None:
+            adapter.close()  # Own HTTP client only; caller-owned write transport stays open.
+
+
 def remote_jobs_complete(statuses, required_types=()):
     return (set(required_types) <= {r["job_type"] for r in statuses if r["status"] in ("succeeded", "done")}
             and all(r["status"] in ("succeeded", "done", "cancelled") for r in statuses))
@@ -713,30 +746,26 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                 out["checks"].append(
                     {"expired_worker_recovered": client.portal.call(recovery_proof)}
                 )
-            from costflow.services.cloud_runtime import (
-                CloudScope,
-                HttpxCloudRuntimeAdapter,
-                SessionReady,
-            )
-            from costflow.services.cloud_view_authority import validate_view_snapshot
-
-            snapshots = []
-            for observer in ["observer-a", "observer-b"]:
-                adapter = HttpxCloudRuntimeAdapter(
-                    base_url=remote or "http://testserver",
-                    token_provider=lambda: observer,  # noqa: B023 - all users joined before next round
-                    session_id_provider=lambda: observer,  # noqa: B023 - all users joined before next round
-                    session_registrar=lambda: SessionReady(observer, observer, True),  # noqa: B023 - all users joined before next round  # noqa: B023 - all users joined before next round
-                    client=client,
-                )
-                scope = CloudScope(observer, "local", "__org__", "flow")
+            transports = ("compatibility-json", "default-bundle-v6") if remote else ("compatibility-json",)
+            out["observer_transport_scope"] = {
+                "requested": list(transports),
+                "attempted_reads": [],
+                "completed_reads": [],
+                "default_bundle_network_verified": False,
+                "not_executed_reason": "" if remote else "In-process TestClient is not a raw bundle-network qualification",
+            }
+            reference_snapshot = None
+            for transport, observer in ((path, actor) for path in transports for actor in ("observer-a", "observer-b")):
+                out["observer_transport_scope"]["attempted_reads"].append({"transport": transport, "observer": observer})
                 t = time.perf_counter()
-                manifest = adapter.fetch_snapshot_manifest(scope)
-                snapshot = adapter.fetch_snapshot(manifest)
-                assert validate_view_snapshot(snapshot, expected_scope=scope).state == "ready"
+                manifest, snapshot = read_workload_snapshot(
+                    base_url=remote or "http://testserver", observer=observer, transport=transport,
+                    client=None if remote else client,
+                )
                 out["stages"].append(
                     {
-                        "phase": observer + "-verified-payload-after-drain",
+                        "phase": transport + "/" + observer + "-verified-payload-after-drain",
+                        "transport": transport,
                         "ms": (time.perf_counter() - t) * 1000,
                         "revision": manifest.revision,
                         "content_hash": manifest.content_hash,
@@ -756,12 +785,22 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                 out["checks"].append(
                     {
                         "observer": observer,
+                        "transport": transport,
+                        "verified_manual_amounts": len(expected_manual),
                         "verified_row_ids_and_amounts": len(by_key),
                         "verified_manual_notes": len(expected_notes),
                     }
                 )
-                snapshots.append((manifest.revision, manifest.content_hash, snapshot.payload))
-            assert snapshots[0] == snapshots[1]
+                current_snapshot = (manifest.revision, manifest.content_hash, snapshot.payload)
+                if reference_snapshot is None:
+                    reference_snapshot = current_snapshot
+                else:
+                    assert current_snapshot == reference_snapshot
+                # Retain one reference and the current payload, not all four.
+                out["observer_transport_scope"]["completed_reads"].append({"transport": transport, "observer": observer})
+            out["observer_transport_scope"]["default_bundle_network_verified"] = sum(
+                item["transport"] == "default-bundle-v6" for item in out["observer_transport_scope"]["completed_reads"]
+            ) == 2
         finally:
             stop.set()
             watch.join(5)

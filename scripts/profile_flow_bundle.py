@@ -11,8 +11,11 @@ import pstats
 import statistics
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
+
+import psutil
 
 from business_api.runtime_snapshot_transfer import encode_flow_bundle
 from business_api.runtime_snapshots import runtime_row_authority
@@ -24,13 +27,13 @@ from costflow.services.runtime_presentation import normalize_runtime_presentatio
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def fixture(count):
+def fixture(count, *, project_id="project"):
     # Reference carrier setup is outside every measured product interval.
     spec = importlib.util.spec_from_file_location("reference_carrier", ROOT / "tests/test_cloud_view_authority.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    scope = module._Scope("synthetic-account", "synthetic-org", "project", "flow")
+    scope = module._Scope("synthetic-account", "synthetic-org", project_id, "flow", ("project",))
     payload = module._envelope(scope, flow_row_count=count).payload
     for index, row in enumerate(payload["rows"]):
         values = row["values"]
@@ -49,33 +52,61 @@ def fixture(count):
     footer = payload["presentation"]["metadata"]["authoritative_footer"]
     footer["result_content_hash"] = full
     footer["content_hash"] = cloud_runtime.canonical_content_hash({k: v for k, v in footer.items() if k != "content_hash"})
-    metadata = {"view_key": "flow", "scope_key": "project", "revision": "flow:r1", "event_sequence": 7,
+    metadata = {"view_key": "flow", "scope_key": project_id, "revision": "flow:r1", "event_sequence": 7,
                 "total_count": count, "full_content_hash": full,
                 "content_hash": cloud_runtime.canonical_snapshot_content_hash(payload)}
+    metadata.update(state=payload["state"], presentation_contract_version=payload["presentation_contract_version"],
+                    missing_requirements=[], logical_hash=payload["paging"]["logical_hash"],
+                    authoritative_footer=payload["presentation"]["metadata"]["authoritative_footer"])
     return scope, payload, metadata, encode_flow_bundle(metadata, payload, row_encoding="normalized-row-arrays.v6")
 
 
 def sample(fn, repeats):
-    wall, cpu = [], []
+    wall, cpu, memory = [], [], []
+    process_handle = psutil.Process()
     for _ in range(repeats):
+        before = process_handle.memory_info().rss
+        peak = [before]
+        done = threading.Event()
+        def watch(stop_marker=done, peak_sample=peak):
+            while not stop_marker.wait(0.02):
+                peak_sample[0] = max(peak_sample[0], process_handle.memory_info().rss)
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
         start, process = time.perf_counter(), time.process_time()
-        fn()
-        cpu.append(time.process_time() - process)
-        wall.append(time.perf_counter() - start)
-    return {"wall_seconds": wall, "median_wall_seconds": statistics.median(wall),
-            "process_cpu_seconds": cpu}
+        try:
+            fn()
+        finally:
+            cpu.append(time.process_time() - process)
+            wall.append(time.perf_counter() - start)
+            done.set()
+            watcher.join(1)
+        after = process_handle.memory_info().rss
+        peak[0] = max(peak[0], after)
+        memory.append({"rss_before": before, "sampled_peak_rss": peak[0], "rss_after": after,
+                       "sampled_increase_from_before": max(0, peak[0] - before)})
+    result = {"wall_seconds": wall, "median_wall_seconds": statistics.median(wall),
+              "process_cpu_seconds": cpu, "memory": memory}
+    print(json.dumps({"probe": fn.__name__, "median_seconds": result["median_wall_seconds"],
+                      "max_sampled_peak_rss": max(r["sampled_peak_rss"] for r in memory)}), flush=True)
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rows", type=int, choices=(100, 1500, 4500), default=1500)
+    parser.add_argument("--rows", type=int, choices=(100, 1500, 4500, 45000), default=1500)
     parser.add_argument("--repeats", type=int, choices=(3, 5, 7), default=5)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--profile-target", choices=("product", "canonical"), default="product")
     args = parser.parse_args()
+    if args.rows == 45000 and (args.repeats != 3 or args.profile_target != "canonical"):
+        parser.error("45k requires three samples and the focused canonical profile")
     if args.output.exists() or args.output.is_symlink():
         raise RuntimeError("Choose a new evidence directory")
     args.output.mkdir(parents=True)
+    print(json.dumps({"phase": "fixture", "rows": args.rows}), flush=True)
     scope, payload, metadata, wire = fixture(args.rows)
+    print(json.dumps({"phase": "fixture-ready", "wire_bytes": len(wire), "rss": psutil.Process().memory_info().rss}), flush=True)
     decoded = flow_bundle.read_flow_bundle([wire], expected_row_encoding="normalized-row-arrays.v6")
     footer = payload["presentation"]["metadata"]["authoritative_footer"]
     manifest = cloud_runtime.SnapshotManifest(scope=scope, revision=metadata["revision"], content_hash=metadata["content_hash"],
@@ -125,7 +156,8 @@ def main():
               "canonical_snapshot_hash": sample(lambda: cloud_runtime.canonical_snapshot_content_hash(decoded["payload"]), args.repeats),
               "row_validation_and_normalization": sample(lambda: [cloud_view_authority._validate_row(row) for row in decoded["payload"]["rows"]], args.repeats)}
     profile = cProfile.Profile()
-    profile.runcall(product)
+    profile.runcall(product if args.profile_target == "product" else
+                    lambda: cloud_runtime.canonical_snapshot_content_hash(decoded["payload"]))
     profile.dump_stats(str(args.output / "product.prof"))
     records = []
     hash_callers = {}
@@ -181,7 +213,7 @@ def main():
               "content_hash_schema": "snapshot_canonical.v1", "wire_bytes": len(wire),
               "decoded_bytes": sum(map(len, lines)), "wire_sha256": hashlib.sha256(wire).hexdigest(),
               "content_hash": metadata["content_hash"], "full_content_hash": metadata["full_content_hash"],
-              "stages": stages, "product_profile": records, "hash_callers": hash_callers,
+              "stages": stages, "product_profile": records, "profile_target": args.profile_target, "hash_callers": hash_callers,
               "profiler_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               "product_files_sha256": {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in (
                   "costflow/services/flow_bundle.py", "costflow/services/cloud_runtime.py",
@@ -189,8 +221,10 @@ def main():
                   "costflow/services/runtime_presentation.py", "costflow/services/flow_row_store.py")},
               "harness_assertions_only": assertion_time, "negative_checks": failures,
               "fixture_note": "test carrier metadata created outside timing; shipping authority/presentation normalization supplies measured rows; separate production preferences attachment retained",
+              "retained_harness_buffers": {"compressed_wire_bytes": len(wire), "decoded_lines_bytes": sum(map(len, lines)), "preencoded_canonical_bytes": len(canonical_bytes)},
+              "memory_note": "20ms RSS sampling includes retained raw fixture, decoded oracle and harness buffers; incremental peaks are not allocation totals and not whole-machine4GB qualification",
               "timing_note": "isolated probes overlap; never sum them; cProfile overhead is separate from uninstrumented samples",
-              "limits": "synthetic representative subset, local Linux; no GUI,4GB,network,PG or container claim"}
+              "limits": "synthetic representative45000-row corpus or subset, local Linux; no GUI,4GB,network,PG or container claim"}
     (args.output / "profile.json").write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps({"rows": args.rows, "stages_median_seconds": {k: v["median_wall_seconds"] for k, v in stages.items()},
                       "top_product_functions": records[:8], "output": str(args.output)}, indent=2))

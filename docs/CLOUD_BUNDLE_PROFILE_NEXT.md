@@ -2,9 +2,93 @@
 
 No product optimization was accepted. Product files, clean-start instructions,
 verified foundation, and previous rejected CPU optimization remain unchanged.
-This is local profiling on product source
-`a32b1b99c91da55323f38f2711ade2e0c3400616`, not full cloud/release qualification.
-No push, GitHub CI, registry pull, paid resource or production operation occurred.
+The initial profile ran after product source
+`a32b1b99c91da55323f38f2711ade2e0c3400616`. The 45k report records
+the later local harness checkpoint `b3641290c8a0dd895ad40a5d27d52f4f19199131`;
+all measured product-file hashes remained unchanged. This is not full
+cloud/release qualification. No push, GitHub CI, registry pull, paid resource
+or production operation occurred in this profiling batch.
+
+## Current 45k local result and transport scope
+
+The repository-owned small-stack workload now requests both explicitly named
+paths for each of two independent observers: `compatibility-json` and
+`default-bundle-v6`. The DEFAULT adapter enables bundles, row profiles, grouped
+edits and structure aliases, with root negotiation off. It uses the owned real
+HTTP client and calls `fetch_snapshot_manifest`, `fetch_snapshot`, runtime
+`_verify_snapshot` and view `validate_view_snapshot`. Each read retains exact
+row identity, amounts, manual notes and amounts, then compares its full payload,
+revision and content hash to the first observer. Coverage records requested,
+attempted and completed reads separately; DEFAULT is marked verified only after
+both DEFAULT reads and all cross-path comparisons succeed. The in-process native
+workload explicitly records that it ran the compatibility path only.
+
+Four focused tests passed over an actual isolated 127.0.0.1 HTTP server using
+the shipping v6 encoder and client. The tests check both paths and two actors,
+row identities, amounts, manual-note data, revisions and edit descriptors. A
+modified amount with recomputed gzip/body digest is rejected by authoritative
+hash checks; a mismatched manifest revision is rejected; cancellation of a
+stalled DEFAULT transfer returns no candidate and leaves a second reader able
+to complete. These are local transport-contract checks. No Docker/PG smoke or
+remote DEFAULT qualification was executed on the modified harness.
+Together with the retained network cancellation tests, 11 focused cases passed
+on this local harness revision.
+
+The new representative 45,000-row corpus exercises DEFAULT v6 and the
+production `snapshot_canonical.v1` path. It was built from shipping row
+authority and presentation helpers; it is not the missing historical production
+payload or the 30,000-source/45,000-leaf business distribution. Three
+repetitions per stage without cProfile, with a 20ms RSS sampler, yielded:
+
+| Operation | Median seconds |
+|---|---:|
+| Bundle read + runtime verification + view validation | 33.00 |
+| Reader with integrity checks | 13.27 |
+| Runtime verification | 5.73 |
+| View validation with integrity checks | 10.32 |
+| Strict JSON frame decode | 3.78 |
+| Row validation and normalization | 2.49 |
+| Representative row/value/edit-descriptor copy probe | 3.62 |
+| Bounded per-row size probe | 3.49 |
+| One canonical snapshot encoding | 5.68 |
+| One full canonical snapshot hash | 5.61 |
+| SHA256 of already encoded snapshot bytes | 0.11 |
+
+The probes overlap and must not be summed. A focused cProfile run records
+45,023 size-probe calls and 630,000 lazy edit-binding expansions for one
+canonical traversal. Those instrumented function seconds are not a wall-time
+savings estimate. Compressed v6 wire was 3,646,837 bytes and decoded frames
+47,568,821 bytes. The harness also retained 180,839,195 preencoded canonical
+bytes outside product timing. Maximum sampled process RSS was 1,666,334,720
+bytes, including raw fixture, decoded oracle and retained buffers. It neither
+measures incremental production-client memory alone nor establishes a 4GB
+machine qualification. See
+`/workspace/costflow-bundle-profile-20261001/default-45k/profile.json`
+for all wall/CPU samples, stage RSS observations, source hashes, failure checks
+and the focused profile.
+
+One new design was tested outside product files: materialize edit descriptors
+only within an admitted, bounded fact, then discard the fact after encoding.
+Independent review found no obvious bound or override-precedence violation;
+negatives covered oversized backing mappings, hidden overridden fields,
+cycles, subclasses, Unicode escaping, numeric keys, float edges, exact bytes
+and immutable source identity. Three alternating 45k canonical-hash pairs
+returned **5.505s baseline versus 7.873s candidate** (43% slower). Reject this
+design. The earlier unsafe frozen-dictionary shortcut and its weak corrected
+variant also remain rejected. Product canonical code and every hash/guard are
+unchanged.
+The prototype, negatives and paired measurements are retained locally under
+`/workspace/costflow-bundle-profile-20261001/owned_fact_experiment.py`,
+`owned-fact-negatives.json` and `owned-fact-45k.json`.
+
+The measured root cause is repeated bounded traversal and descriptor expansion
+at distinct trust boundaries, with serialization much costlier than digesting
+preencoded bytes. A future proposal needs a new bounded streaming data flow that
+keeps exact canonical bytes and performs every reader, runtime and view check;
+there is no accepted optimization in this batch. A later Docker smoke would
+first target the modified dual-path harness at 1k under separate authorization,
+then any 30k qualification requires its own capacity and cost plan. The prior
+successful foundation run exercised compatibility observers only.
 
 ## Actual path and bounded reproduction
 
@@ -19,22 +103,33 @@ confirm three full snapshot canonical hashes (one per boundary) and two ordered
 none is waived, reused as authority, or replaced by a cache.
 
 The referenced historical45k payload directory is absent in this environment.
-The harness instead constructs1500 deterministic rows with shipping authority
+The first harness pass constructed1500 deterministic rows with shipping authority
 and presentation normalization, different revisions, signed decimal-string
 amounts, Unicode manual-note payloads and real edit descriptors. Test reference
 carrier metadata/financial summary setup runs before measurement; it is not a
 production-distribution fixture or a financial transaction qualification.
 
-From this checkout, with the existing Python3.13.7 locked environment:
+From a checkout with the Python3.13.7 locked environment described in
+`docs/CLOUD_PERFORMANCE_FOUNDATION.md`, set `costflow_profile_venv` to that
+new or existing virtual environment's absolute path:
 
 ```bash
 timeout --signal=TERM --kill-after=10s 120s \
-  /workspace/qualification-venv/bin/python -m scripts.profile_flow_bundle \
+  "$costflow_profile_venv/bin/python" -m scripts.profile_flow_bundle \
   --rows 1500 --repeats 3 --output /tmp/costflow-bundle-profile-NEW
 ```
 
-Use a new output. Supported bounded sizes are100/1500/4500; repetitions3/5/7.
-No HTTP, database or Docker runs. The setup requires the same locked development
+Use a new output. Supported bounded sizes are100/1500/4500/45000; repetitions3/5/7,
+but45k requires three samples and `--profile-target canonical`. Example:
+
+```bash
+timeout --signal=TERM --kill-after=10s 420s \
+  "$costflow_profile_venv/bin/python" -m scripts.profile_flow_bundle \
+  --rows 45000 --repeats 3 --profile-target canonical \
+  --output /tmp/costflow-bundle-profile-NEW-45k
+```
+The profiler itself has no HTTP, database or Docker calls. The separate loopback
+contract tests exercise actual HTTP. The setup requires the same locked development
 packages plus checked-in test carrier helper; no GUI instance is started.
 
 ## Measured costs
@@ -107,22 +202,19 @@ cancellation, Windows GUI, whole-machine4GB or30k performance.
 
 Target the repeated **bounded size-probe and canonical encoding traversal**,
 especially expansion of identical static edit-descriptor structure and per-row
-key accounting. Cryptographic SHA256 itself is small. A next local experiment
-should reduce traversal/allocation while producing byte-for-byte identical
-canonical data and retaining64KiB chunk/node limits, cycle/unsupported-value
-rejection and every existing trust-boundary hash. No speculative persistent
+key accounting. Cryptographic SHA256 itself is small. A future design would need to reduce traversal/allocation while producing
+byte-for-byte identical canonical data and retaining64KiB chunk/node limits,
+cycle/unsupported-value rejection and every existing trust-boundary hash. No speculative persistent
 cache, root-protocol switch or removal of duplicate verification is authorized
-by this finding. Use the same alternating1500/4500 workload and negatives before
-accepting any algorithmic change.
+by this finding. The bounded materialization design just measured is not that improvement.
 
 No remote qualification is necessary for a rejected product experiment. After
 an accepted future product change, the precise first remote target should be
 one Linux PG15.8 initialized1000-source/1500-leaf/four-editor run with both
 observer adapters explicitly using DEFAULT bundle/profiles/edit-groups/aliases,
-root negotiation off, plus runtime verification and view validation. Current
-foundation observer constructors omit these flags, so the retained successful
-small-stack HTTP run is prerequisite infrastructure evidence, not DEFAULT
-bundle-network qualification. Preserve100/1000-row changes, both observers,
+root negotiation off, plus runtime verification and view validation. The earlier successful foundation source omitted these flags, so its HTTP run
+remains prerequisite infrastructure evidence rather than DEFAULT bundle-network
+qualification. The modified local harness has not yet run against that stack. Preserve100/1000-row changes, both observers,
 manual-note/amount assertions, all four bootstrap types, failure/OCC/replay
 checks and owned teardown. Do not silently substitute its compatibility route.
 
