@@ -1,9 +1,12 @@
 # 云端开发交接 — 2026-10-01
 
-当前基础实施状态以 [隔离性能栈交接](CLOUD_PERFORMANCE_FOUNDATION.md) 和
-`.devcontainer/perf/foundation.json` 为准：编排已推送，获批run36851948254拉取/构建通过，
-但启动前镜像环境检查失败，容器路径尚未验证。仅本地诊断修复未推送；
-完整A/B/C及下一次付费执行仍需新的批准。
+当前隔离基础状态以 [性能栈交接](CLOUD_PERFORMANCE_FOUNDATION.md) 和
+`.devcontainer/perf/foundation.json` 为准：run36858782580已通过真实Linux容器
+1k源行/1.5k叶行/四编辑器场景，75项计算任务全部成功，无跳过。
+这依赖产品构建器完成明确的空FLOW初始化；原始空库仅启动worker仍有已保留的
+bootstrap失败。不是首次安装、Windows GUI、整机4GB或完整A/B/C资格。
+累计费用估算约$1.09003，加$0.50缓冲为$1.59003/$2；实际账单未知。
+同范围必要修复及复测已获批并完成；无须再运行CI来重复此次小场景。
 
 ## 财务资格批次已完成（最新终态）
 

@@ -1,5 +1,73 @@
 # Existing-service cloud performance foundation — 2026-10-01
 
+## Current verified terminal: initialized small container foundation
+
+[Run36858782580](https://github.com/justintanghx/CostFlow/actions/runs/36858782580)
+completed successfully on2026-10-01, one standard Linux job, attempt1.
+Executed clean source `561b4fd77bff03b4af5170b9f0fdf25304369c18` from published
+entry `b8bce176630af1ccb863267065445500d6988cdf`. Fresh checkout, Python3.13.7,
+hash-locked install, pip check, actual PyQt6 imports and pinned official image
+pulls/build all passed. Image archives were not published or retained; apt
+packages remain unpinned, so this is not bit-identical release provenance.
+
+The explicitly initialized fixture uses the shipping empty FLOW builder,
+commits a positive revision1 with zero detail/rollup/leaf counts, then releases
+the real worker. All four required bootstrap types must succeed. The complete
+1k source/1.5k leaf/four-editor scenario passed: 100/1,000-row changes, stale/OCC
+and replay assertions, manual notes/amount protection, terminal projections and
+two independent HTTP observers each verifying1,500 row identities/amounts and
+two manual notes. Final physical projection rows are2,000, including500 parents.
+All75 durable compute jobs succeeded, no failed or nonterminal jobs. JUnit has
+exactly one passed case, no failure/error/skip; testcase49.811s, suite61.173s.
+API readiness returned200, actualPG15.8 and110 applicable locked packages were
+verified. API/worker/driver clean exits and no observed OOM/restarts are enforced
+by successful orchestration; a separate terminal inspection was not retained.
+
+Actual Docker HostConfig quotas sum3.5CPU/3,584MiB, memory+swap equal memory and
+128 PIDs each. Sixteen real Docker stats samples are retained. The hosted runner
+reported2CPUs and8,323,969,024 bytes RAM: this verifies configured container
+quotas, not dedicated four-core capacity, stress-limit behavior, GUI latency or
+whole-machine4GB qualification. The literal removal manifest matches four
+containers, one internal network and two owned volumes; removal steps succeeded
+and state is `retired-owned-resources`, `verified=true`.
+
+Artifact11161026164 is53,968 bytes (410,017 raw bytes), with21 files independently
+hash/size verified, expiry2026-10-08T12:03:02Z. SHA256:
+`dd10ad1d96029c14e9428ae14db95e0f8f1f0d30f3733131089601661fb8c1f1`.
+[Portable result receipt](qualification/cloud-foundation-initialized-20261001.json)
+and [per-run budget ledger](qualification/cloud-foundation-budget-20261001.json)
+retain exact identities, verification boundaries and all eight foundation runs.
+Seven runs followed the expanded repair/retest authorization; the final one
+passed. Necessary startup repairs affected orchestration/dependencies only:
+exact digest-bound PG metadata exception, Qt runtime libraries/import check,
+preflight-gated driver, private0700 control parent with only synthetic01777
+output child mounted writable, and seed-before-worker coordination. Source stays
+readonly and driver capabilities remain dropped. Rebuild/run uses the exact
+workflow and existing scripts; no optimization or product guard was changed.
+
+Cumulative gross estimate is$1.090025385, including prior estimate$0.940009418,
+all eight foundation jobs ($0.150) and their seven-day artifacts. With$0.50
+buffer this is$1.590025385/$2. Standard Linux minutes are rounded per job at
+[$0.006/minute; storage $0.25/GiB-month](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
+Timing API returned zero billable milliseconds, which does not establish free
+use; actual bill and account quota remain unknown. No further CI is needed for
+this initialized small smoke. A hypothetical further45min job plus maximum
+artifact storage and buffer would reserve$1.861978510; this is not a launch.
+
+**Remaining blocker:** pristine worker-only bootstrap without the real empty
+FLOW prerequisite failed at run36858035764 with `scope status flow identity is
+unavailable`; three other bootstrap types succeeded. Its failed JUnit and job
+error receipt are preserved. Passing the initialized fixture does not qualify
+first installation or resolve that raw-empty path. FullA/B/C, restore/migration
+qualification,30k workload, Windows/GUI, production authentication and release
+remain outside this pass. Main is unchanged; no PR, merge or deployment occurred.
+
+## Retained prior preparation and failure snapshots
+
+The following sections preserve earlier evidence. Their prepared/unverified
+wording describes those earlier checkpoints; current qualification is above.
+
+
 Current follow-up finding: run36858035764 reached real locked services, PG15.8,
 resource guards and seed commit, but project bootstrap failed with
 `scope status flow identity is unavailable`; three other bootstrap types
@@ -57,7 +125,7 @@ $1.725 of the original $2 budget. Actual billing/account quota remains unknown.
 Do not retry the old entry: it is frozen to the old source and one consumed
 approval. No additional CI, push, full A/B/C or release qualification occurred.
 
-Latest terminal: [run36851948254](https://github.com/justintanghx/CostFlow/actions/runs/36851948254),
+Historical initial terminal: [run36851948254](https://github.com/justintanghx/CostFlow/actions/runs/36851948254),
 attempt1, **failed before container creation**. Official pulls and locked build
 passed; an unknown image environment name was rejected. Runtime/service/workload
 qualification is still absent. Read the terminal section below before the earlier
