@@ -1,5 +1,55 @@
 # 云端开发交接 — 2026-10-01
 
+## 最新进展：首次 CI 与本地 CRLF 修复（优先于下文历史状态）
+
+用户已批准并完成一次定向 GitHub Actions：
+[run 36815167769](https://github.com/justintanghx/CostFlow/actions/runs/36815167769)，attempt 1。
+入口提交 `f1ece89ad99eb069ac0685898b3db029d0b74e4f`，固定测试
+`afcf2b7fd18fce8d51ed30a58b3583581d287415`；没有 PR、main 合并或部署。
+Linux 3分02秒：static 通过、contracts 17 passed/1 Windows-only skipped、
+smoke 308 passed、PG15.8 41 passed。Windows 1分28秒：setup 在严格哈希校验
+`Dependency input/lock drift: requirements.txt` 处失败，安装及 DPAPI/业务测试未运行。
+两份报告共9938字节，保留7天。GitHub timing API 返回 billable=0，但最终扣费未知；
+按实际任务分钟向上取整的计算费估算为 $0.044，不能当作账单金额。
+
+本地修复提交 `88ee40f55796f21918aee23c0cc50b58807fb5af` 只新增 `.gitattributes`，
+对 manifest 中七个依赖输入/锁文件指定 `text eol=lf`。不更改文件内容、记录哈希或校验器。
+在 Linux 上使用真实 Git 干净检出分别设置 `core.autocrlf=false/true`：
+旧提交在 true 模式七个哈希均失败；修复后14项原始字节哈希均通过、均无CRLF；
+逐文件内容篡改的14项反例均被原校验器拒绝。两个候选检出最终均干净。
+相关 contracts 再测17 passed/1 Windows-only skipped。这验证Git换行机制，
+不是远端失败工作区取样，也不提供Windows安装或DPAPI资格。
+已有工作区不保证因新增属性自动重写；应使用干净检出，不全仓库重整换行。
+
+证据仅本地保存：`/workspace/costflow-ci-20261001/final-receipt.json`（保留原件）；
+`/workspace/costflow-crlf-20261001/checkout-evidence.json`、`contracts.xml`。
+执行器路径不是下载链接。首次记录保持原件。用户随后已批准一次Windows-only验证，沿用累计$2预算；
+以下是这次单次推送前的实施范围，终态须以新run记录为准。
+
+### 已批准的下一次Windows验证（推送前计划）
+
+建议只跑 Windows 2025 标准runner一次，45分钟上限；固定checkout上述修复提交。
+测试为锁定setup、doctor、contracts（包含真实DPAPI）和现有308项smoke；不构建、
+不跑workload或PG。Linux已通过，换行跨平台机制已本地覆盖，无需再花费重跑Linux。
+保持原严格依赖校验；若Windows安装暴露新问题，记录并停止，不自动重试。
+
+本次批准下，在现有 `cloud-foundation-first-run.yml` 中仅保留Windows任务，
+把固定ref改为修复提交，把before保护改为当前远端 `f1ece89ad99eb069ac0685898b3db029d0b74e4f`，
+仍要求attempt=1，保留指定分支及自身路径过滤。核对远端未变、无已有运行后，
+一次推送本地修复/文档及入口修改；不得先推修复再推入口。若远端已变化先重新核对，
+不强推。不改manual workflow、main或创建PR；旧首次before条件不被继续复用。
+新入口提交与固定测试提交应分别记录；固定旧afcf提交不会包含换行修复。
+
+报告仍仅白名单JUnit/身份文件，内部归档不超过49MiB，为上传包装留出余量，
+最终单附件不超过50MiB、保留7天；无依赖缓存、无自动重试、无账户设置改动。
+按当前Windows $0.010/分钟、存储 $0.25/GiB月且不计免费额度，45分钟计算费 $0.45，
+50MiB七天按28天月保守估算 $0.003052，本次新增约 $0.4531，加首次计算费估算 $0.044，累计约 $0.4971。
+另预留 $0.50 税费/计时/存储偏差缓冲，合计约 $0.9971，仍在累计 $2 内；
+实际税率及账单未知，缓冲不是实收税额。不得自动启动第三次付费CI。
+这不是账户硬预算设置或结算承诺。触发前再次核对费率与可读监控，运行后报告实际用量。
+
+下文“未推送/未运行CI”等描述是此前准备阶段历史，不代表上述最新状态。
+
 本文件是当前云端准备工作的交接，不是部署授权或发布通过记录。用户已改变方向：
 不再依赖 THUAIXIN 或其他个人电脑开发；GitHub 为代码权威，云端可替换执行环境负责开发、测试与构建。
 本轮只准备本地云端文件，未经批准不得推送、创建远端分支/PR、运行远端工作流或配置凭据。
