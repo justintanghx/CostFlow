@@ -192,6 +192,15 @@ def _lane_status(
     return no_skips, "executed_explicit_dsn" if no_skips else "explicit_dsn_skip_forbidden"
 
 
+def selected_nodeids(path: Path, universe: list[str]) -> list[str]:
+    """Validate a reviewed subset; never silently remove stale or duplicate nodes."""
+    nodes = path.read_text(encoding="utf-8").splitlines()
+    if (not nodes or any(not node or node != node.strip() for node in nodes)
+            or len(nodes) != len(set(nodes)) or not set(nodes).issubset(universe)):
+        raise LaneConfigurationError("Node selection must be nonempty, unique and in the collected lane")
+    return sorted(nodes)
+
+
 def _run_lane(
     repo: Path,
     evidence_dir: Path,
@@ -200,7 +209,10 @@ def _run_lane(
     postgres_mode: str,
     workers: int = DEFAULT_WORKERS,
     strict_coverage: bool = False,
+    nodeids_file: Path | None = None,
 ) -> dict[str, Any]:
+    if nodeids_file is not None and not strict_coverage:
+        raise LaneConfigurationError("Node selection requires strict coverage")
     if strict_coverage and os.environ.get("PYTEST_ADDOPTS", "").strip():
         raise LaneConfigurationError("Remove PYTEST_ADDOPTS for complete qualification")
     pytest_args = list(LANE_PYTEST_ARGS[lane])
@@ -218,6 +230,8 @@ def _run_lane(
     stderr_chunks: list[str] = []
     exit_code = 0
     nodeids: list[str] = []
+    universe: list[str] = []
+    selection_args: list[str] = []
 
     if strict_coverage:
         collection = _run_captured([
@@ -226,9 +240,16 @@ def _run_lane(
         ], repo)
         nodeids = [line.strip() for line in collection.stdout.splitlines()
                    if line.startswith("tests/") and "::" in line]
-        _write_json(lane_root / "collected-nodeids.json", nodeids)
         if collection.returncode or not nodeids:
             raise LaneConfigurationError("Complete lane collection failed; execution refused")
+        universe = list(nodeids)
+        if nodeids_file is not None:
+            nodeids = selected_nodeids(nodeids_file, universe)
+            argument_file = lane_root / "selected-nodeids.txt"
+            argument_file.write_text("\n".join(nodeids) + "\n", encoding="utf-8")
+            selection_args = [f"@{argument_file.resolve()}"]
+        _write_json(lane_root / "collected-nodeids.json", nodeids)
+        _write_json(lane_root / "lane-universe.json", universe)
 
     if lane in MODULE_ISOLATED_LANES:
         collection_command = [
@@ -242,7 +263,8 @@ def _run_lane(
             pytest_args[pytest_args.index("-m") + 1],
         ]
         collected = _run_captured(collection_command, repo)
-        modules = collected_lane_modules(collected.stdout)
+        modules = (tuple(dict.fromkeys(node.split("::", 1)[0] for node in nodeids))
+                   if nodeids_file is not None else collected_lane_modules(collected.stdout))
         stdout_chunks.append(collected.stdout)
         stderr_chunks.append(collected.stderr)
         if collected.returncode != 0 or not modules:
@@ -251,13 +273,20 @@ def _run_lane(
             shard_junits: list[Path] = []
             for index, module in enumerate(modules, start=1):
                 shard_junit = lane_root / f"shard-{index:02d}-{Path(module).stem}.junit.xml"
+                shard_args = [module]
+                if nodeids_file is not None:
+                    shard_selection = lane_root / f"shard-{index:02d}-nodeids.txt"
+                    shard_selection.write_text("\n".join(
+                        node for node in nodeids if node.split("::", 1)[0] == module
+                    ) + "\n", encoding="utf-8")
+                    shard_args = [f"@{shard_selection.resolve()}"]
                 command = [
                     sys.executable,
                     "-m",
                     "pytest",
                     "-q",
                     *pytest_args,
-                    module,
+                    *shard_args,
                     f"--junit-xml={shard_junit}",
                 ]
                 commands.append(command)
@@ -291,6 +320,7 @@ def _run_lane(
             "pytest",
             "-q",
             *pytest_args,
+            *selection_args,
             f"--junit-xml={junit}",
         ]
         commands.append(command)
@@ -326,6 +356,10 @@ def _run_lane(
         "status": status,
         "ready": ready,
         "strict_coverage": strict_coverage,
+        "coverage_scope": "full_lane" if nodeids_file is None else "reviewed_node_selection",
+        "full_lane": strict_coverage and set(nodeids) == set(universe),
+        "lane_universe": universe,
+        "unexecuted_nodeids": sorted(set(universe) - set(nodeids)),
         "collected_nodeids": nodeids,
         "junit": str(junit.resolve()) if junit.is_file() else "",
         "stdout": str(stdout_path.resolve()),
@@ -340,9 +374,13 @@ def main() -> int:
     parser.add_argument("--require-postgres", action="store_true")
     parser.add_argument("--strict-coverage", action="store_true",
                         help="Require exact collected JUnit nodes and no skips in every lane")
+    parser.add_argument("--nodeids-file", type=Path,
+                        help="Reviewed exact subset; requires one lane and --strict-coverage")
     parser.add_argument("--workers", type=int, choices=(2, 4, 8), default=DEFAULT_WORKERS)
     args = parser.parse_args()
 
+    if args.nodeids_file and (args.lane == "all" or not args.strict_coverage):
+        parser.error("--nodeids-file requires one lane and --strict-coverage")
     repo = Path(__file__).resolve().parents[1]
     evidence_dir = args.evidence_dir.resolve()
     if evidence_dir.exists():
@@ -356,7 +394,7 @@ def main() -> int:
     selected = LANE_ORDER if args.lane == "all" else (args.lane,)
     lanes = [
         _run_lane(repo, evidence_dir, lane, postgres_mode=postgres_mode, workers=args.workers,
-                  strict_coverage=args.strict_coverage)
+                  strict_coverage=args.strict_coverage, nodeids_file=args.nodeids_file)
         for lane in selected
     ]
     summary = {

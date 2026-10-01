@@ -100,3 +100,43 @@ def test_strict_lane_collects_and_checks_actual_nodes(tmp_path, monkeypatch):
     result = lanes._run_lane(tmp_path, tmp_path, "a", postgres_mode="explicit_dsn", strict_coverage=True)
     assert not result["ready"]
     assert result["collected_nodeids"] == ["tests/test_retained.py::test_real"]
+
+
+@pytest.mark.parametrize("contents", ["", "tests/x.py::test_a\ntests/x.py::test_a\n",
+                                      "tests/other.py::test_a\n", " tests/x.py::test_a\n"])
+def test_reviewed_node_selection_rejects_empty_duplicate_stale_and_whitespace(tmp_path, contents):
+    path = tmp_path / "nodes.txt"
+    path.write_text(contents)
+    with pytest.raises(lanes.LaneConfigurationError):
+        lanes.selected_nodeids(path, ["tests/x.py::test_a"])
+
+
+@pytest.mark.parametrize("lane", ["a", "b"])
+def test_reviewed_selection_accounts_for_gap_and_rejects_nonzero_process(tmp_path, monkeypatch, lane):
+    selected = tmp_path / "selection.txt"
+    selected.write_text("tests/first.py::test_one\ntests/second.py::test_two\n")
+    executed = []
+
+    def run(command, repo):
+        if "--collect-only" in command:
+            return subprocess.CompletedProcess(command, 0,
+                "tests/first.py::test_one\ntests/first.py::test_omitted\ntests/second.py::test_two\n", "")
+        argument_file = Path(next(arg[1:] for arg in command if arg.startswith("@")))
+        nodes = argument_file.read_text().splitlines()
+        executed.extend(nodes)
+        path = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("--junit-xml=")))
+        cases = "".join(f'<testcase classname="{node.split("::")[0][:-3].replace("/", ".")}" '
+                        f'name="{node.split("::")[1]}"/>' for node in nodes)
+        path.write_text(f'<testsuite tests="{len(nodes)}" failures="0" errors="0" skipped="0">'
+                        f'{cases}</testsuite>')
+        return subprocess.CompletedProcess(command, 1 if nodes[0].startswith("tests/first") else 0, "", "")
+
+    stream = SimpleNamespace(reconfigure=lambda **kwargs: None, write=lambda value: None)
+    monkeypatch.setattr(lanes, "sys", SimpleNamespace(executable=sys.executable, stdout=stream, stderr=stream))
+    monkeypatch.setattr(lanes, "_run_captured", run)
+    result = lanes._run_lane(tmp_path, tmp_path, lane, postgres_mode="explicit_dsn",
+                             strict_coverage=True, nodeids_file=selected)
+    assert executed == ["tests/first.py::test_one", "tests/second.py::test_two"]
+    assert not result["ready"] and not result["full_lane"]
+    assert result["coverage_scope"] == "reviewed_node_selection"
+    assert result["unexecuted_nodeids"] == ["tests/first.py::test_omitted"]

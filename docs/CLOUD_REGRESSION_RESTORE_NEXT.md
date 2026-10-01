@@ -1,5 +1,7 @@
 # Next retained regression and recovery qualification — local preparation
 
+Current A/B audit and post-fix staged budget: [CLOUD_AB_STAGED_QUALIFICATION.md](CLOUD_AB_STAGED_QUALIFICATION.md). Earlier counts/budget below are historical planning evidence.
+
 Prepared 2026-10-01 against development commit
 `5d7f100b0ddc8632d7b65a65cd9472d51eb861f5`, tree
 `aca0b7b2bdeb5d8d38ad3c2d77d44643d34edf2e`.
