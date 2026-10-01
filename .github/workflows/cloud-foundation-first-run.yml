@@ -1,14 +1,23 @@
-# LOCAL PREPARATION ONLY: one guarded C batch; publishing requires new approval.
-name: CostFlow bounded complete C qualification (approval required)
+# One approved focused attempt; source and before guard are fixed.
+name: CostFlow approved 45-node Windows follow-up
+'on':
+  push:
+    branches:
+    - cloud/costflow-foundation-20261001
+    paths:
+    - .github/workflows/cloud-foundation-first-run.yml
 permissions:
   contents: read
 concurrency:
   group: costflow-approved-first-verification
   cancel-in-progress: false
+env:
+  PIP_NO_CACHE_DIR: '1'
+  PYTHONUTF8: '1'
 jobs:
   windows:
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 20
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONUTF8: '1'
@@ -20,7 +29,7 @@ jobs:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       with:
         persist-credentials: false
-        ref: ed1f2c3c5195e054f063146082daeec83758964e
+        ref: 09dc39e5123c5ee050d1aac38b2a29b9cddd1dea
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
         python-version-file: .python-version
@@ -77,12 +86,82 @@ jobs:
         & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/prepare_ci_postgres.py
 
         exit $LASTEXITCODE'
-    - name: Complete C windows partition
+    - name: Run exact 45 nodes in eight isolated module processes
       if: '!cancelled() && steps.prepare.outcome == ''success'''
-      run: '& "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/ci_postgres_partition.py --platform windows
-        --output "$env:RUNNER_TEMP/costflow-c"
-
-        exit $LASTEXITCODE'
+      run: "@'\nimport json, os, pathlib, subprocess, sys, time\nsys.path.insert(0, str(pathlib.Path.cwd()))\nfrom\
+        \ scripts.ci_postgres_partition import execution_environment\nfrom scripts.phase7s_pytest_lanes import complete_junit,\
+        \ _merge_junit_reports\nGROUPS = {'tests/test_project_financial_seal_migration_postgres.py': ['tests/test_project_financial_seal_migration_postgres.py::test_leaf_override_migration_readback_rejects_schema_drift[059]',\
+        \ 'tests/test_project_financial_seal_migration_postgres.py::test_financial_seal_migration_is_atomic_and_preserves_legacy_authority[058]',\
+        \ 'tests/test_project_financial_seal_migration_postgres.py::test_candidate_059_requires_actual_baseline_ledger_before_any_schema_change[058]',\
+        \ 'tests/test_project_financial_seal_migration_postgres.py::test_candidate_059_readback_rejects_constraint_acl_and_index_drift[058]'],\
+        \ 'tests/test_phase9_business_api_deploy.py': ['tests/test_phase9_business_api_deploy.py::test_current_shipping_requires_086_and_legacy_059_profile_stays_fixed',\
+        \ 'tests/test_phase9_business_api_deploy.py::test_candidate_059_command_fences_and_checks_baseline_before_fixed_ddl'],\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py': ['tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[model-cost_summary-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[model-project_info-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[keyboard-cost_summary-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[keyboard-project_info-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[navigate-cost_summary-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[navigate-project_info-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[toolbar-cost_summary-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[toolbar-project_info-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[scope-cost_summary-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[scope-project_info-086_production_occ]'],\
+        \ 'tests/test_publication_flow_identity_postgres.py': ['tests/test_publication_flow_identity_postgres.py::test_complete_flow_bundle_without_project_financial_publication[profiles-small]'],\
+        \ 'tests/test_cloud_view_authority.py': ['tests/test_cloud_view_authority.py::test_refresh_replaces_finished_worker_before_queued_failure[publication-pending]',\
+        \ 'tests/test_cloud_view_authority.py::test_refresh_replaces_finished_worker_before_queued_failure[authority-invalidated]',\
+        \ 'tests/test_cloud_view_authority.py::test_snapshot_refresh_hides_previous_revision_until_atomic_publish',\
+        \ 'tests/test_cloud_view_authority.py::test_stale_current_worker_failure_cannot_leave_visible_scope_loading',\
+        \ 'tests/test_cloud_view_authority.py::test_retired_project_failure_cannot_replace_verified_empty_scope',\
+        \ 'tests/test_cloud_view_authority.py::test_late_sse_for_previous_project_cannot_reload_current_scope',\
+        \ 'tests/test_cloud_view_authority.py::test_same_scope_sse_reread_keeps_verified_rows_without_applying_event_payload',\
+        \ 'tests/test_cloud_view_authority.py::test_listener_disconnect_does_not_stale_current_mutation_refresh'],\
+        \ 'tests/test_snapshot_cancellation_network.py': ['tests/test_snapshot_cancellation_network.py::test_snapshot_cancel_interrupts_network_but_preserves_other_reader_and_write[headers]',\
+        \ 'tests/test_snapshot_cancellation_network.py::test_snapshot_cancel_interrupts_network_but_preserves_other_reader_and_write[body]',\
+        \ 'tests/test_snapshot_cancellation_network.py::test_snapshot_cancel_interrupts_network_but_preserves_other_reader_and_write[error_body]',\
+        \ 'tests/test_snapshot_cancellation_network.py::test_snapshot_cancel_interrupts_network_but_preserves_other_reader_and_write[flow_chunk]',\
+        \ 'tests/test_snapshot_cancellation_network.py::test_snapshot_cancel_at_401_does_not_refresh_or_retry',\
+        \ 'tests/test_snapshot_cancellation_network.py::test_snapshot_cycle_reuses_client_and_restores_nested_and_exited_context',\
+        \ 'tests/test_snapshot_cancellation_network.py::test_cancelled_read_context_retains_unknown_write_and_recovers_same_intent'],\
+        \ 'tests/test_sse_cancellation_network.py': ['tests/test_sse_cancellation_network.py::test_cancel_listener_owns_transport_without_closing_other_requests[headers]',\
+        \ 'tests/test_sse_cancellation_network.py::test_cancel_listener_owns_transport_without_closing_other_requests[idle_body]',\
+        \ 'tests/test_sse_cancellation_network.py::test_cancel_listener_owns_transport_without_closing_other_requests[partial_line]',\
+        \ 'tests/test_sse_cancellation_network.py::test_cancel_listener_owns_transport_without_closing_other_requests[error_body]',\
+        \ 'tests/test_sse_cancellation_network.py::test_async_sse_auth_retry_preserves_cursor_and_closes_owned_clients[False]',\
+        \ 'tests/test_sse_cancellation_network.py::test_async_sse_auth_retry_preserves_cursor_and_closes_owned_clients[True]',\
+        \ 'tests/test_sse_cancellation_network.py::test_cancel_during_tls_handshake'], 'tests/test_flow_bundle.py':\
+        \ ['tests/test_flow_bundle.py::test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences[False-False-False]',\
+        \ 'tests/test_flow_bundle.py::test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences[False-True-False]',\
+        \ 'tests/test_flow_bundle.py::test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences[False-True-True]',\
+        \ 'tests/test_flow_bundle.py::test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences[True-False-False]',\
+        \ 'tests/test_flow_bundle.py::test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences[True-True-False]',\
+        \ 'tests/test_flow_bundle.py::test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences[True-True-True]']}\n\
+        EXPECTED_COMMIT = '09dc39e5123c5ee050d1aac38b2a29b9cddd1dea'\nEXPECTED_TREE = '39113b167f55df1d10faa66fa2f49780d7b0b23c'\n\
+        if os.environ.get('PYTEST_ADDOPTS', '').strip() or os.environ.get('PYTEST_PLUGINS', '').strip():\n    raise\
+        \ RuntimeError('External pytest options/plugins are not allowed')\nenvironment = execution_environment('windows')\n\
+        assert environment['head'] == EXPECTED_COMMIT and environment['dirty'] is False\nassert subprocess.check_output(['git','rev-parse','HEAD^{tree}'],\
+        \ text=True).strip() == EXPECTED_TREE\nroot = pathlib.Path(os.environ['RUNNER_TEMP']) / 'focused'\nroot.mkdir(exist_ok=False)\n\
+        expected = [n for ns in GROUPS.values() for n in ns]\nassert len(GROUPS) == 8 and len(expected) == len(set(expected))\
+        \ == 45\nsummary = {'source_commit': EXPECTED_COMMIT, 'source_tree': EXPECTED_TREE,\n    'environment':\
+        \ environment, 'expected_nodeids': expected, 'modules': [],\n    'passed': False, 'release_qualified': False}\n\
+        report = root / 'summary.json'\nreport.write_text(json.dumps(summary, indent=2), encoding='utf-8')\nreports\
+        \ = []\nfor index, (module, nodeids) in enumerate(GROUPS.items(), 1):\n    path = root / f'shard-{index:02d}.xml'\n\
+        \    started = time.monotonic()\n    collection = subprocess.run([sys.executable,'-m','pytest','--collect-only','-q','--strict-markers',*nodeids],\n\
+        \        capture_output=True, text=True, encoding='utf-8')\n    collected = [line.strip() for line in collection.stdout.splitlines()\n\
+        \                 if line.startswith('tests/') and '::' in line]\n    collection_ok = collection.returncode\
+        \ == 0 and sorted(collected) == sorted(nodeids)\n    entry = {'module': module, 'nodeids': nodeids, 'junit':\
+        \ path.name,\n             'collection_exit': collection.returncode, 'collection_exact': collection_ok,\n\
+        \             'exit_code': None, 'junit_complete': False}\n    if collection_ok:\n        result = subprocess.run([sys.executable,'-m','pytest','--strict-markers',*nodeids,\n\
+        \            '--junitxml=' + str(path),'--durations=10'])\n        entry['exit_code'] = result.returncode\n\
+        \        entry['junit_complete'] = complete_junit(path, nodeids)\n    else:\n        print(collection.stdout)\n\
+        \        print(collection.stderr, file=sys.stderr)\n    if path.is_file():\n        reports.append(path)\n\
+        \    entry['seconds'] = time.monotonic() - started\n    summary['modules'].append(entry)\n    report.write_text(json.dumps(summary,\
+        \ indent=2), encoding='utf-8')\nif len(reports) == len(GROUPS):\n    _merge_junit_reports(reports, root\
+        \ / 'junit.xml')\nsummary['passed'] = (len(summary['modules']) == 8\n    and all(m['collection_exact'] and\
+        \ m['exit_code'] == 0 and m['junit_complete'] for m in summary['modules'])\n    and complete_junit(root\
+        \ / 'junit.xml', expected))\nreport.write_text(json.dumps(summary, indent=2), encoding='utf-8')\nprint(json.dumps({'expected':\
+        \ 45, 'modules': len(summary['modules']), 'passed': summary['passed']}))\nraise SystemExit(0 if summary['passed']\
+        \ else 1)\n'@ | Set-Content -LiteralPath \"$env:RUNNER_TEMP/focused-runner.py\" -Encoding utf8\n& \"$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe\"\
+        \ \"$env:RUNNER_TEMP/focused-runner.py\"\nexit $LASTEXITCODE\n"
     - name: Stop isolated PostgreSQL
       if: always()
       run: "$pgTask = Join-Path $env:RUNNER_TEMP 'costflow-financial-postgres'\nif (Test-Path -LiteralPath (Join-Path\
@@ -93,186 +172,146 @@ jobs:
       if: always()
       shell: python
       run: "import hashlib, json, os, pathlib, subprocess, zipfile\nroot = pathlib.Path(os.environ['RUNNER_TEMP'])\n\
-        stage = root / 'costflow-report-artifact'\nstage.mkdir(exist_ok=False)\nallowed = ['costflow-c/junit.xml',\
-        \ 'costflow-c/partition.json']\nfiles = []\nfor name in allowed:\n    source = root / name\n    if source.exists():\n\
-        \        if source.is_symlink() or not source.is_file():\n            raise RuntimeError('Refusing nonregular\
-        \ report')\n        files.append((name, source))\nlimit = 49 * 1024 * 1024\nif sum(source.stat().st_size\
-        \ for _, source in files) > limit:\n    raise RuntimeError('Reports exceed per-job byte budget; no upload')\n\
-        identity = {'tested_commit': subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip(), 'source_tree':\
-        \ subprocess.check_output(['git','rev-parse','HEAD^{tree}'], text=True).strip(), 'dirty': bool(subprocess.check_output(['git','status','--porcelain'])),\
-        \ 'image_os': os.environ.get('ImageOS'), 'image_version': os.environ.get('ImageVersion'), 'workflow_commit':\
-        \ os.environ['GITHUB_SHA'], 'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],\
-        \ 'platform': os.name, 'release_qualified': False, 'reports': {name: {'bytes': source.stat().st_size, 'sha256':\
-        \ hashlib.sha256(source.read_bytes()).hexdigest()} for name, source in files}}\nassert identity['tested_commit']\
-        \ == 'ed1f2c3c5195e054f063146082daeec83758964e'\nassert not identity['dirty'], 'Refusing dirty candidate'\n\
-        archive = stage / 'reports.zip'\nwith zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as\
-        \ z:\n    z.writestr('run-identity.json', json.dumps(identity, indent=2))\n    for name, source in files:\n\
-        \        z.write(source, name)\nif archive.stat().st_size > limit:\n    raise RuntimeError('Archive exceeds\
-        \ per-job budget; no upload')\nprint(json.dumps({'archive_bytes': archive.stat().st_size, 'run_id': identity['run_id'],\
-        \ 'tested_commit': identity['tested_commit']}))\n"
+        stage = root / 'costflow-report-artifact'\nstage.mkdir(exist_ok=False)\nallowed = ['focused/summary.json',\
+        \ 'focused/junit.xml', 'focused/shard-01.xml', 'focused/shard-02.xml', 'focused/shard-03.xml', 'focused/shard-04.xml',\
+        \ 'focused/shard-05.xml', 'focused/shard-06.xml', 'focused/shard-07.xml', 'focused/shard-08.xml']\nfiles\
+        \ = []\nfor name in allowed:\n    source = root / name\n    if source.exists():\n        if source.is_symlink()\
+        \ or not source.is_file():\n            raise RuntimeError('Refusing nonregular report')\n        files.append((name,\
+        \ source))\nlimit = 49 * 1024 * 1024\nif sum(source.stat().st_size for _, source in files) > limit:\n  \
+        \  raise RuntimeError('Reports exceed per-job byte budget; no upload')\nidentity = {'tested_commit': subprocess.check_output(['git','rev-parse','HEAD'],\
+        \ text=True).strip(), 'source_tree': subprocess.check_output(['git','rev-parse','HEAD^{tree}'], text=True).strip(),\
+        \ 'dirty': bool(subprocess.check_output(['git','status','--porcelain'])), 'image_os': os.environ.get('ImageOS'),\
+        \ 'image_version': os.environ.get('ImageVersion'), 'workflow_commit': os.environ['GITHUB_SHA'], 'run_id':\
+        \ os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'platform': os.name, 'release_qualified':\
+        \ False, 'reports': {name: {'bytes': source.stat().st_size, 'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}\
+        \ for name, source in files}}\nassert identity['tested_commit'] == '09dc39e5123c5ee050d1aac38b2a29b9cddd1dea'\n\
+        assert not identity['dirty'], 'Refusing dirty candidate'\narchive = stage / 'reports.zip'\nwith zipfile.ZipFile(archive,\
+        \ 'w', compression=zipfile.ZIP_DEFLATED) as z:\n    z.writestr('run-identity.json', json.dumps(identity,\
+        \ indent=2))\n    for name, source in files:\n        z.write(source, name)\nif archive.stat().st_size >\
+        \ limit:\n    raise RuntimeError('Archive exceeds per-job budget; no upload')\nprint(json.dumps({'archive_bytes':\
+        \ archive.stat().st_size, 'run_id': identity['run_id'], 'tested_commit': identity['tested_commit']}))\n"
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
       if: always() && steps.reports.outcome == 'success'
       with:
-        name: c-windows-${{ github.run_id }}
+        name: focused-windows-${{ github.run_id }}
         path: ${{ runner.temp }}/costflow-report-artifact/reports.zip
         retention-days: 7
         compression-level: 0
         if-no-files-found: error
-    if: github.event.before == '5d7f100b0ddc8632d7b65a65cd9472d51eb861f5' && github.run_attempt == 1
-  linux:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    services:
-      postgres:
-        image: postgres@sha256:8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809
-        env:
-          POSTGRES_DB: costflow_shadow
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports:
-        - 127.0.0.1:55439:5432
-        options: --health-cmd "pg_isready -U postgres -d costflow_shadow" --health-interval 5s --health-timeout
-          5s --health-retries 12
-    env:
-      QT_QPA_PLATFORM: offscreen
-      COSTFLOW_TEST_POSTGRES_DSN: postgresql://costflow_business@127.0.0.1:55439/costflow_shadow
-      COSTFLOW_TEST_POSTGRES_ADMIN_DSN: postgresql://postgres@127.0.0.1:55439/costflow_shadow
-      PYTHONFAULTHANDLER: '1'
-      PYTEST_ADDOPTS: ''
-    steps:
-    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      with:
-        persist-credentials: false
-        ref: ed1f2c3c5195e054f063146082daeec83758964e
-    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
-      with:
-        python-version-file: .python-version
-    - name: Install OS libraries
-      run: 'sudo apt-get update
-
-        sudo apt-get install -y libegl1 libgl1 libglib2.0-0 libxkbcommon-x11-0 libxcb-cursor0
-
-        '
-    - name: Locked setup
-      id: setup
-      run: python scripts/cloud_dev.py setup --venv "$RUNNER_TEMP/costflow-venv"
-    - name: Identity
-      if: '!cancelled() && steps.setup.outcome == ''success'''
-      run: '"$RUNNER_TEMP/costflow-venv/bin/python" scripts/cloud_dev.py doctor'
-    - name: Create disposable database role
-      run: '"$RUNNER_TEMP/costflow-venv/bin/python" -c "import psycopg; from pathlib import Path; c=psycopg.connect(''postgresql://postgres@127.0.0.1:55439/costflow_shadow'',autocommit=True);
-        c.execute(Path(''.devcontainer/init-test-db.sql'').read_text()); c.close()"'
-      id: db
-      if: '!cancelled() && steps.setup.outcome == ''success'''
-    - name: Validate binding and prepare empty synthetic public schema
-      id: prepare
-      if: '!cancelled() && steps.db.outcome == ''success'''
-      run: '"$RUNNER_TEMP/costflow-venv/bin/python" -c "from scripts.cloud_dev import check_qualification_database;
-        check_qualification_database(''finance-pg'')"
-
-        "$RUNNER_TEMP/costflow-venv/bin/python" scripts/prepare_ci_postgres.py'
-    - name: Pull exact recovery image; stop on storage or registry failure
-      id: recovery_image
-      if: '!cancelled() && steps.prepare.outcome == ''success'''
-      timeout-minutes: 15
-      run: 'df -h / /var/lib/docker
-
-        df -i / /var/lib/docker
-
-        docker info --format ''{{.DockerRootDir}} {{.Driver}}''
-
-        docker pull supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b
-
-        docker image inspect supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b
-        --format ''{{.Id}} {{.Size}}''
-
-        df -h /var/lib/docker'
-    - name: Complete C linux partition
-      if: '!cancelled() && steps.prepare.outcome == ''success'' && steps.recovery_image.outcome == ''success'''
-      run: '"$RUNNER_TEMP/costflow-venv/bin/python" scripts/ci_postgres_partition.py --platform linux --output "$RUNNER_TEMP/costflow-c"'
-    - name: Bound report archive
-      id: reports
-      if: always()
-      shell: python
-      run: "import hashlib, json, os, pathlib, subprocess, zipfile\nroot = pathlib.Path(os.environ['RUNNER_TEMP'])\n\
-        stage = root / 'costflow-report-artifact'\nstage.mkdir(exist_ok=False)\nallowed = ['costflow-c/junit.xml',\
-        \ 'costflow-c/partition.json']\nfiles = []\nfor name in allowed:\n    source = root / name\n    if source.exists():\n\
-        \        if source.is_symlink() or not source.is_file():\n            raise RuntimeError('Refusing nonregular\
-        \ report')\n        files.append((name, source))\nlimit = 49 * 1024 * 1024\nif sum(source.stat().st_size\
-        \ for _, source in files) > limit:\n    raise RuntimeError('Reports exceed per-job byte budget; no upload')\n\
-        identity = {'tested_commit': subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip(), 'source_tree':\
-        \ subprocess.check_output(['git','rev-parse','HEAD^{tree}'], text=True).strip(), 'dirty': bool(subprocess.check_output(['git','status','--porcelain'])),\
-        \ 'image_os': os.environ.get('ImageOS'), 'image_version': os.environ.get('ImageVersion'), 'workflow_commit':\
-        \ os.environ['GITHUB_SHA'], 'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],\
-        \ 'platform': os.name, 'release_qualified': False, 'reports': {name: {'bytes': source.stat().st_size, 'sha256':\
-        \ hashlib.sha256(source.read_bytes()).hexdigest()} for name, source in files}}\nassert identity['tested_commit']\
-        \ == 'ed1f2c3c5195e054f063146082daeec83758964e'\nassert not identity['dirty'], 'Refusing dirty candidate'\n\
-        archive = stage / 'reports.zip'\nwith zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as\
-        \ z:\n    z.writestr('run-identity.json', json.dumps(identity, indent=2))\n    for name, source in files:\n\
-        \        z.write(source, name)\nif archive.stat().st_size > limit:\n    raise RuntimeError('Archive exceeds\
-        \ per-job budget; no upload')\nprint(json.dumps({'archive_bytes': archive.stat().st_size, 'run_id': identity['run_id'],\
-        \ 'tested_commit': identity['tested_commit']}))\n"
-    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-      if: always() && steps.reports.outcome == 'success'
-      with:
-        name: c-linux-${{ github.run_id }}
-        path: ${{ runner.temp }}/costflow-report-artifact/reports.zip
-        retention-days: 7
-        compression-level: 0
-        if-no-files-found: error
-    if: github.event.before == '5d7f100b0ddc8632d7b65a65cd9472d51eb861f5' && github.run_attempt == 1
+    if: github.event_name == 'push' && github.ref == 'refs/heads/cloud/costflow-foundation-20261001' && github.event.before
+      == 'a29007206167376c4892fda2be3e801ce8b6a1d6' && github.run_attempt == 1
   accounting:
     needs:
     - windows
-    - linux
-    if: always() && !cancelled() && github.event.before == '5d7f100b0ddc8632d7b65a65cd9472d51eb861f5' && github.run_attempt
-      == 1
+    if: always() && !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/cloud/costflow-foundation-20261001'
+      && github.event.before == 'a29007206167376c4892fda2be3e801ce8b6a1d6' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       with:
         persist-credentials: false
-        ref: ed1f2c3c5195e054f063146082daeec83758964e
+        ref: 09dc39e5123c5ee050d1aac38b2a29b9cddd1dea
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
         python-version-file: .python-version
     - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
       with:
-        name: c-windows-${{ github.run_id }}
+        name: focused-windows-${{ github.run_id }}
         path: ${{ runner.temp }}/download-windows
-    - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
-      with:
-        name: c-linux-${{ github.run_id }}
-        path: ${{ runner.temp }}/download-linux
-    - name: Verify archives, JUnit, identities and complete C union
+    - name: Verify source, all 45 nodes, module exits and JUnit
       shell: python
       run: "import hashlib, json, os, pathlib, subprocess, sys, zipfile\nsys.path.insert(0, str(pathlib.Path.cwd()))\n\
-        from scripts.phase7s_pytest_lanes import complete_junit\nroot = pathlib.Path(os.environ['RUNNER_TEMP'])\n\
-        expected_commit = 'ed1f2c3c5195e054f063146082daeec83758964e'\nexpected_tree = subprocess.check_output(['git',\
-        \ 'rev-parse', 'HEAD^{tree}'], text=True).strip()\nreceipts = []\nfor platform, count in [('windows', 720),\
-        \ ('linux', 14)]:\n    archive = root / ('download-' + platform) / 'reports.zip'\n    if archive.stat().st_size\
-        \ > 49 * 1024 * 1024:\n        raise RuntimeError('Artifact archive exceeds bound')\n    destination = root\
-        \ / ('verified-' + platform)\n    destination.mkdir(exist_ok=False)\n    with zipfile.ZipFile(archive) as\
-        \ z:\n        names = z.namelist()\n        allowed = {'run-identity.json', 'costflow-c/partition.json',\
-        \ 'costflow-c/junit.xml'}\n        if len(names) != len(allowed) or set(names) != allowed:\n           \
-        \ raise RuntimeError('Unexpected, missing or duplicate archive members')\n        if sum(i.file_size for\
-        \ i in z.infolist()) > 50 * 1024 * 1024:\n            raise RuntimeError('Expanded evidence exceeds bound')\n\
-        \        identity = json.loads(z.read('run-identity.json'))\n        assert identity['tested_commit'] ==\
-        \ expected_commit and identity['source_tree'] == expected_tree\n        assert identity['dirty'] is False\
-        \ and identity['run_id'] == os.environ['GITHUB_RUN_ID']\n        assert identity['run_attempt'] == '1' and\
-        \ identity['workflow_commit'] == os.environ['GITHUB_SHA']\n        assert identity['platform'] == ('nt'\
-        \ if platform == 'windows' else 'posix')\n        assert set(identity['reports']) == allowed - {'run-identity.json'}\n\
-        \        for name in sorted(allowed - {'run-identity.json'}):\n            data = z.read(name)\n       \
-        \     descriptor = identity['reports'][name]\n            assert descriptor['bytes'] == len(data) and descriptor['sha256']\
-        \ == hashlib.sha256(data).hexdigest()\n            (destination / pathlib.PurePosixPath(name).name).write_bytes(data)\n\
-        \    receipt = json.loads((destination / 'partition.json').read_text())\n    assert receipt['source_commit']\
-        \ == expected_commit and receipt['source_tree'] == expected_tree\n    assert receipt['platform'] == platform\
-        \ and receipt['exit_code'] == 0\n    assert len(receipt['selected_nodeids']) == count and len(receipt['all_nodeids'])\
-        \ == 734\n    assert complete_junit(destination / 'junit.xml', receipt['selected_nodeids'])\n    receipts.append(str(destination\
-        \ / 'partition.json'))\nsummary = root / 'aggregate'\nsummary.mkdir(exist_ok=False)\nresult = subprocess.run([sys.executable,\
-        \ 'scripts/ci_postgres_partition.py', '--verify', *receipts], capture_output=True, text=True)\n(summary\
-        \ / 'summary.json').write_text(result.stdout, encoding='utf-8')\nsys.stdout.write(result.stdout)\nsys.stderr.write(result.stderr)\n\
-        if result.returncode:\n    raise SystemExit(result.returncode)\n"
+        from scripts.phase7s_pytest_lanes import complete_junit\nGROUPS = {'tests/test_project_financial_seal_migration_postgres.py':\
+        \ ['tests/test_project_financial_seal_migration_postgres.py::test_leaf_override_migration_readback_rejects_schema_drift[059]',\
+        \ 'tests/test_project_financial_seal_migration_postgres.py::test_financial_seal_migration_is_atomic_and_preserves_legacy_authority[058]',\
+        \ 'tests/test_project_financial_seal_migration_postgres.py::test_candidate_059_requires_actual_baseline_ledger_before_any_schema_change[058]',\
+        \ 'tests/test_project_financial_seal_migration_postgres.py::test_candidate_059_readback_rejects_constraint_acl_and_index_drift[058]'],\
+        \ 'tests/test_phase9_business_api_deploy.py': ['tests/test_phase9_business_api_deploy.py::test_current_shipping_requires_086_and_legacy_059_profile_stays_fixed',\
+        \ 'tests/test_phase9_business_api_deploy.py::test_candidate_059_command_fences_and_checks_baseline_before_fixed_ddl'],\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py': ['tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[model-cost_summary-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[model-project_info-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[keyboard-cost_summary-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[keyboard-project_info-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[navigate-cost_summary-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[navigate-project_info-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[toolbar-cost_summary-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[toolbar-project_info-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[scope-cost_summary-086_production_occ]',\
+        \ 'tests/test_project_profile_edit_navigation_postgres.py::test_profile_grid_edits_survive_navigation[scope-project_info-086_production_occ]'],\
+        \ 'tests/test_publication_flow_identity_postgres.py': ['tests/test_publication_flow_identity_postgres.py::test_complete_flow_bundle_without_project_financial_publication[profiles-small]'],\
+        \ 'tests/test_cloud_view_authority.py': ['tests/test_cloud_view_authority.py::test_refresh_replaces_finished_worker_before_queued_failure[publication-pending]',\
+        \ 'tests/test_cloud_view_authority.py::test_refresh_replaces_finished_worker_before_queued_failure[authority-invalidated]',\
+        \ 'tests/test_cloud_view_authority.py::test_snapshot_refresh_hides_previous_revision_until_atomic_publish',\
+        \ 'tests/test_cloud_view_authority.py::test_stale_current_worker_failure_cannot_leave_visible_scope_loading',\
+        \ 'tests/test_cloud_view_authority.py::test_retired_project_failure_cannot_replace_verified_empty_scope',\
+        \ 'tests/test_cloud_view_authority.py::test_late_sse_for_previous_project_cannot_reload_current_scope',\
+        \ 'tests/test_cloud_view_authority.py::test_same_scope_sse_reread_keeps_verified_rows_without_applying_event_payload',\
+        \ 'tests/test_cloud_view_authority.py::test_listener_disconnect_does_not_stale_current_mutation_refresh'],\
+        \ 'tests/test_snapshot_cancellation_network.py': ['tests/test_snapshot_cancellation_network.py::test_snapshot_cancel_interrupts_network_but_preserves_other_reader_and_write[headers]',\
+        \ 'tests/test_snapshot_cancellation_network.py::test_snapshot_cancel_interrupts_network_but_preserves_other_reader_and_write[body]',\
+        \ 'tests/test_snapshot_cancellation_network.py::test_snapshot_cancel_interrupts_network_but_preserves_other_reader_and_write[error_body]',\
+        \ 'tests/test_snapshot_cancellation_network.py::test_snapshot_cancel_interrupts_network_but_preserves_other_reader_and_write[flow_chunk]',\
+        \ 'tests/test_snapshot_cancellation_network.py::test_snapshot_cancel_at_401_does_not_refresh_or_retry',\
+        \ 'tests/test_snapshot_cancellation_network.py::test_snapshot_cycle_reuses_client_and_restores_nested_and_exited_context',\
+        \ 'tests/test_snapshot_cancellation_network.py::test_cancelled_read_context_retains_unknown_write_and_recovers_same_intent'],\
+        \ 'tests/test_sse_cancellation_network.py': ['tests/test_sse_cancellation_network.py::test_cancel_listener_owns_transport_without_closing_other_requests[headers]',\
+        \ 'tests/test_sse_cancellation_network.py::test_cancel_listener_owns_transport_without_closing_other_requests[idle_body]',\
+        \ 'tests/test_sse_cancellation_network.py::test_cancel_listener_owns_transport_without_closing_other_requests[partial_line]',\
+        \ 'tests/test_sse_cancellation_network.py::test_cancel_listener_owns_transport_without_closing_other_requests[error_body]',\
+        \ 'tests/test_sse_cancellation_network.py::test_async_sse_auth_retry_preserves_cursor_and_closes_owned_clients[False]',\
+        \ 'tests/test_sse_cancellation_network.py::test_async_sse_auth_retry_preserves_cursor_and_closes_owned_clients[True]',\
+        \ 'tests/test_sse_cancellation_network.py::test_cancel_during_tls_handshake'], 'tests/test_flow_bundle.py':\
+        \ ['tests/test_flow_bundle.py::test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences[False-False-False]',\
+        \ 'tests/test_flow_bundle.py::test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences[False-True-False]',\
+        \ 'tests/test_flow_bundle.py::test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences[False-True-True]',\
+        \ 'tests/test_flow_bundle.py::test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences[True-False-False]',\
+        \ 'tests/test_flow_bundle.py::test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences[True-True-False]',\
+        \ 'tests/test_flow_bundle.py::test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences[True-True-True]']}\n\
+        EXPECTED_COMMIT = '09dc39e5123c5ee050d1aac38b2a29b9cddd1dea'\nEXPECTED_TREE = '39113b167f55df1d10faa66fa2f49780d7b0b23c'\n\
+        ALLOWED = ['focused/summary.json', 'focused/junit.xml', 'focused/shard-01.xml', 'focused/shard-02.xml',\
+        \ 'focused/shard-03.xml', 'focused/shard-04.xml', 'focused/shard-05.xml', 'focused/shard-06.xml', 'focused/shard-07.xml',\
+        \ 'focused/shard-08.xml']\nroot = pathlib.Path(os.environ['RUNNER_TEMP'])\noutput = root / 'aggregate'\n\
+        output.mkdir(exist_ok=False)\nresult = {'passed': False, 'expected_tests': 45, 'expected_modules': 8,\n\
+        \          'tested_commit': EXPECTED_COMMIT, 'source_tree': EXPECTED_TREE,\n          'release_qualified':\
+        \ False}\ntry:\n    assert subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip() == EXPECTED_COMMIT,\
+        \ 'Wrong checkout'\n    assert subprocess.check_output(['git','rev-parse','HEAD^{tree}'], text=True).strip()\
+        \ == EXPECTED_TREE, 'Wrong tree'\n    archive = root / 'download-windows' / 'reports.zip'\n    assert archive.stat().st_size\
+        \ <= 49 * 1024 * 1024, 'Archive exceeds bound'\n    destination = root / 'verified-windows'\n    destination.mkdir(exist_ok=False)\n\
+        \    with zipfile.ZipFile(archive) as z:\n        allowed = set(ALLOWED) | {'run-identity.json'}\n     \
+        \   assert len(z.namelist()) == len(allowed) and set(z.namelist()) == allowed, 'Missing/unexpected/duplicate\
+        \ reports'\n        assert sum(i.file_size for i in z.infolist()) <= 50 * 1024 * 1024, 'Expanded evidence\
+        \ exceeds bound'\n        identity = json.loads(z.read('run-identity.json'))\n        assert identity['tested_commit']\
+        \ == EXPECTED_COMMIT and identity['source_tree'] == EXPECTED_TREE, 'Source identity mismatch'\n        assert\
+        \ identity['dirty'] is False and identity['platform'] == 'nt', 'Not clean Windows source'\n        assert\
+        \ identity['run_id'] == os.environ['GITHUB_RUN_ID'] and identity['run_attempt'] == '1', 'Run mismatch'\n\
+        \        assert identity['workflow_commit'] == os.environ['GITHUB_SHA'], 'Workflow mismatch'\n        assert\
+        \ set(identity['reports']) == set(ALLOWED), 'Report identity mismatch'\n        for name in ALLOWED:\n \
+        \           data = z.read(name)\n            descriptor = identity['reports'][name]\n            assert\
+        \ descriptor['bytes'] == len(data) and descriptor['sha256'] == hashlib.sha256(data).hexdigest(), 'Report\
+        \ hash/size mismatch'\n            (destination / pathlib.PurePosixPath(name).name).write_bytes(data)\n\
+        \    receipt = json.loads((destination / 'summary.json').read_text())\n    expected = [n for ns in GROUPS.values()\
+        \ for n in ns]\n    assert len(expected) == len(set(expected)) == 45, 'Invalid expected manifest'\n    assert\
+        \ receipt['source_commit'] == EXPECTED_COMMIT and receipt['source_tree'] == EXPECTED_TREE, 'Receipt source\
+        \ mismatch'\n    assert receipt['expected_nodeids'] == expected, 'Node manifest mismatch'\n    assert len(receipt['modules'])\
+        \ == len(GROUPS) == 8, 'Missing/extra module'\n    environment = receipt['environment']\n    assert environment['python']\
+        \ == environment['required_python'] == '3.13.7', 'Python drift'\n    assert environment['platform'] == 'win32'\
+        \ and environment['postgres_version_num'] == 170011, 'OS/PostgreSQL drift'\n    assert environment['head']\
+        \ == EXPECTED_COMMIT and environment['dirty'] is False, 'Environment source drift'\n    for lock, digest\
+        \ in environment['lock_sha256'].items():\n        assert lock in {'cloud-build.lock','cloud-dev.lock'},\
+        \ 'Unexpected lock'\n        assert hashlib.sha256((pathlib.Path('requirements') / lock).read_bytes()).hexdigest()\
+        \ == digest, 'Lock drift'\n    assert set(environment['lock_sha256']) == {'cloud-build.lock','cloud-dev.lock'},\
+        \ 'Missing lock'\n    for index, ((module, nodeids), entry) in enumerate(zip(GROUPS.items(), receipt['modules']),\
+        \ 1):\n        assert entry['module'] == module and entry['nodeids'] == nodeids, 'Module node mismatch'\n\
+        \        assert entry['junit'] == f'shard-{index:02d}.xml', 'Shard report mismatch'\n        assert entry['collection_exit']\
+        \ == 0 and entry['collection_exact'] is True, 'Collection incomplete'\n        assert entry['exit_code']\
+        \ == 0 and entry['junit_complete'] is True, 'Module failed/incomplete'\n        assert complete_junit(destination\
+        \ / entry['junit'], nodeids), 'Shard JUnit failed/incomplete'\n    assert complete_junit(destination / 'junit.xml',\
+        \ expected), 'Merged JUnit failed/incomplete'\n    assert receipt['passed'] is True, 'Windows selection\
+        \ failed'\n    result.update(passed=True, tests=45, modules=8, environment=environment)\nexcept Exception\
+        \ as error:\n    result['error_type'] = type(error).__name__\n    result['error'] = str(error)\n(output\
+        \ / 'summary.json').write_text(json.dumps(result, indent=2), encoding='utf-8')\nprint(json.dumps(result))\n\
+        raise SystemExit(0 if result['passed'] else 1)\n"
     - name: Bound report archive
       id: reports
       if: always()
@@ -288,7 +327,7 @@ jobs:
         \ 'image_version': os.environ.get('ImageVersion'), 'workflow_commit': os.environ['GITHUB_SHA'], 'run_id':\
         \ os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'platform': os.name, 'release_qualified':\
         \ False, 'reports': {name: {'bytes': source.stat().st_size, 'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}\
-        \ for name, source in files}}\nassert identity['tested_commit'] == 'ed1f2c3c5195e054f063146082daeec83758964e'\n\
+        \ for name, source in files}}\nassert identity['tested_commit'] == '09dc39e5123c5ee050d1aac38b2a29b9cddd1dea'\n\
         assert not identity['dirty'], 'Refusing dirty candidate'\narchive = stage / 'reports.zip'\nwith zipfile.ZipFile(archive,\
         \ 'w', compression=zipfile.ZIP_DEFLATED) as z:\n    z.writestr('run-identity.json', json.dumps(identity,\
         \ indent=2))\n    for name, source in files:\n        z.write(source, name)\nif archive.stat().st_size >\
@@ -297,17 +336,8 @@ jobs:
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
       if: always() && steps.reports.outcome == 'success'
       with:
-        name: c-accounting-${{ github.run_id }}
+        name: focused-accounting-${{ github.run_id }}
         path: ${{ runner.temp }}/costflow-report-artifact/reports.zip
         retention-days: 7
         compression-level: 0
         if-no-files-found: error
-'on':
-  push:
-    branches:
-    - cloud/costflow-foundation-20261001
-    paths:
-    - .github/workflows/cloud-foundation-first-run.yml
-env:
-  PIP_NO_CACHE_DIR: '1'
-  PYTHONUTF8: '1'
