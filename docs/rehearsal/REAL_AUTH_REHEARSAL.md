@@ -165,7 +165,8 @@ and uses `pg_restore --exit-on-error` preserving owners/ACLs. It compares all
 synthetic `auth`/`public` table rows, table/schema/function ownership and ACLs,
 RLS policies, sequence state, database owner/ACL/settings, default privileges,
 existing cluster roles/memberships and the retained migration schema/ledger.
-Row contents and their private comparison hashes never enter the receipt.
+Row contents and individual row hashes never enter the receipt. A failed
+comparison can export only whole-table counts/SHA256 hashes for data.
 Routing overrides, target collisions/nonempty state, changed dump bytes or
 snapshot drift fail before activating the restored database.
 
@@ -206,6 +207,45 @@ record-property warnings remain visible. The new owned Admin TLS fixture actuall
 negotiated both TLS versions, rejected certificate/plaintext failures and verified
 PID/listener/private-file cleanup. SQL/Docker recovery contracts use doubles;
 these checks do not qualify the pending real restore/provider/session continuation.
+
+The first actual extension run on `07fff1ec` failed in13.85seconds, exit2,
+at `recovery:restored_snapshot_mismatch`, after successful `pg_restore
+--exit-on-error` and dump-hash verification. It failed before database activation,
+provider restart or TLS. All four owned processes/containers/listeners, the
+internal network and private files were absent after cleanup; both acceptance
+flags stayed false. That receipt did not capture which snapshot field differed.
+Physical column-number gaps from dropped GoTrue columns are an unproven hypothesis
+for that observed failure, not a measured diagnosis.
+
+Recovery now compares the ordinal order of surviving columns rather than physical
+`attnum`. PostgreSQL retains dropped attributes physically while ignoring them
+in SQL ([PG15 catalog reference](https://www.postgresql.org/docs/15/catalog-pg-attribute.html));
+a logical dump/restore can therefore recreate equal visible columns at different
+physical numbers. The recovery query replaces only the column-position expression
+in the retained schema contract with `row_number()` partitioned by relation and
+ordered by positive, nondropped `attnum`. Every other schema expression and the
+full migration ledger remains exact. Column order/type/default/nullability/identity/
+generation/ACLs, constraints/indexes/functions/triggers/policies, roles, sequences,
+all rows and the other metadata remain required to match. The original migration
+guard module and its physical-position assertions are byte-for-byte unchanged.
+
+If another comparison fails, `snapshot_mismatch` in the final failed receipt
+identifies differing components, catalog objects and fixed changed-field names;
+column-order mismatches include numeric ordinals. Data differences contain only
+whole-table row counts/hashes. Definitions, ACL/config contents, signatures, row
+values and credentials are omitted; unsafe or secret-looking names are redacted.
+It retains at most64 structural/data examples plus a separate maximum64 physical
+column-number examples, with total counts/truncation flags. Physical numbers are
+diagnostic only, and appear on a successful logical comparison too. This evidence
+is attached after owner cleanup and never changes failure/acceptance flags. The
+next source-bound cached-executor probe must establish whether normalization
+resolves the actual failure; restore acceptance remains open.
+
+Final logical-snapshot validation passed711 focused tests in18.16seconds, including
+the retained migration/rollback contracts and explicit TLS fixtures. Ruff, syntax
+and all82 historical/container archive hash bindings passed. The two existing
+JUnit record-property warnings remain visible. No real restore rerun or CI was
+performed by this source change.
 
 ### Confirmed Ada library masking and private runtime prefix
 

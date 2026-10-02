@@ -1105,6 +1105,10 @@ def execute(manifest, output, *, compatibility_probe=False, diagnose_kong_startu
         # (including database/HTTP/process diagnostics) get a constant category.
         receipt["status"] = "failed"
         receipt["failure"] = str(error) if isinstance(error, contract.RehearsalBlocked) else "runtime:execution_failed"
+        if synthetic_restore_tls:
+            from scripts.real_auth_recovery import SnapshotMismatch
+            if isinstance(error, SnapshotMismatch):
+                receipt["snapshot_mismatch"] = error.evidence
     receipt["last_stage"] = getattr(stack, "stage", "unknown")
     receipt["real_auth_accepted"] = ("failure" not in receipt and receipt["status"] == "protocol_passed"
                                      and receipt.get("cleanup", {}).get("complete") is True)

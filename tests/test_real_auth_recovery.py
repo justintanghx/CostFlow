@@ -44,7 +44,8 @@ def test_cli_recovery_requires_explicit_full_run(monkeypatch, capsys, flags):
 def synthetic_snapshot():
     return {'tables': [('public','cloud_sessions','postgres',None,True,False)],
             'rows': [('public','cloud_sessions',1,'private-row-hash')],
-            'metadata': {'roles': [('service_role',False,False)], 'policies': ['synthetic-policy']},
+            'metadata': {'roles': [('service_role',False,False)], 'policies': [
+                ('public','cloud_sessions','synthetic_policy','PERMISSIVE',['service_role'],'ALL','private-policy','private-check')]},
             'migration': {'schema_sha256': 'schema-hash'}, 'ledger': [('086','file','sha')]}
 
 
@@ -61,6 +62,108 @@ def test_snapshot_proof_exports_no_private_row_or_policy_hash():
     proof = recovery.require_equal_snapshot(synthetic_snapshot(), synthetic_snapshot())
     assert proof['row_count'] == proof['table_count'] == proof['migration_count'] == 1
     assert 'private' not in json.dumps(proof) and 'synthetic-policy' not in json.dumps(proof)
+
+
+def column_snapshot(physical=(1,3), order=(1,2)):
+    value = synthetic_snapshot()
+    value['schema'] = [('column','auth.users.'+name,json.dumps({
+        'position':position,'type':'text','not_null':False,'default':None,'acl':'',
+        'identity':'','generated':''})) for name,position in zip(('id','email'),order,strict=True)]
+    value['physical_columns'] = [('auth.users.'+name,position)
+                                for name,position in zip(('id','email'),physical,strict=True)]
+    return value
+
+
+def test_only_physical_column_gaps_are_ignored():
+    before,after = column_snapshot(),column_snapshot(physical=(1,2))
+    proof = recovery.require_equal_snapshot(before,after)
+    assert proof['physical_columns']['count'] == 1
+    assert proof['physical_columns']['examples'] == [{'object':'auth.users.email','before':3,'after':2}]
+    assert proof['schema_comparison'] == 'logical_surviving_column_order_all_other_fields_unchanged'
+
+
+@pytest.mark.parametrize('field,value', [('position',1),('type','integer'),('default','private-secret'),
+    ('not_null',True),('identity','a'),('generated','s'),('acl','private-grant')])
+def test_surviving_column_contract_drift_remains_red_and_actionable(field,value):
+    before,after = column_snapshot(),column_snapshot(physical=(1,2))
+    payload = json.loads(after['schema'][1][2])
+    payload[field] = value
+    after['schema'][1] = ('column','auth.users.email',json.dumps(payload))
+    with pytest.raises(recovery.SnapshotMismatch) as error:
+        recovery.require_equal_snapshot(before,after)
+    evidence = error.value.evidence
+    changed = next(item for item in evidence['differences'] if item['component'] == 'schema')
+    assert changed['object'] == 'auth.users.email' and changed['fields'] == [field]
+    assert 'private' not in json.dumps(evidence)
+
+
+def test_reordered_columns_fail_even_when_data_and_physical_numbers_match():
+    with pytest.raises(recovery.SnapshotMismatch) as error:
+        recovery.require_equal_snapshot(column_snapshot(order=(1,2)),column_snapshot(order=(2,1)))
+    assert {item['object'] for item in error.value.evidence['differences']} == {'auth.users.id','auth.users.email'}
+
+
+@pytest.mark.parametrize('kind,field', [('constraint','definition'),('function','definition'),
+    ('policy','using'),('index','definition'),('relation','force_row_security'),('extension','version')])
+def test_other_schema_contract_fields_are_never_normalized(kind,field):
+    before,after = column_snapshot(),column_snapshot()
+    before['schema'].append((kind,'public.fixture',json.dumps({field:'private-original'})))
+    after['schema'].append((kind,'public.fixture',json.dumps({field:'private-changed'})))
+    with pytest.raises(recovery.SnapshotMismatch) as error:
+        recovery.require_equal_snapshot(before,after)
+    assert any(item['kind'] == kind and item['fields'] == [field] for item in error.value.evidence['differences'])
+    assert 'private' not in json.dumps(error.value.evidence)
+
+
+def test_data_mismatch_reports_table_counts_and_valid_hashes_only():
+    before,after = column_snapshot(),column_snapshot()
+    before['rows'] = [('auth','users',1,'a'*64)]
+    after['rows'] = [('auth','users',2,'b'*64)]
+    with pytest.raises(recovery.SnapshotMismatch) as error:
+        recovery.require_equal_snapshot(before,after)
+    item = next(item for item in error.value.evidence['differences'] if item['component'] == 'rows')
+    assert item == {'component':'rows','object':'auth.users','fields':['row_count','data_sha256'],
+                    'before':{'row_count':1,'data_sha256':'a'*64},'after':{'row_count':2,'data_sha256':'b'*64}}
+
+
+@pytest.mark.parametrize('category,old,new,field', [
+    ('roles',('service_role',False,False),('service_role',False,True),'superuser'),
+    ('default_acls',('postgres','public','r','private-before'),('postgres','public','r','private-after'),'acl'),
+    ('sequences',('auth','counter','postgres','bigint',1,1,100,1,False,1,2),
+                 ('auth','counter','postgres','bigint',1,1,100,1,False,1,3),'last_value'),
+    ('functions',('public','probe','private_signature','postgres','private_acl','private-before'),
+                 ('public','probe','private_signature','postgres','private_acl','private-after'),'definition'),
+])
+def test_metadata_reports_field_names_without_private_values(category,old,new,field):
+    before,after = column_snapshot(),column_snapshot()
+    before['metadata'][category]=[old]
+    after['metadata'][category]=[new]
+    with pytest.raises(recovery.SnapshotMismatch) as error:
+        recovery.require_equal_snapshot(before,after)
+    item = next(item for item in error.value.evidence['differences'] if item['component'] == 'metadata:'+category)
+    assert item['fields'] == [field] and 'private' not in json.dumps(error.value.evidence)
+
+
+def test_diagnostic_bounds_and_secret_looking_names_are_redacted():
+    before,after = column_snapshot(),column_snapshot()
+    before['schema'] = [('column','public.table.col_'+str(i),json.dumps({'default':'secret-original'})) for i in range(1000)]
+    after['schema'] = [('column','public.table.col_'+str(i),json.dumps({'default':'secret-changed'})) for i in range(1000)]
+    after['schema'].append(('function','public.'+'f'*48,json.dumps({'definition':'private DSN JWT secret'})))
+    evidence = recovery.snapshot_differences(before,after)
+    assert evidence['difference_count'] == 1001 and evidence['truncated']
+    assert len(evidence['differences']) == recovery.MAX_DIFFERENCES
+    assert len(json.dumps(evidence).encode()) < 32768
+    for name in ('public.'+'f'*48,'rehearsal_'+'a'*32,'postgresql://secret@host/db','public.func(secret-signature)'):
+        assert 'secret' not in recovery.safe_object(name)
+    assert recovery.safe_object('public.'+'f'*48) == 'redacted_object'
+
+
+def test_logical_sql_reuses_exact_migration_contract_with_one_position_change():
+    from scripts.phase9_migration_rollback_reapply import SCHEMA_CONTRACT_SQL
+    logical = recovery.logical_schema_sql()
+    assert "'position', a.attnum" in SCHEMA_CONTRACT_SQL
+    assert logical.replace("'position', row_number() over (partition by a.attrelid order by a.attnum)",
+                           "'position', a.attnum") == SCHEMA_CONTRACT_SQL
 
 
 @pytest.mark.parametrize('dsn', [
@@ -184,7 +287,8 @@ def test_failed_restore_never_activates_target(monkeypatch,failure):
 
 
 @pytest.mark.parametrize('cleanup_complete',[True,False])
-def test_recovery_failure_cleans_owner_and_never_accepts(monkeypatch,tmp_path,cleanup_complete):
+@pytest.mark.parametrize('snapshot_failure',[True,False])
+def test_recovery_failure_cleans_owner_and_never_accepts(monkeypatch,tmp_path,cleanup_complete,snapshot_failure):
     manifest = json.loads((runtime.ROOT/'docs/rehearsal/container-auth-qualified-20261002/full-manifest.json').read_text())
     manifest['synthetic_restore_tls_approved'] = True
     calls = []
@@ -200,6 +304,9 @@ def test_recovery_failure_cleans_owner_and_never_accepts(monkeypatch,tmp_path,cl
             return {'complete':cleanup_complete}
     async def failure(stack,manifest,**options):
         assert options['synthetic_restore_tls'] is True
+        if snapshot_failure:
+            after = column_snapshot(order=(2,1))
+            raise recovery.SnapshotMismatch(column_snapshot(),after)
         raise RuntimeError('postgresql://private-secret@private.invalid/db')
     monkeypatch.setattr(runtime,'verify_source',lambda manifest: {})
     monkeypatch.setattr(runtime,'local_images',lambda manifest: {})
@@ -209,7 +316,12 @@ def test_recovery_failure_cleans_owner_and_never_accepts(monkeypatch,tmp_path,cl
     assert calls == ['cleanup']
     assert receipt['status'] == ('failed' if cleanup_complete else 'cleanup_incomplete')
     assert receipt['real_auth_accepted'] is receipt['synthetic_restore_tls_accepted'] is False
-    assert receipt['failure'] == 'runtime:execution_failed'
+    assert receipt['failure'] == ('recovery:restored_snapshot_mismatch' if snapshot_failure else 'runtime:execution_failed')
+    if snapshot_failure:
+        assert receipt['snapshot_mismatch']['differing_components'] == ['schema']
+        assert json.loads((tmp_path/'evidence/result.json').read_text())['snapshot_mismatch'] == receipt['snapshot_mismatch']
+    else:
+        assert 'snapshot_mismatch' not in receipt
     assert 'private' not in json.dumps(receipt)
 
 

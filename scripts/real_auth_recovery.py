@@ -23,13 +23,155 @@ RESTORED_DB = "costflow_recovered"
 RETAINED_DB = "costflow_before_restore"
 MAX_DUMP_BYTES = 24 * 1024 * 1024
 MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
+MAX_DIFFERENCES = 64
+SNAPSHOT_FIELDS = ("tables", "rows", "metadata", "schema", "migration", "ledger")
+META_FIELDS = {
+    "database": (0, ("owner", "acl", "encoding", "collation", "ctype", "locale_provider", "icu_locale", "collation_version")),
+    "database_settings": (1, ("settings",)),
+    "default_acls": (3, ("acl",)),
+    "namespaces": (1, ("owner", "acl")),
+    "functions": (3, ("owner", "acl", "definition")),
+    "policies": (3, ("permissive", "roles", "command", "using", "check")),
+    "roles": (1, ("login", "superuser", "inherit", "create_role", "create_database", "replication", "bypass_rls", "settings")),
+    "memberships": (2, ("admin_option",)),
+    "sequences": (2, ("owner", "type", "start", "minimum", "maximum", "increment", "cycle", "cache", "last_value")),
+}
+
+
+class SnapshotMismatch(runtime.contract.RehearsalBlocked):
+    """Only bounded structural evidence, never private snapshot values."""
+
+    def __init__(self, before, after):
+        super().__init__("recovery:restored_snapshot_mismatch")
+        self.evidence = snapshot_differences(before, after)
+
+
+def logical_schema_sql():
+    from scripts.phase9_migration_rollback_reapply import SCHEMA_CONTRACT_SQL
+
+    # The migration guard still compares physical attnum within one database.
+    # Logical restore recreates only surviving columns, preserving their order.
+    needle = "'position', a.attnum"
+    runtime.require(SCHEMA_CONTRACT_SQL.count(needle) == 1, "recovery:schema_contract_shape")
+    return SCHEMA_CONTRACT_SQL.replace(needle,
+        "'position', row_number() over (partition by a.attrelid order by a.attnum)")
+
+
+def safe_object(value):
+    """Catalog names only; never print SQL/signatures, synthetic IDs or secrets."""
+    if not isinstance(value, str):
+        return "redacted_object"
+    value = value.split("(", 1)[0]
+    if (len(value) > 192 or re.search(r"[0-9a-fA-F]{16,}", value)
+            or "rehearsal_" in value or any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", part)
+                for part in value.split("."))):
+        return "redacted_object"
+    return value
+
+
+def safe_hash(value):
+    return value if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) else "unavailable"
+
+
+def physical_column_differences(before, after):
+    left, right = dict(before.get("physical_columns", [])), dict(after.get("physical_columns", []))
+    changed = []
+    for name in sorted(set(left) | set(right)):
+        if left.get(name) != right.get(name):
+            item = {"object": safe_object(name)}
+            for label, values in (("before", left), ("after", right)):
+                number = values.get(name)
+                item[label] = number if type(number) is int and 0 < number <= 32767 else None
+            changed.append(item)
+    return {"count": len(changed), "examples": changed[:MAX_DIFFERENCES],
+            "truncated": len(changed) > MAX_DIFFERENCES,
+            "scope": "physical_column_numbers_are_diagnostic_only"}
+
+
+def snapshot_differences(before, after):
+    """Export object/field changes; data exports only counts and whole-table hashes."""
+    differences = []
+    count = 0
+    def add(category, name, fields, **extra):
+        nonlocal count
+        count += 1
+        if len(differences) < MAX_DIFFERENCES:
+            differences.append({"component": category, "object": safe_object(name),
+                                "fields": fields, **extra})
+
+    for component, keys, fields in (("tables", 2, ("owner", "acl", "rls", "force_rls")),
+                                   ("rows", 2, ("row_count", "data_sha256"))):
+        left = {tuple(row[:keys]): row[keys:] for row in before.get(component, [])}
+        right = {tuple(row[:keys]): row[keys:] for row in after.get(component, [])}
+        for key in sorted(set(left) | set(right)):
+            if left.get(key) == right.get(key):
+                continue
+            changes = [field for i, field in enumerate(fields) if
+                (left.get(key, ()) + (None,) * len(fields))[i] != (right.get(key, ()) + (None,) * len(fields))[i]]
+            extra = {}
+            if component == "rows":
+                for label, values in (("before", left), ("after", right)):
+                    row = values.get(key, ())
+                    extra[label] = {"row_count": row[0] if row and type(row[0]) is int and 0 <= row[0] <= 2000 else None,
+                                    "data_sha256": safe_hash(row[1] if len(row) > 1 else None)}
+            add(component, ".".join(key), changes or ["presence"], **extra)
+    left = {(kind, name): json.loads(payload) for kind, name, payload in before.get("schema", [])}
+    right = {(kind, name): json.loads(payload) for kind, name, payload in after.get("schema", [])}
+    allowed = {"acl", "kind", "persistence", "row_security", "force_row_security", "view_definition",
+        "position", "type", "not_null", "identity", "generated", "default", "definition",
+        "deferrable", "deferred", "validated", "permissive", "roles", "command", "using", "check",
+        "category", "enum_labels", "version", "schema"}
+    kinds = {"schema", "relation", "column", "constraint", "index", "function", "trigger", "policy", "type", "extension"}
+    for key in sorted(set(left) | set(right)):
+        if left.get(key) != right.get(key):
+            old, new = left.get(key, {}), right.get(key, {})
+            fields = sorted(field for field in allowed if old.get(field) != new.get(field))
+            extra = {}
+            if key[0] == "column" and "position" in fields:
+                for label, payload in (("before_position", old), ("after_position", new)):
+                    value = payload.get("position")
+                    extra[label] = value if type(value) is int and 0 < value <= 32767 else None
+            add("schema", key[1], fields or ["presence"],
+                kind=key[0] if key[0] in kinds else "unclassified", **extra)
+    for category, (keys, fields) in META_FIELDS.items():
+        old_meta = before.get("metadata", {})
+        new_meta = after.get("metadata", {})
+        left = {tuple(row[:keys]): tuple(row[keys:]) for row in
+                (old_meta.get(category, []) if isinstance(old_meta, dict) else [])}
+        right = {tuple(row[:keys]): tuple(row[keys:]) for row in
+                 (new_meta.get(category, []) if isinstance(new_meta, dict) else [])}
+        for key in sorted(set(left) | set(right)):
+            if left.get(key) != right.get(key):
+                changes = [field for i, field in enumerate(fields) if
+                    (left.get(key, ()) + (None,) * len(fields))[i] != (right.get(key, ()) + (None,) * len(fields))[i]]
+                # Function signatures/definitions, policy expressions, settings
+                # and ACL contents are private. Expose only catalog field names.
+                visible = key[:2] if category == "functions" else key
+                add("metadata:" + category, ".".join(str(x) for x in visible) or "database", changes or ["presence"])
+    components = [field for field in SNAPSHOT_FIELDS if before.get(field) != after.get(field)]
+    if before.get("ledger") != after.get("ledger"):
+        add("ledger", "public.phase9_shadow_migrations", ["row_count", "catalog_identity"])
+    if before.get("migration") != after.get("migration"):
+        add("migration", "logical_schema_and_ledger", ["contract_hash"])
+    if ({key: value for key, value in before.items() if key not in {*SNAPSHOT_FIELDS, "physical_columns"}}
+            != {key: value for key, value in after.items() if key not in {*SNAPSHOT_FIELDS, "physical_columns"}}):
+        components.append("snapshot_shape")
+    return {"schema": "costflow.synthetic_restore_snapshot_mismatch.v1", "differing_components": components,
+        "difference_count": count, "differences": differences, "truncated": count > MAX_DIFFERENCES,
+        "physical_columns": physical_column_differences(before, after),
+        "scope": "structural_fields_and_table_counts_hashes_only_no_rows_or_definitions"}
 
 
 def database_snapshot(connection):
     """Compare complete synthetic auth/public rows privately; export no row hashes."""
     from psycopg import sql
 
-    from scripts.phase9_migration_rollback_reapply import FULL_LEDGER_SQL, _capture_state
+    from scripts.phase9_migration_rollback_reapply import (
+        FULL_LEDGER_SQL,
+        SCHEMA_CONTRACT_SQL,
+        _contract_sha256,
+        _normalize_rows,
+    )
 
     connection.execute("set transaction isolation level repeatable read read only")
     connection.execute("set local statement_timeout='15s'")
@@ -74,17 +216,26 @@ def database_snapshot(connection):
             where schemaname in ('public','auth') order by 1,2""",
     }.items():
         metadata[name] = connection.execute(query).fetchall()
-    return {"tables": tables, "rows": rows, "metadata": metadata,
-            "migration": _capture_state(connection),
-            "ledger": connection.execute(FULL_LEDGER_SQL).fetchall()}
+    physical = connection.execute(SCHEMA_CONTRACT_SQL).fetchall()
+    schema = connection.execute(logical_schema_sql()).fetchall()
+    ledger = connection.execute(FULL_LEDGER_SQL).fetchall()
+    return {"tables": tables, "rows": rows, "metadata": metadata, "schema": schema,
+            "physical_columns": [(name, json.loads(payload)["position"])
+                                 for kind, name, payload in physical if kind == "column"],
+            "migration": {"schema_sha256": _contract_sha256(_normalize_rows(schema)),
+                          "ledger_sha256": _contract_sha256(_normalize_rows(ledger))}, "ledger": ledger}
 
 
 def require_equal_snapshot(before, after):
-    runtime.require(before == after, "recovery:restored_snapshot_mismatch")
+    if ({key: value for key, value in before.items() if key != "physical_columns"}
+            != {key: value for key, value in after.items() if key != "physical_columns"}):
+        raise SnapshotMismatch(before, after)
     return {"all_auth_public_rows_match": True, "table_owner_acl_rls_match": True,
             "schema_function_policy_sequence_match": True, "existing_cluster_roles_match": True,
             "database_owner_acl_settings_and_default_acls_match": True,
-            "migration_schema_and_ledger_match": True, "table_count": len(before["tables"]),
+            "migration_schema_and_ledger_match": True,
+            "schema_comparison": "logical_surviving_column_order_all_other_fields_unchanged",
+            "physical_columns": physical_column_differences(before, after), "table_count": len(before["tables"]),
             "row_count": sum(row[2] for row in before["rows"]), "migration_count": len(before["ledger"])}
 
 

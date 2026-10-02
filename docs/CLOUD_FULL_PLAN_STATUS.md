@@ -30,6 +30,12 @@ runtime accepted** until its frozen source runs on the existing cached executor.
 It adds no CI/pull, production credential, permissions, paid resource or performance
 work. Production backup provenance, fresh-server/global-role recovery, formal
 BUSINESS restore/rollback, persistent TLS/full-stack and Windows gates remain open.
+The first real extension execution on `07fff1ec` failed snapshot equality after
+dump/restore in13.85seconds, exit2; activation/TLS were not reached, both acceptance
+flags stayed false and complete cleanup passed. The exact differing field was
+not retained. Logical column-order comparison and bounded structural/data mismatch
+evidence are prepared for the next frozen cached-executor probe; dropped-column
+physical numbering is a hypothesis for that run, not an established cause.
 
 The real run used frozen implementation
 [`1df303c5f864471b5d1881a930b42fe0f2d462e7`](https://github.com/justintanghx/CostFlow/commit/1df303c5f864471b5d1881a930b42fe0f2d462e7),
