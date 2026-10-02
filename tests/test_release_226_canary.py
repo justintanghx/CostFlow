@@ -806,6 +806,7 @@ def test_sandbox_appx_launcher_exit_keeps_waiting_for_its_exact_remote_session(
     other = {**own, "pid": 5678, "command_line": subprocess.list2cmdline([remote_exe, str(tmp_path / "other.wsb")])}
     sessions = [own, other]
     stopped = []
+    monkeypatch.setattr(canary, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(canary, "DEFAULT_SANDBOX_EXE", inputs["updater"])
     monkeypatch.setattr(canary.subprocess, "Popen", lambda *_a, **_kw: SimpleNamespace(
         poll=lambda: 0, wait=lambda **_kw: 0,
@@ -845,6 +846,7 @@ def test_sandbox_timeout_closes_only_the_matching_config_session(
     sessions = [own, other]
     stopped = []
     ticks = [0.0]
+    monkeypatch.setattr(canary, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(canary, "DEFAULT_SANDBOX_EXE", inputs["updater"])
     monkeypatch.setattr(canary.subprocess, "Popen", lambda *_a, **_kw: SimpleNamespace(poll=lambda: 0, wait=lambda **_kw: 0))
     monkeypatch.setattr(canary.time, "monotonic", lambda: ticks[0])

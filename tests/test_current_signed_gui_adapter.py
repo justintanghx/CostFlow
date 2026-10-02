@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -380,8 +382,10 @@ def test_current_adapter_rejects_unsupported_stale_and_waived_bindings(
         _load(fixture)
 
 
+@pytest.mark.parametrize("installer_mode", ["silent", "interactive"])
 def test_current_host_generator_retains_signature_checks_and_unverified_windows_gates(
     tmp_path: Path,
+    installer_mode: str,
 ) -> None:
     fixture = _current_fixture(tmp_path)
     paths = {label: Path(row["path"]) for label, row in fixture["plan"]["inputs"].items()}
@@ -395,6 +399,7 @@ def test_current_host_generator_retains_signature_checks_and_unverified_windows_
         expected_source=fixture["source"],
         business_scenario=fixture["scenario"],
         business_gate=fixture["gate"],
+        installer_mode=installer_mode,
         **paths,
     )
     text = script.read_text()
@@ -412,6 +417,38 @@ def test_current_host_generator_retains_signature_checks_and_unverified_windows_
     assert "current signed GUI install root must be absent" in text
     assert "current signed GUI evidence already exists" in text
     assert "current signed GUI host has pre-existing CostFlow processes" in text
+    setup_arguments = next(line for line in text.splitlines() if line.startswith("$setupArguments ="))
+    assert ("/VERYSILENT" in setup_arguments) is (installer_mode == "silent")
+    assert ("/SUPPRESSMSGBOXES" in setup_arguments) is (installer_mode == "silent")
+    assert '/DIR="' + str((tmp_path / "isolated-install").resolve()) + '"' in setup_arguments
+    assert '/LOG="' in setup_arguments
+    assert f"installer_mode='{installer_mode}'" in text
+    if installer_mode == "interactive":
+        assert "INTERACTIVE FULL SETUP ON DISPOSABLE SNAPSHOT-READY HOST" in text
+        assert "[Environment]::UserInteractive" in text
+    failure_start = text.index("$installedCurrentPresent = Test-Path")
+    launch = text.index("$setupProcess = Start-Process")
+    assert text.index("try {", text.index("$setupLaunchError = $null")) < launch
+    assert launch < text.index("$setupHandle = $setupProcess.Handle") < text.index(
+        "$setupProcess.WaitForExit(600000)"
+    )
+    assert text.index("$setupLaunchError = $_.Exception.GetType().FullName") < failure_start
+    assert text.index("$setupErrorHResult = $_.Exception.HResult") < failure_start
+    failure_end = text.index("Start-Sleep -Seconds 3", failure_start)
+    failure = text[failure_start:failure_end]
+    assert failure_start < text.index("$first = Start-Process")
+    assert "$setupTimedOut -or $null -eq $setupExitCode -or $setupExitCode -ne 0" in failure
+    assert "$null -ne $setupLaunchError -or" in failure
+    assert "-or -not $installedCurrentPresent" in failure
+    assert "$ready = $false" in failure
+    assert "application_launched_by_acceptance = $false" in failure
+    assert "setup_exit_code = $setupExitCode" in failure
+    assert "setup_launch_error = $setupLaunchError; setup_error_hresult = $setupErrorHResult" in failure
+    assert "current_candidate_inputs = $currentCandidateInputs; fixture_runtime_inputs = $signedGuiInputs" in failure
+    assert "$result.terminal_status = 'failed'" in failure
+    assert "Write-Utf8NoBom $resultPath" in failure
+    assert "exit 1" in failure
+    assert "Start-Process" not in failure
     assert "[guid]::NewGuid()" in text
     assert "Remove-Item -LiteralPath $portableRoot" not in text
     for name in (
@@ -436,6 +473,93 @@ def test_current_host_generator_retains_signature_checks_and_unverified_windows_
             **paths,
         )
     assert not (tmp_path / "unavailable.wsb").exists()
+
+
+def test_current_interactive_cli_routes_exact_inputs_to_existing_host_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    supplied = {}
+
+    def capture(**kwargs):
+        supplied.update(kwargs)
+        return tmp_path / "script.ps1"
+
+    monkeypatch.setattr(generator, "write_host_acceptance_script", capture)
+    monkeypatch.setattr(sys, "argv", [
+        "generator", "--execution-target", "host", "--release-version", "2.4.6",
+        "--installer-mode", "interactive", "--install-dir", str(tmp_path / "install with spaces"),
+        "--source-commit", "a" * 40, "--source-tree", "b" * 40,
+        "--business-scenario", "scenario.json", "--business-gate", "gate.json",
+        "--signed-build-manifest", "signed.json", "--candidate-behavior", "candidate.json",
+        "--fixture-manifest", "fixture.json", "--runtime-manifest", "runtime.json",
+        "--operation-manifest", "operations.json",
+    ])
+    assert generator.main() == 0
+    assert supplied["installer_mode"] == "interactive"
+    assert supplied["release_version"] == "2.4.6"
+    assert supplied["expected_source"] == {"commit": "a" * 40, "tree": "b" * 40}
+    assert supplied["install_dir"] == tmp_path / "install with spaces"
+    assert supplied["business_scenario"] == Path("scenario.json")
+    assert supplied["business_gate"] == Path("gate.json")
+
+
+@pytest.mark.parametrize("target,version", [("sandbox", "2.4.6"), ("host", "2.2.2")])
+def test_interactive_cli_rejects_unsupported_targets_before_generation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str, version: str,
+) -> None:
+    monkeypatch.setattr(sys, "argv", [
+        "generator", "--execution-target", target, "--release-version", version,
+        "--installer-mode", "interactive", "--signed-build-manifest", "missing.json",
+        "--candidate-behavior", "candidate.json", "--fixture-manifest", "fixture.json",
+        "--runtime-manifest", "runtime.json", "--operation-manifest", "operations.json",
+        "--evidence-dir", str(tmp_path / "evidence"),
+    ])
+    with pytest.raises(SystemExit) as error:
+        generator.main()
+    assert error.value.code == 2
+    assert not (tmp_path / "evidence").exists()
+
+
+@pytest.mark.parametrize("case", ["invalid_mode", "historical_interactive", "quote", "newline"])
+def test_host_installer_options_fail_before_staging(tmp_path: Path, case: str) -> None:
+    install = tmp_path / {"quote": 'invalid"path', "newline": 'invalid\npath'}.get(case, "install")
+    with pytest.raises(ValueError, match="installer mode|current isolated host|quotes or newlines"):
+        generator.write_host_acceptance_script(
+            output_path=tmp_path / "script.ps1", release_dir=tmp_path / "release",
+            evidence_dir=tmp_path / "evidence", install_dir=install,
+            signed_build_manifest=tmp_path / "missing.json",
+            release_version="2.2.2" if case == "historical_interactive" else "2.4.6",
+            installer_mode="automatic" if case == "invalid_mode" else "interactive",
+            **{name: tmp_path / name for name in (
+                "candidate_behavior", "fixture_manifest", "runtime_manifest", "operation_manifest",
+            )},
+        )
+    assert not (tmp_path / "evidence").exists()
+    assert not (tmp_path / "script.ps1").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Interactive host PowerShell parser is Windows-only")
+def test_current_interactive_host_powershell_is_syntactically_valid(tmp_path: Path) -> None:
+    fixture = _current_fixture(tmp_path)
+    script = generator.write_host_acceptance_script(
+        output_path=tmp_path / "acceptance.ps1", release_dir=fixture["release"],
+        evidence_dir=tmp_path / "evidence", install_dir=tmp_path / "install with spaces",
+        signed_build_manifest=fixture["signed_path"], release_version="2.4.6",
+        expected_source=fixture["source"], business_scenario=fixture["scenario"],
+        business_gate=fixture["gate"], installer_mode="interactive",
+        **{label: Path(row["path"]) for label, row in fixture["plan"]["inputs"].items()},
+    )
+    literal = str(script).replace("'", "''")
+    command = (
+        "$tokens=$null;$errors=$null;"
+        f"[System.Management.Automation.Language.Parser]::ParseFile('{literal}',[ref]$tokens,[ref]$errors)|Out-Null;"
+        "if($errors.Count){$errors|ForEach-Object{$_.Message};exit 1}"
+    )
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_current_generator_rejects_portable_package_image_drift(tmp_path: Path) -> None:

@@ -690,6 +690,7 @@ def write_sandbox_acceptance_script(
     execution_evidence_root: str = DEFAULT_SANDBOX_EVIDENCE_DIR,
     install_root: str = "",
     script_path: Path | None = None,
+    installer_mode: str = "silent",
 ) -> Path:
     business_api_health_url = _loopback_endpoint(
         business_api_health_url,
@@ -704,6 +705,10 @@ def write_sandbox_acceptance_script(
     signer = signed_build.signer_thumbprint.upper()
     release_version = signed_build.binding["release_version"]
     current = signed_build.current_candidate_inputs is not None
+    if installer_mode not in {"silent", "interactive"}:
+        raise ValueError("installer mode must be silent or interactive")
+    if installer_mode == "interactive" and (not current or not install_root):
+        raise ValueError("interactive Full Setup requires the current isolated host entry")
     plan_schema = "costflow.signed_gui_acceptance.plan.v2" if current else SIGNED_GUI_PLAN_SCHEMA
     receipt_schema = "costflow.signed_gui_process_receipt.v2" if current else SIGNED_GUI_PROCESS_RECEIPT_SCHEMA
     acceptance_schema = "costflow.signed_gui_acceptance.v2" if current else "costflow.signed_gui_acceptance.v1"
@@ -752,9 +757,19 @@ def write_sandbox_acceptance_script(
     quoted_release_root = str(execution_release_root).replace("'", "''")
     quoted_evidence_root = str(execution_evidence_root).replace("'", "''")
     quoted_install_root = str(install_root).replace("'", "''")
-    setup_arguments = "'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'"
+    setup_arguments = (
+        "'/NORESTART'" if installer_mode == "interactive"
+        else "'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'"
+    )
     if quoted_install_root:
-        setup_arguments += ",'" + "/DIR=" + quoted_install_root + "'"
+        if current:
+            if any(character in str(install_root) for character in ('"', '\r', '\n')):
+                raise ValueError("host install path cannot contain quotes or newlines")
+            setup_arguments += ",'/DIR=\"" + quoted_install_root + "\"'"
+        else:
+            setup_arguments += ",'" + "/DIR=" + quoted_install_root + "'"
+    if current:
+        setup_arguments += ",('/LOG=\"' + $installLog + '\"')"
     binding_fields = ",".join(f"'{field}'" for field in RELEASE_BINDING_FIELDS)
     signed_binding_fields = ",".join(f"'{field}'" for field in (RELEASE_BINDING_FIELDS[1:5] if current else RELEASE_BINDING_FIELDS))
     # A successful scoped signed-GUI run cannot complete installer/update/UAC qualification.
@@ -765,7 +780,52 @@ def write_sandbox_acceptance_script(
     approval_guard = ""
     if current:
         confirmation = f"RUN COSTFLOW {release_version} SIGNED GUI {commit} {signed_build.binding['database_fingerprint']}"
+        if installer_mode == "interactive":
+            confirmation += " INTERACTIVE FULL SETUP ON DISPOSABLE SNAPSHOT-READY HOST"
         approval_guard = f"if ($AcceptanceConfirmation -cne '{confirmation}') {{ throw 'exact signed GUI execution approval is required' }}\nif ($env:OS -ne 'Windows_NT') {{ throw 'signed GUI requires Windows' }}\nif (Test-Path -LiteralPath $installRoot) {{ throw 'current signed GUI install root must be absent' }}\nif (Test-Path -LiteralPath $resultPath) {{ throw 'current signed GUI evidence already exists' }}\nif (@(Get-Process -Name CostFlow -ErrorAction SilentlyContinue).Count -gt 0) {{ throw 'current signed GUI host has pre-existing CostFlow processes' }}"
+        if installer_mode == "interactive":
+            approval_guard += "\nif (-not [Environment]::UserInteractive) { throw 'interactive Full Setup requires an interactive Windows session' }"
+    setup_execution = r"""$setupProcess = Start-Process -FilePath $fullSetup -ArgumentList $setupArguments -PassThru
+if ($setupProcess.WaitForExit(600000)) { $setupExitCode = $setupProcess.ExitCode } else { $setupTimedOut = $true; Stop-Process -Id $setupProcess.Id -Force -ErrorAction SilentlyContinue }"""
+    installer_failure = ""
+    if current:
+        setup_execution = r"""$setupLaunchError = $null; $setupErrorHResult = $null
+try {
+  $setupProcess = Start-Process -FilePath $fullSetup -ArgumentList $setupArguments -PassThru
+  $setupHandle = $setupProcess.Handle
+  if ($setupProcess.WaitForExit(600000)) { $setupExitCode = $setupProcess.ExitCode } else { $setupTimedOut = $true; Stop-Process -Id $setupProcess.Id -Force -ErrorAction SilentlyContinue }
+} catch {
+  $setupLaunchError = $_.Exception.GetType().FullName
+  $setupErrorHResult = $_.Exception.HResult
+}"""
+        # Preserve native cancel/failure/timeout observations without running the
+        # application or converting a scoped installer result into GUI acceptance.
+        installer_failure = rf"""
+$installedCurrentPresent = Test-Path -LiteralPath (Join-Path $installRoot 'current\CostFlow.exe') -PathType Leaf
+if ($null -ne $setupLaunchError -or $setupTimedOut -or $null -eq $setupExitCode -or $setupExitCode -ne 0 -or -not $installedCurrentPresent) {{
+  $ready = $false
+  $result = [ordered]@{{
+    schema = '{acceptance_schema}'; evidence_type = 'signed_gui_acceptance'; release_version = '{release_version}'
+    terminal_status = 'failed'; ready = $false; gui_scope_passed = $false
+    binding = $expectedReleaseBinding; signer_thumbprint = $expectedSignerThumbprint
+    input_manifest = [ordered]@{{ path=$inputManifestPath; sha256=$expectedManifestSha256 }}
+    current_candidate_inputs = $currentCandidateInputs; fixture_runtime_inputs = $signedGuiInputs
+    checks = [ordered]@{{
+      installer_mode = '{installer_mode}'; setup_exit_code = $setupExitCode; setup_timed_out = $setupTimedOut
+      setup_launch_error = $setupLaunchError; setup_error_hresult = $setupErrorHResult
+      install_root_present = (Test-Path -LiteralPath $installRoot)
+      installed_current_present = $installedCurrentPresent
+      application_launched_by_acceptance = $false
+      setup_log_path = $installLog
+    }}
+  }}
+  {current_pending}
+  # A native nonzero exit may be cancellation or failure; retain its actual code.
+  $result.terminal_status = 'failed'
+  Write-Utf8NoBom $resultPath ($result | ConvertTo-Json -Depth 30)
+  exit 1
+}}
+"""
     portable_prepare = (
         f"$portableRoot = Join-Path $env:TEMP ('CostFlow-{release_version}-Portable-' + [guid]::NewGuid().ToString('N'))"
         if current else
@@ -887,8 +947,8 @@ function Invoke-ProbeUrl($Name, $Url) {{
 $setupExitCode = $null; $setupTimedOut = $false
 Write-Utf8NoBom (Join-Path $evidenceRoot 'phase9_sandbox_setup_started.txt') (Get-Date).ToString('o')
 $setupArguments = @({setup_arguments})
-$setupProcess = Start-Process -FilePath $fullSetup -ArgumentList $setupArguments -PassThru
-if ($setupProcess.WaitForExit(600000)) {{ $setupExitCode = $setupProcess.ExitCode }} else {{ $setupTimedOut = $true; Stop-Process -Id $setupProcess.Id -Force -ErrorAction SilentlyContinue }}
+{setup_execution}
+{installer_failure}
 Start-Sleep -Seconds 3
 Get-Process -Name CostFlow -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 $appExe = Join-Path $installRoot 'current\CostFlow.exe'
@@ -1192,6 +1252,7 @@ $result = [ordered]@{{
     error=$actualImageError
   }}
   checks = [ordered]@{{
+    installer_mode='{installer_mode}'
     setup_exit_code=$setupExitCode; setup_timed_out=$setupTimedOut; self_test=$selfTestOk
     splash=$splashObserved; login_or_main=$loginOrMain; taskbar=$taskbarEligible; aumid=$taskbarAumid
     minimize_restore=$minimizeRestore
@@ -1231,13 +1292,28 @@ def write_host_acceptance_script(
     expected_source: dict[str, str] | None = None,
     business_scenario: Path | None = None,
     business_gate: Path | None = None,
+    installer_mode: str = "silent",
 ) -> Path:
-    """Write the canonical signed-GUI witness for a task-owned Windows host install."""
+    """Write the canonical signed-GUI witness for a task-owned Windows host install.
+
+    Interactive mode enables the native Full Setup wizard and cancellation on
+    an authorized disposable, snapshot-ready Windows host. It never qualifies
+    UAC, cancellation, upgrade, uninstall or rollback from installer exit alone.
+    """
+
+    if installer_mode not in {"silent", "interactive"}:
+        raise ValueError("installer mode must be silent or interactive")
+    if installer_mode == "interactive" and release_version != "2.4.6":
+        raise ValueError("interactive Full Setup requires the current isolated host entry")
 
     release_root = release_dir.resolve()
     evidence_root = evidence_dir.resolve()
     install_root = install_dir.resolve()
     output = output_path.resolve()
+    if release_version == "2.4.6" and any(
+        character in str(install_root) for character in ('"', '\r', '\n')
+    ):
+        raise ValueError("host install path cannot contain quotes or newlines")
     if install_root.exists():
         raise ValueError("host signed GUI install directory must not already exist")
     if output.exists():
@@ -1271,6 +1347,7 @@ def write_host_acceptance_script(
         execution_evidence_root=str(evidence_root),
         install_root=str(install_root),
         script_path=output,
+        installer_mode=installer_mode,
     )
 
 
@@ -1319,7 +1396,15 @@ def main() -> int:
         default="sandbox",
     )
     parser.add_argument("--install-dir", type=Path)
+    parser.add_argument(
+        "--installer-mode", choices=("silent", "interactive"), default="silent",
+        help="Current host only: show native Full Setup for install/cancel observation; requires separately authorized disposable snapshot-ready Windows session",
+    )
     args = parser.parse_args()
+    if args.installer_mode == "interactive" and (
+        args.execution_target != "host" or args.release_version != "2.4.6"
+    ):
+        parser.error("interactive Full Setup requires --execution-target host --release-version 2.4.6")
     common = {
         "output_path": Path(args.output),
         "release_dir": Path(args.release_dir),
@@ -1342,6 +1427,7 @@ def main() -> int:
             install_dir=args.install_dir,
             expected_source={"commit": args.source_commit, "tree": args.source_tree},
             business_scenario=args.business_scenario, business_gate=args.business_gate,
+            installer_mode=args.installer_mode,
         )
     else:
         output = write_wsb_config(**common)
