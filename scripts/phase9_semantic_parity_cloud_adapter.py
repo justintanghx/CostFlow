@@ -304,9 +304,16 @@ class _SemanticLoopbackAuthBackend:
         raise AuthError("semantic_loopback_password_change_disabled")
 
 
-def _semantic_runtime_contract(path: Path) -> dict[str, Any]:
+def _semantic_runtime_contract(
+    path: Path, *, expected_release_version: str = "2.2.2",
+    expected_source: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     """Validate the immutable, secret-free formal loopback runtime contract."""
 
+    if expected_release_version not in {"2.2.2", "2.4.6"} or (
+        expected_release_version == "2.4.6" and expected_source is None
+    ):
+        raise ProducerInputError("semantic_loopback_release_selection_invalid")
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -343,13 +350,17 @@ def _semantic_runtime_contract(path: Path) -> dict[str, Any]:
     if (
         not isinstance(release_identity, dict)
         or set(release_identity) != _FORMAL_RELEASE_IDENTITY_FIELDS
-        or release_identity.get("release_version") != "2.2.2"
+        or release_identity.get("release_version") != expected_release_version
         or len(str(release_identity.get("commit") or "")) != 40
         or len(str(release_identity.get("tree") or "")) != 40
         or not str(release_identity.get("source_archive_path") or "").strip()
         or release_identity.get("canonical_snapshot_row_count") != SOURCE_TOTAL
     ):
         raise ProducerInputError("semantic_loopback_contract_invalid")
+    if expected_source is not None and dict(expected_source) != {
+        field: release_identity[field] for field in ("commit", "tree")
+    }:
+        raise ProducerInputError("semantic_loopback_source_binding_mismatch")
     for field, length in (("commit", 40), ("tree", 40)):
         value = str(release_identity.get(field) or "").strip().lower()
         if len(value) != length or any(ch not in "0123456789abcdef" for ch in value):
@@ -425,6 +436,21 @@ def _semantic_runtime_contract(path: Path) -> dict[str, Any]:
     }
 
 
+def _candidate_runtime_contract_from_env(path: Path) -> dict[str, Any]:
+    """Consume only the collector's explicit candidate release/source selection."""
+    version = str(os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_RELEASE_VERSION") or "2.2.2")
+    if version != "2.2.2" and os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE") != "candidate_behavior":
+        raise ProducerInputError("semantic_loopback_release_selection_invalid")
+    return _semantic_runtime_contract(
+        path, expected_release_version=version,
+        expected_source=(
+            {"commit": str(os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_SOURCE_COMMIT") or ""),
+             "tree": str(os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_SOURCE_TREE") or "")}
+            if version != "2.2.2" else None
+        ),
+    )
+
+
 def semantic_loopback_api_app_factory() -> Any:
     """Build the exact disposable API used by BUSINESS and FULL-CLOUD terminals."""
 
@@ -433,7 +459,7 @@ def semantic_loopback_api_app_factory() -> Any:
     from business_api.models import UserContext
 
     contract_path = Path(str(os.environ.get(SEMANTIC_LOOPBACK_RUNTIME_ENV) or "").strip())
-    contract = _semantic_runtime_contract(contract_path)
+    contract = _candidate_runtime_contract_from_env(contract_path)
     if str(os.environ.get("BUSINESS_API_ENVIRONMENT") or "").strip().casefold() in {
         "prod",
         "production",
@@ -544,7 +570,7 @@ def _serve_semantic_loopback_runtime() -> int:
     import uvicorn
 
     contract_path = Path(str(os.environ.get(SEMANTIC_LOOPBACK_RUNTIME_ENV) or "").strip())
-    contract = _semantic_runtime_contract(contract_path)
+    contract = _candidate_runtime_contract_from_env(contract_path)
     parsed = urllib.parse.urlsplit(contract["api_url"])
     try:
         workers = int(os.environ.get("COSTFLOW_SEMANTIC_LOOPBACK_WORKERS") or "1")

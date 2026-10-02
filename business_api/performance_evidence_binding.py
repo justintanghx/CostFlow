@@ -471,7 +471,7 @@ def load_business_performance_binding(
     if any(
         item.get("schema") == "costflow.product_business_evidence_binding.v1"
         or item.get("execution_performed") is False
-        or item.get("acceptance_status") == "unverified"
+        or str(item.get("acceptance_status") or "").casefold() == "unverified"
         or str(item.get("terminal_status") or "").casefold() == "unverified"
         for item in (scenario, gate)
     ):

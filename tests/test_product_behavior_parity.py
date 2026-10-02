@@ -1835,9 +1835,11 @@ def test_gate_rejects_different_fixture_bytes_between_runners(
     } in report["runtime_evidence_errors"]
 
 
-def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or_performance(
-    history_repo: tuple[Path, str, str, str, str], tmp_path: Path
-) -> None:
+def _candidate_report_unit_fixture(
+    history_repo: tuple[Path, str, str, str, str], tmp_path: Path, *,
+    release_version: str = "2.2.2", business_binding: tuple[dict, dict] | None = None,
+) -> tuple[dict, dict, dict]:
+    """Synthetic source history and runtime observations; never real UI evidence."""
     repo, old_commit, old_tree, current_commit, current_tree = history_repo
     old_asset = _write_old_asset(tmp_path / "CostFlow-2.1.27-full.nupkg")
     current_asset = tmp_path / "CostFlow.py"
@@ -1862,12 +1864,28 @@ def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or
         if key != "signature"
     }
     current_evidence["source_asset"]["usage"] = "SOURCE_CANDIDATE_REAL_UI"
-    release_binding, business_evidence = _formal_business_binding(
-        tmp_path,
-        commit=current_commit,
-        tree=current_tree,
-    )
-    current_evidence["release_version"] = "2.2.2"
+    if business_binding is not None:
+        release_binding, business_evidence = business_binding
+    elif release_version == "2.4.6":
+        from test_business_performance_binding import _business_inputs
+
+        unit_root = tmp_path / "business-unit-fixtures"
+        unit_root.mkdir()
+        scenario, business_gate, identity = _business_inputs(unit_root, release_version=release_version)
+        identity.update(commit=current_commit, tree=current_tree)
+        for path in (scenario, business_gate):
+            payload = json.loads(path.read_text())
+            payload["release_identity"] = identity
+            path.write_text(json.dumps(payload), encoding="utf-8")
+        release_binding, business_evidence = product_runner.bind_formal_business_evidence(
+            scenario, business_gate, expected_source={"commit": current_commit, "tree": current_tree},
+            expected_release_version=release_version,
+        )
+    else:
+        release_binding, business_evidence = _formal_business_binding(
+            tmp_path, commit=current_commit, tree=current_tree,
+        )
+    current_evidence["release_version"] = release_version
     current_evidence["release_binding"] = release_binding
     current_evidence["business_evidence"] = business_evidence
     runtime_contract_path = tmp_path / "candidate-semantic-runtime.json"
@@ -1968,7 +1986,7 @@ def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or
     current_evidence["entry_operation_summary"] = candidate_summary
     decisions = {"approved_changes": [], "known_bug_fixes": []}
 
-    report = gate.evaluate_product_behavior(
+    options = dict(
         repo=repo,
         old_ref=old_commit,
         current_ref=current_commit,
@@ -1980,7 +1998,11 @@ def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or
         current_evidence=current_evidence,
         decisions=decisions,
         contract=contract,
+        **({"release_version": release_version,
+            "expected_source": {"commit": current_commit, "tree": current_tree}}
+           if release_version == "2.4.6" else {}),
     )
+    report = gate.evaluate_product_behavior(**options)
 
     assert report["counts"]["MISSING_OR_DRIFTED"] == 0, json.dumps(
         {
@@ -2002,7 +2024,7 @@ def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or
     assert report["status"] == "GREEN"
     assert report["candidate_behavior_ready"] is True
     assert report["ready"] is True
-    assert report["release_version"] == "2.2.2"
+    assert report["release_version"] == release_version
     assert report["release_binding"] == release_binding
     assert report["business_evidence"] == business_evidence
     assert report["coverage"]["operations"]["percent"] == 100
@@ -2035,20 +2057,21 @@ def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or
     assert "performance_target" not in candidate_keys
     assert "slowest_top_n" not in candidate_keys
 
-    current_evidence["candidate_runtime_lifecycle"]["cleanup_steps"][0]["status"] = "RED"
-    lifecycle_tampered = gate.evaluate_product_behavior(
-        repo=repo,
-        old_ref=old_commit,
-        current_ref=current_commit,
-        oracle_identity={
-            **_confirmed_identity(repo, old_commit, old_tree, old_asset),
-            "assets": [],
-        },
-        old_evidence={},
-        current_evidence=current_evidence,
-        decisions=decisions,
-        contract=contract,
+    return report, current_evidence, options
+
+
+@pytest.mark.parametrize("release_version", ["2.2.2", "2.4.6"])
+def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or_performance(
+    history_repo: tuple[Path, str, str, str, str], tmp_path: Path, release_version: str
+) -> None:
+    report, current_evidence, options = _candidate_report_unit_fixture(
+        history_repo, tmp_path, release_version=release_version
     )
+    content_proof = current_evidence["candidate_runtime_lifecycle"]["expected_content_proof"]
+    runtime_contract_path = Path(current_evidence["candidate_runtime_lifecycle"]["semantic_runtime_contract"]["path"])
+    business_evidence = report["business_evidence"]
+    current_evidence["candidate_runtime_lifecycle"]["cleanup_steps"][0]["status"] = "RED"
+    lifecycle_tampered = gate.evaluate_product_behavior(**options)
     assert lifecycle_tampered["ready"] is False
     assert {
         "scenario": "<candidate_runtime_lifecycle>",
@@ -2067,19 +2090,7 @@ def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or
     invalid_content_proof["canonical_split"]["canonical_sha256"] = "z" * 64
     for field in proof_fields:
         current_evidence["candidate_runtime_lifecycle"][field] = invalid_content_proof
-    invalid_proofs = gate.evaluate_product_behavior(
-        repo=repo,
-        old_ref=old_commit,
-        current_ref=current_commit,
-        oracle_identity={
-            **_confirmed_identity(repo, old_commit, old_tree, old_asset),
-            "assets": [],
-        },
-        old_evidence={},
-        current_evidence=current_evidence,
-        decisions=decisions,
-        contract=contract,
-    )
+    invalid_proofs = gate.evaluate_product_behavior(**options)
     assert invalid_proofs["ready"] is False
     assert {
         "scenario": "<candidate_runtime_lifecycle>",
@@ -2096,19 +2107,7 @@ def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or
     ]
     runtime_descriptor["bytes"] = runtime_contract_path.stat().st_size
     runtime_descriptor["sha256"] = hashlib.sha256(runtime_contract_path.read_bytes()).hexdigest()
-    authority_tampered = gate.evaluate_product_behavior(
-        repo=repo,
-        old_ref=old_commit,
-        current_ref=current_commit,
-        oracle_identity={
-            **_confirmed_identity(repo, old_commit, old_tree, old_asset),
-            "assets": [],
-        },
-        old_evidence={},
-        current_evidence=current_evidence,
-        decisions=decisions,
-        contract=contract,
-    )
+    authority_tampered = gate.evaluate_product_behavior(**options)
     assert authority_tampered["ready"] is False
     assert {
         "scenario": "<candidate_runtime_lifecycle>",
@@ -2122,19 +2121,7 @@ def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or
     Path(business_evidence["producer_inputs"]["canonical_snapshot"]["path"]).write_bytes(
         b"tampered\n"
     )
-    tampered = gate.evaluate_product_behavior(
-        repo=repo,
-        old_ref=old_commit,
-        current_ref=current_commit,
-        oracle_identity={
-            **_confirmed_identity(repo, old_commit, old_tree, old_asset),
-            "assets": [],
-        },
-        old_evidence={},
-        current_evidence=current_evidence,
-        decisions=decisions,
-        contract=contract,
-    )
+    tampered = gate.evaluate_product_behavior(**options)
     assert tampered["ready"] is False
     assert {
         "scenario": "<formal_business_binding>",

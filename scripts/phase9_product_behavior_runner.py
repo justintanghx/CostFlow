@@ -1385,7 +1385,7 @@ def bind_formal_business_evidence(
     if any(
         item.get("schema") == "costflow.product_business_evidence_binding.v1"
         or item.get("execution_performed") is False
-        or item.get("acceptance_status") == "unverified"
+        or str(item.get("acceptance_status") or "").casefold() == "unverified"
         or str(item.get("terminal_status") or "").casefold() == "unverified"
         for item in (scenario, gate)
     ):
@@ -2278,6 +2278,13 @@ def _current_source_asset(
 
 
 def collect(args: argparse.Namespace) -> dict[str, Any]:
+    release_version = getattr(args, "release_version", RELEASE_VERSION)
+    if release_version not in SUPPORTED_RELEASE_VERSIONS:
+        raise EvidenceError("candidate release version is unsupported")
+    if release_version != RELEASE_VERSION and (
+        args.kind != "current" or args.phase != "candidate_behavior"
+    ):
+        raise EvidenceError("explicit current release is valid only for candidate collection")
     contract = _json_object(args.contract, label="product behavior contract")
     if contract.get("schema") != CONTRACT_SCHEMA:
         raise EvidenceError(f"contract schema must equal {CONTRACT_SCHEMA}")
@@ -2324,6 +2331,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             args.business_scenario,
             args.business_gate,
             expected_source=source,
+            expected_release_version=release_version,
         )
     else:
         release_binding = {}
@@ -2464,7 +2472,9 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             _semantic_runtime_contract,
         )
 
-        semantic_runtime_template = _semantic_runtime_contract(runtime_contract_path)
+        semantic_runtime_template = _semantic_runtime_contract(
+            runtime_contract_path, expected_release_version=release_version, expected_source=source,
+        )
         if set(semantic_runtime_template["identities"]) != {
             "account_a",
             "account_b",
@@ -2575,6 +2585,9 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                     "COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE": str(args.fixture.resolve()),
                     "COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE_SHA256": str(fixture["sha256"]),
                     "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE": phase,
+                    "COSTFLOW_PRODUCT_BEHAVIOR_RELEASE_VERSION": release_version,
+                    "COSTFLOW_PRODUCT_BEHAVIOR_SOURCE_COMMIT": source["commit"],
+                    "COSTFLOW_PRODUCT_BEHAVIOR_SOURCE_TREE": source["tree"],
                     "COSTFLOW_PRODUCT_BEHAVIOR_RAW_OUTPUT": str(raw_path),
                     **candidate_runtime_tokens,
                     **(
@@ -2745,7 +2758,10 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         _semantic_runtime_contract,
                     )
 
-                    _semantic_runtime_contract(runtime_contract_path)
+                    _semantic_runtime_contract(
+                        runtime_contract_path, expected_release_version=release_version,
+                        expected_source=source,
+                    )
                     runtime_contract_descriptor = _formal_file_descriptor(
                         runtime_contract_path,
                         label="performance semantic runtime contract",
@@ -2851,6 +2867,10 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                     business_env.update(
                         {
                             "BUSINESS_API_ENVIRONMENT": "semantic_terminal",
+                            "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE": phase,
+                            "COSTFLOW_PRODUCT_BEHAVIOR_RELEASE_VERSION": release_version,
+                            "COSTFLOW_PRODUCT_BEHAVIOR_SOURCE_COMMIT": source["commit"],
+                            "COSTFLOW_PRODUCT_BEHAVIOR_SOURCE_TREE": source["tree"],
                             "COSTFLOW_PRODUCT_BEHAVIOR_RUNTIME_DSN": business_dsn,
                             semantic_runtime_contract_env: str(runtime_contract_path),
                             "COSTFLOW_SEMANTIC_LOOPBACK_WORKERS": str(BUSINESS_WORKER_COUNT),
@@ -3420,7 +3440,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
     if phase == "candidate_behavior":
         payload["evidence_type"] = "candidate_behavior"
         payload["source_asset"] = runtime_asset
-        payload["release_version"] = RELEASE_VERSION
+        payload["release_version"] = release_version
         payload["release_binding"] = release_binding
         payload["business_evidence"] = business_evidence
         payload["candidate_runtime_lifecycle"] = candidate_runtime_lifecycle
@@ -3455,6 +3475,9 @@ def build_parser() -> argparse.ArgumentParser:
     binding_parser.add_argument("--business-gate", type=Path, required=True)
     binding_parser.add_argument("--output", type=Path, required=True)
     collect_parser = subparsers.add_parser("collect")
+    collect_parser.add_argument(
+        "--release-version", choices=SUPPORTED_RELEASE_VERSIONS, default=RELEASE_VERSION,
+    )
     # The 2.2.0 feature baseline and 2.1.27 recognition observations are
     # immutable reference-only inputs.  This formal collector may execute only
     # the current exact-H application.

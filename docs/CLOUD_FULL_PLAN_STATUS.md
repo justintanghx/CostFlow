@@ -74,8 +74,11 @@ template is deliberately blocked.
   an actual backup restore. Never infer production backup coverage from a
   managed-DB policy when PG may run in a Lighthouse container.
 - Windows: use `scripts/phase9_windows_sandbox_config.py` with the exact
-  `costflow.signed_build.v1` manifest and candidate/fixture/runtime/operation
-  manifests once signed artifacts exist. Its generated host/Sandbox script
+  candidate/fixture/runtime/operation manifests once signed artifacts exist.
+  Historical 2.2.2 retains `costflow.signed_build.v1` and host/Sandbox support.
+  Explicit 2.4.6 uses `costflow.product_recovery_signed_build.v1`, full executed
+  BUSINESS inputs and a source-pinned v2 plan on an isolated Windows host;
+  current full evidence paths are not supported by Sandbox mapping. The script
   verifies actual launched image hash/signature and fresh Full Setup login.
   Separately record interactive focus/paint, two-client convergence, UAC,
   baseline-to-candidate upgrade, cancellation, uninstall and rollback. The
@@ -93,6 +96,28 @@ template is deliberately blocked.
   application readback. `phase9_ops_backup_restore_monitoring.py` has a
   read-only default; its `--run-restore-drill` and monitoring-install options
   are actions and are not part of this preparation.
+
+### Candidate producer compatibility (local unit qualification only)
+
+The existing `phase9_product_behavior_runner.py collect` and
+`phase9_product_behavior_parity.py evaluate` commands now accept explicit
+`--release-version 2.4.6`; omitting it preserves 2.2.2. Current evaluation also
+requires `--source-commit` and `--source-tree` matching `--current-ref`.
+Collection retains its exact clean-checkout requirement. The version and source
+pins pass through BUSINESS binding, loopback runtime validation (including child
+process selection), and report revalidation. Runner/report v1 schemas remain;
+the report copies the validated evidence identity, never relabels old evidence.
+Nonexecuted/unverified receipts, changed bytes, source/version mismatch and
+missing oracle provenance remain failures.
+
+Synthetic unit fixtures verify producer-to-report-to-v2-GUI binding and the full
+unit action/import manifests. They do not certify real signed bytes, PostgreSQL,
+interactive Windows, installation/update or release readiness. The remote
+`v2.2.0-phase9` oracle tag remains missing, so the shipped oracle gate stays
+blocked. The v2 host acceptance aggregate remains unverified with manual Windows
+gates pending. Complete cloud-chain setup under **USD 0 incremental monetary
+spend** before any performance or broad A/B/C run; this compatibility work grants
+no execution, signing, trust-store, resource or publication authority.
 
 ## Existing Shanghai Lighthouse and connection path
 

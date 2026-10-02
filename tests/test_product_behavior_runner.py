@@ -616,6 +616,7 @@ def _formal_business_evidence(
     *,
     commit: str,
     tree: str,
+    release_version: str = "2.2.2",
 ) -> tuple[Path, Path, dict[str, str]]:
     input_files = {
         "source_archive": root / "source.tar",
@@ -645,6 +646,16 @@ def _formal_business_evidence(
         "oracle_profile_hash": "e" * 64,
         "database_fingerprint": "f" * 64,
     }
+    full_scenario = full_gate = None
+    if release_version == "2.4.6":
+        from test_business_performance_binding import _business_inputs
+
+        unit_root = root / "business-unit-fixtures"
+        unit_root.mkdir()
+        full_scenario, full_gate, identity = _business_inputs(
+            unit_root, release_version=release_version
+        )
+        identity.update(commit=commit, tree=tree)
     runtime_contract = root / "semantic-loopback-runtime.json"
     runtime_contract.write_text(
         json.dumps(
@@ -714,6 +725,14 @@ def _formal_business_evidence(
         ),
         encoding="utf-8",
     )
+    if full_scenario is not None:
+        full_payload = json.loads(full_scenario.read_text())
+        full_payload["release_identity"] = identity
+        full_payload["producer_inputs"]["cloud_runtime_contract"] = runtime_contract_descriptor
+        scenario.write_text(json.dumps(full_payload), encoding="utf-8")
+        full_gate_payload = json.loads(full_gate.read_text())
+        full_gate_payload["release_identity"] = identity
+        gate.write_text(json.dumps(full_gate_payload), encoding="utf-8")
     return scenario, gate, identity
 
 
@@ -1011,10 +1030,18 @@ def test_collector_binds_final_signed_current_executable(tmp_path: Path, monkeyp
     }
 
 
-def test_collector_emits_independent_candidate_behavior_without_signed_or_performance(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _collect_candidate_unit_fixture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *,
+    release_version: str = "2.2.2", source: dict[str, str] | None = None,
+    contract_payload: dict | None = None, inventory_payload: dict | None = None,
+    observation_override: dict | None = None, runtime_manifest_factory=None,
+) -> dict:
+    """Synthetic unit fixture: mocked API/PG and scripted driver, no real acceptance."""
+    source = source or {"commit": "c" * 40, "tree": "d" * 40}
+    commit, tree = source["commit"], source["tree"]
     contract = _contract(tmp_path / "contract.json")
+    if contract_payload is not None:
+        contract.write_text(json.dumps(contract_payload), encoding="utf-8")
     fixture_template = _fixture(tmp_path / "fixture-template.json")
     import_rows = []
     for import_type in sorted(runner.SIGNED_GUI_REQUIRED_IMPORTS):
@@ -1050,15 +1077,15 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
     prepared_fixture = runner.prepare_candidate_fixture(
         Namespace(
             template_fixture=fixture_template,
-            source_commit="c" * 40,
-            source_tree="d" * 40,
+            source_commit=commit,
+            source_tree=tree,
             ramp_focused_prepare=ramp_prepare,
             output=fixture,
         )
     )
     assert prepared_fixture["ready"] is True
-    assert prepared_fixture["source_binding"] == {"commit": "c" * 40, "tree": "d" * 40}
-    assert json.loads(fixture.read_text(encoding="utf-8"))["data"]["release_commit"] == "c" * 40
+    assert prepared_fixture["source_binding"] == {"commit": commit, "tree": tree}
+    assert json.loads(fixture.read_text(encoding="utf-8"))["data"]["release_commit"] == commit
     import_fixtures = json.loads(fixture.read_text(encoding="utf-8"))["signed_gui_import_fixtures"]
     expected_imports = {
         *((import_type, "") for import_type in runner.SIGNED_GUI_REQUIRED_IMPORTS - {"source_ramp"}),
@@ -1070,17 +1097,36 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
     } == expected_imports
     asset = tmp_path / "CostFlow.py"
     asset.write_text("# exact source candidate\n", encoding="utf-8")
-    _harness(
+    harness_path = _harness(
         tmp_path / "harness.py",
         monkeypatch=monkeypatch,
         include_performance=False,
+        runtime_commit=commit,
+        runtime_tree=tree,
     )
-    inventory = _entry_inventory(tmp_path / "inventory.json", commit="c" * 40, tree="d" * 40)
+    inventory = _entry_inventory(tmp_path / "inventory.json", commit=commit, tree=tree)
+    if observation_override is not None:
+        code = harness_path.read_text()
+        code = code.replace("output.write_text(json.dumps(payload), encoding='utf-8')", f"payload.update({observation_override!r})\noutput.write_text(json.dumps(payload), encoding='utf-8')")
+        harness_path.write_text(code, encoding="utf-8")
+    if inventory_payload is not None:
+        inventory.write_text(json.dumps(inventory_payload), encoding="utf-8")
+    runtime_manifest = runtime_manifest_factory(inventory) if runtime_manifest_factory else None
+    if runtime_manifest is not None:
+        code = harness_path.read_text()
+        code = code.replace(
+            "output.write_text(json.dumps(payload), encoding='utf-8')",
+            "runtime_path = Path(os.environ['COSTFLOW_PRODUCT_BEHAVIOR_RUNTIME_REQUIRED_MANIFEST'])\n"
+            "payload['runtime_required_manifest'] = {'path': str(runtime_path.resolve()), "
+            "'size': runtime_path.stat().st_size, 'sha256': hashlib.sha256(runtime_path.read_bytes()).hexdigest()}\n"
+            "output.write_text(json.dumps(payload), encoding='utf-8')",
+        )
+        harness_path.write_text(code, encoding="utf-8")
     scenario, gate, identity = _formal_business_evidence(
         tmp_path,
-        commit="c" * 40,
-        tree="d" * 40,
-    )
+        commit=commit,
+        tree=tree,
+        release_version=release_version,    )
     output = tmp_path / "runner.json"
     expected_tokens = {
         "COSTFLOW_PRODUCT_BEHAVIOR_TOKEN": "candidate-account-a",
@@ -1263,12 +1309,14 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
             "current",
             "--phase",
             "candidate_behavior",
+            *([] if release_version == "2.2.2" else ["--release-version", release_version]),
             "--contract",
             str(contract),
             "--fixture",
             str(fixture),
             "--entry-inventory",
             str(inventory),
+            *(["--runtime-required-manifest", str(runtime_manifest)] if runtime_manifest else []),
             "--business-scenario",
             str(scenario),
             "--business-gate",
@@ -1276,9 +1324,9 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
             "--runtime-asset",
             str(asset),
             "--source-commit",
-            "c" * 40,
+            commit,
             "--source-tree",
-            "d" * 40,
+            tree,
             "--output",
             str(output),
         ]
@@ -1291,6 +1339,7 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
     assert payload["evidence_type"] == "candidate_behavior"
     assert payload["source_asset"]["usage"] == "SOURCE_CANDIDATE_REAL_UI"
     assert payload["release_binding"] == identity
+    assert payload["release_version"] == release_version
     assert len(payload["driver_progress_logs"]) == 1
     assert payload["driver_progress_logs"][0]["log"]["size"] >= 0
     assert (
@@ -1301,10 +1350,11 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
         payload["business_evidence"]["gate"]["sha256"]
         == hashlib.sha256(gate.read_bytes()).hexdigest()
     )
+    operation_count = len(json.loads(inventory.read_text())["operations"])
     assert payload["entry_operation_summary"] == {
-        "expected_count": 1,
-        "observed_count": 1,
-        "green_count": 1,
+        "expected_count": operation_count,
+        "observed_count": operation_count,
+        "green_count": operation_count,
         "red_count": 0,
         "coverage_percent": 100,
     }
@@ -1339,6 +1389,19 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
     ]
     assert len(business_processes) == 1
     assert business_processes[0].kwargs["env"]["COSTFLOW_SEMANTIC_LOOPBACK_WORKERS"] == "1"
+    from scripts.phase9_semantic_parity_cloud_adapter import (
+        SEMANTIC_LOOPBACK_RUNTIME_ENV,
+        _candidate_runtime_contract_from_env,
+    )
+
+    with monkeypatch.context() as child_environment:
+        for name, value in business_processes[0].kwargs["env"].items():
+            child_environment.setenv(name, value)
+        child_contract = _candidate_runtime_contract_from_env(
+            Path(business_processes[0].kwargs["env"][SEMANTIC_LOOPBACK_RUNTIME_ENV])
+        )
+    assert child_contract["release_identity"]["release_version"] == release_version
+    assert {field: child_contract["release_identity"][field] for field in ("commit", "tree")} == source
     keys = _nested_keys(payload)
     assert "signature" not in keys
     assert "runtime_asset" not in keys
@@ -1347,6 +1410,14 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
     assert "performance_target" not in keys
     assert "oracle_performance_usage" not in keys
 
+    return payload
+
+
+@pytest.mark.parametrize("release_version", ["2.2.2", "2.4.6"])
+def test_collector_emits_independent_candidate_behavior_without_signed_or_performance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, release_version: str
+) -> None:
+    _collect_candidate_unit_fixture(tmp_path, monkeypatch, release_version=release_version)
 
 def test_collector_rejects_performance_fields_during_candidate_behavior(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

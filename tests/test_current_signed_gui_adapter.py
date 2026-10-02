@@ -33,7 +33,7 @@ def _descriptor(path: Path, *, size_key: str = "size") -> dict:
     }
 
 
-def _current_fixture(root: Path) -> dict:
+def _current_fixture(root: Path, *, business_inputs: tuple[Path, Path, dict] | None = None) -> dict:
     release = root / "release"
     business = root / "business"
     gui = root / "gui"
@@ -46,18 +46,23 @@ def _current_fixture(root: Path) -> dict:
     with zipfile.ZipFile(portable["path"], "w") as archive:
         archive.writestr("current/CostFlow.exe", b"full-2.4.6")
     portable.update(_descriptor(Path(portable["path"]), size_key="bytes"))
+    if business_inputs is not None:
+        scenario_path, gate_path, identity = business_inputs
+        signed["binding"] = {field: identity[field] for field in signed["binding"]}
+    else:
+        scenario_path, gate_path, identity = _business_inputs(business, release_version="2.4.6")
+        identity.update(signed["binding"])
     _write(signed_path, signed)
-    scenario_path, gate_path, identity = _business_inputs(business, release_version="2.4.6")
-    identity.update(signed["binding"])
-    scenario = json.loads(scenario_path.read_text())
-    scenario["release_identity"] = identity
-    scenario["producer_inputs"]["source_archive"] = _descriptor(
-        Path(identity["source_archive_path"]), size_key="bytes"
-    )
-    _write(scenario_path, scenario)
-    gate = json.loads(gate_path.read_text())
-    gate["release_identity"] = identity
-    _write(gate_path, gate)
+    if business_inputs is None:
+        scenario = json.loads(scenario_path.read_text())
+        scenario["release_identity"] = identity
+        scenario["producer_inputs"]["source_archive"] = _descriptor(
+            Path(identity["source_archive_path"]), size_key="bytes"
+        )
+        _write(scenario_path, scenario)
+        gate = json.loads(gate_path.read_text())
+        gate["release_identity"] = identity
+        _write(gate_path, gate)
     source = {field: identity[field] for field in ("commit", "tree")}
     current = driver.load_current_signed_gui_binding(
         signed_build_path=signed_path,
@@ -73,6 +78,20 @@ def _current_fixture(root: Path) -> dict:
         current_candidate_inputs=current["inputs"],
     )
     plan["candidate_endpoint"]["database_fingerprint"] = identity["database_fingerprint"]
+    if business_inputs is not None:
+        operations_path = Path(plan["inputs"]["operation_manifest"]["path"])
+        operations = json.loads(operations_path.read_text())
+        operations["binding"] = source
+        _write(operations_path, operations)
+        plan["inputs"]["operation_manifest"] = _descriptor(operations_path)
+        runtime_path = Path(plan["inputs"]["runtime_manifest"]["path"])
+        runtime = json.loads(runtime_path.read_text())
+        runtime["binding"]["current"] = source
+        runtime["inputs"]["current_entry_inventory"] = _descriptor(operations_path)
+        runtime.pop("content_fingerprint")
+        runtime["content_fingerprint"] = driver._canonical_sha256(runtime)
+        _write(runtime_path, runtime)
+        plan["inputs"]["runtime_manifest"] = _descriptor(runtime_path)
     candidate_path = Path(plan["inputs"]["candidate_behavior"]["path"])
     candidate = json.loads(candidate_path.read_text())
     candidate.update(
@@ -80,6 +99,11 @@ def _current_fixture(root: Path) -> dict:
         release_binding=identity,
         business_evidence=current["business_evidence"],
     )
+    candidate["signed_gui_input_binding"] = {
+        "candidate_fixture": plan["inputs"]["fixture_manifest"],
+        "runtime_required_manifest": plan["inputs"]["runtime_manifest"],
+        "operation_manifest": plan["inputs"]["operation_manifest"],
+    }
     _write(candidate_path, candidate)
     plan["inputs"]["candidate_behavior"] = _descriptor(candidate_path)
     _write(plan_path, plan)
