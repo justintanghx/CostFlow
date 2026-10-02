@@ -7,6 +7,7 @@ import hashlib
 import importlib.metadata
 import json
 import os
+import re
 import subprocess
 import sys
 import venv
@@ -16,6 +17,8 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "requirements/cloud-dev.lock"
+UNSIGNED_RAW_LIMIT = 1024 * 1024
+UNSIGNED_UPLOAD_LIMIT = 2 * 1024 * 1024
 SMOKE = [
     "tests/test_source_refresh_field_protection.py",
     "tests/test_runtime_snapshot_transfer.py",
@@ -119,6 +122,108 @@ def check_locks() -> None:
             )
 
 
+def check_source(commit: str, tree: str, attempt: str = "1") -> dict:
+    """Bind an unsigned experiment to immutable, clean source before setup/build."""
+    if any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{40}", value) is None
+           for value in (commit, tree)):
+        raise RuntimeError("Unsigned source requires lowercase full commit and tree SHA")
+    if attempt != "1":
+        raise RuntimeError("Unsigned experiment permits attempt 1 only")
+    actual = {
+        "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+        "tree": subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=ROOT, text=True).strip(),
+    }
+    if actual != {"commit": commit, "tree": tree}:
+        raise RuntimeError("Unsigned source commit/tree mismatch")
+    if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all"], cwd=ROOT):
+        raise RuntimeError("Unsigned source requires a clean checkout")
+    return {**actual, "run_attempt": 1, "clean": True, "release_qualified": False}
+
+
+def unsigned_evidence(build: Path, destination: str, commit: str, tree: str,
+                      attempt: str, build_status: str) -> dict:
+    """Stage only small source-bound evidence; binaries and build logs stay ephemeral."""
+    binding = check_source(commit, tree, attempt)
+    if build_status not in {"success", "failure", "cancelled", "skipped"}:
+        raise RuntimeError("Invalid unsigned build outcome")
+    build = Path(build)
+    if build.is_symlink():
+        raise RuntimeError("Unsigned evidence refuses symlink input")
+    build = build.resolve()
+    if build == ROOT or ROOT in build.parents:
+        raise RuntimeError("Unsigned build evidence must be outside the repository")
+    contents: dict[str, bytes] = {}
+    for name in ("identity.json", "unsigned-build.json", "self-test.txt"):
+        path = build / name
+        if path.is_symlink():
+            raise RuntimeError("Unsigned evidence refuses symlink input")
+        if path.exists():
+            if not path.is_file() or path.stat().st_size > UNSIGNED_RAW_LIMIT:
+                raise RuntimeError("Unsigned evidence file is invalid or too large")
+            raw = path.read_bytes()
+            if len(raw) > UNSIGNED_RAW_LIMIT:
+                raise RuntimeError("Unsigned evidence file exceeds raw limit")
+            contents[name] = raw
+    if build_status == "success":
+        if set(contents) != {"identity.json", "unsigned-build.json", "self-test.txt"}:
+            raise RuntimeError("Unsigned success is missing required evidence")
+        try:
+            source = json.loads(contents["identity.json"])
+            result = json.loads(contents["unsigned-build.json"])
+            self_test = contents["self-test.txt"].decode("utf-8")
+        except (ValueError, UnicodeError) as exc:
+            raise RuntimeError("Unsigned evidence JSON invalid") from exc
+        if (not isinstance(source, dict) or not isinstance(result, dict)
+                or source.get("head") != commit or source.get("tree") != tree
+                or source.get("dirty") is not False
+                or source.get("release_qualified") is not False
+                or source.get("command") != "build-unsigned"
+                or source.get("platform") != "win32"
+                or result.get("schema") != "costflow.unsigned_build.v1"
+                or result.get("source") != {"commit": commit, "tree": tree}
+                or result.get("release_qualified") is not False
+                or result.get("self_test_sha256") != hashlib.sha256(contents["self-test.txt"]).hexdigest()
+                or not self_test.splitlines() or self_test.splitlines()[-1] != "SELFTEST_OK"
+                or "SELFTEST_FAILED" in self_test):
+            raise RuntimeError("Unsigned evidence source/self-test mismatch")
+        executable = result.get("executable")
+        if (not isinstance(executable, dict) or set(executable) != {"name", "bytes", "sha256"}
+                or executable.get("name") != "CostFlow.exe"
+                or type(executable.get("bytes")) is not int or executable["bytes"] <= 0
+                or not isinstance(executable.get("sha256"), str)
+                or re.fullmatch(r"[0-9a-f]{64}", executable["sha256"]) is None):
+            raise RuntimeError("Unsigned executable descriptor invalid")
+        executable_path = build / "dist" / "CostFlow" / "CostFlow.exe"
+        if any(path.is_symlink() for path in (build / "dist", executable_path.parent, executable_path)):
+            raise RuntimeError("Unsigned executable path must not be a symlink")
+        if not executable_path.is_file() or executable_path.stat().st_size != executable["bytes"]:
+            raise RuntimeError("Unsigned executable bytes missing or mismatched")
+        digest = hashlib.sha256()
+        with executable_path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != executable["sha256"]:
+            raise RuntimeError("Unsigned executable hash mismatch")
+    receipt = {
+        "schema": "costflow.unsigned_packaging_evidence.v1", "source": binding,
+        "build_status": build_status, "passed": build_status == "success",
+        "release_qualified": False, "signed_qualified": False, "gui_qualified": False,
+        "raw_limit_bytes": UNSIGNED_RAW_LIMIT, "upload_limit_bytes": UNSIGNED_UPLOAD_LIMIT,
+        "retention_days": 1,
+        "files": {name: {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+                  for name, raw in contents.items()},
+    }
+    contents["receipt.json"] = (json.dumps(receipt, indent=2) + "\n").encode()
+    if sum(map(len, contents.values())) > UNSIGNED_RAW_LIMIT:
+        raise RuntimeError("Unsigned evidence exceeds aggregate raw limit")
+    output = fresh_output(destination)
+    for name, raw in contents.items():
+        (output / name).write_bytes(raw)
+    # Four fixed short filenames + ZIP metadata are far below the reserved 1 MiB.
+    # upload-artifact must use compression-level: 0 and this directory only.
+    return receipt
+
+
 def check_test_database() -> None:
     """Fail closed before a test fixture can write to a supplied database."""
     for name in (
@@ -202,6 +307,7 @@ def identity() -> dict:
             name: hashes["scripts/" + name] for name in ("cloud_dev.py", "cloud_workload.py")
         },
         "head": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+        "tree": subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=ROOT, text=True).strip(),
         "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)),
         "packages": packages,
         "release_qualified": False,
@@ -228,9 +334,22 @@ def main() -> int:
         "--venv", required=True, help="New disposable virtualenv; existing paths refused"
     )
     sub.add_parser("static")
+    for command in ("verify-source", "unsigned-evidence"):
+        child = sub.add_parser(command)
+        child.add_argument("--expected-commit", required=True)
+        child.add_argument("--expected-tree", required=True)
+        child.add_argument("--attempt", required=True)
+        if command == "unsigned-evidence":
+            child.add_argument("--build", type=Path, required=True)
+            child.add_argument("--output", required=True)
+            child.add_argument("--build-status", required=True)
     for name in ("smoke", "pg", "workload", "build-unsigned", *QUALIFICATION):
         child = sub.add_parser(name)
         child.add_argument("--output", required=True)
+        if name == "build-unsigned":
+            child.add_argument("--expected-commit")
+            child.add_argument("--expected-tree")
+            child.add_argument("--attempt", default="1")
         if name == "workload":
             child.add_argument("--rows", type=int, choices=(1000, 10000, 30000), default=1000)
     args = parser.parse_args()
@@ -239,6 +358,13 @@ def main() -> int:
         return 0
     check_python()
     check_locks()
+    if args.command == "verify-source":
+        print(json.dumps(check_source(args.expected_commit, args.expected_tree, args.attempt)))
+        return 0
+    if args.command == "unsigned-evidence":
+        print(json.dumps(unsigned_evidence(args.build, args.output, args.expected_commit,
+                                          args.expected_tree, args.attempt, args.build_status)))
+        return 0
     if args.command in QUALIFICATION:
         check_qualification_platform(args.command)
         check_qualification_database(args.command)
@@ -293,6 +419,7 @@ def main() -> int:
             "scripts/cloud_dev.py",
             "scripts/cloud_workload.py",
             "tests/test_cloud_dev_contract.py",
+            "tests/test_cloud_unsigned_packaging.py",
         )
         run(sys.executable, "scripts/gen_docs.py", "--check")
         run("git", "diff", "--check")
@@ -304,6 +431,8 @@ def main() -> int:
             raise RuntimeError("Windows cloud runner required; no cross-build qualification")
         if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT):
             raise RuntimeError("Build requires a clean committed candidate")
+        if args.expected_commit or args.expected_tree:
+            check_source(args.expected_commit or "", args.expected_tree or "", args.attempt)
         output = fresh_output(args.output)
         save_identity(output, args.command)
         run(
@@ -319,8 +448,20 @@ def main() -> int:
         )
         executable = output / "dist/CostFlow/CostFlow.exe"
         run(str(executable), "--self-test", str(output / "self-test.txt"))
-        if "SELFTEST_OK" not in (output / "self-test.txt").read_text(encoding="utf-8"):
+        self_test = (output / "self-test.txt").read_text(encoding="utf-8")
+        if (not self_test.splitlines() or self_test.splitlines()[-1] != "SELFTEST_OK"
+                or "SELFTEST_FAILED" in self_test):
             raise RuntimeError("Frozen self-test did not report SELFTEST_OK")
+        source = json.loads((output / "identity.json").read_text(encoding="utf-8"))
+        check_source(source["head"], source["tree"], args.attempt)
+        (output / "unsigned-build.json").write_text(json.dumps({
+            "schema": "costflow.unsigned_build.v1",
+            "source": {"commit": source["head"], "tree": source["tree"]},
+            "executable": {"name": "CostFlow.exe", "bytes": executable.stat().st_size,
+                           "sha256": hashlib.sha256(executable.read_bytes()).hexdigest()},
+            "self_test_sha256": hashlib.sha256((output / "self-test.txt").read_bytes()).hexdigest(),
+            "release_qualified": False,
+        }, indent=2), encoding="utf-8")
         return 0
     output = fresh_output(args.output)
     save_identity(output, args.command)

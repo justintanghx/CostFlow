@@ -151,15 +151,27 @@ python scripts/cloud_dev.py workload --rows 30000 --output /tmp/costflow-workloa
 
 ## CI与构建的授权边界
 
-新增 `cloud-foundation.yml` 只有 `workflow_dispatch`，默认不跑大规模、不构建Windows包；
+`cloud-foundation.yml` 的 `workflow_dispatch` 默认仍为foundation，不跑大规模、不构建Windows包；
 contents只读、不持久化checkout凭据，actions固定已核对的v6完整SHA。
-Linux PG service与Windows job分离，artifact仅测试证据/可选unsigned测试构建，保留7天。
+Linux PG service与Windows job分离；foundation只上传测试文字证据，保留7天，不上传dist。
 手动触发不是独立审批：有写权限者可能触发。原CI仍在main push/PR触发，
 所以未来创建PR也可能消耗原完整门禁费用，批准时必须单独列明。
 当前没有配置生产deployment/environment/secret，不暗示私有仓库已有required-reviewer能力；
 其可用性需实际GitHub计划核对，不能把未购买的Enterprise保护当作已生效控制。
-新manual workflow尚未发布；workflow_dispatch在目标仓库/默认分支上的可调用条件须在发布审批时核对，
-不承诺仅推送任务分支就能立即触发该新工作流。
+当前main仅有ci.yml；workflow_dispatch需工作流存在于默认分支，`--ref`不能代替此条件。
+定向unsigned入口另用一次性新建 `cloud/windows-unsigned-activation-20261002` 分支的push，
+且只监听cloud-foundation.yml路径变化、created=true、零before SHA、attempt 1；普通任务和
+integration分支发布不会触发。激活前必须分别取得现有Actions分钟/共享存储零增费证明及明确CI批准，
+然后核对激活分支尚不存在，再将审核过的激活入口commit正常push到该精确分支；不改main、不强推。
+入口commit的两个固定source SHA/tree指向已审核实现commit，与入口自身commit分开记录。
+
+`windows-unsigned`只分配标准windows-2025、45分钟上限、一次attempt：验证干净不可变源码，
+执行固定锁setup、doctor、PyInstaller和冻结包self-test；Linux job、PG、性能和额外smoke均不运行。
+不签名、不安装证书、不生成Setup/feed、不发布release。exe仅在runner临时目录验证大小/hash后丢弃；
+只上传identity.json、unsigned-build.json、self-test.txt、receipt.json，合计原文≤1MiB，
+compression-level 0、上传计划≤2MiB、保留1天。成功收据要求真实exe字节一致及明确SELFTEST_OK终态；
+失败/缺失证据不升级为成功。未来实际run还须读取artifact大小/到期时间，局部ZIP测试不是上传实测。
+该入口只准备unsigned冻结包门禁，不证明签名、安装/升级、交互GUI或完整发布资格。
 
 Windows测试包命令（干净已提交云端checkout）：
 
