@@ -63,6 +63,14 @@ IMMUTABLE_IMAGE_RE = re.compile(
 RUN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{7,62}$")
 DATABASE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{64}$")
+EXTENSION_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,62}$")
+EXTENSION_VERSION_RE = re.compile(r"^[A-Za-z0-9_.+-]{1,64}$")
+SETTING_VALUE_RE = re.compile(r"^[^\x00-\x1f\x7f]{0,256}$")
+PORTABILITY_SETTINGS = frozenset({
+    "server_encoding", "lc_collate", "lc_ctype", "TimeZone",
+    "default_text_search_config", "standard_conforming_strings",
+    "shared_preload_libraries", "wal_level", "max_connections",
+})
 METADATA_SQL = """
 select json_build_object(
   'server_version', current_setting('server_version'),
@@ -78,7 +86,24 @@ select json_build_object(
        and n.nspname not in ('pg_catalog', 'information_schema')
        and n.nspname not like 'pg_toast%'
   ),
-  'extension_count', (select count(*) from pg_extension)
+  'extension_count', (select count(*) from pg_extension),
+  'extensions', (
+    select coalesce(json_agg(json_build_object(
+      'name', e.extname, 'version', e.extversion, 'schema', n.nspname
+    ) order by e.extname), '[]'::json)
+      from pg_extension e join pg_namespace n on n.oid = e.extnamespace
+  ),
+  'settings', json_build_object(
+    'server_encoding', current_setting('server_encoding'),
+    'lc_collate', current_setting('lc_collate'),
+    'lc_ctype', current_setting('lc_ctype'),
+    'TimeZone', current_setting('TimeZone'),
+    'default_text_search_config', current_setting('default_text_search_config'),
+    'standard_conforming_strings', current_setting('standard_conforming_strings'),
+    'shared_preload_libraries', current_setting('shared_preload_libraries'),
+    'wal_level', current_setting('wal_level'),
+    'max_connections', current_setting('max_connections')
+  )
 )::text;
 """.strip()
 
@@ -259,7 +284,10 @@ def _validated_request(
     expected_canonical_snapshot_sha256: str,
     expected_active_source_count: int,
     release_version: str = "2.2.2",
+    required_extensions: Sequence[str] = (),
+    required_settings: Sequence[str] = (),
 ) -> tuple[dict[str, Any], Path, Path | None]:
+    runtime_requirements = _runtime_requirements(required_extensions, required_settings)
     image_match = IMMUTABLE_IMAGE_RE.fullmatch(image)
     if image_match is None:
         raise RestoreFailure("image_provenance_invalid")
@@ -402,6 +430,7 @@ def _validated_request(
             "stderr_sha256": hashlib.sha256(b"").hexdigest(),
         },
         "metadata": None,
+        "runtime_requirements": runtime_requirements,
         "verification": {
             "requested": bool(command),
             "command_argc": len(command),
@@ -424,6 +453,73 @@ def _validated_request(
     if actual != expected:
         raise RestoreFailure("dump_sha256_mismatch")
     return manifest, dump_path, evidence_path
+
+
+def _runtime_requirements(
+    extensions: Sequence[str], settings: Sequence[str],
+) -> dict[str, Any]:
+    required_extensions: dict[str, dict[str, str]] = {}
+    for specification in extensions:
+        name, separator, remainder = specification.partition("=")
+        version, schema_separator, schema = remainder.partition("@")
+        if (not separator or not schema_separator or not EXTENSION_NAME_RE.fullmatch(name)
+                or not EXTENSION_VERSION_RE.fullmatch(version)
+                or not DATABASE_RE.fullmatch(schema) or name in required_extensions):
+            raise RestoreFailure("required_extension_invalid")
+        required_extensions[name] = {"name": name, "version": version, "schema": schema}
+    required_settings: dict[str, str] = {}
+    for specification in settings:
+        name, separator, value = specification.partition("=")
+        if (not separator or name not in PORTABILITY_SETTINGS
+                or not SETTING_VALUE_RE.fullmatch(value) or (value and not value.isprintable())
+                or name in required_settings
+                or (not value and name != "shared_preload_libraries")):
+            raise RestoreFailure("required_setting_invalid")
+        required_settings[name] = value
+    return {
+        "status": "pending" if extensions or settings else "not_requested",
+        "requirements_origin": "caller_supplied_not_source_verified",
+        "extensions": list(required_extensions.values()),
+        "settings": required_settings,
+    }
+
+
+def _verify_runtime_requirements(manifest: dict[str, Any]) -> None:
+    requirements = manifest["runtime_requirements"]
+    if requirements["status"] == "not_requested":
+        return
+    requirements["status"] = "failed"
+    metadata = manifest["metadata"]
+    if requirements["extensions"]:
+        observed = metadata.get("extensions")
+        if not isinstance(observed, list):
+            raise RestoreFailure("portability_metadata_invalid")
+        by_name: dict[str, dict[str, Any]] = {}
+        for item in observed:
+            if (not isinstance(item, dict) or not isinstance(item.get("name"), str)
+                    or item["name"] in by_name
+                    or not isinstance(item.get("version"), str)
+                    or not isinstance(item.get("schema"), str)):
+                raise RestoreFailure("portability_metadata_invalid")
+            by_name[item["name"]] = item
+        for expected in requirements["extensions"]:
+            actual = by_name.get(expected["name"])
+            if actual is None:
+                raise RestoreFailure("required_extension_missing")
+            if any(actual.get(key) != expected[key] for key in ("version", "schema")):
+                raise RestoreFailure("required_extension_mismatch")
+    if requirements["settings"]:
+        observed = metadata.get("settings")
+        if not isinstance(observed, dict):
+            raise RestoreFailure("portability_metadata_invalid")
+        for name, expected in requirements["settings"].items():
+            if name not in observed:
+                raise RestoreFailure("required_setting_missing")
+            if not isinstance(observed[name], str):
+                raise RestoreFailure("portability_metadata_invalid")
+            if observed[name] != expected:
+                raise RestoreFailure("required_setting_mismatch")
+    requirements["status"] = "passed"
 
 
 def _validate_application_restore_evidence(
@@ -1051,7 +1147,40 @@ def _read_metadata(
         raise RestoreFailure("metadata_invalid") from exc
     if not isinstance(metadata, dict):
         raise RestoreFailure("metadata_invalid")
-    return metadata
+    result = {key: metadata[key] for key in (
+        "server_version", "server_version_num", "database", "role_count",
+        "schema_count", "table_count", "extension_count",
+    ) if key in metadata}
+    if "extensions" in metadata:
+        extensions = metadata["extensions"]
+        if not isinstance(extensions, list):
+            raise RestoreFailure("portability_metadata_invalid")
+        seen: set[str] = set()
+        for item in extensions:
+            if (not isinstance(item, dict)
+                    or not isinstance(item.get("name"), str)
+                    or not EXTENSION_NAME_RE.fullmatch(item["name"])
+                    or item["name"] in seen
+                    or not isinstance(item.get("version"), str)
+                    or not EXTENSION_VERSION_RE.fullmatch(item["version"])
+                    or not isinstance(item.get("schema"), str)
+                    or not DATABASE_RE.fullmatch(item["schema"])):
+                raise RestoreFailure("portability_metadata_invalid")
+            seen.add(item["name"])
+        result["extensions"] = [
+            {key: item[key] for key in ("name", "version", "schema") if key in item}
+            for item in extensions
+        ]
+    if "settings" in metadata:
+        settings = metadata["settings"]
+        if not isinstance(settings, dict):
+            raise RestoreFailure("portability_metadata_invalid")
+        if any(not isinstance(settings[key], str) or not SETTING_VALUE_RE.fullmatch(settings[key])
+               or (settings[key] and not settings[key].isprintable())
+               for key in PORTABILITY_SETTINGS if key in settings):
+            raise RestoreFailure("portability_metadata_invalid")
+        result["settings"] = {key: settings[key] for key in PORTABILITY_SETTINGS if key in settings}
+    return result
 
 
 def _verify(
@@ -1246,6 +1375,7 @@ def _execute(
             or manifest["metadata"]["server_version_num"] != 150008
         ):
             raise RestoreFailure("staging_postgres_version_mismatch")
+        _verify_runtime_requirements(manifest)
         command = list(verify_command)
         if command and command[0] == "--":
             command = command[1:]
@@ -1359,6 +1489,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--ensure-nologin-owner-role", action="append", default=[])
     parser.add_argument("--ensure-restore-schema", action="append", default=[])
+    parser.add_argument("--require-extension", action="append", default=[], metavar="NAME=VERSION@SCHEMA")
+    parser.add_argument("--require-setting", action="append", default=[], metavar="NAME=VALUE")
     parser.add_argument("--timeout-seconds", type=int, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument("--application-restore-evidence-out", type=Path)
     parser.add_argument("--verify-command", nargs=argparse.REMAINDER, default=[])
@@ -1454,6 +1586,8 @@ def main(
             ),
             expected_active_source_count=args.expected_active_source_count,
             release_version=args.release_version,
+            required_extensions=args.require_extension,
+            required_settings=args.require_setting,
         )
         if staging is not None:
             manifest["staging_binding"] = staging
