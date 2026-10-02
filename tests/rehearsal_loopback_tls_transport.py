@@ -1,4 +1,6 @@
-"""Actual loopback TLS transport only; no gateway, auth service, PG or worker proof.
+"""Explicit Linux loopback TLS rehearsal, outside default test_*.py discovery.
+
+Actual transport only; no gateway, auth service, PG or worker proof.
 
 Requires existing openssl and locked Python dependencies. Ephemeral fixture
 certificates are trusted by individual test clients only, never globally.
@@ -23,6 +25,11 @@ import pytest
 from scripts.phase9_synthetic_api_rehearsal import (
     stop_owned_process,
     verify_owned_process,
+)
+
+pytestmark = pytest.mark.skipif(
+    sys.platform != "linux",
+    reason="Linux-only resource/pass_fds fixture; no Windows TLS acceptance claimed",
 )
 
 ROOT = Path(__file__).resolve().parents[1]

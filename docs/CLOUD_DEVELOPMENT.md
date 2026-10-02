@@ -327,14 +327,16 @@ private schema/seed-ready marker does not establish ordinary GUI/login readiness
 
 ### Disposable Linux TLS transport fixture — 2026-10-02
 
-`tests/test_phase9_loopback_tls_transport.py` exercises the real Business API
+`tests/rehearsal_loopback_tls_transport.py` is explicitly invoked outside default
+`test_*.py` discovery and requires Linux. It exercises the real Business API
 over an owned IPv4 loopback Uvicorn listener with the existing locked Python
 dependencies and existing `openssl`. It creates a one-day `localhost` certificate
 in a private temporary directory, trusts it only in individual test clients,
 and removes the certificate/key after stopping and verifying the owned process
 and port. No global trust, proxy setting, browser exception or install is used.
-The fixture declares TLS1.2/1.3 and ECDHE/AES-GCM ciphers explicitly rather than
-relying on Uvicorn's default cipher selection. Tests cover verified health/version
+The fixture declares TLS1.2/1.3 and explicit TLS1.2 ECDHE/AES-GCM ciphers rather
+than relying on Uvicorn's default cipher selection; TLS1.3 uses OpenSSL's default
+suites. Tests cover verified health/version
 readback, wrong-host and untrusted identity rejection, plaintext rejection,
 missing/invalid bearer rejection and unknown-route rejection.
 
@@ -343,7 +345,7 @@ From a separate task checkout with the prepared venv, run:
 ```sh
 PYTHONDONTWRITEBYTECODE=1 /workspace/CostFlow-Recovery-venv/bin/python -B -m pytest -q \
   -p no:cacheprovider -o junit_family=legacy \
-  tests/test_phase9_loopback_tls_transport.py tests/test_phase9_synthetic_api_rehearsal.py \
+  tests/rehearsal_loopback_tls_transport.py tests/test_phase9_synthetic_api_rehearsal.py \
   --junitxml=<new-task-evidence-directory>/focused.xml
 ```
 
