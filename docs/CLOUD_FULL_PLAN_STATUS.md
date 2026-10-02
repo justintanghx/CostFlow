@@ -1,5 +1,61 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
+## Bootstrap repin and migration candidate — 2026-10-02
+
+Local-only branch `cloud/bootstrap-repin-candidate-20261002` starts from
+published `2c56322e67256647ccafb540c9e614921fdba4b3`, tree
+`cc3b9b1dcf2fbe2cf9c9df61159754c96d8e9130`. The actual published environment
+has not been edited: `/workspace/CostFlow-Recovery-task` still contains clean
+`a32b1b99c91da55323f38f2711ade2e0c3400616` on the foundation branch. Neither
+that directory nor base `/workspace/CostFlow` is the new prepared source.
+Python 3.13.7, both application hash locks, their manifest and `cloud_dev.py`
+are byte-identical across those checkpoints; no dependency refresh is needed.
+
+[Review settings](cloud_environment_installation_settings.candidate.json) pin
+the application source to the published 2c commit/tree, with a new directory
+`/workspace/CostFlow-Recovery-task-2c56322e`, an exact detached checkout, and
+existing `/workspace/CostFlow-Recovery-venv/bin/python`. The branch name is only
+a discovery hint; an advanced branch cannot change the selected commit. The
+candidate retains the existing approved Python provisioning step. Its JSON is
+an exact platform-neutral installation specification for owner review, not
+an applied environment configuration or a new environment.
+
+`scripts/cloud_environment_bootstrap.py` is a standalone installer/preflight
+candidate, plan by default. These new helper bytes are intentionally **not**
+present at the older pinned 2c commit. The later publisher must stage the exact
+SHA-256-bound reviewed helper at `/workspace/CostFlow-Recovery-bootstrap.py`
+outside the source checkout, using the approved installation delivery mechanism;
+do not fetch it from mutable base main or imply 2c contains it. The settings
+specify the existing bootstrap interpreter and exact installation/pre-task argv.
+No credential value, token argument, DSN or secret file is part of either file.
+
+Preparation clones only the fixed repository, selects the immutable commit and
+checks its exact tree, clean root, all dependency inputs/hash locks and required
+published helpers. Existing directories are verified rather than reset,
+deleted or overwritten; failures retain partial state with sanitized stage/code.
+The application venv must have Python 3.13.7, its exact prefix, all active locked
+distribution versions, successful pip check and neither optional Tencent SDK
+distribution. Existing compatible dependencies are reused. Only explicit
+`--allow-locked-install` permits the unchanged hash-locked `cloud_dev.py setup`
+on a missing venv; no repair of an incompatible existing venv is permitted.
+The optional SDK remains a separately approved venv and lock, never an
+application bootstrap dependency.
+
+After later owner-approved environment publication, start a fresh task at the
+new workspace directory and run the settings' pre-task `verify` command before
+edits. It requires actual cwd equal to the pinned checkout as well as its exact
+source identity, so pointing at the latest directory from an old a32b/base-main
+cwd cannot yield a task-start pass. Record that source receipt before creating
+new task work. Preserve old running tasks/directories; do not migrate them in
+place. The helper's default plan and verification do not clone/install or
+publish settings. Installation authority is separate from this code candidate.
+
+Initial focused checks: **40 passed, 1 Windows DPAPI skipped**, plus Ruff and
+plan mode. Independent review and fresh local cached-dependency validation are
+pending at this checkpoint. No environment settings, credentials, server,
+production data, CI, push, resource, dependency installation or operational
+acceptance is part of the current local preparation.
+
 ## Reviewed Tencent tools consolidation — 2026-10-02
 
 Local branch `cloud/tencent-tools-integration-20261002` starts from clean
