@@ -1,17 +1,24 @@
-# Source PostgreSQL with official native auth: inactive Linux milestone
+# Source PostgreSQL with official native auth: passed Linux milestone
 
 The separate `scripts/native_auth_source_postgres.py` backend integrates the
 published lifecycle API from
 [`2b9ede77`](https://github.com/justintanghx/CostFlow/commit/2b9ede77c76ed8c859c45eb28535525fcdf16c69).
 Its provisioner and preserved historical qualification archive are unchanged.
-This milestone has offline contracts and independent code review only. The API
-refactor and combined provider/session path await their first clean Linux run;
-the old PG-only and native-Docker receipts do not qualify this source backend.
+[Run37054229004](https://github.com/justintanghx/CostFlow/actions/runs/37054229004)
+passed on its sole attempt at clean implementation1df303c5, tree1f13d825, with
+actual source-built PG15.8 and official native GoTrue/PostgREST artifacts. Exact
+runtime receipts and run/activation identities are preserved in the
+[dated archive](../qualification/archive/2026-10-02-native-source-auth/README.md).
+Combined runtime196.56 seconds includes all real checks and complete cleanup;
+job276 seconds, run281 seconds. Later receipt/documentation publication does not
+claim execution at a new source commit. The old PG-only/native-Docker receipts
+retain their own narrower runtime identities.
 Final focused offline validation passed172 tests across the source adapter,
 native extractor/integration, owner lifecycle and retained real-auth contracts;
 maintained Ruff and diff checks passed. Independent read-only review found no
 remaining material static blockers after the deadline and signal fixes. Those
-checks did not acquire artifacts, build PG, start providers or activate CI.
+offline checks did not acquire artifacts, build PG, start providers or activate
+CI; the separately authorized clean runner subsequently performed the real run.
 
 The prepared `/workspace/CostFlow-Recovery-task-e7a82530` checkout and existing
 venv remain separate. No old Docker cache, extracted binaries, task state or
@@ -92,27 +99,32 @@ they cannot become a pass. The component PG receipt continues to state that auth
 integration and image/production parity are unqualified. The combined result
 alone can qualify this bounded native source-PG protocol profile.
 
-## Activation handoff
+## Consumed activation — do not repeat
 
-`.github/workflows/native-source-auth.yml` has a literal false gate and no
+The published preparation `.github/workflows/native-source-auth.yml` retains a
+literal false gate and no
 schedule, dispatch, PR or matrix. It triggers only on creation of the previously
 unused `cloud/native-source-auth-qualify-20261002` branch with a change to its own
-YAML, all-zero before SHA, exact repository identity, and attempt1. Development
-publication does not match. Do not rerun the historical PG-only job.
+YAML, all-zero before SHA, exact repository identity, and attempt1. The branch
+now exists at activation84cb31c0 and its sole run passed. Development/receipt
+publication does not match. Do not rerun this activation or the historical PG-only job.
 
-After final offline review, publish the immutable implementation commit/tree
+The completed activation procedure was: after final offline review, publish the immutable implementation commit/tree
 and an inactive preparation commit that pins checkout to that implementation.
-The parent alone checks those pins, absence of the activation branch/prior run,
+The parent checked those pins, absence of the activation branch/prior run,
 and a fresh account GitHubFree/$0 Actions Stop usage snapshot. Budget guards
 require observation within one hour, at least60 included minutes and2MiB storage
 headroom, and maximum incremental spending0. Historical billing values do not
-fill those guards. The parent can then produce and read back the exact activation
+fill those guards. The authorized writer then produced and read back the exact activation
 commit/tree with only this YAML enabled and fresh budget fields populated,
-before a single branch-creation push. That activation identity cannot be frozen
-until the fresh snapshot exists. Do not create/delete/recreate branches to retry.
+before one direct branch creation through the existing connected GitHub app,
+after unavailable Gittransport credentials blocked the unpublished local draft.
+The final commit was not first referenced on a preparation branch. Do not
+create/delete/recreate branches or republish identical commits to retry.
 
-For an authorized clean runner with frozen source and canonical venv, the single
-entry is:
+For a future separately authorized clean runner with frozen source and canonical
+venv, the reusable entry is below. The consumed activation ref and its budget
+snapshot are historical evidence, not fresh authorization:
 
 ```sh
 python -B scripts/native_auth_source_postgres.py \
