@@ -211,8 +211,9 @@ certificate import, new key, private-key export or trust fallback is implemented
 If the retained self-signed chain is untrusted on the stock runner, acceptance
 stays blocked. `cloud_windows_signature.py` reports cache-only WinVerifyTrust
 separately from process-local CMS signature, pinned publisher, self-signature
-and custom X509 chain checks. Those checks use memory only and do not import a
-certificate. CMS/chain verification alone does not bind the PE image digest:
+and custom X509 chain checks. Certificate objects stay process-local; public
+CMS stdin uses transient regular files and no certificate is imported.
+CMS/chain verification alone does not bind the PE image digest:
 that diagnostic explicitly reports `pe_image_binding=unsupported-not-verified`
 and `qualified=false`, without replacing native Authenticode, online revocation
 or timestamp policy. No custom result upgrades system trust or permits an app
@@ -597,3 +598,65 @@ Full Setup additionally requires explicit future authorization for the shipping
 bootstrap's certificate, ACL and process-stop effects on the disposable host.
 No resource was provisioned, certificate installed, access changed, workflow
 run, host inventory/TAT invoked, restore executed or artifact published here.
+
+### Separate historical Windows infrastructure diagnostic
+
+`scripts/cloud_windows_historical_diagnostic.py` and its disabled workflow use only
+the immutable ordinary 2.4.6 Velopack Setup and full package. The source of the
+diagnostic harness is pinned independently from published product source
+`095e488d85ac9c5540d8383992054922af42d2c0`. A small byte-bound public inspection
+proof supplies the real Setup/image/updater hashes, positive PE/CMS/timestamp
+checks and the public CA DER pinned by SHA-256
+`5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9`.
+
+This separate diagnostic reports public issuer signatures and native OS trust
+independently. It preserves the existing release acceptance requirement for native
+`Valid`; it never marks a current candidate, 2.4.5 baseline, upgrade or production
+release qualified. One Windows 2025 attempt, at most 45 minutes, performs one
+ordinary Setup installation, two distinct cold native launches with read-only UIA
+username discovery, and real same-user DPAPI persistence in separate Python
+processes using a task-owned synthetic profile. Installer auto-launch is observed
+separately. The local 2.4.6 feed is an explicitly new synthetic fixture.
+The package manifest must declare no runtime prerequisites before Setup runs;
+no prerequisite download or installation is permitted.
+
+Any security process/dialog, inaccessible or non-Default desktop, unknown window,
+ambiguous control, source/byte drift or timeout stops the diagnostic. There is no
+certificate import, FullSetup execution, unblocking, elevation, warning dismissal,
+policy change, authentication, or external application feed. Acquired binaries
+are used in place without stripping existing ADS/MOTW; this hosted API acquisition
+path does not qualify consumer SmartScreen behavior. Receipts are capped at 1 MiB,
+uploaded alone without compression and retained for one day. Exact source,
+manifest/proof and parent review are required before activating the literal-false
+workflow. Only this separate historical lane uses the public ZIP fixture under
+`tests/fixtures/cloud_windows_historical_246/inputs.zip`: its independent commit,
+tree, Git blob and SHA-256 are pinned, and its four JSON members are hash-checked
+before extraction outside both checkouts. Runtime source and full fixture
+checkouts are siblings. Freeze implementation first, then regenerate only the
+source-bound freeze/acquisition inputs in a separate fixture commit; canonical
+evidence and public-proof bytes remain unchanged. This saves an input-upload
+Actions run. Original unified release artifact/run-ID requirements are unchanged.
+
+Source and fixture Git reads close stdin, forbid credential prompts and missing-
+object fetches, and fail after 30 seconds. Sanitized phase names go to stderr;
+machine-readable stdout stays unchanged. Fixture binding has a two-minute step
+limit. Its full checkout avoids the checkout action's implicit `blob:none` sparse
+clone after temporary credentials have been removed. Missing objects or dirty
+state fail closed; no fixture or source identity assertion is relaxed.
+
+The next prepared historical lane uses `--provenance-only`: it verifies the
+package, image, updater, Setup and embedded package without launching packaged
+code, creating a loopback feed, or reading/seeding DPAPI or a device profile.
+Its applied step is limited to three minutes; the full historical CLI mode
+remains separate. Receipts/logs identify fixed per-role/subcheck codes, bounded
+PE structure lengths, and sanitized PowerShell availability/exit/timeout/phase
+metadata. Raw exception text, child output and certificate bodies are omitted.
+The PE parser accepts only one exact DER envelope plus the zero bytes required
+for eight-byte WIN_CERTIFICATE alignment, whether dwLength excludes or includes
+that padding; nonzero suffixes, partial padding and extra quadwords fail closed.
+See Microsoft's [PE attribute certificate format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-attribute-certificate-table-image-only).
+CMS input uses transient regular files; no trust store is changed. CMS subprocess
+waits are limited to 30 seconds. Native WinVerifyTrust has no internal timeout;
+the enclosing step deadline may leave only the last-started log on cancellation.
+Every qualification flag stays false in this read-only mode. No further Actions
+trigger is authorized by the prepared workflow or by prior execution receipts.

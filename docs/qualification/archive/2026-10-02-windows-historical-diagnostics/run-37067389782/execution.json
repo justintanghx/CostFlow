@@ -1,0 +1,60 @@
+{
+  "schema": "costflow.historical_full_milestone_execution.v1",
+  "activation": "ccc4beaafba9c689d0be75cc258193dfbb254ce4",
+  "activation_tree": "2dc3ae41b1f47c47357afade744967c8fc33271d",
+  "parent": "7e2ac4f36b8b3aa895cf3f7f12708cacebf929f3",
+  "source": {
+    "commit": "b1d9106b985945284ecc0fa3508bb72cfe50577a",
+    "tree": "36ee70df5b21cf5ee8eef1cb30fbc621ab552734"
+  },
+  "fixture": {
+    "commit": "8cb9e6b70c41b23a38776175043739aefcb2f488",
+    "tree": "f1abe2beffb06fe0d582976c795b10de5260dd74"
+  },
+  "run": {
+    "id": 37067389782,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37067389782",
+    "created_at": "2026-10-02T21:31:56Z",
+    "status": "in_progress",
+    "conclusion": null,
+    "attempt": 1,
+    "event": "push"
+  },
+  "one_matching_run": 1,
+  "one_direct_nonforced_existing_ref_transition": true,
+  "no_prepublication_candidate_branch": true,
+  "job_cap_minutes": 18,
+  "full_step_cap_minutes": 12,
+  "fixture_binding_cap_minutes": 2,
+  "artifact_retention_days": 1,
+  "mode": "historical-infrastructure",
+  "production_login_allowed": false,
+  "FullSetup_or_CA_import_allowed": false,
+  "OS_security_bypass_allowed": false,
+  "ordinary_setup_and_synthetic_profile_execution_authorized": true,
+  "current_candidate_qualified": false,
+  "release_qualified": false,
+  "terminal": {
+    "status": "completed",
+    "conclusion": "failure",
+    "updated_at": "2026-10-02T21:34:55Z",
+    "job_id": 111038500702,
+    "started_at": "2026-10-02T21:32:00Z",
+    "completed_at": "2026-10-02T21:34:54Z",
+    "job_elapsed_seconds": 174,
+    "artifact_id": 11253206894,
+    "artifact_expires_at": "2026-10-03T21:34:45Z",
+    "receipt_sha256": "02fb4b8347239b3bccb2aa43f39f0b2f65f01373b4f4156a727f1e0b07954486",
+    "artifact_sha256": "7979197aa097f3bcbeef30d3c82d85421891042e5825fcdec8afffb855afd867",
+    "provenance_completed_checks": 55,
+    "failure_step": "dpapi_cold_persistence",
+    "failure_type": "CalledProcessError",
+    "seed_or_reader_failure": "unknown; tuple assignment retained neither until both succeeded",
+    "dpapi_completion_proved": false,
+    "setup_execution_reached": false,
+    "uia_execution_reached": false,
+    "native_trust_evaluated": true,
+    "native_trust_status": "0x800b010a",
+    "OS_security_prompt_observed": false
+  }
+}

@@ -272,7 +272,7 @@ runtime was rerun by this integration.
 Fresh-cluster reconstruction is feasible in this synthetic scope without
 production credentials or additional external privileges. The separate
 `cloud/synthetic-fresh-cluster-20261002` source implements the explicit opt-in path,
-but is **not runtime accepted** until a frozen cached-executor run passes.
+but is **not runtime accepted** until a separately authorized frozen run passes.
 Same-cluster restoration does not reconstruct
 cluster-global roles; PostgreSQL documents that those are separate from a database
 dump ([PG15 globals reference](https://www.postgresql.org/docs/15/app-pg-dumpall.html)).
@@ -294,8 +294,9 @@ changes namespace/daemon settings to make a run possible.
 The single300second overall bound reserves120seconds for cleanup and permits at
 most180seconds of work; an earlier caller alarm shortens those bounds and is
 restored with elapsed time deducted. Fresh-mode Docker commands are capped at
-10seconds during work and2seconds during cleanup. No new CI, pull or paid resource
-is used. A real executor resource readback is still required.
+10seconds during work and2seconds during cleanup. The source implementation
+does not acquire images or activate CI. A real executor resource readback is
+required before owner mutation.
 
 1. Quiesce source writers, retain the active session, capture the private snapshot
    and hash-bound database dump, and read-only capture its PG system identifier.
@@ -338,7 +339,7 @@ explicit full-run option and manifest approval). Default auth/native/same-cluste
 profiles and migration guards remain unchanged. Focused regressions
 reject unknown/escalated roles/settings, absent login grants, same cluster identity,
 nonempty targets, changed dumps/snapshots and cleanup uncertainty. A final frozen
-cached-executor run must execute every assertion before claiming this synthetic
+run on an eligible executor must execute every assertion before claiming this synthetic
 fresh-cluster gate. Missing any required fresh proof or cleanup blocks success and
 both acceptance flags. No runtime or future task is activated by publication.
 
@@ -372,6 +373,23 @@ inactive workflow equality passed. The two existing JUnit record-property warnin
 remain visible. Binary transfer uses real private POSIX children in fixtures;
 database/provider operations use doubles. No actual fresh-cluster/provider/CI
 runtime was executed here, and no product/release/full-stack gate is renewed.
+
+The parent-reported saved-executor preflight on frozen
+`c673737c57de5dd564c8a9b3678f38bcd1e7250b` blocked before runtime with
+`fresh_cluster:hidden_memory_ancestors`. Membership `0::/` and mount root `/..`
+exposed a private cgroup view; visible memory16GiB/8.15GiB used, host available
+16.61GiB, temporary disk8.70GiB and FD16384/5 did not establish hidden ancestor
+headroom. No containers were created or restore attempted. This is a resource
+preflight block, not an observed restore failure. Namespace/security settings and
+the fail-closed memory guard are preserved.
+
+A standard GitHub Ubuntu24.04 VM with a complete initial cgroup-v2 view is a
+possible alternative. A later proposal may normally pull only the four exact
+qualified official digests, stop on429 or any acquisition failure, run the same
+fresh-cluster assertions and strict cleanup, and retain only a small one-day text
+receipt. No activation is included; immutable source/manifest/action pins and a
+fresh GitHubFree included-resource/account-wide $0 Stop usage check are required.
+No Windows retry or guard relaxation is proposed.
 
 Production roles, secrets, tablespaces, extensions, configuration, backup origin/
 coverage, target/server identity and formal BUSINESS/rollback evidence are unknown

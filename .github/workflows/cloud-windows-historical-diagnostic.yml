@@ -1,0 +1,94 @@
+name: Disabled historical Windows infrastructure diagnostic
+on:
+  push:
+    branches: [cloud/windows-historical-activation-20261002]
+    paths: [.github/workflows/cloud-windows-historical-diagnostic.yml]
+permissions:
+  contents: read
+jobs:
+  historical:
+    if: >-
+      false && github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.ref == 'refs/heads/cloud/windows-historical-activation-20261002' &&
+      github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: source
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PIP_NO_CACHE_DIR: '1'
+      FROZEN_SOURCE_SHA: ''
+      FROZEN_SOURCE_TREE: ''
+      FROZEN_MANIFEST_SHA256: ''
+      FROZEN_ACQUISITION_SHA256: ''
+      FROZEN_FIXTURE_SHA: ''
+      FROZEN_FIXTURE_TREE: ''
+      FROZEN_FIXTURE_BLOB: ''
+      FROZEN_FIXTURE_SHA256: ''
+    steps:
+      - name: Reject missing immutable inputs
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        run: |
+          foreach ($value in @($env:FROZEN_SOURCE_SHA, $env:FROZEN_SOURCE_TREE, $env:FROZEN_FIXTURE_SHA, $env:FROZEN_FIXTURE_TREE, $env:FROZEN_FIXTURE_BLOB)) {
+            if ($value -cnotmatch '^[0-9a-f]{40}$') { throw 'Frozen harness source required' }
+          }
+          foreach ($value in @($env:FROZEN_MANIFEST_SHA256, $env:FROZEN_ACQUISITION_SHA256, $env:FROZEN_FIXTURE_SHA256)) {
+            if ($value -cnotmatch '^[0-9a-f]{64}$') { throw 'Frozen manifest required' }
+          }
+          if ($env:GITHUB_RUN_ATTEMPT -ne '1') { throw 'One attempt only' }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_SOURCE_SHA }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version-file: source/.python-version
+      - name: Verify harness source before downloads
+        run: |
+          python scripts/cloud_dev.py verify-source --expected-commit "$env:FROZEN_SOURCE_SHA" --expected-tree "$env:FROZEN_SOURCE_TREE" --attempt "$env:GITHUB_RUN_ATTEMPT"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_FIXTURE_SHA }}
+          path: public-fixture
+          persist-credentials: false
+      - name: Bind repository fixture before extracting public inputs
+        timeout-minutes: 2
+        run: |
+          python scripts/cloud_windows_historical_diagnostic.py --repository-fixture "$env:GITHUB_WORKSPACE/public-fixture" --fixture-commit "$env:FROZEN_FIXTURE_SHA" --fixture-tree "$env:FROZEN_FIXTURE_TREE" --fixture-blob "$env:FROZEN_FIXTURE_BLOB" --fixture-sha256 "$env:FROZEN_FIXTURE_SHA256" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --acquisition-sha256 "$env:FROZEN_ACQUISITION_SHA256" --source-commit "$env:FROZEN_SOURCE_SHA" --source-tree "$env:FROZEN_SOURCE_TREE" --output "$env:RUNNER_TEMP/costflow-historical-input"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Acquire only the two immutable historical release assets
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/cloud_release_assets.py --manifest "$env:RUNNER_TEMP/costflow-historical-input/acquisition.json" --manifest-sha256 "$env:FROZEN_ACQUISITION_SHA256" --output "$env:RUNNER_TEMP/costflow-historical-assets" --apply
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Locked setup
+        run: |
+          python scripts/cloud_dev.py setup --venv "$env:RUNNER_TEMP/costflow-historical-venv"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Validate separate historical freeze and public proof
+        run: |
+          & "$env:RUNNER_TEMP/costflow-historical-venv/Scripts/python.exe" scripts/cloud_windows_historical_diagnostic.py --freeze "$env:RUNNER_TEMP/costflow-historical-input/freeze.json" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --acquired "$env:RUNNER_TEMP/costflow-historical-assets"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Read-only historical public provenance diagnostic
+        timeout-minutes: 3
+        run: |
+          & "$env:RUNNER_TEMP/costflow-historical-venv/Scripts/python.exe" scripts/cloud_windows_historical_diagnostic.py --freeze "$env:RUNNER_TEMP/costflow-historical-input/freeze.json" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --acquired "$env:RUNNER_TEMP/costflow-historical-assets" --output "$env:RUNNER_TEMP/costflow-historical-diagnostic" --apply --provenance-only --confirm 'RUN ONE HISTORICAL COSTFLOW WINDOWS INFRASTRUCTURE DIAGNOSTIC'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: historical-windows-diagnostic-${{ github.run_id }}-attempt1
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: ${{ runner.temp }}/costflow-historical-diagnostic/evidence/receipt.json

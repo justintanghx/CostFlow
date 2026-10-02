@@ -1,0 +1,90 @@
+{
+  "schema": "costflow.historical_provenance_ten_minute_execution.v1",
+  "activation": "7e2ac4f36b8b3aa895cf3f7f12708cacebf929f3",
+  "activation_tree": "cd63f400b11080e47f6b3085e09b6954d7c114db",
+  "parent": "9eef12e6683e7683b1542438d8dd820eb0240b94",
+  "source": {
+    "commit": "b1d9106b985945284ecc0fa3508bb72cfe50577a",
+    "tree": "36ee70df5b21cf5ee8eef1cb30fbc621ab552734"
+  },
+  "fixture": {
+    "commit": "8cb9e6b70c41b23a38776175043739aefcb2f488",
+    "tree": "f1abe2beffb06fe0d582976c795b10de5260dd74"
+  },
+  "run": {
+    "id": 37065769567,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37065769567",
+    "created_at": "2026-10-02T21:15:46Z",
+    "status": "completed",
+    "conclusion": "success",
+    "attempt": 1,
+    "event": "push",
+    "updated_at": "2026-10-02T21:18:51Z"
+  },
+  "one_matching_run": 1,
+  "one_direct_nonforced_existing_ref_transition": true,
+  "no_prepublication_candidate_branch": true,
+  "job_cap_minutes": 10,
+  "provenance_step_cap_minutes": 3,
+  "fixture_binding_cap_minutes": 2,
+  "artifact_retention_days": 1,
+  "mode": "public-provenance-only",
+  "packaged_execution_allowed": false,
+  "profile_execution_allowed": false,
+  "automatic_approval_denied": false,
+  "release_qualified": false,
+  "initial_run_observation": {
+    "id": 37065769567,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37065769567",
+    "created_at": "2026-10-02T21:15:46Z",
+    "status": "in_progress",
+    "conclusion": null,
+    "attempt": 1,
+    "event": "push"
+  },
+  "job": {
+    "id": 111033062163,
+    "started_at": "2026-10-02T21:15:48Z",
+    "completed_at": "2026-10-02T21:18:51Z",
+    "elapsed_seconds": 183
+  },
+  "provenance_step": {
+    "started_at": "2026-10-02T21:18:26Z",
+    "completed_at": "2026-10-02T21:18:40Z",
+    "elapsed_seconds": 14,
+    "checks_completed": 55
+  },
+  "receipt": {
+    "bytes": 7773,
+    "sha256": "f09ada4baa3ad4c02fa311dd02ecf7c0d1edc4ae09dc8728ccc3ffd1fd53c9f6"
+  },
+  "artifact": {
+    "id": 11251934251,
+    "bytes": 7911,
+    "sha256": "0ac5de1f1e820baf256cba43092148342b99f5514ad577f934e7d53f3631db34",
+    "expires_at": "2026-10-03T21:18:41Z"
+  },
+  "actual_Windows_SignedCms_verified_roles": [
+    "image",
+    "updater",
+    "setup"
+  ],
+  "actual_native_trust": {
+    "roles": [
+      "image",
+      "updater",
+      "setup"
+    ],
+    "trusted": false,
+    "status": "0x800b010a",
+    "state_closed": true,
+    "policy": "cache-only-no-revocation",
+    "acceptance_gate": "not-evaluated"
+  },
+  "profile_accessed": false,
+  "packaged_code_executed": false,
+  "trust_store_changed": false,
+  "private_key_used": false,
+  "all_release_qualifications": false,
+  "further_run_authorized": false
+}

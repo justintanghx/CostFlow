@@ -18,9 +18,9 @@ It does not complete the full cloud qualification or a release.
 | Cache-independent Linux native auth/session chain | **Passed.** Ten PG checks, six provider/Admin/PostgREST/SQL component checks, all 15 shipping session checks, 69 auth migrations and six least-privilege roles. Five native services, the PG supervisor/foreground/group/detached workers, loopback listeners and owned PG/artifact roots were positively cleaned up. |
 | Exact Docker/Kong/Supabase stack | **Passed bounded synthetic four-container auth/session gate.** Frozen `ca10994e` ran all 15 real provider and shipping API/session checks in 9.652 seconds, exit0. Malformed bearer returned provider403/`bad_jwt` and shipping API401/`invalid_token`, with no identity/token and independent session absence before/after. Four owned processes, four containers, four loopback listeners, the internal network and private files were positively absent after cleanup. [Passing receipts](rehearsal/container-auth-qualified-20261002/README.md) and the [earlier failed full run plus passing compatibility probe](rehearsal/container-auth-20261002/README.md) retain distinct source bindings. This does not qualify the production ten-container stack, Supavisor, production permissions, TLS edge, performance or Windows release. |
 | Synthetic database restore and native API loopback TLS | **Passed on the existing owned PG cluster.** Frozen `aaee1dc` passed all15 session checks in13.989seconds, exit0. Its443,147-byte private custom dump restored143 auth/public tables,160 rows and74 migration ledger entries with strict logical schema, data, ownership/ACL/RLS, policies/functions/sequences, database/default settings and existing roles matching. Real provider/REST/SQL and shipping Business/Admin readback passed TLS1.2/1.3 plus certificate/plaintext/bearer rejection; final SQL proved restored-session revocation while the retained source stayed active. Six PIDs/listeners, four containers, one network and private files were absent after cleanup. [Failed and passed originals plus hash index](rehearsal/synthetic-restore-tls-20261002/README.md) remain distinct. Fresh-cluster/global-role reconstruction and production restore remain unqualified. |
-| Fresh synthetic PG cluster reconstruction | **Implemented, pending frozen runtime qualification.** Separate owned source/target clusters, typed known globals and builtin database security, empty target, three-way bounded private dump integrity, full logical/data/role equality, retained provider/API/TLS/session proofs and independent cleanup. [Explicit flag, manifest and resource/deadline bounds](rehearsal/REAL_AUTH_REHEARSAL.md#fresh-synthetic-cluster-reconstruction). This source preparation does not qualify a new physical server or production globals/backup. |
+| Fresh synthetic PG cluster reconstruction | **Implemented; saved-executor resource preflight blocked before runtime.** Frozen `c673737c` rejected hidden memory ancestors; no containers were created and no restore was attempted. Separate owned source/target clusters, typed known globals and builtin database security, empty target, three-way bounded private dump integrity, full logical/data/role equality, retained provider/API/TLS/session proofs and independent cleanup. [Explicit flag, manifest and resource/deadline bounds](rehearsal/REAL_AUTH_REHEARSAL.md#fresh-synthetic-cluster-reconstruction). This source preparation does not qualify a new physical server or production globals/backup. |
 | Production backup and isolated application restore | **Unqualified.** Earlier tiny synthetic API/worker, dump/restore and 086 rehearsals retain their own evidence. Actual backup provenance/coverage, approved isolated target, current expected BUSINESS manifest and executed application/rollback readback remain required by the existing restore gate. The production server rebuild definition remains inert and reference-only. |
-| Current signed Windows candidate and release | **Unqualified.** Prior Windows preparation, historical signed bytes and scoped hosted checks are preserved. They do not prove current-candidate signing, licensed interactive GUI/UAC, installation/upgrade/cancel/rollback or current signed release acceptance. Linux checks cannot qualify those Windows terminals. |
+| Current signed Windows candidate and release | **Current release unqualified.** Historical run37075156076 completed55 provenance checks, native SignedCms and synthetic DPAPI seed/read. Native OS trust was false (`0x800b010a`); the retained SmartScreen process guard then blocked before Loopback/Setup/product UI. Visible prompt state is unknown. [Original45-record evidence](qualification/archive/2026-10-02-windows-historical-diagnostics/INDEX.json) preserves those narrower passes without qualifying current signing, interactive GUI/UAC, installation or upgrades. |
 
 The [synthetic restore and native API TLS continuation](rehearsal/REAL_AUTH_REHEARSAL.md#optional-synthetic-restore-and-native-api-tls-continuation)
 is now runtime accepted on frozen
@@ -39,9 +39,18 @@ A separate owned target stack reuses the same exact images, reconstructs only
 known synthetic roles/memberships/settings and existing per-run passwords, restore
 the private database dump, prove a different PG system identifier, and repeat
 provider/API/TLS/session readback. The separate task source is implemented, with
-focused checks; no fresh-cluster runtime has run or been accepted here. No new CI/pull, production
-credential, security permission, paid resource or performance work is required
-by that synthetic design. Unknown globals fail closed. Production backup
+focused checks. Its saved-executor preflight on frozen
+`c673737c57de5dd564c8a9b3678f38bcd1e7250b` blocked with
+`fresh_cluster:hidden_memory_ancestors`: membership `0::/` and mount root `/..`
+expose a private cgroup view. The parent reported a visible16GiB limit with
+8.15GiB used, host available16.61GiB, temporary disk8.70GiB and FD soft limit16384
+with5 open, but hidden ancestor capacity remained unverifiable. No containers
+were created, no restore was attempted, and the guard remains unchanged.
+A standard Ubuntu24.04 hosted VM with a complete initial cgroup-v2 hierarchy may
+support a later bounded qualification using normal pulls of the exact official
+image digests. That remains an inactive proposal pending frozen pins and a fresh
+account-wide $0 Stop usage/headroom check; no CI or image pull is activated here.
+Unknown globals fail closed. Production backup
 provenance, actual fresh-server recovery, formal BUSINESS restore/rollback,
 persistent TLS/full-stack and current Windows release remain open.
 
@@ -73,10 +82,14 @@ index references those bytes by relative paths. The reviewed recovery implementa
 [`aaee1dc22fb5d2e54a3e0d96ac00e22587470b0c`](https://github.com/justintanghx/CostFlow/commit/aaee1dc22fb5d2e54a3e0d96ac00e22587470b0c)
 and immutable [recovery archive `d8ab1bb7`](https://github.com/justintanghx/CostFlow/commit/d8ab1bb765b9b2af96bff4cae388acc61f174502)
 are integrated as well on frozen `9ff1474ade1dc634ed23cdfdc5b63c90568cac46`.
-Its container/recovery runtime code matched executed `aaee1dc`; the separate
-`cloud/synthetic-fresh-cluster-20261002` task source adds the explicit fresh-cluster
-path while preserving default and same-cluster behavior. All receipt JSON/index
-bytes remain unchanged. Earlier Windows, production-reference, restore, TLS
+Its container/recovery runtime code matched executed `aaee1dc`. This normal
+merge integrates fresh source `c673737c` (tree
+`dc1ec4788ffb88bc8611b642dcc685d36f09e1b3`) and ordinary Windows candidate
+`bf40407d4289af2966c842725a19adfee19d35a8` (tree
+`7d7ae120764f0fdd2ffbf106e52232b3c9e26bdb`), preserving both immutable
+ancestries and both status sections. The fresh path preserves default and
+same-cluster behavior. All135 historical/container/recovery/Windows archive
+SHA256 and byte-count bindings remain unchanged. Earlier Windows, production-reference, restore, TLS
 and business work remains in ancestry. Enabled activation commits stay on their
 dedicated refs; both PG workflows retain literal false guards and empty
 activation/budget pins in integration. Publishing these branches cannot activate
@@ -146,7 +159,10 @@ native/container/recovery/restore/migration/Windows contracts and explicit TLS
 fixtures. The separate fresh-cluster task source passed **768 focused tests in
 18.89seconds**, with Ruff, syntax, unchanged qualified-core function/ownership
 contracts and all90 historical/container/recovery archive hash bindings. The two
-existing JUnit record-property warnings remain visible. These offline checks do not build
+existing JUnit record-property warnings remain visible. The final combined fresh/Windows
+normal-merge source passed **1197 focused tests in25.04seconds**, with no failures
+or skips, the same two JUnit warnings, Ruff and all135 archive bindings verified.
+These offline checks do not build
 PG, acquire artifacts or qualify a runtime. No `costflow/` product code changed, so generated product
 documentation and the retained full product/release gate are not renewed here.
 
@@ -179,6 +195,55 @@ for the remaining gates rather than relabeling Linux evidence.
 The dated sections below preserve earlier checkpoints and their original scope.
 Their historical runtime-availability or pending-run statements do not override
 the current evidence above.
+
+## Historical Windows harness integration — 2026-10-02
+
+The ordinary Windows candidate retains the reviewed bounded Git preflight,
+strict PE/CMS zero-padding parser, exact Python 3.13.7 venv-launcher ownership
+checks, and bounded phase/error diagnostics. It descends from reviewed Windows
+line `4cd9f7d3` and prepared baseline `b88a915b`; activation-only commits are
+excluded. Both Windows acceptance workflows remain disabled with empty frozen
+inputs. The source changes prepare a useful test harness; they do not qualify
+the current product candidate or grant a new Windows execution.
+
+Actual historical run [37075156076](https://github.com/justintanghx/CostFlow/actions/runs/37075156076)
+executed source `3f42af32047dfbf724c103d889d7ff67a3505921`, tree
+`b22cc1f697a5216127ee104da62a265970294a9f`. All **55 provenance checks completed**:
+public certificate cryptography and native `SignedCms.CheckSignature(true)`
+verified the historical 2.4.6 image, Setup and updater CMS signatures. PE-image
+and timestamp binding still use the retained external byte-bound proof;
+revocation was not checked. Native cache-only OS trust returned **false,
+`0x800b010a`**, for all three files, and trust acceptance was not evaluated.
+No trust store was changed, and no private key was used.
+
+The same run genuinely passed synthetic **native DPAPI seed/read** in distinct
+owned Windows processes, with matching canonical cache hashes, preserved
+settings, SQLite integrity and one verified venv launcher hop each. It then
+failed `desktop_preparation.guard.security` because `smartscreen_count` was 1.
+The caller was in session 2 / WinSta0 / Default; no process-to-window evidence
+establishes a visible SmartScreen warning or a false positive. **Loopback,
+Setup and product UI were never executed.** The existing process guard and OS
+protections remain unchanged. Release, BUSINESS, current-candidate, upgrade,
+exact 2.4.5 baseline and consumer SmartScreen qualification all remain false.
+
+The [45-record archive](qualification/archive/2026-10-02-windows-historical-diagnostics/INDEX.json)
+preserves cancellation metadata, failed/successful partial receipts, original
+artifact bytes and repair evidence from seven actual runs. Earlier failures retain
+their original unknown causes; the latest SmartScreen process observation is
+not attributed to them. The metadata-observer proposal remains unimplemented
+and unexecuted; no additional CI run is planned for it. The latest executable
+harness previously passed **358 focused synthetic tests**; final ordinary branch
+verification passed [**375**](qualification/windows-harness-integration-20261002.xml),
+including 17 bounded Git preflight cases, with
+zero failures, errors or skips; Ruff and diff checks passed. These Linux tests
+do not add native installation, UI, trust or upgrade coverage.
+
+Installation and upgrade acceptance remain blocked pending an identified,
+legitimately eligible Windows environment with appropriate trust inputs,
+immutable current signed candidate and exact baseline artifacts, and separate
+owner approval for the bounded operation. Existing signed historical bytes do
+not certify the current candidate. No new CI, paid resource, security change or
+redundant qualified 086 rehearsal is part of this integration handoff.
 
 ## Bounded night integration rehearsal — 2026-10-02
 

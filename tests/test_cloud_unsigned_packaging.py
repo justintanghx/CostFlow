@@ -24,13 +24,13 @@ ACTIVATION = "refs/heads/cloud/windows-unsigned-activation-20261002"
 def source(monkeypatch):
     calls = []
 
-    def git(args, **kwargs):
+    def git(repository, *args, **kwargs):
         calls.append(args)
-        if args[1] == "status":
-            return b""
-        return (COMMIT if args[-1] == "HEAD" else TREE) + "\n"
+        if args[0] == "status":
+            return ""
+        return COMMIT if args[-1] == "HEAD" else TREE
 
-    monkeypatch.setattr(cloud_dev.subprocess, "check_output", git)
+    monkeypatch.setattr(cloud_dev, "git_preflight", git)
     return calls
 
 
@@ -39,7 +39,7 @@ def test_clean_immutable_source(source):
         "commit": COMMIT, "tree": TREE, "run_attempt": 1,
         "clean": True, "release_qualified": False,
     }
-    assert source[-1] == ["git", "status", "--porcelain", "--untracked-files=all"]
+    assert source[-1] == ("status", "--porcelain", "--untracked-files=all")
 
 
 @pytest.mark.parametrize("commit,tree,attempt", [
@@ -54,15 +54,15 @@ def test_invalid_source_never_invokes_git(source, commit, tree, attempt):
 
 @pytest.mark.parametrize("response", ["c" * 40, " M tracked\n", "?? untracked\n"])
 def test_source_drift_refused(monkeypatch, response):
-    monkeypatch.setattr(cloud_dev.subprocess, "check_output", lambda *a, **k: response)
+    monkeypatch.setattr(cloud_dev, "git_preflight", lambda *a, **k: response)
     with pytest.raises(RuntimeError):
         cloud_dev.check_source(COMMIT, TREE)
 
 
 def test_dirty_checkout_refused_after_matching_hashes(source, monkeypatch):
-    original = cloud_dev.subprocess.check_output
-    monkeypatch.setattr(cloud_dev.subprocess, "check_output", lambda args, **kw:
-                        b"?? untracked\n" if args[1] == "status" else original(args, **kw))
+    original = cloud_dev.git_preflight
+    monkeypatch.setattr(cloud_dev, "git_preflight", lambda repository, *args, **kw:
+                        "?? untracked\n" if args[0] == "status" else original(repository, *args, **kw))
     with pytest.raises(RuntimeError, match="clean checkout"):
         cloud_dev.check_source(COMMIT, TREE)
 

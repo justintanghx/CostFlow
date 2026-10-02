@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import venv
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -19,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "requirements/cloud-dev.lock"
 UNSIGNED_RAW_LIMIT = 1024 * 1024
 UNSIGNED_UPLOAD_LIMIT = 2 * 1024 * 1024
+GIT_PREFLIGHT_TIMEOUT = 30
+GIT_PREFLIGHT_OUTPUT_LIMIT = 1024 * 1024
 SMOKE = [
     "tests/test_source_refresh_field_protection.py",
     "tests/test_runtime_snapshot_transfer.py",
@@ -122,6 +125,38 @@ def check_locks() -> None:
             )
 
 
+def git_preflight(repository: Path, *args: str, phase: str, env: dict | None = None) -> str:
+    """Read local Git state without prompts, lazy fetches or unbounded pipe waits."""
+    child_env = dict(os.environ if env is None else env)
+    child_env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_NO_LAZY_FETCH="1",
+                     GIT_ALLOW_PROTOCOL="", GIT_PAGER="cat")
+    command = ["git", "--no-pager", "-c", "credential.helper=", "-c", "core.askPass=",
+               "-c", "core.fsmonitor=false", "-C", str(repository), *args]
+    print(json.dumps({"git_preflight": phase, "state": "start"}), file=sys.stderr, flush=True)
+    # Regular files avoid communicate() waiting for a descendant that inherited a pipe.
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        try:
+            process = subprocess.run(command, env=child_env, stdin=subprocess.DEVNULL,
+                                     stdout=output, stderr=errors, timeout=GIT_PREFLIGHT_TIMEOUT,
+                                     check=False)
+        except subprocess.TimeoutExpired:
+            print(json.dumps({"git_preflight": phase, "state": "timeout"}), file=sys.stderr, flush=True)
+            raise RuntimeError(f"Local Git preflight timed out: {phase}") from None
+        if process.returncode != 0:
+            print(json.dumps({"git_preflight": phase, "state": "failed"}), file=sys.stderr, flush=True)
+            raise RuntimeError(f"Local Git preflight failed: {phase}")
+        output.seek(0)
+        raw = output.read(GIT_PREFLIGHT_OUTPUT_LIMIT + 1)
+        if len(raw) > GIT_PREFLIGHT_OUTPUT_LIMIT:
+            raise RuntimeError(f"Local Git preflight output exceeds cap: {phase}")
+        try:
+            result = raw.decode("utf-8")
+        except UnicodeError:
+            raise RuntimeError(f"Local Git preflight output invalid: {phase}") from None
+    print(json.dumps({"git_preflight": phase, "state": "complete"}), file=sys.stderr, flush=True)
+    return result
+
+
 def check_source(commit: str, tree: str, attempt: str = "1") -> dict:
     """Bind an unsigned experiment to immutable, clean source before setup/build."""
     if any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{40}", value) is None
@@ -130,12 +165,12 @@ def check_source(commit: str, tree: str, attempt: str = "1") -> dict:
     if attempt != "1":
         raise RuntimeError("Unsigned experiment permits attempt 1 only")
     actual = {
-        "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-        "tree": subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=ROOT, text=True).strip(),
+        "commit": git_preflight(ROOT, "rev-parse", "HEAD", phase="source.commit").strip(),
+        "tree": git_preflight(ROOT, "rev-parse", "HEAD^{tree}", phase="source.tree").strip(),
     }
     if actual != {"commit": commit, "tree": tree}:
         raise RuntimeError("Unsigned source commit/tree mismatch")
-    if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all"], cwd=ROOT):
+    if git_preflight(ROOT, "status", "--porcelain", "--untracked-files=all", phase="source.clean"):
         raise RuntimeError("Unsigned source requires a clean checkout")
     return {**actual, "run_attempt": 1, "clean": True, "release_qualified": False}
 
@@ -272,10 +307,8 @@ def fresh_output(value: str) -> Path:
 def identity() -> dict:
     """Hash source contents, never record secrets, environment values or DSNs."""
     names = (
-        subprocess.check_output(
-            ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=ROOT
-        )
-        .decode()
+        git_preflight(ROOT, "ls-files", "--cached", "--others", "--exclude-standard", "-z",
+                      phase="identity.files")
         .split("\0")
     )
     hashes = {}
@@ -306,9 +339,9 @@ def identity() -> dict:
         "scripts_sha256": {
             name: hashes["scripts/" + name] for name in ("cloud_dev.py", "cloud_workload.py")
         },
-        "head": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-        "tree": subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=ROOT, text=True).strip(),
-        "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)),
+        "head": git_preflight(ROOT, "rev-parse", "HEAD", phase="identity.commit").strip(),
+        "tree": git_preflight(ROOT, "rev-parse", "HEAD^{tree}", phase="identity.tree").strip(),
+        "dirty": bool(git_preflight(ROOT, "status", "--porcelain", phase="identity.clean")),
         "packages": packages,
         "release_qualified": False,
     }
@@ -429,7 +462,7 @@ def main() -> int:
     if args.command == "build-unsigned":
         if os.name != "nt":
             raise RuntimeError("Windows cloud runner required; no cross-build qualification")
-        if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT):
+        if git_preflight(ROOT, "status", "--porcelain", phase="build.clean"):
             raise RuntimeError("Build requires a clean committed candidate")
         if args.expected_commit or args.expected_tree:
             check_source(args.expected_commit or "", args.expected_tree or "", args.attempt)
