@@ -77,13 +77,47 @@ the invented project's ordinary profile explicitly display-eligible. This is
 test data, not a bypass of the existing publication/display rule. The earlier
 worker success and API view failure remain separately retained.
 
-Execution and independent review results are recorded here after the frozen
-combined candidate is checked. Prior failed/API-only attempts remain retained;
-this continuation does not replace their receipts. The 62 immutable archival
-records and prior branches are preserved. Persistent TLS staging, formal
-BUSINESS/restore provenance, full A/B/C/performance, Windows/signing and release
-operations remain separate gates. No CI, push, deployment or paid resource is
-authorized by this functional rehearsal.
+Frozen code commit `c40940c7a067badd962ab99cd5b2685949a58b59` (tree
+`5441589b55a59c8d16b81ffc65eadb98ccdf393e`) passed the tracked entry on the real
+cached PostgreSQL 150008 server. API `http://127.0.0.1:40031` and database
+`127.0.0.1:32777/costflow_shadow` used the least-privileged runtime role. Both
+invented rows (`12.34`, `56.78`) persisted, source revision advanced 0→1, and
+idempotent replay/result/API/independent SQL readbacks agreed. All nine actual
+jobs succeeded: four normally queued bootstrap jobs and the five exact source
+import jobs. The import's flow output revision 1 covered both exact leaves and
+its batch; its project job published revision 2. Cost-summary API
+`cost_summary:2` displayed the expected `69.12`, matching persisted financial
+values. The source snapshot stayed byte-semantically equal after completion.
+
+Admin-only readbacks matched across the complete 74-entry migration ledger and
+table/schema/function/database ownership/ACL, RLS, policies and role flags.
+Runtime ledger access remained denied with SQLSTATE 42501. The actual worker
+exited 0; owned API/worker processes, exact container, tmpfs data and both
+listeners were removed. Separate read-only checks verified process/container
+absence and closed ports for all four attempts, and all 62 archive lengths and
+SHA256 values still match their immutable index. Prior branches remain unchanged.
+
+Final focused combined contracts: **168 passed, 14 Windows-only skipped,
+0 failures/errors/deselections**; touched Python Ruff, dry-run and diff checks
+pass. Independent read-only review rechecked the frozen code and recorded real
+receipts, found no blocking issue, and confirmed the explicit initialization
+scope. The reviewer ran no tests, Docker or network actions. This final handoff
+change is documentation-only after those reviewed/tested/runtime-verified bytes.
+There are no shared API/product-code changes and no generated product-doc churn.
+
+Evidence remains in the existing external integration evidence directory under
+`windows-worker-continuation/`: exact patch/blob verification, focused JUnit,
+the three red worker attempts, `worker-functional-display-eligible/` (actual
+result, job states, SQL/API outputs and sanitized logs), and
+`functional-and-cleanup-review.json`. Earlier failed/API-only receipts remain
+retained and are not replaced by this success.
+
+This demonstrates explicit bootstrap initialization and one tiny functional
+chain. Automatic empty/fresh cold-start still has the observed prerequisite
+failures above and is not qualified by this run. Persistent TLS staging, formal
+BUSINESS/restore provenance, full A/B/C/performance, real Windows/signing and
+release operations remain separate gates. No registry access, install, CI,
+push, deployment, production access or incremental spending occurred.
 
 ## Reproducible synthetic 086 migration rehearsal — 2026-10-02
 
