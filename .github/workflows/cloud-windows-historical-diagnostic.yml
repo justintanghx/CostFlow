@@ -11,7 +11,7 @@ jobs:
       github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == false &&
       github.event.deleted == false &&
-      github.event.before == '578d97b54b907edd0450a9e2cbbd2568bca7e748' &&
+      github.event.before == '8c620bc4084695ed5655deb8b4b1c17a7bdb156f' &&
       github.ref == 'refs/heads/cloud/windows-historical-activation-20261002' &&
       github.run_attempt == 1
     runs-on: windows-2025
@@ -23,14 +23,14 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
-      FROZEN_SOURCE_SHA: 'e4fed3f2bf377125e45f2a1f9a1d02cf72669ce4'
-      FROZEN_SOURCE_TREE: '11bc7f06d0be8338b7a2d263dc53da0936f07818'
-      FROZEN_MANIFEST_SHA256: '5cbca5825cb15ef7b30dd3ad2ba877c00bf608800cc3c6547dcd2c93fb46e485'
-      FROZEN_ACQUISITION_SHA256: '84eed097b4e9b79388cfd0364da7f35d14efc9fab4c1da286067aef871b2fe35'
-      FROZEN_FIXTURE_SHA: 'ec2a607c0ffd2f723b7fd392f6df0b9f64f3371d'
-      FROZEN_FIXTURE_TREE: '780add0ddfd65719fb8df257c7919ef9c126d7fa'
-      FROZEN_FIXTURE_BLOB: '74fb47900bdb6e424841d3f8329fa270f24560d5'
-      FROZEN_FIXTURE_SHA256: 'f662be49cccf95d3d00c068d3d5d278230e0e33d77e5cad440664ba91768832c'
+      FROZEN_SOURCE_SHA: '0e0fdc6edcba9190a1d2e79ef1a038b014e5671d'
+      FROZEN_SOURCE_TREE: '8711873b2589e19f61ecba3567ea17728fd5ce57'
+      FROZEN_MANIFEST_SHA256: '9c66b6bad1ea454a1806b2b8e0201fc12d6e9ff4eb7c7669439fcc0c0f25edb8'
+      FROZEN_ACQUISITION_SHA256: '6742d2a35e5b10c87556f15f21cfb04bff79551535f5c56135142b6f18b87a4f'
+      FROZEN_FIXTURE_SHA: 'ca6d8bd9faa149440553a083b9b6b12b9ae670bc'
+      FROZEN_FIXTURE_TREE: '8c1c65df54a60dda08e3a2e99514173c9145d7c8'
+      FROZEN_FIXTURE_BLOB: '4a35e704ff9d87cd087a8028121fd1d508fe2363'
+      FROZEN_FIXTURE_SHA256: 'f3d3f038707c57cd2a1e4ab15173e1693f926e6a8601fc4a6cb30790c285ce5a'
     steps:
       - name: Reject missing immutable inputs
         shell: pwsh
@@ -60,9 +60,8 @@ jobs:
           ref: ${{ env.FROZEN_FIXTURE_SHA }}
           path: public-fixture
           persist-credentials: false
-          sparse-checkout: tests/fixtures/cloud_windows_historical_246/inputs.zip
-          sparse-checkout-cone-mode: false
       - name: Bind repository fixture before extracting public inputs
+        timeout-minutes: 2
         run: |
           python scripts/cloud_windows_historical_diagnostic.py --repository-fixture "$env:GITHUB_WORKSPACE/public-fixture" --fixture-commit "$env:FROZEN_FIXTURE_SHA" --fixture-tree "$env:FROZEN_FIXTURE_TREE" --fixture-blob "$env:FROZEN_FIXTURE_BLOB" --fixture-sha256 "$env:FROZEN_FIXTURE_SHA256" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --acquisition-sha256 "$env:FROZEN_ACQUISITION_SHA256" --source-commit "$env:FROZEN_SOURCE_SHA" --source-tree "$env:FROZEN_SOURCE_TREE" --output "$env:RUNNER_TEMP/costflow-historical-input"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
