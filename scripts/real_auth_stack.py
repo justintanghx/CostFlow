@@ -17,6 +17,7 @@ import json
 import os
 import re
 import secrets
+import selectors
 import signal
 import socket
 import subprocess
@@ -42,6 +43,85 @@ LOCK_MANIFEST_SHA = "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c35234
 LABEL = "com.costflow.auth-rehearsal"
 MAX_SECONDS = 300
 ROUTING = ("PGSERVICE", "PGSERVICEFILE", "PGHOSTADDR", "PGOPTIONS")
+STARTUP_SECONDS = 15
+STARTUP_BYTES = 64 * 1024
+
+
+def startup_codes(raw):
+    """Discard raw provider output; export only fixed classifications, never lines."""
+    value = raw.lower()
+    markers = {
+        "permission_denied": b"permission denied",
+        "read_only_filesystem": b"read-only file system",
+        "no_space": b"no space left on device",
+        "too_many_open_files": b"too many open files",
+        "operation_not_permitted": b"operation not permitted",
+        "nginx_emergency": b"[emerg]",
+        "declarative_config_error": b"failed parsing declarative configuration",
+        "module_load_failed": b"module 'kong",
+        "unknown_nginx_user": b"getpwnam(",
+        "unknown_nginx_group": b"getgrnam(",
+        "address_in_use": b"address already in use",
+        "invalid_configuration": b"invalid configuration",
+        "declarative_config_open_failed": b"could not open declarative config file",
+        "lmdb_error": b"mdb_",
+        "docker_start_rejected": b"error response from daemon:",
+        "file_not_found": b"no such file or directory",
+        "ssl_certificate_load_failed": b"cannot load certificate",
+        "ssl_key_load_failed": b"cannot load certificate key",
+        "lua_initialization_error": b"init_by_lua error",
+        "insufficient_memory": b"not enough memory",
+        "upstream_dns_failed": b"host not found in upstream",
+        "dns_resolution_failed": b"dns resolution failed",
+        "name_resolution_failed": b"name or service not known",
+    }
+    result = [code for code, marker in markers.items() if marker in value]
+    # A path is useful only on a line with a recognized error marker. Neither
+    # arbitrary paths nor any part of the actual line can leave this function.
+    paths = {"declarative_file": b"/etc/kong/rehearsal.json",
+             "kong_prefix": b"/usr/local/kong", "temporary_directory": b"/tmp/",
+             "openresty_prefix": b"/usr/local/openresty", "lmdb_environment": b"dbless.lmdb"}
+    for line in value.splitlines():
+        if any(marker in line for marker in markers.values()):
+            result.extend("path:" + code for code, path in paths.items() if path in line)
+    return sorted(set(result)) or ["unclassified_output"]
+
+
+def collect_startup(process, *, stop):
+    """Bound an owned observer's private pipes; kill the CLI, never forward signals."""
+    raw = bytearray()
+    limited = None
+    deadline = time.monotonic() + STARTUP_SECONDS
+    try:
+        with selectors.DefaultSelector() as selector:
+            for stream in (process.stdout, process.stderr):
+                os.set_blocking(stream.fileno(), False)
+                selector.register(stream, selectors.EVENT_READ)
+            while selector.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    limited = "deadline"
+                    break
+                for key, _ in selector.select(min(remaining, 0.1)):
+                    chunk = os.read(key.fd, min(4096, STARTUP_BYTES - len(raw)))
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                    else:
+                        raw.extend(chunk)
+                    if len(raw) == STARTUP_BYTES:
+                        limited = "byte_ceiling"
+                        break
+                if limited:
+                    break
+    finally:
+        with deferred_signals():
+            try:
+                stop()
+            finally:
+                for stream in (process.stdout, process.stderr):
+                    stream.close()
+    return {"codes": startup_codes(raw), "captured_bytes": len(raw),
+            "capture_limit": limited, "observer_returncode": process.returncode}
 
 
 def require(condition, stage):
@@ -111,6 +191,10 @@ def deferred_signals():
         signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
+def clear_child_signals():
+    signal.pthread_sigmask(signal.SIG_SETMASK, set())
+
+
 @contextmanager
 def bounded_signals():
     def interrupted(signum, frame):
@@ -139,6 +223,8 @@ class OwnedStack:
         self.files = []
         self.sockets = []
         self.relays = []
+        self.startup_observers = []
+        self.startup_diagnostics = []
         self.private = None
         self.image_ids = image_ids
         self.runner = runner
@@ -200,8 +286,10 @@ class OwnedStack:
         path.chmod(mode)
         return path
 
-    def create(self, service, image, env, *, publish=None, mounts=(), command=()):
+    def create(self, service, image, env, *, publish=None, mounts=(), command=(), diagnose_startup=False):
         require(service in contract.TAGS, "container:unknown_service")
+        require(not diagnose_startup or (service == "kong" and not publish and not command),
+                "startup:diagnostic_scope")
         repository = "registry-1.docker.io/library/postgres" if service == "postgres" else contract.TAGS[service].rsplit(":", 1)[0]
         require(re.fullmatch(re.escape(repository) + r"@sha256:[0-9a-f]{64}", image) is not None,
                 "container:immutable_reference_required")
@@ -236,6 +324,9 @@ class OwnedStack:
         self.require_container(info, service)
         actual_env = dict(item.split("=", 1) for item in info.get("Config", {}).get("Env", []) if "=" in item)
         require(all(actual_env.get(key) == value for key, value in env.items()), service + ":configuration_readback")
+        if diagnose_startup:
+            self.capture_startup(info)
+            return None  # A stopped container is diagnostic evidence, never acceptance.
         self.docker("start", name)
         info = self.inspect("container", name)
         require(info.get("State", {}).get("Running") is True, service + ":not_running")
@@ -249,6 +340,54 @@ class OwnedStack:
             self.on_change()
             return port
         return None
+
+    def capture_startup(self, info):
+        self.require_container(info, "kong")
+        container_id = info.get("Id", "")
+        require(re.fullmatch(r"[0-9a-f]{64}", container_id) is not None
+                and (self.network + "-kong", self.image_ids["kong"]) in self.containers
+                and info.get("State", {}).get("Running") is False
+                and not info.get("HostConfig", {}).get("PortBindings")
+                and not any((info.get("NetworkSettings", {}).get("Ports") or {}).values()),
+                "startup:owned_unstarted_kong")
+        command = ["docker", "--host", "unix:///var/run/docker.sock", "start", "--attach", container_id]
+        with deferred_signals():
+            process = subprocess.Popen(command, env=clean_env() | {"COSTFLOW_AUTH_RUN_ID": self.run_id},
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                start_new_session=True, cwd=ROOT, preexec_fn=clear_child_signals)
+            self.startup_observers.append((process, None))
+            try:
+                created = psutil.Process(process.pid).create_time()
+            except psutil.NoSuchProcess:
+                created = None
+            self.startup_observers[-1] = (process, created)
+            self.on_change()
+        record = collect_startup(process, stop=lambda: self.stop_startup_observer(process, created))
+        final = self.inspect("container", self.network + "-kong")
+        self.require_container(final, "kong")
+        require(final.get("Id") == container_id, "startup:container_identity_changed")
+        state = final.get("State", {})
+        record.update({"service": "kong", "container_id": container_id,
+                       "container_status": state.get("Status")
+                           if state.get("Status") in {"created", "running", "exited", "dead", "restarting", "paused"}
+                           else "unknown",
+                       "running": state.get("Running") is True,
+                       "exit_code": state.get("ExitCode") if type(state.get("ExitCode")) is int else None,
+                       "oom_killed": state.get("OOMKilled") is True,
+                       "restart_count": final.get("RestartCount")
+                           if type(final.get("RestartCount")) is int else None})
+        self.startup_diagnostics.append(record)
+        self.on_change()
+
+    def stop_startup_observer(self, process, created):
+        if process.poll() is None:
+            identity = psutil.Process(process.pid)
+            require((created is None or identity.create_time() == created)
+                    and identity.environ().get("COSTFLOW_AUTH_RUN_ID") == self.run_id
+                    and identity.cmdline() == process.args, "cleanup:startup_observer_ownership")
+            process.kill()  # SIGKILL cannot be proxied by the Docker CLI.
+        process.wait(timeout=5)
+        require(not psutil.pid_exists(process.pid), "cleanup:startup_observer_remains")
 
     def require_container(self, info, service):
         host = info.get("HostConfig", {})
@@ -388,12 +527,25 @@ class OwnedStack:
                 "owned_private_files": [str(path) for path in self.files],
                 "loopback_relays": [{"service": r["service"], "destination": r["destination"],
                     "container_port": r["container_port"], "port": r["port"],
-                    "pid": r["process"].pid, "create_time": r["create_time"]} for r in self.relays]}
+                    "pid": r["process"].pid, "create_time": r["create_time"]} for r in self.relays],
+                "startup_observers": [{"pid": p.pid, "create_time": created}
+                                      for p, created in self.startup_observers],
+                "startup_diagnostics": self.startup_diagnostics}
 
     def cleanup(self):
         errors = []
         resources = {"processes": [], "containers": [], "network": None, "ports": []}
         with deferred_signals():
+            for process, created in reversed(self.startup_observers):
+                try:
+                    self.stop_startup_observer(process, created)
+                except Exception:
+                    errors.append("startup_observer_cleanup_failed")
+                finally:
+                    for stream in (process.stdout, process.stderr):
+                        stream.close()
+                resources["processes"].append({"pid": process.pid, "create_time": created,
+                    "kind": "startup_observer", "absent": not psutil.pid_exists(process.pid)})
             for process, created in reversed(self.processes):
                 try:
                     if process.poll() is None:
@@ -665,6 +817,29 @@ def database_seed(port, passwords):
     return admin
 
 
+def kong_environment():
+    return {"KONG_DATABASE": "off", "KONG_DECLARATIVE_CONFIG": "/etc/kong/rehearsal.json",
+            "KONG_PLUGINS": "key-auth", "KONG_PROXY_LISTEN": "0.0.0.0:8000",
+            "KONG_ADMIN_LISTEN": "off", "KONG_NGINX_WORKER_PROCESSES": "1",
+            "KONG_PROXY_ACCESS_LOG": "/dev/null", "KONG_PROXY_ERROR_LOG": "/dev/null"}
+
+
+def diagnose_kong(stack, manifest):
+    stack.set_stage("kong_startup_diagnostic")
+    stack.create_network()
+    secret = secrets.token_urlsafe(48)
+    config = stack.private_file("kong.json", kong_config(jwt(secret, "anon"), jwt(secret, "service_role")), 0o444)
+    # Kong's main nginx template uses PROXY_ERROR_LOG. Redirect only this
+    # no-traffic diagnostic's error stream into bounded private pipes; none is
+    # persisted by Docker (--log-driver none), and ordinary startup is unchanged.
+    env = kong_environment() | {"KONG_PROXY_ERROR_LOG": "/dev/stderr"}
+    stack.create("kong", image_reference("kong", manifest["images"]["kong"]), env,
+                 mounts=[(config, "/etc/kong/rehearsal.json")], diagnose_startup=True)
+    return {"startup": stack.startup_diagnostics, "scope": "single_kong_first_start_no_upstream_services",
+            "wall_seconds_limit": STARTUP_SECONDS, "combined_bytes_limit": STARTUP_BYTES,
+            "diagnostic_error_destination": "private_stderr_pipe"}
+
+
 async def wait_http(client, path, *, headers=None):
     deadline = time.monotonic() + 40
     while time.monotonic() < deadline:
@@ -704,11 +879,7 @@ async def exercise_stack(stack, manifest, *, compatibility_probe):
     admin_dsn = database_seed(port, passwords)
     stack.set_stage("provider_starting")
     config = stack.private_file("kong.json", kong_config(anon, service), 0o444)
-    stack.create("kong", refs["kong"], {"KONG_DATABASE": "off",
-        "KONG_DECLARATIVE_CONFIG": "/etc/kong/rehearsal.json", "KONG_PLUGINS": "key-auth",
-        "KONG_PROXY_LISTEN": "0.0.0.0:8000", "KONG_ADMIN_LISTEN": "off",
-        "KONG_NGINX_WORKER_PROCESSES": "1", "KONG_PROXY_ACCESS_LOG": "/dev/null",
-        "KONG_PROXY_ERROR_LOG": "/dev/null"}, mounts=[(config, "/etc/kong/rehearsal.json")])
+    stack.create("kong", refs["kong"], kong_environment(), mounts=[(config, "/etc/kong/rehearsal.json")])
     gateway_port = stack.owned_loopback_port("kong", 8000)
     gateway = f"http://127.0.0.1:{gateway_port}"
     stack.create("gotrue", refs["gotrue"], {"GOTRUE_API_HOST": "0.0.0.0", "GOTRUE_API_PORT": "9999",
@@ -766,7 +937,8 @@ async def exercise_stack(stack, manifest, *, compatibility_probe):
                     business_client=business, admin_client=admin)
 
 
-def execute(manifest, output, *, compatibility_probe=False):
+def execute(manifest, output, *, compatibility_probe=False, diagnose_kong_startup=False):
+    require(not diagnose_kong_startup or compatibility_probe, "startup:explicit_probe_required")
     pending = manifest_blockers(manifest, compatibility_probe=compatibility_probe)
     require(not pending, "manifest:unresolved_or_unapproved")
     source = verify_source(manifest)
@@ -777,7 +949,8 @@ def execute(manifest, output, *, compatibility_probe=False):
     stack = OwnedStack(image_ids)
     receipt = {"source": source, "image_ids": image_ids, "run_id": stack.run_id,
                "owned_resource_plan": {"network": "cf-auth-" + stack.run_id,
-                   "containers": ["cf-auth-" + stack.run_id + "-" + name for name in contract.TAGS]},
+                   "containers": ["cf-auth-" + stack.run_id + "-" + name
+                                  for name in (("kong",) if diagnose_kong_startup else contract.TAGS)]},
                "real_auth_accepted": False, "status": "running"}
     (output / "result.json").write_text(json.dumps(receipt, indent=2))
     def journal():
@@ -789,8 +962,12 @@ def execute(manifest, output, *, compatibility_probe=False):
     try:
         with bounded_signals():
             try:
-                receipt["protocol"] = asyncio.run(exercise_stack(stack, manifest, compatibility_probe=compatibility_probe))
-                receipt["status"] = "compatibility_probe_passed" if compatibility_probe else "protocol_passed"
+                if diagnose_kong_startup:
+                    receipt["diagnostic"] = diagnose_kong(stack, manifest)
+                    receipt["status"] = "startup_diagnostic_complete"
+                else:
+                    receipt["protocol"] = asyncio.run(exercise_stack(stack, manifest, compatibility_probe=compatibility_probe))
+                    receipt["status"] = "compatibility_probe_passed" if compatibility_probe else "protocol_passed"
             finally:
                 receipt["cleanup"] = stack.cleanup()
     except BaseException as error:

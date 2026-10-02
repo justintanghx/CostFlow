@@ -228,3 +228,10 @@ def test_native_gotrue_rejects_wrong_status_or_error_code(status, code):
 def test_default_gateway_contract_still_rejects_403():
     with pytest.raises(rehearsal.RehearsalBlocked, match="invalid_token:unexpected_status_403"):
         asyncio.run(exercise(invalid_status=403, invalid_error_code="bad_jwt"))
+
+
+@pytest.mark.parametrize('flags', [[], ['--run'], ['--compatibility-probe']])
+def test_kong_diagnostic_cli_requires_both_explicit_flags(monkeypatch, capsys, flags):
+    monkeypatch.setattr(sys, 'argv', ['rehearsal', '--diagnose-kong-startup', *flags])
+    assert rehearsal.main() == 2
+    assert json.loads(capsys.readouterr().out)['reason'] == 'startup_explicit_run_probe_required'

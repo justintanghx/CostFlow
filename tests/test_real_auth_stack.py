@@ -523,3 +523,206 @@ def test_scrubbed_path_resolves_standard_local_tools_without_caller_environment(
     assert set(clean) == {"PATH", "LANG", "PYTHONDONTWRITEBYTECODE"}
     assert "SENTINEL_SECRET" not in str(clean)
     assert "untrusted" not in str(clean)
+
+
+def test_startup_codes_never_export_private_output():
+    raw = (b'Error: /etc/kong/rehearsal.json: Permission denied\n'
+           b'password=sentinel-password token=eyJsecret DSN=postgres://private\n'
+           b'/unapproved/private-path: read-only file system\n')
+    assert adapter.startup_codes(raw) == ['path:declarative_file', 'permission_denied', 'read_only_filesystem']
+    assert adapter.startup_codes(b'sentinel unknown output') == ['unclassified_output']
+    assert adapter.startup_codes(b'') == ['unclassified_output']
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='POSIX observer fixture only')
+@pytest.mark.parametrize('child,limit', [
+    ('import os;os.write(1,b"permission denied sentinel-password");os.write(2,b" [emerg] ")', None),
+    ('import os;os.write(1,b"x"*131072)', 'byte_ceiling'),
+    ('import time;time.sleep(30)', 'deadline'),
+])
+def test_startup_observer_bounds_and_reaps(monkeypatch, child, limit):
+    monkeypatch.setattr(adapter, 'STARTUP_SECONDS', 0.3)
+    process = subprocess.Popen([sys.executable, '-I', '-B', '-c', child],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    def stop():
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=5)
+    record = adapter.collect_startup(process, stop=stop)
+    assert record['capture_limit'] == limit
+    assert record['captured_bytes'] <= 65536
+    assert not psutil.pid_exists(process.pid)
+    assert process.stdout.closed and process.stderr.closed
+    assert 'sentinel' not in json.dumps(record)
+    if limit is None:
+        assert record['codes'] == ['nginx_emergency', 'permission_denied']
+
+
+def test_diagnostic_first_start_uses_exact_owned_id_and_preserves_default_security(monkeypatch):
+    stack, docker = fake_stack(monkeypatch)
+    stack.create_network()
+    calls = []
+    class Observer:
+        pid = 99999999
+        args = []
+    observer = Observer()
+    def popen(command, **kwargs):
+        calls.append((command, kwargs))
+        observer.args = command
+        info = docker.containers[stack.network + '-kong']
+        assert command == ['docker', '--host', 'unix:///var/run/docker.sock', 'start', '--attach', info['Id']]
+        assert info['State']['Running'] is False
+        info['State'] = {'Running': False, 'ExitCode': 1, 'OOMKilled': False}
+        return observer
+    monkeypatch.setattr(adapter.subprocess, 'Popen', popen)
+    monkeypatch.setattr(adapter.psutil, 'Process', lambda pid: SimpleNamespace(create_time=lambda: 123.0))
+    monkeypatch.setattr(adapter, 'collect_startup', lambda process, **kwargs: {
+        'codes': ['permission_denied'], 'captured_bytes': 20, 'capture_limit': None, 'observer_returncode': 1})
+    original_require = stack.require_container
+    def inspect_constraints(info, service):
+        # Docker reports EXPOSE ports with null values even without publication.
+        info['NetworkSettings']['Ports'] = {'8000/tcp': None, '8443/tcp': None}
+        original_require(info, service)
+    monkeypatch.setattr(stack, 'require_container', inspect_constraints)
+    try:
+        stack.create('kong', adapter.image_reference('kong', approved_manifest()['images']['kong']),
+                     adapter.kong_environment(), diagnose_startup=True)
+        assert len(calls) == 1
+        assert not any(command[0] == 'start' for command in docker.commands)
+        assert stack.startup_diagnostics[0]['exit_code'] == 1
+        assert stack.startup_diagnostics[0]['running'] is False
+        assert calls[0][1]['env']['COSTFLOW_AUTH_RUN_ID'] == stack.run_id
+        assert calls[0][1]['preexec_fn'] is adapter.clear_child_signals
+        create = next(command for command in docker.commands if command[0] == 'create')
+        assert '--publish' not in create and create[-1].startswith('kong/kong@sha256:')
+        assert create[create.index('--log-driver') + 1] == 'none'
+    finally:
+        stack.startup_observers.clear()  # Contract double has no real process/pipes.
+        assert stack.cleanup()['complete']
+
+
+def test_startup_diagnostic_requires_explicit_probe_before_tools(monkeypatch, tmp_path):
+    monkeypatch.setattr(adapter, 'verify_source', lambda manifest: pytest.fail('tools invoked'))
+    with pytest.raises(contract.RehearsalBlocked, match='startup:explicit_probe_required'):
+        adapter.execute(approved_manifest(), tmp_path / 'evidence', diagnose_kong_startup=True)
+    assert not (tmp_path / 'evidence').exists()
+
+
+@pytest.mark.parametrize('failure', [False, True])
+def test_diagnostic_receipt_and_cleanup_never_accept_auth(monkeypatch, tmp_path, failure):
+    cleaned = []
+    class FakeOwned:
+        run_id = 'fake-offline-contract'
+        private = None
+        def __init__(self, ids):
+            pass
+        def snapshot(self):
+            return {'run_id': self.run_id}
+        def cleanup(self):
+            cleaned.append(True)
+            return {'complete': True}
+    def diagnose(stack, manifest):
+        assert json.loads((tmp_path / 'evidence/result.json').read_text())['owned_resource_plan']['containers'] == [
+            'cf-auth-fake-offline-contract-kong']
+        if failure:
+            raise OSError('sentinel private error')
+        return {'startup': [{'codes': ['permission_denied'], 'exit_code': 1}]}
+    monkeypatch.setattr(adapter, 'verify_source', lambda manifest: {})
+    monkeypatch.setattr(adapter, 'local_images', lambda manifest: {})
+    monkeypatch.setattr(adapter, 'OwnedStack', FakeOwned)
+    monkeypatch.setattr(adapter, 'diagnose_kong', diagnose)
+    manifest = approved_manifest()
+    manifest['compatibility_probe_approved'] = True
+    result = adapter.execute(manifest, tmp_path / 'evidence', compatibility_probe=True,
+                             diagnose_kong_startup=True)
+    assert cleaned == [True] and result['cleanup']['complete'] is True
+    assert result['status'] == ('failed' if failure else 'startup_diagnostic_complete')
+    assert result['real_auth_accepted'] is False and 'protocol' not in result
+    assert 'sentinel' not in json.dumps(result)
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='POSIX observer fixture only')
+def test_observer_cleanup_after_capture_failure_and_foreign_identity(monkeypatch):
+    stack = adapter.OwnedStack({})
+    command = [sys.executable, '-I', '-B', '-c', 'import time;time.sleep(30)']
+    process = subprocess.Popen(command, env=adapter.clean_env() | {'COSTFLOW_AUTH_RUN_ID': stack.run_id},
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    created = psutil.Process(process.pid).create_time()
+    stack.startup_observers.append((process, created))
+    try:
+        with pytest.raises(contract.RehearsalBlocked, match='startup_observer_ownership'):
+            stack.stop_startup_observer(process, created + 1)
+        assert process.poll() is None
+        monkeypatch.setattr(adapter.os, 'read', lambda *args: (_ for _ in ()).throw(OSError('private-sentinel')))
+        monkeypatch.setattr(adapter, 'STARTUP_SECONDS', 0.3)
+        # Deadline cleanup is independently safe even after capture faults. Force
+        # a readable child pipe so os.read fails inside the capture loop.
+        process.kill()
+        with pytest.raises(OSError, match='private-sentinel'):
+            adapter.collect_startup(process, stop=lambda: stack.stop_startup_observer(process, created))
+        assert not psutil.pid_exists(process.pid)
+    finally:
+        assert stack.cleanup()['complete']
+
+
+def test_diagnostic_rejects_foreign_container_before_attach(monkeypatch):
+    stack, docker = fake_stack(monkeypatch)
+    stack.create_network()
+    try:
+        stack.create('kong', adapter.image_reference('kong', approved_manifest()['images']['kong']), {})
+        info = docker.containers[stack.network + '-kong']
+        info['State']['Running'] = False
+        info['Config']['Labels'][adapter.LABEL] = 'foreign'
+        monkeypatch.setattr(adapter.subprocess, 'Popen', lambda *a, **k: pytest.fail('foreign container attached'))
+        with pytest.raises(contract.RehearsalBlocked, match='runtime_constraints'):
+            stack.capture_startup(info)
+        info['Config']['Labels'][adapter.LABEL] = stack.run_id
+    finally:
+        assert stack.cleanup()['complete']
+
+
+def test_single_kong_diagnostic_changes_only_private_error_destination():
+    calls = []
+    class FakeOwned:
+        startup_diagnostics = []
+        def set_stage(self, stage):
+            assert stage == 'kong_startup_diagnostic'
+        def create_network(self):
+            calls.append('network')
+        def private_file(self, name, content, mode):
+            assert name == 'kong.json' and mode == 0o444
+            config = json.loads(content)
+            assert {service['name'] for service in config['services']} == {'auth', 'rest'}
+            return Path('/private/kong.json')
+        def create(self, service, image, env, **kwargs):
+            calls.append(service)
+            assert service == 'kong' and kwargs['diagnose_startup'] is True
+            assert env == adapter.kong_environment() | {'KONG_PROXY_ERROR_LOG': '/dev/stderr'}
+            assert kwargs['mounts'] == [(Path('/private/kong.json'), '/etc/kong/rehearsal.json')]
+    diagnostic = adapter.diagnose_kong(FakeOwned(), approved_manifest())
+    assert calls == ['network', 'kong']
+    assert diagnostic['diagnostic_error_destination'] == 'private_stderr_pipe'
+    assert adapter.kong_environment()['KONG_PROXY_ERROR_LOG'] == '/dev/null'
+
+
+@pytest.mark.parametrize('mutation', ['configured_publication', 'realized_publication', 'already_running'])
+def test_startup_capture_rejects_publication_or_restart_before_observer(monkeypatch, mutation):
+    stack, docker = fake_stack(monkeypatch)
+    stack.create_network()
+    try:
+        stack.create('kong', adapter.image_reference('kong', approved_manifest()['images']['kong']), {})
+        info = docker.containers[stack.network + '-kong']
+        info['State']['Running'] = mutation == 'already_running'
+        if mutation == 'configured_publication':
+            info['HostConfig']['PortBindings'] = {'8000/tcp': [{'HostIp': '127.0.0.1', 'HostPort': ''}]}
+        if mutation == 'realized_publication':
+            info['NetworkSettings']['Ports'] = {'8000/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '15432'}]}
+        monkeypatch.setattr(adapter.subprocess, 'Popen', lambda *a, **k: pytest.fail('unexpected attach'))
+        with pytest.raises(contract.RehearsalBlocked, match='owned_unstarted_kong'):
+            stack.capture_startup(info)
+    finally:
+        assert stack.cleanup()['complete']
+
+
+def test_startup_upstream_resolution_classification_is_fixed():
+    assert adapter.startup_codes(b'host not found in upstream "private-sentinel"') == ['upstream_dns_failed']

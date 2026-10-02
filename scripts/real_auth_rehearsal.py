@@ -215,11 +215,15 @@ def main() -> int:
     parser.add_argument("--manifest", type=Path, default=MANIFEST)
     parser.add_argument("--run", action="store_true")
     parser.add_argument("--compatibility-probe", action="store_true")
+    parser.add_argument("--diagnose-kong-startup", action="store_true")
     parser.add_argument("--output", type=Path)
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     from scripts import real_auth_stack
     args = parser.parse_args()
+    if args.diagnose_kong_startup and not (args.run and args.compatibility_probe):
+        print(json.dumps({"status": "blocked", "reason": "startup_explicit_run_probe_required"}))
+        return 2
     try:
         manifest = json.loads(args.manifest.read_text())
         pending = real_auth_stack.manifest_blockers(manifest, compatibility_probe=args.compatibility_probe)
@@ -231,12 +235,16 @@ def main() -> int:
             print(json.dumps({"status": "blocked", "reason": "fresh_evidence_output_required"}))
             return 2
         try:
-            result = real_auth_stack.execute(manifest, args.output, compatibility_probe=args.compatibility_probe)
+            options = {"compatibility_probe": args.compatibility_probe}
+            if args.diagnose_kong_startup:
+                options["diagnose_kong_startup"] = True
+            result = real_auth_stack.execute(manifest, args.output, **options)
         except Exception:
             print(json.dumps({"status": "blocked", "reason": "preflight_failed", "real_auth_accepted": False}))
             return 2
         print(json.dumps(result, indent=2))
-        return 0 if result["status"] in {"protocol_passed", "compatibility_probe_passed"} else 2
+        return 0 if result["status"] in {
+            "protocol_passed", "compatibility_probe_passed", "startup_diagnostic_complete"} else 2
     print(json.dumps({"status": "blocked" if args.run else "offline_preparation",
                       "blockers": pending, "real_auth_accepted": False}, indent=2))
     return 2 if args.run else 0

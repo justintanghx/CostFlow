@@ -128,6 +128,53 @@ Vendor configuration references (synthetic choices, not production equivalence):
 
 ## Protocol and evidence
 
+### Targeted Kong startup diagnostic
+
+The executor's `f9b2e28` probe cleared PG transport, then timed out on gateway
+readiness. PG, GoTrue and PostgREST remained running; Kong exited1 with no OOM or
+restart. Cleanup positively removed both relays/listeners, all four containers,
+the internal network and generated files. This establishes a startup failure,
+not its cause. The image reports `/entrypoint.sh` and `kong docker-start` as its
+defaults. The harness preserves those defaults and uses numeric1000:1000,
+a read-only root/config and writable private Kong prefix. None of those settings
+is changed speculatively.
+
+Use the existing approved executor manifest, with the exact diagnostic source
+commit/tree and retained lock hash reviewed in `approved_runtime_source`:
+
+```bash
+python -B scripts/real_auth_rehearsal.py --run --compatibility-probe \
+  --diagnose-kong-startup --manifest /absolute/private/approved-manifest.json \
+  --output /absolute/fresh/kong-startup-evidence
+```
+
+The command retains source/lock/image/approval checks. It creates only one
+digest-bound Kong container and an owned internal network, with the same default
+command, declarative configuration and security restrictions. The sole diagnostic
+environment delta is `KONG_PROXY_ERROR_LOG=/dev/stderr`: the
+[pinned Kong nginx template](https://github.com/Kong/kong/blob/3.9.1/kong/templates/nginx.lua)
+uses this value for the main error log, so retaining `/dev/null` would suppress
+startup errors. Ordinary replay keeps `/dev/null`; access logging stays disabled.
+There are no upstream services, relays,
+host ports or API requests. It captures the first start with `docker start
+--attach` on the inspected owned container ID. The specialized observer has an
+ownership nonce and registered PID/create time; its inherited signal mask is
+cleared. Both pipes are captured privately in memory for at most15seconds and
+64KiB combined, then discarded. Only fixed error/path classifications, capture
+limits and primitive container state leave the collector. Unknown output is
+`unclassified_output`; a hit limit is explicit, so it cannot establish that all
+errors were observed. No raw logs, Env, credentials, DSNs, arbitrary paths or
+secret-derived hashes are retained. The logging driver stays `none`.
+
+Observation cleanup verifies identity, uses SIGKILL/reap solely on the observer
+(avoiding Docker signal forwarding), then independently removes the exact
+container/network/private files and verifies absence. The distinct
+`startup_diagnostic_complete` status and exit0 mean capture and cleanup completed,
+even when Kong exited1. `real_auth_accepted` remains false; this grants no provider,
+compatibility or session acceptance. Missing upstream names are a diagnostic
+scope limitation if the emitted classification points to DNS. A subsequent
+runtime fix must follow the captured cause; this command is not a full replay.
+
 The protocol creates a generated `rehearsal_*@costflow.local` user through real
 GoTrue admin API, rejects a bad password, logs in via shipping Business API,
 validates its bearer through GoTrue, and rejects invalid tokens and missing/unknown
