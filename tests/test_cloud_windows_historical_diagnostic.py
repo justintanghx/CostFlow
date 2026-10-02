@@ -302,6 +302,41 @@ def test_public_chain_rejects_bad_issuer_validity_constraints_usage_and_eku(monk
         diagnostic.public_chain(payload, proof)
 
 
+@pytest.mark.parametrize("options,code", [
+    ({"leaf_ca": True}, "image.chain.leaf_constraints"),
+    ({"expired": True}, "image.chain.validity"),
+    ({"wrong_issuer": True}, "image.chain.leaf_signature"),
+    ({"root_cert_sign": False}, "image.chain.root_constraints"),
+    ({"leaf_digital_signature": False}, "image.chain.leaf_constraints"),
+    ({"code_signing": False}, "image.chain.eku"),
+])
+def test_failed_cryptographic_chain_replay_identifies_exact_constraint_without_message(monkeypatch, options, code):
+    payload, proof = synthetic_chain(monkeypatch, **options)
+    checks = {}
+    with pytest.raises(diagnostic.ProvenanceFailure) as caught:
+        diagnostic.public_chain(payload, proof, checks=checks)
+    assert caught.value.receipt["code"] == code
+    assert checks[code]["state"] == "failed"
+
+
+@pytest.mark.parametrize("mutation,code", [("der", "image.chain.root_decode"),
+                                         ("identity", "image.chain.root_identity"),
+                                         ("leaf", "image.chain.leaf_identity")])
+def test_root_and_leaf_identities_still_fail_closed_with_detailed_checkpoints(monkeypatch, mutation, code):
+    payload, proof = synthetic_chain(monkeypatch)
+    if mutation == "der":
+        proof["root_der_base64"] = "not-der"
+    elif mutation == "identity":
+        monkeypatch.setattr(diagnostic, "ROOT_SHA256", "0" * 64)
+    else:
+        monkeypatch.setattr(diagnostic.signatures, "SIGNER", "0" * 40)
+    checks = {}
+    with pytest.raises(diagnostic.ProvenanceFailure) as caught:
+        diagnostic.public_chain(payload, proof, checks=checks)
+    assert caught.value.receipt["code"] == code
+    assert checks[code]["state"] == "failed"
+
+
 def test_new_lane_is_disabled_and_existing_release_gate_unchanged():
     root = Path(__file__).resolve().parents[1]
     workflow = (root / ".github/workflows/cloud-windows-historical-diagnostic.yml").read_text()

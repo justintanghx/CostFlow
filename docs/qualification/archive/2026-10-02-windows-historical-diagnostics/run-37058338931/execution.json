@@ -1,0 +1,137 @@
+{
+  "schema": "costflow.historical_fixture_repair_activation_execution.v1",
+  "before": "8c620bc4084695ed5655deb8b4b1c17a7bdb156f",
+  "after": "910784133abb8349926c9ccd1122c1913f2e402f",
+  "ref": "refs/heads/cloud/windows-historical-activation-20261002",
+  "source": {
+    "commit": "0e0fdc6edcba9190a1d2e79ef1a038b014e5671d",
+    "tree": "8711873b2589e19f61ecba3567ea17728fd5ce57"
+  },
+  "fixture": {
+    "commit": "ca6d8bd9faa149440553a083b9b6b12b9ae670bc",
+    "tree": "8c1c65df54a60dda08e3a2e99514173c9145d7c8",
+    "blob": "4a35e704ff9d87cd087a8028121fd1d508fe2363",
+    "sha256": "f3d3f038707c57cd2a1e4ab15173e1693f926e6a8601fc4a6cb30790c285ce5a",
+    "bytes": 38568,
+    "branch": "cloud/windows-historical-fixture-repair-input-20261002",
+    "path": "tests/fixtures/cloud_windows_historical_246/inputs.zip"
+  },
+  "authorized_single_transition": true,
+  "nonforced": true,
+  "direct_first_activation_publication": true,
+  "dispatch": false,
+  "automatic_retry": false,
+  "push_returncode": 0,
+  "push_started_utc": "2026-10-02T20:05:27.183160+00:00",
+  "push_completed_utc": "2026-10-02T20:05:28.542337+00:00",
+  "remote_readback": "910784133abb8349926c9ccd1122c1913f2e402f\trefs/heads/cloud/windows-historical-activation-20261002",
+  "budget_attestation_read_utc": "2026-10-02T19:21:00Z",
+  "limits": {
+    "job_minutes": 45,
+    "fixture_step_minutes": 2,
+    "receipt_bytes": 1048576,
+    "artifact_bytes": 2097152,
+    "retention_days": 1
+  },
+  "scope": "Historical2.4.6 bounded synthetic pre-login infrastructure only; no native trust/current candidate/full release qualification",
+  "run": {
+    "id": 37058338931,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37058338931",
+    "status": "completed",
+    "conclusion": "failure",
+    "attempt": 1,
+    "head_sha": "910784133abb8349926c9ccd1122c1913f2e402f",
+    "created_at": "2026-10-02T20:05:32Z",
+    "updated_at": "2026-10-02T20:08:28Z"
+  },
+  "duplicate_runs": [],
+  "job_id": 111008460187,
+  "windows_source_verification": {
+    "conclusion": "success",
+    "started_at": "2026-10-02T20:06:43Z",
+    "completed_at": "2026-10-02T20:06:44Z"
+  },
+  "windows_fixture_binding": {
+    "conclusion": "success",
+    "started_at": "2026-10-02T20:06:53Z",
+    "completed_at": "2026-10-02T20:06:54Z"
+  },
+  "acquisition_started_at": "2026-10-02T20:06:54Z",
+  "native_install_started": false,
+  "release_qualified": false,
+  "job": {
+    "id": 111008460187,
+    "status": "completed",
+    "conclusion": "failure",
+    "started_at": "2026-10-02T20:05:35Z",
+    "completed_at": "2026-10-02T20:08:27Z"
+  },
+  "artifacts": [
+    {
+      "id": 11249301906,
+      "name": "historical-windows-diagnostic-37058338931-attempt1",
+      "size_in_bytes": 973,
+      "url": "https://api.github.com/repos/justintanghx/CostFlow/actions/artifacts/11249301906",
+      "archive_download_url": "https://api.github.com/repos/justintanghx/CostFlow/actions/artifacts/11249301906/zip",
+      "expired": false,
+      "created_at": "2026-10-02T20:08:17Z",
+      "expires_at": "2026-10-03T20:08:17Z",
+      "updated_at": "2026-10-02T20:08:17Z",
+      "digest": "sha256:55dac572ac0d1565997a59461993fc6c2a2ab59663552431da0ca1158e9f4bba",
+      "workflow_run": {
+        "id": 37058338931,
+        "repository_id": 1250301815,
+        "head_repository_id": 1250301815,
+        "head_branch": "cloud/windows-historical-activation-20261002",
+        "head_sha": "910784133abb8349926c9ccd1122c1913f2e402f"
+      }
+    }
+  ],
+  "receipt": {
+    "path": "/workspace/costflow-component-provenance-evidence-20261002/historical-fixture-repair-windows-receipt.json",
+    "bytes": 835,
+    "sha256": "204f48e6cac82b9e7eae1cad360948af5b5f9d5685dfd98e06ecddb2cee7f4bf",
+    "passed": false,
+    "failure": {
+      "step": "public_provenance",
+      "type": "RuntimeError"
+    },
+    "steps_completed": {
+      "public_provenance": {
+        "package_manifest": {
+          "id": "CostFlow",
+          "mainExe": "CostFlow.exe",
+          "runtime_dependencies": "none",
+          "version": "2.4.6"
+        }
+      }
+    }
+  },
+  "real_executed": [
+    "Windows Python3.13.7 source preflight",
+    "full immutable fixture binding and extraction",
+    "two exact public release assets downloaded, size/SHA readback verified363741939bytes",
+    "locked Python environment setup",
+    "dry frozen manifest/public proof validation",
+    "WinApp tool provisioning",
+    "applied diagnostic nuspec/runtimeDependencies validation",
+    "source after-readback",
+    "receipt-only artifact upload/download/hash readback"
+  ],
+  "not_reached": [
+    "completed image/updater/setup signature assessments",
+    "DPAPI seed/read",
+    "historical Setup execution",
+    "loopback update feed",
+    "native login UIA/two cold launches",
+    "upgrade/rollback/current candidate/full release acceptance"
+  ],
+  "failure_substep": "Unknown; generic public_provenance RuntimeError. Cannot attribute to hash/CMS/chain/native trust/member/extraction from current evidence.",
+  "independent_terminal_review": {
+    "reviewer": "/root/windows_unsigned_review",
+    "result": "Clear evidence classification; generic public_provenance RuntimeError cannot distinguish member/extraction/hash/CMS/chain/native-query substep. DPAPI seed/read, Setup Popen, loopback feed, UIA launches downstream and not reached."
+  },
+  "terminal_evidence": "/workspace/costflow-component-provenance-evidence-20261002/historical-fixture-repair-terminal-evidence.json",
+  "completed_job_log": "/workspace/costflow-component-provenance-evidence-20261002/historical-fixture-repair-completed-job-log.txt",
+  "remaining": "Root owns final integration. Preserve failure assertions; prepare sanitized bounded per-role/per-substep evidence before any separately authorized future diagnostic. No auto-retry/new activation authority."
+}

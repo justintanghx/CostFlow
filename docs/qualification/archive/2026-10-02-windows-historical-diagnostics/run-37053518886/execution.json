@@ -1,0 +1,72 @@
+{
+  "schema": "costflow.historical_diagnostic_corrective_execution.v1",
+  "corrective_push_confirmed_at_utc": "2026-10-02T19:21:08Z",
+  "before": "578d97b54b907edd0450a9e2cbbd2568bca7e748",
+  "after": "8c620bc4084695ed5655deb8b4b1c17a7bdb156f",
+  "tree": "c4ab8625c74881bbe4e45317fb4da795ef58e29f",
+  "ref": "refs/heads/cloud/windows-historical-activation-20261002",
+  "direct_activation_publication_without_preparation_branch_push": true,
+  "parent_UI_result": "Activity showed original ready and activation branches reused578d97b with no workflow/run. Empty new-branch path diff is evidence-backed explanation, not internal event-log proof.",
+  "pretransition_run_count": 0,
+  "corrective_triggers": 1,
+  "automatic_repeated_pushes": false,
+  "dispatch": false,
+  "run": {
+    "id": 37053518886,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37053518886",
+    "attempt": 1,
+    "head_sha": "8c620bc4084695ed5655deb8b4b1c17a7bdb156f",
+    "status": "completed",
+    "conclusion": "cancelled",
+    "created_at": "2026-10-02T19:20:53Z"
+  },
+  "duplicate_runs": [],
+  "budget_attestation_read_utc": "2026-10-02T18:40:00Z",
+  "budget_account_actions_usd": 0,
+  "budget_stop_usage": true,
+  "billable_displayed_usd": 0,
+  "limits": {
+    "runner": "windows-2025",
+    "minutes": 45,
+    "raw_receipt_bytes": 1048576,
+    "artifact_bytes": 2097152,
+    "retention_days": 1,
+    "compression_level": 0
+  },
+  "scope": "Historical2.4.6 synthetic pre-login infrastructure diagnostic only; no global offline/native trust/current candidate/full release qualification.",
+  "local_receipt_format_error": "Post-success local assertion expected a seven-character Git range. It failed before writing the record; remote exact commit and live Actions run independently confirm one successful corrective push. No repeated push.",
+  "last_observed_utc": "2026-10-02T19:33:12Z",
+  "fixture_stall_evidence": "/workspace/costflow-component-provenance-evidence-20261002/historical-diagnostic-fixture-stall.json",
+  "cancellation": {
+    "requested": true,
+    "utc": "2026-10-02T19:33:12Z",
+    "route": "Existing authenticated gh API POST to owned run cancel endpoint",
+    "result": "Forbidden by direct API route; cancellation not confirmed",
+    "cancel_tool_exposed": false,
+    "existing_GitHub_UI_operator_needed": true,
+    "no_proxy_bypass_or_new_credentials": true,
+    "parent_UI_cancelled": true,
+    "parent_UI_observed_utc": "2026-10-02T19:38:00Z",
+    "terminal_confirmed": true
+  },
+  "native_executed": false,
+  "terminal_readback": {
+    "status": "completed",
+    "conclusion": "cancelled",
+    "updated_at": "2026-10-02T19:37:42Z",
+    "head_sha": "8c620bc4084695ed5655deb8b4b1c17a7bdb156f",
+    "run_attempt": 1,
+    "artifact_count": 0
+  },
+  "completed_log": "/workspace/costflow-component-provenance-evidence-20261002/historical-cancelled-job-log.txt",
+  "completed_log_findings": {
+    "git": "2.55.0.windows.5",
+    "python": "3.13.7",
+    "fixture_fetch_filter": "blob:none",
+    "traceback_present": false,
+    "exact_stalled_subcommand": "unknown",
+    "acquisition_install_DPAPI_UI_started": false,
+    "receipt_artifact_count": 0
+  },
+  "repair_source": "0e0fdc6edcba9190a1d2e79ef1a038b014e5671d"
+}

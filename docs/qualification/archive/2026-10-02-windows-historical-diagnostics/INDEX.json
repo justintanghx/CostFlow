@@ -1,0 +1,98 @@
+{
+  "schema": "costflow.historical_windows_evidence_archive.v1",
+  "purpose": "Preserve exact actual cancelled/failed run metadata, original failed receipt/artifact and focused repair evidence; no qualification is added by archival",
+  "runs": [
+    {
+      "id": 37053518886,
+      "conclusion": "cancelled",
+      "receipt_present": false,
+      "exact_stall": "unknown"
+    },
+    {
+      "id": 37058338931,
+      "conclusion": "failure",
+      "receipt_present": true,
+      "failure": "public_provenance RuntimeError; exact sub-check unrecorded"
+    }
+  ],
+  "records": [
+    {
+      "path": "run-37053518886/terminal.json",
+      "bytes": 5902,
+      "sha256": "fba34526b7deeccaa4fc6b395737d97fb51717444ed36bf102c84f7ed3023fff",
+      "source_name": "historical-cancelled-terminal-evidence.json"
+    },
+    {
+      "path": "run-37053518886/execution.json",
+      "bytes": 3227,
+      "sha256": "fa6e56c62add5b794d2e145c262981c67e6f1cce0bbdce90891756840451e983",
+      "source_name": "historical-diagnostic-corrective-execution.json"
+    },
+    {
+      "path": "run-37053518886/fixture-stall-observation.json",
+      "bytes": 3096,
+      "sha256": "8118b111bb9f3d44fce2a92c13ecca339d304073c2e4a737d62405a916ac0c8a",
+      "source_name": "historical-diagnostic-fixture-stall.json"
+    },
+    {
+      "path": "run-37058338931/execution.json",
+      "bytes": 5820,
+      "sha256": "bb5b839def9de29be8c85456cbcfcc5cfdb6549b1333b69d277e94d6a1c1e6d8",
+      "source_name": "historical-fixture-repair-activation-execution.json"
+    },
+    {
+      "path": "run-37058338931/terminal.json",
+      "bytes": 15889,
+      "sha256": "da76b65e58c90f6913ea3b26728fc5826ff463da65d0c02da47f15b898835dc8",
+      "source_name": "historical-fixture-repair-terminal-evidence.json"
+    },
+    {
+      "path": "run-37058338931/receipt.json",
+      "bytes": 835,
+      "sha256": "204f48e6cac82b9e7eae1cad360948af5b5f9d5685dfd98e06ecddb2cee7f4bf",
+      "source_name": "historical-fixture-repair-windows-receipt.json"
+    },
+    {
+      "path": "repair-fixture/focused.xml",
+      "bytes": 23054,
+      "sha256": "10f567df3627c4b7d025e67be2b4c39b097f6608452613a9a5c59aaf33bb73e8",
+      "source_name": "fixture-repair-focused.xml"
+    },
+    {
+      "path": "repair-provenance/focused.xml",
+      "bytes": 37924,
+      "sha256": "43f4caf4a1673623cad88282b69e33cbc12f664c5d5d6b99d8d3f335aa61d320",
+      "source_name": "provenance-repair-focused.xml"
+    },
+    {
+      "path": "repair-provenance/public-certificate-replay.json",
+      "bytes": 1750,
+      "sha256": "19eb72ae418237955a3917dab4b762238e26189d5715f19f90cfd2b85fbb57a1",
+      "source_name": "provenance-public-certificate-replay.json"
+    },
+    {
+      "path": "run-37058338931/artifact.zip",
+      "bytes": 973,
+      "sha256": "55dac572ac0d1565997a59461993fc6c2a2ab59663552431da0ca1158e9f4bba",
+      "github_artifact_id": 11249301906
+    }
+  ],
+  "source_identity_policy": "Every actual run retains its own source/fixture identity. Repair tests cover a precommit working tree based on0e0fdc6edcba9190a1d2e79ef1a038b014e5671d; code content hashes below bind tested implementation. Do not attribute actual runs to future repair commits.",
+  "tested_code_sha256": {
+    "scripts/cloud_windows_historical_diagnostic.py": "178b8694a740911c9156e9e78244167faa7f5eaa1406606b89648536c6c36e8d",
+    "scripts/cloud_windows_signature.py": "976e89b20cbff5a97baddf1a361113b7b077857e1d487d311d200a155b2f6fd1"
+  },
+  "focused_counts": {
+    "tests": 168,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "public_certificate_replay_scope": "Actual supplied root/leaf only; certificate-only PKCS7 wrapper and explicit OpenSSL CAfile; no actual CMS/PE/Windows trust verification",
+  "new_source_windows_executed": false,
+  "release_qualified": false,
+  "raw_job_logs_archived": false,
+  "raw_logs_policy": "Raw runner/dependency logs stay local/API; all receipt/cancellation metadata and structured terminal evidence are preserved here without credential-bearing log sections.",
+  "retention": "Published evidence retained until explicit retention decision; ordinary local output expires7days; no cleanup performed",
+  "existing_62_record_archive_changed": false
+}

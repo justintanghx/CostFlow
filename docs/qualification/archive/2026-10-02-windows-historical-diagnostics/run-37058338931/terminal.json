@@ -1,0 +1,553 @@
+{
+  "run": {
+    "id": 37058338931,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37058338931",
+    "status": "completed",
+    "conclusion": "failure",
+    "attempt": 1,
+    "head_sha": "910784133abb8349926c9ccd1122c1913f2e402f",
+    "created_at": "2026-10-02T20:05:32Z",
+    "updated_at": "2026-10-02T20:08:28Z"
+  },
+  "jobs": [
+    {
+      "id": 111008460187,
+      "status": "completed",
+      "conclusion": "failure",
+      "started_at": "2026-10-02T20:05:35Z",
+      "completed_at": "2026-10-02T20:08:27Z",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-10-02T20:05:36Z",
+          "completed_at": "2026-10-02T20:05:37Z"
+        },
+        {
+          "name": "Reject missing immutable inputs",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-10-02T20:05:37Z",
+          "completed_at": "2026-10-02T20:05:38Z"
+        },
+        {
+          "name": "Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-10-02T20:05:38Z",
+          "completed_at": "2026-10-02T20:05:46Z"
+        },
+        {
+          "name": "Run actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-10-02T20:05:46Z",
+          "completed_at": "2026-10-02T20:06:43Z"
+        },
+        {
+          "name": "Verify harness source before downloads",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-10-02T20:06:43Z",
+          "completed_at": "2026-10-02T20:06:44Z"
+        },
+        {
+          "name": "Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-10-02T20:06:44Z",
+          "completed_at": "2026-10-02T20:06:53Z"
+        },
+        {
+          "name": "Bind repository fixture before extracting public inputs",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-10-02T20:06:53Z",
+          "completed_at": "2026-10-02T20:06:54Z"
+        },
+        {
+          "name": "Acquire only the two immutable historical release assets",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-10-02T20:06:54Z",
+          "completed_at": "2026-10-02T20:07:05Z"
+        },
+        {
+          "name": "Locked setup",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-10-02T20:07:05Z",
+          "completed_at": "2026-10-02T20:08:11Z"
+        },
+        {
+          "name": "Validate separate historical freeze and public proof",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-10-02T20:08:11Z",
+          "completed_at": "2026-10-02T20:08:12Z"
+        },
+        {
+          "name": "Run microsoft/setup-WinAppCli@07e45eaf0aaadc0334d061257805477991612ce6",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 11,
+          "started_at": "2026-10-02T20:08:12Z",
+          "completed_at": "2026-10-02T20:08:14Z"
+        },
+        {
+          "name": "One historical install and native infrastructure diagnostic",
+          "status": "completed",
+          "conclusion": "failure",
+          "number": 12,
+          "started_at": "2026-10-02T20:08:14Z",
+          "completed_at": "2026-10-02T20:08:16Z"
+        },
+        {
+          "name": "Run actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-10-02T20:08:16Z",
+          "completed_at": "2026-10-02T20:08:17Z"
+        },
+        {
+          "name": "Post Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 24,
+          "started_at": "2026-10-02T20:08:17Z",
+          "completed_at": "2026-10-02T20:08:20Z"
+        },
+        {
+          "name": "Post Run actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 25,
+          "started_at": "2026-10-02T20:08:20Z",
+          "completed_at": "2026-10-02T20:08:20Z"
+        },
+        {
+          "name": "Post Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 26,
+          "started_at": "2026-10-02T20:08:20Z",
+          "completed_at": "2026-10-02T20:08:23Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 27,
+          "started_at": "2026-10-02T20:08:23Z",
+          "completed_at": "2026-10-02T20:08:23Z"
+        }
+      ]
+    }
+  ],
+  "artifact": {
+    "id": 11249301906,
+    "name": "historical-windows-diagnostic-37058338931-attempt1",
+    "size_in_bytes": 973,
+    "url": "https://api.github.com/repos/justintanghx/CostFlow/actions/artifacts/11249301906",
+    "archive_download_url": "https://api.github.com/repos/justintanghx/CostFlow/actions/artifacts/11249301906/zip",
+    "expired": false,
+    "created_at": "2026-10-02T20:08:17Z",
+    "expires_at": "2026-10-03T20:08:17Z",
+    "updated_at": "2026-10-02T20:08:17Z",
+    "digest": "sha256:55dac572ac0d1565997a59461993fc6c2a2ab59663552431da0ca1158e9f4bba",
+    "workflow_run": {
+      "id": 37058338931,
+      "repository_id": 1250301815,
+      "head_repository_id": 1250301815,
+      "head_branch": "cloud/windows-historical-activation-20261002",
+      "head_sha": "910784133abb8349926c9ccd1122c1913f2e402f"
+    }
+  },
+  "git_preflight_events": [
+    {
+      "utc": "2026-10-02T20:06:43.8288945Z",
+      "git_preflight": "source.commit",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:43.8592429Z",
+      "git_preflight": "source.commit",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:06:43.8608902Z",
+      "git_preflight": "source.tree",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:43.8917713Z",
+      "git_preflight": "source.tree",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:06:43.8918640Z",
+      "git_preflight": "source.clean",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:44.3313238Z",
+      "git_preflight": "source.clean",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:06:53.8570500Z",
+      "git_preflight": "source.commit",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:53.8834104Z",
+      "git_preflight": "source.commit",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:06:53.8835058Z",
+      "git_preflight": "source.tree",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:53.9071872Z",
+      "git_preflight": "source.tree",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:06:53.9072836Z",
+      "git_preflight": "source.clean",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:53.9371395Z",
+      "git_preflight": "source.clean",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:06:53.9372421Z",
+      "git_preflight": "fixture.root",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:53.9595732Z",
+      "git_preflight": "fixture.root",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:06:53.9599362Z",
+      "git_preflight": "fixture.commit",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:53.9813726Z",
+      "git_preflight": "fixture.commit",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:06:53.9815129Z",
+      "git_preflight": "fixture.tree",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.0057796Z",
+      "git_preflight": "fixture.tree",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.0063006Z",
+      "git_preflight": "fixture.clean",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.1385204Z",
+      "git_preflight": "fixture.clean",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.1385864Z",
+      "git_preflight": "fixture.blob",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.1618634Z",
+      "git_preflight": "fixture.blob",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.1640937Z",
+      "git_preflight": "fixture.clean",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.1919879Z",
+      "git_preflight": "fixture.clean",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.1934097Z",
+      "git_preflight": "source.commit",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.2169110Z",
+      "git_preflight": "source.commit",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.2170125Z",
+      "git_preflight": "source.tree",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.2413334Z",
+      "git_preflight": "source.tree",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.2414074Z",
+      "git_preflight": "source.clean",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.2703402Z",
+      "git_preflight": "source.clean",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.7995122Z",
+      "git_preflight": "source.commit",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.8248402Z",
+      "git_preflight": "source.commit",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.8249516Z",
+      "git_preflight": "source.tree",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.8484280Z",
+      "git_preflight": "source.tree",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.8485234Z",
+      "git_preflight": "source.clean",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:06:54.8777440Z",
+      "git_preflight": "source.clean",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:07:05.0543838Z",
+      "git_preflight": "source.commit",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:07:05.0797596Z",
+      "git_preflight": "source.commit",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:07:05.0798310Z",
+      "git_preflight": "source.tree",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:07:05.1034324Z",
+      "git_preflight": "source.tree",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:07:05.1035205Z",
+      "git_preflight": "source.clean",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:07:05.1322075Z",
+      "git_preflight": "source.clean",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:08:12.4535311Z",
+      "git_preflight": "source.commit",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:08:12.4810254Z",
+      "git_preflight": "source.commit",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:08:12.4811500Z",
+      "git_preflight": "source.tree",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:08:12.5121477Z",
+      "git_preflight": "source.tree",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:08:12.5292121Z",
+      "git_preflight": "source.clean",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:08:12.5542141Z",
+      "git_preflight": "source.clean",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:08:15.9221564Z",
+      "git_preflight": "source.commit",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:08:15.9659416Z",
+      "git_preflight": "source.commit",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:08:15.9675576Z",
+      "git_preflight": "source.tree",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:08:16.0001156Z",
+      "git_preflight": "source.tree",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:08:16.0018090Z",
+      "git_preflight": "source.clean",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:08:16.0555073Z",
+      "git_preflight": "source.clean",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:08:16.0569386Z",
+      "git_preflight": "source.commit",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:08:16.0880120Z",
+      "git_preflight": "source.commit",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:08:16.0889587Z",
+      "git_preflight": "source.tree",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:08:16.1213622Z",
+      "git_preflight": "source.tree",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:08:16.1232091Z",
+      "git_preflight": "source.clean",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:08:16.2012899Z",
+      "git_preflight": "source.clean",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:08:16.5279801Z",
+      "git_preflight": "source.commit",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:08:16.5636021Z",
+      "git_preflight": "source.commit",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:08:16.5653617Z",
+      "git_preflight": "source.tree",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:08:16.6023856Z",
+      "git_preflight": "source.tree",
+      "state": "complete"
+    },
+    {
+      "utc": "2026-10-02T20:08:16.6034359Z",
+      "git_preflight": "source.clean",
+      "state": "start"
+    },
+    {
+      "utc": "2026-10-02T20:08:16.6619102Z",
+      "git_preflight": "source.clean",
+      "state": "complete"
+    }
+  ],
+  "acquisition": {
+    "assets": [
+      {
+        "asset_id": 598034903,
+        "bytes": 184105920,
+        "name": "CostFlow-win-Setup-2.4.6.exe",
+        "release_draft": false,
+        "release_id": 399073136,
+        "release_immutable": true,
+        "sha256": "dce2316f36870ea002a5e7bd7c7b375ca763c6c2d08f88c91df766a58f58a001",
+        "source_sha": "095e488d85ac9c5540d8383992054922af42d2c0",
+        "tag": "v2.4.6",
+        "verified": true
+      },
+      {
+        "asset_id": 598034912,
+        "bytes": 179636019,
+        "name": "CostFlow-2.4.6-1666f93cd34c-full.nupkg",
+        "release_draft": false,
+        "release_id": 399073136,
+        "release_immutable": true,
+        "sha256": "1666f93cd34c6aa7de09b2015dfc7625070e8f20791faa0d96bbfe4c65f9b814",
+        "source_sha": "095e488d85ac9c5540d8383992054922af42d2c0",
+        "tag": "v2.4.6",
+        "verified": true
+      }
+    ],
+    "binary_evidence_uploaded": false,
+    "credential_persisted": false,
+    "native_trust_qualified": false,
+    "network_executed": true,
+    "repository": "justintanghx/CostFlow",
+    "schema": "costflow.cloud_release_assets_receipt.v1",
+    "source": {
+      "commit": "0e0fdc6edcba9190a1d2e79ef1a038b014e5671d",
+      "tree": "8711873b2589e19f61ecba3567ea17728fd5ce57"
+    },
+    "total_bytes": 363741939
+  },
+  "review": {
+    "reviewer": "/root/windows_unsigned_review",
+    "result": "Clear evidence classification; generic public_provenance RuntimeError cannot distinguish member/extraction/hash/CMS/chain/native-query substep. DPAPI seed/read, Setup Popen, loopback feed, UIA launches downstream and not reached."
+  }
+}

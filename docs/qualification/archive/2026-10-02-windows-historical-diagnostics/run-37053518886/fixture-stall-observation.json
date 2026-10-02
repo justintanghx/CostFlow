@@ -1,0 +1,68 @@
+{
+  "schema": "costflow.historical_diagnostic_fixture_stall.v1",
+  "run_id": 37053518886,
+  "run_url": "https://github.com/justintanghx/CostFlow/actions/runs/37053518886",
+  "job_id": 110992452644,
+  "head_sha": "8c620bc4084695ed5655deb8b4b1c17a7bdb156f",
+  "attempt": 1,
+  "runner": "standard windows-2025",
+  "run_started_at": "2026-10-02T19:20:53Z",
+  "active_step": {
+    "number": 7,
+    "name": "Bind repository fixture before extracting public inputs",
+    "started_at": "2026-10-02T19:22:14Z"
+  },
+  "last_observed_utc": "2026-10-02T19:33:12Z",
+  "run_status": "completed",
+  "acquisition_started": false,
+  "native_install_started": false,
+  "CostFlow_native_launched": false,
+  "matching_branch_run_count": 1,
+  "live_logs_api": "Completed job log download returned404 BlobNotFound at19:25:34; API has no live per-command output",
+  "static_findings": {
+    "independent_reviewer": "/root/windows_unsigned_review",
+    "source_checker": "scripts/cloud_dev.py:125",
+    "source_git_calls_unbounded": 6,
+    "source_checks_in_fixture": 2,
+    "fixture_git_calls": 6,
+    "fixture_git_timeout_seconds": 30,
+    "local_bundle_bytes": 38568,
+    "fixture_has_network_acquisition_certificate_install_DPAPI_UIA_work": false,
+    "module_import_chain_external_execution_found": false,
+    "exact_stalled_command": "unknown without live UI/process evidence"
+  },
+  "cancellation": {
+    "requested": true,
+    "utc": "2026-10-02T19:33:12Z",
+    "route": "Existing authenticated gh API POST to owned run cancel endpoint",
+    "result": "Forbidden by direct API route; cancellation not confirmed",
+    "cancel_tool_exposed": false,
+    "existing_GitHub_UI_operator_needed": true,
+    "no_proxy_bypass_or_new_credentials": true,
+    "parent_UI_cancelled": true,
+    "parent_UI_observed_utc": "2026-10-02T19:38:00Z",
+    "terminal_confirmed": true
+  },
+  "focused_fix_direction": "Bound existing Git subprocess waits in source preflight, close inherited stdin and emit sanitized fixture phase names. Preserve exact SHA/tree/clean assertions. This addresses a confirmed unbounded-wait defect; attribution to this live stall still requires terminal/live output. No source patch applied.",
+  "classification": "Real Windows runner and source preflight executed; synthetic fixture stage stalled; acquisition/install/DPAPI/two native launches unexecuted and unqualified.",
+  "further_trigger": false,
+  "terminal_readback": {
+    "status": "completed",
+    "conclusion": "cancelled",
+    "updated_at": "2026-10-02T19:37:42Z",
+    "head_sha": "8c620bc4084695ed5655deb8b4b1c17a7bdb156f",
+    "run_attempt": 1,
+    "artifact_count": 0
+  },
+  "completed_log": "/workspace/costflow-component-provenance-evidence-20261002/historical-cancelled-job-log.txt",
+  "completed_log_findings": {
+    "git": "2.55.0.windows.5",
+    "python": "3.13.7",
+    "fixture_fetch_filter": "blob:none",
+    "traceback_present": false,
+    "exact_stalled_subcommand": "unknown",
+    "acquisition_install_DPAPI_UI_started": false,
+    "receipt_artifact_count": 0
+  },
+  "repair_source": "0e0fdc6edcba9190a1d2e79ef1a038b014e5671d"
+}

@@ -211,8 +211,9 @@ certificate import, new key, private-key export or trust fallback is implemented
 If the retained self-signed chain is untrusted on the stock runner, acceptance
 stays blocked. `cloud_windows_signature.py` reports cache-only WinVerifyTrust
 separately from process-local CMS signature, pinned publisher, self-signature
-and custom X509 chain checks. Those checks use memory only and do not import a
-certificate. CMS/chain verification alone does not bind the PE image digest:
+and custom X509 chain checks. Certificate objects stay process-local; public
+CMS stdin uses transient regular files and no certificate is imported.
+CMS/chain verification alone does not bind the PE image digest:
 that diagnostic explicitly reports `pe_image_binding=unsupported-not-verified`
 and `qualified=false`, without replacing native Authenticode, online revocation
 or timestamp policy. No custom result upgrades system trust or permits an app
@@ -642,3 +643,16 @@ machine-readable stdout stays unchanged. Fixture binding has a two-minute step
 limit. Its full checkout avoids the checkout action's implicit `blob:none` sparse
 clone after temporary credentials have been removed. Missing objects or dirty
 state fail closed; no fixture or source identity assertion is relaxed.
+
+The next prepared historical lane uses `--provenance-only`: it verifies the
+package, image, updater, Setup and embedded package without launching packaged
+code, creating a loopback feed, or reading/seeding DPAPI or a device profile.
+Its applied step is limited to three minutes; the full historical CLI mode
+remains separate. Receipts/logs identify fixed per-role/subcheck codes, bounded
+PE structure lengths, and sanitized PowerShell availability/exit/timeout/phase
+metadata. Raw exception text, child output and certificate bodies are omitted.
+CMS input uses transient regular files; no trust store is changed. CMS subprocess
+waits are limited to 30 seconds. Native WinVerifyTrust has no internal timeout;
+the enclosing step deadline may leave only the last-started log on cancellation.
+Every qualification flag stays false in this read-only mode. No further Actions
+trigger is authorized by the prepared workflow or by prior execution receipts.

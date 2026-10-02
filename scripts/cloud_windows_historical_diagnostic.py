@@ -49,6 +49,15 @@ FIXTURE_MEMBERS = {"freeze.json", "acquisition.json", "public-proof.json", "cano
 CHECKS = {"pe_image_digest_verified", "cms_content_digest_verified", "signer_signature_verified",
           "timestamp_imprint_signature_verified"}
 ROLE_IDS = {"setup": 598034903, "full": 598034912}
+SETUP_PACKAGE_OFFSET = 4461568
+PROVENANCE_CODES = {"full.bound_before", "full.bound_after", "package.images_directory", "package.open",
+                    "package.manifest", "image.member", "image.extract", "updater.member", "updater.extract",
+                    "setup.embedded_package"}
+PROVENANCE_CODES.update(role + "." + stage for role in ("image", "updater", "setup")
+                        for stage in ("bound_before", "cms_payload", "cms_verify", "cms_policy", "native_trust",
+                                      "bound_after", "chain.root_decode", "chain.root_identity", "chain.root_signature",
+                                      "chain.root_constraints", "chain.leaf_identity", "chain.leaf_signature",
+                                      "chain.leaf_constraints", "chain.validity", "chain.eku"))
 SECURITY_PROCESSES = {"consent.exe", "smartscreen.exe", "securityhealthhost.exe", "logonui.exe"}
 
 
@@ -233,71 +242,221 @@ def repository_fixture(checkout: Path, commit: str, tree: str, blob: str, sha256
             "windows_executed": False, "release_qualified": False}
 
 
-def _public_chain(payload: bytes, proof: dict) -> dict:
+class ProvenanceFailure(RuntimeError):
+    """Receipt-safe failure; raw provider, filesystem and child messages are omitted."""
+
+    def __init__(self, code: str, kind: str, process: dict | None = None):
+        super().__init__(f"Historical public provenance blocked: {code}")
+        self.receipt = {"code": code, "exception_kind": kind}
+        if process is not None:
+            self.receipt["subprocess"] = process
+
+
+def provenance_check(checks: dict, code: str, operation):
+    """Persist the last started check before calling a provider or opening a file."""
+    if code not in PROVENANCE_CODES:
+        raise RuntimeError("Fixed historical provenance code required")
+    entry = checks[code] = {"state": "start"}
+    print(json.dumps({"historical_provenance": code, "state": "start"}), file=sys.stderr, flush=True)
+    started = time.monotonic()
+    try:
+        value = operation()
+    except ProvenanceFailure:
+        entry["state"] = "failed"
+        raise
+    except Exception as exc:
+        kind = next((name for name in ("PermissionError", "FileNotFoundError", "OSError", "RuntimeError",
+                                     "ValueError", "TypeError") if type(exc).__name__ == name), "other")
+        process = exc.process if isinstance(exc, signatures.SignatureDiagnosticError) else None
+        failure_code = exc.code if isinstance(exc, (signatures.SignatureDiagnosticError,
+                                                    signatures.SignatureFormatError)) else code
+        entry.update(state="failed", error_code=failure_code, exception_kind=kind)
+        if process is not None:
+            entry["subprocess"] = process
+        if isinstance(exc, signatures.SignatureFormatError):
+            entry["parser"] = exc.metadata
+        if isinstance(exc, OSError):
+            entry["os_error"] = {name: value for name in ("errno", "winerror")
+                                 if type(value := getattr(exc, name, None)) is int and -(2 ** 31) <= value < 2 ** 32}
+        print(json.dumps({"historical_provenance": code, "state": "failed", "error_code": failure_code}),
+              file=sys.stderr, flush=True)
+        failure = ProvenanceFailure(failure_code, kind, process)
+        failure.receipt["check"] = code
+        for name in ("parser", "os_error"):
+            if name in entry:
+                failure.receipt[name] = entry[name]
+        raise failure from None
+    finally:
+        entry["elapsed_ms"] = min(2147483647, max(0, round((time.monotonic() - started) * 1000)))
+    entry["state"] = "complete"
+    print(json.dumps({"historical_provenance": code, "state": "complete"}), file=sys.stderr, flush=True)
+    return value
+
+
+def _public_chain(payload: bytes, proof: dict, checks: dict, role: str) -> dict:
     """Verify the actual issued leaf against a pinned public root, in memory only."""
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.serialization import Encoding, pkcs7
     from cryptography.x509.oid import ExtendedKeyUsageOID
 
-    root_der = base64.b64decode(proof["root_der_base64"], validate=True)
-    root = x509.load_der_x509_certificate(root_der)
-    if (root.public_bytes(Encoding.DER) != root_der
-            or root.fingerprint(hashes.SHA256()).hex() != ROOT_SHA256
-            or root.fingerprint(hashes.SHA1()).hex().upper() != ROOT_SHA1):
-        raise RuntimeError("Public root DER identity invalid")
-    root.verify_directly_issued_by(root)
-    constraints = root.extensions.get_extension_for_class(x509.BasicConstraints).value
-    root_usage = root.extensions.get_extension_for_class(x509.KeyUsage).value
-    if not constraints.ca or constraints.path_length != 1 or not root_usage.key_cert_sign:
-        raise RuntimeError("Pinned root constraints invalid")
-    leaves = [cert for cert in pkcs7.load_der_pkcs7_certificates(payload)
-              if cert.fingerprint(hashes.SHA1()).hex().upper() == signatures.SIGNER]
-    if len(leaves) != 1:
-        raise RuntimeError("Pinned historical publisher missing or ambiguous")
-    leaf = leaves[0]
-    leaf.verify_directly_issued_by(root)
-    try:
-        leaf_is_ca = leaf.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
-    except x509.ExtensionNotFound:
-        # RFC5280 4.2.1.9: absence confers no certificate-signing authority.
-        leaf_is_ca = False
-    leaf_usage = leaf.extensions.get_extension_for_class(x509.KeyUsage).value
-    if leaf_is_ca or leaf_usage.key_cert_sign or not leaf_usage.digital_signature:
-        raise RuntimeError("Publisher leaf constraints invalid")
-    now = datetime.datetime.now(datetime.UTC)
-    for cert in (root, leaf):
-        if not cert.not_valid_before_utc <= now <= cert.not_valid_after_utc:
-            raise RuntimeError("Public certificate outside current validity")
-        eku = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
-        if ExtendedKeyUsageOID.CODE_SIGNING not in eku:
-            raise RuntimeError("Public code signing EKU required")
+    def read_root():
+        der = base64.b64decode(proof["root_der_base64"], validate=True)
+        return der, x509.load_der_x509_certificate(der)
+
+    root_der, root = provenance_check(checks, role + ".chain.root_decode", read_root)
+
+    def root_identity():
+        if (root.public_bytes(Encoding.DER) != root_der
+                or root.fingerprint(hashes.SHA256()).hex() != ROOT_SHA256
+                or root.fingerprint(hashes.SHA1()).hex().upper() != ROOT_SHA1):
+            raise RuntimeError("Public root DER identity invalid")
+
+    provenance_check(checks, role + ".chain.root_identity", root_identity)
+    provenance_check(checks, role + ".chain.root_signature", lambda: root.verify_directly_issued_by(root))
+
+    def root_constraints():
+        constraints = root.extensions.get_extension_for_class(x509.BasicConstraints).value
+        usage = root.extensions.get_extension_for_class(x509.KeyUsage).value
+        if not constraints.ca or constraints.path_length != 1 or not usage.key_cert_sign:
+            raise RuntimeError("Pinned root constraints invalid")
+
+    provenance_check(checks, role + ".chain.root_constraints", root_constraints)
+
+    def select_leaf():
+        leaves = [cert for cert in pkcs7.load_der_pkcs7_certificates(payload)
+                  if cert.fingerprint(hashes.SHA1()).hex().upper() == signatures.SIGNER]
+        if len(leaves) != 1:
+            raise RuntimeError("Pinned historical publisher missing or ambiguous")
+        return leaves[0]
+
+    leaf = provenance_check(checks, role + ".chain.leaf_identity", select_leaf)
+    provenance_check(checks, role + ".chain.leaf_signature", lambda: leaf.verify_directly_issued_by(root))
+
+    def leaf_constraints():
+        try:
+            ca = leaf.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+        except x509.ExtensionNotFound:
+            # RFC5280 4.2.1.9: absence confers no certificate-signing authority.
+            ca = False
+        usage = leaf.extensions.get_extension_for_class(x509.KeyUsage).value
+        if ca or usage.key_cert_sign or not usage.digital_signature:
+            raise RuntimeError("Publisher leaf constraints invalid")
+
+    provenance_check(checks, role + ".chain.leaf_constraints", leaf_constraints)
+
+    def validity():
+        now = datetime.datetime.now(datetime.UTC)
+        for cert in (root, leaf):
+            if not cert.not_valid_before_utc <= now <= cert.not_valid_after_utc:
+                raise RuntimeError("Public certificate outside current validity")
+
+    provenance_check(checks, role + ".chain.validity", validity)
+
+    def eku():
+        for cert in (root, leaf):
+            usage = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+            if ExtendedKeyUsageOID.CODE_SIGNING not in usage:
+                raise RuntimeError("Public code signing EKU required")
+
+    provenance_check(checks, role + ".chain.eku", eku)
     return {"issued_leaf_signature": True, "root_self_signature": True,
             "pinned_root_sha256": ROOT_SHA256, "pinned_signer_sha1": signatures.SIGNER,
             "current_validity": True, "revocation": "not-checked", "os_store_trust": "not-implied"}
 
 
-def public_chain(payload: bytes, proof: dict) -> dict:
+def public_chain(payload: bytes, proof: dict, *, checks: dict | None = None, role: str = "image") -> dict:
+    if role not in {"image", "updater", "setup"}:
+        raise RuntimeError("Known historical PE role required")
     try:
-        return _public_chain(payload, proof)
+        return _public_chain(payload, proof, {} if checks is None else checks, role)
     except Exception:
+        if checks is not None:
+            raise
         raise RuntimeError("Pinned historical public chain verification failed") from None
 
 
-def assess(path: Path, identity: dict, proof: dict) -> dict:
-    signatures._bound_file(path, identity["bytes"], identity["sha256"])
-    payload = signatures._cms_payload(path)
-    chain = public_chain(payload, proof)
-    cms = signatures._cms_assessment(payload)
-    if (cms["cms_signature"] is not True or cms["code_signing_eku"] is not True
-            or cms["signer_thumbprint"] != signatures.SIGNER):
-        raise RuntimeError("Historical CMS signature invalid")
-    native = signatures._native_trust(path)
-    signatures._bound_file(path, identity["bytes"], identity["sha256"])
+def assess(path: Path, identity: dict, proof: dict, *, checks: dict | None = None, role: str = "image") -> dict:
+    if role not in {"image", "updater", "setup"}:
+        raise RuntimeError("Known historical PE role required")
+    checks = {} if checks is None else checks
+    provenance_check(checks, role + ".bound_before",
+                     lambda: signatures._bound_file(path, identity["bytes"], identity["sha256"]))
+    payload = provenance_check(checks, role + ".cms_payload", lambda: signatures._cms_payload(path))
+    chain = public_chain(payload, proof, checks=checks, role=role)
+    process = {}
+    cms = provenance_check(checks, role + ".cms_verify",
+                           lambda: signatures._cms_assessment(payload, diagnostics=process))
+    checks[role + ".cms_verify"]["subprocess"] = process
+
+    def cms_policy():
+        if (cms["cms_signature"] is not True or cms["code_signing_eku"] is not True
+                or cms["signer_thumbprint"] != signatures.SIGNER):
+            raise RuntimeError("Historical CMS signature invalid")
+
+    provenance_check(checks, role + ".cms_policy", cms_policy)
+    native = provenance_check(checks, role + ".native_trust", lambda: signatures._native_trust(path))
+    checks[role + ".native_trust"]["result"] = native
+    provenance_check(checks, role + ".bound_after",
+                     lambda: signatures._bound_file(path, identity["bytes"], identity["sha256"]))
     return {"sha256": identity["sha256"], "bytes": identity["bytes"], "public_chain": chain,
             "cms_signature_rechecked": True, "pe_image_binding": "external-byte-bound-proof",
             "timestamp_imprint_signature": "external-byte-bound-proof",
             "native_os_trust": native, "release_gate_satisfied": False}
+
+
+def verify_public_provenance(context: dict, root: Path, result: dict) -> None:
+    """Read and verify all three public PEs; never execute packaged code or touch profiles."""
+    files, proof = context["files"], context["proof"]
+    checks = result["provenance_checks"]
+    images = root / "public-images"
+    provenance_check(checks, "package.images_directory", lambda: images.mkdir())
+    full = context["freeze"]["assets"]["full"]
+
+    def bound_full():
+        return signatures._bound_file(files["full"], full["bytes"], full["sha256"])
+
+    provenance_check(checks, "full.bound_before", bound_full)
+    with provenance_check(checks, "package.open", lambda: zipfile.ZipFile(files["full"])) as archive:
+        result["steps"]["public_provenance"] = {
+            "package_manifest": provenance_check(checks, "package.manifest", lambda: package_manifest(archive))}
+        for role, member in {"image": "lib/app/CostFlow.exe", "updater": "lib/app/Squirrel.exe"}.items():
+            def select_member(member=member, role=role):
+                entries = [x for x in archive.infolist() if x.filename == member]
+                if len(entries) != 1 or entries[0].file_size != proof["files"][role]["bytes"]:
+                    raise RuntimeError("Exact historical package PE proof mismatch")
+                return entries[0]
+
+            entry = provenance_check(checks, role + ".member", select_member)
+            target = images / (role + ".exe")
+
+            def extract(entry=entry, target=target):
+                with archive.open(entry) as incoming, target.open("xb") as outgoing:
+                    while chunk := incoming.read(1024 * 1024):
+                        outgoing.write(chunk)
+
+            provenance_check(checks, role + ".extract", extract)
+            result["steps"]["public_provenance"][role] = assess(
+                target, proof["files"][role], proof, checks=checks, role=role)
+    provenance_check(checks, "full.bound_after", bound_full)
+    result["steps"]["public_provenance"]["setup"] = assess(
+        files["setup"], proof["files"]["setup"], proof, checks=checks, role="setup")
+
+    def embedded_package():
+        with files["setup"].open("rb") as stream:
+            stream.seek(SETUP_PACKAGE_OFFSET)
+            remaining = full["bytes"]
+            digest = hashlib.sha256()
+            while remaining:
+                chunk = stream.read(min(1024 * 1024, remaining))
+                if not chunk:
+                    raise RuntimeError("Setup embedded package incomplete")
+                digest.update(chunk)
+                remaining -= len(chunk)
+        if digest.hexdigest() != full["sha256"]:
+            raise RuntimeError("Setup embedded historical package binding invalid")
+
+    provenance_check(checks, "setup.embedded_package", embedded_package)
 
 
 def environment() -> dict:
@@ -487,8 +646,9 @@ def select_username(tree: dict, read_value) -> dict:
     return matches[0]
 
 
-def execute(context: dict, output: str, confirmation: str) -> dict:
-    if (confirmation != CONFIRM or os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
+def execute(context: dict, output: str, confirmation: str, *, provenance_only: bool = False) -> dict:
+    if (type(provenance_only) is not bool or confirmation != CONFIRM or os.name != "nt"
+            or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_OS") != "Windows" or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
             or os.environ.get("QT_QPA_PLATFORM", "").casefold() in {"offscreen", "minimal"}):
         raise RuntimeError("One native hosted historical diagnostic boundary required")
@@ -508,7 +668,9 @@ def execute(context: dict, output: str, confirmation: str) -> dict:
               "current_candidate_qualified": False, "release_qualified": False,
               "exact_245_baseline_qualified": False, "upgrade_qualified": False,
               "business_qualified": False, "consumer_smartscreen_qualified": False,
-              "trust_store_changed": False, "private_key_used": False, "run_attempt": 1}
+              "trust_store_changed": False, "private_key_used": False, "run_attempt": 1,
+              "diagnostic_mode": "public-provenance-only" if provenance_only else "historical-infrastructure",
+              "provenance_checks": {}, "packaged_code_executed": False, "profile_accessed": False}
     tracked = {}
     proved_login_windows = {}
     server = None
@@ -658,36 +820,12 @@ def execute(context: dict, output: str, confirmation: str) -> dict:
     exe = install / "current/CostFlow.exe"
     try:
         proof = context["proof"]
-        images = root / "public-images"
-        images.mkdir()
-        full_identity = context["freeze"]["assets"]["full"]
-        signatures._bound_file(files["full"], full_identity["bytes"], full_identity["sha256"])
-        with zipfile.ZipFile(files["full"]) as archive:
-            result["steps"][step] = {"package_manifest": package_manifest(archive)}
-            for role, member in {"image": "lib/app/CostFlow.exe", "updater": "lib/app/Squirrel.exe"}.items():
-                entries = [x for x in archive.infolist() if x.filename == member]
-                if len(entries) != 1 or entries[0].file_size != proof["files"][role]["bytes"]:
-                    raise RuntimeError("Exact historical package PE proof mismatch")
-                target = images / (role + ".exe")
-                with archive.open(entries[0]) as src, target.open("xb") as dest:
-                    while chunk := src.read(1024 * 1024):
-                        dest.write(chunk)
-                result["steps"].setdefault(step, {})[role] = assess(target, proof["files"][role], proof)
-        signatures._bound_file(files["full"], full_identity["bytes"], full_identity["sha256"])
-        result["steps"][step]["setup"] = assess(files["setup"], proof["files"]["setup"], proof)
-        with files["setup"].open("rb") as stream:
-            stream.seek(4461568)
-            remaining = context["freeze"]["assets"]["full"]["bytes"]
-            digest = hashlib.sha256()
-            while remaining:
-                chunk = stream.read(min(1024 * 1024, remaining))
-                if not chunk:
-                    raise RuntimeError("Setup embedded package incomplete")
-                digest.update(chunk)
-                remaining -= len(chunk)
-        if digest.hexdigest() != context["freeze"]["assets"]["full"]["sha256"]:
-            raise RuntimeError("Setup embedded historical package binding invalid")
+        verify_public_provenance(context, root, result)
+        if provenance_only:
+            result["passed"] = True
+            return result
         step = "dpapi_cold_persistence"
+        result["profile_accessed"] = True
         writer, reader = cold_probe(seed=True), cold_probe()
         if writer["pid"] == reader["pid"] or writer["cache_canonical_hash"] != reader["cache_canonical_hash"]:
             raise RuntimeError("Distinct writer/reader DPAPI proof required")
@@ -729,6 +867,7 @@ def execute(context: dict, output: str, confirmation: str) -> dict:
         setup = subprocess.Popen([str(files["setup"]), "--silent", "--installto", str(install),
                                   "--log", str(root / "setup.log")], cwd=root, env=env,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        result["packaged_code_executed"] = True
         track(psutil.Process(setup.pid))
         wait_exit(setup, 180)
         signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"])
@@ -773,6 +912,8 @@ def execute(context: dict, output: str, confirmation: str) -> dict:
         result["passed"] = True
     except Exception as exc:
         result["failure"] = {"step": step, "type": type(exc).__name__}
+        if isinstance(exc, ProvenanceFailure):
+            result["failure"].update(exc.receipt)
     finally:
         if server is not None:
             server.shutdown()
@@ -821,6 +962,7 @@ def main() -> int:
     parser.add_argument("--acquired", type=Path)
     parser.add_argument("--output")
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--provenance-only", action="store_true")
     parser.add_argument("--repository-fixture", type=Path)
     parser.add_argument("--fixture-commit")
     parser.add_argument("--fixture-tree")
@@ -835,6 +977,8 @@ def main() -> int:
     parser.add_argument("--ownership", type=Path)
     parser.add_argument("--ownership-sha256")
     args = parser.parse_args()
+    if args.provenance_only and (not args.apply or args.probe or args.repository_fixture is not None):
+        parser.error("Read-only provenance mode requires separate applied historical execution")
     if args.repository_fixture is not None:
         if args.apply or args.probe or args.freeze or args.acquired or not args.output:
             raise RuntimeError("Fixture preparation is separate from packaged execution")
@@ -870,8 +1014,9 @@ def main() -> int:
         return 0
     if not args.output:
         parser.error("Fresh diagnostic output required")
-    result = execute(context, args.output, args.confirm)
-    print(json.dumps({"passed": result["passed"], "current_candidate_qualified": False}))
+    result = execute(context, args.output, args.confirm, provenance_only=args.provenance_only)
+    print(json.dumps({"passed": result["passed"], "diagnostic_mode": result["diagnostic_mode"],
+                      "failure": result["failure"], "current_candidate_qualified": False}))
     return 0 if result["passed"] else 1
 
 

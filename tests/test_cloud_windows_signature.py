@@ -143,6 +143,7 @@ def test_child_excludes_tokens_and_uses_stdin_not_command_interpolation(monkeypa
     monkeypatch.setenv("GITHUB_TOKEN", "never-in-child")
     monkeypatch.setenv("SECRET_OTHER", "never-in-child")
     monkeypatch.setenv("PATH", "existing-path")
+    monkeypatch.setattr(signature.shutil, "which", lambda *_, **__: "pwsh")
 
     def child(args, **kwargs):
         assert args == ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", signature.ASSESS_CMS]
@@ -150,8 +151,9 @@ def test_child_excludes_tokens_and_uses_stdin_not_command_interpolation(monkeypa
         assert "SECRET_OTHER" not in kwargs["env"]
         assert kwargs["env"]["PATH"] == "existing-path"
         assert kwargs["timeout"] == 30
-        assert json.loads(kwargs["input"])["cms"] == "MHN5bnRoZXRpYw=="
-        return SimpleNamespace(returncode=0, stdout=json.dumps(assessment()))
+        assert json.loads(kwargs["stdin"].read())["cms"] == "MHN5bnRoZXRpYw=="
+        kwargs["stdout"].write(json.dumps(assessment()).encode())
+        return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(signature.subprocess, "run", child)
     assert signature._cms_assessment(b"0synthetic") == assessment()
@@ -166,7 +168,13 @@ def test_child_excludes_tokens_and_uses_stdin_not_command_interpolation(monkeypa
     (json.dumps(assessment(custom_chain=["certificate-body"])), 0),
 ])
 def test_invalid_child_output_never_exposes_raw_body(monkeypatch, output, code):
-    monkeypatch.setattr(signature.subprocess, "run", lambda *_, **__: SimpleNamespace(returncode=code, stdout=output))
+    monkeypatch.setattr(signature.shutil, "which", lambda *_, **__: "pwsh")
+
+    def child(*_, **kwargs):
+        kwargs["stdout"].write(output.encode())
+        return SimpleNamespace(returncode=code)
+
+    monkeypatch.setattr(signature.subprocess, "run", child)
     with pytest.raises(RuntimeError) as error:
         signature._cms_assessment(b"synthetic")
     assert "certificate-body" not in str(error.value)

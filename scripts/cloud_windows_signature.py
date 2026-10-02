@@ -23,8 +23,11 @@ import json
 import os
 import platform
 import re
+import shutil
 import struct
 import subprocess
+import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -32,23 +35,73 @@ SIGNER = "91BBE2E6D18AB05DBF80BC02DDE18C358D58E896"
 MAX_FILE_BYTES = 512 * 1024 * 1024
 MAX_CERTIFICATE_BYTES = 1024 * 1024
 SCHEMA = "costflow.windows_signature_diagnostic.v1"
+CMS_TIMEOUT_SECONDS = 30
+CMS_PHASES = {"assembly", "decode", "content", "signature", "certificate", "eku", "custom_chain", "output"}
+CMS_EXCEPTION_KINDS = {"CryptographicException", "FormatException", "FileNotFoundException",
+                       "InvalidOperationException", "ArgumentException", "PlatformNotSupportedException", "other"}
+CMS_ERROR_CODES = {"cms.executable_missing", "cms.timeout", "cms.start_failed", "cms.child_exit",
+                   "cms.output_limit", "cms.json_invalid", "cms.receipt_invalid"}
+CMS_ERROR_CODES.update("cms.ps." + phase for phase in CMS_PHASES)
+PE_ERROR_CODES = {"pe.truncated", "pe.format", "pe.header_offset", "pe.header_signature", "pe.optional_header",
+                  "pe.directory_missing", "pe.certificate_table", "pe.certificate_record", "cms.der_tag",
+                  "cms.der_length_unsupported", "cms.der_length_noncanonical", "cms.der_length_mismatch"}
 
-# All certificate material stays in this child process's memory/stdin; no store
-# API, certificate import/export, private key, network, or Get-AuthenticodeSignature.
+
+class SignatureFormatError(RuntimeError):
+    def __init__(self, code: str, message: str, metadata: dict | None = None):
+        if code not in PE_ERROR_CODES:
+            raise ValueError("Unknown PE diagnostic code")
+        super().__init__(message)
+        self.code = code
+        allowed = {"file_bytes", "pe_offset", "section_count", "optional_header_bytes", "certificate_offset",
+                   "certificate_table_bytes", "certificate_record_bytes", "cms_payload_bytes", "der_envelope_bytes"}
+        self.metadata = {key: value for key, value in (metadata or {}).items()
+                         if key in allowed and type(value) is int and 0 <= value <= MAX_FILE_BYTES}
+
+
+class SignatureDiagnosticError(RuntimeError):
+    """Fixed codes and bounded process metadata; never child text or exception messages."""
+
+    def __init__(self, code: str, process: dict):
+        if code not in CMS_ERROR_CODES:
+            raise ValueError("Unknown signature diagnostic code")
+        super().__init__(f"Process-local CMS assessment blocked: {code}")
+        self.code = code
+        self.process = {}
+        for key, value in process.items():
+            valid = ((key == "executable" and value == "pwsh")
+                     or (key in {"available", "timed_out"} and type(value) is bool)
+                     or (key == "exit_code" and (value is None or type(value) is int and -(2 ** 31) <= value < 2 ** 32))
+                     or (key in {"elapsed_ms", "stdout_bytes", "stderr_bytes"} and type(value) is int and 0 <= value < 2 ** 63)
+                     or (key == "timeout_seconds" and type(value) in {int, float} and 0 < value <= 600)
+                     or (key == "powershell_phase" and isinstance(value, str) and value in CMS_PHASES)
+                     or (key == "exception_kind" and isinstance(value, str) and value in CMS_EXCEPTION_KINDS)
+                     or (key == "hresult" and isinstance(value, str) and re.fullmatch(r"0x[0-9A-F]{8}", value)))
+            if valid:
+                self.process[key] = value
+
+# Public CMS input uses a transient regular-file stdin; certificate objects stay
+# process-local. No store API, import/export, private key, network, or Get-AuthenticodeSignature.
 ASSESS_CMS = r"""
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+$stage = 'assembly'
 try {
     Add-Type -AssemblyName System.Security.Cryptography.Pkcs
+    $stage = 'decode'
     $inputData = [Console]::In.ReadToEnd() | ConvertFrom-Json
     $cms = [System.Security.Cryptography.Pkcs.SignedCms]::new()
     $cms.Decode([Convert]::FromBase64String($inputData.cms))
+    $stage = 'content'
     if ($cms.Detached -or $cms.ContentInfo.ContentType.Value -ne '1.3.6.1.4.1.311.2.1.4' -or
         $cms.SignerInfos.Count -ne 1) { throw 'unsupported-cms' }
+    $stage = 'signature'
     $cms.CheckSignature($true)
+    $stage = 'certificate'
     $cert = $cms.SignerInfos[0].Certificate
     if ($null -eq $cert) { throw 'missing-certificate' }
     $thumb = $cert.Thumbprint.ToUpperInvariant()
+    $stage = 'eku'
     $eku = $false
     foreach ($extension in $cert.Extensions) {
         if ($extension.Oid.Value -eq '2.5.29.37') {
@@ -58,6 +111,7 @@ try {
         }
     }
     $chainResult = 'not-assessed'
+    $stage = 'custom_chain'
     if ($thumb -eq $inputData.signer -and $eku) {
         $subject = [Convert]::ToBase64String($cert.SubjectName.RawData)
         $issuer = [Convert]::ToBase64String($cert.IssuerName.RawData)
@@ -77,10 +131,16 @@ try {
             } finally { $chain.Dispose() }
         }
     }
+    $stage = 'output'
     @{cms_signature=$true; signer_thumbprint=$thumb; code_signing_eku=$eku;
       custom_chain=$chainResult} | ConvertTo-Json -Compress
 } catch {
-    [Console]::Out.Write('{"cms_signature":false,"signer_thumbprint":"","code_signing_eku":false,"custom_chain":"not-assessed"}')
+    $caught = $_.Exception.GetBaseException()
+    $kind = $caught.GetType().Name
+    if ($kind -notin @('CryptographicException', 'FormatException', 'FileNotFoundException',
+                      'InvalidOperationException', 'ArgumentException', 'PlatformNotSupportedException')) { $kind = 'other' }
+    $status = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$caught.HResult), 0).ToString('X8')
+    @{diagnostic_code=('cms.ps.' + $stage); exception_kind=$kind; hresult=('0x' + $status)} | ConvertTo-Json -Compress
     exit 1
 }
 """
@@ -107,63 +167,74 @@ def _bound_file(path: Path, expected_bytes: int, expected_sha256: str) -> Path:
 def _cms_payload(path: Path) -> bytes:
     """Extract one bounded embedded PKCS#7 record; this does not hash the PE image."""
     size = path.stat().st_size
+    metadata = {"file_bytes": size}
+
+    def invalid(code, message):
+        raise SignatureFormatError(code, message, metadata)
+
     with path.open("rb") as stream:
         def read_at(offset: int, length: int) -> bytes:
             if offset < 0 or length < 0 or offset + length > size:
-                raise RuntimeError("Truncated PE signature structure")
+                invalid("pe.truncated", "Truncated PE signature structure")
             stream.seek(offset)
             value = stream.read(length)
             if len(value) != length:
-                raise RuntimeError("Truncated PE signature structure")
+                invalid("pe.truncated", "Truncated PE signature structure")
             return value
 
         dos = read_at(0, 64)
         if dos[:2] != b"MZ":
-            raise RuntimeError("Unsupported signature file format")
+            invalid("pe.format", "Unsupported signature file format")
         offset = struct.unpack_from("<I", dos, 60)[0]
+        metadata["pe_offset"] = offset
         if not 64 <= offset <= 1024 * 1024:
-            raise RuntimeError("Unsupported PE header offset")
+            invalid("pe.header_offset", "Unsupported PE header offset")
         coff = read_at(offset, 24)
         if coff[:4] != b"PE\0\0":
-            raise RuntimeError("Invalid PE signature header")
+            invalid("pe.header_signature", "Invalid PE signature header")
         sections, optional_size = struct.unpack_from("<H", coff, 6)[0], struct.unpack_from("<H", coff, 20)[0]
+        metadata.update(section_count=sections, optional_header_bytes=optional_size)
         if not 1 <= sections <= 96 or not 136 <= optional_size <= 4096:
-            raise RuntimeError("Unsupported PE optional header")
+            invalid("pe.optional_header", "Unsupported PE optional header")
         optional = read_at(offset + 24, optional_size)
         magic = struct.unpack_from("<H", optional)[0]
         directories = {0x10B: 96, 0x20B: 112}.get(magic)
         if directories is None or len(optional) < directories + 40:
-            raise RuntimeError("Unsupported PE optional header")
+            invalid("pe.optional_header", "Unsupported PE optional header")
         if struct.unpack_from("<I", optional, directories - 4)[0] < 5:
-            raise RuntimeError("Embedded signature directory missing")
+            invalid("pe.directory_missing", "Embedded signature directory missing")
         certificate_offset, certificate_size = struct.unpack_from("<II", optional, directories + 32)
+        metadata.update(certificate_offset=certificate_offset, certificate_table_bytes=certificate_size)
         minimum_offset = offset + 24 + optional_size + sections * 40
         if (certificate_offset < minimum_offset or certificate_offset % 8
                 or not 8 < certificate_size <= MAX_CERTIFICATE_BYTES
                 or certificate_offset + certificate_size != size):
-            raise RuntimeError("Unsupported bounded PE certificate table")
+            invalid("pe.certificate_table", "Unsupported bounded PE certificate table")
         table = read_at(certificate_offset, certificate_size)
     length, revision, certificate_type = struct.unpack_from("<IHH", table)
+    metadata["certificate_record_bytes"] = length
     if (length < 10 or (length + 7) & ~7 != certificate_size
             or length > len(table) or revision != 0x0200 or certificate_type != 0x0002
             or any(table[length:])):
-        raise RuntimeError("Unsupported single PKCS7 certificate record")
+        invalid("pe.certificate_record", "Unsupported single PKCS7 certificate record")
     payload = table[8:length]
+    metadata["cms_payload_bytes"] = len(payload)
     # Strict DER outer length prevents SignedCms from silently ignoring a suffix.
     if payload[0] != 0x30:
-        raise RuntimeError("Invalid PKCS7 DER envelope")
+        invalid("cms.der_tag", "Invalid PKCS7 DER envelope")
     first = payload[1]
     if first < 0x80:
         header, content = 2, first
     else:
         count = first & 0x7F
         if not 1 <= count <= 4 or len(payload) < 2 + count or payload[2] == 0:
-            raise RuntimeError("Unsupported PKCS7 DER length")
+            invalid("cms.der_length_unsupported", "Unsupported PKCS7 DER length")
         header, content = 2 + count, int.from_bytes(payload[2:2 + count], "big")
         if content < 128:
-            raise RuntimeError("Noncanonical PKCS7 DER length")
+            invalid("cms.der_length_noncanonical", "Noncanonical PKCS7 DER length")
+    metadata["der_envelope_bytes"] = header + content
     if header + content != len(payload):
-        raise RuntimeError("Invalid PKCS7 DER envelope length")
+        invalid("cms.der_length_mismatch", "Invalid PKCS7 DER envelope length")
     return payload
 
 
@@ -210,21 +281,63 @@ def _native_trust(path: Path) -> dict:
             "acceptance_gate": "not-evaluated"}
 
 
-def _cms_assessment(payload: bytes) -> dict:
+def _cms_assessment(payload: bytes, *, diagnostics: dict | None = None) -> dict:
     # Deliberately exclude tokens/secrets from the inspection child environment.
     allowed = {"path", "systemroot", "windir", "pathext", "temp", "tmp", "userprofile",
                "appdata", "localappdata", "comspec", "programfiles", "programfiles(x86)", "programw6432"}
     environment = {key: value for key, value in os.environ.items() if key.casefold() in allowed}
     request = json.dumps({"cms": base64.b64encode(payload).decode("ascii"), "signer": SIGNER})
+    executable = shutil.which("pwsh", path=environment.get("PATH", environment.get("Path")))
+    process = {"executable": "pwsh", "available": executable is not None, "timeout_seconds": CMS_TIMEOUT_SECONDS,
+               "timed_out": False, "exit_code": None, "elapsed_ms": 0,
+               "stdout_bytes": 0, "stderr_bytes": 0}
+    started = time.monotonic()
+
+    def blocked(code):
+        process["elapsed_ms"] = min(2147483647, max(0, round((time.monotonic() - started) * 1000)))
+        if diagnostics is not None:
+            diagnostics.update(process)
+        raise SignatureDiagnosticError(code, dict(process)) from None
+
+    if executable is None:
+        blocked("cms.executable_missing")
+    # Regular files prevent inherited stdout/stderr pipes extending a timeout.
+    with tempfile.TemporaryFile() as incoming, tempfile.TemporaryFile() as outgoing, tempfile.TemporaryFile() as errors:
+        incoming.write(request.encode("utf-8"))
+        incoming.seek(0)
+        try:
+            result = subprocess.run([executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", ASSESS_CMS],
+                                    stdin=incoming, stdout=outgoing, stderr=errors,
+                                    timeout=CMS_TIMEOUT_SECONDS, check=False, env=environment)
+        except subprocess.TimeoutExpired:
+            process["timed_out"] = True
+            process["stdout_bytes"] = os.fstat(outgoing.fileno()).st_size
+            process["stderr_bytes"] = os.fstat(errors.fileno()).st_size
+            blocked("cms.timeout")
+        except OSError:
+            blocked("cms.start_failed")
+        process["exit_code"] = result.returncode
+        process["stdout_bytes"] = os.fstat(outgoing.fileno()).st_size
+        process["stderr_bytes"] = os.fstat(errors.fileno()).st_size
+        outgoing.seek(0)
+        raw = outgoing.read(4097)
+    process["elapsed_ms"] = min(2147483647, max(0, round((time.monotonic() - started) * 1000)))
+    if len(raw) > 4096:
+        blocked("cms.output_limit")
     try:
-        result = subprocess.run(["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", ASSESS_CMS],
-                                input=request, text=True, encoding="utf-8", capture_output=True,
-                                timeout=30, check=False, env=environment)
-        if result.returncode != 0 or len(result.stdout.encode("utf-8")) > 4096:
-            raise RuntimeError("Process-local CMS assessment unavailable or invalid")
-        value = json.loads(result.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        raise RuntimeError("Process-local CMS assessment unavailable or invalid") from None
+        value = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, ValueError):
+        blocked("cms.child_exit" if result.returncode else "cms.json_invalid")
+    if result.returncode:
+        if (isinstance(value, dict) and set(value) == {"diagnostic_code", "exception_kind", "hresult"}
+                and isinstance(value.get("diagnostic_code"), str)
+                and value["diagnostic_code"] in {"cms.ps." + phase for phase in CMS_PHASES}
+                and isinstance(value.get("exception_kind"), str) and value["exception_kind"] in CMS_EXCEPTION_KINDS
+                and isinstance(value.get("hresult"), str) and re.fullmatch(r"0x[0-9A-F]{8}", value["hresult"])):
+            process.update(powershell_phase=value["diagnostic_code"].removeprefix("cms.ps."),
+                           exception_kind=value["exception_kind"], hresult=value["hresult"])
+            blocked(value["diagnostic_code"])
+        blocked("cms.child_exit")
     required = {"cms_signature", "signer_thumbprint", "code_signing_eku", "custom_chain"}
     if (not isinstance(value, dict) or set(value) != required
             or type(value["cms_signature"]) is not bool or type(value["code_signing_eku"]) is not bool
@@ -233,7 +346,9 @@ def _cms_assessment(payload: bytes) -> dict:
             or not isinstance(value["custom_chain"], str)
             or value["custom_chain"] not in {"not-assessed", "unsupported-non-self-issued-anchor",
                                              "valid-current-time-no-revocation", "invalid"}):
-        raise RuntimeError("Invalid process-local CMS assessment receipt")
+        blocked("cms.receipt_invalid")
+    if diagnostics is not None:
+        diagnostics.update(process)
     return value
 
 
