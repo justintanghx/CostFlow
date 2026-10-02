@@ -3,8 +3,12 @@
 This preparation adds a stdlib-only, private-prefix official PostgreSQL source
 provisioner and an **inactive** one-job Linux reconstruction workflow. It does
 not change auth, Windows, integration branches, production, or account settings.
-The prepared Python 3.13.7 checkout remains separate. Offline contracts passed;
-the actual source download, compile, and database qualification have not run.
+The prepared Python 3.13.7 checkout remains separate. The one authorized clean
+Linux source reconstruction passed in run 37047075696 on implementation
+`0b2f1de6520535a0178df559c0f889a55c26757b`. Its exact sanitized receipt and
+run/artifact identity are preserved in the
+[dated qualification archive](../qualification/archive/2026-10-02-private-postgres-source/README.md).
+Later API preparation is not retrospectively qualified by that historical run.
 
 ## Source and acquisition boundary
 
@@ -25,8 +29,8 @@ not become older than their inputs.
 
 The current local environment denied the official FTP checksum route with
 `URLError <urlopen error Tunnel connection failed: 403 Forbidden>`. That route
-was stopped before downloading source; it has not been retried. The future job
-uses an independent standard GitHub-hosted runner's ordinary access to this
+was stopped before downloading source; it has not been retried. The successful job
+used an independent standard GitHub-hosted runner's ordinary access to this
 same official URL. There is no alternate host, proxy adjustment, account change,
 registry change, DockerHub request, or arbitrary third-party source fallback.
 
@@ -86,17 +90,17 @@ It stops only owned processes, proves its loopback listener is absent, and remov
 only its task directory after those checks. TCP auth rejects all hosts; SQL uses
 a private Unix socket. No password, production input, or real key is needed.
 
-This job can attempt all those PostgreSQL checks against one frozen source in
-one clean runner. Completion within the bounds remains unproven until the run;
+The historical job completed all those PostgreSQL checks against one frozen
+source in one clean runner within the bounds. For future coordinated work,
 missing libraries, blocked official access, compiler failure, or time exhaustion
 produce failure rather than a fallback. It does **not** run the native GoTrue /
 PostgREST / shipping-backend harness, the product's complete gate, Supabase image
 parity, Kong/full-stack parity, or production parity. A PostgreSQL pass alone
 does not qualify those layers.
 
-## Deliberate parent-only activation
+## Historical activation — do not repeat
 
-The workflow is restricted to a newly created
+The original inactive preparation workflow is restricted to a newly created
 `cloud/private-postgres-qualify-20261002` branch and a change to its own YAML.
 Its job additionally requires the repository identity, a push creation event,
 an all-zero prior SHA, and run attempt 1. Its literal `false &&` gate and empty
@@ -113,8 +117,11 @@ attestation. Guards validate the parent's snapshot; the job does not query live
 billing or change account settings. A remaining allowance or account-control
 uncertainty blocks activation without purchasing anything.
 
-Exact parent activation sequence, after substituting the reviewed published
-commit `P`, its tree `T`, and the fresh budget observations:
+The following is the historical activation procedure; its branch already exists
+and its sole attempt succeeded. Do not execute it again. A future source-PG plus
+native-auth milestone requires a separately reviewed coordinated workflow and
+fresh source/budget pins. The historical procedure substituted reviewed published
+commit `P`, tree `T`, and fresh budget observations:
 
 ```bash
 git fetch origin cloud/private-postgres-source-20261002
@@ -136,8 +143,8 @@ git push origin HEAD:refs/heads/cloud/private-postgres-qualify-20261002
 
 The activation YAML is a separate commit. Checkout explicitly uses `P`; the
 provisioner verifies clean HEAD and tree `P/T`. Thus review-source identity and
-activation identity remain inspectable. Parent review and activation have not
-occurred as part of this preparation.
+activation identity remain inspectable. Parent review and the single activation
+occurred on 2026-10-02; the dated archive records both original identities.
 
 Only the explicit JSON text receipt (maximum 2 MiB, retention one day) is
 uploaded. It records source/archive/binary hashes, compiler/library inventory,
