@@ -212,3 +212,221 @@ artifact范围/保留期；随后独立申请Windows交互云桌面与staging资
 官方限制参考：[GitHub hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)、
 [deployment environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)、
 [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)。
+
+## Bounded TLS staging and Windows 2.4.6 preparation — 2026-10-02
+
+This preparation is against published integration
+`2c56322e67256647ccafb540c9e614921fdba4b3`, tree
+`cc3b9b1dcf2fbe2cf9c9df61159754c96d8e9130`. It adds no execution authority.
+The final packaged source H may differ; all source, archive, fixture, runtime,
+BUSINESS, Gate and signed-byte evidence must then be recollected/bound to H.
+Do not rebind the historical 2.4.6 release or archive to this integration.
+
+### Reuse these existing owners
+
+- [Full-plan manifest](cloud_full_plan_manifest.template.json) and
+  `scripts/cloud_full_plan_preflight.py`: source/locks, existing-resource cost
+  policy, staging isolation/TLS/account, Windows license/access, signer custody
+  and explicit approvals. Its complete result is `evidence_bound_unverified`,
+  exit 3; it grants no runtime or acceptance PASS.
+- [Staging restore manifest](staging_restore_manifest.template.json),
+  `scripts/staging_restore_binding.py` and the existing application restore gate:
+  reviewed source/target fingerprints, isolated PG15.8, immutable backup bytes
+  and explicit current-snapshot-086 mode. Their owner must prepare/approve the
+  restore and migrations; this plan does not change their scripts or inputs.
+- `scripts/phase9_windows_sandbox_config.py`,
+  `costflow/app/signed_gui_acceptance.py`, `scripts/release.ps1` and
+  `scripts/release_226_canary.py`: existing generator, source/byte/signature
+  guards and historical update witness. No second signer, certificate generator,
+  installer harness, restore stack or acceptance schema is introduced here.
+
+The remaining preparation gaps are a portable TLS edge configuration and an
+explicit manual Windows terminal matrix. The following template/matrix fill
+those gaps; neither proves an existing staging stack or a real Windows result.
+
+### Portable loopback TLS topology and stop conditions
+
+Use [the standalone nginx template](../business_api/nginx-staging-loopback.conf.template)
+only on an already paid/included **nonproduction** isolated host. It represents:
+
+```text
+approved client on the same host
+  -> https://localhost:18443
+  -> existing isolated gateway at 127.0.0.1:18080
+  -> isolated auth, REST, Admin, Business API, worker and synthetic PG15.8
+```
+
+The fixed upstream is a gateway with those routes, not a raw Business API.
+The template provides only the TLS edge; it does not deploy or initialize any
+of those services. The production Compose snippet joins production Supabase
+and uses production service names/proxy defaults; do not use it as a staging
+base. `.devcontainer/perf/compose.json` uses synthetic token authentication and
+an ephemeral fixture/driver protocol, not real Full Setup login. Do not silently
+repurpose it, start its driver or call it persistent TLS staging.
+
+For a Windows GUI run, `localhost` means the executing Windows host. Both the
+current generator and signed-GUI plan reject nonloopback endpoints. A separate
+Linux staging host is not reachable through that Windows loopback URL by itself.
+Unless the approved existing gateway/runtime is local to Windows, this lane is
+blocked pending a separately reviewed local transport design. This template
+does not authorize a tunnel, DNS/hosts edit, relay, firewall change or a weaker
+endpoint validator. A Linux-only TLS rehearsal would cover that host's transport
+scope, not Windows login/install acceptance.
+
+Before any later syntax check/start, bind in the existing private full-plan
+manifest and owner approval:
+
+1. Exact provider/account/host and gateway, auth, database and worker identities;
+   task-only network/storage/test accounts and synthetic fixture; approved
+   image/source hashes and PG15.8 identity. Verify neither loopback port belongs
+   to production. Review the gateway's actual forwarding/redirect configuration
+   and trusted-proxy scope; do not inherit production proxy IP defaults.
+2. Existing nginx binary/build with HTTP SSL, IPv6 and TLS1.2/1.3 support;
+   actual path/version/hash and an unprivileged task runtime. The template uses
+   task-prefix `logs/`, `temp/client-body` and `temp/proxy`; owner-created private
+   directories and their bounded disk quota must exist. No new package install
+   or root/sudo/service-manager permission is part of this plan.
+3. Existing TLS certificate with SAN `localhost`, validity/chain/key matching,
+   owner-approved key custody and successful trust in each actual client TLS
+   stack. Copy the template outside Git and replace the two certificate paths
+   with reviewed private paths; do not copy key bytes into Git/artifacts/chat.
+   A signing certificate is not a TLS substitute. Do not generate/purchase a
+   certificate, install a root, use `-k`/`verify=False` or accept hostname mismatch.
+   Missing existing trusted TLS material blocks the lane.
+4. Actual headroom/quotas on that isolated resource, maximum runtime, bounded
+   task output and incremental cost USD 0. An included cloud allowance needs
+   remaining-quota and existing-overage-block evidence. No new VM, paid minutes,
+   storage overage or spare-capacity assumption on the production Lighthouse.
+5. Separate approval for the exact start/check/stop targets and private evidence
+   paths. Keep one task PID/prefix and stop only that owned process; preserve
+   failed evidence, do not stop a system nginx or use broad cleanup. No start,
+   syntax check against private keys, trust change or deployment occurred here.
+
+The template binds only IPv4/IPv6 loopback, rejects other Host values, uses a
+fixed upstream and permits only the four listed route prefixes. It overwrites
+forwarding headers, disables proxy retries/cache and response buffering, and
+retains the existing 1 MiB ordinary / 8 MiB source-inventory/delta body limits.
+HTTP between edge and gateway is local cleartext on the approved isolated host;
+this is TLS termination, not remote end-to-end TLS. Access logging is disabled;
+critical error logs/temp files still require private bounded storage and
+sanitization before evidence sharing. See the official nginx
+[proxy directives](https://nginx.org/en/docs/http/ngx_http_proxy_module.html) and
+[SSL directives](https://nginx.org/en/docs/http/ngx_http_ssl_module.html).
+
+Future separately approved transport checks must use the real certificate
+verification path: correct-host success; wrong SAN/untrusted/expired identity
+rejection; unknown Host/path rejection; no public listener; matching gateway
+identity; login/session enforcement; API health/edit/readback; and SSE delivery
+through TLS with buffering off. Verify API/worker runtime configuration,
+migration ledger and approved fixture identity separately. No benchmark or
+capacity/performance qualification belongs in this bounded preparation.
+Normal staging additionally needs an initialized synthetic business schema,
+reviewed migration/role/RLS state, real auth/test-user/session configuration and
+an observed ready API/worker. A restore snapshot or the performance driver's
+private schema/seed-ready marker does not establish ordinary GUI/login readiness.
+
+### Current 2.4.6 Windows inputs and generator boundary
+
+The source version is 2.4.6, but a version string does not identify an artifact.
+[The published 2.4.6 release record](RELEASE_2_4_6.md) binds product source
+`095e488d85ac9c5540d8383992054922af42d2c0` and historical signed bytes. Those
+results are not current-integration acceptance. Preserve the public tag/feed
+and assets. Do not overwrite them or attempt a same-version 2.4.6 update.
+
+Use the verified preceding **2.4.5** Setup/full package/feed and its exact
+installed Update.exe as the upgrade baseline for the existing 2.4.6 release
+tooling. Validate its actual hash, Valid Authenticode and continuity with the
+same selected existing signer; no thumbprint inferred from version numbering
+or certificate rotation. The historical signer reference is
+`91BBE2E6D18AB05DBF80BC02DDE18C358D58E896`; current certificate/private-key
+availability, validity, chain/custody and eligibility remain unverified.
+
+Before generation, the current path requires all eleven release-binding fields
+(version, commit, tree, source archive path/hash, migration ledger hash,
+canonical snapshot, fixture/runtime manifests, oracle profile and database
+fingerprint), exact artifact bytes, `costflow.product_recovery_signed_build.v1`,
+an exact-source passed full Gate and executed GREEN BUSINESS scenario/Gate.
+Candidate behavior, operation inventory and retained oracle provenance must
+also validate. Existing v2 checks must not be waived, relabelled or fed synthetic
+PASS receipts. Missing oracle/full-Gate/BUSINESS evidence keeps generation
+blocked. Formal performance and final signing retain the master release order;
+this preparation does not authorize either to resolve that blocker.
+
+Once those inputs and a licensed snapshot-ready interactive Windows session
+are separately approved, the existing host-generator argument set is:
+
+```text
+python scripts/phase9_windows_sandbox_config.py
+  --execution-target host --release-version 2.4.6 --installer-mode interactive
+  --source-commit <APPROVED_FINAL_H> --source-tree <APPROVED_FINAL_TREE>
+  --release-dir <PRIVATE_RELEASE_DIR> --signed-build-manifest <SIGNED_BUILD>
+  --candidate-behavior <EXECUTED_CANDIDATE_REPORT>
+  --fixture-manifest <FIXTURE_MANIFEST> --runtime-manifest <RUNTIME_MANIFEST>
+  --operation-manifest <OPERATION_MANIFEST>
+  --business-scenario <EXECUTED_BUSINESS_SCENARIO> --business-gate <GREEN_BUSINESS_GATE>
+  --install-dir <NEW_TASK_INSTALL_DIR> --evidence-dir <NEW_TASK_EVIDENCE_DIR>
+  --output <NEW_HOST_PS1>
+  --business-api-health-url https://localhost:18443/business-api/health
+  --supabase-url https://localhost:18443 --admin-api-url https://localhost:18443/admin-api
+```
+
+This is an argument inventory, not a multi-line shell command or permission to
+run the generated PowerShell. Paths must be reviewed Windows paths; use a new
+task install target and separate test user, never the owner's live installation,
+DPAPI store or profile. Credential references use the existing env/DPAPI-ref
+mechanism; values remain private. Current full-evidence paths require `host`,
+not Sandbox mappings; the historical 2.2.2 default is deliberately retained.
+
+The shipping `installer/CostFlow-Full-Setup.iss` is an elevated Inno bootstrap
+(`PrivilegesRequired=admin`, `Uninstallable=no`). It invokes `InstallCert.ps1`
+to write LocalMachine Root/TrustedPublisher, stops CostFlow processes and grants
+write ACLs to its selected install directory. Existing certificates do not
+make those operations read-only. **Full Setup execution remains blocked under
+this preparation's no-certificate-install/no-access-change scope.** A later
+owner authorization must explicitly cover those exact side effects, account,
+trust/ACL before-state and recoverable disposable-machine checkpoint; do not
+skip steps or modify the bootstrap to call the original installer accepted.
+Uninstall cases use the actual registered Velopack uninstall entry, not a
+guessed Inno unins executable. No bootstrap file is changed by this plan.
+
+### Exact manual Windows terminal matrix (all unverified)
+
+Use separate reviewed VM/fixture checkpoints for fresh install, baseline
+upgrade, cancellation, uninstall and rollback. Each row needs operator/session,
+source/tree/archive, baseline/candidate artifact and signer hashes, actual
+launched path/PID/image identity, fixture/runtime identity, sanitized before/after
+readback and terminal observation. Checkpoints must cover the exact isolated
+client/test data they claim to recover. No snapshots, signing or execution were
+performed by this preparation.
+
+| Case / required gate | Entry and terminal evidence required |
+| --- | --- |
+| W246-SIGN / prerequisite | Verify Setup, Full Setup, installed executable and baseline embedded executable with Valid Authenticode, same approved signer/chain and exact byte hashes. Modified bytes, wrong signer, non-Valid signature/timestamp/chain or asset/source mismatch must be rejected before installation. Reuse existing key only; no new certificate or trust installation in this signature-check case. |
+| W246-FRESH / fresh_install_interactive | From a verified empty target/profile, open the actual signed Full Setup wizard; observe first launch, fresh authenticated login, DPAPI isolation and package self-test. Match installed image to the signed archive, without replacing files manually. Silent installer success is separate limited evidence. |
+| W246-LAUNCH / launch_interactive | Observe real focus/paint, minimize/taskbar restore, second-launch single instance and two-client revision/content convergence on approved synthetic data. Bind the actual running image; offscreen Qt/hosted Server automation does not prove visible desktop/UAC behavior. |
+| W246-UAC / fresh_install_interactive and cancellation | Observe actual declared installer privilege behavior under the intended non-admin user and UAC policy. If a prompt occurs, test both accept and deny from independent checkpoints; denial must leave the before-state intact. A missing prompt on an elevated/UAC-disabled session is not UAC coverage. |
+| W246-UPGRADE / upgrade | Install and verify signed 2.4.5 via its Setup. Use that shipping app's Update Now/download/apply/restart path from a separately approved isolated candidate feed/channel. Bind the exact downloaded delta or explicitly observed full fallback, installed 2.4.6 bytes/signature and second-launch behavior; verify user config/DPAPI/data are retained. Direct Update.exe apply or file replacement is not this path. No public feed publication is authorized. |
+| W246-AUTOMATIC / automatic_update | From an independent verified 2.4.5 checkpoint, launch normally with its approved isolated update configuration and observe shipping startup/background detection and notification, then the supported confirmation/download/apply/restart path. Record the actual check interval, feed response/package/image identities and retained data, plus offline/no-update/cancel behavior. No manual Update Now or direct checker invocation substitutes for background detection. Record any required user confirmation; do not claim unattended apply when the shipping contract prompts. |
+| W246-CANCEL-INSTALL / cancellation | In a separate empty target, cancel the actual Full Setup wizard before apply and at each installer-supported cancellable phase. Re-read target, shortcuts/registration, processes and test profile; no usable partial install, user-data drift or orphan process. Record the actual native cancel/nonzero/timeout code and terminal observation; those remain failed installer observations, never a GUI PASS. Record phases that cannot be cancelled explicitly. |
+| W246-CANCEL-UPDATE / cancellation | From verified 2.4.5, cancel each supported update-download/apply boundary in the application UI; observe acknowledgement, usable baseline/recovered image and unchanged synthetic data/config. Do not infer rollback from an exit code. Noncancellable commit phases require an explicit documented terminal/recovery observation. |
+| W246-UNINSTALL-CANCEL / cancellation | Cancel the real uninstall confirmation/progress where supported; existing signed installation and synthetic profile/data remain usable and unchanged. This case is distinct from import-preview Cancel in the GUI matrix. |
+| W246-UNINSTALL / uninstall | Run the actual registered uninstaller under the intended account. Verify owned application files/shortcuts/registration/processes are removed while test user config, DPAPI credentials and business data are retained according to the shipping contract; preserve unknown/unowned files. No directory deletion substitutes for uninstall. |
+| W246-ROLLBACK / rollback | Rehearse the approved previous signed 2.4.5 client and coordinated isolated fixture checkpoint/recovery procedure. Prove source/image/signer and data/manual-cell/ledger safety before enabling any old writer. If compatibility is unproven, keep rollback blocked rather than connecting an old writer to post-upgrade state. No production rollback or restore execution is authorized. |
+
+The existing generated v2 aggregate deliberately keeps
+`fresh_install_interactive`, `upgrade`, `automatic_update`, `cancellation`,
+`launch_interactive`, `uninstall` and `rollback` as `unverified`, with
+`ready=false`/`terminal_status=unverified`, even when scoped GUI checks succeed.
+Do not edit that receipt to mark manual rows passed. Retain independently
+reviewed observations; a complete schema-backed manual aggregate is a remaining
+acceptance-tooling requirement if the release owner needs a machine PASS.
+
+Operational blockers remain exact isolated gateway/auth/PG/worker ownership,
+initialized normal synthetic business-schema/auth/session/API/worker readiness,
+Windows-local loopback transport, existing TLS trust/key custody, no-charge
+headroom, licensed interactive Windows access, current signing identity/assets,
+an isolated candidate update feed and exact-source Gate/BUSINESS/oracle evidence.
+Full Setup additionally requires explicit future authorization for the shipping
+bootstrap's certificate, ACL and process-stop effects on the disposable host.
+No resource was provisioned, certificate installed, access changed, workflow
+run, host inventory/TAT invoked, restore executed or artifact published here.
