@@ -465,6 +465,7 @@ def test_plan_validates_dump_hash_without_invoking_docker(tmp_path: Path) -> Non
     assert evidence["container"]["name"] == f"costflow-restore-{RUN_ID}"
     assert evidence["restore"]["preserve_owner"] is True
     assert evidence["restore"]["preserve_acl"] is True
+    assert evidence["runtime_requirements"]["status"] == "not_requested"
     assert "secret" not in json.dumps(evidence).lower()
 
 
@@ -1062,3 +1063,161 @@ def test_structured_restore_error_keeps_only_a_redacted_headline(tmp_path: Path)
     )
     assert "private_table" not in json.dumps(evidence)
     assert "Command was" not in summary
+
+
+def _portability_fixture(tmp_path: Path):
+    dump, digest = _dump(tmp_path)
+    output = tmp_path / "runtime-requirements.json"
+    fake = SuccessfulDocker(dump_sha256=digest)
+    fake.metadata.update({
+        "extensions": [{"name": "uuid-ossp", "version": "1.1", "schema": "extensions"}],
+        "settings": {"TimeZone": "UTC", "shared_preload_libraries": '"pg_stat_statements", pgaudit'},
+    })
+    args = [
+        *_main_args(dump, digest, output),
+        "--require-extension", "uuid-ossp=1.1@extensions",
+        "--require-setting", "TimeZone=UTC",
+    ]
+    return args, fake, output
+
+
+def _run_portability(args, fake, monkeypatch):
+    import socket
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("synthetic restore test must not connect or start a process")
+
+    monkeypatch.setattr(socket.socket, "connect", forbidden)
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    return mod.main(
+        args, runner=fake, run_id_factory=lambda: RUN_ID,
+        secret_factory=lambda: SECRET, sleeper=lambda _seconds: None,
+        stdout=StringIO(), environ={},
+    )
+
+
+def test_portability_plan_preserves_fingerprints_without_runtime_claims(tmp_path, monkeypatch):
+    args, fake, output = _portability_fixture(tmp_path)
+    args.extend(["--require-setting", 'shared_preload_libraries="pg_stat_statements", pgaudit'])
+    assert _run_portability(args, fake, monkeypatch) == 0
+    evidence = json.loads(output.read_text())
+    assert fake.calls == []
+    assert evidence["dump"]["actual_sha256"] == evidence["dump"]["expected_sha256"]
+    assert evidence["binding"]["source_archive_sha256"] == SOURCE_ARCHIVE_SHA256
+    assert evidence["runtime_requirements"]["status"] == "pending"
+    assert evidence["runtime_requirements"]["extensions"] == [
+        {"name": "uuid-ossp", "version": "1.1", "schema": "extensions"},
+    ]
+    assert evidence["runtime_requirements"]["requirements_origin"] == "caller_supplied_not_source_verified"
+    assert evidence["verification"]["status"] == "not_requested"
+
+
+@pytest.mark.parametrize("option,value,code", [
+    ("--require-extension", "uuid-ossp=1.1", "required_extension_invalid"),
+    ("--require-extension", "uuid-ossp=1.1@bad;schema", "required_extension_invalid"),
+    ("--require-extension", "bad;name=1.1@extensions", "required_extension_invalid"),
+    ("--require-extension", "uuid-ossp=" + "x" * 65 + "@extensions", "required_extension_invalid"),
+    ("--require-extension", "uuid-ossp=1.2@extensions", "required_extension_invalid"),
+    ("--require-setting", "TimeZone=Europe/London", "required_setting_invalid"),
+    ("--require-setting", "password=synthetic", "required_setting_invalid"),
+    ("--require-setting", "TimeZone=", "required_setting_invalid"),
+    ("--require-setting", "lc_collate=" + "x" * 257, "required_setting_invalid"),
+    ("--require-setting", "lc_collate=bad\nvalue", "required_setting_invalid"),
+    ("--require-setting", "lc_collate=bad\u2028value", "required_setting_invalid"),
+])
+def test_invalid_portability_requirements_fail_before_docker(tmp_path, monkeypatch, option, value, code):
+    args, fake, output = _portability_fixture(tmp_path)
+    args.extend(["--apply", option, value])
+    assert _run_portability(args, fake, monkeypatch) == 2
+    assert fake.calls == []
+    assert json.loads(output.read_text())["error_code"] == code
+
+
+def test_matching_runtime_requirements_do_not_imply_business_verification(tmp_path, monkeypatch):
+    args, fake, output = _portability_fixture(tmp_path)
+    args.extend(["--apply", "--require-setting", 'shared_preload_libraries="pg_stat_statements", pgaudit'])
+    assert _run_portability(args, fake, monkeypatch) == 0
+    evidence = json.loads(output.read_text())
+    assert evidence["runtime_requirements"]["status"] == "passed"
+    assert evidence["verification"]["status"] == "not_requested"
+    assert evidence["cleanup"]["status"] == "passed"
+    sql = next(command[-1] for command, _ in fake.calls if command[-1] == mod.METADATA_SQL)
+    assert "uuid-ossp" not in sql
+    assert "current_setting('TimeZone')" in sql
+    assert "pg_extension" in sql
+
+
+@pytest.mark.parametrize("requirements", [
+    ["--require-extension", "uuid-ossp=1.1@extensions"],
+    ["--require-setting", "shared_preload_libraries="],
+])
+def test_runtime_requirements_verify_only_requested_group(tmp_path, monkeypatch, requirements):
+    args, fake, output = _portability_fixture(tmp_path)
+    del args[-4:]
+    fake.metadata["settings"]["shared_preload_libraries"] = ""
+    args.extend(["--apply", *requirements])
+    assert _run_portability(args, fake, monkeypatch) == 0
+    evidence = json.loads(output.read_text())
+    assert evidence["runtime_requirements"]["status"] == "passed"
+    assert evidence["verification"]["status"] == "not_requested"
+    group = "settings" if requirements[0] == "--require-extension" else "extensions"
+    assert not evidence["runtime_requirements"][group]
+
+
+@pytest.mark.parametrize("key,value,code", [
+    ("extensions", [], "required_extension_missing"),
+    ("extensions", [{"name": "uuid-ossp", "version": "1.2", "schema": "extensions"}], "required_extension_mismatch"),
+    ("extensions", [{"name": "uuid-ossp", "version": "1.1", "schema": "public"}], "required_extension_mismatch"),
+    ("settings", {}, "required_setting_missing"),
+    ("settings", {"TimeZone": "Europe/London"}, "required_setting_mismatch"),
+    ("extensions", None, "portability_metadata_invalid"),
+    ("extensions", [{"name": "uuid-ossp", "version": 1, "schema": "extensions"}], "portability_metadata_invalid"),
+    ("extensions", [{"name": "uuid-ossp", "version": "1.1", "schema": "extensions"}] * 2, "portability_metadata_invalid"),
+    ("settings", {"TimeZone": {"private": "sentinel"}}, "portability_metadata_invalid"),
+])
+def test_runtime_drift_stops_before_business_and_cleans_only_owned_target(
+    tmp_path, monkeypatch, key, value, code,
+):
+    args, fake, output = _portability_fixture(tmp_path)
+    fake.metadata[key] = value
+    args.extend([
+        "--apply", "--verify-command", "python", "verify_restore.py",
+        "--json-out", str(tmp_path / "business.json"),
+    ])
+    assert _run_portability(args, fake, monkeypatch) == 2
+    evidence = json.loads(output.read_text())
+    assert evidence["error_code"] == code
+    assert evidence["status"] == "failed"
+    assert evidence["verification"]["status"] == "pending"
+    assert evidence["container"]["ownership_verified"] is True
+    assert evidence["cleanup"]["status"] == "passed"
+    assert not (tmp_path / "business.json").exists()
+    assert not any(command[0] == "python" for command, _ in fake.calls)
+    assert [command for command, _ in fake.calls if command[:2] == ["docker", "rm"]] == [
+        ["docker", "rm", "--force", CONTAINER_ID],
+    ]
+
+
+def test_runtime_metadata_omits_unknown_fields_even_without_requirements(tmp_path, monkeypatch):
+    args, fake, output = _portability_fixture(tmp_path)
+    del args[-4:]
+    fake.metadata["private"] = "private-sentinel"
+    fake.metadata["extensions"][0]["secret"] = "private-sentinel"
+    fake.metadata["settings"]["password"] = "private-sentinel"
+    args.extend(["--apply"])
+    assert _run_portability(args, fake, monkeypatch) == 0
+    evidence = json.loads(output.read_text())
+    assert evidence["runtime_requirements"]["status"] == "not_requested"
+    assert "private-sentinel" not in output.read_text()
+
+
+def test_malformed_runtime_metadata_fails_without_requested_assertions(tmp_path, monkeypatch):
+    args, fake, output = _portability_fixture(tmp_path)
+    del args[-4:]
+    fake.metadata["settings"]["TimeZone"] = ["private-sentinel"]
+    args.extend(["--apply"])
+    assert _run_portability(args, fake, monkeypatch) == 2
+    evidence = json.loads(output.read_text())
+    assert evidence["error_code"] == "portability_metadata_invalid"
+    assert evidence["cleanup"]["status"] == "passed"
+    assert "private-sentinel" not in output.read_text()
