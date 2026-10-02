@@ -14,6 +14,7 @@ import ipaddress
 import json
 import os
 import re
+import resource
 import shutil
 import signal
 import socket
@@ -38,8 +39,13 @@ TAG_COMMIT = "3cc5e51ab4507b33acc82684b7d79ac43b8a6b5d"
 TOOLS = ("gcc", "make", "perl", "pkg-config")
 BUILD_SECONDS = 1200
 TOTAL_SECONDS = 1440
+CLEANUP_RESERVE_SECONDS = 30
 TEXT_LIMIT = 2 * 1024**2
 ACTIVATION_REF = "refs/heads/cloud/private-postgres-qualify-20261002"
+CANCEL_SIGNALS = (signal.SIGALRM, signal.SIGTERM, signal.SIGINT)
+CHILD_EXEC = ("import os,signal,sys; "
+              "signal.pthread_sigmask(signal.SIG_SETMASK,{int(x) for x in sys.argv[1].split(',') if x}); "
+              "os.execvpe(sys.argv[2],sys.argv[2:],os.environ)")
 
 
 class Blocked(ValueError):
@@ -81,13 +87,47 @@ def ci_budget(env, now=None):
 
 
 @contextmanager
+def defer_cancellation():
+    """Do not deliver cancellation between spawn and ownership registration."""
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, CANCEL_SIGNALS)
+    try:
+        yield previous
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+@contextmanager
+def bounded_resources():
+    # Soft limits inherit through the exec wrapper and compiler descendants.
+    bounds = {resource.RLIMIT_AS: 2 * 1024**3, resource.RLIMIT_CPU: BUILD_SECONDS,
+              resource.RLIMIT_CORE: 0}
+    previous = {key: resource.getrlimit(key) for key in bounds}
+    affinity = os.sched_getaffinity(0)
+    try:
+        for key, maximum in bounds.items():
+            soft, hard = previous[key]
+            cap = min(maximum, hard) if hard != resource.RLIM_INFINITY else maximum
+            cap = min(cap, soft) if soft != resource.RLIM_INFINITY else cap
+            resource.setrlimit(key, (cap, hard))
+        os.sched_setaffinity(0, sorted(affinity)[:2])
+        yield {"per_process_address_space_bytes": resource.getrlimit(resource.RLIMIT_AS)[0],
+               "per_process_cpu_seconds": resource.getrlimit(resource.RLIMIT_CPU)[0],
+               "core_dump_bytes": 0, "cpu_affinity_count": len(os.sched_getaffinity(0)),
+               "aggregate_memory_limit": False}
+    finally:
+        for key, pair in previous.items():
+            resource.setrlimit(key, pair)
+        os.sched_setaffinity(0, affinity)
+
+
+@contextmanager
 def bounded_execution():
     def interrupted(signum, frame):
         raise Blocked("runtime:deadline" if signum == signal.SIGALRM else "runtime:interrupted")
-    watched = (signal.SIGALRM, signal.SIGTERM, signal.SIGINT)
+    watched = CANCEL_SIGNALS
     handlers = {sig: signal.signal(sig, interrupted) for sig in watched}
     old_timer = signal.getitimer(signal.ITIMER_REAL)
-    signal.setitimer(signal.ITIMER_REAL, TOTAL_SECONDS)
+    signal.setitimer(signal.ITIMER_REAL, TOTAL_SECONDS - CLEANUP_RESERVE_SECONDS)
     try:
         yield
     finally:
@@ -183,28 +223,220 @@ class Commands:
     def __init__(self, task, receipt):
         self.task, self.receipt = task, receipt
         self.deadline = time.monotonic() + TOTAL_SECONDS
+        self.work_deadline = self.deadline - CLEANUP_RESERVE_SECONDS
+        self.processes = []
+        self.birth = {}
+        self.descendants = {}
+        # The fresh task root cannot be used by a process born before this invocation.
+        self.invocation_ticks = int(time.clock_gettime(time.CLOCK_BOOTTIME) * os.sysconf("SC_CLK_TCK"))
+        self.spawn_uncertain = False
+        self.cleanup_failed = False
+
+    def _register(self, proc, stage):
+        self.processes.append((proc, stage))
+        fields = (Path("/proc") / str(proc.pid) / "stat").read_text().rsplit(")", 1)[1].split()
+        require(fields[2:4] == [str(proc.pid), str(proc.pid)], "spawn:private_session")
+        self.birth[proc.pid] = fields[19]
+
+    def spawn(self, stage, args, *, output, cwd=None, env=None, input_text=None):
+        require(bool(args) and all(isinstance(x, str) and "\x00" not in x for x in args), "command:argv")
+        require(not self.spawn_uncertain, "spawn:previous_uncertainty")
+        proc = None
+        try:
+            with defer_cancellation() as previous:
+                # If Popen itself fails ambiguously, owned files must be kept.
+                self.spawn_uncertain = True
+                mask = ",".join(str(int(sig)) for sig in sorted(previous))
+                proc = subprocess.Popen([sys.executable, "-I", "-B", "-c", CHILD_EXEC, mask, *args],
+                    cwd=cwd or self.task, env=env or clean_env(),
+                    stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
+                    stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+                self._register(proc, stage)
+                self.spawn_uncertain = False
+            return proc
+        except BaseException:
+            # Includes a pending signal raised while the old mask is restored.
+            if proc is not None:
+                self.stop(proc, stage)
+            raise
+
+    @staticmethod
+    def group_absent(pid):
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
+
+    def remember_owned_processes(self):
+        """Private executable/cwd scope, including PG workers in other sessions.
+
+        Do not inspect unrelated argv or signal unrelated PostgreSQL processes.
+        Known identities remain tracked after exit, including orphaned zombies.
+        """
+        found = {}
+        for proc in Path("/proc").iterdir():
+            require(time.monotonic() < self.deadline, "cleanup:deadline")
+            if not proc.name.isdigit() or int(proc.name) == os.getpid():
+                continue
+            try:
+                if proc.stat().st_uid != os.geteuid():
+                    continue
+                ticks = (proc / "stat").read_text().rsplit(")", 1)[1].split()[19]
+                if int(ticks) < self.invocation_ticks:
+                    continue
+                pid = int(proc.name)
+                if pid in self.birth:
+                    require(self.birth[pid] == ticks, "cleanup:pid_reused")
+                    self.descendants[pid] = ticks
+                    found[pid] = ticks
+                    continue
+                try:
+                    executable = (proc / "exe").resolve(strict=True)
+                    cwd = (proc / "cwd").resolve(strict=True)
+                except FileNotFoundError:
+                    # Dead/zombie identities already recorded remain in descendants.
+                    continue
+                if not (executable.is_relative_to(self.task) or cwd.is_relative_to(self.task)):
+                    continue
+                require(pid not in self.descendants or self.descendants[pid] == ticks, "cleanup:descendant_pid_reused")
+                self.descendants[pid] = ticks
+                found[pid] = ticks
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+        return found
+
+    @staticmethod
+    def signal_owned_pid(pid, ticks, sig):
+        require(hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"), "cleanup:pidfd_unavailable")
+        try:
+            descriptor = os.pidfd_open(pid, 0)
+        except ProcessLookupError:
+            return
+        try:
+            # Identity is checked after opening the stable process handle.
+            current = (Path("/proc") / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()[19]
+            require(current == ticks, "cleanup:descendant_pid_reused")
+            signal.pidfd_send_signal(descriptor, sig)
+        except (FileNotFoundError, ProcessLookupError):
+            pass
+        finally:
+            os.close(descriptor)
+
+    def stop_descendants(self):
+        # A foreground postmaster creates separate sessions for its workers.
+        # Kill only individually verified task-owned identities; never a global PG group.
+        self.remember_owned_processes()
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            self.remember_owned_processes()
+            for pid, ticks in self.descendants.copy().items():
+                proc = Path("/proc") / str(pid)
+                if not proc.exists():
+                    continue
+                self.signal_owned_pid(pid, ticks, sig)
+            deadline = min(self.deadline, time.monotonic() + 5)
+            while time.monotonic() < deadline:
+                remaining = self.remember_owned_processes()
+                if not remaining and all(not (Path("/proc") / str(pid)).exists() for pid in self.descendants):
+                    return
+                time.sleep(0.05)
+        raise Blocked("cleanup:detached_process_absence_unproven")
+
+    def stop(self, proc, stage):
+        with defer_cancellation():
+            try:
+                try:
+                    self.remember_owned_processes()
+                except BaseException as error:
+                    self.cleanup_failed = True
+                    self.receipt.setdefault("cleanup_errors", []).append({"stage": "owned_inventory",
+                        "type": type(error).__name__, "errno": getattr(error, "errno", None)})
+                def send(sig):
+                    current = Path("/proc") / str(proc.pid) / "stat"
+                    if current.exists() and proc.pid in self.birth:
+                        require(current.read_text().rsplit(")", 1)[1].split()[19] == self.birth[proc.pid],
+                                "cleanup:pid_reused")
+                    try:
+                        os.killpg(proc.pid, sig)
+                    except ProcessLookupError:
+                        pass
+                if not self.group_absent(proc.pid):
+                    send(signal.SIGINT if stage == "postgres_foreground" else signal.SIGTERM)
+                try:
+                    proc.wait(timeout=self.remaining_cleanup(5))
+                except subprocess.TimeoutExpired:
+                    if not self.group_absent(proc.pid):
+                        send(signal.SIGKILL)
+                    proc.wait(timeout=self.remaining_cleanup(5))
+                if not self.group_absent(proc.pid):
+                    send(signal.SIGKILL)
+                deadline = min(self.deadline, time.monotonic() + 5)
+                while not self.group_absent(proc.pid) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                require(proc.returncode is not None and not (Path("/proc") / str(proc.pid)).exists()
+                        and self.group_absent(proc.pid), "cleanup:process_or_group_remains")
+                # Postmaster workers use separate sessions. An abnormal exit
+                # cannot prove that every forked worker was reaped: keep files.
+                require(stage != "postgres_foreground" or proc.returncode == 0,
+                        "cleanup:postmaster_abnormal_exit")
+            except BaseException:
+                self.cleanup_failed = True
+                # Even after the proof/wait budget is exhausted, attempt the
+                # already-owned group's termination; do not delete its files.
+                try:
+                    if not self.group_absent(proc.pid):
+                        send(signal.SIGKILL)
+                except BaseException:
+                    pass
+                raise
+
+    def remaining_cleanup(self, maximum):
+        remaining = self.deadline - time.monotonic()
+        require(remaining > 0, "cleanup:deadline")
+        return min(maximum, remaining)
+
+    def cleanup_processes(self):
+        with defer_cancellation():
+            for proc, stage in reversed(self.processes):
+                try:
+                    self.stop(proc, stage)
+                except BaseException as error:
+                    self.cleanup_failed = True
+                    self.receipt.setdefault("cleanup_errors", []).append({"stage": "stop_registered",
+                        "type": type(error).__name__, "code": str(error) if isinstance(error, Blocked) else None})
+            try:
+                self.stop_descendants()
+            except BaseException as error:
+                self.cleanup_failed = True
+                self.receipt.setdefault("cleanup_errors", []).append({"stage": "stop_detached",
+                    "type": type(error).__name__, "code": str(error) if isinstance(error, Blocked) else None})
+            require(not self.spawn_uncertain and not self.cleanup_failed, "cleanup:process_absence_unproven")
+            require(all(proc.returncode is not None and not (Path("/proc") / str(proc.pid)).exists()
+                        and self.group_absent(proc.pid) for proc, _ in self.processes),
+                    "cleanup:process_absence_unproven")
+            self.receipt["owned_processes_absent"] = True
+            self.receipt["owned_process_groups_absent"] = True
+            self.receipt["owned_detached_processes_absent"] = True
+            self.receipt["observed_owned_process_count"] = len(self.descendants)
 
     def run(self, stage, args, *, cwd=None, timeout=30, env=None, input_text=None):
         require(all(isinstance(x, str) and "\x00" not in x for x in args), "command:argv")
-        remaining = 20 if stage == "postgres_stop" else self.deadline - time.monotonic()
+        remaining = self.work_deadline - time.monotonic()
         require(remaining > 0, "runtime:deadline")
         self.receipt["stage"] = stage
         log = self.task / (stage + ".log")
         start = time.monotonic()
         with log.open("wb") as output:
-            proc = subprocess.Popen(args, cwd=cwd or self.task, env=env or clean_env(),
-                stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
-                stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+            proc = None
             try:
+                proc = self.spawn(stage, args, output=output, cwd=cwd, env=env, input_text=input_text)
                 proc.communicate(None if input_text is None else input_text.encode(),
                                  timeout=min(timeout, remaining))
             except BaseException:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                proc.wait(timeout=5)
                 raise Blocked(stage + ":timeout_or_interrupted") from None
+            finally:
+                if proc is not None:
+                    self.stop(proc, stage)
         data = log.read_bytes()
         self.receipt.setdefault("commands", []).append({"stage": stage, "argv": args,
             "returncode": proc.returncode, "seconds": round(time.monotonic() - start, 2),
@@ -260,6 +492,27 @@ def owned_listeners(pid):
     return sorted(listeners)
 
 
+def wait_postgres(commands, proc, binary, data, port, *, timeout=15):
+    deadline = min(commands.work_deadline, time.monotonic() + timeout)
+    while time.monotonic() < deadline:
+        require(proc.poll() is None, "postgres:foreground_exited")
+        pidfile = data / "postmaster.pid"
+        if pidfile.exists():
+            rows = pidfile.read_text().splitlines()
+            if len(rows) < 8 or not rows[0].isdigit() or rows[7].strip() != "ready":
+                time.sleep(0.05)
+                continue
+            require(int(rows[0]) == proc.pid, "postgres:pidfile_identity")
+            created = process_identity(proc.pid, binary, data)
+            require(created == commands.birth[proc.pid], "postgres:start_identity")
+            listeners = owned_listeners(proc.pid)
+            require(not listeners or listeners == [("127.0.0.1", port)], "postgres:loopback_only")
+            if listeners:
+                return created
+        time.sleep(0.05)
+    raise Blocked("postgres:startup_timeout")
+
+
 def qualify(commands, prefix, receipt):
     data, sockets = commands.task / "data", commands.task / "socket"
     sockets.mkdir(mode=0o700)
@@ -278,14 +531,14 @@ def qualify(commands, prefix, receipt):
         + "\nunix_socket_directories='" + str(sockets).replace("'", "''")
         + "'\nmax_connections=8\nshared_buffers='16MB'\nwork_mem='1MB'\n")
     receipt["database"] = {"data": str(data), "port": port, "bind": "127.0.0.1", "host_auth": "reject"}
-    # postmaster.pid and actual /proc executable/data/start-time bind cleanup.
+    # Foreground ownership exists before any pidfile/listener can appear.
+    proc = None
     try:
-        commands.run("postgres_start", [binary("pg_ctl"), "-D", str(data), "-l", str(commands.task / "postgres.log"),
-            "-w", "-t", "15", "start"], timeout=20, env=env)
-        pid = int((data / "postmaster.pid").read_text().splitlines()[0])
-        created = process_identity(pid, prefix / "bin/postgres", data)
-        receipt["database"].update(pid=pid, proc_start_ticks=created)
-        require(owned_listeners(pid) == [("127.0.0.1", port)], "postgres:loopback_only")
+        with (commands.task / "postgres.log").open("wb") as output:
+            proc = commands.spawn("postgres_foreground", [binary("postgres"), "-D", str(data)], output=output, env=env)
+        receipt["database"].update(pid=proc.pid, foreground=True)
+        created = wait_postgres(commands, proc, prefix / "bin/postgres", data, port)
+        receipt["database"]["proc_start_ticks"] = created
         commands.run("createdb", [binary("createdb"), "-h", str(sockets), "-p", str(port), "-U", "postgres", "costflow_shadow"], env=env)
         query = """select current_setting('server_version_num');
 select current_database()||'|'||current_user;
@@ -313,14 +566,8 @@ select not (rolsuper or rolcreatedb or rolcreaterole or rolreplication or rolbyp
             "sole_ipv4_loopback_listener", "server_version_num_150008", "synthetic_database_identity",
             "pgcrypto_sha256", "builtin_uuid", "auth_schema_sql_persistence", "auth_role_no_elevated_flags"]
     finally:
-        if (data / "postmaster.pid").exists():
-            pid = int((data / "postmaster.pid").read_text().splitlines()[0])
-            current = process_identity(pid, prefix / "bin/postgres", data)
-            expected = receipt["database"].get("proc_start_ticks", current)
-            require(current == expected, "cleanup:postgres_pid_reused")
-            commands.run("postgres_stop", [binary("pg_ctl"), "-D", str(data), "-m", "fast", "-w", "-t", "15", "stop"],
-                         timeout=20, env=env)
-            require(not (Path("/proc") / str(pid)).exists(), "cleanup:postgres_remains")
+        if proc is not None:
+            commands.stop(proc, "postgres_foreground")
         with socket.socket() as probe:
             probe.settimeout(1)
             require(probe.connect_ex(("127.0.0.1", port)) == errno.ECONNREFUSED,
@@ -328,12 +575,16 @@ select not (rolsuper or rolcreatedb or rolcreaterole or rolreplication or rolbyp
         receipt["postgres_stopped"] = True
 
 
-def cleanup_owned(task, nonce):
+def cleanup_owned(task, nonce, *, deadline=None):
+    def within_deadline():
+        require(deadline is None or time.monotonic() < deadline, "cleanup:deadline")
+    within_deadline()
     require(task.is_dir() and not task.is_symlink()
             and (task / ".owner").is_file() and not (task / ".owner").is_symlink()
             and (task / ".owner").read_text() == nonce, "cleanup:owner")
     files, dirs = [], []
     for root, names, filenames in os.walk(task, followlinks=False):
+        within_deadline()
         base = Path(root)
         for name in names + filenames:
             path = base / name
@@ -348,9 +599,12 @@ def cleanup_owned(task, nonce):
                 "directories": [str(path.relative_to(task)) for path in sorted(dirs)]}
     digest = hashlib.sha256(json.dumps(manifest).encode()).hexdigest()
     for path in files:
+        within_deadline()
         path.unlink()
     for path in sorted(dirs, key=lambda x: len(x.parts), reverse=True):
+        within_deadline()
         path.rmdir()
+    within_deadline()
     task.rmdir()
     require(not task.exists(), "cleanup:task_remains")
     return {"complete": True, "files": len(files), "directories": len(dirs) + 1,
@@ -360,6 +614,8 @@ def cleanup_owned(task, nonce):
 def execute(args):
     identity = source_identity(args.source_commit, args.source_tree)
     require(sys.platform == "linux" and os.geteuid() != 0, "runtime:unprivileged_linux")
+    require(len(list(Path("/proc/self/task").iterdir())) == 1, "runtime:single_thread_required")
+    require(hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"), "runtime:pidfd_required")
     budget = ci_budget(os.environ) if args.ci_budget_check else None
     task = fresh_path(args.task_root)
     receipt_path = fresh_path(args.receipt)
@@ -374,51 +630,62 @@ def execute(args):
     (task / ".owner").write_text(nonce)
     commands = Commands(task, receipt)
     started = time.monotonic()
-    try:
-        with bounded_execution():
-            receipt["prerequisites"] = prerequisites(commands)
-            require(args.download_official, "archive:explicit_acquisition_required")
-            archive = task / "postgresql-15.8.tar.bz2"
-            receipt["stage"] = "official_source_download"
-            receipt["archive_bytes"] = download(archive)
-            source = extract(archive, task)
-            prefix = task / "prefix"
-            flags = ["--prefix=" + str(prefix), "--without-readline", "--with-openssl"]
-            receipt["configure_flags"] = flags
-            commands.run("configure", [str(source / "configure"), *flags], cwd=source, timeout=120)
-            commands.run("build", ["make", "-j2"], cwd=source, timeout=BUILD_SECONDS)
-            commands.run("install_private", ["make", "install"], cwd=source, timeout=90)
-            commands.run("build_pgcrypto", ["make", "-j2"], cwd=source / "contrib/pgcrypto", timeout=90)
-            commands.run("install_pgcrypto_private", ["make", "install"], cwd=source / "contrib/pgcrypto", timeout=30)
-            receipt["binary_sha256"] = {name: hashlib.sha256((prefix / "bin" / name).read_bytes()).hexdigest()
-                for name in ("postgres", "initdb", "pg_ctl", "psql")}
-            qualify(commands, prefix, receipt)
-            receipt["status"] = "source_runtime_passed"
-    except BaseException as error:
-        receipt["status"] = "failed"
-        receipt["error_code"] = str(error) if isinstance(error, Blocked) else "runtime:execution_failed"
-        receipt["error_type"] = type(error).__name__
-        if isinstance(error, urllib.error.HTTPError):
-            receipt["http_status"] = error.code
-        if isinstance(error, urllib.error.URLError):
-            receipt["network_reason_type"] = type(error.reason).__name__
-            receipt["network_errno"] = getattr(error.reason, "errno", None)
-    finally:
-        # Keep data intact for recovery if shutdown could not prove absence.
-        if (task / "data/postmaster.pid").exists():
-            receipt["cleanup"] = {"complete": False, "error_code": "cleanup:database_not_proven_stopped"}
-        else:
-            try:
-                receipt["cleanup"] = cleanup_owned(task, nonce)
-            except Exception:
-                receipt["cleanup"] = {"complete": False, "error_code": "cleanup:owned_files_failed"}
-        if not receipt["cleanup"]["complete"]:
-            receipt["status"] = "cleanup_incomplete"
-        receipt["seconds"] = round(time.monotonic() - started, 2)
-        payload = (json.dumps(receipt, indent=2) + "\n").encode()
-        require(len(payload) <= TEXT_LIMIT, "evidence:size")
-        with receipt_path.open("xb") as output:
-            output.write(payload)
+    with bounded_execution():
+        try:
+            with bounded_resources() as limits:
+                receipt["resource_limits"] = limits
+                receipt["prerequisites"] = prerequisites(commands)
+                require(args.download_official, "archive:explicit_acquisition_required")
+                archive = task / "postgresql-15.8.tar.bz2"
+                receipt["stage"] = "official_source_download"
+                receipt["archive_bytes"] = download(archive)
+                source = extract(archive, task)
+                prefix = task / "prefix"
+                flags = ["--prefix=" + str(prefix), "--without-readline", "--with-openssl"]
+                receipt["configure_flags"] = flags
+                commands.run("configure", [str(source / "configure"), *flags], cwd=source, timeout=120)
+                commands.run("build", ["make", "-j2"], cwd=source, timeout=BUILD_SECONDS)
+                commands.run("install_private", ["make", "install"], cwd=source, timeout=90)
+                commands.run("build_pgcrypto", ["make", "-j2"], cwd=source / "contrib/pgcrypto", timeout=90)
+                commands.run("install_pgcrypto_private", ["make", "install"], cwd=source / "contrib/pgcrypto", timeout=30)
+                receipt["binary_sha256"] = {name: hashlib.sha256((prefix / "bin" / name).read_bytes()).hexdigest()
+                    for name in ("postgres", "initdb", "pg_ctl", "psql")}
+                qualify(commands, prefix, receipt)
+                receipt["status"] = "source_runtime_passed"
+        except BaseException as error:
+            receipt["status"] = "failed"
+            receipt["error_code"] = str(error) if isinstance(error, Blocked) else "runtime:execution_failed"
+            receipt["error_type"] = type(error).__name__
+            if isinstance(error, urllib.error.HTTPError):
+                receipt["http_status"] = error.code
+            if isinstance(error, urllib.error.URLError):
+                receipt["network_reason_type"] = type(error.reason).__name__
+                receipt["network_errno"] = getattr(error.reason, "errno", None)
+        finally:
+            # A missing pidfile/closed port never authorizes directory deletion.
+            # Mask repeated cancellation through termination, proof and receipt.
+            with defer_cancellation():
+                try:
+                    commands.cleanup_processes()
+                except BaseException:
+                    receipt["cleanup"] = {"complete": False, "error_code": "cleanup:owned_resources_unproven",
+                                          "owned_files_preserved": True}
+                else:
+                    try:
+                        receipt["cleanup"] = cleanup_owned(task, nonce, deadline=commands.deadline)
+                    except BaseException:
+                        receipt["cleanup"] = {"complete": False, "error_code": "cleanup:owned_files_failed",
+                                              "partial_deletion_possible": True}
+                if not receipt["cleanup"]["complete"]:
+                    receipt["status"] = "cleanup_incomplete"
+                receipt["seconds"] = round(time.monotonic() - started, 2)
+                if time.monotonic() > commands.deadline and receipt["status"] != "cleanup_incomplete":
+                    receipt["status"] = "failed"
+                    receipt["error_code"] = "runtime:deadline"
+                payload = (json.dumps(receipt, indent=2) + "\n").encode()
+                require(len(payload) <= TEXT_LIMIT, "evidence:size")
+                with receipt_path.open("xb") as output:
+                    output.write(payload)
     return receipt
 
 

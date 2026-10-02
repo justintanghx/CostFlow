@@ -32,7 +32,8 @@ registry change, DockerHub request, or arbitrary third-party source fallback.
 
 ## One job's scope
 
-`scripts/private_postgres_source.py` requires an unprivileged Linux user and
+`scripts/private_postgres_source.py` requires an unprivileged, single-threaded
+Linux process with the stdlib kernel pidfd APIs and
 checks GCC, Make, Perl, pkg-config, OpenSSL/zlib versions, headers, linker
 libraries, and a small compiled executable before downloading. Missing
 prerequisites fail the job; no apt, sudo, system installation, Go toolchain, or
@@ -43,18 +44,46 @@ and [pgcrypto OpenSSL requirement](https://www.postgresql.org/docs/15/pgcrypto.h
 
 Configure uses `--without-readline --with-openssl` and a fresh task-owned private
 prefix. The source build uses at most two Make workers, a 20-minute main-build
-limit, and a 24-minute overall provisioner timer; the workflow allows 30 minutes
+limit, and a 24-minute overall execution deadline including cleanup; the workflow allows 30 minutes
 including checkout and evidence. Ordinary build output and all binaries are
 deleted with a frozen literal deletion manifest after proven shutdown. No cache
-or binary artifact is published.
+or binary artifact is published. Inherited soft limits cap each process at
+2 GiB address space and 20 minutes of CPU, disable core dumps, and restrict
+execution affinity to at most two CPUs. These are per-process limits, not an
+aggregate memory cgroup; the bounds are recorded and the parent's limits restored.
+The work alarm/deadlines reserve the final 30 seconds for cleanup. Shutdown waits,
+process scans, and file-deletion steps are clamped to the overall deadline; an
+exhausted cleanup budget fails closed and keeps any still-owned resources/files.
 
 One activated job contains the whole PostgreSQL reconstruction and these actual
 checks: exact 15.8 executable, synthetic initdb, executable/data/PID-start binding,
 sole owned IPv4 loopback listener, server version `150008`, synthetic database
 identity, pgcrypto's known SHA-256 digest, builtin UUID, SQL persistence under an
 `auth` schema, and a synthetic `supabase_auth_admin` role without elevated flags.
-It stops only the owned database, proves its process and loopback listener are
-absent, and removes only its task directory. TCP auth rejects all hosts; SQL uses
+PostgreSQL runs in the foreground, with its Popen handle and private session
+registered while cancellation is blocked. The exec wrapper restores the child's
+original signal mask; no `preexec_fn` is used. Readiness requires a complete
+pidfile with `ready` status plus the exact owned listener, not just an open port.
+
+PostgreSQL workers create separate sessions. Cleanup therefore also inventories
+same-user processes born during this task whose executable or cwd is inside its
+unique private root. It records their start identities before stopping the
+postmaster, uses pidfd handles with post-open identity checks to signal observed
+workers, and requires their process paths to disappear. Cancellation remains
+blocked through shutdown, absence proof, literal deletion, and receipt writing.
+Every command, including successful commands, receives process-group cleanup.
+
+A missing pidfile or closed port cannot authorize deletion. An ambiguous spawn,
+registration failure, inaccessible candidate process, surviving recorded zombie,
+abnormal foreground postmaster exit (including forced SIGKILL), or failed absence
+proof preserves all owned files and reports `cleanup_incomplete`. Normal status-0
+postmaster exit is also required, because PostgreSQL's graceful shutdown reaps its
+separate-session workers; unknown orphan zombies after abnormal shutdown cannot
+be reliably attributed by executable/cwd. File-unlink failures separately report
+possible partial deletion, rather than claiming every file was preserved.
+
+It stops only owned processes, proves its loopback listener is absent, and removes
+only its task directory after those checks. TCP auth rejects all hosts; SQL uses
 a private Unix socket. No password, production input, or real key is needed.
 
 This job can attempt all those PostgreSQL checks against one frozen source in
@@ -129,6 +158,16 @@ git diff --check
 Contracts cover pinned identity/dirty-check rejection, stale/insufficient budget,
 archive traversal/link/duplicate rejection before writes, digest and timestamp
 preservation, fresh/symlink path guards, literal subprocess arguments and clean
-child environments, actual owned-process timeout termination, owned cleanup
+child environments, actual owned-process timeout termination, real cancellation
+between Popen and registry insertion, registration failure, startup cancellation
+before pidfile creation and with a delayed listener, LISTEN-before-ready handling,
+separate-session synthetic worker termination, pidfd identity/capability rejection,
+cleanup-denial retention without a pidfile, bounded resource limits, and owned cleanup
 without following external symlinks, and the inactive bounded workflow topology.
-They do not synthesize a successful PostgreSQL runtime receipt.
+They do not synthesize a successful PostgreSQL runtime receipt. Signal-boundary
+contracts run in fresh stdlib-only child processes, avoiding pytest's Qt/BLAS
+threads. The prepared app Python 3.13.7 lacks its optional pidfd bindings; actual
+kernel-handle contracts therefore use the already installed `/usr/bin/python3`
+3.12 runtime, which exposes both APIs, matching the workflow's Ubuntu system
+Python route. The provisioner refuses missing APIs rather than downgrading its
+safety checks. The application venv and locks are unchanged.
