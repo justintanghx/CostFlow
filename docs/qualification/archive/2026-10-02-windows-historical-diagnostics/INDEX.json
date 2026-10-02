@@ -27,6 +27,13 @@
       "receipt_present": true,
       "actual_source": "b1d9106b985945284ecc0fa3508bb72cfe50577a",
       "scope": "provenance-only;55completedchecks;all3actualCMSverified;nativeallfalse0x800b010a; no packaged/profile execution;allqualificationfalse"
+    },
+    {
+      "id": 37067389782,
+      "conclusion": "failure",
+      "receipt_present": true,
+      "actual_source": "b1d9106b985945284ecc0fa3508bb72cfe50577a",
+      "scope": "historical full;55 provenance checks complete;dpapi_cold_persistence CalledProcessError;seed/read boundary unknown;Setup/UI unreached;all native trust false0x800b010a;allqualificationfalse"
     }
   ],
   "records": [
@@ -161,9 +168,55 @@
       "bytes": 10925,
       "sha256": "55049917764c1eab0d9acb4175ba4dc9999ee057a32e721ddb7f814a0e266e3a",
       "source_name": "historical-certificate-padding-10m-windows-phases.log"
+    },
+    {
+      "path": "run-37067389782/terminal.json",
+      "bytes": 21615,
+      "sha256": "c4a5012ffe92b05e295e17752e25334b7a56bfbb216bdc57d6c25837ab3205d6",
+      "source_name": "historical-full-milestone-terminal-evidence.json"
+    },
+    {
+      "path": "run-37067389782/execution.json",
+      "bytes": 2295,
+      "sha256": "9c148757f69677db387472d48da5f538e388bffa373b4b2e5dfd144726a7df61",
+      "source_name": "historical-full-milestone-activation-execution.json"
+    },
+    {
+      "path": "run-37067389782/receipt.json",
+      "bytes": 7833,
+      "sha256": "02fb4b8347239b3bccb2aa43f39f0b2f65f01373b4f4156a727f1e0b07954486",
+      "source_name": "historical-full-milestone-windows-receipt.json"
+    },
+    {
+      "path": "run-37067389782/artifact.zip",
+      "bytes": 7971,
+      "sha256": "7979197aa097f3bcbeef30d3c82d85421891042e5825fcdec8afffb855afd867",
+      "source_name": "historical-full-milestone-windows-artifact.zip",
+      "github_artifact_id": 11253206894
+    },
+    {
+      "path": "run-37067389782/phases.log",
+      "bytes": 10925,
+      "sha256": "5d986e3914cbc1243ed49144c25e8ba1cec15909388d29477787ca139d599438",
+      "source_name": "historical-full-milestone-provenance-phases.log"
+    },
+    {
+      "path": "repair-probe/diagnosis.json",
+      "bytes": 2940,
+      "sha256": "d5a777c476e829f7b3921adf1b12228015563eb5a2b9b7fd49c7e1cd2a8c4211"
+    },
+    {
+      "path": "repair-probe/focused.xml",
+      "bytes": 48002,
+      "sha256": "59c47f887be204eb19de99cef15e54d6f6a566d93102da622275cc277c0c649d"
+    },
+    {
+      "path": "repair-probe/independent-review.json",
+      "bytes": 1078,
+      "sha256": "2eb0fe990cd9e5cd6f0fb9a675cec9bb2eea5ef79c21b648f99723f3fd9a5298"
     }
   ],
-  "source_identity_policy": "Every actual run retains its own source/fixture identity. Prior168tests werebasedon0e0fdc6 and tested_code_sha256 binds thatimplementation. Padding190tests werebasedon6e00c8ec and padding_repair_code_sha256 binds frozenruntimeb1d9106b, nowactuallyexecuted inrun37065769567. Source6e00 actuallyexecuted andfailed inrun37063618553. Archive-onlypublication adds evidence without changing tested/runtimecode. Neverattribute actualruns tofutureevidence-onlycommits.",
+  "source_identity_policy": "Every actual run retains its own source/fixture identity. Prior168tests and padding190tests retain their original code hashes. Prior archive-only publication785e0b8b changed no runtime code. This probe repair adds code/tests based on785e0b8b;233focusedtests bind probe_repair_code_sha256. Both actualruns37065769567 and37067389782 used frozen paddingruntimeb1d9106b, never this unexecuted probe repair.",
   "tested_code_sha256": {
     "scripts/cloud_windows_historical_diagnostic.py": "178b8694a740911c9156e9e78244167faa7f5eaa1406606b89648536c6c36e8d",
     "scripts/cloud_windows_signature.py": "976e89b20cbff5a97baddf1a361113b7b077857e1d487d311d200a155b2f6fd1"
@@ -175,7 +228,7 @@
     "skipped": 0
   },
   "public_certificate_replay_scope": "Actual supplied root/leaf only; certificate-only PKCS7 wrapper and explicit OpenSSL CAfile; no actual CMS/PE/Windows trust verification",
-  "new_source_windows_executed": true,
+  "new_source_windows_executed": false,
   "release_qualified": false,
   "raw_job_logs_archived": false,
   "raw_logs_policy": "Raw runner/dependency logs stay local/API; all receipt/cancellation metadata and structured terminal evidence are preserved here without credential-bearing log sections.",
@@ -191,8 +244,21 @@
     "skipped": 0
   },
   "padding_repair_windows_executed": true,
-  "qualification_policy": "Actual55checkprovenance-onlydiagnostic passed; nativecache-onlytrustreturnedfalse0x800b010a, acceptancegate unevaluated and allrelease/business/currentcandidate/upgradequalificationsremainfalse.",
-  "new_source_windows_execution_scope": "Frozen paddingruntimeb1d9106b actuallyexecuted inprovenance-onlyrun37065769567. No installation/UI/profile execution or native trust qualification.",
+  "qualification_policy": "Provenance-onlyrun37065769567 passed55checks; fullrun37067389782 passed55checks thenfailed atDPAPIprobe subprocess. All3 nativecache-onlytrust assessments false0x800b010a; nativeacceptancegate unevaluated; allqualificationflags false. New probe repair has no native receipt.",
+  "new_source_windows_execution_scope": "New probe-repair source prepared and Linux synthetic-tested only; no native or CI execution yet. Paddingruntimeb1d9106b actually executed in provenance-onlyrun37065769567 and failed fullrun37067389782; fullrun attempted probe but DPAPI seed/read completion unknown and Setup/UI unreached.",
   "padding_repair_native_os_trust_qualified": false,
-  "padding_repair_actual_CMS_verified": true
+  "padding_repair_actual_CMS_verified": true,
+  "probe_repair_base": "785e0b8b5f7b1a378868153df0877f66f06e94ff",
+  "probe_repair_code_sha256": {
+    "scripts/cloud_windows_historical_diagnostic.py": "5603c4127ff5c4fcdb5eaff85546a4d0bd5336dc4908e1513975c12a82ec085a",
+    "tests/test_cloud_windows_probe_diagnostics.py": "70a676d7ce20cc2b46db5076f433454660387411fe914ee5bb554546323a4a29"
+  },
+  "probe_repair_focused_counts": {
+    "tests": 233,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "probe_repair_windows_executed": false,
+  "probe_repair_independent_review": "/root/windows_unsigned_review: clear; read-only source/test/archive review; no native run or test rerun"
 }

@@ -20,6 +20,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -468,19 +469,125 @@ def environment() -> dict:
     return result
 
 
-def run_json(*args: str, timeout: int = 30) -> dict:
-    result = subprocess.run(args, cwd=ROOT, env=environment(), check=True, capture_output=True,
-                            timeout=timeout, text=True, encoding="utf-8")
-    if len(result.stdout.encode()) > 256 * 1024:
-        raise RuntimeError("Diagnostic command output exceeds cap")
-    value = json.loads(result.stdout)
+PROBE_SCHEMA = "costflow.historical_native_probe.v1"
+PROBE_PHASES = {"python", "locks", "host", "ownership_before", "source_before", "imports", "seed_settings",
+                "cache_open", "cache_protect", "cache_unprotect", "settings_readback", "marker",
+                "source_after", "ownership_after", "complete"}
+PROBE_EXCEPTION_KINDS = {"RuntimeError", "OSError", "ValueError", "ImportError", "ModuleNotFoundError",
+                         "PermissionError", "FileNotFoundError", "ReadCacheProtectionError", "other"}
+CHILD_CODES = {"child.start_failed", "child.timeout", "child.output_limit", "child.exit", "child.json_invalid",
+               "child.probe_failed"}
+
+
+class HistoricalChildFailure(RuntimeError):
+    def __init__(self, code: str, receipt: dict):
+        if code not in CHILD_CODES:
+            raise ValueError("Fixed child diagnostic code required")
+        clean = {}
+        for key, value in receipt.items():
+            if ((key == "role" and value in ("probe", "uia"))
+                    or (key == "timed_out" and type(value) is bool)
+                    or (key == "timeout_seconds" and type(value) is int and 1 <= value <= 120)
+                    or (key == "exit_code" and (value is None or type(value) is int and -(2 ** 31) <= value < 2 ** 32))
+                    or (key in {"stdout_bytes", "stderr_bytes"} and type(value) is int and 0 <= value < 2 ** 63)
+                    or (key == "probe_phase" and isinstance(value, str) and value in PROBE_PHASES)
+                    or (key == "exception_kind" and isinstance(value, str) and value in PROBE_EXCEPTION_KINDS)
+                    or (key == "os_error" and (value is None or type(value) is int and 0 <= value < 2 ** 32))):
+                clean[key] = value
+        self.receipt = {"diagnostic_code": code, "child_process": clean}
+        super().__init__(code)
+
+
+def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
+    if role not in {"probe", "uia"} or type(timeout) is not int or not 1 <= timeout <= 120:
+        raise ValueError("Bounded historical child role and timeout required")
+    metadata = {"role": role, "timeout_seconds": timeout, "timed_out": False, "exit_code": None,
+                "stdout_bytes": 0, "stderr_bytes": 0}
+
+    def blocked(code):
+        raise HistoricalChildFailure(code, dict(metadata)) from None
+
+    # As for CMS inspection, regular files avoid waiting on descendant-held pipes.
+    # The cap bounds accepted/read output, not temporary disk growth before timeout.
+    with tempfile.TemporaryFile() as outgoing, tempfile.TemporaryFile() as errors:
+        try:
+            result = subprocess.run(args, cwd=ROOT, env=environment(), check=False, stdin=subprocess.DEVNULL,
+                                    stdout=outgoing, stderr=errors, timeout=timeout)
+            metadata["exit_code"] = result.returncode
+        except subprocess.TimeoutExpired:
+            metadata["timed_out"] = True
+        except OSError as exc:
+            kind = type(exc).__name__
+            number = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
+            metadata.update(exception_kind=kind if kind in PROBE_EXCEPTION_KINDS else "other",
+                            os_error=number if type(number) is int and 0 <= number < 2 ** 32 else None)
+            blocked("child.start_failed")
+        metadata["stdout_bytes"] = os.fstat(outgoing.fileno()).st_size
+        metadata["stderr_bytes"] = os.fstat(errors.fileno()).st_size
+        outgoing.seek(0)
+        raw = outgoing.read(256 * 1024 + 1)
+        if role == "probe" and metadata["stderr_bytes"] <= 4096:
+            errors.seek(0)
+            # Never include raw stderr, arguments, paths or exception messages.
+            for line in errors.read(4096).splitlines():
+                if line.startswith(b"COSTFLOW_PROBE_PHASE:"):
+                    phase = line.removeprefix(b"COSTFLOW_PROBE_PHASE:").decode("ascii", errors="ignore")
+                    if phase in PROBE_PHASES:
+                        metadata["probe_phase"] = phase
+    if metadata["timed_out"]:
+        blocked("child.timeout")
+    if len(raw) > 256 * 1024 or metadata["stderr_bytes"] > 256 * 1024:
+        blocked("child.output_limit")
+    try:
+        value = json.loads(raw)
+    except (ValueError, UnicodeError):
+        blocked("child.exit" if metadata["exit_code"] else "child.json_invalid")
+    if metadata["exit_code"]:
+        failure = value.get("failure") if isinstance(value, dict) else None
+        if (role == "probe" and isinstance(value, dict) and set(value) == {"schema", "passed", "failure"}
+                and value["schema"] == PROBE_SCHEMA and value["passed"] is False
+                and isinstance(failure, dict) and set(failure) == {"phase", "exception_kind", "os_error"}
+                and isinstance(failure["phase"], str) and failure["phase"] in PROBE_PHASES
+                and isinstance(failure["exception_kind"], str) and failure["exception_kind"] in PROBE_EXCEPTION_KINDS
+                and (failure["os_error"] is None or
+                     type(failure["os_error"]) is int and 0 <= failure["os_error"] < 2 ** 32)):
+            metadata.update(probe_phase=failure["phase"], exception_kind=failure["exception_kind"],
+                            os_error=failure["os_error"])
+            blocked("child.probe_failed")
+        blocked("child.exit")
     if not isinstance(value, dict) or "error" in value:
-        raise RuntimeError("Diagnostic command JSON invalid")
+        blocked("child.json_invalid")
+    if role == "probe" and not valid_probe_receipt(value):
+        blocked("child.json_invalid")
     return value
 
 
-def probe(data: Path, seed: bool) -> dict:
+def valid_probe_receipt(value: dict) -> bool:
+    fields = {"schema", "passed", "ownership_process", "pid", "dpapi_default_protector", "settings_preserved",
+              "cache_canonical_hash", "sqlite_integrity"}
+    if (set(value) != fields or value["schema"] != PROBE_SCHEMA or value["passed"] is not True
+            or type(value["pid"]) is not int or value["pid"] <= 0
+            or value["dpapi_default_protector"] is not True or value["settings_preserved"] is not True
+            or value["sqlite_integrity"] != "ok" or not isinstance(value["cache_canonical_hash"], str)
+            or re.fullmatch(r"[0-9a-f]{64}", value["cache_canonical_hash"]) is None):
+        return False
+    proof = value["ownership_process"]
+    fields = {"controller_pid", "controller_created", "parent_pid", "parent_created", "child_pid", "child_created",
+              "launcher_hops", "images_verified", "arguments_verified"}
+    return (isinstance(proof, dict) and set(proof) == fields
+            and all(type(proof[key]) is int and proof[key] > 0
+                    for key in ("controller_pid", "parent_pid", "child_pid"))
+            and all(type(proof[key]) in (int, float) and math.isfinite(proof[key]) and proof[key] > 0
+                    for key in ("controller_created", "parent_created", "child_created"))
+            and proof["controller_created"] <= proof["parent_created"] <= proof["child_created"]
+            and type(proof["launcher_hops"]) is int and proof["launcher_hops"] in (0, 1)
+            and proof["images_verified"] is True and proof["arguments_verified"] is True
+            and proof["child_pid"] == value["pid"])
+
+
+def probe(data: Path, seed: bool, checkpoint=lambda phase: None) -> dict:
     """One process uses real default DPAPI, never a test protector or credential."""
+    checkpoint("imports")
     from costflow.db import SettingsDAO, open_db
     from costflow.services.business_api_read_cache import BusinessApiReadCache, ReadCacheKey
 
@@ -488,18 +595,23 @@ def probe(data: Path, seed: bool) -> dict:
     key = ReadCacheKey(account_id="synthetic-user", org_id="synthetic-org", read_model="synthetic-acceptance")
     envelope = {"revision": "synthetic-revision-1", "rows": [{"id": 1, "value": "preserve"}]}
     if seed:
+        checkpoint("seed_settings")
         data.mkdir(exist_ok=False)
         db = open_db(str(data / "costflow.db"), device_settings_only=True)
         settings = SettingsDAO(db)
         for name, value in settings_expected.items():
             settings.set(name, value)
         db.close()
+    checkpoint("cache_open")
     cache = BusinessApiReadCache(data / "state/business_api_read_cache.sqlite", ttl_seconds=3600)
     if seed:
+        checkpoint("cache_protect")
         cache.put(key, envelope, revision="synthetic-revision-1")
+    checkpoint("cache_unprotect")
     entry = cache.get(key)
     if entry is None or entry.envelope != envelope or entry.revision != "synthetic-revision-1":
         raise RuntimeError("Real DPAPI synthetic cold persistence failed")
+    checkpoint("settings_readback")
     with sqlite3.connect(data / "costflow.db") as connection:
         if connection.execute("PRAGMA integrity_check").fetchone() != ("ok",):
             raise RuntimeError("Synthetic settings database integrity failed")
@@ -511,16 +623,90 @@ def probe(data: Path, seed: bool) -> dict:
             "cache_canonical_hash": entry.canonical_hash, "sqlite_integrity": "ok"}
 
 
-def profile_ownership(data: Path, ownership: Path, sha256: str, source: dict, seed: bool) -> dict:
+def python_image(path: str) -> dict:
+    image = Path(path).resolve(strict=True)
+    if not image.is_file():
+        raise RuntimeError("Exact Python image required")
+    return {"path": str(image), "bytes": image.stat().st_size, "sha256": acceptance.digest(image)}
+
+
+def python_process(pid: int) -> dict:
+    import psutil
+
+    process = psutil.Process(pid)
+    if not process.is_running():
+        raise RuntimeError("Live Python process required")
+    return {"pid": pid, "parent_pid": process.ppid(), "created": process.create_time(),
+            "image": python_image(process.exe())}
+
+
+def python_ownership() -> dict:
+    return {"controller": python_process(os.getpid()), "launcher": python_image(sys.executable),
+            "base": python_image(sys._base_executable)}
+
+
+def verify_python_parent(owner: dict, witness: dict) -> None:
+    import psutil
+
+    proof = owner["python_identity"]
+    if not isinstance(proof, dict) or set(proof) != {"controller", "launcher", "base"}:
+        raise RuntimeError("Exact Python ownership proof required")
+    controller = python_process(owner["parent_pid"])
+    child = python_process(os.getpid())
+    if (controller != proof["controller"] or proof["launcher"] != python_image(sys.executable)
+            or proof["base"] != python_image(sys._base_executable) or child["image"] != proof["base"]
+            or controller["image"] != proof["base"] or controller["created"] > child["created"]):
+        raise RuntimeError("Python process image or birth identity changed")
+    if child["parent_pid"] != os.getppid():
+        raise RuntimeError("Python parent readback changed")
+    hops = 0
+    parent = controller
+    if child["parent_pid"] != owner["parent_pid"]:
+        # CPython 3.13.7's Windows venv redirector passes GetCommandLineW unchanged.
+        # Permit exactly this one image-bound process; never walk arbitrary ancestors.
+        if sys.platform != "win32" or tuple(sys.version_info[:3]) != (3, 13, 7):
+            raise RuntimeError("Only exact Windows locked venv redirector permitted")
+        parent = python_process(child["parent_pid"])
+        if (parent["parent_pid"] != controller["pid"] or parent["image"] != proof["launcher"]
+                or proof["launcher"] == proof["base"]
+                or not controller["created"] <= parent["created"] <= child["created"]):
+            raise RuntimeError("Exact one-hop venv redirector ownership required")
+        hops = 1
+    expected = [str(Path(sys.executable).resolve()), *sys.argv]
+    for pid in ({child["pid"], parent["pid"]} if hops else {child["pid"]}):
+        command = psutil.Process(pid).cmdline()
+        if (len(command) != len(expected) or len(command) < 2
+                or str(Path(command[0]).resolve()) != expected[0]
+                or Path(command[1]).resolve() != Path(expected[1]).resolve()
+                or command[2:] != expected[2:]):
+            raise RuntimeError("Exact probe command arguments required")
+    # Re-read all live identities after command inspection to reject PID reuse/drift.
+    if (python_process(controller["pid"]) != controller or python_process(parent["pid"]) != parent
+            or python_process(child["pid"]) != child):
+        raise RuntimeError("Python ownership identity changed during verification")
+    witness.update(controller_pid=controller["pid"], controller_created=controller["created"],
+                   parent_pid=parent["pid"], parent_created=parent["created"], child_pid=child["pid"],
+                   child_created=child["created"], launcher_hops=hops, images_verified=True,
+                   arguments_verified=True)
+
+
+def profile_ownership(data: Path, ownership: Path, sha256: str, source: dict, seed: bool,
+                      *, witness: dict | None = None) -> dict:
     if (data.is_symlink() or ownership.is_symlink() or not ownership.is_file()
             or ownership.stat().st_size > 4096 or acceptance.digest(ownership) != sha256):
         raise RuntimeError("Literal bounded parent-created profile ownership required")
     owner = json_file(ownership, 4096)
-    if (set(owner) != {"source", "parent_pid", "data", "challenge"}
-            or type(owner["parent_pid"]) is not int or owner["parent_pid"] != os.getppid()
+    fields = {"source", "parent_pid", "data", "challenge"}
+    if (set(owner) not in (fields, fields | {"python_identity"})
+            or type(owner["parent_pid"]) is not int or owner["parent_pid"] <= 0
             or owner["data"] != str(data) or owner["source"] != source
             or not isinstance(owner["challenge"], str)
             or re.fullmatch(r"[0-9a-f]{32}", owner["challenge"]) is None):
+        raise RuntimeError("Parent-created diagnostic profile ownership required")
+    if "python_identity" in owner:
+        verify_python_parent(owner, witness if witness is not None else {})
+    elif owner["parent_pid"] != os.getppid():
+        # Legacy four-field owners remain strictly immediate-parent only.
         raise RuntimeError("Parent-created diagnostic profile ownership required")
     marker = data / ".historical-diagnostic-owner"
     if seed:
@@ -530,6 +716,62 @@ def profile_ownership(data: Path, ownership: Path, sha256: str, source: dict, se
           or marker.read_text() != owner["challenge"]):
         raise RuntimeError("Unrelated existing profile cannot be read")
     return owner
+
+
+def execute_probe(args) -> dict:
+    phase = "python"
+
+    def checkpoint(value):
+        nonlocal phase
+        if value not in PROBE_PHASES:
+            raise ValueError("Fixed native probe phase required")
+        phase = value
+        print("COSTFLOW_PROBE_PHASE:" + phase, file=sys.stderr, flush=True)
+
+    try:
+        checkpoint("python")
+        cloud_dev.check_python()
+        checkpoint("locks")
+        cloud_dev.check_locks()
+        checkpoint("host")
+        if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
+                or os.environ.get("RUNNER_OS") != "Windows" or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
+                or args.data is None or args.data != Path(os.environ["APPDATA"]) / "CostFlow"
+                or args.ownership is None):
+            raise RuntimeError("Native fresh-profile probe only")
+        source = {"commit": args.source_commit, "tree": args.source_tree}
+        expected = [str(Path(__file__).resolve()), "--probe", args.probe, "--data", str(args.data),
+                    "--source-commit", args.source_commit, "--source-tree", args.source_tree,
+                    "--ownership", str(args.ownership), "--ownership-sha256", args.ownership_sha256]
+        if sys.argv != expected:
+            raise RuntimeError("Exact native probe arguments required")
+        checkpoint("ownership_before")
+        before = {}
+        owner = profile_ownership(args.data, args.ownership, args.ownership_sha256, source,
+                                  args.probe == "seed", witness=before)
+        if "python_identity" not in owner:
+            raise RuntimeError("Native probe requires image-bound controller ownership")
+        checkpoint("source_before")
+        cloud_dev.check_source(**source)
+        result = probe(args.data, args.probe == "seed", checkpoint)
+        checkpoint("marker")
+        if args.probe == "seed":
+            (args.data / ".historical-diagnostic-owner").write_text(owner["challenge"])
+        checkpoint("source_after")
+        cloud_dev.check_source(**source)
+        checkpoint("ownership_after")
+        after = {}
+        profile_ownership(args.data, args.ownership, args.ownership_sha256, source, False, witness=after)
+        if before != after:
+            raise RuntimeError("Native probe ownership changed across database access")
+        checkpoint("complete")
+        return {"schema": PROBE_SCHEMA, "passed": True, "ownership_process": after, **result}
+    except Exception as exc:
+        kind = type(exc).__name__
+        number = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
+        return {"schema": PROBE_SCHEMA, "passed": False,
+                "failure": {"phase": phase, "exception_kind": kind if kind in PROBE_EXCEPTION_KINDS else "other",
+                            "os_error": number if type(number) is int and 0 <= number < 2 ** 32 else None}}
 
 
 def visible_windows() -> dict[int, int]:
@@ -678,9 +920,6 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
     files = context["files"]
     ownership = root / "profile-ownership.json"
     challenge = uuid.uuid4().hex
-    ownership.write_text(json.dumps({"source": source, "parent_pid": os.getpid(),
-                                     "data": str(data), "challenge": challenge}))
-    ownership_sha256 = acceptance.digest(ownership)
 
     def track(process):
         path = Path(process.exe()).resolve()
@@ -776,7 +1015,7 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
     def cold_probe(seed=False):
         value = run_json(sys.executable, str(Path(__file__).resolve()), "--probe", "seed" if seed else "read",
                          "--data", str(data), "--source-commit", source["commit"], "--source-tree", source["tree"],
-                         "--ownership", str(ownership), "--ownership-sha256", ownership_sha256)
+                         "--ownership", str(ownership), "--ownership-sha256", ownership_sha256, role="probe")
         if not value.get("dpapi_default_protector") or not value.get("settings_preserved"):
             raise RuntimeError("Native synthetic probe receipt invalid")
         return value
@@ -819,6 +1058,12 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
     install = root / "install"
     exe = install / "current/CostFlow.exe"
     try:
+        step = "probe_controller_identity"
+        ownership.write_text(json.dumps({"source": source, "parent_pid": os.getpid(),
+                                         "data": str(data), "challenge": challenge,
+                                         "python_identity": python_ownership()}))
+        ownership_sha256 = acceptance.digest(ownership)
+        step = "public_provenance"
         proof = context["proof"]
         verify_public_provenance(context, root, result)
         if provenance_only:
@@ -826,7 +1071,11 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
             return result
         step = "dpapi_cold_persistence"
         result["profile_accessed"] = True
-        writer, reader = cold_probe(seed=True), cold_probe()
+        result["steps"][step] = {"writer": None, "reader": None}
+        writer = cold_probe(seed=True)
+        result["steps"][step]["writer"] = writer
+        reader = cold_probe()
+        result["steps"][step]["reader"] = reader
         if writer["pid"] == reader["pid"] or writer["cache_canonical_hash"] != reader["cache_canonical_hash"]:
             raise RuntimeError("Distinct writer/reader DPAPI proof required")
         result["steps"][step] = {"writer": writer, "reader": reader}
@@ -912,7 +1161,7 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
         result["passed"] = True
     except Exception as exc:
         result["failure"] = {"step": step, "type": type(exc).__name__}
-        if isinstance(exc, ProvenanceFailure):
+        if isinstance(exc, (ProvenanceFailure, HistoricalChildFailure)):
             result["failure"].update(exc.receipt)
     finally:
         if server is not None:
@@ -987,23 +1236,12 @@ def main() -> int:
                                            args.acquisition_sha256,
                                            {"commit": args.source_commit, "tree": args.source_tree}, args.output)))
         return 0
+    if args.probe:
+        result = execute_probe(args)
+        print(json.dumps(result))
+        return 0 if result["passed"] else 1
     cloud_dev.check_python()
     cloud_dev.check_locks()
-    if args.probe:
-        if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
-                or os.environ.get("RUNNER_OS") != "Windows" or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
-                or args.data is None or args.data != Path(os.environ["APPDATA"]) / "CostFlow"
-                or args.ownership is None):
-            raise RuntimeError("Native fresh-profile probe only")
-        owner = profile_ownership(args.data, args.ownership, args.ownership_sha256,
-                                  {"commit": args.source_commit, "tree": args.source_tree}, args.probe == "seed")
-        marker = args.data / ".historical-diagnostic-owner"
-        cloud_dev.check_source(args.source_commit, args.source_tree)
-        result = probe(args.data, args.probe == "seed")
-        if args.probe == "seed":
-            marker.write_text(owner["challenge"])
-        print(json.dumps(result))
-        return 0
     if args.freeze is None or args.freeze_sha256 is None:
         parser.error("Exact historical freeze and SHA required")
     context = validate(args.freeze, args.freeze_sha256, args.acquired)

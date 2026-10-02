@@ -1,0 +1,24 @@
+{
+  "schema": "costflow.historical_probe_repair_review.v1",
+  "reviewer": "/root/windows_unsigned_review",
+  "result": "clear",
+  "code_sha256": {
+    "scripts/cloud_windows_historical_diagnostic.py": "5603c4127ff5c4fcdb5eaff85546a4d0bd5336dc4908e1513975c12a82ec085a",
+    "tests/test_cloud_windows_probe_diagnostics.py": "70a676d7ce20cc2b46db5076f433454660387411fe914ee5bb554546323a4a29"
+  },
+  "focused_junit_counts": {
+    "tests": 233,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "findings": [
+    "Only exact single Windows3.13.7 launcher; image/hash/PID/birth/argv binding and before/after readback intact",
+    "Controller capture gap resolved inside protected block; successful receipt schema fixed and strict",
+    "Seed witness preserved on reader failure; regular handles; accepted-output cap and disk-growth caveat explicit",
+    "Actual failedrun seed/read unknown and Setup/UI unreached; prior22 rawrecords unchanged; sole ZIP receipt exact"
+  ],
+  "reviewer_test_rerun": false,
+  "reviewer_native_execution": false,
+  "release_qualified": false
+}
