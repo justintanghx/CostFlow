@@ -143,7 +143,7 @@ def test_namespaced_installed_version_metadata_does_not_hide_version(tmp_path, v
     if version == "2.4.6":
         assert diagnostic.installed_version(path) == version
     else:
-        with pytest.raises(RuntimeError, match="installed version mismatch"):
+        with pytest.raises(RuntimeError, match="install.version"):
             diagnostic.installed_version(path)
 
 
@@ -169,7 +169,7 @@ def tree(elements):
 
 def test_discovers_real_value_in_nested_uia_children():
     data = tree([{"children": [{"children": [element()]}]}])
-    result = diagnostic.select_username(data, lambda *_: {"text": diagnostic.acceptance.USERNAME})
+    result = diagnostic.select_username(data, lambda selector, *_: {"elementId": selector, "text": diagnostic.acceptance.USERNAME})
     assert result["selector"] == "txt-synthetic-1234" and result["hwnd"] == 123
 
 
@@ -178,12 +178,12 @@ def test_discovers_real_value_in_nested_uia_children():
                                    {"width": "120"}, {"height": 0}, {"type": "Button"}])
 def test_hidden_ambiguous_or_invalid_controls_do_not_establish_selector(change):
     with pytest.raises(LookupError):
-        diagnostic.select_username(tree([element(**change)]), lambda *_: {"text": diagnostic.acceptance.USERNAME})
+        diagnostic.select_username(tree([element(**change)]), lambda selector, *_: {"elementId": selector, "text": diagnostic.acceptance.USERNAME})
 
 
 def test_duplicate_prefilled_controls_fail_without_positional_fallback():
-    with pytest.raises(RuntimeError, match="Unique"):
-        diagnostic.select_username(tree([element(), element()]), lambda *_: {"text": diagnostic.acceptance.USERNAME})
+    with pytest.raises(RuntimeError, match="uia.unique"):
+        diagnostic.select_username(tree([element(), element()]), lambda selector, *_: {"elementId": selector, "text": diagnostic.acceptance.USERNAME})
 
 
 @pytest.mark.parametrize("data", [{}, {"windows": None}, {"windows": [None]},
@@ -198,7 +198,7 @@ def test_nested_native_tree_is_bounded():
     data = element()
     for _ in range(34):
         data = {"children": [data]}
-    with pytest.raises(RuntimeError, match="Bounded"):
+    with pytest.raises(RuntimeError, match="uia.tree_depth"):
         list(diagnostic.tree_elements(tree([data])))
 
 

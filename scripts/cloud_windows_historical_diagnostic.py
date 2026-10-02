@@ -17,12 +17,15 @@ import json
 import math
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import urllib.parse
+import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
@@ -156,10 +159,12 @@ def package_manifest(archive: zipfile.ZipFile) -> dict:
             "runtime_dependencies": "none"}
 
 
-def installed_version(path: Path) -> str:
+def installed_version(path: Path, checks: dict | None = None) -> str:
+    checks = {} if checks is None else checks
+    bounded = path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= 65536
+    require_infrastructure(checks, "install.version", bounded, file_available=bounded)
     version = ET.parse(path).findtext(".//{*}version")
-    if version != "2.4.6":
-        raise RuntimeError("Historical installed version mismatch")
+    require_infrastructure(checks, "install.version", version == "2.4.6", version_matches=version == "2.4.6")
     return version
 
 
@@ -474,9 +479,16 @@ PROBE_PHASES = {"python", "locks", "host", "ownership_before", "source_before", 
                 "cache_open", "cache_protect", "cache_unprotect", "settings_readback", "marker",
                 "source_after", "ownership_after", "complete"}
 PROBE_EXCEPTION_KINDS = {"RuntimeError", "OSError", "ValueError", "ImportError", "ModuleNotFoundError",
-                         "PermissionError", "FileNotFoundError", "ReadCacheProtectionError", "other"}
+                         "PermissionError", "FileNotFoundError", "ReadCacheProtectionError", "LookupError", "NoSuchProcess", "AccessDenied", "ZombieProcess", "TimeoutExpired", "TimeoutError", "other"}
 CHILD_CODES = {"child.start_failed", "child.timeout", "child.output_limit", "child.exit", "child.json_invalid",
-               "child.probe_failed"}
+               "child.probe_failed", "child.uia_failed"}
+
+UIA_ERROR_CODES = {"missing_app", "missing_selector", "element_not_found", "stale_element", "invalid_arguments",
+                   "internal_error", "zero_size_element", "foreground_not_target", "focus_not_acquired",
+                   "no_interactive_desktop", "target_moved", "no_target", "injection_unsupported",
+                   "ambiguous_selector", "output_exists", "frame_output_failed", "partial_output",
+                   "cancelled", "desktop_coordination_unavailable", "invalid_ui_workflow_id", "queue_capacity_exceeded"}
+UIA_OPERATIONS = {"ui.inspect", "ui.get_value", "ui.get_property"}
 
 
 class HistoricalChildFailure(RuntimeError):
@@ -486,6 +498,9 @@ class HistoricalChildFailure(RuntimeError):
         clean = {}
         for key, value in receipt.items():
             if ((key == "role" and value in ("probe", "uia"))
+                    or (key == "available" and type(value) is bool)
+                    or (key == "operation" and isinstance(value, str) and value in UIA_OPERATIONS)
+                    or (key == "uia_error_code" and isinstance(value, str) and value in UIA_ERROR_CODES)
                     or (key == "timed_out" and type(value) is bool)
                     or (key == "timeout_seconds" and type(value) is int and 1 <= value <= 120)
                     or (key == "exit_code" and (value is None or type(value) is int and -(2 ** 31) <= value < 2 ** 32))
@@ -507,6 +522,15 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
     def blocked(code):
         raise HistoricalChildFailure(code, dict(metadata)) from None
 
+    if role == "uia":
+        if len(args) < 3 or args[:2] != ("winapp", "ui") or "ui." + args[2].replace("-", "_") not in UIA_OPERATIONS:
+            raise ValueError("Read-only fixed WinApp operation required")
+        metadata["operation"] = "ui." + args[2].replace("-", "_")
+        executable = shutil.which("winapp", path=environment().get("PATH", environment().get("Path")))
+        metadata["available"] = executable is not None
+        if executable is None:
+            blocked("child.start_failed")
+        args = (executable, *args[1:])
     # As for CMS inspection, regular files avoid waiting on descendant-held pipes.
     # The cap bounds accepted/read output, not temporary disk growth before timeout.
     with tempfile.TemporaryFile() as outgoing, tempfile.TemporaryFile() as errors:
@@ -526,6 +550,17 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
         metadata["stderr_bytes"] = os.fstat(errors.fileno()).st_size
         outgoing.seek(0)
         raw = outgoing.read(256 * 1024 + 1)
+        if role == "uia" and metadata["stderr_bytes"] <= 4096:
+            errors.seek(0)
+            for line in errors.read(4096).splitlines():
+                try:
+                    envelope = json.loads(line)
+                except (ValueError, UnicodeError):
+                    continue
+                error = envelope.get("error") if isinstance(envelope, dict) else None
+                code = error.get("code") if isinstance(error, dict) else None
+                if isinstance(code, str) and code in UIA_ERROR_CODES:
+                    metadata["uia_error_code"] = code
         if role == "probe" and metadata["stderr_bytes"] <= 4096:
             errors.seek(0)
             # Never include raw stderr, arguments, paths or exception messages.
@@ -538,10 +573,17 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
         blocked("child.timeout")
     if len(raw) > 256 * 1024 or metadata["stderr_bytes"] > 256 * 1024:
         blocked("child.output_limit")
+    if role == "uia" and "uia_error_code" in metadata:
+        blocked("child.uia_failed")
     try:
         value = json.loads(raw)
     except (ValueError, UnicodeError):
         blocked("child.exit" if metadata["exit_code"] else "child.json_invalid")
+    if role == "uia" and isinstance(value, dict) and isinstance(value.get("error"), dict):
+        code = value["error"].get("code")
+        if isinstance(code, str) and code in UIA_ERROR_CODES:
+            metadata["uia_error_code"] = code
+            blocked("child.uia_failed")
     if metadata["exit_code"]:
         failure = value.get("failure") if isinstance(value, dict) else None
         if (role == "probe" and isinstance(value, dict) and set(value) == {"schema", "passed", "failure"}
@@ -774,68 +816,238 @@ def execute_probe(args) -> dict:
                             "os_error": number if type(number) is int and 0 <= number < 2 ** 32 else None}}
 
 
-def visible_windows() -> dict[int, int]:
+INFRA_CODES = {
+    "desktop.api", "desktop.open", "desktop.name", "desktop.close", "windows.api", "windows.enumerate",
+    "windows.owner", "windows.count", "window.api", "window.class", "window.kind", "baseline.capture",
+    "guard.security", "guard.baseline", "guard.new_owner", "guard.process", "guard.setup_window", "guard.login_hwnd",
+    "process.track", "process.parent", "process.child_birth", "process.child_hash", "process.ancestry",
+    "setup.hash", "setup.start", "setup.identity", "setup.timeout", "setup.exit", "install.image", "install.updater",
+    "install.version", "install.auto_scan", "app.before_launch", "app.hash_before", "app.start", "app.identity",
+    "app.inspect", "app.select", "app.hwnd", "app.unique_login", "app.login_timeout", "app.property",
+    "app.visible_property", "app.profile", "app.close_owner", "app.close_api", "app.close_message", "app.close_timeout",
+    "app.no_processes", "app.exit_timeout", "app.hash_after", "app.distinct_cold", "dpapi.distinct",
+    "loopback.payload", "loopback.bind", "loopback.start", "loopback.shutdown", "loopback.shutdown_wait",
+    "loopback.selfcheck", "loopback.health", "cleanup.identity", "cleanup.untracked", "cleanup.poll",
+    "cleanup.terminate", "source.after", "dpapi.seed", "dpapi.read", "dpapi.receipt", "controller.identity",
+    "guard.scan", "guard.children", "guard.windows", "app.value", "app.value_budget", "app.value_binding",
+    "app.property_binding", "app.launcher_exit", "window.alive",
+    "uia.tree_windows", "uia.tree_depth", "uia.tree_element", "uia.tree_hwnd", "uia.selector", "uia.unique",
+    "setup.poll", "app.close_status", "cleanup.leftover", "controller.ownership", "app.birth",
+}
+INFRA_FIELDS = {
+    "condition", "win32_error", "needed_bytes", "buffer_bytes", "name_query_succeeded", "name_is_default",
+    "handle_available", "session_id", "session_query_succeeded", "session_error", "station_available",
+    "station_is_winsta0", "thread_desktop_available", "thread_desktop_is_default", "owner_query_failed",
+    "window_count", "class_available", "class_is_tk", "class_is_qt", "title_is_expected", "pid", "hwnd",
+    "same_pid", "same_birth", "same_image", "parent_verified", "birth_order_valid", "ancestry_depth",
+    "security_count", "consent_count", "smartscreen_count", "securityhealthhost_count", "logonui_count",
+    "tracked_count", "owner_tracked", "setup_image", "expected_hwnd", "timeout_seconds", "timed_out",
+    "exit_code", "launched", "version_matches", "file_available", "match_count", "attempts", "enabled",
+    "offscreen", "positive_dimensions", "type_matches", "element_mapping", "writer_pid", "reader_pid",
+    "hash_matches", "payload_bytes", "bound_loopback", "thread_started", "app_count", "lookup_not_ready",
+    "element_id_matches", "value_reads", "http_errors", "is_window", "ownership_verified",
+    "tree_mapping", "elements_mapping", "depth", "element_count", "selector_valid",
+    "manifest_received", "velopack_received", "selfcheck_manifest", "selfcheck_velopack", "app_manifest",
+    "app_velopack", "other", "serving_alive", "serve_failed", "shutdown_failed",
+}
+
+
+def primitive_conditions(values: dict) -> dict:
+    return {key: value for key, value in values.items() if key in INFRA_FIELDS
+            and (value is None or type(value) is bool or type(value) is int and -(2 ** 31) <= value < 2 ** 64)}
+
+
+class InfrastructureFailure(RuntimeError):
+    def __init__(self, code: str, conditions: dict, exc: Exception | None = None):
+        if code not in INFRA_CODES:
+            raise ValueError("Fixed infrastructure phase required")
+        kind = type(exc).__name__ if exc is not None else "RuntimeError"
+        number = (getattr(exc, "winerror", None) or getattr(exc, "errno", None)) if exc is not None else None
+        self.receipt = {"infrastructure_code": code, "conditions": primitive_conditions(conditions),
+                        "exception_kind": kind if kind in PROBE_EXCEPTION_KINDS else "other",
+                        "os_error": number if type(number) is int and 0 <= number < 2 ** 32 else None}
+        if isinstance(exc, HistoricalChildFailure):
+            self.receipt.update(exc.receipt)
+        super().__init__(code)
+
+
+def infrastructure_check(checks: dict, code: str, action, **conditions):
+    if code not in INFRA_CODES:
+        raise ValueError("Fixed infrastructure phase required")
+    previous = checks.get(code, {})
+    attempts = min(2 ** 31 - 1, previous.get("attempts", 0) + 1)
+    row = {"state": "start", "attempts": attempts, "conditions": primitive_conditions(conditions)}
+    checks[code] = row
+    if attempts == 1:
+        print(json.dumps({"historical_infrastructure": code, "state": "start"}), file=sys.stderr, flush=True)
+    try:
+        value = action()
+    except LookupError:
+        if code != "app.select":
+            row["state"] = "failed"
+            raise InfrastructureFailure(code, conditions, LookupError()) from None
+        row.update(state="not_ready", conditions={"lookup_not_ready": True})
+        raise
+    except InfrastructureFailure as exc:
+        row.update(state="failed", **exc.receipt)
+        checks[code] = row
+        raise
+    except Exception as exc:
+        observed = {**conditions, **checks.get(code, {}).get("conditions", {})}
+        failure = InfrastructureFailure(code, observed, exc)
+        row.update(state="failed", **failure.receipt)
+        checks[code] = row
+        print(json.dumps({"historical_infrastructure": code, "state": "failed"}), file=sys.stderr, flush=True)
+        raise failure from None
+    row["state"] = "complete"
+    return value
+
+
+def require_infrastructure(checks: dict, code: str, condition: bool, **readback) -> None:
+    def assertion():
+        if condition is not True:
+            raise RuntimeError(code)
+    infrastructure_check(checks, code, assertion, condition=condition is True, **readback)
+
+
+def win32_error() -> int:
+    return getattr(ctypes, "get_last_error", lambda: 0)()
+
+
+def desktop_context(user32) -> dict:
+    """Read only our process/session/borrowed desktop handles, never switch/unlock."""
     from ctypes import wintypes
 
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    observed = {}
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.ProcessIdToSessionId.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.ProcessIdToSessionId.restype = wintypes.BOOL
+        kernel32.GetCurrentThreadId.argtypes = []
+        kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+        session = wintypes.DWORD()
+        ok = bool(kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session)))
+        observed.update(session_query_succeeded=ok, session_id=int(session.value) if ok else None,
+                        session_error=0 if ok else win32_error())
+        user32.GetProcessWindowStation.argtypes = []
+        user32.GetProcessWindowStation.restype = wintypes.HANDLE
+        user32.GetThreadDesktop.argtypes = [wintypes.DWORD]
+        user32.GetThreadDesktop.restype = wintypes.HANDLE
+        for prefix, handle, expected in (("station", user32.GetProcessWindowStation(), "WinSta0"),
+                ("thread_desktop", user32.GetThreadDesktop(kernel32.GetCurrentThreadId()), "Default")):
+            name = ctypes.create_unicode_buffer(256)
+            needed = wintypes.DWORD()
+            ok = bool(handle and user32.GetUserObjectInformationW(handle, 2, name, ctypes.sizeof(name),
+                                                                  ctypes.byref(needed)))
+            observed[prefix + "_available"] = ok
+            observed["station_is_winsta0" if prefix == "station" else "thread_desktop_is_default"] = bool(
+                ok and name.value == expected)
+    except (OSError, AttributeError):
+        observed.setdefault("session_query_succeeded", False)
+    return primitive_conditions(observed)
+
+
+def default_desktop(checks: dict | None = None) -> None:
+    from ctypes import wintypes
+
+    checks = {} if checks is None else checks
+    user32 = infrastructure_check(checks, "desktop.api", lambda: ctypes.WinDLL("user32", use_last_error=True))
+    user32.OpenInputDesktop.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    user32.OpenInputDesktop.restype = wintypes.HANDLE
+    user32.CloseDesktop.argtypes = [wintypes.HANDLE]
+    user32.CloseDesktop.restype = wintypes.BOOL
+    user32.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                                wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetUserObjectInformationW.restype = wintypes.BOOL
+    context = desktop_context(user32)
+    handle = user32.OpenInputDesktop(0, False, 1)  # DESKTOP_READOBJECTS; no switching/input.
+    error = 0 if handle else win32_error()
+    require_infrastructure(checks, "desktop.open", bool(handle), handle_available=bool(handle),
+                           win32_error=error, **context)
+    original_failure = None
+    try:
+        name = ctypes.create_unicode_buffer(256)
+        needed = wintypes.DWORD()
+        ok = bool(user32.GetUserObjectInformationW(handle, 2, name, ctypes.sizeof(name), ctypes.byref(needed)))
+        error = 0 if ok else win32_error()
+        require_infrastructure(checks, "desktop.name", ok and name.value == "Default",
+                               name_query_succeeded=ok, name_is_default=ok and name.value == "Default",
+                               needed_bytes=int(needed.value), buffer_bytes=ctypes.sizeof(name), win32_error=error,
+                               **context)
+    except Exception as exc:
+        original_failure = exc
+        raise
+    finally:
+        try:
+            closed = infrastructure_check(checks, "desktop.close", lambda: bool(user32.CloseDesktop(handle)),
+                                           handle_available=bool(handle))
+            error = 0 if closed else win32_error()
+            require_infrastructure(checks, "desktop.close", closed, handle_available=bool(handle), win32_error=error)
+        except InfrastructureFailure:
+            if original_failure is None:
+                raise
+
+
+def visible_windows(checks: dict | None = None) -> dict[int, int]:
+    from ctypes import wintypes
+
+    checks = {} if checks is None else checks
+    user32 = infrastructure_check(checks, "windows.api", lambda: ctypes.WinDLL("user32", use_last_error=True))
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
-    result = {}
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    result, failed = {}, {}
 
     @callback_type
     def collect(hwnd, _):
         if user32.IsWindowVisible(hwnd):
             pid = wintypes.DWORD()
             if not user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)):
+                failed.update(owner_query_failed=True, win32_error=win32_error())
                 return False
-            result[int(hwnd)] = pid.value
+            if len(result) >= 256:
+                failed.update(window_count=len(result) + 1)
+                return False
+            result[int(hwnd)] = int(pid.value)
         return True
 
     user32.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
-    if not user32.EnumWindows(collect, 0):
-        raise RuntimeError("Visible desktop window inspection unavailable")
+    user32.EnumWindows.restype = wintypes.BOOL
+    ok = bool(user32.EnumWindows(collect, 0))
+    error = 0 if ok else win32_error()
+    require_infrastructure(checks, "windows.owner", not failed.get("owner_query_failed", False), **failed)
+    require_infrastructure(checks, "windows.count", "window_count" not in failed, window_count=len(result),
+                           **{k: v for k, v in failed.items() if k != "window_count"})
+    require_infrastructure(checks, "windows.enumerate", ok, window_count=len(result), win32_error=error)
     return result
 
 
-def window_kind(hwnd: int) -> str:
+def window_kind(hwnd: int, checks: dict | None = None) -> str:
     from ctypes import wintypes
 
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    checks = {} if checks is None else checks
+    user32 = infrastructure_check(checks, "window.api", lambda: ctypes.WinDLL("user32", use_last_error=True))
+    user32.IsWindow.argtypes = [wintypes.HWND]
+    user32.IsWindow.restype = wintypes.BOOL
+    alive = bool(user32.IsWindow(hwnd))
+    require_infrastructure(checks, "window.alive", alive, is_window=alive, hwnd=hwnd)
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
     user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.restype = ctypes.c_int
     title, classname = ctypes.create_unicode_buffer(512), ctypes.create_unicode_buffer(256)
     user32.GetWindowTextW(hwnd, title, len(title))
-    if not user32.GetClassNameW(hwnd, classname, len(classname)):
-        raise RuntimeError("Window class inspection unavailable")
-    # The pinned spec ships a Tk boot splash; never send it input or close it.
-    if classname.value == "TkTopLevel":
-        return "shipping-splash"
-    if classname.value.startswith("Qt") and title.value == "CostFlow_X":
-        return "login-candidate"
-    raise RuntimeError("Unexpected owned window/dialog; no dismissal permitted")
-
-
-def default_desktop() -> None:
-    from ctypes import wintypes
-
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
-    user32.OpenInputDesktop.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    user32.OpenInputDesktop.restype = wintypes.HANDLE
-    user32.CloseDesktop.argtypes = [wintypes.HANDLE]
-    user32.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
-                                                wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
-    handle = user32.OpenInputDesktop(0, False, 1)  # DESKTOP_READOBJECTS, no switch/input.
-    if not handle:
-        raise RuntimeError("Accessible Default desktop required; security gate may be present")
-    try:
-        name = ctypes.create_unicode_buffer(256)
-        needed = wintypes.DWORD()
-        if (not user32.GetUserObjectInformationW(handle, 2, name, ctypes.sizeof(name), ctypes.byref(needed))
-                or name.value != "Default"):
-            raise RuntimeError("Non-Default or inaccessible desktop; no security action permitted")
-    finally:
-        user32.CloseDesktop(handle)
+    available = bool(user32.GetClassNameW(hwnd, classname, len(classname)))
+    error = 0 if available else win32_error()
+    require_infrastructure(checks, "window.class", available, class_available=available, hwnd=hwnd, win32_error=error)
+    tk = classname.value == "TkTopLevel"
+    qt = classname.value.startswith("Qt")
+    expected_title = title.value == "CostFlow_X"
+    require_infrastructure(checks, "window.kind", tk or qt and expected_title, class_is_tk=tk, class_is_qt=qt,
+                           title_is_expected=expected_title, hwnd=hwnd)
+    return "shipping-splash" if tk else "login-candidate"
 
 
 def visible_element(element: dict) -> bool:
@@ -844,48 +1056,178 @@ def visible_element(element: dict) -> bool:
                     and element[k] > 0 for k in ("width", "height")))
 
 
-def tree_elements(tree: dict):
+def tree_elements(tree: dict, checks: dict | None = None):
+    checks = {} if checks is None else checks
     windows = tree.get("windows") if isinstance(tree, dict) else None
-    if not isinstance(windows, list) or len(windows) > 16:
-        raise RuntimeError("Bounded UIA windows envelope required")
+    valid = isinstance(windows, list) and len(windows) <= 16
+    require_infrastructure(checks, "uia.tree_windows", valid, tree_mapping=isinstance(tree, dict),
+                           window_count=len(windows) if isinstance(windows, list) else None)
     count = 0
 
     def descend(elements, depth):
         nonlocal count
-        if not isinstance(elements, list) or depth > 32:
-            raise RuntimeError("Bounded nested UIA elements required")
+        require_infrastructure(checks, "uia.tree_depth", isinstance(elements, list) and depth <= 32,
+                               elements_mapping=isinstance(elements, list), depth=depth)
         for element in elements:
             count += 1
-            if count > 4096 or not isinstance(element, dict):
-                raise RuntimeError("Bounded UIA element mapping required")
+            require_infrastructure(checks, "uia.tree_element", count <= 4096 and isinstance(element, dict),
+                                   element_mapping=isinstance(element, dict), element_count=count)
             yield element
             yield from descend(element.get("children", []), depth + 1)
 
     for window in windows:
-        if (not isinstance(window, dict) or type(window.get("hwnd")) is not int
-                or not 0 < window["hwnd"] < 2**64 or "dpiError" in window):
-            raise RuntimeError("Exact inspected native HWND required")
+        mapped = isinstance(window, dict)
+        hwnd = window.get("hwnd") if mapped else None
+        valid = mapped and type(hwnd) is int and 0 < hwnd < 2**64 and "dpiError" not in window
+        require_infrastructure(checks, "uia.tree_hwnd", valid, element_mapping=mapped,
+                               hwnd=hwnd if type(hwnd) is int else None)
         for element in descend(window.get("elements"), 0):
             yield window["hwnd"], element
 
 
-def select_username(tree: dict, read_value) -> dict:
+def select_username(tree: dict, read_value, checks: dict | None = None) -> dict:
+    checks = {} if checks is None else checks
     matches = []
-    for hwnd, element in tree_elements(tree):
+    for hwnd, element in tree_elements(tree, checks):
         if (element.get("type") not in {"Edit", "TextBox"} or not visible_element(element)
                 or element.get("isPassword") is True):
             continue
         selector = element.get("selector")
-        if not isinstance(selector, str) or not 0 < len(selector) <= 256:
-            raise RuntimeError("UIA selector invalid")
-        if read_value(selector, hwnd).get("text") == acceptance.USERNAME:
+        valid = isinstance(selector, str) and 0 < len(selector) <= 256
+        require_infrastructure(checks, "uia.selector", valid, selector_valid=valid, hwnd=hwnd)
+        value = read_value(selector, hwnd)
+        same_id = isinstance(value, dict) and value.get("elementId") == selector
+        require_infrastructure(checks, "app.value_binding", same_id, element_id_matches=same_id, hwnd=hwnd)
+        if value.get("text") == acceptance.USERNAME:
             matches.append({"selector": selector, "hwnd": hwnd, "type": element["type"],
                             "width": element["width"], "height": element["height"]})
     if not matches:
         raise LookupError("Remembered username not visible yet")
-    if len(matches) != 1:
-        raise RuntimeError("Unique real visible remembered username control required")
+    require_infrastructure(checks, "uia.unique", len(matches) == 1, match_count=len(matches))
     return matches[0]
+
+
+def loopback_payloads(full: Path, sha256: str) -> dict[str, bytes]:
+    row = {"PackageId": "CostFlow", "Version": "2.4.6", "Type": "Full", "FileName": full.name,
+           "Size": full.stat().st_size, "SHA256": sha256.upper()}
+    with full.open("rb") as stream:
+        row["SHA1"] = hashlib.file_digest(stream, "sha1").hexdigest().upper()  # noqa: S324
+    return {"/velopack/releases.win.json": json.dumps({"Assets": [row]}, separators=(",", ":")).encode(),
+            "/manifest.json": json.dumps({"latest_version": "2.4.6", "min_supported_version": "2.4.6"},
+                                          separators=(",", ":")).encode()}
+
+
+def loopback_server(payloads: dict[str, bytes]):
+    class Feed(http.server.BaseHTTPRequestHandler):
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(5)
+
+        def do_GET(self):  # noqa: N802
+            route = urllib.parse.urlsplit(self.path).path
+            kind = {"/manifest.json": "manifest", "/velopack/releases.win.json": "velopack"}.get(route)
+            counter = ("selfcheck_" if self.headers.get("X-CostFlow-Diagnostic-Selfcheck") == "1" else "app_") + kind if kind else "other"
+            with self.server._costflow_lock:
+                self.server._costflow_requests[counter] = min(2 ** 31 - 1, self.server._costflow_requests[counter] + 1)
+            payload = payloads.get(route)
+            if payload is None:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Feed)
+    server.daemon_threads = True
+    server._costflow_lock = threading.Lock()
+    server._costflow_requests = dict.fromkeys(("selfcheck_manifest", "selfcheck_velopack", "app_manifest", "app_velopack", "other"), 0)
+    server._costflow_http_errors = 0
+    server._costflow_thread = None
+    server._costflow_serve_failure = None
+    server._costflow_shutdown_failure = None
+
+    def safe_http_error(_request, _client_address):
+        with server._costflow_lock:
+            server._costflow_http_errors = min(2 ** 31 - 1, server._costflow_http_errors + 1)
+
+    server.handle_error = safe_http_error
+    return server
+
+
+def start_loopback(server):
+    def serve():
+        try:
+            server.serve_forever(poll_interval=0.1)
+        except Exception as exc:
+            server._costflow_serve_failure = InfrastructureFailure("loopback.health", {}, exc).receipt
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    server._costflow_thread = thread
+
+
+def loopback_selfcheck(server, payloads: dict[str, bytes], checks: dict):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for route in ("/manifest.json", "/velopack/releases.win.json"):
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}{route}?_t=synthetic",
+                                          headers={"X-CostFlow-Diagnostic-Selfcheck": "1"})
+        with opener.open(request, timeout=2) as response:
+            actual = response.read(65537)
+            require_infrastructure(checks, "loopback.selfcheck", response.status == 200 and actual == payloads[route],
+                                   payload_bytes=len(actual), hash_matches=actual == payloads[route], bound_loopback=True)
+
+
+def loopback_health(server, checks: dict):
+    alive = server._costflow_thread is not None and server._costflow_thread.is_alive()
+    conditions = {"http_errors": server._costflow_http_errors,
+                  "thread_started": server._costflow_thread is not None, "serving_alive": alive,
+                  "serve_failed": bool(server._costflow_serve_failure)}
+    if server._costflow_serve_failure:
+        failure = InfrastructureFailure("loopback.health", conditions)
+        failure.receipt.update(server._costflow_serve_failure)
+        failure.receipt["conditions"] = primitive_conditions(conditions)
+        checks["loopback.health"] = {"state": "failed", **failure.receipt}
+        raise failure
+    require_infrastructure(checks, "loopback.health", server._costflow_http_errors == 0 and alive, **conditions)
+
+
+def stop_loopback(server, checks: dict | None = None):
+    checks = {} if checks is None else checks
+    thread = server._costflow_thread
+    shutdown = None
+    try:
+        if thread is not None and thread.is_alive():
+            def bounded_shutdown():
+                try:
+                    server.shutdown()
+                except Exception as exc:
+                    server._costflow_shutdown_failure = InfrastructureFailure("loopback.shutdown", {}, exc).receipt
+            shutdown = threading.Thread(target=bounded_shutdown, daemon=True)
+            shutdown.start()
+            shutdown.join(timeout=2)
+            require_infrastructure(checks, "loopback.shutdown_wait", not shutdown.is_alive(),
+                                   timeout_seconds=2, timed_out=shutdown.is_alive(), thread_started=True)
+            if server._costflow_shutdown_failure:
+                failure = InfrastructureFailure("loopback.shutdown", {"shutdown_failed": True})
+                failure.receipt.update(server._costflow_shutdown_failure)
+                failure.receipt["conditions"] = {"shutdown_failed": True}
+                raise failure
+    finally:
+        server.server_close()
+    if thread is not None:
+        thread.join(timeout=2)
+        require_infrastructure(checks, "loopback.shutdown_wait", not thread.is_alive(),
+                               timeout_seconds=2, timed_out=thread.is_alive(), thread_started=True)
+    if server._costflow_serve_failure:
+        failure = InfrastructureFailure("loopback.health", {"serve_failed": True})
+        failure.receipt.update(server._costflow_serve_failure)
+        failure.receipt["conditions"] = {"serve_failed": True}
+        raise failure
+    return dict(server._costflow_requests)
 
 
 def execute(context: dict, output: str, confirmation: str, *, provenance_only: bool = False) -> dict:
@@ -912,7 +1254,20 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
               "business_qualified": False, "consumer_smartscreen_qualified": False,
               "trust_store_changed": False, "private_key_used": False, "run_attempt": 1,
               "diagnostic_mode": "public-provenance-only" if provenance_only else "historical-infrastructure",
-              "provenance_checks": {}, "packaged_code_executed": False, "profile_accessed": False}
+              "provenance_checks": {}, "infrastructure_checks": {},
+              "packaged_code_executed": False, "profile_accessed": False}
+    checks = result["infrastructure_checks"]
+
+    def call(code, action, **observed):
+        return infrastructure_check(checks, code, action, **observed)
+
+    def require(code, condition, **observed):
+        require_infrastructure(checks, code, condition, **observed)
+
+    def windows():
+        return visible_windows(checks)
+
+    launched = []
     tracked = {}
     proved_login_windows = {}
     server = None
@@ -923,8 +1278,8 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
 
     def track(process):
         path = Path(process.exe()).resolve()
-        if path != files["setup"] and root not in path.parents:
-            raise RuntimeError("Process outside exact historical diagnostic paths")
+        require("process.track", path == files["setup"] or root in path.parents,
+                pid=process.pid, same_image=path == files["setup"] or root in path.parents)
         tracked[process.pid] = (process.create_time(), path)
 
     def refresh_children():
@@ -939,130 +1294,157 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
                     continue
                 parent_created, _ = tracked[process.info["ppid"]]
                 parent = psutil.Process(process.info["ppid"])
-                if (parent.create_time() != parent_created
-                        or Path(parent.exe()).resolve() != tracked[parent.pid][1]):
-                    raise RuntimeError("Unseen child parent identity changed; no adoption permitted")
-                if process.info["create_time"] < parent_created:
-                    raise RuntimeError("Owned child creation precedes parent")
+                same_birth = parent.create_time() == parent_created
+                same_image = Path(parent.exe()).resolve() == tracked[parent.pid][1]
+                require("process.parent", same_birth and same_image, same_birth=same_birth, same_image=same_image,
+                        pid=parent.pid)
+                require("process.child_birth", process.info["create_time"] >= parent_created,
+                        birth_order_valid=process.info["create_time"] >= parent_created, pid=process.pid)
                 role = "image" if path == exe.resolve() else "updater"
-                signatures._bound_file(path, context["proof"]["files"][role]["bytes"],
-                                       context["proof"]["files"][role]["sha256"])
+                call("process.child_hash", lambda path=path, role=role: signatures._bound_file(
+                    path, context["proof"]["files"][role]["bytes"], context["proof"]["files"][role]["sha256"]))
                 track(process)
                 added = True
             if not added:
                 return
-        raise RuntimeError("Owned launch ancestry exceeds bound")
+        require("process.ancestry", False, ancestry_depth=8, tracked_count=len(tracked))
 
     def guard():
-        default_desktop()
-        if any((p.info["name"] or "").casefold() in SECURITY_PROCESSES
-               for p in psutil.process_iter(["name"])):
-            raise RuntimeError("Security process observed; no bypass or dismissal permitted")
-        refresh_children()
-        for hwnd, pid in visible_windows().items():
+        default_desktop(checks)
+        names = call("guard.scan", lambda: [(p.info["name"] or "").casefold() for p in psutil.process_iter(["name"])])
+        counts = {name.removesuffix(".exe") + "_count": names.count(name) for name in SECURITY_PROCESSES}
+        require("guard.security", not any(counts.values()), security_count=sum(counts.values()), **counts)
+        call("guard.children", refresh_children, tracked_count=len(tracked))
+        if server is not None:
+            loopback_health(server, checks)
+        for hwnd, pid in call("guard.windows", windows).items():
             if hwnd in baseline_windows:
                 expected_pid, created = baseline_windows[hwnd]
-                if pid != expected_pid or psutil.Process(pid).create_time() != created:
-                    raise RuntimeError("Baseline desktop HWND owner changed")
+                same_pid = pid == expected_pid
+                same_birth = call("guard.baseline", lambda pid=pid, created=created: psutil.Process(pid).create_time() == created,
+                                  same_pid=same_pid, hwnd=hwnd, pid=pid)
+                require("guard.baseline", same_pid and same_birth, same_pid=same_pid, same_birth=same_birth,
+                        hwnd=hwnd, pid=pid)
             else:
-                if pid not in tracked:
-                    raise RuntimeError("Unexpected new desktop window; no action permitted")
+                require("guard.new_owner", pid in tracked, owner_tracked=pid in tracked, hwnd=hwnd, pid=pid)
                 created, path = tracked[pid]
-                process = psutil.Process(pid)
-                if process.create_time() != created or Path(process.exe()).resolve() != path:
-                    raise RuntimeError("Tracked desktop process identity changed")
-                if path == files["setup"]:
-                    raise RuntimeError("Unexpected visible silent-installer window; no dismissal permitted")
-                kind = window_kind(hwnd)
-                if (kind == "login-candidate" and pid in proved_login_windows
-                        and hwnd != proved_login_windows[pid]):
-                    raise RuntimeError("Unexpected extra owned login/dialog HWND")
+                process = call("guard.process", lambda pid=pid: psutil.Process(pid), hwnd=hwnd, pid=pid)
+                same_birth, same_image = call("guard.process", lambda process=process, created=created, path=path:
+                    (process.create_time() == created, Path(process.exe()).resolve() == path), hwnd=hwnd, pid=pid)
+                require("guard.process", same_birth and same_image, same_birth=same_birth, same_image=same_image,
+                        pid=pid, hwnd=hwnd)
+                require("guard.setup_window", path != files["setup"], setup_image=path == files["setup"], hwnd=hwnd)
+                kind = window_kind(hwnd, checks)
+                same_hwnd = pid not in proved_login_windows or hwnd == proved_login_windows[pid]
+                require("guard.login_hwnd", kind != "login-candidate" or same_hwnd, expected_hwnd=same_hwnd, hwnd=hwnd)
 
     def wait_exit(process, timeout):
         deadline = time.monotonic() + timeout
-        while process.poll() is None:
+        while call("setup.poll", process.poll, pid=process.pid) is None:
             guard()
-            if time.monotonic() >= deadline:
-                raise RuntimeError("Historical process timeout; possible blocked security gate")
+            require("setup.timeout", time.monotonic() < deadline, timeout_seconds=timeout,
+                    timed_out=time.monotonic() >= deadline)
             time.sleep(0.2)
         guard()
-        if process.returncode != 0:
-            raise RuntimeError("Historical process failed")
+        require("setup.exit", process.returncode == 0, exit_code=process.returncode, timeout_seconds=timeout,
+                timed_out=False)
 
     def close_owned(process, hwnd):
         from ctypes import wintypes
 
         guard()
-        if (proved_login_windows.get(process.pid) != hwnd
-                or visible_windows().get(hwnd) != process.pid):
-            raise RuntimeError("Only exact proved login HWND may be closed")
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        proved = proved_login_windows.get(process.pid) == hwnd
+        same_pid = windows().get(hwnd) == process.pid
+        require("app.close_owner", proved and same_pid, expected_hwnd=proved, same_pid=same_pid, hwnd=hwnd,
+                pid=process.pid)
+        user32 = call("app.close_api", lambda: ctypes.WinDLL("user32", use_last_error=True))
         user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-        if not user32.PostMessageW(hwnd, 0x0010, 0, 0):
-            raise RuntimeError("Exact owned-window close unavailable")
+        user32.PostMessageW.restype = wintypes.BOOL
+        posted = call("app.close_message", lambda: bool(user32.PostMessageW(hwnd, 0x0010, 0, 0)),
+                      expected_hwnd=True, hwnd=hwnd, pid=process.pid)
+        error = 0 if posted else win32_error()
+        require("app.close_message", posted, expected_hwnd=True, hwnd=hwnd, pid=process.pid, win32_error=error)
         deadline = time.monotonic() + 30
-        while process.is_running():
+        while call("app.close_status", process.is_running, pid=process.pid):
             try:
-                if process.status() == psutil.STATUS_ZOMBIE:
+                if call("app.close_status", process.status, pid=process.pid) == psutil.STATUS_ZOMBIE:
                     break
-            except psutil.NoSuchProcess:
-                break
+            except InfrastructureFailure as exc:
+                if exc.receipt["exception_kind"] == "NoSuchProcess":
+                    break
+                raise
             guard()
-            if time.monotonic() >= deadline:
-                raise RuntimeError("Owned application did not close")
+            require("app.close_timeout", time.monotonic() < deadline, pid=process.pid, timeout_seconds=30,
+                    timed_out=time.monotonic() >= deadline)
             time.sleep(0.2)
 
     def cold_probe(seed=False):
         value = run_json(sys.executable, str(Path(__file__).resolve()), "--probe", "seed" if seed else "read",
                          "--data", str(data), "--source-commit", source["commit"], "--source-tree", source["tree"],
                          "--ownership", str(ownership), "--ownership-sha256", ownership_sha256, role="probe")
-        if not value.get("dpapi_default_protector") or not value.get("settings_preserved"):
-            raise RuntimeError("Native synthetic probe receipt invalid")
+        require("dpapi.receipt",
+                value.get("dpapi_default_protector") is True and value.get("settings_preserved") is True)
         return value
 
-    def login_owner(timeout=90):
+    def login_owner(timeout=90, launch=None):
         deadline = time.monotonic() + timeout
+        value_reads = 0
+
+        def remaining():
+            left = deadline - time.monotonic()
+            require("app.login_timeout", left > 0, timeout_seconds=timeout, timed_out=left <= 0)
+            return min(30, max(1, math.ceil(left)))
+
+        def read_value(selector, owner_hwnd):
+            nonlocal value_reads
+            value_reads += 1
+            require("app.value_budget", value_reads <= 64, value_reads=value_reads)
+            return call("app.value", lambda: run_json("winapp", "ui", "get-value", selector,
+                        "-w", str(owner_hwnd), "--json", timeout=remaining()), hwnd=owner_hwnd, value_reads=value_reads)
+
         while time.monotonic() < deadline:
             guard()
+            if launch is not None:
+                exit_code = call("app.launcher_exit", launch.poll, pid=launch.pid)
+                require("app.launcher_exit", exit_code in (None, 0), exit_code=exit_code, pid=launch.pid)
             matches = []
-            for hwnd, pid in visible_windows().items():
-                if pid not in tracked or tracked[pid][1] != exe.resolve() or window_kind(hwnd) != "login-candidate":
+            for hwnd, pid in windows().items():
+                if pid not in tracked or tracked[pid][1] != exe.resolve() or window_kind(hwnd, checks) != "login-candidate":
                     continue
-                tree = run_json("winapp", "ui", "inspect", "-w", str(hwnd), "--depth", "12", "--json")
+                tree = call("app.inspect", lambda hwnd=hwnd: run_json("winapp", "ui", "inspect", "-w", str(hwnd),
+                            "--depth", "12", "--json", timeout=remaining()), hwnd=hwnd, pid=pid)
                 try:
-                    selected = select_username(tree, lambda selector, owner_hwnd: run_json(
-                        "winapp", "ui", "get-value", selector, "-w", str(owner_hwnd), "--json"))
+                    selected = call("app.select", lambda tree=tree: select_username(tree, read_value, checks), hwnd=hwnd, pid=pid)
                 except LookupError:
                     continue
-                if selected["hwnd"] != hwnd:
-                    raise RuntimeError("UIA HWND differs from inspected owned login window")
-                matches.append((psutil.Process(pid), selected))
-            if len(matches) > 1:
-                raise RuntimeError("Multiple owned login windows")
+                require("app.hwnd", selected["hwnd"] == hwnd, expected_hwnd=selected["hwnd"] == hwnd, hwnd=hwnd)
+                matches.append((call("app.identity", lambda pid=pid: psutil.Process(pid), pid=pid), selected))
+            require("app.unique_login", len(matches) <= 1, match_count=len(matches))
             if len(matches) == 1:
                 process, selected = matches[0]
                 proved_login_windows[process.pid] = selected["hwnd"]
                 return process, selected
             time.sleep(0.2)
-        raise RuntimeError("Historical GUI window/selector unavailable")
+        require("app.login_timeout", False, timeout_seconds=timeout, timed_out=True, match_count=0)
 
     def wait_no_apps():
+        guard()
         deadline = time.monotonic() + 30
-        while any(p.info["exe"] and Path(p.info["exe"]).resolve() == exe.resolve()
-                  for p in psutil.process_iter(["exe"])):
+        while call("app.no_processes", lambda: any(p.info["exe"] and Path(p.info["exe"]).resolve() == exe.resolve()
+                   for p in psutil.process_iter(["exe"]))):
             guard()
-            if time.monotonic() >= deadline:
-                raise RuntimeError("Owned bootloader/UI launch tree did not fully exit")
+            require("app.exit_timeout", time.monotonic() < deadline, timeout_seconds=30,
+                    timed_out=time.monotonic() >= deadline)
             time.sleep(0.2)
 
     install = root / "install"
     exe = install / "current/CostFlow.exe"
     try:
         step = "probe_controller_identity"
-        ownership.write_text(json.dumps({"source": source, "parent_pid": os.getpid(),
-                                         "data": str(data), "challenge": challenge,
-                                         "python_identity": python_ownership()}))
-        ownership_sha256 = acceptance.digest(ownership)
+        identity = call("controller.identity", python_ownership)
+        call("controller.ownership", lambda: ownership.write_text(json.dumps({"source": source, "parent_pid": os.getpid(),
+             "data": str(data), "challenge": challenge, "python_identity": identity})))
+        ownership_sha256 = call("controller.ownership", lambda: acceptance.digest(ownership))
         step = "public_provenance"
         proof = context["proof"]
         verify_public_provenance(context, root, result)
@@ -1072,131 +1454,141 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
         step = "dpapi_cold_persistence"
         result["profile_accessed"] = True
         result["steps"][step] = {"writer": None, "reader": None}
-        writer = cold_probe(seed=True)
+        writer = call("dpapi.seed", lambda: cold_probe(seed=True))
         result["steps"][step]["writer"] = writer
-        reader = cold_probe()
+        reader = call("dpapi.read", cold_probe)
         result["steps"][step]["reader"] = reader
-        if writer["pid"] == reader["pid"] or writer["cache_canonical_hash"] != reader["cache_canonical_hash"]:
-            raise RuntimeError("Distinct writer/reader DPAPI proof required")
+        require("dpapi.distinct", writer["pid"] != reader["pid"] and
+                writer["cache_canonical_hash"] == reader["cache_canonical_hash"], writer_pid=writer["pid"],
+                reader_pid=reader["pid"], hash_matches=writer["cache_canonical_hash"] == reader["cache_canonical_hash"])
         result["steps"][step] = {"writer": writer, "reader": reader}
-        default_desktop()
-        baseline_windows = {hwnd: (pid, psutil.Process(pid).create_time())
-                            for hwnd, pid in visible_windows().items()}
+        step = "desktop_preparation"
+        default_desktop(checks)
+        baseline_windows = call("baseline.capture", lambda: {hwnd: (pid, psutil.Process(pid).create_time())
+                                 for hwnd, pid in windows().items()})
         guard()
-        row = {"PackageId": "CostFlow", "Version": "2.4.6", "Type": "Full",
-               "FileName": files["full"].name, "Size": files["full"].stat().st_size,
-               "SHA256": context["freeze"]["assets"]["full"]["sha256"].upper()}
-        with files["full"].open("rb") as stream:
-            row["SHA1"] = hashlib.file_digest(stream, "sha1").hexdigest().upper()  # noqa: S324
-        payload = json.dumps({"Assets": [row]}, separators=(",", ":")).encode()
-
-        class Feed(http.server.BaseHTTPRequestHandler):
-            def setup(self):
-                super().setup()
-                self.connection.settimeout(5)
-
-            def do_GET(self):  # noqa: N802
-                if self.path != "/velopack/releases.win.json":
-                    self.send_error(404)
-                    return
-                self.send_response(200)
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-
-            def log_message(self, *_args):
-                pass
-
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Feed)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        step = "loopback_preparation"
+        payloads = call("loopback.payload", lambda: loopback_payloads(files["full"],
+                                        context["freeze"]["assets"]["full"]["sha256"]))
+        server = call("loopback.bind", lambda: loopback_server(payloads))
+        call("loopback.start", lambda: start_loopback(server), bound_loopback=server.server_address[0] == "127.0.0.1")
+        call("loopback.selfcheck", lambda: loopback_selfcheck(server, payloads, checks), bound_loopback=True)
         env = {**environment(), "COSTFLOW_MANIFEST_URL": f"http://127.0.0.1:{server.server_port}/manifest.json"}
         step = "ordinary_setup_install"
-        signatures._bound_file(files["setup"], proof["files"]["setup"]["bytes"],
-                               proof["files"]["setup"]["sha256"])
-        setup = subprocess.Popen([str(files["setup"]), "--silent", "--installto", str(install),
-                                  "--log", str(root / "setup.log")], cwd=root, env=env,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        call("setup.hash", lambda: signatures._bound_file(files["setup"], proof["files"]["setup"]["bytes"],
+                                                          proof["files"]["setup"]["sha256"]))
+        guard()
+        setup = call("setup.start", lambda: subprocess.Popen([str(files["setup"]), "--silent", "--installto", str(install),
+                     "--log", str(root / "setup.log")], cwd=root, env=env, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), launched=False)
+        launched.append(setup)
         result["packaged_code_executed"] = True
-        track(psutil.Process(setup.pid))
+        result["steps"]["ordinary_setup_install"] = {"started": True, "pid": setup.pid, "completed": False}
+        call("setup.identity", lambda: track(psutil.Process(setup.pid)), pid=setup.pid, launched=True)
         wait_exit(setup, 180)
-        signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"])
-        signatures._bound_file(install / "Update.exe", proof["files"]["updater"]["bytes"],
-                               proof["files"]["updater"]["sha256"])
-        installed_version(install / "current/sq.version")
-        auto = [p for p in psutil.process_iter(["name", "exe"])
-                if p.info["exe"] and Path(p.info["exe"]).resolve() == exe.resolve()]
+        result["steps"]["ordinary_setup_install"]["exit_code"] = setup.returncode
+        call("install.image", lambda: signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"]))
+        call("install.updater", lambda: signatures._bound_file(install / "Update.exe", proof["files"]["updater"]["bytes"],
+                                                               proof["files"]["updater"]["sha256"]))
+        call("install.version", lambda: installed_version(install / "current/sq.version", checks),
+             file_available=(install / "current/sq.version").is_file())
+        auto = call("install.auto_scan", lambda: [p for p in psutil.process_iter(["name", "exe"])
+                    if p.info["exe"] and Path(p.info["exe"]).resolve() == exe.resolve()])
         if auto:
             process, selected = login_owner()
             close_owned(process, selected["hwnd"])
             wait_no_apps()
         result["steps"][step] = {"installed_version": "2.4.6", "auto_launch_count": len(auto),
-                                 "image_sha256": proof["files"]["image"]["sha256"]}
+                                 "image_sha256": proof["files"]["image"]["sha256"], "completed": True}
         step = "two_cold_native_launches"
         result["steps"][step] = []
         for _ in range(2):
-            if any(p.info["exe"] and Path(p.info["exe"]).resolve() == exe.resolve()
-                   for p in psutil.process_iter(["exe"])):
-                raise RuntimeError("All historical app processes must exit before cold launch")
-            signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"])
-            app = subprocess.Popen([str(exe)], cwd=exe.parent, env=env,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            launcher = psutil.Process(app.pid)
-            track(launcher)
-            process, selected = login_owner()
+            app_count = call("app.no_processes", lambda: sum(bool(p.info["exe"] and Path(p.info["exe"]).resolve() == exe.resolve())
+                             for p in psutil.process_iter(["exe"])))
+            require("app.before_launch", app_count == 0, app_count=app_count)
+            call("app.hash_before", lambda: signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"]))
             guard()
-            property_value = run_json("winapp", "ui", "get-property", selected["selector"],
-                                      "-w", str(selected["hwnd"]), "--json")
+            app = call("app.start", lambda: subprocess.Popen([str(exe)], cwd=exe.parent, env=env,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), launched=False)
+            launched.append(app)
+            witness = {"launcher_pid": app.pid, "completed": False}
+            result["steps"][step].append(witness)
+            launcher = call("app.identity", lambda app=app: psutil.Process(app.pid), pid=app.pid, launched=True)
+            call("app.identity", lambda launcher=launcher: track(launcher), pid=app.pid, launched=True)
+            process, selected = login_owner(launch=app)
+            witness.update(pid=process.pid, created=call("app.birth", process.create_time, pid=process.pid), username_control=selected)
+            guard()
+            property_value = call("app.property", lambda selected=selected: run_json("winapp", "ui", "get-property", selected["selector"],
+                                  "-w", str(selected["hwnd"]), "--json"), hwnd=selected["hwnd"], pid=process.pid)
+            same_id = property_value.get("elementId") == selected["selector"]
+            require("app.property_binding", same_id, element_id_matches=same_id, hwnd=selected["hwnd"])
             element = property_value.get("element", {})
-            if not isinstance(element, dict) or not visible_element(element) or element.get("type") != selected["type"]:
-                raise RuntimeError("Real visible UIA property witness invalid")
-            witness = {"launcher_pid": app.pid, "pid": process.pid, "created": process.create_time(),
-                       "image_sha256": proof["files"]["image"]["sha256"],
-                       "username_control": selected, "profile": cold_probe()}
+            mapped = isinstance(element, dict)
+            require("app.visible_property", mapped and visible_element(element) and element.get("type") == selected["type"],
+                    element_mapping=mapped, enabled=mapped and element.get("isEnabled") is True,
+                    offscreen=mapped and element.get("isOffscreen") is True,
+                    type_matches=mapped and element.get("type") == selected["type"], positive_dimensions=mapped and visible_element(element))
+            witness.update(image_sha256=proof["files"]["image"]["sha256"], profile=call("app.profile", cold_probe),
+                           visible_property_verified=True)
             close_owned(process, selected["hwnd"])
             wait_no_apps()
-            signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"])
-            result["steps"][step].append(witness)
-        if result["steps"][step][0]["pid"] == result["steps"][step][1]["pid"]:
-            raise RuntimeError("Distinct cold application PIDs required")
+            call("app.hash_after", lambda: signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"]))
+            witness["completed"] = True
+        require("app.distinct_cold", result["steps"][step][0]["pid"] != result["steps"][step][1]["pid"],
+                same_pid=result["steps"][step][0]["pid"] == result["steps"][step][1]["pid"])
         result["passed"] = True
     except Exception as exc:
         result["failure"] = {"step": step, "type": type(exc).__name__}
-        if isinstance(exc, (ProvenanceFailure, HistoricalChildFailure)):
+        if isinstance(exc, (ProvenanceFailure, HistoricalChildFailure, InfrastructureFailure)):
             result["failure"].update(exc.receipt)
     finally:
         if server is not None:
-            server.shutdown()
-            server.server_close()
-        # Failure cleanup touches only exact tracked task-owned process identities.
-        for pid, (created, path) in tracked.items():
             try:
-                process = psutil.Process(pid)
-                if process.create_time() == created and Path(process.exe()).resolve() == path:
-                    result["passed"] = False
-                    result["forced_cleanup"] = True
-                    if result["failure"] is None:
-                        result["failure"] = {"step": "leftover_owned_process", "type": "RuntimeError"}
-                    process.terminate()
-                    process.wait(timeout=5)
-                else:
-                    result["passed"] = False
-                    result["cleanup_complete"] = False
-                    if result["failure"] is None:
-                        result["failure"] = {"step": "cleanup_identity", "type": "RuntimeError"}
-            except psutil.NoSuchProcess:
-                pass
-            except (psutil.Error, OSError):
+                result["loopback_requests"] = call("loopback.shutdown", lambda: stop_loopback(server, checks))
+            except InfrastructureFailure as exc:
+                result["passed"] = False
+                result["cleanup_complete"] = False
+                if result["failure"] is None:
+                    result["failure"] = {"step": "loopback_cleanup", "type": type(exc).__name__, **exc.receipt}
+        # Failure cleanup touches only exact tracked task-owned process identities.
+        for child in launched:
+            try:
+                alive = call("cleanup.poll", child.poll, pid=child.pid) is None
+                if alive and child.pid not in tracked:
+                    require("cleanup.untracked", False, pid=child.pid, launched=True, ownership_verified=False)
+            except InfrastructureFailure as exc:
                 result["cleanup_complete"] = False
                 result["passed"] = False
                 if result["failure"] is None:
-                    result["failure"] = {"step": "cleanup_access", "type": "RuntimeError"}
+                    result["failure"] = {"step": "cleanup_untracked", "type": type(exc).__name__, **exc.receipt}
+        for pid, (created, path) in tracked.items():
+            try:
+                process = psutil.Process(pid)
+                same_birth, same_image = process.create_time() == created, Path(process.exe()).resolve() == path
+                require("cleanup.identity", same_birth and same_image, pid=pid, same_birth=same_birth, same_image=same_image)
+                result["passed"] = False
+                result["forced_cleanup"] = True
+                if result["failure"] is None:
+                    failure = InfrastructureFailure("cleanup.leftover", {"pid": pid, "ownership_verified": True})
+                    result["failure"] = {"step": "leftover_owned_process", "type": type(failure).__name__, **failure.receipt}
+                call("cleanup.terminate", lambda process=process: process.terminate(), pid=pid, ownership_verified=True)
+                call("cleanup.terminate", lambda process=process: process.wait(timeout=5), pid=pid, timeout_seconds=5)
+            except psutil.NoSuchProcess:
+                pass
+            except (psutil.Error, OSError, InfrastructureFailure) as exc:
+                result["cleanup_complete"] = False
+                result["passed"] = False
+                failure = exc if isinstance(exc, InfrastructureFailure) else InfrastructureFailure("cleanup.identity", {"pid": pid}, exc)
+                checks["cleanup.identity"] = {"state": "failed", **failure.receipt}
+                if result["failure"] is None:
+                    result["failure"] = {"step": "cleanup_access", "type": type(exc).__name__, **failure.receipt}
         try:
-            cloud_dev.check_source(**source)
-        except Exception:
+            call("source.after", lambda: cloud_dev.check_source(**source))
+        except InfrastructureFailure as exc:
             result["passed"] = False
             result["source_verified_after"] = False
             if result["failure"] is None:
-                result["failure"] = {"step": "source_readback", "type": "RuntimeError"}
+                result["failure"] = {"step": "source_readback", "type": type(exc).__name__, **exc.receipt}
         encoded = (json.dumps(result, sort_keys=True) + "\n").encode()
         if len(encoded) > MAX_RECEIPT:
             raise RuntimeError("Historical diagnostic receipt exceeds 1MiB")

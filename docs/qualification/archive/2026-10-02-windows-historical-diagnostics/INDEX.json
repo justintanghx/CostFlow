@@ -252,9 +252,33 @@
       "bytes": 10925,
       "sha256": "6121ee0660be7f2b0a5481237abe69a3565b72a021c3af78255afc2057122737",
       "source_name": "historical-probe-repair-provenance-phases.log"
+    },
+    {
+      "path": "repair-phase/focused.xml",
+      "bytes": 68729,
+      "sha256": "80ca35272ebffcda5a98e7e7a8a9bd523ac1e86a7ee0c756af576ced9c4e9f41",
+      "source_name": "phase-repair-focused.xml"
+    },
+    {
+      "path": "repair-phase/diagnosis.json",
+      "bytes": 6171,
+      "sha256": "510dd23a97cfe36c752634e4504b9f9618c4b3679ab2232a6d3013fc2803db33",
+      "source_name": "phase-repair-diagnosis.json"
+    },
+    {
+      "path": "repair-phase/static-audit.json",
+      "bytes": 5399,
+      "sha256": "35929dbc56368a77afc649305fe15aeede4290b77ec85e7dff0f19d77b65ad2d",
+      "source_name": "phase-repair-static-audit.json"
+    },
+    {
+      "path": "repair-phase/independent-review.json",
+      "bytes": 1067,
+      "sha256": "d150acf9120ee5e460a3c72152642d5a57db071ee1df4290394e465b86c0cd21",
+      "source_name": "phase-repair-independent-review.json"
     }
   ],
-  "source_identity_policy": "Every actual run retains its own source/fixture identity. Prior168tests and padding190tests retain their original code hashes. Prior archive-only publication785e0b8b changed no runtime code. This probe repair adds code/tests based on785e0b8b;233focusedtests bind probe_repair_code_sha256. Both actualruns37065769567 and37067389782 used frozen paddingruntimeb1d9106b, never this unexecuted probe repair. Frozenprobe50d4d5ff isnowactualsourceforrun37070575295. This nextarchive-onlypublication changes no runtime/tests; neverattribute actualrun tofutureevidencecommit.",
+  "source_identity_policy": "Every actual run retains its own source/fixture identity. Prior168tests and padding190tests retain their original code hashes. Prior archive-only publication785e0b8b changed no runtime code. This probe repair adds code/tests based on785e0b8b;233focusedtests bind probe_repair_code_sha256. Both actualruns37065769567 and37067389782 used frozen paddingruntimeb1d9106b, at those prior runs; later run37070575295 used that probe repair. Frozenprobe50d4d5ff isnowactualsourceforrun37070575295. This nextarchive-onlypublication changes no runtime/tests; neverattribute actualrun tofutureevidencecommit.",
   "tested_code_sha256": {
     "scripts/cloud_windows_historical_diagnostic.py": "178b8694a740911c9156e9e78244167faa7f5eaa1406606b89648536c6c36e8d",
     "scripts/cloud_windows_signature.py": "976e89b20cbff5a97baddf1a361113b7b077857e1d487d311d200a155b2f6fd1"
@@ -299,5 +323,17 @@
   },
   "probe_repair_windows_executed": true,
   "probe_repair_independent_review": "/root/windows_unsigned_review: clear; read-only source/test/archive review; no native run or test rerun",
-  "probe_repair_native_DPAPI_synthetic_passed": true
+  "probe_repair_native_DPAPI_synthetic_passed": true,
+  "phase_repair": {
+    "source_files_sha256": {
+      "scripts/cloud_windows_historical_diagnostic.py": "eb1eec45c3dc3f30c4a90a37695cf7b2dc2d6ca5c95e21122616503903576477",
+      "tests/test_cloud_windows_historical_diagnostic.py": "f196956db3faff2c85a8c2109c35dd10b1b6a9a0d724130db21b4fcca56d593e",
+      "tests/test_cloud_windows_probe_diagnostics.py": "c8a79f568035f1764e3ac33370ac8a34513497548cdb8f8e066b94cfbdc41327",
+      "tests/test_cloud_windows_phase_diagnostics.py": "6f0720915d8882bd0cdf8aeed7bbc8054b14292b1492d7172b34ffbf3bb12640"
+    },
+    "synthetic_focused_passed": 358,
+    "new_windows_execution": false,
+    "qualification_added": false,
+    "independent_review": "preparation clear; no extra CI authorized"
+  }
 }

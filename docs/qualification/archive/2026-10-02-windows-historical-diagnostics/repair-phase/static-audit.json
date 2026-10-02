@@ -1,0 +1,96 @@
+{
+  "schema": "costflow.historical_windows_contract_static_audit.v1",
+  "winapp_version": "v0.7.0",
+  "official_public_tree": "2fdd020c5b7db093e8b3e317b22bdd8135a47e89",
+  "public_blobs_verified": [
+    {
+      "path": "docs/ui-automation.md",
+      "git_blob": "f17ee4826540fa33d42528226a3a7b3f4fe71b58",
+      "bytes": 80760,
+      "sha256": "1254d3a55f93b56b48a53c788d9666882a3a145498b2b58f4edc86e7db297e50",
+      "url": "https://github.com/microsoft/winappCli/blob/v0.7.0/docs/ui-automation.md"
+    },
+    {
+      "path": "src/winapp-CLI/WinApp.Cli.Tests/UiCommandTests.Inspect.cs",
+      "git_blob": "3247266b7667baedf01de9497dd27cdb2902f818",
+      "bytes": 9529,
+      "sha256": "1f34f45c587fa49b4d104db1fcecdef15ac2f4862945830d7f2ce5ca50f33491",
+      "url": "https://github.com/microsoft/winappCli/blob/v0.7.0/src/winapp-CLI/WinApp.Cli.Tests/UiCommandTests.Inspect.cs"
+    },
+    {
+      "path": "src/winapp-CLI/WinApp.Cli.Tests/UiCommandTests.SimpleVerbs.cs",
+      "git_blob": "c6af79fb36d276a29f5fa5e764a9c14657a03d59",
+      "bytes": 24160,
+      "sha256": "f01a65a54674fc600ccd70efc1fa35f66c48e6fe11c569f16da05cb28b71769e",
+      "url": "https://github.com/microsoft/winappCli/blob/v0.7.0/src/winapp-CLI/WinApp.Cli.Tests/UiCommandTests.SimpleVerbs.cs"
+    },
+    {
+      "path": "src/winapp-CLI/WinApp.Cli/Commands/UiGetPropertyCommand.cs",
+      "git_blob": "88fd6778e09bff2e62a19aad9cb3b6f8da3a3e47",
+      "bytes": 6839,
+      "sha256": "09d1eede0931e54bf0f411336af99fecec5c738d2aa3546e680197c6da2a7c9f",
+      "url": "https://github.com/microsoft/winappCli/blob/v0.7.0/src/winapp-CLI/WinApp.Cli/Commands/UiGetPropertyCommand.cs"
+    },
+    {
+      "path": "src/winapp-CLI/WinApp.Cli/Commands/UiGetValueCommand.cs",
+      "git_blob": "664e82cd281f078be9f29b2b865b50d05a1d8d46",
+      "bytes": 5335,
+      "sha256": "891afd88632d3cd238a773f46dfd0133870a1cd0c7d1762bd9f8636d9ab5c8eb",
+      "url": "https://github.com/microsoft/winappCli/blob/v0.7.0/src/winapp-CLI/WinApp.Cli/Commands/UiGetValueCommand.cs"
+    },
+    {
+      "path": "src/winapp-CLI/WinApp.Cli/Commands/UiInspectCommand.cs",
+      "git_blob": "4e492c382117f3af48b79104060f8d770c5b95c5",
+      "bytes": 26564,
+      "sha256": "e51fe89833fe6b5d2338842d6290dfeac609b5a13e71012e12c894e3f51ed975",
+      "url": "https://github.com/microsoft/winappCli/blob/v0.7.0/src/winapp-CLI/WinApp.Cli/Commands/UiInspectCommand.cs"
+    },
+    {
+      "path": "src/winapp-CLI/WinApp.Cli/Helpers/UiErrors.cs",
+      "git_blob": "dfc999dce6d96448591248220ed81b8d2d83faf7",
+      "bytes": 3534,
+      "sha256": "e0c0fcfb4d40b23d6498a4dda4c8b9ab31a28002de66a072d7b7fb30da15d881",
+      "url": "https://github.com/microsoft/winappCli/blob/v0.7.0/src/winapp-CLI/WinApp.Cli/Helpers/UiErrors.cs"
+    },
+    {
+      "path": "src/winapp-CLI/WinApp.Cli/Helpers/UiJsonError.cs",
+      "git_blob": "d8c91093b81e1c9c0d9b32ff31ba40274a9266c8",
+      "bytes": 3333,
+      "sha256": "a40adb84c2780dc8d73b328439b8e64f9c3c3966b4eb6aeed53978dbf5632970",
+      "url": "https://github.com/microsoft/winappCli/blob/v0.7.0/src/winapp-CLI/WinApp.Cli/Helpers/UiJsonError.cs"
+    },
+    {
+      "path": "src/winapp-CLI/WinApp.Cli/Models/JsonOutputModels.cs",
+      "git_blob": "0f6d0802c4a94b86f5067635244cebc4d729f61a",
+      "bytes": 6291,
+      "sha256": "c16cb2bb30f024a8624e1332267d61277347854cfc704939fb792d3a2f0ff82f",
+      "url": "https://github.com/microsoft/winappCli/blob/v0.7.0/src/winapp-CLI/WinApp.Cli/Models/JsonOutputModels.cs"
+    }
+  ],
+  "winapp_contracts": [
+    "read-only inspect tree exposes windows/hwnd/elements/children/type/selector/visibility/dimensions",
+    "get-value success requires elementId bound to inspected selector and text; get-property success elementId and element/properties",
+    "JSON failure envelope emitted to stderr; preserve only fixed error.code, exit and bounded metadata",
+    "no click/focus/type/foreground action or privileged desktop operation"
+  ],
+  "windows_primary_sources": [
+    "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-openinputdesktop",
+    "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getuserobjectinformationw",
+    "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getprocesswindowstation",
+    "https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-processidtosessionid",
+    "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getthreaddesktop"
+  ],
+  "desktop_contracts": [
+    "HANDLE/BOOL/DWORD signatures reviewed; DESKTOP_READOBJECTS1 input-desktop readback; owned input handle CloseDesktop",
+    "borrowed process window station/thread desktop handles read only, never closed/switched",
+    "Default name is existing exact gate, not proof of active/unlocked session; Microsoft documents disconnected-session behavior",
+    "session/station/thread-name booleans prepared; old failed runner terminated and receipt lacks these observations; exact old failure unknown"
+  ],
+  "new_windows_execution": false,
+  "release_qualified": false,
+  "security_gate_changed": false,
+  "limits": [
+    "Loopback non-selfcheck counts are route observations, not PID-attested app requests or proof of global network isolation",
+    "Native acceptance still needs actual runner gate/readback; no guaranteed hosted interactive desktop inferred from static docs"
+  ]
+}

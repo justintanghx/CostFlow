@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
+import psutil
 import pytest
 
 from scripts import cloud_windows_historical_diagnostic as diagnostic
@@ -91,7 +92,6 @@ def ancestry(tmp_path, monkeypatch):
     monkeypatch.setattr(diagnostic.sys, '_base_executable', str(base))
     monkeypatch.setattr(diagnostic.sys, 'argv', commands[30][1:].copy())
     monkeypatch.setattr(diagnostic, 'python_process', lambda pid: copy.deepcopy(rows[pid]))
-    import psutil
     monkeypatch.setattr(psutil, 'Process', lambda pid: SimpleNamespace(cmdline=lambda: commands[pid].copy()))
     owner = {'parent_pid': 10, 'python_identity': {'controller': copy.deepcopy(rows[10]),
                                                 'launcher': launcher_image, 'base': base_image}}
@@ -227,7 +227,6 @@ def test_full_driver_retains_seed_witness_if_reader_fails(tmp_path, monkeypatch)
         environ={'APPDATA': str(appdata), 'GITHUB_ACTIONS': 'true', 'RUNNER_OS': 'Windows', 'GITHUB_RUN_ATTEMPT': '1'}))
     monkeypatch.setattr(diagnostic, 'python_ownership', lambda: {})
     monkeypatch.setattr(diagnostic.cloud_dev, 'check_source', lambda **_: None)
-    import psutil
     monkeypatch.setattr(psutil, 'process_iter', lambda *_, **__: [])
     monkeypatch.setattr(diagnostic, 'verify_public_provenance', lambda *_, **__: None)
     monkeypatch.setattr(diagnostic, 'default_desktop', lambda: pytest.fail('Desktop unreached'))
@@ -290,7 +289,6 @@ def test_controller_capture_failure_still_writes_fixed_receipt(tmp_path, monkeyp
     appdata.mkdir()
     monkeypatch.setattr(diagnostic, 'os', SimpleNamespace(name='nt', getpid=os.getpid,
         environ={'APPDATA': str(appdata), 'GITHUB_ACTIONS': 'true', 'RUNNER_OS': 'Windows', 'GITHUB_RUN_ATTEMPT': '1'}))
-    import psutil
     monkeypatch.setattr(psutil, 'process_iter', lambda *_, **__: [])
     monkeypatch.setattr(diagnostic.cloud_dev, 'check_source', lambda **_: None)
     def fail():
@@ -300,7 +298,10 @@ def test_controller_capture_failure_still_writes_fixed_receipt(tmp_path, monkeyp
     context = {'freeze': {'source': {'commit': '1' * 40, 'tree': '2' * 40}}, 'freeze_sha256': 'a' * 64, 'files': {}}
     root = tmp_path / 'controller-failure'
     result = diagnostic.execute(context, str(root), diagnostic.CONFIRM)
-    assert result['failure'] == {'step': 'probe_controller_identity', 'type': 'PermissionError'}
+    assert result['failure']['step'] == 'probe_controller_identity'
+    assert result['failure']['infrastructure_code'] == 'controller.identity'
+    assert result['failure']['exception_kind'] == 'PermissionError'
+    assert result['failure']['os_error'] == 5
     assert not result['packaged_code_executed'] and not result['profile_accessed']
     assert 'SECRET' not in (root / 'evidence/receipt.json').read_text()
     assert json.loads((root / 'evidence/receipt.json').read_text()) == result
