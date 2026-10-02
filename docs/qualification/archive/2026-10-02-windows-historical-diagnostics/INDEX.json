@@ -34,6 +34,13 @@
       "receipt_present": true,
       "actual_source": "b1d9106b985945284ecc0fa3508bb72cfe50577a",
       "scope": "historical full;55 provenance checks complete;dpapi_cold_persistence CalledProcessError;seed/read boundary unknown;Setup/UI unreached;all native trust false0x800b010a;allqualificationfalse"
+    },
+    {
+      "id": 37070575295,
+      "conclusion": "failure",
+      "receipt_present": true,
+      "actual_source": "50d4d5ffa1430199077f34c8efa2eda6ba92ffb8",
+      "scope": "55provenancechecks complete; realnativeDPAPIseed/readsuccess distinctprocess/matchinghash/settings/integrity/1exactlauncherhop; subsequent preinstall preparation RuntimeError mislabeledDPAPIstep; Setup/UIunreached; nativefalse0x800b010a;allqualificationfalse"
     }
   ],
   "records": [
@@ -214,9 +221,40 @@
       "path": "repair-probe/independent-review.json",
       "bytes": 1078,
       "sha256": "2eb0fe990cd9e5cd6f0fb9a675cec9bb2eea5ef79c21b648f99723f3fd9a5298"
+    },
+    {
+      "path": "run-37070575295/receipt.json",
+      "bytes": 8945,
+      "sha256": "e9539d9f5e4eb85485df36b86d4f630fb928e4a4a314b80e9e7d491132e11498",
+      "source_name": "historical-probe-repair-windows-receipt.json"
+    },
+    {
+      "path": "run-37070575295/artifact.zip",
+      "bytes": 9083,
+      "sha256": "84e9fc61e683738a03c64b21ef80cc48db98b4400496f5e9121a92982cea899f",
+      "source_name": "historical-probe-repair-windows-artifact.zip",
+      "github_artifact_id": 11254457706
+    },
+    {
+      "path": "run-37070575295/terminal.json",
+      "bytes": 21692,
+      "sha256": "84a0d4d6f6244353f8421e0e01d5d9094ec4bc674bd223c36ca21c2b0a6facae",
+      "source_name": "historical-probe-repair-terminal-evidence.json"
+    },
+    {
+      "path": "run-37070575295/execution.json",
+      "bytes": 3944,
+      "sha256": "4e21fa38612fd7f1c0ad27bbedb329207af683b098b5ba65cf2e9fa956ac0f02",
+      "source_name": "historical-probe-repair-activation-execution.json"
+    },
+    {
+      "path": "run-37070575295/phases.log",
+      "bytes": 10925,
+      "sha256": "6121ee0660be7f2b0a5481237abe69a3565b72a021c3af78255afc2057122737",
+      "source_name": "historical-probe-repair-provenance-phases.log"
     }
   ],
-  "source_identity_policy": "Every actual run retains its own source/fixture identity. Prior168tests and padding190tests retain their original code hashes. Prior archive-only publication785e0b8b changed no runtime code. This probe repair adds code/tests based on785e0b8b;233focusedtests bind probe_repair_code_sha256. Both actualruns37065769567 and37067389782 used frozen paddingruntimeb1d9106b, never this unexecuted probe repair.",
+  "source_identity_policy": "Every actual run retains its own source/fixture identity. Prior168tests and padding190tests retain their original code hashes. Prior archive-only publication785e0b8b changed no runtime code. This probe repair adds code/tests based on785e0b8b;233focusedtests bind probe_repair_code_sha256. Both actualruns37065769567 and37067389782 used frozen paddingruntimeb1d9106b, never this unexecuted probe repair. Frozenprobe50d4d5ff isnowactualsourceforrun37070575295. This nextarchive-onlypublication changes no runtime/tests; neverattribute actualrun tofutureevidencecommit.",
   "tested_code_sha256": {
     "scripts/cloud_windows_historical_diagnostic.py": "178b8694a740911c9156e9e78244167faa7f5eaa1406606b89648536c6c36e8d",
     "scripts/cloud_windows_signature.py": "976e89b20cbff5a97baddf1a361113b7b077857e1d487d311d200a155b2f6fd1"
@@ -228,7 +266,7 @@
     "skipped": 0
   },
   "public_certificate_replay_scope": "Actual supplied root/leaf only; certificate-only PKCS7 wrapper and explicit OpenSSL CAfile; no actual CMS/PE/Windows trust verification",
-  "new_source_windows_executed": false,
+  "new_source_windows_executed": true,
   "release_qualified": false,
   "raw_job_logs_archived": false,
   "raw_logs_policy": "Raw runner/dependency logs stay local/API; all receipt/cancellation metadata and structured terminal evidence are preserved here without credential-bearing log sections.",
@@ -244,8 +282,8 @@
     "skipped": 0
   },
   "padding_repair_windows_executed": true,
-  "qualification_policy": "Provenance-onlyrun37065769567 passed55checks; fullrun37067389782 passed55checks thenfailed atDPAPIprobe subprocess. All3 nativecache-onlytrust assessments false0x800b010a; nativeacceptancegate unevaluated; allqualificationflags false. New probe repair has no native receipt.",
-  "new_source_windows_execution_scope": "New probe-repair source prepared and Linux synthetic-tested only; no native or CI execution yet. Paddingruntimeb1d9106b actually executed in provenance-onlyrun37065769567 and failed fullrun37067389782; fullrun attempted probe but DPAPI seed/read completion unknown and Setup/UI unreached.",
+  "qualification_policy": "Provenance-onlyrun37065769567 passed55checks; fullrun37067389782 passed55checks thenfailed atDPAPIprobe subprocess. All3 nativecache-onlytrust assessments false0x800b010a; nativeacceptancegate unevaluated; allqualificationflags false. New probe repair has no native receipt. Run37070575295 provednativeDPAPIsyntheticcoldpersistenceonly; completehistoricaldiagnostic/install/UI acceptance remainpending.",
+  "new_source_windows_execution_scope": "Frozen probe repair50d4d5ff actually executed inrun37070575295. Both nativeDPAPI synthetic cold processes passed and55provenancechecks complete. Fullrunfailed duringpostprobe/preinstall preparation withunclassifiedRuntimeError/staleDPAPIlabel. Setup/UIunreached; currentreleaseunqualified.",
   "padding_repair_native_os_trust_qualified": false,
   "padding_repair_actual_CMS_verified": true,
   "probe_repair_base": "785e0b8b5f7b1a378868153df0877f66f06e94ff",
@@ -259,6 +297,7 @@
     "errors": 0,
     "skipped": 0
   },
-  "probe_repair_windows_executed": false,
-  "probe_repair_independent_review": "/root/windows_unsigned_review: clear; read-only source/test/archive review; no native run or test rerun"
+  "probe_repair_windows_executed": true,
+  "probe_repair_independent_review": "/root/windows_unsigned_review: clear; read-only source/test/archive review; no native run or test rerun",
+  "probe_repair_native_DPAPI_synthetic_passed": true
 }
