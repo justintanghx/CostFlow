@@ -54,9 +54,9 @@ def test_incomplete_or_effectful_definitions_fail_closed(reference, mutation, co
     elif mutation == "literal_secret":
         reference["services"]["auth"]["environment"]["GOTRUE_JWT_SECRET"] = "SENTINEL_SECRET"
     elif mutation == "populated_input":
-        reference["required_inputs"]["auth_gotrue_jwt_secret"]["value"] = "SENTINEL_SECRET"
+        reference["production_parameters"]["auth_gotrue_jwt_secret"]["value"] = "SENTINEL_SECRET"
     elif mutation == "missing_input":
-        del reference["required_inputs"]["auth_gotrue_jwt_secret"]
+        del reference["production_parameters"]["auth_gotrue_jwt_secret"]
     elif mutation == "cycle":
         reference["services"]["auth"]["startup_after"] = ["business_api"]
     elif mutation == "database_without_preflight":
@@ -109,3 +109,57 @@ def test_vendor_archive_is_exact_read_only_source_material(reference):
     with pytest.raises(mod.ReferenceError, match="upstream_binding"):
         mod.validate(candidate)
     json.dumps(reference)
+
+
+def test_synthetic_defaults_remove_owner_form_without_promoting_parity(reference):
+    result = mod.validate(reference)
+    assert result["production_parameter_inventory"] == 152
+    assert result["production_owner_discovery_bundles"] == 4
+    assert result["synthetic_owner_form_fields"] == 0
+    assert (result["synthetic_fixed_defaults"], result["synthetic_runtime_generated"],
+            result["synthetic_not_applicable"]) == (17, 15, 120)
+    assert all(item["value"] is None for item in reference["production_parameters"].values())
+
+
+@pytest.mark.parametrize("path,value,code", [
+    (("extra_secret",), "SENTINEL_SECRET", "synthetic_profile_fields"),
+    (("provider", "extra_secret"), "SENTINEL_SECRET", "synthetic_provider_fields"),
+    (("qualification_scope",), "full parity", "synthetic_safety_description"),
+    (("no_external_calls",), [], "synthetic_safety_description"),
+    (("fresh_run_requirements",), ["SENTINEL_SECRET"], "synthetic_safety_description"),
+    (("production_parity",), True, "synthetic_scope"),
+    (("exact_container_gate_qualified",), True, "synthetic_scope"),
+    (("full_auth_stack_accepted",), True, "synthetic_scope"),
+    (("provider", "url"), "https://mirror.invalid/auth", "synthetic_provider_identity"),
+    (("provider", "migrations"), 0, "synthetic_provider_identity"),
+    (("postgres", "transport"), "public port", "synthetic_postgres_identity"),
+    (("fixed_parameters", "db_image"), "postgres:latest", "synthetic_resource_boundary"),
+    (("fixed_parameters", "db_resources", "persistent_volumes"), True, "synthetic_resource_boundary"),
+    (("fixed_parameters", "auth_resources", "max_pool"), 99, "synthetic_resource_boundary"),
+    (("fixed_parameters", "existing_resource_budget", "new_hosts"), 1, "synthetic_resource_boundary"),
+    (("fixed_parameters", "auth_gotrue_jwt_admin_roles"), "authenticated", "synthetic_fixed_settings"),
+    (("auth_role_contract", "superuser"), True, "synthetic_role_boundary"),
+    (("auth_role_contract", "search_path"), "public", "synthetic_role_boundary"),
+    (("generate_at_run", "auth_gotrue_jwt_secret"), "SENTINEL_SECRET", "synthetic_generation_recipes"),
+])
+def test_component_boundary_mutations_fail_closed(reference, path, value, code):
+    target = reference["synthetic_development"]
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+    with pytest.raises(mod.ReferenceError, match=code) as error:
+        mod.validate(reference)
+    assert "SENTINEL_SECRET" not in str(error.value)
+
+
+def test_synthetic_and_discovery_partitions_cannot_drop_parameters(reference):
+    reference["synthetic_development"]["not_applicable_parameters"].pop()
+    with pytest.raises(mod.ReferenceError, match="synthetic_resolution_partition"):
+        mod.validate(reference)
+
+
+def test_discovery_bundles_cannot_duplicate_parameters(reference):
+    bundles = reference["production_discovery_bundles"]
+    bundles["database_recovery"]["parameters"].append(bundles["deployed_configuration"]["parameters"][0])
+    with pytest.raises(mod.ReferenceError, match="production_discovery_partition"):
+        mod.validate(reference)

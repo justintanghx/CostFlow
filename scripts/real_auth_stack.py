@@ -85,7 +85,9 @@ def image_reference(name, image):
 
 
 def clean_env():
-    return {"PATH": os.defpath, "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
+    # Docker is commonly installed here; retain a fixed PATH, never caller PATH.
+    return {"PATH": "/usr/local/bin" + os.pathsep + os.defpath,
+            "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
 
 
 def jwt(secret, role):

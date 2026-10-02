@@ -4,7 +4,7 @@ This repository now carries the runtime definition inputs for the observed
 five-service Supabase core and CostFlow's Business, Admin, AI, projection and
 retention services. `runtime.reference.json` is an **inert definition**, not
 Compose and not a deployment command. All services are disabled; every external
-input is null; production parity and execution readiness remain unverified.
+production parameter is null; production parity and execution readiness remain unverified.
 
 A complete executable Compose cannot yet be truthfully generated: the active
 source Compose/overlays, image digests, effective environment, persistent mounts,
@@ -24,7 +24,7 @@ The cached ordinary PostgreSQL 15.8 rehearsal image is not this Supabase image.
 Each service has an image input, effective-environment inventory, explicit secret
 references, reviewed command, resource/stop/restart policy, mount ownership,
 network input, startup prerequisites and liveness/readiness distinction.
-Projection and retention share the Business image. Required input entries identify
+Projection and retention share the Business image. Production parameter entries identify
 an owner and purpose; `secret_locator` and `existing_key_locator` refer to private
 custody/injection locations, **never secret values or copied key material**.
 Complete environment inventory is required in addition to the enumerated minimum
@@ -48,13 +48,61 @@ Use the existing locked Python environment for this read-only contract check:
 
 ```bash
 python -B scripts/server_rebuild_reference.py
+python -B scripts/server_rebuild_reference.py --synthetic-plan
 ```
 
 Exit 0 means the inert definition and repository file hashes are valid. The
 result still says `ready=false`, `execution_supported=false` and
-`production_parity=unverified`. It reports unresolved input counts, not secrets.
+`production_parity=unverified`. It reports inventory and derived-default counts.
+`--synthetic-plan` shows nonsecret settings and generation recipes; it neither
+generates credentials nor runs the component or any service.
 Modified artifacts, missing references, cycles, enabled services, populated input
 values or acceptance claims fail closed. There is no `--apply` or renderer.
+
+## Verified provider component and derived development defaults
+
+The 152 production parameters are a discovery inventory, not an owner form.
+The component profile derives 17 fixed defaults and 15 run-time values;
+120 parameters are inapplicable to the bounded component. It needs zero owner
+form fields. Four production discovery bundles cover deployed configuration,
+database recovery, persistence/custody and approved target/policy. Each parameter
+belongs to exactly one bundle. Capture existing sanitized source inventories and
+evidence for those bundles instead of asking 152 individual questions. Synthetic
+defaults never fill unknown production values.
+
+The retained component receipt records the official
+[GoTrue v2.189.0 release](https://github.com/supabase/auth/releases/tag/v2.189.0),
+source commit `4fa66ba71d8c55b5c95cd5635766ed8bbae6d96a`, and hash-verified
+Linux x86 release binary. Its 69 migration files matched the tagged source.
+No local source build occurred: no usable installed Go SDK was found. The binary
+contains Go 1.25.8 build metadata; that is not an installed compiler.
+
+Against the existing ordinary PostgreSQL 15.8 image, the official provider passed
+bad-password rejection, password login, signed JWT verification, user lookup,
+refresh rotation, persisted session and password-hash readback, local logout and
+post-logout refresh/access rejection. Cleanup verified the exact owned process,
+container and network absent and the loopback listener closed. Earlier failures
+remain preserved: tool PATH, required port-binding readback, then auth migration
+permission denied in `public`. The successful synthetic setup used the retained
+`auth,public` role search path and `pgcrypto`, without elevated auth-role flags.
+
+The profile binds that official artifact and cached PG identity, a fresh
+`costflow_shadow` database, exact owned internal DB network with no published DB
+ports, a loopback-only provider, bounded resources and $0 incremental spending.
+Passwords and JWT keys are generated per run in memory; temporary owned PG
+credential files must be removed. SMTP, OAuth, hooks, AI and the eight other
+services are unused. Verified local assets are prerequisites, not owner questions.
+The narrow adapter PATH fix includes `/usr/local/bin` so the existing Docker tool
+can be found while retaining a fixed scrubbed environment.
+
+This profile is reviewable data, not a new executor. Its generation recipes and
+limits fail closed on mutation. The official binary does not qualify the GoTrue
+container digest; ordinary PG15.8 does not qualify the owner's Supabase image.
+The retained strict full-adapter port-binding gate remains unchanged and
+unqualified. Exact-container compatibility, full-stack acceptance and production
+parity remain false. Component receipts belong to the earlier clean project
+commit `4ce90be886e5684e9b46e4b702177206d3faa22d`; they do not claim execution of
+this subsequent metadata/PATH change.
 
 ## Startup and recovery constraints
 

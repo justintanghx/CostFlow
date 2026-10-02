@@ -343,3 +343,14 @@ def test_exact_source_commit_tree_rejects_arbitrary_descendant(monkeypatch):
     monkeypatch.chdir(adapter.ROOT)
     with pytest.raises(contract.RehearsalBlocked, match='source:exact_reviewed_identity'):
         adapter.verify_source(manifest)
+
+
+def test_scrubbed_path_resolves_standard_local_tools_without_caller_environment(monkeypatch):
+    monkeypatch.setenv("PATH", "/untrusted-task-bin")
+    monkeypatch.setenv("DOCKER_HOST", "tcp://untrusted.invalid:2375")
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "SENTINEL_SECRET")
+    clean = adapter.clean_env()
+    assert clean["PATH"].split(adapter.os.pathsep) == ["/usr/local/bin", *adapter.os.defpath.split(adapter.os.pathsep)]
+    assert set(clean) == {"PATH", "LANG", "PYTHONDONTWRITEBYTECODE"}
+    assert "SENTINEL_SECRET" not in str(clean)
+    assert "untrusted" not in str(clean)

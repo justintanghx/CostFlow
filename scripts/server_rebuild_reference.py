@@ -92,14 +92,15 @@ def checked_artifact(row, root):
 
 def validate(value, *, root=ROOT):
     require(isinstance(value, dict), "definition_shape")
-    require(value.get("schema") == "costflow.server_rebuild_reference.v1"
+    require(value.get("schema") == "costflow.server_rebuild_reference.v2"
             and value.get("mode") == "parameterized-definition-only"
             and value.get("ready") is False and value.get("execution_supported") is False
             and value.get("production_parity") == "unverified", "inert_boundary")
     require(set(value) == {"schema", "mode", "ready", "production_parity", "execution_supported",
-                          "observed_facts", "upstream", "services", "required_inputs",
+                          "observed_facts", "upstream", "services", "production_parameters",
                           "startup_phases", "migrations", "backup_restore",
-                          "out_of_scope_services", "no_effects"}, "definition_fields")
+                          "out_of_scope_services", "no_effects", "synthetic_development",
+                          "production_discovery_bundles"}, "definition_fields")
     observed = value.get("observed_facts", {})
     require(observed.get("versions") == VERSIONS
             and observed.get("image_digests_verified") is False, "observed_versions")
@@ -120,7 +121,7 @@ def validate(value, *, root=ROOT):
         require(row["path"] == "deployment/server-reference/vendor/supabase/" + row["upstream_path"],
                 "vendor_paths")
         checked_artifact(row, root)
-    inputs = value.get("required_inputs")
+    inputs = value.get("production_parameters")
     require(isinstance(inputs, dict) and bool(inputs), "inputs_shape")
     for name, entry in inputs.items():
         require(re.fullmatch(r"[a-z][a-z0-9_]*", name)
@@ -228,19 +229,139 @@ def validate(value, *, root=ROOT):
             and backup.get("binding_required_input") == "backup_restore_binding"
             and isinstance(backup.get("coverage"), list) and len(backup["coverage"]) >= 6,
             "restore_boundary")
+    profile = value.get("synthetic_development", {})
+    require(isinstance(profile, dict) and set(profile) == {
+        "name", "owner_form_fields", "execution_supported", "qualification_scope", "provider",
+        "postgres", "fixed_parameters", "generate_at_run", "not_applicable_parameters",
+        "disabled_services", "no_external_calls", "auth_role_contract", "fresh_run_requirements",
+        "exact_container_gate_qualified", "full_auth_stack_accepted", "production_parity"},
+        "synthetic_profile_fields")
+    require(profile.get("qualification_scope") == "Official upstream release binary + ordinary cached PG15.8 component; not Docker image, full stack or production parity"
+            and profile.get("no_external_calls") == ["SMTP", "OAuth", "auth hooks", "AI providers",
+                "production feeds", "production APIs", "Docker Hub"]
+            and profile.get("fresh_run_requirements") == [
+                "verified official artifact/version/source-matched migrations",
+                "verified cached image and exact private network/container endpoint",
+                "fresh synthetic DB + fresh result directory",
+                "generated credentials held in memory; owned temporary PG env file deleted",
+                "native provider owned127listener/PID/create-time/nonce/cmdline/resource bounds",
+                "actual login/token/session/refresh/logout SQL readback; exact-ID cleanup and closed listener"],
+            "synthetic_safety_description")
+    require(profile.get("name") == "official-gotrue-component"
+            and profile.get("owner_form_fields") == 0 and profile.get("execution_supported") is False
+            and profile.get("exact_container_gate_qualified") is False
+            and profile.get("full_auth_stack_accepted") is False
+            and profile.get("production_parity") is False, "synthetic_scope")
+    provider = profile.get("provider", {})
+    require(isinstance(provider, dict) and set(provider) == {"mode", "tag", "source_commit",
+        "url", "archive_sha256", "binary_sha256", "embedded_go_toolchain", "migrations",
+        "container_image_identity"}, "synthetic_provider_fields")
+    require(provider.get("mode") == "official-release-artifact"
+            and provider.get("tag") == "v2.189.0"
+            and provider.get("source_commit") == "4fa66ba71d8c55b5c95cd5635766ed8bbae6d96a"
+            and provider.get("archive_sha256") == "5d077774a7e0614d39d17e67b31dc4e39895af9b20fd42a282c97b8f4d4b1db4"
+            and provider.get("binary_sha256") == "1771cbeb74f247b614b8aba0f1a5dfb603cfe0877e42c0af806868921954272c"
+            and provider.get("url") == "https://github.com/supabase/auth/releases/download/v2.189.0/auth-v2.189.0-x86.tar.gz"
+            and provider.get("embedded_go_toolchain") == "go1.25.8"
+            and provider.get("migrations") == 69
+            and provider.get("container_image_identity") is None, "synthetic_provider_identity")
+    fixed = profile.get("fixed_parameters", {})
+    generated = profile.get("generate_at_run", {})
+    unused = profile.get("not_applicable_parameters", [])
+    require(isinstance(fixed, dict) and isinstance(generated, dict) and isinstance(unused, list)
+            and len(unused) == len(set(unused)), "synthetic_resolution_shape")
+    groups = [set(fixed), set(generated), set(unused)]
+    require(set.union(*groups) == set(inputs) and not groups[0].intersection(groups[1])
+            and not groups[0].intersection(groups[2]) and not groups[1].intersection(groups[2]),
+            "synthetic_resolution_partition")
+    require(all(inputs[name]["kind"] not in {"secret_locator", "existing_key_locator"}
+                for name in fixed), "synthetic_literal_secret")
+    require(fixed.get("auth_gotrue_api_host") == "127.0.0.1"
+            and fixed.get("db_postgres_db") == "costflow_shadow"
+            and fixed.get("auth_gotrue_disable_signup") == "true"
+            and fixed.get("existing_resource_budget", {}).get("max_incremental_usd") == 0,
+            "synthetic_isolation")
+    require(profile.get("postgres") == {
+        "mode": "ordinary-cached-image",
+        "image_id": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d",
+        "server_version_num": 150008,
+        "transport": "exact owned internal bridge endpoint, no published PG ports; refuse inherited libpq routing"},
+        "synthetic_postgres_identity")
+    require(fixed.get("db_image") == "registry-1.docker.io/library/postgres@sha256:2c0d947901cfeaee8121e4f2f60fc55a4d1d6835708a21c9c70fec8eaf3f3dcb"
+            and fixed.get("db_command") == {"entrypoint": "cached image default", "override": []}
+            and fixed.get("db_resources") == {"cpus": 1, "memory_mib": 768, "pids": 128,
+                "restart": "no", "persistent_volumes": False, "pgdata_tmpfs_mib": 512}
+            and fixed.get("auth_resources") == {"cpu_seconds": 90, "address_space_mib": 2048,
+                "nofile": 256, "gomaxprocs": 1, "gomemlimit_mib": 128, "max_pool": 2,
+                "max_idle_pool": 1}
+            and fixed.get("existing_resource_budget") == {"max_incremental_usd": 0,
+                "new_hosts": 0, "new_services": 0, "max_wall_seconds": 300},
+            "synthetic_resource_boundary")
+    require({name: setting for name, setting in fixed.items() if name not in {
+        "db_image", "db_command", "db_resources", "auth_resources", "existing_resource_budget"}}
+        == {"db_postgres_db": "costflow_shadow", "db_postgres_user": "postgres",
+            "db_pgport": "5432", "db_jwt_exp": "900", "auth_gotrue_api_host": "127.0.0.1",
+            "auth_gotrue_disable_signup": "true", "auth_gotrue_jwt_admin_roles": "service_role",
+            "auth_gotrue_jwt_aud": "authenticated", "auth_gotrue_jwt_default_group_name": "authenticated",
+            "auth_gotrue_jwt_exp": "900", "auth_gotrue_external_email_enabled": "true",
+            "auth_gotrue_mailer_autoconfirm": "true"}, "synthetic_fixed_settings")
+    require(profile.get("auth_role_contract") == {"role": "supabase_auth_admin",
+        "schema_owner": "auth", "search_path": "auth,public", "superuser": False,
+        "createdb": False, "createrole": False, "replication": False, "bypassrls": False},
+        "synthetic_role_boundary")
+    require(generated == {
+        "db_postgres_password": "run_random_password",
+        "auth_gotrue_db_database_url": "owned_private_pg_uri",
+        "auth_gotrue_jwt_secret": "run_random_hs256_secret",
+        "auth_gotrue_api_port": "reserve_loopback_port",
+        "auth_api_external_url": "allocated_provider_loopback_url",
+        "auth_gotrue_site_url": "allocated_provider_loopback_url",
+        "auth_gotrue_jwt_issuer": "allocated_provider_loopback_url",
+        "auth_gotrue_uri_allow_list": "allocated_provider_loopback_url",
+        "auth_command": "verified_official_artifact_path",
+        "network_and_bindings": "owned_internal_bridge_and_loopback_provider",
+        "db_effective_environment": "fixed_db_settings_plus_ram_secrets",
+        "auth_effective_environment": "fixed_provider_settings_plus_ram_secrets",
+        "schema_baseline": "fresh_owned_auth_schema_role_search_path_pgcrypto",
+        "image_provenance": "cached_pg_inspect_and_official_asset_sha256",
+        "application_readiness": "actual_component_protocol_and_verified_cleanup"},
+        "synthetic_generation_recipes")
+    require(set(profile.get("disabled_services", [])) == SERVICES - {"db", "auth"}
+            and "auth_image" in unused and "auth_gotrue_smtp_pass" in unused
+            and all(name in unused for name in inputs if name.startswith(("ai_gateway_", "diagnostics_retention_", "supavisor_"))),
+            "synthetic_optional_services")
+    bundles = value.get("production_discovery_bundles", {})
+    require(isinstance(bundles, dict) and set(bundles) == {"deployed_configuration", "database_recovery",
+            "persistence_and_custody", "approved_target_and_policy"}, "production_discovery_bundles")
+    collected = []
+    for bundle in bundles.values():
+        require(isinstance(bundle, dict) and isinstance(bundle.get("purpose"), str)
+                and isinstance(bundle.get("parameters"), list), "production_discovery_bundle")
+        collected.extend(bundle["parameters"])
+    require(len(collected) == len(set(collected)) and set(collected) == set(inputs),
+            "production_discovery_partition")
     return {"definition_valid": True, "ready": False, "execution_supported": False,
             "production_parity": "unverified", "services": len(services),
             "migration_files": len(rows), "vendor_files": len(archived),
-            "unresolved_inputs": len(inputs), "secret_values_read": False,
+            "production_parameter_inventory": len(inputs), "production_owner_discovery_bundles": len(bundles),
+            "synthetic_owner_form_fields": 0, "synthetic_fixed_defaults": len(fixed),
+            "synthetic_runtime_generated": len(generated), "synthetic_not_applicable": len(unused),
+            "secret_values_read": False,
             "unreferenced_inputs": sorted(set(inputs) - used)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--definition", type=Path, default=DEFAULT)
+    parser.add_argument("--synthetic-plan", action="store_true",
+                        help="Show derived nonsecret component defaults; no execution or credential generation")
     args = parser.parse_args()
     try:
-        print(json.dumps(validate(read_definition(args.definition)), sort_keys=True))
+        definition = read_definition(args.definition)
+        result = validate(definition)
+        if args.synthetic_plan:
+            result["synthetic_development"] = definition["synthetic_development"]
+        print(json.dumps(result, sort_keys=True))
         return 0
     except (ReferenceError, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         code = str(exc) if isinstance(exc, ReferenceError) else "definition_invalid"
