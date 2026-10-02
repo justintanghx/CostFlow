@@ -1,4 +1,121 @@
-# Full cloud qualification — local preparation, 2026-10-01
+# Cloud-chain development status — 2026-10-02
+
+## Current Linux milestone and remaining gates
+
+The cache-independent Linux native service chain passed on a clean standard
+Ubuntu 24.04 GitHub runner in
+[run 37054229004, attempt 1](https://github.com/justintanghx/CostFlow/actions/runs/37054229004).
+It built official PostgreSQL 15.8 source into a private prefix, obtained verified
+official GoTrue 2.189.0 and PostgREST 14.12 release artifacts, and exercised the
+shipping Business/Admin authentication and persisted session lifecycle. Runtime
+inputs came from GitHub, the existing dependency locks and pinned official
+artifacts; the saved executor's Docker image, extracted binaries and hidden task
+state were not inputs. This closes the bounded Linux-native auth/session gate.
+It does not complete the full cloud qualification or a release.
+
+| Gate | Current evidence and boundary |
+| --- | --- |
+| Cache-independent Linux native auth/session chain | **Passed.** Ten PG checks, six provider/Admin/PostgREST/SQL component checks, all 15 shipping session checks, 69 auth migrations and six least-privilege roles. Five native services, the PG supervisor/foreground/group/detached workers, loopback listeners and owned PG/artifact roots were positively cleaned up. |
+| Exact Docker/Kong/Supabase stack | **Unqualified.** The native forwarder is not Kong, and a source-built PG server is not proof of the exact container/image configuration. Original cached-native receipts and container-default assertions remain intact. The existing executor's separate normal Docker retry belongs to this gate and is not another source-PG qualification. |
+| Production backup and isolated application restore | **Unqualified.** Earlier tiny synthetic API/worker, dump/restore and 086 rehearsals retain their own evidence. Actual backup provenance/coverage, approved isolated target, current expected BUSINESS manifest and executed application/rollback readback remain required by the existing restore gate. The production server rebuild definition remains inert and reference-only. |
+| Current signed Windows candidate and release | **Unqualified.** Prior Windows preparation, historical signed bytes and scoped hosted checks are preserved. They do not prove current-candidate signing, licensed interactive GUI/UAC, installation/upgrade/cancel/rollback or current signed release acceptance. Linux checks cannot qualify those Windows terminals. |
+
+The real run used frozen implementation
+[`1df303c5f864471b5d1881a930b42fe0f2d462e7`](https://github.com/justintanghx/CostFlow/commit/1df303c5f864471b5d1881a930b42fe0f2d462e7),
+tree `1f13d825fae96ba5847c81d11f59a951db2b6c87`. It uses the published
+[`2b9ede77` PG owner lifecycle](https://github.com/justintanghx/CostFlow/commit/2b9ede77c76ed8c859c45eb28535525fcdf16c69).
+The original three sanitized receipts are archived byte-for-byte in the
+[native-source archive](qualification/archive/2026-10-02-native-source-auth/README.md),
+with sizes, SHA256 values and run/artifact identities in its
+[index](qualification/archive/2026-10-02-native-source-auth/INDEX.json).
+The [PG-only archive](qualification/archive/2026-10-02-private-postgres-source/README.md)
+and [original cached-native results](rehearsal/native-auth-integration.md#recorded-execution)
+retain their original successes, failures and narrower runtime identities.
+
+Both development integration branches, `cloud/night-rehearsal-integration-20261002`
+and `cloud/cloud-chain-integration-20261002`, continue checkpoint
+`1c8ece24f7916b934d08a96ee61fb5d971902591` through reviewed implementation and
+receipt commit
+[`99ae4b6004c25ed56be1c25ab069a76c7c400d63`](https://github.com/justintanghx/CostFlow/commit/99ae4b6004c25ed56be1c25ab069a76c7c400d63),
+tree `30b7cc00c7dfbe6a76647756f91411bb6db23966`, plus this status update.
+The integration adds no runtime change beyond those already tested bytes.
+Earlier Windows, production-reference, restore, TLS and business work remains
+in ancestry. Enabled activation commits stay on their dedicated refs; both new
+PG workflows retain literal false guards and empty activation/budget pins in
+integration. Publishing these branches cannot activate those jobs. Main,
+releases, production and the saved prepared environment are unchanged.
+
+The combined runtime took 196.56 seconds, including official acquisition, source
+build, real checks and cleanup; PG's Make build took 142.53 seconds. The Linux job
+took 276 seconds and the run 281 seconds, below the single-attempt 30-minute
+ceiling. Only three text receipts were uploaded: 41,716 raw bytes, 10,587 ZIP
+bytes, retained for one day. Their durable Git archive remains available after
+the Actions artifact expires. No binary upload/cache or dependency cache was
+used. The parent verified fresh GitHubFree included headroom and account-wide
+$0 Actions Stop usage before activation. Timing API zero billable milliseconds
+does not establish zero included-minute use or a settled account bill; reporting
+may lag. No purchase or automatic retry occurred, and no repeat CI is needed
+for this documentation integration.
+
+### Reproducible source and offline checks
+
+Use the canonical Python 3.13.7 hash-locked venv in a clean checkout. The
+completed runtime can be bound independently to its exact published source:
+
+```sh
+git clone https://github.com/justintanghx/CostFlow.git /absolute/new-costflow-checkout
+cd /absolute/new-costflow-checkout
+git switch --detach 1df303c5f864471b5d1881a930b42fe0f2d462e7
+python -B scripts/cloud_dev.py verify-source \
+  --expected-commit 1df303c5f864471b5d1881a930b42fe0f2d462e7 \
+  --expected-tree 1f13d825fae96ba5847c81d11f59a951db2b6c87 --attempt 1
+python -B -m pytest -q -p no:cacheprovider \
+  tests/test_native_auth_source_postgres.py tests/test_native_auth_artifacts.py \
+  tests/test_native_auth_integration.py tests/test_private_postgres_source.py \
+  tests/test_real_auth_rehearsal.py tests/test_real_auth_stack.py \
+  tests/test_cloud_windows_acceptance.py tests/test_server_rebuild_reference.py \
+  tests/test_phase9_local_dump_restore.py \
+  tests/test_phase9_capture_business_restore_expected.py \
+  tests/test_phase9_restore_business_verify.py \
+  tests/test_phase9_application_restore_gate.py
+```
+
+The six native/source-PG files supplied 172 passing offline tests before the real
+run. The final integration suite above passed **498 tests in 10.69 seconds**,
+including preserved Windows, inert server-reference and restore contracts;
+Ruff, syntax and archive hash checks passed. These offline checks do not build
+PG, acquire artifacts or qualify a runtime. No `costflow/` product code changed, so generated product
+documentation and the retained full product/release gate are not renewed here.
+
+For a later independently authorized runtime reproduction on a standard Linux
+runner with the canonical venv and system Python, use the same frozen checkout
+and fresh external sibling paths. The reusable backend has its own 24-minute
+ceiling and cleanup reserve:
+
+```sh
+cf_reproduction_root=$(mktemp -d /tmp/cf-npg-XXXXXX)
+python -B scripts/native_auth_source_postgres.py \
+  --source-commit 1df303c5f864471b5d1881a930b42fe0f2d462e7 \
+  --source-tree 1f13d825fae96ba5847c81d11f59a951db2b6c87 \
+  --pg-root "$cf_reproduction_root/pg" \
+  --artifact-root "$cf_reproduction_root/artifacts" \
+  --output "$cf_reproduction_root/result" --download-official
+```
+
+This command is documentation, not a request for another run. No sudo, system
+installation, DockerHub, public ports, global trust or production input is
+required. Future CI still needs fresh account headroom and the existing $0 Stop
+usage guard; the consumed activation and its old billing snapshot are not
+reusable execution authority. Exact artifact hashes, lifecycle/cleanup details
+and the consumed activation identity are in the
+[source-native runbook](rehearsal/native-source-auth-integration.md).
+Use the existing [restore preparation](RESTORE_PORTABILITY_PREPARATION.md) and
+[Windows acceptance preparation](CLOUD_DEVELOPMENT.md#one-frozen-signed-windows-client-acceptance--2026-10-02-disabled)
+for the remaining gates rather than relabeling Linux evidence.
+
+The dated sections below preserve earlier checkpoints and their original scope.
+Their historical runtime-availability or pending-run statements do not override
+the current evidence above.
 
 ## Bounded night integration rehearsal — 2026-10-02
 
