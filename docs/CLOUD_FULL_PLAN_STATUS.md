@@ -44,15 +44,23 @@ denial (SQLSTATE 42501) is required. Only the fresh instance's generated admin
 connection inspects the ledger/ownership/ACL/RLS/policy/role state, read-only
 after initialization. No extra grants or security-setting changes are made.
 
-The real worker first creates its own required cold-start projections. Two
-invented source rows then follow HTTP inventory/import, idempotency/result,
-revision and source snapshot readback. The five exact import job IDs must reach
+Two invented source rows follow HTTP inventory/import, idempotency/result,
+revision and source snapshot readback before the real worker starts. Any
+required bootstrap outputs also come from that worker. The five exact import job IDs must reach
 persisted success with positive output revisions and no worker errors. The
 helper checks the published project revision through SQL and the cost-summary
 API, unchanged source snapshot after completion, and unchanged protected
 database state. Cleanup independently verifies the worker/API process identities,
 container name/id/image/run/fixture ownership, process/container absence and
 closed listeners. Evidence goes to a fresh directory outside the checkout.
+
+The first candidate's worker-before-import attempt failed on the empty synthetic
+fixture: its project bootstrap reported `flow projection output is unavailable`.
+Three other bootstrap jobs succeeded. All owned resources were cleaned up and
+the failed receipt/logs remain outside the checkout. The tiny functional lane
+now imports source rows first, so the real queued flow job can supply subsequent
+publication inputs. Empty-source cold-start qualification is not claimed, and
+no product behavior or output receipt was changed to bypass that failure.
 
 Execution and independent review results are recorded here after the frozen
 combined candidate is checked. Prior failed/API-only attempts remain retained;

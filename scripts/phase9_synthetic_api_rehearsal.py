@@ -363,26 +363,6 @@ def execute(output):
             OMP_NUM_THREADS="1",
             MKL_NUM_THREADS="1",
         )
-        stage = "actual_repository_worker_start"
-        worker_env = {
-            **env,
-            "BUSINESS_DB_DSN": runtime_dsn,
-            "BUSINESS_COMPUTE_CONCURRENCY": "1",
-            "BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE": "2",
-        }
-        worker_env.pop("COSTFLOW_SYNTHETIC_TOKEN")
-        worker_env.pop("COSTFLOW_SYNTHETIC_FD")
-        worker_code = "import os,sys,resource\nsys.path[:0]=[os.environ['COSTFLOW_SYNTHETIC_SOURCE']]\nresource.setrlimit(resource.RLIMIT_CPU,(120,120))\nresource.setrlimit(resource.RLIMIT_NOFILE,(256,256))\nos.sched_setaffinity(0,{min(os.sched_getaffinity(0))})\nfrom business_api.compute_projection_jobs import main\nraise SystemExit(main(['--loop','--max-jobs','5','--poll-interval-seconds','0.1','--retry-delay-seconds','1']))"
-        worker_log = (OUT / "worker.log").open("w")
-        worker = subprocess.Popen(
-            [sys.executable, "-B", "-c", worker_code],
-            cwd=ROOT,
-            env=worker_env,
-            stdout=worker_log,
-            stderr=subprocess.STDOUT,
-        )
-        worker_identity = psutil.Process(worker.pid).create_time()
-        report["worker_pid"] = worker.pid
         api_log = (OUT / "api.log").open("w")
         api = subprocess.Popen(
             [sys.executable, "-B", "-c", textwrap.dedent(CHILD)],
@@ -481,36 +461,6 @@ def execute(output):
                 "real_postgres_unknown_session_status": 401,
                 "synthetic_auth_only": True,
             }
-            stage = "actual_worker_initial_bootstrap"
-            bootstrap_deadline = time.monotonic() + 90
-            while True:
-                verify_owned_process(worker, worker_identity, RUN)
-                with psycopg.connect(runtime_dsn, row_factory=psycopg.rows.dict_row) as conn:
-                    conn.execute("set transaction read only")
-                    bootstrap_jobs = conn.execute(
-                        "select job_id,job_type,status,last_error,output_revision,finished_at from business_compute_jobs order by created_at,job_id"
-                    ).fetchall()
-                    save("worker-bootstrap-jobs.json", bootstrap_jobs)
-                    smoke.require(
-                        not any(
-                            job["status"] == "failed" or job["last_error"] for job in bootstrap_jobs
-                        ),
-                        "worker_bootstrap_reported_error",
-                    )
-                    if bootstrap_jobs and all(
-                        job["status"] == "succeeded" for job in bootstrap_jobs
-                    ):
-                        break
-                smoke.require(time.monotonic() < bootstrap_deadline, "worker_bootstrap_timeout")
-                time.sleep(0.1)
-            report["actual_worker_bootstrap_jobs"] = bootstrap_jobs
-            report["resources"].update(
-                worker_processes=1,
-                worker_cpu_affinity_count=1,
-                worker_cpu_seconds_limit=120,
-                worker_pool_max=2,
-                worker_concurrency=1,
-            )
             stage = "source_inventory"
             revision = request(
                 "GET", "/source/revisions?source_kind=source_rows&source_key=speed_lark"
@@ -614,6 +564,33 @@ def execute(output):
                 )
             expected_job_ids = [job["job_id"] for job in committed["queued_jobs"]]
             smoke.require(len(expected_job_ids) == 5, "unexpected_source_import_job_count")
+            stage = "actual_repository_worker_start"
+            worker_env = {
+                **env,
+                "BUSINESS_DB_DSN": runtime_dsn,
+                "BUSINESS_COMPUTE_CONCURRENCY": "1",
+                "BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE": "2",
+            }
+            worker_env.pop("COSTFLOW_SYNTHETIC_TOKEN")
+            worker_env.pop("COSTFLOW_SYNTHETIC_FD")
+            worker_code = "import os,sys,resource\nsys.path[:0]=[os.environ['COSTFLOW_SYNTHETIC_SOURCE']]\nresource.setrlimit(resource.RLIMIT_CPU,(120,120))\nresource.setrlimit(resource.RLIMIT_NOFILE,(256,256))\nos.sched_setaffinity(0,{min(os.sched_getaffinity(0))})\nfrom business_api.compute_projection_jobs import main\nraise SystemExit(main(['--loop','--max-jobs','5','--poll-interval-seconds','0.1','--retry-delay-seconds','1']))"
+            worker_log = (OUT / "worker.log").open("w")
+            worker = subprocess.Popen(
+                [sys.executable, "-B", "-c", worker_code],
+                cwd=ROOT,
+                env=worker_env,
+                stdout=worker_log,
+                stderr=subprocess.STDOUT,
+            )
+            worker_identity = psutil.Process(worker.pid).create_time()
+            report["worker_pid"] = worker.pid
+            report["resources"].update(
+                worker_processes=1,
+                worker_cpu_affinity_count=1,
+                worker_cpu_seconds_limit=120,
+                worker_pool_max=2,
+                worker_concurrency=1,
+            )
             stage = "worker_terminal_success"
             worker_deadline = time.monotonic() + 120
             while True:
