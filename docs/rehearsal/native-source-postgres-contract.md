@@ -6,6 +6,11 @@ Preparation only, 2026-10-02. The integration writer checkpoint is clean
 integration branch or activate CI. The PostgreSQL owner publishes the lifecycle
 API separately; no provisioner files are edited by the integration writer.
 
+This is the preserved initial contract. The API is now published at2b9ede77 and
+the separate [inactive integration milestone](native-source-auth-integration.md)
+implements that contract; its current preparation status supersedes the initial
+dependency status below. Historical runtime qualification boundaries remain.
+
 The qualified provisioner implementation reviewed here is
 `0b2f1de6520535a0178df559c0f889a55c26757b`, tree
 `36a55b191003c8c72b891947985dbf21a7d64c43`, on

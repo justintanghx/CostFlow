@@ -205,8 +205,8 @@ def owned_pg_ip(stack):
     return str(address)
 
 
-def private_dsn(ip, role, password):
-    return f"postgresql://{role}:{quote(password, safe='')}@{ip}:5432/costflow_shadow?connect_timeout=3&hostaddr={ip}"
+def private_dsn(ip, role, password, *, port=5432):
+    return f"postgresql://{role}:{quote(password, safe='')}@{ip}:{port}/costflow_shadow?connect_timeout=3&hostaddr={ip}"
 
 
 def initialize(admin, passwords):
@@ -265,8 +265,18 @@ async def exercise(stack, auth_dir, rest_binary, receipt):
             await asyncio.sleep(0.25)
     else:
         raise retained.contract.RehearsalBlocked("postgres:readiness_timeout")
+    await exercise_database(stack, auth_dir, rest_binary, receipt, admin_dsn,
+                            passwords, secret, anon, service, ip)
+
+
+async def exercise_database(stack, auth_dir, rest_binary, receipt, admin_dsn,
+                            passwords, secret, anon, service, ip, *, port=5432,
+                            verify_database=lambda: None, on_initialized=lambda: None):
+    """Shared real provider/shipping checks after an owned database is ready."""
+    verify_database()
     stack.set_stage("shipping_auth_schema_initialization")
     initialize(admin_dsn, passwords)
+    on_initialized()
     receipt["schema_sha256"] = {path: hashlib.sha256((ROOT / path).read_bytes()).hexdigest() for path in SCHEMAS}
     stack.set_stage("native_provider_starting")
     auth_process, auth_port = start_binary(stack, "gotrue", [str(auth_dir / "auth")], {
@@ -275,7 +285,7 @@ async def exercise(stack, auth_dir, rest_binary, receipt):
         "GOTRUE_DB_DRIVER": "postgres", "GOTRUE_DB_NAMESPACE": "auth",
         # pgx does not consume libpq's hostaddr keyword. The numeric destination
         # has already been bound to the sole exact owned network endpoint.
-        "GOTRUE_DB_DATABASE_URL": private_dsn(ip, "supabase_auth_admin", passwords["supabase_auth_admin"]).split("?")[0],
+        "GOTRUE_DB_DATABASE_URL": private_dsn(ip, "supabase_auth_admin", passwords["supabase_auth_admin"], port=port).split("?")[0],
         "GOTRUE_DB_MAX_POOL_SIZE": "2", "GOTRUE_DB_MAX_IDLE_POOL_SIZE": "1",
         "GOTRUE_JWT_SECRET": secret, "GOTRUE_JWT_ADMIN_ROLES": "service_role",
         "GOTRUE_JWT_AUD": "authenticated", "GOTRUE_JWT_DEFAULT_GROUP_NAME": "authenticated",
@@ -283,7 +293,7 @@ async def exercise(stack, auth_dir, rest_binary, receipt):
         "GOTRUE_EXTERNAL_EMAIL_ENABLED": "true", "GOTRUE_MAILER_AUTOCONFIRM": "true",
         "GOTRUE_LOG_LEVEL": "error", "GOTRUE_TRACING_ENABLED": "false", "GOTRUE_METRICS_ENABLED": "false"}, cwd=auth_dir)
     rest_process, rest_port = start_binary(stack, "postgrest", [str(rest_binary), "+RTS", "-N1", "-M128m", "-RTS"], {
-        "PGRST_DB_URI": private_dsn(ip, "authenticator", passwords["authenticator"]),
+        "PGRST_DB_URI": private_dsn(ip, "authenticator", passwords["authenticator"], port=port),
         "PGRST_DB_SCHEMAS": "public", "PGRST_DB_ANON_ROLE": "anon", "PGRST_JWT_SECRET": secret,
         "PGRST_DB_POOL": "2", "PGRST_SERVER_HOST": "127.0.0.1", "PGRST_LOG_LEVEL": "crit"}, cwd=ROOT)
     auth_url, rest_url = f"http://127.0.0.1:{auth_port}", f"http://127.0.0.1:{rest_port}"
@@ -301,6 +311,7 @@ async def exercise(stack, auth_dir, rest_binary, receipt):
             else:
                 raise retained.contract.RehearsalBlocked("provider:readiness_timeout")
     verify_listeners(stack)
+    verify_database()
     with psycopg.connect(admin_dsn) as db:
         require(db.execute("select count(*) from auth.schema_migrations").fetchone() == (69,), "gotrue:migrations")
     receipt["gotrue_migration_count"] = 69
@@ -308,7 +319,7 @@ async def exercise(stack, auth_dir, rest_binary, receipt):
     gateway = f"http://127.0.0.1:{gateway_port}"
     common = {"SUPABASE_URL": gateway, "INTERNAL_EMAIL_DOMAIN": "costflow.local"}
     business_port = stack.start_native("business", common | {"SUPABASE_ANON_KEY": anon,
-        "BUSINESS_DB_DSN": private_dsn(ip, "costflow_business", passwords["costflow_business"]),
+        "BUSINESS_DB_DSN": private_dsn(ip, "costflow_business", passwords["costflow_business"], port=port),
         "BUSINESS_API_ENVIRONMENT": "development", "BUSINESS_API_ACTIVE_SESSION_ENFORCEMENT_ENABLED": "true",
         "BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE": "2", "BUSINESS_API_POSTGRES_READ_POOL_MAX_SIZE": "2"})
     admin_port = stack.start_native("admin", common | {"SERVICE_ROLE_KEY": service})
@@ -330,6 +341,7 @@ async def exercise(stack, auth_dir, rest_binary, receipt):
             return None if row is None else {"user_id": row[0], "revoked": row[1]}
 
         stack.set_stage("postgrest_heartbeat_component")
+        verify_database()
         component_identity = retained.contract.SyntheticIdentity()
         service_headers = {"apikey": service, "Authorization": "Bearer " + service}
         created = await gateway_client.post("/auth/v1/admin/users", headers=service_headers,
@@ -366,10 +378,12 @@ async def exercise(stack, auth_dir, rest_binary, receipt):
             "real_postgrest_session_readback", "independent_readonly_sql_readback",
             "malformed_jwt_anon_authenticated_read_denied", "owned_component_session_removed"]
         stack.set_stage("shipping_real_auth_session_protocol")
+        verify_database()
         receipt["protocol"] = await retained.contract.protocol(gateway_client, anon_key=anon, service_key=service,
             identity=retained.contract.SyntheticIdentity(), read_session=read_session,
             business_client=business, admin_client=admin,
             invalid_token_contract="native_gotrue_403_bad_jwt")
+        verify_database()
         with psycopg.connect(admin_dsn) as db:
             db.execute("set transaction read only")
             flags = db.execute("select rolname,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls from pg_roles where rolname in ('supabase_auth_admin','authenticator','costflow_business','service_role','anon','authenticated') order by rolname").fetchall()
