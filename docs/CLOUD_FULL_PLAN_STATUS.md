@@ -89,16 +89,28 @@ The successful outer rehearsal is also deliberately rolled back. Full original
 ledger identity, including `applied_at`, and initial/final data, schema and
 security hashes must match before a successful child receipt is emitted.
 Failure anywhere rolls back the outer transaction; readback failure is red.
-The receipt labels its executed migration coverage as 086 only and separately
+The distinct `costflow.current_snapshot_migration_rehearsal.v1` receipt labels
+its executed migration coverage as 086 only and separately
 records full current-snapshot integrity. It does not claim historical 013–085
 rollback coverage or restore/disaster-recovery qualification. The application
 gate rejects absent, unexecuted, wrong-mode or forged no-op proof; the outer
 restore requires the current rehearsal marker in its exact application receipt.
+Historical application and acceptance validators reject this receipt type and
+its current-mode fields even if its type is relabeled to the old generic type.
+The composed contract passes the actual current child receipt through both
+historical validators to verify that boundary.
 
 Only mocked SQL transports and source-bound command composition are qualified
 here. No real PG, restore, runtime, Windows, CI, install, signing, production,
 push, performance or paid operation was performed. Real execution remains
 required before operational readiness; unit fixtures are not acceptance evidence.
+Final focused qualification includes all six restore/BUSINESS contract files and
+the 14 directly affected historical restore-acceptance cases. An expanded
+acceptance-file audit separately recorded 88 passing and five failing unchanged
+staging/query-plan fixture assertions. The test file is byte-identical to the
+baseline, and the acceptance module AST is unchanged except the new current-mode
+rejection. Those broader discrepancies are retained without weakening or waiving
+them; no real performance workload was executed.
 
 ## Isolated restore binding implementation — 2026-10-02
 

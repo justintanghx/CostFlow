@@ -45,6 +45,7 @@ from scripts.phase9_capture_business_restore_expected import (  # noqa: E402
     restore_contract,
 )
 from scripts.phase9_migration_rollback_reapply import (  # noqa: E402
+    CURRENT_SNAPSHOT_EVIDENCE_TYPE,
     CURRENT_SNAPSHOT_MODE,
     _catalog_contract,
     current_snapshot_proof_valid,
@@ -360,13 +361,16 @@ def _migration_checks(
     exact_contract = (
         returncode == 0
         and payload.get("schema_version") == 1
-        and payload.get("evidence_type") == MIGRATION_EVIDENCE_TYPE
+        and payload.get("evidence_type") == (
+            MIGRATION_EVIDENCE_TYPE if release_version == "2.2.2" else CURRENT_SNAPSHOT_EVIDENCE_TYPE
+        )
         and payload.get("status") == "passed"
         and payload.get("binding") == dict(binding)
         and target.get("transport") == "loopback"
         and target.get("database") == database
         and target.get("database_exact_match") is True
         and payload.get("ledger_verified") is True
+        and (release_version != "2.2.2" or not any(key in payload for key in ("rehearsal", "current_snapshot")))
         and (release_version == "2.2.2" or payload.get("migration_catalog")
              == _catalog_contract(discover_migrations(ROOT)))
         and (release_version == "2.2.2" or current_snapshot_proof_valid(payload, str(manifest_sha256 or "")))

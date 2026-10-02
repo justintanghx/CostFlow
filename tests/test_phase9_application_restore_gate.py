@@ -230,6 +230,7 @@ def test_current_adapter_pins_real_business_loader_and_all_child_invariants(tmp_
         assert argv[argv.index("--approve-disposable-target") + 1] == "costflow_staging_current01"
         assert argv[argv.index("--expected-manifest-sha256") + 1] == manifest_digest
         payload = _migration_payload()
+        payload["evidence_type"] = mod.CURRENT_SNAPSHOT_EVIDENCE_TYPE
         payload["binding"] = {key: identity[key] for key in ("commit", "tree", "source_archive_sha256")}
         payload["target"]["database"] = "costflow_staging_current01"
         if mutation != "legacy_catalog":
@@ -314,6 +315,14 @@ def test_current_restore_composes_real_snapshot_rehearsal_and_preserves_original
         assert connection.apply_calls == 2
         assert child["rehearsal"]["migration_versions"] == ["086"]
         assert migration.current_snapshot_proof_valid(child, child["current_snapshot"]["expected_manifest_sha256"])
+        import phase9_acceptance_evidence as acceptance
+
+        for legacy_child in (child, {**child, "evidence_type": migration.EVIDENCE_TYPE}):
+            historical_checks = mod._migration_checks(legacy_child, returncode=0,
+                binding=child["binding"], database=connection.database, release_version="2.2.2")
+            assert not any(historical_checks.values())
+            assert acceptance._validate_migration_rollback_reapply(legacy_child,
+                expected_binding=child["binding"], expected_database=connection.database)
     else:
         assert child["rollback_succeeded"] is False
         assert child["reapply_succeeded"] is False

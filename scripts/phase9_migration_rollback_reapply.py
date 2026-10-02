@@ -36,6 +36,7 @@ from phase9_shadow_gate import (  # noqa: E402
 )
 
 EVIDENCE_TYPE = "costflow.migration_rollback_reapply.v1"
+CURRENT_SNAPSHOT_EVIDENCE_TYPE = "costflow.current_snapshot_migration_rehearsal.v1"
 DEFAULT_DSN_ENV = "COSTFLOW_MIGRATION_ROLLBACK_DSN"
 EXIT_OK = 0
 EXIT_CONFIG = 2
@@ -674,7 +675,7 @@ def main(
     except GateFailure as failure:
         minimal = {
             "schema_version": 1,
-            "evidence_type": EVIDENCE_TYPE,
+            "evidence_type": CURRENT_SNAPSHOT_EVIDENCE_TYPE if args.mode == CURRENT_SNAPSHOT_MODE else EVIDENCE_TYPE,
             "status": "failed",
             "error_code": failure.error_code,
         }
@@ -691,6 +692,8 @@ def main(
         return EXIT_CONFIG
 
     evidence = _base_evidence(binding=binding, database=database, catalog=catalog)
+    if args.mode == CURRENT_SNAPSHOT_MODE:
+        evidence["evidence_type"] = CURRENT_SNAPSHOT_EVIDENCE_TYPE
     connection = None
     migration_failure: dict[str, str] = {}
     try:
