@@ -9,6 +9,8 @@ data, processes, and the single-instance mutex.
 Dry-run is the default.  The sandbox is launched only after the exact apply
 confirmation is supplied.  An injected runner may be used by tests, but its
 evidence is held to the same strict contract as the Windows Sandbox runner.
+The immutable baseline Setup and application must retain the candidate's
+selected signer; a different valid Authenticode signer does not qualify.
 """
 
 from __future__ import annotations
@@ -496,6 +498,7 @@ try {
   $canaryObservations.baseline_setup_signature_message = [string]$setupSignature.StatusMessage
   $canaryObservations.baseline_setup_signer = [string]$setupSignature.SignerCertificate.Thumbprint
   if ($setupSignature.Status -ne 'Valid') { throw 'baseline Setup Authenticode invalid' }
+  if (-not $canaryInput.baseline_only -and $setupSignature.SignerCertificate.Thumbprint -ne [string]$canaryInput.signer_thumbprint) { throw 'baseline Setup signer continuity mismatch' }
   $clientLogRoot = Join-Path $env:APPDATA 'CostFlow'
   $clientUpdateLog = Join-Path $clientLogRoot 'update.log'
   $clientNativeLog = Join-Path $clientLogRoot 'velopack.log'
@@ -542,6 +545,7 @@ try {
   $canaryObservations.baseline_exe_signature = [string]$baselineSignature.Status
   $canaryObservations.baseline_exe_signer = [string]$baselineSignature.SignerCertificate.Thumbprint
   if ($baselineSignature.Status -ne 'Valid') { throw 'baseline executable Authenticode invalid' }
+  if ($baselineSignature.SignerCertificate.Thumbprint -ne $setupSignature.SignerCertificate.Thumbprint) { throw 'baseline executable signer continuity mismatch' }
   $baselineImage = [ordered]@{ path=$appExe; bytes=(Get-Item -LiteralPath $appExe).Length; sha256=(Get-FileHash -LiteralPath $appExe -Algorithm SHA256).Hash.ToLowerInvariant(); authenticode_status=[string]$baselineSignature.Status; signer_thumbprint=[string]$baselineSignature.SignerCertificate.Thumbprint }
   $baselineSetupWitness = [ordered]@{ name=[string]$canaryInput.baseline_setup.name; bytes=[int64]$canaryInput.baseline_setup.bytes; sha256=[string]$canaryInput.baseline_setup.sha256; source_sha256_after=(Get-FileHash -LiteralPath $baselineSetup -Algorithm SHA256).Hash.ToLowerInvariant(); authenticode_status=[string]$setupSignature.Status; signer_thumbprint=[string]$setupSignature.SignerCertificate.Thumbprint }
 
@@ -1072,7 +1076,12 @@ def _validate_shipping_update(
             or setup.get("source_sha256_after") != BASELINE_SETUP_SHA256
             or setup.get("authenticode_status") != "Valid"):
         raise CanaryError("shipping client baseline Setup is not the immutable signed v2.4.5 asset")
-    _require_hex(setup.get("signer_thumbprint"), 40, field="baseline Setup signer")
+    expected_signer = _require_hex(
+        context.get("signer_thumbprint"), 40, field="selected release signer"
+    )
+    setup_signer = _require_hex(setup.get("signer_thumbprint"), 40, field="baseline Setup signer")
+    if setup_signer != expected_signer:
+        raise CanaryError("baseline Setup signer continuity mismatch")
     witness = _mapping(evidence.get("shipping_update"), field="shipping client update")
     if (
         witness.get("entry") != "signed_installed_client_gui"
@@ -1090,7 +1099,9 @@ def _validate_shipping_update(
         )
     ):
         raise CanaryError("shipping client baseline image does not match the signed 2.4.5 package")
-    _require_hex(baseline.get("signer_thumbprint"), 40, field="baseline image signer")
+    baseline_signer = _require_hex(baseline.get("signer_thumbprint"), 40, field="baseline image signer")
+    if baseline_signer != expected_signer:
+        raise CanaryError("baseline image signer continuity mismatch")
     baseline_pid = witness.get("baseline_pid")
     candidate_pid = witness.get("candidate_pid")
     apply_pid = witness.get("apply_pid")
@@ -1269,6 +1280,7 @@ def validate_shipping_canary_receipt(
             "test_root": str(root.resolve()),
             "expected_baseline_image": _package_executable(baseline),
             "packages": packages,
+            "signer_thumbprint": prepared["signer_thumbprint"],
             "feed_url": _public_feed_url(prepared["destination"]),
         })
     except (CanaryError, KeyError, TypeError) as exc:

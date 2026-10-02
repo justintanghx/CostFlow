@@ -19,6 +19,9 @@
   immutable and must never be overwritten or relabelled as 2.4.6. The live feed
   may advance only as the final write under the channel lock. Current release work never
   clears user data and never performs a recursive directory upload.
+  The preceding full package's embedded CostFlow.exe must have Valid
+  Authenticode under the selected existing signer before packaging starts.
+  Certificate rotation is not an implicit Build or canary operation.
 
   2.2.2 uses five explicit fail-closed phases. PreFreeze runs the only
   automated plan-compliance check against the exact staging hard-gate matrix
@@ -376,6 +379,26 @@ function Invoke-ProductRecoveryBuild {
     python scripts\release_226_feed.py --validate-baseline-only `
         --previous-feed $previousFeed --baseline-full-nupkg $baselineCopy
     if ($LASTEXITCODE -ne 0) { throw "release baseline preflight failed rc=$LASTEXITCODE" }
+
+    # Reuse the existing private signer. Hash-bound baseline bytes with another
+    # valid signer must never become an implicit certificate rotation.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $baselineExeTemp = Join-Path $workspace "CostFlow.baseline-from-nupkg.exe"
+    $baselineArchive = [System.IO.Compression.ZipFile]::OpenRead($baselineCopy)
+    try {
+        $baselineEntries = @($baselineArchive.Entries | Where-Object { $_.FullName -ceq "lib/app/CostFlow.exe" })
+        if ($baselineEntries.Count -ne 1 -or $baselineEntries[0].Length -le 0) {
+            throw "baseline full nupkg must contain one nonempty CostFlow.exe"
+        }
+        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($baselineEntries[0], $baselineExeTemp, $false)
+    } finally {
+        $baselineArchive.Dispose()
+    }
+    $baselineSignature = Get-AuthenticodeSignature -LiteralPath $baselineExeTemp
+    if (
+        $baselineSignature.Status -ne "Valid" -or
+        $baselineSignature.SignerCertificate.Thumbprint -ne $thumbprint
+    ) { throw "baseline executable signer continuity mismatch; no build started" }
 
     Step "1/4" "Build immutable desktop bytes"
     python -m PyInstaller CostFlow.spec --noconfirm --log-level WARN --clean `
