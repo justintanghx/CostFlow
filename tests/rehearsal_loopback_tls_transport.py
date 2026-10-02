@@ -7,8 +7,11 @@ certificates are trusted by individual test clients only, never globally.
 """
 
 import hashlib
+import json
 import os
+import selectors
 import shutil
+import signal
 import socket
 import ssl
 import subprocess
@@ -16,6 +19,7 @@ import sys
 import tempfile
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
@@ -70,13 +74,29 @@ def verified_context(cert, version=None):
     return context
 
 
+@contextmanager
+def managed_fixture_termination():
+    previous = signal.getsignal(signal.SIGTERM)
+
+    def interrupted(_signum, _frame):
+        raise KeyboardInterrupt("owned_tls_fixture_terminated")
+
+    signal.signal(signal.SIGTERM, interrupted)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 @pytest.fixture(scope="module")
 def tls_api():
     openssl = shutil.which("openssl")
     if not openssl:
         pytest.fail("Existing openssl required; no install or fallback")
     # The directory and private fixture key disappear on exit, including failures.
-    with tempfile.TemporaryDirectory(prefix="costflow-test-tls-") as directory:
+    with managed_fixture_termination(), tempfile.TemporaryDirectory(
+        prefix="costflow-test-tls-"
+    ) as directory:
         cert, key = Path(directory) / "localhost.pem", Path(directory) / "localhost.key"
         result = subprocess.run(
             [openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
@@ -195,3 +215,51 @@ def test_unknown_api_path_is_rejected_over_tls(tls_api):
         response = client.get(tls_api["endpoint"] + "/not-a-costflow-route",
                               headers={"X-CostFlow-Client-Version": "2.4.6"})
         assert response.status_code == 404
+
+
+def test_sigterm_cleans_owned_tls_fixture():
+    child = """
+import importlib.util, json, pathlib, signal, sys, time
+root = pathlib.Path(sys.argv[1])
+sys.path.insert(0, str(root))
+spec = importlib.util.spec_from_file_location('owned_tls_rehearsal',
+    root / 'tests/rehearsal_loopback_tls_transport.py')
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+previous = signal.getsignal(signal.SIGTERM)
+fixture = module.tls_api.__wrapped__()
+interrupted = False
+try:
+    data = next(fixture)
+    print(json.dumps({'ready': True}), flush=True)
+    time.sleep(30)
+except KeyboardInterrupt:
+    interrupted = True
+finally:
+    fixture.close()
+assert interrupted
+assert data['cleanup']['process_absent'] and data['cleanup']['port_closed']
+assert not data['cert'].parent.exists()
+assert signal.getsignal(signal.SIGTERM) == previous
+print(json.dumps({'interrupted': True, 'process_absent': True,
+    'port_closed': True, 'private_files_absent': True,
+    'previous_signal_handler_restored': True}), flush=True)
+"""
+    process = subprocess.Popen(
+        [sys.executable, "-I", "-B", "-c", child, str(ROOT)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        env={"PATH": os.defpath, "PYTHONDONTWRITEBYTECODE": "1"},
+    )
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            assert selector.select(20), "TLS fixture readiness unavailable"
+            assert json.loads(process.stdout.readline())["ready"] is True
+        process.send_signal(signal.SIGTERM)
+        stdout, _stderr = process.communicate(timeout=20)
+        assert process.returncode == 0, "Owned TLS termination cleanup failed"
+        assert all(json.loads(stdout).values())
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.communicate(timeout=20)

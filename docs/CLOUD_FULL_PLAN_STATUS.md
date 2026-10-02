@@ -1,5 +1,36 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
+## Bounded night integration rehearsal — 2026-10-02
+
+From published e7a82530, integrate reviewed restore acceptance 5f2359ef and
+explicit Linux loopback TLS transport d2ce82de. The restore change rejects
+malformed scalar metadata without weakening the existing BUSINESS gate. TLS
+checks exercise verified TLS 1.2/1.3, untrusted/wrong-host/plaintext rejection,
+auth rejection and unknown routes on the real offline API. A managed SIGTERM
+handler now unwinds the owned fixture, removes its private test certificate
+files and restores the previous signal handler; its regression executes that
+actual interruption. Fixture trust is per-client only, never installed globally.
+
+Existing cached official PG15.8 digest 2c0d9479/image f5d14bcd enabled genuine
+synthetic API/worker and two-row custom dump/restore execution without pulling.
+Four automatic cold-start and five exact import jobs succeeded; API and SQL
+readback agreed on 69.12, with migration/security hashes unchanged. Real restored
+metadata passed matching requirements and rejected missing extension, wrong
+version/schema and effective-setting mismatches without changing data/metadata.
+Owner/ACL flags were enabled and default fixture readback matched; nondefault
+ACL, production backup and formal BUSINESS recovery remain unqualified.
+Owned processes, containers, tmpfs and ports were verified absent afterward.
+External receipts retain original and reviewed harness results separately.
+Final focused integration checks: **266 passed, 1 Windows DPAPI skipped**;
+Ruff passed. Two retained JUnit record-property warnings remain visible.
+
+The existing cloud runbook now explains SETUP execution/test before saving and
+republishing, then fresh-task as-found checks, separate from ordinary task
+bootstrap or background repository refresh. Publishing development code does
+not change the owner's prepared e7a82530 environment snapshot or Start skill.
+No environment settings/pin, main, PR, Actions, production, global trust,
+credential, server or paid-service changes are part of this integration.
+
 ## Approved environment refresh integration — 2026-10-02
 
 The approved bootstrap `8748dd6e`, staging/Windows `889742dd`, and restore
