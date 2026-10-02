@@ -1,4 +1,4 @@
-name: Disabled historical Windows infrastructure diagnostic
+name: Historical Windows infrastructure diagnostic
 on:
   push:
     branches: [cloud/windows-historical-activation-20261002]
@@ -8,7 +8,7 @@ permissions:
 jobs:
   historical:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -23,14 +23,14 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
-      FROZEN_SOURCE_SHA: ''
-      FROZEN_SOURCE_TREE: ''
-      FROZEN_MANIFEST_SHA256: ''
-      FROZEN_ACQUISITION_SHA256: ''
-      FROZEN_FIXTURE_SHA: ''
-      FROZEN_FIXTURE_TREE: ''
-      FROZEN_FIXTURE_BLOB: ''
-      FROZEN_FIXTURE_SHA256: ''
+      FROZEN_SOURCE_SHA: 'e4fed3f2bf377125e45f2a1f9a1d02cf72669ce4'
+      FROZEN_SOURCE_TREE: '11bc7f06d0be8338b7a2d263dc53da0936f07818'
+      FROZEN_MANIFEST_SHA256: '5cbca5825cb15ef7b30dd3ad2ba877c00bf608800cc3c6547dcd2c93fb46e485'
+      FROZEN_ACQUISITION_SHA256: '84eed097b4e9b79388cfd0364da7f35d14efc9fab4c1da286067aef871b2fe35'
+      FROZEN_FIXTURE_SHA: 'ec2a607c0ffd2f723b7fd392f6df0b9f64f3371d'
+      FROZEN_FIXTURE_TREE: '780add0ddfd65719fb8df257c7919ef9c126d7fa'
+      FROZEN_FIXTURE_BLOB: '74fb47900bdb6e424841d3f8329fa270f24560d5'
+      FROZEN_FIXTURE_SHA256: 'f662be49cccf95d3d00c068d3d5d278230e0e33d77e5cad440664ba91768832c'
     steps:
       - name: Reject missing immutable inputs
         shell: pwsh
