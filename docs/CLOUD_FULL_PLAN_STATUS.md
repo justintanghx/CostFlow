@@ -1,5 +1,22 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
+## Approved environment refresh integration — 2026-10-02
+
+The approved bootstrap `8748dd6e`, staging/Windows `889742dd`, and restore
+portability `cd2b0d97` candidates are integrated from published 2c without changing
+Python, dependency locks, optional SDK isolation, workflows or archived evidence.
+These are preparation changes; no staging, Windows installation, restore or
+production acceptance is asserted. The bootstrap section below and its checked-in
+settings retain their historical 2c preparation identity. After freezing this
+integrated source commit/tree, the active environment helper and settings are
+derived outside the repository with those exact identities and separately
+SHA-256-bound bytes. They are the coordinated activation specification, avoiding
+a commit that attempts to contain its own SHA. Every fresh environment must stage
+and hash-verify that exact helper before use; old checkout fallback is refused.
+Local validation/review/publication receipts remain outside the source checkout.
+Environment settings are updated by the coordinating task; this integration does
+not alter secrets, network/owner settings, servers, main, PRs or Actions.
+
 ## Bootstrap repin and migration candidate — 2026-10-02
 
 Local-only branch `cloud/bootstrap-repin-candidate-20261002` starts from
