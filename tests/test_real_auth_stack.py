@@ -1,0 +1,345 @@
+"""Adapter contracts: fake Docker/HTTP/SQL, never provider acceptance.
+
+One owned native fixture tests POSIX process/socket cleanup without starting an
+API or provider. All container/image operations use the explicit fake below.
+"""
+import errno
+import hashlib
+import json
+import signal
+import subprocess
+import sys
+import time
+from contextlib import contextmanager, nullcontext
+from pathlib import Path
+from types import SimpleNamespace
+
+import psutil
+import pytest
+
+from scripts import real_auth_rehearsal as contract
+from scripts import real_auth_stack as adapter
+
+
+def approved_manifest():
+    value = json.loads(contract.MANIFEST.read_text())
+    for name, image in value['images'].items():
+        if name != 'postgres':
+            image['digest'] = 'sha256:' + hashlib.sha256(name.encode()).hexdigest()
+    value['approved_image_digests'] = {name: image['digest'] for name, image in value['images'].items()}
+    value['approved_runtime_source'] = {'commit': 'a' * 40, 'tree': 'b' * 40,
+                                       'lock_manifest_sha256': adapter.LOCK_MANIFEST_SHA}
+    value['images']['postgres']['auth_stack_compatibility'] = 'verified'
+    return value
+
+
+def test_digest_approval_and_compatibility_gates():
+    value = approved_manifest()
+    assert adapter.manifest_blockers(value) == []
+    value['images']['postgres']['auth_stack_compatibility'] = 'unverified'
+    assert adapter.manifest_blockers(value) == ['postgres:auth_stack_compatibility']
+    assert adapter.manifest_blockers(value, compatibility_probe=True) == ['postgres:compatibility_probe_approval']
+    value['compatibility_probe_approved'] = True
+    assert adapter.manifest_blockers(value, compatibility_probe=True) == []
+    value['approved_image_digests'].pop('kong')
+    assert 'kong:digest_approval' in adapter.manifest_blockers(value, compatibility_probe=True)
+
+
+@pytest.mark.parametrize('field,value,blocker', [
+    ('platform', 'linux/arm64', 'platform'),
+    ('approved_runtime_source', {}, 'source:exact_reviewed_identity'),
+    ('runtime_adapter', 'unreviewed', 'runtime_adapter:version'),
+])
+def test_fail_closed_authority(field, value, blocker):
+    manifest = approved_manifest()
+    manifest[field] = value
+    assert blocker in adapter.manifest_blockers(manifest)
+
+
+def test_pg_exact_identity_cannot_be_substituted():
+    value = approved_manifest()
+    value['images']['postgres']['local_image_id'] = 'sha256:' + '0' * 64
+    assert 'postgres:exact_identity' in adapter.manifest_blockers(value)
+
+
+def test_unresolved_execution_never_touches_tools(monkeypatch, tmp_path):
+    def forbidden(*args, **kwargs):
+        pytest.fail('unresolved runtime invoked local or external tools')
+    monkeypatch.setattr(adapter, 'verify_source', forbidden)
+    monkeypatch.setattr(adapter, 'local_images', forbidden)
+    with pytest.raises(contract.RehearsalBlocked, match='manifest:unresolved_or_unapproved'):
+        adapter.execute(json.loads(contract.MANIFEST.read_text()), tmp_path / 'not-created')
+    assert not (tmp_path / 'not-created').exists()
+
+
+class FakeDocker:
+    def __init__(self, ids):
+        self.ids = ids
+        self.networks = {}
+        self.containers = {}
+        self.commands = []
+        self.fail_create = None
+        self.ambiguous_absence = False
+
+    def __call__(self, command, **kwargs):
+        assert command[:3] == ['docker', '--host', 'unix:///var/run/docker.sock']
+        assert kwargs['env'] == adapter.clean_env()
+        args = command[3:]
+        self.commands.append(args)
+        assert args[0] not in ('pull', 'build', 'login')
+        if args[0] in ('network', 'container') and args[1] == 'inspect':
+            target = self.networks if args[0] == 'network' else self.containers
+            if args[2] not in target:
+                return SimpleNamespace(returncode=1, stdout='', stderr=(
+                    'daemon endpoint not found' if self.ambiguous_absence else 'Error: No such object: ' + args[2]))
+            return SimpleNamespace(returncode=0, stdout=json.dumps([target[args[2]]]), stderr='')
+        if args[:2] == ['network', 'create']:
+            name = args[-1]
+            self.networks[name] = {'Id': 'c' * 64, 'Internal': '--internal' in args,
+                                  'Labels': dict([args[args.index('--label') + 1].split('=', 1)]), 'Containers': {}}
+            if self.fail_create == 'network':
+                raise subprocess.TimeoutExpired(command, 20)
+        elif args[0] == 'create':
+            def option(name):
+                return args[args.index(name) + 1]
+            name, network, service = option('--name'), option('--network'), option('--network-alias')
+            env = Path(option('--env-file')).read_text().splitlines()
+            bindings = {}
+            if '--publish' in args:
+                port = option('--publish').split('::')[1]
+                bindings[port + '/tcp'] = [{'HostIp': '127.0.0.1', 'HostPort': '15432'}]
+            self.containers[name] = {'Id': hashlib.sha256(name.encode()).hexdigest(), 'Image': self.ids[service],
+                'Config': {'User': option('--user'), 'Env': env,
+                           'Labels': dict([option('--label').split('=', 1)])},
+                'HostConfig': {'NetworkMode': network, 'Privileged': False, 'ReadonlyRootfs': True,
+                    'CapDrop': ['ALL'], 'CapAdd': [], 'SecurityOpt': ['no-new-privileges'],
+                    'Memory': (768 if service == 'postgres' else 384) * 1024 * 1024,
+                    'MemorySwap': (768 if service == 'postgres' else 384) * 1024 * 1024,
+                    'NanoCpus': 1_000_000_000, 'PidsLimit': 128, 'PortBindings': bindings},
+                'Mounts': [], 'State': {'Running': False},
+                'NetworkSettings': {'Ports': bindings, 'Networks': {network: {}}}}
+            self.networks[network]['Containers'][name] = {}
+            assert '--pull=never' in args and option('--platform') == 'linux/amd64'
+            assert option('--restart') == 'no' and option('--log-driver') == 'none'
+            if self.fail_create == 'container':
+                raise subprocess.TimeoutExpired(command, 20)
+        elif args[0] == 'start':
+            self.containers[args[1]]['State']['Running'] = True
+        elif args[0] == 'rm':
+            assert args[1:3] == ['--force', '--volumes']
+            target = next(name for name, value in self.containers.items() if value['Id'] == args[-1])
+            info = self.containers.pop(target)
+            self.networks[info['HostConfig']['NetworkMode']]['Containers'].pop(target)
+        elif args[:2] == ['network', 'rm']:
+            target = next(name for name, value in self.networks.items() if value['Id'] == args[2])
+            self.networks.pop(target)
+        else:
+            pytest.fail('unexpected fake Docker operation: ' + args[0])
+        return SimpleNamespace(returncode=0, stdout='fake-local-result', stderr='')
+
+
+def fake_stack(monkeypatch):
+    ids = {name: 'sha256:' + hashlib.sha256(name.encode()).hexdigest() for name in contract.TAGS}
+    docker = FakeDocker(ids)
+    stack = adapter.OwnedStack(ids, runner=docker)
+    monkeypatch.setattr(adapter, 'port_closed', lambda port: True)
+    monkeypatch.setattr(adapter, 'deferred_signals', nullcontext)
+    return stack, docker
+
+
+def test_owned_container_limits_and_cleanup(monkeypatch):
+    stack, docker = fake_stack(monkeypatch)
+    stack.create_network()
+    assert stack.create('postgres', adapter.image_reference('postgres', approved_manifest()['images']['postgres']), {'POSTGRES_PASSWORD': 'private-synthetic'}, publish=5432) == 15432
+    env_path = stack.files[0]
+    result = stack.cleanup()
+    assert result['complete'] and not docker.containers and not docker.networks
+    assert result['resources']['containers'][0]['absent'] is True
+    assert result['resources']['network']['absent'] is True
+    assert result['resources']['ports'][0]['closed'] is True
+    assert not env_path.exists() and not stack.private.exists()
+    assert 'private-synthetic' not in json.dumps(result)
+
+
+@pytest.mark.parametrize('partial', ['network', 'container'])
+def test_partial_creation_cleanup(monkeypatch, partial):
+    stack, docker = fake_stack(monkeypatch)
+    docker.fail_create = partial
+    with pytest.raises(contract.RehearsalBlocked):
+        stack.create_network()
+        stack.create('postgres', adapter.image_reference('postgres', approved_manifest()['images']['postgres']), {})
+    assert stack.cleanup()['complete']
+    assert not docker.containers and not docker.networks
+
+
+def test_ambiguous_absence_is_not_green(monkeypatch):
+    stack, docker = fake_stack(monkeypatch)
+    stack.network_pending = True
+    docker.ambiguous_absence = True
+    assert stack.cleanup()['complete'] is False
+    assert not any(cmd[:2] == ['network', 'rm'] for cmd in docker.commands)
+
+
+def test_foreign_resource_is_preserved(monkeypatch):
+    stack, docker = fake_stack(monkeypatch)
+    stack.create_network()
+    stack.create('postgres', adapter.image_reference('postgres', approved_manifest()['images']['postgres']), {})
+    name = stack.containers[0][0]
+    docker.containers[name]['Config']['Labels'][adapter.LABEL] = 'foreign'
+    result = stack.cleanup()
+    assert result['complete'] is False and name in docker.containers
+    assert not any(cmd[0] == 'rm' for cmd in docker.commands)
+
+
+def test_partial_secret_file_cleanup(monkeypatch):
+    stack, _ = fake_stack(monkeypatch)
+    def failed_chmod(path, mode):
+        raise OSError('simulated-chmod-failure')
+    monkeypatch.setattr(Path, 'chmod', failed_chmod)
+    with pytest.raises(OSError):
+        stack.private_file('secret.env', 'synthetic-private')
+    assert stack.files[0].exists()
+    assert stack.cleanup()['complete'] and not stack.private.exists()
+
+
+def test_late_interruption_cannot_be_acceptance(monkeypatch, tmp_path):
+    class FakeOwned:
+        run_id = 'fake-offline-contract'
+        private = None
+        def __init__(self, ids):
+            pass
+        def snapshot(self):
+            return {'run_id': self.run_id}
+        def cleanup(self):
+            return {'complete': True}
+    async def fake_protocol(*args, **kwargs):
+        initial = json.loads((tmp_path / 'evidence/result.json').read_text())
+        assert initial['status'] == 'running' and initial['real_auth_accepted'] is False
+        assert initial['owned_resource_plan']['network'] == 'cf-auth-fake-offline-contract'
+        assert (tmp_path / 'evidence/owned-resources.json').exists()
+        return {'protocol_checks': ['offline-contract-only']}
+    @contextmanager
+    def interrupted_after_cleanup():
+        yield
+        raise contract.RehearsalBlocked('runtime:interrupted')
+    monkeypatch.setattr(adapter, 'verify_source', lambda manifest: {})
+    monkeypatch.setattr(adapter, 'local_images', lambda manifest: {})
+    monkeypatch.setattr(adapter, 'OwnedStack', FakeOwned)
+    monkeypatch.setattr(adapter, 'exercise_stack', fake_protocol)
+    monkeypatch.setattr(adapter, 'bounded_signals', interrupted_after_cleanup)
+    result = adapter.execute(approved_manifest(), tmp_path / 'evidence')
+    assert result['status'] == 'failed' and result['real_auth_accepted'] is False
+    assert result['cleanup']['complete'] is True
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux-only native fixture; no Windows qualification")
+def test_native_fixture_signal_and_port_cleanup(monkeypatch):
+    # Real POSIX lifecycle fixture only, not Uvicorn/API/provider execution.
+    child = adapter.NATIVE_CHILD.split("import uvicorn")[0] + "\nimport time;time.sleep(30)"
+    monkeypatch.setattr(adapter, 'NATIVE_CHILD', child)
+    stack = adapter.OwnedStack({})
+    try:
+        stack.start_native('fixture', {})
+        process, created = stack.processes[0]
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and psutil.Process(process.pid).status() != psutil.STATUS_SLEEPING:
+            time.sleep(0.01)
+    finally:
+        result = stack.cleanup()
+    assert result['complete']
+    assert process.returncode == -signal.SIGTERM
+    assert result['resources']['processes'][0]['create_time'] == created
+    assert result['resources']['processes'][0]['absent'] is True
+    assert result['resources']['ports'][0]['closed'] is True
+
+
+def test_kong_wiring_uses_only_synthetic_keys_and_internal_providers():
+    config = json.loads(adapter.kong_config('synthetic-anon', 'synthetic-service'))
+    assert {s['url'] for s in config['services']} == {'http://gotrue:9999/', 'http://postgrest:3000/'}
+    assert all(s['routes'][0]['strip_path'] is True and s['plugins'][0]['name'] == 'key-auth'
+               for s in config['services'])
+    assert {s['routes'][0]['paths'][0] for s in config['services']} == {'/auth/v1/', '/rest/v1/'}
+
+
+@pytest.mark.parametrize('error,closed', [(0, False), (errno.ECONNREFUSED, True),
+                                         (errno.EACCES, False), (errno.ETIMEDOUT, False)])
+def test_port_absence_requires_positive_refusal(monkeypatch, error, closed):
+    class Probe:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+        def settimeout(self, timeout):
+            pass
+        def connect_ex(self, target):
+            assert target == ('127.0.0.1', 54321)
+            return error
+    monkeypatch.setattr(adapter.socket, 'socket', Probe)
+    assert adapter.port_closed(54321) is closed
+
+
+@pytest.mark.parametrize('drift', ['platform', 'digest', 'id', 'volume'])
+def test_local_image_readback_rejects_drift(monkeypatch, drift):
+    manifest = approved_manifest()
+    class Inspector:
+        def __init__(self, ids):
+            pass
+        def inspect(self, kind, reference):
+            assert kind == 'image'
+            name = next(n for n, image in manifest['images'].items()
+                        if adapter.image_reference(n, image) == reference)
+            result = {'Os': 'linux', 'Architecture': 'amd64', 'RepoDigests': [reference],
+                      'Id': adapter.PG_ID if name == 'postgres' else 'sha256:' + 'f' * 64,
+                      'Config': {'Volumes': {}}}
+            if name == 'postgres':
+                if drift == 'platform':
+                    result['Architecture'] = 'arm64'
+                elif drift == 'digest':
+                    result['RepoDigests'] = []
+                elif drift == 'id':
+                    result['Id'] = 'sha256:' + '0' * 64
+                else:
+                    result['Config']['Volumes'] = {'/unapproved-persistent': {}}
+            return result
+    monkeypatch.setattr(adapter, 'OwnedStack', Inspector)
+    with pytest.raises(contract.RehearsalBlocked):
+        adapter.local_images(manifest)
+
+
+@pytest.mark.parametrize('drift', ['privilege', 'user', 'public_port', 'socket_mount'])
+def test_runtime_constraint_readback_fails_before_start_and_cleans(monkeypatch, drift):
+    stack, docker = fake_stack(monkeypatch)
+    stack.create_network()
+    original = stack.inspect
+    def inspect(kind, name, **kwargs):
+        info = original(kind, name, **kwargs)
+        if info and kind == 'container' and not info['State']['Running']:
+            if drift == 'privilege':
+                info['HostConfig']['Privileged'] = True
+            elif drift == 'user':
+                info['Config']['User'] = '0:0'
+            elif drift == 'public_port':
+                info['HostConfig']['PortBindings'] = {'5432/tcp': [{'HostIp': '0.0.0.0'}]}
+            else:
+                info['Mounts'] = [{'Type': 'bind', 'Source': '/var/run/docker.sock',
+                                   'Destination': '/var/run/docker.sock', 'RW': True}]
+        return info
+    monkeypatch.setattr(stack, 'inspect', inspect)
+    with pytest.raises(contract.RehearsalBlocked):
+        stack.create('postgres', adapter.image_reference('postgres', approved_manifest()['images']['postgres']), {})
+    assert not any(cmd[0] == 'start' for cmd in docker.commands)
+    assert stack.cleanup()['complete'] and not docker.containers
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='Live adapter source guard is Linux-only')
+def test_exact_source_commit_tree_rejects_arbitrary_descendant(monkeypatch):
+    manifest = approved_manifest()
+    def git(command, **kwargs):
+        if command[1:3] == ['status', '--porcelain']:
+            return ''
+        return ('c' * 40) + '\n'
+    monkeypatch.setattr(adapter.subprocess, 'check_output', git)
+    monkeypatch.setattr(adapter.subprocess, 'run', lambda *args, **kwargs: SimpleNamespace(returncode=0))
+    monkeypatch.chdir(adapter.ROOT)
+    with pytest.raises(contract.RehearsalBlocked, match='source:exact_reviewed_identity'):
+        adapter.verify_source(manifest)

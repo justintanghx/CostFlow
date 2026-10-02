@@ -1,66 +1,131 @@
-# Real authentication/session rehearsal: offline preparation
+# Disposable real authentication/session rehearsal
 
-Base source: `fd3e1b43c22283a01a2cd1c451cd15c25db88563`. This is a
-protocol component and blocked CLI, not a provisioned or accepted auth stack.
-No registry requests, image pulls, provider traffic or service startup occur
-when printing the plan or refusing `--run`. Contract doubles prove only harness
-assertions and failure handling, never GoTrue/Kong/PostgREST acceptance.
+Base source: `fd3e1b43c22283a01a2cd1c451cd15c25db88563`. The executable
+adapter is offline-verified source preparation. Real GoTrue/Kong/PostgREST
+execution and PG auth compatibility have **not** been accepted. Default plans
+and unresolved `--run` calls perform no image inspection, pulls or service startup.
+
+## Immutable authority and explicit execution
 
 `real-auth-images.json` records owner-observed GoTrue v2.189.0, Kong 3.9.1 and
-PostgREST v14.12. Their digests remain unresolved. The cached ordinary PostgreSQL
-15.8 image is distinct from owner-observed Supabase PG15.8.1.085. Its recorded
-150008 version does not establish GoTrue schema/migration/role compatibility;
-that remains an explicit runtime blocker. Do not silently substitute .086,
-Supavisor, a mocked auth backend, a NoopSessionChecker or SQL-seeded sessions.
+PostgREST v14.12; vendor digests remain null. Cached ordinary PostgreSQL15.8 has
+an exact digest/local image ID and observed150008 version, and is distinct from
+owner-observed SupabasePG15.8.1.085. Ordinary PG compatibility remains unverified.
+The adapter never substitutes a floating tag or .086 image and never pulls,
+builds, installs dependencies or reads account/production credentials.
+
+A coordinator-approved manifest outside Git must bind each required digest in
+`approved_image_digests` and bind the exact reviewed runtime commit/tree in
+`approved_runtime_source`; the retained lock-manifest SHA remains fixed. These
+fields are unresolved in the checked-in template to avoid self-referential
+commit pins. Readiness flags are descriptive placeholders: setting them true
+cannot grant execution. The adapter independently reads the actual clean source,
+locks/installed versions, locally cached image digests/IDs, Linux/amd64 platform,
+container/network/configuration constraints and actual service readiness.
 
 ```sh
 /workspace/CostFlow-Recovery-venv/bin/python -B scripts/real_auth_rehearsal.py
+# Blocked template: exit2, no external actions:
 /workspace/CostFlow-Recovery-venv/bin/python -B scripts/real_auth_rehearsal.py --run
-# First command is an offline plan; second exits 2 without runtime activity.
 ```
 
-The protocol uses synthetic generated `rehearsal_*@costflow.local` users and
-passwords held only in memory. Proposed Kong routes (not verified configuration):
-`/auth/v1` -> real GoTrue, `/rest/v1` -> real PostgREST, `/admin` -> shipping Admin,
-`/business` -> shipping Business API. Prefixes must be stripped appropriately.
-Each Business request carries the shipping `X-CostFlow-Client-Version: 2.4.6`
-header required by its middleware. Business API error codes are top-level;
-Admin error codes use FastAPI `detail.code`. It creates the synthetic user through GoTrue admin API, tests a bad password,
-logs in through Business API, validates the bearer through GoTrue, rejects
-missing/unknown actor sessions, then sends the shipping Admin heartbeat.
-Heartbeat must write through PostgREST; independent REST and SQL readbacks must
-agree before a protected request is accepted. Business logout must persist
-`revoked_at`; subsequent protected requests and heartbeat must reject that
-session. This proves local actor-session revocation, not global JWT revocation.
+Only after parent-directed legitimate registry recovery and separate review of
+the resolved approved manifest, use a **fresh** evidence directory outside Git:
 
-Remaining runtime work, under separate coordinated execution after legitimate
-registry recovery (conservative window: no image request before 20:00 UTC on
-2026-10-02):
+```sh
+# Unverified compatibility: explicit probe approval must also be in the manifest.
+python -B scripts/real_auth_rehearsal.py --run --compatibility-probe \
+  --manifest /absolute/approved-manifest.json --output /absolute/fresh-probe-evidence
+# After independent review of actual probe evidence, mark compatibility verified
+# in a reviewed manifest; retain exact runtime-source/digest bindings.
+python -B scripts/real_auth_rehearsal.py --run \
+  --manifest /absolute/approved-manifest.json --output /absolute/fresh-auth-evidence
+```
 
-1. Resolve/download immutable identities on the normal authorized route and
-   read back local platform, RepoDigest and image ID. Preserve cached PG/evidence.
-2. Implement and independently review the runtime adapter; manifest booleans
-   cannot authorize execution. The current CLI always blocks even if all are
-   changed to true. The protocol function is an internal component, not a safe
-   standalone live entrypoint.
-3. Provision only task-owned disposable containers/internal network, tmpfs PG,
-   ephemeral JWT/key configuration and synthetic data. Publish gateway/DB ports
-   only on 127.0.0.1; prohibit host networking, global trust, production routes,
-   public ports, persistent volumes, production credentials and paid resources.
-4. Verify actual PG150008 and GoTrue schema migrations/roles/extensions, shipping
-   cloud_sessions schema/permissions, service_role REST access, database-backed
-   API session/security stores, active session enforcement, and same database
-   identity across provider/REST/Admin/API/SQL readback. Record exact source tree,
-   lock hashes, native dependency versions and owned service identities.
-5. Verify real service health, Kong route/prefix/key-auth behavior (including
-   missing/wrong API-key rejection) and least privilege; disable proxy inheritance
-   for loopback probes. Bind the independent SQL callback to this verified PG,
-   never an arbitrary supplied DSN. Sanitize failures; no response bodies/tokens.
-6. Execute the protocol with existing locked dependencies; write sanitized
-   evidence outside the repo. Prove scoped cleanup on success, startup failure,
-   interruption and signal, preserving unrelated containers and cached images.
+No registry requests are authorized by this adapter or these examples. The
+conservative20:00UTC window on2026-10-02 is an earliest coordinated retry point,
+not permission to retry automatically or bypass account/route/quota limits.
 
-No workflow files are changed here. Publishing this non-main development branch
-matches none of the checked repository push filters; no PR/dispatch is created.
-External webhook behavior remains outside that repository trigger inspection.
-Coordinate with the integration writer before merging Windows workflow changes.
+## Actual bounded wiring
+
+Four cached digest-bound containers share a uniquely labelled Docker **internal**
+network: ordinary PG, GoTrue, PostgREST and Kong. Only PG and Kong publish random
+host ports, explicitly on127.0.0.1. Provider images must have no unexpected declared
+volumes. Containers run nonroot, read-only, with all capabilities dropped,
+no-new-privileges, no restart, disabled Docker logs,128 PIDs, one CPU,384MiB memory
+(PG768MiB), equal swap ceiling and256 file descriptors. PGdata is512MiB tmpfs;
+Kong scratch/private generated config and temporary files are ephemeral. No host
+Docker socket mounts, privilege, persistent volumes or public ports are used.
+The host Docker CLI uses its existing local socket; it is not exposed to containers.
+
+Business API and Admin run as owned native Uvicorn processes using the existing
+locked Python3.13.7 environment. They inherit pre-bound127.0.0.1 sockets, single
+workers,1GiB address-space/120CPU-second/256FD limits and one-core affinity. Their
+environment is built from a small allowlist, not inherited production/proxy/DSN
+settings. Business API uses the real SupabaseAuthBackend, database-backed session
+and account-security stores, with active-session enforcement enabled.
+
+Kong routes `/auth/v1/` to GoTrue and `/rest/v1/` to PostgREST, stripping prefixes
+and requiring generated API keys. Missing/wrong-key rejection is checked. Shipping
+Business/Admin use this gateway for provider and REST calls. Protocol probes use
+separate loopback Business/Admin clients; their own routes are **not** proxied
+through Kong. This bounded architecture does not qualify a production gateway,
+TLS edge, Supavisor, Windows desktop, worker/performance or the full cloud chain.
+
+Database initialization reuses `seed_database`/`baseline_declarations` from the
+retained synthetic migration helper:060 fixture and retained baseline declarations,
+then all numbered migrations through086. This is fresh synthetic initialization,
+not rerunning the086 rollback/restore qualification or performance rehearsal.
+The abbreviated fixture `cloud_sessions` table and its seeded rows are replaced
+in this owned DB with `admin_service/schema.sql` and032 runtime ACLs **before**
+provider users exist. The replacement is empty, UUID-based shipping session DDL.
+GoTrue runs its own auth-schema migrations as the non-superuser schema owner.
+PostgREST authenticator has NOINHERIT and only anon/authenticated/service_role
+membership. An explicit **synthetic-only** session RLS policy permits the service
+role without BYPASSRLS; it does not claim to reproduce production permissions.
+
+Ephemeral passwords and HS256 JWT secret/anon/service keys are generated per run;
+no caller-supplied DSNs/accounts are accepted. Private files are mode0600, except
+read-only Kong config0444 inside a mode0700 task directory. No SMTP, external
+OAuth, production data, global trust/policy/settings changes or purchases occur.
+Vendor configuration references (synthetic choices, not production equivalence):
+[GoTrue v2.189.0 README](https://github.com/supabase/auth/blob/v2.189.0/README.md),
+[PostgREST14 configuration](https://docs.postgrest.org/en/v14/references/configuration.html),
+[official Supabase Kong configuration](https://github.com/supabase/supabase/blob/master/docker/volumes/api/kong.yml).
+
+## Protocol and evidence
+
+The protocol creates a generated `rehearsal_*@costflow.local` user through real
+GoTrue admin API, rejects a bad password, logs in via shipping Business API,
+validates its bearer through GoTrue, and rejects invalid tokens and missing/unknown
+actor sessions. Shipping Admin heartbeat must create the session through actual
+PostgREST; REST and independent read-only SQL must agree before `/auth/me` passes.
+Business logout must persist `revoked_at`; the next protected request returns401
+`session_revoked`, and heartbeat returns403. Every Business request carries the
+shipping2.4.6 client-version header. Business error codes are top-level; Admin
+uses `detail.code`. This proves local actor-session revocation, not global JWT
+revocation. The compatibility-only probe does not create users or run this flow.
+
+Each run has a300-second deadline and managed SIGINT/SIGTERM handling. Resources
+are recorded before creation can fail; cleanup verifies exact ownership before
+removing containers/network, terminates only verified native processes, removes
+only literal generated private files and checks PID/container/network absence
+and known loopback port closure. Cleanup continues after individual failures;
+any interruption/cleanup failure stays red, never accepted. Docker outages,
+SIGKILL or executor loss can prevent cleanup; retained run ID/resource evidence
+supports later narrowly scoped recovery, never global prune/deletion.
+
+An initial `result.json` and an atomic `owned-resources.json` journal are saved
+before service mutation; the journal updates resource handles at registration.
+The final `result.json` outside Git records exact source/images, sanitized fixed failure
+codes and cleanup identities/absence checks. No tokens, response bodies, DB
+passwords or provider logs are emitted. The probe must pass before independent
+compatibility review; full protocol success plus verified cleanup is only bounded
+synthetic auth/session evidence, not production/full-chain acceptance.
+
+Offline contracts use explicit Docker/HTTP/SQL doubles. One Linux-native fixture
+proves process/signal/socket lifecycle without starting API/providers; it is not
+Windows coverage. All provider configuration remains unexecuted until authorized
+images and compatibility are resolved. No workflow files are changed here.
+Publishing this ordinary development/integration branch matches none of the
+checked repository push filters; no PR/dispatch or Windows activation push occurs.

@@ -4,9 +4,18 @@
   "owner_inventory_date": "2026-10-02",
   "platform": "linux/amd64",
   "images": {
-    "gotrue": {"tag": "supabase/gotrue:v2.189.0", "digest": null},
-    "kong": {"tag": "kong/kong:3.9.1", "digest": null},
-    "postgrest": {"tag": "postgrest/postgrest:v14.12", "digest": null},
+    "gotrue": {
+      "tag": "supabase/gotrue:v2.189.0",
+      "digest": null
+    },
+    "kong": {
+      "tag": "kong/kong:3.9.1",
+      "digest": null
+    },
+    "postgrest": {
+      "tag": "postgrest/postgrest:v14.12",
+      "digest": null
+    },
     "postgres": {
       "tag": "postgres:15.8",
       "digest": "sha256:2c0d947901cfeaee8121e4f2f60fc55a4d1d6835708a21c9c70fec8eaf3f3dcb",
@@ -17,7 +26,7 @@
       "owner_observed_production_tag": "supabase/postgres:15.8.1.085"
     }
   },
-  "runtime_adapter": "not_qualified",
+  "runtime_adapter": "disposable_v1",
   "readiness": {
     "immutable_image_readback": false,
     "postgres_auth_stack_compatibility": false,
@@ -29,5 +38,12 @@
     "gateway_routes_and_api_keys": false,
     "scoped_cleanup_on_failure_and_signal": false
   },
-  "real_auth_accepted": false
+  "real_auth_accepted": false,
+  "approved_image_digests": {},
+  "compatibility_probe_approved": false,
+  "approved_runtime_source": {
+    "commit": null,
+    "tree": null,
+    "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+  }
 }

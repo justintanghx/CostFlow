@@ -1,0 +1,665 @@
+"""Explicit, cached-image-only disposable real-provider rehearsal adapter.
+
+No pulls, builds, installation, external DSNs or production configuration.
+Live execution requires an approved manifest and independently verified local
+images. Unresolved PG compatibility permits ONLY an explicitly approved probe.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import errno
+import hashlib
+import hmac
+import importlib.metadata
+import json
+import os
+import re
+import secrets
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.parse import quote
+from uuid import uuid4
+
+import httpx
+import psutil
+from packaging.requirements import Requirement
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from scripts import real_auth_rehearsal as contract  # noqa: E402
+
+PG_DIGEST = "sha256:2c0d947901cfeaee8121e4f2f60fc55a4d1d6835708a21c9c70fec8eaf3f3dcb"
+PG_ID = "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+LOCK_MANIFEST_SHA = "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+LABEL = "com.costflow.auth-rehearsal"
+MAX_SECONDS = 300
+ROUTING = ("PGSERVICE", "PGSERVICEFILE", "PGHOSTADDR", "PGOPTIONS")
+
+
+def require(condition, stage):
+    if not condition:
+        raise contract.RehearsalBlocked(stage)
+
+
+def manifest_blockers(value, *, compatibility_probe=False):
+    result = [item for item in contract.blockers(value)
+              if not item.startswith("readiness:")
+              and item not in {"runtime_adapter:independent_readback_not_implemented",
+                               "postgres:auth_stack_compatibility"}]
+    source = value.get("approved_runtime_source", {})
+    if (not isinstance(source, dict) or not all(re.fullmatch(r"[0-9a-f]{40}", str(source.get(key, "")))
+            for key in ("commit", "tree")) or source.get("lock_manifest_sha256") != LOCK_MANIFEST_SHA):
+        result.append("source:exact_reviewed_identity")
+    images = value.get("images", {})
+    approved = value.get("approved_image_digests", {})
+    if value.get("runtime_adapter") != "disposable_v1":
+        result.append("runtime_adapter:version")
+    for name in contract.TAGS:
+        image = images.get(name, {}) if isinstance(images, dict) else {}
+        if (not isinstance(approved, dict) or not isinstance(image, dict)
+                or not image.get("digest") or approved.get(name) != image.get("digest")):
+            result.append(f"{name}:digest_approval")
+    pg = images.get("postgres", {}) if isinstance(images, dict) else {}
+    if not isinstance(pg, dict) or (pg.get("digest"), pg.get("local_image_id"),
+                                  pg.get("observed_server_version_num")) != (PG_DIGEST, PG_ID, 150008):
+        result.append("postgres:exact_identity")
+    if compatibility_probe:
+        if value.get("compatibility_probe_approved") is not True:
+            result.append("postgres:compatibility_probe_approval")
+    elif not isinstance(pg, dict) or pg.get("auth_stack_compatibility") != "verified":
+        result.append("postgres:auth_stack_compatibility")
+    return result
+
+
+def image_reference(name, image):
+    repository = ("registry-1.docker.io/library/postgres" if name == "postgres"
+                  else contract.TAGS[name].rsplit(":", 1)[0])
+    return repository + "@" + image["digest"]
+
+
+def clean_env():
+    return {"PATH": os.defpath, "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
+
+
+def jwt(secret, role):
+    def encode(value):
+        return base64.urlsafe_b64encode(json.dumps(value, separators=(",", ":")).encode()).rstrip(b"=")
+    now = int(time.time())
+    payload = encode({"alg": "HS256", "typ": "JWT"}) + b"." + encode(
+        {"role": role, "aud": "authenticated", "iss": "supabase", "iat": now, "exp": now + 900})
+    signature = base64.urlsafe_b64encode(hmac.new(secret.encode(), payload, hashlib.sha256).digest()).rstrip(b"=")
+    return (payload + b"." + signature).decode()
+
+
+@contextmanager
+def deferred_signals():
+    watched = {signal.SIGINT, signal.SIGTERM, signal.SIGALRM}
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, watched)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+@contextmanager
+def bounded_signals():
+    def interrupted(signum, frame):
+        raise contract.RehearsalBlocked("runtime:timeout" if signum == signal.SIGALRM else "runtime:interrupted")
+    watched = (signal.SIGINT, signal.SIGTERM, signal.SIGALRM)
+    old = {sig: signal.signal(sig, interrupted) for sig in watched}
+    old_timer = signal.getitimer(signal.ITIMER_REAL)
+    signal.setitimer(signal.ITIMER_REAL, MAX_SECONDS)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, *old_timer)
+        for sig, handler in old.items():
+            signal.signal(sig, handler)
+
+
+class OwnedStack:
+    def __init__(self, image_ids, *, runner=subprocess.run):
+        self.run_id = uuid4().hex
+        self.network = "cf-auth-" + self.run_id
+        self.network_pending = False
+        self.containers = []
+        self.processes = []
+        self.process_ports = {}
+        self.ports = []
+        self.files = []
+        self.sockets = []
+        self.private = None
+        self.image_ids = image_ids
+        self.runner = runner
+        self.on_change = lambda: None
+        self.stage = "preparing"
+
+    def docker(self, *args, absent_ok=False):
+        try:
+            result = self.runner(["docker", "--host", "unix:///var/run/docker.sock", *args],
+                                 capture_output=True, text=True, timeout=20, env=clean_env())
+        except (OSError, subprocess.SubprocessError):
+            raise contract.RehearsalBlocked("docker:command_failed") from None
+        if result.returncode:
+            expected_absence = {
+                "Error: No such object: " + args[-1],
+                "Error: No such container: " + args[-1],
+                "Error response from daemon: No such container: " + args[-1],
+                "Error response from daemon: network " + args[-1] + " not found",
+            }
+            if absent_ok and args[1:2] == ("inspect",) and result.stderr.strip() in expected_absence:
+                return None
+            raise contract.RehearsalBlocked("docker:command_rejected")
+        return result.stdout
+
+    def inspect(self, kind, name, *, absent_ok=False):
+        value = self.docker(kind, "inspect", name, absent_ok=absent_ok)
+        if value is None:
+            return None
+        try:
+            rows = json.loads(value)
+            require(isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict),
+                    "docker:invalid_inspection")
+            return rows[0]
+        except (ValueError, TypeError):
+            raise contract.RehearsalBlocked("docker:invalid_inspection") from None
+
+    def set_stage(self, stage):
+        require(re.fullmatch(r"[a-z_]+", stage) is not None, "runtime:invalid_stage")
+        self.stage = stage
+        self.on_change()
+
+    def create_network(self):
+        require(self.inspect("network", self.network, absent_ok=True) is None, "network:name_collision")
+        self.network_pending = True  # Before daemon mutation, including failed/partial creation.
+        self.on_change()
+        self.docker("network", "create", "--internal", "--label", LABEL + "=" + self.run_id, self.network)
+        info = self.inspect("network", self.network)
+        require(info.get("Internal") is True and info.get("Labels", {}).get(LABEL) == self.run_id,
+                "network:ownership_or_isolation")
+
+    def private_file(self, name, content, mode=0o600):
+        if self.private is None:
+            self.private = Path(tempfile.mkdtemp(prefix="costflow-auth-" + self.run_id + "-"))
+        path = self.private / name
+        self.files.append(path)  # Track before write/chmod can fail.
+        self.on_change()
+        with path.open("x") as stream:
+            stream.write(content)
+        path.chmod(mode)
+        return path
+
+    def create(self, service, image, env, *, publish=None, mounts=(), command=()):
+        require(service in contract.TAGS, "container:unknown_service")
+        repository = "registry-1.docker.io/library/postgres" if service == "postgres" else contract.TAGS[service].rsplit(":", 1)[0]
+        require(re.fullmatch(re.escape(repository) + r"@sha256:[0-9a-f]{64}", image) is not None,
+                "container:immutable_reference_required")
+        name = self.network + "-" + service
+        require(self.inspect("container", name, absent_ok=True) is None, "container:name_collision")
+        self.containers.append((name, self.image_ids[service]))
+        self.on_change()
+        env_file = self.private_file(service + ".env", "".join(f"{key}={value}\n" for key, value in env.items()))
+        uid = "999:999" if service == "postgres" else "1000:1000"
+        memory = "768m" if service == "postgres" else "384m"
+        args = ["create", "--pull=never", "--platform", "linux/amd64", "--name", name,
+                "--label", LABEL + "=" + self.run_id, "--network", self.network,
+                "--network-alias", service, "--env-file", str(env_file), "--user", uid,
+                "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                "--memory", memory, "--memory-swap", memory, "--cpus", "1", "--pids-limit", "128",
+                "--ulimit", "nofile=256:256", "--restart", "no", "--log-driver", "none",
+                "--tmpfs", "/tmp:rw,noexec,nosuid,size=32m,uid=1000,gid=1000"]
+        if service == "postgres":
+            args.extend(["--tmpfs", "/var/lib/postgresql/data:rw,nosuid,size=512m,uid=999,gid=999",
+                         "--tmpfs", "/var/run/postgresql:rw,nosuid,size=8m,uid=999,gid=999"])
+        if service == "kong":
+            args.extend(["--tmpfs", "/usr/local/kong:rw,nosuid,size=64m,uid=1000,gid=1000"])
+        if publish:
+            args.extend(["--publish", "127.0.0.1::" + str(publish)])
+        for path, target in mounts:
+            require(self.private is not None and path.parent == self.private and path in self.files,
+                    "container:unowned_mount")
+            args.extend(["--mount", f"type=bind,src={path},dst={target},readonly"])
+        args.extend([image, *command])
+        self.docker(*args)
+        info = self.inspect("container", name)
+        self.require_container(info, service)
+        actual_env = dict(item.split("=", 1) for item in info.get("Config", {}).get("Env", []) if "=" in item)
+        require(all(actual_env.get(key) == value for key, value in env.items()), service + ":configuration_readback")
+        self.docker("start", name)
+        info = self.inspect("container", name)
+        require(info.get("State", {}).get("Running") is True, service + ":not_running")
+        if publish:
+            bindings = info.get("NetworkSettings", {}).get("Ports", {}).get(str(publish) + "/tcp")
+            require(isinstance(bindings, list) and len(bindings) == 1
+                    and bindings[0].get("HostIp") == "127.0.0.1"
+                    and str(bindings[0].get("HostPort", "")).isdigit(), service + ":port_binding")
+            port = int(bindings[0]["HostPort"])
+            self.ports.append((service, port))
+            self.on_change()
+            return port
+        return None
+
+    def require_container(self, info, service):
+        host = info.get("HostConfig", {})
+        require(info.get("Image") == self.image_ids[service]
+                and info.get("Config", {}).get("Labels", {}).get(LABEL) == self.run_id
+                and info.get("Config", {}).get("User") == ("999:999" if service == "postgres" else "1000:1000")
+                and host.get("NetworkMode") == self.network and not host.get("Privileged")
+                and host.get("ReadonlyRootfs") is True and "ALL" in host.get("CapDrop", [])
+                and not host.get("CapAdd") and "no-new-privileges" in host.get("SecurityOpt", [])
+                and 0 < host.get("Memory", 0) <= 768 * 1024 * 1024
+                and host.get("MemorySwap") == host.get("Memory")
+                and 0 < host.get("NanoCpus", 0) <= 1_000_000_000
+                and 0 < host.get("PidsLimit", 0) <= 128, service + ":runtime_constraints")
+        require(not any(m.get("Type") == "volume" for m in info.get("Mounts", [])),
+                service + ":persistent_volume")
+        for mount in info.get("Mounts", []):
+            if mount.get("Type") == "bind":
+                require(service == "kong" and Path(mount.get("Source", "")) in self.files
+                        and mount.get("Destination") == "/etc/kong/rehearsal.json"
+                        and mount.get("RW") is False, service + ":unexpected_mount")
+        require(set(info.get("NetworkSettings", {}).get("Networks", {})) == {self.network},
+                service + ":network_attachment")
+        for bindings in (host.get("PortBindings") or {}).values():
+            require(all(row.get("HostIp") == "127.0.0.1" for row in bindings), service + ":public_port")
+
+    def start_native(self, service, env):
+        sock = socket.socket()
+        self.sockets.append(sock)
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(16)
+        self.ports.append((service, sock.getsockname()[1]))
+        env = {**clean_env(), **env, "COSTFLOW_AUTH_RUN_ID": self.run_id,
+               "COSTFLOW_AUTH_SOURCE": str(ROOT), "COSTFLOW_AUTH_FD": str(sock.fileno()),
+               "COSTFLOW_AUTH_SERVICE": service}
+        with deferred_signals():
+            process = subprocess.Popen([sys.executable, "-B", "-c", NATIVE_CHILD], env=env,
+                                       cwd=ROOT, pass_fds=(sock.fileno(),), start_new_session=True,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.processes.append((process, None))
+            self.process_ports[process.pid] = sock.getsockname()[1]
+            created = psutil.Process(process.pid).create_time()
+            self.processes[-1] = (process, created)
+            self.on_change()
+        return sock.getsockname()[1]
+
+    def snapshot(self):
+        return {"run_id": self.run_id, "stage": self.stage, "network": self.network,
+                "network_creation_attempted": self.network_pending,
+                "containers": [{"name": name, "image_id": image} for name, image in self.containers],
+                "processes": [{"pid": proc.pid, "create_time": created,
+                               "port": self.process_ports.get(proc.pid)} for proc, created in self.processes],
+                "ports": [{"service": service, "port": port} for service, port in self.ports],
+                "owned_private_directory": None if self.private is None else str(self.private),
+                "owned_private_files": [str(path) for path in self.files]}
+
+    def cleanup(self):
+        errors = []
+        resources = {"processes": [], "containers": [], "network": None, "ports": []}
+        with deferred_signals():
+            for process, created in reversed(self.processes):
+                try:
+                    if process.poll() is None:
+                        identity = psutil.Process(process.pid)
+                        require((created is None or identity.create_time() == created)
+                                and identity.environ().get("COSTFLOW_AUTH_RUN_ID") == self.run_id
+                                and identity.cmdline() == process.args,
+                                "cleanup:process_ownership")
+                        process.terminate()
+                        try:
+                            process.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            require((created is None or identity.create_time() == created)
+                                    and identity.environ().get("COSTFLOW_AUTH_RUN_ID") == self.run_id
+                                    and identity.cmdline() == process.args, "cleanup:process_identity")
+                            process.kill()
+                            process.wait(timeout=5)
+                    require(not psutil.pid_exists(process.pid), "cleanup:process_remains")
+                except Exception:
+                    errors.append("process_cleanup_failed")
+                resources["processes"].append({"pid": process.pid, "create_time": created,
+                    "port": self.process_ports.get(process.pid), "absent": not psutil.pid_exists(process.pid)})
+            for sock in self.sockets:
+                sock.close()
+            for name, image_id in reversed(self.containers):
+                record = {"name": name, "image_id": image_id, "absent": False}
+                resources["containers"].append(record)
+                try:
+                    info = self.inspect("container", name, absent_ok=True)
+                    if info is not None:
+                        record["id"] = info.get("Id")
+                        for rows in (info.get("NetworkSettings", {}).get("Ports") or {}).values():
+                            for row in rows or []:
+                                if row.get("HostIp") == "127.0.0.1" and str(row.get("HostPort", "")).isdigit():
+                                    self.ports.append((name, int(row["HostPort"])))
+                        require(info.get("Image") == image_id
+                                and info.get("Config", {}).get("Labels", {}).get(LABEL) == self.run_id,
+                                "cleanup:container_ownership")
+                        require(re.fullmatch(r"[0-9a-f]{64}", info.get("Id", "")) is not None,
+                                "cleanup:container_id")
+                        self.docker("rm", "--force", "--volumes", info["Id"])
+                    require(self.inspect("container", name, absent_ok=True) is None,
+                            "cleanup:container_remains")
+                    record["absent"] = True
+                except Exception:
+                    errors.append("container_cleanup_failed")
+            if self.network_pending:
+                resources["network"] = {"name": self.network, "absent": False}
+                try:
+                    info = self.inspect("network", self.network, absent_ok=True)
+                    if info is not None:
+                        resources["network"]["id"] = info.get("Id")
+                        require(info.get("Labels", {}).get(LABEL) == self.run_id and info.get("Internal") is True
+                                and not info.get("Containers"), "cleanup:network_ownership")
+                        require(re.fullmatch(r"[0-9a-f]{64}", info.get("Id", "")) is not None,
+                                "cleanup:network_id")
+                        self.docker("network", "rm", info["Id"])
+                    require(self.inspect("network", self.network, absent_ok=True) is None,
+                            "cleanup:network_remains")
+                    resources["network"]["absent"] = True
+                except Exception:
+                    errors.append("network_cleanup_failed")
+            # Exact task-generated private files only, never a recursive delete.
+            for path in reversed(self.files):
+                try:
+                    path.unlink()
+                except OSError:
+                    errors.append("configuration_cleanup_failed")
+            if self.private is not None:
+                try:
+                    self.private.rmdir()
+                except OSError:
+                    errors.append("configuration_directory_cleanup_failed")
+            for service, port in sorted(set(self.ports)):
+                closed = port_closed(port)
+                resources["ports"].append({"service": service, "host": "127.0.0.1", "port": port,
+                                            "closed": closed})
+                if not closed:
+                    errors.append("loopback_port_remains")
+        return {"complete": not errors, "errors": errors, "resources": resources}
+
+
+def port_closed(port):
+    try:
+        with socket.socket() as probe:
+            probe.settimeout(0.5)
+            return probe.connect_ex(("127.0.0.1", port)) == errno.ECONNREFUSED
+    except OSError:
+        return False
+
+
+NATIVE_CHILD = '''
+import os,resource,signal,socket,sys
+signal.pthread_sigmask(signal.SIG_SETMASK, set())
+resource.setrlimit(resource.RLIMIT_CPU,(120,120))
+resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3))
+resource.setrlimit(resource.RLIMIT_NOFILE,(256,256))
+os.sched_setaffinity(0,{min(os.sched_getaffinity(0))})
+sys.path.insert(0,os.environ['COSTFLOW_AUTH_SOURCE'])
+import uvicorn
+if os.environ['COSTFLOW_AUTH_SERVICE']=='business':
+    from business_api.app import create_app
+    from business_api.auth import SupabaseAuthBackend
+    from business_api.sessions import PostgresSessionChecker
+    from business_api.account_security import PostgresAccountSecurityStore
+    app=create_app()
+    assert isinstance(app.state.auth_backend,SupabaseAuthBackend)
+    assert isinstance(app.state.session_checker,PostgresSessionChecker)
+    assert app.state.session_checker.enabled
+    assert isinstance(app.state.account_security,PostgresAccountSecurityStore)
+else:
+    from admin_service.app import app
+server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',workers=1,limit_concurrency=8,
+    timeout_keep_alive=1,timeout_graceful_shutdown=3,access_log=False,log_level='critical'))
+server.run(sockets=[socket.socket(fileno=int(os.environ['COSTFLOW_AUTH_FD']))])
+'''
+
+
+def verify_source(manifest):
+    require(sys.platform == "linux" and sys.version_info[:3] == (3, 13, 7), "source:python_platform")
+    require(not any(os.environ.get(name) for name in ROUTING), "source:alternate_libpq_routing")
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+    require(Path.cwd() == ROOT and not git("status", "--porcelain"), "source:cwd_or_dirty")
+    subprocess.run(["git", "merge-base", "--is-ancestor", contract.BASE, "HEAD"], cwd=ROOT,
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    require((git("rev-parse", "HEAD"), git("rev-parse", "HEAD^{tree}")) ==
+            (manifest["approved_runtime_source"]["commit"], manifest["approved_runtime_source"]["tree"]),
+            "source:exact_reviewed_identity")
+    lock_bytes = (ROOT / "requirements/cloud-locks.json").read_bytes()
+    require(hashlib.sha256(lock_bytes).hexdigest() == LOCK_MANIFEST_SHA, "source:approved_lock_manifest")
+    locks = json.loads(lock_bytes)
+    for name, digest in locks["sha256"].items():
+        require(hashlib.sha256((ROOT / name).read_bytes()).hexdigest() == digest, "source:lock_drift")
+    for name in ("cloud-build.lock", "cloud-dev.lock"):
+        for line in (ROOT / "requirements" / name).read_text().splitlines():
+            if not line or line[0].isspace() or line.startswith("#"):
+                continue
+            req = Requirement(line.removesuffix("\\").strip())
+            if req.marker is None or req.marker.evaluate():
+                require(req.specifier.contains(importlib.metadata.version(req.name)), "source:dependency_drift")
+    return {"head": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}"),
+            "python": sys.executable, "python_version": "3.13.7",
+            "lock_manifest_sha256": hashlib.sha256((ROOT / "requirements/cloud-locks.json").read_bytes()).hexdigest()}
+
+
+def local_images(manifest):
+    inspector = OwnedStack({})
+    result = {}
+    for name, image in manifest["images"].items():
+        reference = image_reference(name, image)
+        info = inspector.inspect("image", reference)
+        require(info.get("Os") == "linux" and info.get("Architecture") == "amd64"
+                and reference in info.get("RepoDigests", [])
+                and re.fullmatch(r"sha256:[0-9a-f]{64}", info.get("Id", "")), name + ":image_identity")
+        allowed_volumes = {"/tmp"}
+        if name == "postgres":
+            require(info["Id"] == PG_ID, "postgres:image_id")
+            allowed_volumes |= {"/var/lib/postgresql/data", "/var/run/postgresql"}
+        if name == "kong":
+            allowed_volumes.add("/usr/local/kong")
+        require(set(info.get("Config", {}).get("Volumes") or {}) <= allowed_volumes,
+                name + ":unexpected_declared_volume")
+        result[name] = info["Id"]
+    return result
+
+
+def kong_config(anon, service):
+    # JSON is valid YAML and avoids interpolation/quoting ambiguity for generated keys.
+    return json.dumps({"_format_version": "3.0", "_transform": True,
+        "consumers": [{"username": "synthetic-anon", "keyauth_credentials": [{"key": anon}]},
+                      {"username": "synthetic-service", "keyauth_credentials": [{"key": service}]}],
+        "services": [{"name": name, "url": url, "routes": [{"name": name, "paths": [path],
+                       "strip_path": True}], "plugins": [{"name": "key-auth", "config": {
+                       "key_names": ["apikey"], "hide_credentials": False}}]}
+                     for name, url, path in [("auth", "http://gotrue:9999/", "/auth/v1/"),
+                                             ("rest", "http://postgrest:3000/", "/rest/v1/")]]})
+
+
+def dsn(port, role, password):
+    return f"postgresql://{role}:{quote(password, safe='')}@127.0.0.1:{port}/costflow_shadow?connect_timeout=5"
+
+
+def database_seed(port, passwords):
+    import psycopg
+    from psycopg import sql
+    admin = dsn(port, "postgres", passwords["postgres"])
+    with psycopg.connect(admin) as connection:
+        require(connection.execute("select current_database(),current_user,current_setting('server_version_num')").fetchone()
+                == ("costflow_shadow", "postgres", "150008"), "postgres:server_identity")
+        require(connection.execute("select count(*) from pg_tables where schemaname='public'").fetchone()[0] == 0,
+                "postgres:not_empty")
+        for role in ("costflow_business", "supabase_auth_admin", "authenticator"):
+            connection.execute(sql.SQL("create role {} login nosuperuser nocreatedb nocreaterole noreplication nobypassrls password {}").format(
+                sql.Identifier(role), sql.Literal(passwords[role])))
+        connection.execute("alter role authenticator noinherit")
+        for role in ("anon", "authenticated", "service_role"):
+            connection.execute(sql.SQL("create role {} nologin nosuperuser nobypassrls").format(sql.Identifier(role)))
+        connection.execute("create schema auth authorization supabase_auth_admin")
+        connection.execute("alter role supabase_auth_admin set search_path=auth,public")
+        connection.execute("create extension pgcrypto")
+    env = {**clean_env(), "COSTFLOW_TEST_POSTGRES_DSN": dsn(port, "costflow_business", passwords["costflow_business"]),
+           "COSTFLOW_TEST_POSTGRES_ADMIN_DSN": admin}
+    # Existing synthetic baseline +060 fixture, then all numbered migrations
+    # through086. Initialization only; no migration/rollback/performance gate.
+    seed_child = "import os,resource;resource.setrlimit(resource.RLIMIT_CPU,(90,90));resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3));from scripts.phase9_synthetic_migration_rehearsal import seed_database,baseline_declarations;seed_database(os.environ['COSTFLOW_TEST_POSTGRES_ADMIN_DSN'],os.environ['COSTFLOW_TEST_POSTGRES_DSN'],baseline_declarations())"
+    completed = subprocess.run([sys.executable, "-B", "-c", seed_child], cwd=ROOT, env=env,
+                               capture_output=True, timeout=120)
+    require(completed.returncode == 0, "postgres:retained_seed_failed")
+    with psycopg.connect(admin) as connection:
+        # Replace only this owned DB's abbreviated seeded session table, before
+        # provider/users exist; use canonical shipping schema and runtime ACLs.
+        connection.execute("drop table public.cloud_sessions")
+        connection.execute((ROOT / "admin_service/schema.sql").read_text())
+        connection.execute((ROOT / "business_api/sql/032_runtime_role_acl_closure.sql").read_text())
+        connection.execute("grant anon,authenticated,service_role to authenticator")
+        connection.execute("grant usage on schema public to authenticator,anon,authenticated")
+        connection.execute("create policy rehearsal_service_sessions on public.cloud_sessions for all to service_role using (true) with check (true)")
+        require(connection.execute("select count(*) from cloud_sessions").fetchone()[0] == 0, "postgres:session_seed_present")
+    return admin
+
+
+async def wait_http(client, path, *, headers=None):
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        try:
+            response = await client.get(path, headers=headers, follow_redirects=False)
+            if response.status_code == 200:
+                return response
+        except httpx.HTTPError:
+            pass
+        await asyncio.sleep(0.25)
+    raise contract.RehearsalBlocked("readiness:http_timeout")
+
+
+async def exercise_stack(stack, manifest, *, compatibility_probe):
+    import psycopg
+    passwords = {role: secrets.token_hex(24) for role in
+                 ("postgres", "costflow_business", "supabase_auth_admin", "authenticator")}
+    secret = secrets.token_hex(32)
+    anon, service = jwt(secret, "anon"), jwt(secret, "service_role")
+    refs = {name: image_reference(name, image) for name, image in manifest["images"].items()}
+    stack.set_stage("postgres_starting")
+    stack.create_network()
+    port = stack.create("postgres", refs["postgres"], {"POSTGRES_USER": "postgres",
+                        "POSTGRES_PASSWORD": passwords["postgres"], "POSTGRES_DB": "costflow_shadow",
+                        "POSTGRES_HOST_AUTH_METHOD": "scram-sha-256"}, publish=5432)
+    for _ in range(80):
+        try:
+            with psycopg.connect(dsn(port, "postgres", passwords["postgres"])):
+                break
+        except psycopg.OperationalError:
+            await asyncio.sleep(0.25)
+    else:
+        raise contract.RehearsalBlocked("postgres:ready_timeout")
+    stack.set_stage("synthetic_database_initialization")
+    admin_dsn = database_seed(port, passwords)
+    stack.set_stage("provider_starting")
+    config = stack.private_file("kong.json", kong_config(anon, service), 0o444)
+    gateway_port = stack.create("kong", refs["kong"], {"KONG_DATABASE": "off",
+        "KONG_DECLARATIVE_CONFIG": "/etc/kong/rehearsal.json", "KONG_PLUGINS": "key-auth",
+        "KONG_PROXY_LISTEN": "0.0.0.0:8000", "KONG_ADMIN_LISTEN": "off",
+        "KONG_NGINX_WORKER_PROCESSES": "1", "KONG_PROXY_ACCESS_LOG": "/dev/null",
+        "KONG_PROXY_ERROR_LOG": "/dev/null"}, publish=8000, mounts=[(config, "/etc/kong/rehearsal.json")])
+    gateway = f"http://127.0.0.1:{gateway_port}"
+    stack.create("gotrue", refs["gotrue"], {"GOTRUE_API_HOST": "0.0.0.0", "GOTRUE_API_PORT": "9999",
+        "API_EXTERNAL_URL": gateway + "/auth/v1", "GOTRUE_SITE_URL": gateway,
+        "GOTRUE_DB_DRIVER": "postgres", "GOTRUE_DB_NAMESPACE": "auth",
+        "GOTRUE_DB_DATABASE_URL": f"postgres://supabase_auth_admin:{passwords['supabase_auth_admin']}@postgres:5432/costflow_shadow",
+        "GOTRUE_JWT_SECRET": secret, "GOTRUE_JWT_ADMIN_ROLES": "service_role",
+        "GOTRUE_JWT_AUD": "authenticated", "GOTRUE_JWT_DEFAULT_GROUP_NAME": "authenticated",
+        "GOTRUE_JWT_EXP": "900", "GOTRUE_DISABLE_SIGNUP": "true",
+        "GOTRUE_EXTERNAL_EMAIL_ENABLED": "true", "GOTRUE_MAILER_AUTOCONFIRM": "true"})
+    stack.create("postgrest", refs["postgrest"], {
+        "PGRST_DB_URI": f"postgres://authenticator:{passwords['authenticator']}@postgres:5432/costflow_shadow",
+        "PGRST_DB_SCHEMAS": "public", "PGRST_DB_ANON_ROLE": "anon", "PGRST_JWT_SECRET": secret,
+        "PGRST_DB_POOL": "2", "PGRST_SERVER_HOST": "0.0.0.0", "PGRST_SERVER_PORT": "3000"})
+    stack.set_stage("provider_readiness")
+    async with httpx.AsyncClient(base_url=gateway, trust_env=False, timeout=5) as client:
+        await wait_http(client, "/auth/v1/health", headers={"apikey": anon})
+        for key in (None, "invalid-synthetic-key"):
+            response = await client.get("/auth/v1/health", headers={} if key is None else {"apikey": key})
+            require(response.status_code == 401, "kong:key_rejection")
+        response = await wait_http(client, "/rest/v1/cloud_sessions", headers={"apikey": service,
+                                   "Authorization": "Bearer " + service})
+        require(response.json() == [], "postgrest:not_empty")
+        with psycopg.connect(admin_dsn) as connection:
+            require(connection.execute("select data_type from information_schema.columns where table_schema='auth' and table_name='users' and column_name='id'").fetchone()
+                    == ("uuid",), "gotrue:schema_compatibility")
+            require(connection.execute("select count(*) from auth.users").fetchone()[0] == 0, "gotrue:not_empty")
+            require(connection.execute("select data_type from information_schema.columns where table_schema='public' and table_name='cloud_sessions' and column_name='session_id'").fetchone()
+                    == ("uuid",), "postgres:shipping_session_schema")
+        if compatibility_probe:
+            return {"compatibility_probe": "passed", "real_auth_accepted": False}
+        stack.set_stage("native_services_starting")
+        common = {"SUPABASE_URL": gateway, "INTERNAL_EMAIL_DOMAIN": "costflow.local"}
+        business_port = stack.start_native("business", {**common, "SUPABASE_ANON_KEY": anon,
+            "BUSINESS_DB_DSN": dsn(port, "costflow_business", passwords["costflow_business"]),
+            "BUSINESS_API_ENVIRONMENT": "development", "BUSINESS_API_ACTIVE_SESSION_ENFORCEMENT_ENABLED": "true",
+            "BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE": "2", "BUSINESS_API_POSTGRES_READ_POOL_MAX_SIZE": "2"})
+        admin_port = stack.start_native("admin", {**common, "SERVICE_ROLE_KEY": service})
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{business_port}", trust_env=False, timeout=5) as business:
+            async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{admin_port}", trust_env=False, timeout=5) as admin:
+                require((await wait_http(business, "/health")).json().get("configured") is True, "business:not_configured")
+                require((await wait_http(admin, "/health")).json().get("configured") is True, "admin:not_configured")
+
+                async def read_session(user_id, session_id):
+                    with psycopg.connect(admin_dsn) as connection:
+                        connection.execute("set transaction read only")
+                        row = connection.execute("select user_id::text,revoked_at is not null from public.cloud_sessions where user_id=%s and session_id=%s", (user_id, session_id)).fetchone()
+                    return None if row is None else {"user_id": row[0], "revoked": row[1]}
+
+                stack.set_stage("auth_session_protocol")
+                return await contract.protocol(client, anon_key=anon, service_key=service,
+                    identity=contract.SyntheticIdentity(), read_session=read_session,
+                    business_client=business, admin_client=admin)
+
+
+def execute(manifest, output, *, compatibility_probe=False):
+    pending = manifest_blockers(manifest, compatibility_probe=compatibility_probe)
+    require(not pending, "manifest:unresolved_or_unapproved")
+    source = verify_source(manifest)
+    image_ids = local_images(manifest)  # Local inspect only; never a pull.
+    output = output.resolve()
+    require(output != ROOT and ROOT not in output.parents, "evidence:outside_repository_required")
+    output.mkdir(parents=True, exist_ok=False)
+    stack = OwnedStack(image_ids)
+    receipt = {"source": source, "image_ids": image_ids, "run_id": stack.run_id,
+               "owned_resource_plan": {"network": "cf-auth-" + stack.run_id,
+                   "containers": ["cf-auth-" + stack.run_id + "-" + name for name in contract.TAGS]},
+               "real_auth_accepted": False, "status": "running"}
+    (output / "result.json").write_text(json.dumps(receipt, indent=2))
+    def journal():
+        temporary = output / "owned-resources.next.json"
+        temporary.write_text(json.dumps(stack.snapshot(), indent=2))
+        temporary.replace(output / "owned-resources.json")
+    stack.on_change = journal
+    journal()  # Sanitized recovery identity exists before first service mutation.
+    try:
+        with bounded_signals():
+            try:
+                receipt["protocol"] = asyncio.run(exercise_stack(stack, manifest, compatibility_probe=compatibility_probe))
+                receipt["status"] = "compatibility_probe_passed" if compatibility_probe else "protocol_passed"
+            finally:
+                receipt["cleanup"] = stack.cleanup()
+    except BaseException as error:
+        # Only our fixed stage/code errors are safe to retain; foreign exceptions
+        # (including database/HTTP/process diagnostics) get a constant category.
+        receipt["status"] = "failed"
+        receipt["failure"] = str(error) if isinstance(error, contract.RehearsalBlocked) else "runtime:execution_failed"
+    receipt["last_stage"] = getattr(stack, "stage", "unknown")
+    receipt["real_auth_accepted"] = ("failure" not in receipt and receipt["status"] == "protocol_passed"
+                                     and receipt.get("cleanup", {}).get("complete") is True)
+    if not receipt.get("cleanup", {}).get("complete"):
+        receipt["status"] = "cleanup_incomplete"
+    if stack.private is not None and stack.private.exists():
+        receipt["owned_private_configuration_directory"] = str(stack.private)
+    (output / "result.json").write_text(json.dumps(receipt, indent=2))
+    return receipt

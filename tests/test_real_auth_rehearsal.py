@@ -32,7 +32,9 @@ def test_claimed_readiness_cannot_enable_runtime():
         image['digest'] = 'sha256:' + 'a' * 64
     value['images']['postgres']['auth_stack_compatibility'] = 'verified'
     value['readiness'] = dict.fromkeys(rehearsal.READINESS, True)
-    assert rehearsal.blockers(value) == ['runtime_adapter:independent_readback_not_implemented']
+    from scripts import real_auth_stack
+    assert all(f'{name}:digest_approval' in real_auth_stack.manifest_blockers(value)
+               for name in rehearsal.TAGS)
 
 
 @pytest.mark.parametrize('mutation,expected', [
@@ -69,7 +71,7 @@ def test_synthetic_identity_does_not_repr_password():
     assert left.password not in repr(left)
 
 
-async def exercise(failure=None):
+async def exercise(failure=None, separate_clients=False):
     user = str(uuid4())
     identity = rehearsal.SyntheticIdentity()
     state = {'registered': False, 'revoked': False}
@@ -83,6 +85,10 @@ async def exercise(failure=None):
 
     def handler(request):
         path = request.url.path
+        if request.url.port == 12346:
+            path = '/business' + path
+        elif request.url.port == 12347:
+            path = '/admin' + path
         paths.append(path)
         if path.startswith('/business/'):
             assert request.headers['X-CostFlow-Client-Version'] == rehearsal.CLIENT_VERSION
@@ -134,9 +140,14 @@ async def exercise(failure=None):
 
     async with httpx.AsyncClient(base_url='http://127.0.0.1:12345', trust_env=False,
                                  transport=httpx.MockTransport(handler)) as client:
-        result = await rehearsal.protocol(client, anon_key='synthetic-anon',
-                                          service_key='synthetic-service',
-                                          identity=identity, read_session=read_session)
+        async with httpx.AsyncClient(base_url='http://127.0.0.1:12346', trust_env=False,
+                                     transport=httpx.MockTransport(handler)) as business:
+            async with httpx.AsyncClient(base_url='http://127.0.0.1:12347', trust_env=False,
+                                         transport=httpx.MockTransport(handler)) as admin:
+                result = await rehearsal.protocol(client, anon_key='synthetic-anon',
+                    service_key='synthetic-service', identity=identity, read_session=read_session,
+                    business_client=business if separate_clients else None,
+                    admin_client=admin if separate_clients else None)
     assert secret not in json.dumps(result) and identity.password not in json.dumps(result)
     return result, paths
 
@@ -190,3 +201,9 @@ def test_protocol_refuses_nonliteral_loopback_before_request(url):
 def test_client_version_matches_shipping_source():
     from costflow import __version__
     assert rehearsal.CLIENT_VERSION == __version__
+
+
+def test_native_business_admin_prefixes_are_stripped_for_separate_loopback_clients():
+    result, paths = asyncio.run(exercise(separate_clients=True))
+    assert len(result['protocol_checks']) == 15 and result['real_auth_accepted'] is False
+    assert '/business/auth/login' in paths and '/admin/sessions/heartbeat' in paths

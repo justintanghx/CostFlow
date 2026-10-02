@@ -1,7 +1,7 @@
-"""Offline preparation for a real-provider session rehearsal; live CLI fails closed.
+"""Explicit disposable real-provider session rehearsal; unresolved manifests fail closed.
 
 The protocol component is testable with explicit contract doubles. Those tests
-are NOT provider acceptance. No container provisioning/pulling is implemented.
+are NOT provider acceptance. The adapter uses cached images only; never pulls.
 """
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import argparse
 import json
 import re
 import secrets
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -63,9 +64,6 @@ def blockers(manifest: dict) -> list[str]:
     else:
         result.extend(f"readiness:{name}" for name in sorted(READINESS)
                       if readiness[name] is not True)
-    # Readiness booleans alone can never enable live execution. A future reviewed
-    # adapter must independently read back images, ownership/config and health.
-    result.append("runtime_adapter:independent_readback_not_implemented")
     return result
 
 
@@ -81,8 +79,10 @@ class SyntheticIdentity:
 
 
 async def protocol(client: httpx.AsyncClient, *, anon_key: str, service_key: str,
-                   identity: SyntheticIdentity, read_session) -> dict:
-    """Exercise a future qualified ephemeral stack, through Kong routes.
+                   identity: SyntheticIdentity, read_session,
+                   business_client: httpx.AsyncClient | None = None,
+                   admin_client: httpx.AsyncClient | None = None) -> dict:
+    """Exercise a qualified ephemeral stack, using Kong for GoTrue/PostgREST.
 
     read_session(user_id, session_id) must independently read PostgreSQL and
     return {'user_id': UUID string, 'revoked': bool}, or None. Never seed a
@@ -90,10 +90,13 @@ async def protocol(client: httpx.AsyncClient, *, anon_key: str, service_key: str
     This component performs synthetic writes but does not own/provision/clean
     infrastructure. Callers must first qualify ownership, isolation and cleanup.
     """
-    base = client.base_url
-    if (base.scheme != "http" or base.host != "127.0.0.1" or base.port is None
-            or base.username or base.password or base.query or base.fragment):
-        raise RehearsalBlocked("protocol:loopback_gateway_required")
+    for target in (client, business_client, admin_client):
+        if target is None:
+            continue
+        base = target.base_url
+        if (base.scheme != "http" or base.host != "127.0.0.1" or base.port is None
+                or base.username or base.password or base.query or base.fragment):
+            raise RehearsalBlocked("protocol:loopback_gateway_required")
     if not re.fullmatch(r"rehearsal_[0-9a-f]{32}", identity.username):
         raise RehearsalBlocked("protocol:synthetic_identity_required")
     try:
@@ -112,8 +115,13 @@ async def protocol(client: httpx.AsyncClient, *, anon_key: str, service_key: str
         if path.startswith("/business/"):
             kwargs["headers"] = {**kwargs.get("headers", {}),
                                  "X-CostFlow-Client-Version": CLIENT_VERSION}
+        target, route = client, path
+        if path.startswith("/business/") and business_client is not None:
+            target, route = business_client, path.removeprefix("/business")
+        elif path.startswith("/admin/") and admin_client is not None:
+            target, route = admin_client, path.removeprefix("/admin")
         try:
-            response = await client.request(method, path, follow_redirects=False, **kwargs)
+            response = await target.request(method, route, follow_redirects=False, **kwargs)
         except httpx.HTTPError:
             raise RehearsalBlocked(f"{step}:transport_failure") from None
         if response.status_code != expected:
@@ -200,13 +208,29 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=MANIFEST)
     parser.add_argument("--run", action="store_true")
+    parser.add_argument("--compatibility-probe", action="store_true")
+    parser.add_argument("--output", type=Path)
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from scripts import real_auth_stack
     args = parser.parse_args()
     try:
         manifest = json.loads(args.manifest.read_text())
-        pending = blockers(manifest)
+        pending = real_auth_stack.manifest_blockers(manifest, compatibility_probe=args.compatibility_probe)
     except (OSError, ValueError, TypeError, AttributeError):
         print(json.dumps({"status": "blocked", "reason": "invalid_manifest"}))
         return 2
+    if args.run and not pending:
+        if args.output is None:
+            print(json.dumps({"status": "blocked", "reason": "fresh_evidence_output_required"}))
+            return 2
+        try:
+            result = real_auth_stack.execute(manifest, args.output, compatibility_probe=args.compatibility_probe)
+        except Exception:
+            print(json.dumps({"status": "blocked", "reason": "preflight_failed", "real_auth_accepted": False}))
+            return 2
+        print(json.dumps(result, indent=2))
+        return 0 if result["status"] in {"protocol_passed", "compatibility_probe_passed"} else 2
     print(json.dumps({"status": "blocked" if args.run else "offline_preparation",
                       "blockers": pending, "real_auth_accepted": False}, indent=2))
     return 2 if args.run else 0
