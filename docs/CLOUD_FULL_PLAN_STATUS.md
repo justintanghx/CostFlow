@@ -55,13 +55,17 @@ the preserved cold-start/Windows contracts passed: **273 tests and 48 subtests;
 SDK cases and fourteen Windows-only cases. Ruff/format, in-memory compile,
 client dry-run, invalid-argument sanitization and diff checks passed. No full
 A/B/C, performance, PostgreSQL runtime or native Windows gate was run.
-Independent frozen-source/receipt review is pending at this checkpoint.
+Independent read-only frozen-source and receipt review found no blocker and
+confirmed the preserved implementation bytes and bounded offline claims. The
+reviewer ran no tests, network, Docker or host commands.
 
 Owner approval allows only a normal fast-forward of the existing
 `cloud/cloud-chain-integration-20261002` from
 `18a0548798c8032f046445fe2f2a599852e32d90`, after review and rechecking remote
 identity and workflow triggers. No existing workflow push filter matches that
-target; workflow bytes are unchanged. No force, main merge, PR, dispatch, host
+target; workflow bytes are unchanged. A read-only live Actions inventory lookup
+returned `Forbidden`, so no live run-count readback is claimed through that
+route and no bypass was attempted. No force, main merge, PR, dispatch, host
 execution or security change is authorized. Exact tested/published identities,
 focused JUnit, preservation checks and the portable patch are recorded outside
 the checkout in `/workspace/tencent-remote-integration-8iu_5469/`. Incremental
