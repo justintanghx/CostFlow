@@ -16,7 +16,7 @@ It does not complete the full cloud qualification or a release.
 | Gate | Current evidence and boundary |
 | --- | --- |
 | Cache-independent Linux native auth/session chain | **Passed.** Ten PG checks, six provider/Admin/PostgREST/SQL component checks, all 15 shipping session checks, 69 auth migrations and six least-privilege roles. Five native services, the PG supervisor/foreground/group/detached workers, loopback listeners and owned PG/artifact roots were positively cleaned up. |
-| Exact Docker/Kong/Supabase stack | **Unqualified.** The native forwarder is not Kong, and a source-built PG server is not proof of the exact container/image configuration. Original cached-native receipts and container-default assertions remain intact. The existing executor's separate normal Docker retry belongs to this gate and is not another source-PG qualification. |
+| Exact Docker/Kong/Supabase stack | **Unqualified.** The native forwarder is not Kong, and a source-built PG server is not proof of the exact container/image configuration. The existing executor's normal official-route acquisitions succeeded, but its container probe stopped at PG port readback before providers; cleanup passed. Original cached-native receipts and container-default assertions remain intact. |
 | Production backup and isolated application restore | **Unqualified.** Earlier tiny synthetic API/worker, dump/restore and 086 rehearsals retain their own evidence. Actual backup provenance/coverage, approved isolated target, current expected BUSINESS manifest and executed application/rollback readback remain required by the existing restore gate. The production server rebuild definition remains inert and reference-only. |
 | Current signed Windows candidate and release | **Unqualified.** Prior Windows preparation, historical signed bytes and scoped hosted checks are preserved. They do not prove current-candidate signing, licensed interactive GUI/UAC, installation/upgrade/cancel/rollback or current signed release acceptance. Linux checks cannot qualify those Windows terminals. |
 
@@ -38,12 +38,26 @@ and `cloud/cloud-chain-integration-20261002`, continue checkpoint
 receipt commit
 [`99ae4b6004c25ed56be1c25ab069a76c7c400d63`](https://github.com/justintanghx/CostFlow/commit/99ae4b6004c25ed56be1c25ab069a76c7c400d63),
 tree `30b7cc00c7dfbe6a76647756f91411bb6db23966`, plus this status update.
-The integration adds no runtime change beyond those already tested bytes.
+That completed integration added no runtime change beyond those already tested bytes.
 Earlier Windows, production-reference, restore, TLS and business work remains
 in ancestry. Enabled activation commits stay on their dedicated refs; both new
 PG workflows retain literal false guards and empty activation/budget pins in
 integration. Publishing these branches cannot activate those jobs. Main,
 releases, production and the saved prepared environment are unchanged.
+
+The subsequent container executor acquired GoTrue2.189.0, Kong3.9.1 and
+PostgREST14.12 through the existing normal official route at20:00. Its clean
+`1c8ece24` probe failed at `postgres_starting/postgres:port_binding`: the requested
+PG host address was127.0.0.1, but repeated running-container inspections showed
+no allocated mapping through6.2762 seconds. Providers were not reached; owned
+container/network/private-file cleanup passed. The narrow follow-up branch
+`cloud/real-auth-internal-loopback-20261002` prepares unpublished internal PG/Kong
+endpoints with owned pre-bound loopback TCP relays. It preserves strict Docker
+publication checks, real Kong key authentication and the default401 protocol;
+there is no relaxed/public binding or daemon change. Its offline checks cannot
+renew container/runtime acceptance. The existing executor owns the next real
+probe; no duplicate pulls or CI are part of this fix. Wiring and limits are in
+the existing [real-container runbook](rehearsal/REAL_AUTH_REHEARSAL.md#actual-bounded-wiring).
 
 The combined runtime took 196.56 seconds, including official acquisition, source
 build, real checks and cleanup; PG's Make build took 142.53 seconds. The Linux job

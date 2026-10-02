@@ -49,14 +49,47 @@ not permission to retry automatically or bypass account/route/quota limits.
 ## Actual bounded wiring
 
 Four cached digest-bound containers share a uniquely labelled Docker **internal**
-network: ordinary PG, GoTrue, PostgREST and Kong. Only PG and Kong publish random
-host ports, explicitly on127.0.0.1. Provider images must have no unexpected declared
+network: ordinary PG, GoTrue, PostgREST and Kong. Containers publish no host ports.
+Two owned native TCP relays expose PG and the actual Kong container on pre-bound
+random127.0.0.1 ports, forwarding raw bytes to independently verified numeric
+internal endpoints. No HTTP/authentication rewriting or provider replacement is
+introduced. Provider images must have no unexpected declared
 volumes. Containers run nonroot, read-only, with all capabilities dropped,
 no-new-privileges, no restart, disabled Docker logs,128 PIDs, one CPU,384MiB memory
 (PG768MiB), equal swap ceiling and256 file descriptors. PGdata is512MiB tmpfs;
 Kong scratch/private generated config and temporary files are ephemeral. No host
 Docker socket mounts, privilege, persistent volumes or public ports are used.
 The host Docker CLI uses its existing local socket; it is not exposed to containers.
+
+The20:02 executor probe found a correctly requested127.0.0.1 PG binding but no
+allocated host port across repeated running-container inspections through6.2762
+seconds. This is an internal-network publication mismatch, not a brief startup
+race: [Moby28.4 skips external connectivity programming for internal networks](https://github.com/moby/moby/blob/v28.4.0/libnetwork/endpoint.go#L661).
+The original `create(publish=...)` still requires an actual allocated loopback
+binding and rejects configured-only/empty/public bindings. The internal-stack
+path explicitly creates unpublished containers and verifies the complete owned
+container-ID set, images/labels/resource limits, internal bridge/IPAM identities,
+endpoint IDs and private IPv4 addresses before starting relays. All configured
+and realized publication is rejected on that path. No fallback, daemon/security
+change, external network or0.0.0.0 host bind is used.
+
+Each relay inherits its tracked pre-bound socket, clears the cancellation mask,
+disables core dumps/output, and binds nonce/PID/create time/command/listener
+ownership. It has one CPU affinity,90 CPU seconds,256MiB address space,64FDs,
+eight active connections,3-second connect,30-second idle and60-second connection
+limits. A connection expires after60seconds even while active; long-lived clients
+must reconnect within this synthetic harness. No timeout counts as readiness or
+protocol success. Destination ownership is rechecked before schema initialization,
+provider readiness and shipping session assertions. Existing cleanup stops
+relays/native APIs before containers, then positively proves PID/listener absence.
+The failed executor probe's owned container/network/private-file cleanup passed;
+providers were not reached. The fix's offline tests are not container acceptance;
+its new source still requires the separately coordinated executor probe/readback.
+The focused source/container/native contracts passed190 tests, including actual
+raw-byte/half-close relay and PID/listener cleanup fixtures; those fixtures are
+not provider doubles or runtime qualification. Independent code review found no
+material blocker. Source-built native acceptance remains bound to its original
+frozen source and receipts, not this later container transport change.
 
 Business API and Admin run as owned native Uvicorn processes using the existing
 locked Python3.13.7 environment. They inherit pre-bound127.0.0.1 sockets, single

@@ -12,6 +12,7 @@ import errno
 import hashlib
 import hmac
 import importlib.metadata
+import ipaddress
 import json
 import os
 import re
@@ -137,6 +138,7 @@ class OwnedStack:
         self.ports = []
         self.files = []
         self.sockets = []
+        self.relays = []
         self.private = None
         self.image_ids = image_ids
         self.runner = runner
@@ -272,6 +274,89 @@ class OwnedStack:
         for bindings in (host.get("PortBindings") or {}).values():
             require(all(row.get("HostIp") == "127.0.0.1" for row in bindings), service + ":public_port")
 
+    def owned_endpoint(self, service):
+        """Bind an unpublished IPv4 endpoint to the complete owned internal bridge."""
+        network = self.inspect("network", self.network)
+        require(network.get("Internal") is True and network.get("Driver") == "bridge"
+                and network.get("Labels", {}).get(LABEL) == self.run_id
+                and re.fullmatch(r"[0-9a-f]{64}", network.get("Id", "")) is not None,
+                "relay:network_identity")
+        subnets = [ipaddress.ip_network(row["Subnet"]) for row in network.get("IPAM", {}).get("Config", [])
+                   if row.get("Subnet") and ipaddress.ip_network(row["Subnet"]).version == 4]
+        require(len(subnets) == 1, "relay:ipv4_ipam")
+        members = {}
+        destination = None
+        for name, image in self.containers:
+            member_service = name.removeprefix(self.network + "-")
+            info = self.inspect("container", name)
+            self.require_container(info, member_service)
+            require(info.get("Image") == image and info.get("State", {}).get("Running") is True
+                    and re.fullmatch(r"[0-9a-f]{64}", info.get("Id", "")) is not None,
+                    "relay:container_identity")
+            attachment = info["NetworkSettings"]["Networks"][self.network]
+            endpoint = network.get("Containers", {}).get(info["Id"], {})
+            address = ipaddress.ip_address(attachment.get("IPAddress", ""))
+            require(address.version == 4 and address.is_private and not address.is_loopback
+                    and address in subnets[0] and address not in (subnets[0].network_address, subnets[0].broadcast_address)
+                    and str(address) not in {row.get("Gateway") for row in network["IPAM"]["Config"]}
+                    and attachment.get("NetworkID") == network["Id"]
+                    and bool(attachment.get("EndpointID"))
+                    and endpoint.get("EndpointID") == attachment["EndpointID"]
+                    and endpoint.get("IPv4Address") == f"{address}/{attachment.get('IPPrefixLen')}"
+                    and attachment.get("IPPrefixLen") == subnets[0].prefixlen
+                    and not info["HostConfig"].get("PortBindings")
+                    and not any((info["NetworkSettings"].get("Ports") or {}).values()),
+                    "relay:private_unpublished_endpoint")
+            members[info["Id"]] = name
+            if member_service == service:
+                destination = {"service": service, "container_id": info["Id"],
+                    "network_id": network["Id"], "endpoint_id": attachment["EndpointID"], "ip": str(address)}
+        require(len(members) == len(self.containers)
+                and set(network.get("Containers", {})) == set(members)
+                and destination is not None, "relay:exact_owned_membership")
+        return destination
+
+    def verify_relays(self):
+        for relay in self.relays:
+            require(self.owned_endpoint(relay["service"]) == relay["destination"], "relay:destination_drift")
+            process = relay["process"]
+            require(process.poll() is None, "relay:process_exited")
+            identity = psutil.Process(process.pid)
+            require(identity.create_time() == relay["create_time"] and identity.cmdline() == process.args
+                    and identity.environ().get("COSTFLOW_AUTH_RUN_ID") == self.run_id,
+                    "relay:process_identity")
+            listeners = [row.laddr for row in identity.net_connections(kind="inet") if row.status == "LISTEN"]
+            require(bool(listeners) and all(row.ip == "127.0.0.1" and row.port == relay["port"]
+                    for row in listeners), "relay:owned_loopback_listener")
+
+    def owned_loopback_port(self, service, container_port):
+        require((service, container_port) in {("postgres", 5432), ("kong", 8000)}, "relay:service_port")
+        destination = self.owned_endpoint(service)
+        sock = socket.socket()
+        self.sockets.append(sock)
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(16)
+        port = sock.getsockname()[1]
+        self.ports.append((service + "-relay", port))
+        self.on_change()
+        env = clean_env() | {"COSTFLOW_AUTH_RUN_ID": self.run_id, "COSTFLOW_AUTH_FD": str(sock.fileno()),
+            "COSTFLOW_RELAY_IP": destination["ip"], "COSTFLOW_RELAY_PORT": str(container_port)}
+        with deferred_signals():
+            process = subprocess.Popen([sys.executable, "-I", "-B", "-c", LOOPBACK_RELAY_CHILD], env=env,
+                cwd=ROOT, pass_fds=(sock.fileno(),), start_new_session=True,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.processes.append((process, None))
+            self.process_ports[process.pid] = port
+            created = psutil.Process(process.pid).create_time()
+            self.processes[-1] = (process, created)
+            self.relays.append({"service": service, "destination": destination, "container_port": container_port,
+                "process": process, "create_time": created, "port": port})
+            self.on_change()
+        # The socket was bound/listening before spawn and belongs to both tracked
+        # owner and child. Readback binds the actual child rather than a free-port probe.
+        self.verify_relays()
+        return port
+
     def start_native(self, service, env):
         sock = socket.socket()
         self.sockets.append(sock)
@@ -300,7 +385,10 @@ class OwnedStack:
                                "port": self.process_ports.get(proc.pid)} for proc, created in self.processes],
                 "ports": [{"service": service, "port": port} for service, port in self.ports],
                 "owned_private_directory": None if self.private is None else str(self.private),
-                "owned_private_files": [str(path) for path in self.files]}
+                "owned_private_files": [str(path) for path in self.files],
+                "loopback_relays": [{"service": r["service"], "destination": r["destination"],
+                    "container_port": r["container_port"], "port": r["port"],
+                    "pid": r["process"].pid, "create_time": r["create_time"]} for r in self.relays]}
 
     def cleanup(self):
         errors = []
@@ -395,6 +483,55 @@ def port_closed(port):
             return probe.connect_ex(("127.0.0.1", port)) == errno.ECONNREFUSED
     except OSError:
         return False
+
+
+LOOPBACK_RELAY_CHILD = '''
+import asyncio,os,resource,signal,socket
+signal.pthread_sigmask(signal.SIG_SETMASK,set())
+resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+resource.setrlimit(resource.RLIMIT_CPU,(90,90))
+resource.setrlimit(resource.RLIMIT_AS,(256*1024**2,256*1024**2))
+resource.setrlimit(resource.RLIMIT_NOFILE,(64,64))
+os.sched_setaffinity(0,{min(os.sched_getaffinity(0))})
+active=set()
+async def transfer(reader,writer):
+    while chunk:=await asyncio.wait_for(reader.read(65536),30):
+        writer.write(chunk)
+        await asyncio.wait_for(writer.drain(),5)
+    if writer.can_write_eof():
+        writer.write_eof()
+        await asyncio.wait_for(writer.drain(),5)
+async def relay(reader,writer):
+    task=asyncio.current_task()
+    if len(active)>=8:
+        writer.close()
+        return
+    active.add(task)
+    remote=None
+    try:
+        other,remote=await asyncio.wait_for(asyncio.open_connection(
+            os.environ['COSTFLOW_RELAY_IP'],int(os.environ['COSTFLOW_RELAY_PORT'])),3)
+        async with asyncio.timeout(60):
+            async with asyncio.TaskGroup() as group:
+                group.create_task(transfer(reader,remote))
+                group.create_task(transfer(other,writer))
+    except (OSError,TimeoutError,ExceptionGroup):
+        pass
+    finally:
+        for stream in (writer,remote):
+            if stream is not None:
+                stream.close()
+                try:
+                    await asyncio.wait_for(stream.wait_closed(),3)
+                except (OSError,TimeoutError):
+                    pass
+        active.discard(task)
+async def main():
+    server=await asyncio.start_server(relay,sock=socket.socket(fileno=int(os.environ['COSTFLOW_AUTH_FD'])))
+    async with server:
+        await server.serve_forever()
+asyncio.run(main())
+'''
 
 
 NATIVE_CHILD = '''
@@ -550,9 +687,10 @@ async def exercise_stack(stack, manifest, *, compatibility_probe):
     refs = {name: image_reference(name, image) for name, image in manifest["images"].items()}
     stack.set_stage("postgres_starting")
     stack.create_network()
-    port = stack.create("postgres", refs["postgres"], {"POSTGRES_USER": "postgres",
+    stack.create("postgres", refs["postgres"], {"POSTGRES_USER": "postgres",
                         "POSTGRES_PASSWORD": passwords["postgres"], "POSTGRES_DB": "costflow_shadow",
-                        "POSTGRES_HOST_AUTH_METHOD": "scram-sha-256"}, publish=5432)
+                        "POSTGRES_HOST_AUTH_METHOD": "scram-sha-256"})
+    port = stack.owned_loopback_port("postgres", 5432)
     for _ in range(80):
         try:
             with psycopg.connect(dsn(port, "postgres", passwords["postgres"])):
@@ -562,14 +700,16 @@ async def exercise_stack(stack, manifest, *, compatibility_probe):
     else:
         raise contract.RehearsalBlocked("postgres:ready_timeout")
     stack.set_stage("synthetic_database_initialization")
+    stack.verify_relays()
     admin_dsn = database_seed(port, passwords)
     stack.set_stage("provider_starting")
     config = stack.private_file("kong.json", kong_config(anon, service), 0o444)
-    gateway_port = stack.create("kong", refs["kong"], {"KONG_DATABASE": "off",
+    stack.create("kong", refs["kong"], {"KONG_DATABASE": "off",
         "KONG_DECLARATIVE_CONFIG": "/etc/kong/rehearsal.json", "KONG_PLUGINS": "key-auth",
         "KONG_PROXY_LISTEN": "0.0.0.0:8000", "KONG_ADMIN_LISTEN": "off",
         "KONG_NGINX_WORKER_PROCESSES": "1", "KONG_PROXY_ACCESS_LOG": "/dev/null",
-        "KONG_PROXY_ERROR_LOG": "/dev/null"}, publish=8000, mounts=[(config, "/etc/kong/rehearsal.json")])
+        "KONG_PROXY_ERROR_LOG": "/dev/null"}, mounts=[(config, "/etc/kong/rehearsal.json")])
+    gateway_port = stack.owned_loopback_port("kong", 8000)
     gateway = f"http://127.0.0.1:{gateway_port}"
     stack.create("gotrue", refs["gotrue"], {"GOTRUE_API_HOST": "0.0.0.0", "GOTRUE_API_PORT": "9999",
         "API_EXTERNAL_URL": gateway + "/auth/v1", "GOTRUE_SITE_URL": gateway,
@@ -584,6 +724,7 @@ async def exercise_stack(stack, manifest, *, compatibility_probe):
         "PGRST_DB_SCHEMAS": "public", "PGRST_DB_ANON_ROLE": "anon", "PGRST_JWT_SECRET": secret,
         "PGRST_DB_POOL": "2", "PGRST_SERVER_HOST": "0.0.0.0", "PGRST_SERVER_PORT": "3000"})
     stack.set_stage("provider_readiness")
+    stack.verify_relays()
     async with httpx.AsyncClient(base_url=gateway, trust_env=False, timeout=5) as client:
         await wait_http(client, "/auth/v1/health", headers={"apikey": anon})
         for key in (None, "invalid-synthetic-key"):
@@ -619,6 +760,7 @@ async def exercise_stack(stack, manifest, *, compatibility_probe):
                     return None if row is None else {"user_id": row[0], "revoked": row[1]}
 
                 stack.set_stage("auth_session_protocol")
+                stack.verify_relays()
                 return await contract.protocol(client, anon_key=anon, service_key=service,
                     identity=contract.SyntheticIdentity(), read_session=read_session,
                     business_client=business, admin_client=admin)

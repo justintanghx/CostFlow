@@ -1,14 +1,16 @@
 """Adapter contracts: fake Docker/HTTP/SQL, never provider acceptance.
 
-One owned native fixture tests POSIX process/socket cleanup without starting an
-API or provider. All container/image operations use the explicit fake below.
+Owned native fixtures test POSIX process/socket cleanup and raw TCP forwarding
+without starting an API or provider. Container/image operations use the fake below.
 """
 import errno
 import hashlib
 import json
 import signal
+import socket
 import subprocess
 import sys
+import threading
 import time
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
@@ -80,6 +82,7 @@ class FakeDocker:
         self.commands = []
         self.fail_create = None
         self.ambiguous_absence = False
+        self.realize_internal_publication = False
 
     def __call__(self, command, **kwargs):
         assert command[:3] == ['docker', '--host', 'unix:///var/run/docker.sock']
@@ -95,8 +98,9 @@ class FakeDocker:
             return SimpleNamespace(returncode=0, stdout=json.dumps([target[args[2]]]), stderr='')
         if args[:2] == ['network', 'create']:
             name = args[-1]
-            self.networks[name] = {'Id': 'c' * 64, 'Internal': '--internal' in args,
-                                  'Labels': dict([args[args.index('--label') + 1].split('=', 1)]), 'Containers': {}}
+            self.networks[name] = {'Id': 'c' * 64, 'Internal': '--internal' in args, 'Driver': 'bridge',
+                'IPAM': {'Config': [{'Subnet': '172.30.0.0/24', 'Gateway': '172.30.0.1'}]},
+                'Labels': dict([args[args.index('--label') + 1].split('=', 1)]), 'Containers': {}}
             if self.fail_create == 'network':
                 raise subprocess.TimeoutExpired(command, 20)
         elif args[0] == 'create':
@@ -107,7 +111,10 @@ class FakeDocker:
             bindings = {}
             if '--publish' in args:
                 port = option('--publish').split('::')[1]
-                bindings[port + '/tcp'] = [{'HostIp': '127.0.0.1', 'HostPort': '15432'}]
+                bindings[port + '/tcp'] = [{'HostIp': '127.0.0.1', 'HostPort': ''}]
+            container_id = hashlib.sha256(name.encode()).hexdigest()
+            endpoint_id = hashlib.sha256((name + '-endpoint').encode()).hexdigest()
+            ip = '172.30.0.' + str(len(self.networks[network]['Containers']) + 2)
             self.containers[name] = {'Id': hashlib.sha256(name.encode()).hexdigest(), 'Image': self.ids[service],
                 'Config': {'User': option('--user'), 'Env': env,
                            'Labels': dict([option('--label').split('=', 1)])},
@@ -117,19 +124,26 @@ class FakeDocker:
                     'MemorySwap': (768 if service == 'postgres' else 384) * 1024 * 1024,
                     'NanoCpus': 1_000_000_000, 'PidsLimit': 128, 'PortBindings': bindings},
                 'Mounts': [], 'State': {'Running': False},
-                'NetworkSettings': {'Ports': bindings, 'Networks': {network: {}}}}
-            self.networks[network]['Containers'][name] = {}
+                'NetworkSettings': {'Ports': {}, 'Networks': {network: {
+                    'NetworkID': self.networks[network]['Id'], 'EndpointID': endpoint_id,
+                    'IPAddress': ip, 'IPPrefixLen': 24}}}}
+            self.networks[network]['Containers'][container_id] = {
+                'EndpointID': endpoint_id, 'IPv4Address': ip + '/24'}
             assert '--pull=never' in args and option('--platform') == 'linux/amd64'
             assert option('--restart') == 'no' and option('--log-driver') == 'none'
             if self.fail_create == 'container':
                 raise subprocess.TimeoutExpired(command, 20)
         elif args[0] == 'start':
-            self.containers[args[1]]['State']['Running'] = True
+            info = self.containers[args[1]]
+            info['State']['Running'] = True
+            if self.realize_internal_publication:
+                info['NetworkSettings']['Ports'] = {key: [{'HostIp': row['HostIp'], 'HostPort': '15432'}
+                    for row in rows] for key, rows in info['HostConfig']['PortBindings'].items()}
         elif args[0] == 'rm':
             assert args[1:3] == ['--force', '--volumes']
             target = next(name for name, value in self.containers.items() if value['Id'] == args[-1])
             info = self.containers.pop(target)
-            self.networks[info['HostConfig']['NetworkMode']]['Containers'].pop(target)
+            self.networks[info['HostConfig']['NetworkMode']]['Containers'].pop(info['Id'])
         elif args[:2] == ['network', 'rm']:
             target = next(name for name, value in self.networks.items() if value['Id'] == args[2])
             self.networks.pop(target)
@@ -149,6 +163,7 @@ def fake_stack(monkeypatch):
 
 def test_owned_container_limits_and_cleanup(monkeypatch):
     stack, docker = fake_stack(monkeypatch)
+    docker.realize_internal_publication = True
     stack.create_network()
     assert stack.create('postgres', adapter.image_reference('postgres', approved_manifest()['images']['postgres']), {'POSTGRES_PASSWORD': 'private-synthetic'}, publish=5432) == 15432
     env_path = stack.files[0]
@@ -159,6 +174,160 @@ def test_owned_container_limits_and_cleanup(monkeypatch):
     assert result['resources']['ports'][0]['closed'] is True
     assert not env_path.exists() and not stack.private.exists()
     assert 'private-synthetic' not in json.dumps(result)
+
+
+def test_internal_requested_mapping_without_realized_port_is_still_rejected(monkeypatch):
+    stack, docker = fake_stack(monkeypatch)
+    stack.create_network()
+    with pytest.raises(contract.RehearsalBlocked, match='postgres:port_binding'):
+        stack.create('postgres', adapter.image_reference('postgres', approved_manifest()['images']['postgres']),
+                     {}, publish=5432)
+    info = docker.containers[stack.containers[0][0]]
+    assert info['HostConfig']['PortBindings'] == {'5432/tcp': [{'HostIp': '127.0.0.1', 'HostPort': ''}]}
+    assert info['NetworkSettings']['Ports'] == {}
+    assert stack.cleanup()['complete'] and not docker.containers and not docker.networks
+
+
+@pytest.mark.parametrize('host', ['0.0.0.0', '::', '192.0.2.1'])
+def test_realized_nonloopback_mapping_never_becomes_a_fallback(monkeypatch, host):
+    stack, docker = fake_stack(monkeypatch)
+    stack.create_network()
+    original = stack.inspect
+    def inspect(kind, name, **kwargs):
+        info = original(kind, name, **kwargs)
+        if kind == 'container' and info and info['State']['Running']:
+            info['NetworkSettings']['Ports'] = {'5432/tcp': [{'HostIp': host, 'HostPort': '15432'}]}
+        return info
+    monkeypatch.setattr(stack, 'inspect', inspect)
+    with pytest.raises(contract.RehearsalBlocked, match='postgres:port_binding'):
+        stack.create('postgres', adapter.image_reference('postgres', approved_manifest()['images']['postgres']),
+                     {}, publish=5432)
+    assert stack.cleanup()['complete']
+
+
+@pytest.mark.parametrize('drift', ['foreign_member', 'external', 'driver', 'network_id', 'endpoint',
+    'gateway', 'public_ip', 'prefix', 'configured_publication', 'realized_publication', 'foreign_label'])
+def test_owned_relay_endpoint_refuses_identity_or_publication_drift(monkeypatch, drift):
+    stack, docker = fake_stack(monkeypatch)
+    stack.create_network()
+    stack.create('postgres', adapter.image_reference('postgres', approved_manifest()['images']['postgres']), {})
+    network = docker.networks[stack.network]
+    info = docker.containers[stack.containers[0][0]]
+    attachment = info['NetworkSettings']['Networks'][stack.network]
+    if drift == 'foreign_member':
+        network['Containers']['d' * 64] = {}
+    elif drift == 'external':
+        network['Internal'] = False
+    elif drift == 'driver':
+        network['Driver'] = 'host'
+    elif drift == 'network_id':
+        attachment['NetworkID'] = 'd' * 64
+    elif drift == 'endpoint':
+        network['Containers'][info['Id']]['EndpointID'] = 'foreign'
+    elif drift == 'gateway':
+        attachment['IPAddress'] = '172.30.0.1'
+    elif drift == 'public_ip':
+        attachment['IPAddress'] = '8.8.8.8'
+    elif drift == 'prefix':
+        attachment['IPPrefixLen'] = 16
+    elif drift == 'configured_publication':
+        info['HostConfig']['PortBindings'] = {'5432/tcp': [{'HostIp': '127.0.0.1', 'HostPort': ''}]}
+    elif drift == 'realized_publication':
+        info['NetworkSettings']['Ports'] = {'5432/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '15432'}]}
+    else:
+        info['Config']['Labels'][adapter.LABEL] = 'foreign'
+    with pytest.raises(contract.RehearsalBlocked):
+        stack.owned_endpoint('postgres')
+    assert not any(command[0] == 'pull' for command in docker.commands)
+    if drift == 'foreign_label':
+        info['Config']['Labels'][adapter.LABEL] = stack.run_id
+    if drift == 'foreign_member':
+        del network['Containers']['d' * 64]
+    if drift == 'external':
+        network['Internal'] = True
+    assert stack.cleanup()['complete']
+
+
+def test_relay_endpoint_tracks_complete_owned_membership_as_services_join(monkeypatch):
+    stack, docker = fake_stack(monkeypatch)
+    stack.create_network()
+    for service in ('postgres', 'kong', 'gotrue', 'postgrest'):
+        stack.create(service, adapter.image_reference(service, approved_manifest()['images'][service]), {})
+    assert stack.owned_endpoint('postgres')['ip'] == '172.30.0.2'
+    assert stack.owned_endpoint('kong')['ip'] == '172.30.0.3'
+    assert len(docker.networks[stack.network]['Containers']) == 4
+    assert all('--publish' not in command for command in docker.commands if command[0] == 'create')
+    assert stack.cleanup()['complete']
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='Owned POSIX relay fixture; no provider qualification')
+def test_owned_tcp_relay_preserves_raw_bytes_half_close_and_cleanup(monkeypatch):
+    real_closed, real_signals = adapter.port_closed, adapter.deferred_signals
+    stack, _ = fake_stack(monkeypatch)
+    monkeypatch.setattr(adapter, 'port_closed', real_closed)
+    monkeypatch.setattr(adapter, 'deferred_signals', real_signals)
+    upstream = socket.socket()
+    upstream.bind(('127.0.0.1', 0))
+    upstream.listen(1)
+    upstream.settimeout(5)
+    errors = []
+    def echo():
+        try:
+            connection, _ = upstream.accept()
+            with connection:
+                connection.settimeout(5)
+                while chunk := connection.recv(16384):
+                    connection.sendall(chunk)
+                connection.shutdown(socket.SHUT_WR)
+        except Exception as error:
+            errors.append(type(error).__name__)
+    worker = threading.Thread(target=echo)
+    worker.start()
+    # Only the verified container destination is substituted by a local byte
+    # fixture. The actual production relay child, ownership and cleanup run.
+    destination = {'service': 'postgres', 'container_id': 'a' * 64,
+                   'network_id': 'b' * 64, 'endpoint_id': 'c' * 64, 'ip': '127.0.0.1'}
+    monkeypatch.setattr(stack, 'owned_endpoint', lambda service: dict(destination))
+    original_popen = adapter.subprocess.Popen
+    def fixture_popen(*args, **kwargs):
+        kwargs['env'] = kwargs['env'] | {'COSTFLOW_RELAY_PORT': str(upstream.getsockname()[1])}
+        return original_popen(*args, **kwargs)
+    monkeypatch.setattr(adapter.subprocess, 'Popen', fixture_popen)
+    try:
+        port = stack.owned_loopback_port('postgres', 5432)
+        payload = bytes(range(256)) * 1024
+        with socket.create_connection(('127.0.0.1', port), timeout=5) as client:
+            client.sendall(payload)
+            client.shutdown(socket.SHUT_WR)
+            received = bytearray()
+            while chunk := client.recv(65536):
+                received.extend(chunk)
+        assert bytes(received) == payload
+        worker.join(timeout=5)
+        assert not worker.is_alive() and not errors
+        stack.verify_relays()
+        destination['endpoint_id'] = 'changed'
+        with pytest.raises(contract.RehearsalBlocked, match='relay:destination_drift'):
+            stack.verify_relays()
+        destination['endpoint_id'] = 'c' * 64
+        owned = stack.snapshot()['loopback_relays'][0]
+        assert owned['port'] == port and owned['destination'] == destination
+        result = stack.cleanup()
+        assert result['complete'] and not psutil.pid_exists(owned['pid']) and real_closed(port)
+        assert all(row['absent'] for row in result['resources']['processes'])
+        assert all(row['closed'] for row in result['resources']['ports'])
+    finally:
+        stack.cleanup()
+        upstream.close()
+        worker.join(timeout=5)
+
+
+def test_relay_cannot_target_an_unlisted_service_port(monkeypatch):
+    stack, _ = fake_stack(monkeypatch)
+    monkeypatch.setattr(stack, 'owned_endpoint', lambda service: pytest.fail('invalid relay looked up endpoint'))
+    with pytest.raises(contract.RehearsalBlocked, match='relay:service_port'):
+        stack.owned_loopback_port('gotrue', 9999)
+    assert stack.cleanup()['complete']
 
 
 @pytest.mark.parametrize('partial', ['network', 'container'])
