@@ -13,6 +13,13 @@
       "conclusion": "failure",
       "receipt_present": true,
       "failure": "public_provenance RuntimeError; exact sub-check unrecorded"
+    },
+    {
+      "id": 37063618553,
+      "conclusion": "failure",
+      "receipt_present": true,
+      "actual_source": "6e00c8ec713d0912d67cd5f9f9e67889b187fc68",
+      "failure": "image.cms_payload/cms.der_length_mismatch;8320payloadbytes vs8315DERbytes; chain/CMSprovider/native unstarted"
     }
   ],
   "records": [
@@ -75,9 +82,51 @@
       "bytes": 973,
       "sha256": "55dac572ac0d1565997a59461993fc6c2a2ab59663552431da0ca1158e9f4bba",
       "github_artifact_id": 11249301906
+    },
+    {
+      "path": "run-37063618553/execution.json",
+      "bytes": 2638,
+      "sha256": "3720659543e99ec0e9bc952b165e3ce35b16b4281a9a4ac85197fe37f5b7de7b",
+      "source_name": "historical-provenance-repair-activation-execution.json"
+    },
+    {
+      "path": "run-37063618553/terminal.json",
+      "bytes": 21295,
+      "sha256": "21984dbff3e7e21f530356dfa9dfb74a1d164400f582c36d046c72784b00f92d",
+      "source_name": "historical-provenance-repair-terminal-evidence.json"
+    },
+    {
+      "path": "run-37063618553/receipt.json",
+      "bytes": 2127,
+      "sha256": "cbdd2d7debd02dc3b6493bffffbbe2e8df91fb1b2bfeba671468ffa6caf46616",
+      "source_name": "historical-provenance-repair-windows-receipt.json"
+    },
+    {
+      "path": "run-37063618553/artifact.zip",
+      "bytes": 2265,
+      "sha256": "e2d701970a3e411443b29bd4c5cb16258e83b428a0f4005dca223a30117cb07a",
+      "source_name": "historical-provenance-repair-windows-artifact.zip"
+    },
+    {
+      "path": "run-37063618553/phases.log",
+      "bytes": 1553,
+      "sha256": "310dc4328f49f0daa0cb097f3bc89e48b8a92f472b2d3c38e16b8bfe5ed4adac",
+      "source_name": "historical-provenance-repair-windows-phases.log"
+    },
+    {
+      "path": "repair-certificate-padding/focused.xml",
+      "bytes": 41162,
+      "sha256": "c1ace6aec26fd6f9405083251c36658a724d595da5b7cf161148c1ba115dcc70",
+      "source_name": "certificate-padding-repair-focused.xml"
+    },
+    {
+      "path": "repair-certificate-padding/diagnosis.json",
+      "bytes": 1713,
+      "sha256": "9a8b8964e8292dcd8e4023a06ff48da9779f630f939ffcc72ee1d526cde6f5df",
+      "source_name": "certificate-padding-repair-diagnosis.json"
     }
   ],
-  "source_identity_policy": "Every actual run retains its own source/fixture identity. Repair tests cover a precommit working tree based on0e0fdc6edcba9190a1d2e79ef1a038b014e5671d; code content hashes below bind tested implementation. Do not attribute actual runs to future repair commits.",
+  "source_identity_policy": "Every actual run retains its own source/fixture identity. Prior168test repair was basedon0e0fdc6edcba9190a1d2e79ef1a038b014e5671d and tested_code_sha256 binds that implementation. Padding190tests are basedon6e00c8ec713d0912d67cd5f9f9e67889b187fc68 and padding_repair_code_sha256 binds the new implementation. Source6e00 actuallyexecuted inrun37063618553; new_source_windows_executed:false refersonlyto subsequentpaddingrepair. Do not attribute actual runs to future repair commits.",
   "tested_code_sha256": {
     "scripts/cloud_windows_historical_diagnostic.py": "178b8694a740911c9156e9e78244167faa7f5eaa1406606b89648536c6c36e8d",
     "scripts/cloud_windows_signature.py": "976e89b20cbff5a97baddf1a361113b7b077857e1d487d311d200a155b2f6fd1"
@@ -94,5 +143,17 @@
   "raw_job_logs_archived": false,
   "raw_logs_policy": "Raw runner/dependency logs stay local/API; all receipt/cancellation metadata and structured terminal evidence are preserved here without credential-bearing log sections.",
   "retention": "Published evidence retained until explicit retention decision; ordinary local output expires7days; no cleanup performed",
-  "existing_62_record_archive_changed": false
+  "existing_62_record_archive_changed": false,
+  "padding_repair_code_sha256": {
+    "scripts/cloud_windows_signature.py": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786"
+  },
+  "padding_repair_focused_counts": {
+    "tests": 190,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "padding_repair_windows_executed": false,
+  "qualification_policy": "Each actual run retains its ownsource. Padding repair is prepared and synthetic-tested; no acceptance is inferred from priorfailure metadata.",
+  "new_source_windows_execution_scope": "Current padding repair only; source6e00 is separately recorded asactuallyexecuted andfailed inrun37063618553."
 }

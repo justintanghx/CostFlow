@@ -291,7 +291,7 @@ def test_error_objects_cannot_publish_unknown_process_or_parser_fields():
 
 def test_pe_der_failure_preserves_strict_length_rule_and_bounded_numeric_structure(tmp_path):
     payload = bytearray(pe_bytes())
-    struct.pack_into("<I", payload, 512, 14)  # Padding included in record length must not be silently ignored.
+    struct.pack_into("<I", payload, 512, 14)  # Partial padding is neither exact DER nor finalized quadword length.
     path = tmp_path / "synthetic.exe"
     path.write_bytes(payload)
     with pytest.raises(signature.SignatureFormatError) as caught:

@@ -651,6 +651,10 @@ Its applied step is limited to three minutes; the full historical CLI mode
 remains separate. Receipts/logs identify fixed per-role/subcheck codes, bounded
 PE structure lengths, and sanitized PowerShell availability/exit/timeout/phase
 metadata. Raw exception text, child output and certificate bodies are omitted.
+The PE parser accepts only one exact DER envelope plus the zero bytes required
+for eight-byte WIN_CERTIFICATE alignment, whether dwLength excludes or includes
+that padding; nonzero suffixes, partial padding and extra quadwords fail closed.
+See Microsoft's [PE attribute certificate format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-attribute-certificate-table-image-only).
 CMS input uses transient regular files; no trust store is changed. CMS subprocess
 waits are limited to 30 seconds. Native WinVerifyTrust has no internal timeout;
 the enclosing step deadline may leave only the last-started log on cancellation.

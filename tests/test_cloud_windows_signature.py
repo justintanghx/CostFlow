@@ -11,8 +11,8 @@ import pytest
 from scripts import cloud_windows_signature as signature
 
 
-def pe_fixture(tmp_path, *, magic=0x20B):
-    payload = b"\x30\x03abc"  # Deliberately not an actual signed CMS message.
+def pe_fixture(tmp_path, *, magic=0x20B, payload=None, padding_in_length=False):
+    payload = b"\x30\x03abc" if payload is None else payload  # Not an actual signed CMS message.
     data = bytearray(512)
     data[:2] = b"MZ"
     struct.pack_into("<I", data, 60, 64)
@@ -22,8 +22,11 @@ def pe_fixture(tmp_path, *, magic=0x20B):
     struct.pack_into("<H", data, 88, magic)
     directories = 112 if magic == 0x20B else 96
     struct.pack_into("<I", data, 88 + directories - 4, 16)
-    struct.pack_into("<II", data, 88 + directories + 32, 512, 16)
-    data += struct.pack("<IHH", 8 + len(payload), 0x200, 2) + payload + b"\0" * 3
+    unpadded = 8 + len(payload)
+    table_bytes = (unpadded + 7) & ~7
+    struct.pack_into("<II", data, 88 + directories + 32, 512, table_bytes)
+    length = table_bytes if padding_in_length else unpadded
+    data += struct.pack("<IHH", length, 0x200, 2) + payload + b"\0" * (table_bytes - unpadded)
     path = tmp_path / "synthetic.exe"
     path.write_bytes(data)
     return path, payload
@@ -38,6 +41,55 @@ def identity(path):
 def test_extracts_bounded_single_embedded_message_without_asserting_signature(tmp_path, magic):
     path, payload = pe_fixture(tmp_path, magic=magic)
     assert signature._cms_payload(path) == payload
+
+
+@pytest.mark.parametrize("content_bytes", range(1, 9))
+@pytest.mark.parametrize("padding_in_length", [False, True])
+def test_exact_der_with_each_required_quadword_padding_count(tmp_path, content_bytes, padding_in_length):
+    payload = b"\x30" + bytes([content_bytes]) + b"x" * content_bytes
+    path, _ = pe_fixture(tmp_path, payload=payload, padding_in_length=padding_in_length)
+    assert signature._cms_payload(path) == payload
+
+
+def test_observed_8315_der_in_8328_finalized_record_geometry(tmp_path):
+    # Synthetic bytes reproduce run37063618553's numeric PE layout, not its CMS/signature.
+    payload = b"\x30\x82" + (8311).to_bytes(2, "big") + b"x" * 8311
+    data = bytearray(32185808)
+    data[:2] = b"MZ"
+    struct.pack_into("<I", data, 60, 264)
+    data[264:268] = b"PE\0\0"
+    struct.pack_into("<H", data, 270, 7)
+    struct.pack_into("<H", data, 284, 240)
+    struct.pack_into("<H", data, 288, 0x20B)
+    struct.pack_into("<I", data, 396, 16)
+    struct.pack_into("<II", data, 432, 32185808, 8328)
+    data += struct.pack("<IHH", 8328, 0x200, 2) + payload + b"\0" * 5
+    assert len(data) == 32194136
+    path = tmp_path / "observed-layout-synthetic.exe"
+    path.write_bytes(data)
+    assert signature._cms_payload(path) == payload
+
+
+@pytest.mark.parametrize("mutation", ["nonzero", "extra-quadword", "partial-padding", "second-der", "truncated"])
+def test_der_padding_never_accepts_ambiguous_extra_or_truncated_bytes(tmp_path, mutation):
+    path, _ = pe_fixture(tmp_path, padding_in_length=True)
+    data = bytearray(path.read_bytes())
+    if mutation == "nonzero":
+        data[-1] = 1
+    elif mutation == "extra-quadword":
+        data += b"\0" * 8
+        struct.pack_into("<I", data, 236, 24)
+        struct.pack_into("<I", data, 512, 24)
+    elif mutation == "partial-padding":
+        struct.pack_into("<I", data, 512, 14)
+    elif mutation == "second-der":
+        data[-3:] = b"\x30\x01X"
+    else:
+        data[521] = 8  # DER claims more bytes than its bounded certificate record.
+    path.write_bytes(data)
+    with pytest.raises(signature.SignatureFormatError, match="envelope length") as caught:
+        signature._cms_payload(path)
+    assert caught.value.code == "cms.der_length_mismatch"
 
 
 @pytest.mark.parametrize("offset,replacement", [

@@ -219,7 +219,8 @@ def _cms_payload(path: Path) -> bytes:
         invalid("pe.certificate_record", "Unsupported single PKCS7 certificate record")
     payload = table[8:length]
     metadata["cms_payload_bytes"] = len(payload)
-    # Strict DER outer length prevents SignedCms from silently ignoring a suffix.
+    # Parse the strict DER envelope before removing only WIN_CERTIFICATE's
+    # required zero padding. PE Format permits dwLength to include that padding.
     if payload[0] != 0x30:
         invalid("cms.der_tag", "Invalid PKCS7 DER envelope")
     first = payload[1]
@@ -233,9 +234,15 @@ def _cms_payload(path: Path) -> bytes:
         if content < 128:
             invalid("cms.der_length_noncanonical", "Noncanonical PKCS7 DER length")
     metadata["der_envelope_bytes"] = header + content
-    if header + content != len(payload):
+    der_bytes = header + content
+    # Accept either the previously supported unpadded dwLength or the finalized
+    # quadword-aligned dwLength. Partial padding, another record, nonzero bytes,
+    # and extra quadwords remain rejected; SignedCms receives exactly one DER.
+    if (der_bytes > len(payload) or length not in {8 + der_bytes, certificate_size}
+            or (8 + der_bytes + 7) & ~7 != certificate_size
+            or any(table[8 + der_bytes:])):
         invalid("cms.der_length_mismatch", "Invalid PKCS7 DER envelope length")
-    return payload
+    return payload[:der_bytes]
 
 
 def _native_trust(path: Path) -> dict:

@@ -1,0 +1,16 @@
+2026-10-02T20:57:44.4869057Z {"historical_provenance": "package.images_directory", "state": "start"}
+2026-10-02T20:57:44.4871076Z {"historical_provenance": "package.images_directory", "state": "complete"}
+2026-10-02T20:57:44.4872499Z {"historical_provenance": "full.bound_before", "state": "start"}
+2026-10-02T20:57:44.6647424Z {"historical_provenance": "full.bound_before", "state": "complete"}
+2026-10-02T20:57:44.6648365Z {"historical_provenance": "package.open", "state": "start"}
+2026-10-02T20:57:44.6730362Z {"historical_provenance": "package.open", "state": "complete"}
+2026-10-02T20:57:44.6731366Z {"historical_provenance": "package.manifest", "state": "start"}
+2026-10-02T20:57:44.6736444Z {"historical_provenance": "package.manifest", "state": "complete"}
+2026-10-02T20:57:44.6737405Z {"historical_provenance": "image.member", "state": "start"}
+2026-10-02T20:57:44.6738387Z {"historical_provenance": "image.member", "state": "complete"}
+2026-10-02T20:57:44.6739308Z {"historical_provenance": "image.extract", "state": "start"}
+2026-10-02T20:57:44.7480103Z {"historical_provenance": "image.extract", "state": "complete"}
+2026-10-02T20:57:44.7481497Z {"historical_provenance": "image.bound_before", "state": "start"}
+2026-10-02T20:57:44.7792001Z {"historical_provenance": "image.bound_before", "state": "complete"}
+2026-10-02T20:57:44.7793470Z {"historical_provenance": "image.cms_payload", "state": "start"}
+2026-10-02T20:57:44.7795025Z {"historical_provenance": "image.cms_payload", "state": "failed", "error_code": "cms.der_length_mismatch"}
