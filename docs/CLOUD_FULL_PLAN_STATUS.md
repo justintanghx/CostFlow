@@ -42,9 +42,24 @@ and lengths remain unchanged. Only local mocked/static tooling evidence exists;
 there was no real PG/restore, Windows execution, CI, image pull/build, signing,
 production operation, resource creation, environment deletion or incremental
 spending. The Windows-only stream review was not a review of restore code.
-The complete integration diff is retained separately for an independent review
-of both streams and their evidence/identity boundaries; no independent combined
-review result is inferred from tests or earlier reviewer conclusions.
+The independent read-only review of both streams at
+`ad43207aeb582c77c8b473cad311ff08536986d2` found one **blocking restore issue**:
+a restored current database with the complete 013–086 migration ledger makes
+the retained migration runner skip all migrations and fail with
+`first_apply_noop`. The adapter's passing fixtures had supplied a successful
+migration receipt, so they did not establish this composition. No blocking
+finding was identified in the Windows signer changes; real Windows execution
+remains unverified.
+
+A focused contract now composes the current application gate with the real
+migration child and real migration-apply logic against a mocked complete current
+ledger. It confirms `ready=false`, `first_apply_noop`, no rollback/reapply success
+and no change to the restored ledger/schema. The application/migration focused
+set passes **33 contracts**. This preserves the safeguard; it does not repair
+the incompatible rehearsal. **Current restore integration remains blocked.**
+An explicit design must reconcile a fully restored current database with a
+non-no-op migration rollback/reapply proof. Do not relabel a no-op as rollback
+success or discard restored ledger/data to obtain a passing receipt.
 
 ## Isolated restore binding implementation — 2026-10-02
 
@@ -151,8 +166,12 @@ business tables rather than the historical 86 tables through 042. A current
 expected manifest must match that catalog and complete exact table set; old
 schema facts cannot be relabeled by changing a version string. Migration
 rollback/reapply still runs the retained executable path and its actual 013–086
-catalog. The current aggregator now checks its exact repository catalog hash in
+catalog. The current aggregator checks its exact repository catalog hash in
 addition to source identity, ledger verification and both equal contract pairs.
+The independent integration review found that this rehearsal is incompatible
+with a fully restored current ledger: it fails closed with `first_apply_noop`.
+The explicit current restore path remains blocked pending a reviewed rehearsal
+design; schema and receipt compatibility alone do not make it operational.
 
 Current formal BUSINESS loading uses the existing executed-evidence validator
 with explicit version and commit/tree pins, rehashing producer files and keeping

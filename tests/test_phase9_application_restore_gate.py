@@ -231,6 +231,76 @@ def test_current_adapter_pins_real_business_loader_and_all_child_invariants(tmp_
         assert all(payload["checks"].values())
 
 
+def test_current_restore_with_complete_ledger_keeps_real_migration_noop_red(tmp_path):
+    import phase9_migration_rollback_reapply as migration
+    from test_phase9_migration_rollback_reapply import _Connection, _Result
+
+    args, environment, _ = _current_case(tmp_path)
+    _, contract = mod.restore_contract("2.4.6")
+    manifest_digest = hashlib.sha256((tmp_path / "expected.json").read_bytes()).hexdigest()
+    selected = migration.discover_migrations(ROOT)
+
+    class RestoredConnection(_Connection):
+        def execute(self, sql, params=None):
+            normalized = " ".join(sql.split())
+            if normalized == "select current_database() as database_name":
+                return _Result([(self.database,)])
+            if "as restricted_role" in normalized:
+                return _Result([(False, True)])
+            if "pg_try_advisory_xact_lock" in normalized:
+                return _Result([(True,)])
+            if normalized.startswith((
+                "set local ", "create table if not exists public.phase9_shadow_migrations",
+            )):
+                return _Result([])
+            if normalized == (
+                "select migration_version, filename, sha256 "
+                "from public.phase9_shadow_migrations order by migration_version"
+            ):
+                return _Result([(version, *entry) for version, entry in sorted(self.ledger.items())])
+            return super().execute(sql, params)
+
+    connection = RestoredConnection(database="costflow_staging_current01")
+    connection.schema_state = "restored-current-086"
+    connection.ledger = {item.version: (item.filename, item.sha256) for item in selected}
+    original_ledger = dict(connection.ledger)
+
+    def business_runner(*, environ, stdout):
+        payload = _business_payload()
+        current = {
+            "migration_last": "086",
+            "business_table_count": contract["business_table_count"],
+            "business_table_manifest_sha256": contract["sha256"],
+        }
+        payload["expected_manifest"].update(current, sha256=manifest_digest)
+        payload["summary"].update(current)
+        stdout.write(json.dumps(payload))
+        return 0
+
+    def migration_runner(argv, *, environ, stdout):
+        return migration.main(argv, root=ROOT, environ=environ,
+                              connector=lambda _dsn: connection, stdout=stdout)
+
+    output = io.StringIO()
+    result = mod.main(args, environ=environment, business_runner=business_runner,
+                      migration_runner=migration_runner, stdout=output)
+    evidence = json.loads(output.getvalue())
+    child = json.loads((tmp_path / "migration.json").read_text())
+    assert result == mod.EXIT_CHILD
+    assert evidence["ready"] is False
+    assert evidence.get("execution_performed") is not True
+    assert evidence["checks"]["business_verify_passed"] is True
+    assert evidence["checks"]["migration_rollback_succeeded"] is False
+    assert child["status"] == "failed"
+    assert child["error_code"] == "first_apply_noop"
+    assert child["migration_catalog"] == migration._catalog_contract(selected)
+    assert child["rollback_succeeded"] is False
+    assert child["reapply_succeeded"] is False
+    assert connection.closed is True
+    assert connection.schema_state == "restored-current-086"
+    assert connection.ledger == original_ledger
+
+
 def _business_binding_loader(
     scenario_path: Path,
     gate_path: Path,
