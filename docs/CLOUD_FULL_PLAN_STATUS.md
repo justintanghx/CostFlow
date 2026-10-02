@@ -1,5 +1,73 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
+## Reviewed Tencent tools consolidation — 2026-10-02
+
+Local branch `cloud/tencent-tools-integration-20261002` starts from clean
+`e8035eee58a44ac14e43370f3bc6e10fedf0d7d0`, tree
+`a55fee3fc46b76ff0018f81930c2d3ddb775a923`. Normal Git fetch verified and
+conflict-free merges retained both published source histories:
+
+- `cloud/tencent-readonly-client-20261002`:
+  `2410557bb27cd8c830d3c649872dc1201875e7a0`, tree
+  `0cc0dfbf5a5512edca964a37d7bcbdb36846b849`.
+- `cloud/host-inventory-20261002`:
+  `10b02df9fc96b8a34aebf5eb3cfa7ea85eb9680d`, tree
+  `752aa41dd9507c69abca0c270c8960fe7bfb74e0`.
+
+The truncated encoded patch was not used. The Windows continuation, staging
+cold-start initializer and all 62 archived records remain byte-identical to
+the starting checkout. Both standalone tools and their focused documentation
+are now included. No shared application/business behavior, application lock,
+workflow, production setting or credential was changed.
+
+The [dedicated client](TENCENT_READONLY_CLIENT.md) defaults to a credential-free,
+network-free plan. Its only live-query scope is the three fixed Describe actions
+for `lhins-aj1j9uqu`, `ap-shanghai`, at the verified HTTPS Lighthouse endpoint;
+there are no action/target/endpoint overrides. Transport scope, redirect/TLS,
+pagination, fail-stop and sanitizer guards remain intact. Its separate complete
+seven-distribution optional hash lock is preserved. Source-task evidence reports
+the clean Python 3.13.7 locked installation, 25 SDK/mocked contracts, pip check
+and wrong-hash rejection passed; none of those installation checks was repeated
+in this consolidation, where the optional SDK is absent.
+
+Parent-provided connection context records an earlier successful observation
+at **10:37**, with three actual permitted read API calls. This is separate
+historical live evidence, not a new run of the integrated client. The current
+integration uses only dummy data and mock transport and neither reads Tencent
+credentials nor calls Tencent. It does not renew authentication, prove exclusive
+effective permissions, complete host coverage, public reachability or billing.
+
+The [fixed host inventory candidate](READ_ONLY_HOST_INVENTORY.md) is now included
+from its verified branch; the earlier failed cross-task executor start did not
+integrate or execute it. This consolidation also does not execute it. Privileged
+TAT command creation/grants, bootstrap/root-owned deployment files, launcher
+startup and output semantics, owner hash approvals, actual host identity and
+Ubuntu/Python/Docker/socket prerequisites remain separately unverified and
+unapproved. No DB, deployment, SSH, sudoers or general Docker authority is
+granted by this code or by the earlier read-only API success.
+
+The only integration code adjustment is test-only: synthetic JSON request
+fixtures let core client contracts run without the optional SDK, three actual
+SDK/signing/redirect/proxy cases explicitly skip, and missing SDK is verified
+to fail before credential access. Eight focused files spanning both tools and
+the preserved cold-start/Windows contracts passed: **273 tests and 48 subtests;
+17 skipped, 0 failures/errors**. The skips are exactly three absent optional
+SDK cases and fourteen Windows-only cases. Ruff/format, in-memory compile,
+client dry-run, invalid-argument sanitization and diff checks passed. No full
+A/B/C, performance, PostgreSQL runtime or native Windows gate was run.
+Independent frozen-source/receipt review is pending at this checkpoint.
+
+Owner approval allows only a normal fast-forward of the existing
+`cloud/cloud-chain-integration-20261002` from
+`18a0548798c8032f046445fe2f2a599852e32d90`, after review and rechecking remote
+identity and workflow triggers. No existing workflow push filter matches that
+target; workflow bytes are unchanged. No force, main merge, PR, dispatch, host
+execution or security change is authorized. Exact tested/published identities,
+focused JUnit, preservation checks and the portable patch are recorded outside
+the checkout in `/workspace/tencent-remote-integration-8iu_5469/`. Incremental
+spending is zero. Earlier failures and acceptance boundaries below remain
+preserved rather than replaced by the mock results.
+
 ## Automatic synthetic cold-start prerequisite — 2026-10-02
 
 Local branch `cloud/synthetic-cold-start-20261002` starts from preserved

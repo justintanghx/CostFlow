@@ -16,6 +16,24 @@ REQUEST_ID = "00000000-0000-0000-0000-000000000001"
 SYNTHETIC_ID = "SYNTHETIC_ID_NEVER_OWNER"
 SYNTHETIC_KEY = "SYNTHETIC_KEY_NEVER_OWNER"
 
+try:
+    SDK_AVAILABLE = all(
+        importlib.metadata.version(package) == tool.SDK_VERSION
+        for package in ("tencentcloud-sdk-python-common", "tencentcloud-sdk-python-lighthouse")
+    )
+except importlib.metadata.PackageNotFoundError:
+    SDK_AVAILABLE = False
+
+
+class SyntheticRequest:
+    """Only the JSON interface used by mock pagination; no SDK/signing claim."""
+
+    def from_json_string(self, value):
+        self.payload = json.loads(value)
+
+    def to_json_string(self):
+        return json.dumps(self.payload)
+
 
 def container(index=0, **changes):
     values = {key: None for key in tool.CONTAINER_FIELDS}
@@ -103,7 +121,9 @@ class ReadOnlyContracts(unittest.TestCase):
         )
         self.network_tripwire.start()
         self.addCleanup(self.network_tripwire.stop)
-        self.models = tool._sdk()[-1]
+        self.models = SimpleNamespace(
+            **{action + "Request": SyntheticRequest for action in tool.ACTIONS}
+        )
 
     def prepared(self, action=tool.ACTIONS[0], **changes):
         import requests
@@ -385,6 +405,7 @@ class ReadOnlyContracts(unittest.TestCase):
                 clear=True,
             ),
             patch.object(tool, "make_client", return_value=client) as factory,
+            patch.object(tool, "_sdk", return_value=(None, None, None, None, self.models)),
         ):
             result = tool.live_read(authorized=True)
         factory.assert_called_once_with(SYNTHETIC_ID, SYNTHETIC_KEY)
@@ -395,6 +416,7 @@ class ReadOnlyContracts(unittest.TestCase):
         with (
             patch.dict(tool.os.environ, {}, clear=True),
             patch.object(tool, "make_client") as factory,
+            patch.object(tool, "_sdk", return_value=(None, None, None, None, self.models)),
         ):
             result = tool.live_read(authorized=True)
         factory.assert_not_called()
@@ -404,6 +426,18 @@ class ReadOnlyContracts(unittest.TestCase):
             patch.object(tool.os, "environ", PoisonEnvironment()),
         ):
             with self.assertRaises(tool.ReadOnlyError):
+                tool.live_read(authorized=True)
+
+    def test_missing_optional_sdk_fails_before_credential_access(self):
+        with (
+            patch.object(
+                tool.importlib.metadata,
+                "version",
+                side_effect=importlib.metadata.PackageNotFoundError("synthetic-missing-sdk"),
+            ),
+            patch.object(tool.os, "environ", PoisonEnvironment()),
+        ):
+            with self.assertRaisesRegex(tool.ReadOnlyError, "^SDKUnavailable$"):
                 tool.live_read(authorized=True)
 
     def test_sdk_noise_and_exception_headers_never_reach_output(self):
@@ -420,9 +454,11 @@ class ReadOnlyContracts(unittest.TestCase):
         self.assertEqual(output.getvalue() + error.getvalue(), "")
         self.assertNotIn(SYNTHETIC_KEY, json.dumps(result))
 
+    @unittest.skipUnless(SDK_AVAILABLE, "optional pinned Tencent SDK not installed")
     def test_three_official_sdk_mock_requests_sign_deserialize_and_sanitize(self):
         import requests
 
+        self.models = tool._sdk()[-1]
         observed = []
 
         def fake_send(session, prepared, **options):
@@ -469,8 +505,11 @@ class ReadOnlyContracts(unittest.TestCase):
         self.assertTrue(all(item["result"] == "success" for item in result["api_results"].values()))
         self.assertNotIn("OMIT_", json.dumps(result))
 
+    @unittest.skipUnless(SDK_AVAILABLE, "optional pinned Tencent SDK not installed")
     def test_redirect_response_is_not_followed(self):
         import requests
+
+        self.models = tool._sdk()[-1]
 
         def redirect(adapter, prepared, **options):
             response = requests.Response()
@@ -493,6 +532,7 @@ class ReadOnlyContracts(unittest.TestCase):
         netrc.assert_not_called()
         self.assertEqual(result["api_results"][tool.ACTIONS[0]]["result"], "error")
 
+    @unittest.skipUnless(SDK_AVAILABLE, "optional pinned Tencent SDK not installed")
     def test_sdk_explicit_existing_proxy_retained_without_requests_discovery(self):
         with patch.dict(tool.os.environ, {"HTTPS_PROXY": "http://proxy.invalid:8080"}, clear=True):
             with tool._quiet_sdk():

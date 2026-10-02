@@ -92,9 +92,15 @@ Run the focused synthetic contracts with an existing SDK interpreter:
 python -m unittest discover -s tests -p test_tencent_readonly_client.py -v
 ```
 
-The tests use dummy credentials, mock transport and a network tripwire. They
-exercise the official SDK's request signing/serialization and response models;
-they do not call Tencent. This is tooling verification, not renewed live
+The tests use dummy credentials, mock transport and a network tripwire. Core
+scope, transport, sanitization and pagination contracts use synthetic JSON
+request fixtures and run without the optional SDK. Three additional contracts
+exercise the official SDK's request signing/serialization, redirect handling
+and configured proxy; they explicitly skip when the pinned SDK is unavailable.
+An SDK-absence contract still verifies refusal before credential access. The
+synthetic request fixtures do not qualify SDK compatibility. The earlier clean
+optional-runtime result above remains separate from checks on a machine without
+that runtime. No test calls Tencent. This is tooling verification, not renewed live
 authentication, a full product gate, complete host inventory, proof of public
 reachability, billing acceptance or proof of exclusive effective permissions.
 No source contains owner credentials or the previously read live responses.
