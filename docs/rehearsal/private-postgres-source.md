@@ -1,0 +1,134 @@
+# Private PostgreSQL 15.8 source qualification
+
+This preparation adds a stdlib-only, private-prefix official PostgreSQL source
+provisioner and an **inactive** one-job Linux reconstruction workflow. It does
+not change auth, Windows, integration branches, production, or account settings.
+The prepared Python 3.13.7 checkout remains separate. Offline contracts passed;
+the actual source download, compile, and database qualification have not run.
+
+## Source and acquisition boundary
+
+The only acquisition URL is the official release distribution:
+
+- `https://ftp.postgresql.org/pub/source/v15.8/postgresql-15.8.tar.bz2`
+- SHA-256 `4403515f9a69eeb3efebc98f30b8c696122bfdf895e92b3b23f5b8e769edcb6a`
+- [Official checksum](https://ftp.postgresql.org/pub/source/v15.8/postgresql-15.8.tar.bz2.sha256)
+- Official Git tag metadata: `REL_15_8`, commit
+  `3cc5e51ab4507b33acc82684b7d79ac43b8a6b5d` in
+  [postgres/postgres](https://github.com/postgres/postgres/tree/REL_15_8).
+
+The release package's digest is the build identity. The tag commit is supporting
+metadata, not a claim that release-generated files equal a Git export. Archive
+members are validated before extraction, redirects refused, and size/time
+bounded. Release timestamps are preserved because generated parser files must
+not become older than their inputs.
+
+The current local environment denied the official FTP checksum route with
+`URLError <urlopen error Tunnel connection failed: 403 Forbidden>`. That route
+was stopped before downloading source; it has not been retried. The future job
+uses an independent standard GitHub-hosted runner's ordinary access to this
+same official URL. There is no alternate host, proxy adjustment, account change,
+registry change, DockerHub request, or arbitrary third-party source fallback.
+
+## One job's scope
+
+`scripts/private_postgres_source.py` requires an unprivileged Linux user and
+checks GCC, Make, Perl, pkg-config, OpenSSL/zlib versions, headers, linker
+libraries, and a small compiled executable before downloading. Missing
+prerequisites fail the job; no apt, sudo, system installation, Go toolchain, or
+Docker runtime is used. The release distribution supplies pregenerated parsers;
+Flex/Bison are not required. See the official
+[build requirements](https://www.postgresql.org/docs/15/install-requirements.html)
+and [pgcrypto OpenSSL requirement](https://www.postgresql.org/docs/15/pgcrypto.html).
+
+Configure uses `--without-readline --with-openssl` and a fresh task-owned private
+prefix. The source build uses at most two Make workers, a 20-minute main-build
+limit, and a 24-minute overall provisioner timer; the workflow allows 30 minutes
+including checkout and evidence. Ordinary build output and all binaries are
+deleted with a frozen literal deletion manifest after proven shutdown. No cache
+or binary artifact is published.
+
+One activated job contains the whole PostgreSQL reconstruction and these actual
+checks: exact 15.8 executable, synthetic initdb, executable/data/PID-start binding,
+sole owned IPv4 loopback listener, server version `150008`, synthetic database
+identity, pgcrypto's known SHA-256 digest, builtin UUID, SQL persistence under an
+`auth` schema, and a synthetic `supabase_auth_admin` role without elevated flags.
+It stops only the owned database, proves its process and loopback listener are
+absent, and removes only its task directory. TCP auth rejects all hosts; SQL uses
+a private Unix socket. No password, production input, or real key is needed.
+
+This job can attempt all those PostgreSQL checks against one frozen source in
+one clean runner. Completion within the bounds remains unproven until the run;
+missing libraries, blocked official access, compiler failure, or time exhaustion
+produce failure rather than a fallback. It does **not** run the native GoTrue /
+PostgREST / shipping-backend harness, the product's complete gate, Supabase image
+parity, Kong/full-stack parity, or production parity. A PostgreSQL pass alone
+does not qualify those layers.
+
+## Deliberate parent-only activation
+
+The workflow is restricted to a newly created
+`cloud/private-postgres-qualify-20261002` branch and a change to its own YAML.
+Its job additionally requires the repository identity, a push creation event,
+an all-zero prior SHA, and run attempt 1. Its literal `false &&` gate and empty
+source/budget values keep it inactive. Preparation or integration pushes do not
+match; there is no PR, schedule, dispatch, matrix, or second job. A rerun fails
+the attempt guard. Do not create/delete/recreate an activation branch to retry.
+
+Before activation, the parent reviews the frozen preparation commit/tree and
+the diff, then freshly reads existing GitHub Free account controls and allowance.
+Record the UTC observation within one hour of startup, `$0` Actions Stop usage,
+at least 60 free minutes (30 worst-case plus 30 reserve), and at least 2 MiB of
+free artifact storage. Historical 14:53 billing evidence is not an activation
+attestation. Guards validate the parent's snapshot; the job does not query live
+billing or change account settings. A remaining allowance or account-control
+uncertainty blocks activation without purchasing anything.
+
+Exact parent activation sequence, after substituting the reviewed published
+commit `P`, its tree `T`, and the fresh budget observations:
+
+```bash
+git fetch origin cloud/private-postgres-source-20261002
+git ls-remote --heads origin refs/heads/cloud/private-postgres-qualify-20261002
+# Required: no existing activation branch; also inspect that no prior run exists.
+git switch -c cloud/private-postgres-qualify-20261002 P
+# Edit ONLY .github/workflows/private-postgres-source.yml:
+# replace leading `false &&` with `true &&`;
+# FROZEN_SOURCE_SHA=P, FROZEN_SOURCE_TREE=T;
+# REVIEWED_PLAN=GitHubFree, REVIEWED_ZERO_USD_STOP_USAGE='true';
+# BUDGET_REVIEW_UTC=fresh ISO UTC, FREE_MINUTES_REMAINING=observed integer,
+# FREE_STORAGE_MIB_REMAINING=observed integer. MAX_INCREMENTAL_USD stays '0'.
+git diff --check
+git diff -- .github/workflows/private-postgres-source.yml
+git add .github/workflows/private-postgres-source.yml
+git commit -m "Activate one reviewed private PostgreSQL source qualification"
+git push origin HEAD:refs/heads/cloud/private-postgres-qualify-20261002
+```
+
+The activation YAML is a separate commit. Checkout explicitly uses `P`; the
+provisioner verifies clean HEAD and tree `P/T`. Thus review-source identity and
+activation identity remain inspectable. Parent review and activation have not
+occurred as part of this preparation.
+
+Only the explicit JSON text receipt (maximum 2 MiB, retention one day) is
+uploaded. It records source/archive/binary hashes, compiler/library inventory,
+literal command argv and bounded log tails, checks, status, and cleanup evidence.
+Full build logs, database/source trees, and binaries are not uploaded. A missing
+receipt cannot turn a failed job into a pass. All parity flags remain false.
+
+## Offline preparation checks
+
+Run with the prepared Python 3.13.7 environment, from this task checkout:
+
+```bash
+/workspace/CostFlow-Recovery-venv/bin/python -m pytest -q tests/test_private_postgres_source.py
+/workspace/CostFlow-Recovery-venv/bin/python -m ruff check scripts/private_postgres_source.py tests/test_private_postgres_source.py
+git diff --check
+```
+
+Contracts cover pinned identity/dirty-check rejection, stale/insufficient budget,
+archive traversal/link/duplicate rejection before writes, digest and timestamp
+preservation, fresh/symlink path guards, literal subprocess arguments and clean
+child environments, actual owned-process timeout termination, owned cleanup
+without following external symlinks, and the inactive bounded workflow topology.
+They do not synthesize a successful PostgreSQL runtime receipt.

@@ -1,0 +1,95 @@
+name: Private PostgreSQL source qualification (activation only)
+
+on:
+  push:
+    branches: [cloud/private-postgres-qualify-20261002]
+    paths: [.github/workflows/private-postgres-source.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-postgres-source-one-qualification
+  cancel-in-progress: false
+
+jobs:
+  reconstruct:
+    # Parent must review and deliberately remove the literal false on a NEW
+    # activation branch. Preparation/integration pushes cannot start this job.
+    if: >-
+      false && github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.ref == 'refs/heads/cloud/private-postgres-qualify-20261002' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # Empty pins and budget attestations deliberately fail closed.
+      FROZEN_SOURCE_SHA: ''
+      FROZEN_SOURCE_TREE: ''
+      REVIEWED_PLAN: ''
+      REVIEWED_ZERO_USD_STOP_USAGE: ''
+      MAX_INCREMENTAL_USD: '0'
+      BUDGET_REVIEW_UTC: ''
+      FREE_MINUTES_REMAINING: '0'
+      FREE_STORAGE_MIB_REMAINING: '0'
+    steps:
+      - name: Validate activation pins and fresh zero-cost budget snapshot
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import datetime, os, re
+          e = os.environ
+          assert all(re.fullmatch(r'[0-9a-f]{40}', e[k]) for k in ('FROZEN_SOURCE_SHA', 'FROZEN_SOURCE_TREE'))
+          assert e['REVIEWED_PLAN'] == 'GitHubFree'
+          assert e['REVIEWED_ZERO_USD_STOP_USAGE'] == 'true' and e['MAX_INCREMENTAL_USD'] == '0'
+          reviewed = datetime.datetime.fromisoformat(e['BUDGET_REVIEW_UTC'].replace('Z', '+00:00'))
+          assert reviewed.tzinfo is not None
+          assert 0 <= (datetime.datetime.now(datetime.timezone.utc) - reviewed).total_seconds() <= 3600
+          assert int(e['FREE_MINUTES_REMAINING']) >= 60 and int(e['FREE_STORAGE_MIB_REMAINING']) >= 2
+          PY
+      - name: Check out only the reviewed frozen source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_SOURCE_SHA }}
+          persist-credentials: false
+          set-safe-directory: false
+          fetch-depth: 1
+      - name: Reconstruct and qualify private PostgreSQL
+        shell: bash
+        run: |
+          python3 -I -B scripts/private_postgres_source.py \
+            --source-commit "$FROZEN_SOURCE_SHA" --source-tree "$FROZEN_SOURCE_TREE" \
+            --task-root "$RUNNER_TEMP/cf-pg-owned-$GITHUB_RUN_ID" \
+            --receipt "$RUNNER_TEMP/cf-pg-receipt-$GITHUB_RUN_ID.json" \
+            --download-official --ci-budget-check
+      - name: Validate bounded text receipt
+        id: evidence
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          e = os.environ
+          assert re.fullmatch(r'[0-9]+', e['GITHUB_RUN_ID'])
+          p = pathlib.Path(e['RUNNER_TEMP']) / ('cf-pg-receipt-' + e['GITHUB_RUN_ID'] + '.json')
+          if p.exists():
+              assert p.is_file() and not p.is_symlink() and p.stat().st_size <= 2 * 1024**2
+              r = json.loads(p.read_text())
+              assert r['schema'] == 'costflow.private_postgres_source.v1'
+              assert r['source']['commit'] == e['FROZEN_SOURCE_SHA'] and r['source']['tree'] == e['FROZEN_SOURCE_TREE']
+              assert not r['supabase_image_parity'] and not r['production_parity'] and not r['auth_integration_qualified']
+              with open(e['GITHUB_OUTPUT'], 'a') as out:
+                  out.write('present=true\n')
+          PY
+      - name: Retain only text evidence for one day
+        if: ${{ always() && steps.evidence.outputs.present == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: private-postgres-source-receipt
+          path: ${{ runner.temp }}/cf-pg-receipt-${{ github.run_id }}.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 9
