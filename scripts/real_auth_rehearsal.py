@@ -138,7 +138,7 @@ async def protocol(client: httpx.AsyncClient, *, anon_key: str, service_key: str
                             "user_metadata": {"username": identity.username}})
     try:
         user_id = str(UUID(created["id"]))
-    except (KeyError, ValueError, TypeError):
+    except (KeyError, ValueError, TypeError, AttributeError):
         raise RehearsalBlocked("synthetic_user:invalid_identity") from None
     await request("rejected_password", "POST", "/business/auth/login", expected=401,
                   code="login_rejected", json={"username": identity.username,

@@ -91,7 +91,7 @@ async def exercise(failure=None):
         if path == '/auth/v1/admin/users':
             body = json.loads(request.content)
             assert body['email'] == identity.email and body['email_confirm'] is True
-            return response(request, body={'id': user})
+            return response(request, body={'id': 12 if failure == 'malformed_user_id' else user})
         if path == '/business/auth/login':
             body = json.loads(request.content)
             if body['password'] != identity.password:
@@ -161,6 +161,7 @@ def test_complete_protocol_contract_is_never_acceptance():
     ('sql_revocation', 'postgres_revocation_readback:row_mismatch'),
     ('revocation_bypassed', 'revoked_session:unexpected_status_200'),
     ('malformed_json_shape', 'synthetic_user:invalid_json_shape'),
+    ('malformed_user_id', 'synthetic_user:invalid_identity'),
     ('sql_failure', 'session:sql_readback_failed'),
 ])
 def test_protocol_rejects_false_positive_and_sanitizes(failure, stage):
