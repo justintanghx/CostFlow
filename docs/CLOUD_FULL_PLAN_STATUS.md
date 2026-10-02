@@ -1,5 +1,65 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
+## Reproducible synthetic 086 migration rehearsal — 2026-10-02
+
+The earlier real SQL smoke passed at integration commit
+`ed67a56e67f64c86d9da6670fe2c83b473aa7b16`, after correcting the temporary
+orchestration's admin-role mismatch and incomplete baseline seed. Its source
+was not independently portable: an untracked runner read two legacy table
+declarations from local Git history. Both failures and the successful evidence
+remain separately retained outside the repository.
+
+The supported entry is now `scripts/phase9_synthetic_migration_rehearsal.py`.
+It defaults to dry-run and uses only tracked source/fixture declarations plus
+the existing locked dependencies. The two exact legacy declarations are
+explicitly tracked in `tests/fixtures/synthetic_migration_086_legacy.sql`, with
+their original source commit/hash. These are empty synthetic baseline tables;
+they do not restore production data/ACLs, recreate an absent legacy oracle tag,
+or replace/relax the formal BUSINESS or historical restore oracle.
+
+From a clean Linux checkout, using the existing pinned Python environment:
+
+```sh
+python -B scripts/phase9_synthetic_migration_rehearsal.py
+python -B scripts/phase9_synthetic_migration_rehearsal.py --execute --output /tmp/costflow-synthetic-086-new
+```
+
+Execution requires this exact cached official Linux/amd64 image; it never pulls
+or installs anything:
+`registry-1.docker.io/library/postgres@sha256:2c0d947901cfeaee8121e4f2f60fc55a4d1d6835708a21c9c70fec8eaf3f3dcb`.
+The image config digest must also match, and the live server must report 150008.
+The existing helper initializes `supabase_admin` with an ephemeral password;
+the retained seed fixture accepts that separate admin role. Credentials remain
+inside the owned test process/container and its short-lived private env file.
+There is no credential retrieval, alternate authentication or production DSN.
+
+The runtime creates one owned loopback-only container and uniquely named
+synthetic staging database, with 1 CPU, 768 MiB memory, 512 MiB tmpfs and a
+300-second execution deadline (bounded cleanup follows). It reuses the actual
+current-snapshot guard/child, full checksum-bound 013–086 ledger and exact
+078/086 SQL. Both applications must execute exactly 086, savepoint rollback
+must return the predecessor, and outer rollback must restore the original
+schema/constraint identities, full ledger timestamps, table data, policies,
+roles/accounts/MFA and table/schema/function/database owner/ACL identities.
+Independent repeatable-read before/after snapshots must also match exactly.
+
+Negative controls reject missing target approval, changed expected-manifest
+hash, alternate routing, actual 086 ledger checksum corruption, and four invalid
+digest values. Cleanup rechecks exact container name/id/image/run/fixture
+ownership before removal; daemon failures cannot count as verified absence.
+Evidence is written only to a new directory outside the checkout, and existing
+outputs are refused. Source/preflight/runtime/cleanup failures remain red.
+
+Focused contracts pass **110 tests**, with Ruff, dry-run and diff
+checks passing. The pre-freeze read-only review identified termination handling,
+wrong-cwd seeding and JSON redaction defects; all three now have repairs and
+focused failure contracts. A clean shallow checkout reproduction and final read-only
+review are pending for this new supported entry. This section supersedes the
+older runtime-availability inventory below; those records describe their own
+earlier checkpoint. No formal application restore, production backup recovery,
+historical 013–085 rollback, Windows, performance, CI or release acceptance is
+claimed by this small synthetic SQL rehearsal.
+
 ## Local integration of restore and Windows signer guards — 2026-10-02
 
 Integration branch `cloud/cloud-chain-integration-20261002` starts from restore
