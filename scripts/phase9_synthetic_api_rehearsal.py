@@ -656,6 +656,42 @@ def execute(output):
                     outputs and published and flow_outputs, "worker_persisted_publication_missing"
                 )
                 published_revision = outputs[-1]["output_revision"]
+                import_project_job = next(
+                    job
+                    for job in worker_jobs
+                    if job["job_id"] in expected_job_ids
+                    and job["job_type"] == "recalculate_project_rollups"
+                )
+                import_flow_job = next(
+                    job
+                    for job in worker_jobs
+                    if job["job_id"] in expected_job_ids and job["job_type"] == "rebuild_split_rows"
+                )
+                smoke.require(
+                    outputs[-1]["job_id"] == import_project_job["job_id"]
+                    and published_revision == import_project_job["output_revision"],
+                    "project_publication_not_bound_to_import_job",
+                )
+                smoke.require(
+                    any(
+                        row["output_revision"] == import_flow_job["output_revision"]
+                        and row["source_batch_id"] == committed["source_batch_id"]
+                        and row["leaf_rows"] == 2
+                        for row in flow_outputs
+                    ),
+                    "flow_publication_not_bound_to_import_batch",
+                )
+                leaves = conn.execute(
+                    "select record_key,recognized_project_id,split_amount from business_flow_projection_leaf_rows where is_leaf and source_key='speed_lark' order by record_key"
+                ).fetchall()
+                smoke.require(
+                    len(leaves) == 2
+                    and {row["record_key"] for row in leaves} == {row["record_key"] for row in rows}
+                    and all(row["recognized_project_id"] == "project-1" for row in leaves)
+                    and sum(Decimal(str(row["split_amount"])) for row in leaves)
+                    == Decimal("69.12"),
+                    "computed_flow_leaf_content_mismatch",
+                )
                 smoke.require(
                     published[-1]["output_revision"] == published_revision
                     and published_revision > 0,
@@ -668,6 +704,14 @@ def execute(output):
                 and computed["payload"]["source_complete"] is True
                 and len(computed["payload"]["rows"]) == 1,
                 "computed_api_publication_mismatch",
+            )
+            actual_values = computed["payload"]["rows"][0]["values"]
+            stored_values = published[-1]["values"]
+            smoke.require(
+                computed["payload"]["rows"][0]["row_key"] == "project-1"
+                and Decimal(str(actual_values["summary_dynamic_cost"])) == Decimal("69.12")
+                and actual_values["summary_dynamic_cost"] == stored_values["summary_dynamic_cost"],
+                "computed_project_content_readback_mismatch",
             )
             post_worker = request(
                 "GET", "/read-models/source-transactions?source_keys=speed_lark&limit=10"
@@ -686,6 +730,8 @@ def execute(output):
                 persisted_flow_outputs=flow_outputs,
                 published_project_snapshots=published,
                 computed_api_projection_revision=computed["payload"]["projection_revision"],
+                expected_computed_dynamic_cost="69.12",
+                computed_flow_leaves=leaves,
             )
             protected_after = protected_state()
             smoke.require(
