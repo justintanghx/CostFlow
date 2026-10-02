@@ -57,7 +57,9 @@ introduced. Provider images must have no unexpected declared
 volumes. Containers run nonroot, read-only, with all capabilities dropped,
 no-new-privileges, no restart, disabled Docker logs,128 PIDs, one CPU,384MiB memory
 (PG768MiB), equal swap ceiling and256 file descriptors. PGdata is512MiB tmpfs;
-Kong scratch/private generated config and temporary files are ephemeral. No host
+Kong runtime scratch is a64MiB tmpfs at `/var/run/costflow-kong`, configured by
+`KONG_PREFIX`; generated configuration and temporary files are ephemeral. The
+vendor `/usr/local/kong` tree stays visible on the read-only image root. No host
 Docker socket mounts, privilege, persistent volumes or public ports are used.
 The host Docker CLI uses its existing local socket; it is not exposed to containers.
 
@@ -127,6 +129,32 @@ Vendor configuration references (synthetic choices, not production equivalence):
 [official Supabase Kong configuration](https://github.com/supabase/supabase/blob/master/docker/volumes/api/kong.yml).
 
 ## Protocol and evidence
+
+### Confirmed Ada library masking and private runtime prefix
+
+The actionable `191f8056` targeted receipt identified failure to load Ada from
+`resty/ada/lib.lua:225`, through `resty/ada/search.lua:9`,
+`kong/pdk/service/request.lua:26` and `kong/init.lua:655`. Kong exited1 with no
+OOM/restarts; all owned resources were cleaned up. Read-only inspection of the
+exact cached image then confirmed the harness tmpfs at `/usr/local/kong` hid
+the vendor `/usr/local/kong/lib/libada.so`. The unmasked library is mode0775,
+owned by kong:root, readable to the harness UID1000; its dynamic dependencies
+resolve. The image's named kong user is1001:1001, but that mismatch did not cause
+the observed Ada failure.
+
+The pinned [Kong build rule](https://github.com/Kong/kong/blob/3.9.1/build/BUILD.bazel)
+installs Ada under `kong/lib`, and its
+[package map](https://github.com/Kong/kong/blob/3.9.1/build/package/nfpm.yaml)
+places that tree at `/usr/local/kong`. Writable runtime state therefore uses a
+separate `/var/run/costflow-kong` tmpfs with the same64MiB/UID1000/GID1000 options
+and `KONG_PREFIX` in both ordinary and diagnostic startup. The exact image,
+default command, numeric UID, read-only root and retained restrictions stay the
+same. Container readback verifies the prefix and exact writable targets/options,
+rejects vendor-root ancestor/descendant mounts, and image preflight rejects a
+declared vendor-root volume rather than creating persistent storage there.
+Offline regression contracts cover that masking cause and restriction drift.
+Actual container compatibility and session qualification still require the
+parent's real probe and retained full protocol; this source fix grants neither.
 
 ### Targeted Kong startup diagnostic
 

@@ -122,7 +122,9 @@ class FakeDocker:
                     'CapDrop': ['ALL'], 'CapAdd': [], 'SecurityOpt': ['no-new-privileges'],
                     'Memory': (768 if service == 'postgres' else 384) * 1024 * 1024,
                     'MemorySwap': (768 if service == 'postgres' else 384) * 1024 * 1024,
-                    'NanoCpus': 1_000_000_000, 'PidsLimit': 128, 'PortBindings': bindings},
+                    'NanoCpus': 1_000_000_000, 'PidsLimit': 128, 'PortBindings': bindings,
+                    'Tmpfs': dict(args[i + 1].split(':', 1)
+                                  for i, arg in enumerate(args) if arg == '--tmpfs')},
                 'Mounts': [], 'State': {'Running': False},
                 'NetworkSettings': {'Ports': {}, 'Networks': {network: {
                     'NetworkID': self.networks[network]['Id'], 'EndpointID': endpoint_id,
@@ -779,3 +781,83 @@ def test_lua_cause_filters_arbitrary_absolute_paths(path):
 def test_lua_cause_filters_unfinished_quoted_credentials(text):
     result = adapter.startup_cause(('init_by_lua error: '+text).encode(), redactions=(), truncated=True)
     assert 'first' not in result['message'] and 'second' not in result['message'] and 'third' not in result['message']
+
+
+def test_kong_runtime_prefix_preserves_vendor_libraries_and_existing_restrictions(monkeypatch):
+    stack, docker = fake_stack(monkeypatch)
+    stack.create_network()
+    try:
+        image = adapter.image_reference('kong', approved_manifest()['images']['kong'])
+        stack.create('kong', image, adapter.kong_environment())
+        create = next(command for command in docker.commands if command[0] == 'create')
+        mounts = [create[i + 1].split(':', 1)[0] for i, arg in enumerate(create) if arg == '--tmpfs']
+        assert mounts == ['/tmp', '/var/run/costflow-kong']
+        assert '/usr/local/kong' not in mounts
+        assert create[-1] == image
+        assert create[create.index('--user') + 1] == '1000:1000'
+        assert '--read-only' in create and '--publish' not in create
+        assert create[create.index('--cap-drop') + 1] == 'ALL'
+        assert create[create.index('--security-opt') + 1] == 'no-new-privileges'
+        assert create[create.index('--log-driver') + 1] == 'none'
+        info = docker.containers[stack.network + '-kong']
+        assert 'KONG_PREFIX=/var/run/costflow-kong' in info['Config']['Env']
+        assert info['HostConfig']['Tmpfs'][adapter.KONG_RUNTIME_PREFIX] == adapter.KONG_RUNTIME_TMPFS
+    finally:
+        assert stack.cleanup()['complete']
+
+
+@pytest.mark.parametrize('target', ['/usr', '/usr/local', '/usr/local/kong', '/usr/local/kong/lib', '/'])
+def test_kong_vendor_ancestor_and_descendant_masks_fail_closed(monkeypatch, target):
+    stack, docker = fake_stack(monkeypatch)
+    stack.create_network()
+    try:
+        stack.create('kong', adapter.image_reference('kong', approved_manifest()['images']['kong']), {})
+        info = docker.containers[stack.network + '-kong']
+        info['Mounts'] = [{'Type': 'tmpfs', 'Destination': target}]
+        with pytest.raises(contract.RehearsalBlocked, match='kong:vendor_path_masked'):
+            stack.require_container(info, 'kong')
+        info['Mounts'] = []
+    finally:
+        assert stack.cleanup()['complete']
+
+
+@pytest.mark.parametrize('drift', ['old_tmpfs', 'old_prefix', 'missing_prefix', 'missing_tmpfs', 'foreign_options'])
+def test_kong_prefix_readback_rejects_mask_or_configuration_drift(monkeypatch, drift):
+    stack, docker = fake_stack(monkeypatch)
+    stack.create_network()
+    try:
+        stack.create('kong', adapter.image_reference('kong', approved_manifest()['images']['kong']), {})
+        info = docker.containers[stack.network + '-kong']
+        if drift == 'old_tmpfs':
+            info['HostConfig']['Tmpfs']['/usr/local/kong'] = info['HostConfig']['Tmpfs'].pop(adapter.KONG_RUNTIME_PREFIX)
+        elif drift == 'old_prefix':
+            info['Config']['Env'] = ['KONG_PREFIX=/usr/local/kong']
+        elif drift == 'missing_prefix':
+            info['Config']['Env'] = []
+        elif drift == 'missing_tmpfs':
+            info['HostConfig']['Tmpfs'].pop(adapter.KONG_RUNTIME_PREFIX)
+        else:
+            info['HostConfig']['Tmpfs'][adapter.KONG_RUNTIME_PREFIX] = 'rw,size=1g,uid=0,gid=0'
+        with pytest.raises(contract.RehearsalBlocked, match='kong:runtime_prefix_readback'):
+            stack.require_container(info, 'kong')
+    finally:
+        assert stack.cleanup()['complete']
+
+
+def test_kong_vendor_declared_volume_rejected_before_creation(monkeypatch):
+    manifest = approved_manifest()
+    calls = []
+    class Inspector:
+        def __init__(self, ids):
+            pass
+        def inspect(self, kind, reference):
+            calls.append(kind)
+            name = next(n for n, image in manifest['images'].items()
+                        if adapter.image_reference(n, image) == reference)
+            return {'Os': 'linux', 'Architecture': 'amd64', 'RepoDigests': [reference],
+                    'Id': adapter.PG_ID if name == 'postgres' else 'sha256:' + 'f' * 64,
+                    'Config': {'Volumes': {'/usr/local/kong': {}} if name == 'kong' else {}}}
+    monkeypatch.setattr(adapter, 'OwnedStack', Inspector)
+    with pytest.raises(contract.RehearsalBlocked, match='kong:unexpected_declared_volume'):
+        adapter.local_images(manifest)
+    assert set(calls) == {'image'}

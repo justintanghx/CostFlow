@@ -45,6 +45,8 @@ MAX_SECONDS = 300
 ROUTING = ("PGSERVICE", "PGSERVICEFILE", "PGHOSTADDR", "PGOPTIONS")
 STARTUP_SECONDS = 15
 STARTUP_BYTES = 64 * 1024
+KONG_RUNTIME_PREFIX = "/var/run/costflow-kong"
+KONG_RUNTIME_TMPFS = "rw,nosuid,size=64m,uid=1000,gid=1000"
 
 
 def startup_codes(raw):
@@ -80,6 +82,7 @@ def startup_codes(raw):
     # arbitrary paths nor any part of the actual line can leave this function.
     paths = {"declarative_file": b"/etc/kong/rehearsal.json",
              "kong_prefix": b"/usr/local/kong", "temporary_directory": b"/tmp/",
+             "kong_runtime_prefix": KONG_RUNTIME_PREFIX.encode(),
              "openresty_prefix": b"/usr/local/openresty", "lmdb_environment": b"dbless.lmdb"}
     for line in value.splitlines():
         if any(marker in line for marker in markers.values()):
@@ -134,7 +137,8 @@ def startup_cause(raw, *, redactions, truncated=False):
         if len(modules) == 8:
             break
     message = "\n".join(block)
-    public_paths = {"/etc/kong/rehearsal.json", "/usr/local/kong/.kong_env", "/usr/local/kong/dbless.lmdb"}
+    public_paths = {"/etc/kong/rehearsal.json", "/usr/local/kong/.kong_env", "/usr/local/kong/dbless.lmdb",
+                    KONG_RUNTIME_PREFIX + "/.kong_env", KONG_RUNTIME_PREFIX + "/dbless.lmdb"}
     def redact_path(match):
         path = match.group()
         return path if path.rstrip(":.") in public_paths else "<redacted-path>"
@@ -350,6 +354,10 @@ class OwnedStack:
         require(service in contract.TAGS, "container:unknown_service")
         require(not diagnose_startup or (service == "kong" and not publish and not command),
                 "startup:diagnostic_scope")
+        if service == "kong":
+            require(env.get("KONG_PREFIX", KONG_RUNTIME_PREFIX) == KONG_RUNTIME_PREFIX,
+                    "kong:private_runtime_prefix")
+            env = env | {"KONG_PREFIX": KONG_RUNTIME_PREFIX}
         repository = "registry-1.docker.io/library/postgres" if service == "postgres" else contract.TAGS[service].rsplit(":", 1)[0]
         require(re.fullmatch(re.escape(repository) + r"@sha256:[0-9a-f]{64}", image) is not None,
                 "container:immutable_reference_required")
@@ -371,7 +379,7 @@ class OwnedStack:
             args.extend(["--tmpfs", "/var/lib/postgresql/data:rw,nosuid,size=512m,uid=999,gid=999",
                          "--tmpfs", "/var/run/postgresql:rw,nosuid,size=8m,uid=999,gid=999"])
         if service == "kong":
-            args.extend(["--tmpfs", "/usr/local/kong:rw,nosuid,size=64m,uid=1000,gid=1000"])
+            args.extend(["--tmpfs", KONG_RUNTIME_PREFIX + ":" + KONG_RUNTIME_TMPFS])
         if publish:
             args.extend(["--publish", "127.0.0.1::" + str(publish)])
         for path, target in mounts:
@@ -465,6 +473,17 @@ class OwnedStack:
                 and 0 < host.get("PidsLimit", 0) <= 128, service + ":runtime_constraints")
         require(not any(m.get("Type") == "volume" for m in info.get("Mounts", [])),
                 service + ":persistent_volume")
+        if service == "kong":
+            tmpfs = host.get("Tmpfs") or {}
+            require("KONG_PREFIX=" + KONG_RUNTIME_PREFIX in info.get("Config", {}).get("Env", [])
+                    and set(tmpfs) == {"/tmp", KONG_RUNTIME_PREFIX}
+                    and set(tmpfs[KONG_RUNTIME_PREFIX].split(",")) == set(KONG_RUNTIME_TMPFS.split(",")),
+                    "kong:runtime_prefix_readback")
+            vendor = Path("/usr/local/kong")
+            require(all(Path(m.get("Destination", "/")) != vendor
+                        and Path(m.get("Destination", "/")) not in vendor.parents
+                        and vendor not in Path(m.get("Destination", "/")).parents
+                        for m in info.get("Mounts", [])), "kong:vendor_path_masked")
         for mount in info.get("Mounts", []):
             if mount.get("Type") == "bind":
                 require(service == "kong" and Path(mount.get("Source", "")) in self.files
@@ -817,7 +836,7 @@ def local_images(manifest):
             require(info["Id"] == PG_ID, "postgres:image_id")
             allowed_volumes |= {"/var/lib/postgresql/data", "/var/run/postgresql"}
         if name == "kong":
-            allowed_volumes.add("/usr/local/kong")
+            allowed_volumes.add(KONG_RUNTIME_PREFIX)
         require(set(info.get("Config", {}).get("Volumes") or {}) <= allowed_volumes,
                 name + ":unexpected_declared_volume")
         result[name] = info["Id"]
@@ -880,7 +899,8 @@ def database_seed(port, passwords):
 
 
 def kong_environment():
-    return {"KONG_DATABASE": "off", "KONG_DECLARATIVE_CONFIG": "/etc/kong/rehearsal.json",
+    return {"KONG_DATABASE": "off", "KONG_PREFIX": KONG_RUNTIME_PREFIX,
+            "KONG_DECLARATIVE_CONFIG": "/etc/kong/rehearsal.json",
             "KONG_PLUGINS": "key-auth", "KONG_PROXY_LISTEN": "0.0.0.0:8000",
             "KONG_ADMIN_LISTEN": "off", "KONG_NGINX_WORKER_PROCESSES": "1",
             "KONG_PROXY_ACCESS_LOG": "/dev/null", "KONG_PROXY_ERROR_LOG": "/dev/null"}
