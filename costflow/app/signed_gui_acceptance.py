@@ -892,11 +892,14 @@ def load_plan(
     release_version = versions[schema]
     if payload.get("release_version") != release_version:
         raise SignedGuiAcceptanceError("plan_release_version_invalid")
-    if schema == CURRENT_PLAN_SCHEMA and bool(getattr(sys, "frozen", False)):
+    if bool(getattr(sys, "frozen", False)):
         from costflow import __version__
 
         if __version__ != release_version:
-            raise SignedGuiAcceptanceError("current_packaged_version_mismatch")
+            raise SignedGuiAcceptanceError(
+                "current_packaged_version_mismatch"
+                if schema == CURRENT_PLAN_SCHEMA else "historical_packaged_version_mismatch"
+            )
     if (
         str(payload.get("challenge_sha256") or "").strip().lower()
         != hashlib.sha256(clean_challenge.encode("ascii")).hexdigest()
@@ -975,8 +978,17 @@ def load_plan(
         or candidate.get("evidence_type") != "candidate_behavior"
         or candidate.get("status") != "GREEN"
         or candidate.get("candidate_behavior_ready") is not True
+        or candidate.get("execution_performed") is False
+        or str(candidate.get("acceptance_status") or "").casefold() == "unverified"
+        or str(candidate.get("terminal_status") or "").casefold() == "unverified"
     ):
         raise SignedGuiAcceptanceError("candidate_behavior_not_green")
+    if schema == CURRENT_PLAN_SCHEMA and (
+        candidate.get("ready") is not True
+        or candidate.get("release_version") != release_version
+        or candidate.get("business_evidence") != current["business_evidence"]
+    ):
+        raise SignedGuiAcceptanceError("current_candidate_business_evidence_mismatch")
     if (
         _normalized_binding(
             candidate.get("release_binding"),

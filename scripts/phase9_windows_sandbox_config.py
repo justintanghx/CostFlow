@@ -204,6 +204,9 @@ def _stage_signed_gui_inputs(
         or candidate.get("evidence_type") != "candidate_behavior"
         or candidate.get("status") != "GREEN"
         or candidate.get("candidate_behavior_ready") is not True
+        or candidate.get("execution_performed") is False
+        or str(candidate.get("acceptance_status") or "").casefold() == "unverified"
+        or str(candidate.get("terminal_status") or "").casefold() == "unverified"
         or candidate.get("signed_gui_action_manifest") is None
         or not isinstance(candidate.get("signed_gui_input_binding"), dict)
         or candidate.get("release_binding") != signed_build.binding

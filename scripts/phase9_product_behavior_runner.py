@@ -1386,6 +1386,7 @@ def bind_formal_business_evidence(
         item.get("schema") == "costflow.product_business_evidence_binding.v1"
         or item.get("execution_performed") is False
         or item.get("acceptance_status") == "unverified"
+        or str(item.get("terminal_status") or "").casefold() == "unverified"
         for item in (scenario, gate)
     ):
         raise EvidenceError("formal BUSINESS evidence is not executed")

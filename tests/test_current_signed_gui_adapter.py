@@ -126,6 +126,128 @@ def test_current_adapter_rejects_wrong_packaged_version(
         _load(fixture)
 
 
+@pytest.mark.parametrize("packaged_version", ["2.2.2", "2.4.6"])
+def test_historical_v1_plan_only_accepts_matching_frozen_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, packaged_version: str
+) -> None:
+    import costflow
+
+    path, sha256, challenge, _plan = _build_plan(tmp_path)
+    monkeypatch.setattr(driver.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(costflow, "__version__", packaged_version)
+    if packaged_version == "2.2.2":
+        assert (
+            driver.load_plan(plan_path=path, expected_sha256=sha256, challenge=challenge).binding[
+                "release_version"
+            ]
+            == packaged_version
+        )
+    else:
+        with pytest.raises(
+            driver.SignedGuiAcceptanceError, match="historical_packaged_version_mismatch"
+        ):
+            driver.load_plan(plan_path=path, expected_sha256=sha256, challenge=challenge)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "version",
+        "ready",
+        "business_evidence",
+        "acceptance_status",
+        "execution_performed",
+        "terminal_status",
+    ],
+)
+def test_current_driver_rejects_contradictory_candidate_evidence(
+    tmp_path: Path, mutation: str
+) -> None:
+    fixture = _current_fixture(tmp_path)
+    path = Path(fixture["plan"]["inputs"]["candidate_behavior"]["path"])
+    payload = json.loads(path.read_text())
+    if mutation == "version":
+        payload["release_version"] = "2.2.2"
+    elif mutation == "ready":
+        payload["ready"] = False
+    elif mutation == "business_evidence":
+        payload["business_evidence"]["gate"]["sha256"] = "9" * 64
+    elif mutation == "execution_performed":
+        payload[mutation] = False
+    else:
+        payload[mutation] = "UNVERIFIED"
+    _write(path, payload)
+    fixture["plan"]["inputs"]["candidate_behavior"] = _descriptor(path)
+    _write(fixture["plan_path"], fixture["plan"])
+    with pytest.raises(
+        driver.SignedGuiAcceptanceError,
+        match="candidate_behavior_not_green|current_candidate_business_evidence_mismatch",
+    ):
+        _load(fixture)
+    with pytest.raises(
+        ValueError, match="not signed-GUI ready|must bind executed BUSINESS evidence"
+    ):
+        generator.write_host_acceptance_script(
+            output_path=tmp_path / "rejected.ps1",
+            release_dir=fixture["release"],
+            evidence_dir=tmp_path / "rejected-evidence",
+            install_dir=tmp_path / "fresh-install",
+            signed_build_manifest=fixture["signed_path"],
+            release_version="2.4.6",
+            expected_source=fixture["source"],
+            business_scenario=fixture["scenario"],
+            business_gate=fixture["gate"],
+            **{label: Path(row["path"]) for label, row in fixture["plan"]["inputs"].items()},
+        )
+    assert not (tmp_path / "rejected.ps1").exists()
+
+
+@pytest.mark.parametrize("mutation", ["production", "endpoint", "environment", "database"])
+def test_current_v2_rejects_nonisolated_authority(tmp_path: Path, mutation: str) -> None:
+    fixture = _current_fixture(tmp_path)
+    endpoint = fixture["plan"]["candidate_endpoint"]
+    if mutation == "production":
+        endpoint["production"] = True
+    elif mutation == "endpoint":
+        endpoint["business_api_url"] = "https://api.costflowx.com/business-api"
+    elif mutation == "environment":
+        endpoint["environment"] = "production"
+    else:
+        endpoint["database_fingerprint"] = "9" * 64
+    _write(fixture["plan_path"], fixture["plan"])
+    with pytest.raises(
+        driver.SignedGuiAcceptanceError,
+        match="production_forbidden|not_loopback|environment_invalid|fingerprint_mismatch",
+    ):
+        _load(fixture)
+
+
+@pytest.mark.parametrize("field", driver.RELEASE_BINDING_FIELDS)
+def test_current_v2_requires_every_plan_identity_field(tmp_path: Path, field: str) -> None:
+    fixture = _current_fixture(tmp_path)
+    del fixture["plan"]["binding"][field]
+    _write(fixture["plan_path"], fixture["plan"])
+    with pytest.raises(
+        driver.SignedGuiAcceptanceError,
+        match="plan_binding_.*invalid|plan_binding_source_archive_path_missing",
+    ):
+        _load(fixture)
+
+
+def test_unverified_terminal_receipt_cannot_be_promoted_to_business_gate(tmp_path: Path) -> None:
+    fixture = _current_fixture(tmp_path)
+    gate = json.loads(fixture["gate"].read_text())
+    gate["terminal_status"] = "unverified"
+    _write(fixture["gate"], gate)
+    with pytest.raises(BusinessPerformanceBindingError, match="business_evidence_not_executed"):
+        load_business_performance_binding(
+            fixture["scenario"],
+            fixture["gate"],
+            expected_release_version="2.4.6",
+            expected_source=fixture["source"],
+        )
+
+
 def test_current_adapter_rehashes_business_producer_inputs_at_process_load(tmp_path: Path) -> None:
     fixture = _current_fixture(tmp_path)
     scenario = json.loads(fixture["scenario"].read_text())

@@ -1124,20 +1124,20 @@ _Fail-closed signed-process GUI acceptance driver.._
 | function | `_validate_action_manifest `(private)`` | 657 |  |
 | function | `_validate_import_fixtures `(private)`` | 769 |  |
 | function | `load_plan` | 869 | Reopen and validate one immutable, one-challenge acceptance plan. |
-| function | `_resolve_credential `(private)`` | 1116 |  |
-| function | `_credential_receipt `(private)`` | 1133 |  |
-| function | `_window_state `(private)`` | 1143 |  |
-| function | `_qt_snapshot `(private)`` | 1168 |  |
-| function | `_resolve_qt_target `(private)`` | 1196 |  |
-| function | `_activate_prerequisite_view `(private)`` | 1267 |  |
-| function | `_perform_grid_context_action `(private)`` | 1294 |  |
-| function | `_perform_import_preview_action `(private)`` | 1460 |  |
-| function | `_perform_qt_action `(private)`` | 1931 | Perform one manifest-bound Qt interaction and return its raw receipt. |
-| function | `_drive_real_signed_window `(private)`` | 2108 | Construct the real cloud-authoritative MainWindow and drive its Qt entries. |
-| function | `_process_receipt `(private)`` | 2310 |  |
-| function | `run_signed_gui_acceptance` | 2396 | Run once from the actual frozen process and atomically create its receipt. |
-| function | `build_parser` | 2440 |  |
-| function | `run_cli` | 2450 |  |
+| function | `_resolve_credential `(private)`` | 1128 |  |
+| function | `_credential_receipt `(private)`` | 1145 |  |
+| function | `_window_state `(private)`` | 1155 |  |
+| function | `_qt_snapshot `(private)`` | 1180 |  |
+| function | `_resolve_qt_target `(private)`` | 1208 |  |
+| function | `_activate_prerequisite_view `(private)`` | 1279 |  |
+| function | `_perform_grid_context_action `(private)`` | 1306 |  |
+| function | `_perform_import_preview_action `(private)`` | 1472 |  |
+| function | `_perform_qt_action `(private)`` | 1943 | Perform one manifest-bound Qt interaction and return its raw receipt. |
+| function | `_drive_real_signed_window `(private)`` | 2120 | Construct the real cloud-authoritative MainWindow and drive its Qt entries. |
+| function | `_process_receipt `(private)`` | 2322 |  |
+| function | `run_signed_gui_acceptance` | 2408 | Run once from the actual frozen process and atomically create its receipt. |
+| function | `build_parser` | 2452 |  |
+| function | `run_cli` | 2462 |  |
 
 ## Cluster: `costflow/app/controllers` {#cluster-costflow-app-controllers}
 
