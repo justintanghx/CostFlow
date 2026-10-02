@@ -6,6 +6,7 @@ import datetime
 import hashlib
 import json
 import os
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -309,5 +310,85 @@ def test_new_lane_is_disabled_and_existing_release_gate_unchanged():
     assert "workflow_dispatch" not in workflow and "compression-level: 0" in workflow
     assert "cloud/windows-historical-activation-20261002" in workflow
     assert "paths: [.github/workflows/cloud-windows-historical-diagnostic.yml]" in workflow
+    assert "path: source" in workflow and "path: public-fixture" in workflow
+    assert "FROZEN_FIXTURE_BLOB" in workflow and "FROZEN_FIXTURE_SHA256" in workflow
+    assert "FROZEN_INPUT_ARTIFACT_ID" not in workflow and "actions/download-artifact" not in workflow
     for forbidden in ("Unblock-File", "certutil", "Import-Certificate", "-Verb RunAs", "cloud_windows_acceptance.py --apply"):
         assert forbidden not in workflow
+
+
+@pytest.fixture
+def repository_inputs(tmp_path, monkeypatch, proof):
+    checkout = tmp_path / "repository"
+    checkout.mkdir()
+    source = {"commit": "1" * 40, "tree": "2" * 40}
+    monkeypatch.setattr(diagnostic.cloud_dev, "check_source", lambda *_: None)
+    known = [diagnostic.cloud_release_assets.known_asset(asset_id) for asset_id in diagnostic.ROLE_IDS.values()]
+    assets = {role: {key: row[key] for key in ("name", "bytes", "sha256")}
+              for role, row in zip(diagnostic.ROLE_IDS, known, strict=True)}
+    proof["files"]["setup"].update({key: assets["setup"][key] for key in ("bytes", "sha256")})
+    proof_data = json.dumps(proof).encode()
+    canonical = b'{"synthetic":true}\n'
+    monkeypatch.setattr(diagnostic, "PROOF_SHA256", hashlib.sha256(proof_data).hexdigest())
+    monkeypatch.setattr(diagnostic, "CANONICAL_SHA256", hashlib.sha256(canonical).hexdigest())
+    assets["proof"] = {"name": "public-proof.json", "bytes": len(proof_data),
+                       "sha256": diagnostic.PROOF_SHA256}
+    freeze = {"schema": diagnostic.SCHEMA, "ready": True, "source": source,
+              "product_source": diagnostic.PRODUCT_SOURCE, "assets": assets}
+    acquisition = {"schema": diagnostic.cloud_release_assets.SCHEMA, "ready": True,
+                   "repository": diagnostic.cloud_release_assets.REPOSITORY, "source": source, "assets": known}
+    contents = {"freeze.json": json.dumps(freeze).encode(), "acquisition.json": json.dumps(acquisition).encode(),
+                "public-proof.json": proof_data, "canonical-public-evidence-246.json": canonical}
+    bundle = checkout / diagnostic.FIXTURE_PATH
+    bundle.parent.mkdir(parents=True)
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(checkout), *args], text=True).strip()
+
+    git("init", "-q")
+
+    def save_and_commit():
+        with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_STORED) as archive:
+            for name, data in contents.items():
+                archive.writestr(name, data)
+        git("add", diagnostic.FIXTURE_PATH)
+        git("-c", "user.name=Synthetic Fixture", "-c", "user.email=synthetic@example.invalid",
+            "commit", "-qm", "Synthetic fixture")
+        return {"checkout": checkout, "commit": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}"),
+                "blob": git("rev-parse", "HEAD:" + diagnostic.FIXTURE_PATH),
+                "sha256": hashlib.sha256(bundle.read_bytes()).hexdigest(),
+                "freeze_sha256": hashlib.sha256(contents["freeze.json"]).hexdigest(),
+                "acquisition_sha256": hashlib.sha256(contents["acquisition.json"]).hexdigest(),
+                "source": source, "output": str(tmp_path / "prepared")}
+
+    return checkout, bundle, contents, save_and_commit
+
+
+@pytest.mark.parametrize("mutation", [None, "commit", "tree", "blob", "sha256", "freeze_sha256",
+                                     "acquisition_sha256", "extra-member", "source", "dirty"])
+def test_repository_fixture_requires_every_identity_before_extracting(repository_inputs, mutation):
+    checkout, bundle, contents, save_and_commit = repository_inputs
+    if mutation == "extra-member":
+        contents["unreviewed.json"] = b"{}"
+    elif mutation == "source":
+        data = json.loads(contents["freeze.json"])
+        data["source"]["commit"] = "3" * 40
+        contents["freeze.json"] = json.dumps(data).encode()
+    args = save_and_commit()
+    if mutation in {"commit", "tree", "blob"}:
+        args[mutation] = "0" * 40
+    elif mutation in {"sha256", "freeze_sha256", "acquisition_sha256"}:
+        args[mutation] = "0" * 64
+    elif mutation == "dirty":
+        (checkout / "unrelated-file").write_text("synthetic")
+    if mutation is None:
+        result = diagnostic.repository_fixture(**args)
+        assert result["prepared"] and result["fixture_blob"] == args["blob"]
+        assert result["network_executed"] is False and result["windows_executed"] is False
+        for name, content in contents.items():
+            assert (Path(args["output"]) / name).read_bytes() == content
+        assert bundle.exists()
+    else:
+        with pytest.raises(RuntimeError):
+            diagnostic.repository_fixture(**args)
+        assert not Path(args["output"]).exists()

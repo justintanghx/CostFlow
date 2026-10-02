@@ -42,6 +42,10 @@ ROOT_SHA256 = "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
 ROOT_SHA1 = "87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4"
 CONFIRM = "RUN ONE HISTORICAL COSTFLOW WINDOWS INFRASTRUCTURE DIAGNOSTIC"
 MAX_RECEIPT = 1024 * 1024
+FIXTURE_PATH = "tests/fixtures/cloud_windows_historical_246/inputs.zip"
+CANONICAL_SHA256 = "d27346f7dcaa1f47aca5088212176098134093df56bfe0be2e3c78fbca092711"
+PROOF_SHA256 = "2104a5719387af3935d61529c7b1e8c0021ed25717d769daa7cf5e40edd144e0"
+FIXTURE_MEMBERS = {"freeze.json", "acquisition.json", "public-proof.json", "canonical-public-evidence-246.json"}
 CHECKS = {"pe_image_digest_verified", "cms_content_digest_verified", "signer_signature_verified",
           "timestamp_imprint_signature_verified"}
 ROLE_IDS = {"setup": 598034903, "full": 598034912}
@@ -147,6 +151,77 @@ def installed_version(path: Path) -> str:
     if version != "2.4.6":
         raise RuntimeError("Historical installed version mismatch")
     return version
+
+
+def repository_fixture(checkout: Path, commit: str, tree: str, blob: str, sha256: str,
+                       freeze_sha256: str, acquisition_sha256: str, source: dict, output: str) -> dict:
+    """Bind a separate immutable fixture checkout, then extract four public inputs."""
+    if (any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{40}", value) is None
+            for value in (commit, tree, blob))
+            or any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None
+                   for value in (sha256, freeze_sha256, acquisition_sha256))
+            or checkout.is_symlink() or not checkout.is_dir() or checkout.resolve() != checkout.absolute()
+            or checkout == ROOT or ROOT in checkout.parents or checkout in ROOT.parents):
+        raise RuntimeError("Separate literal fixture checkout and exact immutable pins required")
+    cloud_dev.check_source(source["commit"], source["tree"])
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(checkout), *args], env=environment(),
+                                       text=True, encoding="utf-8", timeout=30).strip()
+
+    if (Path(git("rev-parse", "--show-toplevel")).resolve() != checkout
+            or git("rev-parse", "HEAD") != commit or git("rev-parse", "HEAD^{tree}") != tree
+            or git("status", "--porcelain", "--untracked-files=normal")
+            or git("rev-parse", f"HEAD:{FIXTURE_PATH}") != blob):
+        raise RuntimeError("Fixture repository identity or clean state mismatch")
+    bundle = checkout / FIXTURE_PATH
+    if (bundle.is_symlink() or not bundle.is_file() or bundle.resolve() != bundle.absolute()
+            or bundle.stat().st_size > 128 * 1024):
+        raise RuntimeError("One bounded literal public fixture bundle required")
+    payload = bundle.read_bytes()
+    git_blob = hashlib.sha1(b"blob " + str(len(payload)).encode() + b"\0" + payload).hexdigest()  # noqa: S324
+    if hashlib.sha256(payload).hexdigest() != sha256 or git_blob != blob:
+        raise RuntimeError("Fixture bundle content or Git blob mismatch")
+    with zipfile.ZipFile(bundle) as archive:
+        entries = archive.infolist()
+        if (len(entries) != 4 or {entry.filename for entry in entries} != FIXTURE_MEMBERS
+                or any(entry.file_size > 64 * 1024 or entry.compress_type != zipfile.ZIP_STORED
+                       or entry.flag_bits & 1 for entry in entries)):
+            raise RuntimeError("Exactly four bounded uncompressed public JSON inputs required")
+        contents = {entry.filename: archive.read(entry) for entry in entries}
+    expected = {"freeze.json": freeze_sha256, "acquisition.json": acquisition_sha256,
+                "public-proof.json": PROOF_SHA256, "canonical-public-evidence-246.json": CANONICAL_SHA256}
+    if any(hashlib.sha256(contents[name]).hexdigest() != digest for name, digest in expected.items()):
+        raise RuntimeError("Frozen public input hash mismatch")
+    freeze = json.loads(contents["freeze.json"])
+    acquisition = json.loads(contents["acquisition.json"])
+    proof = json.loads(contents["public-proof.json"])
+    if (not isinstance(freeze, dict) or set(freeze) != {"schema", "ready", "source", "product_source", "assets"}
+            or freeze.get("schema") != SCHEMA or freeze.get("ready") is not True
+            or freeze.get("product_source") != PRODUCT_SOURCE or freeze.get("source") != source
+            or acquisition.get("source") != source or acquisition.get("ready") is not True):
+        raise RuntimeError("Public inputs must bind exact frozen execution source")
+    plan = cloud_release_assets.plan_assets(acquisition)
+    known = [cloud_release_assets.known_asset(asset_id) for asset_id in ROLE_IDS.values()]
+    assets = {role: {key: row[key] for key in ("name", "bytes", "sha256")}
+              for role, row in zip(ROLE_IDS, known, strict=True)}
+    assets["proof"] = {"name": "public-proof.json", "bytes": len(contents["public-proof.json"]),
+                       "sha256": PROOF_SHA256}
+    if plan["assets"] != known or freeze.get("assets") != assets:
+        raise RuntimeError("Only the exact two historical assets and public proof are permitted")
+    validate_proof(proof, assets)
+    if acceptance.digest(bundle) != sha256 or git("status", "--porcelain", "--untracked-files=normal"):
+        raise RuntimeError("Fixture changed during input validation")
+    target = Path(output).absolute()
+    if target == checkout or checkout in target.parents or target.resolve() != target:
+        raise RuntimeError("Extracted inputs must remain outside the fixture checkout")
+    destination = cloud_dev.fresh_output(output)
+    for name, content in contents.items():
+        (destination / name).write_bytes(content)
+    cloud_dev.check_source(source["commit"], source["tree"])
+    return {"prepared": True, "fixture_commit": commit, "fixture_tree": tree, "fixture_blob": blob,
+            "fixture_sha256": sha256, "source": source, "network_executed": False,
+            "windows_executed": False, "release_qualified": False}
 
 
 def _public_chain(payload: bytes, proof: dict) -> dict:
@@ -737,6 +812,12 @@ def main() -> int:
     parser.add_argument("--acquired", type=Path)
     parser.add_argument("--output")
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--repository-fixture", type=Path)
+    parser.add_argument("--fixture-commit")
+    parser.add_argument("--fixture-tree")
+    parser.add_argument("--fixture-blob")
+    parser.add_argument("--fixture-sha256")
+    parser.add_argument("--acquisition-sha256")
     parser.add_argument("--confirm", default="")
     parser.add_argument("--probe", choices=("seed", "read"))
     parser.add_argument("--data", type=Path)
@@ -745,6 +826,14 @@ def main() -> int:
     parser.add_argument("--ownership", type=Path)
     parser.add_argument("--ownership-sha256")
     args = parser.parse_args()
+    if args.repository_fixture is not None:
+        if args.apply or args.probe or args.freeze or args.acquired or not args.output:
+            raise RuntimeError("Fixture preparation is separate from packaged execution")
+        print(json.dumps(repository_fixture(args.repository_fixture, args.fixture_commit, args.fixture_tree,
+                                           args.fixture_blob, args.fixture_sha256, args.freeze_sha256,
+                                           args.acquisition_sha256,
+                                           {"commit": args.source_commit, "tree": args.source_tree}, args.output)))
+        return 0
     cloud_dev.check_python()
     cloud_dev.check_locks()
     if args.probe:

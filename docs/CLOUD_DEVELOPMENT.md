@@ -626,5 +626,12 @@ policy change, authentication, or external application feed. Acquired binaries
 are used in place without stripping existing ADS/MOTW; this hosted API acquisition
 path does not qualify consumer SmartScreen behavior. Receipts are capped at 1 MiB,
 uploaded alone without compression and retained for one day. Exact source,
-manifest/proof and existing input-artifact pins plus parent review are required
-before activating the literal-false workflow.
+manifest/proof and parent review are required before activating the literal-false
+workflow. Only this separate historical lane uses the public ZIP fixture under
+`tests/fixtures/cloud_windows_historical_246/inputs.zip`: its independent commit,
+tree, Git blob and SHA-256 are pinned, and its four JSON members are hash-checked
+before extraction outside both checkouts. Runtime source and sparse fixture
+checkouts are siblings. Freeze implementation first, then regenerate only the
+source-bound freeze/acquisition inputs in a separate fixture commit; canonical
+evidence and public-proof bytes remain unchanged. This saves an input-upload
+Actions run. Original unified release artifact/run-ID requirements are unchanged.
