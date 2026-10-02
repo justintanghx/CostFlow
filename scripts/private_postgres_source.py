@@ -12,6 +12,7 @@ import errno
 import hashlib
 import ipaddress
 import json
+import math
 import os
 import re
 import resource
@@ -27,8 +28,10 @@ import time
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from urllib.parse import urlencode
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,10 +67,12 @@ def clean_env(prefix=None):
     return {"PATH": path, "LANG": "C", "LC_ALL": "C", "PYTHONDONTWRITEBYTECODE": "1"}
 
 
-def ci_budget(env, now=None):
+def ci_budget(env, now=None, *, expected_ref=ACTIVATION_REF):
     now = now or datetime.now(UTC)
+    require(re.fullmatch(r"refs/heads/cloud/[a-z0-9][a-z0-9/_-]*", expected_ref) is not None,
+            "ci:reviewed_cloud_ref")
     require(env.get("GITHUB_ACTIONS") == "true" and env.get("GITHUB_REPOSITORY") == "justintanghx/CostFlow"
-            and env.get("GITHUB_REF") == ACTIVATION_REF and env.get("GITHUB_RUN_ATTEMPT") == "1",
+            and env.get("GITHUB_REF") == expected_ref and env.get("GITHUB_RUN_ATTEMPT") == "1",
             "ci:single_activation_attempt")
     require(env.get("REVIEWED_PLAN") == "GitHubFree" and env.get("REVIEWED_ZERO_USD_STOP_USAGE") == "true"
             and env.get("MAX_INCREMENTAL_USD") == "0", "budget:zero_cost_controls")
@@ -80,7 +85,8 @@ def ci_budget(env, now=None):
     require(reviewed.tzinfo is not None and 0 <= (now - reviewed).total_seconds() <= 3600,
             "budget:fresh_snapshot")
     require(minutes >= 60 and storage >= 2, "budget:free_headroom")
-    return {"reviewed_utc": reviewed.isoformat(), "free_minutes": minutes, "free_storage_mib": storage,
+    return {"reviewed_utc": reviewed.isoformat(), "approved_ci_ref": expected_ref,
+            "free_minutes": minutes, "free_storage_mib": storage,
             "worst_job_minutes": 30, "text_max_bytes": TEXT_LIMIT, "retention_days": 1,
             "max_incremental_usd": 0, "stop_usage_zero_usd": True,
             "account_settings_verified_by_parent": True, "live_billing_api_queried": False}
@@ -121,19 +127,32 @@ def bounded_resources():
 
 
 @contextmanager
-def bounded_execution():
+def bounded_execution(work_deadline=None):
     def interrupted(signum, frame):
         raise Blocked("runtime:deadline" if signum == signal.SIGALRM else "runtime:interrupted")
     watched = CANCEL_SIGNALS
-    handlers = {sig: signal.signal(sig, interrupted) for sig in watched}
     old_timer = signal.getitimer(signal.ITIMER_REAL)
-    signal.setitimer(signal.ITIMER_REAL, TOTAL_SECONDS - CLEANUP_RESERVE_SECONDS)
+    started = time.monotonic()
+    delay = (TOTAL_SECONDS - CLEANUP_RESERVE_SECONDS if work_deadline is None
+             else work_deadline - started)
+    require(delay > 0, "runtime:deadline")
+    handlers = {sig: signal.signal(sig, interrupted) for sig in watched}
+    signal.setitimer(signal.ITIMER_REAL, min(delay, old_timer[0]) if old_timer[0] > 0 else delay)
     try:
         yield
     finally:
-        signal.setitimer(signal.ITIMER_REAL, *old_timer)
-        for sig, handler in handlers.items():
-            signal.signal(sig, handler)
+        with defer_cancellation():
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            elapsed = time.monotonic() - started
+            if old_timer[0] == 0 or elapsed < old_timer[0]:
+                # A source alarm that expires during masked cleanup must not
+                # be delivered to an unrelated restored/default outer handler.
+                while signal.sigtimedwait({signal.SIGALRM}, 0) is not None:
+                    pass
+            for sig, handler in handlers.items():
+                signal.signal(sig, handler)
+            remaining = max(0.000001, old_timer[0] - elapsed) if old_timer[0] > 0 else 0
+            signal.setitimer(signal.ITIMER_REAL, remaining, old_timer[1])
 
 
 def source_identity(commit, tree):
@@ -513,7 +532,58 @@ def wait_postgres(commands, proc, binary, data, port, *, timeout=15):
     raise Blocked("postgres:startup_timeout")
 
 
-def qualify(commands, prefix, receipt):
+@dataclass(frozen=True)
+class PostgresEndpoint:
+    """No passwords, auth roles/schemas or provider behavior belong to this API."""
+
+    host: str
+    port: int
+    socket_dir: Path
+    prefix: Path
+    postgres_pid: int
+    source: dict
+    host_auth: str
+    database: str = "costflow_shadow"
+    admin_user: str = "postgres"
+    work_deadline: float = 0
+    cleanup_deadline: float = 0
+    proc_start_ticks: str = ""
+    provenance: dict = field(default_factory=dict)
+    _commands: object = field(default=None, repr=False, compare=False)
+    _proc: object = field(default=None, repr=False, compare=False)
+
+    def verify_live(self):
+        require(self._proc is not None and self._proc.poll() is None, "postgres:foreground_exited")
+        require(time.monotonic() < self.work_deadline, "runtime:deadline")
+        data = self._commands.task / "data"
+        ticks = process_identity(self.postgres_pid, self.prefix / "bin/postgres", data)
+        require(ticks == self.proc_start_ticks == self._commands.birth[self.postgres_pid],
+                "postgres:start_identity")
+        require(owned_listeners(self.postgres_pid) == [(self.host, self.port)], "postgres:loopback_only")
+        return {"pid": self.postgres_pid, "proc_start_ticks": ticks,
+                "executable": str(self.prefix / "bin/postgres"), "data": str(data),
+                "listeners": [[self.host, self.port]], "server_version_num": 150008}
+
+    @property
+    def admin_dsn(self):
+        query = urlencode({"host": str(self.socket_dir), "port": self.port,
+                           "user": self.admin_user, "connect_timeout": 3})
+        return "postgresql:///" + self.database + "?" + query
+
+    def as_dict(self):
+        return {"schema": "costflow.private_postgres_endpoint.v1", "host": self.host,
+                "port": self.port, "socket_dir": str(self.socket_dir), "prefix": str(self.prefix),
+                "postgres_pid": self.postgres_pid, "source": self.source.copy(),
+                "host_auth": self.host_auth, "database": self.database,
+                "admin_user": self.admin_user, "work_deadline": self.work_deadline,
+                "cleanup_deadline": self.cleanup_deadline, "ownership": self.verify_live(),
+                "fresh_database_verified": True, "provenance": self.provenance.copy()}
+
+
+@contextmanager
+def running_postgres(commands, prefix, receipt, *, host_auth="reject"):
+    """Owned foreground lifetime; consumer shuts providers down before exit."""
+    require(host_auth in ("reject", "loopback-scram"), "postgres:host_auth_profile")
     data, sockets = commands.task / "data", commands.task / "socket"
     sockets.mkdir(mode=0o700)
     require(len(str(sockets).encode()) < 90, "postgres:socket_path_length")
@@ -529,8 +599,11 @@ def qualify(commands, prefix, receipt):
         port = reserve.getsockname()[1]
     (data / "postgresql.conf").write_text("listen_addresses='127.0.0.1'\nport=" + str(port)
         + "\nunix_socket_directories='" + str(sockets).replace("'", "''")
-        + "'\nmax_connections=8\nshared_buffers='16MB'\nwork_mem='1MB'\n")
-    receipt["database"] = {"data": str(data), "port": port, "bind": "127.0.0.1", "host_auth": "reject"}
+        + "'\nmax_connections=16\nshared_buffers='16MB'\nwork_mem='1MB'\npassword_encryption='scram-sha-256'\n")
+    if host_auth == "loopback-scram":
+        hba = data / "pg_hba.conf"
+        hba.write_text("host costflow_shadow all 127.0.0.1/32 scram-sha-256\n" + hba.read_text())
+    receipt["database"] = {"data": str(data), "port": port, "bind": "127.0.0.1", "host_auth": host_auth}
     # Foreground ownership exists before any pidfile/listener can appear.
     proc = None
     try:
@@ -540,6 +613,34 @@ def qualify(commands, prefix, receipt):
         created = wait_postgres(commands, proc, prefix / "bin/postgres", data, port)
         receipt["database"]["proc_start_ticks"] = created
         commands.run("createdb", [binary("createdb"), "-h", str(sockets), "-p", str(port), "-U", "postgres", "costflow_shadow"], env=env)
+        output = commands.run("fresh_database_identity", [binary("psql"), "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1",
+            "-h", str(sockets), "-p", str(port), "-U", "postgres", "-d", "costflow_shadow"], env=env,
+            input_text="select current_setting('server_version_num');\nselect current_database()||'|'||current_user;\n"
+            "select count(*) from pg_tables where schemaname in ('public','auth');\n"
+            "select count(*) from pg_extension where extname='pgcrypto';\n")
+        require(output.splitlines() == ["150008", "costflow_shadow|postgres", "0", "0"], "postgres:fresh_database")
+        with socket.socket() as probe:
+            probe.settimeout(2)
+            require(probe.connect_ex(("127.0.0.1", port)) == 0, "postgres:loopback_reachable")
+        receipt["fresh_database_verified"] = True
+        yield PostgresEndpoint("127.0.0.1", port, sockets, prefix, proc.pid,
+                               receipt["source"].copy(), host_auth, work_deadline=commands.work_deadline,
+                               cleanup_deadline=commands.deadline, proc_start_ticks=created,
+                               provenance={key: receipt[key] for key in ("official_source",
+                                   "binary_sha256", "configure_flags", "resource_limits", "prerequisites") if key in receipt},
+                               _commands=commands, _proc=proc)
+    finally:
+        if proc is not None:
+            commands.stop(proc, "postgres_foreground")
+        with socket.socket() as probe:
+            probe.settimeout(1)
+            require(probe.connect_ex(("127.0.0.1", port)) == errno.ECONNREFUSED,
+                    "cleanup:listener_not_proven_absent")
+        receipt["postgres_stopped"] = True
+
+
+def qualify(commands, prefix, receipt):
+    with running_postgres(commands, prefix, receipt) as endpoint:
         query = """select current_setting('server_version_num');
 select current_database()||'|'||current_user;
 create extension pgcrypto;
@@ -555,24 +656,14 @@ select value from auth.synthetic_check;
 reset role;
 select not (rolsuper or rolcreatedb or rolcreaterole or rolreplication or rolbypassrls) from pg_roles where rolname='supabase_auth_admin';
 """
-        output = commands.run("synthetic_sql", [binary("psql"), "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1",
-            "-h", str(sockets), "-p", str(port), "-U", "postgres", "-d", "costflow_shadow"], env=env, input_text=query)
+        output = commands.run("synthetic_sql", [str(prefix / "bin/psql"), "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1",
+            "-h", str(endpoint.socket_dir), "-p", str(endpoint.port), "-U", "postgres", "-d", "costflow_shadow"],
+            env=clean_env(prefix), input_text=query)
         require(output.splitlines() == ["150008", "costflow_shadow|postgres",
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "t", "synthetic", "t"], "postgres:sql_readback")
-        with socket.socket() as probe:
-            probe.settimeout(2)
-            require(probe.connect_ex(("127.0.0.1", port)) == 0, "postgres:loopback_reachable")
         receipt["runtime_checks"] = ["exact_pg15_8_binary", "synthetic_initdb", "owned_pid_executable_data",
             "sole_ipv4_loopback_listener", "server_version_num_150008", "synthetic_database_identity",
             "pgcrypto_sha256", "builtin_uuid", "auth_schema_sql_persistence", "auth_role_no_elevated_flags"]
-    finally:
-        if proc is not None:
-            commands.stop(proc, "postgres_foreground")
-        with socket.socket() as probe:
-            probe.settimeout(1)
-            require(probe.connect_ex(("127.0.0.1", port)) == errno.ECONNREFUSED,
-                    "cleanup:listener_not_proven_absent")
-        receipt["postgres_stopped"] = True
 
 
 def cleanup_owned(task, nonce, *, deadline=None):
@@ -611,26 +702,40 @@ def cleanup_owned(task, nonce, *, deadline=None):
             "literal_deletion_manifest_sha256": digest, "task_absent": True}
 
 
-def execute(args):
+@contextmanager
+def provisioned_source(args, receipt):
+    """Shared acquisition/build/cleanup boundary for CLI and leased runtime."""
     identity = source_identity(args.source_commit, args.source_tree)
     require(sys.platform == "linux" and os.geteuid() != 0, "runtime:unprivileged_linux")
     require(len(list(Path("/proc/self/task").iterdir())) == 1, "runtime:single_thread_required")
     require(hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"), "runtime:pidfd_required")
-    budget = ci_budget(os.environ) if args.ci_budget_check else None
+    budget = ci_budget(os.environ, expected_ref=getattr(args, "ci_budget_ref", ACTIVATION_REF)) if args.ci_budget_check else None
     task = fresh_path(args.task_root)
     receipt_path = fresh_path(args.receipt)
     require(task not in receipt_path.parents and receipt_path not in task.parents, "path:separate_receipt")
     nonce = uuid4().hex
-    receipt = {"schema": "costflow.private_postgres_source.v1", "mode": "official-source-runtime",
+    receipt.update({"schema": "costflow.private_postgres_source.v1", "mode": "official-source-runtime",
         "source": identity, "official_source": {"url": URL, "sha256": SHA256, "tag": TAG, "tag_commit_metadata": TAG_COMMIT},
         "supabase_image_parity": False, "production_parity": False, "auth_integration_qualified": False,
-        "status": "running", "task_nonce": nonce, "jobs": 2, "max_incremental_usd": 0}
+        "status": "running", "task_nonce": nonce, "jobs": 2, "max_incremental_usd": 0})
     receipt["ci_budget"] = budget
+    commands = Commands(task, receipt)
+    reserve = getattr(args, "cleanup_reserve_seconds", CLEANUP_RESERVE_SECONDS)
+    deadline = getattr(args, "absolute_deadline", None)
+    require(isinstance(reserve, (int, float)) and math.isfinite(reserve)
+            and CLEANUP_RESERVE_SECONDS <= reserve <= 300, "runtime:cleanup_reserve")
+    if deadline is not None:
+        require(isinstance(deadline, (int, float)) and math.isfinite(deadline)
+                and time.monotonic() < deadline <= commands.deadline, "runtime:absolute_deadline")
+        commands.deadline = deadline
+    commands.work_deadline = commands.deadline - reserve
+    require(time.monotonic() < commands.work_deadline, "runtime:deadline")
+    receipt["deadlines"] = {"work_monotonic": commands.work_deadline,
+                            "cleanup_monotonic": commands.deadline, "cleanup_reserve_seconds": reserve}
     task.mkdir(mode=0o700)
     (task / ".owner").write_text(nonce)
-    commands = Commands(task, receipt)
     started = time.monotonic()
-    with bounded_execution():
+    with bounded_execution(commands.work_deadline):
         try:
             with bounded_resources() as limits:
                 receipt["resource_limits"] = limits
@@ -650,8 +755,9 @@ def execute(args):
                 commands.run("install_pgcrypto_private", ["make", "install"], cwd=source / "contrib/pgcrypto", timeout=30)
                 receipt["binary_sha256"] = {name: hashlib.sha256((prefix / "bin" / name).read_bytes()).hexdigest()
                     for name in ("postgres", "initdb", "pg_ctl", "psql")}
-                qualify(commands, prefix, receipt)
-                receipt["status"] = "source_runtime_passed"
+                yield commands, prefix
+                if receipt["status"] == "running":
+                    receipt["status"] = "source_context_completed"
         except BaseException as error:
             receipt["status"] = "failed"
             receipt["error_code"] = str(error) if isinstance(error, Blocked) else "runtime:execution_failed"
@@ -661,10 +767,16 @@ def execute(args):
             if isinstance(error, urllib.error.URLError):
                 receipt["network_reason_type"] = type(error.reason).__name__
                 receipt["network_errno"] = getattr(error.reason, "errno", None)
+            raise
         finally:
             # A missing pidfile/closed port never authorizes directory deletion.
             # Mask repeated cancellation through termination, proof and receipt.
             with defer_cancellation():
+                # Cleanup has its own absolute total-deadline checks. A work
+                # alarm must not interrupt its reserved window after receipt.
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                while signal.sigtimedwait({signal.SIGALRM}, 0) is not None:
+                    pass
                 try:
                     commands.cleanup_processes()
                 except BaseException:
@@ -686,7 +798,75 @@ def execute(args):
                 require(len(payload) <= TEXT_LIMIT, "evidence:size")
                 with receipt_path.open("xb") as output:
                     output.write(payload)
+                require(receipt["cleanup"]["complete"], "cleanup:owned_resources_unproven")
+                require(time.monotonic() <= commands.deadline, "runtime:deadline")
+
+
+@contextmanager
+def owned_source_postgres(args, *, host_auth="loopback-scram"):
+    """Build and lease an empty synthetic database; receipt is written on exit.
+
+    Required args: source_commit/tree, fresh outside-source task_root/receipt,
+    download_official, ci_budget_check, optional explicitly reviewed ci_budget_ref.
+    Runs in a standalone Linux interpreter with pidfd bindings, remaining
+    single-threaded throughout the lease. Use --serve for threaded/async clients.
+    Auth providers/roles/passwords/schemas are entirely owned by the caller.
+    """
+    require(getattr(args, "cleanup_reserve_seconds", 120) >= 120, "runtime:lease_cleanup_reserve")
+    if not hasattr(args, "cleanup_reserve_seconds"):
+        args.cleanup_reserve_seconds = 120
+    receipt = {}
+    with provisioned_source(args, receipt) as (commands, prefix):
+        receipt["mode"] = "official-source-owned-context"
+        with running_postgres(commands, prefix, receipt, host_auth=host_auth) as endpoint:
+            receipt["endpoint_ready"] = True
+            yield endpoint
+
+
+def execute(args):
+    receipt = {}
+    try:
+        with provisioned_source(args, receipt) as (commands, prefix):
+            qualify(commands, prefix, receipt)
+            receipt["status"] = "source_runtime_passed"
+    except BaseException:
+        # Preflight/receipt failures still propagate; an already recorded failed
+        # qualification retains the CLI's unambiguous nonzero result contract.
+        if not receipt or not args.receipt.is_file() or receipt["status"] not in ("failed", "cleanup_incomplete"):
+            raise
     return receipt
+
+
+def serve(args, *, input_stream=None, output_stream=None):
+    """Bounded ready/stop JSON over caller-owned pipes; no auth harness logic."""
+    input_stream = input_stream if input_stream is not None else sys.stdin.buffer
+    output_stream = output_stream if output_stream is not None else sys.stdout
+    def emit(payload):
+        encoded = json.dumps(payload)
+        require(len(encoded.encode()) <= 4096, "supervisor:reply_size")
+        output_stream.write(encoded + "\n")
+        output_stream.flush()
+    with owned_source_postgres(args, host_auth=args.host_auth) as endpoint:
+        emit({"schema": "costflow.private_postgres_control.v1", "status": "ready",
+              "endpoint": endpoint.as_dict()})
+        for _ in range(128):
+            line = input_stream.readline(257)
+            require(bool(line), "supervisor:parent_eof")
+            require(len(line) <= 256 and line.endswith(b"\n"), "supervisor:control_size")
+            try:
+                command = json.loads(line)
+            except (ValueError, UnicodeDecodeError):
+                raise Blocked("supervisor:invalid_control") from None
+            require(command in ({"command": "stop"}, {"command": "verify"}), "supervisor:invalid_control")
+            if command == {"command": "stop"}:
+                break
+            emit({"schema": "costflow.private_postgres_control.v1",
+                  "status": "verified", "ownership": endpoint.verify_live()})
+        else:
+            raise Blocked("supervisor:control_count")
+    emit({"schema": "costflow.private_postgres_control.v1", "status": "stopped",
+          "cleanup_complete": True, "receipt": str(args.receipt)})
+    return 0
 
 
 def main():
@@ -697,8 +877,19 @@ def main():
     parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--download-official", action="store_true")
     parser.add_argument("--ci-budget-check", action="store_true")
+    parser.add_argument("--ci-budget-ref", default=ACTIVATION_REF,
+                        help="Explicit reviewed cloud activation ref; defaults to historical PG-only ref.")
+    parser.add_argument("--absolute-deadline", type=float, help="Caller monotonic deadline; may only shorten 24 minutes.")
+    parser.add_argument("--cleanup-reserve-seconds", type=float, default=None)
+    parser.add_argument("--serve", action="store_true", help="Hold empty owned PG for caller's native auth adapter.")
+    parser.add_argument("--host-auth", choices=("reject", "loopback-scram"), default="loopback-scram")
     try:
-        result = execute(parser.parse_args())
+        args = parser.parse_args()
+        if args.cleanup_reserve_seconds is None:
+            args.cleanup_reserve_seconds = 120 if args.serve else CLEANUP_RESERVE_SECONDS
+        if args.serve:
+            return serve(args)
+        result = execute(args)
         print(json.dumps({"status": result["status"], "production_parity": False}))
         return 0 if result["status"] == "source_runtime_passed" else 2
     except Exception as error:

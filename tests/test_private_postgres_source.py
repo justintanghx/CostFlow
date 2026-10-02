@@ -195,7 +195,7 @@ def foreground_fixture(tmp_path, pid_delay, listen_delay, ready_delay=0):
     with socket.socket() as reserve:
         reserve.bind(("127.0.0.1", 0))
         port = reserve.getsockname()[1]
-    code = ("import os,time,pathlib,socket,sys,signal; signal.signal(signal.SIGINT,lambda *a:sys.exit(0)); time.sleep(float(sys.argv[3])); "
+    code = ("import os,time,pathlib,socket,sys,signal; signal.signal(signal.SIGINT,lambda *a:sys.exit(0)); pathlib.Path(sys.argv[1],'signal.ready').write_text('ready'); time.sleep(float(sys.argv[3])); "
             "p=pathlib.Path(sys.argv[1],'postmaster.pid'); p.write_text(''); time.sleep(0.02); "
             "p.write_text(str(os.getpid())+'\\n'+'synthetic\\n'*6+'starting\\n'); "
             "time.sleep(float(sys.argv[4])); s=socket.socket(); s.bind(('127.0.0.1',int(sys.argv[2]))); "
@@ -205,6 +205,12 @@ def foreground_fixture(tmp_path, pid_delay, listen_delay, ready_delay=0):
     with (task / "foreground.log").open("wb") as output:
         proc = cmd.spawn("postgres_foreground", ["/usr/bin/python3", "-c", code,
             str(data), str(port), str(pid_delay), str(listen_delay), str(ready_delay)], output=output)
+    ready_deadline = time.monotonic() + 5
+    while not (data / "signal.ready").is_file():
+        if proc.poll() is not None or time.monotonic() >= ready_deadline:
+            cmd.cleanup_processes()
+            raise AssertionError("synthetic signal handler did not become ready")
+        time.sleep(0.01)
     return cmd, proc, data, port
 
 
@@ -449,3 +455,290 @@ def test_workflow_stays_inactive_and_single_bounded_job():
     assert "2 * 1024**2" in text and "persist-credentials: false" in text
     assert "set-safe-directory: false" in text
     assert "sudo" not in text and "docker" not in text and "actions/cache" not in text
+
+
+@pytest.mark.parametrize("ref", ["refs/heads/main", "refs/heads/cloud/X", "refs/heads/cloud/", "*"])
+def test_reusable_budget_requires_explicit_cloud_ref(ref):
+    with pytest.raises(pg.Blocked, match="reviewed_cloud_ref"):
+        pg.ci_budget(budget(), datetime(2026, 10, 2, 15, 30, tzinfo=UTC), expected_ref=ref)
+
+
+def test_reusable_budget_does_not_derive_branch_from_environment():
+    env = budget()
+    env["GITHUB_REF"] = "refs/heads/cloud/coordinated-qualified-example"
+    with pytest.raises(pg.Blocked, match="single_activation_attempt"):
+        pg.ci_budget(env, datetime(2026, 10, 2, 15, 30, tzinfo=UTC))
+    assert pg.ci_budget(env, datetime(2026, 10, 2, 15, 30, tzinfo=UTC),
+        expected_ref=env["GITHUB_REF"])["approved_ci_ref"] == env["GITHUB_REF"]
+
+
+def fake_endpoint(tmp_path, monkeypatch):
+    proc = Namespace(pid=12345, poll=lambda: None)
+    cmd = Namespace(task=tmp_path, birth={proc.pid: "42"})
+    endpoint = pg.PostgresEndpoint("127.0.0.1", 42424, tmp_path / "private socket", tmp_path / "prefix",
+        proc.pid, {"commit": "a" * 40}, "loopback-scram", work_deadline=time.monotonic() + 30,
+        cleanup_deadline=time.monotonic() + 150, proc_start_ticks="42", _commands=cmd, _proc=proc)
+    monkeypatch.setattr(pg, "process_identity", lambda *a: "42")
+    monkeypatch.setattr(pg, "owned_listeners", lambda *a: [("127.0.0.1", 42424)])
+    return endpoint
+
+
+def test_endpoint_snapshot_has_ownership_deadlines_without_dsn(tmp_path, monkeypatch):
+    endpoint = fake_endpoint(tmp_path, monkeypatch)
+    snapshot = endpoint.as_dict()
+    assert snapshot["ownership"]["proc_start_ticks"] == "42"
+    assert snapshot["ownership"]["listeners"] == [["127.0.0.1", 42424]]
+    assert snapshot["cleanup_deadline"] > snapshot["work_deadline"]
+    assert "dsn" not in json.dumps(snapshot) and "password" not in json.dumps(snapshot)
+    from urllib.parse import parse_qs, urlparse
+    assert parse_qs(urlparse(endpoint.admin_dsn).query)["host"] == [str(endpoint.socket_dir)]
+
+
+@pytest.mark.parametrize("fault", ["exited", "reused", "external_listener", "deadline"])
+def test_live_endpoint_verification_fails_closed(tmp_path, monkeypatch, fault):
+    endpoint = fake_endpoint(tmp_path, monkeypatch)
+    if fault == "exited":
+        endpoint._proc.poll = lambda: 1
+    elif fault == "reused":
+        monkeypatch.setattr(pg, "process_identity", lambda *a: "43")
+    elif fault == "external_listener":
+        monkeypatch.setattr(pg, "owned_listeners", lambda *a: [("0.0.0.0", 42424)])
+    else:
+        monkeypatch.setattr(pg.time, "monotonic", lambda: endpoint.work_deadline + 1)
+    with pytest.raises(pg.Blocked):
+        endpoint.verify_live()
+
+
+@pytest.mark.parametrize("control,code", [
+    (b"", "parent_eof"), (b"x" * 257, "control_size"),
+    (b"{}\n", "invalid_control"), (b'{"command":"stop","sql":"secret"}\n', "invalid_control"),
+    (b"\xff\n", "invalid_control"), (b'{"command":"verify"}\n' * 128, "control_count"),
+])
+def test_supervisor_bad_control_closes_lease_without_stopped_claim(tmp_path, monkeypatch, control, code):
+    from contextlib import contextmanager
+    events = []
+    endpoint = fake_endpoint(tmp_path, monkeypatch)
+    @contextmanager
+    def lease(*a, **kw):
+        events.append("entered")
+        try:
+            yield endpoint
+        finally:
+            events.append("closed")
+    monkeypatch.setattr(pg, "owned_source_postgres", lease)
+    output = io.StringIO()
+    with pytest.raises(pg.Blocked, match=code):
+        pg.serve(Namespace(host_auth="loopback-scram", receipt=tmp_path / "receipt"),
+                 input_stream=io.BytesIO(control), output_stream=output)
+    assert events == ["entered", "closed"]
+    rows = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert rows[0]["status"] == "ready" and all(row["status"] != "stopped" for row in rows)
+    assert len(output.getvalue().splitlines()[0].encode()) <= 4096
+
+
+def test_supervisor_verify_then_stop_requires_successful_cleanup(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    endpoint = fake_endpoint(tmp_path, monkeypatch)
+    events = []
+    @contextmanager
+    def lease(*a, **kw):
+        yield endpoint
+        events.append("cleanup_complete")
+    monkeypatch.setattr(pg, "owned_source_postgres", lease)
+    output = io.StringIO()
+    assert pg.serve(Namespace(host_auth="loopback-scram", receipt=tmp_path / "receipt"),
+        input_stream=io.BytesIO(b'{"command":"verify"}\n{"command":"stop"}\n'), output_stream=output) == 0
+    assert events == ["cleanup_complete"]
+    assert [json.loads(line)["status"] for line in output.getvalue().splitlines()] == ["ready", "verified", "stopped"]
+    @contextmanager
+    def failed_cleanup(*a, **kw):
+        yield endpoint
+        raise pg.Blocked("cleanup:owned_resources_unproven")
+    monkeypatch.setattr(pg, "owned_source_postgres", failed_cleanup)
+    output = io.StringIO()
+    with pytest.raises(pg.Blocked, match="cleanup"):
+        pg.serve(Namespace(host_auth="loopback-scram", receipt=tmp_path / "receipt"),
+                 input_stream=io.BytesIO(b'{"command":"stop"}\n'), output_stream=output)
+    assert len(output.getvalue().splitlines()) == 1
+
+
+def test_empty_runtime_scram_profile_and_caller_shutdown_order(tmp_path, monkeypatch):
+    """Offline command/profile contract; no real PostgreSQL is started here."""
+    events, queries = [], []
+    prefix = tmp_path / "prefix"
+    receipt = {"source": {"commit": "a" * 40}}
+    proc = Namespace(pid=12345)
+    class FakeCommands:
+        task = tmp_path
+        work_deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 150
+        def run(self, stage, args, **kw):
+            if stage == "server_binary_version":
+                return "postgres (PostgreSQL) 15.8"
+            if stage == "initdb":
+                assert "--auth-host=reject" in args and "--auth-local=trust" in args
+                data = tmp_path / "data"
+                data.mkdir()
+                (data / "pg_hba.conf").write_text("host all all 127.0.0.1/32 reject\n")
+            if stage == "fresh_database_identity":
+                queries.append(kw["input_text"])
+                return "150008\ncostflow_shadow|postgres\n0\n0"
+            return ""
+        def spawn(self, *a, **kw):
+            events.append("start")
+            return proc
+        def stop(self, *a):
+            events.append("stop_pg")
+    class FakeSocket:
+        count = 0
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            pass
+        def bind(self, *a):
+            pass
+        def getsockname(self):
+            return "127.0.0.1", 42424
+        def settimeout(self, *a):
+            pass
+        def connect_ex(self, *a):
+            FakeSocket.count += 1
+            return 0 if FakeSocket.count == 1 else pg.errno.ECONNREFUSED
+    monkeypatch.setattr(pg.socket, "socket", FakeSocket)
+    monkeypatch.setattr(pg, "wait_postgres", lambda *a: "42")
+    with pg.running_postgres(FakeCommands(), prefix, receipt, host_auth="loopback-scram") as endpoint:
+        assert endpoint.database == "costflow_shadow" and receipt["fresh_database_verified"]
+        assert "max_connections=16" in (tmp_path / "data/postgresql.conf").read_text()
+        assert (tmp_path / "data/pg_hba.conf").read_text().splitlines() == [
+            "host costflow_shadow all 127.0.0.1/32 scram-sha-256", "host all all 127.0.0.1/32 reject"]
+        assert queries and all("create " not in sql.lower() and "alter " not in sql.lower() for sql in queries)
+        events.append("caller_stops_providers")
+    assert events == ["start", "caller_stops_providers", "stop_pg"] and receipt["postgres_stopped"]
+
+
+def test_lease_rejects_short_cleanup_reserve_before_provisioning(tmp_path):
+    with pytest.raises(pg.Blocked, match="lease_cleanup_reserve"):
+        with pg.owned_source_postgres(Namespace(cleanup_reserve_seconds=30)):
+            pytest.fail("lease opened")
+
+
+def test_source_lease_consumer_failure_preserves_code_and_cleans_literal_files(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    monkeypatch.setattr(pg, "source_identity", lambda *a: {"commit": "a" * 40, "tree": "b" * 40})
+    monkeypatch.setattr(pg.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(pg.os, "pidfd_open", lambda *a: None, raising=False)
+    monkeypatch.setattr(pg.signal, "pidfd_send_signal", lambda *a: None, raising=False)
+    original_iterdir = Path.iterdir
+    monkeypatch.setattr(Path, "iterdir", lambda self: iter([Path("1")])
+        if str(self) == "/proc/self/task" else original_iterdir(self))
+    monkeypatch.setattr(pg, "bounded_execution", lambda *a: nullcontext())
+    monkeypatch.setattr(pg, "bounded_resources", lambda: nullcontext({}))
+    monkeypatch.setattr(pg, "prerequisites", lambda *a: {})
+    monkeypatch.setattr(pg, "download", lambda path: path.write_bytes(b"offline"))
+    def fake_extract(archive, task):
+        source = task / "source"
+        (source / "contrib/pgcrypto").mkdir(parents=True)
+        return source
+    monkeypatch.setattr(pg, "extract", fake_extract)
+    def fake_run(self, stage, *a, **kw):
+        if stage == "install_private":
+            binary = self.task / "prefix/bin"
+            binary.mkdir(parents=True)
+            for name in ("postgres", "initdb", "pg_ctl", "psql"):
+                (binary / name).write_text("offline placeholder")
+        return ""
+    monkeypatch.setattr(pg.Commands, "run", fake_run)
+    monkeypatch.setattr(pg.Commands, "cleanup_processes", lambda self: self.receipt.update(owned_processes_absent=True))
+    args = Namespace(source_commit="a" * 40, source_tree="b" * 40,
+        task_root=tmp_path / "owned", receipt=tmp_path / "receipt.json", ci_budget_check=False,
+        download_official=True, cleanup_reserve_seconds=120, absolute_deadline=time.monotonic() + 240)
+    receipt = {}
+    with pytest.raises(pg.Blocked, match="caller:provider_failure"):
+        with pg.provisioned_source(args, receipt) as (commands, prefix):
+            assert commands.deadline == args.absolute_deadline
+            assert commands.work_deadline == args.absolute_deadline - 120
+            assert prefix == args.task_root / "prefix"
+            raise pg.Blocked("caller:provider_failure")
+    saved = json.loads(args.receipt.read_text())
+    assert saved["status"] == "failed" and saved["error_code"] == "caller:provider_failure"
+    assert saved["cleanup"]["complete"] and saved["cleanup"]["task_absent"]
+    assert not args.task_root.exists() and not saved["auth_integration_qualified"]
+
+
+def test_nested_timer_restoration_subtracts_elapsed_time(tmp_path):
+    isolated("""
+        import signal,time
+        from scripts import private_postgres_source as pg
+        previous=signal.getsignal(signal.SIGALRM)
+        signal.setitimer(signal.ITIMER_REAL,5)
+        with pg.bounded_execution(time.monotonic()+10):
+            assert 0 < signal.getitimer(signal.ITIMER_REAL)[0] <= 5
+            time.sleep(.15)
+        remaining=signal.getitimer(signal.ITIMER_REAL)[0]
+        signal.setitimer(signal.ITIMER_REAL,0)
+        assert 0 < remaining < 4.9
+        assert signal.getsignal(signal.SIGALRM)==previous
+    """, tmp_path)
+
+
+@pytest.mark.parametrize("outer_seconds", [0, 5])
+def test_pending_source_alarm_does_not_reach_restored_outer_handler(tmp_path, outer_seconds):
+    isolated(f"""
+        import signal,time
+        from scripts import private_postgres_source as pg
+        signal.signal(signal.SIGALRM,signal.SIG_DFL)
+        signal.setitimer(signal.ITIMER_REAL,{outer_seconds})
+        # Matches cancellation remaining masked across final cleanup/restoration.
+        with pg.defer_cancellation():
+            with pg.bounded_execution(time.monotonic()+.05):
+                time.sleep(.1)
+        remaining=signal.getitimer(signal.ITIMER_REAL)[0]
+        signal.setitimer(signal.ITIMER_REAL,0)
+        assert signal.getsignal(signal.SIGALRM)==signal.SIG_DFL
+        assert (remaining==0) if {outer_seconds}==0 else (0 < remaining < 4.95)
+        assert signal.SIGALRM not in signal.sigpending()
+    """, tmp_path)
+
+
+def test_reserved_cleanup_crosses_work_alarm_without_contradictory_receipt(tmp_path):
+    isolated("""
+        import json,os,signal,sys,time
+        from pathlib import Path
+        from argparse import Namespace
+        from contextlib import nullcontext
+        from unittest.mock import patch
+        from scripts import private_postgres_source as pg
+        root=Path(sys.argv[2]); original_bound=pg.bounded_execution
+        def run(self,stage,*a,**kw):
+            if stage=='install_private':
+                binary=self.task/'prefix/bin';binary.mkdir(parents=True)
+                for name in ('postgres','initdb','pg_ctl','psql'):
+                    (binary/name).write_text('offline placeholder')
+            return ''
+        def extract(archive,task):
+            source=task/'source';(source/'contrib/pgcrypto').mkdir(parents=True)
+            return source
+        def cleanup(self):
+            assert signal.getitimer(signal.ITIMER_REAL)[0]==0
+            time.sleep(.1)
+            self.receipt['owned_processes_absent']=True
+        args=Namespace(source_commit='a'*40,source_tree='b'*40,task_root=root/'owned',
+            receipt=root/'receipt.json',ci_budget_check=False,download_official=True,
+            cleanup_reserve_seconds=120,absolute_deadline=time.monotonic()+240)
+        with patch.object(pg,'source_identity',lambda *a:{}),patch.object(pg.os,'geteuid',lambda:1000), \\
+             patch.object(pg.os,'pidfd_open',lambda *a:None,create=True), \\
+             patch.object(pg.signal,'pidfd_send_signal',lambda *a:None,create=True), \\
+             patch.object(pg,'bounded_resources',lambda:nullcontext({})), \\
+             patch.object(pg,'prerequisites',lambda *a:{}), \\
+             patch.object(pg,'download',lambda path:path.write_bytes(b'offline')), \\
+             patch.object(pg,'extract',extract),patch.object(pg.Commands,'run',run), \\
+             patch.object(pg.Commands,'cleanup_processes',cleanup), \\
+             patch.object(pg,'bounded_execution',lambda deadline:original_bound(time.monotonic()+.05)):
+            receipt={}
+            with pg.provisioned_source(args,receipt):
+                pass
+        saved=json.loads(args.receipt.read_text())
+        assert saved['status']=='source_context_completed'
+        assert saved['cleanup']['complete'] and not args.task_root.exists()
+        assert signal.SIGALRM not in signal.sigpending()
+    """, tmp_path)
