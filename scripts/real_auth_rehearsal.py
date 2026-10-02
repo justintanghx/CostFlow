@@ -83,7 +83,7 @@ async def protocol(client: httpx.AsyncClient, *, anon_key: str, service_key: str
                    identity: SyntheticIdentity, read_session,
                    business_client: httpx.AsyncClient | None = None,
                    admin_client: httpx.AsyncClient | None = None,
-                   invalid_token_contract: str = "gateway_401") -> dict:
+                   invalid_token_contract: str = "gateway_401", on_active_session=None) -> dict:
     """Exercise an ephemeral stack through its caller-qualified provider gateway.
 
     read_session(user_id, session_id) must independently read PostgreSQL and
@@ -95,6 +95,8 @@ async def protocol(client: httpx.AsyncClient, *, anon_key: str, service_key: str
     if invalid_token_contract not in {"gateway_401", "native_gotrue_403_bad_jwt", CONTAINER_INVALID_TOKEN_CONTRACT}:
         raise RehearsalBlocked("protocol:invalid_token_contract")
     container_contract = invalid_token_contract == CONTAINER_INVALID_TOKEN_CONTRACT
+    if on_active_session is not None and not container_contract:
+        raise RehearsalBlocked("recovery:container_contract_required")
     for target in (client, business_client, admin_client):
         if target is None:
             continue
@@ -246,6 +248,15 @@ async def protocol(client: httpx.AsyncClient, *, anon_key: str, service_key: str
     protected = await request("protected_api", "GET", "/business/auth/me", headers=actor)
     if protected.get("user_id") != user_id:
         raise RehearsalBlocked("protected_api:identity_mismatch")
+    if on_active_session is not None:
+        # Explicit synthetic recovery hook; credentials stay in memory. Resume
+        # the retained logout/revocation checks only on verified loopback TLS.
+        business_client, admin_client = await on_active_session(user_id, identity, token)
+        for target in (business_client, admin_client):
+            base = target.base_url
+            if (base.scheme != "https" or base.host != "127.0.0.1" or base.port is None
+                    or base.username or base.password or base.query or base.fragment):
+                raise RehearsalBlocked("recovery:loopback_tls_required")
     logout = await request("logout", "POST", "/business/auth/logout", headers=actor)
     if logout.get("ok") is not True:
         raise RehearsalBlocked("logout:not_confirmed")
@@ -269,11 +280,15 @@ def main() -> int:
     parser.add_argument("--run", action="store_true")
     parser.add_argument("--compatibility-probe", action="store_true")
     parser.add_argument("--diagnose-kong-startup", action="store_true")
+    parser.add_argument("--synthetic-restore-tls", action="store_true")
     parser.add_argument("--output", type=Path)
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     from scripts import real_auth_stack
     args = parser.parse_args()
+    if args.synthetic_restore_tls and (not args.run or args.compatibility_probe or args.diagnose_kong_startup):
+        print(json.dumps({"status": "blocked", "reason": "recovery_explicit_full_run_required"}))
+        return 2
     if args.diagnose_kong_startup and not (args.run and args.compatibility_probe):
         print(json.dumps({"status": "blocked", "reason": "startup_explicit_run_probe_required"}))
         return 2
@@ -291,6 +306,8 @@ def main() -> int:
             options = {"compatibility_probe": args.compatibility_probe}
             if args.diagnose_kong_startup:
                 options["diagnose_kong_startup"] = True
+            if args.synthetic_restore_tls:
+                options["synthetic_restore_tls"] = True
             result = real_auth_stack.execute(manifest, args.output, **options)
         except Exception:
             print(json.dumps({"status": "blocked", "reason": "preflight_failed", "real_auth_accepted": False}))

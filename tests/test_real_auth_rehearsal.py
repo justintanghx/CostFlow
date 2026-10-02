@@ -74,7 +74,7 @@ def test_synthetic_identity_does_not_repr_password():
 async def exercise(failure=None, separate_clients=False, *, invalid_token_contract="gateway_401",
                    invalid_status=401, invalid_error_code=None, invalid_payload=None,
                    invalid_business_status=401, invalid_business_code='invalid_token',
-                   invalid_business_payload=None):
+                   invalid_business_payload=None, recovery_scheme=None):
     user = str(uuid4())
     identity = rehearsal.SyntheticIdentity()
     state = {'registered': False, 'revoked': False}
@@ -159,13 +159,46 @@ async def exercise(failure=None, separate_clients=False, *, invalid_token_contra
                                      transport=httpx.MockTransport(handler)) as business:
             async with httpx.AsyncClient(base_url='http://127.0.0.1:12347', trust_env=False,
                                          transport=httpx.MockTransport(handler)) as admin:
-                result = await rehearsal.protocol(client, anon_key='synthetic-anon',
-                    service_key='synthetic-service', identity=identity, read_session=read_session,
-                    business_client=business if separate_clients else None,
-                    admin_client=admin if separate_clients else None,
-                    invalid_token_contract=invalid_token_contract)
+                options = {}
+                from contextlib import AsyncExitStack
+                async with AsyncExitStack() as recovered_clients:
+                    if recovery_scheme is not None:
+                        async def recovered(uid, actor, token):
+                            assert uid == user and actor is identity and token == secret
+                            assert state == {'registered': True, 'revoked': False}
+                            assert paths[-1] == '/business/auth/me'
+                            return tuple([await recovered_clients.enter_async_context(httpx.AsyncClient(
+                                base_url=f'{recovery_scheme}://127.0.0.1:{port}', trust_env=False,
+                                transport=httpx.MockTransport(handler))) for port in (12346, 12347)])
+                        options['on_active_session'] = recovered
+                    result = await rehearsal.protocol(client, anon_key='synthetic-anon',
+                        service_key='synthetic-service', identity=identity, read_session=read_session,
+                        business_client=business if separate_clients else None,
+                        admin_client=admin if separate_clients else None,
+                        invalid_token_contract=invalid_token_contract, **options)
     assert secret not in json.dumps(result) and identity.password not in json.dumps(result)
     return result, paths
+
+
+def test_recovery_resumes_all_retained_logout_revocation_checks():
+    result, paths = asyncio.run(exercise(separate_clients=True, recovery_scheme='https',
+        invalid_token_contract=rehearsal.CONTAINER_INVALID_TOKEN_CONTRACT,
+        invalid_status=403, invalid_error_code='bad_jwt'))
+    assert len(result['protocol_checks']) == 15
+    assert result['protocol_checks'][-4:] == ['logout', 'postgres_revocation_readback', 'revoked_session', 'revoked_heartbeat']
+    assert '/business/auth/logout' in paths and result['real_auth_accepted'] is False
+
+
+def test_recovery_refuses_plaintext_resume():
+    with pytest.raises(rehearsal.RehearsalBlocked, match='recovery:loopback_tls_required'):
+        asyncio.run(exercise(separate_clients=True, recovery_scheme='http',
+            invalid_token_contract=rehearsal.CONTAINER_INVALID_TOKEN_CONTRACT,
+            invalid_status=403, invalid_error_code='bad_jwt'))
+
+
+def test_native_default_protocol_cannot_enable_container_recovery():
+    with pytest.raises(rehearsal.RehearsalBlocked, match='recovery:container_contract_required'):
+        asyncio.run(exercise(recovery_scheme='https'))
 
 
 def test_complete_protocol_contract_is_never_acceptance():

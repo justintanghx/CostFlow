@@ -20,6 +20,17 @@ It does not complete the full cloud qualification or a release.
 | Production backup and isolated application restore | **Unqualified.** Earlier tiny synthetic API/worker, dump/restore and 086 rehearsals retain their own evidence. Actual backup provenance/coverage, approved isolated target, current expected BUSINESS manifest and executed application/rollback readback remain required by the existing restore gate. The production server rebuild definition remains inert and reference-only. |
 | Current signed Windows candidate and release | **Unqualified.** Prior Windows preparation, historical signed bytes and scoped hosted checks are preserved. They do not prove current-candidate signing, licensed interactive GUI/UAC, installation/upgrade/cancel/rollback or current signed release acceptance. Linux checks cannot qualify those Windows terminals. |
 
+The next available closure without production/security inputs is the explicit
+[synthetic restore and native API TLS continuation](rehearsal/REAL_AUTH_REHEARSAL.md#optional-synthetic-restore-and-native-api-tls-continuation).
+It reuses the reviewed four-container owner and full session protocol: quiesced
+synthetic custom dump, empty database restore on the same owned PG cluster,
+private SQL equality, restarted provider/API readback, verified native API TLS1.2/
+TLS1.3 and restored-session logout/revocation. This extension is **prepared, not
+runtime accepted** until its frozen source runs on the existing cached executor.
+It adds no CI/pull, production credential, permissions, paid resource or performance
+work. Production backup provenance, fresh-server/global-role recovery, formal
+BUSINESS restore/rollback, persistent TLS/full-stack and Windows gates remain open.
+
 The real run used frozen implementation
 [`1df303c5f864471b5d1881a930b42fe0f2d462e7`](https://github.com/justintanghx/CostFlow/commit/1df303c5f864471b5d1881a930b42fe0f2d462e7),
 tree `1f13d825fae96ba5847c81d11f59a951db2b6c87`. It uses the published

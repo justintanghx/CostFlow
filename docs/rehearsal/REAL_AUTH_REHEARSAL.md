@@ -138,6 +138,75 @@ Vendor configuration references (synthetic choices, not production equivalence):
 
 ## Protocol and evidence
 
+### Optional synthetic restore and native API TLS continuation
+
+`--synthetic-restore-tls` extends the existing full four-container rehearsal.
+It is implementation preparation until a separately source-bound cached-executor
+run passes; the earlier `ca10994e` session receipt does not qualify this extension.
+The command requires `--run`, excludes compatibility/diagnostic modes, and also
+requires the exact boolean `synthetic_restore_tls_approved: true` in the separately
+reviewed manifest. Keep the same qualified image digests/compatibility bindings;
+replace `approved_runtime_source` with the new reviewed clean commit/tree and
+retained lock SHA. No unresolved template, consumed approval or historical pin
+authorizes another execution.
+
+```sh
+python -B scripts/real_auth_rehearsal.py --run --synthetic-restore-tls \
+  --manifest /absolute/reviewed-synthetic-recovery-manifest.json \
+  --output /absolute/fresh-synthetic-recovery-evidence
+```
+
+After the retained protocol establishes a real active session, the hook stops
+both owned native APIs and provider containers, closes the old API listeners,
+then takes private repeatable-read/read-only snapshots. It uses the exact owned
+PG15.8 container's `pg_dump` to create a custom dump in its disposable tmpfs,
+hash-binds those bytes, creates an empty `template0` database with a distinct OID,
+and uses `pg_restore --exit-on-error` preserving owners/ACLs. It compares all
+synthetic `auth`/`public` table rows, table/schema/function ownership and ACLs,
+RLS policies, sequence state, database owner/ACL/settings, default privileges,
+existing cluster roles/memberships and the retained migration schema/ledger.
+Row contents and their private comparison hashes never enter the receipt.
+Routing overrides, target collisions/nonempty state, changed dump bytes or
+snapshot drift fail before activating the restored database.
+
+The original database is retained under `costflow_before_restore`; the restored
+database takes the original disposable name only after both comparisons and
+absence of clients pass. Restarted GoTrue/PostgREST and new shipping Business/Admin
+processes connect to the restored database. Generated one-day fixture certificates
+are trusted only by individual clients. Actual provider user, REST/SQL session,
+protected Business API and Admin heartbeat readback must pass; Business/Admin
+support verified TLS1.2 and TLS1.3 and reject untrusted/wrong-host certificates,
+plaintext and missing/invalid bearer authentication. All original15 main checks
+remain, including logout, SQL revocation, revoked protected API and revoked
+heartbeat, now completed against the restored database over native API TLS.
+Independent final SQL requires the restored session revoked while the retained
+source session stays active. The provider gateway and internal provider traffic
+remain HTTP inside this bounded loopback/internal-network harness.
+
+The existing300-second deadline, exact source/lock/image readback and owner cleanup
+remain. The plan uses four existing cached images, four containers, six tracked
+native processes/listeners including replaced APIs, one internal network, and
+literal owned configuration/certificate files. A dump over24MiB, snapshot over8MiB,
+over256 tables or over2000 rows per table fails closed. Cleanup removes the owned
+PG container and both database copies plus dump tmpfs, and positively checks every
+tracked PID/container/network/listener and private host file. Only sanitized text
+receipts may be retained; no dump, key, certificate private material or binary
+upload/cache is needed. No CI, pulls, installs or production access is implied.
+
+This closes only a synthetic database restore on an existing owned cluster and
+native Business/Admin loopback TLS. It does not restore cluster-global roles onto
+a fresh server, prove production backup origin/coverage, execute the formal
+BUSINESS application restore/rollback gate, reproduce production permissions,
+qualify a persistent TLS deployment or production ten-container stack, or qualify
+Windows signing/GUI/release. Those gates remain open.
+
+The final focused native/container/restore/Windows contracts plus explicit existing
+TLS transport fixtures passed636 tests in17.55seconds. The two retained JUnit
+record-property warnings remain visible. The new owned Admin TLS fixture actually
+negotiated both TLS versions, rejected certificate/plaintext failures and verified
+PID/listener/private-file cleanup. SQL/Docker recovery contracts use doubles;
+these checks do not qualify the pending real restore/provider/session continuation.
+
 ### Confirmed Ada library masking and private runtime prefix
 
 The actionable `191f8056` targeted receipt identified failure to load Ada from

@@ -577,7 +577,15 @@ class OwnedStack:
         self.verify_relays()
         return port
 
-    def start_native(self, service, env):
+    def start_native(self, service, env, *, tls=None):
+        require(not any(key.startswith("COSTFLOW_AUTH_TLS_") for key in env), "tls:caller_configuration")
+        if tls is not None:
+            require(service in {"business", "admin"} and len(tls) == 2
+                    and all(path in self.files and path.parent == self.private
+                            and path.is_file() and not path.is_symlink()
+                            and path.stat().st_mode & 0o777 == 0o600 for path in tls),
+                    "tls:owned_private_files")
+            env = env | {"COSTFLOW_AUTH_TLS_CERT": str(tls[0]), "COSTFLOW_AUTH_TLS_KEY": str(tls[1])}
         sock = socket.socket()
         self.sockets.append(sock)
         sock.bind(("127.0.0.1", 0))
@@ -596,6 +604,25 @@ class OwnedStack:
             self.processes[-1] = (process, created)
             self.on_change()
         return sock.getsockname()[1]
+
+    def stop_native(self, process, created):
+        require(any(proc is process and stamp == created for proc, stamp in self.processes),
+                "cleanup:unregistered_process")
+        if process.poll() is None:
+            identity = psutil.Process(process.pid)
+            require((created is None or identity.create_time() == created)
+                    and identity.environ().get("COSTFLOW_AUTH_RUN_ID") == self.run_id
+                    and identity.cmdline() == process.args, "cleanup:process_ownership")
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                require((created is None or identity.create_time() == created)
+                        and identity.environ().get("COSTFLOW_AUTH_RUN_ID") == self.run_id
+                        and identity.cmdline() == process.args, "cleanup:process_identity")
+                process.kill()
+                process.wait(timeout=5)
+        require(not psutil.pid_exists(process.pid), "cleanup:process_remains")
 
     def snapshot(self):
         return {"run_id": self.run_id, "stage": self.stage, "network": self.network,
@@ -629,22 +656,7 @@ class OwnedStack:
                     "kind": "startup_observer", "absent": not psutil.pid_exists(process.pid)})
             for process, created in reversed(self.processes):
                 try:
-                    if process.poll() is None:
-                        identity = psutil.Process(process.pid)
-                        require((created is None or identity.create_time() == created)
-                                and identity.environ().get("COSTFLOW_AUTH_RUN_ID") == self.run_id
-                                and identity.cmdline() == process.args,
-                                "cleanup:process_ownership")
-                        process.terminate()
-                        try:
-                            process.wait(timeout=10)
-                        except subprocess.TimeoutExpired:
-                            require((created is None or identity.create_time() == created)
-                                    and identity.environ().get("COSTFLOW_AUTH_RUN_ID") == self.run_id
-                                    and identity.cmdline() == process.args, "cleanup:process_identity")
-                            process.kill()
-                            process.wait(timeout=5)
-                    require(not psutil.pid_exists(process.pid), "cleanup:process_remains")
+                    self.stop_native(process, created)
                 except Exception:
                     errors.append("process_cleanup_failed")
                 resources["processes"].append({"pid": process.pid, "create_time": created,
@@ -775,7 +787,7 @@ resource.setrlimit(resource.RLIMIT_AS,(1024**3,1024**3))
 resource.setrlimit(resource.RLIMIT_NOFILE,(256,256))
 os.sched_setaffinity(0,{min(os.sched_getaffinity(0))})
 sys.path.insert(0,os.environ['COSTFLOW_AUTH_SOURCE'])
-import uvicorn
+import uvicorn,ssl
 if os.environ['COSTFLOW_AUTH_SERVICE']=='business':
     from business_api.app import create_app
     from business_api.auth import SupabaseAuthBackend
@@ -788,8 +800,17 @@ if os.environ['COSTFLOW_AUTH_SERVICE']=='business':
     assert isinstance(app.state.account_security,PostgresAccountSecurityStore)
 else:
     from admin_service.app import app
-server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',workers=1,limit_concurrency=8,
-    timeout_keep_alive=1,timeout_graceful_shutdown=3,access_log=False,log_level='critical'))
+tls={}
+if 'COSTFLOW_AUTH_TLS_CERT' in os.environ:
+    tls={'ssl_certfile':os.environ['COSTFLOW_AUTH_TLS_CERT'],'ssl_keyfile':os.environ['COSTFLOW_AUTH_TLS_KEY'],
+         'ssl_version':ssl.PROTOCOL_TLS_SERVER,'ssl_ciphers':'ECDHE+AESGCM'}
+config=uvicorn.Config(app,host='127.0.0.1',workers=1,limit_concurrency=8,
+    timeout_keep_alive=1,timeout_graceful_shutdown=3,access_log=False,log_level='critical',**tls)
+config.load()
+if tls:
+    config.ssl.minimum_version=ssl.TLSVersion.TLSv1_2
+    config.ssl.maximum_version=ssl.TLSVersion.TLSv1_3
+server=uvicorn.Server(config)
 server.run(sockets=[socket.socket(fileno=int(os.environ['COSTFLOW_AUTH_FD']))])
 '''
 
@@ -937,7 +958,7 @@ async def wait_http(client, path, *, headers=None):
     raise contract.RehearsalBlocked("readiness:http_timeout")
 
 
-async def exercise_stack(stack, manifest, *, compatibility_probe):
+async def exercise_stack(stack, manifest, *, compatibility_probe, synthetic_restore_tls=False):
     import psycopg
     passwords = {role: secrets.token_hex(24) for role in
                  ("postgres", "costflow_business", "supabase_auth_admin", "authenticator")}
@@ -998,11 +1019,13 @@ async def exercise_stack(stack, manifest, *, compatibility_probe):
             return {"compatibility_probe": "passed", "real_auth_accepted": False}
         stack.set_stage("native_services_starting")
         common = {"SUPABASE_URL": gateway, "INTERNAL_EMAIL_DOMAIN": "costflow.local"}
-        business_port = stack.start_native("business", {**common, "SUPABASE_ANON_KEY": anon,
+        business_env = {**common, "SUPABASE_ANON_KEY": anon,
             "BUSINESS_DB_DSN": dsn(port, "costflow_business", passwords["costflow_business"]),
             "BUSINESS_API_ENVIRONMENT": "development", "BUSINESS_API_ACTIVE_SESSION_ENFORCEMENT_ENABLED": "true",
-            "BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE": "2", "BUSINESS_API_POSTGRES_READ_POOL_MAX_SIZE": "2"})
-        admin_port = stack.start_native("admin", {**common, "SERVICE_ROLE_KEY": service})
+            "BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE": "2", "BUSINESS_API_POSTGRES_READ_POOL_MAX_SIZE": "2"}
+        admin_env = {**common, "SERVICE_ROLE_KEY": service}
+        business_port = stack.start_native("business", business_env)
+        admin_port = stack.start_native("admin", admin_env)
         async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{business_port}", trust_env=False, timeout=5) as business:
             async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{admin_port}", trust_env=False, timeout=5) as admin:
                 require((await wait_http(business, "/health")).json().get("configured") is True, "business:not_configured")
@@ -1016,14 +1039,34 @@ async def exercise_stack(stack, manifest, *, compatibility_probe):
 
                 stack.set_stage("auth_session_protocol")
                 stack.verify_relays()
-                return await contract.protocol(client, anon_key=anon, service_key=service,
-                    identity=contract.SyntheticIdentity(), read_session=read_session,
-                    business_client=business, admin_client=admin,
-                    invalid_token_contract=contract.CONTAINER_INVALID_TOKEN_CONTRACT)
+                from contextlib import AsyncExitStack
+                async with AsyncExitStack() as clients:
+                    options = {}
+                    recovery = {}
+                    if synthetic_restore_tls:
+                        from scripts.real_auth_recovery import recover_active_session
+                        async def checkpoint(user_id, identity, token):
+                            return await recover_active_session(stack, admin_dsn=admin_dsn,
+                                business_env=business_env, admin_env=admin_env, gateway=client,
+                                anon=anon, service=service, user_id=user_id, identity=identity,
+                                token=token, clients=clients, receipt=recovery)
+                        options["on_active_session"] = checkpoint
+                    result = await contract.protocol(client, anon_key=anon, service_key=service,
+                        identity=contract.SyntheticIdentity(), read_session=read_session,
+                        business_client=business, admin_client=admin,
+                        invalid_token_contract=contract.CONTAINER_INVALID_TOKEN_CONTRACT, **options)
+                    if synthetic_restore_tls:
+                        from scripts.real_auth_recovery import verify_restored_revocation
+                        recovery.update(verify_restored_revocation(admin_dsn))
+                        result["synthetic_recovery"] = recovery
+                    return result
 
 
-def execute(manifest, output, *, compatibility_probe=False, diagnose_kong_startup=False):
+def execute(manifest, output, *, compatibility_probe=False, diagnose_kong_startup=False,
+            synthetic_restore_tls=False):
     require(not diagnose_kong_startup or compatibility_probe, "startup:explicit_probe_required")
+    require(not synthetic_restore_tls or (not compatibility_probe and not diagnose_kong_startup
+            and manifest.get("synthetic_restore_tls_approved") is True), "recovery:explicit_approval_required")
     pending = manifest_blockers(manifest, compatibility_probe=compatibility_probe)
     require(not pending, "manifest:unresolved_or_unapproved")
     source = verify_source(manifest)
@@ -1051,7 +1094,9 @@ def execute(manifest, output, *, compatibility_probe=False, diagnose_kong_startu
                     receipt["diagnostic"] = diagnose_kong(stack, manifest)
                     receipt["status"] = "startup_diagnostic_complete"
                 else:
-                    receipt["protocol"] = asyncio.run(exercise_stack(stack, manifest, compatibility_probe=compatibility_probe))
+                    options = {"synthetic_restore_tls": True} if synthetic_restore_tls else {}
+                    receipt["protocol"] = asyncio.run(exercise_stack(stack, manifest,
+                        compatibility_probe=compatibility_probe, **options))
                     receipt["status"] = "compatibility_probe_passed" if compatibility_probe else "protocol_passed"
             finally:
                 receipt["cleanup"] = stack.cleanup()
@@ -1063,6 +1108,9 @@ def execute(manifest, output, *, compatibility_probe=False, diagnose_kong_startu
     receipt["last_stage"] = getattr(stack, "stage", "unknown")
     receipt["real_auth_accepted"] = ("failure" not in receipt and receipt["status"] == "protocol_passed"
                                      and receipt.get("cleanup", {}).get("complete") is True)
+    if synthetic_restore_tls:
+        receipt["synthetic_restore_tls_accepted"] = receipt["real_auth_accepted"] and bool(
+            receipt.get("protocol", {}).get("synthetic_recovery"))
     if not receipt.get("cleanup", {}).get("complete"):
         receipt["status"] = "cleanup_incomplete"
     if stack.private is not None and stack.private.exists():
