@@ -304,13 +304,24 @@ def _validated_request(
             str(role).strip() for role in required_login_least_privilege_roles
         )
     )
-    if any(not DATABASE_RE.fullmatch(role) for role in normalized_roles):
+    # Helpers use unquoted SQL identifiers; reject names PostgreSQL would fold.
+    if any(
+        not DATABASE_RE.fullmatch(role) or role != role.lower()
+        for role in normalized_roles
+    ):
         raise RestoreFailure("required_role_name_invalid")
     normalized_owner_roles = list(
         dict.fromkeys(str(role).strip() for role in required_nologin_owner_roles)
     )
-    if any(not DATABASE_RE.fullmatch(role) for role in normalized_owner_roles):
+    if any(
+        not DATABASE_RE.fullmatch(role) or role != role.lower()
+        for role in normalized_owner_roles
+    ):
         raise RestoreFailure("required_owner_role_name_invalid")
+    if set(normalized_roles).intersection(normalized_owner_roles):
+        raise RestoreFailure("required_role_login_conflict")
+    if RESTORE_ROLE in normalized_roles or RESTORE_ROLE in normalized_owner_roles:
+        raise RestoreFailure("required_role_restore_executor_reserved")
     normalized_required_schemas = list(
         dict.fromkeys(str(schema).strip() for schema in required_restore_schemas)
     )
@@ -1644,11 +1655,17 @@ def main(
         no_owner=args.no_owner,
         no_acl=args.no_acl,
         schemas=manifest["restore"]["schemas"],
-        required_login_least_privilege_roles=(
-            args.ensure_login_least_privilege_role
-        ),
-        required_nologin_owner_roles=args.ensure_nologin_owner_role,
-        required_restore_schemas=args.ensure_restore_schema,
+        required_login_least_privilege_roles=[
+            entry["role"]
+            for entry in manifest["restore"]["required_login_least_privilege_roles"]
+        ],
+        required_nologin_owner_roles=[
+            entry["role"]
+            for entry in manifest["restore"]["required_nologin_owner_roles"]
+        ],
+        required_restore_schemas=[
+            entry["schema"] for entry in manifest["restore"]["required_restore_schemas"]
+        ],
         verify_command=args.verify_command,
         application_restore_evidence_out=application_restore_evidence_out,
         timeout=args.timeout_seconds,

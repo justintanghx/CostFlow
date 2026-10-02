@@ -1398,3 +1398,60 @@ def test_current_restore_portability_precedes_bound_application_child(
     assert "private-sentinel" not in (tmp_path / "restore.json").read_text()
     restored = any("pg_restore" in command for command, _ in fake.calls)
     assert restored is (mutation != "postgres_before")
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("roles,code", [
+    (["--ensure-login-least-privilege-role", " shared_role ",
+      "--ensure-nologin-owner-role", "shared_role"], "required_role_login_conflict"),
+    (["--ensure-login-least-privilege-role", " supabase_admin "],
+     "required_role_restore_executor_reserved"),
+    (["--ensure-nologin-owner-role", "supabase_admin"],
+     "required_role_restore_executor_reserved"),
+    (["--ensure-login-least-privilege-role", "SUPABASE_ADMIN"],
+     "required_role_name_invalid"),
+    (["--ensure-nologin-owner-role", "Supabase_Admin"],
+     "required_owner_role_name_invalid"),
+    (["--ensure-login-least-privilege-role", "Shared_Role",
+      "--ensure-nologin-owner-role", "shared_role"], "required_role_name_invalid"),
+    (["--ensure-login-least-privilege-role", "shared_role",
+      "--ensure-nologin-owner-role", "SHARED_ROLE"], "required_owner_role_name_invalid"),
+])
+def test_contradictory_restore_roles_refused_before_execution(tmp_path, apply, roles, code):
+    dump, digest = _dump(tmp_path)
+    output = tmp_path / "result.json"
+    args = _main_args(dump, digest, output) + roles
+    if apply:
+        args.append("--apply")
+    assert mod.main(args, runner=_no_external_calls, secret_factory=_no_external_calls,
+                    stdout=StringIO(), environ={}) == 2
+    assert json.loads(output.read_text())["error_code"] == code
+
+
+def test_apply_executes_canonical_disjoint_roles_and_schemas_once(tmp_path):
+    dump, digest = _dump(tmp_path)
+    output = tmp_path / "result.json"
+    runner = SuccessfulDocker(dump_sha256=digest)
+    args = _main_args(dump, digest, output) + ["--apply"]
+    for flag, name in (
+        ("--ensure-login-least-privilege-role", "costflow_business"),
+        ("--ensure-nologin-owner-role", "supabase_auth_admin"),
+        ("--ensure-restore-schema", "auth"),
+    ):
+        args += [flag, f" {name} ", flag, name]
+    assert mod.main(args, runner=runner, run_id_factory=lambda: RUN_ID,
+                    secret_factory=lambda: SECRET, sleeper=lambda _: None,
+                    stdout=StringIO(), environ={}) == 0
+    restore = json.loads(output.read_text())["restore"]
+    assert restore["required_login_least_privilege_roles"] == [
+        {"role": "costflow_business", "verified": True}]
+    assert restore["required_nologin_owner_roles"] == [
+        {"role": "supabase_auth_admin", "verified": True}]
+    assert restore["required_restore_schemas"] == [
+        {"schema": "auth", "owner": "supabase_admin", "verified": True}]
+    sql = [command[-1] for command, _ in runner.calls if "psql" in command]
+    for marker in ("alter role costflow_business login", "alter role supabase_auth_admin nologin",
+                   "create schema if not exists auth"):
+        assert sum(marker in statement for statement in sql) == 1
+    assert any("where rolname = 'costflow_business'" in statement for statement in sql)
+    assert any("where rolname = 'supabase_auth_admin'" in statement for statement in sql)
