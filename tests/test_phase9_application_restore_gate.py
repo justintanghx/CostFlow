@@ -146,7 +146,8 @@ def _current_case(tmp_path, *, mutation=None):
     scenario, gate, identity = _business_inputs(tmp_path, release_version="2.4.6")
     expected = tmp_path / "expected.json"
     expected.write_text(json.dumps(_manifest_payload("2.4.6")))
-    args = _args(tmp_path) + ["--release-version", "2.4.6"]
+    args = _args(tmp_path) + ["--release-version", "2.4.6",
+                              "--migration-rehearsal", "current-snapshot-086"]
     for flag, value in (
         ("--expected-database", "costflow_staging_current01"),
         ("--expected-commit", identity["commit"]), ("--expected-tree", identity["tree"]),
@@ -187,7 +188,24 @@ def test_current_adapter_rejects_wrong_or_unexecuted_inputs_before_children(tmp_
     assert json.loads(output.getvalue())["ready"] is False
 
 
-@pytest.mark.parametrize("mutation", [None, "rollback_failed", "legacy_catalog", "business_hash_changed"])
+def test_current_restore_requires_explicit_rehearsal_before_children(tmp_path):
+    args, environment, _ = _current_case(tmp_path)
+    index = args.index("--migration-rehearsal")
+    del args[index:index + 2]
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("missing authorization must precede children")
+
+    output = io.StringIO()
+    assert mod.main(args, environ=environment, business_runner=forbidden,
+                    migration_runner=forbidden, stdout=output) == mod.EXIT_CONFIG
+    assert json.loads(output.getvalue())["ready"] is False
+    assert json.loads(output.getvalue())["error_code"] == "current_snapshot_rehearsal_confirmation_required"
+
+
+@pytest.mark.parametrize("mutation", [None, "rollback_failed", "legacy_catalog", "business_hash_changed",
+    "forged_noop", "unexecuted_rehearsal", "missing_snapshot", "equal_apply_contracts",
+    "wrong_rehearsal_mode", "snapshot_ledger_drift"])
 def test_current_adapter_pins_real_business_loader_and_all_child_invariants(tmp_path, mutation):
     args, environment, identity = _current_case(tmp_path)
     _, contract = mod.restore_contract("2.4.6")
@@ -208,6 +226,9 @@ def test_current_adapter_pins_real_business_loader_and_all_child_invariants(tmp_
         return 0
 
     def migration_runner(argv, *, environ, stdout):
+        assert argv[argv.index("--mode") + 1] == "current-snapshot-086"
+        assert argv[argv.index("--approve-disposable-target") + 1] == "costflow_staging_current01"
+        assert argv[argv.index("--expected-manifest-sha256") + 1] == manifest_digest
         payload = _migration_payload()
         payload["binding"] = {key: identity[key] for key in ("commit", "tree", "source_archive_sha256")}
         payload["target"]["database"] = "costflow_staging_current01"
@@ -215,6 +236,26 @@ def test_current_adapter_pins_real_business_loader_and_all_child_invariants(tmp_
             payload["migration_catalog"] = mod._catalog_contract(mod.discover_migrations(ROOT))
         if mutation == "rollback_failed":
             payload["rollback_succeeded"] = False
+        from phase9_migration_rollback_reapply import MIGRATION_VERSIONS, current_rehearsal_contract
+
+        applied = {"applied": ["086"], "already_applied": list(MIGRATION_VERSIONS[:-1])}
+        payload["rehearsal"] = {**current_rehearsal_contract(), "first_apply": applied,
+                                "second_apply": applied, "execution_performed": True}
+        state = {key: "d" * 64 for key in ("schema_sha256", "ledger_sha256", "business_sha256", "contract_sha256")}
+        payload["current_snapshot"] = {"expected_manifest_sha256": manifest_digest,
+            "initial": state, "final": state, "integrity_verified": True, "outer_rollback_succeeded": True}
+        if mutation == "forged_noop":
+            payload["rehearsal"]["first_apply"] = {"applied": [], "already_applied": list(MIGRATION_VERSIONS)}
+        elif mutation == "unexecuted_rehearsal":
+            payload["rehearsal"]["execution_performed"] = False
+        elif mutation == "missing_snapshot":
+            payload.pop("current_snapshot")
+        elif mutation == "equal_apply_contracts":
+            payload["contract_sha256"] = {key: "a" * 64 for key in payload["contract_sha256"]}
+        elif mutation == "wrong_rehearsal_mode":
+            payload["rehearsal"]["mode"] = "first-apply"
+        elif mutation == "snapshot_ledger_drift":
+            payload["current_snapshot"]["final"] = {**state, "ledger_sha256": "0" * 64}
         stdout.write(json.dumps(payload))
         return 0
 
@@ -231,53 +272,29 @@ def test_current_adapter_pins_real_business_loader_and_all_child_invariants(tmp_
         assert all(payload["checks"].values())
 
 
-def test_current_restore_with_complete_ledger_keeps_real_migration_noop_red(tmp_path):
+@pytest.mark.parametrize("fault", [None, "missing_ledger", "wrong_ledger", "extra_ledger",
+    "constraint_drift", "initial_data", "rollback_drift", "reapply_drift",
+    "reapply_data_drift", "outer_timestamp_drift", "postgres_version", "apply_noop"])
+def test_current_restore_composes_real_snapshot_rehearsal_and_preserves_original(tmp_path, monkeypatch, fault):
     import phase9_migration_rollback_reapply as migration
-    from test_phase9_migration_rollback_reapply import _Connection, _Result
+    import test_phase9_restore_business_verify as business_tests
+    from test_phase9_migration_rollback_reapply import _SnapshotConnection
 
     args, environment, _ = _current_case(tmp_path)
-    _, contract = mod.restore_contract("2.4.6")
-    manifest_digest = hashlib.sha256((tmp_path / "expected.json").read_bytes()).hexdigest()
+    table_names, _ = mod.restore_contract("2.4.6")
+    monkeypatch.setattr(business_tests, "TABLE_NAMES", table_names)
     selected = migration.discover_migrations(ROOT)
-
-    class RestoredConnection(_Connection):
-        def execute(self, sql, params=None):
-            normalized = " ".join(sql.split())
-            if normalized == "select current_database() as database_name":
-                return _Result([(self.database,)])
-            if "as restricted_role" in normalized:
-                return _Result([(False, True)])
-            if "pg_try_advisory_xact_lock" in normalized:
-                return _Result([(True,)])
-            if normalized.startswith((
-                "set local ", "create table if not exists public.phase9_shadow_migrations",
-            )):
-                return _Result([])
-            if normalized == (
-                "select migration_version, filename, sha256 "
-                "from public.phase9_shadow_migrations order by migration_version"
-            ):
-                return _Result([(version, *entry) for version, entry in sorted(self.ledger.items())])
-            return super().execute(sql, params)
-
-    connection = RestoredConnection(database="costflow_staging_current01")
-    connection.schema_state = "restored-current-086"
-    connection.ledger = {item.version: (item.filename, item.sha256) for item in selected}
+    connection = _SnapshotConnection(fault=fault)
     original_ledger = dict(connection.ledger)
+    original_times = dict(connection.ledger_times)
 
     def business_runner(*, environ, stdout):
-        payload = _business_payload()
-        current = {
-            "migration_last": "086",
-            "business_table_count": contract["business_table_count"],
-            "business_table_manifest_sha256": contract["sha256"],
-        }
-        payload["expected_manifest"].update(current, sha256=manifest_digest)
-        payload["summary"].update(current)
-        stdout.write(json.dumps(payload))
-        return 0
+        return mod._business_main(environ=environ, connector=lambda _dsn: connection, stdout=stdout)
 
     def migration_runner(argv, *, environ, stdout):
+        assert argv[argv.index("--mode") + 1] == migration.CURRENT_SNAPSHOT_MODE
+        assert argv[argv.index("--approve-disposable-target") + 1] == connection.database
+        assert argv[argv.index("--expected-manifest") + 1] == str(tmp_path / "expected.json")
         return migration.main(argv, root=ROOT, environ=environ,
                               connector=lambda _dsn: connection, stdout=stdout)
 
@@ -286,19 +303,26 @@ def test_current_restore_with_complete_ledger_keeps_real_migration_noop_red(tmp_
                       migration_runner=migration_runner, stdout=output)
     evidence = json.loads(output.getvalue())
     child = json.loads((tmp_path / "migration.json").read_text())
-    assert result == mod.EXIT_CHILD
-    assert evidence["ready"] is False
-    assert evidence.get("execution_performed") is not True
-    assert evidence["checks"]["business_verify_passed"] is True
-    assert evidence["checks"]["migration_rollback_succeeded"] is False
-    assert child["status"] == "failed"
-    assert child["error_code"] == "first_apply_noop"
+    assert result == (0 if fault is None else mod.EXIT_CHILD)
+    assert evidence["ready"] is (fault is None)
+    assert (evidence.get("execution_performed") is True) is (fault is None)
+    assert evidence["checks"]["business_verify_passed"] is (fault != "initial_data")
+    assert evidence["checks"]["migration_rollback_succeeded"] is (fault is None)
+    assert child["status"] == ("passed" if fault is None else "failed")
     assert child["migration_catalog"] == migration._catalog_contract(selected)
-    assert child["rollback_succeeded"] is False
-    assert child["reapply_succeeded"] is False
+    if fault is None:
+        assert connection.apply_calls == 2
+        assert child["rehearsal"]["migration_versions"] == ["086"]
+        assert migration.current_snapshot_proof_valid(child, child["current_snapshot"]["expected_manifest_sha256"])
+    else:
+        assert child["rollback_succeeded"] is False
+        assert child["reapply_succeeded"] is False
+        assert not migration.current_snapshot_proof_valid(child, "0" * 64)
     assert connection.closed is True
-    assert connection.schema_state == "restored-current-086"
+    assert connection.schema_state == "current-086"
     assert connection.ledger == original_ledger
+    if fault != "outer_timestamp_drift":
+        assert connection.ledger_times == original_times
 
 
 def _business_binding_loader(

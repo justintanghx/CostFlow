@@ -129,6 +129,10 @@ def validate_verifier(command: list[str], *, python: str, root: Path, database: 
         if "--release-version" in flags or release_version != "2.2.2":
             _require(flags.pop("--release-version", None) == release_version, "verifier_release")
             pairs = [(key, value) for key, value in pairs if key != "--release-version"]
+        if release_version == "2.4.6":
+            _require(flags.pop("--migration-rehearsal", None) == "current-snapshot-086",
+                     "verifier_rehearsal")
+            pairs = [(key, value) for key, value in pairs if key != "--migration-rehearsal"]
         _require(len(flags) == len(pairs) and set(flags) == {
             "--expected-manifest", "--expected-database", "--expected-commit", "--expected-tree",
             "--expected-source-archive-sha256", "--business-scenario", "--business-gate",

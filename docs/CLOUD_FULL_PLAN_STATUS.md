@@ -51,15 +51,54 @@ migration receipt, so they did not establish this composition. No blocking
 finding was identified in the Windows signer changes; real Windows execution
 remains unverified.
 
-A focused contract now composes the current application gate with the real
+A focused contract at that checkpoint composed the current application gate with the real
 migration child and real migration-apply logic against a mocked complete current
 ledger. It confirms `ready=false`, `first_apply_noop`, no rollback/reapply success
 and no change to the restored ledger/schema. The application/migration focused
-set passes **33 contracts**. This preserves the safeguard; it does not repair
-the incompatible rehearsal. **Current restore integration remains blocked.**
-An explicit design must reconcile a fully restored current database with a
-non-no-op migration rollback/reapply proof. Do not relabel a no-op as rollback
-success or discard restored ledger/data to obtain a passing receipt.
+set passed **33 contracts**. It preserved the safeguard and demonstrated the
+blocked composition. The explicit rehearsal implementation below addresses
+that tooling P1; this historical review result is retained, not overwritten.
+
+### Explicit current-snapshot rehearsal — local qualification only
+
+Current 2.4.6 application restore now requires the explicit argument
+`--migration-rehearsal current-snapshot-086`. The staging verifier binds that
+exact argument before any external call. The application gate passes an
+explicit mode, the exact approved disposable database and pinned expected-data
+manifest path/SHA256 to the real migration child. Missing authorization is red
+before children run. Historical 2.2.2 retains its original first-apply semantics,
+including rejecting a fully applied ledger with `first_apply_noop`.
+
+This mode separates complete current-snapshot integrity from a **086-only**
+migration rehearsal. It validates the complete checksum-bound 013–086 ledger,
+current expected table/data/security facts, exact 078/086 SQL bytes and actual
+086 CHECK expression on PostgreSQL 15.8 before preparation. The standalone
+child enforces loopback, the exact `costflow_staging_` target/approval and rejects
+alternate libpq routing. A staging name alone does not prove infrastructure
+isolation; reviewed runtime and backup identity remain external prerequisites.
+
+Inside one outer transaction, the child holds migration and table locks, adds
+and validates the retained 078 predecessor CHECK before removing the equivalent
+086 CHECK, and temporarily removes only the 086 ledger entry. The real migration
+apply logic executes 086 in a savepoint, which is forcibly rolled back; the
+predecessor data/schema/ledger contract must return exactly. A second real 086
+apply must reproduce the first applied contract and complete ledger. A no-op or
+unequal rollback/reapply contract remains red.
+
+The successful outer rehearsal is also deliberately rolled back. Full original
+ledger identity, including `applied_at`, and initial/final data, schema and
+security hashes must match before a successful child receipt is emitted.
+Failure anywhere rolls back the outer transaction; readback failure is red.
+The receipt labels its executed migration coverage as 086 only and separately
+records full current-snapshot integrity. It does not claim historical 013–085
+rollback coverage or restore/disaster-recovery qualification. The application
+gate rejects absent, unexecuted, wrong-mode or forged no-op proof; the outer
+restore requires the current rehearsal marker in its exact application receipt.
+
+Only mocked SQL transports and source-bound command composition are qualified
+here. No real PG, restore, runtime, Windows, CI, install, signing, production,
+push, performance or paid operation was performed. Real execution remains
+required before operational readiness; unit fixtures are not acceptance evidence.
 
 ## Isolated restore binding implementation — 2026-10-02
 
@@ -168,10 +207,10 @@ schema facts cannot be relabeled by changing a version string. Migration
 rollback/reapply still runs the retained executable path and its actual 013–086
 catalog. The current aggregator checks its exact repository catalog hash in
 addition to source identity, ledger verification and both equal contract pairs.
-The independent integration review found that this rehearsal is incompatible
-with a fully restored current ledger: it fails closed with `first_apply_noop`.
-The explicit current restore path remains blocked pending a reviewed rehearsal
-design; schema and receipt compatibility alone do not make it operational.
+The independent review exposed the incompatible first-apply expectation for a
+fully restored current ledger. Current execution now requires the explicit
+086-only snapshot rehearsal described above; schema and receipt compatibility
+alone still do not make it operational.
 
 Current formal BUSINESS loading uses the existing executed-evidence validator
 with explicit version and commit/tree pins, rehashing producer files and keeping

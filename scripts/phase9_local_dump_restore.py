@@ -460,6 +460,7 @@ def _validate_application_restore_evidence(
                 or not isinstance(target, dict) or target.get("database") != expected_database
                 or target.get("transport") != "loopback" or target.get("same_instance") is not True
                 or evidence.get("execution_performed") is not True
+                or evidence.get("migration_rehearsal") != "current-snapshot-086"
                 or any(str(evidence.get(key) or "").casefold() == "unverified"
                        for key in ("acceptance_status", "terminal_status"))
                 or not isinstance(outcomes, dict) or any(

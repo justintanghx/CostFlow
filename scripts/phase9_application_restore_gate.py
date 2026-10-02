@@ -45,7 +45,9 @@ from scripts.phase9_capture_business_restore_expected import (  # noqa: E402
     restore_contract,
 )
 from scripts.phase9_migration_rollback_reapply import (  # noqa: E402
+    CURRENT_SNAPSHOT_MODE,
     _catalog_contract,
+    current_snapshot_proof_valid,
     discover_migrations,
 )
 from scripts.phase9_terminal_credentials import (  # noqa: E402
@@ -97,6 +99,8 @@ _MIGRATION_KEYS = frozenset(
         "error_code",
         "migration_failure",
         "execution_failure",
+        "rehearsal",
+        "current_snapshot",
     }
 )
 
@@ -340,6 +344,7 @@ def _migration_checks(
     binding: Mapping[str, str],
     database: str,
     release_version: str = "2.2.2",
+    manifest_sha256: str | None = None,
 ) -> dict[str, bool]:
     target = payload.get("target")
     target = target if isinstance(target, Mapping) else {}
@@ -364,6 +369,7 @@ def _migration_checks(
         and payload.get("ledger_verified") is True
         and (release_version == "2.2.2" or payload.get("migration_catalog")
              == _catalog_contract(discover_migrations(ROOT)))
+        and (release_version == "2.2.2" or current_snapshot_proof_valid(payload, str(manifest_sha256 or "")))
     )
     return {
         "migration_rollback_succeeded": exact_contract
@@ -407,6 +413,7 @@ def main(
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--release-version", choices=("2.2.2", "2.4.6"), default="2.2.2")
+    parser.add_argument("--migration-rehearsal", choices=(CURRENT_SNAPSHOT_MODE,))
     parser.add_argument("--expected-manifest", type=Path, required=True)
     parser.add_argument("--expected-database", required=True)
     parser.add_argument("--expected-commit", required=True)
@@ -425,6 +432,10 @@ def main(
     try:
         if not args.apply:
             raise GateInputError("apply_confirmation_required")
+        if args.release_version == "2.4.6" and args.migration_rehearsal != CURRENT_SNAPSHOT_MODE:
+            raise GateInputError("current_snapshot_rehearsal_confirmation_required")
+        if args.release_version == "2.2.2" and args.migration_rehearsal is not None:
+            raise GateInputError("historical_restore_current_rehearsal_forbidden")
         expected_source = _expected_source_binding(
             args.expected_commit,
             args.expected_tree,
@@ -558,6 +569,13 @@ def main(
         "--expected-source-archive-sha256",
         expected_source["source_archive_sha256"],
     ]
+    if args.release_version == "2.4.6":
+        migration_argv.extend([
+            "--mode", CURRENT_SNAPSHOT_MODE,
+            "--approve-disposable-target", target["database"],
+            "--expected-manifest", str(expected_manifest),
+            "--expected-manifest-sha256", expected_manifest_digest,
+        ])
     try:
         migration_returncode = migration_runner(
             migration_argv,
@@ -601,6 +619,7 @@ def main(
                 binding=expected_source,
                 database=target["database"],
                 release_version=args.release_version,
+                manifest_sha256=expected_manifest_digest,
             )
         )
         child_outcomes["migration_rollback_reapply"] = safe_subprocess_evidence(
@@ -659,6 +678,7 @@ def main(
     }
     if args.release_version == "2.4.6":
         evidence["execution_performed"] = True
+        evidence["migration_rehearsal"] = CURRENT_SNAPSHOT_MODE
     _emit(evidence, stdout=output, json_out=combined_path)
     return EXIT_OK
 

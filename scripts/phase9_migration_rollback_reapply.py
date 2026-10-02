@@ -27,9 +27,11 @@ from phase9_postgres_prepare import (  # noqa: E402
     DEFAULT_STAGING_DB,
 )
 from phase9_shadow_gate import (  # noqa: E402
+    MIGRATION_LOCK_KEY,
     MIGRATION_VERSIONS,
     Migration,
     _apply_migrations,
+    _validate_migration_identity,
     discover_migrations,
 )
 
@@ -41,6 +43,35 @@ EXIT_DATABASE = 3
 EXIT_MIGRATION = 4
 EXIT_ROLLBACK = 5
 EXIT_REAPPLY = 6
+CURRENT_SNAPSHOT_MODE = "current-snapshot-086"
+CURRENT_MIGRATION_SHA256 = "d2930b230abc0465f680d7473859e872735bd9b8a8cd958b11b58aa421586467"
+PREDECESSOR_SHA256 = "94ac67a32443592d2746c1f50a2758b5d3c4a9efd990f9f19d61b90757b03bc2"
+CURRENT_CONSTRAINT_EXPR = "((length(row_hash) = 64) AND (row_hash !~ '[^0-9a-f]'::text))"
+PREPARE_CURRENT_SQL = """
+alter table public.business_flow_content_nodes
+  add constraint costflow_rehearsal_row_hash_078
+  check(row_hash ~ '^[0-9a-f]{64}$') not valid;
+alter table public.business_flow_content_nodes
+  validate constraint costflow_rehearsal_row_hash_078;
+alter table public.business_flow_content_nodes
+  drop constraint business_flow_content_nodes_row_hash_check;
+alter table public.business_flow_content_nodes
+  rename constraint costflow_rehearsal_row_hash_078
+  to business_flow_content_nodes_row_hash_check;
+"""
+CURRENT_CONSTRAINT_SQL = """
+select convalidated, condeferrable, condeferred, connoinherit,
+       pg_get_expr(conbin, conrelid)
+from pg_constraint
+where conrelid = 'public.business_flow_content_nodes'::regclass
+  and conname = 'business_flow_content_nodes_row_hash_check' and contype = 'c'
+/* costflow:current_constraint */
+"""
+FULL_LEDGER_SQL = """
+select migration_version, filename, sha256, applied_at::text
+from public.phase9_shadow_migrations order by migration_version
+/* costflow:current_full_ledger */
+"""
 
 _HEX40_RE = re.compile(r"[0-9a-f]{40}")
 _HEX64_RE = re.compile(r"[0-9a-f]{64}")
@@ -260,6 +291,10 @@ class _RollbackProbe(RuntimeError):
     """Private sentinel used solely to force the outer transaction rollback."""
 
 
+class _SnapshotRollback(RuntimeError):
+    """Preserve the original current snapshot after the successful rehearsal."""
+
+
 class GateFailure(RuntimeError):
     def __init__(self, error_code: str, exit_code: int) -> None:
         super().__init__(error_code)
@@ -394,6 +429,141 @@ def _catalog_contract(migrations: Sequence[Migration]) -> dict[str, Any]:
     }
 
 
+def current_rehearsal_contract(root: Path = ROOT) -> dict[str, Any]:
+    """Only the reviewed, equivalent 078/086 CHECK transition is supported."""
+    for filename, expected in (
+        ("078_flow_content_indexes.sql", PREDECESSOR_SHA256),
+        ("086_flow_digest_check_cost.sql", CURRENT_MIGRATION_SHA256),
+    ):
+        if hashlib.sha256((root / "business_api/sql" / filename).read_bytes()).hexdigest() != expected:
+            raise GateFailure("current_rehearsal_source_changed", EXIT_CONFIG)
+    return {
+        "mode": CURRENT_SNAPSHOT_MODE,
+        "migration_versions": ["086"],
+        "migration_sha256": CURRENT_MIGRATION_SHA256,
+        "predecessor_source_sha256": PREDECESSOR_SHA256,
+        "preparation_sha256": hashlib.sha256(PREPARE_CURRENT_SQL.encode()).hexdigest(),
+    }
+
+
+def current_snapshot_proof_valid(payload: Mapping[str, Any], manifest_sha256: str) -> bool:
+    try:
+        contract = current_rehearsal_contract()
+    except (OSError, GateFailure):
+        return False
+    rehearsal = payload.get("rehearsal")
+    snapshot = payload.get("current_snapshot")
+    if not isinstance(rehearsal, Mapping) or not isinstance(snapshot, Mapping):
+        return False
+    expected_result = {"applied": ["086"], "already_applied": list(MIGRATION_VERSIONS[:-1])}
+    hashes = payload.get("contract_sha256")
+    if not isinstance(hashes, Mapping):
+        return False
+    initial, final = snapshot.get("initial"), snapshot.get("final")
+    return (
+        all(rehearsal.get(key) == value for key, value in contract.items())
+        and rehearsal.get("first_apply") == expected_result
+        and rehearsal.get("second_apply") == expected_result
+        and rehearsal.get("execution_performed") is True
+        and snapshot.get("expected_manifest_sha256") == manifest_sha256
+        and snapshot.get("integrity_verified") is True
+        and snapshot.get("outer_rollback_succeeded") is True
+        and isinstance(initial, Mapping) and initial == final
+        and set(initial) == {"schema_sha256", "ledger_sha256", "business_sha256", "contract_sha256"}
+        and all(_HEX64_RE.fullmatch(str(value)) for value in initial.values())
+        and hashes.get("pre_apply") != hashes.get("pre_rollback")
+    )
+
+
+def _current_state(connection: Any, expected: dict, manifest_sha256: str, *, full_ledger: bool = False) -> dict[str, str]:
+    from phase9_restore_business_verify import _verify
+
+    business = _verify(connection, expected, manifest_sha256)
+    if business.get("status") != "passed":
+        raise GateFailure("current_snapshot_business_mismatch", EXIT_DATABASE)
+    state = _capture_state(connection)
+    if full_ledger:
+        state["ledger_sha256"] = _contract_sha256(_normalize_rows(connection.execute(FULL_LEDGER_SQL).fetchall()))
+    state["business_sha256"] = _contract_sha256(business)
+    state["contract_sha256"] = _contract_sha256({key: value for key, value in state.items() if key != "contract_sha256"})
+    return state
+
+
+def _run_current_snapshot(connection: Any, migrations: tuple[Migration, ...], *, database: str,
+                          expected: dict, manifest_sha256: str, evidence: dict,
+                          migration_failure: dict[str, str]) -> None:
+    states: dict[str, dict[str, str]] = {}
+    initial: dict[str, str] = {}
+    try:
+        with connection.transaction():
+            connection.execute("set transaction isolation level repeatable read")
+            _validate_migration_identity(connection)
+            version = connection.execute("select current_setting('server_version_num')::int").fetchone()
+            if not version or version[0] != 150008:
+                raise GateFailure("current_snapshot_postgres_version_mismatch", EXIT_DATABASE)
+            connection.execute("set local lock_timeout = '2s'")
+            connection.execute("set local statement_timeout = '120s'")
+            lock = connection.execute("select pg_try_advisory_xact_lock(%s)", (MIGRATION_LOCK_KEY,)).fetchone()
+            if not lock or lock[0] is not True:
+                raise GateFailure("current_snapshot_concurrent_gate", EXIT_DATABASE)
+            if not _ledger_matches(connection, migrations):
+                raise GateFailure("current_snapshot_ledger_mismatch", EXIT_MIGRATION)
+            table_names = [f'public."{item["name"]}"' for item in expected["business_tables"]]
+            connection.execute("lock table " + ", ".join([
+                *table_names, "public.phase9_shadow_migrations", "auth.users", "auth.mfa_factors",
+            ]) + " in share row exclusive mode")
+            # Recheck under the table locks before preparing the predecessor.
+            if not _ledger_matches(connection, migrations):
+                raise GateFailure("current_snapshot_ledger_mismatch", EXIT_MIGRATION)
+            rows = connection.execute(CURRENT_CONSTRAINT_SQL).fetchall()
+            if rows != [(True, False, False, False, CURRENT_CONSTRAINT_EXPR)]:
+                raise GateFailure("current_snapshot_constraint_mismatch", EXIT_MIGRATION)
+            initial = _current_state(connection, expected, manifest_sha256, full_ledger=True)
+            connection.execute(PREPARE_CURRENT_SQL)
+            removed = connection.execute(
+                "delete from public.phase9_shadow_migrations where migration_version = %s returning migration_version",
+                ("086",),
+            ).fetchall()
+            if removed != [("086",)] or not _ledger_matches(connection, migrations[:-1]):
+                raise GateFailure("current_snapshot_preparation_failed", EXIT_MIGRATION)
+            states["pre_apply"] = _current_state(connection, expected, manifest_sha256)
+            expected_result = {"applied": ["086"], "already_applied": list(MIGRATION_VERSIONS[:-1])}
+            try:
+                with connection.transaction():
+                    first = _apply_migrations(connection, migrations, database=database, migration_failure=migration_failure)
+                    if first != expected_result:
+                        raise GateFailure("current_snapshot_first_apply_invalid", EXIT_MIGRATION)
+                    states["pre_rollback"] = _current_state(connection, expected, manifest_sha256)
+                    if states["pre_apply"] == states["pre_rollback"] or not _ledger_matches(connection, migrations):
+                        raise GateFailure("current_snapshot_first_apply_noop", EXIT_MIGRATION)
+                    raise _RollbackProbe
+            except _RollbackProbe:
+                pass
+            states["post_rollback"] = _current_state(connection, expected, manifest_sha256)
+            if states["pre_apply"] != states["post_rollback"]:
+                raise GateFailure("rollback_state_mismatch", EXIT_ROLLBACK)
+            second = _apply_migrations(connection, migrations, database=database, migration_failure=migration_failure)
+            states["post_reapply"] = _current_state(connection, expected, manifest_sha256)
+            if second != first or states["pre_rollback"] != states["post_reapply"] or not _ledger_matches(connection, migrations):
+                raise GateFailure("reapply_state_mismatch", EXIT_REAPPLY)
+            evidence["rehearsal"].update(first_apply=first, second_apply=second)
+            raise _SnapshotRollback
+    except _SnapshotRollback:
+        pass
+    with connection.transaction():
+        connection.execute("set transaction isolation level repeatable read")
+        final = _current_state(connection, expected, manifest_sha256, full_ledger=True)
+        if initial != final or not _ledger_matches(connection, migrations):
+            raise GateFailure("current_snapshot_outer_rollback_mismatch", EXIT_ROLLBACK)
+    evidence["contract_sha256"] = {name: state["contract_sha256"] for name, state in states.items()}
+    evidence["current_snapshot"] = {
+        "expected_manifest_sha256": manifest_sha256, "initial": initial, "final": final,
+        "integrity_verified": True, "outer_rollback_succeeded": True,
+    }
+    evidence["rehearsal"]["execution_performed"] = True
+    evidence.update(rollback_succeeded=True, reapply_succeeded=True, ledger_verified=True, status="passed")
+
+
 def _base_evidence(
     *,
     binding: Mapping[str, str],
@@ -455,6 +625,10 @@ def main(
     parser.add_argument("--expected-tree", required=True)
     parser.add_argument("--expected-source-archive-sha256", required=True)
     parser.add_argument("--json-out", type=Path)
+    parser.add_argument("--mode", choices=("first-apply", CURRENT_SNAPSHOT_MODE), default="first-apply")
+    parser.add_argument("--approve-disposable-target")
+    parser.add_argument("--expected-manifest", type=Path)
+    parser.add_argument("--expected-manifest-sha256")
     args = parser.parse_args(argv)
     output = sys.stdout if stdout is None else stdout
 
@@ -477,6 +651,26 @@ def main(
         _validate_target(dsn, database)
         migrations = discover_migrations(root)
         catalog = _catalog_contract(migrations)
+        if args.mode == CURRENT_SNAPSHOT_MODE:
+            from phase9_restore_business_verify import _load_expected_manifest
+
+            if not re.fullmatch(r"costflow_staging_[a-z0-9_]{8,40}", database):
+                raise GateFailure("current_snapshot_requires_isolated_staging", EXIT_CONFIG)
+            if args.approve_disposable_target != database:
+                raise GateFailure("current_snapshot_disposable_approval_required", EXIT_CONFIG)
+            parsed = urlsplit(dsn)
+            if parsed.query or parsed.fragment or any(current_env.get(name) for name in (
+                "PGSERVICE", "PGSERVICEFILE", "PGHOSTADDR", "PGOPTIONS",
+            )):
+                raise GateFailure("current_snapshot_alternate_routing_forbidden", EXIT_CONFIG)
+            rehearsal = current_rehearsal_contract(root)
+            if not args.expected_manifest or not _HEX64_RE.fullmatch(str(args.expected_manifest_sha256 or "")):
+                raise GateFailure("current_snapshot_manifest_pin_required", EXIT_CONFIG)
+            expected, manifest_sha256 = _load_expected_manifest(str(args.expected_manifest), "2.4.6")
+            if manifest_sha256 != args.expected_manifest_sha256:
+                raise GateFailure("current_snapshot_manifest_changed", EXIT_CONFIG)
+        elif any((args.approve_disposable_target, args.expected_manifest, args.expected_manifest_sha256)):
+            raise GateFailure("first_apply_current_options_forbidden", EXIT_CONFIG)
     except GateFailure as failure:
         minimal = {
             "schema_version": 1,
@@ -510,6 +704,14 @@ def main(
         if not database_row or str(database_row[0]) != database:
             raise GateFailure("connected_database_mismatch", EXIT_DATABASE)
         evidence["target"]["database_exact_match"] = True
+
+        if args.mode == CURRENT_SNAPSHOT_MODE:
+            evidence["rehearsal"] = rehearsal
+            _run_current_snapshot(connection, migrations, database=database, expected=expected,
+                                  manifest_sha256=manifest_sha256, evidence=evidence,
+                                  migration_failure=migration_failure)
+            _emit(evidence, stdout=output, json_out=args.json_out)
+            return EXIT_OK
 
         states: dict[str, dict[str, str]] = {}
         first_result: dict[str, Any] = {}

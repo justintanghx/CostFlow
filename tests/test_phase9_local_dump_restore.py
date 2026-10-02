@@ -212,7 +212,8 @@ def _staging_request(tmp_path: Path, release_version: str = "2.2.2"):
                "--migration-evidence-out", str(tmp_path / "migration.json"),
                "--json-out", str(application_out)]
     if release_version != "2.2.2":
-        command += ["--release-version", release_version]
+        command += ["--release-version", release_version,
+                    "--migration-rehearsal", "current-snapshot-086"]
     args = _main_args(dump, digest, tmp_path / "restore.json") + ["--release-version", release_version] + [
         "--environment", "staging", "--database", target["database"],
         "--staging-manifest", str(path), "--application-restore-evidence-out", str(application_out),
@@ -230,15 +231,27 @@ def test_explicit_current_plan_pins_parent_provenance_and_verifier_release(tmp_p
     assert receipt["staging_binding"]["external_assertions_verified"] is False
 
 
+@pytest.mark.parametrize("mutation", ["missing", "wrong"])
+def test_current_staging_verifier_requires_exact_rehearsal_mode_before_external_calls(tmp_path, mutation):
+    args, _, _ = _staging_request(tmp_path, "2.4.6")
+    index = args.index("--migration-rehearsal")
+    if mutation == "missing":
+        del args[index:index + 2]
+    else:
+        args[index + 1] = "first-apply"
+    assert mod.main(args, runner=_no_external_calls, stdout=StringIO(), environ={}) != 0
+
+
 @pytest.mark.parametrize("mutation", [None, "unexecuted", "missing_execution", "legacy_release",
     "source_mismatch", "canonical_mismatch", "rollback_missing", "wrong_target", "child_failed",
-    "unverified_status"])
+    "unverified_status", "missing_rehearsal"])
 def test_current_terminal_receipt_cannot_promote_legacy_or_unverified_restore(tmp_path, mutation):
     binding = {"release_version": "2.4.6", "commit": COMMIT, "tree": TREE,
                "source_archive_sha256": SOURCE_ARCHIVE_SHA256,
                "canonical_snapshot_sha256": CANONICAL_SNAPSHOT_SHA256}
     receipt = json.loads(APPLICATION_RESTORE_OUTPUT)
     receipt.update({"execution_performed": True, "binding": dict(binding),
+        "migration_rehearsal": "current-snapshot-086",
         "target": {"database": "costflow_staging_unit0001", "transport": "loopback", "same_instance": True},
         "child_outcomes": {"business_verify": {"returncode": 0}, "migration_rollback_reapply": {"returncode": 0}},
         "checks": {key: True for key in ("business_verify_passed", "migration_rollback_succeeded",
@@ -261,6 +274,8 @@ def test_current_terminal_receipt_cannot_promote_legacy_or_unverified_restore(tm
         receipt["child_outcomes"]["business_verify"]["returncode"] = 3
     elif mutation == "unverified_status":
         receipt["acceptance_status"] = "UNVERIFIED"
+    elif mutation == "missing_rehearsal":
+        receipt.pop("migration_rehearsal")
     raw = json.dumps(receipt)
     path = tmp_path / "terminal.json"
     path.write_text(raw)
