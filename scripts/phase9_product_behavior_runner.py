@@ -58,7 +58,12 @@ RELEASE_VERSION = "2.2.2"
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from business_api.performance_evidence_binding import collect_all_readiness  # noqa: E402
+from business_api.performance_evidence_binding import (  # noqa: E402
+    SUPPORTED_RELEASE_VERSIONS,
+    BusinessPerformanceBindingError,
+    collect_all_readiness,
+    load_business_performance_binding,
+)
 from costflow.app.signed_gui_acceptance import (  # noqa: E402
     RAMP_FORMS as SIGNED_GUI_RAMP_FORMS,
 )
@@ -1348,8 +1353,26 @@ def bind_formal_business_evidence(
     gate_path: Path,
     *,
     expected_source: Mapping[str, str],
+    expected_release_version: str = RELEASE_VERSION,
 ) -> tuple[dict[str, str], dict[str, Any]]:
     """Recompute the formal BUSINESS input descriptors and release identity."""
+
+    if expected_release_version not in SUPPORTED_RELEASE_VERSIONS:
+        raise EvidenceError("formal BUSINESS release version is unsupported")
+    if expected_release_version != RELEASE_VERSION:
+        try:
+            formal = load_business_performance_binding(
+                scenario_path,
+                gate_path,
+                expected_release_version=expected_release_version,
+                expected_source=expected_source,
+            )
+        except BusinessPerformanceBindingError as exc:
+            raise EvidenceError(f"formal BUSINESS binding invalid:{exc}") from None
+        return (
+            {field: formal["binding"][field] for field in _FORMAL_RELEASE_FIELDS},
+            formal["business_evidence"],
+        )
 
     scenario, scenario_descriptor = _formal_json_descriptor(
         scenario_path,
@@ -1444,6 +1467,7 @@ def validate_formal_business_evidence(
     release_binding: Mapping[str, Any],
     business_evidence: Mapping[str, Any],
     expected_source: Mapping[str, str],
+    expected_release_version: str = RELEASE_VERSION,
 ) -> dict[str, str]:
     scenario = business_evidence.get("scenario")
     gate = business_evidence.get("gate")
@@ -1453,10 +1477,35 @@ def validate_formal_business_evidence(
         Path(str(scenario.get("path") or "")),
         Path(str(gate.get("path") or "")),
         expected_source=expected_source,
+        expected_release_version=expected_release_version,
     )
     if dict(release_binding) != identity or dict(business_evidence) != actual:
         raise EvidenceError("formal BUSINESS evidence was not emitted from actual input bytes")
     return identity
+
+
+def prepare_business_evidence_binding(args: argparse.Namespace) -> dict[str, Any]:
+    """Bind supplied evidence without launching a UI, database or performance run."""
+    source = {"commit": args.source_commit, "tree": args.source_tree}
+    if _checkout_binding(ROOT) != source:
+        raise EvidenceError("BUSINESS binding source does not match the actual checkout")
+    _require_clean_checkout(ROOT)
+    identity, evidence = bind_formal_business_evidence(
+        args.business_scenario,
+        args.business_gate,
+        expected_source=source,
+        expected_release_version=args.release_version,
+    )
+    return {
+        "schema": "costflow.product_business_evidence_binding.v1",
+        "release_version": args.release_version,
+        "binding": source,
+        "release_binding": identity,
+        "business_evidence": evidence,
+        "binding_verified": True,
+        "acceptance_status": "unverified",
+        "execution_performed": False,
+    }
 
 
 def _fixture_descriptor(
@@ -3387,6 +3436,16 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
+    binding_parser = subparsers.add_parser(
+        "bind-business-evidence",
+        help="Rehash full BUSINESS evidence for an explicitly pinned release; execute no gate.",
+    )
+    binding_parser.add_argument("--release-version", choices=SUPPORTED_RELEASE_VERSIONS, required=True)
+    binding_parser.add_argument("--source-commit", required=True)
+    binding_parser.add_argument("--source-tree", required=True)
+    binding_parser.add_argument("--business-scenario", type=Path, required=True)
+    binding_parser.add_argument("--business-gate", type=Path, required=True)
+    binding_parser.add_argument("--output", type=Path, required=True)
     collect_parser = subparsers.add_parser("collect")
     # The 2.2.0 feature baseline and 2.1.27 recognition observations are
     # immutable reference-only inputs.  This formal collector may execute only
@@ -3453,6 +3512,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             prepare_performance_run_plan(args)
         elif args.command == "prepare-candidate-fixture":
             prepare_candidate_fixture(args)
+        elif args.command == "bind-business-evidence":
+            payload = prepare_business_evidence_binding(args)
+            with args.output.open("x", encoding="utf-8") as handle:
+                json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                handle.write("\n")
         else:
             payload = collect(args)
             with args.output.open("x", encoding="utf-8") as handle:
@@ -3466,6 +3530,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     if args.command == "prepare-performance-run-plan"
                     else FIXTURE_SCHEMA
                     if args.command == "prepare-candidate-fixture"
+                    else "costflow.product_business_evidence_binding.v1"
+                    if args.command == "bind-business-evidence"
                     else RUNNER_SCHEMA
                 ),
                 "runner_kind": getattr(args, "kind", ""),

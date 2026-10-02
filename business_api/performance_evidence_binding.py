@@ -25,6 +25,7 @@ RELEASE_IDENTITY_FIELDS = (
     "oracle_profile_hash",
     "database_fingerprint",
 )
+SUPPORTED_RELEASE_VERSIONS = ("2.2.2", "2.4.6")
 _FILE_INPUTS = (
     "canonical_raw",
     "source_archive",
@@ -317,7 +318,11 @@ def _json_object(path: Path, *, error: str) -> tuple[dict[str, Any], dict[str, A
     return payload, descriptor
 
 
-def _release_identity(value: Any) -> dict[str, Any]:
+def _release_identity(
+    value: Any, *, expected_release_version: str = "2.2.2"
+) -> dict[str, Any]:
+    if expected_release_version not in SUPPORTED_RELEASE_VERSIONS:
+        raise BusinessPerformanceBindingError("business_release_version_unsupported")
     required_fields = set(RELEASE_IDENTITY_FIELDS)
     canonical_count_field = "canonical_snapshot_row_count"
     if not isinstance(value, Mapping) or set(value) not in (
@@ -351,7 +356,7 @@ def _release_identity(value: Any) -> dict[str, Any]:
     ):
         identity[field] = identity[field].lower()
     if (
-        identity["release_version"] != "2.2.2"
+        identity["release_version"] != expected_release_version
         or _HEX40.fullmatch(identity["commit"]) is None
         or _HEX40.fullmatch(identity["tree"]) is None
         or not identity["source_archive_path"]
@@ -435,8 +440,26 @@ def _business_gate_is_green(gate: Mapping[str, Any]) -> bool:
 def load_business_performance_binding(
     scenario_path: Path,
     gate_path: Path,
+    *,
+    expected_release_version: str = "2.2.2",
+    expected_source: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Re-hash and validate the formal BUSINESS scenario, Gate and input files."""
+    """Re-hash formal BUSINESS inputs; current-version callers must pin source.
+
+    The evidence structure and business checks are unchanged. Historical callers
+    retain the 2.2.2 default; accepting 2.4.6 requires an explicit version and
+    commit/tree, so this compatibility entry cannot promote stale evidence.
+    """
+    if expected_release_version not in SUPPORTED_RELEASE_VERSIONS:
+        raise BusinessPerformanceBindingError("business_release_version_unsupported")
+    if expected_release_version != "2.2.2" and expected_source is None:
+        raise BusinessPerformanceBindingError("business_expected_source_required")
+    if expected_source is not None and (
+        not isinstance(expected_source, Mapping)
+        or set(expected_source) != {"commit", "tree"}
+        or any(_HEX40.fullmatch(str(expected_source[field])) is None for field in expected_source)
+    ):
+        raise BusinessPerformanceBindingError("business_expected_source_invalid")
     scenario, scenario_descriptor = _json_object(
         scenario_path,
         error="business_scenario_invalid",
@@ -445,7 +468,13 @@ def load_business_performance_binding(
         gate_path,
         error="business_gate_invalid",
     )
-    identity = _release_identity(scenario.get("release_identity"))
+    identity = _release_identity(
+        scenario.get("release_identity"), expected_release_version=expected_release_version
+    )
+    if expected_source is not None and any(
+        identity[field] != expected_source[field] for field in ("commit", "tree")
+    ):
+        raise BusinessPerformanceBindingError("business_source_identity_mismatch")
     if not _business_gate_is_green(gate):
         raise BusinessPerformanceBindingError("business_gate_not_green")
     if gate.get("release_identity") != identity:
