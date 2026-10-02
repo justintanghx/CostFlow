@@ -80,3 +80,19 @@ provider tokens to return401. Tagged GoTrue source and actual native execution
 return403 with `error_code=bad_jwt`. The native profile now requires exactly that
 status/code; the existing container/gateway protocol default remains401. The
 failed source-bound receipt and its complete cleanup readback remain preserved.
+
+## Recorded execution
+
+The affected native integration passed in8.05seconds at clean committed source
+`1a8a790c3445dd9b5b0cc72da5c2955a46937843`, tree
+`65a3271f752733c398fbf34cdf6480b9b0b37ec9`. The actual harness SHA256 was
+`770c161dcf990d7206beab74ef8c32a812083ae61e020485a7ff872501a3a9cf`,
+extractor `fe76314a8c5411bbbae4032f713b78006cfd0d5ed29c9cb4d427250e9dbb3e33`.
+[Run1](native-auth-run-1.json) preserves the first failure and successful PostgREST
+component; [run2](native-auth-run-2.json) preserves the successful component plus
+all15 shipping lifecycle checks. These are byte-for-byte copies of the original
+sanitized runtime receipts, with no tokens, passwords or credential file contents.
+Both include exact-resource cleanup and temporary credential absence readback.
+The subsequent documentation/receipt publication does not claim execution at a
+new source commit; runtime identity remains the one recorded in each receipt.
+No container/Kong/full-stack/production gate is promoted by these results.
