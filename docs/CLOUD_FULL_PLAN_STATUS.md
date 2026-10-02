@@ -7,10 +7,13 @@ integration `387150c5d915380859e4a4a7ab4e07b8c00314e0`. The three earlier
 red attempts below remain evidence: worker-first lacked a FLOW output;
 source-first lacked a contract-rollup revision while active jobs deferred
 bootstrap; explicitly queued bootstrap succeeded but the synthetic project
-profile hid the API row. These are missing synthetic fixture initialization,
-ordering and display data. Missing runtime configuration or schema must still
-fail closed. No production defect, deployment identity or backup fact is
-inferred from these synthetic failures.
+profile hid the API row (`computed_api_publication_mismatch`). These are missing
+synthetic fixture initialization, ordering and display data. The controlled
+lane generates its own operator configuration; missing configuration and
+schema are negative controls, not unresolved operator facts. They must still
+fail closed. No shared production-code defect is established by these failures,
+and no production behavior was changed. No deployment identity or backup fact
+is inferred from these synthetic failures.
 
 The retained staging driver (`scripts/cloud_workload.py`) already initializes
 an empty FLOW projection through the shipping `rebuild_flow_projection` before
@@ -43,10 +46,53 @@ are rejected before seeding, with an independent read-only check that the
 negative initialization created no public tables. The normal tracked fixture
 and migrations then initialize the schema. Existing resource, ownership,
 runtime-role denial and protected-state/cleanup guards remain required.
-Runtime verification and frozen-source review are pending at this checkpoint.
-This qualifies only the automatic test/staging orchestration when verified;
-raw worker-only startup without its documented prerequisite, production
-deployment and full cloud acceptance remain separate gates.
+Frozen code `46b95d69bf9cb01bdcb668a8959036e8e502606e`, tree
+`23c54483a3ef5dd01554dab7e89aa804051a9423`, passed exactly one fresh owned
+instance. The actual working directory was
+`/workspace/CostFlow-github-restore-20261002-9ebep4h9/source`, using existing
+`/workspace/CostFlow-Recovery-venv/bin/python` 3.13.7; `pip check` found no broken
+requirements and `cloud_dev doctor` reported clean source and matching Python.
+API `http://127.0.0.1:60601` and database
+`127.0.0.1:32778/costflow_shadow` used the existing pinned cached official
+PG15.8 image, with no pull. Missing-configuration/schema controls passed on the
+same empty instance. The shipping initializer persisted FLOW revision 1 with
+zero rows, then the real worker automatically completed all four bootstrap jobs
+before source import. Complete `cost_summary:1` displayed zero dynamic cost.
+No manual job queue call occurred. `/health` and `/ready` remained truthful:
+`ok=true`, `configured=false` because Supabase is intentionally absent in this
+synthetic bearer-auth lane; readiness evidence also requires genuine persisted
+worker outputs and the authenticated complete computed readback.
+
+The subsequent real HTTP two-row import, identical replay/result and source
+revision 0→1 passed. Its five exact worker jobs succeeded with completed
+persisted outputs: FLOW revision 2 bound both leaves to the import batch, project
+revision 2 bound its actual job, and SQL/API `cost_summary:2` agreed on `69.12`.
+The source snapshot remained unchanged after worker completion. The full
+74-entry ledger and ownership/ACL/RLS/policy/role state stayed identical;
+runtime ledger access remained denied with SQLSTATE 42501. Actual worker exit
+was 0. Separate read-only checks confirmed both owned processes, the exact
+container and tmpfs data absent, both listeners closed, prior branch pointers
+unchanged, and all 62 archived lengths/SHA256 values matching their index.
+
+Focused contracts: **71 passed, 0 failures/errors/skips**; Ruff, dry-run and
+diff checks passed. Independent frozen-byte and recorded-runtime review found
+no blocker, checked the real terminal/readback receipts and all 62 archived
+hashes, and performed no edits, tests, Docker or network actions. The final
+handoff update is documentation-only after the verified code. Evidence is outside
+the checkout in the existing integration
+directory under `automatic-cold-start/`: `preflight.json`, focused JUnit in its
+parent directory, `empty-instance-46b95d69/` with actual jobs/API/SQL/result/logs,
+and `functional-and-cleanup-review.json`. Earlier red receipts remain intact.
+
+Automatic fresh **test/staging orchestration is passed** for this one bounded
+run with its documented shipping-builder prerequisite. Raw worker-only startup
+without that initialization, persistent TLS staging, production/deployment
+identity and backup provenance, full A/B/C/performance, real Windows/signing,
+and release acceptance remain separate gates. No dependency installation,
+registry/public-network access, CI, push, deployment, production access,
+settings/secrets change or incremental spending occurred. The historical
+integration section below describes its earlier explicit-queue candidate;
+this section supersedes only that candidate's automatic staging startup gap.
 
 ## Windows continuation and tiny API/worker integration — 2026-10-02
 
