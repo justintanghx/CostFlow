@@ -11,7 +11,7 @@ jobs:
       github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == false &&
       github.event.deleted == false &&
-      github.event.before == '7e2ac4f36b8b3aa895cf3f7f12708cacebf929f3' &&
+      github.event.before == 'ccc4beaafba9c689d0be75cc258193dfbb254ce4' &&
       github.ref == 'refs/heads/cloud/windows-historical-activation-20261002' &&
       github.run_attempt == 1
     runs-on: windows-2025
@@ -23,14 +23,14 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
-      FROZEN_SOURCE_SHA: 'b1d9106b985945284ecc0fa3508bb72cfe50577a'
-      FROZEN_SOURCE_TREE: '36ee70df5b21cf5ee8eef1cb30fbc621ab552734'
-      FROZEN_MANIFEST_SHA256: '53efa54b5ba3d67aa8fc0476eaa9c8e3adca302d2221ef423f630ff1779eb402'
-      FROZEN_ACQUISITION_SHA256: '6f08f8ad0349e3afaabab2bde315388380cbfad1d73e2c5e6ad77626cf64dfaf'
-      FROZEN_FIXTURE_SHA: '8cb9e6b70c41b23a38776175043739aefcb2f488'
-      FROZEN_FIXTURE_TREE: 'f1abe2beffb06fe0d582976c795b10de5260dd74'
-      FROZEN_FIXTURE_BLOB: 'f8c0d067acea367b7e644639895f0746d5d787ff'
-      FROZEN_FIXTURE_SHA256: 'cce79912ce6050bb37bca990e128f4e75798c7a4a066b8c61c59319f1a7c15d7'
+      FROZEN_SOURCE_SHA: '50d4d5ffa1430199077f34c8efa2eda6ba92ffb8'
+      FROZEN_SOURCE_TREE: '5f2e9b4593de136076a8d5901fbdd73490279aad'
+      FROZEN_MANIFEST_SHA256: 'ba54e9598d4d1377386890a384682def824b081da58f6db0efb6fd940539ac14'
+      FROZEN_ACQUISITION_SHA256: 'be0003d34cbeea6022b1aec29cea3f31bd81c8f0542b2e8b088bcf3475b77586'
+      FROZEN_FIXTURE_SHA: '434907efd1f9550522bb555802d657782311d2e5'
+      FROZEN_FIXTURE_TREE: 'c9a388e3d42669f49856c4d1f99180856e12291c'
+      FROZEN_FIXTURE_BLOB: 'e29433989fb141d62fd8e03b458d6d860d6d3d80'
+      FROZEN_FIXTURE_SHA256: '358c4e2a2b46d5d456daddb097c3337172841604da60b682dc99eb7579ea453f'
     steps:
       - name: Reject missing immutable inputs
         shell: pwsh
