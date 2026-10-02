@@ -60,9 +60,8 @@ jobs:
           ref: ${{ env.FROZEN_FIXTURE_SHA }}
           path: public-fixture
           persist-credentials: false
-          sparse-checkout: tests/fixtures/cloud_windows_historical_246/inputs.zip
-          sparse-checkout-cone-mode: false
       - name: Bind repository fixture before extracting public inputs
+        timeout-minutes: 2
         run: |
           python scripts/cloud_windows_historical_diagnostic.py --repository-fixture "$env:GITHUB_WORKSPACE/public-fixture" --fixture-commit "$env:FROZEN_FIXTURE_SHA" --fixture-tree "$env:FROZEN_FIXTURE_TREE" --fixture-blob "$env:FROZEN_FIXTURE_BLOB" --fixture-sha256 "$env:FROZEN_FIXTURE_SHA256" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --acquisition-sha256 "$env:FROZEN_ACQUISITION_SHA256" --source-commit "$env:FROZEN_SOURCE_SHA" --source-tree "$env:FROZEN_SOURCE_TREE" --output "$env:RUNNER_TEMP/costflow-historical-input"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

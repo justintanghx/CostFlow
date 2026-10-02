@@ -163,11 +163,16 @@ def repository_fixture(checkout: Path, commit: str, tree: str, blob: str, sha256
             or checkout.is_symlink() or not checkout.is_dir() or checkout.resolve() != checkout.absolute()
             or checkout == ROOT or ROOT in checkout.parents or checkout in ROOT.parents):
         raise RuntimeError("Separate literal fixture checkout and exact immutable pins required")
+    print('{"historical_fixture":"source.before"}', file=sys.stderr, flush=True)
     cloud_dev.check_source(source["commit"], source["tree"])
 
     def git(*args):
-        return subprocess.check_output(["git", "-C", str(checkout), *args], env=environment(),
-                                       text=True, encoding="utf-8", timeout=30).strip()
+        phase = {("rev-parse", "--show-toplevel"): "fixture.root",
+                 ("rev-parse", "HEAD"): "fixture.commit",
+                 ("rev-parse", "HEAD^{tree}"): "fixture.tree",
+                 ("rev-parse", f"HEAD:{FIXTURE_PATH}"): "fixture.blob",
+                 ("status", "--porcelain", "--untracked-files=normal"): "fixture.clean"}[args]
+        return cloud_dev.git_preflight(checkout, *args, phase=phase, env=environment()).strip()
 
     if (Path(git("rev-parse", "--show-toplevel")).resolve() != checkout
             or git("rev-parse", "HEAD") != commit or git("rev-parse", "HEAD^{tree}") != tree
@@ -178,10 +183,12 @@ def repository_fixture(checkout: Path, commit: str, tree: str, blob: str, sha256
     if (bundle.is_symlink() or not bundle.is_file() or bundle.resolve() != bundle.absolute()
             or bundle.stat().st_size > 128 * 1024):
         raise RuntimeError("One bounded literal public fixture bundle required")
+    print('{"historical_fixture":"bundle.hashes"}', file=sys.stderr, flush=True)
     payload = bundle.read_bytes()
     git_blob = hashlib.sha1(b"blob " + str(len(payload)).encode() + b"\0" + payload).hexdigest()  # noqa: S324
     if hashlib.sha256(payload).hexdigest() != sha256 or git_blob != blob:
         raise RuntimeError("Fixture bundle content or Git blob mismatch")
+    print('{"historical_fixture":"bundle.members"}', file=sys.stderr, flush=True)
     with zipfile.ZipFile(bundle) as archive:
         entries = archive.infolist()
         if (len(entries) != 4 or {entry.filename for entry in entries} != FIXTURE_MEMBERS
@@ -215,9 +222,11 @@ def repository_fixture(checkout: Path, commit: str, tree: str, blob: str, sha256
     target = Path(output).absolute()
     if target == checkout or checkout in target.parents or target.resolve() != target:
         raise RuntimeError("Extracted inputs must remain outside the fixture checkout")
+    print('{"historical_fixture":"extract"}', file=sys.stderr, flush=True)
     destination = cloud_dev.fresh_output(output)
     for name, content in contents.items():
         (destination / name).write_bytes(content)
+    print('{"historical_fixture":"source.after"}', file=sys.stderr, flush=True)
     cloud_dev.check_source(source["commit"], source["tree"])
     return {"prepared": True, "fixture_commit": commit, "fixture_tree": tree, "fixture_blob": blob,
             "fixture_sha256": sha256, "source": source, "network_executed": False,

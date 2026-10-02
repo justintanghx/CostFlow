@@ -311,6 +311,7 @@ def test_new_lane_is_disabled_and_existing_release_gate_unchanged():
     assert "cloud/windows-historical-activation-20261002" in workflow
     assert "paths: [.github/workflows/cloud-windows-historical-diagnostic.yml]" in workflow
     assert "path: source" in workflow and "path: public-fixture" in workflow
+    assert "sparse-checkout:" not in workflow and "filter:" not in workflow
     assert "FROZEN_FIXTURE_BLOB" in workflow and "FROZEN_FIXTURE_SHA256" in workflow
     assert "FROZEN_INPUT_ARTIFACT_ID" not in workflow and "actions/download-artifact" not in workflow
     for forbidden in ("Unblock-File", "certutil", "Import-Certificate", "-Verb RunAs", "cloud_windows_acceptance.py --apply"):
@@ -366,7 +367,7 @@ def repository_inputs(tmp_path, monkeypatch, proof):
 
 @pytest.mark.parametrize("mutation", [None, "commit", "tree", "blob", "sha256", "freeze_sha256",
                                      "acquisition_sha256", "extra-member", "source", "dirty"])
-def test_repository_fixture_requires_every_identity_before_extracting(repository_inputs, mutation):
+def test_repository_fixture_requires_every_identity_before_extracting(repository_inputs, mutation, capsys):
     checkout, bundle, contents, save_and_commit = repository_inputs
     if mutation == "extra-member":
         contents["unreviewed.json"] = b"{}"
@@ -388,6 +389,10 @@ def test_repository_fixture_requires_every_identity_before_extracting(repository
         for name, content in contents.items():
             assert (Path(args["output"]) / name).read_bytes() == content
         assert bundle.exists()
+        phases = capsys.readouterr().err
+        assert '"historical_fixture":"source.before"' in phases
+        assert '"historical_fixture":"source.after"' in phases
+        assert '"git_preflight": "fixture.blob"' in phases
     else:
         with pytest.raises(RuntimeError):
             diagnostic.repository_fixture(**args)

@@ -630,8 +630,15 @@ manifest/proof and parent review are required before activating the literal-fals
 workflow. Only this separate historical lane uses the public ZIP fixture under
 `tests/fixtures/cloud_windows_historical_246/inputs.zip`: its independent commit,
 tree, Git blob and SHA-256 are pinned, and its four JSON members are hash-checked
-before extraction outside both checkouts. Runtime source and sparse fixture
+before extraction outside both checkouts. Runtime source and full fixture
 checkouts are siblings. Freeze implementation first, then regenerate only the
 source-bound freeze/acquisition inputs in a separate fixture commit; canonical
 evidence and public-proof bytes remain unchanged. This saves an input-upload
 Actions run. Original unified release artifact/run-ID requirements are unchanged.
+
+Source and fixture Git reads close stdin, forbid credential prompts and missing-
+object fetches, and fail after 30 seconds. Sanitized phase names go to stderr;
+machine-readable stdout stays unchanged. Fixture binding has a two-minute step
+limit. Its full checkout avoids the checkout action's implicit `blob:none` sparse
+clone after temporary credentials have been removed. Missing objects or dirty
+state fail closed; no fixture or source identity assertion is relaxed.
