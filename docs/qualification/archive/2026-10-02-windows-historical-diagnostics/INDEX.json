@@ -378,7 +378,7 @@
     "new_windows_execution": true,
     "qualification_added": false,
     "independent_review": "preparation clear; no extra CI authorized",
-    "frozen_preparation_review": "Independent readonly review verified source3f42/fixturec151/localcandidate2dd, exact guard+8pins and retained18/12/2/WinAppv0.7/1day; freshclone+validator+4hashes passed. Local activation remains unpublished and unauthorized.",
+    "frozen_preparation_review": "Historical preexecution snapshot, superseded by separately authorized actual run37075156076: Independent readonly review verified source3f42/fixturec151/localcandidate2dd, exact guard+8pins and retained18/12/2/WinAppv0.7/1day; freshclone+validator+4hashes passed. Local activation remains unpublished and unauthorized.",
     "actual_run": 37075156076,
     "actual_DPAPI_seed_read_passed": true,
     "actual_failure": "desktop_preparation.guard.security:smartscreen_count1",
@@ -392,9 +392,43 @@
     "confirmed_false_positive": false,
     "existing_receipt_has_required_associations": false,
     "proposal_record": "repair-phase/security-proxy-review.json",
-    "proposal_status": "independently reviewed, unimplemented, unexecuted, owner disposition pending",
+    "proposal_status": "independently reviewed, unimplemented, unexecuted; owner directed no further baseline-observer CI and no guard/security changes",
     "guard_or_security_settings_changed": false,
     "new_native_CI": false,
     "qualification_added": false
+  },
+  "integration_status": {
+    "scope": "ordinary reviewed harness code and 45 unchanged archived records; excludes activation-only commits",
+    "provenance_checks_complete": 55,
+    "native_SignedCms_verified_roles": [
+      "image",
+      "setup",
+      "updater"
+    ],
+    "native_DPAPI_synthetic_seed_read_passed": true,
+    "native_OS_trust": {
+      "trusted": false,
+      "status": "0x800b010a",
+      "acceptance_gate": "not-evaluated"
+    },
+    "blocked_phase": "desktop_preparation.guard.security",
+    "observed_smartscreen_process_count": 1,
+    "visible_prompt_state": "unknown",
+    "loopback_setup_product_UI_executed": false,
+    "release_qualification_added": false,
+    "additional_CI_authorized": false,
+    "remaining_acceptance": "legitimate eligible Windows environment/trust inputs and immutable signed current candidate/baseline, with separate owner operation approval",
+    "final_synthetic_focused_counts": {
+      "tests": 375,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "bounded_git_cases": 17
+    },
+    "final_focused_JUnit": {
+      "path": "docs/qualification/windows-harness-integration-20261002.xml",
+      "sha256": "638c38cc7b3c98e829b2d0c2aa96264dff4ec977c5f710432ac0d4fbd8f31880",
+      "scope": "375 ordinary synthetic Linux cases; no new Windows or CI execution; outside unchanged 45-record historical archive"
+    }
   }
 }

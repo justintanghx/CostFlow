@@ -1,5 +1,54 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
+## Historical Windows harness integration — 2026-10-02
+
+The ordinary Windows candidate retains the reviewed bounded Git preflight,
+strict PE/CMS zero-padding parser, exact Python 3.13.7 venv-launcher ownership
+checks, and bounded phase/error diagnostics. It descends from reviewed Windows
+line `4cd9f7d3` and prepared baseline `b88a915b`; activation-only commits are
+excluded. Both Windows acceptance workflows remain disabled with empty frozen
+inputs. The source changes prepare a useful test harness; they do not qualify
+the current product candidate or grant a new Windows execution.
+
+Actual historical run [37075156076](https://github.com/justintanghx/CostFlow/actions/runs/37075156076)
+executed source `3f42af32047dfbf724c103d889d7ff67a3505921`, tree
+`b22cc1f697a5216127ee104da62a265970294a9f`. All **55 provenance checks completed**:
+public certificate cryptography and native `SignedCms.CheckSignature(true)`
+verified the historical 2.4.6 image, Setup and updater CMS signatures. PE-image
+and timestamp binding still use the retained external byte-bound proof;
+revocation was not checked. Native cache-only OS trust returned **false,
+`0x800b010a`**, for all three files, and trust acceptance was not evaluated.
+No trust store was changed, and no private key was used.
+
+The same run genuinely passed synthetic **native DPAPI seed/read** in distinct
+owned Windows processes, with matching canonical cache hashes, preserved
+settings, SQLite integrity and one verified venv launcher hop each. It then
+failed `desktop_preparation.guard.security` because `smartscreen_count` was 1.
+The caller was in session 2 / WinSta0 / Default; no process-to-window evidence
+establishes a visible SmartScreen warning or a false positive. **Loopback,
+Setup and product UI were never executed.** The existing process guard and OS
+protections remain unchanged. Release, BUSINESS, current-candidate, upgrade,
+exact 2.4.5 baseline and consumer SmartScreen qualification all remain false.
+
+The [45-record archive](qualification/archive/2026-10-02-windows-historical-diagnostics/INDEX.json)
+preserves cancellation metadata, failed/successful partial receipts, original
+artifact bytes and repair evidence from seven actual runs. Earlier failures retain
+their original unknown causes; the latest SmartScreen process observation is
+not attributed to them. The metadata-observer proposal remains unimplemented
+and unexecuted; no additional CI run is planned for it. The latest executable
+harness previously passed **358 focused synthetic tests**; final ordinary branch
+verification passed [**375**](qualification/windows-harness-integration-20261002.xml),
+including 17 bounded Git preflight cases, with
+zero failures, errors or skips; Ruff and diff checks passed. These Linux tests
+do not add native installation, UI, trust or upgrade coverage.
+
+Installation and upgrade acceptance remain blocked pending an identified,
+legitimately eligible Windows environment with appropriate trust inputs,
+immutable current signed candidate and exact baseline artifacts, and separate
+owner approval for the bounded operation. Existing signed historical bytes do
+not certify the current candidate. No new CI, paid resource, security change or
+redundant qualified 086 rehearsal is part of this integration handoff.
+
 ## Bounded night integration rehearsal — 2026-10-02
 
 From published e7a82530, integrate reviewed restore acceptance 5f2359ef and
