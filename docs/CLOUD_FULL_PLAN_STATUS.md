@@ -1,5 +1,51 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
+## Local integration of restore and Windows signer guards — 2026-10-02
+
+Integration branch `cloud/cloud-chain-integration-20261002` starts from restore
+commit `b6aeab4f2469a904ec95182a8f458157782033a1`. The separate Windows stream's
+`0b51140a0c7fc5849da06f764bf74b60f49ded7b` format patch was reconstructed as exact
+LF bytes: 11,828 bytes, SHA256
+`5911117ba1d426181f1b4b16b524d5f036fdbeb1ccb1f5432130b47a3c75be8a`.
+All three full-index base and resulting blob identities matched. It applied
+normally without conflicts; archival and original continuation branches remain
+unchanged. No GitHub write was made.
+
+The Windows changes require Valid Authenticode and continuity with the selected
+existing signer for the embedded preceding full-package executable before
+packaging starts, and for baseline Setup/application at the shipping upgrade
+boundary. Stored canary receipts enforce the same signer. Certificate rotation
+is not implicit acceptance. The PowerShell checks themselves were not executed
+on Windows, and no current certificate/private key, real signing, packaging,
+installation, GUI, UAC, upgrade, uninstall or rollback result was produced here.
+
+Combined directly affected Linux contracts: **357 passed, 19 skipped,
+2 deselected**. The scope is capture/business/application/local restore and
+BUSINESS evidence binding, plus release canary/feed/tail/finalize consumers.
+Thirteen skips require Windows PowerShell transport/parser or native process
+cleanup; six feed guard skips require PowerShell. The two deselected canary
+session-lifecycle cases encounter the retained Linux platform guard before their
+mocked Windows launcher logic. Their test ASTs and WindowsSandboxRunner class
+are byte-semantically unchanged from the archival baseline; they remain Windows
+coverage gaps, not passing or waived safety guards.
+
+An initial expanded audit additionally ran `test_release_222_contract.py` and
+recorded **415 passed, 16 skipped, 2 deselected, 1 failure**. The failure is
+`test_quality_lane_contract_is_shared_by_local_and_ci`: its old expected marker
+strings omit the existing `and not performance_experiment` exclusion. Both the
+test and actual lane-definition file are unchanged from archive. Preserve this
+baseline discrepancy; no lane assertion, marker or full A/B/C gate was weakened.
+That broader legacy lane assertion is outside the final directly affected set.
+
+Touched Python Ruff/syntax and JSON checks pass. All 62 archival record hashes
+and lengths remain unchanged. Only local mocked/static tooling evidence exists;
+there was no real PG/restore, Windows execution, CI, image pull/build, signing,
+production operation, resource creation, environment deletion or incremental
+spending. The Windows-only stream review was not a review of restore code.
+The complete integration diff is retained separately for an independent review
+of both streams and their evidence/identity boundaries; no independent combined
+review result is inferred from tests or earlier reviewer conclusions.
+
 ## Isolated restore binding implementation — 2026-10-02
 
 The continuation starts from archival commit
