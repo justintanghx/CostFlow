@@ -104,8 +104,17 @@ Only mocked SQL transports and source-bound command composition are qualified
 here. No real PG, restore, runtime, Windows, CI, install, signing, production,
 push, performance or paid operation was performed. Real execution remains
 required before operational readiness; unit fixtures are not acceptance evidence.
-Final focused qualification includes all six restore/BUSINESS contract files and
-the 14 directly affected historical restore-acceptance cases. An expanded
+Final focused qualification: **228 passed, no failures, skips or deselections**,
+covering all six restore/BUSINESS contract files and the 14 directly affected
+historical restore-acceptance cases. Ruff, AST syntax and diff checks pass.
+The independent read-only reviewer rechecked
+`2a12d120ed705b1a7eec40e7a62f953d0e1b38ec`
+(tree `ba1dc081c06c9fdc397177797b43d304d13e5cfb`) and found P1 and P2 resolved
+within this bounded tooling scope, with no remaining blocking findings.
+This final handoff update changes documentation only after that code review;
+no real execution or operational acceptance is inferred.
+
+An expanded
 acceptance-file audit separately recorded 88 passing and five failing unchanged
 staging/query-plan fixture assertions. The test file is byte-identical to the
 baseline, and the acceptance module AST is unchanged except the new current-mode
