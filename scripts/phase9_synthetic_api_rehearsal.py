@@ -323,6 +323,9 @@ def execute(output):
                 "update cloud_project_master set project_name='Synthetic Project' where org_id='local' and project_id='project-1'"
             )
             conn.execute(
+                "insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) values ('local','project-1','yes')"
+            )
+            conn.execute(
                 "insert into cloud_cost_code_dict(org_id,code,description,level) values ('local','01-00-0000','Synthetic General',1),('local','01-01-0010','Synthetic Cost',3)"
             )
         stage = "runtime_role_security_negative_control"
@@ -634,6 +637,8 @@ def execute(output):
                 time.sleep(0.1)
             # Stop the real loop only after persisted terminal states are verified.
             report["worker_stop"] = stop_owned_process(worker, worker_identity, RUN)
+            report["worker_jobs"] = worker_jobs
+            report["import_job_ids"] = expected_job_ids
             stage = "computed_published_revision_readback"
             with psycopg.connect(runtime_dsn, row_factory=psycopg.rows.dict_row) as conn:
                 conn.execute("set transaction read only")
@@ -691,6 +696,13 @@ def execute(output):
                     and published_revision > 0,
                     "published_revision_mismatch",
                 )
+            report.update(
+                persisted_project_outputs=outputs,
+                persisted_flow_outputs=flow_outputs,
+                published_project_snapshots=published,
+                computed_flow_leaves=leaves,
+                published_revision=published_revision,
+            )
             computed = request("GET", "/read-models/cost-summary?project_ids=project-1")
             save("computed-api-readback.json", computed)
             smoke.require(

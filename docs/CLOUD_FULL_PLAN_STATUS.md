@@ -70,6 +70,12 @@ jobs deferred bootstrap. Its real worker error and complete cleanup remain
 retained. The setup now queues the unchanged shipping bootstrap plan before
 import, allowing actual contract and flow jobs to establish the prerequisites.
 No synthetic success/output rows, new grants or product changes are introduced.
+That initialized attempt reached success for all nine genuine jobs (four
+bootstrap and five import), but its cost-summary assertion failed because the
+bare project fixture's default presentation was hidden. The final fixture makes
+the invented project's ordinary profile explicitly display-eligible. This is
+test data, not a bypass of the existing publication/display rule. The earlier
+worker success and API view failure remain separately retained.
 
 Execution and independent review results are recorded here after the frozen
 combined candidate is checked. Prior failed/API-only attempts remain retained;
