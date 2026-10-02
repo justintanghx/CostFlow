@@ -11,7 +11,7 @@ jobs:
       github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == false &&
       github.event.deleted == false &&
-      github.event.before == '8c620bc4084695ed5655deb8b4b1c17a7bdb156f' &&
+      github.event.before == '910784133abb8349926c9ccd1122c1913f2e402f' &&
       github.ref == 'refs/heads/cloud/windows-historical-activation-20261002' &&
       github.run_attempt == 1
     runs-on: windows-2025
@@ -23,14 +23,14 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
-      FROZEN_SOURCE_SHA: '0e0fdc6edcba9190a1d2e79ef1a038b014e5671d'
-      FROZEN_SOURCE_TREE: '8711873b2589e19f61ecba3567ea17728fd5ce57'
-      FROZEN_MANIFEST_SHA256: '9c66b6bad1ea454a1806b2b8e0201fc12d6e9ff4eb7c7669439fcc0c0f25edb8'
-      FROZEN_ACQUISITION_SHA256: '6742d2a35e5b10c87556f15f21cfb04bff79551535f5c56135142b6f18b87a4f'
-      FROZEN_FIXTURE_SHA: 'ca6d8bd9faa149440553a083b9b6b12b9ae670bc'
-      FROZEN_FIXTURE_TREE: '8c1c65df54a60dda08e3a2e99514173c9145d7c8'
-      FROZEN_FIXTURE_BLOB: '4a35e704ff9d87cd087a8028121fd1d508fe2363'
-      FROZEN_FIXTURE_SHA256: 'f3d3f038707c57cd2a1e4ab15173e1693f926e6a8601fc4a6cb30790c285ce5a'
+      FROZEN_SOURCE_SHA: '6e00c8ec713d0912d67cd5f9f9e67889b187fc68'
+      FROZEN_SOURCE_TREE: '042130cf0a6c4a373df54e687e14ffe16ace0a80'
+      FROZEN_MANIFEST_SHA256: '177d1211d10de06475b96b4c4368c11b6df247ac6441490994ba7ff4ff6e4e12'
+      FROZEN_ACQUISITION_SHA256: '9663d0eb818bd8a68d609ffc78bc53b8aa0d6e9be7cd1627ccaa3d8ebd985b94'
+      FROZEN_FIXTURE_SHA: '5f7c7871f3b9829bd02eeb3e3419588ff2e512a6'
+      FROZEN_FIXTURE_TREE: 'ad654d886db22376c201f3918ded710eaa672cae'
+      FROZEN_FIXTURE_BLOB: 'd9bd6fd34efc9060150665a1690724dd800c6baa'
+      FROZEN_FIXTURE_SHA256: 'f40cd6636c55cc4c685d0694e520bc3278dd6ab7a8d51dbbfce650c36b4842d1'
     steps:
       - name: Reject missing immutable inputs
         shell: pwsh
@@ -79,12 +79,10 @@ jobs:
         run: |
           & "$env:RUNNER_TEMP/costflow-historical-venv/Scripts/python.exe" scripts/cloud_windows_historical_diagnostic.py --freeze "$env:RUNNER_TEMP/costflow-historical-input/freeze.json" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --acquired "$env:RUNNER_TEMP/costflow-historical-assets"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: microsoft/setup-WinAppCli@07e45eaf0aaadc0334d061257805477991612ce6
-        with:
-          version: v0.7.0
-      - name: One historical install and native infrastructure diagnostic
+      - name: Read-only historical public provenance diagnostic
+        timeout-minutes: 3
         run: |
-          & "$env:RUNNER_TEMP/costflow-historical-venv/Scripts/python.exe" scripts/cloud_windows_historical_diagnostic.py --freeze "$env:RUNNER_TEMP/costflow-historical-input/freeze.json" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --acquired "$env:RUNNER_TEMP/costflow-historical-assets" --output "$env:RUNNER_TEMP/costflow-historical-diagnostic" --apply --confirm 'RUN ONE HISTORICAL COSTFLOW WINDOWS INFRASTRUCTURE DIAGNOSTIC'
+          & "$env:RUNNER_TEMP/costflow-historical-venv/Scripts/python.exe" scripts/cloud_windows_historical_diagnostic.py --freeze "$env:RUNNER_TEMP/costflow-historical-input/freeze.json" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --acquired "$env:RUNNER_TEMP/costflow-historical-assets" --output "$env:RUNNER_TEMP/costflow-historical-diagnostic" --apply --provenance-only --confirm 'RUN ONE HISTORICAL COSTFLOW WINDOWS INFRASTRUCTURE DIAGNOSTIC'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
