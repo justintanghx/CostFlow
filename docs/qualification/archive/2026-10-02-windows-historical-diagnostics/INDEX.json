@@ -278,7 +278,7 @@
       "source_name": "phase-repair-independent-review.json"
     }
   ],
-  "source_identity_policy": "Every actual run retains its own source/fixture identity. Prior168tests and padding190tests retain their original code hashes. Prior archive-only publication785e0b8b changed no runtime code. This probe repair adds code/tests based on785e0b8b;233focusedtests bind probe_repair_code_sha256. Both actualruns37065769567 and37067389782 used frozen paddingruntimeb1d9106b, at those prior runs; later run37070575295 used that probe repair. Frozenprobe50d4d5ff isnowactualsourceforrun37070575295. This nextarchive-onlypublication changes no runtime/tests; neverattribute actualrun tofutureevidencecommit.",
+  "source_identity_policy": "Each actual run retains its exact source/fixture identity. Historical repair test hashes and all prior records remain unchanged. Archive-only commit97f2b930 changed no runtime/tests. Phase source3f42af32047dfbf724c103d889d7ff67a3505921 contains the reviewed runtime/test repair bound by phase_repair.source_files_sha256; its focused358 tests are synthetic Linux checks. Runs37065769567/37067389782 used b1d9106b; actual run37070575295 used50d4d5ff and proved native DPAPI seed/read before an unknown preinstall failure. This evidence-only publication changes ledger wording, not frozen runtime/tests. Never attribute prior actual runs to phase source or evidence commits.",
   "tested_code_sha256": {
     "scripts/cloud_windows_historical_diagnostic.py": "178b8694a740911c9156e9e78244167faa7f5eaa1406606b89648536c6c36e8d",
     "scripts/cloud_windows_signature.py": "976e89b20cbff5a97baddf1a361113b7b077857e1d487d311d200a155b2f6fd1"
@@ -306,7 +306,7 @@
     "skipped": 0
   },
   "padding_repair_windows_executed": true,
-  "qualification_policy": "Provenance-onlyrun37065769567 passed55checks; fullrun37067389782 passed55checks thenfailed atDPAPIprobe subprocess. All3 nativecache-onlytrust assessments false0x800b010a; nativeacceptancegate unevaluated; allqualificationflags false. New probe repair has no native receipt. Run37070575295 provednativeDPAPIsyntheticcoldpersistenceonly; completehistoricaldiagnostic/install/UI acceptance remainpending.",
+  "qualification_policy": "Prior preparation-only probe repair had no native receipt at preparation time. Subsequent actual run37070575295 on50d4d5ff proved native DPAPI seed/read, then failed preinstall preparation before Setup/UI. Phase repair3f42af32 remains unexecuted on Windows. Historical trust native results remain false0x800b010a and trust acceptance not evaluated; no current release, business, upgrade, baselineSetup2.4.5 or rollback qualification is added by synthetic checks or archival.",
   "new_source_windows_execution_scope": "Frozen probe repair50d4d5ff actually executed inrun37070575295. Both nativeDPAPI synthetic cold processes passed and55provenancechecks complete. Fullrunfailed duringpostprobe/preinstall preparation withunclassifiedRuntimeError/staleDPAPIlabel. Setup/UIunreached; currentreleaseunqualified.",
   "padding_repair_native_os_trust_qualified": false,
   "padding_repair_actual_CMS_verified": true,
@@ -334,6 +334,7 @@
     "synthetic_focused_passed": 358,
     "new_windows_execution": false,
     "qualification_added": false,
-    "independent_review": "preparation clear; no extra CI authorized"
+    "independent_review": "preparation clear; no extra CI authorized",
+    "frozen_preparation_review": "Independent readonly review verified source3f42/fixturec151/localcandidate2dd, exact guard+8pins and retained18/12/2/WinAppv0.7/1day; freshclone+validator+4hashes passed. Local activation remains unpublished and unauthorized."
   }
 }
