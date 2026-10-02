@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "source_base_commit": "fd3e1b43c22283a01a2cd1c451cd15c25db88563",
+  "owner_inventory_date": "2026-10-02",
+  "platform": "linux/amd64",
+  "images": {
+    "gotrue": {
+      "tag": "supabase/gotrue:v2.189.0",
+      "digest": "sha256:385184459f57569c54c25209f51f3b2be99ddd7c4ce9e3555b5d3eea8447b7cf"
+    },
+    "kong": {
+      "tag": "kong/kong:3.9.1",
+      "digest": "sha256:6addf50e6bd8d578314cb9ce4f2d2d1e3781d2edecef59f707e00c6e05d384f5"
+    },
+    "postgrest": {
+      "tag": "postgrest/postgrest:v14.12",
+      "digest": "sha256:54000f24847d01a2c2302e0041cf0618b875c57fb48507d743cfa9aaa50bf43c"
+    },
+    "postgres": {
+      "tag": "postgres:15.8",
+      "digest": "sha256:2c0d947901cfeaee8121e4f2f60fc55a4d1d6835708a21c9c70fec8eaf3f3dcb",
+      "repository": "registry-1.docker.io/library/postgres",
+      "local_image_id": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d",
+      "observed_server_version_num": 150008,
+      "auth_stack_compatibility": "verified",
+      "owner_observed_production_tag": "supabase/postgres:15.8.1.085"
+    }
+  },
+  "runtime_adapter": "disposable_v1",
+  "readiness": {
+    "immutable_image_readback": false,
+    "postgres_auth_stack_compatibility": false,
+    "isolated_internal_network": false,
+    "owned_ephemeral_configuration": false,
+    "loopback_only_gateway": false,
+    "source_and_lock_identity": false,
+    "real_provider_and_persistent_session_backends": false,
+    "gateway_routes_and_api_keys": false,
+    "scoped_cleanup_on_failure_and_signal": false
+  },
+  "real_auth_accepted": false,
+  "approved_image_digests": {
+    "gotrue": "sha256:385184459f57569c54c25209f51f3b2be99ddd7c4ce9e3555b5d3eea8447b7cf",
+    "kong": "sha256:6addf50e6bd8d578314cb9ce4f2d2d1e3781d2edecef59f707e00c6e05d384f5",
+    "postgrest": "sha256:54000f24847d01a2c2302e0041cf0618b875c57fb48507d743cfa9aaa50bf43c",
+    "postgres": "sha256:2c0d947901cfeaee8121e4f2f60fc55a4d1d6835708a21c9c70fec8eaf3f3dcb"
+  },
+  "compatibility_probe_approved": true,
+  "approved_runtime_source": {
+    "commit": "ca10994e25528e45bbb445a90d348669904fb891",
+    "tree": "30cf3476d22c279d7766b6df459c879abc0cd6b8",
+    "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+  },
+  "execution_authority": "Parent-authorized reviewed ca10994e versioned container rejection full protocol; prior exact compatibility evidence preserved, reviewed change only adds stricter provider/API/session rejection assertions",
+  "compatibility_evidence": {
+    "path": "/tmp/costflow-kong-prefix-453aa8d2-evidence/result.json",
+    "sha256": "0ec01eaad7b582ca9aa31846af0c4ec513c2e9567513ef1ce8864c60107a9f38",
+    "run_id": "eadc6a36253748a78cbda2a3eaf3c4f3",
+    "source": {
+      "head": "453aa8d232e2799fb1ac75a0fe3f04147f75e78c",
+      "tree": "979ee2d3765d522d21c68ec52cb49d72bd5700af",
+      "python": "/workspace/CostFlow-Recovery-venv/bin/python",
+      "python_version": "3.13.7",
+      "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+    },
+    "image_ids": {
+      "gotrue": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+      "kong": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+      "postgrest": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+      "postgres": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+    },
+    "cleanup_complete": true
+  }
+}
