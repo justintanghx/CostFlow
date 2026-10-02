@@ -20,6 +20,13 @@
       "receipt_present": true,
       "actual_source": "6e00c8ec713d0912d67cd5f9f9e67889b187fc68",
       "failure": "image.cms_payload/cms.der_length_mismatch;8320payloadbytes vs8315DERbytes; chain/CMSprovider/native unstarted"
+    },
+    {
+      "id": 37065769567,
+      "conclusion": "success",
+      "receipt_present": true,
+      "actual_source": "b1d9106b985945284ecc0fa3508bb72cfe50577a",
+      "scope": "provenance-only;55completedchecks;all3actualCMSverified;nativeallfalse0x800b010a; no packaged/profile execution;allqualificationfalse"
     }
   ],
   "records": [
@@ -124,9 +131,39 @@
       "bytes": 1713,
       "sha256": "9a8b8964e8292dcd8e4023a06ff48da9779f630f939ffcc72ee1d526cde6f5df",
       "source_name": "certificate-padding-repair-diagnosis.json"
+    },
+    {
+      "path": "run-37065769567/execution.json",
+      "bytes": 2700,
+      "sha256": "469dad1125e32045e4cd4fe049c01512299d1d8284ba90112e960ffe03b3d1a5",
+      "source_name": "historical-certificate-padding-10m-activation-execution.json"
+    },
+    {
+      "path": "run-37065769567/terminal.json",
+      "bytes": 21289,
+      "sha256": "90ca92034b61a8a81dd297f0ebad4bed5d115df7ee6154c8bf810c1ca50801fc",
+      "source_name": "historical-certificate-padding-10m-terminal-evidence.json"
+    },
+    {
+      "path": "run-37065769567/receipt.json",
+      "bytes": 7773,
+      "sha256": "f09ada4baa3ad4c02fa311dd02ecf7c0d1edc4ae09dc8728ccc3ffd1fd53c9f6",
+      "source_name": "historical-certificate-padding-10m-windows-receipt.json"
+    },
+    {
+      "path": "run-37065769567/artifact.zip",
+      "bytes": 7911,
+      "sha256": "0ac5de1f1e820baf256cba43092148342b99f5514ad577f934e7d53f3631db34",
+      "source_name": "historical-certificate-padding-10m-windows-artifact.zip"
+    },
+    {
+      "path": "run-37065769567/phases.log",
+      "bytes": 10925,
+      "sha256": "55049917764c1eab0d9acb4175ba4dc9999ee057a32e721ddb7f814a0e266e3a",
+      "source_name": "historical-certificate-padding-10m-windows-phases.log"
     }
   ],
-  "source_identity_policy": "Every actual run retains its own source/fixture identity. Prior168test repair was basedon0e0fdc6edcba9190a1d2e79ef1a038b014e5671d and tested_code_sha256 binds that implementation. Padding190tests are basedon6e00c8ec713d0912d67cd5f9f9e67889b187fc68 and padding_repair_code_sha256 binds the new implementation. Source6e00 actuallyexecuted inrun37063618553; new_source_windows_executed:false refersonlyto subsequentpaddingrepair. Do not attribute actual runs to future repair commits.",
+  "source_identity_policy": "Every actual run retains its own source/fixture identity. Prior168tests werebasedon0e0fdc6 and tested_code_sha256 binds thatimplementation. Padding190tests werebasedon6e00c8ec and padding_repair_code_sha256 binds frozenruntimeb1d9106b, nowactuallyexecuted inrun37065769567. Source6e00 actuallyexecuted andfailed inrun37063618553. Archive-onlypublication adds evidence without changing tested/runtimecode. Neverattribute actualruns tofutureevidence-onlycommits.",
   "tested_code_sha256": {
     "scripts/cloud_windows_historical_diagnostic.py": "178b8694a740911c9156e9e78244167faa7f5eaa1406606b89648536c6c36e8d",
     "scripts/cloud_windows_signature.py": "976e89b20cbff5a97baddf1a361113b7b077857e1d487d311d200a155b2f6fd1"
@@ -138,7 +175,7 @@
     "skipped": 0
   },
   "public_certificate_replay_scope": "Actual supplied root/leaf only; certificate-only PKCS7 wrapper and explicit OpenSSL CAfile; no actual CMS/PE/Windows trust verification",
-  "new_source_windows_executed": false,
+  "new_source_windows_executed": true,
   "release_qualified": false,
   "raw_job_logs_archived": false,
   "raw_logs_policy": "Raw runner/dependency logs stay local/API; all receipt/cancellation metadata and structured terminal evidence are preserved here without credential-bearing log sections.",
@@ -153,7 +190,9 @@
     "errors": 0,
     "skipped": 0
   },
-  "padding_repair_windows_executed": false,
-  "qualification_policy": "Each actual run retains its ownsource. Padding repair is prepared and synthetic-tested; no acceptance is inferred from priorfailure metadata.",
-  "new_source_windows_execution_scope": "Current padding repair only; source6e00 is separately recorded asactuallyexecuted andfailed inrun37063618553."
+  "padding_repair_windows_executed": true,
+  "qualification_policy": "Actual55checkprovenance-onlydiagnostic passed; nativecache-onlytrustreturnedfalse0x800b010a, acceptancegate unevaluated and allrelease/business/currentcandidate/upgradequalificationsremainfalse.",
+  "new_source_windows_execution_scope": "Frozen paddingruntimeb1d9106b actuallyexecuted inprovenance-onlyrun37065769567. No installation/UI/profile execution or native trust qualification.",
+  "padding_repair_native_os_trust_qualified": false,
+  "padding_repair_actual_CMS_verified": true
 }
