@@ -1059,7 +1059,15 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
     assert prepared_fixture["ready"] is True
     assert prepared_fixture["source_binding"] == {"commit": "c" * 40, "tree": "d" * 40}
     assert json.loads(fixture.read_text(encoding="utf-8"))["data"]["release_commit"] == "c" * 40
-    assert len(json.loads(fixture.read_text(encoding="utf-8"))["signed_gui_import_fixtures"]) == 12
+    import_fixtures = json.loads(fixture.read_text(encoding="utf-8"))["signed_gui_import_fixtures"]
+    expected_imports = {
+        *((import_type, "") for import_type in runner.SIGNED_GUI_REQUIRED_IMPORTS - {"source_ramp"}),
+        *(("source_ramp", form_key) for form_key in runner.SIGNED_GUI_RAMP_FORMS),
+    }
+    assert len(import_fixtures) == len(expected_imports)
+    assert {
+        (row["import_type"], row.get("form_key", "")) for row in import_fixtures
+    } == expected_imports
     asset = tmp_path / "CostFlow.py"
     asset.write_text("# exact source candidate\n", encoding="utf-8")
     _harness(
@@ -1242,6 +1250,11 @@ def test_collector_emits_independent_candidate_behavior_without_signed_or_perfor
         return real_run(command, *args, **kwargs)
 
     monkeypatch.setattr(runner.subprocess, "run", run)
+    # This unit fixture exercises the guarded Windows taskkill path. Keep the
+    # real host OS/pathlib unchanged and mock only the runner's OS observation.
+    windows_os = Namespace(**vars(runner.os))
+    windows_os.name = "nt"
+    monkeypatch.setattr(runner, "os", windows_os)
 
     result = runner.main(
         [
@@ -1557,6 +1570,9 @@ def test_collector_emits_release_bound_source_operation_performance(
         return real_run(command, *args, **kwargs)
 
     monkeypatch.setattr(runner.subprocess, "run", run)
+    windows_os = Namespace(**vars(runner.os))
+    windows_os.name = "nt"
+    monkeypatch.setattr(runner, "os", windows_os)
 
     result = runner.main(
         [

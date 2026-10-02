@@ -468,6 +468,13 @@ def load_business_performance_binding(
         gate_path,
         error="business_gate_invalid",
     )
+    if any(
+        item.get("schema") == "costflow.product_business_evidence_binding.v1"
+        or item.get("execution_performed") is False
+        or item.get("acceptance_status") == "unverified"
+        for item in (scenario, gate)
+    ):
+        raise BusinessPerformanceBindingError("business_evidence_not_executed")
     identity = _release_identity(
         scenario.get("release_identity"), expected_release_version=expected_release_version
     )

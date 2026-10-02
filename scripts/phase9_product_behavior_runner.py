@@ -1382,6 +1382,13 @@ def bind_formal_business_evidence(
         gate_path,
         label="formal BUSINESS Gate",
     )
+    if any(
+        item.get("schema") == "costflow.product_business_evidence_binding.v1"
+        or item.get("execution_performed") is False
+        or item.get("acceptance_status") == "unverified"
+        for item in (scenario, gate)
+    ):
+        raise EvidenceError("formal BUSINESS evidence is not executed")
     raw_identity = scenario.get("release_identity")
     if not isinstance(raw_identity, Mapping) or not set(_FORMAL_RELEASE_FIELDS).issubset(
         raw_identity

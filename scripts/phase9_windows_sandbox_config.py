@@ -80,6 +80,9 @@ class SignedBuildBinding:
     source_archive_sha256: str
     signer_thumbprint: str
     artifacts: dict[str, dict[str, str]]
+    schema: str = SIGNED_BUILD_SCHEMA
+    current_candidate_inputs: dict | None = None
+    business_evidence: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -206,6 +209,12 @@ def _stage_signed_gui_inputs(
         or candidate.get("release_binding") != signed_build.binding
     ):
         raise ValueError("candidate behavior is not signed-GUI ready")
+    if signed_build.current_candidate_inputs is not None and (
+        candidate.get("ready") is not True
+        or candidate.get("release_version") != "2.4.6"
+        or candidate.get("business_evidence") != signed_build.business_evidence
+    ):
+        raise ValueError("current candidate behavior must bind executed BUSINESS evidence")
     candidate_inputs = candidate["signed_gui_input_binding"]
     expected_candidate_inputs = {
         "candidate_fixture": "fixture_manifest",
@@ -369,13 +378,64 @@ def _resolved_child(root: Path, value: str, *, label: str) -> Path:
     return resolved
 
 
-def _load_signed_build_manifest(path: Path, *, release_dir: Path) -> SignedBuildBinding:
+def _load_signed_build_manifest(
+    path: Path, *, release_dir: Path, release_version: str = RELEASE_VERSION,
+    expected_source: dict[str, str] | None = None,
+    business_scenario: Path | None = None, business_gate: Path | None = None,
+) -> SignedBuildBinding:
     manifest_path = path.resolve()
     root = release_dir.resolve()
     try:
         manifest_path.relative_to(root)
     except ValueError as exc:
         raise ValueError("signed build manifest must be inside the release directory") from exc
+    if release_version == "2.4.6":
+        if expected_source is None or business_scenario is None or business_gate is None:
+            raise ValueError("current signed GUI requires source pins and executed BUSINESS scenario/Gate")
+        from costflow.app.signed_gui_acceptance import load_current_signed_gui_binding
+
+        current = load_current_signed_gui_binding(
+            signed_build_path=manifest_path, business_scenario_path=business_scenario,
+            business_gate_path=business_gate, expected_source=expected_source,
+        )
+        artifacts = {}
+        for asset in current["assets"]:
+            asset_path = Path(asset["path"]).resolve()
+            try:
+                relative = asset_path.relative_to(root)
+            except ValueError as exc:
+                raise ValueError("current signed build asset escapes release directory") from exc
+            label = "portable_zip" if asset["label"] == "portable" else asset["label"]
+            artifacts[label] = {"path": relative.as_posix(), "sha256": asset["sha256"]}
+        # Match the exact executable bytes in both immutable shipping archives.
+        images = []
+        for label, member in (("portable_zip", "current/CostFlow.exe"), ("full_nupkg", "lib/app/CostFlow.exe")):
+            try:
+                with zipfile.ZipFile(root / artifacts[label]["path"]) as archive:
+                    entries = [entry for entry in archive.infolist() if entry.filename == member and not entry.is_dir()]
+                    if len(entries) != 1 or entries[0].file_size < 1:
+                        raise ValueError("current signed archive executable is missing or duplicated")
+                    digest = hashlib.sha256()
+                    with archive.open(entries[0]) as stream:
+                        while chunk := stream.read(1024 * 1024):
+                            digest.update(chunk)
+                    images.append(digest.hexdigest())
+            except (OSError, zipfile.BadZipFile) as exc:
+                raise ValueError("current signed archive is unreadable") from exc
+        if images[0] != images[1]:
+            raise ValueError("current portable and full package executable mismatch")
+        artifacts["portable_exe"] = {"path": artifacts["portable_zip"]["path"] + "::current/CostFlow.exe", "sha256": images[0]}
+        binding = current["binding"]
+        return SignedBuildBinding(
+            manifest_path=manifest_path, manifest_sha256=_sha256_file(manifest_path),
+            binding=binding, commit=binding["commit"], tree=binding["tree"],
+            source_archive_sha256=binding["source_archive_sha256"],
+            signer_thumbprint=current["signed_build"]["signer_thumbprint"], artifacts=artifacts,
+            schema="costflow.product_recovery_signed_build.v1",
+            current_candidate_inputs=current["inputs"], business_evidence=current["business_evidence"],
+        )
+    if release_version != RELEASE_VERSION:
+        raise ValueError("signed GUI release version is unsupported")
     try:
         payload = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -557,7 +617,10 @@ def write_wsb_config(
     supabase_url: str = DEFAULT_SUPABASE_URL,
     admin_api_url: str = DEFAULT_ADMIN_API_URL,
     credential_refs: dict[str, dict[str, str]] | None = None,
+    release_version: str = RELEASE_VERSION,
 ) -> Path:
+    if release_version != RELEASE_VERSION:
+        raise ValueError("current 2.4.6 full evidence paths require an isolated Windows host; Sandbox mapping is unavailable")
     release_dir = release_dir or (repo_root / "release_out")
     evidence_dir = evidence_dir or (DEFAULT_ARTIFACT_DIR / "sandbox_evidence")
     release_dir.mkdir(parents=True, exist_ok=True)
@@ -636,6 +699,23 @@ def write_sandbox_acceptance_script(
     manifest_name = signed_build.manifest_path.name.replace("'", "''")
     manifest_sha256 = signed_build.manifest_sha256.upper()
     signer = signed_build.signer_thumbprint.upper()
+    release_version = signed_build.binding["release_version"]
+    current = signed_build.current_candidate_inputs is not None
+    plan_schema = "costflow.signed_gui_acceptance.plan.v2" if current else SIGNED_GUI_PLAN_SCHEMA
+    receipt_schema = "costflow.signed_gui_process_receipt.v2" if current else SIGNED_GUI_PROCESS_RECEIPT_SCHEMA
+    acceptance_schema = "costflow.signed_gui_acceptance.v2" if current else "costflow.signed_gui_acceptance.v1"
+    current_inputs_json = json.dumps(signed_build.current_candidate_inputs or {}, ensure_ascii=False, sort_keys=True, separators=(",", ":")).replace("'", "''")
+    current_inputs_init = f"$currentCandidateInputs = '{current_inputs_json}' | ConvertFrom-Json" if current else ""
+    current_plan_input = "current_candidate_inputs = $currentCandidateInputs" if current else ""
+    current_preflight = ""
+    if current:
+        for descriptor in [*signed_build.current_candidate_inputs.values(), *signed_build.business_evidence["producer_inputs"].values()]:
+            path_text = str(descriptor["path"]).replace("'", "''")
+            current_preflight += f"Assert-FileHash '{path_text}' '{descriptor['sha256']}' 'current BUSINESS/signed input'\n"
+        artifacts_json = json.dumps([{"label": label, **value} for label, value in signed_build.artifacts.items()], sort_keys=True, separators=(",", ":")).replace("'", "''")
+        artifact_source = f"('{artifacts_json}' | ConvertFrom-Json)"
+    else:
+        artifact_source = "$signedBuild.artifacts"
     commit = signed_build.commit
     tree = signed_build.tree
     archive_sha256 = signed_build.source_archive_sha256
@@ -673,12 +753,28 @@ def write_sandbox_acceptance_script(
     if quoted_install_root:
         setup_arguments += ",'" + "/DIR=" + quoted_install_root + "'"
     binding_fields = ",".join(f"'{field}'" for field in RELEASE_BINDING_FIELDS)
+    signed_binding_fields = ",".join(f"'{field}'" for field in (RELEASE_BINDING_FIELDS[1:5] if current else RELEASE_BINDING_FIELDS))
+    # A successful scoped signed-GUI run cannot complete installer/update/UAC qualification.
+    current_pending = ""
+    if current:
+        current_pending = "$result.gui_scope_passed = $ready\n$result.required_windows_gates = [ordered]@{ fresh_install_interactive='unverified'; upgrade='unverified'; automatic_update='unverified'; cancellation='unverified'; launch_interactive='unverified'; uninstall='unverified'; rollback='unverified' }\n$result.ready = $false\n$result.terminal_status = 'unverified'\n$ready = $false"
+    approval_parameter = "param([string]$AcceptanceConfirmation)\n" if current else ""
+    approval_guard = ""
+    if current:
+        confirmation = f"RUN COSTFLOW {release_version} SIGNED GUI {commit} {signed_build.binding['database_fingerprint']}"
+        approval_guard = f"if ($AcceptanceConfirmation -cne '{confirmation}') {{ throw 'exact signed GUI execution approval is required' }}\nif ($env:OS -ne 'Windows_NT') {{ throw 'signed GUI requires Windows' }}\nif (Test-Path -LiteralPath $installRoot) {{ throw 'current signed GUI install root must be absent' }}\nif (Test-Path -LiteralPath $resultPath) {{ throw 'current signed GUI evidence already exists' }}\nif (@(Get-Process -Name CostFlow -ErrorAction SilentlyContinue).Count -gt 0) {{ throw 'current signed GUI host has pre-existing CostFlow processes' }}"
+    portable_prepare = (
+        f"$portableRoot = Join-Path $env:TEMP ('CostFlow-{release_version}-Portable-' + [guid]::NewGuid().ToString('N'))"
+        if current else
+        f"$portableRoot = Join-Path $env:TEMP 'CostFlow-{release_version}-Portable'\nRemove-Item -LiteralPath $portableRoot -Recurse -Force -ErrorAction SilentlyContinue"
+    )
     script_path = script_path or (release_dir / "Phase9-Sandbox-Acceptance.ps1")
-    text = rf"""$ErrorActionPreference = 'Stop'
+    text = rf"""{approval_parameter}$ErrorActionPreference = 'Stop'
 $releaseRoot = '{quoted_release_root}'
 $evidenceRoot = '{quoted_evidence_root}'
 $installRoot = if ('{quoted_install_root}') {{ '{quoted_install_root}' }} else {{ Join-Path $env:LOCALAPPDATA 'CostFlow' }}
 $resultPath = Join-Path $evidenceRoot 'phase9_sandbox_manifest.json'
+{approval_guard}
 $inputManifestPath = Join-Path $releaseRoot '{manifest_name}'
 $expectedManifestSha256 = '{manifest_sha256}'
 $expectedSignerThumbprint = '{signer}'
@@ -686,6 +782,7 @@ $expectedCommit = '{commit}'
 $expectedTree = '{tree}'
 $expectedSourceArchiveSha256 = '{archive_sha256}'
 $expectedReleaseBinding = '{binding_json}' | ConvertFrom-Json
+{current_inputs_init}
 $signedGuiInputs = '{input_descriptors_json}' | ConvertFrom-Json
 $signedGuiImportFixtures = '{import_fixtures_json}' | ConvertFrom-Json
 $signedGuiCredentialRefs = '{credential_refs_json}' | ConvertFrom-Json
@@ -711,14 +808,15 @@ function Assert-FileHash($Path, $Expected, $Label) {{
 
 Assert-FileHash $inputManifestPath $expectedManifestSha256 'signed build manifest'
 $signedBuild = Get-Content -LiteralPath $inputManifestPath -Raw | ConvertFrom-Json
-if ($signedBuild.schema -ne '{SIGNED_BUILD_SCHEMA}' -or $signedBuild.release_version -ne '{RELEASE_VERSION}') {{ throw 'signed build identity mismatch' }}
-foreach ($field in @({binding_fields})) {{
+if ($signedBuild.schema -ne '{signed_build.schema}' -or $signedBuild.release_version -ne '{release_version}') {{ throw 'signed build identity mismatch' }}
+foreach ($field in @({signed_binding_fields})) {{
   if ($signedBuild.binding.$field -ne $expectedReleaseBinding.$field) {{ throw "signed build release binding mismatch: $field" }}
 }}
 if ($signedBuild.signer_thumbprint -ne $expectedSignerThumbprint) {{ throw 'signed build signer mismatch' }}
 
 $byLabel = @{{}}
-foreach ($artifact in $signedBuild.artifacts) {{ $byLabel[$artifact.label] = $artifact }}
+{current_preflight}
+foreach ($artifact in {artifact_source}) {{ $byLabel[$artifact.label] = $artifact }}
 foreach ($label in @('setup','portable_zip','full_nupkg','full_setup','feed')) {{
   $artifact = $byLabel[$label]
   if ($null -eq $artifact) {{ throw "signed build artifact is missing: $label" }}
@@ -727,8 +825,7 @@ foreach ($label in @('setup','portable_zip','full_nupkg','full_setup','feed')) {
 $setup = Join-Path $releaseRoot $byLabel['setup'].path
 $fullSetup = Join-Path $releaseRoot $byLabel['full_setup'].path
 $portableZip = Join-Path $releaseRoot $byLabel['portable_zip'].path
-$portableRoot = Join-Path $env:TEMP 'CostFlow-2.2.2-Portable'
-Remove-Item -LiteralPath $portableRoot -Recurse -Force -ErrorAction SilentlyContinue
+{portable_prepare}
 Expand-Archive -LiteralPath $portableZip -DestinationPath $portableRoot -Force
 $portableExe = Join-Path $portableRoot 'current\CostFlow.exe'
 Assert-FileHash $portableExe $byLabel['portable_exe'].sha256.ToUpper() 'portable_exe'
@@ -907,8 +1004,9 @@ if ((Test-Path -LiteralPath $planPath) -or (Test-Path -LiteralPath $processRecei
   throw 'signed GUI one-use challenge path already exists'
 }}
 $plan = [ordered]@{{
-  schema = '{SIGNED_GUI_PLAN_SCHEMA}'
-  release_version = '{RELEASE_VERSION}'
+  schema = '{plan_schema}'
+  release_version = '{release_version}'
+  {current_plan_input}
   challenge_sha256 = (Get-StringSha256 $challenge)
   binding = $expectedReleaseBinding
   candidate_endpoint = [ordered]@{{
@@ -949,8 +1047,8 @@ if (-not (Test-Path -LiteralPath $processReceiptPath -PathType Leaf)) {{
 }}
 $processReceipt = Get-Content -LiteralPath $processReceiptPath -Raw | ConvertFrom-Json
 if (
-  $processReceipt.schema -ne '{SIGNED_GUI_PROCESS_RECEIPT_SCHEMA}' -or
-  $processReceipt.release_version -ne '{RELEASE_VERSION}' -or
+  $processReceipt.schema -ne '{receipt_schema}' -or
+  $processReceipt.release_version -ne '{release_version}' -or
   $processReceipt.ready -ne $true -or
   $processReceipt.challenge -ne $challenge -or
   $processReceipt.challenge_sha256 -ne (Get-StringSha256 $challenge)
@@ -1071,11 +1169,11 @@ $highRiskMatrix = [ordered]@{{
 }}
 $ready = ($actualImagePathMatchesInstall -and $actualImageHashMatchesManifest -and $actualImageSignatureValid -and (($highRiskMatrix.Values | Where-Object {{ -not $_ }}).Count -eq 0))
 $result = [ordered]@{{
-  schema = 'costflow.signed_gui_acceptance.v1'; evidence_type = 'signed_gui_acceptance'; release_version = '{RELEASE_VERSION}'
+  schema = '{acceptance_schema}'; evidence_type = 'signed_gui_acceptance'; release_version = '{release_version}'
   terminal_status = if ($ready) {{ 'passed' }} else {{ 'failed' }}; ready = $ready
   binding = $expectedReleaseBinding
   signer_thumbprint = $expectedSignerThumbprint
-  version_identity = [ordered]@{{ about_version='{RELEASE_VERSION}'; installer_version='{RELEASE_VERSION}' }}
+  version_identity = [ordered]@{{ about_version='{release_version}'; installer_version='{release_version}' }}
   input_manifest = [ordered]@{{ path=$inputManifestPath; sha256=$expectedManifestSha256 }}
   process_receipt = $processReceiptDescriptor
   launched_image = [ordered]@{{
@@ -1100,6 +1198,7 @@ $result = [ordered]@{{
     high_risk_matrix=$highRiskMatrix
   }}
 }}
+{current_pending}
 $resultJson = $result | ConvertTo-Json -Depth 10
 Write-Utf8NoBom $resultPath $resultJson
 Write-Utf8NoBom $launchLog $resultJson
@@ -1125,6 +1224,10 @@ def write_host_acceptance_script(
     supabase_url: str = DEFAULT_SUPABASE_URL,
     admin_api_url: str = DEFAULT_ADMIN_API_URL,
     credential_refs: dict[str, dict[str, str]] | None = None,
+    release_version: str = RELEASE_VERSION,
+    expected_source: dict[str, str] | None = None,
+    business_scenario: Path | None = None,
+    business_gate: Path | None = None,
 ) -> Path:
     """Write the canonical signed-GUI witness for a task-owned Windows host install."""
 
@@ -1140,6 +1243,8 @@ def write_host_acceptance_script(
     signed_build = _load_signed_build_manifest(
         signed_build_manifest,
         release_dir=release_root,
+        release_version=release_version, expected_source=expected_source,
+        business_scenario=business_scenario, business_gate=business_gate,
     )
     input_dir = evidence_root / "signed-gui-inputs"
     input_bundle = _stage_signed_gui_inputs(
@@ -1193,6 +1298,11 @@ def main() -> int:
     parser.add_argument("--fixture-manifest", type=Path, required=True)
     parser.add_argument("--runtime-manifest", type=Path, required=True)
     parser.add_argument("--operation-manifest", type=Path, required=True)
+    parser.add_argument("--release-version", choices=("2.2.2", "2.4.6"), default=RELEASE_VERSION)
+    parser.add_argument("--source-commit")
+    parser.add_argument("--source-tree")
+    parser.add_argument("--business-scenario", type=Path)
+    parser.add_argument("--business-gate", type=Path)
     parser.add_argument(
         "--business-api-health-url",
         default=DEFAULT_BUSINESS_API_HEALTH_URL,
@@ -1219,6 +1329,7 @@ def main() -> int:
         "business_api_health_url": args.business_api_health_url,
         "supabase_url": args.supabase_url,
         "admin_api_url": args.admin_api_url,
+        "release_version": args.release_version,
     }
     if args.execution_target == "host":
         if args.install_dir is None:
@@ -1226,6 +1337,8 @@ def main() -> int:
         output = write_host_acceptance_script(
             **common,
             install_dir=args.install_dir,
+            expected_source={"commit": args.source_commit, "tree": args.source_tree},
+            business_scenario=args.business_scenario, business_gate=args.business_gate,
         )
     else:
         output = write_wsb_config(**common)
