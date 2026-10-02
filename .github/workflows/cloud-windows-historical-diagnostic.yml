@@ -9,9 +9,9 @@ jobs:
   historical:
     if: >-
       github.repository == 'justintanghx/CostFlow' &&
-      github.event_name == 'push' && github.event.created == true &&
+      github.event_name == 'push' && github.event.created == false &&
       github.event.deleted == false &&
-      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.before == '578d97b54b907edd0450a9e2cbbd2568bca7e748' &&
       github.ref == 'refs/heads/cloud/windows-historical-activation-20261002' &&
       github.run_attempt == 1
     runs-on: windows-2025
