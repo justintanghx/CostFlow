@@ -119,7 +119,51 @@ acceptance-file audit separately recorded 88 passing and five failing unchanged
 staging/query-plan fixture assertions. The test file is byte-identical to the
 baseline, and the acceptance module AST is unchanged except the new current-mode
 rejection. Those broader discrepancies are retained without weakening or waiving
-them; no real performance workload was executed.
+them at that checkpoint; no real performance workload was executed. The bounded
+availability/fixture follow-up below supplies actual baseline replay and repairs
+the two fixture causes without changing validator requirements.
+
+### Existing runtime availability and five-failure triage
+
+Read-only inventory in this executor found Docker 28.4.0 reachable through the
+local `unix:///var/run/docker.sock`, but **zero local images and zero existing
+containers**. `postgres`, `initdb`, `pg_ctl` and `psql` were absent from PATH and
+the checked `/usr/bin`, `/usr/lib`, `/usr/local`, `/opt`, `/workspace` and `/tmp`
+locations. Therefore no existing PostgreSQL 15.8 runtime was available. No image
+was downloaded, dependency installed, database/container/service created or real
+migration smoke executed. Runtime cleanup was not needed. The full real restore
+chain remains unqualified; the 086 rehearsal still has mocked qualification only.
+
+A fresh local, dependency-reusing copy of pre-rehearsal checkpoint
+`ac2706989d4aff6f0d0311ae0564a40fa373d5d7` reproduced the ordinary terminal,
+CLI and provider-count failures exactly. JSON-only baseline collector replay
+of the amber-ratio and split-identity variants reproduced their terminal red
+result; those two complete performance-named tests were not rerun. No performance
+workload or timing measurement was executed. The five retained IDs/errors are:
+
+| Test ID in `tests/test_phase9_acceptance_evidence.py` | Retained error | Baseline cause |
+| --- | --- | --- |
+| `test_staging_terminal_evidence_accepts_only_complete_bound_hard_gates` | `ready=False`, expected `True` | Fixture catalog 013–043/count31 rejected by retained 013–086/count74 validator |
+| `test_cli_writes_machine_readable_staging_terminal_verdict` | exit2, expected0 | Same fixture; `migration rollback/reapply proof is incomplete` |
+| `test_staging_performance_reports_amber_exact_ratio_without_rounding` | terminal `ready=False`, expected `True` | Same restore fixture; the retained metric assertions had already passed |
+| `test_staging_performance_binds_runtime_derived_split_count_and_hash` | `ready=False`, expected `True` | Same restore fixture; baseline JSON-only variant replay confirms it |
+| `test_query_plan_sampler_executes_exact_14_read_paths_and_sql_categories` | provider calls13, expected14 | Commit `7f6c0ff76fa8aaeff7851f390cf7c83219a7225f` retired `worker_roster`, leaving13 provider paths; the old test was stale |
+
+The synthetic restore fixture now derives the exact migration catalog/hash from
+the retained repository discovery. The renamed provider test explicitly checks
+all13 current provider keys exactly once, keeping all three SQL-category and
+read-only assertions. No provider, production behavior, validation guard or
+BUSINESS provenance was changed. All three offline fixture variants now pass
+terminal validation within their clearly synthetic JSON-only scope; this is not
+real application-gate or restore evidence.
+
+Final focused check: **231 passed, no failures/skips/deselections**, covering the
+six restore/BUSINESS contract files and17 ordinary/restore/provider acceptance
+cases. Ruff, syntax and diff checks pass. The original clean integration
+checkpoint remains in branch history; archival and original stream refs/bytes
+remain unchanged. Evidence is organized under the existing integration evidence
+directory, including runtime availability, baseline checkout/replay, exact
+retained failures, repaired offline variants and final JUnit/log results.
 
 ## Isolated restore binding implementation — 2026-10-02
 

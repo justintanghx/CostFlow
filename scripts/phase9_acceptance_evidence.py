@@ -655,7 +655,7 @@ def sample_staging_query_plans(
     *,
     project_ids: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Run the actual 14 provider paths and three read/lock SQL categories."""
+    """Run every canonical provider path and three read/lock SQL categories."""
     if not project_ids:
         raise ValueError("query-plan sampling requires at least one staging project")
     views: list[dict[str, Any]] = []

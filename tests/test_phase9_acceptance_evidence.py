@@ -12,6 +12,11 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import phase9_acceptance_evidence as mod  # noqa: E402
 
+from scripts.phase9_migration_rollback_reapply import (  # noqa: E402
+    _catalog_contract,
+    discover_migrations,
+)
+
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -271,11 +276,7 @@ def _restore_artifact(
                 "database": "costflow_restore_once",
                 "database_exact_match": True,
             },
-            "migration_catalog": {
-                "versions": {"first": "013", "last": "043"},
-                "count": 31,
-                "sha256": "9" * 64,
-            },
+            "migration_catalog": _catalog_contract(discover_migrations(ROOT)),
             "contract_sha256": {
                 "pre_apply": "c" * 64,
                 "pre_rollback": "d" * 64,
@@ -1908,7 +1909,7 @@ def test_staging_performance_requires_query_plans_and_set_based_projection_write
     assert "projection_write evidence_sha256 is not a SHA-256" in failures
 
 
-def test_query_plan_sampler_executes_exact_14_read_paths_and_sql_categories() -> None:
+def test_query_plan_sampler_executes_every_current_read_path_once_and_sql_categories() -> None:
     class Runner:
         def __init__(self) -> None:
             self.records: list[dict] = []
@@ -1965,8 +1966,15 @@ def test_query_plan_sampler_executes_exact_14_read_paths_and_sql_categories() ->
         project_ids=("project-1",),
     )
 
-    assert set(provider.calls) == mod.EXPECTED_STAGING_VIEW_KEYS
-    assert len(provider.calls) == 14
+    expected_views = {
+        "flow", "cost_code", "fee_category", "metrics", "supplier", "cost_code_dict",
+        "project_budget", "contract_ledger", "payment", "cost_report", "project_info",
+        "cost_summary", "off_process_cost",
+    }
+    assert mod.EXPECTED_STAGING_VIEW_KEYS == expected_views
+    assert set(provider.calls) == expected_views
+    assert len(provider.calls) == len(expected_views) == 13
+    assert len(set(provider.calls)) == len(provider.calls)
     assert set(row["view_key"] for row in payload["views"]) == (mod.EXPECTED_STAGING_VIEW_KEYS)
     for category in ("mutation", "sse", "job"):
         assert payload[category]["statement_count"] == 1
