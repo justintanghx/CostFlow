@@ -11,11 +11,11 @@ jobs:
       github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == false &&
       github.event.deleted == false &&
-      github.event.before == '910784133abb8349926c9ccd1122c1913f2e402f' &&
+      github.event.before == '9eef12e6683e7683b1542438d8dd820eb0240b94' &&
       github.ref == 'refs/heads/cloud/windows-historical-activation-20261002' &&
       github.run_attempt == 1
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: source
@@ -23,14 +23,14 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
-      FROZEN_SOURCE_SHA: '6e00c8ec713d0912d67cd5f9f9e67889b187fc68'
-      FROZEN_SOURCE_TREE: '042130cf0a6c4a373df54e687e14ffe16ace0a80'
-      FROZEN_MANIFEST_SHA256: '177d1211d10de06475b96b4c4368c11b6df247ac6441490994ba7ff4ff6e4e12'
-      FROZEN_ACQUISITION_SHA256: '9663d0eb818bd8a68d609ffc78bc53b8aa0d6e9be7cd1627ccaa3d8ebd985b94'
-      FROZEN_FIXTURE_SHA: '5f7c7871f3b9829bd02eeb3e3419588ff2e512a6'
-      FROZEN_FIXTURE_TREE: 'ad654d886db22376c201f3918ded710eaa672cae'
-      FROZEN_FIXTURE_BLOB: 'd9bd6fd34efc9060150665a1690724dd800c6baa'
-      FROZEN_FIXTURE_SHA256: 'f40cd6636c55cc4c685d0694e520bc3278dd6ab7a8d51dbbfce650c36b4842d1'
+      FROZEN_SOURCE_SHA: 'b1d9106b985945284ecc0fa3508bb72cfe50577a'
+      FROZEN_SOURCE_TREE: '36ee70df5b21cf5ee8eef1cb30fbc621ab552734'
+      FROZEN_MANIFEST_SHA256: '53efa54b5ba3d67aa8fc0476eaa9c8e3adca302d2221ef423f630ff1779eb402'
+      FROZEN_ACQUISITION_SHA256: '6f08f8ad0349e3afaabab2bde315388380cbfad1d73e2c5e6ad77626cf64dfaf'
+      FROZEN_FIXTURE_SHA: '8cb9e6b70c41b23a38776175043739aefcb2f488'
+      FROZEN_FIXTURE_TREE: 'f1abe2beffb06fe0d582976c795b10de5260dd74'
+      FROZEN_FIXTURE_BLOB: 'f8c0d067acea367b7e644639895f0746d5d787ff'
+      FROZEN_FIXTURE_SHA256: 'cce79912ce6050bb37bca990e128f4e75798c7a4a066b8c61c59319f1a7c15d7'
     steps:
       - name: Reject missing immutable inputs
         shell: pwsh
