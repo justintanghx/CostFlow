@@ -51,14 +51,40 @@ exception messages/headers/raw responses are discarded; errors contain only
 sanitized code and RequestId. Known credential values are also redacted from
 provider-returned allowlisted string fields.
 
-The optional SDK pins and verified public wheel SHA-256 values are in
+The complete optional synchronous SDK runtime pins and verified public wheel SHA-256 values are in
 `requirements/tencent-readonly-sdk.txt`; they are not part of the application
-locks. This is an SDK-wheel pin file, not a complete transitive dependency lock.
-The previously installed Python 3.13.7 venv was reused without downloads for
-preservation tests: common/lighthouse 3.1.177, requests 2.34.2, certifi 2026.7.22,
-charset-normalizer 3.5.2, idna 3.20, urllib3 2.8.0. A fresh environment still needs
-compatible dependencies through separately authorized official package setup.
-The tool checks both SDK distribution versions before live credential access.
+locks. This hash lock covers all seven active distributions with no extras:
+common/lighthouse 3.1.177, requests 2.34.2, certifi 2026.7.22,
+charset-normalizer 3.5.2, idna 3.20 and urllib3 2.8.0. Every wheel is universal;
+its SHA-256 was checked against official version-specific PyPI metadata and
+wheel metadata confirmed the dependency closure for Python 3.13.7. Async,
+SOCKS and other optional extras are outside this synchronous client's scope.
+The lock covers the runtime distributions, not the Python interpreter or pip
+bootstrap. Those come from the separately provisioned Python 3.13.7 interpreter.
+
+A clean isolated Python 3.13.7 venv installed all seven distributions using
+`--require-hashes --only-binary=:all:` from the verified wheel directory, with
+no index access. `pip check`, all 25 synthetic tool contracts and the default
+dry run passed with both Tencent credential variables removed. A deliberately
+wrong wheel hash was rejected in a second disposable venv. These checks do not
+qualify Windows or a future machine's live network/trust configuration.
+
+On a newly authorized Linux machine, provision Python 3.13.7 first and choose
+a new venv path outside the project. A separate optional official-PyPI setup is:
+
+```sh
+python3.13 -m venv /tmp/costflow-tencent-sdk-new
+env -u TENCENTCLOUD_SECRET_ID -u TENCENTCLOUD_SECRET_KEY \
+  /tmp/costflow-tencent-sdk-new/bin/python -m pip --isolated install \
+  --require-hashes --only-binary=:all: --index-url https://pypi.org/simple \
+  -r requirements/tencent-readonly-sdk.txt
+/tmp/costflow-tencent-sdk-new/bin/python -m pip check
+```
+
+Do not reuse an existing venv or alter the main project's locks. Missing pinned
+artifacts, mismatched hashes or incompatible environments are blockers; do not
+switch mirrors or relax hashes. The client performs no setup itself and checks
+both SDK distribution versions before live credential access.
 
 Run the focused synthetic contracts with an existing SDK interpreter:
 
