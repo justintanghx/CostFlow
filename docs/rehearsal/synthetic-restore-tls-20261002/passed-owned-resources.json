@@ -1,0 +1,124 @@
+{
+  "run_id": "97990d9ee9284a6f817e306e7e43be3d",
+  "stage": "restored_session_tls_readback",
+  "network": "cf-auth-97990d9ee9284a6f817e306e7e43be3d",
+  "network_creation_attempted": true,
+  "containers": [
+    {
+      "name": "cf-auth-97990d9ee9284a6f817e306e7e43be3d-postgres",
+      "image_id": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+    },
+    {
+      "name": "cf-auth-97990d9ee9284a6f817e306e7e43be3d-kong",
+      "image_id": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a"
+    },
+    {
+      "name": "cf-auth-97990d9ee9284a6f817e306e7e43be3d-gotrue",
+      "image_id": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7"
+    },
+    {
+      "name": "cf-auth-97990d9ee9284a6f817e306e7e43be3d-postgrest",
+      "image_id": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d"
+    }
+  ],
+  "processes": [
+    {
+      "pid": 93050,
+      "create_time": 1790979492.9,
+      "port": 35853
+    },
+    {
+      "pid": 93412,
+      "create_time": 1790979496.36,
+      "port": 56617
+    },
+    {
+      "pid": 95041,
+      "create_time": 1790979497.58,
+      "port": 34419
+    },
+    {
+      "pid": 95042,
+      "create_time": 1790979497.58,
+      "port": 60025
+    },
+    {
+      "pid": 95973,
+      "create_time": 1790979502.17,
+      "port": 59645
+    },
+    {
+      "pid": 95974,
+      "create_time": 1790979502.17,
+      "port": 53555
+    }
+  ],
+  "ports": [
+    {
+      "service": "postgres-relay",
+      "port": 35853
+    },
+    {
+      "service": "kong-relay",
+      "port": 56617
+    },
+    {
+      "service": "business",
+      "port": 34419
+    },
+    {
+      "service": "admin",
+      "port": 60025
+    },
+    {
+      "service": "business",
+      "port": 59645
+    },
+    {
+      "service": "admin",
+      "port": 53555
+    }
+  ],
+  "owned_private_directory": "/tmp/costflow-auth-97990d9ee9284a6f817e306e7e43be3d-2gahtug3",
+  "owned_private_files": [
+    "/tmp/costflow-auth-97990d9ee9284a6f817e306e7e43be3d-2gahtug3/postgres.env",
+    "/tmp/costflow-auth-97990d9ee9284a6f817e306e7e43be3d-2gahtug3/kong.json",
+    "/tmp/costflow-auth-97990d9ee9284a6f817e306e7e43be3d-2gahtug3/kong.env",
+    "/tmp/costflow-auth-97990d9ee9284a6f817e306e7e43be3d-2gahtug3/gotrue.env",
+    "/tmp/costflow-auth-97990d9ee9284a6f817e306e7e43be3d-2gahtug3/postgrest.env",
+    "/tmp/costflow-auth-97990d9ee9284a6f817e306e7e43be3d-2gahtug3/loopback-cert.pem",
+    "/tmp/costflow-auth-97990d9ee9284a6f817e306e7e43be3d-2gahtug3/loopback-key.pem"
+  ],
+  "loopback_relays": [
+    {
+      "service": "postgres",
+      "destination": {
+        "service": "postgres",
+        "container_id": "12b38bbfd8ef96e67b26c263d3cccc0f6b25446173601c148a0863a40214b827",
+        "network_id": "dc527c0ace9aef33a7e836a12123e55eb5dbba78de9875c2b00b13fe1d34186d",
+        "endpoint_id": "abbe80ac7dacb87ff47623fd7ec84f49859be1e1224d677df8c7ea4df8de0f20",
+        "ip": "172.18.0.2"
+      },
+      "container_port": 5432,
+      "port": 35853,
+      "pid": 93050,
+      "create_time": 1790979492.9
+    },
+    {
+      "service": "kong",
+      "destination": {
+        "service": "kong",
+        "container_id": "78175684672bdd431b39982680bd174ffc9ba3e3110f93e2d311534d9c8b9ae4",
+        "network_id": "dc527c0ace9aef33a7e836a12123e55eb5dbba78de9875c2b00b13fe1d34186d",
+        "endpoint_id": "4ea7acb2efc54a87828315988f0b6af6dc69615bd4895cbc972fdf5185274ec4",
+        "ip": "172.18.0.3"
+      },
+      "container_port": 8000,
+      "port": 56617,
+      "pid": 93412,
+      "create_time": 1790979496.36
+    }
+  ],
+  "startup_observers": [],
+  "startup_diagnostics": []
+}
