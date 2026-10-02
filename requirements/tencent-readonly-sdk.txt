@@ -1,0 +1,9 @@
+# Optional ops SDK only; never include this file in application/cloud locks.
+# With compatible dependencies already present, verify/install these public wheels:
+# python -m pip install --no-deps --require-hashes --only-binary=:all: \
+#   --index-url https://pypi.org/simple -r requirements/tencent-readonly-sdk.txt
+# Never install automatically from the client. No custom mirror or credential URL.
+tencentcloud-sdk-python-common==3.1.177 \
+    --hash=sha256:51f9fcf15372c9fa9adefeac9b5475dfd0277e7e35dfb54b7bdb42d457911586
+tencentcloud-sdk-python-lighthouse==3.1.177 \
+    --hash=sha256:445a1a22448878fc2e2f936bfc7c4316ba74e1a48b8e3b59abf30879cdbdcc6c
