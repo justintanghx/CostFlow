@@ -32,6 +32,14 @@ new abstraction. Use the owner's published names when available.
 | Failure/receipt | Fixed sanitized error codes; resource handles registered before cancellation can arrive; cleanup after partial initialization, provider failure, timeout and interruption. An external text receipt survives owned-root deletion and cannot report passed when either cleanup fails. |
 | Deadline | Expose an absolute work/cleanup deadline and a caller-controlled reserve covering both service and PG cleanup. Existing PG reserve30 seconds cannot cover retained native cleanup's possible five times15 seconds plus PG stop. Reserve at least120 seconds or establish tighter reviewed per-service stop bounds. |
 
+Return a durable sanitized start/readiness snapshot that can be journaled before
+schema initialization or providers: PID/start ticks, executable/data identity,
+sole loopback listener, positive SQL version150008/fresh database, and valid/
+wrong-password SCRAM results. Do not serialize private passwords or full DSNs.
+The combined error boundary must preserve fixed owner `Blocked` codes as well
+as native `RehearsalBlocked` codes; the retained native exception handler alone
+would collapse owner failures to an unhelpful generic execution error.
+
 The existing standalone `qualify()` is not the start API: it creates
 `supabase_auth_admin`, the `auth` schema and pgcrypto, populates auth tables, and
 stops PostgreSQL in its finally block. The native harness creates the same role,
@@ -116,3 +124,6 @@ No service, source build, artifact acquisition or CI execution occurred here.
 Implementation and frozen CI are blocked on the owner's published lifecycle API
 commit and exact receipt-preserving integration pins. This contract publication
 is ordinary development on a separate branch, not integration advancement.
+Independent read-only review confirmed the fixture/auth/capacity differences and
+the root-ownership/deadline constraints above. No runtime qualification is
+claimed from that review or the passing offline contracts.
