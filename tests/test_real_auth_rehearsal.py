@@ -71,7 +71,8 @@ def test_synthetic_identity_does_not_repr_password():
     assert left.password not in repr(left)
 
 
-async def exercise(failure=None, separate_clients=False):
+async def exercise(failure=None, separate_clients=False, *, invalid_token_contract="gateway_401",
+                   invalid_status=401, invalid_error_code=None):
     user = str(uuid4())
     identity = rehearsal.SyntheticIdentity()
     state = {'registered': False, 'revoked': False}
@@ -105,7 +106,7 @@ async def exercise(failure=None, separate_clients=False):
             return response(request, body={'user_id': user, 'access_token': secret})
         if path == '/auth/v1/user':
             if request.headers['Authorization'] == 'Bearer invalid':
-                return response(request, 401, {'private': secret})
+                return response(request, invalid_status, {'private': secret, 'error_code': invalid_error_code})
             return response(request, body={'id': 'wrong' if failure == 'token_identity' else user})
         if path == '/business/auth/me':
             code = ('actor_session_id_required' if 'X-CostFlow-Actor-Session-Id' not in request.headers
@@ -147,7 +148,8 @@ async def exercise(failure=None, separate_clients=False):
                 result = await rehearsal.protocol(client, anon_key='synthetic-anon',
                     service_key='synthetic-service', identity=identity, read_session=read_session,
                     business_client=business if separate_clients else None,
-                    admin_client=admin if separate_clients else None)
+                    admin_client=admin if separate_clients else None,
+                    invalid_token_contract=invalid_token_contract)
     assert secret not in json.dumps(result) and identity.password not in json.dumps(result)
     return result, paths
 
@@ -207,3 +209,22 @@ def test_native_business_admin_prefixes_are_stripped_for_separate_loopback_clien
     result, paths = asyncio.run(exercise(separate_clients=True))
     assert len(result['protocol_checks']) == 15 and result['real_auth_accepted'] is False
     assert '/business/auth/login' in paths and '/admin/sessions/heartbeat' in paths
+
+
+def test_native_gotrue_requires_exact_403_bad_jwt_contract():
+    result, _ = asyncio.run(exercise(invalid_token_contract="native_gotrue_403_bad_jwt",
+                                    invalid_status=403, invalid_error_code="bad_jwt"))
+    assert result["real_auth_accepted"] is False
+    assert "invalid_token" in result["protocol_checks"]
+
+
+@pytest.mark.parametrize("status,code", [(200,"bad_jwt"), (401,"bad_jwt"), (403,"unrelated")])
+def test_native_gotrue_rejects_wrong_status_or_error_code(status, code):
+    with pytest.raises(rehearsal.RehearsalBlocked, match="invalid_token:"):
+        asyncio.run(exercise(invalid_token_contract="native_gotrue_403_bad_jwt",
+                             invalid_status=status, invalid_error_code=code))
+
+
+def test_default_gateway_contract_still_rejects_403():
+    with pytest.raises(rehearsal.RehearsalBlocked, match="invalid_token:unexpected_status_403"):
+        asyncio.run(exercise(invalid_status=403, invalid_error_code="bad_jwt"))

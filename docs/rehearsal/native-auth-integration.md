@@ -73,3 +73,10 @@ this harness additionally records file and directory absence. Process/container/
 network removal and every loopback listener's closure are positively checked.
 Failures receive fixed sanitized stage/error codes and are preserved; never
 replace a failed receipt with later success or clean unowned resources.
+
+The first committed native run reached PostgREST heartbeat/readback and shipping
+login, then stopped because the retained gateway protocol expected malformed
+provider tokens to return401. Tagged GoTrue source and actual native execution
+return403 with `error_code=bad_jwt`. The native profile now requires exactly that
+status/code; the existing container/gateway protocol default remains401. The
+failed source-bound receipt and its complete cleanup readback remain preserved.

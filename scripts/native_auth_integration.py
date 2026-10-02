@@ -368,7 +368,8 @@ async def exercise(stack, auth_dir, rest_binary, receipt):
         stack.set_stage("shipping_real_auth_session_protocol")
         receipt["protocol"] = await retained.contract.protocol(gateway_client, anon_key=anon, service_key=service,
             identity=retained.contract.SyntheticIdentity(), read_session=read_session,
-            business_client=business, admin_client=admin)
+            business_client=business, admin_client=admin,
+            invalid_token_contract="native_gotrue_403_bad_jwt")
         with psycopg.connect(admin_dsn) as db:
             db.execute("set transaction read only")
             flags = db.execute("select rolname,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls from pg_roles where rolname in ('supabase_auth_admin','authenticator','costflow_business','service_role','anon','authenticated') order by rolname").fetchall()

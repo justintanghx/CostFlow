@@ -81,8 +81,9 @@ class SyntheticIdentity:
 async def protocol(client: httpx.AsyncClient, *, anon_key: str, service_key: str,
                    identity: SyntheticIdentity, read_session,
                    business_client: httpx.AsyncClient | None = None,
-                   admin_client: httpx.AsyncClient | None = None) -> dict:
-    """Exercise a qualified ephemeral stack, using Kong for GoTrue/PostgREST.
+                   admin_client: httpx.AsyncClient | None = None,
+                   invalid_token_contract: str = "gateway_401") -> dict:
+    """Exercise an ephemeral stack through its caller-qualified provider gateway.
 
     read_session(user_id, session_id) must independently read PostgreSQL and
     return {'user_id': UUID string, 'revoked': bool}, or None. Never seed a
@@ -90,6 +91,8 @@ async def protocol(client: httpx.AsyncClient, *, anon_key: str, service_key: str
     This component performs synthetic writes but does not own/provision/clean
     infrastructure. Callers must first qualify ownership, isolation and cleanup.
     """
+    if invalid_token_contract not in {"gateway_401", "native_gotrue_403_bad_jwt"}:
+        raise RehearsalBlocked("protocol:invalid_token_contract")
     for target in (client, business_client, admin_client):
         if target is None:
             continue
@@ -160,8 +163,11 @@ async def protocol(client: httpx.AsyncClient, *, anon_key: str, service_key: str
     verified = await request("provider_token_validation", "GET", "/auth/v1/user", headers=bearer)
     if verified.get("id") != user_id:
         raise RehearsalBlocked("provider_token_validation:identity_mismatch")
-    await request("invalid_token", "GET", "/auth/v1/user", expected=401,
+    invalid = await request("invalid_token", "GET", "/auth/v1/user",
+                  expected=403 if invalid_token_contract == "native_gotrue_403_bad_jwt" else 401,
                   headers={"apikey": anon_key, "Authorization": "Bearer invalid"})
+    if invalid_token_contract == "native_gotrue_403_bad_jwt" and invalid.get("error_code") != "bad_jwt":
+        raise RehearsalBlocked("invalid_token:unexpected_provider_error_code")
     await request("missing_session", "GET", "/business/auth/me", expected=401,
                   code="actor_session_id_required", headers=bearer)
     actor = {**bearer, "X-CostFlow-Actor-Session-Id": identity.session_id}
