@@ -44,9 +44,11 @@ denial (SQLSTATE 42501) is required. Only the fresh instance's generated admin
 connection inspects the ledger/ownership/ACL/RLS/policy/role state, read-only
 after initialization. No extra grants or security-setting changes are made.
 
-Two invented source rows follow HTTP inventory/import, idempotency/result,
-revision and source snapshot readback before the real worker starts. Any
-required bootstrap outputs also come from that worker. The five exact import job IDs must reach
+The shipping worker's existing bootstrap queue function first queues its normal
+cold-start jobs through the runtime role; it inserts no projection outputs.
+Two invented source rows then follow HTTP inventory/import, idempotency/result,
+revision and source snapshot readback before the real worker starts. All
+bootstrap outputs also come from that worker. The five exact import job IDs must reach
 persisted success with positive output revisions and no worker errors. The
 helper checks the published project revision through SQL and the cost-summary
 API, unchanged source snapshot after completion, and unchanged protected
@@ -61,6 +63,13 @@ the failed receipt/logs remain outside the checkout. The tiny functional lane
 now imports source rows first, so the real queued flow job can supply subsequent
 publication inputs. Empty-source cold-start qualification is not claimed, and
 no product behavior or output receipt was changed to bypass that failure.
+The subsequent source-first attempt completed four of the five import jobs but
+project publication failed with `flow projection revision is unavailable`:
+the empty fixture's contract-rollup revision was absent while active foundational
+jobs deferred bootstrap. Its real worker error and complete cleanup remain
+retained. The setup now queues the unchanged shipping bootstrap plan before
+import, allowing actual contract and flow jobs to establish the prerequisites.
+No synthetic success/output rows, new grants or product changes are introduced.
 
 Execution and independent review results are recorded here after the frozen
 combined candidate is checked. Prior failed/API-only attempts remain retained;

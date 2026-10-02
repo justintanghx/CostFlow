@@ -6,6 +6,7 @@ real auth/backup/provenance, external DSNs or production acceptance.
 """
 
 import argparse
+import asyncio
 import hashlib
 import json
 import os
@@ -81,6 +82,17 @@ def verify_import_jobs(jobs, expected_ids):
         ),
         "import_jobs_without_successful_persisted_output",
     )
+
+
+async def queue_existing_worker_bootstrap(dsn):
+    """Queue the shipping worker's cold-start plan; persist no projection output."""
+    from business_api.compute_projection_jobs import ensure_required_projection_bootstrap_jobs
+
+    async with await psycopg.AsyncConnection.connect(
+        dsn, row_factory=psycopg.rows.dict_row
+    ) as conn:
+        async with conn.cursor() as cursor:
+            return await ensure_required_projection_bootstrap_jobs(cursor)
 
 
 def execute(output):
@@ -343,6 +355,11 @@ def execute(output):
             report["database_identity"]
             == ("costflow_shadow", "costflow_business", "150008", False, False),
             "runtime_database_identity_mismatch",
+        )
+        stage = "existing_worker_bootstrap_queue"
+        report["bootstrap_queued_types"] = asyncio.run(queue_existing_worker_bootstrap(runtime_dsn))
+        report["bootstrap_queue_entry"] = (
+            "business_api.compute_projection_jobs.ensure_required_projection_bootstrap_jobs; runtime role; no output inserts"
         )
         stage = "api_start"
         listener = socket.socket()
