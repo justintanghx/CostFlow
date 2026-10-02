@@ -26,6 +26,17 @@ from typing import Any, TextIO
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.staging_restore_binding import (  # noqa: E402
+    StagingBindingError,
+    validate_verifier,
+)
+from scripts.staging_restore_binding import (  # noqa: E402
+    validate as validate_staging_binding,
+)
+
 DEFAULT_EVIDENCE_DIR = ROOT / "full_gate_out" / "local-dump-restore"
 CONTAINER_PREFIX = "costflow-restore-"
 FORBIDDEN_CONTAINER_NAME = "costflow-222-server-pg"
@@ -55,6 +66,7 @@ CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{64}$")
 METADATA_SQL = """
 select json_build_object(
   'server_version', current_setting('server_version'),
+  'server_version_num', current_setting('server_version_num')::integer,
   'database', current_database(),
   'role_count', (select count(*) from pg_roles),
   'schema_count', (select count(*) from information_schema.schemata),
@@ -1115,6 +1127,13 @@ def _execute(
         manifest["container"].update(
             {"readiness_attempts": attempts, "readiness": readiness}
         )
+        if "staging_binding" in manifest:
+            initial_metadata = _read_metadata(
+                runner=runner, container_id=container_id, database=ADMIN_DATABASE, timeout=timeout,
+            )
+            if (type(initial_metadata.get("server_version_num")) is not int
+                    or initial_metadata["server_version_num"] != 150008):
+                raise RestoreFailure("staging_postgres_version_mismatch")
         _verify_restore_role(
             runner=runner,
             container_id=container_id,
@@ -1195,6 +1214,11 @@ def _execute(
             database=database,
             timeout=timeout,
         )
+        if "staging_binding" in manifest and (
+            type(manifest["metadata"].get("server_version_num")) is not int
+            or manifest["metadata"]["server_version_num"] != 150008
+        ):
+            raise RestoreFailure("staging_postgres_version_mismatch")
         command = list(verify_command)
         if command and command[0] == "--":
             command = command[1:]
@@ -1288,6 +1312,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--dump", type=Path, required=True)
     parser.add_argument("--expected-sha256", required=True)
     parser.add_argument("--image", required=True)
+    parser.add_argument("--environment", choices=("development", "staging"), default="development")
+    parser.add_argument("--staging-manifest", type=Path)
     parser.add_argument("--database", default=DEFAULT_RESTORE_DATABASE)
     parser.add_argument("--expected-commit", required=True)
     parser.add_argument("--expected-tree", required=True)
@@ -1326,7 +1352,7 @@ def main(
     make_run_id = run_id_factory or _default_run_id
     make_secret = secret_factory or _default_secret
     wait = sleeper or time.sleep
-    environment = environ or os.environ
+    environment = os.environ if environ is None else environ
     run_id = make_run_id()
     fallback_manifest: dict[str, Any] = {
         "schema_version": 1,
@@ -1337,12 +1363,39 @@ def main(
         "cleanup": {"status": "not_needed", "returncode": None},
     }
     output = args.json_out or DEFAULT_EVIDENCE_DIR / f"local_dump_restore_{run_id}.json"
+    if args.environment == "staging":
+        resolved_output = output.resolve()
+        if args.json_out is None or resolved_output.is_relative_to(ROOT) or output.exists():
+            output_stream.write("staging_evidence_output_must_be_new_and_outside_repository\n")
+            return 2
     if not 1 <= args.timeout_seconds <= 3600:
         fallback_manifest["error_code"] = "timeout_invalid"
         _write_manifest(output, fallback_manifest)
         output_stream.write(f"{output}\n")
         return 2
     try:
+        staging = None
+        if args.environment == "staging":
+            if any(environment.get(name) for name in (
+                "DOCKER_HOST", "DOCKER_CONTEXT", "PGSERVICE", "PGSERVICEFILE",
+                "PGHOSTADDR", "PGOPTIONS",
+            )):
+                raise RestoreFailure("staging_alternate_routing_forbidden")
+            if args.staging_manifest is None or args.no_owner or args.no_acl:
+                raise RestoreFailure("staging_manifest_and_owner_acl_preservation_required")
+            staging = validate_staging_binding(
+                args.staging_manifest, dump_sha256=args.expected_sha256, image=args.image,
+                database=args.database, commit=args.expected_commit, tree=args.expected_tree,
+                source_archive_sha256=args.expected_source_archive_sha256,
+            )
+            validate_verifier(
+                args.verify_command, python=sys.executable, root=ROOT, database=args.database,
+                commit=args.expected_commit, tree=args.expected_tree,
+                archive=args.expected_source_archive_sha256,
+                output=args.application_restore_evidence_out,
+            )
+        elif args.staging_manifest is not None:
+            raise RestoreFailure("staging_manifest_requires_staging_environment")
         manifest, dump_path, application_restore_evidence_out = _validated_request(
             dump=args.dump,
             expected_sha256=args.expected_sha256,
@@ -1368,6 +1421,14 @@ def main(
             ),
             expected_active_source_count=args.expected_active_source_count,
         )
+        if staging is not None:
+            manifest["staging_binding"] = staging
+            manifest["environment"] = "staging"
+    except StagingBindingError as exc:
+        fallback_manifest["error_code"] = str(exc)
+        _write_manifest(output, fallback_manifest)
+        output_stream.write(f"{output}\n")
+        return 2
     except RestoreFailure as exc:
         fallback_manifest["error_code"] = exc.error_code
         _write_manifest(output, fallback_manifest)
@@ -1387,6 +1448,15 @@ def main(
         _write_manifest(output, manifest)
         output_stream.write(f"{output}\n")
         return 0
+    if args.environment == "staging":
+        original_runner = command_runner
+
+        def staging_runner(command: list[str], **kwargs: Any):
+            if command[0] == "docker":
+                command = ["docker", "--host", "unix:///var/run/docker.sock", *command[1:]]
+            return original_runner(command, **kwargs)
+
+        command_runner = staging_runner
     passed = _execute(
         manifest=manifest,
         manifest_path=output,

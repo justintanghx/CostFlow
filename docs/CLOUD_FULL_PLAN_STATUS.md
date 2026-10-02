@@ -1,5 +1,107 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
+## Isolated restore binding implementation — 2026-10-02
+
+The continuation starts from archival commit
+`ad9d11d8d3a44c725fe507d7f70c075fdd7a776a`, on a separate local
+`cloud/staging-restore-preflight-20261002` branch. The archive retains its code,
+note and exactly 62 approved validation records. Other historical/intermediate
+records, raw profiler/workload outputs and environment retention remain separate
+review items. No archival bytes or product files are changed.
+
+Concrete gap: the retained `phase9_local_dump_restore.py` verified dump hashes,
+immutable images, owned loopback containers and application/migration readback,
+but did not require backup-source provenance or a reviewed staging identity.
+Its new opt-in `--environment staging --staging-manifest <private-file>` binds
+those inputs before any Docker call. Default development behavior is retained.
+Production is not an accepted environment. This adds a guard to the existing
+restore path; it creates no new backup service or deployment stack.
+
+Copy [the staging template](staging_restore_manifest.template.json) outside the
+checkout beside the private provenance and approval records. All evidence paths
+in the manifest are relative to its directory; escaping paths and changed hashes
+are rejected. Fill exact source commit/tree/archive identities already required
+by the restore runner. Use a reviewed `repository@sha256:<digest>` for PostgreSQL
+15.8; no image is pulled, built or chosen automatically. The restored server's
+numeric version must equal 150008. The target ID must start `costflow-staging-`,
+the fresh database `costflow_staging_`, and reviewed source/target fingerprints
+must differ. Do not copy credentials, DSNs, dumps or real business data into Git.
+
+The `backup-provenance.json` record has exactly these keys:
+
+```json
+{
+  "schema": "costflow.backup_provenance.v1",
+  "complete": true,
+  "readback_verified": true,
+  "source_fingerprint_sha256": "<reviewed source fingerprint>",
+  "dump_sha256": "<actual hash of the existing backup export>",
+  "completed_at": "<timezone-aware completion timestamp>"
+}
+```
+
+It must describe a completed/readback-verified backup no older than 26 hours,
+bound to the exact dump bytes and source fingerprint. The separate approval
+record has exactly these keys:
+
+```json
+{
+  "schema": "costflow.staging_restore_approval.v1",
+  "environment": "staging",
+  "target": "<copy the manifest target object here>",
+  "source": "<copy the manifest source object here>",
+  "image": "<copy the exact immutable image reference>",
+  "postgres_version": "15.8",
+  "backup_provenance_sha256": "<actual provenance record hash>",
+  "max_incremental_usd": 0,
+  "existing_resources_only": true,
+  "preserve_owner": true,
+  "preserve_acl": true
+}
+```
+
+Operator assertions are bound by their bytes, not independently authenticated;
+the result explicitly records `external_assertions_verified=false`. Review live
+provider/DB identities and authorization before execution. A plan receipt never
+qualifies a backup, approves actions or proves an external record true.
+
+Use the existing restore invocation with the new flags, an explicit new
+`--json-out` outside the repository, and the retained application-restore gate
+as `--verify-command`. That command must start with the same Python executable
+and this checkout's `scripts/phase9_application_restore_gate.py`, include
+`--apply`, and bind the exact database/source identities and all existing gate
+input/output flags. Its `--json-out` must equal
+`--application-restore-evidence-out`. No arbitrary verifier, duplicate flags,
+owner/ACL weakening or alternate Docker/libpq routing is allowed. Plan mode is
+the default and calls no external process. Actual apply uses only the local
+`unix:///var/run/docker.sock`, a new uniquely owned container and the existing
+identity-verified cleanup. It still destroys that disposable restore container
+after verification; this is not persistent staging deployment.
+
+Local validation: 45 focused restore-runner contracts passed, including the new
+staging cases and retained development behavior; touched-source Ruff and syntax
+checks passed with existing Python 3.13.7 dependencies. Processes are mocked in
+these contracts; version rejection is checked before any dump restore.
+Only local mocked tooling contracts/static checks have been run. No Docker, DB,
+registry, deployment, CI, signing or production operation is covered. Existing
+legacy restore constraints (2.2.2 source binding and 30,685 active sources) remain;
+this guard does not qualify a 2.4.6/current-candidate restore. The production API
+Dockerfile still has a floating Python base/unlocked dependency installation;
+do not reuse it as a reproducible staging image. The synthetic performance
+Compose entry requires its workload-owned fixture bootstrap and is not a
+persistent staging stack. Neither was silently repurposed.
+
+Next bounded operational authorization, if those exact prerequisites are
+available: read-only inspection of an already approved isolated local Docker
+runtime and its existing pinned PG15.8 image, plus private existing backup and
+target/approval records. No new resource or network/security change is needed
+by this tooling. A real restore additionally requires separately reviewed
+application fixtures and explicit execution authority; missing resources or
+records keep that step blocked. Current-candidate restore compatibility and
+persistent TLS/API staging remain unimplemented and need their own repository
+work before any operational acceptance. Incremental monetary-spend limit stays
+USD 0; no host purchase or CI consumption is a prerequisite to local preparation.
+
 **Cost limit: USD 0 additional charges.** Reuse already paid resources or
 verified included allowances only. No new VM, paid staging, certificate service,
 CI overage, storage overage or production experiment is authorized. Cloud CI

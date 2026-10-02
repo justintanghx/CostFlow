@@ -5,9 +5,12 @@ import json
 import shlex
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from io import StringIO
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -170,6 +173,195 @@ def _main_args(dump_path: Path, dump_sha256: str, json_out: Path) -> list[str]:
         "--json-out",
         str(json_out),
     ]
+
+
+def _staging_request(tmp_path: Path):
+    dump, digest = _dump(tmp_path)
+    target = {"id": "costflow-staging-unit0001", "database": "costflow_staging_unit0001",
+              "fingerprint_sha256": "1" * 64, "source_fingerprint_sha256": "2" * 64}
+    source = {"commit": COMMIT, "tree": TREE, "archive_sha256": SOURCE_ARCHIVE_SHA256}
+    backup = {"schema": "costflow.backup_provenance.v1", "complete": True,
+              "readback_verified": True, "source_fingerprint_sha256": "2" * 64,
+              "dump_sha256": digest, "completed_at": datetime.now(UTC).isoformat()}
+
+    def record(name, content):
+        path = tmp_path / name
+        path.write_text(json.dumps(content))
+        return {"path": name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+    backup_ref = record("backup.json", backup)
+    approval = {"schema": "costflow.staging_restore_approval.v1", "environment": "staging",
+                "target": target, "source": source, "image": IMAGE, "postgres_version": "15.8",
+                "backup_provenance_sha256": backup_ref["sha256"], "max_incremental_usd": 0,
+                "existing_resources_only": True, "preserve_owner": True, "preserve_acl": True}
+    payload = {"schema": "costflow.staging_restore_binding.v1", "environment": "staging",
+               "source": source, "target": target, "image": IMAGE, "postgres_version": "15.8",
+               "backup_provenance": backup_ref, "approval": record("approval.json", approval)}
+    path = tmp_path / "staging.json"
+    path.write_text(json.dumps(payload))
+    application_out = tmp_path / "application.json"
+    command = [sys.executable, str(ROOT / "scripts/phase9_application_restore_gate.py"), "--apply",
+               "--expected-database", target["database"], "--expected-commit", COMMIT,
+               "--expected-tree", TREE, "--expected-source-archive-sha256", SOURCE_ARCHIVE_SHA256,
+               "--expected-manifest", str(tmp_path / "expected.json"),
+               "--business-scenario", str(tmp_path / "scenario.json"),
+               "--business-gate", str(tmp_path / "gate.json"),
+               "--business-evidence-out", str(tmp_path / "business.json"),
+               "--migration-evidence-out", str(tmp_path / "migration.json"),
+               "--json-out", str(application_out)]
+    args = _main_args(dump, digest, tmp_path / "restore.json") + [
+        "--environment", "staging", "--database", target["database"],
+        "--staging-manifest", str(path), "--application-restore-evidence-out", str(application_out),
+        "--verify-command", *command,
+    ]
+    return args, path, payload
+
+
+def _no_external_calls(*_args, **_kwargs):
+    raise AssertionError("binding failures and plan mode must not invoke Docker or gates")
+
+
+def test_staging_plan_binds_relative_backup_and_approval_without_execution(tmp_path):
+    args, _, _ = _staging_request(tmp_path)
+    assert mod.main(args, runner=_no_external_calls, stdout=StringIO(), environ={}) == 0
+    result = json.loads((tmp_path / "restore.json").read_text())
+    assert result["status"] == "planned"
+    assert result["staging_binding"]["external_assertions_verified"] is False
+    assert result["staging_binding"]["postgres_version"] == "15.8"
+
+
+@pytest.mark.parametrize("change,code", [
+    ("production", "environment"), ("same_target", "distinct_target"),
+    ("production_database", "database"), ("backup_tamper", "backup_provenance_sha256"),
+    ("approval_tamper", "approval_sha256"), ("path_escape", "backup_provenance"),
+    ("floating_image", "image"), ("missing_identity", "source_identity"),
+    ("secret_field", "manifest_shape"), ("stale_backup", "backup_stale"),
+])
+def test_staging_binding_rejections_precede_external_calls(tmp_path, change, code):
+    args, path, data = _staging_request(tmp_path)
+    if change == "production":
+        data["environment"] = "production"
+    elif change == "same_target":
+        data["target"]["fingerprint_sha256"] = "2" * 64
+    elif change == "production_database":
+        data["target"]["database"] = "business"
+    elif change == "backup_tamper":
+        (tmp_path / "backup.json").write_text("tampered")
+    elif change == "approval_tamper":
+        (tmp_path / "approval.json").write_text("tampered")
+    elif change == "path_escape":
+        data["backup_provenance"]["path"] = "../backup.json"
+    elif change == "floating_image":
+        data["image"] = "postgres:15.8"
+    elif change == "missing_identity":
+        data["source"]["commit"] = ""
+    elif change == "secret_field":
+        data["password"] = "SENTINEL_DO_NOT_LOG"
+    elif change == "stale_backup":
+        backup_path = tmp_path / "backup.json"
+        backup = json.loads(backup_path.read_text())
+        backup["completed_at"] = (datetime.now(UTC) - timedelta(hours=27)).isoformat()
+        backup_path.write_text(json.dumps(backup))
+        data["backup_provenance"]["sha256"] = hashlib.sha256(backup_path.read_bytes()).hexdigest()
+    path.write_text(json.dumps(data))
+    assert mod.main(args, runner=_no_external_calls, stdout=StringIO(), environ={}) == 2
+    output = (tmp_path / "restore.json").read_text()
+    assert json.loads(output)["error_code"] == "staging_" + code
+    assert "SENTINEL_DO_NOT_LOG" not in output
+
+
+@pytest.mark.parametrize("option", ["--no-owner", "--no-acl"])
+def test_staging_cannot_weaken_owner_acl_preservation(tmp_path, option):
+    args, _, _ = _staging_request(tmp_path)
+    args.insert(0, option)
+    assert mod.main(args, runner=_no_external_calls, stdout=StringIO(), environ={}) == 2
+
+
+@pytest.mark.parametrize("name", ["DOCKER_HOST", "DOCKER_CONTEXT", "PGSERVICE", "PGHOSTADDR", "PGOPTIONS"])
+def test_staging_rejects_inherited_alternate_routing(tmp_path, name):
+    args, _, _ = _staging_request(tmp_path)
+    assert mod.main(args, runner=_no_external_calls, stdout=StringIO(),
+                    environ={name: "SENTINEL_DO_NOT_LOG"}) == 2
+    assert json.loads((tmp_path / "restore.json").read_text())["error_code"] == "staging_alternate_routing_forbidden"
+
+
+def test_staging_rejects_arbitrary_verifier_and_existing_evidence(tmp_path):
+    args, _, _ = _staging_request(tmp_path)
+    args[args.index("--verify-command") + 2] = "unreviewed.py"
+    assert mod.main(args, runner=_no_external_calls, stdout=StringIO(), environ={}) == 2
+    original = (tmp_path / "restore.json").read_bytes()
+    assert mod.main(args, runner=_no_external_calls, stdout=StringIO(), environ={}) == 2
+    assert (tmp_path / "restore.json").read_bytes() == original
+
+
+def test_staging_wrong_postgres_version_fails_and_cleans_owned_container(tmp_path):
+    args, _, _ = _staging_request(tmp_path)
+    args.insert(0, "--apply")
+    digest = hashlib.sha256((tmp_path / "production.dump").read_bytes()).hexdigest()
+    fake = SuccessfulDocker(dump_sha256=digest, metadata={"server_version": "16.0"})
+
+    def runner(command, **kwargs):
+        assert command[:3] == ["docker", "--host", "unix:///var/run/docker.sock"]
+        return fake(["docker", *command[3:]], **kwargs)
+
+    assert mod.main(args, runner=runner, run_id_factory=lambda: RUN_ID,
+                    sleeper=lambda _: None, stdout=StringIO(), environ={}) != 0
+    result = json.loads((tmp_path / "restore.json").read_text())
+    assert result["error_code"] == "staging_postgres_version_mismatch"
+    assert result["cleanup"]["status"] == "passed"
+    assert not any("pg_restore" in command for command, _ in fake.calls)
+
+
+def test_staging_mocked_apply_retains_gate_and_owner_cleanup(tmp_path):
+    args, _, _ = _staging_request(tmp_path)
+    args.insert(0, "--apply")
+    digest = hashlib.sha256((tmp_path / "production.dump").read_bytes()).hexdigest()
+    fake = SuccessfulDocker(dump_sha256=digest, metadata={
+        "server_version": "15.8 (Debian packaging)", "server_version_num": 150008,
+    })
+
+    def runner(command, **kwargs):
+        if command[0] == "docker":
+            assert command[:3] == ["docker", "--host", "unix:///var/run/docker.sock"]
+            return fake(["docker", *command[3:]], **kwargs)
+        assert command[1] == str(ROOT / "scripts/phase9_application_restore_gate.py")
+        assert kwargs["env"]["PGDATABASE"] == "costflow_staging_unit0001"
+        (tmp_path / "application.json").write_text(APPLICATION_RESTORE_OUTPUT)
+        return _completed(command, APPLICATION_RESTORE_OUTPUT)
+
+    assert mod.main(args, runner=runner, run_id_factory=lambda: RUN_ID,
+                    sleeper=lambda _: None, stdout=StringIO(), environ={}) == 0
+    result = json.loads((tmp_path / "restore.json").read_text())
+    assert result["verification"]["status"] == "passed"
+    assert result["cleanup"]["status"] == "passed"
+    assert result["restore"]["preserve_owner"] is True
+    assert result["restore"]["preserve_acl"] is True
+
+
+@pytest.mark.parametrize("flag,value", [
+    ("--expected-database", "production"), ("--expected-commit", "0" * 40),
+    ("--expected-tree", "0" * 40), ("--expected-source-archive-sha256", "0" * 64),
+    ("--json-out", "other.json"),
+])
+def test_staging_rejects_child_gate_identity_drift(tmp_path, flag, value):
+    args, _, _ = _staging_request(tmp_path)
+    start = args.index("--verify-command")
+    args[args.index(flag, start) + 1] = value
+    assert mod.main(args, runner=_no_external_calls, stdout=StringIO(), environ={}) == 2
+
+
+def test_staging_missing_provenance_and_symlink_cannot_execute(tmp_path):
+    args, path, _ = _staging_request(tmp_path)
+    backup = tmp_path / "backup.json"
+    outside = tmp_path.parent / (tmp_path.name + "-private.json")
+    outside.write_bytes(backup.read_bytes())
+    backup.unlink()
+    backup.symlink_to(outside)
+    assert mod.main(args, runner=_no_external_calls, stdout=StringIO(), environ={}) == 2
+    assert json.loads((tmp_path / "restore.json").read_text())["error_code"] == "staging_backup_provenance"
+    args[args.index("--json-out") + 1] = str(tmp_path / "missing.json")
+    args[args.index("--staging-manifest") + 1] = str(path.parent / "not-present.json")
+    assert mod.main(args, runner=_no_external_calls, stdout=StringIO(), environ={}) == 2
 
 
 def test_plan_validates_dump_hash_without_invoking_docker(tmp_path: Path) -> None:

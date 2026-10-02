@@ -1,0 +1,15 @@
+{
+  "schema": "costflow.staging_restore_binding.v1",
+  "environment": "staging",
+  "source": {"commit": "", "tree": "", "archive_sha256": ""},
+  "target": {
+    "id": "costflow-staging-REPLACE_WITH_REVIEWED_ID",
+    "database": "costflow_staging_REPLACE_WITH_REVIEWED_ID",
+    "fingerprint_sha256": "",
+    "source_fingerprint_sha256": ""
+  },
+  "image": "REVIEWED_REPOSITORY@sha256:REPLACE_WITH_REVIEWED_DIGEST",
+  "postgres_version": "15.8",
+  "backup_provenance": {"path": "backup-provenance.json", "sha256": ""},
+  "approval": {"path": "staging-restore-approval.json", "sha256": ""}
+}
