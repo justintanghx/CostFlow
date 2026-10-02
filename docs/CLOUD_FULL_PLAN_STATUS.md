@@ -50,15 +50,45 @@ ownership before removal; daemon failures cannot count as verified absence.
 Evidence is written only to a new directory outside the checkout, and existing
 outputs are refused. Source/preflight/runtime/cleanup failures remain red.
 
-Focused contracts pass **110 tests**, with Ruff, dry-run and diff
-checks passing. The pre-freeze read-only review identified termination handling,
-wrong-cwd seeding and JSON redaction defects; all three now have repairs and
-focused failure contracts. A clean shallow checkout reproduction and final read-only
-review are pending for this new supported entry. This section supersedes the
-older runtime-availability inventory below; those records describe their own
-earlier checkpoint. No formal application restore, production backup recovery,
-historical 013–085 rollback, Windows, performance, CI or release acceptance is
-claimed by this small synthetic SQL rehearsal.
+Focused contracts pass **110 tests**, with Ruff, dry-run and diff checks passing.
+The pre-freeze read-only review identified termination handling, wrong-cwd
+seeding and JSON redaction defects; all three have repairs and focused failure
+contracts. The reviewer rechecked frozen commit
+`9a2a54da7f0d67a59134920262f26fc7bc99d53a` (tree
+`a3bc037de67aceb8d0fecfc2666446c05297d68f`), confirmed all three resolved and
+found no remaining blocking findings. The reviewer ran no tests or Docker.
+
+One clean local **depth-one, no-tags checkout** of that exact commit reproduced
+the supported entry successfully: exit 0 on actual PostgreSQL 150008, both
+non-noop apply lists exactly `["086"]`, savepoint rollback/reapply and outer
+rollback verified. The historical fixture-source commit was absent from this
+clone. `PYTHONPATH` was unset for the run; the checkout and all source inputs
+were clean. Existing Python/dependencies and the cached image were reused;
+there was no setup, dependency install, image pull or hidden history lookup.
+
+Independent before/after snapshots matched exactly across all119 table
+identities and12 tiny synthetic business rows, the74-entry 013–086 ledger
+including original timestamps,116 policies,835 permission probes, roles,
+synthetic account/MFA identities and table/schema/function/database ownership
+and ACL facts. All five negative-control groups passed, including the four
+invalid digest values. The owned container and tmpfs data were removed, and a
+separate successful Docker listing verified absence. All62 archival record
+lengths/hashes still match the immutable index. Original orchestration failures
+remain retained rather than replaced by this success.
+
+Evidence remains outside the checkout in the existing integration evidence
+directory: `reproducible-synthetic086-clean-checkout.json`,
+`reproducible-synthetic086-clean-smoke-9a2a54da/` (result, actual child receipt,
+before/after and negative-control records),
+`reproducible-synthetic086-reviewed-focused.xml`, and
+`reproducible-synthetic086-result.json`. The final handoff update changes only
+documentation after the reviewed/tested source commit; it requires no repeated
+real smoke. No remote push was made, and incremental monetary spending was zero.
+
+This section supersedes the older runtime-availability inventory below; those
+records describe their own earlier checkpoint. No formal application restore,
+production backup recovery, historical 013–085 rollback, Windows, performance,
+CI or release acceptance is claimed by this small synthetic SQL rehearsal.
 
 ## Local integration of restore and Windows signer guards — 2026-10-02
 
