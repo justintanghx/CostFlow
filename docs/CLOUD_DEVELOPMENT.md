@@ -173,6 +173,62 @@ compression-level 0、上传计划≤2MiB、保留1天。成功收据要求真�
 失败/缺失证据不升级为成功。未来实际run还须读取artifact大小/到期时间，局部ZIP测试不是上传实测。
 该入口只准备unsigned冻结包门禁，不证明签名、安装/升级、交互GUI或完整发布资格。
 
+### One frozen signed Windows client acceptance — 2026-10-02 (disabled)
+
+The later user preference is one final frozen source/artifact set followed by a
+combined suitable test. Do not activate the earlier unsigned branch as a separate
+trial. `cloud-windows-acceptance.yml` prepares one standard `windows-2025` job,
+45 minutes, creation push/attempt 1, with a literal **false** job condition that
+prevents runner allocation. Its separate activation branch is
+`cloud/windows-unified-activation-20261002`; task/integration publication never
+matches. The integration writer owns final pins and enabling; this preparation
+does not dispatch CI or change main. Reverify existing $0 hard-stop budget,
+remaining included minutes and shared-storage headroom immediately before execution.
+
+`scripts/cloud_windows_acceptance.example.json` is deliberately `ready=false`.
+Freeze one source commit/tree and eight exact local files: known 2.4.5 Velopack
+Setup/full package/updater, candidate 2.4.6 Setup/full package/feed, signed-build
+provenance and source archive. The source/archive/signed product bytes must agree;
+historical 2.4.6 release hashes do not bind a newer candidate. Specify existing
+authorized Actions input artifact ID/run and manifest hash only after readback;
+this lane does not fetch release URLs, sign/build again or create asset storage.
+Dry validation verifies immutable inputs and actual clean source before setup.
+Native Authenticode must be Valid with the exact existing CostFlow signer;
+the hash-bound Velopack updater must also have a Valid native signature. No
+certificate import, new key, private-key export or trust fallback is implemented.
+If the retained self-signed chain is untrusted on the stock runner, acceptance
+stays blocked; any proposed isolated public-certificate import needs its own
+exact certificate/store/scope approval and reviewed implementation first.
+
+In that same fresh VM the sequence checks signatures/integrity, the frozen
+portable executable's native self-test, known baseline installation, actual
+signed installed login UIA, shipping Update Now against a loopback full-only
+feed, observed updater child/restart ancestry, exact installed candidate bytes,
+second launch and old-version reinstall into a second fresh root. EXE/Velopack
+commands are used; Full Setup/Inno/MSI are outside this lane. Synthetic remembered
+username must remain visible through UIA ValuePattern, selected real settings
+must survive, and the structured encrypted read cache must decrypt under the
+same Windows account. No authentication or production feed/API is invoked.
+Actual native selectors remain a freeze input; unavailable/ambiguous/hidden
+controls fail. Process creation alone is not UI proof. Close native owned windows
+and verify cleanup; leftovers or source drift prevent a passing receipt.
+
+The prepared lane covers the stated automated signed-client checks; none has
+been qualified by a Windows run yet. Release and cloud-business qualification
+remain separate. Old-version reinstall is **not true
+in-place rollback**; supported downgrade/checkpoint compatibility is still
+unverified. Windows Server/admin/UAC-off cannot establish ordinary Windows 11
+or consumer UAC/manual-wizard acceptance. Authenticated BUSINESS/GUI and the
+retained full release Gate remain separate. One sanitized receipt is capped at
+1MiB raw, uncompressed upload planned below 2MiB, retained one day; no package,
+exe, screenshots, raw UI tree, credentials or native logs upload. Read back actual
+artifact size/expiry after the eventual run; offline fixtures are preparation only.
+
+Microsoft documents hosted UIA smoke tests and the pinned CLI's command/JSON
+contract: [hosted testing](https://learn.microsoft.com/en-us/windows/apps/develop/ai-assisted/testing),
+[v0.7.0 UIA](https://github.com/microsoft/winappCli/blob/v0.7.0/docs/ui-automation.md),
+[setup action](https://github.com/microsoft/setup-WinAppCli).
+
 Windows测试包命令（干净已提交云端checkout）：
 
 ```powershell
