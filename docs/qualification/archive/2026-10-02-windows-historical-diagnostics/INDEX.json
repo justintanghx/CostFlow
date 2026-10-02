@@ -41,6 +41,13 @@
       "receipt_present": true,
       "actual_source": "50d4d5ffa1430199077f34c8efa2eda6ba92ffb8",
       "scope": "55provenancechecks complete; realnativeDPAPIseed/readsuccess distinctprocess/matchinghash/settings/integrity/1exactlauncherhop; subsequent preinstall preparation RuntimeError mislabeledDPAPIstep; Setup/UIunreached; nativefalse0x800b010a;allqualificationfalse"
+    },
+    {
+      "id": 37075156076,
+      "conclusion": "failure",
+      "receipt_present": true,
+      "actual_source": "3f42af32047dfbf724c103d889d7ff67a3505921",
+      "scope": "192sjob;55provenancechecks/CMScomplete;nativeallfalse0x800b010a;DPAPIseed/readpassed;session2/WinSta0/Defaultreadbacks+10baselinevisiblewindows;desktop_preparation.guard.security failedsmartscreen_count1;loopback/Setup/UIunreached;allqualificationfalse"
     }
   ],
   "records": [
@@ -276,9 +283,39 @@
       "bytes": 1067,
       "sha256": "d150acf9120ee5e460a3c72152642d5a57db071ee1df4290394e465b86c0cd21",
       "source_name": "phase-repair-independent-review.json"
+    },
+    {
+      "path": "run-37075156076/receipt.json",
+      "bytes": 11617,
+      "sha256": "1a1efab5890cd518885d8fb7ae985b2068059c2eb64ed5986f02eeadcf5cbfb8",
+      "source_name": "historical-phase-repair-windows-receipt.json"
+    },
+    {
+      "path": "run-37075156076/artifact.zip",
+      "bytes": 11755,
+      "sha256": "842a8b4e66d8e3b1e303909d9507c236d24606f74393aa143e922975a8d234e9",
+      "source_name": "historical-phase-repair-windows-artifact.zip"
+    },
+    {
+      "path": "run-37075156076/terminal.json",
+      "bytes": 23897,
+      "sha256": "573685663844f5df93f9f5745ab78fbca7cd51a37df238cc7cdd18d26bbffabd",
+      "source_name": "historical-phase-repair-terminal-evidence.json"
+    },
+    {
+      "path": "run-37075156076/execution.json",
+      "bytes": 4564,
+      "sha256": "14e815bc7f45e0a4f2590707bfd68f574ca2a6ee22d5d1b41672ef19344bf1f0",
+      "source_name": "historical-phase-repair-activation-execution.json"
+    },
+    {
+      "path": "run-37075156076/phases.log",
+      "bytes": 13486,
+      "sha256": "25a587532146ea17d7e1df38408381107bc4cc205de867553bc29804f43fb7ca",
+      "source_name": "historical-phase-repair-native-phases.log"
     }
   ],
-  "source_identity_policy": "Each actual run retains its exact source/fixture identity. Historical repair test hashes and all prior records remain unchanged. Archive-only commit97f2b930 changed no runtime/tests. Phase source3f42af32047dfbf724c103d889d7ff67a3505921 contains the reviewed runtime/test repair bound by phase_repair.source_files_sha256; its focused358 tests are synthetic Linux checks. Runs37065769567/37067389782 used b1d9106b; actual run37070575295 used50d4d5ff and proved native DPAPI seed/read before an unknown preinstall failure. This evidence-only publication changes ledger wording, not frozen runtime/tests. Never attribute prior actual runs to phase source or evidence commits.",
+  "source_identity_policy": "Each actual run retains its exact source/fixture identity. Historical repair test hashes and all prior records remain unchanged. Archive-only commit97f2b930 changed no runtime/tests. Phase source3f42af32047dfbf724c103d889d7ff67a3505921 contains the reviewed runtime/test repair bound by phase_repair.source_files_sha256; its focused358 tests are synthetic Linux checks. Runs37065769567/37067389782 used b1d9106b; actual run37070575295 used50d4d5ff and proved native DPAPI seed/read before an unknown preinstall failure. This evidence-only publication changes ledger wording, not frozen runtime/tests. Never attribute prior actual runs to phase source or evidence commits. Actual later run37075156076 used frozen phase source3f42af32/fixturec15178e8/activation2dd22d2c; this actual-run archive publication changes no runtime/tests and is not that execution source.",
   "tested_code_sha256": {
     "scripts/cloud_windows_historical_diagnostic.py": "178b8694a740911c9156e9e78244167faa7f5eaa1406606b89648536c6c36e8d",
     "scripts/cloud_windows_signature.py": "976e89b20cbff5a97baddf1a361113b7b077857e1d487d311d200a155b2f6fd1"
@@ -306,7 +343,7 @@
     "skipped": 0
   },
   "padding_repair_windows_executed": true,
-  "qualification_policy": "Prior preparation-only probe repair had no native receipt at preparation time. Subsequent actual run37070575295 on50d4d5ff proved native DPAPI seed/read, then failed preinstall preparation before Setup/UI. Phase repair3f42af32 remains unexecuted on Windows. Historical trust native results remain false0x800b010a and trust acceptance not evaluated; no current release, business, upgrade, baselineSetup2.4.5 or rollback qualification is added by synthetic checks or archival.",
+  "qualification_policy": "Actual run37070575295 on50d4d5ff proved native DPAPI seed/read then failed preinstall preparation with an unknown cause. Actual run37075156076 on3f42af32 again proved native DPAPI seed/read and precisely failed guard.security because one smartscreen.exe process was observed; process presence does not prove a visible prompt. Both runs stopped before Setup/UI. Historical trust assessments remain false0x800b010a and trust acceptance not evaluated; no current release, business, upgrade, baselineSetup2.4.5 or rollback qualification is added.",
   "new_source_windows_execution_scope": "Frozen probe repair50d4d5ff actually executed inrun37070575295. Both nativeDPAPI synthetic cold processes passed and55provenancechecks complete. Fullrunfailed duringpostprobe/preinstall preparation withunclassifiedRuntimeError/staleDPAPIlabel. Setup/UIunreached; currentreleaseunqualified.",
   "padding_repair_native_os_trust_qualified": false,
   "padding_repair_actual_CMS_verified": true,
@@ -332,9 +369,13 @@
       "tests/test_cloud_windows_phase_diagnostics.py": "6f0720915d8882bd0cdf8aeed7bbc8054b14292b1492d7172b34ffbf3bb12640"
     },
     "synthetic_focused_passed": 358,
-    "new_windows_execution": false,
+    "new_windows_execution": true,
     "qualification_added": false,
     "independent_review": "preparation clear; no extra CI authorized",
-    "frozen_preparation_review": "Independent readonly review verified source3f42/fixturec151/localcandidate2dd, exact guard+8pins and retained18/12/2/WinAppv0.7/1day; freshclone+validator+4hashes passed. Local activation remains unpublished and unauthorized."
+    "frozen_preparation_review": "Independent readonly review verified source3f42/fixturec151/localcandidate2dd, exact guard+8pins and retained18/12/2/WinAppv0.7/1day; freshclone+validator+4hashes passed. Local activation remains unpublished and unauthorized.",
+    "actual_run": 37075156076,
+    "actual_DPAPI_seed_read_passed": true,
+    "actual_failure": "desktop_preparation.guard.security:smartscreen_count1",
+    "security_gate_unchanged": true
   }
 }
