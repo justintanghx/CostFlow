@@ -190,15 +190,53 @@ Freeze one source commit/tree and eight exact local files: known 2.4.5 Velopack
 Setup/full package/updater, candidate 2.4.6 Setup/full package/feed, signed-build
 provenance and source archive. The source/archive/signed product bytes must agree;
 historical 2.4.6 release hashes do not bind a newer candidate. Specify existing
-authorized Actions input artifact ID/run and manifest hash only after readback;
-this lane does not fetch release URLs, sign/build again or create asset storage.
+authorized Actions input artifact ID/run and manifest hash only after readback.
+The same disabled workflow can now acquire exact existing GitHub release assets
+with its ephemeral same-repository `GITHUB_TOKEN` and `contents: read`.
+Pin `acquisition.json` by SHA-256 and choose `setup-245` or `staged-244-245`;
+`cloud_release_assets.example.json` is blocked until the final source is pinned.
+The adapter checks retained asset IDs, release/source/publication state, sizes
+and SHA-256 before any executable use. A single HTTPS redirect to the scoped
+GitHub release-asset origin receives no token. No retries, persistent credential,
+COS proxy bypass, signing, asset upload or new storage are introduced. Transfer
+is capped at 1GiB, a ten-minute network deadline and a thirty-second wall limit
+on each HTTP operation; filesystem/source checks remain under the job's
+forty-five-minute bound. A fresh
+flat input assembly is separately capped at 1GiB/256MiB per file and rejects
+duplicate files between downloaded assets and the existing input artifact.
 Dry validation verifies immutable inputs and actual clean source before setup.
 Native Authenticode must be Valid with the exact existing CostFlow signer;
 the hash-bound Velopack updater must also have a Valid native signature. No
 certificate import, new key, private-key export or trust fallback is implemented.
 If the retained self-signed chain is untrusted on the stock runner, acceptance
-stays blocked; any proposed isolated public-certificate import needs its own
-exact certificate/store/scope approval and reviewed implementation first.
+stays blocked. `cloud_windows_signature.py` reports cache-only WinVerifyTrust
+separately from process-local CMS signature, pinned publisher, self-signature
+and custom X509 chain checks. Those checks use memory only and do not import a
+certificate. CMS/chain verification alone does not bind the PE image digest:
+that diagnostic explicitly reports `pe_image_binding=unsupported-not-verified`
+and `qualified=false`, without replacing native Authenticode, online revocation
+or timestamp policy. No custom result upgrades system trust or permits an app
+to run when the existing native gate rejects it.
+
+The separate `cloud_windows_staged.example.json` preserves the original 2.4.5
+Setup gate. Its explicit `staged-244-245` profile starts from the published,
+hash-bound signed 2.4.4 Setup/full package, uses the exact real 2.4.5 delta,
+then tests the separately frozen current candidate. The first hop requires
+the exact retained historical 2.4.5 feed hash and its valid all-member content
+digest; metadata availability or a successful patch is not lineage proof.
+The verified native updater reconstructs a task-local ZIP; every member is
+checked against the anchored content digest before the target executable's
+identity/signature and any installer/application invocation. Recompression
+does not recover original full ZIP SHA or the original signed 2.4.5 Setup.
+Both hops must use the shipping GUI download/apply/restart path, preserve the
+synthetic settings/DPAPI envelope and observe exact installed version/image,
+native UIA, updater ancestry and second launch. The first local feed exposes
+only its bound delta binary; an unbound full fallback fails. Recovery is a
+fresh-root 2.4.4 reinstall in this profile. It does not qualify the missing
+2.4.5 fresh-Setup path, true rollback, authenticated BUSINESS or full Gate.
+Missing retained feed/content identity, bound updater, native trust, or a
+signed-current-source candidate keeps execution blocked; historical 2.4.6
+assets from source `095e488d...` cannot qualify current integration source.
 
 In that same fresh VM the sequence checks signatures/integrity, the frozen
 portable executable's native self-test, known baseline installation, actual
