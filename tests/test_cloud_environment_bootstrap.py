@@ -133,7 +133,6 @@ def test_incompatible_existing_venv_never_installed_over(tmp_path, monkeypatch, 
         active_locked_requirements=113,
         lock_mismatches=0,
         optional_tencent_sdk_in_application_venv=False,
-        **{},
     )
     result.update(changes)
     calls = []
@@ -214,3 +213,36 @@ def test_review_settings_bind_exact_standalone_script_and_source():
     )
     assert settings["publication_status"] == "owner_review_only_not_installed"
     assert settings["optional_sdk"]["install_in_application_venv"] is False
+
+
+def test_managed_empty_marker_allowed_but_repository_worktree_markers_refused(tmp_path):
+    marker = tmp_path / ".git"
+    marker.mkdir()
+    assert tool.repository_marker(marker) is False
+    (marker / "HEAD").write_text("ref: refs/heads/main\n")
+    assert tool.repository_marker(marker) is True
+    worktree_marker = tmp_path / "worktree.git"
+    worktree_marker.write_text("gitdir: /synthetic/metadata\n")
+    assert tool.repository_marker(worktree_marker) is True
+    linked_marker = tmp_path / "linked.git"
+    linked_marker.symlink_to(marker)
+    assert tool.repository_marker(linked_marker) is True
+
+
+def test_missing_lock_reports_actual_stage(source):
+    target, _outputs, _calls = source
+    (target / "requirements/cloud-dev.lock").unlink()
+    with pytest.raises(tool.BootstrapError, match="^SourceLockReadInvalid$") as error:
+        tool.check_source(target)
+    assert error.value.stage == "source_locks"
+
+
+@pytest.mark.parametrize("probe", [{}, [], {"prefix": "SYNTHETIC_SECRET"}])
+def test_incomplete_runtime_probe_reports_actual_stage(tmp_path, monkeypatch, probe):
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin/python").write_text("synthetic placeholder")
+    monkeypatch.setattr(tool, "run", lambda *_a, **_kw: json.dumps(probe))
+    with pytest.raises(tool.BootstrapError, match="^RuntimeProbeInvalid$") as error:
+        tool.check_runtime(tmp_path / "checkout", venv)
+    assert error.value.stage == "runtime"

@@ -50,9 +50,20 @@ new task work. Preserve old running tasks/directories; do not migrate them in
 place. The helper's default plan and verification do not clone/install or
 publish settings. Installation authority is separate from this code candidate.
 
-Initial focused checks: **40 passed, 1 Windows DPAPI skipped**, plus Ruff and
-plan mode. Independent review and fresh local cached-dependency validation are
-pending at this checkpoint. No environment settings, credentials, server,
+Focused checks: **45 passed, 1 Windows DPAPI skipped**, plus Ruff. A fresh
+local-only clone at `/workspace/CostFlow-bootstrap-repin-validation-v_yocdy7/checkout`
+passed prepare and actual-cwd verify at exact 2c commit/tree, detached and clean,
+using the existing Python 3.13.7 application venv. All 113 active locked entries
+matched, pip check and the pinned existing `cloud_dev.py doctor` passed, and no
+dependency installation occurred. Actual old-a32 source and old-cwd refusals
+returned `SourceCommitMismatch` and `TaskCwdMismatch` before runtime.
+The initial review found an empty managed `.git` marker false positive and
+missing stage-local errors; both were repaired with focused regression checks.
+This validates local checkout preparation and cached runtime portability, not
+remote access, fresh dependency download, environment publication or cloud
+operational qualification. Final independent review is recorded in the external
+validation receipt; staging and hash verification of the reviewed helper remain
+mandatory provisioning prerequisites in each later fresh environment. No environment settings, credentials, server,
 production data, CI, push, resource, dependency installation or operational
 acceptance is part of the current local preparation.
 

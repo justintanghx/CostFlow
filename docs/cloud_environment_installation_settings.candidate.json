@@ -25,8 +25,8 @@
   "standalone_script": {
     "repository_path": "scripts/cloud_environment_bootstrap.py",
     "stage_path": "/workspace/CostFlow-Recovery-bootstrap.py",
-    "sha256": "4601339a1dd0938e493fb669ec7cb783085c4663a791341f06329e77e3646d81",
-    "provisioning": "owner stages the exact reviewed bytes outside source checkout before activation; do not load from mutable base main or pretend this helper exists at the pinned 2c source"
+    "sha256": "c6513488dd999875d02d7e3d615deb188017162f82cc562b80886552f0549bda",
+    "provisioning": "owner stages the exact reviewed bytes outside source checkout before activation; do not load from mutable base main or pretend this helper exists at the pinned 2c source; verify this SHA-256 before invoking the staged script in every fresh environment"
   },
   "installation": {
     "working_directory": "/workspace",

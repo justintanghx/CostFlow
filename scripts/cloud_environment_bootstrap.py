@@ -138,30 +138,33 @@ def check_source(checkout):
         "PreparedCheckoutDirty",
         "source_identity",
     )
-    for name, expected in LOCK_HASHES.items():
+    try:
+        for name, expected in LOCK_HASHES.items():
+            require(
+                hashlib.sha256((checkout / name).read_bytes()).hexdigest() == expected,
+                "PinnedLockDrift",
+                "source_locks",
+            )
+        manifest = json.loads((checkout / "requirements/cloud-locks.json").read_text())
+        require(set(manifest["sha256"]) == LOCK_INPUTS, "LockInputSetMismatch", "source_locks")
+        for name, expected in manifest["sha256"].items():
+            require(
+                hashlib.sha256((checkout / name).read_bytes()).hexdigest() == expected,
+                "LockInputDrift",
+                "source_locks",
+            )
         require(
-            hashlib.sha256((checkout / name).read_bytes()).hexdigest() == expected,
-            "PinnedLockDrift",
+            (checkout / ".python-version").read_text().strip() == PYTHON_VERSION,
+            "SourcePythonPinMismatch",
             "source_locks",
         )
-    manifest = json.loads((checkout / "requirements/cloud-locks.json").read_text())
-    require(set(manifest["sha256"]) == LOCK_INPUTS, "LockInputSetMismatch", "source_locks")
-    for name, expected in manifest["sha256"].items():
         require(
-            hashlib.sha256((checkout / name).read_bytes()).hexdigest() == expected,
-            "LockInputDrift",
+            all((checkout / name).is_file() for name in REQUIRED_HELPERS),
+            "PublishedHelpersMissing",
             "source_locks",
         )
-    require(
-        (checkout / ".python-version").read_text().strip() == PYTHON_VERSION,
-        "SourcePythonPinMismatch",
-        "source_locks",
-    )
-    require(
-        all((checkout / name).is_file() for name in REQUIRED_HELPERS),
-        "PublishedHelpersMissing",
-        "source_locks",
-    )
+    except (OSError, ValueError, TypeError, KeyError):
+        raise BootstrapError("SourceLockReadInvalid", "source_locks") from None
     return {
         "checkout": str(checkout),
         "commit": COMMIT,
@@ -181,6 +184,25 @@ def check_runtime(checkout, venv):
             run([python, "-I", "-B", "-c", RUNTIME_PROBE, checkout], stage="runtime")
         )
     except (ValueError, TypeError):
+        raise BootstrapError("RuntimeProbeInvalid", "runtime") from None
+    try:
+        require(isinstance(result, dict), "RuntimeProbeInvalid", "runtime")
+        for field in (
+            "python_version",
+            "prefix",
+            "active_locked_requirements",
+            "lock_mismatches",
+            "optional_tencent_sdk_in_application_venv",
+        ):
+            require(field in result, "RuntimeProbeInvalid", "runtime")
+        require(
+            isinstance(result["prefix"], str)
+            and type(result["active_locked_requirements"]) is int
+            and type(result["lock_mismatches"]) is int,
+            "RuntimeProbeInvalid",
+            "runtime",
+        )
+    except (ValueError, TypeError, KeyError):
         raise BootstrapError("RuntimeProbeInvalid", "runtime") from None
     require(
         result["python_version"] == PYTHON_VERSION and Path(result["prefix"]).resolve() == venv,
@@ -221,6 +243,18 @@ def verify(checkout, venv, *, require_cwd=True):
     }
 
 
+def repository_marker(marker):
+    """Allow only the managed empty marker; fail closed on worktrees/other markers."""
+    try:
+        if marker.is_symlink():
+            return True
+        if not marker.exists():
+            return False
+        return not marker.is_dir() or any(marker.iterdir())
+    except OSError:
+        raise BootstrapError("RepositoryBoundaryUnreadable", "paths") from None
+
+
 def prepare(checkout, venv, *, local_source=None, allow_locked_install=False):
     require(
         ".".join(map(str, sys.version_info[:3])) == PYTHON_VERSION,
@@ -235,7 +269,7 @@ def prepare(checkout, venv, *, local_source=None, allow_locked_install=False):
     )
     if not checkout.exists():
         require(
-            not any((parent / ".git").exists() for parent in checkout.parents),
+            not any(repository_marker(parent / ".git") for parent in checkout.parents),
             "CheckoutInsideRepository",
             "paths",
         )
