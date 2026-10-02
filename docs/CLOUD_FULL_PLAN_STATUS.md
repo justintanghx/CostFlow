@@ -16,7 +16,7 @@ It does not complete the full cloud qualification or a release.
 | Gate | Current evidence and boundary |
 | --- | --- |
 | Cache-independent Linux native auth/session chain | **Passed.** Ten PG checks, six provider/Admin/PostgREST/SQL component checks, all 15 shipping session checks, 69 auth migrations and six least-privilege roles. Five native services, the PG supervisor/foreground/group/detached workers, loopback listeners and owned PG/artifact roots were positively cleaned up. |
-| Exact Docker/Kong/Supabase stack | **Unqualified full-session gate; compatibility passed.** `453aa8d2` fixed the observed vendor Ada-library masking and passed real PG/Kong/GoTrue/PostgREST compatibility with complete cleanup. Its first full run passed four checks, then failed malformed-bearer status403 versus the retained401 default; [original receipts/bindings](https://github.com/justintanghx/CostFlow/tree/0639d123260a4612c1bd55711a61c38f7265925b/docs/rehearsal/container-auth-20261002) preserve that failure. The explicit pinned-version container profile now requires403 plus `bad_jwt`, shipping API401/`invalid_token`, no returned identity/token and independent session absence. Its full real run remains pending. Earlier transport/Ada failures and original cached-native receipts/default assertions remain preserved; all observed runs had complete owned-resource cleanup. |
+| Exact Docker/Kong/Supabase stack | **Passed bounded synthetic four-container auth/session gate.** Frozen `ca10994e` ran all 15 real provider and shipping API/session checks in 9.652 seconds, exit0. Malformed bearer returned provider403/`bad_jwt` and shipping API401/`invalid_token`, with no identity/token and independent session absence before/after. Four owned processes, four containers, four loopback listeners, the internal network and private files were positively absent after cleanup. [Passing receipts](rehearsal/container-auth-qualified-20261002/README.md) and the [earlier failed full run plus passing compatibility probe](rehearsal/container-auth-20261002/README.md) retain distinct source bindings. This does not qualify the production ten-container stack, Supavisor, production permissions, TLS edge, performance or Windows release. |
 | Production backup and isolated application restore | **Unqualified.** Earlier tiny synthetic API/worker, dump/restore and 086 rehearsals retain their own evidence. Actual backup provenance/coverage, approved isolated target, current expected BUSINESS manifest and executed application/rollback readback remain required by the existing restore gate. The production server rebuild definition remains inert and reference-only. |
 | Current signed Windows candidate and release | **Unqualified.** Prior Windows preparation, historical signed bytes and scoped hosted checks are preserved. They do not prove current-candidate signing, licensed interactive GUI/UAC, installation/upgrade/cancel/rollback or current signed release acceptance. Linux checks cannot qualify those Windows terminals. |
 
@@ -34,32 +34,39 @@ retain their original successes, failures and narrower runtime identities.
 
 Both development integration branches, `cloud/night-rehearsal-integration-20261002`
 and `cloud/cloud-chain-integration-20261002`, continue checkpoint
-`1c8ece24f7916b934d08a96ee61fb5d971902591` through reviewed implementation and
-receipt commit
-[`99ae4b6004c25ed56be1c25ab069a76c7c400d63`](https://github.com/justintanghx/CostFlow/commit/99ae4b6004c25ed56be1c25ab069a76c7c400d63),
-tree `30b7cc00c7dfbe6a76647756f91411bb6db23966`, plus this status update.
-That completed integration added no runtime change beyond those already tested bytes.
-Earlier Windows, production-reference, restore, TLS and business work remains
-in ancestry. Enabled activation commits stay on their dedicated refs; both new
-PG workflows retain literal false guards and empty activation/budget pins in
-integration. Publishing these branches cannot activate those jobs. Main,
-releases, production and the saved prepared environment are unchanged.
+`1c8ece24f7916b934d08a96ee61fb5d971902591` through the native implementation and
+[receipt archive `99ae4b60`](https://github.com/justintanghx/CostFlow/commit/99ae4b6004c25ed56be1c25ab069a76c7c400d63),
+reviewed container fixes through
+[`ca10994e25528e45bbb445a90d348669904fb891`](https://github.com/justintanghx/CostFlow/commit/ca10994e25528e45bbb445a90d348669904fb891)
+(tree `30cf3476d22c279d7766b6df459c879abc0cd6b8`), and both original container archives:
+[failed full run `0639d123`](https://github.com/justintanghx/CostFlow/commit/0639d123260a4612c1bd55711a61c38f7265925b)
+and [passing full run `66c3614f`](https://github.com/justintanghx/CostFlow/commit/66c3614f97681fc8c7d4c3a6ba858afe68414e3d).
+Normal merge and documentation organization preserve both immutable archive
+commits in ancestry. The three byte-identical compatibility JSON copies have one
+canonical location in the earlier archive; the passing archive's existing hash
+index references those bytes by relative paths. All runtime code matches the
+executed container source. Earlier Windows, production-reference, restore, TLS
+and business work remains in ancestry. Enabled activation commits stay on their
+dedicated refs; both PG workflows retain literal false guards and empty
+activation/budget pins in integration. Publishing these branches cannot activate
+those jobs. No CI rerun, main, release, production or saved-environment change
+is part of this integration.
 
-The subsequent container executor acquired GoTrue2.189.0, Kong3.9.1 and
-PostgREST14.12 through the existing normal official route at20:00. Its clean
-`1c8ece24` probe failed at `postgres_starting/postgres:port_binding`: the requested
-PG host address was127.0.0.1, but repeated running-container inspections showed
-no allocated mapping through6.2762 seconds. Providers were not reached; owned
-container/network/private-file cleanup passed. The narrow follow-up branch
-`cloud/real-auth-internal-loopback-20261002` prepares unpublished internal PG/Kong
-endpoints with owned pre-bound loopback TCP relays. It preserves strict Docker
-publication checks, real Kong key authentication and the default401 protocol;
-there is no relaxed/public binding or daemon change. Its offline checks cannot
-renew container/runtime acceptance. The existing executor owns the next real
-probe; no duplicate pulls or CI are part of this fix. Wiring and limits are in
-the existing [real-container runbook](rehearsal/REAL_AUTH_REHEARSAL.md#actual-bounded-wiring).
+The container executor's initial `1c8ece24` probe failed at
+`postgres_starting/postgres:port_binding` with no realized host mapping on its
+internal Docker network. Providers were not reached and cleanup passed.
+`f9b2e28f` fixed transport with owned loopback relays to unpublished internal
+PG/Kong endpoints. The next probe exposed Kong's Ada library hidden by the
+harness vendor-root tmpfs; targeted diagnostics established that cause.
+`453aa8d2` moved writable Kong state to a private prefix and passed compatibility,
+then failed its first full run at the fifth check's retained default401 versus
+observed403. The explicit pinned-version contract in `ca10994e` subsequently
+passed the complete real protocol, including exact403/`bad_jwt`, shipping401,
+no access and independent session absence. Earlier failed receipts remain failed;
+all observed runs had complete owned cleanup. Wiring and limits are in the
+[real-container runbook](rehearsal/REAL_AUTH_REHEARSAL.md#actual-bounded-wiring).
 
-The combined runtime took 196.56 seconds, including official acquisition, source
+The native combined runtime took 196.56 seconds, including official acquisition, source
 build, real checks and cleanup; PG's Make build took 142.53 seconds. The Linux job
 took 276 seconds and the run 281 seconds, below the single-attempt 30-minute
 ceiling. Only three text receipts were uploaded: 41,716 raw bytes, 10,587 ZIP
@@ -95,9 +102,13 @@ python -B -m pytest -q -p no:cacheprovider \
 ```
 
 The six native/source-PG files supplied 172 passing offline tests before the real
-run. The final integration suite above passed **498 tests in 10.69 seconds**,
-including preserved Windows, inert server-reference and restore contracts;
-Ruff, syntax and archive hash checks passed. These offline checks do not build
+run. The earlier native integration suite above passed **498 tests in 10.69 seconds**,
+including preserved Windows, inert server-reference and restore contracts.
+The final combined container integration passed **587 tests in 13.46 seconds**
+on the same focused test paths, including the added container contracts. Ruff,
+syntax and original/canonical archive hash checks passed on the combined source.
+The source-verification command above identifies the earlier native runtime;
+container acceptance remains bound separately to `ca10994e` and its archive. These offline checks do not build
 PG, acquire artifacts or qualify a runtime. No `costflow/` product code changed, so generated product
 documentation and the retained full product/release gate are not renewed here.
 

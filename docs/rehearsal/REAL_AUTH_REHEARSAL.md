@@ -1,16 +1,23 @@
 # Disposable real authentication/session rehearsal
 
-Base source: `fd3e1b43c22283a01a2cd1c451cd15c25db88563`. The executable
-adapter is offline-verified source preparation. Real GoTrue/Kong/PostgREST
-execution and PG auth compatibility have **not** been accepted. Default plans
-and unresolved `--run` calls perform no image inspection, pulls or service startup.
+The bounded synthetic four-container real auth/session gate **passed** on frozen
+source `ca10994e25528e45bbb445a90d348669904fb891`, tree
+`30cf3476d22c279d7766b6df459c879abc0cd6b8`: all15 checks, 9.652seconds, exit0,
+with complete owned cleanup. The [passing archive](container-auth-qualified-20261002/README.md)
+retains the exact source, images, manifest and rejection proof; the
+[earlier archive](container-auth-20261002/README.md) preserves compatibility success
+and the distinct failed full run. This is not production ten-container parity or
+current Windows release qualification. Default plans and unresolved `--run` calls
+still perform no image inspection, pulls or service startup.
 
 ## Immutable authority and explicit execution
 
 `real-auth-images.json` records owner-observed GoTrue v2.189.0, Kong 3.9.1 and
 PostgREST v14.12; vendor digests remain null. Cached ordinary PostgreSQL15.8 has
 an exact digest/local image ID and observed150008 version, and is distinct from
-owner-observed SupabasePG15.8.1.085. Ordinary PG compatibility remains unverified.
+owner-observed SupabasePG15.8.1.085. This checked-in template remains unresolved
+and fail-closed. Actual ordinary-PG compatibility passed with a separately
+approved exact-image/source manifest preserved in the earlier archive.
 The adapter never substitutes a floating tag or .086 image and never pulls,
 builds, installs dependencies or reads account/production credentials.
 
@@ -42,9 +49,9 @@ python -B scripts/real_auth_rehearsal.py --run \
   --manifest /absolute/approved-manifest.json --output /absolute/fresh-auth-evidence
 ```
 
-No registry requests are authorized by this adapter or these examples. The
-conservative20:00UTC window on2026-10-02 is an earliest coordinated retry point,
-not permission to retry automatically or bypass account/route/quota limits.
+No registry requests or new execution are authorized by this adapter or these
+examples. Historical retry windows and consumed manifests do not authorize
+automatic retries or bypass account/route/quota limits.
 
 ## Actual bounded wiring
 
@@ -85,8 +92,9 @@ protocol success. Destination ownership is rechecked before schema initializatio
 provider readiness and shipping session assertions. Existing cleanup stops
 relays/native APIs before containers, then positively proves PID/listener absence.
 The failed executor probe's owned container/network/private-file cleanup passed;
-providers were not reached. The fix's offline tests are not container acceptance;
-its new source still requires the separately coordinated executor probe/readback.
+providers were not reached. The fix's offline tests did not establish container acceptance. Subsequent
+coordinated runs established compatibility at `453aa8d2` and full session
+acceptance at `ca10994e`, with their distinct archived source/readback bindings.
 The focused source/container/native contracts passed190 tests, including actual
 raw-byte/half-close relay and PID/listener cleanup fixtures; those fixtures are
 not provider doubles or runtime qualification. Independent code review found no
@@ -153,8 +161,10 @@ same. Container readback verifies the prefix and exact writable targets/options,
 rejects vendor-root ancestor/descendant mounts, and image preflight rejects a
 declared vendor-root volume rather than creating persistent storage there.
 Offline regression contracts cover that masking cause and restriction drift.
-Actual container compatibility and session qualification still require the
-parent's real probe and retained full protocol; this source fix grants neither.
+The actual `453aa8d2` compatibility probe passed with complete cleanup; its
+first full run failed malformed-bearer status at check five. The subsequent
+`ca10994e` full run passed the retained complete protocol and versioned rejection
+contract. Both source-bound outcomes remain in the linked archives.
 
 ### Targeted Kong startup diagnostic
 
@@ -246,8 +256,8 @@ The unchanged `gateway_401` default still requires401; the separate native profi
 and its archived evidence stay intact. Only the container adapter explicitly
 selects the versioned profile after exact image/source/manifest qualification.
 
-The new profile requires **both** HTTP403 and body `error_code=bad_jwt` in the next
-real run. It rejects identity/token fields at any bounded dict/list depth, requires
+The profile requires **both** HTTP403 and body `error_code=bad_jwt`; the actual
+`ca10994e` full run confirmed both. It rejects identity/token fields at any bounded dict/list depth, requires
 shipping Business `/auth/me` to reject the same malformed bearer with401 and
 `code=invalid_token`, and independently proves its generated session row absent
 before and after those denials. Oversized/deep denial structures fail closed.
@@ -257,8 +267,11 @@ the remaining session/revocation flow and cleanup assertions are retained.
 and no-access/session assertions. On failure, status and a fixed allowlisted
 provider error-code classification are captured before throwing, with no vendor
 message, response body or credential retained. Neither an arbitrary4xx nor an
-error code alone passes. The new full container run remains required; this
-source correction does not retroactively turn the old failed run green.
+error code alone passes. The actual full run passed all15 main checks and recorded every successful
+rejection assertion in `invalid_token_rejection`. Four owned processes, four
+containers, four loopback listeners, the internal network and private files were
+positively absent after cleanup. The old failed run remains a separate failure;
+its recorded body classification has not been rewritten.
 
 Each run has a300-second deadline and managed SIGINT/SIGTERM handling. Resources
 are recorded before creation can fail; cleanup verifies exact ownership before
@@ -281,7 +294,9 @@ synthetic auth/session evidence, not production/full-chain acceptance.
 
 Offline contracts use explicit Docker/HTTP/SQL doubles. One Linux-native fixture
 proves process/signal/socket lifecycle without starting API/providers; it is not
-Windows coverage. All provider configuration remains unexecuted until authorized
-images and compatibility are resolved. No workflow files are changed here.
+Windows coverage. Actual runtime acceptance belongs only to the source/image/
+manifest-bound passing archive. The checked-in manifest template remains
+unresolved, and future executions need fresh approved bindings and authority.
+No workflow files are changed by this container integration.
 Publishing this ordinary development/integration branch matches none of the
 checked repository push filters; no PR/dispatch or Windows activation push occurs.
