@@ -1,0 +1,94 @@
+{
+  "schema": "costflow.local_compatibility_review.v1",
+  "created_utc": "2026-10-02T00:52:40.125553+00:00",
+  "reviewed_commits": [
+    "b2679dc93038296a0ef8793daff48a0e39a57cc5",
+    "43079ddd455bbd62b39ec9ef356ebe8cf82cc5c9"
+  ],
+  "preserved_head": "23cf4d936ac58aefe215091b19db87d60991eed1",
+  "tree": "3ff7c8191cd35c63b95f5dd1972fc1488b1c10ae",
+  "scope": "local evidence compatibility only; no business logic changes",
+  "independent_review": {
+    "status": "unavailable",
+    "tool": "codex review, read-only sandbox, approval_policy never",
+    "reason": "in-process app-server initialization failed: Read-only file system (os error 30)",
+    "findings_returned": false,
+    "approval_rejection": false
+  },
+  "manual_source_audit": {
+    "status": "completed",
+    "findings_fixed": [
+      "Frozen current 2.4.6 process could accept historical v1 2.2.2 plan; now package version must match either schema.",
+      "v2 process did not recheck candidate ready/version and exact full BUSINESS descriptors; now checked in the process as well as generator.",
+      "Explicit nonexecution or unverified candidate/terminal evidence could contradict green flags; rejected at candidate and BUSINESS boundaries."
+    ],
+    "boundaries_checked": [
+      "11-field identity",
+      "full scenario/input hashes",
+      "source pins",
+      "signed asset validators and host Authenticode checks",
+      "loopback and disposable database authority",
+      "host exact confirmation",
+      "unverified aggregate cannot authorize release"
+    ],
+    "actual_signed_assets_verified": false,
+    "actual_windows_execution": false
+  },
+  "focused_checks": {
+    "path": "/workspace/qualification-evidence/signed-gui-adapter-20261002/review-negatives.xml",
+    "tests": 24,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0
+  },
+  "static_checks": {
+    "ruff": "passed",
+    "py_compile": "passed",
+    "generated_docs_check": "passed",
+    "git_diff_check": "passed"
+  },
+  "remote_lookup": {
+    "origin": "https://github.com/justintanghx/CostFlow.git",
+    "legacy_tag_queries": [
+      {
+        "ref": "refs/tags/v2.2.0-phase9 (+ peeled)",
+        "exit_code": 0,
+        "result": "absent"
+      },
+      {
+        "ref": "refs/tags/*2.2.0*",
+        "exit_code": 0,
+        "result": "absent"
+      }
+    ],
+    "access_control_observations": {
+      "refs/heads/main": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+      "refs/heads/cloud/costflow-foundation-20261001": "a32b1b99c91da55323f38f2711ade2e0c3400616",
+      "refs/tags/v2.4.6": "1b03f1173239b27f833b4521fbe532b53a722fec"
+    },
+    "expected_legacy_provenance": {
+      "tag": "v2.2.0-phase9",
+      "commit": "265c93fef12035a72bce302b5893c74e7985a879",
+      "tree": "bf7be04e6233a6638cdacbd2206dafef0a1e9759"
+    },
+    "tag_created_or_rewritten": false,
+    "fetch_performed": false,
+    "parity_check": {
+      "path": "/workspace/qualification-evidence/signed-gui-adapter-20261002/tag-lookup-parity.xml",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skips": 0
+    },
+    "parity_blocker": "product feature baseline tag cannot be resolved"
+  },
+  "remaining_blockers": [
+    "Independent reviewer returned no assessment.",
+    "Remote origin has no approved legacy v2.2.0-phase9 tag; parity test remains failed.",
+    "Real 2.4.6 candidate report producer still uses historical 2.2.2 assumptions.",
+    "Signed Windows GUI/install/update/manual acceptance and full A/B/C remain unqualified."
+  ],
+  "external_mutations": false,
+  "full_gate_run": false,
+  "paid_runs": false
+}

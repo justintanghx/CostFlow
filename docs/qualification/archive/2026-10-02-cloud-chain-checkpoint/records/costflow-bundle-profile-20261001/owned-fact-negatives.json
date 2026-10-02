@@ -1,0 +1,20 @@
+{
+  "cases": [
+    "unicode_escape",
+    "float_edges",
+    "numeric_keys",
+    "huge_text",
+    "nested_huge",
+    "node_overflow",
+    "cycle",
+    "custom_dict",
+    "custom_column_layout",
+    "malformed_column_layout",
+    "hidden_overridden_values",
+    "huge_binding_payload"
+  ],
+  "exact_bytes_and_error_parity": "passed",
+  "immutable_source_bytes_and_identity": "unchanged",
+  "sha256": "49f0ba2e1707e85a22a22e8da70fb7fe7b572f8391bb0172fafff9e5a4afffdf",
+  "product_changes": false
+}

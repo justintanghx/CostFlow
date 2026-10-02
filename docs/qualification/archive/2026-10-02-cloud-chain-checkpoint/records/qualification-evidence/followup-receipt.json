@@ -1,0 +1,55 @@
+{
+  "prepared_commit": "a29007206167376c4892fda2be3e801ce8b6a1d6",
+  "prepared_tree": "35e7a6c90acc8d67a18eb09e10aed7ede4355631",
+  "dirty": false,
+  "fixed_test_commit": "ed1f2c3c5195e054f063146082daeec83758964e",
+  "fixed_test_tree": "7183f7bbf24a9343f953186a36ffe060934b2f95",
+  "required_remote_before": "5d7f100b0ddc8632d7b65a65cd9472d51eb861f5",
+  "retained_counts": {
+    "A": 6939,
+    "B": 969,
+    "C_Windows": 720,
+    "C_Linux": 14
+  },
+  "C_collection_with_bindings": {
+    "nodes": 734,
+    "skip_or_xfail_markers": 0,
+    "external_oracle_input_required": false,
+    "formal_application_restore_package_required": false
+  },
+  "local_tests": {
+    "orchestration_passed": 56,
+    "windows_only_skipped": 1,
+    "restore_contract_passed": 33,
+    "synthetic_archive_plumbing_cases_passed": 4
+  },
+  "workflow_validation": [
+    "YAML structure",
+    "embedded Python compile",
+    "Linux shell syntax",
+    "pinned source/action and trigger/cap/retention checks",
+    "synthetic artifact roundtrip and rejection cases"
+  ],
+  "not_executed": [
+    "Windows full C",
+    "Docker recovery",
+    "GitHub Actions jobs",
+    "production"
+  ],
+  "remote_mutation": false,
+  "budget": {
+    "prior_compute_estimate": 0.162,
+    "new_compute_max": 1.29,
+    "new_storage_max": 0.0091552734375,
+    "prior_storage_reserve": 2e-06,
+    "buffer": 0.5,
+    "cumulative_planned_max": 1.9611572734375
+  },
+  "sha256": {
+    "approval-preparation.patch": "3c5b648224f6918f1b33a806a159c77b2f72959bc34e8fb4a2e1c2110c0dfe6a",
+    "c-prerequisites.json": "34b5190255fed1365725dd33c238adc339bc1c3af74b9221f6747cd3ba6a94f3",
+    "followup-contracts.xml": "511df28a8af3a3b847ca39b69fb35d097b722ba409f66f16557eeebdd44e5c31",
+    "inventory.json": "76af0181f073e6220bc4622093a79874b284a516b6c68c641a94ea42ef16cff4",
+    "workflow-simulation/checks.json": "c7b96e8efcde55b6e7d1925f110b19d63066789eaf6e9cd1fe0783dc837c0bfd"
+  }
+}

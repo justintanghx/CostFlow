@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="1.001" timestamp="2026-10-02T00:47:50.266376+00:00" hostname="b5c33785ccbf"><testcase classname="tests.test_product_behavior_parity" name="test_shipped_product_oracle_identity_uses_approved_v2_2_0_feature_baseline" time="0.011"><failure message="AssertionError: ['product feature baseline tag cannot be resolved']&#10;assert False is True">tests/test_product_behavior_parity.py:627: in test_shipped_product_oracle_identity_uses_approved_v2_2_0_feature_baseline
+    assert validation["valid"] is True, validation["errors"]
+E   AssertionError: ['product feature baseline tag cannot be resolved']
+E   assert False is True</failure></testcase></testsuite></testsuites>

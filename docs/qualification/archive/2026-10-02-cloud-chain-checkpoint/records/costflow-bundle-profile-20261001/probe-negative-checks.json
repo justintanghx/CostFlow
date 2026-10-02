@@ -1,0 +1,15 @@
+{
+  "all_checks": "passed",
+  "negative_cases": [
+    "node_overflow_huge_values",
+    "node_overflow_nested_values",
+    "cycle",
+    "large_unicode",
+    "escape_heavy",
+    "custom_items"
+  ],
+  "shared_alias": "rejected",
+  "numeric_keys": "canonical rejected; noncanonical conservatively accounted",
+  "small_valid_value": "same admission",
+  "product_files_edited": false
+}

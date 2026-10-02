@@ -1,0 +1,26 @@
+{
+  "python": "3.13.7",
+  "platform": "linux",
+  "required_python": "3.13.7",
+  "lock_sha256": {
+    "cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+    "cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+  },
+  "source_content_sha256": "acca1ef77365c8ffb8cef99a65795c9948baf5f1b1e198a58d9971ac7f86ef53",
+  "source_file_count": 1528,
+  "scripts_sha256": {
+    "cloud_dev.py": "92cede8230cf52a05517a7655963fe6d7c1fd568c1dcb789c0f384af60ff544b",
+    "cloud_workload.py": "054e6b2566fbdafaca0141e0169f12a46b3f6cccec9cefb69838fba7a221c5b3"
+  },
+  "head": "67d1823ed276b56dcd7c85e25e30b25692ed0277",
+  "dirty": false,
+  "packages": {
+    "psycopg": "3.2.3",
+    "psycopg-pool": "3.3.3",
+    "fastapi": "0.115.6",
+    "starlette": "0.41.3",
+    "anyio": "4.15.1",
+    "pytest": "9.1.1"
+  },
+  "release_qualified": false
+}
