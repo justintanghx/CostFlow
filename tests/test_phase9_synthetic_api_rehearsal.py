@@ -33,6 +33,100 @@ def test_repository_output_fails_before_runtime(monkeypatch):
     assert not (mod.ROOT / "unused-synthetic-output").exists()
 
 
+def test_missing_expected_source_configuration_creates_no_runtime(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        mod, "execute", lambda *a, **k: pytest.fail("missing configuration reached execution")
+    )
+    output = tmp_path / "unused"
+    with pytest.raises(SystemExit) as error:
+        mod.main(["--execute", "--output", str(output)])
+    assert error.value.code == 2 and not output.exists()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"host": "203.0.113.1"},
+        {"port": "5433"},
+        {"dbname": "costflow_staging"},
+        {"user": "supabase_admin"},
+        {"options": "-c search_path=other"},
+        {"password": ""},
+    ],
+)
+def test_initializer_rejects_missing_or_alternate_runtime_binding(change):
+    from psycopg.conninfo import make_conninfo
+
+    parts = {
+        "host": "127.0.0.1",
+        "port": "5432",
+        "dbname": "costflow_shadow",
+        "user": "costflow_business",
+        "password": "synthetic-only",
+    }
+    parts.update(change)
+    with pytest.raises(mod.smoke.SmokeFailure, match="binding_refused"):
+        mod.validate_synthetic_binding(make_conninfo(**parts), 5432)
+
+
+def test_missing_runtime_configuration_is_refused_before_connection():
+    with pytest.raises(mod.smoke.SmokeFailure, match="configuration_missing"):
+        mod.validate_synthetic_binding("", 5432)
+
+
+@pytest.mark.parametrize(
+    "tables",
+    [
+        {"phase9_shadow_migrations"},
+        {"source_transactions", "business_flow_projection_outputs"},
+        {
+            "source_transactions",
+            "business_flow_projection_outputs",
+            "phase9_shadow_migrations",
+            "unexpected",
+        },
+    ],
+)
+def test_initializer_requires_exact_schema_inventory(tables):
+    with pytest.raises(mod.smoke.SmokeFailure, match="schema_inventory_mismatch"):
+        mod.require_schema_inventory(
+            tables, {"source_transactions", "business_flow_projection_outputs"}
+        )
+
+
+@pytest.mark.parametrize("populated", ["sources", "outputs", "jobs", "flow_revision"])
+def test_empty_initializer_refuses_existing_state(populated):
+    counts = dict.fromkeys(("sources", "outputs", "jobs", "flow_revision"), 0)
+    counts[populated] = 1
+    with pytest.raises(mod.smoke.SmokeFailure, match="requires_empty_inputs"):
+        mod.require_empty_projection_inputs(counts)
+
+
+def test_expected_source_mismatch_is_red_without_docker(monkeypatch, tmp_path):
+    monkeypatch.chdir(mod.ROOT)
+
+    def read_git(command, **kwargs):
+        if "status" in command:
+            return ""
+        if "HEAD^{tree}" in command:
+            return "b" * 40
+        if "--show-current" in command:
+            return "synthetic-test"
+        return "a" * 40
+
+    monkeypatch.setattr(mod.subprocess, "check_output", read_git)
+    monkeypatch.setattr(
+        mod.smoke, "docker_runner", lambda *a, **k: pytest.fail("wrong source reached docker")
+    )
+    output = tmp_path / "source-mismatch"
+    assert mod.execute(output, expected_commit="c" * 40, expected_tree="d" * 40) == 1
+    receipt = json.loads((output / "result.json").read_text())
+    assert receipt["status"] == "failed" and receipt["error"].endswith(
+        "expected_source_identity_mismatch"
+    )
+    assert "container_id" not in receipt
+
+
 def successful_jobs():
     return [
         dict(
@@ -76,6 +170,48 @@ def test_missing_import_job_cannot_be_replaced_by_successful_bootstrap():
 def test_all_five_import_jobs_allow_separately_reported_bootstrap():
     jobs = successful_jobs() + [dict(job_id="real-bootstrap-job")]
     mod.verify_import_jobs(jobs, [str(i) for i in range(5)])
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("status", "running"),
+        ("output_revision", None),
+        ("output_revision", 0),
+        ("finished_at", None),
+        ("last_error", "actual-worker-error"),
+    ],
+)
+def test_cold_start_requires_terminal_persisted_results(field, value):
+    jobs = successful_jobs()[:4]
+    for job, kind in zip(
+        jobs,
+        (
+            "rebuild_vendor_resolution",
+            "recalculate_supplier_rollups",
+            "recalculate_project_rollups",
+            "recalculate_contract_rollups",
+        ),
+        strict=True,
+    ):
+        job["job_type"] = kind
+    mod.verify_cold_start_jobs(jobs)
+    jobs[2][field] = value
+    with pytest.raises(mod.smoke.SmokeFailure, match="successful_persisted_output"):
+        mod.verify_cold_start_jobs(jobs)
+
+
+@pytest.mark.parametrize("complete,revision", [(False, "cost_summary:1"), (True, "cost_summary:0")])
+def test_cold_start_readback_requires_complete_actual_revision(complete, revision):
+    payload = dict(
+        source_complete=True,
+        projection_revision="cost_summary:1",
+        rows=[dict(row_key="project-1", values=dict(summary_dynamic_cost=0))],
+    )
+    mod.verify_cold_start_readback(payload)
+    payload.update(source_complete=complete, projection_revision=revision)
+    with pytest.raises(mod.smoke.SmokeFailure, match="api_readback_mismatch"):
+        mod.verify_cold_start_readback(payload)
 
 
 @pytest.mark.parametrize("mismatch", ["time", "command", "run"])

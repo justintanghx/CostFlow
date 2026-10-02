@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import secrets
 import signal
 import socket
@@ -28,6 +29,7 @@ import phase9_synthetic_migration_rehearsal as smoke  # noqa: E402
 import psutil  # noqa: E402
 import psycopg  # noqa: E402
 from psycopg import sql  # noqa: E402
+from psycopg.conninfo import conninfo_to_dict  # noqa: E402
 
 from costflow.services.source_delta import (  # noqa: E402
     build_source_inventory,
@@ -84,18 +86,152 @@ def verify_import_jobs(jobs, expected_ids):
     )
 
 
-async def queue_existing_worker_bootstrap(dsn):
-    """Queue the shipping worker's cold-start plan; persist no projection output."""
-    from business_api.compute_projection_jobs import ensure_required_projection_bootstrap_jobs
+def verify_cold_start_jobs(jobs):
+    smoke.require(
+        len(jobs) == 4
+        and {job["job_type"] for job in jobs}
+        == {
+            "rebuild_vendor_resolution",
+            "recalculate_supplier_rollups",
+            "recalculate_project_rollups",
+            "recalculate_contract_rollups",
+        },
+        "automatic_cold_start_job_types_mismatch",
+    )
+    smoke.require(
+        all(
+            job["status"] == "succeeded"
+            and job["output_revision"] is not None
+            and job["output_revision"] > 0
+            and job["finished_at"] is not None
+            and not job["last_error"]
+            for job in jobs
+        ),
+        "automatic_cold_start_without_successful_persisted_output",
+    )
+
+
+def verify_cold_start_readback(payload):
+    rows = payload["rows"]
+    smoke.require(
+        payload["source_complete"] is True
+        and payload["projection_revision"] == "cost_summary:1"
+        and len(rows) == 1
+        and rows[0]["row_key"] == "project-1"
+        and str(rows[0]["values"]["summary_dynamic_cost"]) in ("0", "0.0"),
+        "automatic_cold_start_api_readback_mismatch",
+    )
+
+
+def validate_synthetic_binding(dsn, expected_port):
+    smoke.require(bool(dsn), "synthetic_runtime_configuration_missing")
+    parts = conninfo_to_dict(dsn)
+    smoke.require(
+        set(parts) <= {"host", "port", "dbname", "user", "password", "connect_timeout"}
+        and parts.get("host") == "127.0.0.1"
+        and parts.get("port") == str(expected_port)
+        and parts.get("dbname") == "costflow_shadow"
+        and parts.get("user") == "costflow_business"
+        and bool(parts.get("password")),
+        "synthetic_runtime_binding_refused",
+    )
+
+
+def require_schema_inventory(actual, expected):
+    smoke.require(
+        set(actual) == set(expected) | {"phase9_shadow_migrations"},
+        "synthetic_schema_inventory_mismatch",
+    )
+
+
+def require_empty_projection_inputs(counts):
+    smoke.require(
+        all(value == 0 for value in counts.values()), "synthetic_initializer_requires_empty_inputs"
+    )
+
+
+async def initialize_owned_empty_flow(dsn, expected_port):
+    """Use the retained staging builder, never synthetic output/status INSERTs."""
+    validate_synthetic_binding(dsn, expected_port)
+    from scripts.phase9_capture_business_restore_expected import restore_contract
 
     async with await psycopg.AsyncConnection.connect(
         dsn, row_factory=psycopg.rows.dict_row
     ) as conn:
         async with conn.cursor() as cursor:
-            return await ensure_required_projection_bootstrap_jobs(cursor)
+            await cursor.execute(
+                "select current_database() as db,current_user as role,current_setting('server_version_num') as version,(select datdba::regrole::text from pg_database where datname=current_database()) as owner,(select rolsuper or rolcreatedb or rolcreaterole or rolreplication or rolbypassrls from pg_roles where rolname=current_user) as privileged"
+            )
+            identity = await cursor.fetchone()
+            smoke.require(
+                identity
+                == {
+                    "db": "costflow_shadow",
+                    "role": "costflow_business",
+                    "version": "150008",
+                    "owner": "supabase_admin",
+                    "privileged": False,
+                },
+                "synthetic_initializer_identity_refused",
+            )
+            await cursor.execute("select tablename from pg_tables where schemaname='public'")
+            require_schema_inventory(
+                [row["tablename"] for row in await cursor.fetchall()], restore_contract("2.4.6")[0]
+            )
+            counts = {}
+            for table in (
+                "source_transactions",
+                "source_import_batches",
+                "business_source_snapshot_manifests",
+                "business_flow_projection_leaf_rows",
+                "business_flow_projection_outputs",
+                "business_compute_jobs",
+            ):
+                await cursor.execute(
+                    sql.SQL("select count(*) as count from {}").format(sql.Identifier(table))
+                )
+                counts[table] = (await cursor.fetchone())["count"]
+            await cursor.execute(
+                "select revision from business_projection_revisions where projection_key='flow'"
+            )
+            counts["flow_projection_revision"] = (await cursor.fetchone())["revision"]
+            require_empty_projection_inputs(counts)
+            from business_api.flow_projection_jobs import rebuild_flow_projection
+
+            result = await rebuild_flow_projection(
+                cursor, {"job_id": uuid.uuid4().hex, "job_type": "rebuild_split_rows"}
+            )
+            smoke.require(
+                result.output_revision > 0
+                and (result.detail_rows, result.rollup_rows, result.leaf_rows) == (0, 0, 0),
+                "empty_flow_builder_result_mismatch",
+            )
+            await cursor.execute(
+                "select output_revision,detail_rows,rollup_rows,leaf_rows from business_flow_projection_outputs"
+            )
+            outputs = await cursor.fetchall()
+            smoke.require(
+                outputs
+                == [
+                    {
+                        "output_revision": result.output_revision,
+                        "detail_rows": 0,
+                        "rollup_rows": 0,
+                        "leaf_rows": 0,
+                    }
+                ],
+                "empty_flow_builder_readback_mismatch",
+            )
+            return {
+                "method": "shipping rebuild_flow_projection on owned empty schema, same retained staging initialization contract",
+                "before_counts": counts,
+                "identity": identity,
+                "persisted_output": outputs[0],
+                "no_manual_bootstrap_job_queue": True,
+            }
 
 
-def execute(output):
+def execute(output, *, expected_commit=None, expected_tree=None):
     RUN = "synthetic-api-" + uuid.uuid4().hex
     OUT = output.resolve()
     smoke.require(Path.cwd() == ROOT, "unexpected_cwd")
@@ -247,6 +383,10 @@ def execute(output):
             len(report["head"]) == 40 and len(report["tree"]) == 40, "source_identity_invalid"
         )
         smoke.require(
+            report["head"] == expected_commit and report["tree"] == expected_tree,
+            "expected_source_identity_mismatch",
+        )
+        smoke.require(
             not any(os.environ.get(k) for k in smoke.ROUTING), "alternate_routing_forbidden"
         )
         archive_before = archive_state()
@@ -315,6 +455,29 @@ def execute(output):
             conn.execute("create database costflow_shadow owner supabase_admin")
         runtime_dsn = dsn("costflow_business", runtime_password, "costflow_shadow")
         admin_dsn = dsn("supabase_admin", password, "costflow_shadow")
+        stage = "negative_missing_configuration_and_schema"
+        negatives = {}
+        for label, binding, error in (
+            ("missing_configuration", "", "synthetic_runtime_configuration_missing"),
+            ("missing_schema", runtime_dsn, "synthetic_schema_inventory_mismatch"),
+        ):
+            try:
+                asyncio.run(initialize_owned_empty_flow(binding, port))
+            except smoke.SmokeFailure as exc:
+                smoke.require(str(exc) == error, "unexpected_initializer_negative_failure")
+                negatives[label] = {"rejected": True, "error": error}
+            else:
+                raise smoke.SmokeFailure("initializer_negative_unexpected_success")
+        with psycopg.connect(admin_dsn) as conn:
+            conn.execute("set transaction read only")
+            smoke.require(
+                conn.execute("select count(*) from pg_tables where schemaname='public'").fetchone()[
+                    0
+                ]
+                == 0,
+                "missing_schema_negative_mutated_database",
+            )
+        report["initialization_negatives"] = negatives
         report["seed_migration_result"] = smoke.seed_database(
             admin_dsn, runtime_dsn, smoke.baseline_declarations()
         )
@@ -347,6 +510,18 @@ def execute(output):
         stage = "admin_only_protected_verification"
         protected_before = protected_state()
         report["protected_before"] = protected_before
+        from scripts.phase9_shadow_gate import discover_migrations
+
+        with psycopg.connect(admin_dsn) as conn:
+            conn.execute("set transaction read only")
+            ledger_source = conn.execute(
+                "select migration_version,filename,sha256 from public.phase9_shadow_migrations order by migration_version"
+            ).fetchall()
+            smoke.require(
+                ledger_source
+                == [(m.version, m.filename, m.sha256) for m in discover_migrations(ROOT)],
+                "initialized_schema_source_ledger_mismatch",
+            )
         stage = "runtime_data_verification"
         with psycopg.connect(runtime_dsn) as conn:
             conn.execute("set transaction read only")
@@ -359,10 +534,18 @@ def execute(output):
             == ("costflow_shadow", "costflow_business", "150008", False, False),
             "runtime_database_identity_mismatch",
         )
-        stage = "existing_worker_bootstrap_queue"
-        report["bootstrap_queued_types"] = asyncio.run(queue_existing_worker_bootstrap(runtime_dsn))
-        report["bootstrap_queue_entry"] = (
-            "business_api.compute_projection_jobs.ensure_required_projection_bootstrap_jobs; runtime role; no output inserts"
+        stage = "approved_empty_flow_initialization"
+        smoke.local._verify_container_identity(
+            runner=smoke.docker_runner,
+            container_id=container,
+            container_name=name,
+            image_id=image_id,
+            run_id=RUN,
+            dump_sha256=marker_sha,
+            timeout=20,
+        )
+        report["empty_flow_initialization"] = asyncio.run(
+            initialize_owned_empty_flow(runtime_dsn, port)
         )
         stage = "api_start"
         listener = socket.socket()
@@ -383,6 +566,26 @@ def execute(output):
             OMP_NUM_THREADS="1",
             MKL_NUM_THREADS="1",
         )
+        stage = "actual_repository_worker_start"
+        worker_env = {
+            **env,
+            "BUSINESS_DB_DSN": runtime_dsn,
+            "BUSINESS_COMPUTE_CONCURRENCY": "1",
+            "BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE": "2",
+        }
+        worker_env.pop("COSTFLOW_SYNTHETIC_TOKEN")
+        worker_env.pop("COSTFLOW_SYNTHETIC_FD")
+        worker_code = "import os,sys,resource\nsys.path[:0]=[os.environ['COSTFLOW_SYNTHETIC_SOURCE']]\nresource.setrlimit(resource.RLIMIT_CPU,(120,120))\nresource.setrlimit(resource.RLIMIT_NOFILE,(256,256))\nos.sched_setaffinity(0,{min(os.sched_getaffinity(0))})\nfrom business_api.compute_projection_jobs import main\nraise SystemExit(main(['--loop','--max-jobs','5','--poll-interval-seconds','0.1','--retry-delay-seconds','1']))"
+        worker_log = (OUT / "worker.log").open("w")
+        worker = subprocess.Popen(
+            [sys.executable, "-B", "-c", worker_code],
+            cwd=ROOT,
+            env=worker_env,
+            stdout=worker_log,
+            stderr=subprocess.STDOUT,
+        )
+        worker_identity = psutil.Process(worker.pid).create_time()
+        report["worker_pid"] = worker.pid
         api_log = (OUT / "api.log").open("w")
         api = subprocess.Popen(
             [sys.executable, "-B", "-c", textwrap.dedent(CHILD)],
@@ -481,6 +684,56 @@ def execute(output):
                 "real_postgres_unknown_session_status": 401,
                 "synthetic_auth_only": True,
             }
+            stage = "automatic_worker_cold_start"
+            cold_deadline = time.monotonic() + 90
+            while True:
+                verify_owned_process(worker, worker_identity, RUN)
+                with psycopg.connect(runtime_dsn, row_factory=psycopg.rows.dict_row) as conn:
+                    conn.execute("set transaction read only")
+                    cold_jobs = conn.execute(
+                        "select job_id,job_type,status,last_error,output_revision,finished_at from business_compute_jobs order by created_at,job_id"
+                    ).fetchall()
+                    save("automatic-cold-start-jobs.json", cold_jobs)
+                    smoke.require(
+                        not any(
+                            job["status"] == "failed" or job["last_error"] for job in cold_jobs
+                        ),
+                        "automatic_cold_start_worker_error",
+                    )
+                    if len(cold_jobs) == 4 and all(
+                        job["status"] == "succeeded" for job in cold_jobs
+                    ):
+                        verify_cold_start_jobs(cold_jobs)
+                        smoke.require(
+                            conn.execute(
+                                "select count(*) as count from source_transactions"
+                            ).fetchone()["count"]
+                            == 0,
+                            "cold_start_has_user_source_data",
+                        )
+                        break
+                smoke.require(time.monotonic() < cold_deadline, "automatic_cold_start_timeout")
+                time.sleep(0.1)
+            report["automatic_cold_start_jobs"] = cold_jobs
+            cold_read = request("GET", "/read-models/cost-summary?project_ids=project-1")
+            save("automatic-cold-start-api-readback.json", cold_read)
+            verify_cold_start_readback(cold_read["payload"])
+            report["automatic_cold_start_result"] = {
+                "status": "passed",
+                "source_rows_before_import": 0,
+                "bootstrap_jobs_queued_by_real_worker": 4,
+                "manual_job_queue_calls": 0,
+                "api_computed_revision": "cost_summary:1",
+                "empty_project_dynamic_cost": 0,
+                "initializer": "retained shipping empty-FLOW builder; test/staging prerequisite",
+            }
+            report["resources"].update(
+                worker_processes=1,
+                worker_cpu_affinity_count=1,
+                worker_cpu_seconds_limit=120,
+                worker_pool_max=2,
+                worker_concurrency=1,
+            )
             stage = "source_inventory"
             revision = request(
                 "GET", "/source/revisions?source_kind=source_rows&source_key=speed_lark"
@@ -584,33 +837,6 @@ def execute(output):
                 )
             expected_job_ids = [job["job_id"] for job in committed["queued_jobs"]]
             smoke.require(len(expected_job_ids) == 5, "unexpected_source_import_job_count")
-            stage = "actual_repository_worker_start"
-            worker_env = {
-                **env,
-                "BUSINESS_DB_DSN": runtime_dsn,
-                "BUSINESS_COMPUTE_CONCURRENCY": "1",
-                "BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE": "2",
-            }
-            worker_env.pop("COSTFLOW_SYNTHETIC_TOKEN")
-            worker_env.pop("COSTFLOW_SYNTHETIC_FD")
-            worker_code = "import os,sys,resource\nsys.path[:0]=[os.environ['COSTFLOW_SYNTHETIC_SOURCE']]\nresource.setrlimit(resource.RLIMIT_CPU,(120,120))\nresource.setrlimit(resource.RLIMIT_NOFILE,(256,256))\nos.sched_setaffinity(0,{min(os.sched_getaffinity(0))})\nfrom business_api.compute_projection_jobs import main\nraise SystemExit(main(['--loop','--max-jobs','5','--poll-interval-seconds','0.1','--retry-delay-seconds','1']))"
-            worker_log = (OUT / "worker.log").open("w")
-            worker = subprocess.Popen(
-                [sys.executable, "-B", "-c", worker_code],
-                cwd=ROOT,
-                env=worker_env,
-                stdout=worker_log,
-                stderr=subprocess.STDOUT,
-            )
-            worker_identity = psutil.Process(worker.pid).create_time()
-            report["worker_pid"] = worker.pid
-            report["resources"].update(
-                worker_processes=1,
-                worker_cpu_affinity_count=1,
-                worker_cpu_seconds_limit=120,
-                worker_pool_max=2,
-                worker_concurrency=1,
-            )
             stage = "worker_terminal_success"
             worker_deadline = time.monotonic() + 120
             while True:
@@ -861,6 +1087,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--expected-commit")
+    parser.add_argument("--expected-tree")
     args = parser.parse_args(argv)
     if not args.execute:
         print(
@@ -876,7 +1104,14 @@ def main(argv=None):
         return 0
     if args.output is None:
         parser.error("--execute requires --output outside the checkout")
-    return execute(args.output)
+    if not all(
+        value and re.fullmatch(r"[0-9a-f]{40}", value)
+        for value in (args.expected_commit, args.expected_tree)
+    ):
+        parser.error("--execute requires exact --expected-commit and --expected-tree")
+    return execute(
+        args.output, expected_commit=args.expected_commit, expected_tree=args.expected_tree
+    )
 
 
 if __name__ == "__main__":

@@ -1,5 +1,53 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
+## Automatic synthetic cold-start prerequisite — 2026-10-02
+
+Local branch `cloud/synthetic-cold-start-20261002` starts from preserved
+integration `387150c5d915380859e4a4a7ab4e07b8c00314e0`. The three earlier
+red attempts below remain evidence: worker-first lacked a FLOW output;
+source-first lacked a contract-rollup revision while active jobs deferred
+bootstrap; explicitly queued bootstrap succeeded but the synthetic project
+profile hid the API row. These are missing synthetic fixture initialization,
+ordering and display data. Missing runtime configuration or schema must still
+fail closed. No production defect, deployment identity or backup fact is
+inferred from these synthetic failures.
+
+The retained staging driver (`scripts/cloud_workload.py`) already initializes
+an empty FLOW projection through the shipping `rebuild_flow_projection` before
+starting the real worker; `.devcontainer/perf/foundation.json` records this
+prerequisite. The tiny staging helper now applies that same order automatically
+instead of manually queuing bootstrap jobs. It checks the clean reviewed
+commit/tree, cached image, owned loopback endpoint, least-privileged role,
+database owner/version, exact 119-table business inventory plus ledger,
+74 source-pinned migrations, and empty source/output/job/revision state first.
+It requires the actual builder's persisted zero-row output, then starts the
+shipping worker before import. Four automatically queued jobs must have real
+successful outputs and completion timestamps. A complete authenticated
+`cost_summary:1` readback must display zero synthetic dynamic cost with no
+source rows. Only then are the two-row import and five-job publication checked.
+No snapshot/status fabrication, manual queue, readiness override, shared
+API/business behavior change or permission relaxation is introduced.
+
+The supported invocation is dry-run by default. Execution requires reviewed
+source identities and a new evidence directory outside the checkout:
+
+```sh
+python -B scripts/phase9_synthetic_api_rehearsal.py --execute \
+  --expected-commit <reviewed-40-hex-commit> \
+  --expected-tree <reviewed-40-hex-tree> \
+  --output /tmp/costflow-automatic-cold-start-new
+```
+
+On the same fresh instance, missing configuration and genuinely absent schema
+are rejected before seeding, with an independent read-only check that the
+negative initialization created no public tables. The normal tracked fixture
+and migrations then initialize the schema. Existing resource, ownership,
+runtime-role denial and protected-state/cleanup guards remain required.
+Runtime verification and frozen-source review are pending at this checkpoint.
+This qualifies only the automatic test/staging orchestration when verified;
+raw worker-only startup without its documented prerequisite, production
+deployment and full cloud acceptance remain separate gates.
+
 ## Windows continuation and tiny API/worker integration — 2026-10-02
 
 Local branch `cloud/windows-worker-integration-20261002` continues clean published
@@ -26,7 +74,10 @@ The supported tiny synthetic entry is now
 
 ```sh
 python -B scripts/phase9_synthetic_api_rehearsal.py
-python -B scripts/phase9_synthetic_api_rehearsal.py --execute --output /tmp/costflow-tiny-api-worker-new
+python -B scripts/phase9_synthetic_api_rehearsal.py --execute \
+  --expected-commit <reviewed-40-hex-commit> \
+  --expected-tree <reviewed-40-hex-tree> \
+  --output /tmp/costflow-tiny-api-worker-new
 ```
 
 It reuses only the existing locked dependencies, tracked synthetic baseline
