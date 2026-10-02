@@ -33,8 +33,8 @@ permissions:
 env:
   # Repin these literals only after the reviewed implementation source is committed.
   # They bind the separate source checkout, never the activation workflow's own SHA.
-  UNSIGNED_PUSH_SOURCE_SHA: ''
-  UNSIGNED_PUSH_SOURCE_TREE: ''
+  UNSIGNED_PUSH_SOURCE_SHA: d9850adf51635af6c0362962d92cf9a0f750423e
+  UNSIGNED_PUSH_SOURCE_TREE: f4dcebe27d78fddcca4ff586cd87ca1b163ec072
 concurrency:
   group: cloud-foundation-${{ github.ref }}
   cancel-in-progress: false
