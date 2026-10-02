@@ -1221,3 +1221,180 @@ def test_malformed_runtime_metadata_fails_without_requested_assertions(tmp_path,
     assert evidence["error_code"] == "portability_metadata_invalid"
     assert evidence["cleanup"]["status"] == "passed"
     assert "private-sentinel" not in output.read_text()
+
+
+@pytest.mark.parametrize("key", ["extensions", "settings"])
+def test_absent_requested_runtime_metadata_blocks_business(tmp_path, monkeypatch, key):
+    args, fake, output = _portability_fixture(tmp_path)
+    del fake.metadata[key]
+    args.extend(["--apply", "--verify-command", "python", "verify_restore.py",
+                 "--json-out", str(tmp_path / "business.json")])
+    assert _run_portability(args, fake, monkeypatch) == 2
+    receipt = json.loads(output.read_text())
+    assert receipt["error_code"] == "portability_metadata_invalid"
+    assert receipt["runtime_requirements"]["status"] == "failed"
+    assert receipt["verification"]["status"] == "pending"
+    assert receipt["cleanup"]["status"] == "passed"
+    assert not any(command[0] == "python" for command, _ in fake.calls)
+    assert not (tmp_path / "business.json").exists()
+
+
+@pytest.mark.parametrize("field,value", [
+    ("name", "private-sentinel;invalid"),
+    ("version", "private-sentinel\ninvalid"),
+    ("schema", "private-sentinel;invalid"),
+    ("schema", None),
+    ("version", "x" * 65),
+])
+def test_malformed_extension_identity_never_enters_receipt(tmp_path, monkeypatch, field, value):
+    args, fake, output = _portability_fixture(tmp_path)
+    fake.metadata["extensions"][0][field] = value
+    args.extend(["--apply"])
+    assert _run_portability(args, fake, monkeypatch) == 2
+    receipt = json.loads(output.read_text())
+    assert receipt["error_code"] == "portability_metadata_invalid"
+    assert receipt["cleanup"]["status"] == "passed"
+    assert "private-sentinel" not in output.read_text()
+
+
+@pytest.mark.parametrize("field,value", [
+    ("database", ["private-sentinel"]),
+    ("database", "private-sentinel;invalid"),
+    ("server_version", {"private": "private-sentinel"}),
+    ("server_version", "15.8\nprivate-sentinel"),
+    ("server_version_num", True),
+    ("server_version_num", "150008"),
+    ("server_version_num", 0),
+    ("role_count", {"private": "private-sentinel"}),
+    ("schema_count", True),
+    ("table_count", -1),
+    ("extension_count", 1.5),
+])
+def test_invalid_scalar_metadata_blocks_business_without_retaining_values(
+    tmp_path, monkeypatch, field, value,
+):
+    args, fake, output = _portability_fixture(tmp_path)
+    fake.metadata[field] = value
+    args.extend(["--apply", "--verify-command", "python", "verify_restore.py",
+                 "--json-out", str(tmp_path / "business.json")])
+    assert _run_portability(args, fake, monkeypatch) == 2
+    receipt = json.loads(output.read_text())
+    assert receipt["status"] == "failed"
+    assert receipt["error_code"] == "metadata_invalid"
+    assert receipt["metadata"] is None
+    assert receipt["verification"]["status"] == "pending"
+    assert receipt["cleanup"]["status"] == "passed"
+    assert not any(command[0] == "python" for command, _ in fake.calls)
+    assert "private-sentinel" not in output.read_text()
+    assert not (tmp_path / "business.json").exists()
+
+
+@pytest.mark.parametrize("drift", [False, True])
+@pytest.mark.parametrize("cleanup_failure", ["nonzero", "timeout"])
+def test_runtime_result_cannot_hide_failed_owned_cleanup(
+    tmp_path, monkeypatch, drift, cleanup_failure,
+):
+    args, fake, output = _portability_fixture(tmp_path)
+    args.extend(["--apply"])
+    if drift:
+        fake.metadata["extensions"][0]["version"] = "1.2"
+
+    def runner(command, **kwargs):
+        if command[:2] == ["docker", "rm"]:
+            fake.calls.append((command, kwargs))
+            if drift:
+                before_cleanup = json.loads(output.read_text())
+                assert before_cleanup["error_code"] == "required_extension_mismatch"
+                assert before_cleanup["cleanup"]["status"] == "pending"
+            if cleanup_failure == "timeout":
+                raise subprocess.TimeoutExpired(command, 1, stderr="private-sentinel")
+            return _completed(command, returncode=1, stderr="private-sentinel")
+        return fake(command, **kwargs)
+
+    assert _run_portability(args, runner, monkeypatch) == 2
+    receipt = json.loads(output.read_text())
+    assert receipt["status"] == "failed"
+    assert receipt["error_code"] == (
+        "required_extension_mismatch" if drift else "cleanup_failed"
+    )
+    assert receipt["cleanup"]["status"] == "failed"
+    assert receipt["runtime_requirements"]["status"] == ("failed" if drift else "passed")
+    assert "private-sentinel" not in output.read_text()
+    assert [command for command, _ in fake.calls if command[:2] == ["docker", "rm"]] == [
+        ["docker", "rm", "--force", CONTAINER_ID],
+    ]
+
+
+@pytest.mark.parametrize("mutation,code", [
+    ("match", "verification_failed"),
+    ("extension_missing", "required_extension_missing"),
+    ("extension_version", "required_extension_mismatch"),
+    ("extension_schema", "required_extension_mismatch"),
+    ("setting_missing", "required_setting_missing"),
+    ("setting_mismatch", "required_setting_mismatch"),
+    ("postgres_before", "staging_postgres_version_mismatch"),
+    ("postgres_after", "staging_postgres_version_mismatch"),
+])
+def test_current_restore_portability_precedes_bound_application_child(
+    tmp_path, monkeypatch, mutation, code,
+):
+    args, _, binding = _staging_request(tmp_path, "2.4.6")
+    before_child = args.index("--verify-command")
+    args[before_child:before_child] = [
+        "--apply", "--require-extension", "uuid-ossp=1.1@extensions",
+        "--require-setting", "TimeZone=UTC",
+    ]
+    digest = hashlib.sha256((tmp_path / "production.dump").read_bytes()).hexdigest()
+    metadata = {
+        "server_version": "15.8", "server_version_num": 150008,
+        "database": binding["target"]["database"],
+        "extensions": [{"name": "uuid-ossp", "version": "1.1", "schema": "extensions"}],
+        "settings": {"TimeZone": "UTC"},
+    }
+    fake = SuccessfulDocker(dump_sha256=digest, metadata=metadata)
+    metadata_reads = 0
+    child_calls = []
+
+    def runner(command, **kwargs):
+        nonlocal metadata_reads
+        if command[0] == sys.executable:
+            child_calls.append(command)
+            assert mutation == "match"
+            assert metadata_reads == 2
+            assert command[command.index("--release-version") + 1] == "2.4.6"
+            assert command[command.index("--migration-rehearsal") + 1] == "current-snapshot-086"
+            assert kwargs["env"]["PGDATABASE"] == binding["target"]["database"]
+            # Runtime match only permits the child; it does not supply BUSINESS proof.
+            return _completed(command, returncode=3, stderr="private-sentinel")
+        assert command[:3] == ["docker", "--host", "unix:///var/run/docker.sock"]
+        normalized = ["docker", *command[3:]]
+        if normalized[-1] == mod.METADATA_SQL:
+            metadata_reads += 1
+            if metadata_reads == 2:
+                if mutation == "extension_missing":
+                    metadata["extensions"] = []
+                elif mutation == "extension_version":
+                    metadata["extensions"][0]["version"] = "1.2"
+                elif mutation == "extension_schema":
+                    metadata["extensions"][0]["schema"] = "public"
+                elif mutation == "setting_missing":
+                    metadata["settings"] = {}
+                elif mutation == "setting_mismatch":
+                    metadata["settings"]["TimeZone"] = "Europe/London"
+            if mutation == "postgres_before" or (mutation == "postgres_after" and metadata_reads == 2):
+                metadata["server_version_num"] = 160000
+        return fake(normalized, **kwargs)
+
+    assert _run_portability(args, runner, monkeypatch) == 2
+    receipt = json.loads((tmp_path / "restore.json").read_text())
+    assert receipt["binding"]["release_version"] == "2.4.6"
+    assert receipt["status"] == "failed"
+    assert receipt["error_code"] == code
+    assert receipt["cleanup"]["status"] == "passed"
+    assert len(child_calls) == (1 if mutation == "match" else 0)
+    assert receipt["verification"]["status"] == ("failed" if mutation == "match" else "pending")
+    assert not (tmp_path / "application.json").exists()
+    assert not (tmp_path / "business.json").exists()
+    assert "private-sentinel" not in (tmp_path / "restore.json").read_text()
+    restored = any("pg_restore" in command for command, _ in fake.calls)
+    assert restored is (mutation != "postgres_before")

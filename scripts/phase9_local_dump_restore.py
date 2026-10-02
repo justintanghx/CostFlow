@@ -1151,6 +1151,16 @@ def _read_metadata(
         "server_version", "server_version_num", "database", "role_count",
         "schema_count", "table_count", "extension_count",
     ) if key in metadata}
+    for key, value in result.items():
+        if key == "database":
+            valid = isinstance(value, str) and DATABASE_RE.fullmatch(value) is not None
+        elif key == "server_version":
+            valid = (isinstance(value, str) and 0 < len(value) <= 256
+                     and value.isprintable())
+        else:
+            valid = type(value) is int and value >= (1 if key == "server_version_num" else 0)
+        if not valid:
+            raise RestoreFailure("metadata_invalid")
     if "extensions" in metadata:
         extensions = metadata["extensions"]
         if not isinstance(extensions, list):
