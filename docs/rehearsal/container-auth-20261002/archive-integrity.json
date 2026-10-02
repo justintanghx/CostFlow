@@ -1,0 +1,22 @@
+{
+  "sha256": {
+    "compatibility-result.json": "0ec01eaad7b582ca9aa31846af0c4ec513c2e9567513ef1ce8864c60107a9f38",
+    "compatibility-owned-resources.json": "5ebc425ee7e648b6a3f2cf2235c1647581fc4176d1e71a0cfbcae686295158c5",
+    "compatibility-manifest.json": "7d5d85c2b869d56f857e6201b9c4d3050f8a1606e2949185077f44ef4059d3c7",
+    "full-result.json": "84fc3810488836a5a98dcd85d411dc25ac415366689521bdbc334b85cde674b9",
+    "full-owned-resources.json": "21cab5391377d74ce80b23f3c754593365f2e4ffdc5191084b04274e9520bf75",
+    "full-manifest.json": "fb47391fc3731a5efa146c8d6a2160286d350a4ce7f1e410ad89e741bf07305a",
+    "full-timing.json": "983db69adcdda4e260188482cafffcfa8de2cdb3dbb051154e3805fcd6dc9f74"
+  },
+  "copies_byte_identical": true,
+  "additional_cleanup_readback": {
+    "compatibility": {
+      "private_directory_absent": true,
+      "private_files_absent": true
+    },
+    "full": {
+      "private_directory_absent": true,
+      "private_files_absent": true
+    }
+  }
+}
