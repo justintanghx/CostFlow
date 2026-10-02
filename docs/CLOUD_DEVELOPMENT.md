@@ -79,6 +79,37 @@ doctor仅报告版本/哈希/脏状态，不打印环境变量或DSN。
 static是编译、新工具Ruff、生成文档和diff检查；不是所有产品源文件lint/完整gate。
 smoke是字段保护、编码、bundle和缓存定向测试，不是业务发布资格。
 
+### Published filesystem and task source identity
+
+[Official Cloud Environments lifecycle](https://learn.chatgpt.com/docs/environments/cloud-environments)
+distinguishes saved configuration from published prepared files. Editing Install
+script text alone does not execute it or create its checkout/venv. To update the
+reusable environment, open **Edit/SETUP**, execute and test the reviewed setup
+there, resolve failures, save, and **Publish/Republish**. Then start a fresh task
+and verify its files **as found**, before any clone, fetch, installation or repair.
+Existing tasks retain their own state. Background repository refresh preserves
+caches and does not rerun installation/startup commands; it is not setup proof.
+
+The coordinating task reported fresh inheritance only after the owner executed
+setup and republished at **2026-10-02 13:15 UTC**. That observation concerns the
+prepared `e7a82530ea6c2cbd1a886192da50636cb5bc23d9` snapshot, not later development
+commits or Docker cache availability on every fresh VM. Running a bootstrap in
+an ordinary task proves only that task's preparation; it does not update the
+published reusable environment. Never repair missing files before recording an
+as-found failure and then present the repaired task as successful inheritance.
+
+Keep the published snapshot pin separate from the latest development branch.
+Before task edits, record actual cwd, checkout root, HEAD/tree/branch, dirty set,
+SHA-verified standalone helper, Python identity, lock checks and pip check. The
+current published workspace is `/workspace/CostFlow-Recovery-task-e7a82530`;
+its final helper is `/workspace/CostFlow-Recovery-bootstrap-e7a82530.py`. Refuse
+old a32b/base-main fallback. After that preflight, authorized development may
+use its explicitly selected newer branch/checkout and must record that separate
+identity; GitHub integration publication alone does not advance the environment
+snapshot, helper or Start skill. Updating those requires separately coordinated
+SETUP preparation, republishing and fresh as-found verification. Preserve existing
+work, secrets, network, privacy and owner settings; no automatic repin here.
+
 开发容器（有Docker且可拉镜像时）：
 
 ```sh
