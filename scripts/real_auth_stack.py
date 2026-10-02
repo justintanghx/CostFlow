@@ -87,7 +87,64 @@ def startup_codes(raw):
     return sorted(set(result)) or ["unclassified_output"]
 
 
-def collect_startup(process, *, stop):
+def startup_cause(raw, *, redactions, truncated=False):
+    """Keep a bounded Lua cause from our synthetic startup, after full-buffer redaction."""
+    value = bytes(raw).decode("utf-8", errors="replace")
+    for private in sorted(set(redactions), key=len, reverse=True):
+        require(isinstance(private, str) and len(private) >= 8, "startup:invalid_redaction")
+        value = value.replace(private, "<redacted>")
+        if truncated:
+            # The byte ceiling can cut a known secret before its final byte.
+            # Remove any such suffix before selecting/truncating the causal text.
+            for size in range(min(len(private) - 1, len(value)), 0, -1):
+                if value.endswith(private[:size]):
+                    value = value[:-size] + "<redacted>"
+                    break
+    value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value)
+    value = re.sub(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+                   "<redacted-jwt>", value)
+    value = re.sub(r"(?i)\b[a-z][a-z0-9+.-]{1,20}://[^\s<>\"']+", "<redacted-uri>", value)
+    value = re.sub(r"(?im)\b(password|passwd|secret|token|apikey|api_key|authorization)\b"
+                   r"[\"']?\s*[:=]\s*(?:\"[^\"\n]*(?:\"|$)|'[^'\n]*(?:'|$)|[^\s,;]+)",
+                   r"\1=<redacted>", value)
+    value = re.sub(r"/tmp/[^\s<>\"']+|/workspace/[^\s<>\"']+", "<redacted-private-path>", value)
+    # Provider output is untrusted text, even with entirely synthetic inputs.
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
+    value = "".join(char if char in "\n\t" or 32 <= ord(char) <= 126 else "?" for char in value)
+    lines = value.splitlines()
+    block = []
+    for index, line in enumerate(lines):
+        if "init_by_lua error:" not in line:
+            continue
+        block.append(line.split("init_by_lua error:", 1)[1].strip())
+        for following in lines[index + 1:index + 8]:
+            if not following.strip() or "stack traceback:" in following or re.match(r"^\d{4}/\d", following):
+                break
+            block.append(following.strip())
+        break
+    # Paths must be library-module locations under these immutable image roots,
+    # not arbitrary paths scraped from a log. Keep bounded line numbers as data.
+    modules = []
+    pattern = (r"(?:/usr/local/share/lua/5\.1/|/usr/local/openresty/lualib/)"
+               r"((?:kong|resty)/[a-zA-Z0-9_/-]{1,120}\.lua):(\d{1,6})(?!\d)")
+    for module, line in re.findall(pattern, value):
+        entry = {"module": module, "line": int(line)}
+        if entry not in modules:
+            modules.append(entry)
+        if len(modules) == 8:
+            break
+    message = "\n".join(block)
+    public_paths = {"/etc/kong/rehearsal.json", "/usr/local/kong/.kong_env", "/usr/local/kong/dbless.lmdb"}
+    def redact_path(match):
+        path = match.group()
+        return path if path.rstrip(":.") in public_paths else "<redacted-path>"
+    message = re.sub(r"/[^\s<>\"'(){}\[\],;]+", redact_path, message)
+    return {"message": message[:1024] if message else None,
+            "message_truncated": len(message) > 1024 or len(block) == 8,
+            "module_locations": modules, "scope": "redacted_synthetic_lua_startup_only"}
+
+
+def collect_startup(process, *, stop, redactions=()):
     """Bound an owned observer's private pipes; kill the CLI, never forward signals."""
     raw = bytearray()
     limited = None
@@ -120,7 +177,9 @@ def collect_startup(process, *, stop):
             finally:
                 for stream in (process.stdout, process.stderr):
                     stream.close()
-    return {"codes": startup_codes(raw), "captured_bytes": len(raw),
+    return {"codes": startup_codes(raw),
+            "lua_cause": startup_cause(raw, redactions=redactions, truncated=limited is not None),
+            "captured_bytes": len(raw),
             "capture_limit": limited, "observer_returncode": process.returncode}
 
 
@@ -286,7 +345,8 @@ class OwnedStack:
         path.chmod(mode)
         return path
 
-    def create(self, service, image, env, *, publish=None, mounts=(), command=(), diagnose_startup=False):
+    def create(self, service, image, env, *, publish=None, mounts=(), command=(), diagnose_startup=False,
+               startup_redactions=()):
         require(service in contract.TAGS, "container:unknown_service")
         require(not diagnose_startup or (service == "kong" and not publish and not command),
                 "startup:diagnostic_scope")
@@ -325,7 +385,7 @@ class OwnedStack:
         actual_env = dict(item.split("=", 1) for item in info.get("Config", {}).get("Env", []) if "=" in item)
         require(all(actual_env.get(key) == value for key, value in env.items()), service + ":configuration_readback")
         if diagnose_startup:
-            self.capture_startup(info)
+            self.capture_startup(info, redactions=startup_redactions)
             return None  # A stopped container is diagnostic evidence, never acceptance.
         self.docker("start", name)
         info = self.inspect("container", name)
@@ -341,7 +401,7 @@ class OwnedStack:
             return port
         return None
 
-    def capture_startup(self, info):
+    def capture_startup(self, info, *, redactions=()):
         self.require_container(info, "kong")
         container_id = info.get("Id", "")
         require(re.fullmatch(r"[0-9a-f]{64}", container_id) is not None
@@ -362,7 +422,9 @@ class OwnedStack:
                 created = None
             self.startup_observers[-1] = (process, created)
             self.on_change()
-        record = collect_startup(process, stop=lambda: self.stop_startup_observer(process, created))
+        private_values = (*redactions, self.run_id, str(self.private)) if self.private else (*redactions, self.run_id)
+        record = collect_startup(process, stop=lambda: self.stop_startup_observer(process, created),
+                                 redactions=private_values)
         final = self.inspect("container", self.network + "-kong")
         self.require_container(final, "kong")
         require(final.get("Id") == container_id, "startup:container_identity_changed")
@@ -828,13 +890,15 @@ def diagnose_kong(stack, manifest):
     stack.set_stage("kong_startup_diagnostic")
     stack.create_network()
     secret = secrets.token_urlsafe(48)
-    config = stack.private_file("kong.json", kong_config(jwt(secret, "anon"), jwt(secret, "service_role")), 0o444)
+    anon, service = jwt(secret, "anon"), jwt(secret, "service_role")
+    config = stack.private_file("kong.json", kong_config(anon, service), 0o444)
     # Kong's main nginx template uses PROXY_ERROR_LOG. Redirect only this
     # no-traffic diagnostic's error stream into bounded private pipes; none is
     # persisted by Docker (--log-driver none), and ordinary startup is unchanged.
     env = kong_environment() | {"KONG_PROXY_ERROR_LOG": "/dev/stderr"}
     stack.create("kong", image_reference("kong", manifest["images"]["kong"]), env,
-                 mounts=[(config, "/etc/kong/rehearsal.json")], diagnose_startup=True)
+                 mounts=[(config, "/etc/kong/rehearsal.json")], diagnose_startup=True,
+                 startup_redactions=(secret, anon, service))
     return {"startup": stack.startup_diagnostics, "scope": "single_kong_first_start_no_upstream_services",
             "wall_seconds_limit": STARTUP_SECONDS, "combined_bytes_limit": STARTUP_BYTES,
             "diagnostic_error_destination": "private_stderr_pipe"}

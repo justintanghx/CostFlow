@@ -726,3 +726,56 @@ def test_startup_capture_rejects_publication_or_restart_before_observer(monkeypa
 
 def test_startup_upstream_resolution_classification_is_fixed():
     assert adapter.startup_codes(b'host not found in upstream "private-sentinel"') == ['upstream_dns_failed']
+
+
+def test_lua_cause_retains_actionable_message_and_module_but_redacts_private_values():
+    secret = 'known-secret-value-0123456789'
+    token = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWJrZXkiOiJwcml2YXRlIn0.signaturevalue'
+    raw = (f'2026/10/02 [error] init_by_lua error: /usr/local/share/lua/5.1/kong/init.lua:731: '
+           f'error parsing declarative config file /etc/kong/rehearsal.json:\n'
+           f'in consumers: secret={secret} token={token} password="private password"\n'
+           f'key=<prefix>{secret}</prefix> postgres://user:private@host/db /tmp/private-root/file\n'
+           'stack traceback:\n'
+           '\t/usr/local/share/lua/5.1/kong/db/declarative/init.lua:172: in function parse\n'
+           '\t/private/unknown/module.lua:123: in function secret\n').encode()
+    result = adapter.startup_cause(raw, redactions=(secret, token))
+    value = json.dumps(result)
+    for private in (secret, token, 'private password', 'postgres://', '/tmp/private-root', '/private/unknown'):
+        assert private not in value
+    assert 'error parsing declarative config file /etc/kong/rehearsal.json' in result['message']
+    assert result['module_locations'] == [{'module': 'kong/init.lua', 'line': 731},
+                                          {'module': 'kong/db/declarative/init.lua', 'line': 172}]
+    assert 'stack traceback' not in result['message']
+
+
+def test_lua_cause_redacts_before_limits_and_capture_boundary():
+    secret = 'synthetic-private-secret-' + 'x' * 1500
+    raw = ('init_by_lua error: /usr/local/share/lua/5.1/kong/init.lua:731: ' + secret + '\n').encode()
+    result = adapter.startup_cause(raw, redactions=(secret,))
+    assert secret[:20] not in result['message']
+    assert '<redacted>' in result['message'] and result['message_truncated'] is False
+    clipped = ('init_by_lua error: error parsing declarative config file ' + secret[:500]).encode()
+    result = adapter.startup_cause(clipped, redactions=(secret,), truncated=True)
+    assert secret[:20] not in result['message'] and '<redacted>' in result['message']
+    result = adapter.startup_cause(b'init_by_lua error: '+b'x'*2000, redactions=())
+    assert len(result['message']) == 1024 and result['message_truncated'] is True
+
+
+def test_lua_cause_ignores_other_logs_and_removes_controls():
+    result = adapter.startup_cause(b'private arbitrary logs without a causal header', redactions=())
+    assert result['message'] is None and result['module_locations'] == []
+    result = adapter.startup_cause(b'init_by_lua error: \x1b[31merror\x1b[0m\x00\r\nstack traceback:', redactions=())
+    assert result['message'] == 'error?'
+    assert '\x1b' not in json.dumps(result)
+
+
+@pytest.mark.parametrize('path', ['/home/operator/private/key', '/run/private/credentials', '/var/private/password'])
+def test_lua_cause_filters_arbitrary_absolute_paths(path):
+    result = adapter.startup_cause(('init_by_lua error: cannot open '+path).encode(), redactions=())
+    assert result['message'] == 'cannot open <redacted-path>'
+
+
+@pytest.mark.parametrize('text', ['secret="first second third', "password='first second third", 'token="first second\nnext'])
+def test_lua_cause_filters_unfinished_quoted_credentials(text):
+    result = adapter.startup_cause(('init_by_lua error: '+text).encode(), redactions=(), truncated=True)
+    assert 'first' not in result['message'] and 'second' not in result['message'] and 'third' not in result['message']

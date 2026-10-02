@@ -160,10 +160,18 @@ host ports or API requests. It captures the first start with `docker start
 --attach` on the inspected owned container ID. The specialized observer has an
 ownership nonce and registered PID/create time; its inherited signal mask is
 cleared. Both pipes are captured privately in memory for at most15seconds and
-64KiB combined, then discarded. Only fixed error/path classifications, capture
-limits and primitive container state leave the collector. Unknown output is
+64KiB combined, then discarded. Fixed error/path classifications, capture
+limits and primitive container state leave the collector, together with an
+actionable redacted Lua cause when `init_by_lua error:` appears. The cause is
+limited to eight lines/1024characters and eight validated Kong/OpenResty library
+module locations with bounded line numbers. All three actual synthetic secret/
+JWT values, ownership nonce and private configuration root are redacted across
+the full buffer before message extraction/truncation; partial known-secret
+suffixes at the capture ceiling are removed too. Generic JWTs, URIs, credential
+assignments and private paths are additionally filtered; control codes are
+removed. Arbitrary unrelated log lines are not exported. Unknown output is
 `unclassified_output`; a hit limit is explicit, so it cannot establish that all
-errors were observed. No raw logs, Env, credentials, DSNs, arbitrary paths or
+errors were observed. No full raw logs, Env, credentials, DSNs, arbitrary paths or
 secret-derived hashes are retained. The logging driver stays `none`.
 
 Observation cleanup verifies identity, uses SIGKILL/reap solely on the observer
@@ -174,6 +182,12 @@ even when Kong exited1. `real_auth_accepted` remains false; this grants no provi
 compatibility or session acceptance. Missing upstream names are a diagnostic
 scope limitation if the emitted classification points to DNS. A subsequent
 runtime fix must follow the captured cause; this command is not a full replay.
+The first `479e5e57` targeted run captured2120bytes and classified a Lua
+initialization error, with exit1/no OOM/restarts and complete cleanup, but its
+memory-only generic classifier discarded the causal text. That run establishes
+no more specific root cause. The bounded redacted cause is retained before
+discard in the subsequent diagnostic implementation so the next run can resolve
+the actual error rather than repeat that generic result.
 
 The protocol creates a generated `rehearsal_*@costflow.local` user through real
 GoTrue admin API, rejects a bad password, logs in via shipping Business API,
@@ -199,7 +213,9 @@ An initial `result.json` and an atomic `owned-resources.json` journal are saved
 before service mutation; the journal updates resource handles at registration.
 The final `result.json` outside Git records exact source/images, sanitized fixed failure
 codes and cleanup identities/absence checks. No tokens, response bodies, DB
-passwords or provider logs are emitted. The probe must pass before independent
+passwords or provider logs are emitted by ordinary probe/protocol runs. The
+targeted startup diagnostic exports only its bounded redacted Lua cause as
+described above. The probe must pass before independent
 compatibility review; full protocol success plus verified cleanup is only bounded
 synthetic auth/session evidence, not production/full-chain acceptance.
 
