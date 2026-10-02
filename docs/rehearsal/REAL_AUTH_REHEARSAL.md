@@ -261,31 +261,41 @@ and all82 historical/container archive hash bindings passed. The two existing
 JUnit record-property warnings remain visible. No real restore rerun or CI was
 performed by this source change.
 
-Final archive integration repeated711 focused tests in19.70seconds, with Ruff and
+Frozen `9ff1474a` archive integration repeated711 focused tests in19.70seconds, with Ruff and
 all90 historical/container/recovery archive hash bindings passing. Runtime code
 and original receipt/index bytes remain identical to the reviewed source/archive;
 only current status, this runbook and the next bounded plan were updated. No CI or
 runtime was rerun by this integration.
 
-### Planned fresh synthetic cluster reconstruction
+### Fresh synthetic cluster reconstruction
 
 Fresh-cluster reconstruction is feasible in this synthetic scope without
-production credentials or additional external privileges, but is **not implemented
-or executed** by this integration. Same-cluster restoration does not reconstruct
+production credentials or additional external privileges. The separate
+`cloud/synthetic-fresh-cluster-20261002` source implements the explicit opt-in path,
+but is **not runtime accepted** until a frozen cached-executor run passes.
+Same-cluster restoration does not reconstruct
 cluster-global roles; PostgreSQL documents that those are separate from a database
 dump ([PG15 globals reference](https://www.postgresql.org/docs/15/app-pg-dumpall.html)).
 No quick-server-migration claim follows from the measured13.989second same-cluster run.
 
-The minimal safe extension should reuse a second `OwnedStack` and the same four
+The extension reuses a second `OwnedStack` and the same four
 exact cached image profiles on its own uniquely labelled internal network. This
 avoids changing container alias/identity or network-membership guards in the
 qualified source stack. The source and target each need explicit journalled
 ownership; target cleanup must run first and source cleanup must still run after
-any target failure. The bounded plan has eight containers, two networks and eight
-tracked native process/listener handles, using the existing per-service limits.
-Executor RAM/tmpfs/file-descriptor headroom must be measured against this concrete
-resource plan, with one overall work-and-cleanup deadline, before any separately
-authorized run; no new CI, pull or paid resource is planned.
+any target failure. The bounded plan has eight containers, two networks, eight
+tracked native process/listener handles and two tracked, short binary-transfer
+children, using the existing per-service limits. Preflight requires at least4GiB
+effective free memory (minimum of host and readable cgroup/ancestor headroom),
+1GiB free temporary storage and at least128 file descriptors with32 available.
+Unreadable/misbound controls, a subtree/private v2 namespace hiding memory
+ancestors, unsupported v1 memory hierarchies, or insufficient resources fail before owner mutation; the guard never
+changes namespace/daemon settings to make a run possible.
+The single300second overall bound reserves120seconds for cleanup and permits at
+most180seconds of work; an earlier caller alarm shortens those bounds and is
+restored with elapsed time deducted. Fresh-mode Docker commands are capped at
+10seconds during work and2seconds during cleanup. No new CI, pull or paid resource
+is used. A real executor resource readback is still required.
 
 1. Quiesce source writers, retain the active session, capture the private snapshot
    and hash-bound database dump, and read-only capture its PG system identifier.
@@ -293,7 +303,9 @@ authorized run; no new CI, pull or paid resource is planned.
    `postgres` plus the six fixture roles (`costflow_business`, `supabase_auth_admin`,
    `authenticator`, `anon`, `authenticated`, `service_role`), pinned-image builtin
    roles, the three retained authenticator memberships, declared role settings,
-   builtin tablespaces and expected parameter privileges. Unknown roles, grants,
+   builtin tablespaces and expected parameter privileges. Connection limits,
+   validity, membership grantors and builtin database owner/ACL/access flags are
+   explicit too. Unknown roles, grants,
    tablespaces, replication or unreviewed settings fail closed. Recreate permitted
    role attributes/memberships/settings with typed SQL; use the already generated
    in-memory synthetic passwords, never read/copy password hashes or replay an
@@ -302,28 +314,64 @@ authorized run; no new CI, pull or paid resource is planned.
    empty application database. Database OIDs may coincide across clusters, so the
    same-cluster different-OID guard is not a fresh-cluster identity proof.
    Transfer only the tracked, size/hash-verified
-   synthetic dump through a mode0600 owned temporary file into its tmpfs; retain
+   synthetic dump through a mode0600 owned temporary file into its tmpfs; source
+   and target dump files are mode0600 from their first data byte. Copying uses
+   bounded binary children, never text capture, with a24MiB file-size ceiling.
+   Source/file/target sizes and hashes must match. Retain
    owners/ACLs during restore. Compare the same logical schema/data/security/role/
    sequence/ledger snapshots before starting target providers or native APIs.
 4. Reuse target provider/Kong/API startup with the existing ephemeral JWT secret
    and generated credentials. Route the retained protocol's SQL reader to the
    verified owned target, then prove restored user/session readback, all existing
    TLS/denial checks, logout/revocation, and target revoked/source active isolation
-   across the two explicitly owned PG endpoints. Source providers may resume only
-   after the dump is complete to preserve the existing owner readback contract.
+   across the two explicitly owned PG endpoints; final SQL rechecks both cluster
+   identities. Source providers resume after dump/equality completion to preserve
+   the existing owner readback contract; source native APIs remain stopped.
 5. Require complete cleanup of both stacks, dump-transfer files and certificate
    material on success, failure and interruption. Retain only sanitized text
    receipts with source/image/manifest and distinct source/target cluster bindings.
 
-Expected implementation files are `real_auth_recovery.py` (typed globals and
+Implementation files are `real_auth_recovery.py` (typed globals and
 fresh-target restore), `real_auth_stack.py` (reused startup, nested owner journal/
 cleanup and owned-target SQL selection), and `real_auth_rehearsal.py` (a separate
 explicit full-run option and manifest approval). Default auth/native/same-cluster
-profiles and migration guards must remain unchanged. Focused regressions should
+profiles and migration guards remain unchanged. Focused regressions
 reject unknown/escalated roles/settings, absent login grants, same cluster identity,
 nonempty targets, changed dumps/snapshots and cleanup uncertainty. A final frozen
 cached-executor run must execute every assertion before claiming this synthetic
-fresh-cluster gate. The plan does not activate a command or future task.
+fresh-cluster gate. Missing any required fresh proof or cleanup blocks success and
+both acceptance flags. No runtime or future task is activated by publication.
+
+Use the separately reviewed manifest with the same four exact qualified image
+digests/IDs and compatibility approvals; bind `approved_runtime_source` to the
+published full commit/tree and unchanged lock SHA, and add the exact boolean
+`synthetic_fresh_cluster_approved: true`. The older same-cluster approval does not
+authorize this path. Output must be fresh and outside the checkout:
+
+```bash
+python -B scripts/real_auth_rehearsal.py \
+  --manifest /tmp/<reviewed-fresh-cluster-manifest>.json \
+  --run --synthetic-fresh-cluster --output /tmp/<fresh-owned-evidence-directory>
+```
+
+The new flag excludes compatibility/diagnostic and same-cluster modes. The existing
+`--synthetic-restore-tls` command retains its qualified behavior and receipts.
+PG15 builtin roles and template database ACL expectations follow the pinned
+[role catalog](https://github.com/postgres/postgres/blob/REL_15_8/src/include/catalog/pg_authid.dat)
+and [initdb source](https://github.com/postgres/postgres/blob/REL_15_8/src/bin/initdb/initdb.c).
+The memory guard follows the kernel's
+[hierarchy and memory-file contract](https://docs.kernel.org/admin-guide/cgroup-v2.html);
+the initial v2 root has neither `memory.max` nor `memory.current`, while each
+non-root ancestor must expose both controls for complete readback.
+
+Fresh-source validation passed **768 focused tests in18.89seconds**, including
+118 recovery contracts, the retained native/container/restore/migration/Windows
+contracts and explicit TLS fixtures. Ruff, syntax, all90 unchanged archive
+bindings, qualified-core AST preservation, owner/migration source hashes and
+inactive workflow equality passed. The two existing JUnit record-property warnings
+remain visible. Binary transfer uses real private POSIX children in fixtures;
+database/provider operations use doubles. No actual fresh-cluster/provider/CI
+runtime was executed here, and no product/release/full-stack gate is renewed.
 
 Production roles, secrets, tablespaces, extensions, configuration, backup origin/
 coverage, target/server identity and formal BUSINESS/rollback evidence are unknown

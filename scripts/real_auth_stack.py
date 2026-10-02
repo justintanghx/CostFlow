@@ -26,7 +26,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
 import httpx
@@ -293,11 +293,20 @@ class OwnedStack:
         self.runner = runner
         self.on_change = lambda: None
         self.stage = "preparing"
+        self.deadline = None
+        self.cleanup_mode = False
+
+    def command_timeout(self, maximum=20):
+        if self.deadline is None:
+            return maximum
+        remaining = self.deadline - time.monotonic()
+        require(remaining > 0, "runtime:overall_deadline")
+        return min(maximum, 2 if self.cleanup_mode else 10, remaining)
 
     def docker(self, *args, absent_ok=False):
         try:
             result = self.runner(["docker", "--host", "unix:///var/run/docker.sock", *args],
-                                 capture_output=True, text=True, timeout=20, env=clean_env())
+                                 capture_output=True, text=True, timeout=self.command_timeout(), env=clean_env())
         except (OSError, subprocess.SubprocessError):
             raise contract.RehearsalBlocked("docker:command_failed") from None
         if result.returncode:
@@ -615,13 +624,13 @@ class OwnedStack:
                     and identity.cmdline() == process.args, "cleanup:process_ownership")
             process.terminate()
             try:
-                process.wait(timeout=10)
+                process.wait(timeout=self.command_timeout(2 if self.deadline else 10))
             except subprocess.TimeoutExpired:
                 require((created is None or identity.create_time() == created)
                         and identity.environ().get("COSTFLOW_AUTH_RUN_ID") == self.run_id
                         and identity.cmdline() == process.args, "cleanup:process_identity")
                 process.kill()
-                process.wait(timeout=5)
+                process.wait(timeout=self.command_timeout(2 if self.deadline else 5))
         require(not psutil.pid_exists(process.pid), "cleanup:process_remains")
 
     def snapshot(self):
@@ -958,7 +967,30 @@ async def wait_http(client, path, *, headers=None):
     raise contract.RehearsalBlocked("readiness:http_timeout")
 
 
-async def exercise_stack(stack, manifest, *, compatibility_probe, synthetic_restore_tls=False):
+def start_providers(stack, manifest, passwords, secret, anon, service):
+    refs = {name: image_reference(name, image) for name, image in manifest["images"].items()}
+    stack.set_stage("provider_starting")
+    config = stack.private_file("kong.json", kong_config(anon, service), 0o444)
+    stack.create("kong", refs["kong"], kong_environment(), mounts=[(config, "/etc/kong/rehearsal.json")])
+    gateway_port = stack.owned_loopback_port("kong", 8000)
+    gateway = f"http://127.0.0.1:{gateway_port}"
+    stack.create("gotrue", refs["gotrue"], {"GOTRUE_API_HOST": "0.0.0.0", "GOTRUE_API_PORT": "9999",
+        "API_EXTERNAL_URL": gateway + "/auth/v1", "GOTRUE_SITE_URL": gateway,
+        "GOTRUE_DB_DRIVER": "postgres", "GOTRUE_DB_NAMESPACE": "auth",
+        "GOTRUE_DB_DATABASE_URL": f"postgres://supabase_auth_admin:{passwords['supabase_auth_admin']}@postgres:5432/costflow_shadow",
+        "GOTRUE_JWT_SECRET": secret, "GOTRUE_JWT_ADMIN_ROLES": "service_role",
+        "GOTRUE_JWT_AUD": "authenticated", "GOTRUE_JWT_DEFAULT_GROUP_NAME": "authenticated",
+        "GOTRUE_JWT_EXP": "900", "GOTRUE_DISABLE_SIGNUP": "true",
+        "GOTRUE_EXTERNAL_EMAIL_ENABLED": "true", "GOTRUE_MAILER_AUTOCONFIRM": "true"})
+    stack.create("postgrest", refs["postgrest"], {
+        "PGRST_DB_URI": f"postgres://authenticator:{passwords['authenticator']}@postgres:5432/costflow_shadow",
+        "PGRST_DB_SCHEMAS": "public", "PGRST_DB_ANON_ROLE": "anon", "PGRST_JWT_SECRET": secret,
+        "PGRST_DB_POOL": "2", "PGRST_SERVER_HOST": "0.0.0.0", "PGRST_SERVER_PORT": "3000"})
+    return gateway
+
+
+async def exercise_stack(stack, manifest, *, compatibility_probe, synthetic_restore_tls=False,
+                         fresh_target=None):
     import psycopg
     passwords = {role: secrets.token_hex(24) for role in
                  ("postgres", "costflow_business", "supabase_auth_admin", "authenticator")}
@@ -982,23 +1014,7 @@ async def exercise_stack(stack, manifest, *, compatibility_probe, synthetic_rest
     stack.set_stage("synthetic_database_initialization")
     stack.verify_relays()
     admin_dsn = database_seed(port, passwords)
-    stack.set_stage("provider_starting")
-    config = stack.private_file("kong.json", kong_config(anon, service), 0o444)
-    stack.create("kong", refs["kong"], kong_environment(), mounts=[(config, "/etc/kong/rehearsal.json")])
-    gateway_port = stack.owned_loopback_port("kong", 8000)
-    gateway = f"http://127.0.0.1:{gateway_port}"
-    stack.create("gotrue", refs["gotrue"], {"GOTRUE_API_HOST": "0.0.0.0", "GOTRUE_API_PORT": "9999",
-        "API_EXTERNAL_URL": gateway + "/auth/v1", "GOTRUE_SITE_URL": gateway,
-        "GOTRUE_DB_DRIVER": "postgres", "GOTRUE_DB_NAMESPACE": "auth",
-        "GOTRUE_DB_DATABASE_URL": f"postgres://supabase_auth_admin:{passwords['supabase_auth_admin']}@postgres:5432/costflow_shadow",
-        "GOTRUE_JWT_SECRET": secret, "GOTRUE_JWT_ADMIN_ROLES": "service_role",
-        "GOTRUE_JWT_AUD": "authenticated", "GOTRUE_JWT_DEFAULT_GROUP_NAME": "authenticated",
-        "GOTRUE_JWT_EXP": "900", "GOTRUE_DISABLE_SIGNUP": "true",
-        "GOTRUE_EXTERNAL_EMAIL_ENABLED": "true", "GOTRUE_MAILER_AUTOCONFIRM": "true"})
-    stack.create("postgrest", refs["postgrest"], {
-        "PGRST_DB_URI": f"postgres://authenticator:{passwords['authenticator']}@postgres:5432/costflow_shadow",
-        "PGRST_DB_SCHEMAS": "public", "PGRST_DB_ANON_ROLE": "anon", "PGRST_JWT_SECRET": secret,
-        "PGRST_DB_POOL": "2", "PGRST_SERVER_HOST": "0.0.0.0", "PGRST_SERVER_PORT": "3000"})
+    gateway = start_providers(stack, manifest, passwords, secret, anon, service)
     stack.set_stage("provider_readiness")
     stack.verify_relays()
     async with httpx.AsyncClient(base_url=gateway, trust_env=False, timeout=5) as client:
@@ -1031,8 +1047,9 @@ async def exercise_stack(stack, manifest, *, compatibility_probe, synthetic_rest
                 require((await wait_http(business, "/health")).json().get("configured") is True, "business:not_configured")
                 require((await wait_http(admin, "/health")).json().get("configured") is True, "admin:not_configured")
 
+                session_dsn = admin_dsn
                 async def read_session(user_id, session_id):
-                    with psycopg.connect(admin_dsn) as connection:
+                    with psycopg.connect(session_dsn) as connection:
                         connection.execute("set transaction read only")
                         row = connection.execute("select user_id::text,revoked_at is not null from public.cloud_sessions where user_id=%s and session_id=%s", (user_id, session_id)).fetchone()
                     return None if row is None else {"user_id": row[0], "revoked": row[1]}
@@ -1043,9 +1060,25 @@ async def exercise_stack(stack, manifest, *, compatibility_probe, synthetic_rest
                 async with AsyncExitStack() as clients:
                     options = {}
                     recovery = {}
-                    if synthetic_restore_tls:
+                    if synthetic_restore_tls or fresh_target is not None:
                         from scripts.real_auth_recovery import recover_active_session
                         async def checkpoint(user_id, identity, token):
+                            nonlocal session_dsn
+                            if fresh_target is not None:
+                                from scripts.real_auth_recovery import restore_fresh_cluster
+                                session_dsn, target_gateway = await restore_fresh_cluster(stack, fresh_target,
+                                    manifest, passwords, secret, anon, service, admin_dsn, recovery)
+                                target_business_env = business_env | {"SUPABASE_URL": target_gateway,
+                                    "BUSINESS_DB_DSN": dsn(int(urlsplit(session_dsn).port),
+                                        "costflow_business", passwords["costflow_business"])}
+                                target_admin_env = admin_env | {"SUPABASE_URL": target_gateway}
+                                gateway_client = await clients.enter_async_context(httpx.AsyncClient(
+                                    base_url=target_gateway, trust_env=False, timeout=5))
+                                return await recover_active_session(fresh_target, admin_dsn=session_dsn,
+                                    business_env=target_business_env, admin_env=target_admin_env,
+                                    gateway=gateway_client, anon=anon, service=service, user_id=user_id,
+                                    identity=identity, token=token, clients=clients, receipt=recovery,
+                                    database_restored=True)
                             return await recover_active_session(stack, admin_dsn=admin_dsn,
                                 business_env=business_env, admin_env=admin_env, gateway=client,
                                 anon=anon, service=service, user_id=user_id, identity=identity,
@@ -1055,66 +1088,135 @@ async def exercise_stack(stack, manifest, *, compatibility_probe, synthetic_rest
                         identity=contract.SyntheticIdentity(), read_session=read_session,
                         business_client=business, admin_client=admin,
                         invalid_token_contract=contract.CONTAINER_INVALID_TOKEN_CONTRACT, **options)
-                    if synthetic_restore_tls:
+                    if synthetic_restore_tls or fresh_target is not None:
                         from scripts.real_auth_recovery import verify_restored_revocation
-                        recovery.update(verify_restored_revocation(admin_dsn))
+                        if fresh_target is None:
+                            recovery.update(verify_restored_revocation(admin_dsn))
+                        else:
+                            from scripts.real_auth_recovery import verify_fresh_revocation
+                            fresh_target.verify_relays()
+                            stack.verify_relays()
+                            recovery.update(verify_fresh_revocation(fresh_target, session_dsn, stack, admin_dsn,
+                                source_id=recovery["source_system_identifier"], target_id=recovery["target_system_identifier"]))
                         result["synthetic_recovery"] = recovery
                     return result
 
 
 def execute(manifest, output, *, compatibility_probe=False, diagnose_kong_startup=False,
-            synthetic_restore_tls=False):
+            synthetic_restore_tls=False, synthetic_fresh_cluster=False):
     require(not diagnose_kong_startup or compatibility_probe, "startup:explicit_probe_required")
     require(not synthetic_restore_tls or (not compatibility_probe and not diagnose_kong_startup
             and manifest.get("synthetic_restore_tls_approved") is True), "recovery:explicit_approval_required")
+    require(not synthetic_fresh_cluster or (not compatibility_probe and not diagnose_kong_startup
+            and not synthetic_restore_tls and manifest.get("synthetic_fresh_cluster_approved") is True),
+            "fresh_cluster:explicit_approval_required")
     pending = manifest_blockers(manifest, compatibility_probe=compatibility_probe)
     require(not pending, "manifest:unresolved_or_unapproved")
     source = verify_source(manifest)
     image_ids = local_images(manifest)  # Local inspect only; never a pull.
+    headroom = None
+    if synthetic_fresh_cluster:
+        from scripts.real_auth_recovery import fresh_headroom
+        headroom = fresh_headroom()  # Before any owner/network/container mutation.
+        started = time.monotonic()
+        prior_alarm = signal.getitimer(signal.ITIMER_REAL)[0]
+        deadline = min(started + MAX_SECONDS, started + prior_alarm) if prior_alarm > 0 else started + MAX_SECONDS
+        require(deadline - started > 120, "runtime:cleanup_reserve_unavailable")
     output = output.resolve()
     require(output != ROOT and ROOT not in output.parents, "evidence:outside_repository_required")
     output.mkdir(parents=True, exist_ok=False)
     stack = OwnedStack(image_ids)
+    target = OwnedStack(image_ids) if synthetic_fresh_cluster else None
+    if target is not None:
+        stack.deadline = target.deadline = deadline
     receipt = {"source": source, "image_ids": image_ids, "run_id": stack.run_id,
                "owned_resource_plan": {"network": "cf-auth-" + stack.run_id,
                    "containers": ["cf-auth-" + stack.run_id + "-" + name
                                   for name in (("kong",) if diagnose_kong_startup else contract.TAGS)]},
                "real_auth_accepted": False, "status": "running"}
+    if target is not None:
+        receipt["fresh_cluster_bounds"] = headroom
+        receipt["synthetic_fresh_cluster_accepted"] = False
+        receipt["owned_resource_plan"]["target"] = {"run_id": target.run_id, "network": target.network,
+            "containers": [target.network + "-" + name for name in contract.TAGS]}
     (output / "result.json").write_text(json.dumps(receipt, indent=2))
     def journal():
         temporary = output / "owned-resources.next.json"
-        temporary.write_text(json.dumps(stack.snapshot(), indent=2))
+        owned = stack.snapshot()
+        if target is not None:
+            owned["fresh_cluster_target"] = target.snapshot()
+        temporary.write_text(json.dumps(owned, indent=2))
         temporary.replace(output / "owned-resources.json")
     stack.on_change = journal
+    if target is not None:
+        target.on_change = journal
     journal()  # Sanitized recovery identity exists before first service mutation.
     try:
-        with bounded_signals():
+        if target is not None:
+            from scripts.real_auth_recovery import fresh_signals
+            timer = fresh_signals(deadline)
+        else:
+            timer = bounded_signals()
+        with timer:
             try:
                 if diagnose_kong_startup:
                     receipt["diagnostic"] = diagnose_kong(stack, manifest)
                     receipt["status"] = "startup_diagnostic_complete"
                 else:
                     options = {"synthetic_restore_tls": True} if synthetic_restore_tls else {}
+                    if target is not None:
+                        options["fresh_target"] = target
                     receipt["protocol"] = asyncio.run(exercise_stack(stack, manifest,
                         compatibility_probe=compatibility_probe, **options))
+                    if target is not None:
+                        from scripts.real_auth_recovery import FRESH_PROOF_FIELDS
+                        proof = receipt["protocol"].get("synthetic_recovery", {})
+                        require(all(proof.get(field) is True for field in FRESH_PROOF_FIELDS)
+                            and proof.get("tls_versions") == ["TLSv1.2", "TLSv1.3"], "fresh_cluster:incomplete_proof")
                     receipt["status"] = "compatibility_probe_passed" if compatibility_probe else "protocol_passed"
             finally:
-                receipt["cleanup"] = stack.cleanup()
+                if target is None:
+                    receipt["cleanup"] = stack.cleanup()
+                else:
+                    # Reserve the remainder of the one overall bound; interruption
+                    # cannot prevent attempting source cleanup after target failure.
+                    with deferred_signals():
+                        signal.setitimer(signal.ITIMER_REAL, max(0.001, deadline - time.monotonic()))
+                        results = {}
+                        for name, owner in (("target", target), ("source", stack)):
+                            owner.cleanup_mode = True
+                            try:
+                                results[name] = owner.cleanup()
+                            except BaseException:
+                                results[name] = {"complete": False, "errors": ["owner_cleanup_failed"]}
+                            absent = all(not path.exists() for path in owner.files)
+                            directory_absent = owner.private is None or not owner.private.exists()
+                            results[name]["private_files_absent"] = absent
+                            results[name]["private_directory_absent"] = directory_absent
+                            results[name]["complete"] = results[name].get("complete") is True and absent and directory_absent
+                        results["overall_deadline_met"] = time.monotonic() <= deadline
+                        results["complete"] = results["overall_deadline_met"] and all(
+                            results[name]["complete"] for name in ("source", "target"))
+                        receipt["cleanup"] = results
     except BaseException as error:
         # Only our fixed stage/code errors are safe to retain; foreign exceptions
         # (including database/HTTP/process diagnostics) get a constant category.
         receipt["status"] = "failed"
         receipt["failure"] = str(error) if isinstance(error, contract.RehearsalBlocked) else "runtime:execution_failed"
-        if synthetic_restore_tls:
+        if synthetic_restore_tls or synthetic_fresh_cluster:
             from scripts.real_auth_recovery import SnapshotMismatch
             if isinstance(error, SnapshotMismatch):
                 receipt["snapshot_mismatch"] = error.evidence
     receipt["last_stage"] = getattr(stack, "stage", "unknown")
+    if target is not None:
+        receipt["fresh_target_last_stage"] = getattr(target, "stage", "unknown")
     receipt["real_auth_accepted"] = ("failure" not in receipt and receipt["status"] == "protocol_passed"
                                      and receipt.get("cleanup", {}).get("complete") is True)
     if synthetic_restore_tls:
         receipt["synthetic_restore_tls_accepted"] = receipt["real_auth_accepted"] and bool(
             receipt.get("protocol", {}).get("synthetic_recovery"))
+    if synthetic_fresh_cluster:
+        receipt["synthetic_fresh_cluster_accepted"] = receipt["real_auth_accepted"]
     if not receipt.get("cleanup", {}).get("complete"):
         receipt["status"] = "cleanup_incomplete"
     if stack.private is not None and stack.private.exists():

@@ -1,17 +1,23 @@
 """Opt-in synthetic database restore and real session readback over loopback TLS.
 
-Reuses the approved four-container owner, shipping protocol, retained migration
-snapshot and TLS fixture settings. No production restore or fresh-cluster claim.
+Reuses the approved container owner, shipping protocol, retained migration
+snapshot and TLS fixtures. Fresh-cluster mode is synthetic on the same executor;
+neither mode qualifies production backup recovery or a new physical server.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import re
+import resource
 import shutil
+import signal
 import socket
 import ssl
 import subprocess
+import time
+from contextlib import contextmanager
+from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qsl, urlsplit
 
 import httpx
@@ -24,6 +30,20 @@ RETAINED_DB = "costflow_before_restore"
 MAX_DUMP_BYTES = 24 * 1024 * 1024
 MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
 MAX_DIFFERENCES = 64
+FRESH_WORK_SECONDS = 180
+FRESH_TOTAL_SECONDS = 300
+FRESH_PROOF_FIELDS = ("distinct_owned_clusters_verified", "target_unseeded_empty_before_restore",
+    "typed_synthetic_globals_reconstructed", "known_login_credentials_verified",
+    "three_way_dump_integrity_verified", "all_auth_public_rows_match", "table_owner_acl_rls_match",
+    "schema_function_policy_sequence_match", "reconstructed_cluster_roles_match",
+    "database_owner_acl_settings_and_default_acls_match", "migration_schema_and_ledger_match",
+    "restored_provider_user_verified", "restored_postgrest_and_sql_session_verified",
+    "protected_business_and_admin_heartbeat_over_tls", "untrusted_certificate_wrong_host_and_plaintext_rejected",
+    "missing_invalid_bearer_rejected", "restored_session_revoked_and_source_cluster_session_still_active")
+BUILTIN_ROLES = ("pg_database_owner", "pg_read_all_data", "pg_write_all_data", "pg_monitor",
+    "pg_read_all_settings", "pg_read_all_stats", "pg_stat_scan_tables", "pg_read_server_files",
+    "pg_write_server_files", "pg_execute_server_program", "pg_signal_backend", "pg_checkpoint")
+FIXTURE_ROLES = ("costflow_business", "supabase_auth_admin", "authenticator", "anon", "authenticated", "service_role")
 SNAPSHOT_FIELDS = ("tables", "rows", "metadata", "schema", "migration", "ledger")
 META_FIELDS = {
     "database": (0, ("owner", "acl", "encoding", "collation", "ctype", "locale_provider", "icu_locale", "collation_version")),
@@ -344,6 +364,339 @@ def verify_restored_revocation(admin_dsn):
     return {"restored_session_revoked_and_retained_source_session_still_active": True}
 
 
+def memory_headroom(proc=Path("/proc")):
+    """Include visible cgroup ancestors; unreadable/misbound controls fail closed."""
+    host = runtime.psutil.virtual_memory().available
+    constraints = []
+    checked = set()
+    try:
+        groups = [line.split(":", 2) for line in (proc / "self/cgroup").read_text().splitlines()]
+        mounts = [line.split(" - ", 1) for line in (proc / "self/mountinfo").read_text().splitlines()]
+        runtime.require(not any("memory" in row[1].split(",") for row in groups),
+                        "fresh_cluster:unsupported_memory_hierarchy")
+        for before, after in mounts:
+            fields, filesystem = before.split(), after.split()
+            kind = filesystem[0]
+            if kind != "cgroup2":
+                continue
+            matches = [row[2] for row in groups if row[1] == ""]
+            runtime.require(len(matches) == 1, "fresh_cluster:memory_controls_unverified")
+            group, root = PurePosixPath(matches[0]), PurePosixPath(fields[3])
+            runtime.require(root == PurePosixPath("/") and group.is_absolute() and ".." not in group.parts,
+                            "fresh_cluster:hidden_memory_ancestors")
+            relative = PurePosixPath(".") if group == PurePosixPath("/") else group.relative_to(root)
+            base = Path(fields[4])
+            # These memory files exist only on non-root v2 cgroups. A namespace-private
+            # view can spell its root '/', while hiding a tighter outer parent.
+            runtime.require(not any((base / name).exists()
+                            for name in ("memory.max", "memory.current")),
+                            "fresh_cluster:hidden_memory_ancestors")
+            path = base / relative
+            checked.add("v2")
+            while True:
+                if path == base:
+                    runtime.require("memory" in (base / "cgroup.controllers").read_text().split(),
+                                    "fresh_cluster:memory_controls_unverified")
+                    break  # Initial hierarchy root has no max/current; use host headroom.
+                limit = (path / "memory.max").read_text().strip()
+                usage = int((path / "memory.current").read_text().strip())
+                runtime.require(usage >= 0 and (limit == "max" or limit.isdigit()), "fresh_cluster:memory_controls_unverified")
+                if limit != "max":
+                    constraints.append(max(0, int(limit) - usage))
+                path = path.parent
+        runtime.require("v2" in checked, "fresh_cluster:memory_controls_unverified")
+    except (OSError, ValueError, IndexError):
+        raise runtime.contract.RehearsalBlocked("fresh_cluster:memory_controls_unverified") from None
+    return {"host_available_bytes": host, "bounded_cgroup_headrooms_bytes": constraints,
+            "effective_available_bytes": min([host, *constraints])}
+
+
+def fresh_headroom():
+    """Read-only, conservative peak-headroom gate; change no daemon/host settings."""
+    memory = memory_headroom()
+    available = memory["effective_available_bytes"]
+    disk = shutil.disk_usage("/tmp").free
+    soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
+    descriptors = runtime.psutil.Process().num_fds()
+    runtime.require(available >= 4 * 1024**3 and disk >= 1024**3
+        and (soft == resource.RLIM_INFINITY or soft >= max(128, descriptors + 32)),
+        "fresh_cluster:insufficient_headroom")
+    return {"memory": memory, "available_memory_bytes": available, "temporary_free_bytes": disk,
+        "open_file_descriptors": descriptors, "descriptor_soft_limit": soft,
+        "max_containers": 8, "max_networks": 2, "max_native_handles": 8,
+        "max_transfer_children": 2, "work_seconds": FRESH_WORK_SECONDS,
+        "overall_seconds_including_cleanup": FRESH_TOTAL_SECONDS}
+
+
+@contextmanager
+def fresh_signals(deadline):
+    """Fresh-only alarm lifecycle preserves earlier caller alarms and elapsed time."""
+    started = time.monotonic()
+    old_timer = signal.getitimer(signal.ITIMER_REAL)
+    watched = (signal.SIGINT, signal.SIGTERM, signal.SIGALRM)
+    def interrupted(signum, frame):
+        raise runtime.contract.RehearsalBlocked("runtime:timeout" if signum == signal.SIGALRM else "runtime:interrupted")
+    previous = {sig: signal.signal(sig, interrupted) for sig in watched}
+    try:
+        delay = deadline - 120 - started
+        runtime.require(delay > 0, "runtime:cleanup_reserve_unavailable")
+        signal.setitimer(signal.ITIMER_REAL, min(delay, old_timer[0]) if old_timer[0] > 0 else delay)
+        yield
+    finally:
+        with runtime.deferred_signals():
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            elapsed = time.monotonic() - started
+            if not old_timer[0] or elapsed < old_timer[0]:
+                while signal.sigtimedwait({signal.SIGALRM}, 0) is not None:
+                    pass
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+            signal.setitimer(signal.ITIMER_REAL, max(0.000001, old_timer[0] - elapsed) if old_timer[0] else 0, old_timer[1])
+
+
+def expected_globals(*, seeded):
+    # PG15.8 catalog defaults plus exactly the six retained fixture roles.
+    names = ("postgres", *BUILTIN_ROLES, *(FIXTURE_ROLES if seeded else ()))
+    roles = []
+    for name in names:
+        superuser = name == "postgres"
+        login = superuser or name in FIXTURE_ROLES[:3]
+        config = ["search_path=auth, public"] if name == "supabase_auth_admin" else None
+        roles.append((name, login, superuser, name != "authenticator", superuser,
+            superuser, superuser, superuser, -1, None, config))
+    memberships = [(name, "pg_monitor", False, "postgres") for name in
+        ("pg_read_all_settings", "pg_read_all_stats", "pg_stat_scan_tables")]
+    if seeded:
+        memberships.extend((name, "authenticator", False, "postgres") for name in FIXTURE_ROLES[3:])
+    database_security = []
+    for name in (SOURCE_DB, "postgres", "template0", "template1"):
+        template = name.startswith("template")
+        acl = ["postgres:PUBLIC:CONNECT:false", "postgres:postgres:CONNECT:false",
+               "postgres:postgres:CREATE:false", "postgres:postgres:TEMPORARY:false"] if template else []
+        database_security.append((name, "postgres", template, name != "template0", -1, "pg_default", not template, acl))
+    return {"roles": sorted(roles), "memberships": sorted(memberships),
+        "tablespaces": [("pg_default", "postgres", None, None, ""), ("pg_global", "postgres", None, None, "")],
+        "parameter_acls": [], "replication_slots": [], "subscriptions": [],
+        "database_settings": [], "databases": [(SOURCE_DB,), ("postgres",), ("template0",), ("template1",)],
+        "database_security": database_security}
+
+
+def cluster_globals(connection):
+    # Never select pg_authid or role passwords, and never execute exported SQL.
+    connection.execute("set transaction read only")
+    connection.execute("set local statement_timeout='5s'")
+    queries = {
+        "roles": "select rolname,rolcanlogin,rolsuper,rolinherit,rolcreaterole,rolcreatedb,rolreplication,rolbypassrls,rolconnlimit,rolvaliduntil,rolconfig from pg_roles order by 1",
+        "memberships": "select a.rolname,b.rolname,m.admin_option,g.rolname from pg_auth_members m join pg_roles a on a.oid=m.roleid join pg_roles b on b.oid=m.member join pg_roles g on g.oid=m.grantor order by 1,2",
+        "tablespaces": "select t.spcname,r.rolname,t.spcacl::text,t.spcoptions,pg_tablespace_location(t.oid) from pg_tablespace t join pg_roles r on r.oid=t.spcowner order by 1",
+        "parameter_acls": "select parname,paracl::text from pg_parameter_acl order by 1",
+        "replication_slots": "select slot_name from pg_replication_slots order by 1",
+        "subscriptions": "select subname from pg_subscription order by 1",
+        "database_settings": "select setdatabase,setrole,setconfig from pg_db_role_setting where setdatabase<>0 order by 1,2",
+        "databases": "select datname from pg_database order by 1",
+        "database_security": """select d.datname,r.rolname,d.datistemplate,d.datallowconn,d.datconnlimit,
+            t.spcname,d.datacl is null,array(select pg_get_userbyid(x.grantor)||':'||
+            case when x.grantee=0 then 'PUBLIC' else pg_get_userbyid(x.grantee) end||':'||
+            x.privilege_type||':'||x.is_grantable::text from aclexplode(d.datacl) x
+            order by (x.grantee=0) desc,x.privilege_type collate "C")
+            from pg_database d join pg_roles r on r.oid=d.datdba
+            join pg_tablespace t on t.oid=d.dattablespace order by d.datname""",
+    }
+    return {name: connection.execute(query + " limit 65").fetchall() for name, query in queries.items()}
+
+
+def require_globals(value, *, seeded):
+    runtime.require(value == expected_globals(seeded=seeded), "fresh_cluster:unknown_or_changed_globals")
+
+
+def reconstruct_globals(connection, passwords):
+    from psycopg import sql
+    runtime.require(set(passwords) == {"postgres", *FIXTURE_ROLES[:3]}
+        and all(re.fullmatch(r"[0-9a-f]{48}", value) for value in passwords.values()),
+        "fresh_cluster:generated_credentials_required")
+    for role in FIXTURE_ROLES:
+        connection.execute(sql.SQL("create role {} {} nosuperuser nocreatedb nocreaterole noreplication nobypassrls {} connection limit -1").format(
+            sql.Identifier(role), sql.SQL("login" if role in FIXTURE_ROLES[:3] else "nologin"),
+            sql.SQL("noinherit" if role == "authenticator" else "inherit")))
+        if role in FIXTURE_ROLES[:3]:
+            connection.execute(sql.SQL("alter role {} password {}").format(sql.Identifier(role), sql.Literal(passwords[role])))
+    connection.execute("alter role supabase_auth_admin set search_path=auth,public")
+    connection.execute("grant anon,authenticated,service_role to authenticator")
+
+
+def cluster_identity(connection):
+    row = connection.execute("select current_database(),current_user,current_setting('server_version_num'),system_identifier::text from pg_control_system()").fetchone()
+    runtime.require(row[:3] == (SOURCE_DB, "postgres", "150008")
+        and re.fullmatch(r"[0-9]{1,20}", row[3]) is not None, "fresh_cluster:database_identity")
+    return row[3]
+
+
+def stop_source_writers(stack):
+    native_ports = {port for service, port in stack.ports if service in {"business", "admin"}}
+    for process, created in stack.processes:
+        if stack.process_ports.get(process.pid) in native_ports:
+            stack.stop_native(process, created)
+    for sock in stack.sockets:
+        if sock.fileno() >= 0 and sock.getsockname()[1] in native_ports:
+            sock.close()
+    runtime.require(all(runtime.port_closed(port) for port in native_ports), "recovery:old_api_listener_remains")
+    providers = {service: owned_container(stack, service) for service in ("gotrue", "postgrest")}
+    for service, identifier in providers.items():
+        stack.docker("stop", "--time", "2", identifier)
+        info = stack.inspect("container", identifier)
+        stack.require_container(info, service)
+        runtime.require(info.get("State", {}).get("Running") is False, "recovery:provider_not_quiesced")
+    return providers
+
+
+def transfer_dump(source, target, source_pg, target_pg, dump, checksum, size):
+    """Binary bytes never enter text capture; exact private file and two owned children."""
+    private = target.private_file("transfer.dump", "")
+    destination = "/tmp/costflow-" + target.run_id + ".dump"
+    def child_limits():
+        runtime.clear_child_signals()
+        resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_DUMP_BYTES, MAX_DUMP_BYTES))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    def copy(args, *, stdin=None, stdout=None):
+        with runtime.deferred_signals():
+            process = subprocess.Popen(["docker", "--host", "unix:///var/run/docker.sock", *args],
+                env=runtime.clean_env() | {"COSTFLOW_AUTH_RUN_ID": target.run_id},
+                stdin=stdin if stdin is not None else subprocess.DEVNULL,
+                stdout=stdout if stdout is not None else subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, start_new_session=True, preexec_fn=child_limits)
+            target.processes.append((process, None))
+            try:
+                created = runtime.psutil.Process(process.pid).create_time()
+            except runtime.psutil.NoSuchProcess:
+                created = None
+            target.processes[-1] = (process, created)
+            target.on_change()
+        try:
+            runtime.require(process.wait(timeout=target.command_timeout(20)) == 0, "fresh_cluster:dump_transfer_failed")
+        finally:
+            target.stop_native(process, created)
+    # IDs were obtained while every source member ran; validate exact labelled
+    # ownership again without requiring quiesced providers to be running.
+    for stack, identifier in ((source, source_pg), (target, target_pg)):
+        info = stack.inspect("container", identifier)
+        stack.require_container(info, "postgres")
+        runtime.require(info.get("State", {}).get("Running") is True, "fresh_cluster:pg_not_running")
+    with private.open("r+b") as stream:
+        copy(("exec", source_pg, "cat", dump), stdout=stream)
+    runtime.require(private.is_file() and not private.is_symlink() and private.stat().st_mode & 0o777 == 0o600
+        and private.stat().st_size == size and hashlib.sha256(private.read_bytes()).hexdigest() == checksum,
+        "fresh_cluster:private_dump_changed")
+    with private.open("rb") as stream:
+        target.docker("exec", target_pg, "install", "-m", "600", "/dev/null", destination)
+        copy(("exec", "-i", target_pg, "tee", destination), stdin=stream)
+    target.docker("exec", target_pg, "chmod", "600", destination)
+    runtime.require(target.docker("exec", target_pg, "sha256sum", destination).split() == [checksum, destination]
+        and target.docker("exec", target_pg, "stat", "-c", "%s", destination).strip() == str(size),
+        "fresh_cluster:target_dump_changed")
+    runtime.require(source.docker("exec", source_pg, "sha256sum", dump).split() == [checksum, dump],
+        "fresh_cluster:source_dump_changed")
+    return destination
+
+
+async def restore_fresh_cluster(source, target, manifest, passwords, secret, anon, service, admin_dsn, receipt):
+    import asyncio
+
+    import psycopg
+    require_owned_dsn(source, admin_dsn)
+    runtime.require(source.run_id != target.run_id and source.network != target.network
+        and source.image_ids == target.image_ids and not target.containers and not target.ports,
+        "fresh_cluster:separate_empty_owner_required")
+    source.set_stage("fresh_cluster_backup")
+    source.verify_relays()
+    source_pg = owned_container(source, "postgres")
+    providers = stop_source_writers(source)
+    with psycopg.connect(admin_dsn) as connection:
+        source_id = cluster_identity(connection)
+        connection.rollback()
+        require_globals(cluster_globals(connection), seeded=True)
+        connection.rollback()
+        before = database_snapshot(connection)
+    dump = "/tmp/costflow-" + source.run_id + ".dump"
+    source.docker("exec", source_pg, "install", "-m", "600", "/dev/null", dump)
+    source.docker("exec", source_pg, "pg_dump", "--username=postgres", "--dbname=" + SOURCE_DB, "--format=custom", "--file=" + dump)
+    runtime.require(source.docker("exec", source_pg, "stat", "-c", "%a", dump).strip() == "600",
+                    "fresh_cluster:source_dump_not_private")
+    checksum = source.docker("exec", source_pg, "sha256sum", dump).split()
+    size = source.docker("exec", source_pg, "stat", "-c", "%s", dump).strip()
+    runtime.require(len(checksum) == 2 and checksum[1] == dump and re.fullmatch(r"[0-9a-f]{64}", checksum[0])
+        and size.isdigit() and 0 < int(size) <= MAX_DUMP_BYTES, "recovery:dump_identity_limit")
+    target.set_stage("fresh_cluster_initialization")
+    target.create_network()
+    target.create("postgres", runtime.image_reference("postgres", manifest["images"]["postgres"]),
+        {"POSTGRES_USER": "postgres", "POSTGRES_PASSWORD": passwords["postgres"],
+         "POSTGRES_DB": SOURCE_DB, "POSTGRES_HOST_AUTH_METHOD": "scram-sha-256"})
+    port = target.owned_loopback_port("postgres", 5432)
+    target_dsn = runtime.dsn(port, "postgres", passwords["postgres"])
+    require_owned_dsn(target, target_dsn)
+    for _ in range(80):
+        try:
+            with psycopg.connect(target_dsn):
+                break
+        except psycopg.OperationalError:
+            await asyncio.sleep(0.25)
+    else:
+        raise runtime.contract.RehearsalBlocked("postgres:ready_timeout")
+    target_pg = owned_container(target, "postgres")
+    runtime.require(target_pg != source_pg, "fresh_cluster:same_container")
+    with psycopg.connect(target_dsn) as connection:
+        target_id = cluster_identity(connection)
+        runtime.require(target_id != source_id, "fresh_cluster:same_system_identifier")
+        connection.rollback()
+        require_globals(cluster_globals(connection), seeded=False)
+        runtime.require(connection.execute("select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname not like 'pg_%' and n.nspname<>'information_schema'").fetchone()[0] == 0,
+            "fresh_cluster:target_not_empty")
+        connection.rollback()
+        reconstruct_globals(connection, passwords)
+    with psycopg.connect(target_dsn) as connection:
+        require_globals(cluster_globals(connection), seeded=True)
+    for role in ("postgres", *FIXTURE_ROLES[:3]):
+        with psycopg.connect(runtime.dsn(port, role, passwords[role])) as connection:
+            runtime.require(connection.execute("select current_user").fetchone() == (role,), "fresh_cluster:login_identity")
+    target_dump = transfer_dump(source, target, source_pg, target_pg, dump, checksum[0], int(size))
+    target.docker("exec", target_pg, "pg_restore", "--username=postgres", "--dbname=" + SOURCE_DB, "--exit-on-error", target_dump)
+    runtime.require(target.docker("exec", target_pg, "sha256sum", target_dump).split() == [checksum[0], target_dump], "recovery:dump_changed")
+    with psycopg.connect(target_dsn) as connection:
+        proof = require_equal_snapshot(before, database_snapshot(connection))
+    proof["reconstructed_cluster_roles_match"] = proof.pop("existing_cluster_roles_match")
+    # Resume only after the quiesced dump/equality boundary. Source APIs stay stopped.
+    for name, identifier in providers.items():
+        source.docker("start", identifier)
+        info = source.inspect("container", identifier)
+        source.require_container(info, name)
+        runtime.require(info.get("State", {}).get("Running") is True, "recovery:provider_restart_failed")
+    source.verify_relays()
+    gateway = runtime.start_providers(target, manifest, passwords, secret, anon, service)
+    target.verify_relays()
+    receipt.update(proof | {"source_system_identifier": source_id, "target_system_identifier": target_id,
+        "distinct_owned_clusters_verified": True, "target_unseeded_empty_before_restore": True,
+        "typed_synthetic_globals_reconstructed": True, "known_login_credentials_verified": True,
+        "dump_sha256": checksum[0], "dump_bytes": int(size), "three_way_dump_integrity_verified": True,
+        "owners_and_acls_preserved": True,
+        "scope": "synthetic_fresh_cluster_on_same_executor_not_new_server_or_production_globals"})
+    return target_dsn, gateway
+
+
+def verify_fresh_revocation(target, target_dsn, source, source_dsn, *, source_id, target_id):
+    import psycopg
+    rows = []
+    runtime.require(source_id != target_id, "fresh_cluster:same_system_identifier")
+    for stack, dsn, expected in ((target, target_dsn, target_id), (source, source_dsn, source_id)):
+        require_owned_dsn(stack, dsn)
+        with psycopg.connect(dsn) as connection:
+            runtime.require(cluster_identity(connection) == expected, "fresh_cluster:final_cluster_identity_changed")
+            connection.rollback()
+            connection.execute("set transaction read only")
+            rows.append(connection.execute("select user_id::text,session_id::text,revoked_at is not null from public.cloud_sessions").fetchall())
+    runtime.require(len(rows[0]) == len(rows[1]) == 1 and rows[0][0][:2] == rows[1][0][:2]
+        and rows[0][0][2] is True and rows[1][0][2] is False, "recovery:revocation_target_isolation")
+    return {"restored_session_revoked_and_source_cluster_session_still_active": True}
+
+
 def tls_material(stack):
     openssl = shutil.which("openssl", path=runtime.clean_env()["PATH"])
     runtime.require(openssl is not None, "tls:existing_openssl_required")
@@ -387,9 +740,17 @@ def tls_rejections(port, cert):
 
 
 async def recover_active_session(stack, *, admin_dsn, business_env, admin_env, gateway,
-                                 anon, service, user_id, identity, token, clients, receipt):
+                                 anon, service, user_id, identity, token, clients, receipt,
+                                 database_restored=False):
     import psycopg
-    receipt.update(restore_database(stack, admin_dsn))
+    if not database_restored:
+        receipt.update(restore_database(stack, admin_dsn))
+    else:
+        require_owned_dsn(stack, admin_dsn)
+        runtime.require(receipt.get("distinct_owned_clusters_verified") is True
+            and receipt.get("typed_synthetic_globals_reconstructed") is True,
+            "fresh_cluster:verified_restore_required")
+        stack.verify_relays()
     stack.set_stage("restored_session_tls_readback")
     cert, key = tls_material(stack)
     ports = {name: stack.start_native(name, env, tls=(cert, key))

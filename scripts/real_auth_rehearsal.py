@@ -281,11 +281,16 @@ def main() -> int:
     parser.add_argument("--compatibility-probe", action="store_true")
     parser.add_argument("--diagnose-kong-startup", action="store_true")
     parser.add_argument("--synthetic-restore-tls", action="store_true")
+    parser.add_argument("--synthetic-fresh-cluster", action="store_true")
     parser.add_argument("--output", type=Path)
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     from scripts import real_auth_stack
     args = parser.parse_args()
+    if args.synthetic_fresh_cluster and (not args.run or args.compatibility_probe
+            or args.diagnose_kong_startup or args.synthetic_restore_tls):
+        print(json.dumps({"status": "blocked", "reason": "fresh_cluster_explicit_full_run_required"}))
+        return 2
     if args.synthetic_restore_tls and (not args.run or args.compatibility_probe or args.diagnose_kong_startup):
         print(json.dumps({"status": "blocked", "reason": "recovery_explicit_full_run_required"}))
         return 2
@@ -308,6 +313,8 @@ def main() -> int:
                 options["diagnose_kong_startup"] = True
             if args.synthetic_restore_tls:
                 options["synthetic_restore_tls"] = True
+            if args.synthetic_fresh_cluster:
+                options["synthetic_fresh_cluster"] = True
             result = real_auth_stack.execute(manifest, args.output, **options)
         except Exception:
             print(json.dumps({"status": "blocked", "reason": "preflight_failed", "real_auth_accepted": False}))
