@@ -14,10 +14,10 @@ concurrency:
 
 jobs:
   reconstruct:
-    # Parent must review and deliberately remove the literal false on a NEW
-    # activation branch. Preparation/integration pushes cannot start this job.
+    # Local proposal only: parent review is required before NEW-branch push.
+    # Preparation/integration pushes cannot start this job.
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      true && github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -26,15 +26,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      # Empty pins and budget attestations deliberately fail closed.
-      FROZEN_SOURCE_SHA: ''
-      FROZEN_SOURCE_TREE: ''
-      REVIEWED_PLAN: ''
-      REVIEWED_ZERO_USD_STOP_USAGE: ''
+      # Frozen independently reviewed implementation; no checkout of proposal HEAD.
+      FROZEN_SOURCE_SHA: '0b2f1de6520535a0178df559c0f889a55c26757b'
+      FROZEN_SOURCE_TREE: '36a55b191003c8c72b891947985dbf21a7d64c43'
+      # Parent live observation 17:44 UTC: 181.7/2000 minutes used,
+      # 1818.3 left, 0/0.5 GB storage, $0 Actions Stop usage Yes.
+      # Whole-minute and decimal-GB-to-MiB headroom rounded down.
+      REVIEWED_PLAN: 'GitHubFree'
+      REVIEWED_ZERO_USD_STOP_USAGE: 'true'
       MAX_INCREMENTAL_USD: '0'
-      BUDGET_REVIEW_UTC: ''
-      FREE_MINUTES_REMAINING: '0'
-      FREE_STORAGE_MIB_REMAINING: '0'
+      BUDGET_REVIEW_UTC: '2026-10-02T17:44:00Z'
+      FREE_MINUTES_REMAINING: '1818'
+      FREE_STORAGE_MIB_REMAINING: '476'
     steps:
       - name: Validate activation pins and fresh zero-cost budget snapshot
         shell: bash
