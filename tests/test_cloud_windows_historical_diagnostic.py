@@ -135,6 +135,17 @@ def test_package_identity_and_no_runtime_installer_are_checked_before_setup(tmp_
                 diagnostic.package_manifest(archive)
 
 
+@pytest.mark.parametrize("version", ["2.4.6", "2.4.5"])
+def test_namespaced_installed_version_metadata_does_not_hide_version(tmp_path, version):
+    path = tmp_path / "sq.version"
+    path.write_text(f'<package xmlns="urn:synthetic"><metadata><version>{version}</version></metadata></package>')
+    if version == "2.4.6":
+        assert diagnostic.installed_version(path) == version
+    else:
+        with pytest.raises(RuntimeError, match="installed version mismatch"):
+            diagnostic.installed_version(path)
+
+
 def test_child_environment_never_inherits_credentials_or_qt_offscreen(monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "synthetic-secret")
     monkeypatch.setenv("COSTFLOW_AUTH_TOKEN", "synthetic-secret")
@@ -230,7 +241,8 @@ def test_linux_cannot_execute_historical_native_profile_or_touch_output(tmp_path
 
 
 def synthetic_chain(monkeypatch, *, leaf_ca=False, expired=False, wrong_issuer=False, root_cert_sign=True,
-                    leaf_digital_signature=True, code_signing=True):
+                    leaf_digital_signature=True, code_signing=True, leaf_constraints=True,
+                    leaf_cert_sign=False):
     """Ephemeral fake certificate keys stay in memory; no product code is signed."""
     root_key, leaf_key = ed25519.Ed25519PrivateKey.generate(), ed25519.Ed25519PrivateKey.generate()
     root_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Synthetic Root")])
@@ -238,17 +250,20 @@ def synthetic_chain(monkeypatch, *, leaf_ca=False, expired=False, wrong_issuer=F
     now = datetime.datetime.now(datetime.UTC)
 
     def certificate(subject, issuer, public_key, ca, usage, signer, old=False):
-        return (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer).public_key(public_key)
+        builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer).public_key(public_key)
                 .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=2))
                 .not_valid_after(now - datetime.timedelta(days=1) if old else now + datetime.timedelta(days=2))
-                .add_extension(x509.BasicConstraints(ca=ca, path_length=1 if ca else None), critical=True)
                 .add_extension(usage, critical=True)
                 .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CODE_SIGNING if code_signing
                                                      else ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
-                .sign(signer, algorithm=None))
+                )
+        if subject == root_name or leaf_constraints:
+            builder = builder.add_extension(x509.BasicConstraints(ca=ca, path_length=1 if ca else None), critical=True)
+        return builder.sign(signer, algorithm=None)
 
     root_usage = x509.KeyUsage(False, False, False, False, False, root_cert_sign, True, None, None)
-    leaf_usage = x509.KeyUsage(leaf_digital_signature, False, False, False, False, leaf_ca, False, None, None)
+    leaf_usage = x509.KeyUsage(leaf_digital_signature, False, False, False, False,
+                              leaf_ca or leaf_cert_sign, False, None, None)
     root = certificate(root_name, root_name, root_key.public_key(), True, root_usage, root_key)
     signer = ed25519.Ed25519PrivateKey.generate() if wrong_issuer else root_key
     leaf = certificate(leaf_name, root_name, leaf_key.public_key(), leaf_ca, leaf_usage, signer, expired)
@@ -264,6 +279,17 @@ def test_verifies_issued_leaf_against_separate_pinned_root_without_os_trust(monk
     result = diagnostic.public_chain(payload, proof)
     assert result["issued_leaf_signature"] and result["root_self_signature"]
     assert result["os_store_trust"] == "not-implied" and result["revocation"] == "not-checked"
+
+
+def test_issued_end_entity_without_basic_constraints_confers_no_ca_authority(monkeypatch):
+    payload, proof = synthetic_chain(monkeypatch, leaf_constraints=False)
+    assert diagnostic.public_chain(payload, proof)["issued_leaf_signature"]
+
+
+def test_leaf_cert_sign_usage_rejected_even_when_constraints_absent(monkeypatch):
+    payload, proof = synthetic_chain(monkeypatch, leaf_constraints=False, leaf_cert_sign=True)
+    with pytest.raises(RuntimeError, match="public chain verification failed"):
+        diagnostic.public_chain(payload, proof)
 
 
 @pytest.mark.parametrize("options", [{"leaf_ca": True}, {"expired": True}, {"wrong_issuer": True},

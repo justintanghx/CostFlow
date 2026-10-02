@@ -142,6 +142,13 @@ def package_manifest(archive: zipfile.ZipFile) -> dict:
             "runtime_dependencies": "none"}
 
 
+def installed_version(path: Path) -> str:
+    version = ET.parse(path).findtext(".//{*}version")
+    if version != "2.4.6":
+        raise RuntimeError("Historical installed version mismatch")
+    return version
+
+
 def _public_chain(payload: bytes, proof: dict) -> dict:
     """Verify the actual issued leaf against a pinned public root, in memory only."""
     from cryptography import x509
@@ -166,8 +173,13 @@ def _public_chain(payload: bytes, proof: dict) -> dict:
         raise RuntimeError("Pinned historical publisher missing or ambiguous")
     leaf = leaves[0]
     leaf.verify_directly_issued_by(root)
-    if (leaf.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
-            or not leaf.extensions.get_extension_for_class(x509.KeyUsage).value.digital_signature):
+    try:
+        leaf_is_ca = leaf.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+    except x509.ExtensionNotFound:
+        # RFC5280 4.2.1.9: absence confers no certificate-signing authority.
+        leaf_is_ca = False
+    leaf_usage = leaf.extensions.get_extension_for_class(x509.KeyUsage).value
+    if leaf_is_ca or leaf_usage.key_cert_sign or not leaf_usage.digital_signature:
         raise RuntimeError("Publisher leaf constraints invalid")
     now = datetime.datetime.now(datetime.UTC)
     for cert in (root, leaf):
@@ -638,8 +650,7 @@ def execute(context: dict, output: str, confirmation: str) -> dict:
         signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"])
         signatures._bound_file(install / "Update.exe", proof["files"]["updater"]["bytes"],
                                proof["files"]["updater"]["sha256"])
-        if ET.parse(install / "current/sq.version").findtext(".//version") != "2.4.6":
-            raise RuntimeError("Historical installed version mismatch")
+        installed_version(install / "current/sq.version")
         auto = [p for p in psutil.process_iter(["name", "exe"])
                 if p.info["exe"] and Path(p.info["exe"]).resolve() == exe.resolve()]
         if auto:
