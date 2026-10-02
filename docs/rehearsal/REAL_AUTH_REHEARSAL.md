@@ -141,8 +141,12 @@ Vendor configuration references (synthetic choices, not production equivalence):
 ### Optional synthetic restore and native API TLS continuation
 
 `--synthetic-restore-tls` extends the existing full four-container rehearsal.
-It is implementation preparation until a separately source-bound cached-executor
-run passes; the earlier `ca10994e` session receipt does not qualify this extension.
+The actual frozen `aaee1dc22fb5d2e54a3e0d96ac00e22587470b0c` run passed all15
+protocol checks in13.989seconds, exit0, including same-cluster restoration and
+native API TLS readback. [Failed/passed originals](synthetic-restore-tls-20261002/README.md)
+and their [eight-file hash index](synthetic-restore-tls-20261002/archive-integrity.json)
+retain exact source/image/manifest bindings and complete cleanup. The earlier
+`ca10994e` auth-only receipt retains its own narrower scope.
 The command requires `--run`, excludes compatibility/diagnostic modes, and also
 requires the exact boolean `synthetic_restore_tls_approved: true` in the separately
 reviewed manifest. Keep the same qualified image digests/compatibility bindings;
@@ -206,7 +210,8 @@ TLS transport fixtures passed636 tests in17.55seconds. The two retained JUnit
 record-property warnings remain visible. The new owned Admin TLS fixture actually
 negotiated both TLS versions, rejected certificate/plaintext failures and verified
 PID/listener/private-file cleanup. SQL/Docker recovery contracts use doubles;
-these checks do not qualify the pending real restore/provider/session continuation.
+those earlier offline checks did not qualify runtime. Actual restore/provider/
+session continuation is now qualified only by the separate `aaee1dc` receipt.
 
 The first actual extension run on `07fff1ec` failed in13.85seconds, exit2,
 at `recovery:restored_snapshot_mismatch`, after successful `pg_restore
@@ -238,14 +243,93 @@ It retains at most64 structural/data examples plus a separate maximum64 physical
 column-number examples, with total counts/truncation flags. Physical numbers are
 diagnostic only, and appear on a successful logical comparison too. This evidence
 is attached after owner cleanup and never changes failure/acceptance flags. The
-next source-bound cached-executor probe must establish whether normalization
-resolves the actual failure; restore acceptance remains open.
+actual `aaee1dc` run subsequently matched143 auth/public tables,160 rows and74
+ledger entries with all strict logical/security metadata preserved. Its443,147-byte
+custom dump was hash-verified. Fifteen physical-number differences in
+`auth.oauth_clients` and `auth.saml_relay_states` were recorded as diagnostics;
+they do not retroactively identify the unrecorded cause of the `07fff1ec` failure.
+Provider/REST/SQL user/session readback, native Business/Admin TLS1.2/1.3,
+certificate/plaintext/bearer negatives, logout/revocation and original-source
+session isolation passed. Both runtime acceptance flags are true; nested protocol
+acceptance remains false because it does not own qualification. Cleanup positively
+proved six PIDs/listeners, four containers, one network and private files absent.
+Fresh-cluster recovery and full cloud acceptance remain open.
 
 Final logical-snapshot validation passed711 focused tests in18.16seconds, including
 the retained migration/rollback contracts and explicit TLS fixtures. Ruff, syntax
 and all82 historical/container archive hash bindings passed. The two existing
 JUnit record-property warnings remain visible. No real restore rerun or CI was
 performed by this source change.
+
+Final archive integration repeated711 focused tests in19.70seconds, with Ruff and
+all90 historical/container/recovery archive hash bindings passing. Runtime code
+and original receipt/index bytes remain identical to the reviewed source/archive;
+only current status, this runbook and the next bounded plan were updated. No CI or
+runtime was rerun by this integration.
+
+### Planned fresh synthetic cluster reconstruction
+
+Fresh-cluster reconstruction is feasible in this synthetic scope without
+production credentials or additional external privileges, but is **not implemented
+or executed** by this integration. Same-cluster restoration does not reconstruct
+cluster-global roles; PostgreSQL documents that those are separate from a database
+dump ([PG15 globals reference](https://www.postgresql.org/docs/15/app-pg-dumpall.html)).
+No quick-server-migration claim follows from the measured13.989second same-cluster run.
+
+The minimal safe extension should reuse a second `OwnedStack` and the same four
+exact cached image profiles on its own uniquely labelled internal network. This
+avoids changing container alias/identity or network-membership guards in the
+qualified source stack. The source and target each need explicit journalled
+ownership; target cleanup must run first and source cleanup must still run after
+any target failure. The bounded plan has eight containers, two networks and eight
+tracked native process/listener handles, using the existing per-service limits.
+Executor RAM/tmpfs/file-descriptor headroom must be measured against this concrete
+resource plan, with one overall work-and-cleanup deadline, before any separately
+authorized run; no new CI, pull or paid resource is planned.
+
+1. Quiesce source writers, retain the active session, capture the private snapshot
+   and hash-bound database dump, and read-only capture its PG system identifier.
+2. Reject any globals beyond the declared synthetic contract before reconstruction:
+   `postgres` plus the six fixture roles (`costflow_business`, `supabase_auth_admin`,
+   `authenticator`, `anon`, `authenticated`, `service_role`), pinned-image builtin
+   roles, the three retained authenticator memberships, declared role settings,
+   builtin tablespaces and expected parameter privileges. Unknown roles, grants,
+   tablespaces, replication or unreviewed settings fail closed. Recreate permitted
+   role attributes/memberships/settings with typed SQL; use the already generated
+   in-memory synthetic passwords, never read/copy password hashes or replay an
+   arbitrary globals SQL file. Prove each required login on the fresh target.
+3. Initialize a fresh private target PG with a different system identifier and
+   empty application database. Database OIDs may coincide across clusters, so the
+   same-cluster different-OID guard is not a fresh-cluster identity proof.
+   Transfer only the tracked, size/hash-verified
+   synthetic dump through a mode0600 owned temporary file into its tmpfs; retain
+   owners/ACLs during restore. Compare the same logical schema/data/security/role/
+   sequence/ledger snapshots before starting target providers or native APIs.
+4. Reuse target provider/Kong/API startup with the existing ephemeral JWT secret
+   and generated credentials. Route the retained protocol's SQL reader to the
+   verified owned target, then prove restored user/session readback, all existing
+   TLS/denial checks, logout/revocation, and target revoked/source active isolation
+   across the two explicitly owned PG endpoints. Source providers may resume only
+   after the dump is complete to preserve the existing owner readback contract.
+5. Require complete cleanup of both stacks, dump-transfer files and certificate
+   material on success, failure and interruption. Retain only sanitized text
+   receipts with source/image/manifest and distinct source/target cluster bindings.
+
+Expected implementation files are `real_auth_recovery.py` (typed globals and
+fresh-target restore), `real_auth_stack.py` (reused startup, nested owner journal/
+cleanup and owned-target SQL selection), and `real_auth_rehearsal.py` (a separate
+explicit full-run option and manifest approval). Default auth/native/same-cluster
+profiles and migration guards must remain unchanged. Focused regressions should
+reject unknown/escalated roles/settings, absent login grants, same cluster identity,
+nonempty targets, changed dumps/snapshots and cleanup uncertainty. A final frozen
+cached-executor run must execute every assertion before claiming this synthetic
+fresh-cluster gate. The plan does not activate a command or future task.
+
+Production roles, secrets, tablespaces, extensions, configuration, backup origin/
+coverage, target/server identity and formal BUSINESS/rollback evidence are unknown
+and inaccessible here. Even a passing synthetic fresh-cluster rehearsal would
+leave production migration/restore, persistent deployment TLS, Windows acceptance
+and the full cloud chain unqualified.
 
 ### Confirmed Ada library masking and private runtime prefix
 

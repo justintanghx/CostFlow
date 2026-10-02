@@ -17,25 +17,32 @@ It does not complete the full cloud qualification or a release.
 | --- | --- |
 | Cache-independent Linux native auth/session chain | **Passed.** Ten PG checks, six provider/Admin/PostgREST/SQL component checks, all 15 shipping session checks, 69 auth migrations and six least-privilege roles. Five native services, the PG supervisor/foreground/group/detached workers, loopback listeners and owned PG/artifact roots were positively cleaned up. |
 | Exact Docker/Kong/Supabase stack | **Passed bounded synthetic four-container auth/session gate.** Frozen `ca10994e` ran all 15 real provider and shipping API/session checks in 9.652 seconds, exit0. Malformed bearer returned provider403/`bad_jwt` and shipping API401/`invalid_token`, with no identity/token and independent session absence before/after. Four owned processes, four containers, four loopback listeners, the internal network and private files were positively absent after cleanup. [Passing receipts](rehearsal/container-auth-qualified-20261002/README.md) and the [earlier failed full run plus passing compatibility probe](rehearsal/container-auth-20261002/README.md) retain distinct source bindings. This does not qualify the production ten-container stack, Supavisor, production permissions, TLS edge, performance or Windows release. |
+| Synthetic database restore and native API loopback TLS | **Passed on the existing owned PG cluster.** Frozen `aaee1dc` passed all15 session checks in13.989seconds, exit0. Its443,147-byte private custom dump restored143 auth/public tables,160 rows and74 migration ledger entries with strict logical schema, data, ownership/ACL/RLS, policies/functions/sequences, database/default settings and existing roles matching. Real provider/REST/SQL and shipping Business/Admin readback passed TLS1.2/1.3 plus certificate/plaintext/bearer rejection; final SQL proved restored-session revocation while the retained source stayed active. Six PIDs/listeners, four containers, one network and private files were absent after cleanup. [Failed and passed originals plus hash index](rehearsal/synthetic-restore-tls-20261002/README.md) remain distinct. Fresh-cluster/global-role reconstruction and production restore remain unqualified. |
 | Production backup and isolated application restore | **Unqualified.** Earlier tiny synthetic API/worker, dump/restore and 086 rehearsals retain their own evidence. Actual backup provenance/coverage, approved isolated target, current expected BUSINESS manifest and executed application/rollback readback remain required by the existing restore gate. The production server rebuild definition remains inert and reference-only. |
 | Current signed Windows candidate and release | **Unqualified.** Prior Windows preparation, historical signed bytes and scoped hosted checks are preserved. They do not prove current-candidate signing, licensed interactive GUI/UAC, installation/upgrade/cancel/rollback or current signed release acceptance. Linux checks cannot qualify those Windows terminals. |
 
-The next available closure without production/security inputs is the explicit
-[synthetic restore and native API TLS continuation](rehearsal/REAL_AUTH_REHEARSAL.md#optional-synthetic-restore-and-native-api-tls-continuation).
-It reuses the reviewed four-container owner and full session protocol: quiesced
-synthetic custom dump, empty database restore on the same owned PG cluster,
-private SQL equality, restarted provider/API readback, verified native API TLS1.2/
-TLS1.3 and restored-session logout/revocation. This extension is **prepared, not
-runtime accepted** until its frozen source runs on the existing cached executor.
-It adds no CI/pull, production credential, permissions, paid resource or performance
-work. Production backup provenance, fresh-server/global-role recovery, formal
-BUSINESS restore/rollback, persistent TLS/full-stack and Windows gates remain open.
-The first real extension execution on `07fff1ec` failed snapshot equality after
-dump/restore in13.85seconds, exit2; activation/TLS were not reached, both acceptance
-flags stayed false and complete cleanup passed. The exact differing field was
-not retained. Logical column-order comparison and bounded structural/data mismatch
-evidence are prepared for the next frozen cached-executor probe; dropped-column
-physical numbering is a hypothesis for that run, not an established cause.
+The [synthetic restore and native API TLS continuation](rehearsal/REAL_AUTH_REHEARSAL.md#optional-synthetic-restore-and-native-api-tls-continuation)
+is now runtime accepted on frozen
+[`aaee1dc22fb5d2e54a3e0d96ac00e22587470b0c`](https://github.com/justintanghx/CostFlow/commit/aaee1dc22fb5d2e54a3e0d96ac00e22587470b0c),
+tree `25321a24a3bf34e09117559cebbc4303c8bf71f6`, in the existing cached executor.
+The first `07fff1ec` extension run remains failed:13.85seconds, exit2, snapshot
+mismatch after dump/restore, before activation/TLS, with both acceptance flags
+false and complete cleanup. Its exact differing field was not retained. The
+passing run recorded15 physical column-number differences in `auth.oauth_clients`
+and `auth.saml_relay_states` while all surviving-column logical contracts matched.
+This establishes why logical restoration needs that comparison; it does not
+rewrite the earlier receipt's missing diagnosis.
+
+The next possible bounded closure is [fresh synthetic cluster reconstruction](rehearsal/REAL_AUTH_REHEARSAL.md#planned-fresh-synthetic-cluster-reconstruction).
+A separate owned target stack can reuse the same exact images, reconstruct only
+known synthetic roles/memberships/settings and existing per-run passwords, restore
+the private database dump, prove a different PG system identifier, and repeat
+provider/API/TLS/session readback. This is a plan, not implemented or executed
+acceptance and not permission for another runtime. No new CI/pull, production
+credential, security permission, paid resource or performance work is required
+by that synthetic design. Unknown globals fail closed. Production backup
+provenance, actual fresh-server recovery, formal BUSINESS restore/rollback,
+persistent TLS/full-stack and current Windows release remain open.
 
 The real run used frozen implementation
 [`1df303c5f864471b5d1881a930b42fe0f2d462e7`](https://github.com/justintanghx/CostFlow/commit/1df303c5f864471b5d1881a930b42fe0f2d462e7),
@@ -61,8 +68,12 @@ and [passing full run `66c3614f`](https://github.com/justintanghx/CostFlow/commi
 Normal merge and documentation organization preserve both immutable archive
 commits in ancestry. The three byte-identical compatibility JSON copies have one
 canonical location in the earlier archive; the passing archive's existing hash
-index references those bytes by relative paths. All runtime code matches the
-executed container source. Earlier Windows, production-reference, restore, TLS
+index references those bytes by relative paths. The reviewed recovery implementation `07fff1ec`, logical comparison
+[`aaee1dc22fb5d2e54a3e0d96ac00e22587470b0c`](https://github.com/justintanghx/CostFlow/commit/aaee1dc22fb5d2e54a3e0d96ac00e22587470b0c)
+and immutable [recovery archive `d8ab1bb7`](https://github.com/justintanghx/CostFlow/commit/d8ab1bb765b9b2af96bff4cae388acc61f174502)
+are integrated as well. Container/recovery runtime code matches executed `aaee1dc`;
+only current status/runbook prose and the next bounded plan change beyond those
+qualified bytes. All receipt JSON/index bytes remain unchanged. Earlier Windows, production-reference, restore, TLS
 and business work remains in ancestry. Enabled activation commits stay on their
 dedicated refs; both PG workflows retain literal false guards and empty
 activation/budget pins in integration. Publishing these branches cannot activate
@@ -121,11 +132,16 @@ python -B -m pytest -q -p no:cacheprovider \
 The six native/source-PG files supplied 172 passing offline tests before the real
 run. The earlier native integration suite above passed **498 tests in 10.69 seconds**,
 including preserved Windows, inert server-reference and restore contracts.
-The final combined container integration passed **587 tests in 13.46 seconds**
+The earlier combined container integration passed **587 tests in 13.46 seconds**
 on the same focused test paths, including the added container contracts. Ruff,
 syntax and original/canonical archive hash checks passed on the combined source.
 The source-verification command above identifies the earlier native runtime;
-container acceptance remains bound separately to `ca10994e` and its archive. These offline checks do not build
+container auth acceptance remains bound separately to `ca10994e`, and the later
+restore/TLS acceptance to `aaee1dc`, each with its own immutable archive. The
+current recovery integration passed **711 focused tests in19.70seconds**, covering
+native/container/recovery/restore/migration/Windows contracts and explicit TLS
+fixtures. Ruff and all90 historical/container/recovery archive hash bindings
+passed; the two existing JUnit record-property warnings remain visible. These offline checks do not build
 PG, acquire artifacts or qualify a runtime. No `costflow/` product code changed, so generated product
 documentation and the retained full product/release gate are not renewed here.
 
