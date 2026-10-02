@@ -1,5 +1,39 @@
 # DEFAULT bundle read profile — 2026-10-01
 
+## Construction-time canonical admission review
+
+A later read-only architecture review rejected a narrow construction-time
+admission certificate for DEFAULT rows. Its intended benefit was to reuse the
+64KiB/4096-node bound across the three required snapshot hashes, while keeping
+all three hashes and both ordered FLOW hashes. The existing row representation
+does not support that certificate safely: `FlowValueDict` and `FlowValueList`
+subclass mutable builtins, whose base mutators bypass their overridden methods;
+`freeze_flow_value` accepts existing instances; `FlowEditBindings` expands
+logical descriptors from backing tuples; and the bundle passes a mutable row
+list and payload between the reader, runtime and view boundaries. A certificate
+could become stale and admit an oversized `encoder.encode` allocation even if a
+later hash rejects the changed content. A private certificate alone does not
+solve ownership.
+
+Truly immutable composed rows would require reviewed changes to consumers and
+canonical encoding, because current view validation requires a list of dict
+rows and dict edit descriptors. No narrow product implementation or alternating
+benchmark was justified, and no new benchmark was run. A future proposal must
+first prove private construction, no mutable aliases or stale metadata, exact
+logical descriptor expansion and canonical bytes, bounded allocation, and safe
+fallback for unknown, mutable and deserialized values. Cancellation must still
+return no candidate, and every existing hash, authority check and manual-cell
+concurrency rule must remain. Only after that proof should paired full-path
+1.5k/45k timing include construction cost, with at least 20% median improvement,
+consistent pairs and no material memory regression before retaining a change.
+
+Measure cache activation separately next. The existing 33-second figure stops
+before normal cache activation, whose DEFAULT page compaction currently performs
+an `INSERT OR IGNORE` and a `SELECT` per row (about 90,000 statements at 45k),
+then serializes and protects the stored page. This is code-level accounting,
+not a measured runtime or a promise of a cache optimization. No cache work was
+changed in this review.
+
 No product optimization was accepted. Product files, clean-start instructions,
 verified foundation, and previous rejected CPU optimization remain unchanged.
 The initial profile ran after product source
