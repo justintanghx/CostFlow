@@ -1,4 +1,4 @@
-name: Native auth with private source PostgreSQL (activation disabled)
+name: Native auth with private source PostgreSQL (one reviewed activation)
 on:
   push:
     branches: [cloud/native-source-auth-qualify-20261002]
@@ -12,7 +12,7 @@ jobs:
   linux:
     # Parent alone reviews frozen source and a fresh $0 Stop usage snapshot.
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      true && github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -25,12 +25,12 @@ jobs:
       PIP_NO_CACHE_DIR: '1'
       FROZEN_SOURCE_SHA: '1df303c5f864471b5d1881a930b42fe0f2d462e7'
       FROZEN_SOURCE_TREE: '1f13d825fae96ba5847c81d11f59a951db2b6c87'
-      REVIEWED_PLAN: ''
-      REVIEWED_ZERO_USD_STOP_USAGE: ''
+      REVIEWED_PLAN: 'GitHubFree'
+      REVIEWED_ZERO_USD_STOP_USAGE: 'true'
       MAX_INCREMENTAL_USD: '0'
-      BUDGET_REVIEW_UTC: ''
-      FREE_MINUTES_REMAINING: '0'
-      FREE_STORAGE_MIB_REMAINING: '0'
+      BUDGET_REVIEW_UTC: '2026-10-02T19:21:00Z'
+      FREE_MINUTES_REMAINING: '1600'
+      FREE_STORAGE_MIB_REMAINING: '2'
     steps:
       - name: Verify single activation pins and fresh zero-cost allowance
         shell: bash
