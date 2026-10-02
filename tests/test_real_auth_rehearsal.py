@@ -72,11 +72,14 @@ def test_synthetic_identity_does_not_repr_password():
 
 
 async def exercise(failure=None, separate_clients=False, *, invalid_token_contract="gateway_401",
-                   invalid_status=401, invalid_error_code=None):
+                   invalid_status=401, invalid_error_code=None, invalid_payload=None,
+                   invalid_business_status=401, invalid_business_code='invalid_token',
+                   invalid_business_payload=None):
     user = str(uuid4())
     identity = rehearsal.SyntheticIdentity()
     state = {'registered': False, 'revoked': False}
     paths = []
+    rejected_requests = 0
     secret = 'never-print-this-token'
 
     def response(request, status=200, body=None):
@@ -85,6 +88,7 @@ async def exercise(failure=None, separate_clients=False, *, invalid_token_contra
         return httpx.Response(status, json=body)
 
     def handler(request):
+        nonlocal rejected_requests
         path = request.url.path
         if request.url.port == 12346:
             path = '/business' + path
@@ -106,9 +110,15 @@ async def exercise(failure=None, separate_clients=False, *, invalid_token_contra
             return response(request, body={'user_id': user, 'access_token': secret})
         if path == '/auth/v1/user':
             if request.headers['Authorization'] == 'Bearer invalid':
-                return response(request, invalid_status, {'private': secret, 'error_code': invalid_error_code})
+                rejected_requests += 1
+                return response(request, invalid_status, {'private': secret, 'error_code': invalid_error_code,
+                                                          **(invalid_payload or {})})
             return response(request, body={'id': 'wrong' if failure == 'token_identity' else user})
         if path == '/business/auth/me':
+            if request.headers.get('Authorization') == 'Bearer invalid':
+                rejected_requests += 1
+                return response(request, invalid_business_status, {'code': invalid_business_code,
+                                                                   **(invalid_business_payload or {})})
             code = ('actor_session_id_required' if 'X-CostFlow-Actor-Session-Id' not in request.headers
                     else 'session_unknown' if not state['registered'] else
                     'session_revoked' if state['revoked'] else None)
@@ -135,6 +145,10 @@ async def exercise(failure=None, separate_clients=False, *, invalid_token_contra
         assert uid == user and sid == identity.session_id
         if failure == 'sql_failure':
             raise RuntimeError('postgresql://private-password-' + secret)
+        if failure == 'denial_side_effect' and rejected_requests:
+            return {'user_id': user, 'revoked': False}
+        if failure == 'existing_session':
+            return {'user_id': user, 'revoked': False}
         if not state['registered']:
             return None
         return {'user_id': user, 'revoked': False if failure == 'sql_revocation' else state['revoked']}
@@ -235,3 +249,63 @@ def test_kong_diagnostic_cli_requires_both_explicit_flags(monkeypatch, capsys, f
     monkeypatch.setattr(sys, 'argv', ['rehearsal', '--diagnose-kong-startup', *flags])
     assert rehearsal.main() == 2
     assert json.loads(capsys.readouterr().out)['reason'] == 'startup_explicit_run_probe_required'
+
+
+def test_versioned_container_requires_provider_semantics_shipping_denial_and_no_session_effects():
+    result, paths = asyncio.run(exercise(invalid_token_contract=rehearsal.CONTAINER_INVALID_TOKEN_CONTRACT,
+        invalid_status=403, invalid_error_code='bad_jwt', separate_clients=True))
+    assert len(result['protocol_checks']) == 15
+    assert result['invalid_token_rejection'] == {
+        'contract': 'kong_3_9_1_gotrue_2_189_0_403_bad_jwt', 'provider_status': 403,
+        'provider_error_code': 'bad_jwt', 'business_status': 401, 'business_error_code': 'invalid_token',
+        'identity_and_token_absent': True, 'independent_session_absent_before_and_after': True}
+    assert paths.count('/business/auth/me') == 5  # Includes independent malformed-bearer rejection.
+    assert result['real_auth_accepted'] is False
+
+
+@pytest.mark.parametrize('status,code', [(200, 'bad_jwt'), (401, 'bad_jwt'), (400, 'bad_jwt'),
+    (404, 'bad_jwt'), (500, 'bad_jwt'), (403, 'no_authorization'), (403, None),
+    (403, 'private-sentinel-code'), (403, ['private-sentinel-code'])])
+def test_container_rejects_wrong_provider_status_code_and_sanitizes_failure(status, code):
+    with pytest.raises(rehearsal.RehearsalBlocked) as error:
+        asyncio.run(exercise(invalid_token_contract=rehearsal.CONTAINER_INVALID_TOKEN_CONTRACT,
+                            invalid_status=status, invalid_error_code=code))
+    assert f'invalid_token:status_{status}_provider_' in str(error.value)
+    assert 'sentinel' not in str(error.value) and 'never-print' not in str(error.value)
+
+
+@pytest.mark.parametrize('payload', [{'id': 'private-id'}, {'access_token': 'private-token'},
+    {'data': {'user': {'id': 'private-id'}}}, {'data': [{'refresh_token': 'private-token'}]}, {'session': None}])
+def test_container_rejects_identity_or_token_fields_even_on_403_bad_jwt(payload):
+    with pytest.raises(rehearsal.RehearsalBlocked, match='identity_or_token_present'):
+        asyncio.run(exercise(invalid_token_contract=rehearsal.CONTAINER_INVALID_TOKEN_CONTRACT,
+            invalid_status=403, invalid_error_code='bad_jwt', invalid_payload=payload))
+
+
+@pytest.mark.parametrize('options,stage', [
+    ({'invalid_business_status': 200}, 'invalid_token_business:unexpected_status_200'),
+    ({'invalid_business_status': 403}, 'invalid_token_business:unexpected_status_403'),
+    ({'invalid_business_code': 'wrong'}, 'invalid_token_business:unexpected_error_code'),
+    ({'invalid_business_payload': {'data': {'user_id': 'private-id'}}}, 'invalid_token_business:identity_or_token_present'),
+    ({'failure': 'denial_side_effect'}, 'invalid_token:session_side_effect'),
+    ({'failure': 'existing_session'}, 'invalid_token:unexpected_existing_session'),
+])
+def test_container_rejects_access_or_session_side_effects(options, stage):
+    with pytest.raises(rehearsal.RehearsalBlocked, match=stage):
+        asyncio.run(exercise(invalid_token_contract=rehearsal.CONTAINER_INVALID_TOKEN_CONTRACT,
+                            invalid_status=403, invalid_error_code='bad_jwt', **options))
+
+
+@pytest.mark.parametrize('field', ['email', 'sub', 'token', 'identity', 'identities', 'claims',
+                                  'session_id', 'jwt', 'bearer_token'])
+def test_container_rejects_other_identity_fields_in_nested_denial(field):
+    with pytest.raises(rehearsal.RehearsalBlocked, match='identity_or_token_present'):
+        asyncio.run(exercise(invalid_token_contract=rehearsal.CONTAINER_INVALID_TOKEN_CONTRACT,
+            invalid_status=403, invalid_error_code='bad_jwt', invalid_payload={'data': {field: 'private'}}))
+
+
+@pytest.mark.parametrize('payload', [{'data': [{}] * 257}, {'data': [[[[[[[[[{}]]]]]]]]]}])
+def test_container_denial_structure_is_bounded_and_fails_closed(payload):
+    with pytest.raises(rehearsal.RehearsalBlocked, match='denial_body_structure_limit'):
+        asyncio.run(exercise(invalid_token_contract=rehearsal.CONTAINER_INVALID_TOKEN_CONTRACT,
+                            invalid_status=403, invalid_error_code='bad_jwt', invalid_payload=payload))

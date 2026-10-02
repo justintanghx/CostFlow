@@ -1018,7 +1018,8 @@ async def exercise_stack(stack, manifest, *, compatibility_probe):
                 stack.verify_relays()
                 return await contract.protocol(client, anon_key=anon, service_key=service,
                     identity=contract.SyntheticIdentity(), read_session=read_session,
-                    business_client=business, admin_client=admin)
+                    business_client=business, admin_client=admin,
+                    invalid_token_contract=contract.CONTAINER_INVALID_TOKEN_CONTRACT)
 
 
 def execute(manifest, output, *, compatibility_probe=False, diagnose_kong_startup=False):

@@ -228,6 +228,38 @@ shipping2.4.6 client-version header. Business error codes are top-level; Admin
 uses `detail.code`. This proves local actor-session revocation, not global JWT
 revocation. The compatibility-only probe does not create users or run this flow.
 
+The first real full container execution at `453aa8d2` completed user creation,
+rejected password, shipping login and provider token validation, then failed at
+the fifth check: malformed bearer status403 versus the retained default401.
+Its [byte-identical receipts and bindings](https://github.com/justintanghx/CostFlow/tree/0639d123260a4612c1bd55711a61c38f7265925b/docs/rehearsal/container-auth-20261002)
+preserve compatibility success, full failure and complete owned cleanup. That
+receipt captured only HTTP403; it did **not** establish `bad_jwt` on the Kong path.
+
+The explicit container profile
+`kong_3_9_1_gotrue_2_189_0_403_bad_jwt` follows the pinned
+[GoTrue JWT parser](https://github.com/supabase/auth/blob/v2.189.0/internal/api/auth.go)
+and [403/error response definition](https://github.com/supabase/auth/blob/v2.189.0/internal/api/apierrors/apierrors.go).
+Malformed bearer parsing returns403 with `error_code=bad_jwt`.
+[Kong key-auth](https://github.com/Kong/kong/blob/3.9.1/kong/plugins/key-auth/handler.lua)
+checks the configured `apikey`; it does not validate or rewrite the bearer JWT.
+The unchanged `gateway_401` default still requires401; the separate native profile
+and its archived evidence stay intact. Only the container adapter explicitly
+selects the versioned profile after exact image/source/manifest qualification.
+
+The new profile requires **both** HTTP403 and body `error_code=bad_jwt` in the next
+real run. It rejects identity/token fields at any bounded dict/list depth, requires
+shipping Business `/auth/me` to reject the same malformed bearer with401 and
+`code=invalid_token`, and independently proves its generated session row absent
+before and after those denials. Oversized/deep denial structures fail closed.
+These extra assertions remain inside the fifth main check; all15 main checks,
+the remaining session/revocation flow and cleanup assertions are retained.
+`invalid_token_rejection` records only fixed successful contract/status/error-code
+and no-access/session assertions. On failure, status and a fixed allowlisted
+provider error-code classification are captured before throwing, with no vendor
+message, response body or credential retained. Neither an arbitrary4xx nor an
+error code alone passes. The new full container run remains required; this
+source correction does not retroactively turn the old failed run green.
+
 Each run has a300-second deadline and managed SIGINT/SIGTERM handling. Resources
 are recorded before creation can fail; cleanup verifies exact ownership before
 removing containers/network, terminates only verified native processes, removes

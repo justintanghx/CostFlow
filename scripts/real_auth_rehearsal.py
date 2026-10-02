@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "docs/rehearsal/real-auth-images.json"
 BASE = "fd3e1b43c22283a01a2cd1c451cd15c25db88563"
 CLIENT_VERSION = "2.4.6"  # Shipping version at BASE; asserted by offline contract.
+CONTAINER_INVALID_TOKEN_CONTRACT = "kong_3_9_1_gotrue_2_189_0_403_bad_jwt"
 TAGS = {
     "gotrue": "supabase/gotrue:v2.189.0",
     "kong": "kong/kong:3.9.1",
@@ -91,8 +92,9 @@ async def protocol(client: httpx.AsyncClient, *, anon_key: str, service_key: str
     This component performs synthetic writes but does not own/provision/clean
     infrastructure. Callers must first qualify ownership, isolation and cleanup.
     """
-    if invalid_token_contract not in {"gateway_401", "native_gotrue_403_bad_jwt"}:
+    if invalid_token_contract not in {"gateway_401", "native_gotrue_403_bad_jwt", CONTAINER_INVALID_TOKEN_CONTRACT}:
         raise RehearsalBlocked("protocol:invalid_token_contract")
+    container_contract = invalid_token_contract == CONTAINER_INVALID_TOKEN_CONTRACT
     for target in (client, business_client, admin_client):
         if target is None:
             continue
@@ -114,7 +116,7 @@ async def protocol(client: httpx.AsyncClient, *, anon_key: str, service_key: str
         except Exception:
             raise RehearsalBlocked(f"{stage}:sql_readback_failed") from None
 
-    async def request(step, method, path, expected=200, code=None, list_body=False, **kwargs):
+    async def request(step, method, path, expected=200, code=None, list_body=False, record_check=True, **kwargs):
         if path.startswith("/business/"):
             kwargs["headers"] = {**kwargs.get("headers", {}),
                                  "X-CostFlow-Client-Version": CLIENT_VERSION}
@@ -127,6 +129,18 @@ async def protocol(client: httpx.AsyncClient, *, anon_key: str, service_key: str
             response = await target.request(method, route, follow_redirects=False, **kwargs)
         except httpx.HTTPError:
             raise RehearsalBlocked(f"{step}:transport_failure") from None
+        if step == "invalid_token" and container_contract:
+            # Preserve only status and a fixed error-code classification before
+            # throwing, including unexpected statuses. Never retain vendor text.
+            try:
+                rejected = response.json()
+            except ValueError:
+                rejected = None
+            observed = rejected.get("error_code") if isinstance(rejected, dict) else None
+            safe_code = observed if isinstance(observed, str) and observed in {"bad_jwt", "no_authorization", "user_not_found",
+                "session_not_found", "not_admin", "unexpected_failure", "unknown"} else "unrecognized_or_missing"
+            if response.status_code != expected or observed != "bad_jwt":
+                raise RehearsalBlocked(f"invalid_token:status_{response.status_code}_provider_{safe_code}")
         if response.status_code != expected:
             raise RehearsalBlocked(f"{step}:unexpected_status_{response.status_code}")
         try:
@@ -139,7 +153,8 @@ async def protocol(client: httpx.AsyncClient, *, anon_key: str, service_key: str
             error = body if path.startswith("/business/") else body.get("detail")
             if not isinstance(error, dict) or error.get("code") != code:
                 raise RehearsalBlocked(f"{step}:unexpected_error_code")
-        checks.append(step)
+        if record_check:
+            checks.append(step)
         return body
 
     service = {"apikey": service_key, "Authorization": "Bearer " + service_key}
@@ -163,11 +178,46 @@ async def protocol(client: httpx.AsyncClient, *, anon_key: str, service_key: str
     verified = await request("provider_token_validation", "GET", "/auth/v1/user", headers=bearer)
     if verified.get("id") != user_id:
         raise RehearsalBlocked("provider_token_validation:identity_mismatch")
+    if container_contract and await session_row("invalid_token_before", user_id) is not None:
+        raise RehearsalBlocked("invalid_token:unexpected_existing_session")
     invalid = await request("invalid_token", "GET", "/auth/v1/user",
-                  expected=403 if invalid_token_contract == "native_gotrue_403_bad_jwt" else 401,
+                  expected=401 if invalid_token_contract == "gateway_401" else 403,
                   headers={"apikey": anon_key, "Authorization": "Bearer invalid"})
     if invalid_token_contract == "native_gotrue_403_bad_jwt" and invalid.get("error_code") != "bad_jwt":
         raise RehearsalBlocked("invalid_token:unexpected_provider_error_code")
+    rejection = None
+    if container_contract:
+        identity_fields = {"id", "user_id", "user", "session", "access_token", "refresh_token",
+                           "email", "sub", "token", "identity", "identities", "claims",
+                           "session_id", "jwt", "bearer_token"}
+        def identity_present(value, stage):
+            pending, seen = [(value, 0)], 0
+            while pending:
+                item, depth = pending.pop()
+                seen += 1
+                if seen > 256 or depth > 8 or isinstance(item, (dict, list)) and len(item) > 256:
+                    raise RehearsalBlocked(stage + ":denial_body_structure_limit")
+                if isinstance(item, (dict, list)) and seen + len(pending) + len(item) > 256:
+                    raise RehearsalBlocked(stage + ":denial_body_structure_limit")
+                if isinstance(item, dict):
+                    if identity_fields.intersection(item):
+                        return True
+                    pending.extend((child, depth + 1) for child in item.values())
+                elif isinstance(item, list):
+                    pending.extend((child, depth + 1) for child in item)
+            return False
+        if identity_present(invalid, "invalid_token"):
+            raise RehearsalBlocked("invalid_token:status_403_provider_bad_jwt_identity_or_token_present")
+        denied = await request("invalid_token_business", "GET", "/business/auth/me", expected=401,
+            code="invalid_token", record_check=False, headers={"apikey": anon_key,
+                "Authorization": "Bearer invalid", "X-CostFlow-Actor-Session-Id": identity.session_id})
+        if identity_present(denied, "invalid_token_business"):
+            raise RehearsalBlocked("invalid_token_business:identity_or_token_present")
+        if await session_row("invalid_token_after", user_id) is not None:
+            raise RehearsalBlocked("invalid_token:session_side_effect")
+        rejection = {"contract": CONTAINER_INVALID_TOKEN_CONTRACT, "provider_status": 403,
+            "provider_error_code": "bad_jwt", "business_status": 401, "business_error_code": "invalid_token",
+            "identity_and_token_absent": True, "independent_session_absent_before_and_after": True}
     await request("missing_session", "GET", "/business/auth/me", expected=401,
                   code="actor_session_id_required", headers=bearer)
     actor = {**bearer, "X-CostFlow-Actor-Session-Id": identity.session_id}
@@ -206,8 +256,11 @@ async def protocol(client: httpx.AsyncClient, *, anon_key: str, service_key: str
                   expected=401, code="session_revoked")
     await request("revoked_heartbeat", "POST", "/admin/sessions/heartbeat", headers=bearer,
                   expected=403, code="session_revoked", json={"session_id": identity.session_id})
-    return {"protocol_checks": checks, "real_auth_accepted": False,
-            "scope": "protocol_only_requires_independent_runtime_qualification"}
+    result = {"protocol_checks": checks, "real_auth_accepted": False,
+              "scope": "protocol_only_requires_independent_runtime_qualification"}
+    if rejection is not None:
+        result["invalid_token_rejection"] = rejection
+    return result
 
 
 def main() -> int:
