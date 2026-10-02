@@ -258,6 +258,7 @@ def _validated_request(
     expected_source_archive_sha256: str,
     expected_canonical_snapshot_sha256: str,
     expected_active_source_count: int,
+    release_version: str = "2.2.2",
 ) -> tuple[dict[str, Any], Path, Path | None]:
     image_match = IMMUTABLE_IMAGE_RE.fullmatch(image)
     if image_match is None:
@@ -296,7 +297,7 @@ def _validated_request(
     if container_name == FORBIDDEN_CONTAINER_NAME or len(container_name) > 128:
         raise RestoreFailure("container_name_invalid")
     binding = {
-        "release_version": "2.2.2",
+        "release_version": release_version,
         "commit": str(expected_commit or "").strip().lower(),
         "tree": str(expected_tree or "").strip().lower(),
         "source_archive_sha256": str(expected_source_archive_sha256 or "")
@@ -319,6 +320,8 @@ def _validated_request(
         raise RestoreFailure("binding_canonical_snapshot_invalid")
     if binding["active_source_count"] != 30_685:
         raise RestoreFailure("binding_active_source_count_invalid")
+    if release_version not in {"2.2.2", "2.4.6"}:
+        raise RestoreFailure("binding_release_version_invalid")
     try:
         dump_path = dump.expanduser().resolve(strict=True)
     except OSError as exc:
@@ -427,6 +430,8 @@ def _validate_application_restore_evidence(
     payload: str | None,
     *,
     output: Path,
+    expected_binding: Mapping[str, Any] | None = None,
+    expected_database: str | None = None,
 ) -> dict[str, Any]:
     rendered = payload or ""
     try:
@@ -441,6 +446,27 @@ def _validate_application_restore_evidence(
         or evidence.get("ready") is not True
     ):
         raise RestoreFailure("application_restore_evidence_invalid")
+    if expected_binding is not None and expected_binding["release_version"] == "2.4.6":
+        binding = evidence.get("binding")
+        checks = evidence.get("checks")
+        target = evidence.get("target")
+        outcomes = evidence.get("child_outcomes")
+        if (not isinstance(binding, dict) or any(binding.get(key) != expected_binding[key]
+                for key in ("release_version", "commit", "tree", "source_archive_sha256",
+                            "canonical_snapshot_sha256"))
+                or not isinstance(checks, dict) or not all(checks.get(key) is True for key in (
+                    "business_verify_passed", "migration_rollback_succeeded",
+                    "migration_reapply_succeeded", "migration_contract_pairs_equal", "same_instance"))
+                or not isinstance(target, dict) or target.get("database") != expected_database
+                or target.get("transport") != "loopback" or target.get("same_instance") is not True
+                or evidence.get("execution_performed") is not True
+                or any(str(evidence.get(key) or "").casefold() == "unverified"
+                       for key in ("acceptance_status", "terminal_status"))
+                or not isinstance(outcomes, dict) or any(
+                    not isinstance(outcomes.get(key), dict) or outcomes[key].get("returncode") != 0
+                    or type(outcomes[key].get("returncode")) is not int
+                    for key in ("business_verify", "migration_rollback_reapply"))):
+            raise RestoreFailure("current_application_restore_binding_unverified")
     raw = rendered.encode("utf-8")
     try:
         artifact = output.read_bytes()
@@ -1243,6 +1269,7 @@ def _execute(
                     _validate_application_restore_evidence(
                         verified.stdout,
                         output=application_restore_evidence_out,
+                        expected_binding=manifest["binding"], expected_database=database,
                     )
                 )
     except RestoreFailure as exc:
@@ -1312,6 +1339,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--dump", type=Path, required=True)
     parser.add_argument("--expected-sha256", required=True)
     parser.add_argument("--image", required=True)
+    parser.add_argument("--release-version", choices=("2.2.2", "2.4.6"), default="2.2.2")
     parser.add_argument("--environment", choices=("development", "staging"), default="development")
     parser.add_argument("--staging-manifest", type=Path)
     parser.add_argument("--database", default=DEFAULT_RESTORE_DATABASE)
@@ -1375,6 +1403,8 @@ def main(
         return 2
     try:
         staging = None
+        if args.release_version == "2.4.6" and args.environment != "staging":
+            raise RestoreFailure("current_restore_requires_staging_environment")
         if args.environment == "staging":
             if any(environment.get(name) for name in (
                 "DOCKER_HOST", "DOCKER_CONTEXT", "PGSERVICE", "PGSERVICEFILE",
@@ -1387,12 +1417,14 @@ def main(
                 args.staging_manifest, dump_sha256=args.expected_sha256, image=args.image,
                 database=args.database, commit=args.expected_commit, tree=args.expected_tree,
                 source_archive_sha256=args.expected_source_archive_sha256,
+                release_version=args.release_version,
             )
             validate_verifier(
                 args.verify_command, python=sys.executable, root=ROOT, database=args.database,
                 commit=args.expected_commit, tree=args.expected_tree,
                 archive=args.expected_source_archive_sha256,
                 output=args.application_restore_evidence_out,
+                release_version=args.release_version,
             )
         elif args.staging_manifest is not None:
             raise RestoreFailure("staging_manifest_requires_staging_environment")
@@ -1420,6 +1452,7 @@ def main(
                 args.expected_canonical_snapshot_sha256
             ),
             expected_active_source_count=args.expected_active_source_count,
+            release_version=args.release_version,
         )
         if staging is not None:
             manifest["staging_binding"] = staging

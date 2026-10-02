@@ -4,6 +4,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -135,6 +137,98 @@ def _args(tmp_path: Path) -> list[str]:
 
 def _environment() -> dict[str, str]:
     return {"COSTFLOW_RESTORE_DSN": DSN}
+
+
+def _current_case(tmp_path, *, mutation=None):
+    from test_business_performance_binding import _business_inputs
+    from test_phase9_restore_business_verify import _manifest_payload
+
+    scenario, gate, identity = _business_inputs(tmp_path, release_version="2.4.6")
+    expected = tmp_path / "expected.json"
+    expected.write_text(json.dumps(_manifest_payload("2.4.6")))
+    args = _args(tmp_path) + ["--release-version", "2.4.6"]
+    for flag, value in (
+        ("--expected-database", "costflow_staging_current01"),
+        ("--expected-commit", identity["commit"]), ("--expected-tree", identity["tree"]),
+        ("--expected-source-archive-sha256", identity["source_archive_sha256"]),
+        ("--business-scenario", str(scenario)), ("--business-gate", str(gate)),
+    ):
+        args[args.index(flag) + 1] = value
+    environment = {"COSTFLOW_RESTORE_DSN": "postgresql://restore_admin:unit@127.0.0.1:55432/costflow_staging_current01"}
+    if mutation == "old_schema":
+        expected.write_text(json.dumps(_manifest_payload()))
+    elif mutation == "unexecuted":
+        payload = json.loads(scenario.read_text())
+        payload["execution_performed"] = False
+        scenario.write_text(json.dumps(payload))
+    elif mutation == "source_mismatch":
+        args[args.index("--expected-commit") + 1] = "0" * 40
+    elif mutation == "production":
+        args[args.index("--expected-database") + 1] = "production"
+        environment["COSTFLOW_RESTORE_DSN"] = "postgresql://restore_admin:unit@127.0.0.1:55432/production"
+    elif mutation == "query_routing":
+        environment["COSTFLOW_RESTORE_DSN"] += "?hostaddr=192.0.2.1"
+    elif mutation == "service_routing":
+        environment["PGSERVICE"] = "must-not-be-used"
+    return args, environment, identity
+
+
+@pytest.mark.parametrize("mutation", ["old_schema", "unexecuted", "source_mismatch", "production",
+                                      "query_routing", "service_routing"])
+def test_current_adapter_rejects_wrong_or_unexecuted_inputs_before_children(tmp_path, mutation):
+    args, environment, _ = _current_case(tmp_path, mutation=mutation)
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("current input rejection must precede any DB runner")
+
+    output = io.StringIO()
+    assert mod.main(args, environ=environment, business_runner=forbidden,
+                    migration_runner=forbidden, stdout=output) == mod.EXIT_CONFIG
+    assert json.loads(output.getvalue())["ready"] is False
+
+
+@pytest.mark.parametrize("mutation", [None, "rollback_failed", "legacy_catalog", "business_hash_changed"])
+def test_current_adapter_pins_real_business_loader_and_all_child_invariants(tmp_path, mutation):
+    args, environment, identity = _current_case(tmp_path)
+    _, contract = mod.restore_contract("2.4.6")
+    manifest_digest = hashlib.sha256((tmp_path / "expected.json").read_bytes()).hexdigest()
+
+    def business_runner(*, environ, stdout):
+        assert environ["COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION"] == "2.4.6"
+        payload = _business_payload()
+        payload["expected_manifest"].update({"sha256": manifest_digest,
+            "migration_last": "086", "business_table_count": contract["business_table_count"],
+            "business_table_manifest_sha256": contract["sha256"]})
+        payload["summary"].update({"migration_last": "086",
+            "business_table_count": contract["business_table_count"],
+            "business_table_manifest_sha256": contract["sha256"]})
+        if mutation == "business_hash_changed":
+            payload["expected_manifest"]["sha256"] = "0" * 64
+        stdout.write(json.dumps(payload))
+        return 0
+
+    def migration_runner(argv, *, environ, stdout):
+        payload = _migration_payload()
+        payload["binding"] = {key: identity[key] for key in ("commit", "tree", "source_archive_sha256")}
+        payload["target"]["database"] = "costflow_staging_current01"
+        if mutation != "legacy_catalog":
+            payload["migration_catalog"] = mod._catalog_contract(mod.discover_migrations(ROOT))
+        if mutation == "rollback_failed":
+            payload["rollback_succeeded"] = False
+        stdout.write(json.dumps(payload))
+        return 0
+
+    output = io.StringIO()
+    result = mod.main(args, environ=environment, business_runner=business_runner,
+                      migration_runner=migration_runner, stdout=output)
+    payload = json.loads(output.getvalue())
+    assert result == (0 if mutation is None else mod.EXIT_CHILD)
+    assert payload["ready"] is (mutation is None)
+    assert payload["binding"]["release_version"] == "2.4.6"
+    assert payload["binding"]["commit"] == identity["commit"]
+    if mutation is None:
+        assert payload["execution_performed"] is True
+        assert all(payload["checks"].values())
 
 
 def _business_binding_loader(

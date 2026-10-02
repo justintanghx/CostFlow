@@ -78,14 +78,54 @@ the default and calls no external process. Actual apply uses only the local
 identity-verified cleanup. It still destroys that disposable restore container
 after verification; this is not persistent staging deployment.
 
-Local validation: 45 focused restore-runner contracts passed, including the new
-staging cases and retained development behavior; touched-source Ruff and syntax
-checks passed with existing Python 3.13.7 dependencies. Processes are mocked in
-these contracts; version rejection is checked before any dump restore.
+### Explicit current 2.4.6 restore compatibility
+
+The restore runner and application gate now accept explicit
+`--release-version 2.4.6`; both retain the historical 2.2.2 default. Current
+restoration requires staging mode and the reviewed `costflow_staging_` database.
+Add that version flag to both commands, including the verifier after
+`--verify-command`. The portable manifest template now carries
+`source.release_version=2.4.6`, and its approval must copy the same source object.
+For a historical 2.2.2 manifest, omit that extra source field. The 30,685 active
+source and canonical snapshot assertions remain unchanged for both versions;
+synthetic or smaller data cannot satisfy this formal production-data contract.
+
+The expected-data capture and business verifier select the current schema only
+with `COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION=2.4.6` in their process inputs.
+The application gate supplies that selection to its child verifier. Capture
+still needs the existing approved source commit/tree/archive/canonical hashes,
+backup dump hash and independently reviewed database fingerprint. No current
+expected manifest was captured under this repository-only task. Capture and
+verification keep their existing transaction, row-content, RLS, least-privilege,
+account/MFA and runtime-permission assertions.
+
+Current schema inventory binds all SQL migrations 001–086, including the 056
+rename from `cloud_worker_master` to `business_retired_worker_master`: 119
+business tables rather than the historical 86 tables through 042. A current
+expected manifest must match that catalog and complete exact table set; old
+schema facts cannot be relabeled by changing a version string. Migration
+rollback/reapply still runs the retained executable path and its actual 013–086
+catalog. The current aggregator now checks its exact repository catalog hash in
+addition to source identity, ledger verification and both equal contract pairs.
+
+Current formal BUSINESS loading uses the existing executed-evidence validator
+with explicit version and commit/tree pins, rehashing producer files and keeping
+all source/oracle invariants. The application gate binds the expected-manifest
+digest before child execution. Its terminal receipt marks execution only after
+successful child verification; the outer current restore refuses a legacy,
+missing-execution, unverified, wrong-source/canonical/target or incomplete
+rollback receipt, even if it says `ready=true`. Binding backup provenance alone
+does not produce a successful restore. Historical schemas and receipt contracts
+retain their previous behavior.
+
+Local validation: 168 focused capture/verifier/application/restore contracts and
+their BUSINESS binding dependency pass with existing Python 3.13.7 dependencies;
+touched-source Ruff and syntax checks pass. All external connectors and process
+runners are mocked. Version rejection is checked before any dump restore.
 Only local mocked tooling contracts/static checks have been run. No Docker, DB,
 registry, deployment, CI, signing or production operation is covered. Existing
-legacy restore constraints (2.2.2 source binding and 30,685 active sources) remain;
-this guard does not qualify a 2.4.6/current-candidate restore. The production API
+historical 2.2.2 source/schema contracts remain, while the explicit 2.4.6 path
+has only local tooling validation and no real restore qualification. The production API
 Dockerfile still has a floating Python base/unlocked dependency installation;
 do not reuse it as a reproducible staging image. The synthetic performance
 Compose entry requires its workload-owned fixture bootstrap and is not a
@@ -97,9 +137,12 @@ runtime and its existing pinned PG15.8 image, plus private existing backup and
 target/approval records. No new resource or network/security change is needed
 by this tooling. A real restore additionally requires separately reviewed
 application fixtures and explicit execution authority; missing resources or
-records keep that step blocked. Current-candidate restore compatibility and
-persistent TLS/API staging remain unimplemented and need their own repository
-work before any operational acceptance. Incremental monetary-spend limit stays
+records keep that step blocked. Current-candidate execution still requires an
+actual approved 086 expected-data capture, executed source-pinned BUSINESS
+scenario/gate and retained oracle provenance, exact immutable backup bytes and
+an approved existing isolated PG15.8 image/runtime. The missing legacy oracle
+tag is unchanged. Persistent TLS/API staging remains unimplemented and needs
+its own repository work before operational acceptance. Incremental monetary-spend limit stays
 USD 0; no host purchase or CI consumption is a prerequisite to local preparation.
 
 **Cost limit: USD 0 additional charges.** Reuse already paid resources or

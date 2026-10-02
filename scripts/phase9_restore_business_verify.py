@@ -11,7 +11,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -19,8 +19,14 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from phase9_capture_business_restore_expected import (  # noqa: E402
-    EXPECTED_BUSINESS_TABLE_MANIFEST,
-    EXPECTED_BUSINESS_TABLES,
+    EXPECTED_BUSINESS_TABLE_MANIFEST as EXPECTED_BUSINESS_TABLE_MANIFEST,
+)
+from phase9_capture_business_restore_expected import (  # noqa: E402
+    EXPECTED_BUSINESS_TABLES as EXPECTED_BUSINESS_TABLES,
+)
+from phase9_capture_business_restore_expected import (  # noqa: E402
+    CaptureInputError,
+    restore_contract,
 )
 
 EXPECTED_MANIFEST_TYPE = "costflow.business_restore_expected.v1"
@@ -151,7 +157,8 @@ def _exact_keys(value: Mapping[str, Any], expected: set[str]) -> None:
         raise ExpectedManifestError("fields_invalid")
 
 
-def _normalize_business_table_manifest(raw: Any) -> dict[str, Any]:
+def _normalize_business_table_manifest(raw: Any, release_version: str = "2.2.2") -> dict[str, Any]:
+    _, expected_manifest = restore_contract(release_version)
     if not isinstance(raw, Mapping):
         raise ExpectedManifestError("business_table_manifest_invalid")
     expected_keys = {
@@ -172,7 +179,7 @@ def _normalize_business_table_manifest(raw: Any) -> dict[str, Any]:
         **contract,
         "sha256": _require_sha256(raw.get("sha256")),
     }
-    if normalized != EXPECTED_BUSINESS_TABLE_MANIFEST or normalized["sha256"] != _contract_sha256(
+    if normalized != expected_manifest or normalized["sha256"] != _contract_sha256(
         contract
     ):
         raise ExpectedManifestError("business_table_manifest_invalid")
@@ -183,6 +190,7 @@ def _normalize_business_tables(
     raw: Any,
     *,
     table_manifest: Mapping[str, Any],
+    release_version: str = "2.2.2",
 ) -> list[dict[str, Any]]:
     if not isinstance(raw, list) or len(raw) != table_manifest["business_table_count"]:
         raise ExpectedManifestError("business_tables_invalid")
@@ -215,7 +223,7 @@ def _normalize_business_tables(
     normalized.sort(key=lambda item: item["name"])
     names = [item["name"] for item in normalized]
     if (
-        tuple(names) != EXPECTED_BUSINESS_TABLES
+        tuple(names) != restore_contract(release_version)[0]
         or _contract_sha256(names) != table_manifest["table_names_sha256"]
     ):
         raise ExpectedManifestError("business_table_manifest_invalid")
@@ -372,7 +380,7 @@ def _normalize_accounts(raw: Any) -> dict[str, Any]:
     }
 
 
-def _load_expected_manifest(path_text: str) -> tuple[dict[str, Any], str]:
+def _load_expected_manifest(path_text: str, release_version: str = "2.2.2") -> tuple[dict[str, Any], str]:
     if not path_text.strip():
         raise ExpectedManifestError("expected_manifest_missing")
     try:
@@ -403,12 +411,13 @@ def _load_expected_manifest(path_text: str) -> tuple[dict[str, Any], str]:
     )
     if payload.get("schema_version") != 1 or payload.get("evidence_type") != EXPECTED_MANIFEST_TYPE:
         raise ExpectedManifestError("expected_manifest_invalid")
-    table_manifest = _normalize_business_table_manifest(payload.get("business_table_manifest"))
+    table_manifest = _normalize_business_table_manifest(payload.get("business_table_manifest"), release_version)
     normalized = {
         "business_table_manifest": table_manifest,
         "business_tables": _normalize_business_tables(
             payload.get("business_tables"),
             table_manifest=table_manifest,
+            release_version=release_version,
         ),
         "roles": _normalize_roles(payload.get("roles")),
         "role_memberships": _normalize_memberships(payload.get("role_memberships")),
@@ -960,11 +969,19 @@ def main(
         return _write_error(output, "restore_dsn_missing")
     if not _is_loopback_dsn(dsn):
         return _write_error(output, "restore_target_not_loopback")
+    release_version = str(environment.get("COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION") or "2.2.2")
+    if release_version == "2.4.6":
+        if not re.fullmatch(r"/costflow_staging_[a-z0-9_]{8,40}", unquote(urlsplit(dsn).path)):
+            return _write_error(output, "current_restore_requires_isolated_staging_database")
+        if (urlsplit(dsn).query or urlsplit(dsn).fragment
+                or any(environment.get(name) for name in ("PGSERVICE", "PGSERVICEFILE", "PGHOSTADDR", "PGOPTIONS"))):
+            return _write_error(output, "current_restore_alternate_routing_forbidden")
     try:
         expected, manifest_sha256 = _load_expected_manifest(
-            str(environment.get("COSTFLOW_RESTORE_EXPECTED_MANIFEST") or "")
+            str(environment.get("COSTFLOW_RESTORE_EXPECTED_MANIFEST") or ""),
+            release_version,
         )
-    except ExpectedManifestError as exc:
+    except (ExpectedManifestError, CaptureInputError) as exc:
         error_code = (
             str(exc) if str(exc) == "expected_manifest_missing" else "expected_manifest_invalid"
         )

@@ -175,11 +175,13 @@ def _main_args(dump_path: Path, dump_sha256: str, json_out: Path) -> list[str]:
     ]
 
 
-def _staging_request(tmp_path: Path):
+def _staging_request(tmp_path: Path, release_version: str = "2.2.2"):
     dump, digest = _dump(tmp_path)
     target = {"id": "costflow-staging-unit0001", "database": "costflow_staging_unit0001",
               "fingerprint_sha256": "1" * 64, "source_fingerprint_sha256": "2" * 64}
     source = {"commit": COMMIT, "tree": TREE, "archive_sha256": SOURCE_ARCHIVE_SHA256}
+    if release_version != "2.2.2":
+        source["release_version"] = release_version
     backup = {"schema": "costflow.backup_provenance.v1", "complete": True,
               "readback_verified": True, "source_fingerprint_sha256": "2" * 64,
               "dump_sha256": digest, "completed_at": datetime.now(UTC).isoformat()}
@@ -209,12 +211,66 @@ def _staging_request(tmp_path: Path):
                "--business-evidence-out", str(tmp_path / "business.json"),
                "--migration-evidence-out", str(tmp_path / "migration.json"),
                "--json-out", str(application_out)]
-    args = _main_args(dump, digest, tmp_path / "restore.json") + [
+    if release_version != "2.2.2":
+        command += ["--release-version", release_version]
+    args = _main_args(dump, digest, tmp_path / "restore.json") + ["--release-version", release_version] + [
         "--environment", "staging", "--database", target["database"],
         "--staging-manifest", str(path), "--application-restore-evidence-out", str(application_out),
         "--verify-command", *command,
     ]
     return args, path, payload
+
+
+def test_explicit_current_plan_pins_parent_provenance_and_verifier_release(tmp_path):
+    args, _, _ = _staging_request(tmp_path, "2.4.6")
+    assert mod.main(args, runner=_no_external_calls, stdout=StringIO(), environ={}) == 0
+    receipt = json.loads((tmp_path / "restore.json").read_text())
+    assert receipt["binding"]["release_version"] == "2.4.6"
+    assert receipt["status"] == "planned"
+    assert receipt["staging_binding"]["external_assertions_verified"] is False
+
+
+@pytest.mark.parametrize("mutation", [None, "unexecuted", "missing_execution", "legacy_release",
+    "source_mismatch", "canonical_mismatch", "rollback_missing", "wrong_target", "child_failed",
+    "unverified_status"])
+def test_current_terminal_receipt_cannot_promote_legacy_or_unverified_restore(tmp_path, mutation):
+    binding = {"release_version": "2.4.6", "commit": COMMIT, "tree": TREE,
+               "source_archive_sha256": SOURCE_ARCHIVE_SHA256,
+               "canonical_snapshot_sha256": CANONICAL_SNAPSHOT_SHA256}
+    receipt = json.loads(APPLICATION_RESTORE_OUTPUT)
+    receipt.update({"execution_performed": True, "binding": dict(binding),
+        "target": {"database": "costflow_staging_unit0001", "transport": "loopback", "same_instance": True},
+        "child_outcomes": {"business_verify": {"returncode": 0}, "migration_rollback_reapply": {"returncode": 0}},
+        "checks": {key: True for key in ("business_verify_passed", "migration_rollback_succeeded",
+            "migration_reapply_succeeded", "migration_contract_pairs_equal", "same_instance")}})
+    if mutation == "unexecuted":
+        receipt["execution_performed"] = False
+    elif mutation == "missing_execution":
+        receipt.pop("execution_performed")
+    elif mutation == "legacy_release":
+        receipt["binding"]["release_version"] = "2.2.2"
+    elif mutation == "source_mismatch":
+        receipt["binding"]["commit"] = "0" * 40
+    elif mutation == "canonical_mismatch":
+        receipt["binding"]["canonical_snapshot_sha256"] = "0" * 64
+    elif mutation == "rollback_missing":
+        receipt["checks"].pop("migration_rollback_succeeded")
+    elif mutation == "wrong_target":
+        receipt["target"]["database"] = "production"
+    elif mutation == "child_failed":
+        receipt["child_outcomes"]["business_verify"]["returncode"] = 3
+    elif mutation == "unverified_status":
+        receipt["acceptance_status"] = "UNVERIFIED"
+    raw = json.dumps(receipt)
+    path = tmp_path / "terminal.json"
+    path.write_text(raw)
+    if mutation is None:
+        assert mod._validate_application_restore_evidence(raw, output=path,
+            expected_binding=binding, expected_database="costflow_staging_unit0001")["artifact_bytes"] == len(raw)
+    else:
+        with pytest.raises(mod.RestoreFailure, match="current_application_restore_binding_unverified"):
+            mod._validate_application_restore_evidence(raw, output=path,
+                expected_binding=binding, expected_database="costflow_staging_unit0001")
 
 
 def _no_external_calls(*_args, **_kwargs):

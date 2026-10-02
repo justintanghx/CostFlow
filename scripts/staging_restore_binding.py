@@ -39,6 +39,7 @@ def _read_record(base: Path, reference: object, field: str) -> tuple[dict, str]:
 def validate(
     path: Path, *, dump_sha256: str, image: str, database: str,
     commit: str, tree: str, source_archive_sha256: str, now: datetime | None = None,
+    release_version: str = "2.2.2",
 ) -> dict:
     """Validate portable operator records, not the truth of external assertions."""
     try:
@@ -50,9 +51,13 @@ def validate(
             "postgres_version", "backup_provenance", "approval",
         }, "manifest_shape")
         _require(data["schema"] == SCHEMA and data["environment"] == "staging", "environment")
-        _require(data["source"] == {
+        expected_source = {
             "commit": commit, "tree": tree, "archive_sha256": source_archive_sha256,
-        }, "source_identity")
+        }
+        if release_version != "2.2.2":
+            _require(release_version == "2.4.6", "release_version")
+            expected_source["release_version"] = release_version
+        _require(data["source"] == expected_source, "source_identity")
         target = data["target"]
         _require(isinstance(target, dict) and set(target) == {
             "id", "database", "fingerprint_sha256", "source_fingerprint_sha256",
@@ -105,7 +110,8 @@ def validate(
 
 
 def validate_verifier(command: list[str], *, python: str, root: Path, database: str,
-                      commit: str, tree: str, archive: str, output: Path | None) -> None:
+                      commit: str, tree: str, archive: str, output: Path | None,
+                      release_version: str = "2.2.2") -> None:
     """Staging must run the retained gate, never a caller-supplied shell script."""
     if command and command[0] == "--":
         command = command[1:]
@@ -119,6 +125,10 @@ def validate_verifier(command: list[str], *, python: str, root: Path, database: 
         _require(len(arguments) % 2 == 0, "verifier_arguments")
         pairs = list(zip(arguments[::2], arguments[1::2], strict=True))
         flags = dict(pairs)
+        _require(len(flags) == len(pairs), "verifier_arguments")
+        if "--release-version" in flags or release_version != "2.2.2":
+            _require(flags.pop("--release-version", None) == release_version, "verifier_release")
+            pairs = [(key, value) for key, value in pairs if key != "--release-version"]
         _require(len(flags) == len(pairs) and set(flags) == {
             "--expected-manifest", "--expected-database", "--expected-commit", "--expected-tree",
             "--expected-source-archive-sha256", "--business-scenario", "--business-gate",
