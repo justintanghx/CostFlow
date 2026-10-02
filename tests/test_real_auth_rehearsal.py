@@ -1,0 +1,191 @@
+"""Offline contracts only: transport/SQL doubles are not real auth acceptance."""
+import asyncio
+import copy
+import json
+import subprocess
+import sys
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from scripts import real_auth_rehearsal as rehearsal
+
+
+def manifest():
+    return json.loads(rehearsal.MANIFEST.read_text())
+
+
+def test_owner_versions_and_unresolved_identities():
+    value = manifest()
+    assert value['source_base_commit'] == rehearsal.BASE
+    for name in ('gotrue', 'kong', 'postgrest'):
+        assert value['images'][name]['digest'] is None
+        assert f'{name}:immutable_digest' in rehearsal.blockers(value)
+    assert 'postgres:auth_stack_compatibility' in rehearsal.blockers(value)
+    assert value['real_auth_accepted'] is False
+
+
+def test_claimed_readiness_cannot_enable_runtime():
+    value = manifest()
+    for image in value['images'].values():
+        image['digest'] = 'sha256:' + 'a' * 64
+    value['images']['postgres']['auth_stack_compatibility'] = 'verified'
+    value['readiness'] = dict.fromkeys(rehearsal.READINESS, True)
+    assert rehearsal.blockers(value) == ['runtime_adapter:independent_readback_not_implemented']
+
+
+@pytest.mark.parametrize('mutation,expected', [
+    (lambda m: m.update(platform='linux/arm64'), 'platform'),
+    (lambda m: m['images'].pop('postgrest'), 'required_images'),
+    (lambda m: m['images']['gotrue'].update(tag='supabase/gotrue:latest'), 'gotrue:owner_version'),
+    (lambda m: m['images']['kong'].update(digest='sha256:' + 'g' * 64), 'kong:immutable_digest'),
+    (lambda m: m.update(readiness={}), 'readiness_schema'),
+])
+def test_fail_closed_manifest(mutation, expected):
+    value = copy.deepcopy(manifest())
+    mutation(value)
+    assert expected in rehearsal.blockers(value)
+
+
+def test_cli_plan_and_run_have_no_external_actions(monkeypatch, capsys):
+    def forbidden(*args, **kwargs):
+        pytest.fail('offline CLI attempted external action')
+    monkeypatch.setattr(subprocess, 'run', forbidden)
+    monkeypatch.setattr(httpx.AsyncClient, 'request', forbidden)
+    monkeypatch.setattr(sys, 'argv', ['rehearsal'])
+    assert rehearsal.main() == 0
+    assert json.loads(capsys.readouterr().out)['status'] == 'offline_preparation'
+    monkeypatch.setattr(sys, 'argv', ['rehearsal', '--run'])
+    assert rehearsal.main() == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result['status'] == 'blocked' and result['real_auth_accepted'] is False
+
+
+def test_synthetic_identity_does_not_repr_password():
+    left, right = rehearsal.SyntheticIdentity(), rehearsal.SyntheticIdentity()
+    assert left.username != right.username and left.session_id != right.session_id
+    assert left.email.endswith('@costflow.local')
+    assert left.password not in repr(left)
+
+
+async def exercise(failure=None):
+    user = str(uuid4())
+    identity = rehearsal.SyntheticIdentity()
+    state = {'registered': False, 'revoked': False}
+    paths = []
+    secret = 'never-print-this-token'
+
+    def response(request, status=200, body=None):
+        if failure == request.url.path and request.url.path != '/business/auth/me':
+            return httpx.Response(503, json={'private': secret})
+        return httpx.Response(status, json=body)
+
+    def handler(request):
+        path = request.url.path
+        paths.append(path)
+        if path.startswith('/business/'):
+            assert request.headers['X-CostFlow-Client-Version'] == rehearsal.CLIENT_VERSION
+        if failure == 'malformed_json_shape':
+            return httpx.Response(200, json=['private-' + secret])
+        if path == '/auth/v1/admin/users':
+            body = json.loads(request.content)
+            assert body['email'] == identity.email and body['email_confirm'] is True
+            return response(request, body={'id': user})
+        if path == '/business/auth/login':
+            body = json.loads(request.content)
+            if body['password'] != identity.password:
+                return response(request, 401, {'code': 'login_rejected'})
+            return response(request, body={'user_id': user, 'access_token': secret})
+        if path == '/auth/v1/user':
+            if request.headers['Authorization'] == 'Bearer invalid':
+                return response(request, 401, {'private': secret})
+            return response(request, body={'id': 'wrong' if failure == 'token_identity' else user})
+        if path == '/business/auth/me':
+            code = ('actor_session_id_required' if 'X-CostFlow-Actor-Session-Id' not in request.headers
+                    else 'session_unknown' if not state['registered'] else
+                    'session_revoked' if state['revoked'] else None)
+            if code:
+                if failure == 'revocation_bypassed' and code == 'session_revoked':
+                    return response(request, body={'user_id': user})
+                return response(request, 401, {'code': code})
+            return response(request, body={'user_id': user})
+        if path == '/admin/sessions/heartbeat':
+            if state['revoked']:
+                return response(request, 403, {'detail': {'code': 'session_revoked'}})
+            state['registered'] = True
+            return response(request, body={'ok': True, 'active': True, 'user_id': user})
+        if path == '/rest/v1/cloud_sessions':
+            assert request.url.params['session_id'] == 'eq.' + identity.session_id
+            return response(request, body=(['scalar'] if failure == 'rest_scalar' else []) if failure in ('rest_row', 'rest_scalar') else [
+                {'session_id': identity.session_id, 'user_id': user, 'revoked_at': None}])
+        if path == '/business/auth/logout':
+            state['revoked'] = True
+            return response(request, body={'ok': True})
+        raise AssertionError('unexpected protocol route')
+
+    async def read_session(uid, sid):
+        assert uid == user and sid == identity.session_id
+        if failure == 'sql_failure':
+            raise RuntimeError('postgresql://private-password-' + secret)
+        if not state['registered']:
+            return None
+        return {'user_id': user, 'revoked': False if failure == 'sql_revocation' else state['revoked']}
+
+    async with httpx.AsyncClient(base_url='http://127.0.0.1:12345', trust_env=False,
+                                 transport=httpx.MockTransport(handler)) as client:
+        result = await rehearsal.protocol(client, anon_key='synthetic-anon',
+                                          service_key='synthetic-service',
+                                          identity=identity, read_session=read_session)
+    assert secret not in json.dumps(result) and identity.password not in json.dumps(result)
+    return result, paths
+
+
+def test_complete_protocol_contract_is_never_acceptance():
+    result, paths = asyncio.run(exercise())
+    assert result['real_auth_accepted'] is False
+    assert result['protocol_checks'] == [
+        'synthetic_user', 'rejected_password', 'login', 'provider_token_validation',
+        'invalid_token', 'missing_session', 'unknown_session', 'heartbeat',
+        'postgrest_session_readback', 'postgres_session_readback', 'protected_api',
+        'logout', 'postgres_revocation_readback', 'revoked_session', 'revoked_heartbeat']
+    assert paths.index('/admin/sessions/heartbeat') < paths.index('/rest/v1/cloud_sessions')
+
+
+@pytest.mark.parametrize('failure,stage', [
+    ('/auth/v1/admin/users', 'synthetic_user:unexpected_status_503'),
+    ('/admin/sessions/heartbeat', 'heartbeat:unexpected_status_503'),
+    ('token_identity', 'provider_token_validation:identity_mismatch'),
+    ('rest_row', 'postgrest_session_readback:row_mismatch'),
+    ('rest_scalar', 'postgrest_session_readback:row_mismatch'),
+    ('sql_revocation', 'postgres_revocation_readback:row_mismatch'),
+    ('revocation_bypassed', 'revoked_session:unexpected_status_200'),
+    ('malformed_json_shape', 'synthetic_user:invalid_json_shape'),
+    ('sql_failure', 'session:sql_readback_failed'),
+])
+def test_protocol_rejects_false_positive_and_sanitizes(failure, stage):
+    with pytest.raises(rehearsal.RehearsalBlocked) as error:
+        asyncio.run(exercise(failure))
+    assert str(error.value) == stage
+    assert 'never-print-this-token' not in str(error.value)
+
+
+@pytest.mark.parametrize('url', ['https://production.invalid', 'http://localhost:1234',
+                                 'http://127.0.0.1:1234?dsn=private'])
+def test_protocol_refuses_nonliteral_loopback_before_request(url):
+    def forbidden(request):
+        pytest.fail('unsafe protocol target received a request')
+
+    async def attempt():
+        async with httpx.AsyncClient(base_url=url, trust_env=False,
+                                     transport=httpx.MockTransport(forbidden)) as client:
+            await rehearsal.protocol(client, anon_key='unused', service_key='unused',
+                                     identity=rehearsal.SyntheticIdentity(), read_session=None)
+
+    with pytest.raises(rehearsal.RehearsalBlocked, match='loopback_gateway_required'):
+        asyncio.run(attempt())
+
+
+def test_client_version_matches_shipping_source():
+    from costflow import __version__
+    assert rehearsal.CLIENT_VERSION == __version__
