@@ -1,5 +1,67 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
+## Windows continuation and tiny API/worker integration — 2026-10-02
+
+Local branch `cloud/windows-worker-integration-20261002` continues clean published
+`18a0548798c8032f046445fe2f2a599852e32d90` (tree
+`8bcc1465f0c842dcb4183ab3b0793fc2883a2cff`). The separate Windows continuation's
+`b2b61cb1a8444ce9dddf0b75c5e99f76651a7a3e` format patch was decoded as data:
+21,394 original bytes, SHA256
+`074369a2728ec053a8707ff9d0c5ca6e2b326954c2ed38e4456aeaae886ae626`;
+6,238 compressed bytes, SHA256
+`5bed551cfcbaf3f5794c4d08f6bd03ef8cc436d37cf472595719ec59d6fc6fd2`.
+All three full-index base/result blobs matched, and normal application was
+conflict-free. The local applied commit is
+`1a315bdd1ddb6db809d5bc1dde09dbaa438d2807`.
+
+Interactive Full Setup observation is opt-in on the current isolated host entry.
+Exact manual approval, identity/signature guards, absent install root and
+interactive Windows-session requirements remain enforced. Native installer
+cancel/failure/timeout results remain failed observations; they do not qualify
+GUI/UAC, upgrade, uninstall or rollback. No real Windows/signing execution has
+occurred here.
+
+The supported tiny synthetic entry is now
+`scripts/phase9_synthetic_api_rehearsal.py`, dry-run by default:
+
+```sh
+python -B scripts/phase9_synthetic_api_rehearsal.py
+python -B scripts/phase9_synthetic_api_rehearsal.py --execute --output /tmp/costflow-tiny-api-worker-new
+```
+
+It reuses only the existing locked dependencies, tracked synthetic baseline
+declarations and the exact cached official PG15.8 image/config identity used by
+the 086 rehearsal below (`--pull=never`). One loopback database uses 1 CPU,
+768 MiB and 512 MiB tmpfs. One API and one actual shipping worker each have a
+single CPU affinity, CPU-time limit and ownership-checked RSS guard; PostgreSQL
+pools and request/worker concurrency are bounded. Execution has a 300-second
+deadline, followed by bounded cleanup. No external DSN/credentials are accepted.
+
+The API factory injects an explicit synthetic bearer actor while retaining real
+PostgreSQL session/account-security/repository/read-model components. Every API
+and worker connection uses `costflow_business`; its intentional admin-ledger
+denial (SQLSTATE 42501) is required. Only the fresh instance's generated admin
+connection inspects the ledger/ownership/ACL/RLS/policy/role state, read-only
+after initialization. No extra grants or security-setting changes are made.
+
+The real worker first creates its own required cold-start projections. Two
+invented source rows then follow HTTP inventory/import, idempotency/result,
+revision and source snapshot readback. The five exact import job IDs must reach
+persisted success with positive output revisions and no worker errors. The
+helper checks the published project revision through SQL and the cost-summary
+API, unchanged source snapshot after completion, and unchanged protected
+database state. Cleanup independently verifies the worker/API process identities,
+container name/id/image/run/fixture ownership, process/container absence and
+closed listeners. Evidence goes to a fresh directory outside the checkout.
+
+Execution and independent review results are recorded here after the frozen
+combined candidate is checked. Prior failed/API-only attempts remain retained;
+this continuation does not replace their receipts. The 62 immutable archival
+records and prior branches are preserved. Persistent TLS staging, formal
+BUSINESS/restore provenance, full A/B/C/performance, Windows/signing and release
+operations remain separate gates. No CI, push, deployment or paid resource is
+authorized by this functional rehearsal.
+
 ## Reproducible synthetic 086 migration rehearsal — 2026-10-02
 
 The earlier real SQL smoke passed at integration commit
