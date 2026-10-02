@@ -313,6 +313,12 @@
       "bytes": 13486,
       "sha256": "25a587532146ea17d7e1df38408381107bc4cc205de867553bc29804f43fb7ca",
       "source_name": "historical-phase-repair-native-phases.log"
+    },
+    {
+      "path": "repair-phase/security-proxy-review.json",
+      "bytes": 13705,
+      "sha256": "b16927142614ac844f891713c8042b2c6a524fcbf36922ed3cefce62ae2f35f0",
+      "source_name": "security-process-proxy-readonly-review.json"
     }
   ],
   "source_identity_policy": "Each actual run retains its exact source/fixture identity. Historical repair test hashes and all prior records remain unchanged. Archive-only commit97f2b930 changed no runtime/tests. Phase source3f42af32047dfbf724c103d889d7ff67a3505921 contains the reviewed runtime/test repair bound by phase_repair.source_files_sha256; its focused358 tests are synthetic Linux checks. Runs37065769567/37067389782 used b1d9106b; actual run37070575295 used50d4d5ff and proved native DPAPI seed/read before an unknown preinstall failure. This evidence-only publication changes ledger wording, not frozen runtime/tests. Never attribute prior actual runs to phase source or evidence commits. Actual later run37075156076 used frozen phase source3f42af32/fixturec15178e8/activation2dd22d2c; this actual-run archive publication changes no runtime/tests and is not that execution source.",
@@ -377,5 +383,18 @@
     "actual_DPAPI_seed_read_passed": true,
     "actual_failure": "desktop_preparation.guard.security:smartscreen_count1",
     "security_gate_unchanged": true
+  },
+  "security_proxy_readonly_diagnosis": {
+    "actual_run": 37075156076,
+    "actual_prompt_state": "unknown",
+    "configured_process_rule_correctly_enforced": true,
+    "active_warning_detector_validated": false,
+    "confirmed_false_positive": false,
+    "existing_receipt_has_required_associations": false,
+    "proposal_record": "repair-phase/security-proxy-review.json",
+    "proposal_status": "independently reviewed, unimplemented, unexecuted, owner disposition pending",
+    "guard_or_security_settings_changed": false,
+    "new_native_CI": false,
+    "qualification_added": false
   }
 }

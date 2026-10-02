@@ -1,0 +1,208 @@
+{
+  "schema": "costflow.security_process_proxy_readonly_review.v1",
+  "kind": "evidence-backed proposal; not implemented or executed",
+  "actual_run": 37075156076,
+  "actual_execution_source": {
+    "commit": "3f42af32047dfbf724c103d889d7ff67a3505921",
+    "tree": "b22cc1f697a5216127ee104da62a265970294a9f"
+  },
+  "actual_archive_commit": "7e154a8377f5917bfccdc81b3a8382c41ac903c5",
+  "actual_archive_tree": "06647128093cefdcecd85006534c5a03b836fb23",
+  "receipt_sha256": "1a1efab5890cd518885d8fb7ae985b2068059c2eb64ed5986f02eeadcf5cbfb8",
+  "observed": {
+    "guard_code": "guard.security",
+    "conditions": {
+      "condition": false,
+      "consent_count": 0,
+      "logonui_count": 0,
+      "security_count": 1,
+      "securityhealthhost_count": 0,
+      "smartscreen_count": 1
+    },
+    "caller_desktop": {
+      "buffer_bytes": 512,
+      "condition": true,
+      "name_is_default": true,
+      "name_query_succeeded": true,
+      "needed_bytes": 16,
+      "session_error": 0,
+      "session_id": 2,
+      "session_query_succeeded": true,
+      "station_available": true,
+      "station_is_winsta0": true,
+      "thread_desktop_available": true,
+      "thread_desktop_is_default": true,
+      "win32_error": 0
+    },
+    "baseline_visible_hwnd_count": 10,
+    "packaged_code_executed": false,
+    "loopback_Setup_UI_reached": false
+  },
+  "missing_in_existing_evidence": [
+    "security PID/birth/session",
+    "HWND-to-security-process association",
+    "baseline HWND/PID/birth rows; collected transiently but only count persisted",
+    "security-process associated UIA geometry/control types/modal or dialog semantics",
+    "secure/cross-desktop visibility coverage",
+    "stable before/after process/window identities"
+  ],
+  "current_guard_semantics": {
+    "implementation": "scripts/cloud_windows_historical_diagnostic.py:guard and SECURITY_PROCESSES",
+    "query": "Global psutil process-name snapshot: exact consent.exe, smartscreen.exe, securityhealthhost.exe and logonui.exe counts; abort on any nonzero count before lineage/window checks.",
+    "configured_rule_enforced_correctly": true,
+    "active_security_prompt_detector_validated": false,
+    "measurement_limitation": "Global basename presence is a conservative proxy, with no session/window association. It can over-report active prompts if background/other-session instances exist; this actual case has not proved either hypothesis.",
+    "confirmed_false_positive": false,
+    "confirmed_active_security_prompt": false,
+    "actual_prompt_state": "unknown",
+    "process_basename_proves_Microsoft_binary_identity": false,
+    "guard_changes_authorized_or_applied": false
+  },
+  "official_sources": [
+    {
+      "url": "https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/",
+      "supports": "SmartScreen evaluates downloaded-file/app reputation and conditionally warns. No documented equivalence of process-name presence and a warning UI; no Windows2025-specific background-process lifecycle established by this source."
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumwindows",
+      "supports": "EnumWindows enumerates top-level desktop-app windows; it is not all-child/all-session/all-desktop or universal UI coverage."
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumdesktopwindows",
+      "supports": "EnumDesktopWindows associates top-level HWNDs with one explicitly selected readable desktop. No need or permission to open/switch other or secure desktops."
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-iswindowvisible",
+      "supports": "IsWindowVisible reports WS_VISIBLE, including entirely obscured windows; not proof that a user sees a prompt."
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowthreadprocessid",
+      "supports": "HWND creation thread/PID association read; invalid handle returns0, so owner read must succeed and match before/after observation."
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-iswindow",
+      "supports": "HWND may be destroyed/recycled following IsWindow; single validity check is insufficient for later ownership."
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-openinputdesktop",
+      "supports": "Input desktop handle does not establish unlocked session; disconnected callers may obtain the desktop used upon reconnection."
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmgetwindowattribute",
+      "supports": "Read-only DWM attribute retrieval returns HRESULT; errors are unknown, not a negative finding."
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute",
+      "supports": "DWMWA_CLOAKED is read-only visibility corroboration; do not use setter or uncloak operations."
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-securityoverview",
+      "supports": "Higher-integrity/protected UI accessibility has privilege limits. No elevation/UIAccess/ACL/security change is permitted; denial preserves unknown."
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/dotnet/api/system.windows.automation.automationelement.automationelementinformation.isoffscreen?view=windowsdesktop-10.0",
+      "supports": "UIA offscreen state is not affected by occlusion; a negative flag cannot establish screen visibility or active warning semantics."
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomation-elementfromhandle",
+      "supports": "Resolve one UIA element from an exact HWND, without a global tree or content search."
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationelement-getcurrentpropertyvalueex",
+      "supports": "Read one specified property with ignoreDefaultValue TRUE; preserve NotSupported as unknown rather than using a default false/zero."
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-automation-element-propids",
+      "supports": "Fixed UIA property IDs and their types enable numeric/boolean/geometry reads without Name/Value/Text access; IsDialog support is provider/version dependent, not a SmartScreen warning contract."
+    }
+  ],
+  "pinned_winapp_observe_contract": {
+    "official_tree": "2fdd020c5b7db093e8b3e317b22bdd8135a47e89",
+    "verified": [
+      {
+        "path": "src/winapp-CLI/WinApp.Cli.Tests/UiCommandTests.ListWindows.cs",
+        "bytes": 4068,
+        "git_blob": "7f65b84f734a1c76642fcf513c4177d083b5903d",
+        "sha256": "3ab8f157602657c18cb6c4959c300ee27ba51b28bc162f216cd1094a50d18c05",
+        "url": "https://raw.githubusercontent.com/microsoft/winappCli/v0.7.0/src/winapp-CLI/WinApp.Cli.Tests/UiCommandTests.ListWindows.cs"
+      },
+      {
+        "path": "src/winapp-CLI/WinApp.Cli/Commands/UiListWindowsCommand.cs",
+        "bytes": 8197,
+        "git_blob": "c8dbd8cea693fec14af72d288197644960780fbe",
+        "sha256": "820e6e6c14581ff338950b9b58e470b6a01fe0945902f2bf1e84ec1f81d19682",
+        "url": "https://raw.githubusercontent.com/microsoft/winappCli/v0.7.0/src/winapp-CLI/WinApp.Cli/Commands/UiListWindowsCommand.cs"
+      }
+    ]
+  },
+  "winapp_static_findings": [
+    "Pinned v0.7.0 list-windows runs in read-only Observe mode but returns a JSON ARRAY, unlike the existing object-only run_json helper. Name filters can fall back to title matching.",
+    "list-windows also reads titles/class/labels; inspect and get-property serialize element Name/Value fields. Filtering these fields after capture would still read more than window metadata.",
+    "Therefore the proposed strict metadata-only observer does not use broad WinApp inspect/list/get-value commands. Existing pinned CLI contracts were checked only as static evidence; no command was run."
+  ],
+  "proposed_baseline_only_collector": {
+    "status": "proposal only; requires owner disposition and separate implementation/review before execution",
+    "entry": "separate isolated baseline-only path, not historical --apply or signed installer acceptance",
+    "inputs": "Frozen reviewed observer source/tree, existing Python 3.13.7 and Windows read-only UIA/Win32 APIs. No WinApp install, release assets, installer, profile, DPAPI or feed inputs.",
+    "caps": {
+      "overall_observation_seconds": 30,
+      "per_child_seconds": 5,
+      "matched_security_processes": 16,
+      "native_top_level_hwnds": 256,
+      "targeted_UIA_hwnds": 8,
+      "nodes_per_UIA_tree": 1,
+      "accepted_child_stdout_stderr_bytes_each": 65536,
+      "fixed_snapshot_count": 2,
+      "UIA_descendant_traversal": false
+    },
+    "steps": [
+      "Read caller station/thread/input desktop using existing access. Keep the exact Default gate and before/after conditions; never change desktop, session or privileges.",
+      "Snapshot the four exact security basename roles with PID, birth and session read status. Retain other-session and unknown roles; never silently drop a process from the existing guard.",
+      "Enumerate the input desktop with a read-only DESKTOP_READOBJECTS handle. Retain bounded HWND/owner PID/TID associations, including WS_VISIBLE false rows rather than dropping all nonvisible top-level windows.",
+      "Read session association, visible/minimized/finite positive bounds, owner HWND, foreground match and DWM cloaked HRESULT. Do not read captions, names, values or screenshots.",
+      "For at most eight stable associated HWNDs, resolve only their UIA root via ElementFromHandle in a bounded observer child. Use a fixed property whitelist with GetCurrentPropertyValueEx(ignoreDefaultValue=TRUE): ProcessId, NativeWindowHandle, ControlType, BoundingRectangle, IsOffscreen, IsEnabled, HasKeyboardFocus and IsDialog. Never query Name/Value/Text/HelpText/AutomationId, patterns that invoke actions, or descendants.",
+      "Require returned UIA PID/HWND to agree with native ownership. Recheck PID/birth/session and HWND owner before/after each read, with one bounded repeated snapshot. Timeout, denied access, identity race, NotSupported, absent provider, invalid types or limit overflow yield inconclusive.",
+      "Emit a bounded metadata receipt and unchanged guard-blocked disposition, then exit without package/profile execution. Births or disappearance are evidence changes, never grounds for automatic retry until passing."
+    ],
+    "persisted_fields": "Fixed role/status enums; numeric PID/HWND/TID/birth/session/count/API codes; booleans and finite bounded geometry. No caption, class, process path, commands, selector, text, value or provider stack.",
+    "not_permitted": [
+      "Package/installer/updater/DPAPI execution or asset downloads",
+      "Terminate, suspend, stop or whitelist a security process",
+      "Click, invoke, set-value, focus, foreground, WM_CLOSE, input injection or screenshot",
+      "Policy, registry, ACL, trust store, certificate, UIAccess, elevation, session unlock or desktop switch",
+      "Application networking, private backup, DB, server, production or local PC access",
+      "UIA Name/Value/Text/HelpText content reads or descendant traversal"
+    ],
+    "observational_results": [
+      {
+        "result": "security_process_associated_window_observed",
+        "meaning": "Corroborated process/window/geometry metadata: a blocking security UI candidate, not automatically a confirmed SmartScreen warning."
+      },
+      {
+        "result": "no_associated_window_observed",
+        "meaning": "No matching HWND within the bounded readable desktop snapshots. This does not prove a background process or no prompt elsewhere; remain blocked/unknown."
+      },
+      {
+        "result": "inconclusive",
+        "meaning": "Missing, denied, changing, protected, unsupported or oversized observations; remain blocked."
+      }
+    ],
+    "prompt_confirmation": "Requires an independently reviewed Windows/provider/version/localization-specific semantic contract. No such contract or actual warning UI metadata is available. Filenames, titles, classes and metadata heuristics cannot authorize package execution.",
+    "installer_authorization_generated": false,
+    "guard_security_disposition": "Keep the existing global process-presence abort independent of observer output.",
+    "native_trust_all_false_preserved": "0x800b010a"
+  },
+  "decision": "The existing receipt cannot settle active prompt versus background process. A metadata-only observer proposal is feasible, but does not repair acceptance or authorize a run. Prompt classification and any future gate change remain pending owner evidence and review.",
+  "new_native_execution": false,
+  "new_CI_dispatch_or_activation": false,
+  "code_or_workflow_or_security_settings_changed": false,
+  "release_business_upgrade_qualified": false,
+  "independent_review": {
+    "reviewer": "/root/windows_unsigned_review",
+    "scope": "readonly receipt/archive/currentguard/contracts and primaryWindowsdocs",
+    "conclusion": "Process presence does not prove a prompt. A separate bounded observer may add evidence only; actual security UI candidates and unknown states remain blocked, with the existing guard unchanged.",
+    "native_or_tests_run_by_reviewer": false,
+    "final_proposal_clear_for_archival": true,
+    "proposal_implemented_or_run": false
+  }
+}
