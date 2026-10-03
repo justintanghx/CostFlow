@@ -392,3 +392,411 @@ unverified. If exclusivity cannot be established, select an existing destination
 with independently proven conditional create; do not replace that proof with
 local tests. Provider atomic create, real recovery, production custody and full
 installer qualification remain open, with no new retention or deletion scope.
+
+### Existing OneDrive destination and metadata discovery proposal
+
+The owner reported existing OneDrive, Google Drive, iCloud Drive and Baidu
+Netdisk accounts at `2026-10-03 11:02:18 UTC` (private source marker
+`Sentinel_1c171ddf1a508191b45ce2ec1aeb4f7f`). This is account availability,
+not current server authentication, free quota, private sharing or upload approval.
+Evaluate the already-operated **OneDrive** path first. Other existing accounts
+are fallback candidates only after owner selection; this proposal adds no app,
+account, subscription, credential, storage, grant or automatic job.
+
+Repository facts establish why a current narrow read is needed:
+
+| Source | Existing declaration; not live discovery |
+|---|---|
+| `admin_service/backup.sh` | Default `onedrive:costflow-backups`; daily copy; configuration selected by `COSTFLOW_RCLONE_CONFIG`; missing/failed copy can still end in local backup success. |
+| `admin_service/onedrive-upload.sh` | Default `onedrive:CostFlowBackups`; `/home/ubuntu/.config/rclone/rclone.conf` unless overridden; full backup-tree copy; deletes hourly objects older than 30 days and daily objects older than 180 days. |
+| [release transition evidence](RELEASE_2_4_0.md#applied-transition-readback) | Historical compressed backups, OneDrive download/hash receipts and unchanged hourly/daily/01:30 jobs; evidence of an operated route, not fresh account access or full recovery coverage. |
+
+`CostFlowBackups` and `costflow-backups` differ by a hyphen; never merge their
+identities or assume the default currently executes. Neither installed script
+may be invoked for discovery: both have writes, and retention has deletion
+effects. A timestamp/size or historical "upload done" line cannot attest a
+complete, current, encrypted backup.
+
+**Handoff to the report-connection operator:** use the separate fixed-operation
+approval path in [READ_ONLY_HOST_INVENTORY.md](READ_ONLY_HOST_INVENTORY.md#staged-action-time-approvals-drafts-not-requests-to-execute-now).
+Do not extend or invoke saved TAT `cmd-im4yg8hw` for this purpose, add reads to
+UID/GID 998, attach a grant, or expose arbitrary shell/paths. The following is
+a scope specification, not an installed helper or a runnable approved command.
+The operator resolves technical paths from existing job declarations and binds
+the resulting exact files, binary/hash, host, operation body and action window;
+the nonprogrammer owner is not asked to supply config paths or command strings.
+The current startup/COS/output-isolation and effective-policy barriers still
+apply. Preparation/publication grants no server execution authority.
+
+1. **Local route metadata, separately approved, no network.** One no-argument
+   operation on `lhins-aj1j9uqu` reports installed hashes and matching job
+   schedule/user/timezone, the literal configured remote alias/type/prefix and
+   the selected config file's existence/owner/mode. Candidate scripts are the
+   documented `/opt/costflow/backup.sh`, `/opt/costflow/onedrive-upload.sh` and
+   `/home/ubuntu/cf-backup.sh`; read only matching installed cron declarations
+   and recognized nonsecret routing settings. Parse declarations without
+   sourcing/evaluating shell or dumping cron, `.env`, logs or configuration.
+   Unsupported syntax, multiple unresolved routes, inherited routing overrides
+   or an unexpected path produces `unknown`/`blocked`, not a guessed fallback.
+   The implemented first probe below does not execute rclone at all. A static
+   allowlist extracts only a selected section name/backend `type` and recognized
+   nonsecret route declarations. Other config fields, including token/secret
+   lines, are discarded without parsing or emitting their values. No full config
+   is copied, persisted or returned. Encrypted config returns an encrypted/
+   unresolved type marker; no password prompt, token decoding/export, decryption
+   or account reconnect. Actual rclone version/hash is later operator work,
+   outside this first probe's execution scope.
+   Stat only known CostFlow hourly/daily directory entries (bounded, no recursive
+   walk), returning counts/bytes and at most the latest two artifact metadata
+   records. Never open/hash/download a dump. Existing small sanitized checksum/
+   completion receipts may supply a hash/source/completion binding; otherwise
+   those fields remain null. Mtime is labelled mtime, not capture completion.
+2. **Selected account quota/object metadata, separately approved after step 1.**
+   Pin the actual existing drive and exact discovered prefixes in a new fixed
+   scope. Internal rclone calls are limited to `about <selected-remote>: --json`
+   and `lsjson --stat --no-mimetype` for at most two bound backup prefixes and
+   the corresponding two known latest backup object keys. No root-folder
+   listing, recursion, content read, transfer, link creation, config wizard,
+   new consent or fallback to another account. Backend-native hash metadata,
+   if returned, keeps its actual algorithm and is not relabelled SHA256.
+   The operator reviews the installed backend version first; the local
+   rclone 1.60.1-DEV test binary is not a server-version observation.
+   Return numeric quota fields and generic existence/status codes only; retain
+   null when unsupported. Existing sign-in use belongs to this approved private
+   backend, never agent argv/environment/output. Do not run normal rclone against
+   a writable live config under a promise of zero mutation: OAuth refresh can
+   update stored tokens. A reviewed boundary must prevent durable config/session
+   mutation and token renewal, or this step remains blocked. If that boundary
+   is unavailable, obtain quota and Manage Access facts through the owner's
+   already-signed-in OneDrive UI; account/session renewal is a separate approval,
+   not an automatic discovery fallback.
+3. **Privacy summary, no new sharing.** An owner-authorized existing-account
+   permission read or OneDrive Manage Access view checks the selected folder
+   and inherited access. Reduce the result to owner-view-complete yes/no,
+   anonymous-link yes/no, organization-link yes/no, unexpected-access yes/no,
+   inheritance-checked yes/no and `private_verified` true/false/unknown. Never
+   return identities, emails, URLs, share IDs, bearer headers or raw permissions.
+   Rclone quota/stat success alone cannot set `private_verified=true`. Missing
+   owner visibility or unresolved inherited access leaves privacy unknown.
+
+Proposed envelopes for operator review are one in-flight operation, no concurrent
+backup/restore/readback load, local deadline 40 seconds, remote deadline 120
+seconds and at most 8 KiB of sanitized output (1 MiB internal capture limit).
+Target memory is at most 128 MiB for the metadata process chain; this limit is
+not qualified until the existing execution boundary can enforce it. Use bounded
+single-attempt calls, cleared routing environment and no debug/HTTP dumps;
+terminate only the exact owned process chain on timeout/output/resource breach.
+Fetch fresh existing host and monthly traffic-headroom metadata first. There
+is no database/Docker operation, file-content scan or additional service in this
+scope. An unenforceable envelope, required new tooling, authentication renewal,
+unexpected route or privacy ambiguity stops the operation. Raw API output never
+goes to TAT output, Git, CI artifacts or a public link; live sanitized metadata
+remains in the approved private owner channel.
+
+The minimum private result has observation time/host/operation binding,
+installed-script and rclone hashes, job schedule/user, config-present/mode-safe,
+selected alias/type/prefix, drive binding hash/type/region, quota total/used/free/
+trashed (null allowed), prefix existence and at most two latest-object records
+(nonbusiness key, bytes, mtime, optional prior completion/hash/source binding),
+privacy booleans and generic error codes. It must explicitly keep
+`production_restore_accepted=false`, `provider_atomic_create_qualified=false`,
+`transfer_performed=false` and `discovery_execution_approved=false` in the draft.
+Actual discovery receipts bind their own action-time approval rather than
+copying the draft approval flag. No access or quota observation has been made
+by this proposal.
+
+Official semantics checked on 2026-10-03:
+
+- [Rclone OneDrive](https://rclone.org/onedrive/) supports existing OneDrive
+  remotes, but current hash defaults and server-version compatibility must be
+  checked. QuickXorHash/SHA1 are not a SHA256 recovery oracle. Its link command
+  defaults to anonymous scope, so link creation is excluded entirely.
+- [Rclone about](https://rclone.org/commands/rclone_about/) returns quota bytes;
+  absent fields mean unavailable/unlimited metadata, not proven spare space.
+  [Microsoft quota](https://learn.microsoft.com/en-us/graph/api/resources/quota?view=graph-rest-1.0)
+  notes that Personal quota includes multiple Microsoft services. Existing
+  account ownership or nominal plan size cannot establish available capacity.
+- [Rclone configuration](https://rclone.org/docs/) and the
+  [pinned OAuth implementation](https://raw.githubusercontent.com/rclone/rclone/v1.60.1/lib/oauthutil/oauthutil.go)
+  confirm token updates can persist during authenticated use. Read-only content
+  intent alone does not establish a read-only credential/config operation.
+- [Microsoft drive retrieval](https://learn.microsoft.com/en-us/graph/api/drive-get?view=graph-rest-1.0)
+  can provision a missing drive via `/me/drive` or `/users/.../drive`. Reuse only
+  the already-established drive ID; do not discover by provisioning a new drive.
+- [Microsoft permission reads](https://learn.microsoft.com/en-us/graph/api/driveitem-list-permissions?view=graph-rest-1.0)
+  can include sensitive link fields, and a non-owner sees only permissions
+  applying to that caller. Filter before output and require complete owner
+  visibility/inheritance review for a private-destination claim.
+- [Microsoft upload sessions](https://learn.microsoft.com/en-us/graph/api/driveitem-createuploadsession?view=graph-rest-1.0)
+  expose conflict controls. This is API capability, not proof that the retained
+  rclone path binds an atomic create-only precondition. The local race receipts
+  and `--immutable --ignore-existing --error-on-no-transfer` remain insufficient
+  to claim provider atomic create; that qualification stays open.
+
+**Destination proposal:** reuse the verified active private OneDrive account and
+its actual existing CostFlow backup namespace. Prefer the friendly name
+`CostFlowBackups`; if the live route is `costflow-backups`, preserve that exact
+route rather than create a second top-level folder. Subject to later write
+approval, reserve an `encrypted-recovery` child outside the historical
+`hourly`/`daily` retention selectors, with unique UTC-plus-bundle-hash `.tar.age`
+objects, no overwrite and one authorized writer across server jobs, desktop
+sync and manual clients. This is a proposed prefix, not a created folder.
+Statically check the actual installed retention selectors before claiming the
+child is outside their reach. Keep existing schedules and retention unchanged;
+there is no new rotation/deletion policy. Current coverage validation accepts
+a bounded existing policy of at most 60 days; a discovered 180-day or unbounded
+offsite policy is not automatically compatible. Do not shorten/delete history
+to make it fit: report the policy mismatch for later owner review.
+
+Zero added spend is conditional on measured remaining quota accommodating the
+accepted existing retention, planned complete encrypted bundles and version/
+retry reserve, plus existing Lighthouse traffic headroom for upload and full
+encrypted-byte readback. A single <=1 GiB transfer cap does not prove the whole
+retention fits. Discovery performs no upload and cannot measure the missing
+production bundle by reading business data. If capacity is insufficient, stop
+and evaluate another owner-selected existing account; do not purchase capacity.
+
+The later encryption route requires an **existing** accepted public age recipient
+on the capture side, separately recoverable private identity held off-host,
+existing account-recovery access and an owner-designated emergency custodian.
+Only nonsecret recipient fingerprints/custody references enter receipts; private
+identities, recovery codes and OAuth tokens never enter Git, CI, reports or the
+ciphertext folder. The synthetic ephemeral passphrase supplies no production
+custody. If existing usable identity/custody is absent, report the barrier;
+create no keys or new sharing/access from this proposal.
+
+After the read-only facts, ask the owner only to confirm reuse of the identified
+account/private folder, who can recover it when the owner is unavailable,
+whether it can remain dedicated to the CostFlow writer, and whether the verified
+existing quota/retention and recovery window meet their needs. Technical paths,
+drive IDs, command flags, token handling and resource enforcement are operator
+work. A concise owner-facing draft is:
+
+> 建议继续用您已经在用的 OneDrive CostFlow 备份文件夹，后续只保存加密副本，
+> 不新增订阅或费用。先单独批准一次范围固定的检查，只确认现有备份位置、
+> 容量、最近备份的时间/大小和文件夹访问范围；不会读取业务数据、上传文件、
+> 创建密钥或修改权限。检查结果出来后，只需您确认继续使用该账户，以及您
+> 不在时由谁取回备份；具体路径和命令由操作人员核实。
+
+This is preparation for the integration owner/report operator to review, not a
+permission request or an execution authorization. Current OneDrive access,
+private sharing, quota, custody and complete production recovery remain
+unverified until their separate evidence is accepted.
+
+The earlier destination proposal's rclone command-shape probe used the already-installed local rclone
+1.60.1-DEV with a private synthetic config containing just remote types and an
+unrelated description, no credential fields. `listremotes --long` yielded the
+selected alias/type; the output filter omitted the unrelated remote/description,
+and the mode-0600 config hash stayed unchanged (0.116 seconds). Remote network
+operations were not requested. The private synthetic receipt is
+`/workspace/costflow-native-age-20261003/metadata-discovery-local/synthetic-command-probe.json`,
+SHA256 `8ac0c74892bcc2dfac9658e0bee47e0f2bfdcea6988202da1abdffb37c407852`,
+ordinary seven-day test output. This verifies a local command shape, not the
+server version, live credential boundary, OneDrive access or the proposed helper.
+That destination proposal was documentation-only and needed no repeated full
+product/recovery gate.
+
+### Implemented first local metadata operation
+
+[`scripts/ops_backup_metadata.py`](../scripts/ops_backup_metadata.py) now implements
+the first local step. It is a temporary, standard-library-only metadata helper,
+not a backup/capture/transfer service. It never starts a subprocess, executes
+rclone/backup scripts, contacts an account, reads dump bytes, opens `.env` or
+process environment values, writes a file, modifies permissions or deletes
+anything. Static shell declarations are parsed without sourcing, `eval` or
+command substitution; defaults are labelled **not effective environment values**.
+Effective running-job routing, host identity, account access and recovery
+acceptance remain unverified. The cloud target must be independently bound by
+the owner/operator; the helper's instance label is an expected target, not a
+cloud identity observation.
+
+The scoped reads are:
+
+- The three documented script basenames beneath `/opt/costflow`, `/opt/supabase`
+  and the specific CostFlow/Supabase children of `/home/ubuntu`. Discover at most
+  two directory levels; do not descend into volumes, database data, storage,
+  backups, personal folders or an arbitrary caller path. Hash only those bounded
+  script source files; return no source lines.
+- Matching CostFlow/Supabase cron files plus the exact root/ubuntu cron spools,
+  reducing output to matching script/schedule/user and allowlisted nonsecret
+  routing declarations. No raw cron or unrelated command/secret values appear.
+- The two documented root/ubuntu rclone config files and narrowly validated
+  `rclone.conf` declarations under the known config/rclone directories. Return
+  selected alias and allowlisted backend type only; no tokens, drive/account IDs, passwords,
+  client secrets, descriptions or other accounts. No config hash is emitted.
+- Known local CostFlow hourly/daily/cluster backup directories and compatible
+  declared `backups` roots. Stat matching final filenames; ignore temporary
+  suffixes. Report count/bytes and the latest two objects per directory. A small
+  existing `.sha256` sidecar supplies only a **recorded assertion**; invalid
+  sidecars are visible as invalid. `hash_verified=false` and `completed_at=null`
+  remain true for the statted files because their content was never opened.
+- The already-defined optional owner recovery-metadata record, if present,
+  within its 8 KiB, closed-schema boundary. Return it as a prior assertion with
+  `local_artifact_binding_verified=false`; do not equate that record to a current
+  dump or independently accept its completion/readback claims.
+
+Reads use descriptor-relative `O_NOFOLLOW` traversal, checked root/ubuntu
+ownership, no writable ancestors, ordinary single-link files and before/after
+inode/size/time checks. Resolve the existing ubuntu home UID from filesystem
+metadata, without NSS/account-network calls. Config/owner metadata must be
+private. Size, entry, deadline, ownership, alias/schema or output violations
+return one fixed blocked JSON record without partial success or raw errors.
+
+The helper refuses execution from the repository and rejects every argument.
+Only a root-owned, mode-0400 `probe.py` inside a root-owned mode-0700 ephemeral
+`/run/costflow-backup-metadata-<exact-source-SHA256>` directory can pass its
+source binding. Ubuntu 22.04 `/usr/bin/python3.10 -I -S -B`, cleared environment,
+trusted standard-library paths and the host namespace are checked before target
+reads. Address space is limited to 128 MiB, CPU to 5 seconds, descriptors to 32,
+core dumps disabled, report/file-size ceiling 8 KiB; internal alarm 37 seconds,
+outer timeout 40 seconds plus 3-second kill grace. The filesystem traversal has
+its own 35-second deadline, 512 entries per directory/2048 total, eight script
+maximum, 128 KiB individual text/64 KiB config/1 MiB aggregate text limits.
+No file is opened for writing; the size limit permits bounded stdout capture.
+
+The exact temporary execution body is in
+[`ops_backup_metadata_probe.command.txt`](ops_backup_metadata_probe.command.txt),
+with no trailing newline. Its hashes, literal ephemeral entry and inactive
+approval/scope fields are bound in
+[`ops_backup_metadata_probe.scope.json`](ops_backup_metadata_probe.scope.json).
+Source SHA256 is `c3b1b483334fbad2d8e0c07050240f1b444c3483d5b8ca34f254d66b6f9e61d9`;
+body SHA256 is `f8e361277f83a6beb9296fbc85ae2dfc17a8e8e4ef6fbfd5d8bc61106956c4a6`.
+Neither artifact stages, installs or executes anything. All staging, execution
+and retirement approvals are false; the actual interpreter hash/action window
+are intentionally null. No new operator identity, grants, keys, saved command
+or permanent installation is required or performed by this preparation.
+
+**Ops handoff:** verify the published source/body hashes, existing interpreter
+identity, fresh host headroom and trusted exact-target/private-output route.
+Obtain one action-time owner approval that explicitly includes placing this
+single private ephemeral helper and running this exact no-argument body. Use
+owner custody through the existing private console or an already-qualified
+channel; do not expand UID/GID 998 or invoke/modify `cmd-im4yg8hw`, add a new CAM
+grant or silently substitute arbitrary shell. Any existing path collision stops
+staging; no overwrite. Proposed retirement is only the two literal paths in the
+scope record, through a separately reviewed cleanup list. The probe itself
+contains no staging or cleanup code. TAT startup/COS/output-isolation barriers
+are not solved by this helper.
+
+Owner-readable purpose/scope for later review:
+
+> 这次只检查服务器上的备份元数据：确认现有备份脚本、两条 OneDrive 备份
+> 路径的静态配置，以及本机备份文件的时间、大小和已有的小型校验记录。
+> 不执行备份或 rclone，不访问网盘、不读取备份正文或业务数据，不上传、
+> 删除或修改账户、权限、定时任务。操作人员将使用一次性私有程序；放置
+> 程序和执行这一次检查仍需单独批准，现有只读报告命令保持不变。
+
+Focused validation covers actual synthetic descriptor/file operations,
+redaction and traversal, malicious shell/config/schema inputs, symlinks/hardlinks,
+permissions, file replacement, input/deadline/output budgets, startup/source
+binding and exact inactive artifact hashes. A native Linux Python 3.13.7 child
+also ran the collector on synthetic files with the actual kernel resource limits;
+it explicitly did not qualify the runtime preflight. Python 3.10 compatibility
+is source-checked with its grammar, compatible standard-library APIs and Ruff
+`--target-version py310`; native Ubuntu/Python 3.10 execution is not claimed.
+No production or authenticated-remote operation has run.
+The final focused set passed **138 tests** (50 new probe tests plus 88 retained
+host-inventory regressions), no failures/errors/skips, in 0.65 seconds. Ruff,
+format, documentation consistency and the inert rebuild-reference check passed.
+[Original synthetic JUnit and hash-bound qualification](rehearsal/local-backup-metadata-synthetic-20261003/README.md)
+are archived separately from the earlier native-age and destination-draft work.
+The existing host reporter SHA256 remains
+`13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e`.
+
+### Owner-console delivery with fixed runtime and one approval
+
+The original probe above remains byte-for-byte unchanged. The later delivery
+packet replaces the earlier staging/interpreter-null draft for the proposed
+**single local metadata operation**; the old scope and its evidence remain
+historical, unchanged. The owner does not need to find a Python hash, choose a
+temporary path, install software or create any permission.
+
+- [Nonsecret upload program](rehearsal/owner-backup-metadata-delivery-20261003/costflow-backup-metadata-owner-20261003.py)
+  embeds the exact 30,254-byte probe in a plain bytes literal. The reviewed
+  delivery code compiles that hash-verified literal to reuse its filesystem
+  reader; it does not fetch or evaluate external source. The repository delivery
+  template has an empty payload and its direct entry is blocked.
+- [Short Chinese owner instructions](CostFlow-本机备份检查-一次性操作说明-20261003.txt)
+  require one upload and two pastes in the existing retained **OrcaTerm private
+  console**. Their 747/625-byte chunks concatenate exactly to the
+  [1,372-byte fixed launcher](ops_backup_metadata_owner.command.txt). The owner
+  uploads the program under its fixed name to `/tmp`, without overwriting an
+  existing object, then pastes both chunks in the same terminal within ten
+  minutes. No hash calculation, API execution or fixed reporter command is used.
+- [Closed approval scope](ops_backup_metadata_owner.scope.json) binds source,
+  package, launcher, instructions, literal cleanup paths, resource limits,
+  freshness policy and all runtime hashes. Existing host Python 3.10.12 SHA256
+  `45692c3da2492563eabf0a8f5dc18d20dc9c34ffe3a18202563e00bae684be91`
+  comes from the previously verified owner bootstrap/V3 identity. The launcher
+  checks that identity and the existing env/timeout pins before staging.
+
+The console launcher opens the upload once with no-follow/nonblocking flags,
+checks exact size, checksum and stable identity, and seals both that snapshot and
+its numeric file identity in separate Linux memory descriptors. Isolated Python
+executes the sealed snapshot. The upload is not reopened as executable source.
+Root/Ubuntu 22.04, trusted standard-library files, no loader preload, host/systemd
+namespace, at least 384 MiB MemAvailable and 1 MiB free `/run` are checked before
+staging. Instance selection remains bound to the owner's existing trusted
+console connection; the probe does not attest a Tencent instance identity.
+
+One action-time approval covers uploading this one fresh nonsecret file,
+creating the root-owned mode-0700 `/run/costflow-backup-metadata-<probe SHA256>`
+directory and mode-0400 `probe.py`, running the existing fixed metadata body
+**once**, and retiring only those two newly created paths plus the exact fresh
+upload. Consuming the upload before execution prevents a concurrent stale
+snapshot from running again after the temporary lock disappears. Existing
+paths, replacement files and unexpected directory contents are preserved;
+retirement checks original identities, uses unlink/rmdir only and never recurses.
+Cleanup failure is visible. An interruption without a terminal receipt requires
+later inspection of the exact paths, without an automatic retry or broad cleanup.
+There is no permanent installation, new account/key/storage/grant, TAT action,
+UID/GID 998 change or reuse of `cmd-im4yg8hw`.
+
+Delivery and child each have a 128 MiB address-space limit (256 MiB combined
+maximum); CPU limits are 8/5 seconds, descriptor limits 48/32, core dumps zero.
+The 64 KiB delivery file-size ceiling permits only its bounded source staging;
+probe output remains 8 KiB and combined stdout 12 KiB. The outer deadline is
+55 seconds plus three-second kill grace, the child 40 plus three seconds. No
+database/backup job or network account access is part of this operation. The
+proposed host work is limited to this bounded metadata process and its temporary
+files.
+
+Native compatibility is now tested on an isolated build from the official
+[CPython v3.10.12 tag](https://github.com/python/cpython/tree/v3.10.12), pinned to
+commit `b4e48a444ea02921ce4b701fe165e6cfd4cf5845`. **29 native Python 3.10 tests**
+pass, including real sealed-memory snapshots, bounded child capture, actual
+kernel resource limits, synthetic source staging/retirement and the unchanged
+collector. **79 project-Python focused tests** pass. This proves the tested
+engine/standard-library paths; it does not qualify actual Ubuntu host preflight,
+OrcaTerm execution, production restore or OneDrive. The retained Python 3.13.7,
+saved e7a82530 checkout and original report helper are unchanged.
+[Packet, native output and qualification](rehearsal/owner-backup-metadata-delivery-20261003/README.md)
+record the exact tested identities and delivery status.
+
+At packet preparation, the technical scope was ready for owner approval, with
+no unresolved runtime hash/window fields. The original scope and qualification archive retain the preparation
+worker's earlier Library connection failure and `owner_handoff_ready=false`;
+those fields describe that historical attempt.
+
+The parent subsequently reports saving the unchanged 49,035-byte program
+(SHA256 `1cf0f689d2c6be28f5474883f8c05f16181c33b664cc9fa6c13de002abda5339`)
+and unchanged instructions to Library, and requesting the exact one-time owner
+upload, staging, local check and owned-temporary cleanup approval. This is a
+forwarded delivery update; Library IDs and independent readback were not supplied
+to the integration task, so none are inferred.
+
+The parent subsequently forwarded owner approval at `2026-10-03T12:08:49Z`
+and the actual attempt at `2026-10-03T12:13:36Z`, source
+`Sentinel_1d8796d5edb081919c9db805fc8c11c5`. The receipt reported
+`status=blocked`, `error=local_probe_blocked`, with the unchanged probe SHA256
+`c3b1b483334fbad2d8e0c07050240f1b444c3483d5b8ca34f254d66b6f9e61d9`
+and inner `error=unsafe_ownership_or_mode`. Cleanup of all three owned temporary
+paths was confirmed. No backup metadata was obtained. This is forwarded status,
+not an independently observed host operation or a reconstructed raw receipt.
+
+The one-time approval attempt is **consumed**, rather than pending. The
+designated recovery worker is diagnosing the exact failed check; do not repeat
+server execution, staging or cleanup, change the frozen packet/probe bytes,
+activate repository tools or broaden the fixed report command from this receipt.
+Production backup/recovery acceptance remains unqualified. Any later attempt
+requires a reviewed exact diagnosis and new action-time authority.

@@ -1,0 +1,49 @@
+{
+  "schema": "costflow.local_backup_metadata_synthetic_qualification.v1",
+  "tested_source_baseline": "aebf43ed1570f2e992813e921efc0e44397c93d8",
+  "new_working_files": [
+    {
+      "path": "scripts/ops_backup_metadata.py",
+      "bytes": 30254,
+      "sha256": "c3b1b483334fbad2d8e0c07050240f1b444c3483d5b8ca34f254d66b6f9e61d9"
+    },
+    {
+      "path": "tests/test_ops_backup_metadata.py",
+      "bytes": 24416,
+      "sha256": "431d7143d2b0b5a663d409a9e846b9cce29e3f866b573095a02456da9ff6a714"
+    },
+    {
+      "path": "docs/ops_backup_metadata_probe.command.txt",
+      "bytes": 204,
+      "sha256": "f8e361277f83a6beb9296fbc85ae2dfc17a8e8e4ef6fbfd5d8bc61106956c4a6"
+    },
+    {
+      "path": "docs/ops_backup_metadata_probe.scope.json",
+      "bytes": 2406,
+      "sha256": "816c0c6d0d6175b903b69dafe6ff847658137befccb6147c40dffbe1f03bec33"
+    }
+  ],
+  "source_binding_note": "New working files were tested before commit and are individually hash-bound; no whole-tree frozen qualification is claimed.",
+  "python": "Python 3.13.7",
+  "pytest": {
+    "tests": 138,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "seconds": "0.650"
+  },
+  "new_probe_tests": 50,
+  "retained_host_inventory_tests": 88,
+  "python310_grammar_source_check": true,
+  "ruff_py310_target_passed": true,
+  "native_linux_kernel_limits_and_synthetic_collector_passed": true,
+  "native_ubuntu_python310_runtime_qualified": false,
+  "server_operation_executed": false,
+  "production_or_business_data_used": false,
+  "authenticated_remote_or_rclone_operation_performed": false,
+  "report_source_sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
+  "saved_report_command_changed": false,
+  "temporary_server_staging_performed": false,
+  "persistent_accounts_grants_keys_or_storage_created": false,
+  "ready_for_server_execution": false
+}

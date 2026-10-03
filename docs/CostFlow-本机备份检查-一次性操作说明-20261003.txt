@@ -1,0 +1,43 @@
+CostFlow 本机备份元数据检查：一次性操作说明
+
+当前仅交付，尚未在服务器执行。得到本次批准后再操作。
+一次批准覆盖：上传这一个程序、临时放置检查程序、检查一次，以及清理本次新建的两个文件和一个目录。
+本次只返回备份脚本的静态设置、备份文件的时间/大小和已有的小型校验记录。
+配置仅返回备份路径、网盘名称和类型；凭证不显示、不使用。
+不运行备份或 rclone，不读取备份正文/业务数据，不连接网盘，不改变账户、权限、定时任务或现有报告命令。
+
+1. 在你现有的 OrcaTerm 私有连接中确认服务器为 lhins-aj1j9uqu。
+   通过已有文件上传功能，把 costflow-backup-metadata-owner-20261003.py 上传到 /tmp/，保持文件名不变。
+   如果同名文件已存在，停止，不覆盖；无需改权限或安装任何东西。
+2. 上传后十分钟内，在同一个终端粘贴下面的“第一段”（只复制框内内容，包括末尾换行）。
+   等待终端的续行提示，再粘贴“第二段”（包括最后一行 CF_LOCAL 和末尾换行）。
+   程序自动校验，无需理解或计算哈希。只做这一次，不重复执行。
+3. 约一分钟内会返回一段结果。把结果发回当前私有 CostFlow 会话即可。
+   出现 blocked、sudo 错误、校验失败或没有结果时，停止并把提示发回，不尝试修复或重跑。
+   正常结束会清理本次程序；出现文件替换或意外断电时，会保留不确定的文件，供核对后处理。
+
+第一段：
+```sh
+sudo -n /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=3s 55s /usr/bin/python3.10 -I -S -B - <<'CF_LOCAL'
+import os,stat,hashlib,fcntl,json
+try:
+ f=os.open('/tmp/costflow-backup-metadata-owner-20261003.py',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK);s=os.fstat(f);b=os.read(f,65537);t=os.fstat(f);os.close(f)
+ def ident(x):return [x.st_dev,x.st_ino,x.st_uid,x.st_gid,x.st_mode,x.st_nlink,x.st_size,x.st_mtime_ns,x.st_ctime_ns]
+ assert stat.S_ISREG(s.st_mode) and s.st_nlink==1 and not s.st_mode&18 and s.st_size==49035 and ident(s)==ident(t) and len(b)==49035 and hashlib.sha256(b).hexdigest()=='1cf0f689d2c6be28f5474883f8c05f16181c33b664cc9fa6c13de002abda5339'
+ ids=[]
+ for payload in (b,json.dumps(ident(s)).encode()):
+```
+
+第二段：
+```sh
+  d=os.memfd_create('cf-local',os.MFD_ALLOW_SEALING);assert os.write(d,payload)==len(payload);fcntl.fcntl(d,fcntl.F_ADD_SEALS,fcntl.F_SEAL_WRITE|fcntl.F_SEAL_GROW|fcntl.F_SEAL_SHRINK|fcntl.F_SEAL_SEAL);os.set_inheritable(d,True);ids.append('/proc/self/fd/'+str(d))
+ for k in os.listdir('/proc/self/fd'):
+  n=int(k)
+  if n>2 and '/proc/self/fd/'+k not in ids:
+   try:os.close(n)
+   except OSError:pass
+ os.execve('/usr/bin/python3.10',['/usr/bin/python3.10','-I','-S','-B',*ids],{'LANG':'C','LC_ALL':'C'})
+except Exception:
+ print('{"status":"blocked","error":"upload_or_sealed_launch_invalid"}');raise SystemExit(1)
+CF_LOCAL
+```
