@@ -58,7 +58,7 @@ The tracked preparation cannot enable itself.
 | Resource | Hard limit / required parent readback |
 | --- | --- |
 | Jobs / attempts | One Windows job, one run, attempt 1 |
-| Job timeout | 40 minutes; Windows multiplier means at most 80 included minutes, with at least 100 free included minutes reserved before approval |
+| Job timeout | 40 Windows runner minutes; reserve at least 100 free included minutes and have the parent verify the account's current Windows quota conversion before approval |
 | Tool command | One pack, 600-second timeout; no signing/installer/trust commands |
 | Application payload | 1 GiB uncompressed; 10,000 shared inventory cap |
 | Ephemeral package total | 768 MiB; runner-local only |
@@ -73,6 +73,12 @@ These sizes support the proposed caps but do not establish the new build size.
 Exceeding a cap fails the experiment; do not silently increase limits or buy
 quota. This job neither runs nor replaces retained BUSINESS/current-candidate/
 full-gate, real PostgreSQL, interactive Windows, upgrade or rollback acceptance.
+The current [GitHub billing documentation](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+confirms that private-repository free allowances and account-wide shared artifact/
+Packages storage apply; accrued storage is distinct from current storage. The
+parent must read the actual account's current and accrued usage, rather than
+treating an old Windows multiplier or a currently empty artifact list as proof
+of zero added spend.
 
 The experiment format is `costflow.unsigned_product_result.v1` with
 `signing_intake_eligible=false`. It records the real push event. It is deliberately
