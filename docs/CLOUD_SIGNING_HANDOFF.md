@@ -656,6 +656,38 @@ JUnit `/tmp/costflow-signing-native-push-final.xml`；包含 114 项新分支授
 删除/重建 ref。保持激活提交及 ref 原样，后续修复执行需要新的精确方案与批准。
 本地行动回读：`/tmp/costflow-native-activation-20261003/activation.json`。
 
+**只读触发对照（2026-10-03）：**已读取两项真实 Windows push 运行，并检查
+三个不可变 workflow 的 YAML/表达式；actionlint `1.7.7` 均通过（未调用
+shellcheck/pyflakes，也未执行 workflow）。官方 Linux 包 SHA-256
+`023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757`。
+
+| 提交 / 实际运行 | 提交形状 | push 筛选 | 全历史 skip 祖先 | actor / triggering actor |
+| --- | --- | --- | --- | --- |
+| `16d8cca7fd346215218813cbe36b90e1a85eeeaa` / [37096231690](https://github.com/justintanghx/CostFlow/actions/runs/37096231690) success | 单父提交，仅该 workflow 改动 | 精确 branch，无 paths | 2 | `justintanghx` / `justintanghx`，attempt 1 |
+| `5eb507d379c992c8ce7203fa6906b3e1ddcd8464` / [37097740388](https://github.com/justintanghx/CostFlow/actions/runs/37097740388) failure | 单父提交，仅该 workflow 改动 | 精确 branch，无 paths | 2 | `justintanghx` / `justintanghx`，attempt 1 |
+| `7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6` / 无运行 | 双父 merge | 精确 branch 加 workflow paths | 12 | 实际 push actor 未取得；MCP 登录不能代替 Git pusher 证据 |
+
+两条已运行方案共同含旧 skip 祖先 `ad9d11d8d3a44c725fe507d7f70c075fdd7a776a`
+及 `3f56904783c5b31a03c83d1b5dfb7c52e0afe73c`；所以仅见 skip 祖先不是因果证据。
+原生 `HEAD^1..HEAD` 有四项、含 `78757b05 [skip ci]`；`HEAD^2..HEAD` 有两项、
+含 `9af8c1a0 [skip ci]`；`d9098f39..HEAD` 有 24 项、含 10 个 skip 标记。
+这些是 Git 范围枚举，不冒充实际 push 提交列表；完整枚举在本地
+`/tmp/costflow-native-activation-20261003/commit-ranges.json`。
+两个已运行 Actions check-suite 的 before 均为全零，after 为各自完整 tip。
+原生 SHA 只有 `04:51:05Z` 准备分支的 Supabase suite（before `9af8c1a0`），
+没有激活分支的 Actions suite。服务端比较原生准备 SHA 与激活 ref 得到
+identical / zero files，但这也不是 GitHub 实际新分支事件的 path diff。
+
+已证明的缺陷仅是此前 HEAD/first-parent 静态预检覆盖不足；实际抑制原因尚未
+证明。connector 不允许读取原 push/activity，CLI 的仓库 GET 也被拒绝，故
+实际 pushed commits、事件 path diff、Git pusher/token 类别仍缺证据。
+actor 条件位于 job if；依[官方条件语义](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions)，
+不满足通常得到 skipped job，不能单凭零运行认定 actor 不匹配。
+[GITHUB_TOKEN 的事件抑制](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow)
+也只能列为尚未证明的 token 路径；未读 credential helper、环境凭据或 secret stores。
+观察和修复准备不需要再次向 owner 要批准；本轮不改批准字节、不生成基于
+猜测的执行候选、不触发测试。取得事件证据后由父任务决定精确修复执行方案。
+
 The next bounded proposal starts from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
 tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
 ownership C# is extracted by `Invoke-SigningNativeRehearsal.ps1`; the existing
