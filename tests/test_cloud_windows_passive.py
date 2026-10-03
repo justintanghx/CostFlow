@@ -339,3 +339,111 @@ def test_early_uia_failure_preserves_schema_valid_unknown_and_geometry(monkeypat
     assert s["passive"]["windows"]["100"]["rect"] == measured["rect"]
     assert not p.no_dialog(s["passive"]["windows"]["100"]["uia"])
     assert "synthetic-sensitive" not in str(s["passive"]["windows"]["100"])
+
+
+@pytest.mark.parametrize("value", [[], None, True, "private"])
+def test_malformed_signer_and_unhashable_class_get_fixed_predicates(value):
+    s = fixture()
+    s["passive"]["signers"]["10"] = value
+    with pytest.raises(p.PassivePredicateFailure) as caught:
+        p.validate_evidence(s["passive"], s["windows"], s["processes"])
+    assert caught.value.code == "passive.signer.mapping"
+    s = fixture()
+    s["passive"]["windows"]["100"]["class"] = []
+    with pytest.raises(p.PassivePredicateFailure) as caught:
+        p.validate_evidence(s["passive"], s["windows"], s["processes"])
+    assert caught.value.code == "passive.validate.identity.03"
+
+
+def test_fixed_signer_error_receipt_is_valid_and_never_authorizes_role():
+    s = fixture()
+    s["passive"]["signers"]["10"] = {"error": p.failure(p.PassivePredicateFailure("passive.trust.close"))}
+    p.validate_evidence(s["passive"], s["windows"], s["processes"])
+    classification = {}
+    assert p.background_role(s, s, s["windows"]["100"], classification) is None
+    assert classification["predicate"] in p.PREDICATES
+
+
+def test_uia_first_hresult_failure_survives_uninitialize_exception(monkeypatch):
+    events = []
+
+    def uninitialize():
+        events.append("uninitialize")
+        raise OSError(5, "synthetic-sensitive-cleanup")
+    ole = SimpleNamespace(CoInitializeEx=Function(lambda *args: 0), CoUninitialize=Function(uninitialize),
+                          CoCreateInstance=Function(lambda *args: -2147467259))
+    auto = SimpleNamespace(VariantClear=Function(lambda *args: 0))
+    monkeypatch.setattr(p.ctypes, "WinDLL", lambda name, **kw: auto if name == "oleaut32" else ole, raising=False)
+    result = p.root_uia(100)
+    assert result["error"] == {"kind": "NativeFailure", "hresult": "0x80004005",
+                               "predicate": "passive.uia.create", "cleanup": ["passive.uia.uninitialize"]}
+    assert events == ["uninitialize"] and not p.no_dialog(result)
+    assert "synthetic-sensitive" not in str(result)
+
+
+@pytest.mark.parametrize("mode,code", [("pointer", "passive.geometry.monitor_pointer"),
+    ("order", "passive.geometry.monitor_order"), ("exception", "passive.geometry.monitor_callback"),
+    ("empty", "passive.geometry.monitor_empty"), ("partial", "passive.geometry.monitor_api")])
+def test_monitor_callback_failure_cannot_be_silently_ignored(monkeypatch, mode, code):
+    def rectangle(hwnd, out):
+        out._obj.left, out._obj.top, out._obj.right, out._obj.bottom = 0, 0, 1, 1
+        return 1
+
+    class BadBounds:
+        @property
+        def contents(self):
+            raise OSError(5, "synthetic-sensitive-monitor")
+
+    def monitors(dc, clip, callback, data):
+        if mode not in {"empty", "partial"}:
+            bounds = None if mode == "pointer" else BadBounds() if mode == "exception" else SimpleNamespace(contents=SimpleNamespace(left=1, right=0, top=0, bottom=1))
+            assert callback(None, None, bounds, data) == 0
+        # Deliberately lying success must not override a contained callback failure.
+        return mode != "partial"
+    api = SimpleNamespace(GetWindowRect=Function(rectangle), GetForegroundWindow=Function(lambda: 0),
+        GetThreadDpiAwarenessContext=Function(lambda: 1), GetAwarenessFromDpiAwarenessContext=Function(lambda _: 0),
+        EnumDisplayMonitors=Function(monitors))
+    dwm = SimpleNamespace(DwmGetWindowAttribute=Function(lambda *a: 0))
+    monkeypatch.setattr(p.ctypes, "WinDLL", lambda name, **kw: dwm if name == "dwmapi" else api, raising=False)
+    monkeypatch.setattr(p.ctypes, "WINFUNCTYPE", lambda *a: lambda function: function, raising=False)
+    result = p.geometry(100)
+    assert result["screen_intersects"] is None and result["geometry_errors"]["screen_intersects"]["predicate"] == code
+    assert "synthetic-sensitive" not in str(result)
+
+
+@pytest.mark.parametrize("field,code", [("foreground", "passive.role.contract10.p03"),
+    ("keyboard_focus", "passive.role.contract10.p04"), ("control_type_id", "passive.role.contract05.p05")])
+def test_role_rejection_reports_relevant_contract_without_loosening(field, code):
+    s = fixture()
+    metadata = s["passive"]["windows"]["350"]
+    if field == "foreground":
+        metadata[field] = True
+    else:
+        metadata["uia"][field] = True if field == "keyboard_focus" else 999
+    classification = {}
+    assert p.background_role(s, s, s["windows"]["350"], classification) is None
+    assert classification["predicate"] == code
+
+
+def test_native_trust_first_leaf_failure_survives_close_exception(monkeypatch):
+    events = []
+
+    def verify(hwnd, guid, pointer):
+        if pointer._obj.action == 1:
+            pointer._obj.state = 123
+            events.append("verify")
+            return 0
+        events.append("close")
+        raise OSError(5, "private-trust-close")
+    win = SimpleNamespace(WinVerifyTrust=Function(verify),
+        WTHelperProvDataFromStateData=Function(lambda state: None),
+        WTHelperGetProvSignerFromChain=Function(lambda *args: None),
+        WTHelperGetProvCertFromChain=Function(lambda *args: None))
+    crypto = SimpleNamespace(CertGetNameStringW=Function(lambda *args: 0))
+    monkeypatch.setattr(p.ctypes, "WinDLL", lambda name, **kw: crypto if name == "crypt32.dll" else win, raising=False)
+    with pytest.raises(p.PassivePredicateFailure) as caught:
+        p.microsoft_trust("C:\\Windows\\synthetic.exe")
+    error = p.failure(caught.value)
+    assert error["predicate"] == "passive.microsoft_trust.native_signer_leaf_unavailable.01"
+    assert error["cleanup"] == ["passive.trust.close"] and events == ["verify", "close"]
+    assert "private" not in str(error)

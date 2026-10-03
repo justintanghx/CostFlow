@@ -497,3 +497,29 @@ def test_public_failure_summary_malformed_input_has_fixed_fallback(failure):
 
 def test_public_success_summary_keeps_null_failure():
     assert diagnostic.public_failure_summary(None) is None
+
+
+@pytest.mark.parametrize("extra", ["--apply", "--provenance-only", "--observe-windows", "--observer-launch-selfcheck", "--observer-selfcheck-worker"])
+def test_snapshot_only_cli_rejects_other_execution_modes(monkeypatch, extra):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(diagnostic, "os", SimpleNamespace(name="nt", environ={"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows", "GITHUB_RUN_ATTEMPT": "1"}))
+    monkeypatch.setattr(diagnostic.sys, "argv", ["diagnostic", "--window-snapshot-diagnostic", "--output", "/synthetic/output", extra])
+    with pytest.raises(SystemExit) as caught:
+        diagnostic.main()
+    assert caught.value.code == 2
+
+
+def test_snapshot_only_cli_stdout_is_fixed_and_private_receipt_is_preserved(monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    failure = {"infrastructure_code": "guard.observe", "child_process": {"observer_primitive": "snapshot.names.read",
+        "observer_stage": "snapshot-first", "worker_pid": 999999, "worker_image_path": "PRIVATE-VM", "worker_reaped": True}}
+    retained = copy.deepcopy(failure)
+    monkeypatch.setattr(diagnostic, "os", SimpleNamespace(name="nt", environ={"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows", "GITHUB_RUN_ATTEMPT": "1"}))
+    monkeypatch.setattr(diagnostic, "window_snapshot_diagnostic", lambda *args: {"passed": False, "failure": failure})
+    monkeypatch.setattr(diagnostic.sys, "argv", ["diagnostic", "--window-snapshot-diagnostic", "--output", "/synthetic/output"])
+    assert diagnostic.main() == 1
+    out = capsys.readouterr().out
+    assert "PRIVATE" not in out and "999999" not in out and failure == retained
+    assert json.loads(out)["failure"]["observer_primitive"] == "snapshot.names.read"

@@ -278,8 +278,9 @@ def test_local_wts_typed_state_owned_buffer_and_no_remote_access(
     )
     monkeypatch.setattr(d.ctypes, "WinDLL", lambda *_, **__: api, raising=False)
     if expected is None:
-        with pytest.raises(OSError):
+        with pytest.raises(d.ObserverPrimitiveFailure) as caught:
             d.local_session_active(2)
+        assert caught.value.code == ("snapshot.session.query" if not ok else "snapshot.session.buffer" if not has_buffer else "snapshot.session.size")
     else:
         assert d.local_session_active(2) is expected
     assert bool(freed) == has_buffer
@@ -438,13 +439,8 @@ def native(tmp_path, monkeypatch):
     monkeypatch.setattr(d.passive, "native_context", lambda: {
         "shell_hwnd": 0, "console_hwnd": 0, "windows_directory": "C:\\Windows", "program_files": "C:\\Program Files"})
     monkeypatch.setattr(d.time, "monotonic", lambda: 0)
-    monkeypatch.setattr(
-        psutil,
-        "process_iter",
-        lambda fields: (
-            [SimpleNamespace(pid=10, info={"name": None})] if state.mode == "name-denied" else []
-        ),
-    )
+    monkeypatch.setattr(psutil, "pids", lambda: [10] if state.mode == "name-denied" else [])
+    monkeypatch.setattr(psutil, "Process", lambda pid: SimpleNamespace(create_time=lambda: 100.0, name=lambda: None))
 
     def process(pid, deadline):
         if state.mode == "process-denied":
@@ -771,3 +767,275 @@ def test_getpath_cfg_and_adjacent_executable_or_library_overrides_block(tmp_path
     if placement != "none":
         locations[placement].write_text("import site\n")
     assert d.observer_path_overrides(base) == (placement != "none")
+
+
+@pytest.mark.parametrize("mode,code,kind", [
+    ("enumerate", "snapshot.names.enumerate", "AccessDenied"),
+    ("gone", "snapshot.names.process", "NoSuchProcess"),
+    ("birth-denied", "snapshot.names.birth", "AccessDenied"),
+    ("name-denied", "snapshot.names.read", "AccessDenied"),
+    ("zombie", "snapshot.names.read", "ZombieProcess"),
+    ("none", "snapshot.names.type", "RuntimeError"),
+    ("empty", "snapshot.names.type", "RuntimeError"),
+    ("long", "snapshot.names.type", "RuntimeError"),
+    ("pid-bool", "snapshot.names.pid", "RuntimeError"),
+    ("duplicate", "snapshot.names.duplicate", "RuntimeError"),
+    ("birth-bool", "snapshot.names.birth", "RuntimeError"),
+    ("reused", "snapshot.names.identity_changed", "RuntimeError"),
+    ("readback-gone", "snapshot.names.birth_readback", "NoSuchProcess"),
+])
+def test_fresh_process_name_failures_keep_exact_predicate_and_exception(monkeypatch, mode, code, kind):
+    import psutil
+
+    created = []
+
+    def pids():
+        if mode == "enumerate":
+            raise psutil.AccessDenied(42)
+        return [True] if mode == "pid-bool" else [42, 42] if mode == "duplicate" else [42]
+
+    def process(pid):
+        created.append(pid)
+        if mode == "gone" or mode == "readback-gone" and len(created) == 2:
+            raise psutil.NoSuchProcess(pid)
+
+        def birth():
+            if mode == "birth-denied":
+                raise psutil.AccessDenied(pid)
+            return True if mode == "birth-bool" else 101.0 if mode == "reused" and len(created) == 2 else 100.0
+
+        def name():
+            if mode == "name-denied":
+                raise psutil.AccessDenied(pid)
+            if mode == "zombie":
+                raise psutil.ZombieProcess(pid)
+            return None if mode == "none" else "" if mode == "empty" else "x" * 257 if mode == "long" else "synthetic.exe"
+        return SimpleNamespace(create_time=birth, name=name)
+
+    monkeypatch.setattr(d.time, "monotonic", lambda: 0)
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.security_process_names(SimpleNamespace(pids=pids, Process=process), 12)
+    assert caught.value.receipt == {"observer_primitive": code, "exception_kind": kind, "os_error": None}
+    assert "synthetic.exe" not in json.dumps(caught.value.receipt)
+
+
+def test_fresh_process_name_reads_include_idle_pid_and_never_use_iterator_cache(monkeypatch):
+    created = []
+
+    def process(pid):
+        created.append(pid)
+        return SimpleNamespace(create_time=lambda: 100.0, name=lambda: "CONSENT.EXE" if pid == 42 else "System")
+    monkeypatch.setattr(d.time, "monotonic", lambda: 0)
+    result = d.security_process_names(SimpleNamespace(pids=lambda: [0, 4, 42], Process=process), 12)
+    assert created == [0, 0, 4, 4, 42, 42] and result["consent.exe"] == [42]
+    assert sum(map(len, result.values())) == 1
+
+
+def test_worker_failure_preserves_completed_checkpoints_and_close_debt(monkeypatch):
+    monkeypatch.setattr(d.cloud_dev, "check_python", lambda: None)
+    monkeypatch.setattr(d.cloud_dev, "check_locks", lambda: None)
+    monkeypatch.setattr(d, "selfcheck_source", lambda source: None)
+
+    def snapshot(checks, deadline):
+        checks.update({"guard.scan": {"state": "complete", "attempts": 1, "conditions": {"pid": 987}},
+                       "desktop.close": {"state": "failed", "attempts": 1}})
+        error = d.ObserverPrimitiveFailure("snapshot.names.read")
+        error.receipt["observer_cleanup_primitive"] = "snapshot.desktop.close"
+        raise d.InfrastructureFailure("guard.scan", {}, error)
+    monkeypatch.setattr(d, "native_window_observation", snapshot)
+    result = d.execute_window_observer(SOURCE)
+    failure = result["failure"]
+    assert failure["stage"] == "snapshot-first" and failure["observer_primitive"] == "snapshot.names.read"
+    assert failure["observer_cleanup_primitive"] == "snapshot.desktop.close"
+    assert failure["check_states"] == {"guard.scan": {"state": "complete", "attempts": 1},
+                                       "desktop.close": {"state": "failed", "attempts": 1}}
+    assert "987" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("field,value,code", [
+    ("active", 1, "snapshot.validate.snapshot.06"),
+    ("session_id", True, "snapshot.validate.snapshot.04"),
+    ("windows", [], "snapshot.validate.snapshot.07"),
+    ("processes", [], "snapshot.validate.snapshot.09"),
+    ("security", [], "snapshot.validate.snapshot.11"),
+])
+def test_snapshot_field_predicates_remain_strict(tmp_path, field, value, code):
+    data = payload(snapshot(tmp_path, name=None))
+    data["snapshots"][0][field] = value
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.validate_window_observation(data, SOURCE)
+    assert caught.value.code == code
+
+
+def test_snapshot_only_capture_has_no_product_side_effects_and_guard_blocks_unknown(tmp_path, monkeypatch):
+    monkeypatch.setattr(d.cloud_dev, "check_python", lambda: None)
+    monkeypatch.setattr(d.cloud_dev, "check_locks", lambda: None)
+    readbacks = []
+    monkeypatch.setattr(d, "selfcheck_source", lambda source: readbacks.append(source))
+    baseline = snapshot(tmp_path, name="unreviewed.exe", hwnd=True, visible=True)
+    monkeypatch.setattr(d, "observe_windows", lambda checks, source: copy.deepcopy(baseline))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Product/profile/install boundary was reached")
+    for name in ("execute", "execute_probe", "validate", "repository_fixture"):
+        monkeypatch.setattr(d, name, forbidden)
+    result = d.window_snapshot_diagnostic(SOURCE, str(tmp_path / "capture"))
+    assert not result["passed"] and result["failure"]["infrastructure_code"] == "guard.new_owner"
+    assert result["failure"]["observer_primitive"] in d.OBSERVER_PRIMITIVES
+    assert readbacks == [SOURCE, SOURCE]
+    assert all(result[k] is False for k in ("product_assets_accessed", "product_executed", "profile_accessed", "trust_store_changed", "private_key_used", "release_qualified"))
+    assert json.loads((tmp_path / "capture" / "receipt.json").read_text()) == result
+
+
+@pytest.mark.parametrize("bad", [[], {}, True, "unknown"])
+def test_malformed_child_identifiers_never_raise_typeerror_or_leak(bad):
+    error = d.HistoricalChildFailure("child.observation_failed", {"observer_stage": bad, "infrastructure_code": bad,
+        "check_states": {"unknown": {"state": "complete", "attempts": 1}}, "worker_image_path": "private"})
+    assert "observer_stage" not in error.receipt["child_process"]
+    assert "infrastructure_code" not in error.receipt["child_process"]
+    assert "check_states" not in error.receipt["child_process"]
+    assert "private" not in json.dumps(d.public_failure_summary(error.receipt))
+
+
+@pytest.mark.parametrize("mode,code", [("station-handle", "snapshot.context.station_handle"),
+    ("station-name", "snapshot.context.station_name"), ("station-kind", "snapshot.context.station_kind"),
+    ("thread-handle", "snapshot.context.thread_handle"), ("thread-name", "snapshot.context.thread_name"),
+    ("thread-kind", "snapshot.context.thread_kind"), ("thread-id", "snapshot.context.thread_id"),
+    ("session", "snapshot.context.session")])
+def test_station_and_thread_context_reads_have_distinct_predicates(monkeypatch, mode, code):
+    def name(handle, index, out, size, needed):
+        prefix = "station" if handle == 11 else "thread"
+        out.value = "unexpected" if mode == prefix + "-kind" else "WinSta0" if prefix == "station" else "Default"
+        return mode != prefix + "-name"
+
+    def session(pid, out):
+        out._obj.value = 2
+        return mode != "session"
+    api = SimpleNamespace(GetUserObjectInformationW=Function(name),
+        GetProcessWindowStation=Function(lambda: 0 if mode == "station-handle" else 11),
+        GetThreadDesktop=Function(lambda thread: 0 if mode == "thread-handle" else 22))
+    kernel = SimpleNamespace(ProcessIdToSessionId=Function(session), GetCurrentThreadId=Function(lambda: 0 if mode == "thread-id" else 33))
+    monkeypatch.setattr(d.ctypes, "WinDLL", lambda name, **kw: kernel if name == "kernel32" else api, raising=False)
+    monkeypatch.setattr(d, "win32_error", lambda: 5)
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.desktop_context(api)
+    assert caught.value.code == code
+    if mode.endswith(("-handle", "-name")) or mode == "session":
+        assert caught.value.receipt["os_error"] == 5
+    assert "unexpected" not in json.dumps(caught.value.receipt)
+
+
+def test_default_desktop_first_name_failure_keeps_failed_close_debt(monkeypatch):
+    def name(*args):
+        raise OSError(5, "private-read")
+    api = SimpleNamespace(OpenInputDesktop=Function(lambda *args: 11),
+        GetUserObjectInformationW=Function(name), CloseDesktop=Function(lambda *args: False))
+    monkeypatch.setattr(d.ctypes, "WinDLL", lambda *args, **kw: api, raising=False)
+    monkeypatch.setattr(d, "desktop_context", lambda api: {})
+    checks = {}
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.default_desktop(checks)
+    assert caught.value.code == "snapshot.desktop.name"
+    assert caught.value.receipt["observer_cleanup_primitive"] == "snapshot.desktop.close"
+    assert checks["desktop.close"]["state"] == "failed"
+
+
+def test_session_first_query_failure_keeps_free_debt(monkeypatch):
+    held = ctypes.c_int(0)
+
+    def query(server, session, kind, buffer, size):
+        buffer._obj.value = ctypes.addressof(held)
+        return False
+
+    def free(buffer):
+        raise OSError(5, "private-free")
+    api = SimpleNamespace(WTSQuerySessionInformationW=Function(query), WTSFreeMemory=Function(free))
+    monkeypatch.setattr(d.ctypes, "WinDLL", lambda *args, **kw: api, raising=False)
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.local_session_active(2)
+    assert caught.value.code == "snapshot.session.query"
+    assert caught.value.receipt["observer_cleanup_primitive"] == "snapshot.session.free"
+
+
+def test_process_enumeration_changed_coverage_is_incomplete(monkeypatch):
+    enumerations = iter([[4], [4, 42]])
+    mock = SimpleNamespace(pids=lambda: next(enumerations), Process=lambda pid: SimpleNamespace(create_time=lambda: 100.0, name=lambda: "System"))
+    monkeypatch.setattr(d.time, "monotonic", lambda: 0)
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.security_process_names(mock, 12)
+    assert caught.value.code == "snapshot.names.enumeration_stable"
+
+
+@pytest.mark.parametrize("group,field", [(group, field) for group in ("window", "process", "context", "metadata", "uia", "signer") for field in d.STABILITY_FIELDS[group]])
+def test_stability_diagnostic_identifies_changed_fixed_field_and_still_blocks(group, field):
+    before = {name: "unchanged" for name in d.STABILITY_FIELDS[group]}
+    after = copy.deepcopy(before)
+    after[field] = "changed-private"
+    with pytest.raises(d.InfrastructureFailure) as caught:
+        d.require_stable({}, "guard.snapshot", before, after, group)
+    code = caught.value.receipt["observer_primitive"]
+    assert code == ("snapshot.stable.uia.coverage" if group == "metadata" and field == "uia" else f"snapshot.stable.{group}.{field}")
+    assert "changed-private" not in json.dumps(caught.value.receipt)
+
+
+def test_snapshot_capture_launch_failure_is_attempted_without_completed_execution(tmp_path, monkeypatch):
+    monkeypatch.setattr(d.cloud_dev, "check_python", lambda: None)
+    monkeypatch.setattr(d.cloud_dev, "check_locks", lambda: None)
+    monkeypatch.setattr(d, "selfcheck_source", lambda source: None)
+    monkeypatch.setattr(d, "observe_windows", lambda *args: (_ for _ in ()).throw(d.InfrastructureFailure("guard.observe", {}, d.ObserverPrimitiveFailure("worker.start"))))
+    result = d.window_snapshot_diagnostic(SOURCE, str(tmp_path / "capture"))
+    assert result["window_observation_attempted"] and not result["window_observation_executed"]
+    assert not result["passed"] and "baseline" not in result and "current" not in result
+
+
+def test_observer_source_commands_use_three_second_cap_and_restore_global(monkeypatch, tmp_path):
+    caps = []
+    monkeypatch.setattr(d.cloud_dev, "check_python", lambda: None)
+    monkeypatch.setattr(d.cloud_dev, "check_locks", lambda: None)
+    monkeypatch.setattr(d.cloud_dev, "check_source", lambda **source: caps.append(d.cloud_dev.GIT_PREFLIGHT_TIMEOUT))
+    monkeypatch.setattr(d, "native_window_observation", lambda *args: snapshot(tmp_path, name=None))
+    monkeypatch.setattr(d.time, "monotonic", lambda: 0)
+    previous = d.cloud_dev.GIT_PREFLIGHT_TIMEOUT
+    assert "failure" not in d.execute_window_observer(SOURCE)
+    assert caps == [3, 3] and d.cloud_dev.GIT_PREFLIGHT_TIMEOUT == previous
+
+
+@pytest.mark.parametrize("bad", [[], {}, True, None, "unknown"])
+def test_malformed_worker_checkpoint_state_is_rejected_without_typeerror(bad):
+    assert not d.valid_check_states({"guard.scan": {"state": bad, "attempts": 1}})
+
+
+@pytest.mark.parametrize("mutation", [None, "stage", "code", "kind", "primitive", "cleanup", "state", "extra"])
+def test_child_failure_envelope_retains_only_valid_fixed_checkpoints_and_cleanup(monkeypatch, mutation):
+    command = ("/synthetic/python", "-I", "-S", "-B", "-c", d.OBSERVER_BOOTSTRAP,
+               "/synthetic/site", "/synthetic/observer.py", "--observe-windows",
+               "--source-commit", SOURCE["commit"], "--source-tree", SOURCE["tree"])
+    monkeypatch.setattr(d, "observation_command", lambda source: command)
+    failure = {"stage": "snapshot-first", "infrastructure_code": "guard.scan", "exception_kind": "AccessDenied",
+               "os_error": None, "observer_primitive": "snapshot.names.read",
+               "observer_cleanup_primitive": "snapshot.desktop.close",
+               "check_states": {"guard.scan": {"state": "failed", "attempts": 1}}}
+    field = {"stage": "stage", "code": "infrastructure_code", "kind": "exception_kind", "primitive": "observer_primitive", "cleanup": "observer_cleanup_primitive"}.get(mutation)
+    if field:
+        failure[field] = ["private-malformed"]
+    elif mutation == "state":
+        failure["check_states"]["guard.scan"]["state"] = []
+    elif mutation == "extra":
+        failure["private-extra"] = "private-value"
+
+    def child(args, metadata, outgoing, errors):
+        metadata.update(exit_code=1, worker_reaped=True)
+        outgoing.write(json.dumps({"schema": d.WINDOW_OBSERVATION_SCHEMA, "failure": failure}).encode())
+    monkeypatch.setattr(d, "observation_process", child)
+    with pytest.raises(d.HistoricalChildFailure) as caught:
+        d.run_json(*command, role="observation", timeout=15)
+    receipt = caught.value.receipt
+    if mutation is None:
+        assert receipt["diagnostic_code"] == "child.observation_failed"
+        assert receipt["child_process"]["check_states"] == failure["check_states"]
+        assert receipt["child_process"]["observer_cleanup_primitive"] == "snapshot.desktop.close"
+        assert receipt["child_process"]["exception_kind"] == "AccessDenied"
+    else:
+        assert receipt["diagnostic_code"] == "child.exit"
+        assert receipt["child_process"]["observer_primitive"] == "snapshot.json.failure"
+    assert "private" not in json.dumps(d.public_failure_summary(receipt))

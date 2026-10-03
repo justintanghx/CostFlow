@@ -1,5 +1,34 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
+## Window snapshot diagnostic preparation — 2026-10-03
+
+[Historical run 37097740388](https://github.com/justintanghx/CostFlow/actions/runs/37097740388)
+completed public provenance and direct observer identity checks, then failed at
+`snapshot-first` before returning a baseline. It did not reach profile, DPAPI,
+Setup or product launch. Its inner `RuntimeError` did not identify a predicate;
+the actual native cause remains unmeasured.
+
+The shared preinstall observer now records fixed stage/predicate IDs, bounded
+checkpoint states and cleanup debt without exposing native names or exception
+messages. Fresh process enumeration/name/birth readbacks reject denied reads,
+PID reuse and changed coverage. Native window/monitor callbacks contain Python
+exceptions; desktop/WTS/UIA/trust cleanup preserves the first failure. Root
+VARIANT type/BOOL and geometry unknown states remain blocking under the original
+exact role contracts. HRESULT zero on a semantic error does not indicate success.
+Source Git commands use the existing three-second selfcheck cap in both modes;
+the parent owns/reaps the observer, without claiming descendant Git reap.
+
+The existing observer workflow is prepared as one disabled snapshot-only capture:
+two source-bound snapshot pairs and the shared preinstall classification, with
+no tracked product owner. It needs no historical asset fixture, WinApp CLI,
+profile, DPAPI or product installation. It retains blank source pins, literal
+`false`, a fresh creation-only attempt-1 ref, standard Windows runner, five-minute
+job, one-minute capture step, fifteen-second owned worker and five-second reap.
+Only a private bounded receipt is retained for one day. Offline synthetic tests
+and independent source review qualify preparation. Native execution remains
+pending exact candidate review, fresh zero-incremental-cost budget evidence and
+explicit activation authority; no new run is implied by this preparation.
+
 ## Observer file-stamp qualification and historical continuation — 2026-10-03
 
 [Observer-only run 37096231690](https://github.com/justintanghx/CostFlow/actions/runs/37096231690)

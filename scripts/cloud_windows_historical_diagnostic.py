@@ -505,6 +505,116 @@ OBSERVER_PRIMITIVES = {
     "worker.cleanup_poll", "worker.kill", "worker.reap", "worker.unclassified",
 }
 
+OBSERVER_PRIMITIVES.update({
+    'snapshot.validate.coverage.01',
+    'snapshot.validate.coverage.02',
+    'snapshot.validate.envelope.01',
+    'snapshot.validate.envelope.02',
+    'snapshot.validate.envelope.03',
+    'snapshot.validate.envelope.04',
+    'snapshot.validate.envelope.05',
+    'snapshot.validate.envelope.06',
+    'snapshot.validate.process.01',
+    'snapshot.validate.process.02',
+    'snapshot.validate.process.03',
+    'snapshot.validate.process.04',
+    'snapshot.validate.process.05',
+    'snapshot.validate.process.06',
+    'snapshot.validate.process.07',
+    'snapshot.validate.process.08',
+    'snapshot.validate.process.09',
+    'snapshot.validate.process.10',
+    'snapshot.validate.process.11',
+    'snapshot.validate.process.12',
+    'snapshot.validate.security.01',
+    'snapshot.validate.security.02',
+    'snapshot.validate.security.03',
+    'snapshot.validate.security_identity.01',
+    'snapshot.validate.security_identity.02',
+    'snapshot.validate.security_identity.03',
+    'snapshot.validate.snapshot.01',
+    'snapshot.validate.snapshot.02',
+    'snapshot.validate.snapshot.03',
+    'snapshot.validate.snapshot.04',
+    'snapshot.validate.snapshot.05',
+    'snapshot.validate.snapshot.06',
+    'snapshot.validate.snapshot.07',
+    'snapshot.validate.snapshot.08',
+    'snapshot.validate.snapshot.09',
+    'snapshot.validate.snapshot.10',
+    'snapshot.validate.snapshot.11',
+    'snapshot.validate.snapshot.12',
+    'snapshot.validate.window.01',
+    'snapshot.validate.window.02',
+    'snapshot.validate.window.03',
+    'snapshot.validate.window.04',
+    'snapshot.validate.window.05',
+    'snapshot.validate.window.06',
+    'snapshot.validate.window.07',
+    'snapshot.validate.window.08',
+    'snapshot.validate.window.09',
+    'snapshot.validate.window.10',
+    'snapshot.validate.window.11',
+    'snapshot.validate.window.12',
+    'snapshot.validate.window.13',
+})
+OBSERVER_PRIMITIVES.update(passive.PREDICATES)
+OBSERVER_PRIMITIVES.update({
+    'snapshot.api',
+    'snapshot.context.thread_id',
+    'snapshot.context.station_handle',
+    'snapshot.context.station_name',
+    'snapshot.context.station_kind',
+    'snapshot.context.thread_handle',
+    'snapshot.context.thread_name',
+    'snapshot.context.thread_kind',
+    'snapshot.context.api',
+    'snapshot.context.name',
+    'snapshot.context.query',
+    'snapshot.context.session',
+    'snapshot.context.station',
+    'snapshot.context.thread',
+    'snapshot.desktop.close',
+    'snapshot.desktop.name',
+    'snapshot.desktop.open',
+    'snapshot.guard.untracked',
+    'snapshot.json.envelope',
+    'snapshot.json.failure',
+    'snapshot.json.parse',
+    'snapshot.names.birth',
+    'snapshot.names.birth_readback',
+    'snapshot.names.duplicate',
+    'snapshot.names.enumerate',
+    'snapshot.names.enumeration_stable',
+    'snapshot.names.identity_changed',
+    'snapshot.names.pid',
+    'snapshot.names.process',
+    'snapshot.names.read',
+    'snapshot.names.shape',
+    'snapshot.names.type',
+    'snapshot.runtime.locks',
+    'snapshot.runtime.python',
+    'snapshot.session.api',
+    'snapshot.session.buffer',
+    'snapshot.session.free',
+    'snapshot.session.query',
+    'snapshot.session.size',
+    'snapshot.session.state',
+    'snapshot.source.after',
+    'snapshot.source.before',
+    'snapshot.unclassified',
+    'snapshot.window.alive',
+    'snapshot.window.class',
+    'snapshot.window.count',
+    'snapshot.window.duplicate',
+    'snapshot.window.enumerate',
+    'snapshot.window.identity_changed',
+    'snapshot.window.identity_readback',
+    'snapshot.window.owner',
+    'snapshot.window.pid',
+    'snapshot.window.thread',
+})
+
 OBSERVER_PRIMITIVES.update(
     f"{stage}.{field}"
     for stage in ("image.stable_before", "image.handle_stable", "image.stable_after")
@@ -515,7 +625,10 @@ OBSERVER_PRIMITIVES.update(
 class ObserverPrimitiveFailure(RuntimeError):
     """Only fixed primitive identifiers cross the diagnostic boundary."""
     def __init__(self, code: str, exc: Exception | None = None):
-        if code not in OBSERVER_PRIMITIVES:
+        message = exc if isinstance(exc, str) else None
+        if message is not None:
+            exc = None
+        if not isinstance(code, str) or code not in OBSERVER_PRIMITIVES:
             raise ValueError("Fixed observer primitive required")
         self.code = code
         self.kind = type(exc).__name__ if exc is not None else "RuntimeError"
@@ -523,7 +636,7 @@ class ObserverPrimitiveFailure(RuntimeError):
         self.receipt = {"observer_primitive": code,
                         "exception_kind": self.kind if self.kind in PROBE_EXCEPTION_KINDS else "other",
                         "os_error": self.os_error if type(self.os_error) is int and 0 <= self.os_error < 2 ** 32 else None}
-        super().__init__(code)
+        super().__init__(message or code)
 
 
 def observer_call(code: str, action):
@@ -582,8 +695,8 @@ class HistoricalChildFailure(RuntimeError):
                     or (key in {"worker_created", "controller_created"} and type(value) in (int, float)
                         and math.isfinite(value) and value > 0)
                     or (key == "worker_image_path" and isinstance(value, str) and 0 < len(value) <= 1024)
-                    or (key == "observer_stage" and value in OBSERVER_STAGES)
-                    or (key == "infrastructure_code" and value in INFRA_CODES)
+                    or (key == "observer_stage" and isinstance(value, str) and value in OBSERVER_STAGES)
+                    or (key == "infrastructure_code" and isinstance(value, str) and value in INFRA_CODES)
                     or (key == "worker_image_sha256" and isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value))):
                 clean[key] = value
             if ((key in {"observer_primitive", "observer_cleanup_primitive", "output_measurement_primitive",
@@ -592,6 +705,8 @@ class HistoricalChildFailure(RuntimeError):
                                 "argv_tail_same", "birth_stable", "argv_executable_path_equal",
                                 "argv_executable_literal_equal", "argv_arguments_equal"} and type(value) is bool)):
                 clean[key] = value
+        if "check_states" in receipt and valid_check_states(receipt["check_states"]):
+            clean["check_states"] = receipt["check_states"]
         self.receipt = {"diagnostic_code": code, "child_process": clean}
         super().__init__(code)
 
@@ -692,6 +807,8 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
     try:
         value = json.loads(raw)
     except (ValueError, UnicodeError):
+        if role == "observation":
+            metadata["observer_primitive"] = "snapshot.json.parse"
         blocked("child.exit" if metadata["exit_code"] else "child.json_invalid")
     if role == "uia" and isinstance(value, dict) and isinstance(value.get("error"), dict):
         code = value["error"].get("code")
@@ -703,7 +820,9 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
         if (role == "observation" and isinstance(value, dict) and set(value) == {"schema", "failure"}
                 and value["schema"] == WINDOW_OBSERVATION_SCHEMA and isinstance(failure, dict)
                 and {"stage", "infrastructure_code", "exception_kind", "os_error"} <= set(failure)
-                and set(failure) <= {"stage", "infrastructure_code", "exception_kind", "os_error", "observer_primitive"}
+                and set(failure) <= {"stage", "infrastructure_code", "exception_kind", "os_error", "observer_primitive", "observer_cleanup_primitive", "check_states"}
+                and ("check_states" not in failure or valid_check_states(failure["check_states"]))
+                and ("observer_cleanup_primitive" not in failure or isinstance(failure["observer_cleanup_primitive"], str) and failure["observer_cleanup_primitive"] in OBSERVER_PRIMITIVES)
                 and ("observer_primitive" not in failure or isinstance(failure["observer_primitive"], str)
                      and failure["observer_primitive"] in OBSERVER_PRIMITIVES)
                 and isinstance(failure["stage"], str) and failure["stage"] in OBSERVER_STAGES
@@ -712,8 +831,9 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
                 and (failure["os_error"] is None or type(failure["os_error"]) is int and 0 <= failure["os_error"] < 2 ** 32)):
             metadata.update(observer_stage=failure["stage"], infrastructure_code=failure["infrastructure_code"],
                             exception_kind=failure["exception_kind"], os_error=failure["os_error"])
-            if "observer_primitive" in failure:
-                metadata["observer_primitive"] = failure["observer_primitive"]
+            for key in ("observer_primitive", "observer_cleanup_primitive", "check_states"):
+                if key in failure:
+                    metadata[key] = failure[key]
             blocked("child.observation_failed")
         if (role == "probe" and isinstance(value, dict) and set(value) == {"schema", "passed", "failure"}
                 and value["schema"] == PROBE_SCHEMA and value["passed"] is False
@@ -725,8 +845,12 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
             metadata.update(probe_phase=failure["phase"], exception_kind=failure["exception_kind"],
                             os_error=failure["os_error"])
             blocked("child.probe_failed")
+        if role == "observation":
+            metadata["observer_primitive"] = "snapshot.json.failure"
         blocked("child.exit")
     if not isinstance(value, dict) or "error" in value:
+        if role == "observation":
+            metadata["observer_primitive"] = "snapshot.json.envelope"
         blocked("child.json_invalid")
     if role == "probe" and not valid_probe_receipt(value):
         blocked("child.json_invalid")
@@ -737,6 +861,7 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
                     or value["passed"] is not True or value["source"] != source):
                 blocked("child.json_invalid")
         elif set(value) != {"schema", "source", "snapshots"}:
+            metadata["observer_primitive"] = "snapshot.json.envelope"
             blocked("child.json_invalid")
         value["observer_runtime"] = dict(metadata)
     return value
@@ -1011,6 +1136,10 @@ class InfrastructureFailure(RuntimeError):
             self.receipt.update(exc.receipt)
         if isinstance(exc, ObserverPrimitiveFailure):
             self.receipt.update(exc.receipt)
+        if isinstance(exc, passive.PassivePredicateFailure):
+            self.receipt.update(ObserverPrimitiveFailure(exc.code, exc.original).receipt)
+            if exc.cleanup:
+                self.receipt["observer_cleanup_primitive"] = exc.cleanup[0]
         super().__init__(code)
 
 
@@ -1064,35 +1193,52 @@ def desktop_context(user32=None) -> dict:
     observed = {}
     try:
         if user32 is None:
-            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32 = observer_call("snapshot.context.api", lambda: ctypes.WinDLL("user32", use_last_error=True))
         user32.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
                                                     wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
         user32.GetUserObjectInformationW.restype = wintypes.BOOL
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32 = observer_call("snapshot.context.api", lambda: ctypes.WinDLL("kernel32", use_last_error=True))
         kernel32.ProcessIdToSessionId.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
         kernel32.ProcessIdToSessionId.restype = wintypes.BOOL
         kernel32.GetCurrentThreadId.argtypes = []
         kernel32.GetCurrentThreadId.restype = wintypes.DWORD
         session = wintypes.DWORD()
-        ok = bool(kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session)))
+        ok = bool(observer_call("snapshot.context.session", lambda: kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session))))
+        if not ok:
+            raise ObserverPrimitiveFailure("snapshot.context.session", OSError(win32_error(), "Session read failed"))
         observed.update(session_query_succeeded=ok, session_id=int(session.value) if ok else None,
                         session_error=0 if ok else win32_error())
         user32.GetProcessWindowStation.argtypes = []
         user32.GetProcessWindowStation.restype = wintypes.HANDLE
         user32.GetThreadDesktop.argtypes = [wintypes.DWORD]
         user32.GetThreadDesktop.restype = wintypes.HANDLE
-        for prefix, handle, expected in (("station", user32.GetProcessWindowStation(), "WinSta0"),
-                ("thread_desktop", user32.GetThreadDesktop(kernel32.GetCurrentThreadId()), "Default")):
+        thread = observer_call("snapshot.context.thread_id", kernel32.GetCurrentThreadId)
+        observer_require("snapshot.context.thread_id", type(thread) is int and thread > 0)
+        for prefix, read, expected in (("station", user32.GetProcessWindowStation, "WinSta0"),
+                ("thread", lambda: user32.GetThreadDesktop(thread), "Default")):
+            handle = observer_call(f"snapshot.context.{prefix}_handle", read)
+            if not handle:
+                raise ObserverPrimitiveFailure(f"snapshot.context.{prefix}_handle", OSError(win32_error(), "Desktop handle read failed"))
             name = ctypes.create_unicode_buffer(256)
             needed = wintypes.DWORD()
-            ok = bool(handle and user32.GetUserObjectInformationW(handle, 2, name, ctypes.sizeof(name),
-                                                                  ctypes.byref(needed)))
-            observed[prefix + "_available"] = ok
-            observed["station_is_winsta0" if prefix == "station" else "thread_desktop_is_default"] = bool(
-                ok and name.value == expected)
-    except (OSError, AttributeError):
-        observed.setdefault("session_query_succeeded", False)
+            ok = bool(observer_call(f"snapshot.context.{prefix}_name", lambda handle=handle, name=name, needed=needed: user32.GetUserObjectInformationW(
+                handle, 2, name, ctypes.sizeof(name), ctypes.byref(needed))))
+            if not ok:
+                raise ObserverPrimitiveFailure(f"snapshot.context.{prefix}_name", OSError(win32_error(), "Desktop name read failed"))
+            observer_require(f"snapshot.context.{prefix}_kind", name.value == expected)
+            observed["station_available" if prefix == "station" else "thread_desktop_available"] = True
+            observed["station_is_winsta0" if prefix == "station" else "thread_desktop_is_default"] = True
+    except Exception as exc:
+        raise exc if isinstance(exc, ObserverPrimitiveFailure) else ObserverPrimitiveFailure("snapshot.context.query", exc) from None
     return primitive_conditions(observed)
+
+
+def record_observer_cleanup(primary, code):
+    """Preserve the first failure while recording a fixed cleanup debt."""
+    if isinstance(primary, (InfrastructureFailure, ObserverPrimitiveFailure)):
+        primary.receipt.setdefault("observer_cleanup_primitive", code)
+    elif isinstance(primary, passive.PassivePredicateFailure):
+        primary.cleanup.append(code)
 
 
 def default_desktop(checks: dict | None = None) -> None:
@@ -1108,7 +1254,7 @@ def default_desktop(checks: dict | None = None) -> None:
                                                 wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
     user32.GetUserObjectInformationW.restype = wintypes.BOOL
     context = desktop_context(user32)
-    handle = user32.OpenInputDesktop(0, False, 1)  # DESKTOP_READOBJECTS; no switching/input.
+    handle = observer_call("snapshot.desktop.open", lambda: user32.OpenInputDesktop(0, False, 1))  # DESKTOP_READOBJECTS; no switching/input.
     error = 0 if handle else win32_error()
     require_infrastructure(checks, "desktop.open", bool(handle), handle_available=bool(handle),
                            win32_error=error, **context)
@@ -1116,7 +1262,7 @@ def default_desktop(checks: dict | None = None) -> None:
     try:
         name = ctypes.create_unicode_buffer(256)
         needed = wintypes.DWORD()
-        ok = bool(user32.GetUserObjectInformationW(handle, 2, name, ctypes.sizeof(name), ctypes.byref(needed)))
+        ok = bool(observer_call("snapshot.desktop.name", lambda: user32.GetUserObjectInformationW(handle, 2, name, ctypes.sizeof(name), ctypes.byref(needed))))
         error = 0 if ok else win32_error()
         require_infrastructure(checks, "desktop.name", ok and name.value == "Default",
                                name_query_succeeded=ok, name_is_default=ok and name.value == "Default",
@@ -1127,13 +1273,14 @@ def default_desktop(checks: dict | None = None) -> None:
         raise
     finally:
         try:
-            closed = infrastructure_check(checks, "desktop.close", lambda: bool(user32.CloseDesktop(handle)),
+            closed = infrastructure_check(checks, "desktop.close", lambda: bool(observer_call("snapshot.desktop.close", lambda: user32.CloseDesktop(handle))),
                                            handle_available=bool(handle))
             error = 0 if closed else win32_error()
             require_infrastructure(checks, "desktop.close", closed, handle_available=bool(handle), win32_error=error)
         except InfrastructureFailure:
             if original_failure is None:
                 raise
+            record_observer_cleanup(original_failure, "snapshot.desktop.close")
 
 
 def visible_windows(checks: dict | None = None) -> dict[int, int]:
@@ -1352,16 +1499,92 @@ def _verify_observation_process(child, args, metadata, deadline, ready, ack, non
                 raise cleanup
 
 
+STABILITY_FIELDS = {
+    "window": ("hwnd", "tid", "pid", "visible", "owner_hwnd", "class_sha256"),
+    "process": ("pid", "created", "path", "sha256", "session_id"),
+    "context": ("shell_hwnd", "console_hwnd", "windows_directory", "program_files"),
+    "metadata": ("class", "root_owner_hwnd", "parent_hwnd", "rect", "cloaked", "dpi_awareness",
+                 "screen_intersects", "foreground", "geometry_errors", "uia", "error"),
+    "uia": (*passive.PROPERTIES, "root_only", "property_errors", "error"),
+    "signer": ("trusted", "microsoft_leaf", "leaf_sha256", "state_closed", "policy", "status", "error"),
+    "snapshot": ("session_id", "desktop", "active", "windows", "processes", "security", "passive"),
+    "security": tuple(sorted(SECURITY_PROCESSES)),
+}
+OBSERVER_PRIMITIVES.update(f"snapshot.stable.{group}.{field}" for group, fields in STABILITY_FIELDS.items()
+                           for field in (*fields, "coverage", "shape"))
+
+
+def stability_predicate(left, right, group):
+    if left == right:
+        return None
+    if not isinstance(left, dict) or not isinstance(right, dict) or set(left) != set(right):
+        return f"snapshot.stable.{group}.coverage"
+    for field in STABILITY_FIELDS[group]:
+        if left.get(field) != right.get(field):
+            if group == "snapshot" and field in {"windows", "processes"}:
+                return map_stability_predicate(left[field], right[field], "window" if field == "windows" else "process")
+            if group == "snapshot" and field == "security":
+                return stability_predicate(left[field], right[field], "security")
+            if group == "snapshot" and field == "passive":
+                return passive_stability_predicate(left[field], right[field])
+            if group == "metadata" and field == "uia":
+                return stability_predicate(left[field], right[field], "uia")
+            return f"snapshot.stable.{group}.{field}"
+    return f"snapshot.stable.{group}.shape"
+
+
+def map_stability_predicate(left, right, group):
+    if not isinstance(left, dict) or not isinstance(right, dict) or set(left) != set(right):
+        return f"snapshot.stable.{group}.coverage"
+    for key in left:
+        if left[key] != right[key]:
+            return stability_predicate(left[key], right[key], group)
+    return f"snapshot.stable.{group}.shape"
+
+
+def passive_stability_predicate(left, right):
+    if not isinstance(left, dict) or not isinstance(right, dict) or set(left) != set(right):
+        return "snapshot.stable.metadata.coverage"
+    if left.get("context") != right.get("context"):
+        return stability_predicate(left.get("context"), right.get("context"), "context")
+    for field, group in (("windows", "metadata"), ("signers", "signer")):
+        if left.get(field) != right.get(field):
+            return map_stability_predicate(left.get(field), right.get(field), group)
+    return "snapshot.stable.metadata.shape"
+
+
+def require_stable(checks, code, left, right, group, *, mapping=False, **conditions):
+    predicate = (passive_stability_predicate(left, right) if group == "passive" else
+                 map_stability_predicate(left, right, group) if mapping else stability_predicate(left, right, group)) if left != right else None
+    infrastructure_check(checks, code, lambda: observer_require(predicate, False) if predicate else None,
+                         identity_stable=left == right, **conditions)
+
+
+def valid_check_states(value):
+    return (isinstance(value, dict) and len(value) <= len(INFRA_CODES)
+            and all(isinstance(code, str) and code in INFRA_CODES
+                    and isinstance(row, dict) and set(row) == {"state", "attempts"}
+                    and isinstance(row["state"], str) and row["state"] in {"start", "complete", "failed", "not_ready"}
+                    and type(row["attempts"]) is int and 1 <= row["attempts"] < 2**31
+                    for code, row in value.items()))
+
+
+def safe_check_states(checks):
+    value = {code: {"state": row.get("state"), "attempts": row.get("attempts")}
+             for code, row in checks.items() if code in INFRA_CODES}
+    return value if valid_check_states(value) else {}
+
+
 def execute_window_observer(source: dict, *, selfcheck: bool = False) -> dict:
     stage, checks, deadline = "runtime", {}, time.monotonic() + 12
     try:
-        cloud_dev.check_python()
-        cloud_dev.check_locks()
+        observer_call("snapshot.runtime.python", cloud_dev.check_python)
+        observer_call("snapshot.runtime.locks", cloud_dev.check_locks)
         stage = "source-before"
-        selfcheck_source(source) if selfcheck else cloud_dev.check_source(**source)
+        observer_call("snapshot.source.before", lambda: selfcheck_source(source))
         if selfcheck:
             stage = "source-after"
-            selfcheck_source(source)
+            observer_call("snapshot.source.after", lambda: selfcheck_source(source))
             observation_budget(deadline)
             return {"schema": OBSERVER_SELFCHECK_SCHEMA, "source": source, "passed": True}
         stage = "snapshot-first"
@@ -1369,7 +1592,7 @@ def execute_window_observer(source: dict, *, selfcheck: bool = False) -> dict:
         stage = "snapshot-second"
         second = native_window_observation(checks, deadline)
         stage = "source-after"
-        cloud_dev.check_source(**source)
+        observer_call("snapshot.source.after", lambda: selfcheck_source(source))
         observation_budget(deadline)
         stage = "validation"
         value = {"schema": WINDOW_OBSERVATION_SCHEMA, "source": source, "snapshots": [first, second]}
@@ -1377,11 +1600,14 @@ def execute_window_observer(source: dict, *, selfcheck: bool = False) -> dict:
         return value
     except Exception as exc:
         code = exc.receipt["infrastructure_code"] if isinstance(exc, InfrastructureFailure) else "guard.observe"
-        failed = exc.receipt if isinstance(exc, InfrastructureFailure) else InfrastructureFailure(code, {}, exc).receipt
+        classified = exc if isinstance(exc, (InfrastructureFailure, ObserverPrimitiveFailure, passive.PassivePredicateFailure)) else ObserverPrimitiveFailure("snapshot.unclassified", exc)
+        failed = exc.receipt if isinstance(exc, InfrastructureFailure) else InfrastructureFailure(code, {}, classified).receipt
         failure = {"stage": stage, "infrastructure_code": code,
                    "exception_kind": failed["exception_kind"], "os_error": failed["os_error"]}
-        if "observer_primitive" in failed:
-            failure["observer_primitive"] = failed["observer_primitive"]
+        for key in ("observer_primitive", "observer_cleanup_primitive"):
+            if key in failed:
+                failure[key] = failed[key]
+        failure["check_states"] = safe_check_states(checks)
         return {"schema": WINDOW_OBSERVATION_SCHEMA, "failure": failure}
 
 
@@ -1426,6 +1652,46 @@ def observer_launch_selfcheck(source: dict, output: str) -> dict:
     return result
 
 
+def window_snapshot_diagnostic(source: dict, output: str) -> dict:
+    """Read-only preinstall snapshot/classification; no product assets or execution."""
+    cloud_dev.check_python()
+    cloud_dev.check_locks()
+    selfcheck_source(source)
+    destination = cloud_dev.fresh_output(output)
+    checks = {}
+    result = {"schema": "costflow.windows_snapshot_diagnostic.v1", "source": source,
+              "passed": False, "failure": None, "infrastructure_checks": checks,
+              "window_observation_attempted": False, "window_observation_executed": False, "product_assets_accessed": False,
+              "product_executed": False, "profile_accessed": False,
+              "trust_store_changed": False, "private_key_used": False, "release_qualified": False,
+              "caps": {"source_command_seconds": 3, "worker_parent_seconds": 15,
+                       "owned_reap_seconds": 5, "snapshot_pairs": 2}}
+    try:
+        result["window_observation_attempted"] = True
+        baseline = observe_windows(checks, source)
+        result["window_observation_executed"] = True
+        result["baseline"] = baseline
+        current = observe_windows(checks, source)
+        result["current"] = current
+        # With no tracked owners, guard.new_owner blocks any non-infrastructure visible HWND.
+        # The owned interpreter sentinel is never an allowed product and is never executed here.
+        guard_window_scope(current, baseline, "silent-install", {}, Path(sys.executable), "0" * 64, checks)
+        result["passed"] = True
+    except InfrastructureFailure as exc:
+        result["failure"] = exc.receipt
+    finally:
+        try:
+            infrastructure_check(checks, "source.after", lambda: selfcheck_source(source))
+        except InfrastructureFailure as exc:
+            result["passed"] = False
+            result["failure"] = result["failure"] or exc.receipt
+        encoded = (json.dumps(result, sort_keys=True) + "\n").encode()
+        if len(encoded) > MAX_RECEIPT:
+            raise RuntimeError("Window snapshot receipt exceeds 1MiB")
+        (destination / "receipt.json").write_bytes(encoded)
+    return result
+
+
 def local_process_session(pid: int) -> int:
     from ctypes import wintypes
 
@@ -1442,21 +1708,32 @@ def local_session_active(session: int) -> bool:
     """Local WTSConnectState only; free the returned buffer even on error."""
     from ctypes import wintypes
 
-    api = ctypes.WinDLL("wtsapi32", use_last_error=True)
+    api = observer_call("snapshot.session.api", lambda: ctypes.WinDLL("wtsapi32", use_last_error=True))
     api.WTSQuerySessionInformationW.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_int,
                                                ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD)]
     api.WTSQuerySessionInformationW.restype = wintypes.BOOL
     api.WTSFreeMemory.argtypes = [ctypes.c_void_p]
     api.WTSFreeMemory.restype = None
-    buffer, size = ctypes.c_void_p(), wintypes.DWORD()
+    buffer, size, primary = ctypes.c_void_p(), wintypes.DWORD(), None
     try:
-        ok = api.WTSQuerySessionInformationW(None, session, 8, ctypes.byref(buffer), ctypes.byref(size))
-        if not ok or not buffer.value or size.value != ctypes.sizeof(ctypes.c_int):
-            raise OSError(win32_error(), "Local session state unavailable")
-        return ctypes.cast(buffer, ctypes.POINTER(ctypes.c_int)).contents.value == 0  # WTSActive
+        ok = observer_call("snapshot.session.query", lambda: api.WTSQuerySessionInformationW(None, session, 8, ctypes.byref(buffer), ctypes.byref(size)))
+        observer_require("snapshot.session.query", bool(ok))
+        observer_require("snapshot.session.buffer", bool(buffer.value))
+        observer_require("snapshot.session.size", size.value == ctypes.sizeof(ctypes.c_int))
+        state = observer_call("snapshot.session.state", lambda: ctypes.cast(buffer, ctypes.POINTER(ctypes.c_int)).contents.value)
+        observer_require("snapshot.session.state", type(state) is int and 0 <= state <= 9)
+        return state == 0  # WTSActive only; every other valid state still blocks.
+    except Exception as exc:
+        primary = exc
+        raise
     finally:
         if buffer.value:
-            api.WTSFreeMemory(buffer)
+            try:
+                observer_call("snapshot.session.free", lambda: api.WTSFreeMemory(buffer))
+            except ObserverPrimitiveFailure:
+                if primary is None:
+                    raise
+                record_observer_cleanup(primary, "snapshot.session.free")
 
 
 def observation_budget(deadline: float) -> None:
@@ -1545,6 +1822,33 @@ def verify_observer_argv(command, args, metadata):
     observer_require("worker.argv_arguments", metadata["argv_tail_same"])
 
 
+def security_process_names(psutil, deadline):
+    security = {role: [] for role in sorted(SECURITY_PROCESSES)}
+    pids = observer_call("snapshot.names.enumerate", psutil.pids)
+    observer_require("snapshot.names.shape", isinstance(pids, list))
+    seen = set()
+    for pid in pids:
+        observation_budget(deadline)
+        observer_require("snapshot.names.pid", type(pid) is int and 0 <= pid < 2**32)
+        observer_require("snapshot.names.duplicate", pid not in seen)
+        seen.add(pid)
+        process = observer_call("snapshot.names.process", lambda pid=pid: psutil.Process(pid))
+        birth = observer_call("snapshot.names.birth", process.create_time)
+        observer_require("snapshot.names.birth", type(birth) in (int, float) and math.isfinite(birth) and birth > 0)
+        name = observer_call("snapshot.names.read", process.name)
+        observer_require("snapshot.names.type", isinstance(name, str) and 0 < len(name) <= 256)
+        # A fresh object prevents create_time/name cache reuse from certifying PID reuse.
+        after = observer_call("snapshot.names.birth_readback", lambda pid=pid: psutil.Process(pid).create_time())
+        observer_require("snapshot.names.identity_changed", type(after) in (int, float) and math.isfinite(after) and after == birth)
+        if name.casefold() in security:
+            security[name.casefold()].append(pid)
+    after_pids = observer_call("snapshot.names.enumerate", psutil.pids)
+    observer_require("snapshot.names.enumeration_stable", isinstance(after_pids, list)
+                     and all(type(pid) is int and 0 <= pid < 2**32 for pid in after_pids)
+                     and len(after_pids) == len(seen) and set(after_pids) == seen)
+    return security
+
+
 def native_window_observation(checks: dict, deadline: float) -> dict:
     """Read all top-level input-desktop HWNDs; no caption, UIA or input APIs."""
     from ctypes import wintypes
@@ -1552,8 +1856,8 @@ def native_window_observation(checks: dict, deadline: float) -> dict:
     import psutil
 
     default_desktop(checks)
-    api = ctypes.WinDLL("user32", use_last_error=True)
-    context = desktop_context(api)
+    api = observer_call("snapshot.api", lambda: ctypes.WinDLL("user32", use_last_error=True))
+    context = observer_call("snapshot.context.query", lambda: desktop_context(api))
     valid = (context.get("session_query_succeeded") is True and type(context.get("session_id")) is int
              and context["session_id"] > 0 and all(context.get(k) is True for k in
              ("station_available", "station_is_winsta0", "thread_desktop_available", "thread_desktop_is_default")))
@@ -1582,11 +1886,12 @@ def native_window_observation(checks: dict, deadline: float) -> dict:
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     api.EnumDesktopWindows.argtypes = [wintypes.HANDLE, callback_type, wintypes.LPARAM]
     api.EnumDesktopWindows.restype = wintypes.BOOL
-    handle = api.OpenInputDesktop(0, False, 1)
+    handle = observer_call("snapshot.desktop.open", lambda: api.OpenInputDesktop(0, False, 1))
     require_infrastructure(checks, "desktop.open", bool(handle), handle_available=bool(handle))
+    primary = None
     try:
         name, needed = ctypes.create_unicode_buffer(256), wintypes.DWORD()
-        ok = api.GetUserObjectInformationW(handle, 2, name, ctypes.sizeof(name), ctypes.byref(needed))
+        ok = observer_call("snapshot.desktop.name", lambda: api.GetUserObjectInformationW(handle, 2, name, ctypes.sizeof(name), ctypes.byref(needed)))
         require_infrastructure(checks, "desktop.name", bool(ok and name.value == "Default"),
                                name_query_succeeded=bool(ok), name_is_default=name.value == "Default")
 
@@ -1597,46 +1902,41 @@ def native_window_observation(checks: dict, deadline: float) -> dict:
             def collect(hwnd, _):
                 try:
                     observation_budget(deadline)
-                    if len(rows) >= 256 or int(hwnd) in rows or not api.IsWindow(hwnd):
-                        raise RuntimeError("Incomplete window enumeration")
+                    observer_require("snapshot.window.count", len(rows) < 256)
+                    observer_require("snapshot.window.duplicate", int(hwnd) not in rows)
+                    observer_require("snapshot.window.alive", bool(observer_call("snapshot.window.alive", lambda: api.IsWindow(hwnd))))
                     pid, classname = wintypes.DWORD(), ctypes.create_unicode_buffer(256)
-                    tid = int(api.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)))
-                    count = api.GetClassNameW(hwnd, classname, len(classname))
-                    if not tid or not pid.value or not 0 < count < 255:
-                        raise RuntimeError("Window identity unavailable")
+                    tid = int(observer_call("snapshot.window.thread", lambda: api.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))))
+                    count = observer_call("snapshot.window.class", lambda: api.GetClassNameW(hwnd, classname, len(classname)))
+                    observer_require("snapshot.window.thread", bool(tid))
+                    observer_require("snapshot.window.pid", bool(pid.value))
+                    observer_require("snapshot.window.class", type(count) is int and 0 < count < 255)
                     getattr(ctypes, "set_last_error", lambda _: None)(0)
-                    owner = int(api.GetWindow(hwnd, 4) or 0)  # GW_OWNER; zero is a legitimate no-owner result.
+                    owner = int(observer_call("snapshot.window.owner", lambda: api.GetWindow(hwnd, 4)) or 0)  # GW_OWNER; zero is a legitimate no-owner result.
                     if not owner and win32_error():
-                        raise OSError(win32_error(), "Window owner unavailable")
+                        raise ObserverPrimitiveFailure("snapshot.window.owner", OSError(win32_error(), "Window owner unavailable"))
                     row = {"hwnd": int(hwnd), "tid": tid, "pid": int(pid.value),
-                           "visible": bool(api.IsWindowVisible(hwnd)), "owner_hwnd": owner,
+                           "visible": bool(observer_call("snapshot.window.alive", lambda: api.IsWindowVisible(hwnd))), "owner_hwnd": owner,
                            "class_sha256": hashlib.sha256(classname.value.encode("utf-8")).hexdigest()}
                     after = wintypes.DWORD()
-                    if not api.IsWindow(hwnd) or int(api.GetWindowThreadProcessId(hwnd, ctypes.byref(after))) != tid or after.value != pid.value:
-                        raise RuntimeError("Window identity changed")
+                    observer_require("snapshot.window.identity_changed", bool(observer_call("snapshot.window.identity_readback", lambda: api.IsWindow(hwnd))))
+                    after_tid = observer_call("snapshot.window.identity_readback", lambda: api.GetWindowThreadProcessId(hwnd, ctypes.byref(after)))
+                    observer_require("snapshot.window.identity_changed", after_tid == tid and after.value == pid.value)
                     rows[int(hwnd)] = row
                     return True
                 except Exception as exc:
-                    failures.append(exc)
+                    failures.append(exc if isinstance(exc, (InfrastructureFailure, ObserverPrimitiveFailure)) else ObserverPrimitiveFailure("snapshot.unclassified", exc))
                     return False
 
-            complete = bool(api.EnumDesktopWindows(handle, collect, 0))
+            complete = bool(observer_call("snapshot.window.enumerate", lambda: api.EnumDesktopWindows(handle, collect, 0)))
             if failures:
                 raise failures[0]
             if not complete:
-                raise OSError(win32_error(), "Input desktop enumeration failed")
+                raise ObserverPrimitiveFailure("snapshot.window.enumerate", OSError(win32_error(), "Input desktop enumeration failed"))
             return rows
 
         before = infrastructure_check(checks, "guard.window_identity", windows)
-        security = {role: [] for role in sorted(SECURITY_PROCESSES)}
-        for process in psutil.process_iter(["name"]):
-            observation_budget(deadline)
-            name = process.info["name"]
-            if not isinstance(name, str) or not 0 < len(name) <= 256:
-                raise RuntimeError("Complete readable process-name snapshot required")
-            role = name.casefold()
-            if role in security:
-                security[role].append(process.pid)
+        security = infrastructure_check(checks, "guard.scan", lambda: security_process_names(psutil, deadline))
         for pids in security.values():
             pids.sort()
         require_infrastructure(checks, "guard.scan", sum(map(len, security.values())) <= 16,
@@ -1666,13 +1966,12 @@ def native_window_observation(checks: dict, deadline: float) -> dict:
 
         passive_before = infrastructure_check(checks, "guard.passive", passive_snapshot)
         after = infrastructure_check(checks, "guard.window_identity", windows)
-        require_infrastructure(checks, "guard.window_identity", before == after, identity_stable=before == after)
+        require_stable(checks, "guard.window_identity", before, after, "window", mapping=True)
         passive_after = infrastructure_check(checks, "guard.passive", passive_snapshot)
-        require_infrastructure(checks, "guard.passive", passive_before == passive_after,
-                               identity_stable=passive_before == passive_after)
+        require_stable(checks, "guard.passive", passive_before, passive_after, "passive")
         for pid, process in processes.items():
-            same = observed_process(int(pid), deadline) == process
-            require_infrastructure(checks, "guard.identity", same, identity_stable=same)
+            readback = observed_process(int(pid), deadline)
+            require_stable(checks, "guard.identity", process, readback, "process")
         default_desktop(checks)
         after_context = desktop_context(api)
         require_infrastructure(checks, "guard.session", context == after_context and local_session_active(context["session_id"]) is True,
@@ -1680,9 +1979,21 @@ def native_window_observation(checks: dict, deadline: float) -> dict:
         return {"session_id": context["session_id"], "desktop": "WinSta0/Default", "active": True,
                 "windows": {str(hwnd): row for hwnd, row in sorted(before.items())}, "processes": processes,
                 "security": security, "passive": passive_before}
+    except Exception as exc:
+        primary = exc
+        raise
     finally:
-        closed = bool(api.CloseDesktop(handle))
-        require_infrastructure(checks, "desktop.close", closed, handle_available=True)
+        try:
+            infrastructure_check(checks, "desktop.close", lambda: observer_require("snapshot.desktop.close",
+                bool(observer_call("snapshot.desktop.close", lambda: api.CloseDesktop(handle)))))
+        except InfrastructureFailure as exc:
+            if primary is None:
+                raise
+            record_observer_cleanup(primary, exc.receipt.get("observer_primitive", "snapshot.desktop.close"))
+
+
+def diagnostic_condition(code, action):
+    return observer_call(code, action)
 
 
 def validate_window_observation(value: dict, source: dict) -> dict:
@@ -1693,51 +2004,123 @@ def validate_window_observation(value: dict, source: dict) -> dict:
     def sha(v):
         return isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v) is not None
 
-    if (not isinstance(value, dict) or set(value) != {"schema", "source", "snapshots"}
-            or value["schema"] != WINDOW_OBSERVATION_SCHEMA or value["source"] != source
-            or not isinstance(value["snapshots"], list) or len(value["snapshots"]) != 2):
-        raise RuntimeError("Complete source-bound observation required")
+    if diagnostic_condition('snapshot.validate.envelope.01', lambda: (not isinstance(value, dict))):
+        raise ObserverPrimitiveFailure('snapshot.validate.envelope.01', 'Complete source-bound observation required')
+    if diagnostic_condition('snapshot.validate.envelope.02', lambda: (set(value) != {"schema", "source", "snapshots"})):
+        raise ObserverPrimitiveFailure('snapshot.validate.envelope.02', 'Complete source-bound observation required')
+    if diagnostic_condition('snapshot.validate.envelope.03', lambda: (value["schema"] != WINDOW_OBSERVATION_SCHEMA)):
+        raise ObserverPrimitiveFailure('snapshot.validate.envelope.03', 'Complete source-bound observation required')
+    if diagnostic_condition('snapshot.validate.envelope.04', lambda: (value["source"] != source)):
+        raise ObserverPrimitiveFailure('snapshot.validate.envelope.04', 'Complete source-bound observation required')
+    if diagnostic_condition('snapshot.validate.envelope.05', lambda: (not isinstance(value["snapshots"], list))):
+        raise ObserverPrimitiveFailure('snapshot.validate.envelope.05', 'Complete source-bound observation required')
+    if diagnostic_condition('snapshot.validate.envelope.06', lambda: (len(value["snapshots"]) != 2)):
+        raise ObserverPrimitiveFailure('snapshot.validate.envelope.06', 'Complete source-bound observation required')
     for s in value["snapshots"]:
-        if (not isinstance(s, dict) or not {"session_id", "desktop", "active", "windows", "processes", "security"} <= set(s)
-                or set(s) - {"session_id", "desktop", "active", "windows", "processes", "security", "passive"}
-                or not number(s["session_id"], positive=True) or s["desktop"] != "WinSta0/Default" or s["active"] is not True
-                or not isinstance(s["windows"], dict) or len(s["windows"]) > 256
-                or not isinstance(s["processes"], dict) or len(s["processes"]) > 32
-                or not isinstance(s["security"], dict) or set(s["security"]) != SECURITY_PROCESSES):
-            raise RuntimeError("Bounded readable active desktop required")
+        if diagnostic_condition('snapshot.validate.snapshot.01', lambda s=s: (not isinstance(s, dict))):
+            raise ObserverPrimitiveFailure('snapshot.validate.snapshot.01', 'Bounded readable active desktop required')
+        if diagnostic_condition('snapshot.validate.snapshot.02', lambda s=s: (not {"session_id", "desktop", "active", "windows", "processes", "security"} <= set(s))):
+            raise ObserverPrimitiveFailure('snapshot.validate.snapshot.02', 'Bounded readable active desktop required')
+        if diagnostic_condition('snapshot.validate.snapshot.03', lambda s=s: (set(s) - {"session_id", "desktop", "active", "windows", "processes", "security", "passive"})):
+            raise ObserverPrimitiveFailure('snapshot.validate.snapshot.03', 'Bounded readable active desktop required')
+        if diagnostic_condition('snapshot.validate.snapshot.04', lambda s=s: (not number(s["session_id"], positive=True))):
+            raise ObserverPrimitiveFailure('snapshot.validate.snapshot.04', 'Bounded readable active desktop required')
+        if diagnostic_condition('snapshot.validate.snapshot.05', lambda s=s: (s["desktop"] != "WinSta0/Default")):
+            raise ObserverPrimitiveFailure('snapshot.validate.snapshot.05', 'Bounded readable active desktop required')
+        if diagnostic_condition('snapshot.validate.snapshot.06', lambda s=s: (s["active"] is not True)):
+            raise ObserverPrimitiveFailure('snapshot.validate.snapshot.06', 'Bounded readable active desktop required')
+        if diagnostic_condition('snapshot.validate.snapshot.07', lambda s=s: (not isinstance(s["windows"], dict))):
+            raise ObserverPrimitiveFailure('snapshot.validate.snapshot.07', 'Bounded readable active desktop required')
+        if diagnostic_condition('snapshot.validate.snapshot.08', lambda s=s: (len(s["windows"]) > 256)):
+            raise ObserverPrimitiveFailure('snapshot.validate.snapshot.08', 'Bounded readable active desktop required')
+        if diagnostic_condition('snapshot.validate.snapshot.09', lambda s=s: (not isinstance(s["processes"], dict))):
+            raise ObserverPrimitiveFailure('snapshot.validate.snapshot.09', 'Bounded readable active desktop required')
+        if diagnostic_condition('snapshot.validate.snapshot.10', lambda s=s: (len(s["processes"]) > 32)):
+            raise ObserverPrimitiveFailure('snapshot.validate.snapshot.10', 'Bounded readable active desktop required')
+        if diagnostic_condition('snapshot.validate.snapshot.11', lambda s=s: (not isinstance(s["security"], dict))):
+            raise ObserverPrimitiveFailure('snapshot.validate.snapshot.11', 'Bounded readable active desktop required')
+        if diagnostic_condition('snapshot.validate.snapshot.12', lambda s=s: (set(s["security"]) != SECURITY_PROCESSES)):
+            raise ObserverPrimitiveFailure('snapshot.validate.snapshot.12', 'Bounded readable active desktop required')
         for key, p in s["processes"].items():
-            if (not isinstance(p, dict) or set(p) != {"pid", "created", "path", "sha256", "session_id"}
-                    or not number(p["pid"], positive=True) or key != str(p["pid"])
-                    or type(p["created"]) not in (int, float) or not math.isfinite(p["created"]) or p["created"] <= 0
-                    or not isinstance(p["path"], str) or not 0 < len(p["path"]) <= 1024
-                    or not Path(p["path"]).is_absolute() or not sha(p["sha256"])
-                    or not number(p["session_id"])):
-                raise RuntimeError("Exact process identity required")
+            if diagnostic_condition('snapshot.validate.process.01', lambda p=p: (not isinstance(p, dict))):
+                raise ObserverPrimitiveFailure('snapshot.validate.process.01', 'Exact process identity required')
+            if diagnostic_condition('snapshot.validate.process.02', lambda p=p: (set(p) != {"pid", "created", "path", "sha256", "session_id"})):
+                raise ObserverPrimitiveFailure('snapshot.validate.process.02', 'Exact process identity required')
+            if diagnostic_condition('snapshot.validate.process.03', lambda p=p: (not number(p["pid"], positive=True))):
+                raise ObserverPrimitiveFailure('snapshot.validate.process.03', 'Exact process identity required')
+            if diagnostic_condition('snapshot.validate.process.04', lambda key=key, p=p: (key != str(p["pid"]))):
+                raise ObserverPrimitiveFailure('snapshot.validate.process.04', 'Exact process identity required')
+            if diagnostic_condition('snapshot.validate.process.05', lambda p=p: (type(p["created"]) not in (int, float))):
+                raise ObserverPrimitiveFailure('snapshot.validate.process.05', 'Exact process identity required')
+            if diagnostic_condition('snapshot.validate.process.06', lambda p=p: (not math.isfinite(p["created"]))):
+                raise ObserverPrimitiveFailure('snapshot.validate.process.06', 'Exact process identity required')
+            if diagnostic_condition('snapshot.validate.process.07', lambda p=p: (p["created"] <= 0)):
+                raise ObserverPrimitiveFailure('snapshot.validate.process.07', 'Exact process identity required')
+            if diagnostic_condition('snapshot.validate.process.08', lambda p=p: (not isinstance(p["path"], str))):
+                raise ObserverPrimitiveFailure('snapshot.validate.process.08', 'Exact process identity required')
+            if diagnostic_condition('snapshot.validate.process.09', lambda p=p: (not 0 < len(p["path"]) <= 1024)):
+                raise ObserverPrimitiveFailure('snapshot.validate.process.09', 'Exact process identity required')
+            if diagnostic_condition('snapshot.validate.process.10', lambda p=p: (not Path(p["path"]).is_absolute())):
+                raise ObserverPrimitiveFailure('snapshot.validate.process.10', 'Exact process identity required')
+            if diagnostic_condition('snapshot.validate.process.11', lambda p=p: (not sha(p["sha256"]))):
+                raise ObserverPrimitiveFailure('snapshot.validate.process.11', 'Exact process identity required')
+            if diagnostic_condition('snapshot.validate.process.12', lambda p=p: (not number(p["session_id"]))):
+                raise ObserverPrimitiveFailure('snapshot.validate.process.12', 'Exact process identity required')
         used = set()
         for key, w in s["windows"].items():
-            if (not isinstance(w, dict) or set(w) != {"hwnd", "tid", "pid", "visible", "owner_hwnd", "class_sha256"}
-                    or type(w["hwnd"]) is not int or not 0 < w["hwnd"] < 2 ** 64 or key != str(w["hwnd"])
-                    or not number(w["tid"], positive=True) or not number(w["pid"], positive=True)
-                    or type(w["visible"]) is not bool or type(w["owner_hwnd"]) is not int or not 0 <= w["owner_hwnd"] < 2 ** 64
-                    or not sha(w["class_sha256"]) or str(w["pid"]) not in s["processes"]
-                    or s["processes"][str(w["pid"])]["session_id"] != s["session_id"]):
-                raise RuntimeError("Exact window ownership required")
+            if diagnostic_condition('snapshot.validate.window.01', lambda w=w: (not isinstance(w, dict))):
+                raise ObserverPrimitiveFailure('snapshot.validate.window.01', 'Exact window ownership required')
+            if diagnostic_condition('snapshot.validate.window.02', lambda w=w: (set(w) != {"hwnd", "tid", "pid", "visible", "owner_hwnd", "class_sha256"})):
+                raise ObserverPrimitiveFailure('snapshot.validate.window.02', 'Exact window ownership required')
+            if diagnostic_condition('snapshot.validate.window.03', lambda w=w: (type(w["hwnd"]) is not int)):
+                raise ObserverPrimitiveFailure('snapshot.validate.window.03', 'Exact window ownership required')
+            if diagnostic_condition('snapshot.validate.window.04', lambda w=w: (not 0 < w["hwnd"] < 2 ** 64)):
+                raise ObserverPrimitiveFailure('snapshot.validate.window.04', 'Exact window ownership required')
+            if diagnostic_condition('snapshot.validate.window.05', lambda key=key, w=w: (key != str(w["hwnd"]))):
+                raise ObserverPrimitiveFailure('snapshot.validate.window.05', 'Exact window ownership required')
+            if diagnostic_condition('snapshot.validate.window.06', lambda w=w: (not number(w["tid"], positive=True))):
+                raise ObserverPrimitiveFailure('snapshot.validate.window.06', 'Exact window ownership required')
+            if diagnostic_condition('snapshot.validate.window.07', lambda w=w: (not number(w["pid"], positive=True))):
+                raise ObserverPrimitiveFailure('snapshot.validate.window.07', 'Exact window ownership required')
+            if diagnostic_condition('snapshot.validate.window.08', lambda w=w: (type(w["visible"]) is not bool)):
+                raise ObserverPrimitiveFailure('snapshot.validate.window.08', 'Exact window ownership required')
+            if diagnostic_condition('snapshot.validate.window.09', lambda w=w: (type(w["owner_hwnd"]) is not int)):
+                raise ObserverPrimitiveFailure('snapshot.validate.window.09', 'Exact window ownership required')
+            if diagnostic_condition('snapshot.validate.window.10', lambda w=w: (not 0 <= w["owner_hwnd"] < 2 ** 64)):
+                raise ObserverPrimitiveFailure('snapshot.validate.window.10', 'Exact window ownership required')
+            if diagnostic_condition('snapshot.validate.window.11', lambda w=w: (not sha(w["class_sha256"]))):
+                raise ObserverPrimitiveFailure('snapshot.validate.window.11', 'Exact window ownership required')
+            if diagnostic_condition('snapshot.validate.window.12', lambda s=s, w=w: (str(w["pid"]) not in s["processes"])):
+                raise ObserverPrimitiveFailure('snapshot.validate.window.12', 'Exact window ownership required')
+            if diagnostic_condition('snapshot.validate.window.13', lambda s=s, w=w: (s["processes"][str(w["pid"])]["session_id"] != s["session_id"])):
+                raise ObserverPrimitiveFailure('snapshot.validate.window.13', 'Exact window ownership required')
             used.add(str(w["pid"]))
         seen = set()
         for role, pids in s["security"].items():
-            if not isinstance(pids, list) or len(pids) > 16 or any(not number(pid, positive=True) for pid in pids):
-                raise RuntimeError("Complete security telemetry required")
+            if diagnostic_condition('snapshot.validate.security.01', lambda pids=pids: (not isinstance(pids, list))):
+                raise ObserverPrimitiveFailure('snapshot.validate.security.01', 'Complete security telemetry required')
+            if diagnostic_condition('snapshot.validate.security.02', lambda pids=pids: (len(pids) > 16)):
+                raise ObserverPrimitiveFailure('snapshot.validate.security.02', 'Complete security telemetry required')
+            if diagnostic_condition('snapshot.validate.security.03', lambda pids=pids: (any(not number(pid, positive=True) for pid in pids))):
+                raise ObserverPrimitiveFailure('snapshot.validate.security.03', 'Complete security telemetry required')
             for pid in pids:
-                if pid in seen or str(pid) not in s["processes"] or Path(s["processes"][str(pid)]["path"]).name.casefold() != role:
-                    raise RuntimeError("Security process identity mismatch")
+                if diagnostic_condition('snapshot.validate.security_identity.01', lambda pid=pid, seen=seen: (pid in seen)):
+                    raise ObserverPrimitiveFailure('snapshot.validate.security_identity.01', 'Security process identity mismatch')
+                if diagnostic_condition('snapshot.validate.security_identity.02', lambda pid=pid, s=s: (str(pid) not in s["processes"])):
+                    raise ObserverPrimitiveFailure('snapshot.validate.security_identity.02', 'Security process identity mismatch')
+                if diagnostic_condition('snapshot.validate.security_identity.03', lambda pid=pid, role=role, s=s: (Path(s["processes"][str(pid)]["path"]).name.casefold() != role)):
+                    raise ObserverPrimitiveFailure('snapshot.validate.security_identity.03', 'Security process identity mismatch')
                 seen.add(pid)
                 used.add(str(pid))
-        if len(seen) > 16 or used != set(s["processes"]):
-            raise RuntimeError("Exact bounded process coverage required")
+        if diagnostic_condition('snapshot.validate.coverage.01', lambda seen=seen: (len(seen) > 16)):
+            raise ObserverPrimitiveFailure('snapshot.validate.coverage.01', 'Exact bounded process coverage required')
+        if diagnostic_condition('snapshot.validate.coverage.02', lambda s=s, used=used: (used != set(s["processes"]))):
+            raise ObserverPrimitiveFailure('snapshot.validate.coverage.02', 'Exact bounded process coverage required')
         if "passive" in s:
             passive.validate_evidence(s["passive"], s["windows"], s["processes"])
     if value["snapshots"][0] != value["snapshots"][1]:
-        raise InfrastructureFailure("guard.snapshot", {"snapshot_stable": False})
+        predicate = stability_predicate(value["snapshots"][0], value["snapshots"][1], "snapshot")
+        raise InfrastructureFailure("guard.snapshot", {"snapshot_stable": False}, ObserverPrimitiveFailure(predicate))
     return value["snapshots"][0]
 
 
@@ -1753,15 +2136,13 @@ def observe_windows(checks: dict, source: dict) -> dict:
 def guard_window_scope(current: dict, baseline: dict, scope: str, tracked: dict, image: Path,
                        image_sha256: str, checks: dict) -> set[int]:
     require_infrastructure(checks, "guard.scope", scope in WINDOW_SCOPES, scope_valid=scope in WINDOW_SCOPES)
-    same_desktop = all(current[k] == baseline[k] for k in ("session_id", "desktop", "active"))
-    require_infrastructure(checks, "guard.baseline", same_desktop, identity_stable=same_desktop)
+    require_stable(checks, "guard.baseline", {k: current[k] for k in ("session_id", "desktop", "active")},
+                   {k: baseline[k] for k in ("session_id", "desktop", "active")}, "snapshot")
     for pid, before in baseline["processes"].items():
-        same = current["processes"].get(pid) == before
-        require_infrastructure(checks, "guard.baseline", same, identity_stable=same, pid=before["pid"])
+        require_stable(checks, "guard.baseline", before, current["processes"].get(pid), "process", pid=before["pid"])
     for hwnd, before in baseline["windows"].items():
         now = current["windows"].get(hwnd)
-        same = now == before
-        require_infrastructure(checks, "guard.baseline", same, identity_stable=same, hwnd=before["hwnd"])
+        require_stable(checks, "guard.baseline", before, now, "window", hwnd=before["hwnd"])
     security_pids = {pid for pids in current["security"].values() for pid in pids}
     counts = {role.removesuffix(".exe") + "_count": len(pids) for role, pids in current["security"].items()}
     visible_security = any(w["visible"] and w["pid"] in security_pids for w in current["windows"].values())
@@ -1771,11 +2152,13 @@ def guard_window_scope(current: dict, baseline: dict, scope: str, tracked: dict,
     for w in current["windows"].values():
         if not w["visible"]:
             continue
-        if passive.background_role(current, baseline, w) is not None:
+        classification = {}
+        if passive.background_role(current, baseline, w, classification) is not None:
             continue
         pid = w["pid"]
-        require_infrastructure(checks, "guard.new_owner", pid in tracked, owner_tracked=pid in tracked,
-                               pid=pid, hwnd=w["hwnd"])
+        infrastructure_check(checks, "guard.new_owner", lambda classification=classification, pid=pid: observer_require(
+            classification.get("predicate", "snapshot.guard.untracked"), pid in tracked),
+            owner_tracked=pid in tracked, pid=pid, hwnd=w["hwnd"])
         p = current["processes"][str(pid)]
         birth, path = tracked[pid]
         same = p["created"] == birth and Path(p["path"]) == path
@@ -2439,8 +2822,20 @@ def main() -> int:
     parser.add_argument("--ownership-sha256")
     parser.add_argument("--observe-windows", action="store_true")
     parser.add_argument("--observer-launch-selfcheck", action="store_true")
+    parser.add_argument("--window-snapshot-diagnostic", action="store_true")
     parser.add_argument("--observer-selfcheck-worker", action="store_true")
     args = parser.parse_args()
+    if args.window_snapshot_diagnostic:
+        allowed = {"window_snapshot_diagnostic", "source_commit", "source_tree", "output"}
+        if (any(value for name, value in vars(args).items() if name not in allowed)
+                or not args.output or os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
+                or os.environ.get("RUNNER_OS") != "Windows" or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"):
+            parser.error("One hosted Windows snapshot capture is separate from product execution")
+        source = {"commit": args.source_commit, "tree": args.source_tree}
+        value = window_snapshot_diagnostic(source, args.output)
+        print(json.dumps({"passed": value["passed"], "failure": public_failure_summary(value["failure"]),
+                          "release_qualified": False}))
+        return 0 if value["passed"] else 1
     if args.observer_launch_selfcheck:
         allowed = {"observer_launch_selfcheck", "source_commit", "source_tree", "output"}
         if (any(value for name, value in vars(args).items() if name not in allowed)
@@ -2458,7 +2853,7 @@ def main() -> int:
             if any(value for name, value in vars(args).items() if name not in allowed):
                 parser.error("Fixed selfcheck worker accepts only its source identity")
         if (args.apply or args.probe or args.freeze or args.acquired or args.repository_fixture or args.data
-                or args.output or args.provenance_only or args.confirm or args.ownership or os.name != "nt"
+                or args.output or args.provenance_only or args.confirm or args.ownership or args.window_snapshot_diagnostic or os.name != "nt"
                 or args.observe_windows and args.observer_selfcheck_worker):
             parser.error("Source-bound read-only Windows observation is separate from execution")
         source = {"commit": args.source_commit, "tree": args.source_tree}

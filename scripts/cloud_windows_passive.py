@@ -17,11 +17,279 @@ PROPERTIES = {"control_type_id": (30003, int), "native_hwnd": (30020, int),
               "is_modal": (30077, bool), "keyboard_focus": (30008, bool)}
 
 
+
+# Fixed source predicates; neither exception messages nor native strings are serialized.
+PREDICATES = {
+    'passive.geometry.DwmGetWindowAttribute',
+    'passive.geometry.EnumDisplayMonitors',
+    'passive.geometry.GetAwarenessFromDpiAwarenessContext',
+    'passive.geometry.GetForegroundWindow',
+    'passive.geometry.GetThreadDpiAwarenessContext',
+    'passive.geometry.GetWindowRect',
+    'passive.geometry.cloak_bits',
+    'passive.geometry.cloak_status',
+    'passive.geometry.dpi_value',
+    'passive.geometry.monitor_api',
+    'passive.geometry.monitor_callback',
+    'passive.geometry.monitor_empty',
+    'passive.geometry.monitor_limit',
+    'passive.geometry.monitor_order',
+    'passive.geometry.monitor_pointer',
+    'passive.geometry.monitor_rect',
+    'passive.geometry.rect_api',
+    'passive.geometry.rect_order',
+    'passive.geometry.unclassified',
+    'passive.microsoft_trust.CertGetNameStringW',
+    'passive.microsoft_trust.WTHelperGetProvCertFromChain',
+    'passive.microsoft_trust.WTHelperGetProvSignerFromChain',
+    'passive.microsoft_trust.WTHelperProvDataFromStateData',
+    'passive.microsoft_trust.WinVerifyTrust',
+    'passive.microsoft_trust.bounded_leaf_organization_required.01',
+    'passive.microsoft_trust.bounded_native_leaf_required.01',
+    'passive.microsoft_trust.bounded_native_leaf_required.02',
+    'passive.microsoft_trust.native_signer_leaf_unavailable.01',
+    'passive.microsoft_trust.native_signer_leaf_unavailable.02',
+    'passive.microsoft_trust.native_signer_leaf_unavailable.03',
+    'passive.microsoft_trust.unclassified',
+    'passive.native_context.CoTaskMemFree',
+    'passive.native_context.GetConsoleWindow',
+    'passive.native_context.GetShellWindow',
+    'passive.native_context.GetWindowsDirectoryW',
+    'passive.native_context.SHGetKnownFolderPath',
+    'passive.native_context.actual_programfiles_directory_required.01',
+    'passive.native_context.actual_programfiles_directory_required.02',
+    'passive.native_context.actual_windows_directory_required.01',
+    'passive.native_context.cleanup',
+    'passive.native_context.unclassified',
+    'passive.native_window.GetAncestor',
+    'passive.native_window.GetClassNameW',
+    'passive.native_window.GetParent',
+    'passive.native_window.bounded_class_required.01',
+    'passive.native_window.unclassified',
+    'passive.root_uia.CoCreateInstance',
+    'passive.root_uia.CoInitializeEx',
+    'passive.root_uia.CoUninitialize',
+    'passive.root_uia.VariantClear',
+    'passive.root_uia.typed_variant_bool_required.01',
+    'passive.root_uia.uia_automation_unavailable.01',
+    'passive.root_uia.uia_root_unavailable.01',
+    'passive.root_uia.unclassified',
+    'passive.root_uia.unsupported_root_property.01',
+    'passive.signer.mapping',
+    'passive.trust.close',
+    'passive.uia.cleanup',
+    'passive.uia.control_type_id.clear',
+    'passive.uia.control_type_id.read',
+    'passive.uia.control_type_id.variant_bool',
+    'passive.uia.control_type_id.variant_type',
+    'passive.uia.create',
+    'passive.uia.enabled.clear',
+    'passive.uia.enabled.read',
+    'passive.uia.enabled.variant_bool',
+    'passive.uia.enabled.variant_type',
+    'passive.uia.from_handle',
+    'passive.uia.initialize',
+    'passive.uia.method_read',
+    'passive.uia.is_dialog.clear',
+    'passive.uia.is_dialog.read',
+    'passive.uia.is_dialog.variant_bool',
+    'passive.uia.is_dialog.variant_type',
+    'passive.uia.is_modal.clear',
+    'passive.uia.is_modal.read',
+    'passive.uia.is_modal.variant_bool',
+    'passive.uia.is_modal.variant_type',
+    'passive.uia.keyboard_focus.clear',
+    'passive.uia.keyboard_focus.read',
+    'passive.uia.keyboard_focus.variant_bool',
+    'passive.uia.keyboard_focus.variant_type',
+    'passive.uia.native_hwnd.clear',
+    'passive.uia.native_hwnd.read',
+    'passive.uia.native_hwnd.variant_bool',
+    'passive.uia.native_hwnd.variant_type',
+    'passive.uia.offscreen.clear',
+    'passive.uia.offscreen.read',
+    'passive.uia.offscreen.variant_bool',
+    'passive.uia.offscreen.variant_type',
+    'passive.uia.pid.clear',
+    'passive.uia.pid.read',
+    'passive.uia.pid.variant_bool',
+    'passive.uia.pid.variant_type',
+    'passive.uia.release_automation',
+    'passive.uia.release_element',
+    'passive.uia.uninitialize',
+    'passive.uia.window_pattern.clear',
+    'passive.uia.window_pattern.read',
+    'passive.uia.window_pattern.variant_bool',
+    'passive.uia.window_pattern.variant_type',
+    'passive.validate.context.01',
+    'passive.validate.context.02',
+    'passive.validate.context.03',
+    'passive.validate.context.04',
+    'passive.validate.identity.01',
+    'passive.validate.identity.02',
+    'passive.validate.identity.03',
+    'passive.validate.identity.04',
+    'passive.validate.coverage.01',
+    'passive.validate.coverage.02',
+    'passive.validate.coverage.03',
+    'passive.validate.coverage.04',
+    'passive.validate.coverage.05',
+    'passive.validate.schema.01',
+    'passive.validate.schema.02',
+    'passive.validate.signer_error.01',
+    'passive.validate.signer_error.02',
+    'passive.validate.signer.01',
+    'passive.validate.signer.02',
+    'passive.validate.signer.03',
+    'passive.validate.signer.04',
+    'passive.validate.signer.05',
+    'passive.validate.signer.06',
+    'passive.validate.error.01',
+    'passive.validate.error.02',
+    'passive.validate.uia.01',
+    'passive.validate.uia.02',
+    'passive.validate.uia.03',
+    'passive.validate.uia.04',
+    'passive.validate.uia.05',
+    'passive.validate.uia.06',
+    'passive.validate.uia.07',
+    'passive.validate.uia.08',
+    'passive.validate.uia.09',
+    'passive.validate.uia.10',
+    'passive.validate.geometry.01',
+    'passive.validate.geometry.02',
+    'passive.validate.geometry.03',
+    'passive.validate.geometry.04',
+    'passive.validate.geometry.05',
+    'passive.validate.geometry.06',
+    'passive.validate.geometry.07',
+    'passive.validate.geometry.08',
+    'passive.validate.geometry.09',
+    'passive.validate_evidence.unclassified',
+    'passive.role.contract01',
+    'passive.role.contract01.p01',
+    'passive.role.contract01.p02',
+    'passive.role.contract01.p03',
+    'passive.role.contract01.p04',
+    'passive.role.contract01.p05',
+    'passive.role.contract01.p06',
+    'passive.role.contract01.p07',
+    'passive.role.contract01.p08',
+    'passive.role.contract01.p09',
+    'passive.role.contract01.p10',
+    'passive.role.contract01.p11',
+    'passive.role.contract02',
+    'passive.role.contract02.p01',
+    'passive.role.contract03',
+    'passive.role.contract03.p01',
+    'passive.role.contract03.p02',
+    'passive.role.contract03.p03',
+    'passive.role.contract03.p04',
+    'passive.role.contract03.p05',
+    'passive.role.contract04',
+    'passive.role.contract04.p01',
+    'passive.role.contract05',
+    'passive.role.contract05.p01',
+    'passive.role.contract05.p02',
+    'passive.role.contract05.p03',
+    'passive.role.contract05.p04',
+    'passive.role.contract05.p05',
+    'passive.role.contract06',
+    'passive.role.contract06.p01',
+    'passive.role.contract06.p02',
+    'passive.role.contract06.p03',
+    'passive.role.contract06.p04',
+    'passive.role.contract06.p05',
+    'passive.role.contract06.p06',
+    'passive.role.contract06.p07',
+    'passive.role.contract06.p08',
+    'passive.role.contract07',
+    'passive.role.contract07.p01',
+    'passive.role.contract07.p02',
+    'passive.role.contract07.p03',
+    'passive.role.contract07.p04',
+    'passive.role.contract07.p05',
+    'passive.role.contract08',
+    'passive.role.contract08.p01',
+    'passive.role.contract08.p02',
+    'passive.role.contract09',
+    'passive.role.contract09.p01',
+    'passive.role.contract09.p02',
+    'passive.role.contract10',
+    'passive.role.contract10.p01',
+    'passive.role.contract10.p02',
+    'passive.role.contract10.p03',
+    'passive.role.contract10.p04',
+    'passive.role.contract10.p05',
+    'passive.role.contract10.p06',
+    'passive.role.contract11',
+    'passive.role.contract11.p01',
+    'passive.role.contract11.p02',
+    'passive.role.contract11.p03',
+    'passive.role.contract12',
+    'passive.role.contract12.p01',
+    'passive.role.contract12.p02',
+    'passive.role.contract12.p03',
+    'passive.role.contract12.p04',
+    'passive.role.contract12.p05',
+    'passive.role.contract12.p06',
+    'passive.role.contract12.p07',
+}
+
+
+class PassivePredicateFailure(RuntimeError):
+    def __init__(self, code, message=None, exc=None):
+        if not isinstance(code, str) or code not in PREDICATES:
+            raise ValueError("Fixed passive predicate required")
+        self.code, self.original = code, exc
+        self.cleanup = []
+        super().__init__(message or code)
+
+
+def native_call(code, action):
+    try:
+        return action()
+    except PassivePredicateFailure:
+        raise
+    except Exception as exc:
+        raise PassivePredicateFailure(code, exc=exc) from None
+
+
+def diagnostic_condition(code, action):
+    return native_call(code, action)
+
+
+def diagnostic_stage(code):
+    def decorate(action):
+        def wrapped(*args, **kwargs):
+            return native_call(code, lambda: action(*args, **kwargs))
+        return wrapped
+    return decorate
+
+
+def cleanup_failure(primary, code, action):
+    try:
+        return native_call(code, action)
+    except PassivePredicateFailure as exc:
+        if primary is None:
+            raise
+        primary.cleanup.append(exc.code)
+        return None
+
+
 def failure(exc):
-    number = getattr(exc, "winerror", None) or getattr(exc, "errno", None) or 0
-    return {"kind": "NativeFailure", "hresult": f"0x{number & 0xffffffff:08x}"}
+    original = exc.original if isinstance(exc, PassivePredicateFailure) else exc
+    number = getattr(original, "winerror", None) or getattr(original, "errno", None)
+    number = number if type(number) is int and -(2**31) <= number < 2**32 else 0
+    result = {"kind": "NativeFailure", "hresult": f"0x{number & 0xffffffff:08x}"}
+    if isinstance(exc, PassivePredicateFailure):
+        result["predicate"] = exc.code
+        if exc.cleanup:
+            result["cleanup"] = sorted(set(exc.cleanup))
+    return result
 
 
+@diagnostic_stage("passive.root_uia.unclassified")
 def root_uia(hwnd):
     """Only the fixed numeric/boolean root properties, with defaults disabled."""
     class Record(ctypes.Structure):
@@ -37,9 +305,13 @@ def root_uia(hwnd):
         table = ctypes.cast(pointer, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
         return ctypes.WINFUNCTYPE(result, ctypes.c_void_p, *args)(table[slot])
 
-    def checked(hr):
+    def checked(code, action):
+        hr = native_call(code, action)
+        if type(hr) is not int or not -(2**31) <= hr < 2**31:
+            raise PassivePredicateFailure(code)
         if hr < 0:
-            raise OSError(hr & 0xffffffff, "Native UIA read failed")
+            raise PassivePredicateFailure(code, exc=OSError(hr & 0xffffffff, "Native UIA read failed"))
+        return hr
 
     ole = ctypes.WinDLL("ole32", winmode=0x800)
     auto = ctypes.WinDLL("oleaut32", winmode=0x800)
@@ -54,45 +326,71 @@ def root_uia(hwnd):
     auto.VariantClear.restype = ctypes.c_int32
     automation, element = ctypes.c_void_p(), ctypes.c_void_p()
     result = {"root_only": True, **{k: None for k in PROPERTIES}, "property_errors": {}}
-    initialized = False
+    initialized, primary = False, None
     try:
-        checked(ole.CoInitializeEx(None, 2))
+        checked("passive.uia.initialize", lambda: ole.CoInitializeEx(None, 2))
         initialized = True
         def guid(value):
             return (ctypes.c_ubyte * 16).from_buffer_copy(uuid.UUID(value).bytes_le)
         clsid, iid = guid("ff48dba4-60ef-4201-aa87-54103eef594e"), guid("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee")
-        checked(ole.CoCreateInstance(ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(automation)))
-        if not automation.value:
-            raise RuntimeError("UIA automation unavailable")
-        checked(method(automation, 6, ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(
+        checked("passive.uia.create", lambda: ole.CoCreateInstance(ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(automation)))
+        if diagnostic_condition('passive.root_uia.uia_automation_unavailable.01', lambda: (not automation.value)):
+            raise PassivePredicateFailure('passive.root_uia.uia_automation_unavailable.01', 'UIA automation unavailable')
+        checked("passive.uia.from_handle", lambda: method(automation, 6, ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(
             automation, hwnd, ctypes.byref(element)))
-        if not element.value:
-            raise RuntimeError("UIA root unavailable")
-        read = method(element, 11, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.POINTER(Variant))
+        if diagnostic_condition('passive.root_uia.uia_root_unavailable.01', lambda: (not element.value)):
+            raise PassivePredicateFailure('passive.root_uia.uia_root_unavailable.01', 'UIA root unavailable')
+        read = native_call("passive.uia.method_read", lambda: method(element, 11, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.POINTER(Variant)))
         for key, (identifier, kind) in PROPERTIES.items():
             value = Variant()
+            property_failure = None
             try:
-                checked(read(element, identifier, 1, ctypes.byref(value)))
-                if value.vt != (3 if kind is int else 11):  # VT_I4 / VT_BOOL, never default/VT_UNKNOWN.
-                    raise RuntimeError("Unsupported root property")
-                if kind is bool and value.data.boolean not in (0, -1):
-                    raise RuntimeError("Typed VARIANT_BOOL required")
+                checked(f"passive.uia.{key}.read", lambda identifier=identifier, value=value: read(element, identifier, 1, ctypes.byref(value)))
+                if diagnostic_condition(f"passive.uia.{key}.variant_type", lambda kind=kind, value=value: (value.vt != (3 if kind is int else 11))):
+                    raise PassivePredicateFailure(f"passive.uia.{key}.variant_type", 'Unsupported root property')
+                if diagnostic_condition(f"passive.uia.{key}.variant_bool", lambda kind=kind, value=value: (kind is bool and value.data.boolean not in (0, -1))):
+                    raise PassivePredicateFailure(f"passive.uia.{key}.variant_bool", 'Typed VARIANT_BOOL required')
                 result[key] = int(value.data.number) if kind is int else bool(value.data.boolean)
-            except (OSError, RuntimeError) as exc:
-                result["property_errors"][key] = failure(exc)
+            except PassivePredicateFailure as exc:
+                property_failure = exc
             finally:
-                checked(auto.VariantClear(ctypes.byref(value)))
-    except (OSError, RuntimeError) as exc:
-        result["error"] = failure(exc)
+                try:
+                    checked(f"passive.uia.{key}.clear", lambda value=value: auto.VariantClear(ctypes.byref(value)))
+                except PassivePredicateFailure as exc:
+                    if property_failure is None:
+                        property_failure = exc
+                    else:
+                        property_failure.cleanup.append(exc.code)
+                if property_failure is not None:
+                    result[key] = None
+                    result["property_errors"][key] = failure(property_failure)
+    except Exception as exc:
+        primary = exc if isinstance(exc, PassivePredicateFailure) else PassivePredicateFailure("passive.root_uia.unclassified", exc=exc)
     finally:
-        for pointer in (element, automation):
+        # Attempt every release even if an earlier release failed; preserve the first cause.
+        for label, pointer in (("release_element", element), ("release_automation", automation)):
             if pointer.value:
-                method(pointer, 2, ctypes.c_uint32)(pointer)
+                try:
+                    native_call(f"passive.uia.{label}", lambda pointer=pointer: method(pointer, 2, ctypes.c_uint32)(pointer))
+                except PassivePredicateFailure as exc:
+                    if primary is None:
+                        primary = exc
+                    else:
+                        primary.cleanup.append(exc.code)
         if initialized:
-            ole.CoUninitialize()
+            try:
+                native_call("passive.uia.uninitialize", ole.CoUninitialize)
+            except PassivePredicateFailure as exc:
+                if primary is None:
+                    primary = exc
+                else:
+                    primary.cleanup.append(exc.code)
+        if primary is not None:
+            result["error"] = failure(primary)
     return result
 
 
+@diagnostic_stage("passive.geometry.unclassified")
 def geometry(hwnd):
     class Rect(ctypes.Structure):
         _fields_ = [(name, ctypes.c_int32) for name in ("left", "top", "right", "bottom")]
@@ -110,48 +408,66 @@ def geometry(hwnd):
     dwm.DwmGetWindowAttribute.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
     dwm.DwmGetWindowAttribute.restype = ctypes.c_int32
     result = {"rect": None, "screen_intersects": None, "cloaked": None,
-              "dpi_awareness": None, "foreground": api.GetForegroundWindow() == hwnd, "geometry_errors": {}}
+              "dpi_awareness": None, "foreground": native_call('passive.geometry.GetForegroundWindow', lambda: api.GetForegroundWindow()) == hwnd, "geometry_errors": {}}
     rect, cloak = Rect(), ctypes.c_uint32()
-    if api.GetWindowRect(hwnd, ctypes.byref(rect)) and rect.right >= rect.left and rect.bottom >= rect.top:
+    ok = native_call("passive.geometry.GetWindowRect", lambda: api.GetWindowRect(hwnd, ctypes.byref(rect)))
+    if not ok:
+        result["geometry_errors"]["rect"] = failure(PassivePredicateFailure("passive.geometry.rect_api",
+            exc=OSError(getattr(ctypes, "get_last_error", lambda: 0)(), "Rectangle read failed")))
+    elif rect.right < rect.left or rect.bottom < rect.top:
+        result["geometry_errors"]["rect"] = failure(PassivePredicateFailure("passive.geometry.rect_order"))
+    else:
         result["rect"] = [rect.left, rect.top, rect.right, rect.bottom]
+    hr = native_call("passive.geometry.DwmGetWindowAttribute",
+                     lambda: dwm.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloak), ctypes.sizeof(cloak)))
+    if hr < 0:
+        result["geometry_errors"]["cloaked"] = failure(PassivePredicateFailure("passive.geometry.cloak_status", exc=OSError(hr, "Cloak read failed")))
+    elif cloak.value & ~7:
+        result["geometry_errors"]["cloaked"] = failure(PassivePredicateFailure("passive.geometry.cloak_bits"))
     else:
-        result["geometry_errors"]["rect"] = failure(RuntimeError("Native rectangle unavailable"))
-    hr = dwm.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloak), ctypes.sizeof(cloak))
-    if hr >= 0 and not cloak.value & ~7:
         result["cloaked"] = int(cloak.value)
-    else:
-        result["geometry_errors"]["cloaked"] = failure(OSError(hr, "Native cloaking unavailable"))
     monitors, errors = [], []
     callback = ctypes.WINFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p,
                                  ctypes.POINTER(Rect), ctypes.c_ssize_t)
 
     @callback
     def collect(_monitor, _dc, bounds, _data):
-        if len(monitors) >= 16 or not bounds:
-            errors.append(True)
+        try:
+            if len(monitors) >= 16:
+                raise PassivePredicateFailure("passive.geometry.monitor_limit")
+            if not bounds:
+                raise PassivePredicateFailure("passive.geometry.monitor_pointer")
+            measured = bounds.contents
+            if measured.right <= measured.left or measured.bottom <= measured.top:
+                raise PassivePredicateFailure("passive.geometry.monitor_order")
+            monitors.append((measured.left, measured.top, measured.right, measured.bottom))
+            return 1
+        except Exception as exc:
+            errors.append(exc if isinstance(exc, PassivePredicateFailure)
+                          else PassivePredicateFailure("passive.geometry.monitor_callback", exc=exc))
             return 0
-        r = bounds.contents
-        if r.right <= r.left or r.bottom <= r.top:
-            errors.append(True)
-            return 0
-        monitors.append((r.left, r.top, r.right, r.bottom))
-        return 1
 
     api.EnumDisplayMonitors.argtypes = [ctypes.c_void_p, ctypes.c_void_p, callback, ctypes.c_ssize_t]
     api.EnumDisplayMonitors.restype = ctypes.c_int32
-    if api.EnumDisplayMonitors(None, None, collect, 0) and not errors and monitors and result["rect"] is not None:
+    complete = native_call("passive.geometry.EnumDisplayMonitors", lambda: api.EnumDisplayMonitors(None, None, collect, 0))
+    problem = errors[0] if errors else (PassivePredicateFailure("passive.geometry.monitor_api") if not complete
+              else PassivePredicateFailure("passive.geometry.monitor_empty") if not monitors
+              else PassivePredicateFailure("passive.geometry.monitor_rect") if result["rect"] is None else None)
+    if problem is not None:
+        result["geometry_errors"]["screen_intersects"] = failure(problem)
+    else:
         result["screen_intersects"] = any(max(rect.left, a) < min(rect.right, c)
                                            and max(rect.top, b) < min(rect.bottom, d) for a, b, c, d in monitors)
-    else:
-        result["geometry_errors"]["screen_intersects"] = failure(RuntimeError("Monitor intersection unavailable"))
-    awareness = int(api.GetAwarenessFromDpiAwarenessContext(api.GetThreadDpiAwarenessContext()))
-    if awareness in (0, 1, 2):
+    awareness = native_call("passive.geometry.GetAwarenessFromDpiAwarenessContext", lambda: api.GetAwarenessFromDpiAwarenessContext(
+        native_call("passive.geometry.GetThreadDpiAwarenessContext", api.GetThreadDpiAwarenessContext)))
+    if type(awareness) is int and awareness in (0, 1, 2):
         result["dpi_awareness"] = awareness
     else:
-        result["geometry_errors"]["dpi_awareness"] = failure(RuntimeError("DPI awareness unavailable"))
+        result["geometry_errors"]["dpi_awareness"] = failure(PassivePredicateFailure("passive.geometry.dpi_value"))
     return result
 
 
+@diagnostic_stage("passive.microsoft_trust.unclassified")
 def microsoft_trust(path):
     """Exact native provider leaf while trust state is open; never import trust."""
     u32, pointer = ctypes.c_uint32, ctypes.c_void_p
@@ -195,30 +511,49 @@ def microsoft_trust(path):
     action = (ctypes.c_ubyte * 16).from_buffer_copy(uuid.UUID("00aac56b-cd44-11d0-8cc2-00c04fc295ee").bytes_le)
     result = {"trusted": False, "microsoft_leaf": False, "leaf_sha256": None,
               "state_closed": False, "policy": "cache-only-no-revocation"}
+    primary = None
     try:
-        status = lib.WinVerifyTrust(pointer(-1), ctypes.byref(action), ctypes.byref(data))
+        status = native_call('passive.microsoft_trust.WinVerifyTrust', lambda: lib.WinVerifyTrust(pointer(-1), ctypes.byref(action), ctypes.byref(data)))
         result["trusted"], result["status"] = status == 0, f"0x{status & 0xffffffff:08x}"
         if status == 0 and data.state:
-            provider = lib.WTHelperProvDataFromStateData(data.state)
-            signer = lib.WTHelperGetProvSignerFromChain(provider, 0, 0, 0) if provider else None
-            leaf = lib.WTHelperGetProvCertFromChain(signer, 0) if signer else None
-            if not leaf or leaf.contents.size < ctypes.sizeof(ProviderCert) or not leaf.contents.cert:
-                raise RuntimeError("Native signer leaf unavailable")
+            provider = native_call('passive.microsoft_trust.WTHelperProvDataFromStateData', lambda: lib.WTHelperProvDataFromStateData(data.state))
+            signer = native_call('passive.microsoft_trust.WTHelperGetProvSignerFromChain', lambda: lib.WTHelperGetProvSignerFromChain(provider, 0, 0, 0)) if provider else None
+            leaf = native_call('passive.microsoft_trust.WTHelperGetProvCertFromChain', lambda: lib.WTHelperGetProvCertFromChain(signer, 0)) if signer else None
+            if diagnostic_condition('passive.microsoft_trust.native_signer_leaf_unavailable.01', lambda: (not leaf)):
+                raise PassivePredicateFailure('passive.microsoft_trust.native_signer_leaf_unavailable.01', 'Native signer leaf unavailable')
+            if diagnostic_condition('passive.microsoft_trust.native_signer_leaf_unavailable.02', lambda: (leaf.contents.size < ctypes.sizeof(ProviderCert))):
+                raise PassivePredicateFailure('passive.microsoft_trust.native_signer_leaf_unavailable.02', 'Native signer leaf unavailable')
+            if diagnostic_condition('passive.microsoft_trust.native_signer_leaf_unavailable.03', lambda: (not leaf.contents.cert)):
+                raise PassivePredicateFailure('passive.microsoft_trust.native_signer_leaf_unavailable.03', 'Native signer leaf unavailable')
             cert = leaf.contents.cert
-            if not cert.contents.encoded or not 0 < cert.contents.length <= 65536:
-                raise RuntimeError("Bounded native leaf required")
+            if diagnostic_condition('passive.microsoft_trust.bounded_native_leaf_required.01', lambda: (not cert.contents.encoded)):
+                raise PassivePredicateFailure('passive.microsoft_trust.bounded_native_leaf_required.01', 'Bounded native leaf required')
+            if diagnostic_condition('passive.microsoft_trust.bounded_native_leaf_required.02', lambda: (not 0 < cert.contents.length <= 65536)):
+                raise PassivePredicateFailure('passive.microsoft_trust.bounded_native_leaf_required.02', 'Bounded native leaf required')
             text, oid = ctypes.create_unicode_buffer(256), ctypes.create_string_buffer(b"2.5.4.10")
-            count = crypto.CertGetNameStringW(cert, 3, 0, ctypes.cast(oid, pointer), text, len(text))
-            if not 1 < count < len(text):
-                raise RuntimeError("Bounded leaf organization required")
+            count = native_call('passive.microsoft_trust.CertGetNameStringW', lambda: crypto.CertGetNameStringW(cert, 3, 0, ctypes.cast(oid, pointer), text, len(text)))
+            if diagnostic_condition('passive.microsoft_trust.bounded_leaf_organization_required.01', lambda: (not 1 < count < len(text))):
+                raise PassivePredicateFailure('passive.microsoft_trust.bounded_leaf_organization_required.01', 'Bounded leaf organization required')
             result["microsoft_leaf"] = text.value == "Microsoft Corporation"
             result["leaf_sha256"] = hashlib.sha256(ctypes.string_at(cert.contents.encoded, cert.contents.length)).hexdigest()
+    except Exception as exc:
+        primary = exc if isinstance(exc, PassivePredicateFailure) else PassivePredicateFailure("passive.microsoft_trust.unclassified", exc=exc)
+        raise primary from None
     finally:
         data.action = 2
-        result["state_closed"] = lib.WinVerifyTrust(pointer(-1), ctypes.byref(action), ctypes.byref(data)) == 0
+        try:
+            closed = native_call("passive.trust.close", lambda: lib.WinVerifyTrust(pointer(-1), ctypes.byref(action), ctypes.byref(data)))
+            result["state_closed"] = closed == 0
+            if closed != 0 and primary is not None:
+                primary.cleanup.append("passive.trust.close")
+        except PassivePredicateFailure as exc:
+            if primary is None:
+                raise
+            primary.cleanup.append(exc.code)
     return result
 
 
+@diagnostic_stage("passive.native_context.unclassified")
 def native_context():
     api = ctypes.WinDLL("user32", winmode=0x800)
     kernel = ctypes.WinDLL("kernel32", winmode=0x800)
@@ -231,8 +566,8 @@ def native_context():
     kernel.GetWindowsDirectoryW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32]
     kernel.GetWindowsDirectoryW.restype = ctypes.c_uint32
     windows = ctypes.create_unicode_buffer(1024)
-    if not 0 < kernel.GetWindowsDirectoryW(windows, len(windows)) < len(windows):
-        raise RuntimeError("Actual Windows directory required")
+    if diagnostic_condition('passive.native_context.actual_windows_directory_required.01', lambda: (not 0 < native_call('passive.native_context.GetWindowsDirectoryW', lambda: kernel.GetWindowsDirectoryW(windows, len(windows))) < len(windows))):
+        raise PassivePredicateFailure('passive.native_context.actual_windows_directory_required.01', 'Actual Windows directory required')
     folder = (ctypes.c_ubyte * 16).from_buffer_copy(uuid.UUID("905e63b6-c1bf-494e-b29c-65b732d3d21a").bytes_le)
     pointer = ctypes.c_void_p()
     shell.SHGetKnownFolderPath.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p,
@@ -240,17 +575,24 @@ def native_context():
     shell.SHGetKnownFolderPath.restype = ctypes.c_int32
     ole.CoTaskMemFree.argtypes = [ctypes.c_void_p]
     ole.CoTaskMemFree.restype = None
+    primary = None
     try:
-        if shell.SHGetKnownFolderPath(ctypes.byref(folder), 0, None, ctypes.byref(pointer)) != 0 or not pointer.value:
-            raise RuntimeError("Actual ProgramFiles directory required")
+        if diagnostic_condition('passive.native_context.actual_programfiles_directory_required.01', lambda: (native_call('passive.native_context.SHGetKnownFolderPath', lambda: shell.SHGetKnownFolderPath(ctypes.byref(folder), 0, None, ctypes.byref(pointer))) != 0)):
+            raise PassivePredicateFailure('passive.native_context.actual_programfiles_directory_required.01', 'Actual ProgramFiles directory required')
+        if diagnostic_condition('passive.native_context.actual_programfiles_directory_required.02', lambda: (not pointer.value)):
+            raise PassivePredicateFailure('passive.native_context.actual_programfiles_directory_required.02', 'Actual ProgramFiles directory required')
         program_files = ctypes.wstring_at(pointer)
+    except Exception as exc:
+        primary = exc if isinstance(exc, PassivePredicateFailure) else PassivePredicateFailure("passive.native_context.unclassified", exc=exc)
+        raise primary from None
     finally:
         if pointer.value:
-            ole.CoTaskMemFree(pointer)
-    return {"shell_hwnd": int(api.GetShellWindow() or 0), "console_hwnd": int(kernel.GetConsoleWindow() or 0),
+            cleanup_failure(primary, "passive.native_context.cleanup", lambda: ole.CoTaskMemFree(pointer))
+    return {"shell_hwnd": int(native_call('passive.native_context.GetShellWindow', lambda: api.GetShellWindow()) or 0), "console_hwnd": int(native_call('passive.native_context.GetConsoleWindow', lambda: kernel.GetConsoleWindow()) or 0),
             "windows_directory": windows.value, "program_files": program_files}
 
 
+@diagnostic_stage("passive.native_window.unclassified")
 def native_window(hwnd):
     api = ctypes.WinDLL("user32", use_last_error=True, winmode=0x800)
     api.GetClassNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int32]
@@ -260,11 +602,11 @@ def native_window(hwnd):
     api.GetParent.argtypes = [ctypes.c_void_p]
     api.GetParent.restype = ctypes.c_void_p
     name = ctypes.create_unicode_buffer(256)
-    if not 0 < api.GetClassNameW(hwnd, name, len(name)) < len(name) - 1:
-        raise RuntimeError("Bounded class required")
+    if diagnostic_condition('passive.native_window.bounded_class_required.01', lambda: (not 0 < native_call('passive.native_window.GetClassNameW', lambda: api.GetClassNameW(hwnd, name, len(name))) < len(name) - 1)):
+        raise PassivePredicateFailure('passive.native_window.bounded_class_required.01', 'Bounded class required')
     result = {"class": name.value if name.value in CLASSES else "other",
-              "root_owner_hwnd": int(api.GetAncestor(hwnd, 3) or 0),
-              "parent_hwnd": int(api.GetParent(hwnd) or 0)}
+              "root_owner_hwnd": int(native_call('passive.native_window.GetAncestor', lambda: api.GetAncestor(hwnd, 3)) or 0),
+              "parent_hwnd": int(native_call('passive.native_window.GetParent', lambda: api.GetParent(hwnd)) or 0)}
     try:
         measured_geometry = geometry(hwnd)
     except (OSError, RuntimeError) as exc:
@@ -279,70 +621,125 @@ def native_window(hwnd):
     return result
 
 
+@diagnostic_stage("passive.validate_evidence.unclassified")
 def validate_evidence(evidence, windows, processes):
     """Exact scalar schema; provider strings/captions/raw errors cannot escape."""
     def integer(value, low=0, high=2**64):
         return type(value) is int and low <= value < high
 
     def error(value):
-        return (isinstance(value, dict) and set(value) == {"kind", "hresult"}
+        return (isinstance(value, dict) and {"kind", "hresult"} <= set(value) <= {"kind", "hresult", "predicate", "cleanup"}
                 and value["kind"] == "NativeFailure" and isinstance(value["hresult"], str)
-                and re.fullmatch(r"0x[0-9a-f]{8}", value["hresult"]))
+                and re.fullmatch(r"0x[0-9a-f]{8}", value["hresult"])
+                and ("predicate" not in value or isinstance(value["predicate"], str) and value["predicate"] in PREDICATES)
+                and ("cleanup" not in value or isinstance(value["cleanup"], list) and 0 < len(value["cleanup"]) <= 16
+                     and all(isinstance(code, str) and code in PREDICATES for code in value["cleanup"])))
 
-    if not isinstance(evidence, dict) or set(evidence) != {"context", "windows", "signers"}:
-        raise RuntimeError("Exact passive observation required")
+    if diagnostic_condition('passive.validate.schema.01', lambda: (not isinstance(evidence, dict))):
+        raise PassivePredicateFailure('passive.validate.schema.01', 'Exact passive observation required')
+    if diagnostic_condition('passive.validate.schema.02', lambda: (set(evidence) != {"context", "windows", "signers"})):
+        raise PassivePredicateFailure('passive.validate.schema.02', 'Exact passive observation required')
     context = evidence["context"]
-    if (not isinstance(context, dict) or set(context) != {"shell_hwnd", "console_hwnd", "windows_directory", "program_files"}
-            or any(not integer(context[k]) for k in ("shell_hwnd", "console_hwnd"))
-            or any(not isinstance(context[k], str) or not 0 < len(context[k]) <= 1024
+    if diagnostic_condition('passive.validate.context.01', lambda: (not isinstance(context, dict))):
+        raise PassivePredicateFailure('passive.validate.context.01', 'Actual passive context required')
+    if diagnostic_condition('passive.validate.context.02', lambda: (set(context) != {"shell_hwnd", "console_hwnd", "windows_directory", "program_files"})):
+        raise PassivePredicateFailure('passive.validate.context.02', 'Actual passive context required')
+    if diagnostic_condition('passive.validate.context.03', lambda: (any(not integer(context[k]) for k in ("shell_hwnd", "console_hwnd")))):
+        raise PassivePredicateFailure('passive.validate.context.03', 'Actual passive context required')
+    if diagnostic_condition('passive.validate.context.04', lambda: (any(not isinstance(context[k], str) or not 0 < len(context[k]) <= 1024
                    or not PureWindowsPath(context[k]).is_absolute() or any(ord(c) < 32 for c in context[k])
-                   for k in ("windows_directory", "program_files"))):
-        raise RuntimeError("Actual passive context required")
+                   for k in ("windows_directory", "program_files")))):
+        raise PassivePredicateFailure('passive.validate.context.04', 'Actual passive context required')
     rows, signers = evidence["windows"], evidence["signers"]
-    if (not isinstance(rows, dict) or set(rows) != {key for key, w in windows.items() if w["visible"]}
-            or not isinstance(signers, dict) or len(signers) > 32 or set(signers) - set(processes)):
-        raise RuntimeError("Exact passive HWND coverage required")
+    if diagnostic_condition('passive.validate.coverage.01', lambda: (not isinstance(rows, dict))):
+        raise PassivePredicateFailure('passive.validate.coverage.01', 'Exact passive HWND coverage required')
+    if diagnostic_condition('passive.validate.coverage.02', lambda: (set(rows) != {key for key, w in windows.items() if w["visible"]})):
+        raise PassivePredicateFailure('passive.validate.coverage.02', 'Exact passive HWND coverage required')
+    if diagnostic_condition('passive.validate.coverage.03', lambda: (not isinstance(signers, dict))):
+        raise PassivePredicateFailure('passive.validate.coverage.03', 'Exact passive HWND coverage required')
+    if diagnostic_condition('passive.validate.coverage.04', lambda: (len(signers) > 32)):
+        raise PassivePredicateFailure('passive.validate.coverage.04', 'Exact passive HWND coverage required')
+    if diagnostic_condition('passive.validate.coverage.05', lambda: (set(signers) - set(processes))):
+        raise PassivePredicateFailure('passive.validate.coverage.05', 'Exact passive HWND coverage required')
     for m in rows.values():
         base = {"class", "parent_hwnd", "root_owner_hwnd"}
-        if (not isinstance(m, dict) or not base <= set(m) or m["class"] not in CLASSES | {"other"}
-                or any(not integer(m[k]) for k in ("parent_hwnd", "root_owner_hwnd"))):
-            raise RuntimeError("Bounded passive identity required")
+        if diagnostic_condition('passive.validate.identity.01', lambda m=m: (not isinstance(m, dict))):
+            raise PassivePredicateFailure('passive.validate.identity.01', 'Bounded passive identity required')
+        if diagnostic_condition('passive.validate.identity.02', lambda base=base, m=m: (not base <= set(m))):
+            raise PassivePredicateFailure('passive.validate.identity.02', 'Bounded passive identity required')
+        if diagnostic_condition('passive.validate.identity.03', lambda m=m: (not isinstance(m["class"], str) or m["class"] not in CLASSES | {"other"})):
+            raise PassivePredicateFailure('passive.validate.identity.03', 'Bounded passive identity required')
+        if diagnostic_condition('passive.validate.identity.04', lambda m=m: (any(not integer(m[k]) for k in ("parent_hwnd", "root_owner_hwnd")))):
+            raise PassivePredicateFailure('passive.validate.identity.04', 'Bounded passive identity required')
         if "error" in m:
-            if set(m) != base | {"error"} or not error(m["error"]):
-                raise RuntimeError("Fixed passive error required")
+            if diagnostic_condition('passive.validate.error.01', lambda base=base, m=m: (set(m) != base | {"error"})):
+                raise PassivePredicateFailure('passive.validate.error.01', 'Fixed passive error required')
+            if diagnostic_condition('passive.validate.error.02', lambda m=m: (not error(m["error"]))):
+                raise PassivePredicateFailure('passive.validate.error.02', 'Fixed passive error required')
             continue
-        if (set(m) != base | {"rect", "cloaked", "dpi_awareness", "screen_intersects", "foreground", "uia", "geometry_errors"}
-                or m["rect"] is not None and (not isinstance(m["rect"], list) or len(m["rect"]) != 4
+        if diagnostic_condition('passive.validate.geometry.01', lambda base=base, m=m: (set(m) != base | {"rect", "cloaked", "dpi_awareness", "screen_intersects", "foreground", "uia", "geometry_errors"})):
+            raise PassivePredicateFailure('passive.validate.geometry.01', 'Typed native passive geometry required')
+        if diagnostic_condition('passive.validate.geometry.02', lambda m=m: (m["rect"] is not None and (not isinstance(m["rect"], list) or len(m["rect"]) != 4
                     or any(not integer(x, -(2**31), 2**31) for x in m["rect"])
-                    or m["rect"][2] < m["rect"][0] or m["rect"][3] < m["rect"][1])
-                or m["cloaked"] is not None and not integer(m["cloaked"], 0, 8)
-                or m["dpi_awareness"] is not None and not integer(m["dpi_awareness"], 0, 3)
-                or m["screen_intersects"] is not None and type(m["screen_intersects"]) is not bool
-                or type(m["foreground"]) is not bool or not isinstance(m["geometry_errors"], dict)
-                or set(m["geometry_errors"]) != {k for k in ("rect", "cloaked", "dpi_awareness", "screen_intersects") if m[k] is None}
-                or any(not error(e) for e in m["geometry_errors"].values())):
-            raise RuntimeError("Typed native passive geometry required")
+                    or m["rect"][2] < m["rect"][0] or m["rect"][3] < m["rect"][1]))):
+            raise PassivePredicateFailure('passive.validate.geometry.02', 'Typed native passive geometry required')
+        if diagnostic_condition('passive.validate.geometry.03', lambda m=m: (m["cloaked"] is not None and not integer(m["cloaked"], 0, 8))):
+            raise PassivePredicateFailure('passive.validate.geometry.03', 'Typed native passive geometry required')
+        if diagnostic_condition('passive.validate.geometry.04', lambda m=m: (m["dpi_awareness"] is not None and not integer(m["dpi_awareness"], 0, 3))):
+            raise PassivePredicateFailure('passive.validate.geometry.04', 'Typed native passive geometry required')
+        if diagnostic_condition('passive.validate.geometry.05', lambda m=m: (m["screen_intersects"] is not None and type(m["screen_intersects"]) is not bool)):
+            raise PassivePredicateFailure('passive.validate.geometry.05', 'Typed native passive geometry required')
+        if diagnostic_condition('passive.validate.geometry.06', lambda m=m: (type(m["foreground"]) is not bool)):
+            raise PassivePredicateFailure('passive.validate.geometry.06', 'Typed native passive geometry required')
+        if diagnostic_condition('passive.validate.geometry.07', lambda m=m: (not isinstance(m["geometry_errors"], dict))):
+            raise PassivePredicateFailure('passive.validate.geometry.07', 'Typed native passive geometry required')
+        if diagnostic_condition('passive.validate.geometry.08', lambda m=m: (set(m["geometry_errors"]) != {k for k in ("rect", "cloaked", "dpi_awareness", "screen_intersects") if m[k] is None})):
+            raise PassivePredicateFailure('passive.validate.geometry.08', 'Typed native passive geometry required')
+        if diagnostic_condition('passive.validate.geometry.09', lambda m=m: (any(not error(e) for e in m["geometry_errors"].values()))):
+            raise PassivePredicateFailure('passive.validate.geometry.09', 'Typed native passive geometry required')
         uia = m["uia"]
-        if (not isinstance(uia, dict) or not {"root_only", "property_errors", *PROPERTIES} <= set(uia)
-                or set(uia) - {"root_only", "property_errors", "error", *PROPERTIES}
-                or uia["root_only"] is not True or not isinstance(uia["property_errors"], dict)
-                or set(uia["property_errors"]) - set(PROPERTIES)
-                or any(not error(e) for e in uia["property_errors"].values())
-                or "error" in uia and not error(uia["error"])
-                or any(uia[k] is not None and type(uia[k]) is not kind for k, (_, kind) in PROPERTIES.items())
-                or any(uia[k] is not None for k in uia["property_errors"])):
-            raise RuntimeError("Fixed root passive UIA required")
+        if diagnostic_condition('passive.validate.uia.01', lambda uia=uia: (not isinstance(uia, dict))):
+            raise PassivePredicateFailure('passive.validate.uia.01', 'Fixed root passive UIA required')
+        if diagnostic_condition('passive.validate.uia.02', lambda uia=uia: (not {"root_only", "property_errors", *PROPERTIES} <= set(uia))):
+            raise PassivePredicateFailure('passive.validate.uia.02', 'Fixed root passive UIA required')
+        if diagnostic_condition('passive.validate.uia.03', lambda uia=uia: (set(uia) - {"root_only", "property_errors", "error", *PROPERTIES})):
+            raise PassivePredicateFailure('passive.validate.uia.03', 'Fixed root passive UIA required')
+        if diagnostic_condition('passive.validate.uia.04', lambda uia=uia: (uia["root_only"] is not True)):
+            raise PassivePredicateFailure('passive.validate.uia.04', 'Fixed root passive UIA required')
+        if diagnostic_condition('passive.validate.uia.05', lambda uia=uia: (not isinstance(uia["property_errors"], dict))):
+            raise PassivePredicateFailure('passive.validate.uia.05', 'Fixed root passive UIA required')
+        if diagnostic_condition('passive.validate.uia.06', lambda uia=uia: (set(uia["property_errors"]) - set(PROPERTIES))):
+            raise PassivePredicateFailure('passive.validate.uia.06', 'Fixed root passive UIA required')
+        if diagnostic_condition('passive.validate.uia.07', lambda uia=uia: (any(not error(e) for e in uia["property_errors"].values()))):
+            raise PassivePredicateFailure('passive.validate.uia.07', 'Fixed root passive UIA required')
+        if diagnostic_condition('passive.validate.uia.08', lambda uia=uia: ("error" in uia and not error(uia["error"]))):
+            raise PassivePredicateFailure('passive.validate.uia.08', 'Fixed root passive UIA required')
+        if diagnostic_condition('passive.validate.uia.09', lambda uia=uia: (any(uia[k] is not None and type(uia[k]) is not kind for k, (_, kind) in PROPERTIES.items()))):
+            raise PassivePredicateFailure('passive.validate.uia.09', 'Fixed root passive UIA required')
+        if diagnostic_condition('passive.validate.uia.10', lambda uia=uia: (any(uia[k] is not None for k in uia["property_errors"]))):
+            raise PassivePredicateFailure('passive.validate.uia.10', 'Fixed root passive UIA required')
     for value in signers.values():
+        if not isinstance(value, dict):
+            raise PassivePredicateFailure("passive.signer.mapping", "Fixed native signer error required")
         if "error" in value:
-            if set(value) != {"error"} or not error(value["error"]):
-                raise RuntimeError("Fixed native signer error required")
-        elif (set(value) != {"trusted", "microsoft_leaf", "leaf_sha256", "state_closed", "policy", "status"}
-              or any(type(value[k]) is not bool for k in ("trusted", "microsoft_leaf", "state_closed"))
-              or value["policy"] != "cache-only-no-revocation" or not isinstance(value["status"], str)
-              or not re.fullmatch(r"0x[0-9a-f]{8}", value["status"])
-              or value["leaf_sha256"] is not None and (not isinstance(value["leaf_sha256"], str)
-                                                       or not re.fullmatch(r"[0-9a-f]{64}", value["leaf_sha256"]))):
-            raise RuntimeError("Fixed native signer witness required")
+            if diagnostic_condition('passive.validate.signer_error.01', lambda value=value: (set(value) != {"error"})):
+                raise PassivePredicateFailure('passive.validate.signer_error.01', 'Fixed native signer error required')
+            if diagnostic_condition('passive.validate.signer_error.02', lambda value=value: (not error(value["error"]))):
+                raise PassivePredicateFailure('passive.validate.signer_error.02', 'Fixed native signer error required')
+            continue
+        if diagnostic_condition('passive.validate.signer.01', lambda value=value: (set(value) != {"trusted", "microsoft_leaf", "leaf_sha256", "state_closed", "policy", "status"})):
+            raise PassivePredicateFailure('passive.validate.signer.01', 'Fixed native signer witness required')
+        if diagnostic_condition('passive.validate.signer.02', lambda value=value: (any(type(value[k]) is not bool for k in ("trusted", "microsoft_leaf", "state_closed")))):
+            raise PassivePredicateFailure('passive.validate.signer.02', 'Fixed native signer witness required')
+        if diagnostic_condition('passive.validate.signer.03', lambda value=value: (value["policy"] != "cache-only-no-revocation")):
+            raise PassivePredicateFailure('passive.validate.signer.03', 'Fixed native signer witness required')
+        if diagnostic_condition('passive.validate.signer.04', lambda value=value: (not isinstance(value["status"], str))):
+            raise PassivePredicateFailure('passive.validate.signer.04', 'Fixed native signer witness required')
+        if diagnostic_condition('passive.validate.signer.05', lambda value=value: (not re.fullmatch(r"0x[0-9a-f]{8}", value["status"]))):
+            raise PassivePredicateFailure('passive.validate.signer.05', 'Fixed native signer witness required')
+        if diagnostic_condition('passive.validate.signer.06', lambda value=value: (value["leaf_sha256"] is not None and (not isinstance(value["leaf_sha256"], str)
+                                                       or not re.fullmatch(r"[0-9a-f]{64}", value["leaf_sha256"])))):
+            raise PassivePredicateFailure('passive.validate.signer.06', 'Fixed native signer witness required')
 
 
 def nonpresent(metadata):
@@ -359,7 +756,16 @@ def no_dialog(uia):
                  and uia.get("is_modal") is False))
 
 
-def background_role(current, baseline, window):
+def role_condition(code, action, diagnostics, *, reject):
+    value = native_call(code, action)
+    if diagnostics is not None and bool(value) is reject:
+        diagnostics.setdefault("predicates", []).append(code)
+        diagnostics.setdefault("first_by_contract", {}).setdefault(code.rsplit(".", 1)[0], code)
+        diagnostics["predicate"] = code
+    return value
+
+
+def background_role(current, baseline, window, diagnostics=None):
     """Recognize this exact preexisting HWND, never all windows of its process."""
     evidence = current.get("passive", {})
     old = baseline.get("passive", {})
@@ -367,23 +773,28 @@ def background_role(current, baseline, window):
     metadata, before = evidence.get("windows", {}).get(key), old.get("windows", {}).get(key)
     process, previous = current["processes"].get(pid), baseline["processes"].get(pid)
     context = evidence.get("context", {})
-    if (not metadata or not before or "error" in metadata or "error" in before
-            or window != baseline["windows"].get(key) or process != previous
-            or not process or process["session_id"] != current["session_id"]
-            or context != old.get("context") or not current["active"]
-            or current["desktop"] != "WinSta0/Default"):
+    if (role_condition('passive.role.contract01.p01', lambda: (not metadata), diagnostics, reject=True)
+            or role_condition('passive.role.contract01.p02', lambda: (not before), diagnostics, reject=True)
+            or role_condition('passive.role.contract01.p03', lambda: ("error" in metadata), diagnostics, reject=True)
+            or role_condition('passive.role.contract01.p04', lambda: ("error" in before), diagnostics, reject=True)
+            or role_condition('passive.role.contract01.p05', lambda: (window != baseline["windows"].get(key)), diagnostics, reject=True)
+            or role_condition('passive.role.contract01.p06', lambda: (process != previous), diagnostics, reject=True)
+            or role_condition('passive.role.contract01.p07', lambda: (not process), diagnostics, reject=True)
+            or role_condition('passive.role.contract01.p08', lambda: (process["session_id"] != current["session_id"]), diagnostics, reject=True)
+            or role_condition('passive.role.contract01.p09', lambda: (context != old.get("context")), diagnostics, reject=True)
+            or role_condition('passive.role.contract01.p10', lambda: (not current["active"]), diagnostics, reject=True)
+            or role_condition('passive.role.contract01.p11', lambda: (current["desktop"] != "WinSta0/Default"), diagnostics, reject=True)):
         return None
     identity = ("class", "root_owner_hwnd", "parent_hwnd", "rect", "cloaked", "dpi_awareness", "screen_intersects")
-    if any(metadata.get(k) != before.get(k) for k in identity):
+    if (role_condition('passive.role.contract02.p01', lambda: (any(metadata.get(k) != before.get(k) for k in identity)), diagnostics, reject=True)):
         return None
     trust = evidence.get("signers", {}).get(pid, {})
-    if (trust != old.get("signers", {}).get(pid) or any(trust.get(k) is not True for k in
-            ("trusted", "microsoft_leaf", "state_closed")) or trust.get("status") != "0x00000000"
-            or not isinstance(trust.get("leaf_sha256"), str)
-            or re.fullmatch(r"[0-9a-f]{64}", trust["leaf_sha256"]) is None):
+    if (role_condition('passive.role.contract03.p01', lambda: (trust != old.get("signers", {}).get(pid)), diagnostics, reject=True)
+            or role_condition('passive.role.contract03.p02', lambda: (any(trust.get(k) is not True for k in
+            ("trusted", "microsoft_leaf", "state_closed"))), diagnostics, reject=True) or role_condition('passive.role.contract03.p03', lambda: (trust.get("status") != "0x00000000"), diagnostics, reject=True) or role_condition('passive.role.contract03.p04', lambda: (not isinstance(trust.get("leaf_sha256"), str)), diagnostics, reject=True) or role_condition('passive.role.contract03.p05', lambda: (re.fullmatch(r"[0-9a-f]{64}", trust["leaf_sha256"]) is None), diagnostics, reject=True)):
         return None
     name, uia = metadata["class"], metadata["uia"]
-    if hashlib.sha256(name.encode()).hexdigest() != window["class_sha256"]:
+    if (role_condition('passive.role.contract04.p01', lambda: (hashlib.sha256(name.encode()).hexdigest() != window["class_sha256"]), diagnostics, reject=True)):
         return None
     path = PureWindowsPath(process["path"])
     explorer = path == PureWindowsPath(context["windows_directory"]) / "Explorer.EXE"
@@ -391,37 +802,64 @@ def background_role(current, baseline, window):
     same_shell_owner = (shell and shell["pid"] == window["pid"]
                         and evidence["windows"].get(str(shell["hwnd"]), {}).get("class") == "Progman")
     root_binding = (uia.get("native_hwnd") == window["hwnd"] and uia.get("pid") == window["pid"])
-    if (explorer and same_shell_owner and root_binding and no_dialog(uia)
-            and uia.get("control_type_id") == 50033):
-        if name == "Progman" and window["hwnd"] == context["shell_hwnd"]:
+    if (role_condition('passive.role.contract05.p01', lambda: (explorer), diagnostics, reject=False)
+            and role_condition('passive.role.contract05.p02', lambda: (same_shell_owner), diagnostics, reject=False)
+            and role_condition('passive.role.contract05.p03', lambda: (root_binding), diagnostics, reject=False)
+            and role_condition('passive.role.contract05.p04', lambda: (no_dialog(uia)), diagnostics, reject=False)
+            and role_condition('passive.role.contract05.p05', lambda: (uia.get("control_type_id") == 50033), diagnostics, reject=False)):
+        if (role_condition('passive.role.contract08.p01', lambda: (name == "Progman"), diagnostics, reject=False)
+                and role_condition('passive.role.contract08.p02', lambda: (window["hwnd"] == context["shell_hwnd"]), diagnostics, reject=False)):
             return "desktop"
-        if name == "Shell_TrayWnd" and sum(w.get("class") == name for w in evidence["windows"].values()) == 1:
+        if (role_condition('passive.role.contract09.p01', lambda: (name == "Shell_TrayWnd"), diagnostics, reject=False)
+                and role_condition('passive.role.contract09.p02', lambda: (sum(w.get("class") == name for w in evidence["windows"].values()) == 1), diagnostics, reject=False)):
             return "taskbar"
-        if (name in {"DummyDWMListenerWindow", "EdgeUiInputTopWndClass"} and nonpresent(metadata)
-                and metadata["foreground"] is False and uia.get("keyboard_focus") is False
-                and uia.get("control_type_id") == 50033
-                and (name != "DummyDWMListenerWindow" or uia.get("offscreen") is True)):
+        if (role_condition('passive.role.contract10.p01', lambda: (name in {"DummyDWMListenerWindow", "EdgeUiInputTopWndClass"}), diagnostics, reject=False)
+                and role_condition('passive.role.contract10.p02', lambda: (nonpresent(metadata)), diagnostics, reject=False)
+                and role_condition('passive.role.contract10.p03', lambda: (metadata["foreground"] is False), diagnostics, reject=False)
+                and role_condition('passive.role.contract10.p04', lambda: (uia.get("keyboard_focus") is False), diagnostics, reject=False)
+                and role_condition('passive.role.contract10.p05', lambda: (uia.get("control_type_id") == 50033), diagnostics, reject=False)
+                and role_condition('passive.role.contract10.p06', lambda: (name != "DummyDWMListenerWindow" or uia.get("offscreen") is True), diagnostics, reject=False)):
             return "passive-explorer-helper"
     package = path.parent.name
     expected_root = PureWindowsPath(context["program_files"]) / "WindowsApps"
     package_ok = (path.parent.parent == expected_root and re.fullmatch(
         r"Microsoft\.WindowsTerminal_\d+\.\d+\.\d+\.\d+_x64__8wekyb3d8bbwe", package, re.IGNORECASE) is not None)
-    if (package_ok and path.name.casefold() == "windowsterminal.exe"
-            and name == "CASCADIA_HOSTING_WINDOW_CLASS" and root_binding and no_dialog(uia)
-            and uia.get("control_type_id") == 50032 and window["owner_hwnd"] == 0
-            and metadata["root_owner_hwnd"] == window["hwnd"]):
+    if (role_condition('passive.role.contract06.p01', lambda: (package_ok), diagnostics, reject=False)
+            and role_condition('passive.role.contract06.p02', lambda: (path.name.casefold() == "windowsterminal.exe"), diagnostics, reject=False)
+            and role_condition('passive.role.contract06.p03', lambda: (name == "CASCADIA_HOSTING_WINDOW_CLASS"), diagnostics, reject=False)
+            and role_condition('passive.role.contract06.p04', lambda: (root_binding), diagnostics, reject=False)
+            and role_condition('passive.role.contract06.p05', lambda: (no_dialog(uia)), diagnostics, reject=False)
+            and role_condition('passive.role.contract06.p06', lambda: (uia.get("control_type_id") == 50032), diagnostics, reject=False)
+            and role_condition('passive.role.contract06.p07', lambda: (window["owner_hwnd"] == 0), diagnostics, reject=False)
+            and role_condition('passive.role.contract06.p08', lambda: (metadata["root_owner_hwnd"] == window["hwnd"]), diagnostics, reject=False)):
         return "preexisting-runner-terminal"
-    if (package_ok and path.name.casefold() == "openconsole.exe" and name == "PseudoConsoleWindow"
-            and window["hwnd"] == context["console_hwnd"] and nonpresent(metadata)):
+    if (role_condition('passive.role.contract07.p01', lambda: (package_ok), diagnostics, reject=False)
+            and role_condition('passive.role.contract07.p02', lambda: (path.name.casefold() == "openconsole.exe"), diagnostics, reject=False)
+            and role_condition('passive.role.contract07.p03', lambda: (name == "PseudoConsoleWindow"), diagnostics, reject=False)
+            and role_condition('passive.role.contract07.p04', lambda: (window["hwnd"] == context["console_hwnd"]), diagnostics, reject=False)
+            and role_condition('passive.role.contract07.p05', lambda: (nonpresent(metadata)), diagnostics, reject=False)):
         root = current["windows"].get(str(metadata["root_owner_hwnd"]))
-        if root and root["hwnd"] != window["hwnd"] and window["owner_hwnd"] == root["hwnd"]:
+        if (role_condition('passive.role.contract11.p01', lambda: (root), diagnostics, reject=False)
+                and role_condition('passive.role.contract11.p02', lambda: (root["hwnd"] != window["hwnd"]), diagnostics, reject=False)
+                and role_condition('passive.role.contract11.p03', lambda: (window["owner_hwnd"] == root["hwnd"]), diagnostics, reject=False)):
             parent = current["processes"].get(str(root["pid"]))
-            if (parent and PureWindowsPath(parent["path"]).parent == path.parent
-                    and background_role(current, baseline, root) == "preexisting-runner-terminal"
-                    and metadata["foreground"] is False
-                    and all(uia.get(k) is not True for k in ("is_dialog", "is_modal", "keyboard_focus"))
-                    and all(uia.get(k) is None or uia[k] == expected for k, expected in
-                            (("native_hwnd", window["hwnd"]), ("pid", window["pid"])))
-                    and ("error" in uia or uia.get("native_hwnd") is None or root_binding and no_dialog(uia))):
+            if (role_condition('passive.role.contract12.p01', lambda: (parent), diagnostics, reject=False)
+                    and role_condition('passive.role.contract12.p02', lambda: (PureWindowsPath(parent["path"]).parent == path.parent), diagnostics, reject=False)
+                    and role_condition('passive.role.contract12.p03', lambda: (background_role(current, baseline, root) == "preexisting-runner-terminal"), diagnostics, reject=False)
+                    and role_condition('passive.role.contract12.p04', lambda: (metadata["foreground"] is False), diagnostics, reject=False)
+                    and role_condition('passive.role.contract12.p05', lambda: (all(uia.get(k) is not True for k in ("is_dialog", "is_modal", "keyboard_focus"))), diagnostics, reject=False)
+                    and role_condition('passive.role.contract12.p06', lambda: (all(uia.get(k) is None or uia[k] == expected for k, expected in
+                            (("native_hwnd", window["hwnd"]), ("pid", window["pid"])))), diagnostics, reject=False) and role_condition('passive.role.contract12.p07', lambda: ("error" in uia or uia.get("native_hwnd") is None or root_binding and no_dialog(uia)), diagnostics, reject=False)):
                 return "verified-message-only-pseudoconsole"
+    if diagnostics is not None:
+        relevant = (("contract05", "contract08") if name == "Progman" else
+                    ("contract05", "contract09") if name == "Shell_TrayWnd" else
+                    ("contract05", "contract10") if name in {"DummyDWMListenerWindow", "EdgeUiInputTopWndClass"} else
+                    ("contract06",) if name == "CASCADIA_HOSTING_WINDOW_CLASS" else
+                    ("contract07", "contract11", "contract12") if name == "PseudoConsoleWindow" else ())
+        first = diagnostics.get("first_by_contract", {})
+        for contract in relevant:
+            if "passive.role." + contract in first:
+                diagnostics["predicate"] = first["passive.role." + contract]
+                break
     return None
