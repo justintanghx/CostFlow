@@ -1,4 +1,4 @@
-name: Disabled read-only Windows baseline inventory
+name: One read-only Windows baseline inventory
 on:
   push:
     branches: [cloud/windows-baseline-inventory-activation-20261003]
@@ -7,7 +7,7 @@ permissions:
 jobs:
   inventory:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -22,8 +22,8 @@ jobs:
     env:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
-      FROZEN_SOURCE_SHA: ''
-      FROZEN_SOURCE_TREE: ''
+      FROZEN_SOURCE_SHA: 'ab4eb34dac2c94a4f06e3e87e48f62292cc2e341'
+      FROZEN_SOURCE_TREE: '5b0e079316e5051164c35e7ed41b817fc123bef2'
     steps:
       - name: Require exact reviewed inventory source
         shell: pwsh
