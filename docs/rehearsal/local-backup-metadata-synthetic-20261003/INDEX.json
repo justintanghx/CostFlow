@@ -1,0 +1,18 @@
+{
+  "schema": "costflow.local_backup_metadata_synthetic_archive.v1",
+  "files": [
+    {
+      "path": "focused-tests.xml",
+      "bytes": 28723,
+      "sha256": "46091a63a76a5cbf57c2501195cdd09c25fde06c705428fadb9cfd21f0ad84ef"
+    },
+    {
+      "path": "qualification.json",
+      "bytes": 1854,
+      "sha256": "0124bfedd4e732de51135621440bd5cc9a77add54f4061ec25c3879915c4e765"
+    }
+  ],
+  "only_synthetic_test_evidence": true,
+  "full_config_dumps_credentials_or_business_data_archived": false,
+  "server_or_remote_qualified": false
+}
