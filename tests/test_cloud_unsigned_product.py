@@ -15,7 +15,7 @@ from scripts import release_signing_preflight as signing
 def test_prepared_workflow_remains_disabled_and_one_bounded_job():
     workflow = yaml.safe_load((product.ROOT / '.github/workflows/cloud-unsigned-product.yml').read_text())
     assert workflow['on'] == {'push': {'branches': [product.REF.removeprefix('refs/heads/')]}}
-    assert workflow['permissions'] == {'contents': 'read'}
+    assert workflow['permissions'] == {'contents': 'read', 'actions': 'read'}
     assert set(workflow['jobs']) == {'unsigned_product'}
     job = workflow['jobs']['unsigned_product']
     assert job['if'].startswith('false &&')
@@ -39,6 +39,7 @@ def allocation(tmp_path, monkeypatch):
               'zero_spend_approved': False, 'billing_evidence_sha256': ''}
     monkeypatch.setattr(product, 'packet', lambda: copy.deepcopy(packet))
     monkeypatch.setattr(product.sys, 'platform', 'win32')
+    monkeypatch.setattr(product, 'verify_run_once', lambda context: None)
     event = tmp_path / 'event.json'
     event.write_text(json.dumps({'created': True, 'deleted': False, 'forced': False,
                                 'before': '0'*40, 'after': 'c'*40, 'ref': product.REF}))
@@ -142,3 +143,32 @@ def test_rc_policy_only_extends_preparation_version():
         policy['source']['release_version'] = version
         with pytest.raises(signing.PreparationError):
             signing.check_policy(policy)
+
+
+@pytest.mark.parametrize('change', ['none', 'duplicate', 'retry', 'head', 'actor', 'token', 'api'])
+def test_run_history_blocks_ref_recreation_before_dependencies(monkeypatch, change):
+    context = {'GITHUB_TOKEN': 'SYNTHETIC_ONLY', 'GITHUB_RUN_ID': '123', 'GITHUB_SHA': 'c'*40}
+    run = {'id': 123, 'run_attempt': 1, 'event': 'push', 'head_sha': 'c'*40,
+           'head_branch': product.REF.removeprefix('refs/heads/'),
+           'path': '.github/workflows/cloud-unsigned-product.yml',
+           'actor': {'login': 'justintanghx'}, 'triggering_actor': {'login': 'justintanghx'}}
+    runs = {'total_count': 1, 'workflow_runs': [run]}
+    if change == 'duplicate':
+        runs['total_count'] = 2
+    elif change in {'retry', 'head', 'actor'}:
+        run[{'retry': 'run_attempt', 'head': 'head_sha', 'actor': 'actor'}[change]] = {
+            'retry': 2, 'head': 'd'*40, 'actor': {'login': 'someone'}}[change]
+    elif change == 'token':
+        context.pop('GITHUB_TOKEN')
+    def response(transport, url, headers, deadline):
+        assert url.endswith('branch=cloud%2Funsigned-product-activation-v1&per_page=2')
+        if change == 'api':
+            raise RuntimeError('SYNTHETIC_TOKEN_MUST_NOT_LEAK')
+        return runs
+    monkeypatch.setattr(product.acquisition, '_json_response', response)
+    if change == 'none':
+        product.verify_run_once(context)
+    else:
+        with pytest.raises(product.ProductError) as error:
+            product.verify_run_once(context)
+        assert 'SYNTHETIC' not in str(error.value)

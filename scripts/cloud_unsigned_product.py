@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -16,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from costflow.services.package_content import package_content_digest  # noqa: E402
 from scripts import cloud_dev  # noqa: E402
+from scripts import cloud_release_assets as acquisition  # noqa: E402
 from scripts import cloud_velopack_fixture as mechanics  # noqa: E402
 from scripts import release_226_feed as feed  # noqa: E402
 from scripts import release_signing_preflight as signing  # noqa: E402
@@ -38,6 +40,15 @@ FALSE_FLAGS = {"release_qualified": False, "signed_qualified": False,
                "signing_allowed": False, "signing_intake_eligible": False,
                "production_changed": False}
 
+class ProductError(RuntimeError):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def failure_code(error: Exception) -> str:
+    return error.code if isinstance(error, ProductError) else mechanics.failure_code(error)
+
 
 def packet() -> dict:
     """Measure public preparation pins from a clean committed checkout."""
@@ -48,7 +59,7 @@ def packet() -> dict:
     cloud_dev.check_locks()
     from costflow import __version__
     if __version__ != VERSION:
-        raise RuntimeError("Nonproduction candidate version differs")
+        raise ProductError("UNSIGNED_PRODUCT_NONPRODUCTION_CANDIDATE_VERSION_DIFFERS")
     return {"schema": "costflow.unsigned_product_approval.v1", "enabled": False,
             "repository": signing.REPOSITORY, "owner": "justintanghx", "ref": REF,
             "source": {"commit": commit, "tree": tree}, "version": VERSION,
@@ -61,41 +72,68 @@ def verify_packet(value: dict, context: dict) -> None:
     expected.update(enabled=True, zero_spend_approved=True,
                     billing_evidence_sha256=value.get("billing_evidence_sha256"))
     if not signing._same(value, expected) or not signing._hex(value["billing_evidence_sha256"]):
-        raise RuntimeError("Exact separately approved product allocation required")
+        raise ProductError("UNSIGNED_PRODUCT_EXACT_SEPARATELY_APPROVED_PRODUCT_ALLOCATION_REQUIRED")
     fixed = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": signing.REPOSITORY,
              "GITHUB_EVENT_NAME": "push", "GITHUB_REF": REF, "GITHUB_ACTOR": "justintanghx",
              "GITHUB_TRIGGERING_ACTOR": "justintanghx", "GITHUB_RUN_ATTEMPT": "1",
              "RUNNER_OS": "Windows", "RUNNER_ENVIRONMENT": "github-hosted"}
     if any(context.get(key) != item for key, item in fixed.items()):
-        raise RuntimeError("Single owner-created hosted Windows attempt required")
+        raise ProductError("UNSIGNED_PRODUCT_SINGLE_OWNER_CREATED_HOSTED_WINDOWS_ATTEMPT_REQUIRED")
     if sys.platform != "win32" or not signing._hex(context.get("GITHUB_SHA"), 40):
-        raise RuntimeError("Native immutable workflow required")
+        raise ProductError("UNSIGNED_PRODUCT_NATIVE_IMMUTABLE_WORKFLOW_REQUIRED")
     event = signing._json(Path(context["GITHUB_EVENT_PATH"]),
                           signing._sha256(Path(context["GITHUB_EVENT_PATH"])))
     if (event.get("created") is not True or event.get("deleted") is not False
             or event.get("forced") is not False or event.get("before") != "0" * 40
             or event.get("after") != context["GITHUB_SHA"]
             or event.get("ref") != REF):
-        raise RuntimeError("Fresh activation ref only; recreation and retries forbidden")
+        raise ProductError("UNSIGNED_PRODUCT_FRESH_ACTIVATION_REF_ONLY__RECREATION_AND_RETRIES_FORBIDDEN")
+    verify_run_once(context)
+
+
+def verify_run_once(context: dict) -> None:
+    """Reject consumed/recreated refs via bounded same-repository API readback."""
+    token = context.get("GITHUB_TOKEN")
+    if not isinstance(token, str) or not token or len(token) > 4096 or not token.isascii():
+        raise ProductError("UNSIGNED_PRODUCT_EPHEMERAL_READ_TOKEN_REQUIRED")
+    try:
+        runs = acquisition._json_response(acquisition.HttpTransport(),
+            "https://api.github.com/repos/justintanghx/CostFlow/actions/runs?"
+            "branch=cloud%2Funsigned-product-activation-v1&per_page=2",
+            {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json",
+             "X-GitHub-Api-Version": "2022-11-28"}, time.monotonic() + 30)
+    except Exception:
+        raise ProductError("UNSIGNED_PRODUCT_RUN_HISTORY_UNAVAILABLE") from None
+    items = runs.get("workflow_runs")
+    if runs.get("total_count") != 1 or not isinstance(items, list) or len(items) != 1:
+        raise ProductError("UNSIGNED_PRODUCT_RUN_ALLOCATION_ALREADY_CONSUMED")
+    run = items[0]
+    if (str(run.get("id")) != context.get("GITHUB_RUN_ID") or run.get("run_attempt") != 1
+            or run.get("event") != "push" or run.get("head_sha") != context.get("GITHUB_SHA")
+            or run.get("head_branch") != REF.removeprefix("refs/heads/")
+            or run.get("path") != ".github/workflows/cloud-unsigned-product.yml"
+            or run.get("actor", {}).get("login") != "justintanghx"
+            or run.get("triggering_actor", {}).get("login") != "justintanghx"):
+        raise ProductError("UNSIGNED_PRODUCT_RUN_HISTORY_IDENTITY_DIFFERS")
 
 
 def make_transport(destination: Path, payload: Path, source: Path,
                    metadata: dict[str, bytes], rows: list[dict]) -> dict:
     """Write one measured ZIP and reopen every byte before upload eligibility."""
     if source.stat().st_size > LIMITS["source_archive_bytes"]:
-        raise RuntimeError("Source archive cap exceeded")
+        raise ProductError("UNSIGNED_PRODUCT_SOURCE_ARCHIVE_CAP_EXCEEDED")
     if sum(row["bytes"] for row in rows) > LIMITS["payload_bytes"]:
-        raise RuntimeError("Unsigned payload cap exceeded")
+        raise ProductError("UNSIGNED_PRODUCT_UNSIGNED_PAYLOAD_CAP_EXCEEDED")
     if signing.inventory_rows(payload) != rows:
-        raise RuntimeError("Payload changed before transport")
+        raise ProductError("UNSIGNED_PRODUCT_PAYLOAD_CHANGED_BEFORE_TRANSPORT")
     expected = {"payload/" + row["path"]: row for row in rows}
     expected["source.zip"] = {"bytes": source.stat().st_size, "sha256": signing._sha256(source)}
     for name, raw in metadata.items():
         if name not in {"experiment.json", "policy.json", "evidence/identity.json",
                         "evidence/unsigned-build.json", "evidence/self-test.txt"}:
-            raise RuntimeError("Transport metadata allowlist differs")
+            raise ProductError("UNSIGNED_PRODUCT_TRANSPORT_METADATA_ALLOWLIST_DIFFERS")
         if len(raw) > signing.MAX_JSON:
-            raise RuntimeError("Transport metadata cap exceeded")
+            raise ProductError("UNSIGNED_PRODUCT_TRANSPORT_METADATA_CAP_EXCEEDED")
         expected[name] = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
     with destination.open("xb") as output, zipfile.ZipFile(
             output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
@@ -103,23 +141,23 @@ def make_transport(destination: Path, payload: Path, source: Path,
         for row in rows:
             archive.write(payload / row["path"], "payload/" + row["path"])
             if output.tell() > LIMITS["transport_bytes"]:
-                raise RuntimeError("Unsigned transport cap exceeded; upload refused")
+                raise ProductError("UNSIGNED_PRODUCT_UNSIGNED_TRANSPORT_CAP_EXCEEDED__UPLOAD_REFUSED")
         for name, raw in metadata.items():
             archive.writestr(name, raw)
     if destination.stat().st_size > LIMITS["transport_bytes"]:
-        raise RuntimeError("Unsigned transport cap exceeded; upload refused")
+        raise ProductError("UNSIGNED_PRODUCT_UNSIGNED_TRANSPORT_CAP_EXCEEDED__UPLOAD_REFUSED")
     package_content_digest(destination)
     with zipfile.ZipFile(destination) as archive:
         if {info.filename for info in archive.infolist()} != set(expected):
-            raise RuntimeError("Transport coverage differs")
+            raise ProductError("UNSIGNED_PRODUCT_TRANSPORT_COVERAGE_DIFFERS")
         for info in archive.infolist():
             row = expected[info.filename]
             with archive.open(info) as member:
                 actual = hashlib.file_digest(member, "sha256").hexdigest()
             if info.file_size != row["bytes"] or actual != row["sha256"]:
-                raise RuntimeError("Transport member differs")
+                raise ProductError("UNSIGNED_PRODUCT_TRANSPORT_MEMBER_DIFFERS")
     if signing.inventory_rows(payload) != rows or signing._sha256(source) != expected["source.zip"]["sha256"]:
-        raise RuntimeError("Source or payload changed during transport")
+        raise ProductError("UNSIGNED_PRODUCT_SOURCE_OR_PAYLOAD_CHANGED_DURING_TRANSPORT")
     return {"bytes": destination.stat().st_size, "sha256": signing._sha256(destination),
             "files": len(expected), "all_members_reopened": True}
 
@@ -134,9 +172,9 @@ def package_product(value: dict, build: Path, output: Path) -> dict:
     payload = build / "dist/CostFlow"
     rows = signing.inventory_rows(payload)
     if sum(row["bytes"] for row in rows) > LIMITS["payload_bytes"]:
-        raise RuntimeError("Unsigned payload cap exceeded")
+        raise ProductError("UNSIGNED_PRODUCT_UNSIGNED_PAYLOAD_CAP_EXCEEDED")
     if (payload / "_internal/_baked_version.txt").read_text().strip() != VERSION:
-        raise RuntimeError("Actual baked candidate version differs")
+        raise ProductError("UNSIGNED_PRODUCT_ACTUAL_BAKED_CANDIDATE_VERSION_DIFFERS")
     lock = json.loads((ROOT / mechanics.LOCK_NAME).read_text())
     mechanics.validate_lock(lock)
     archive = output / "vpk.nupkg"
@@ -144,14 +182,14 @@ def package_product(value: dict, build: Path, output: Path) -> dict:
     tool = mechanics.extract_locked_tool(archive, output / "tool", lock)
     dotnet = shutil.which("dotnet.exe")
     if dotnet is None:
-        raise RuntimeError("Preinstalled .NET 8 required; no runtime installation")
+        raise ProductError("UNSIGNED_PRODUCT_PREINSTALLED__NET_8_REQUIRED__NO_RUNTIME_INSTALLATION")
     logs = output / "logs"
     logs.mkdir()
     env = mechanics.child_environment(os.environ)
     host = mechanics.host_identity(Path(dotnet).resolve())
     runtimes = mechanics.command([dotnet, "--list-runtimes"], output, env, logs, "runtimes")
     if not any(line.startswith("Microsoft.NETCore.App 8.0.") for line in runtimes.splitlines()):
-        raise RuntimeError("Preinstalled .NET 8 required; no runtime installation")
+        raise ProductError("UNSIGNED_PRODUCT_PREINSTALLED__NET_8_REQUIRED__NO_RUNTIME_INSTALLATION")
     release = output / "packages"
     release.mkdir()
     diagnostics = {}
@@ -162,9 +200,9 @@ def package_product(value: dict, build: Path, output: Path) -> dict:
         output, env, logs, "pack", diagnostics, timeout_seconds=LIMITS["pack_timeout_seconds"])
     packages = signing.inventory_rows(release)
     if sum(row["bytes"] for row in packages) > LIMITS["package_total_bytes"]:
-        raise RuntimeError("Ephemeral package cap exceeded")
+        raise ProductError("UNSIGNED_PRODUCT_EPHEMERAL_PACKAGE_CAP_EXCEEDED")
     if signing.inventory_rows(payload) != rows:
-        raise RuntimeError("Pack mutated unsigned inputs")
+        raise ProductError("UNSIGNED_PRODUCT_PACK_MUTATED_UNSIGNED_INPUTS")
     readback = mechanics.validate_fixture_assets(payload, release / f"CostFlow-{VERSION}-full.nupkg",
         release / "CostFlow-win-Portable.zip", release / "CostFlow-win-Setup.exe", VERSION,
         lock["members"]["vendor/update.exe"]["sha256"], diagnostics,
@@ -172,16 +210,17 @@ def package_product(value: dict, build: Path, output: Path) -> dict:
     feed_path = release / "releases.win.json"
     signing._ordinary(feed_path)
     if feed_path.stat().st_size > signing.MAX_JSON:
-        raise RuntimeError("Candidate feed cap exceeded")
+        raise ProductError("UNSIGNED_PRODUCT_CANDIDATE_FEED_CAP_EXCEEDED")
     feed_value = signing._json(feed_path, signing._sha256(feed_path))
     assets = feed_value.get("Assets")
     if not isinstance(assets, list) or len(assets) != 1:
-        raise RuntimeError("Fresh candidate feed must contain one full package only")
+        raise ProductError("UNSIGNED_PRODUCT_FRESH_CANDIDATE_FEED_MUST_CONTAIN_ONE_FULL_PACKAGE_ONLY")
     row = feed._validate_asset(assets[0], label="candidate", candidate_prerelease=True)
     full = release / f"CostFlow-{VERSION}-full.nupkg"
     if row["Version"] != VERSION or row["Type"] != "Full":
-        raise RuntimeError("Candidate feed identity differs")
-    feed._require_matching_row([row], version=VERSION, package_type="Full", local=feed._local_identity(full))
+        raise ProductError("UNSIGNED_PRODUCT_CANDIDATE_FEED_IDENTITY_DIFFERS")
+    feed._require_matching_row([row], version=VERSION, package_type="Full",
+                               local=feed._local_identity(full), expected_name=full.name)
     source = output / "source.zip"
     subprocess.run(["git", "archive", "--format=zip", "--output", str(source),
                     value["source"]["commit"]], cwd=ROOT, check=True, timeout=60)
@@ -209,7 +248,7 @@ def package_product(value: dict, build: Path, output: Path) -> dict:
                      for name in ("identity.json", "unsigned-build.json", "self-test.txt")})
     result["transport"] = make_transport(public / "unsigned-product.zip", payload, source, metadata, rows)
     if signing.inventory_rows(release) != packages or signing._sha256(archive) != lock["package"]["sha256"]:
-        raise RuntimeError("Tool or packages changed during final readback")
+        raise ProductError("UNSIGNED_PRODUCT_TOOL_OR_PACKAGES_CHANGED_DURING_FINAL_READBACK")
     verify_packet(value, os.environ)
     return result
 
@@ -240,7 +279,7 @@ def main(argv=None) -> int:
     except Exception as error:
         # Full exceptions can carry paths/tool text. Fixed categories only.
         result = {"schema": "costflow.unsigned_product_result.v1", "passed": False,
-                  "failure_code": mechanics.failure_code(error), **FALSE_FLAGS}
+                  "failure_code": failure_code(error), **FALSE_FLAGS}
         if not (output / "public").exists():
             (output / "public").mkdir()
         (output / "failure.json").write_text(json.dumps(result) + "\n")
@@ -255,5 +294,5 @@ if __name__ == "__main__":
         raise SystemExit(main())
     except Exception as error:
         print(json.dumps({"schema": "costflow.unsigned_product_result.v1", "passed": False,
-                          "failure_code": mechanics.failure_code(error), **FALSE_FLAGS}))
+                          "failure_code": failure_code(error), **FALSE_FLAGS}))
         raise SystemExit(1) from None

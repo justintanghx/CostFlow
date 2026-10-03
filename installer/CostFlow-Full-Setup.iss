@@ -15,6 +15,9 @@
 #ifndef MyAppVersion
   #define MyAppVersion "2.1.17"
 #endif
+#ifndef MyAppNumericVersion
+  #define MyAppNumericVersion MyAppVersion
+#endif
 #ifndef OutputDir
   #define OutputDir "release_out"
 #endif
@@ -46,8 +49,10 @@ OutputBaseFilename=CostFlow-Full-Setup-{#MyAppVersion}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoCopyright={#MyAppCopyright}
 VersionInfoProductName={#MyAppName}
-VersionInfoProductVersion={#MyAppVersion}
-VersionInfoVersion={#MyAppVersion}
+VersionInfoProductVersion={#MyAppNumericVersion}
+VersionInfoVersion={#MyAppNumericVersion}
+VersionInfoTextVersion={#MyAppVersion}
+VersionInfoProductTextVersion={#MyAppVersion}
 VersionInfoDescription=CostFlow Setup
 ; LZMA2/ultra 极限压缩 — Full Setup 越小越好
 Compression=lzma2/ultra

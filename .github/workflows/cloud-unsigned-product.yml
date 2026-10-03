@@ -4,6 +4,7 @@ name: Real CostFlow unsigned product packaging (disabled)
     branches: [cloud/unsigned-product-activation-v1]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: costflow-unsigned-product-once
   cancel-in-progress: false
@@ -58,6 +59,8 @@ jobs:
         with:
           python-version: '3.13.7'
       - name: Check source and allocation before installing dependencies
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           python scripts/cloud_dev.py verify-source --expected-commit $env:FROZEN_SOURCE_SHA --expected-tree $env:FROZEN_SOURCE_TREE --attempt $env:GITHUB_RUN_ATTEMPT
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -74,6 +77,8 @@ jobs:
           exit $LASTEXITCODE
       - name: One unsigned pack and complete payload/package readback
         id: package
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/cloud_unsigned_product.py --approval "${{ github.workspace }}/authorization/scripts/cloud_unsigned_product_approval.json" --approval-sha256 $env:FROZEN_APPROVAL_SHA256 --build "$env:RUNNER_TEMP/costflow-build" --output "$env:RUNNER_TEMP/costflow-product"
           exit $LASTEXITCODE

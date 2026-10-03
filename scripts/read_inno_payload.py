@@ -1,0 +1,141 @@
+"""Extract hash-selected public Inno bytes with a pinned tool; never run Setup."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from zipfile import ZipInfo
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from costflow.services.package_content import _safe_member  # noqa: E402
+from scripts import cloud_dev  # noqa: E402
+from scripts import release_signing_preflight as signing  # noqa: E402
+
+MAX_FILES, MAX_BYTES, MAX_LOG = 256, 1024**3, 262144
+
+
+class ExtractionError(ValueError):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def require(condition, code):
+    if not condition:
+        raise ExtractionError(code)
+
+
+def run_read(tool: Path, arguments: list[str]) -> str:
+    # innoextract has no GOG/external-helper option here. Extracted executables
+    # and scripts are never placed in this command list or invoked afterward.
+    with tempfile.TemporaryFile() as output:
+        try:
+            result = subprocess.run([str(tool), *arguments], stdin=subprocess.DEVNULL,
+                stdout=output, stderr=subprocess.STDOUT, timeout=120, check=False,
+                env={"PATH": os.defpath, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"})
+        except subprocess.TimeoutExpired:
+            raise ExtractionError("INNO_TOOL_TIMEOUT") from None
+        require(result.returncode == 0, "INNO_TOOL_EXIT_REJECTED")
+        output.seek(0)
+        raw = output.read(MAX_LOG + 1)
+    require(len(raw) <= MAX_LOG, "INNO_TOOL_OUTPUT_CAP")
+    return raw.decode("utf-8", errors="strict")
+
+
+def known_inventory(rows: list[dict]) -> dict:
+    require(isinstance(rows, list) and 0 < len(rows) <= MAX_FILES, "INNO_FILE_COUNT_REJECTED")
+    result = {}
+    for row in rows:
+        require(isinstance(row, dict) and set(row) == {"path", "bytes", "sha256"}, "INNO_DESCRIPTOR_REJECTED")
+        name = row["path"]
+        require(isinstance(name, str) and len(name) <= 240 and not name.endswith("/"), "INNO_PATH_REJECTED")
+        require(_safe_member(ZipInfo(name)) == name, "INNO_PATH_REJECTED")
+        require(Path(name).suffix.lower() not in signing.PRIVATE_SUFFIXES, "INNO_PRIVATE_MATERIAL_REFUSED")
+        require(name.casefold() not in {key.casefold() for key in result}, "INNO_PATH_COLLISION")
+        require(type(row["bytes"]) is int and 0 <= row["bytes"] <= MAX_BYTES
+                and signing._hex(row["sha256"]), "INNO_DESCRIPTOR_REJECTED")
+        result[name] = {"bytes": row["bytes"], "sha256": row["sha256"]}
+    require(sum(row["bytes"] for row in result.values()) <= MAX_BYTES, "INNO_UNPACKED_CAP")
+    for name in result:
+        require(not any(parent.as_posix().casefold() in {key.casefold() for key in result}
+                        for parent in Path(name).parents if parent.as_posix() != "."), "INNO_PATH_COLLISION")
+    return result
+
+
+def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, output: Path) -> dict:
+    require(signing._same(lock, json.loads((ROOT / 'scripts/cloud_inno_extract_lock.json').read_text())),
+            "INNO_TOOL_LOCK_DIFFER")
+    require(sys.platform == "linux" and lock.get("schema") == "costflow.inno_extract_tool.v1"
+            and lock.get("platform") == "linux-x86_64", "INNO_PLATFORM_REJECTED")
+    for path, pin in ((tool, lock["binary"]), (installer, manifest["installer"])):
+        signing._ordinary(path)
+        require(type(pin["bytes"]) is int and 0 < pin["bytes"] <= MAX_BYTES
+                and signing._hex(pin["sha256"]), "INNO_INPUT_DESCRIPTOR_REJECTED")
+        require(path.stat().st_size == pin["bytes"] and signing._sha256(path) == pin["sha256"], "INNO_INPUT_BYTES_DIFFER")
+    require(manifest.get("schema") == "costflow.inno_known_input.v1", "INNO_MANIFEST_REJECTED")
+    require(installer.suffix.lower() == '.exe', "INNO_INSTALLER_TYPE_REJECTED")
+    expected = known_inventory(manifest["files"])
+    version = run_read(tool, ["--data-version", str(installer)]).strip()
+    require(version in lock["qualified_setup_data_versions"], "INNO_VERSION_REJECTED")
+    listing = run_read(tool, ["--silent", "--list", "--list-sizes", "--no-extract-unknown",
+                            "--collisions", "error", "--", str(installer)])
+    listed = {}
+    for line in listing.splitlines():
+        match = re.fullmatch(r"([0-9]+) (.+)", line)
+        require(match is not None and match[2] not in listed, "INNO_LIST_REJECTED")
+        listed[match[2]] = int(match[1])
+    require(listed == {name: row["bytes"] for name, row in expected.items()}, "INNO_LIST_COVERAGE_DIFFER")
+    destination = cloud_dev.fresh_output(str(output))
+    run_read(tool, ["--silent", "--extract", "--test", "--no-extract-unknown", "--collisions", "error",
+                    "--timestamps", "none", "--output-dir", str(destination), "--", str(installer)])
+    files = {}
+    for path in destination.rglob("*"):
+        require(not path.is_symlink() and not path.is_junction(), "INNO_OUTPUT_LINK_REJECTED")
+        if path.is_dir():
+            continue
+        signing._ordinary(path)
+        files[path.relative_to(destination).as_posix()] = {
+            "bytes": path.stat().st_size, "sha256": signing._sha256(path)}
+    require(files == expected, "INNO_EXTRACTED_BYTES_DIFFER")
+    require(signing._sha256(tool) == lock["binary"]["sha256"]
+            and signing._sha256(installer) == manifest["installer"]["sha256"], "INNO_FINAL_INPUT_CHANGED")
+    return {"schema": "costflow.inno_extract_readback.v1", "passed": True,
+            "tool_sha256": lock["binary"]["sha256"], "installer_sha256": manifest["installer"]["sha256"],
+            "setup_data_version": version, "file_count": len(files),
+            "unpacked_bytes": sum(row["bytes"] for row in files.values()),
+            "inventory_sha256": hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest(),
+            "installer_executed": False, "extracted_files_executed": False,
+            "trust_store_changed": False, "real_signing_qualified": False, "full_setup_qualified": False}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tool", type=Path, required=True)
+    parser.add_argument("--lock", type=Path, required=True)
+    parser.add_argument("--lock-sha256", required=True)
+    parser.add_argument("--installer", type=Path, required=True)
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--manifest-sha256", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+    result = extract_known(args.tool, signing._json(args.lock, args.lock_sha256), args.installer,
+                           signing._json(args.manifest, args.manifest_sha256), args.output)
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as error:
+        print(json.dumps({"schema": "costflow.inno_extract_readback.v1", "passed": False,
+                          "failure_code": error.code if isinstance(error, ExtractionError) else "INNO_READBACK_REJECTED",
+                          "installer_executed": False, "trust_store_changed": False}))
+        raise SystemExit(1) from None

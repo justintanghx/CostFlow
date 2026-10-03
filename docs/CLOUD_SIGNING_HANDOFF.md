@@ -2,6 +2,14 @@
 
 ## Current owner handoff — workstream C, 2026-10-03
 
+The next private unsigned experiment is prepared at **2.4.7-rc.1**, on top of
+integrated source `231f4489c3e7b4fdb261436910e2296e21cbad9a`, tree
+`3e129ac8c7e8e558104731494e4d115e9c611a62`. Its actual source pins are measured in
+the disabled approval packet after committing. [Real-app preparation and Inno
+readback](CLOUD_UNSIGNED_PRODUCT_HANDOFF.md) supersede the older unchanged-source
+2.4.6 preparation statements below. No new CI run, acceptance qualification,
+release freeze, signing, trust import or publication is authorized by this proposal.
+
 **Preparation is complete on an isolated task branch; real signing is blocked.**
 This section supersedes the older primary-repository secret submission proposal
 and pre-native-qualification status below. Do not run those older owner snippets.
