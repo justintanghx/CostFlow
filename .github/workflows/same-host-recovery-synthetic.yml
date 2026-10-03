@@ -1,4 +1,4 @@
-name: Bounded Supabase detailed qualification (activation disabled)
+name: Bounded Supabase detailed qualification (single authorized activation)
 on:
   push:
     branches: [cloud/same-host-recovery-diagnostic-qualify-20261003]
@@ -11,7 +11,7 @@ concurrency:
 jobs:
   linux:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -21,8 +21,8 @@ jobs:
     timeout-minutes: 25
     env:
       PYTHONDONTWRITEBYTECODE: '1'
-      FROZEN_SOURCE_SHA: ''
-      FROZEN_SOURCE_TREE: ''
+      FROZEN_SOURCE_SHA: '5b793378135f27910ad8cc86577ee434abf1e3f0'
+      FROZEN_SOURCE_TREE: '547786db8278511c456a897757034433f1578ab8'
       MAX_INCREMENTAL_USD: '0'
       REVIEWED_PLAN: GitHubFree
       REVIEWED_ZERO_USD_STOP_USAGE: 'true'
