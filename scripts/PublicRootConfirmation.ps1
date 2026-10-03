@@ -54,6 +54,10 @@ function Get-PublicRootConfirmationDecision([hashtable]$Candidate,$Control,[hash
     $reasons=@($predicates.Keys|Sort-Object|Where-Object {-not $predicates[$_]}|ForEach-Object {$_+'_not_proved'})
     return @{allowed=$reasons.Count -eq 0;operation=$operation;predicates=$predicates;reasons=$reasons}
 }
+function Get-PublicRootTargetWindows($Control,[string]$ObserverSid,[int]$ObserverSession) {
+    return [CostFlow.PublicRootConfirmation.Consent]::FindTargetWindows([uint32]$Control.importer_pid,
+        [uint32]$Control.native_thread_id,$ObserverSid,$ObserverSession,[long]$Control.importer_started_ticks)
+}
 function Invoke-PublicRootTargetedConfirmation([IntPtr]$Window,[string]$ControlPath,[string]$ObserverSid,
     [int]$ObserverSession,[hashtable]$Identity,[byte[]]$PublicDer,[hashtable]$State,[hashtable]$Ledger) {
     $controlRaw=[IO.File]::ReadAllText($ControlPath)

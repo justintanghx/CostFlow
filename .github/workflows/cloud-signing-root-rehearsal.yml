@@ -1,7 +1,7 @@
 name: Public CurrentUser Root ownership rehearsal (disabled)
 'on':
   push:
-    branches: [cloud/signing-root-rehearsal-activation-v5]
+    branches: [cloud/signing-root-rehearsal-activation-v6]
 permissions:
   contents: read
   actions: read
@@ -16,7 +16,7 @@ jobs:
       github.event.deleted == false && github.event.forced == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
       github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
-      github.run_attempt == 1 && github.ref == 'refs/heads/cloud/signing-root-rehearsal-activation-v5' &&
+      github.run_attempt == 1 && github.ref == 'refs/heads/cloud/signing-root-rehearsal-activation-v6' &&
       github.workflow_sha == github.sha && github.event.after == github.sha
     runs-on: windows-2025
     timeout-minutes: 10

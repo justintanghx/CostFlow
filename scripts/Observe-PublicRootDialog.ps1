@@ -168,8 +168,17 @@ try {
                     @{tid=$_.Id;state=$_.ThreadState.ToString();wait_reason=$(if($_.ThreadState -eq [Diagnostics.ThreadState]::Wait){$_.WaitReason.ToString()}else{$null})}
                 })
             } catch {} finally {if($target){$target.Dispose()}}
-            $windows=@();$dialogReads=0
-            foreach($window in [CostFlow.PublicRootObservation.Native]::Windows([IntPtr]::Zero)) {
+            $windows=@();$dialogReads=0;$targetWindows=@();$targetEnumeration=$null
+            if($stage -cin @('add exact public root begin','delete captured context begin') -and $control.native_thread_id -gt 0) {
+                $found=Get-PublicRootTargetWindows $control $sid $session
+                $targetEnumeration=@{complete=$found.Complete;reason=$found.Reason;error=$found.Error;
+                    scoped_windows_scanned=$found.Scanned;visible_dialogs=$found.Windows.Count}
+                # A complete empty snapshot is an instant observation, not proof
+                # that no dialog ever existed. Ambiguity/failure gets no text/input.
+                if(-not $found.Complete){$state.target_enumeration_failure=$targetEnumeration;Write-Observation $state;throw 'PUBLIC_TARGET_ENUMERATION_NOT_PROVED'}
+                $targetWindows=@($found.Windows)
+            }
+            foreach($window in $targetWindows) {
                 if(-not [CostFlow.PublicRootObservation.Native]::Visible($window)){continue}
                 $windowPid=[CostFlow.PublicRootObservation.Native]::ProcessId($window)
                 $class=[CostFlow.PublicRootObservation.Native]::ClassName($window);$owner=[CostFlow.PublicRootObservation.Native]::Owner($window)
@@ -196,7 +205,7 @@ try {
             }
             $tid=[uint32]$control.native_thread_id
             $state.latest=@{at=[DateTime]::UtcNow.ToString('o');stage=$stage;sample=$sample;importer=@{pid=$targetPid;tid=$tid;sid=$targetSid;session=$targetSession;
-                thread_desktop=$(if($tid){[CostFlow.PublicRootObservation.Native]::ThreadDesktop($tid)}else{$null});threads=$threads};windows=$windows;window_limit=16;dialog_read_limit=4}
+                thread_desktop=$(if($tid){[CostFlow.PublicRootObservation.Native]::ThreadDesktop($tid)}else{$null});threads=$threads};windows=$windows;window_limit=16;dialog_read_limit=4;target_enumeration=$targetEnumeration}
             $sample++;Write-Observation $state
         }
         Start-Sleep -Milliseconds 1000

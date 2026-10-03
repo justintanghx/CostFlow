@@ -1,6 +1,6 @@
 # CostFlow cloud signing preparation — zero added spend
 
-## Current outcomes and disabled targeted Root confirmation — October 3
+## Current outcomes and disabled target-thread Root repair — October 3
 
 Real current-source unsigned Pack [run 37156911118](https://github.com/justintanghx/CostFlow/actions/runs/37156911118)
 **succeeded**, attempt 1, from source `550d14fbfb4d90867b66c639fff75237c456020d`,
@@ -32,20 +32,50 @@ records four positively checked artifact members. The add timed out without
 consent; native add return/error, mutation and cleanup remain unknown. Displayed
 full subject and SHA-256 were absent and are truthfully recorded as unmatched.
 
-The next **offline-only** candidate reuses that observer and the existing
-exact-context certificate owner. Its disabled packet adds one narrowly scoped
-confirmation approval, and proposes fresh ref
-`cloud/signing-root-rehearsal-activation-v5`. The parent has accepted that a
-single targeted Yes for this same public-CA operation fits the user's existing
-disposable-runner CurrentUser approval. The candidate still requires source and
-current $0 allocation review before any CI activation; no fresh run, trust
-operation or consent was performed during preparation.
+The subsequently approved public-only Root [v5 run 37161185057](https://github.com/justintanghx/CostFlow/actions/runs/37161185057)
+failed, attempt 1, from source `e74676ddf40731c4b8ffb722ff33807d7ffbbf9c`,
+tree `2aaa25cc193f46558f1fd872e065121dc219bd3c`. Its
+[immutable outcome](https://github.com/justintanghx/CostFlow/blob/630d842ee52217745ad31032eedd82f5b3431ade/docs/signing-owner-approval/run-37161185057.json)
+and independently reopened four-member artifact again prove the exact public
+CA dialog and all 18 PowerShell decision predicates. The reservation was
+persisted, but the native confirmer returned `window_enumeration_incomplete`
+before reporting an attempted message: its global top-level enumeration hit
+the 32-window cap. The supervisor stopped the owned processes promptly.
+There was no native add return or delete stage. The negative receipt is a
+placeholder, not proof of certificate absence, mutation or cleanup. This v5 ref
+and run are consumed and must not be rerun.
+
+The next **offline-only** candidate proposes fresh ref
+`cloud/signing-root-rehearsal-activation-v6`. Observer discovery and both native
+consent checks now share `EnumThreadWindows` for the bound importer native TID;
+every callback still verifies importer PID/TID. Unrelated desktop windows cannot
+truncate the target search. The complete target enumeration must contain exactly
+one visible #32770 dialog with the selected HWND. A second candidate, unknown
+visible target window, PID/TID or live-process drift, 200 ms deadline, callback
+exception or native false return rejects consent. Microsoft documents that a
+false return can also mean no thread windows; this ambiguous result stops
+without input and cannot prove historical dialog absence.
+[EnumThreadWindows contract](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumthreadwindows)
+is the primary API reference. Empty successful observations also cannot prove
+that no dialog existed earlier.
+
+The parent has accepted that a single targeted Yes for this same public-CA
+operation fits the user's existing disposable-runner CurrentUser approval.
+The v6 workflow and approval remain literal-disabled and require the parent's
+source and $0 allocation review before any activation. The existing 15:33 UTC
+account evidence is 342.3 used / 1,657.7 remaining of 2,000 included minutes,
+Actions budget $0 and Stop usage enabled. Subsequent known-run accounting is a
+conservative estimate, not provider billing or proof of all account usage.
+No new CI, trust operation, consent, real key or secret operation was performed
+during this repair. The [offline repair audit](signing-owner-approval/root-target-enumeration-audit-20261003.json)
+records the native-call-path regressions and unchanged critical files.
 
 For each operation, the confirmer independently rereads the public DER, current
 control protocol and current dialog. Exact fingerprint/CN, importer PID/native
 TID, process start time, SID/session, WinSta0/Default, #32770, complete safe
 Static/Button controls and the exact operation question must all match. There
-must be exactly one matching native dialog and one Yes/No pair. The final native
+must be exactly one dialog from complete bound-thread enumeration and one
+Yes/No pair. Enumeration is repeated after text validation. The final native
 check requires visible enabled push buttons, IDs 6/7 and the exact parent dialog.
 A persisted reservation and native consumed-operation set permit at most one
 200 ms BM_CLICK to that Yes control. Timeout, changed identity, duplicate controls

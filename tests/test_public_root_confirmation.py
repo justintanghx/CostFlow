@@ -2,6 +2,9 @@
 import hashlib
 import json
 import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -184,12 +187,14 @@ def test_cleanup_marker_is_public_exact_typed_and_never_approves_preexisting(tmp
 def test_native_has_only_one_targeted_message_and_rechecks_real_button_parent_id_style_and_der():
     code = NATIVE.read_text()
     assert set(re.findall(r'extern\s+\w+\s+(\w+)\(', code)) == {
-        'GetAncestor', 'GetDlgCtrlID', 'IsWindowEnabled', 'GetWindowLongW', 'SendMessageTimeoutW'}
+        'EnumThreadWindows', 'GetAncestor', 'GetDlgCtrlID', 'IsWindowEnabled', 'GetWindowLongW', 'SendMessageTimeoutW'}
     assert 'SendMessageTimeoutW(yes,0x00F5,UIntPtr.Zero,IntPtr.Zero,3,200' in code
     assert 'GetAncestor(button,1)==dialog' in code and 'GetDlgCtrlID(button)==id' in code
     assert 'consumed.Add(key)' in code and code.index('consumed.Add(key)') < code.index('SendMessageTimeoutW(yes')
-    assert 'process.StartTime.ToUniversalTime().Ticks!=started' in code
-    assert 'dialogs!=1' in code and 'controls.Length>=16' in code
+    assert 'process.StartTime.ToUniversalTime().Ticks==started' in code
+    assert 'targets.Windows.Length!=1' in code and 'controls.Length>=16' in code
+    assert code.count('FindTargetWindows(pid,tid,sid,session,started)') == 2
+    assert 'Native.Windows(IntPtr.Zero)' not in code
     assert code.index('unexpected_control_class') < code.index('var read=Native.ReadText(control)')
     assert not any(word in code for word in ('SendInput', 'SendKeys', 'PostMessage', 'SetActiveWindow',
         'SetForegroundWindow', 'SwitchDesktop', 'UNPROTECTED_FLAG', 'CertOpenStore'))
@@ -206,3 +211,174 @@ def test_actual_native_rejects_wrong_operation_zero_pid_and_changed_der_without_
     for case in ('stage', 'unowned', 'pid'):
         assert actual[case]['Reason'] == 'operation_binding_not_proved'
     assert all(not row['Attempted'] and not row['MessageCompleted'] for row in actual.values())
+
+
+# A local user32 ABI shim drives the actual DllImport path. Its catalog contains
+# 120 global windows; EnumThreadWindows invokes callbacks only for the requested
+# native TID. No real UI, user input, certificate store or private value is used.
+THREAD_ENUM_SHIM = r'''
+#include <stdint.h>
+#include <errno.h>
+#include <unistd.h>
+static int mode, calls, clicks, visits;
+typedef int (*visit_fn)(intptr_t, intptr_t);
+void MockSetCase(int value) {mode=value;calls=clicks=visits=0;}
+int MockEnumCalls(void) {return calls;}
+int MockClickCalls(void) {return clicks;}
+int MockVisits(void) {return visits;}
+int EnumThreadWindows(uint32_t tid,visit_fn visit,intptr_t parameter) {
+    calls++;
+    if(tid!=456 || mode==15) {errno=5;return 0;}
+    if(mode==21) {errno=0;return 0;}
+    if(mode==9 || (mode==20 && calls>=3)) usleep(250000);
+    int target=mode==2 ? 33 : mode==10 && calls>=3 ? 119 : 120;
+    for(int global=1;global<=120;global++) {
+        uint32_t row_tid=global==target ? 456 : 900+(uint32_t)global;
+        if(row_tid!=tid) continue;
+        visits++;
+        if(!visit(global,parameter)) return 0;
+    }
+    if(mode==3 || (mode==11 && calls>=3)) {
+        visits++;
+        if(!visit(121,parameter)) return 0;
+    }
+    if(mode==5 || (mode==16 && calls>=3)) {errno=5;return 0;}
+    return 1;
+}
+intptr_t GetAncestor(intptr_t hwnd,uint32_t flag) {return mode==2 ? 33 : 120;}
+int GetDlgCtrlID(intptr_t hwnd) {return hwnd==1003 ? 6 : hwnd==1004 ? 7 : 0;}
+int IsWindowEnabled(intptr_t hwnd) {return 1;}
+int GetWindowLongW(intptr_t hwnd,int index) {return 0;}
+intptr_t SendMessageTimeoutW(intptr_t hwnd,uint32_t message,uintptr_t wp,intptr_t lp,
+    uint32_t flags,uint32_t milliseconds,uintptr_t *result) {
+    if(hwnd!=1003 || message!=0xF5 || wp || lp || flags!=3 || milliseconds!=200) return 0;
+    clicks++;*result=0;return 1;
+}
+'''
+
+THREAD_ENUM_METADATA = r'''
+using System;
+using System.Runtime.InteropServices;
+namespace CostFlow.PublicRootConfirmation {
+public static class MockUser32 {
+    [DllImport("user32.dll")] public static extern void MockSetCase(int value);
+    [DllImport("user32.dll")] public static extern int MockEnumCalls();
+    [DllImport("user32.dll")] public static extern int MockClickCalls();
+    [DllImport("user32.dll")] public static extern int MockVisits();
+    public static void Load(string path) {
+        var library=NativeLibrary.Load(path);
+        NativeLibrary.SetDllImportResolver(typeof(Consent).Assembly,
+            (name,assembly,search)=>name=="user32.dll" ? library : IntPtr.Zero);
+    }
+}}
+namespace CostFlow.PublicRootObservation {
+public static class Native {
+    public static uint Pid;public static int Mode,Reads,MetadataReads,UnrelatedReads,SidReads;
+    public sealed class TextRead {public string Value;public bool Success;public bool CharacterCapReached;}
+    static int Target {get {return Mode==2 ? 33 : Mode==10 &&
+        CostFlow.PublicRootConfirmation.MockUser32.MockEnumCalls()>=3 ? 119 : 120;}}
+    static bool Bound(IntPtr hwnd) {
+        int h=hwnd.ToInt32();bool bound=h==Target || h==121 || (h>=1001 && h<=1004);
+        if(!bound) UnrelatedReads++;return bound;
+    }
+    public static uint ProcessId(IntPtr hwnd) {
+        MetadataReads++;if(Mode==6 || (Mode==18 &&
+            CostFlow.PublicRootConfirmation.MockUser32.MockEnumCalls()>=3))throw new Exception("synthetic metadata failure");
+        return Bound(hwnd) ? Mode==7 ? Pid+1 : Pid : Pid+99;
+    }
+    public static uint ThreadId(IntPtr hwnd) {return Bound(hwnd) ? Mode==8 || (Mode==17 &&
+        CostFlow.PublicRootConfirmation.MockUser32.MockEnumCalls()>=3) ? 457u : 456u : 999u;}
+    public static bool Visible(IntPtr hwnd) {return Bound(hwnd);}
+    public static string ClassName(IntPtr hwnd) {
+        int h=hwnd.ToInt32();
+        if(h<1001) return Mode==4 || (Mode==19 &&
+            CostFlow.PublicRootConfirmation.MockUser32.MockEnumCalls()>=3) ? "CredentialWidget" : "#32770";
+        return h<1003 ? "Static" : "Button";
+    }
+    public static string ProcessSid(uint pid) {SidReads++;return Mode==12 && SidReads>1 ? "S-1-5-99" : "S-1-5-21";}
+    public static string WindowStation() {return "WinSta0";}
+    public static string ThreadDesktop(uint tid) {return "Default";}
+    public static IntPtr[] Windows(IntPtr hwnd) {
+        if(hwnd==IntPtr.Zero)throw new Exception("global enumeration forbidden");
+        return new[] {(IntPtr)1001,(IntPtr)1002,(IntPtr)1003,(IntPtr)1004};
+    }
+    public static TextRead ReadText(IntPtr hwnd) {
+        Reads++;string value=hwnd.ToInt32()==1001 ?
+            "CostFlow Internal CA 87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4" :
+            hwnd.ToInt32()==1002 ? "Do you want to install this certificate?" :
+            hwnd.ToInt32()==1003 ? "&Yes" : "&No";
+        return new TextRead {Value=value,Success=true};
+    }
+}}
+'''
+
+
+@pytest.fixture(scope='module')
+def native_thread_shim(tmp_path_factory):
+    gcc = shutil.which('gcc')
+    if not gcc or not sys.platform.startswith('linux'):
+        pytest.skip('This offline user32 ABI shim requires Linux and gcc')
+    directory = tmp_path_factory.mktemp('public-root-user32-shim')
+    source, library = directory / 'user32.c', directory / 'libuser32.so'
+    source.write_text(THREAD_ENUM_SHIM)
+    subprocess.run([gcc, '-shared', '-fPIC', '-O2', '-Wall', '-Werror', '-o', str(library), str(source)],
+                   capture_output=True, text=True, check=True)
+    return library
+
+
+@pytest.mark.parametrize('mode,reason', [
+    (1, ''), (2, ''), (3, 'multiple_target_windows'),
+    (4, 'unexpected_target_window'), (5, 'target_window_enumeration_failed'),
+    (6, 'target_window_enumeration_exception'), (7, 'target_window_identity_changed'),
+    (8, 'target_window_identity_changed'), (9, 'target_window_enumeration_timeout'),
+    (10, 'final_button_binding_changed'), (11, 'multiple_target_windows'),
+    (12, 'fresh_importer_binding_not_proved'), (13, 'fresh_importer_binding_not_proved'),
+    (14, 'fresh_importer_binding_not_proved'), (15, 'target_window_enumeration_failed'),
+    (16, 'target_window_enumeration_failed'), (17, 'target_window_identity_changed'),
+    (18, 'target_window_enumeration_exception'), (19, 'unexpected_target_window'),
+    (20, 'target_window_enumeration_timeout'), (21, 'target_window_enumeration_failed'),
+])
+def test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration(
+        tmp_path, native_thread_shim, mode, reason):
+    metadata = tmp_path / 'metadata.cs'
+    metadata.write_text(THREAD_ENUM_METADATA)
+    script = f"$ErrorActionPreference='Stop';Add-Type -Path @('{metadata}','{NATIVE}');" + helpers()
+    script += f"[CostFlow.PublicRootConfirmation.MockUser32]::Load('{native_thread_shim}');"
+    script += f"[CostFlow.PublicRootConfirmation.MockUser32]::MockSetCase({mode});[CostFlow.PublicRootObservation.Native]::Mode={mode};[CostFlow.PublicRootObservation.Native]::Pid=$PID;"
+    script += "$p=[Diagnostics.Process]::GetCurrentProcess();$session=$p.SessionId;$started=$p.StartTime.ToUniversalTime().Ticks;"
+    if mode == 13:
+        script += '$started++;'
+    elif mode == 14:
+        script += '$session++;'
+    script += "$control=@{importer_pid=$PID;native_thread_id=456;importer_started_ticks=$started};$found=Get-PublicRootTargetWindows $control 'S-1-5-21' $session;$result=$null;"
+    script += f"if($found.Complete -and $found.Windows.Length -eq 1){{$der=[IO.File]::ReadAllBytes('{ROOT / 'scripts/public/costflow_ca.cer'}');$result=[CostFlow.PublicRootConfirmation.Consent]::TryConfirm($found.Windows[0],$PID,456,'S-1-5-21',$session,$started,'add exact public root begin',$false,$der)}};"
+    script += "@{found=$found;result=$result;enumerations=[CostFlow.PublicRootConfirmation.MockUser32]::MockEnumCalls();visits=[CostFlow.PublicRootConfirmation.MockUser32]::MockVisits();clicks=[CostFlow.PublicRootConfirmation.MockUser32]::MockClickCalls();text_reads=[CostFlow.PublicRootObservation.Native]::Reads;unrelated_metadata_reads=[CostFlow.PublicRootObservation.Native]::UnrelatedReads;windows=@($found.Windows|ForEach-Object {$_.ToInt64()})}|ConvertTo-Json -Depth 5 -Compress"
+    actual = run_pwsh(script, tmp_path)
+    assert actual['unrelated_metadata_reads'] == 0
+    if not reason:
+        assert actual['found']['Complete'] and actual['found']['Scanned'] == 1
+        assert actual['windows'] == [33 if mode == 2 else 120]
+        assert actual['enumerations'] == actual['visits'] == 3
+        assert actual['result']['Attempted'] and actual['result']['MessageCompleted']
+        assert actual['clicks'] == 1
+    else:
+        final_rejection = mode in (10, 11, 16, 17, 18, 19, 20)
+        rejected = actual['result'] if final_rejection else actual['found']
+        assert rejected['Reason'] == reason
+        assert actual['clicks'] == 0
+        if final_rejection:
+            assert actual['found']['Complete'] and actual['enumerations'] == 3
+            assert not actual['result']['Attempted']
+        else:
+            assert not actual['found']['Complete'] and actual['result'] is None
+            assert actual['text_reads'] == 0
+        if mode in (5, 15):
+            assert actual['found']['Error'] == 5
+
+
+def test_observer_discovery_uses_same_target_thread_enumerator_before_any_dialog_text():
+    code = (ROOT / 'scripts/Observe-PublicRootDialog.ps1').read_text()
+    assert 'Native]::Windows([IntPtr]::Zero)' not in code
+    assert '$found=Get-PublicRootTargetWindows $control $sid $session' in code
+    assert code.index('if(-not $found.Complete)') < code.index('foreach($window in $targetWindows)')
+    assert '$targetWindows=@($found.Windows)' in code

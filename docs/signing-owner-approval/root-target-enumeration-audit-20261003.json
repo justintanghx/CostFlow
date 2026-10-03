@@ -1,0 +1,225 @@
+{
+  "schema": "costflow.public_root_target_enumeration_candidate.v1",
+  "base": {
+    "commit": "e74676ddf40731c4b8ffb722ff33807d7ffbbf9c",
+    "tree": "2aaa25cc193f46558f1fd872e065121dc219bd3c"
+  },
+  "consumed_v5": {
+    "run": 37161185057,
+    "attempt": 1,
+    "source_commit": "e74676ddf40731c4b8ffb722ff33807d7ffbbf9c",
+    "activation_commit": "55bfe2cbd2cde071a61d817969e1d5dbf37d53af",
+    "outcome_commit": "630d842ee52217745ad31032eedd82f5b3431ade",
+    "outcome_tree": "ffc85afcbf274ab5c718cdce2e4ae1f60383aabf",
+    "native_reason": "window_enumeration_incomplete",
+    "attempt_reserved": true,
+    "message_attempted": false,
+    "native_add_return_known": false,
+    "mutation_known": false,
+    "cleanup_qualified": false,
+    "rerun_allowed": false
+  },
+  "authority": {
+    "offline_repair_and_preparation_push_only": true,
+    "ci_approved": false,
+    "real_key_or_secret_operation_approved": false,
+    "existing_public_ca_scope_unchanged": true
+  },
+  "repair": {
+    "shared_entry": "Consent.FindTargetWindows",
+    "used_by": [
+      "observer discovery via Get-PublicRootTargetWindows",
+      "native initial dialog uniqueness",
+      "native final dialog uniqueness directly before button checks and reservation"
+    ],
+    "native_api": "EnumThreadWindows(bound native TID)",
+    "callback_identity": "Every returned HWND must freshly match bound PID and TID; drift is rejected instead of skipped",
+    "live_importer_binding": [
+      "PID",
+      "process start time",
+      "SID",
+      "session",
+      "WinSta0/Default"
+    ],
+    "required_consent_candidate": "Complete enumeration with exactly one visible #32770 matching supplied HWND",
+    "unknown_visible_bound_window": "Reject before text or input",
+    "second_visible_bound_dialog": "Reject before text or input",
+    "failure_modes": [
+      "native false return, including ambiguous no-windows result",
+      "200 ms elapsed enumeration deadline",
+      "callback/enumerator exception",
+      "PID/TID identity drift",
+      "live process identity drift",
+      "final HWND change"
+    ],
+    "global_top_level_window_enumeration_used": false,
+    "global_32_window_cap_used": false,
+    "global_keyboard_mouse_focus_or_policy_api_added": false
+  },
+  "unchanged_bounds": {
+    "fresh_proposed_ref": "refs/heads/cloud/signing-root-rehearsal-activation-v6",
+    "enabled": false,
+    "standard_windows_jobs": 1,
+    "max_runs": 1,
+    "max_attempts": 1,
+    "job_minutes": 10,
+    "stage_seconds": 60,
+    "child_seconds": 180,
+    "observer_seconds": 220,
+    "target_enumeration_deadline_ms": 200,
+    "targeted_message_ms": 200,
+    "max_add_attempts": 1,
+    "max_owned_delete_attempts": 1,
+    "child_controls_reject_at": 16,
+    "fresh_text_utf8_bytes": 2048,
+    "character_read_limit": 1024,
+    "artifact_bytes": 131072,
+    "observation_json_bytes": 32768,
+    "png_bytes_each": 32768,
+    "retention_days": 1,
+    "max_incremental_usd": 0
+  },
+  "budget_context": {
+    "parent_account_readback_utc": "2026-10-03T15:33:00Z",
+    "used_minutes": 342.3,
+    "remaining_minutes": 1657.7,
+    "included_minutes": 2000,
+    "actions_budget_usd": 0,
+    "stop_usage_enabled": true,
+    "later_known_usage": "Known run elapsed-time estimates only; not actual billing and not complete account usage",
+    "new_execution_allocation_approved": false
+  },
+  "regressions": {
+    "entry": "Actual PowerShell discovery helper and actual C# FindTargetWindows/TryConfirm, resolving the real EnumThreadWindows DllImport to a local compiled user32 ABI shim",
+    "catalog": "120 modeled global windows; native API shim emits callbacks only for requested TID",
+    "positive_positions": [
+      33,
+      120
+    ],
+    "negative_cases": [
+      "two bound dialogs",
+      "unknown visible bound class",
+      "native failure before callback",
+      "native failure after callback",
+      "callback exception",
+      "PID drift",
+      "TID drift",
+      "elapsed deadline",
+      "SID drift",
+      "session drift",
+      "start-time drift",
+      "empty-thread false return",
+      "final HWND change",
+      "final second dialog",
+      "final native failure",
+      "final TID drift",
+      "final callback exception",
+      "final unknown visible class",
+      "final deadline"
+    ],
+    "positive_expected": "One targeted fake BM_CLICK and complete enumeration in discovery/initial/final checks",
+    "negative_expected": "Zero targeted messages; initial rejects read no dialog text; final rejects reserve no native attempt",
+    "unrelated_window_metadata_or_text_reads": 0,
+    "real_windows_ui_or_store_calls": false
+  },
+  "unchanged_critical_files": [
+    {
+      "path": "scripts/CostFlowCurrentUserRoot.cs",
+      "sha256": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/CostFlowPublicRootObserver.cs",
+      "sha256": "aa2f6547253a2c77e0497b4fe18818302fc7c3a434e2221810ccd1ab5bc10f2b",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/Invoke-PreparedSigning.ps1",
+      "sha256": "234eac604d5b4f6d5250d6c07cfa4d453fedd8a5e020add70d46f01e73fcbab8",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/Invoke-SigningNativeRehearsal.ps1",
+      "sha256": "97eafd649737db24f3abeb0b3ff27a9d646f845980cef176d364dcb5d17407b5",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "tests/prepared_signing_ownership.ps1",
+      "sha256": "e1d5d60e11be7e0568d3f1d164869b33beba5a029d5c4c76bcff061e4156cd86",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_guard.py",
+      "absent_from_base_and_candidate": true
+    },
+    {
+      "path": "scripts/cloud_windows_acceptance.py",
+      "sha256": "77c2bfabc92628d4158bc03f359116791dd3713c14babb7c681b83c7406ac9fc",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_signature.py",
+      "sha256": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_inputs.py",
+      "sha256": "8aee2e4d6108e6df01acc4dd24e8b5e6c115ca1ab0d5d373435f2a7180b8639b",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_recovery.py",
+      "absent_from_base_and_candidate": true
+    }
+  ],
+  "limits_of_evidence": [
+    "Linux native API shim validates the real call path but does not qualify Windows behavior",
+    "A false EnumThreadWindows result before a dialog appears deliberately stops without consent; no absence or mutation inference",
+    "Read/check/message APIs are not atomic; bindings are checked again immediately before the existing single bounded message",
+    "Native add return, exact owned cleanup and baseline readback still require a separately reviewed fresh run",
+    "No key/PFX/secret operation, real signing, public trust, SmartScreen reputation, release or production qualification"
+  ],
+  "qualification": {
+    "native_targeted_consent": false,
+    "temporary_root_cleanup": false,
+    "real_signing": false,
+    "public_smartscreen_reputation": false,
+    "release": false,
+    "production_changed": false
+  },
+  "primary_api_source": "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumthreadwindows",
+  "offline_validation": {
+    "focused_existing_suite_passed": 110,
+    "new_focused_checks_passed": 22,
+    "retained_gate_files": [
+      "tests/test_cloud_signed_transport.py",
+      "tests/test_cloud_signing_trust.py",
+      "tests/test_owner_signing_handoff.py",
+      "tests/test_owner_signing_launch.py",
+      "tests/test_prepared_signing.py",
+      "tests/test_public_root_observer.py",
+      "tests/test_public_root_supervisor.py",
+      "tests/test_release_signing_preflight.py",
+      "tests/test_signing_cleanup_ownership.py",
+      "tests/test_signing_native_rehearsal.py",
+      "tests/test_public_root_confirmation.py"
+    ],
+    "passed": 679,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "junit_sha256": "7a5d9091b5b17b04a94a44a6a81deba30fdef958121c9aa5c55f86f13e7ff047",
+    "ruff_passed": true,
+    "four_powershell_scripts_and_three_workflow_blocks_parsed": true,
+    "both_actual_native_helpers_compiled": true,
+    "native_user32_abi_regression_cases": 21,
+    "observer_shared_entry_static_guard": true,
+    "real_windows_ui_or_store_calls_performed": false
+  },
+  "saved_runtime": {
+    "commit": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+    "tree": "936007bd3197e0a53a49f9a8c580b6f67262cc17",
+    "clean": true
+  },
+  "remote_main_readback": "1178b2ccca247d526ae3dd564d209f341b588ab3"
+}

@@ -42,7 +42,7 @@ try {
     $approved = Get-Content -LiteralPath $Approval -Raw | ConvertFrom-Json
     $signing = $Mode -eq 'Sign'
     $repository = $(if ($signing) {'justintanghx/CostFlow-Signing'} else {'justintanghx/CostFlow'})
-    $ref = $(if ($signing) {'refs/heads/cloud/signing-owner-activation'} else {'refs/heads/cloud/signing-root-rehearsal-activation-v5'})
+    $ref = $(if ($signing) {'refs/heads/cloud/signing-owner-activation'} else {'refs/heads/cloud/signing-root-rehearsal-activation-v6'})
     $eventName = $(if ($signing) {'workflow_dispatch'} else {'push'})
     $job = $(if ($signing) {'sign'} else {'root_rehearsal'})
     if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne $repository -or

@@ -9,6 +9,8 @@ using CostFlow.PublicRootObservation;
 namespace CostFlow.PublicRootConfirmation {
 public static class Consent {
     static readonly HashSet<string> consumed=new HashSet<string>(StringComparer.Ordinal);
+    delegate bool EnumProc(IntPtr hwnd,IntPtr parameter);
+    [DllImport("user32.dll",SetLastError=true)] static extern bool EnumThreadWindows(uint thread,EnumProc callback,IntPtr parameter);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd,uint flag);
     [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr hwnd);
@@ -17,6 +19,65 @@ public static class Consent {
     static extern IntPtr SendMessageTimeoutW(IntPtr hwnd,uint message,UIntPtr wparam,IntPtr lparam,uint flags,uint milliseconds,out UIntPtr result);
     public sealed class Result {
         public bool Attempted, MessageCompleted; public int Error; public string Reason;
+    }
+    sealed class WindowInfo {
+        public uint Pid,Tid; public bool Visible; public string Class;
+    }
+    public sealed class WindowSet {
+        public bool Complete; public int Error,Scanned; public string Reason;
+        public IntPtr[] Windows=new IntPtr[0];
+    }
+    // The production callback path is shared by discovery and both consent
+    // rechecks; the callback rejects drift rather than skipping unknown rows.
+    static WindowSet CollectThreadWindows(uint pid,uint tid,
+        Func<uint,Func<IntPtr,bool>,bool> enumerate,Func<IntPtr,WindowInfo> read) {
+        var result=new WindowSet {Reason=""};var windows=new List<IntPtr>();
+        if(pid==0 || tid==0) {result.Reason="target_thread_binding_not_proved";return result;}
+        var clock=Stopwatch.StartNew();bool finished=false;
+        try {
+            finished=enumerate(tid,hwnd=>{
+                if(clock.ElapsedMilliseconds>=200) {result.Reason="target_window_enumeration_timeout";return false;}
+                result.Scanned++;
+                WindowInfo row;
+                try {row=read(hwnd);} catch {result.Reason="target_window_enumeration_exception";return false;}
+                if(row==null || row.Pid!=pid || row.Tid!=tid) {result.Reason="target_window_identity_changed";return false;}
+                if(!row.Visible) return true;
+                if(row.Class!="#32770") {result.Reason="unexpected_target_window";return false;}
+                windows.Add(hwnd);
+                if(windows.Count>1) {result.Reason="multiple_target_windows";return false;}
+                return true;
+            });
+        } catch {result.Reason="target_window_enumeration_exception";}
+        if(clock.ElapsedMilliseconds>=200) result.Reason="target_window_enumeration_timeout";
+        if(!finished && result.Reason=="") result.Reason="target_window_enumeration_failed";
+        result.Complete=finished && result.Reason=="";result.Windows=windows.ToArray();return result;
+    }
+    static bool BoundImporter(Process process,uint pid,uint tid,string sid,int session,long started) {
+        return !process.HasExited && process.StartTime.ToUniversalTime().Ticks==started && process.SessionId==session &&
+            Native.ProcessSid(pid)==sid && Native.WindowStation()=="WinSta0" && Native.ThreadDesktop(tid)=="Default";
+    }
+    public static WindowSet FindTargetWindows(uint pid,uint tid,string sid,int session,long started) {
+        var failed=new WindowSet {Reason="fresh_importer_binding_not_proved"};
+        if(pid==0 || tid==0 || sid==null || session<0 || started<=0) return failed;
+        try {using(var process=Process.GetProcessById((int)pid)) {
+            if(!BoundImporter(process,pid,tid,sid,session,started)) return failed;
+            int error=0;
+            var found=CollectThreadWindows(pid,tid,(thread,visit)=>{
+                Marshal.SetLastPInvokeError(0);
+                bool complete=EnumThreadWindows(thread,(hwnd,unused)=>visit(hwnd),IntPtr.Zero);
+                error=complete ? 0 : Marshal.GetLastWin32Error();return complete;
+            },hwnd=>{
+                uint actualPid=Native.ProcessId(hwnd),actualTid=Native.ThreadId(hwnd);
+                // Handle reuse/teardown must not be ignored as an unrelated row.
+                if(Native.ProcessId(hwnd)!=actualPid) actualPid=0;
+                bool visible=actualPid==pid && actualTid==tid && Native.Visible(hwnd);
+                return new WindowInfo {Pid=actualPid,Tid=actualTid,Visible=visible,
+                    Class=visible ? Native.ClassName(hwnd) : null};
+            });
+            found.Error=error;
+            if(!BoundImporter(process,pid,tid,sid,session,started)) return failed;
+            return found;
+        }} catch {return failed;}
     }
     static Result Refused(string reason) {return new Result {Reason=reason};}
     static bool Button(IntPtr button,IntPtr dialog,uint pid,uint tid,int id,string text) {
@@ -38,14 +99,11 @@ public static class Consent {
                 "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9") return Refused("public_der_changed");
         }
         using(var process=Process.GetProcessById((int)pid)) {
-            if(process.HasExited || process.StartTime.ToUniversalTime().Ticks!=started || process.SessionId!=session ||
-                Native.ProcessSid(pid)!=sid || Native.WindowStation()!="WinSta0" || Native.ThreadDesktop(tid)!="Default")
+            if(!BoundImporter(process,pid,tid,sid,session,started))
                 return Refused("fresh_importer_binding_not_proved");
-            var tops=Native.Windows(IntPtr.Zero); int dialogs=0;
-            if(tops.Length>=32) return Refused("window_enumeration_incomplete");
-            foreach(var window in tops) if(Native.Visible(window) && Native.ProcessId(window)==pid &&
-                Native.ThreadId(window)==tid && Native.ClassName(window)=="#32770") dialogs++;
-            if(dialogs!=1 || !Native.Visible(dialog) || Native.ClassName(dialog)!="#32770" ||
+            var targets=FindTargetWindows(pid,tid,sid,session,started);
+            if(!targets.Complete) return Refused(targets.Reason);
+            if(targets.Windows.Length!=1 || targets.Windows[0]!=dialog || !Native.Visible(dialog) || Native.ClassName(dialog)!="#32770" ||
                 Native.ProcessId(dialog)!=pid || Native.ThreadId(dialog)!=tid) return Refused("unique_fresh_dialog_not_proved");
             var controls=Native.Windows(dialog);
             if(controls.Length==0 || controls.Length>=16) return Refused("control_enumeration_incomplete");
@@ -74,7 +132,10 @@ public static class Consent {
                 !hex.Contains("87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4",StringComparison.Ordinal) ||
                 !publicText.Contains(question,StringComparison.Ordinal)) return Refused("exact_operation_text_not_proved");
             // Recheck the actual control handles immediately before sending.
-            if(process.HasExited || !Button(yes,dialog,pid,tid,6,"Yes") || !Button(no,dialog,pid,tid,7,"No"))
+            var finalTargets=FindTargetWindows(pid,tid,sid,session,started);
+            if(!finalTargets.Complete) return Refused(finalTargets.Reason);
+            if(finalTargets.Windows.Length!=1 || finalTargets.Windows[0]!=dialog || process.HasExited ||
+                !Button(yes,dialog,pid,tid,6,"Yes") || !Button(no,dialog,pid,tid,7,"No"))
                 return Refused("final_button_binding_changed");
             string key=pid+":"+started+":"+operation;
             lock(consumed) {if(!consumed.Add(key))return Refused("operation_already_consumed");}
