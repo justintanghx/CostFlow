@@ -9,6 +9,17 @@ Python `3.13.7`, and seven dependency input/lock hashes remain unchanged.
 Repository `.agents/skills` is absent and mounted `/workspace/.agents` was empty;
 `AGENTS.md` and the existing cloud/release contracts were inspected instead.
 
+Integration subsequently advanced to `1f566bdc519cc83c8baaf4dc5a617d3b9395ea47`,
+tree `c0ed7c05cb0852ad83c633a94ccddc0c31d02e39`. This signing branch retains
+its requested d9098f39 base; it does not rebase or move integration. Its policy
+must be repinned to the final reviewed source before any future qualification.
+
+**Next owner handoff:** privately identify the existing encrypted leaf backup,
+confirm exportability, and name the intended existing secure vault/destination.
+No key/password is requested. The implementation team prepares the manifest,
+workflow/tool pins, spend evidence, exact cleanup list and approval record;
+the owner approves concrete actions and does not design technical fields.
+
 ## Existing identity and the remaining blockers
 
 Reuse the existing leaf key only after the owner arranges a secure handoff.
@@ -185,8 +196,9 @@ If separately approved, proposed names are `COSTFLOW_SIGNING_LEAF_PFX_B64` and
 secure tools only. The password-encrypted PFX and base64 are not an HSM: workflow
 code and repository writers can extract the key/password. Job `if` checks and
 owner dispatch are process controls that writers can edit, not access isolation.
-GitHub also warns that transformed secrets may evade log redaction. The owner
-must review repository write access and accept this risk at setup time.
+GitHub also warns that transformed secrets may evade log redaction. The team
+prepares the repository write-access assessment and concrete custody plan;
+the owner accepts the stated exposure risk at setup time.
 [GitHub secure use](https://docs.github.com/en/actions/reference/security/secure-use).
 
 No environment-secrets/reviewer gate is assumed: GitHub Free/private does not
@@ -214,8 +226,8 @@ added by this task.
 
 The added-spend ceiling is **$0**, not the earlier cloud testing $2 envelope.
 Do not start hosted CI on the assumption it is free. Before any future build or
-signing run, the owner must supply current included-usage/remaining-quota and
-overage hard-stop evidence covering Windows minutes, storage/retention and
+signing run, the team must obtain current included-usage/remaining-quota and
+overage hard-stop evidence through an authorized read-only path, covering Windows minutes, storage/retention and
 transfer; select only already-included capacity with no incremental charge.
 Missing evidence or a possible overage blocks execution. Do not change billing
 or GitHub settings here. [GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
