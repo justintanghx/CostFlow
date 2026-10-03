@@ -1,0 +1,6 @@
+# Optional fixed-command TAT reader; isolated Python 3.13.7 runtime only.
+# Preserve the Lighthouse lock. TAT 3.1.106 accepts retained common 3.1.177.
+# Wheel hash verified against official version-specific PyPI metadata.
+-r tencent-readonly-sdk.txt
+tencentcloud-sdk-python-tat==3.1.106 \
+    --hash=sha256:5281ed2c64e8aaa72e1a58aeb91d91f04171332c509edf21da0f8c2978d63797

@@ -137,8 +137,20 @@ def approved_preflight(monkeypatch):
     monkeypatch.setattr(inventory, "_trusted", lambda *_: SimpleNamespace(st_mode=0o100755))
     monkeypatch.setattr(inventory, "_hash", lambda _: "a" * 64)
     monkeypatch.setattr(inventory, "_read", lambda path, *_: contents[path])
-    monkeypatch.setattr(Path, "stat", lambda _: SimpleNamespace(st_mode=0o40700))
-    monkeypatch.setattr(Path, "iterdir", lambda _: iter(()))
+    original_stat, original_iterdir = Path.stat, Path.iterdir
+
+    def config_stat(path, *args, **kwargs):
+        if path == inventory.CONFIG:
+            return SimpleNamespace(st_mode=0o40700)
+        return original_stat(path, *args, **kwargs)
+
+    def config_iterdir(path):
+        return iter(()) if path == inventory.CONFIG else original_iterdir(path)
+
+    # Fake only the approved empty Docker config directory. Other paths retain
+    # pathlib's real signature/behavior, including Python 3.13 follow_symlinks.
+    monkeypatch.setattr(Path, "stat", config_stat)
+    monkeypatch.setattr(Path, "iterdir", config_iterdir)
     return SimpleNamespace(
         runtime=runtime,
         operating=operating,
@@ -176,8 +188,11 @@ def test_repository_template_is_disabled_at_the_host_boundary(approved_preflight
     path = Path(__file__).resolve().parents[1] / "deployment/server-reference/ops.connection.template.json"
     template = json.loads(path.read_text(encoding="utf-8"))
     assert template["enabled"] is False and template["execution_supported"] is False
-    assert template["target"]["command_id"] is None
-    assert template["target"]["owner_uin"] is None
+    assert template["target"]["command_id"] == "cmd-im4yg8hw"
+    assert template["target"]["owner_uin"] == "100049796149"
+    assert template["target"]["principal_id"] == "100053394717"
+    assert template["target"]["instance_id"] == inventory.INSTANCE
+    assert template["target"]["region"] == "ap-shanghai"
     assert template["disabled_policy"]["statement"] == [
         {"effect": "deny", "action": ["tat:*"], "resource": ["*"]},
     ]

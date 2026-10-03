@@ -1,0 +1,103 @@
+# REPLACEMENT MITIGATION PROPOSAL; historical cause unknown; no activation authorized.
+name: Synthetic native signing ownership rehearsal (branch-only replacement proposal)
+'on':
+  push:
+    branches: [cloud/signing-native-ownership-activation-v2]
+permissions:
+  contents: read
+concurrency:
+  group: costflow-synthetic-native-ownership
+  cancel-in-progress: false
+jobs:
+  native_ownership_rehearsal:
+    # Inert on ordinary preparation refs. Only a parent-approved initial push
+    # of this exact immutable candidate may allocate the bounded native job.
+    if: >-
+      github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.actor == 'justintanghx' &&
+      github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/cloud/signing-native-ownership-activation-v2' &&
+      github.workflow_sha == github.sha && github.event.after == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: rehearsal-code
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      FROZEN_PROBE_SHA: 'dabaa8ff87d1d456e8231cc9eda2c32b1123e698'
+      FROZEN_PROBE_TREE: '72771dcfda0a0450f9509b6f2e4293159d4ce74f'
+      FROZEN_APPROVAL_SHA256: '6d6ca34eb09c7dbaa9cf28104fe439383bdcbd4afe015b547c2bd5b50d4cb95d'
+      # Owner approval binds the immutable commit BEFORE this one ref is pushed.
+      # This event SHA is a consistency value, not independent approval evidence.
+      ACTIVATION_SHA: ${{ github.sha }}
+    steps:
+      - name: Reject missing allocation approval
+        working-directory: ${{ github.workspace }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($value in @($env:FROZEN_PROBE_SHA, $env:FROZEN_PROBE_TREE, $env:ACTIVATION_SHA)) {
+            if ($value -cnotmatch '^[0-9a-f]{40}$') { throw 'Frozen native rehearsal unavailable' }
+          }
+          if ($env:FROZEN_APPROVAL_SHA256 -cnotmatch '^[0-9a-f]{64}$' -or
+              $env:GITHUB_WORKFLOW_SHA -cne $env:ACTIVATION_SHA -or
+              $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') {
+            throw 'Owner-approved standard hosted Windows allocation required'
+          }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: authorization
+          persist-credentials: false
+          sparse-checkout: scripts/cloud_signing_native_approval.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_PROBE_SHA }}
+          path: rehearsal-code
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13.7'
+      - name: Validate exact approval without native calls
+        run: |
+          & ./scripts/Invoke-SigningNativeRehearsal.ps1 -ValidateOnly `
+            -Approval "${{ github.workspace }}/authorization/scripts/cloud_signing_native_approval.json" `
+            -ApprovalSha256 $env:FROZEN_APPROVAL_SHA256
+          exit $LASTEXITCODE
+      - name: Mock control flow only (no native API)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scratch = Join-Path $env:RUNNER_TEMP 'costflow-signing-native-mocks'
+          if (Test-Path -LiteralPath $scratch) { throw 'Fresh mock scratch required' }
+          [void](New-Item -ItemType Directory -Path $scratch)
+          $reply = & pwsh -NoLogo -NoProfile -NonInteractive -File ./tests/prepared_signing_ownership.ps1 `
+            -Helper ./scripts/Invoke-PreparedSigning.ps1 -Scratch $scratch
+          if ($LASTEXITCODE -ne 0) { throw 'Mock ownership checks failed' }
+          $rows = $reply | ConvertFrom-Json -AsHashtable
+          if ($rows.Count -ne 33 -or @($rows.Values | Where-Object { $_ -isnot [bool] -or $_ -ne $true }).Count) {
+            throw 'Complete mock coverage required'
+          }
+          Write-Host 'Mock/control-flow cases passed: 33; native verification not performed'
+      - name: Process-local and persisted synthetic phases (separate readback)
+        run: |
+          & ./scripts/Invoke-SigningNativeRehearsal.ps1 `
+            -Approval "${{ github.workspace }}/authorization/scripts/cloud_signing_native_approval.json" `
+            -ApprovalSha256 $env:FROZEN_APPROVAL_SHA256 `
+            -Confirmation 'REHEARSE ONLY TWO SYNTHETIC CURRENTUSER TEST IDENTITIES'
+          exit $LASTEXITCODE
+      - name: Sanitized rehearsal readback only
+        if: always()
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP 'costflow-signing-native-rehearsal/result.json'
+          if (Test-Path -LiteralPath $path -PathType Leaf) {
+            $result = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+            Write-Host ('Native rehearsal status: ' + [string]$result.succeeded)
+            Write-Host ('Stage: ' + [string]$result.stage)
+            Write-Host ('Release qualified: ' + [string]$result.release_qualified)
+          } else { Write-Host 'No native rehearsal receipt; qualification remains unverified' }
