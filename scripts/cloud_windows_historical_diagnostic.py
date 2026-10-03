@@ -55,12 +55,16 @@ FAILURE_PAIR_SCHEMA = "costflow.historical_guard_failure_pair.v1"
 FAILURE_PAIR_WIRE_CAP = 192 * 1024
 FAILURE_PAIR_SCOPES = {"native-passive", "observer-snapshots", "parent-observation"}
 FIXTURE_PATH = "tests/fixtures/cloud_windows_historical_246/inputs.zip"
+UPGRADE_FIXTURE_PATH = "tests/fixtures/cloud_windows_historical_244_246/inputs.zip"
 CANONICAL_SHA256 = "d27346f7dcaa1f47aca5088212176098134093df56bfe0be2e3c78fbca092711"
 PROOF_SHA256 = "2104a5719387af3935d61529c7b1e8c0021ed25717d769daa7cf5e40edd144e0"
 FIXTURE_MEMBERS = {"freeze.json", "acquisition.json", "public-proof.json", "canonical-public-evidence-246.json"}
 CHECKS = {"pe_image_digest_verified", "cms_content_digest_verified", "signer_signature_verified",
           "timestamp_imprint_signature_verified"}
 ROLE_IDS = {"setup": 598034903, "full": 598034912}
+BASELINE_SOURCE = "fe1c1d3d5046abc653b5dee7af5b77a6c87ea2bc"
+BASELINE_ROLE_IDS = {"setup": 597402415, "full": 597402411}
+UPGRADE_SCHEMA = "costflow.historical_windows_inplace_upgrade.v1"
 SETUP_PACKAGE_OFFSET = 4461568
 PROVENANCE_CODES = {"full.bound_before", "full.bound_after", "package.images_directory", "package.open",
                     "package.manifest", "image.member", "image.extract", "updater.member", "updater.extract",
@@ -82,7 +86,16 @@ def json_file(path: Path, limit: int) -> dict:
     return value
 
 
-def validate(freeze: Path, sha256: str, acquired: Path | None = None) -> dict:
+def historical_identity(version: str) -> tuple[str, dict]:
+    if version == "2.4.6":
+        return PRODUCT_SOURCE, ROLE_IDS
+    if version == "2.4.4":
+        return BASELINE_SOURCE, BASELINE_ROLE_IDS
+    raise RuntimeError("Only the fixed public 2.4.4 and 2.4.6 identities are supported")
+
+
+def validate(freeze: Path, sha256: str, acquired: Path | None = None, *, version: str = "2.4.6") -> dict:
+    product_source, role_ids = historical_identity(version)
     if (not isinstance(sha256, str) or re.fullmatch(r"[0-9a-f]{64}", sha256) is None
             or freeze.is_symlink() or not freeze.is_file() or freeze.stat().st_size > 64 * 1024
             or freeze.resolve() != freeze.absolute()):
@@ -92,7 +105,7 @@ def validate(freeze: Path, sha256: str, acquired: Path | None = None) -> dict:
     value = json_file(freeze, 64 * 1024)
     if (set(value) != {"schema", "ready", "source", "product_source", "assets"}
             or value.get("schema") != SCHEMA or value.get("ready") is not True
-            or value.get("product_source") != PRODUCT_SOURCE
+            or value.get("product_source") != product_source
             or not isinstance(value.get("assets"), dict)
             or set(value["assets"]) != {"setup", "full", "proof"}):
         raise RuntimeError("Separate exact historical profile required")
@@ -106,21 +119,22 @@ def validate(freeze: Path, sha256: str, acquired: Path | None = None) -> dict:
         raise RuntimeError("Literal acquired asset directory required")
     files = {}
     for role, row in value["assets"].items():
-        if role in ROLE_IDS:
-            known = cloud_release_assets.known_asset(ROLE_IDS[role])
+        if role in role_ids:
+            known = cloud_release_assets.known_asset(role_ids[role])
             if row != {"name": known["name"], "bytes": known["bytes"], "sha256": known["sha256"]}:
                 raise RuntimeError("Historical artifact differs from immutable inventory")
         elif not isinstance(row, dict) or type(row.get("bytes")) is not int or row["bytes"] > 64 * 1024:
             raise RuntimeError("Small public proof required")
-        files[role] = acceptance.bound_file(acquired if role in ROLE_IDS and acquired is not None
+        files[role] = acceptance.bound_file(acquired if role in role_ids and acquired is not None
                                             else freeze.parent, row)
-    proof = validate_proof(json_file(files["proof"], 64 * 1024), value["assets"])
+    proof = validate_proof(json_file(files["proof"], 64 * 1024), value["assets"], version=version)
     return {"freeze": value, "freeze_sha256": sha256, "files": files, "proof": proof}
 
 
-def validate_proof(proof: dict, assets: dict) -> dict:
+def validate_proof(proof: dict, assets: dict, *, version: str = "2.4.6") -> dict:
+    product_source, _ = historical_identity(version)
     if (set(proof) != {"schema", "product_source", "root_der_base64", "files"}
-            or proof.get("schema") != PROOF_SCHEMA or proof.get("product_source") != PRODUCT_SOURCE
+            or proof.get("schema") != PROOF_SCHEMA or proof.get("product_source") != product_source
             or not isinstance(proof.get("files"), dict)
             or set(proof["files"]) != {"setup", "image", "updater"}):
         raise RuntimeError("Actual historical public inspection proof required")
@@ -145,8 +159,9 @@ def validate_proof(proof: dict, assets: dict) -> dict:
     return proof
 
 
-def package_manifest(archive: zipfile.ZipFile) -> dict:
+def package_manifest(archive: zipfile.ZipFile, *, version: str = "2.4.6") -> dict:
     """Reject prerequisites before Setup can download or install any runtime."""
+    historical_identity(version)
     entries = [entry for entry in archive.infolist() if entry.filename.endswith(".nuspec")]
     if len(entries) != 1 or entries[0].file_size > 64 * 1024:
         raise RuntimeError("One bounded historical package manifest required")
@@ -159,26 +174,35 @@ def package_manifest(archive: zipfile.ZipFile) -> dict:
                 raise RuntimeError("Ambiguous historical package metadata")
             fields[name] = (node.text or "").strip()
     if any(fields.get(key) != value for key, value in
-           {"id": "CostFlow", "version": "2.4.6", "mainExe": "CostFlow.exe"}.items()):
+           {"id": "CostFlow", "version": version, "mainExe": "CostFlow.exe"}.items()):
         raise RuntimeError("Historical package identity mismatch")
     if fields.get("runtimeDependencies"):
         raise RuntimeError("Runtime prerequisite installation is outside diagnostic scope")
-    return {"id": "CostFlow", "version": "2.4.6", "mainExe": "CostFlow.exe",
+    return {"id": "CostFlow", "version": version, "mainExe": "CostFlow.exe",
             "runtime_dependencies": "none"}
 
 
-def installed_version(path: Path, checks: dict | None = None) -> str:
+def installed_version(path: Path, checks: dict | None = None, *, version: str = "2.4.6") -> str:
+    historical_identity(version)
     checks = {} if checks is None else checks
     bounded = path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= 65536
     require_infrastructure(checks, "install.version", bounded, file_available=bounded)
-    version = ET.parse(path).findtext(".//{*}version")
-    require_infrastructure(checks, "install.version", version == "2.4.6", version_matches=version == "2.4.6")
-    return version
+    actual = ET.parse(path).findtext(".//{*}version")
+    require_infrastructure(checks, "install.version", actual == version, version_matches=actual == version)
+    return actual
 
 
 def repository_fixture(checkout: Path, commit: str, tree: str, blob: str, sha256: str,
-                       freeze_sha256: str, acquisition_sha256: str, source: dict, output: str) -> dict:
-    """Bind a separate immutable fixture checkout, then extract four public inputs."""
+                       freeze_sha256: str, acquisition_sha256: str, source: dict, output: str,
+                       *, baseline_pins: dict | None = None) -> dict:
+    """Bind the fixed four-member diagnostic or seven-member upgrade fixture."""
+    extra_members = {"baseline-freeze.json", "baseline-public-proof.json", "canonical-public-evidence-244.json"}
+    if baseline_pins is not None and (not isinstance(baseline_pins, dict) or set(baseline_pins) != extra_members
+            or any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None
+                   for value in baseline_pins.values())):
+        raise RuntimeError("Three exact independent public baseline input hashes required")
+    fixture_path = FIXTURE_PATH if baseline_pins is None else UPGRADE_FIXTURE_PATH
+    members = FIXTURE_MEMBERS if baseline_pins is None else FIXTURE_MEMBERS | extra_members
     if (any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{40}", value) is None
             for value in (commit, tree, blob))
             or any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None
@@ -193,16 +217,16 @@ def repository_fixture(checkout: Path, commit: str, tree: str, blob: str, sha256
         phase = {("rev-parse", "--show-toplevel"): "fixture.root",
                  ("rev-parse", "HEAD"): "fixture.commit",
                  ("rev-parse", "HEAD^{tree}"): "fixture.tree",
-                 ("rev-parse", f"HEAD:{FIXTURE_PATH}"): "fixture.blob",
+                 ("rev-parse", f"HEAD:{fixture_path}"): "fixture.blob",
                  ("status", "--porcelain", "--untracked-files=normal"): "fixture.clean"}[args]
         return cloud_dev.git_preflight(checkout, *args, phase=phase, env=environment()).strip()
 
     if (Path(git("rev-parse", "--show-toplevel")).resolve() != checkout
             or git("rev-parse", "HEAD") != commit or git("rev-parse", "HEAD^{tree}") != tree
             or git("status", "--porcelain", "--untracked-files=normal")
-            or git("rev-parse", f"HEAD:{FIXTURE_PATH}") != blob):
+            or git("rev-parse", f"HEAD:{fixture_path}") != blob):
         raise RuntimeError("Fixture repository identity or clean state mismatch")
-    bundle = checkout / FIXTURE_PATH
+    bundle = checkout / fixture_path
     if (bundle.is_symlink() or not bundle.is_file() or bundle.resolve() != bundle.absolute()
             or bundle.stat().st_size > 128 * 1024):
         raise RuntimeError("One bounded literal public fixture bundle required")
@@ -214,13 +238,15 @@ def repository_fixture(checkout: Path, commit: str, tree: str, blob: str, sha256
     print('{"historical_fixture":"bundle.members"}', file=sys.stderr, flush=True)
     with zipfile.ZipFile(bundle) as archive:
         entries = archive.infolist()
-        if (len(entries) != 4 or {entry.filename for entry in entries} != FIXTURE_MEMBERS
+        if (len(entries) != len(members) or {entry.filename for entry in entries} != members
                 or any(entry.file_size > 64 * 1024 or entry.compress_type != zipfile.ZIP_STORED
                        or entry.flag_bits & 1 for entry in entries)):
-            raise RuntimeError("Exactly four bounded uncompressed public JSON inputs required")
+            raise RuntimeError("Exact fixed bounded uncompressed public JSON inputs required")
         contents = {entry.filename: archive.read(entry) for entry in entries}
     expected = {"freeze.json": freeze_sha256, "acquisition.json": acquisition_sha256,
                 "public-proof.json": PROOF_SHA256, "canonical-public-evidence-246.json": CANONICAL_SHA256}
+    if baseline_pins is not None:
+        expected.update(baseline_pins)
     if any(hashlib.sha256(contents[name]).hexdigest() != digest for name, digest in expected.items()):
         raise RuntimeError("Frozen public input hash mismatch")
     freeze = json.loads(contents["freeze.json"])
@@ -237,9 +263,22 @@ def repository_fixture(checkout: Path, commit: str, tree: str, blob: str, sha256
               for role, row in zip(ROLE_IDS, known, strict=True)}
     assets["proof"] = {"name": "public-proof.json", "bytes": len(contents["public-proof.json"]),
                        "sha256": PROOF_SHA256}
-    if plan["assets"] != known or freeze.get("assets") != assets:
+    baseline_known = [] if baseline_pins is None else [cloud_release_assets.known_asset(asset_id)
+                                                     for asset_id in BASELINE_ROLE_IDS.values()]
+    if plan["assets"] != baseline_known + known or freeze.get("assets") != assets:
         raise RuntimeError("Only the exact two historical assets and public proof are permitted")
     validate_proof(proof, assets)
+    if baseline_pins is not None:
+        baseline = json.loads(contents["baseline-freeze.json"])
+        baseline_assets = {role: {key: row[key] for key in ("name", "bytes", "sha256")}
+                           for role, row in zip(BASELINE_ROLE_IDS, baseline_known, strict=True)}
+        baseline_assets["proof"] = {"name": "baseline-public-proof.json",
+                                   "bytes": len(contents["baseline-public-proof.json"]),
+                                   "sha256": baseline_pins["baseline-public-proof.json"]}
+        if baseline != {"schema": SCHEMA, "ready": True, "source": source,
+                        "product_source": BASELINE_SOURCE, "assets": baseline_assets}:
+            raise RuntimeError("Baseline public inputs must bind exact fixed 2.4.4 identity and harness")
+        validate_proof(json.loads(contents["baseline-public-proof.json"]), baseline_assets, version="2.4.4")
     if acceptance.digest(bundle) != sha256 or git("status", "--porcelain", "--untracked-files=normal"):
         raise RuntimeError("Fixture changed during input validation")
     target = Path(output).absolute()
@@ -433,7 +472,8 @@ def verify_public_provenance(context: dict, root: Path, result: dict) -> None:
     provenance_check(checks, "full.bound_before", bound_full)
     with provenance_check(checks, "package.open", lambda: zipfile.ZipFile(files["full"])) as archive:
         result["steps"]["public_provenance"] = {
-            "package_manifest": provenance_check(checks, "package.manifest", lambda: package_manifest(archive))}
+            "package_manifest": provenance_check(checks, "package.manifest", lambda: package_manifest(archive,
+                **({"version": "2.4.4"} if context["freeze"].get("product_source") == BASELINE_SOURCE else {})))}
         for role, member in {"image": "lib/app/CostFlow.exe", "updater": "lib/app/Squirrel.exe"}.items():
             def select_member(member=member, role=role):
                 entries = [x for x in archive.infolist() if x.filename == member]
@@ -3582,13 +3622,14 @@ def select_username(tree: dict, read_value, checks: dict | None = None) -> dict:
     return matches[0]
 
 
-def loopback_payloads(full: Path, sha256: str) -> dict[str, bytes]:
-    row = {"PackageId": "CostFlow", "Version": "2.4.6", "Type": "Full", "FileName": full.name,
+def loopback_payloads(full: Path, sha256: str, *, version: str = "2.4.6") -> dict[str, bytes]:
+    historical_identity(version)
+    row = {"PackageId": "CostFlow", "Version": version, "Type": "Full", "FileName": full.name,
            "Size": full.stat().st_size, "SHA256": sha256.upper()}
     with full.open("rb") as stream:
         row["SHA1"] = hashlib.file_digest(stream, "sha1").hexdigest().upper()  # noqa: S324
     return {"/velopack/releases.win.json": json.dumps({"Assets": [row]}, separators=(",", ":")).encode(),
-            "/manifest.json": json.dumps({"latest_version": "2.4.6", "min_supported_version": "2.4.6"},
+            "/manifest.json": json.dumps({"latest_version": version, "min_supported_version": version},
                                           separators=(",", ":")).encode()}
 
 
@@ -3719,7 +3760,15 @@ def guard_post_paging_configuration(current: dict, checks: dict) -> None:
 
 
 def execute(context: dict, output: str, confirmation: str, *, provenance_only: bool = False,
-            forbid_paging_configuration: bool = False, allow_preexisting_paging_notice: bool = False) -> dict:
+            forbid_paging_configuration: bool = False, allow_preexisting_paging_notice: bool = False,
+            baseline_context: dict | None = None) -> dict:
+    candidate_context = context
+    if baseline_context is not None:
+        if (provenance_only or not allow_preexisting_paging_notice
+                or context["freeze"].get("product_source") != PRODUCT_SOURCE
+                or baseline_context["freeze"].get("product_source") != BASELINE_SOURCE
+                or baseline_context["freeze"].get("source") != context["freeze"]["source"]):
+            raise RuntimeError("One fixed source-bound 2.4.4 to 2.4.6 in-place profile required")
     if (type(provenance_only) is not bool or type(forbid_paging_configuration) is not bool
             or type(allow_preexisting_paging_notice) is not bool
             or forbid_paging_configuration and allow_preexisting_paging_notice
@@ -3751,6 +3800,13 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
               "window_guard_policy": "stable-input-desktop; exact-preexisting-passive-roles; unknown-or-changed-block",
               "startup_attempts": [], "owned_process_bindings": [], "UI_scope": "silent-install-and-login-visibility-only",
               "interactive_flow_qualified": False}
+    if baseline_context is not None:
+        result.update(schema=UPGRADE_SCHEMA, diagnostic_mode="historical-244-to-246-inplace",
+                      baseline_product_source=BASELINE_SOURCE,
+                      baseline_freeze_sha256=baseline_context["freeze_sha256"],
+                      functional_inplace_upgrade_qualified=False,
+                      upgrade_entry="ordinary-setup-same-install-directory",
+                      shipping_update_now_executed=False)
     if forbid_paging_configuration:
         result["window_guard_policy"] += "; post-paging-acknowledgment configuration image always blocks"
     if allow_preexisting_paging_notice:
@@ -3771,6 +3827,7 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
         return visible_windows(checks)
 
     launched = []
+    setup_stages = {}
     tracked = {}
     tracked_proofs = {}
     owned_handles = {}
@@ -3794,7 +3851,7 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
             require("process.parent", parent_pid in tracked, pid=parent_pid, owner_tracked=parent_pid in tracked)
             parent_binding = tracked[parent_pid]
         proof = context["proof"]["files"][paths[path]]
-        launcher = next((child for child in launched if child.pid == process.pid), None)
+        launcher = next((child for child in reversed(launched) if child.pid == process.pid), None)
         require("app.distinct_cold" if launcher is not None and paths[path] == "image" else "process.track",
                 process.pid not in owned_handles, pid=process.pid, identity_stable=process.pid not in owned_handles)
         require("process.ancestry", len(tracked) < 32, tracked_count=len(tracked), ancestry_depth=8)
@@ -3927,7 +3984,7 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
 
     def setup_poll(process, code, phase):
         value = call(code, process.poll, pid=process.pid)
-        row = result["steps"].get("ordinary_setup_install", {})
+        row = result["steps"].get(setup_stages.get(process), {})
         if row.get("pid") == process.pid:
             if value is None:
                 row["process_status"] = {"state": "running", "observed_at": phase}
@@ -4110,7 +4167,18 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
         ownership_sha256 = call("controller.ownership", lambda: acceptance.digest(ownership))
         step = "public_provenance"
         proof = context["proof"]
-        verify_public_provenance(context, root, result)
+        if baseline_context is None:
+            verify_public_provenance(context, root, result)
+        else:
+            result["version_provenance"] = {}
+            for version, selected_context in (("2.4.4", baseline_context), ("2.4.6", candidate_context)):
+                stage_root = root / ("public-" + version)
+                stage_root.mkdir()
+                observed = {"steps": {}, "provenance_checks": {}}
+                result["version_provenance"][version] = observed
+                verify_public_provenance(selected_context, stage_root, observed)
+            context = baseline_context
+            files, proof = context["files"], context["proof"]
         if provenance_only:
             result["passed"] = True
             return result
@@ -4147,77 +4215,123 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
         result["steps"][step] = {"writer": writer, "reader": reader}
         step = "loopback_preparation"
         payloads = call("loopback.payload", lambda: loopback_payloads(files["full"],
-                                        context["freeze"]["assets"]["full"]["sha256"]))
+                                        context["freeze"]["assets"]["full"]["sha256"],
+                                        **({"version": "2.4.4"} if baseline_context is not None else {})))
         server = call("loopback.bind", lambda: loopback_server(payloads))
         call("loopback.start", lambda: start_loopback(server), bound_loopback=server.server_address[0] == "127.0.0.1")
         call("loopback.selfcheck", lambda: loopback_selfcheck(server, payloads, checks), bound_loopback=True)
         env = {**environment(), "COSTFLOW_MANIFEST_URL": f"http://127.0.0.1:{server.server_port}/manifest.json"}
-        step = "ordinary_setup_install"
-        call("setup.hash", lambda: signatures._bound_file(files["setup"], proof["files"]["setup"]["bytes"],
-                                                          proof["files"]["setup"]["sha256"]))
-        guard()
-        setup = start_owned([str(files["setup"]), "--silent", "--installto", str(install),
-                             "--log", str(root / "setup.log")], root, "setup.start")
-        launched.append(setup)
-        result["packaged_code_executed"] = True
-        result["steps"]["ordinary_setup_install"] = {"started": True, "pid": setup.pid, "completed": False}
-        call("setup.identity", lambda: track(psutil.Process(setup.pid)), pid=setup.pid, launched=True)
-        wait_exit(setup, 180)
-        result["steps"]["ordinary_setup_install"]["exit_code"] = setup.returncode
-        call("install.image", lambda: signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"]))
-        call("install.updater", lambda: signatures._bound_file(install / "Update.exe", proof["files"]["updater"]["bytes"],
-                                                               proof["files"]["updater"]["sha256"]))
-        call("install.version", lambda: installed_version(install / "current/sq.version", checks),
-             file_available=(install / "current/sq.version").is_file())
-        window_scope = "login-visibility"
-        auto = call("install.auto_scan", lambda: [p for p in psutil.process_iter(["name", "exe"])
-                    if p.info["exe"] and Path(p.info["exe"]).resolve() == exe.resolve()])
-        if auto:
-            process, selected = login_owner()
-            close_owned(process, selected)
-            wait_no_apps()
-        result["steps"][step].update(installed_version="2.4.6", auto_launch_count=len(auto),
-                                   image_sha256=proof["files"]["image"]["sha256"], completed=True)
-        step = "two_cold_native_launches"
-        result["steps"][step] = []
-        for _ in range(2):
-            app_count = call("app.no_processes", lambda: sum(bool(p.info["exe"] and Path(p.info["exe"]).resolve() == exe.resolve())
-                             for p in psutil.process_iter(["exe"])))
-            require("app.before_launch", app_count == 0, app_count=app_count)
-            call("app.hash_before", lambda: signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"]))
+        def install_ordinary(version):
+            nonlocal window_scope
+            window_scope = "silent-install"
+            call("setup.hash", lambda: signatures._bound_file(files["setup"], proof["files"]["setup"]["bytes"],
+                                                              proof["files"]["setup"]["sha256"]))
             guard()
-            app = start_owned([str(exe)], exe.parent, "app.start")
-            launched.append(app)
-            witness = {"launcher_pid": app.pid, "completed": False}
-            result["steps"][step].append(witness)
-            launcher = call("app.identity", lambda app=app: psutil.Process(app.pid), pid=app.pid, launched=True)
-            call("app.identity", lambda launcher=launcher: track(launcher), pid=app.pid, launched=True)
-            process, selected = login_owner(launch=app)
-            witness.update(pid=process.pid, created=call("app.birth", process.create_time, pid=process.pid), username_control=selected)
-            guard()
-            action_target(selected["hwnd"], process.pid)
-            property_value = call("app.property", lambda selected=selected: run_json("winapp", "ui", "get-property", selected["selector"],
-                                  "-w", str(selected["hwnd"]), "--json"), hwnd=selected["hwnd"], pid=process.pid)
-            action_target(selected["hwnd"], process.pid)
-            same_id = property_value.get("elementId") == selected["selector"]
-            require("app.property_binding", same_id, element_id_matches=same_id, hwnd=selected["hwnd"])
-            element = property_value.get("element", {})
-            mapped = isinstance(element, dict)
-            require("app.visible_property", mapped and visible_element(element) and element.get("type") == selected["type"],
-                    element_mapping=mapped, enabled=mapped and element.get("isEnabled") is True,
-                    offscreen=mapped and element.get("isOffscreen") is True,
-                    type_matches=mapped and element.get("type") == selected["type"], positive_dimensions=mapped and visible_element(element))
-            witness.update(image_sha256=proof["files"]["image"]["sha256"], profile=call("app.profile", cold_probe),
-                           visible_property_verified=True)
-            close_owned(process, selected)
-            wait_no_apps()
-            call("app.hash_after", lambda: signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"]))
-            witness["completed"] = True
-        require("app.distinct_cold", result["steps"][step][0]["pid"] != result["steps"][step][1]["pid"],
-                same_pid=result["steps"][step][0]["pid"] == result["steps"][step][1]["pid"])
+            setup = start_owned([str(files["setup"]), "--silent", "--installto", str(install),
+                                 "--log", str(root / (step + ".log"))], root, "setup.start")
+            launched.append(setup)
+            result["packaged_code_executed"] = True
+            result["steps"][step] = {"started": True, "pid": setup.pid, "completed": False}
+            setup_stages[setup] = step
+            call("setup.identity", lambda: track(psutil.Process(setup.pid)), pid=setup.pid, launched=True)
+            wait_exit(setup, 180)
+            result["steps"][step]["exit_code"] = setup.returncode
+            call("install.image", lambda: signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"]))
+            call("install.updater", lambda: signatures._bound_file(install / "Update.exe", proof["files"]["updater"]["bytes"],
+                                                                   proof["files"]["updater"]["sha256"]))
+            call("install.version", lambda: installed_version(install / "current/sq.version", checks, **({"version": version} if version != "2.4.6" else {})),
+                 file_available=(install / "current/sq.version").is_file())
+            window_scope = "login-visibility"
+            auto = call("install.auto_scan", lambda: [p for p in psutil.process_iter(["name", "exe"])
+                        if p.info["exe"] and Path(p.info["exe"]).resolve() == exe.resolve()])
+            if auto:
+                process, selected = login_owner()
+                close_owned(process, selected)
+                wait_no_apps()
+            result["steps"][step].update(installed_version=version, auto_launch_count=len(auto),
+                                       image_sha256=proof["files"]["image"]["sha256"], completed=True)
+
+        def cold_launches(cold_count):
+            result["steps"][step] = []
+            for _ in range(cold_count):
+                app_count = call("app.no_processes", lambda: sum(bool(p.info["exe"] and Path(p.info["exe"]).resolve() == exe.resolve())
+                                 for p in psutil.process_iter(["exe"])))
+                require("app.before_launch", app_count == 0, app_count=app_count)
+                call("app.hash_before", lambda: signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"]))
+                guard()
+                app = start_owned([str(exe)], exe.parent, "app.start")
+                launched.append(app)
+                witness = {"launcher_pid": app.pid, "completed": False}
+                result["steps"][step].append(witness)
+                launcher = call("app.identity", lambda app=app: psutil.Process(app.pid), pid=app.pid, launched=True)
+                call("app.identity", lambda launcher=launcher: track(launcher), pid=app.pid, launched=True)
+                process, selected = login_owner(launch=app)
+                witness.update(pid=process.pid, created=call("app.birth", process.create_time, pid=process.pid), username_control=selected)
+                guard()
+                action_target(selected["hwnd"], process.pid)
+                property_value = call("app.property", lambda selected=selected: run_json("winapp", "ui", "get-property", selected["selector"],
+                                      "-w", str(selected["hwnd"]), "--json"), hwnd=selected["hwnd"], pid=process.pid)
+                action_target(selected["hwnd"], process.pid)
+                same_id = property_value.get("elementId") == selected["selector"]
+                require("app.property_binding", same_id, element_id_matches=same_id, hwnd=selected["hwnd"])
+                element = property_value.get("element", {})
+                mapped = isinstance(element, dict)
+                require("app.visible_property", mapped and visible_element(element) and element.get("type") == selected["type"],
+                        element_mapping=mapped, enabled=mapped and element.get("isEnabled") is True,
+                        offscreen=mapped and element.get("isOffscreen") is True,
+                        type_matches=mapped and element.get("type") == selected["type"], positive_dimensions=mapped and visible_element(element))
+                witness.update(image_sha256=proof["files"]["image"]["sha256"], profile=call("app.profile", cold_probe),
+                               visible_property_verified=True)
+                require("dpapi.distinct", witness["profile"]["cache_canonical_hash"] == writer["cache_canonical_hash"],
+                        hash_matches=witness["profile"]["cache_canonical_hash"] == writer["cache_canonical_hash"])
+                close_owned(process, selected)
+                wait_no_apps()
+                call("app.hash_after", lambda: signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"]))
+                witness["completed"] = True
+            if cold_count == 2:
+                require("app.distinct_cold", result["steps"][step][0]["pid"] != result["steps"][step][1]["pid"],
+                        same_pid=result["steps"][step][0]["pid"] == result["steps"][step][1]["pid"])
+
+        phases = (("2.4.6", context, "ordinary_setup_install", "two_cold_native_launches", 2),) if baseline_context is None else (
+            ("2.4.4", baseline_context, "baseline_setup_install", "baseline_cold_native_launch", 1),
+            ("2.4.6", candidate_context, "upgrade_setup_install", "post_upgrade_cold_native_launches", 2))
+        for version, selected_context, setup_step, cold_step, cold_count in phases:
+            if version == "2.4.6" and baseline_context is not None:
+                step = "baseline_exit_before_upgrade"
+                guard(discover=True)
+                wait_no_apps()
+                # Retire only measured-exited kernel objects before their image
+                # path is replaced. The baseline identity remains in evidence.
+                for pid, binding in tuple(owned_handles.items()):
+                    state = call("process.track", lambda binding=binding: read_owned_handle(
+                        binding["api"], binding["handle"], include_image=False))
+                    require("process.track", state["pid"] == binding["identity"]["pid"]
+                            and state["creation"] == binding["identity"]["creation"] and state["exited"] is True,
+                            pid=pid, identity_stable=state["creation"] == binding["identity"]["creation"])
+                    call("cleanup.identity", lambda binding=binding: close_owned_handle(binding))
+                    for row in result["owned_process_bindings"]:
+                        if row["pid"] == pid and row["native_creation_filetime"] == state["creation"]:
+                            row["handle_closed"] = True
+                    del owned_handles[pid], tracked[pid], tracked_proofs[pid]
+                proved_login_windows.clear()
+                candidate_owners.clear()
+                result["steps"][step] = {"completed": True, "all_baseline_owned_objects_exited": True,
+                                         "same_install_directory": True, "profile_reseeded": False}
+            context = selected_context
+            files, proof = context["files"], context["proof"]
+            step = setup_step
+            install_ordinary(version)
+            if baseline_context is not None and version == "2.4.6":
+                step = "upgrade_loopback_switch"
+                payloads.update(call("loopback.payload", lambda files=files, context=context: loopback_payloads(files["full"],
+                    context["freeze"]["assets"]["full"]["sha256"])))
+                call("loopback.selfcheck", lambda: loopback_selfcheck(server, payloads, checks), bound_loopback=True)
+                result["steps"][step] = {"completed": True, "version": version}
+            step = cold_step
+            cold_launches(cold_count)
         result["passed"] = True
     except Exception as exc:
-        if allow_preexisting_paging_notice and step == "ordinary_setup_install" and isinstance(exc, InfrastructureFailure) and exc.receipt.get("infrastructure_code") == "setup.timeout":
+        if allow_preexisting_paging_notice and step in {"ordinary_setup_install", "baseline_setup_install", "upgrade_setup_install"} and isinstance(exc, InfrastructureFailure) and exc.receipt.get("infrastructure_code") == "setup.timeout":
             result["steps"][step]["wait_status"] = "blocked-timeout"
             result["steps"][step]["blocking_reason"] = "unmeasured-no-input-wait"
         result["failure"] = {"step": step, "type": type(exc).__name__}
@@ -4289,6 +4403,8 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
                 result["failure"] = {"step": "source_readback", "type": type(exc).__name__, **exc.receipt}
         if result["failure"] is not None and failure_context is not None:
             attach_failure_observation(result, failure_context)
+        if baseline_context is not None:
+            result["functional_inplace_upgrade_qualified"] = result["passed"] is True
         encoded = (json.dumps(result, sort_keys=True) + "\n").encode()
         if len(encoded) > MAX_RECEIPT:
             raise RuntimeError("Historical diagnostic receipt exceeds 1MiB")
@@ -4305,6 +4421,8 @@ def public_failure_summary(failure) -> dict | None:
     allowed = {
         "step": {"probe_controller_identity", "public_provenance", "desktop_preparation",
                  "dpapi_cold_persistence", "loopback_preparation", "ordinary_setup_install",
+                 "baseline_setup_install", "upgrade_setup_install", "baseline_cold_native_launch",
+                 "baseline_exit_before_upgrade", "upgrade_loopback_switch", "post_upgrade_cold_native_launches",
                  "two_cold_native_launches", "loopback_cleanup", "cleanup_untracked",
                  "leftover_owned_process", "cleanup_access", "source_readback"},
         "type": PROBE_EXCEPTION_KINDS | {"InfrastructureFailure", "HistoricalChildFailure",
@@ -4338,6 +4456,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--freeze", type=Path)
     parser.add_argument("--freeze-sha256")
+    parser.add_argument("--baseline-freeze", type=Path)
+    parser.add_argument("--baseline-freeze-sha256")
     parser.add_argument("--acquired", type=Path)
     parser.add_argument("--output")
     parser.add_argument("--apply", action="store_true")
@@ -4348,6 +4468,9 @@ def main() -> int:
     parser.add_argument("--fixture-tree")
     parser.add_argument("--fixture-blob")
     parser.add_argument("--fixture-sha256")
+    parser.add_argument("--fixture-baseline-freeze-sha256")
+    parser.add_argument("--fixture-baseline-proof-sha256")
+    parser.add_argument("--fixture-baseline-canonical-sha256")
     parser.add_argument("--acquisition-sha256")
     parser.add_argument("--confirm", default="")
     parser.add_argument("--probe", choices=("seed", "read"))
@@ -4364,6 +4487,18 @@ def main() -> int:
     parser.add_argument("--targeted-windows-worker", action="store_true")
     parser.add_argument("--observer-selfcheck-worker", action="store_true")
     args = parser.parse_args()
+    baseline_pin_values = (args.fixture_baseline_freeze_sha256, args.fixture_baseline_proof_sha256,
+                           args.fixture_baseline_canonical_sha256)
+    if any(baseline_pin_values) and (not all(baseline_pin_values) or not args.repository_fixture):
+        parser.error("Three baseline fixture pins require the separate repository fixture boundary")
+    if bool(args.baseline_freeze) != bool(args.baseline_freeze_sha256):
+        parser.error("The fixed 2.4.4 baseline freeze and exact SHA are a pair")
+    if args.baseline_freeze and (not args.apply or not args.observe_preexisting_paging_notice
+            or args.provenance_only or args.probe or args.repository_fixture or args.data
+            or args.observe_windows or args.observe_direct_baseline or args.targeted_windows_diagnostic
+            or args.targeted_windows_worker or args.window_snapshot_diagnostic
+            or args.observer_launch_selfcheck or args.observer_selfcheck_worker):
+        parser.error("The fixed in-place upgrade requires only applied source-bound historical inputs")
     if args.observe_preexisting_paging_notice and (not args.apply or args.provenance_only
             or args.probe or args.repository_fixture or args.observe_windows or args.observe_direct_baseline
             or args.targeted_windows_diagnostic or args.targeted_windows_worker
@@ -4437,7 +4572,10 @@ def main() -> int:
         print(json.dumps(repository_fixture(args.repository_fixture, args.fixture_commit, args.fixture_tree,
                                            args.fixture_blob, args.fixture_sha256, args.freeze_sha256,
                                            args.acquisition_sha256,
-                                           {"commit": args.source_commit, "tree": args.source_tree}, args.output)))
+                                           {"commit": args.source_commit, "tree": args.source_tree}, args.output,
+                                           **({"baseline_pins": dict(zip(("baseline-freeze.json", "baseline-public-proof.json",
+                                                "canonical-public-evidence-244.json"), baseline_pin_values, strict=True))}
+                                              if all(baseline_pin_values) else {}))))
         return 0
     if args.probe:
         result = execute_probe(args)
@@ -4448,6 +4586,8 @@ def main() -> int:
     if args.freeze is None or args.freeze_sha256 is None:
         parser.error("Exact historical freeze and SHA required")
     context = validate(args.freeze, args.freeze_sha256, args.acquired)
+    baseline = (validate(args.baseline_freeze, args.baseline_freeze_sha256, args.acquired, version="2.4.4")
+                if args.baseline_freeze else None)
     cloud_dev.check_source(**context["freeze"]["source"])
     if not args.apply:
         print(json.dumps({"prepared": True, "executed": False, "schema": SCHEMA,
@@ -4456,7 +4596,8 @@ def main() -> int:
     if not args.output:
         parser.error("Fresh diagnostic output required")
     result = execute(context, args.output, args.confirm, provenance_only=args.provenance_only,
-                     allow_preexisting_paging_notice=args.observe_preexisting_paging_notice)
+                     allow_preexisting_paging_notice=args.observe_preexisting_paging_notice,
+                     **({"baseline_context": baseline} if baseline is not None else {}))
     print(json.dumps({"passed": result["passed"], "diagnostic_mode": result["diagnostic_mode"],
                       "failure": public_failure_summary(result["failure"]), "current_candidate_qualified": False}))
     return 0 if result["passed"] else 1

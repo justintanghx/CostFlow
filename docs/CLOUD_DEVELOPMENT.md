@@ -658,6 +658,27 @@ trust remained `false / 0x800b010a`; broader qualification flags remain false.
 The receipt contains fixed states, counts and hashes, without private argv,
 selectors, native identifiers, screenshots or profile contents.
 
+The separately prepared `--baseline-freeze` / `--baseline-freeze-sha256` path is
+fixed to public original 2.4.4 → public original 2.4.6. Each version needs its own
+immutable Setup/full inventory and positive external Setup/image/updater public
+PE proof; both provenance checks finish before any profile or packaged execution.
+One synthetic profile is seeded once. The same driver installs 2.4.4, cold-reads
+the remembered login and cache, closes the exact owned login and proves old kernel
+objects exited, then overlays ordinary 2.4.6 Setup in the same installation
+directory and performs two cold reads without reseeding. Baseline loopback
+metadata advertises 2.4.4; it switches to 2.4.6 after the overlay. This is limited
+functional in-place installation evidence; shipping Update Now, formal native
+trust/security upgrade, current-source and business qualification stay false.
+Real 2.4.4 PE/member hashes and independent cryptographic proof are still missing;
+the existing four-member 2.4.6 fixture/workflow cannot execute this pair unchanged.
+The prepared fixed seven-member fixture uses
+`tests/fixtures/cloud_windows_historical_244_246/inputs.zip` and three additional
+independent SHA-256 pins for the baseline freeze, public proof and canonical
+evidence. It permits exactly the four original Setup/full assets; no delta or
+reconstructed release is an input. All source/tree/blob/hash, member-count and
+128 KiB bundle / 64 KiB member bounds remain enforced before extraction.
+No new native run is authorized by this preparation or the archived milestone.
+
 Observation uses the verified base Python image with `-I -S -B` and the existing
 venv site-packages appended after stdlib, without executing `.pth` files or
 changing prefixes. Interpreter path overrides are rejected. The direct worker
