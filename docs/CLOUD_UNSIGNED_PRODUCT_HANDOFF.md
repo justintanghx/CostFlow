@@ -2,33 +2,42 @@
 
 ## Latest actual result and next disabled repair — October 3
 
-The parent-approved [run 37146446786](https://github.com/justintanghx/CostFlow/actions/runs/37146446786)
-used source `2967853e935f756e971ab48d87d6432f37b1ac30`, tree
-`ac780c776f367207f0eaf645ade37ad868f2ed70`, activation
-`645a5b449b1d3704e850421573b999694838499c`, tree
-`1fca4201e0c16161499775de17e4bbefec56182b`. Source/allocation,
-locked environment, actual CostFlow build and frozen self-test passed.
-The corrected path validation progressed to `INVENTORY_SIZE_REJECTED` before
-vpk download/pack. The [downloaded outcome](unsigned-product-approval/run-37146446786.json)
-records the one 595-byte failure artifact and exact hashes; no package or
-transport success is claimed and no rerun occurred.
+The parent-approved [run 37148059528](https://github.com/justintanghx/CostFlow/actions/runs/37148059528)
+used source `14c9c5e42577649fbfe78df7e772ae02d2d9f414`, tree
+`e349c84fb901dc76b6bb8ee08abfb8ffc7450bd0`. Source/allocation, locked
+environment, real CostFlow build/self-test, inventory and the single actual
+vpk pack passed. Full member coverage, NuSpec identity and locked updater
+readback passed before `FIXTURE_CONTENT_TYPES_COVERAGE_REJECTED`.
+The [immutable outcome](unsigned-product-approval/run-37148059528.json)
+records the 611-byte failure artifact. Its frozen diagnostic did not retain
+the XML or actual extension difference; complete readback remains unqualified.
 
-The remaining predicate required every ordinary resource to have positive size.
-`inventory_rows` supplies an integer, nonnegative actual stat size; its observed
-size predicate failure therefore establishes a zero-byte file. The precise
-native first filename was not retained. The existing spec explicitly collects
-xlwings data; the locked local wheel contains empty `xlwings/py.typed`.
-[Public examples](unsigned-product-approval/empty-resource-repair-20261003.json)
-are reproduced inputs, not proof of that native first path.
+The pinned [Velopack writer](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/vpk/Velopack.Packaging/PackageBuilder.cs)
+uses .NET `Path.GetExtension`, then trims dots, lowercases and deduplicates
+nonempty extensions **before** writing root XML/rels. Python `Path.suffix`
+missed leading-dot resource names. The repaired shared predicate follows that
+producer rule; it omits extensionless resources, includes payload XML, and
+continues requiring the exact locked MIME values and descriptor shapes.
+Duplicate `rels` descriptors stay rejected, including the pinned writer's
+ambiguous output if an application itself contains a `.rels` resource.
+The [independent .NET comparison](unsigned-product-approval/content-types-corpus-audit-20261003.json)
+covers 5,144 broader PyInstaller resource names, 85 extension classes and 673
+extensionless files: zero repaired-rule mismatches versus two old-rule mismatches.
+These Linux resource examples do not establish the prior Windows first failure.
 
-The next disabled v3 proposal accepts exact empty resources with the canonical
-empty SHA-256, preserves every file/member and full reread, and still rejects
-empty native binaries, negative/noninteger sizes, invalid hashes, links, path
-escapes and collisions. Signing targets remain positive-size PEs. No resource
-is dropped, renamed or padded. Payload/package/source/transport/upload caps
-are unchanged. A fresh activation-v3 requires new parent cost/scope approval;
-it has not been created or run. This unsigned pack remains independent of
-Root/signing qualification.
+The disabled v4 proposal retains the actual generated `[Content_Types].xml`
+after safe full-ZIP/CRC readback, including when later identity checks fail.
+Failure uploads contain one `failure.zip`, capped at the existing 128 KiB,
+with receipt, measured XML and at most 16 missing/extra/duplicate samples.
+Missing-member examples preserve relative path, actual bytes and reason.
+Successful transport also includes that XML. Arbitrary command output,
+exception text, host files and secret values are excluded. Inventory size
+errors now retain the actual integer size. Traversal, collisions, CRC, hashes,
+member identities, native-binary and signing-target checks remain enforced.
+The one Windows job, 40-minute limit, 240 MiB aggregate upload allocation,
+one-day retention and zero-dollar Stop budget scope are unchanged. The fresh
+activation-v4 proposal remains disabled until the parent freezes/approves it;
+no owner reauthorization, additional runner or automatic retry is requested.
 
 This private development proposal incorporates integration
 `231f4489c3e7b4fdb261436910e2296e21cbad9a`, tree
@@ -48,7 +57,7 @@ is disabled. A normal preparation push cannot allocate this runner.
 
 After the parent approves the exact source, scope and the accepted zero-dollar Stop budget evidence,
 the reviewed activation proposal would create one new private activation ref,
-`cloud/unsigned-product-activation-v1`, for one attempt. Ref recreation, updates,
+`cloud/unsigned-product-activation-v4`, for one attempt. Ref recreation, updates,
 reruns and automatic retries are outside that approval. Main remains unchanged.
 The runner checks owner/event/ref/source/tree/clean state, lock files and measured
 public helper bytes before installing dependencies.

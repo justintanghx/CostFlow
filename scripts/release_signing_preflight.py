@@ -205,9 +205,10 @@ def _inventory_diagnostic(name: object, reason: str) -> dict:
     return diagnostic
 
 
-def _inventory_size_error(name: str, reason: str) -> PreparationError:
+def _inventory_size_error(name: str, reason: str, actual_bytes: object) -> PreparationError:
     error = PreparationError("Inventory size/hash invalid", "INVENTORY_SIZE_REJECTED")
     error.public_inventory_diagnostic = _inventory_diagnostic(name, reason)
+    error.public_inventory_diagnostic["actual_bytes"] = actual_bytes if type(actual_bytes) is int else None
     return error
 
 
@@ -226,9 +227,9 @@ def _declared_inventory(rows: object, *, generated: bool = False) -> dict[str, d
         _require(name.casefold() not in folded, "Case-insensitive inventory overlap", "INVENTORY_PATH_COLLISION")
         folded.add(name.casefold())
         if type(row["bytes"]) is not int or row["bytes"] < 0:
-            raise _inventory_size_error(name, "nonnegative_integer_bytes_required")
+            raise _inventory_size_error(name, "nonnegative_integer_bytes_required", row["bytes"])
         if row["bytes"] == 0 and PurePosixPath(name).suffix.casefold() in {".exe", ".dll", ".pyd", ".sys"}:
-            raise _inventory_size_error(name, "empty_native_binary")
+            raise _inventory_size_error(name, "empty_native_binary", row["bytes"])
         _require(_hex(row["sha256"]), "Inventory size/hash invalid", "INVENTORY_HASH_REJECTED")
         _require(row["bytes"] != 0 or row["sha256"] == hashlib.sha256(b"").hexdigest(),
                  "Empty resource hash differs", "INVENTORY_HASH_REJECTED")
