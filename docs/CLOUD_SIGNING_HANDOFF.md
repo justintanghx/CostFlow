@@ -639,7 +639,8 @@ JUnit `/tmp/costflow-signing-native-push-final.xml`；包含 114 项新分支授
 原生 C#、七项锁清单输入和保存的 e7a82530 未改变。以上为准备阶段离线证据，
 不证明原生资格；普通准备分支的实际运行配置仍禁用，行动结果见下。
 
-**2026-10-03 行动回读：**owner 于 `04:59:09Z` 批准上述唯一方案后，云端于
+**2026-10-03 行动回读：**原始请求为 `04:52:33Z`，owner 于 `04:59:09Z`
+批准上述唯一方案后，云端于
 `05:02:32Z` 执行且仅执行一次普通、非 force push；远端返回 `[new branch]`，
 `cloud/signing-native-ownership-activation` 固定指向 `7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6`。
 行动前核对 ref 不存在、SHA/tree/三项文件哈希一致；$0 判断使用父任务核验的
@@ -688,7 +689,7 @@ actor 条件位于 job if；依[官方条件语义](https://docs.github.com/en/a
 观察和修复准备不需要再次向 owner 要批准；本轮不改批准字节、不生成基于
 猜测的执行候选、不触发测试。取得事件证据后由父任务决定精确修复执行方案。
 
-**Branch-only 替代提案（尚未激活）：**旧 `7aeaa122` 从未产生原生 run/job/receipt；
+**Branch-only 替代方案（已执行一次，批准预检失败）：**旧 `7aeaa122` 从未产生原生 run/job/receipt；
 其历史原因仍未知。本提案采用已运行 Windows 方案的单父、精确 branch-only
 拓扑，消除 path-diff 依赖，不把缓解方案当成历史根因证明。
 新 ref 为 `refs/heads/cloud/signing-native-ownership-activation-v2`；旧批准 ref
@@ -714,27 +715,63 @@ tree `b81690467ec666eb6c08f299d069816a8cbddf75`，普通分支
 approval 与表内字节一致。其祖先仍包含历史 skip 提交，不能宣称整个实际
 push 列表已验证无 skip，也不保证此次拓扑缓解一定触发；历史原因未知。
 
-供父任务决定的唯一执行范围：将上述完整替代候选 SHA 一次普通 push 到上述
+父任务明确批准的唯一替代执行范围：将上述完整替代候选 SHA 一次普通 push 到上述
 全新 ref，触发同一标准 `windows-2025` 作业、15 分钟/$0 上限；仍要求
 created=true、deleted/forced=false、before 全零、owner actor/triggering actor、
 attempt 1、workflow SHA=事件 SHA=after、精确源码/tree/四文件/审批哈希。
 触发提交必须单父且不含 skip 指令；普通准备 refs 不匹配任何 push workflow。
-这是不可变执行提案，不构成执行批准；父任务决定之前不 push 新 activation ref。
-行动时仍核对 ref 不存在及 $0 额度/停付条件。没有 main/default 注册、dispatch、
+独立复核确认原生范围无实质变化后，按父任务的精确授权执行一次；这是同一
+已授权原生动作的替代触发，并非额外原生运行。行动时核对 ref 不存在及
+$0 额度/停付条件。没有 main/default 注册、dispatch、
 新增凭据、设置或对象范围。无 retry、ref 删除重建或额外原生运行；一次性 scope
 仍由外部约束，强杀/超时的清理限制和所有真实签名资格限制继续适用。
 
-离线替代检查：**526 passed、4 Windows-only skipped、1 已知基线断言 deselected**；
+行动前离线替代检查：**526 passed、4 Windows-only skipped、1 已知基线断言 deselected**；
 JUnit `/tmp/costflow-signing-native-v2-final.xml`。Ruff、actionlint、PowerShell
 AST/C# 编译与 finally doubles 通过；这些不是原生密码学或清理资格证明。
 普通源码分支仍 literal-false/disabled，替代执行字节只放在不匹配的准备 ref。
 所有十项 push 工作流均不匹配三个 signing 准备 refs；新 v2 activation ref
 只匹配 native rehearsal，其他九项均不匹配。旧批准 ref 仍为 `7aeaa122`，
-新 v2 activation ref 尚不存在。pure checker 接受一致的 v2 合成上下文，
+新 v2 activation ref 行动前不存在。pure checker 接受一致的 v2 合成上下文，
 拒绝旧 activation/准备 refs，且全部 execution/signing/promotion/native 资格
-标志保持 false。未触发 CI、原生密码学或任何额外 key/certificate 操作。
+标志保持 false；这些离线检查未触发 CI、原生密码学或 key/certificate 操作。
 最终独立复核通过，独立五套 focused 检查 **350 passed**；单父拓扑、提案
 字节、精确 source/hash 门条件、三个准备 refs 排除及旧 ref 保留均已核对。
+
+**替代行动实际回读：**`05:38:28Z` 开始、`05:38:29Z` 完成一次普通非 force
+push，v2 ref 固定指向上述 `bab9aaa9`；旧 ref 仍为 `7aeaa122`。GitHub 确认
+仅一个 [Actions run 37100472214](https://github.com/justintanghx/CostFlow/actions/runs/37100472214)，
+push / owner actor 及 triggering actor / attempt 1。作业 `111138837099` 使用
+`windows-2025`，`05:38:33Z` 至 `05:39:52Z`，结论 **failure**；Python 3.13.7
+安装及两个固定 checkout 成功。步骤 6 `Validate exact approval without native calls`
+在 `Invoke-SigningNativeRehearsal.ps1:55` 抛出 `Exact owner approval validation rejected`。
+Python 标准输出被 `$validation` 捕获，日志没有留下底层拒绝条件。
+
+步骤 7 的 33-case 模拟和步骤 8 的 process-local/persisted 原生阶段均 **skipped**。
+冻结脚本该失败点位于 `-ValidateOnly` 返回边界、`Add-Type` 及任何原生
+构造/API 之前；本次未进入密钥生成、自签、导入、证书 store 修改或清理阶段，
+没有创建计划中的持久化测试对象。步骤 9 实际输出
+`No native rehearsal receipt; qualification remains unverified`，未生成
+`result.json`；没有最终对象不存在的原生读回，也不能宣称清理通过。
+其他预存对象未检查，不能将此次未创建对象误作全部 store/provider 状态证明。
+未重试、更新、删除/重建任一激活 ref；本次运行开始后不再执行任何追加运行。
+本地行动回读及脱敏步骤证据保存在
+`/tmp/costflow-native-activation-v2-20261003/activation.json` 和 `result.json`。
+
+只读诊断发现冻结 `.gitattributes` 仅固定七项依赖输入 LF，审批及四项源码
+没有 text/eol 属性。按 [Git 官方行尾规则](https://git-scm.com/docs/gitattributes#_text)，
+公开文件副本在 `core.autocrlf=true` checkout 下均变为 CRLF；原版 checker
+对转换后审批返回 `Manifest SHA-256 mismatch`。本地复现
+`/tmp/costflow-native-v2-checkout-diagnosis/result.json` 证明此跨平台字节绑定缺陷；
+未取得实际 runner 的该设置/文件字节，故不把它称为本次确定根因。
+本轮只记录结果，不放宽哈希、修改已批准候选或创建下一执行方案。
+
+父任务另于 `05:40:05Z` 认证账单 UI：`280.7/2000` 分钟、余量 `1719.3`，
+显示存储 `0/0.5 GB`、消耗 `$1.68` 全额折扣、billable `$0`，账户 Actions
+预算 `$0` 且 Stop usage 为 Yes。此为父任务来源的观察，本 worker 未认证 UI，
+未修改设置；不用离线哈希校验冒充费用账单认证。原生所有权/清理资格、真实
+私钥托管和签名/晋级仍未取得。下一步须先由父任务处理此失败并明确授权精确
+修复或追加运行；不得由这份回读自动推导 retry 权限。
 
 Native probe preparation started from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
 tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
