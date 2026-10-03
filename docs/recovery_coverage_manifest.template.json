@@ -1,0 +1,54 @@
+{
+  "schema": "costflow.recovery_coverage.v1",
+  "source_fingerprint_sha256": null,
+  "capture": {
+    "started_at": null,
+    "completed_at": null,
+    "mode": "maintenance_window",
+    "all_writers_quiesced": false,
+    "scope_inventory_sha256": null,
+    "quiescence_readback_sha256": null
+  },
+  "databases": {
+    "postgres": {"sha256": null, "bytes": null, "readback_verified": false},
+    "_supabase": {"sha256": null, "bytes": null, "readback_verified": false}
+  },
+  "components": {
+    "globals": {"sha256": null, "bytes": null, "readback_verified": false},
+    "files": {"sha256": null, "bytes": null, "readback_verified": false},
+    "configuration": {"sha256": null, "bytes": null, "readback_verified": false},
+    "attachments": {"sha256": null, "bytes": null, "readback_verified": false},
+    "image_inventory": {"sha256": null, "bytes": null, "readback_verified": false},
+    "business_oracle": {"sha256": null, "bytes": null, "readback_verified": false}
+  },
+  "services": {
+    "db": {"reference": null, "image_id": null},
+    "auth": {"reference": null, "image_id": null},
+    "kong": {"reference": null, "image_id": null},
+    "rest": {"reference": null, "image_id": null},
+    "supavisor": {"reference": null, "image_id": null},
+    "business_api": {"reference": null, "image_id": null},
+    "admin_service": {"reference": null, "image_id": null},
+    "ai_gateway": {"reference": null, "image_id": null},
+    "projection_job_executor": {"reference": null, "image_id": null},
+    "diagnostics_retention": {"reference": null, "image_id": null}
+  },
+  "oracle": {
+    "independently_captured": false,
+    "canonical_snapshot_sha256": null,
+    "business_manifest_sha256": null
+  },
+  "private_transfer": {
+    "destination": null,
+    "owner_selection_sha256": null,
+    "client_side_encrypted": false,
+    "separate_key_custody": false,
+    "ciphertext": {"sha256": null, "bytes": null, "readback_verified": false}
+  },
+  "retention": {
+    "existing_policy_sha256": null,
+    "max_bytes": null,
+    "max_days": null,
+    "quota_verified": false
+  }
+}

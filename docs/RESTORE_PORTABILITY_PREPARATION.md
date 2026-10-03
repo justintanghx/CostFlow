@@ -105,3 +105,226 @@ BUSINESS readback and the applicable rollback checks. A failed application check
 blocks cutover. No production backup read/copy, database/server connection,
 container execution, Tencent call, CI run or paid resource is needed to validate
 this preparation with synthetic fixtures.
+
+## Complete recovery preparation — 2026-10-03
+
+Workstream D extends the retained entries on qualified source `de6d657c`, and
+coordinates with the owner's development integration `d0ccad1a` (tree
+`4ad3622179e61d775ba9bac4aa0cf6491643fe0e`). It does not change integration refs.
+[Fresh-cluster run37082582776](qualification/archive/2026-10-03-fresh-cluster-qualified/README.md)
+qualifies synthetic fifteen-session/seventeen-fresh-proof recovery and TLS on
+ordinary PG15.8. Real production data, Supabase globals and the ten-container
+stack remain unqualified. Preserve that receipt, the saved `e7a82530` checkout
+and the existing Python3.13.7 environment; no full/remote rerun is needed here.
+
+The owner-reported Shanghai Lighthouse `lhins-aj1j9uqu` has four CPUs, 4GB RAM,
+40GB root disk and 300GB/month traffic. The 05:38:28 UTC sample reports available
+memory1,774,362,624 bytes, root13,866,549,248 bytes and swap204,800 bytes free.
+Root space is about12.9GiB and fails the existing15GiB deployment floor. This
+single sample cannot admit a new staging stack or concurrent production load.
+The UID/GID998 report and saved TAT `cmd-im4yg8hw` authorize neither backup nor
+database/files/credential access. Recovery actions below require a separately
+scoped owner operation through the existing administrative channel.
+
+### One bounded consistent capture
+
+Reuse the existing backup operator and destinations. The legacy no-argument
+`admin_service/backup.sh` remains the hourly single-`postgres` export and its
+historical retention/transfer path. Its schedule, local file or success message
+does not prove complete recovery or encrypted off-host retention. Do not install
+this candidate, change cron, delete archives or increase backup frequency as part
+of this preparation.
+
+The full logical capture is a reviewed maintenance window, at most60minutes,
+with one serial dump/transfer process. Freeze ingress, source imports, auth/user
+changes, pooler administration, all application/background writers and DDL;
+verify their literal identities stopped and that no unexpected writer sessions
+remain. A default read-only setting alone cannot stop privileged writes. Keep
+that freeze throughout every database/global/file/oracle capture and record
+start/end UTC plus a private quiescence-readback hash. Unexpected writes, a
+partial command, changing inventory, missing key custody or budget exhaustion
+invalidate the capture; preserve partial evidence and resume the previously
+verified services under the approved abort procedure.
+
+| Component | Required private recovery artifact and independent readback |
+| --- | --- |
+| Databases | Discover every non-template database first. Capture full custom-format dumps of `postgres`, `_supabase` and every additional discovered database, with owners/ACLs, large objects, schema/data/sequences and migration ledger. Record each exact hash/bytes and successful archive listing; database/default settings and ACLs need explicit metadata capture. |
+| Globals | Existing authorized `pg_dumpall --globals-only` capture, with roles, memberships, role settings, ownership and tablespaces; include private credential hashes where needed. Map source roles/settings to fresh-image bootstrap roles and tablespace paths before any restore; never execute globals blindly over an initialized Supabase cluster. |
+| Files | Exact reviewed persistent mount/file list with ownership/modes/symlinks and checksums, including custom PostgreSQL/pgsodium configuration and external AI/cache state where required. A live PGDATA tar is not a logical database backup. |
+| Configuration | Active Compose plus every overlay, Kong/pooler rules, startup scripts, effective environment/secret references, external TLS and source/dependency identity. Values required for recovery stay encrypted/private; credential/decryption custody stays separately recoverable. |
+| Attachments | File/object inventory linked to database references and verified content; if genuinely absent, a nonempty independently reviewed absence inventory. Missing Storage/Realtime containers do not prove attachments absent. |
+| Images | Ten exact running container IDs → image IDs → registry digest/platform plus matching effective startup/mount/network/config identity; current and one verified rollback. Projection and retention use the Business image. Owner-observed tags are discovery inputs, not verified pins. |
+| Oracle | Existing `phase9_capture_business_restore_expected.py` with explicit current release identity and authorized source read-only transaction. Capture schema/data/account/RLS/permissions, migration hashes and canonical BUSINESS expectations while the source is frozen; never derive expected facts from the recovered target. |
+
+A serial PG15 custom dump and cluster globals are separate operations; the
+maintenance freeze supplies the common boundary across databases and files.
+[PostgreSQL15 pg_dump](https://www.postgresql.org/docs/15/app-pgdump.html) covers
+one database and [pg_dumpall](https://www.postgresql.org/docs/15/app-pg-dumpall.html)
+covers globals. The existing one-database restore does not apply cluster globals,
+recover `_supabase`, attachments or file/config/key custody. These remain explicit
+owner execution/readback barriers rather than automatically granted scope.
+
+### Coverage/oracle manifest and encrypted private transfer
+
+The inert [coverage template](recovery_coverage_manifest.template.json) intentionally
+fails validation until actual independently reviewed facts populate it. The
+private scope inventory lists **every** discovered database/mount/external
+dependency and binds positive absence decisions; the JSON descriptors bind its
+hash and each complete nonempty artifact. Keep actual dump/global/file/config/
+attachment/oracle artifacts, raw inventory and credentials outside Git, images,
+TAT outputs and CI artifacts. Even hashes/counts can be private; sanitize a
+separately approved summary before sharing it.
+
+The retained ops entry has an offline branch which reads only the named JSON
+record, not an environment file, artifact contents, Docker or the server:
+
+```bash
+python -B scripts/phase9_ops_backup_restore_monitoring.py \
+  --recovery-coverage-manifest "$PRIVATE_COVERAGE_RECORD" \
+  --expected-recovery-coverage-sha256 "$REVIEWED_COVERAGE_SHA256" \
+  --expected-source-fingerprint-sha256 "$REVIEWED_SOURCE_SHA256" \
+  --expected-dump-sha256 "$REVIEWED_POSTGRES_DUMP_SHA256" \
+  --expected-canonical-snapshot-sha256 "$REVIEWED_CANONICAL_SHA256"
+```
+
+Exit0 means the record's contract/bindings pass; it explicitly reports
+`external_assertions_verified=false` and `production_restore_accepted=false`.
+It rejects incomplete components, omitted pooler metadata, floating image tags,
+nonquiescent/overlong captures, stale records, derived or mismatched oracles,
+plaintext transfer, collocated key custody, unverified readback/quota and
+unbounded retention. It cannot establish the truth of owner/provider assertions.
+
+The owner must choose **one existing private** destination: already-operated
+OneDrive first, or an existing Tencent recovery/export destination whose actual
+coverage and zero-added-cost quota/traffic are verified. A Lighthouse snapshot,
+managed-database backup and Docker PostgreSQL export are distinct recovery
+layers. Do not infer one from the other or use a new COS bucket. Retain the
+selected existing policy, bounded byte ceiling and1–60day window; inventory its
+present usage first. The repository does not activate rotation or delete remote
+copies. If existing quota or retention cannot accommodate the capture without
+spending/deleting, stop for the owner's concrete selection.
+
+After that separate approval, the existing backup entry accepts this manual mode:
+
+```bash
+bash admin_service/backup.sh --encrypted-copy \
+  "$PRIVATE_REVIEWED_BUNDLE_TAR" "$REVIEWED_BUNDLE_SHA256" \
+  "$EXISTING_AGE_PUBLIC_RECIPIENTS_FILE" "$EXISTING_RCLONE_CONFIG" \
+  "$OWNER_SELECTED_UNUSED_REMOTE_AGE_KEY" "$EXISTING_PRIVATE_OUTPUT_DIRECTORY"
+```
+
+The owner supplies the six concrete private inputs; this task creates none.
+Use an already-controlled native X25519 age recipient and separately recoverable
+decryption identity. [age's recipient-file interface](https://github.com/FiloSottile/age/blob/main/doc/age.1)
+performs noninteractive public-key encryption; the wrapper rejects plugin
+recipients and inherited `RCLONE_*` routing overrides. Existing `age`, rclone
+and GNU timeout must be available. `age` is absent in this executor, so
+cryptographic execution itself remains unqualified; tests use a synthetic
+encryption command, with no usable key.
+
+The bundle must be hash-bound, nonempty and at most1GiB. Existing output directory
+must have mode0700 and rclone config0400/0600. The output filesystem must have
+bundle-size plus3GiB free before encryption. Source hash is rechecked after
+encryption; publication cannot replace an existing local ciphertext. Encryption,
+upload and streamed readback each have600second TERM plus10second KILL bounds;
+destination stat has60seconds plus10. One transfer/checker and one attempt per
+stage are used. No retry loop, scheduling, remote creation or deletion occurs.
+
+An existing destination or uncertain stat blocks upload. The wrapper uses
+`copyto --immutable --ignore-existing --error-on-no-transfer --checksum` and compares the entire
+ciphertext readback SHA256, limiting readback to ciphertext-size plus one byte.
+[rclone copyto](https://rclone.org/commands/rclone_copyto/) ordinarily overwrites;
+the installed1.60.1-DEV local-backend experiment also showed `--immutable` alone
+overwriting. The explicit precheck and `--ignore-existing` are retained controls.
+`--error-on-no-transfer` makes an existing-file skip return9, so a raced-in object
+fails the transfer stage even when its ciphertext matches. Matching readback
+alone proves bytes present, not that this attempt transferred them. Integration
+review reproduced that false success on the retained local rclone backend and
+verified both matching/different raced-in destinations fail without replacement.
+Encryption in those tests is synthetic; no age or private-provider qualification
+is implied. Require one exclusive writer across all clients and a unique remote
+object key: stat/ignore-existing still cannot close a race between the backend's
+existence check and write. No atomic provider object lock or concurrent-writer
+no-overwrite guarantee is claimed. [rclone cat](https://rclone.org/commands/rclone_cat/)
+supplies bounded readback. Success reports ciphertext hash/bytes/readback only,
+with `retention_verified=false`. Failed/complete local `.partial` and `.age`
+paths are preserved (successful publication uses a hard link); reconcile those
+literal paths under the existing reviewed cleanup procedure.
+
+### Restore, deployment and rollback gates
+
+Use the retained local restore with the existing current staging binding and
+formal application gate. Add `--recovery-coverage-manifest` and its exact
+`--expected-recovery-coverage-sha256` **before** `--verify-command`; the coverage
+source/dump/canonical hashes must match the caller, and its BUSINESS-oracle hash
+must match the verifier's exact `--expected-manifest` bytes. Omitting this
+optional complete-coverage input preserves the historical single-database test
+path and cannot qualify whole-system recovery. The restored target's actual
+globals/files/pooler/attachments/config/key readback is still required.
+
+The restore entry defaults to1CPU/1024MiB, no swap,256 PIDs and json-file2MiB×1.
+Explicit `--cpus 1–2` and `--memory-mib 512–2048` are syntax checked before Docker.
+It verifies those live HostConfig values before database work; drift fails and
+cleans only an identity-verified owned container. Images are locally inspected
+against the supplied immutable digest before creation and `--pull never` prevents
+an implicit acquisition. These limits bound that container, not the whole host,
+application child processes or restore disk. [Docker's memory/swap semantics](https://docs.docker.com/engine/containers/resource_constraints/)
+make equal memory and memory-swap limits disable container swap.
+
+Before an approved isolated recovery, measure host/cgroup headroom and reserve
+the selected container limit plus application/verifier overhead. Measure complete
+database sizes, target data/WAL growth, images, raw and encrypted archives and
+temporary clone requirements; a1GiB compressed archive does not imply a1GiB
+target. The operator must supply a measured disk budget and stop on drift/OOM,
+timeout, loss of routing isolation or unavailable controls. No new ten-container
+target or restore load is admitted to production by its05:38 sample.
+
+Current restore uses `--release-version 2.4.6`, preserves owners/ACLs and requires
+the existing `current-snapshot-086` application/migration rehearsal. It is not a
+generic schema downgrade. Production deploy reuses `phase9_business_api_deploy.py`
+and `production_deploy_gate.py`: fresh≤10minute live evidence;15GiB root free,
+≤65% usage,≥12GiB projected afterward, backup directory≤3GiB; accepted hourly≤2h
+and daily-secondary≤26h evidence bound to the exact source; current/rollback/
+candidate image sets and exact per-service identities. Include database recovery
+clone, image staging, temporary files and WAL/log reserve in projected bytes.
+Do not lower these floors to accommodate the current sample.
+
+Validate complete ordered migration hashes and prior schema/security ledger;
+unrecorded partial migration or unsupported release/profile must fail before
+mutation. Reuse the current deploy entry's maintenance/quiescence/verified clone,
+configuration backup, immutable `--no-build --pull never`, image/runtime/log and
+BUSINESS readback. Do not run the archived Supabase upstream Compose/init scripts.
+
+Before public ingress reopens, failed migration/image/health/security/BUSINESS
+readback triggers the retained `_restore_upgrade_maintenance` cutback: stop
+writers, verify original DB/clone OID and metadata, restore exact configuration
+and preceding images, prove old readiness, then restore approved ingress last.
+After public writes resume, automatic DB cutback is forbidden: preserve the
+current database and use reviewed forward repair or a separately approved
+reconciliation. The historical `phase9_production_rollback_binding.py` emits a
+2.2.2 binding and must not be reused as current2.4.6 rollback authority. The
+current deploy entry's release-specific rollback is the retained path. Any
+uncertain rollback keeps ingress closed and retains both states for the owner.
+
+### Minimal future owner sequence and remaining barriers
+
+1. Through the existing administrative channel, authorize one private scope
+   inventory: all databases, ten current/rollback image/config/mount identities,
+   actual backup/provider coverage and measured resource/traffic/quota facts.
+   The report-only UID998/TAT route is insufficient; create no grants/keys here.
+2. Select one existing private destination, existing encryption/decryption
+   custody, concrete retention byte/day budget and an existing isolated target.
+   Choose capture/abort window, measured RTO and acceptable RPO; the historical
+   hourly schedule is not a verified SLA. No selection or copying has occurred.
+3. Approve one frozen serial capture using the inventoried source backup identity;
+   privately read back every component and independently capture the source
+   BUSINESS oracle. Encrypt the complete reviewed bundle, verify remote bytes,
+   then record actual coverage/provenance; never upload a production dump to CI.
+4. On the selected isolated target, privately reconcile globals/bootstrap roles,
+   restore every database/file/config/attachment with matching image/key custody,
+   run the retained current application/migration/security/auth/pooler/job readback
+   and measure recovery time. Dispose only ownership-verified literal targets.
+5. After release qualification and a new passing live capacity/backup/image gate,
+   separately approve current deploy plus its maintenance-window rollback.
+   No deployment, production mutation, CI activation, main merge or paid resource
+   is authorized or claimed by this preparation.

@@ -10,6 +10,31 @@ from pathlib import Path, PurePosixPath
 
 SCHEMA = "costflow.staging_restore_binding.v1"
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
+RECOVERY_SCHEMA = "costflow.recovery_coverage.v1"
+RECOVERY_SERVICES = frozenset(
+    {
+        "db",
+        "auth",
+        "kong",
+        "rest",
+        "supavisor",
+        "business_api",
+        "admin_service",
+        "ai_gateway",
+        "projection_job_executor",
+        "diagnostics_retention",
+    }
+)
+RECOVERY_COMPONENTS = frozenset(
+    {
+        "globals",
+        "files",
+        "configuration",
+        "attachments",
+        "image_inventory",
+        "business_oracle",
+    }
+)
 
 
 class StagingBindingError(ValueError):
@@ -145,3 +170,209 @@ def validate_verifier(command: list[str], *, python: str, root: Path, database: 
                  "verifier_output")
     except (IndexError, OSError, TypeError) as exc:
         raise StagingBindingError("staging_verifier") from exc
+
+
+def validate_recovery_coverage(
+    path: Path,
+    *,
+    expected_sha256: str,
+    source_fingerprint_sha256: str,
+    dump_sha256: str,
+    canonical_snapshot_sha256: str,
+    now: datetime | None = None,
+    business_manifest_sha256: str | None = None,
+) -> dict:
+    """Check a reviewed coverage record; never assert external capture/restore truth.
+
+    Descriptors bind private artifacts without opening dumps, globals, files,
+    credentials or destinations. Empty file/attachment scope needs a nonempty
+    inventory artifact; omission cannot stand for verified absence.
+    """
+
+    def require(condition: bool, field: str) -> None:
+        if not condition:
+            raise StagingBindingError("recovery_" + field)
+
+    def digest(value: object, field: str) -> None:
+        require(isinstance(value, str) and bool(HEX64.fullmatch(value)), field)
+
+    def descriptor(value: object, field: str) -> None:
+        require(
+            isinstance(value, dict) and set(value) == {"sha256", "bytes", "readback_verified"},
+            field,
+        )
+        digest(value["sha256"], field)
+        require(
+            type(value["bytes"]) is int
+            and value["bytes"] > 0
+            and value["readback_verified"] is True,
+            field,
+        )
+
+    try:
+        require(not path.is_symlink() and path.stat().st_size <= 1024 * 1024, "manifest")
+        raw = path.read_bytes()
+        digest(expected_sha256, "manifest_sha256")
+        require(hashlib.sha256(raw).hexdigest() == expected_sha256, "manifest_sha256")
+        data = json.loads(raw)
+        require(
+            isinstance(data, dict)
+            and set(data)
+            == {
+                "schema",
+                "source_fingerprint_sha256",
+                "capture",
+                "databases",
+                "components",
+                "services",
+                "oracle",
+                "private_transfer",
+                "retention",
+            }
+            and data["schema"] == RECOVERY_SCHEMA,
+            "shape",
+        )
+        for value in (source_fingerprint_sha256, dump_sha256, canonical_snapshot_sha256):
+            digest(value, "caller_binding")
+        require(data["source_fingerprint_sha256"] == source_fingerprint_sha256, "source")
+        capture = data["capture"]
+        require(
+            isinstance(capture, dict)
+            and set(capture)
+            == {
+                "started_at",
+                "completed_at",
+                "mode",
+                "all_writers_quiesced",
+                "scope_inventory_sha256",
+                "quiescence_readback_sha256",
+            },
+            "capture",
+        )
+        require(
+            capture["mode"] == "maintenance_window" and capture["all_writers_quiesced"] is True,
+            "consistency",
+        )
+        digest(capture["scope_inventory_sha256"], "scope_inventory")
+        digest(capture["quiescence_readback_sha256"], "quiescence")
+        started = datetime.fromisoformat(capture["started_at"].replace("Z", "+00:00"))
+        completed = datetime.fromisoformat(capture["completed_at"].replace("Z", "+00:00"))
+        require(started.tzinfo is not None and completed.tzinfo is not None, "timestamp")
+        require(timedelta(0) <= completed - started <= timedelta(hours=1), "capture_window")
+        require(
+            -timedelta(minutes=1) <= (now or datetime.now(UTC)) - completed <= timedelta(hours=26),
+            "stale",
+        )
+        databases = data["databases"]
+        require(
+            isinstance(databases, dict) and {"postgres", "_supabase"} <= databases.keys(),
+            "databases",
+        )
+        for name, value in databases.items():
+            require(
+                isinstance(name, str) and bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", name)),
+                "databases",
+            )
+            descriptor(value, "database_artifact")
+        require(databases["postgres"]["sha256"] == dump_sha256, "dump")
+        components = data["components"]
+        require(
+            isinstance(components, dict) and set(components) == RECOVERY_COMPONENTS, "components"
+        )
+        for value in components.values():
+            descriptor(value, "component_artifact")
+        services = data["services"]
+        require(isinstance(services, dict) and set(services) == RECOVERY_SERVICES, "services")
+        for value in services.values():
+            require(isinstance(value, dict) and set(value) == {"reference", "image_id"}, "image")
+            require(
+                isinstance(value["reference"], str)
+                and bool(
+                    re.fullmatch(r"[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}", value["reference"])
+                )
+                and isinstance(value["image_id"], str)
+                and bool(re.fullmatch(r"sha256:[0-9a-f]{64}", value["image_id"])),
+                "image_pin",
+            )
+        require(
+            all(
+                services[name] == services["business_api"]
+                for name in ("projection_job_executor", "diagnostics_retention")
+            ),
+            "worker_image_binding",
+        )
+        oracle = data["oracle"]
+        require(
+            isinstance(oracle, dict)
+            and oracle.get("independently_captured") is True
+            and oracle
+            == {
+                "independently_captured": True,
+                "canonical_snapshot_sha256": canonical_snapshot_sha256,
+                "business_manifest_sha256": components["business_oracle"]["sha256"],
+            },
+            "oracle",
+        )
+        if business_manifest_sha256 is not None:
+            digest(business_manifest_sha256, "business_oracle_binding")
+            require(
+                oracle["business_manifest_sha256"] == business_manifest_sha256,
+                "business_oracle_binding",
+            )
+        transfer = data["private_transfer"]
+        require(
+            isinstance(transfer, dict)
+            and set(transfer)
+            == {
+                "destination",
+                "owner_selection_sha256",
+                "client_side_encrypted",
+                "separate_key_custody",
+                "ciphertext",
+            },
+            "transfer",
+        )
+        require(
+            transfer["destination"] in {"existing_onedrive", "existing_tencent_backup"}
+            and transfer["client_side_encrypted"] is True
+            and transfer["separate_key_custody"] is True,
+            "private_transfer",
+        )
+        digest(transfer["owner_selection_sha256"], "destination_selection")
+        descriptor(transfer["ciphertext"], "ciphertext")
+        retention = data["retention"]
+        require(
+            isinstance(retention, dict)
+            and set(retention)
+            == {
+                "existing_policy_sha256",
+                "max_bytes",
+                "max_days",
+                "quota_verified",
+            },
+            "retention",
+        )
+        digest(retention["existing_policy_sha256"], "retention_policy")
+        require(
+            type(retention["max_bytes"]) is int
+            and retention["max_bytes"] > 0
+            and type(retention["max_days"]) is int
+            and 1 <= retention["max_days"] <= 60
+            and retention["quota_verified"] is True
+            and transfer["ciphertext"]["bytes"] <= retention["max_bytes"],
+            "retention_budget",
+        )
+        return {
+            "schema": RECOVERY_SCHEMA,
+            "manifest_sha256": expected_sha256,
+            "source_fingerprint_sha256": source_fingerprint_sha256,
+            "database_count": len(databases),
+            "service_count": len(services),
+            "coverage_contract_validated": True,
+            "external_assertions_verified": False,
+            "production_restore_accepted": False,
+        }
+    except StagingBindingError:
+        raise
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise StagingBindingError("recovery_manifest_unreadable") from exc

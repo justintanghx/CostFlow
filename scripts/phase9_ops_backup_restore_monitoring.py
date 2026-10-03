@@ -34,6 +34,7 @@ from phase9_postgres_prepare import (  # noqa: E402
     _ssh_base,
 )
 from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
+from staging_restore_binding import StagingBindingError, validate_recovery_coverage  # noqa: E402
 
 HEALTH_MONITOR_PATH = "/opt/costflow/health-monitor.sh"
 HEALTH_MONITOR_CRON_PATH = "/etc/cron.d/costflow-monitor"
@@ -384,7 +385,40 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json-out", type=Path, default=None)
     parser.add_argument("--run-restore-drill", action="store_true")
     parser.add_argument("--install-basic-monitoring", action="store_true")
+    parser.add_argument("--recovery-coverage-manifest", type=Path)
+    parser.add_argument("--expected-recovery-coverage-sha256", default="")
+    parser.add_argument("--expected-source-fingerprint-sha256", default="")
+    parser.add_argument("--expected-dump-sha256", default="")
+    parser.add_argument("--expected-canonical-snapshot-sha256", default="")
     args = parser.parse_args(argv)
+
+    if args.recovery_coverage_manifest is not None:
+        if args.run_restore_drill or args.install_basic_monitoring:
+            print("recovery_offline_validation_cannot_request_remote_operations")
+            return 2
+        try:
+            report = validate_recovery_coverage(
+                args.recovery_coverage_manifest,
+                expected_sha256=args.expected_recovery_coverage_sha256,
+                source_fingerprint_sha256=args.expected_source_fingerprint_sha256,
+                dump_sha256=args.expected_dump_sha256,
+                canonical_snapshot_sha256=args.expected_canonical_snapshot_sha256,
+            )
+        except StagingBindingError as exc:
+            print(str(exc))
+            return 2
+        print(json.dumps(report, sort_keys=True))
+        return 0
+    if any(
+        (
+            args.expected_recovery_coverage_sha256,
+            args.expected_source_fingerprint_sha256,
+            args.expected_dump_sha256,
+            args.expected_canonical_snapshot_sha256,
+        )
+    ):
+        print("recovery_coverage_manifest_required")
+        return 2
 
     timestamp = args.timestamp or datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     report = build_report(

@@ -90,6 +90,11 @@ class SuccessfulDocker:
             self.container_environment = env_file.read_text(encoding="utf-8")
             return _completed(command, CONTAINER_ID + "\n")
         if command[:3] == ["docker", "inspect", "--format"]:
+            if command[3] == mod.RESOURCE_FORMAT:
+                creation = next(argv for argv, _ in self.calls if argv[:2] == ["docker", "run"])
+                memory = int(creation[creation.index("--memory") + 1][:-1]) * 1024**2
+                cpus = int(creation[creation.index("--cpus") + 1])
+                return _completed(command, f"{memory}|{memory}|{cpus * 10**9}|256|json-file|2m|1\n")
             identity = "|".join(
                 (
                     CONTAINER_ID,
@@ -301,6 +306,69 @@ def test_staging_plan_binds_relative_backup_and_approval_without_execution(tmp_p
     assert result["staging_binding"]["postgres_version"] == "15.8"
 
 
+@pytest.mark.parametrize("case", ["valid", "oracle_drift", "dump_drift"])
+def test_recovery_coverage_binds_current_restore_before_any_docker_call(tmp_path, case):
+    args, _path, _payload = _staging_request(tmp_path, release_version="2.4.6")
+    data = json.loads((ROOT / "docs/recovery_coverage_manifest.template.json").read_text())
+    data["source_fingerprint_sha256"] = "2" * 64
+    now = datetime.now(UTC)
+    data["capture"].update(
+        started_at=(now - timedelta(minutes=5)).isoformat(),
+        completed_at=now.isoformat(),
+        all_writers_quiesced=True,
+        scope_inventory_sha256="1" * 64,
+        quiescence_readback_sha256="2" * 64,
+    )
+    for group in (data["databases"], data["components"]):
+        for descriptor in group.values():
+            descriptor.update(sha256="3" * 64, bytes=100, readback_verified=True)
+    data["databases"]["postgres"]["sha256"] = args[args.index("--expected-sha256") + 1]
+    expected = tmp_path / "expected.json"
+    expected.write_text('{"synthetic_plan_only":true}')
+    oracle_digest = hashlib.sha256(expected.read_bytes()).hexdigest()
+    data["components"]["business_oracle"]["sha256"] = oracle_digest
+    data["oracle"].update(
+        independently_captured=True,
+        canonical_snapshot_sha256=CANONICAL_SNAPSHOT_SHA256,
+        business_manifest_sha256=oracle_digest,
+    )
+    for service in data["services"].values():
+        service.update(reference=IMAGE, image_id=IMAGE_ID)
+    data["private_transfer"].update(
+        destination="existing_onedrive",
+        owner_selection_sha256="4" * 64,
+        client_side_encrypted=True,
+        separate_key_custody=True,
+        ciphertext={"sha256": "5" * 64, "bytes": 100, "readback_verified": True},
+    )
+    data["retention"].update(
+        existing_policy_sha256="6" * 64, max_bytes=1000, max_days=7, quota_verified=True
+    )
+    if case == "oracle_drift":
+        expected.write_text('{"changed":true}')
+    elif case == "dump_drift":
+        data["databases"]["postgres"]["sha256"] = "7" * 64
+    coverage_path = tmp_path / "coverage.json"
+    coverage_path.write_text(json.dumps(data))
+    position = args.index("--verify-command")
+    args[position:position] = [
+        "--recovery-coverage-manifest",
+        str(coverage_path),
+        "--expected-recovery-coverage-sha256",
+        hashlib.sha256(coverage_path.read_bytes()).hexdigest(),
+    ]
+    result = mod.main(args, runner=_no_external_calls, stdout=StringIO(), environ={})
+    report = json.loads((tmp_path / "restore.json").read_text())
+    if case == "valid":
+        assert result == 0 and report["status"] == "planned"
+        assert report["recovery_coverage"]["production_restore_accepted"] is False
+    else:
+        assert result == 2
+        assert report["error_code"] == (
+            "recovery_business_oracle_binding" if case == "oracle_drift" else "recovery_dump"
+        )
+
+
 @pytest.mark.parametrize("change,code", [
     ("production", "environment"), ("same_target", "distinct_target"),
     ("production_database", "database"), ("backup_tamper", "backup_provenance_sha256"),
@@ -467,6 +535,86 @@ def test_plan_validates_dump_hash_without_invoking_docker(tmp_path: Path) -> Non
     assert evidence["restore"]["preserve_acl"] is True
     assert evidence["runtime_requirements"]["status"] == "not_requested"
     assert "secret" not in json.dumps(evidence).lower()
+
+
+@pytest.mark.parametrize(
+    "option,value",
+    [("--memory-mib", "0"), ("--memory-mib", "2049"), ("--cpus", "0"), ("--cpus", "3")],
+)
+def test_invalid_restore_resource_budget_stops_before_docker(tmp_path, option, value):
+    dump, digest = _dump(tmp_path)
+    output = tmp_path / "budget.json"
+    assert (
+        mod.main(
+            [*_main_args(dump, digest, output), option, value],
+            runner=_no_external_calls,
+            stdout=StringIO(),
+        )
+        == 2
+    )
+    assert json.loads(output.read_text())["error_code"] == "resource_budget_invalid"
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [
+        "0|0|0|0|json-file|2m|1",
+        "1073741824|2147483648|1000000000|256|json-file|2m|1",
+        "1073741824|1073741824|1000000000|256|json-file|10m|3",
+    ],
+)
+def test_restore_resource_drift_prevents_restore_and_cleans_owned_container(tmp_path, limits):
+    dump, digest = _dump(tmp_path)
+    output = tmp_path / "budget.json"
+    base = SuccessfulDocker(dump_sha256=digest)
+
+    def runner(command, **kwargs):
+        if command[:4] == ["docker", "inspect", "--format", mod.RESOURCE_FORMAT]:
+            base.calls.append((command, kwargs))
+            return _completed(command, limits)
+        return base(command, **kwargs)
+
+    assert (
+        mod.main(
+            [*_main_args(dump, digest, output), "--apply"],
+            runner=runner,
+            run_id_factory=lambda: RUN_ID,
+            stdout=StringIO(),
+        )
+        == 2
+    )
+    report = json.loads(output.read_text())
+    assert report["error_code"] == "container_resource_limits_mismatch"
+    assert report["cleanup"]["status"] == "passed"
+    assert not any("pg_restore" in argv for argv, _ in base.calls)
+
+
+def test_explicit_restore_resource_caps_are_enforced_and_read_back(tmp_path):
+    dump, digest = _dump(tmp_path)
+    output = tmp_path / "budget.json"
+    runner = SuccessfulDocker(dump_sha256=digest)
+    assert (
+        mod.main(
+            [*_main_args(dump, digest, output), "--apply", "--memory-mib", "1536", "--cpus", "2"],
+            runner=runner,
+            run_id_factory=lambda: RUN_ID,
+            sleeper=lambda _: None,
+            stdout=StringIO(),
+        )
+        == 0
+    )
+    budget = json.loads(output.read_text())["resource_budget"]
+    assert budget["memory_mib"] == 1536 and budget["cpus"] == 2
+    assert budget["runtime_verified"] is True and budget["host_headroom_verified"] is False
+    creation = next(argv for argv, _ in runner.calls if argv[:2] == ["docker", "run"])
+    for option, value in (
+        ("--memory", "1536m"),
+        ("--memory-swap", "1536m"),
+        ("--cpus", "2"),
+        ("--pids-limit", "256"),
+        ("--log-driver", "json-file"),
+    ):
+        assert creation[creation.index(option) + 1] == value
 
 
 def test_hash_mismatch_fails_before_docker(tmp_path: Path) -> None:
