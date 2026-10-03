@@ -30,7 +30,7 @@ def _digest(path: Path, algorithm: str) -> str:
     return hasher.hexdigest()
 
 
-def _load_feed(path: Path, *, label: str) -> list[dict[str, Any]]:
+def _load_feed(path: Path, *, label: str, preserve_rows: bool = False) -> list[dict[str, Any]]:
     resolved = Path(path).resolve()
     if not resolved.is_file():
         raise ValueError(f"{label} is missing")
@@ -46,7 +46,7 @@ def _load_feed(path: Path, *, label: str) -> list[dict[str, Any]]:
     identities = [(row["Version"], row["Type"]) for row in normalized]
     if len(names) != len(set(names)) or len(identities) != len(set(identities)):
         raise ValueError(f"{label} contains duplicate assets")
-    return normalized
+    return [dict(row) for row in rows] if preserve_rows else normalized
 
 
 def _validate_asset(value: object, *, label: str) -> dict[str, Any]:
@@ -89,6 +89,16 @@ def _version_key(value: str) -> tuple[int, int, int]:
     return tuple(int(part) for part in matched.groups())  # type: ignore[return-value]
 
 
+def release_versions(release_version: str | None = None,
+                     previous_version: str | None = None) -> tuple[str, str]:
+    """Explicit local preparation versions; historical promotion stays frozen."""
+    current = RELEASE_VERSION if release_version is None else release_version
+    previous = PREVIOUS_VERSION if previous_version is None else previous_version
+    if _version_key(current) <= _version_key(previous):
+        raise ValueError("release version must be greater than the baseline version")
+    return current, previous
+
+
 def _local_identity(path: Path) -> dict[str, Any]:
     resolved = Path(path).resolve()
     if not resolved.is_file() or resolved.stat().st_size <= 0:
@@ -121,15 +131,17 @@ def _require_matching_row(
 
 
 def validate_release_baseline(
-    *, previous_feed_path: Path, baseline_full_nupkg_path: Path
+    *, previous_feed_path: Path, baseline_full_nupkg_path: Path,
+    previous_version: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Validate the prior public feed before generating or signing release bytes."""
+    previous_version = PREVIOUS_VERSION if previous_version is None else previous_version
     previous = _load_feed(previous_feed_path, label="previous public feed")
-    if max(_version_key(row["Version"]) for row in previous) != _version_key(PREVIOUS_VERSION):
-        raise ValueError(f"previous public feed latest version must equal {PREVIOUS_VERSION}")
+    if max(_version_key(row["Version"]) for row in previous) != _version_key(previous_version):
+        raise ValueError(f"previous public feed latest version must equal {previous_version}")
     baseline = _local_identity(baseline_full_nupkg_path)
     _require_matching_row(
-        previous, version=PREVIOUS_VERSION, package_type="Full", local=baseline
+        previous, version=previous_version, package_type="Full", local=baseline
     )
     return previous, baseline
 
@@ -141,26 +153,34 @@ def prepare_release_feed(
     baseline_full_nupkg_path: Path,
     full_nupkg_path: Path,
     delta_nupkg_path: Path,
+    release_version: str | None = None,
+    previous_version: str | None = None,
 ) -> dict[str, Path]:
     """Preserve history and content-address only the newly generated packages."""
 
+    release_version, previous_version = release_versions(release_version, previous_version)
+    previous_sha256 = _digest(Path(previous_feed_path), "sha256")
     previous, baseline = validate_release_baseline(
         previous_feed_path=previous_feed_path,
         baseline_full_nupkg_path=baseline_full_nupkg_path,
+        previous_version=previous_version,
     )
+    previous_raw = _load_feed(previous_feed_path, label="previous public feed", preserve_rows=True)
+    if _digest(Path(previous_feed_path), "sha256") != previous_sha256:
+        raise ValueError("previous public feed changed during preparation")
     generated = _load_feed(generated_feed_path, label="generated feed")
     full = _local_identity(full_nupkg_path)
     delta = _local_identity(delta_nupkg_path)
     _require_matching_row(
         generated,
-        version=PREVIOUS_VERSION,
+        version=previous_version,
         package_type="Full",
         local=baseline,
         expected_name=Path(baseline_full_nupkg_path).name,
     )
     current_full = _require_matching_row(
         generated,
-        version=RELEASE_VERSION,
+        version=release_version,
         package_type="Full",
         local=full,
         expected_name=Path(full_nupkg_path).name,
@@ -170,19 +190,19 @@ def prepare_release_feed(
     current_full["ContentDigest"] = package_content_digest(full_nupkg_path)
     current_delta = _require_matching_row(
         generated,
-        version=RELEASE_VERSION,
+        version=release_version,
         package_type="Delta",
         local=delta,
         expected_name=Path(delta_nupkg_path).name,
     )
-    if any(row["Version"] not in {PREVIOUS_VERSION, RELEASE_VERSION} for row in generated):
+    if any(row["Version"] not in {previous_version, release_version} for row in generated):
         raise ValueError("generated feed contains an unexpected version")
 
     full_target = full["path"].with_name(
-        f"CostFlow-{RELEASE_VERSION}-{str(full['SHA256']).lower()[:12]}-full.nupkg"
+        f"CostFlow-{release_version}-{str(full['SHA256']).lower()[:12]}-full.nupkg"
     )
     delta_target = delta["path"].with_name(
-        f"CostFlow-{RELEASE_VERSION}-{str(delta['SHA256']).lower()[:12]}-delta.nupkg"
+        f"CostFlow-{release_version}-{str(delta['SHA256']).lower()[:12]}-delta.nupkg"
     )
     for target in (full_target, delta_target):
         if target.exists():
@@ -193,7 +213,7 @@ def prepare_release_feed(
     merged = [
         {**current_full, "FileName": full_target.name},
         {**current_delta, "FileName": delta_target.name},
-        *previous,
+        *previous_raw,
     ]
     with next_feed.open("x", encoding="utf-8", newline="\n") as handle:
         json.dump({"Assets": merged}, handle, ensure_ascii=False, separators=(",", ":"))
@@ -216,11 +236,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--baseline-full-nupkg", type=Path, required=True)
     parser.add_argument("--full-nupkg", type=Path)
     parser.add_argument("--delta-nupkg", type=Path)
+    parser.add_argument("--release-version", help="Explicit local preparation only")
+    parser.add_argument("--previous-version", help="Explicit local preparation baseline")
     args = parser.parse_args(argv)
     if args.validate_baseline_only:
         validate_release_baseline(
             previous_feed_path=args.previous_feed,
             baseline_full_nupkg_path=args.baseline_full_nupkg,
+            previous_version=args.previous_version,
         )
         print("RELEASE_BASELINE_OK")
         return 0
@@ -232,6 +255,8 @@ def main(argv: list[str] | None = None) -> int:
         baseline_full_nupkg_path=args.baseline_full_nupkg,
         full_nupkg_path=args.full_nupkg,
         delta_nupkg_path=args.delta_nupkg,
+        release_version=args.release_version,
+        previous_version=args.previous_version,
     )
     print(result["feed"])
     return 0

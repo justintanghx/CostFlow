@@ -659,3 +659,227 @@ def test_json_self_hash_refuses_links_before_reading_bytes(tmp_path, monkeypatch
     monkeypatch.setattr(Path, "open", no_open)
     with pytest.raises(gate.PreparationError, match="Link"):
         gate._sha256(alias)
+
+
+@pytest.fixture
+def assembled_release(package_handoff, tmp_path):
+    """Tiny synthetic 2.4.7 bytes; no actual signing, Velopack or installer runs."""
+    from scripts.release_226_feed import prepare_release_feed
+    handoff, payload, context, _, receipt = package_handoff
+    loaded = {name: json.loads(Path(context[name]["path"]).read_text())
+              for name in ("policy", "unsigned", "result")}
+    version = "2.4.7"
+    for value in loaded.values():
+        value["source"]["release_version"] = version
+    receipt["source"]["release_version"] = version
+    (payload / "_internal/_baked_version.txt").write_text(version)
+    loaded["unsigned"]["files"] = gate.inventory_rows(payload)
+    receipt["files"] = gate.inventory_rows(payload)
+    source = Path(context["source_archive"]["path"])
+    with zipfile.ZipFile(source) as archive:
+        source_files = {name: archive.read(name) for name in archive.namelist()}
+    source_files["costflow/__init__.py"] = b'__version__ = "2.4.7"\n'
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.comment = loaded["policy"]["source"]["commit"].encode()
+        for name, raw in source_files.items():
+            archive.writestr(name, raw)
+    context["source_archive"]["sha256"] = sha(source)
+    loaded["unsigned"]["source_archive"] = {"bytes": source.stat().st_size, "sha256": sha(source)}
+    for name in ("policy", "unsigned"):
+        path = Path(context[name]["path"])
+        path.write_text(json.dumps(loaded[name]))
+        context[name]["sha256"] = sha(path)
+    receipt["unsigned_manifest_sha256"] = context["unsigned"]["sha256"]
+    path = Path(context["readback"]["path"])
+    path.write_text(json.dumps(receipt))
+    context["readback"]["sha256"] = sha(path)
+    loaded["result"].update(unsigned_manifest_sha256=context["unsigned"]["sha256"],
+                            readback_sha256=context["readback"]["sha256"])
+    path = Path(context["result"]["path"])
+    path.write_text(json.dumps(loaded["result"]))
+    context["result"]["sha256"] = sha(path)
+    handoff.write_text(json.dumps(context))
+    gate.verify_prepared_handoff(handoff, sha(handoff), payload)
+
+    baseline = tmp_path / "CostFlow-2.4.6-full.nupkg"
+    with zipfile.ZipFile(baseline, "w") as archive:
+        archive.writestr("lib/app/CostFlow.exe", b"synthetic published baseline")
+    full, portable = tmp_path / "CostFlow-2.4.7-full.nupkg", tmp_path / "CostFlow-win-Portable-2.4.7.zip"
+    metadata = {"CostFlow.nuspec": b"<package><metadata><id>CostFlow</id><version>2.4.7</version></metadata></package>",
+                "[Content_Types].xml": b"<Types/>"}
+    with zipfile.ZipFile(full, "w", zipfile.ZIP_STORED) as archive:
+        for row in receipt["files"]:
+            archive.writestr("lib/app/" + row["path"], (payload / row["path"]).read_bytes())
+        for name, raw in metadata.items():
+            archive.writestr(name, raw)
+    with zipfile.ZipFile(portable, "w") as archive:
+        for row in receipt["files"]:
+            archive.writestr("current/" + row["path"], (payload / row["path"]).read_bytes())
+        archive.writestr(".portable", b"")
+    delta = tmp_path / "CostFlow-2.4.7-delta.nupkg"
+    delta.write_bytes(b"synthetic delta; no patch executed")
+    def row(path, version, kind):
+        raw = path.read_bytes()
+        return {"PackageId": "CostFlow", "Version": version, "Type": kind, "FileName": path.name,
+                "Size": len(raw), "SHA1": hashlib.sha1(raw).hexdigest(), "SHA256": sha(path)}  # noqa: S324
+    previous = tmp_path / "previous-feed.json"
+    previous.write_text(json.dumps({"Assets": [row(baseline, "2.4.6", "Full")]}))
+    feed = tmp_path / "releases.win.json"
+    feed.write_text(json.dumps({"Assets": [row(baseline, "2.4.6", "Full"),
+        row(full, version, "Full"), row(delta, version, "Delta")]}))
+    prepared = prepare_release_feed(previous_feed_path=previous, generated_feed_path=feed,
+        baseline_full_nupkg_path=baseline, full_nupkg_path=full, delta_nupkg_path=delta,
+        release_version=version, previous_version="2.4.6")
+    reconstructed = tmp_path / "reconstructed.nupkg"
+    with zipfile.ZipFile(prepared["full"]) as archive, zipfile.ZipFile(reconstructed, "w", zipfile.ZIP_DEFLATED) as target:
+        for name in reversed(archive.namelist()):
+            target.writestr(name, archive.read(name))
+    assets = {"full_nupkg": prepared["full"], "delta_nupkg": prepared["delta"], "feed": feed,
+              "baseline_full_nupkg": baseline, "portable": portable}
+    for label, name in (("setup", "CostFlow-win-Setup-2.4.7.exe"),
+                        ("full_setup", "CostFlow-Full-Setup-2.4.7.exe")):
+        assets[label] = tmp_path / name
+        assets[label].write_bytes(b"synthetic wrapper; never executed")
+    def descriptor(path):
+        return {"path": str(path), "bytes": path.stat().st_size, "sha256": sha(path)}
+    full_gate = tmp_path / "gate.json"
+    full_gate.write_text('{"fixture":"synthetic passed Gate assertion"}')
+    build = {"schema": "costflow.product_recovery_signed_build.v1", "ready": True,
+        "release_version": version, "remote_writes": False, "pfx_used": False,
+        "binding": {"commit": loaded["policy"]["source"]["commit"], "tree": loaded["policy"]["source"]["tree"],
+                    "source_archive_path": str(source), "source_archive_sha256": sha(source)},
+        "signer_thumbprint": gate.SIGNER["thumbprint"],
+        "full_gate": {"status": "passed", "path": str(full_gate), "sha256": sha(full_gate)},
+        "previous_feed": descriptor(previous),
+        "assets": [{"label": label, **descriptor(path)} for label, path in assets.items()]}
+    manifest = tmp_path / "signed-build.json"
+    manifest.write_text(json.dumps(build))
+    updater = tmp_path / "Update.exe"
+    updater.write_bytes(b"synthetic updater; never executed")
+    additions = [{"path": name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+                 for name, raw in metadata.items()]
+    return {"handoff": handoff, "payload": payload, "manifest": manifest, "build": build,
+            "assets": assets, "additions": additions, "reconstructed": reconstructed, "updater": updater}
+
+
+def assembly_call(fixture):
+    return gate.verify_assembled_release(fixture["handoff"], sha(fixture["handoff"]), fixture["payload"],
+        fixture["manifest"], sha(fixture["manifest"]), fixture["additions"],
+        fixture["reconstructed"], fixture["updater"], sha(fixture["updater"]))
+
+
+def test_full_assembly_reuses_controllers_and_accepts_recompressed_delta_readback(assembled_release):
+    from scripts import release_226_tail as tail
+    result = assembly_call(assembled_release)
+    assert result["assembly_bindings_match"] and result["delta_readback"]["all_members_match"]
+    assert result["delta_readback"]["reconstructed_sha256"] != result["full_nupkg"]["sha256"]
+    assert all(result[name] is False for name in gate._disabled())
+    assert result["delta_readback"]["patch_execution_authenticated"] is False
+    assert result["wrapper_signatures_verified"] is result["installer_payload_verified"] is False
+    assert tail.RELEASE_VERSION == "2.4.6" and tail.PREVIOUS_VERSION == "2.4.5"
+    with pytest.raises(ValueError):
+        tail._validate_signed_build(assembled_release["manifest"])
+
+
+@pytest.mark.parametrize("change", ["delta_dependency", "extra_member", "archive_alias", "feed_digest",
+    "source", "bool_size", "waiver", "wrapper_bytes", "reconstructed_alias", "metadata_payload", "updater_name"])
+def test_assembly_rejects_stale_unsafe_or_incomplete_bindings(assembled_release, change):
+    f = assembled_release
+    before = gate.inventory_rows(f["payload"])
+    if change in {"delta_dependency", "extra_member", "archive_alias"}:
+        with zipfile.ZipFile(f["reconstructed"]) as archive:
+            files = {name: archive.read(name) for name in archive.namelist()}
+        if change == "delta_dependency":
+            files["lib/app/_internal/data.json"] = b"changed dependency"
+        else:
+            files["../escape" if change == "archive_alias" else "extra.json"] = b"extra"
+        with zipfile.ZipFile(f["reconstructed"], "w") as archive:
+            for name, raw in files.items():
+                archive.writestr(name, raw)
+    elif change == "feed_digest":
+        path = f["assets"]["feed"]
+        value = json.loads(path.read_text())
+        value["Assets"][0]["ContentDigest"]["sha256"] = "0" * 64
+        path.write_text(json.dumps(value))
+        next(row for row in f["build"]["assets"] if row["label"] == "feed").update(
+            bytes=path.stat().st_size, sha256=sha(path))
+    elif change == "source":
+        f["build"]["binding"]["tree"] = "0" * 40
+    elif change == "bool_size":
+        f["build"]["assets"][0]["bytes"] = True
+    elif change == "waiver":
+        f["build"]["full_gate"] = {"status": "waived", "authority": "explicit_product_owner_instruction", "reason": "fixture"}
+    elif change == "wrapper_bytes":
+        f["assets"]["setup"].write_bytes(b"changed after manifest selection")
+    elif change == "reconstructed_alias":
+        f["reconstructed"] = f["assets"]["full_nupkg"]
+    elif change == "metadata_payload":
+        f["additions"].append({"path": "lib/app/_internal/unapproved.txt", "bytes": 1, "sha256": "a" * 64})
+    else:
+        other = f["updater"].with_name("arbitrary.exe")
+        f["updater"].rename(other)
+        f["updater"] = other
+    f["manifest"].write_text(json.dumps(f["build"]))
+    with pytest.raises(ValueError):
+        assembly_call(f)
+    assert gate.inventory_rows(f["payload"]) == before
+
+
+def test_upgrade_rollback_fixture_uses_retained_baseline_and_stays_disabled(assembled_release, monkeypatch):
+    from scripts import cloud_release_assets, release_226_canary
+    result = assembly_call(assembled_release)
+    with pytest.raises(gate.PreparationError, match="immutable v2.4.6"):
+        release_226_canary.plan_prepared_upgrade(result)
+    real_known = cloud_release_assets.known_asset
+    baseline = next(row for row in result["assets"] if row["label"] == "baseline_full_nupkg")
+    def synthetic_inventory(asset_id):
+        row = real_known(asset_id)
+        if asset_id == 598034912:
+            row.update(bytes=baseline["bytes"], sha256=baseline["sha256"])
+        return row
+    monkeypatch.setattr(cloud_release_assets, "known_asset", synthetic_inventory)
+    monkeypatch.setattr(release_226_canary.subprocess, "run", lambda *a, **kw: pytest.fail("process launched"))
+    plan = release_226_canary.plan_prepared_upgrade(result)
+    assert plan["ready"] is False and plan["from_version"] == "2.4.6" and plan["to_version"] == "2.4.7"
+    assert plan["required_baseline_setup"] == real_known(598034903)
+    assert plan["rollback_inputs"]["previous_feed"] == result["previous_feed"]
+    assert {case["id"] for case in plan["cases"]} == {"native_signatures", "fresh_setup", "fresh_full_setup",
+        "gui_delta_upgrade", "gui_full_fallback", "tampered_rejection", "rollback"}
+    assert all(plan[name] is False for name in ("network_executed", "files_staged", "processes_launched",
+        "trust_store_changed", "production_writes", "native_install_upgrade_rollback_qualified"))
+
+
+@pytest.mark.parametrize("target,baseline", [("2.4.6", "2.4.6"), ("2.4.5", "2.4.6"),
+                                            ("", "2.4.6"), ("2.4.7", "")])
+def test_explicit_assembly_versions_never_relabel_same_or_older_build(target, baseline):
+    from scripts.release_226_feed import release_versions
+    with pytest.raises(ValueError):
+        release_versions(target, baseline)
+
+
+def test_assembly_cli_exposes_readback_without_native_or_release_authority(assembled_release, tmp_path, capsys):
+    f = assembled_release
+    metadata = tmp_path / "generated-metadata.json"
+    metadata.write_text(json.dumps({"files": f["additions"]}))
+    arguments = ["assembly", "--artifact-root", str(f["payload"]),
+        "--context", str(f["handoff"]), "--context-sha256", sha(f["handoff"]),
+        "--manifest", str(f["manifest"]), "--manifest-sha256", sha(f["manifest"]),
+        "--additions", str(metadata), "--additions-sha256", sha(metadata),
+        "--package", str(f["reconstructed"]), "--updater", str(f["updater"]), "--updater-sha256", sha(f["updater"])]
+    assert gate.main(arguments) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["assembly_bindings_match"] is True
+    assert result["native_verification_performed"] is result["signing_allowed"] is False
+    assert gate.main(["assembly", "--artifact-root", str(f["payload"])]) == 2
+    assert json.loads(capsys.readouterr().out)["execution_enabled"] is False
+
+
+def test_assembly_detects_asset_mutation_during_readback(assembled_release, monkeypatch):
+    original = gate.verify_packaged_tree
+    def mutated(*args, **kwargs):
+        result = original(*args, **kwargs)
+        assembled_release["assets"]["full_setup"].write_bytes(b"changed during verification")
+        return result
+    monkeypatch.setattr(gate, "verify_packaged_tree", mutated)
+    with pytest.raises(gate.PreparationError, match="changed"):
+        assembly_call(assembled_release)

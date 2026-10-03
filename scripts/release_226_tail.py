@@ -306,15 +306,20 @@ def _asset_set_identity(assets: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _validate_signed_build(
-    path: Path,
+    path: Path, *, release_version: str | None = None, previous_version: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, str], list[dict[str, Any]], str]:
+    try:
+        from scripts.release_226_feed import release_versions
+    except ImportError:
+        from release_226_feed import release_versions
+    release_version, previous_version = release_versions(release_version, previous_version)
     resolved, payload = _load_json(path, label="signed build manifest")
     if payload.get("schema") != SIGNED_BUILD_SCHEMA:
         raise ValueError(f"signed build schema must equal {SIGNED_BUILD_SCHEMA}")
     if payload.get("ready") is not True:
         raise ValueError("signed build is not ready")
-    if payload.get("release_version") != RELEASE_VERSION:
-        raise ValueError(f"signed build release_version must equal {RELEASE_VERSION}")
+    if payload.get("release_version") != release_version:
+        raise ValueError(f"signed build release_version must equal {release_version}")
     if payload.get("remote_writes") is not False:
         raise ValueError("signed build must prove remote_writes=false")
     if payload.get("pfx_used") is not False:
@@ -365,10 +370,10 @@ def _validate_signed_build(
         raise ValueError("signed build asset names or paths are duplicated")
     by_label = {str(item["label"]): item for item in assets}
     expected_fixed_names = {
-        "setup": f"CostFlow-win-Setup-{RELEASE_VERSION}.exe",
-        "portable": f"CostFlow-win-Portable-{RELEASE_VERSION}.zip",
-        "full_setup": f"CostFlow-Full-Setup-{RELEASE_VERSION}.exe",
-        "baseline_full_nupkg": f"CostFlow-{PREVIOUS_VERSION}-full.nupkg",
+        "setup": f"CostFlow-win-Setup-{release_version}.exe",
+        "portable": f"CostFlow-win-Portable-{release_version}.zip",
+        "full_setup": f"CostFlow-Full-Setup-{release_version}.exe",
+        "baseline_full_nupkg": f"CostFlow-{previous_version}-full.nupkg",
         "feed": FEED_NAME,
     }
     if any(by_label[label]["name"] != name for label, name in expected_fixed_names.items()):
@@ -376,7 +381,7 @@ def _validate_signed_build(
     for label, package_type in (("full_nupkg", "full"), ("delta_nupkg", "delta")):
         item = by_label[label]
         match = re.fullmatch(
-            rf"CostFlow-{re.escape(RELEASE_VERSION)}-([0-9a-f]{{12}})-{package_type}\.nupkg",
+            rf"CostFlow-{re.escape(release_version)}-([0-9a-f]{{12}})-{package_type}\.nupkg",
             str(item["name"]),
         )
         if match is None or match.group(1) != str(item["sha256"])[:12]:
@@ -386,12 +391,12 @@ def _validate_signed_build(
         Path(previous_feed["path"]), label="signed build previous feed"
     )
     if max(_version_key(row["version"], label="previous feed") for row in previous_rows) != (
-        _version_key(PREVIOUS_VERSION, label="previous release")
+        _version_key(previous_version, label="previous release")
     ):
-        raise ValueError(f"signed build previous feed latest version must equal {PREVIOUS_VERSION}")
+        raise ValueError(f"signed build previous feed latest version must equal {previous_version}")
     previous_full = _single_feed_row(
         previous_rows,
-        version=PREVIOUS_VERSION,
+        version=previous_version,
         package_type="Full",
         label="signed build previous feed",
     )
@@ -400,7 +405,7 @@ def _validate_signed_build(
         previous_full["bytes"] != baseline["bytes"]
         or previous_full["sha256"] != baseline["sha256"]
     ):
-        raise ValueError("signed build 2.4.5 baseline bytes do not match the previous feed")
+        raise ValueError("signed build baseline bytes do not match the previous feed")
 
     current_raw, current_rows = _load_feed_rows(
         Path(by_label["feed"]["path"]), label="signed build release feed"
@@ -408,14 +413,14 @@ def _validate_signed_build(
     if current_raw[2:] != previous_raw:
         raise ValueError("signed build release feed does not preserve the prior feed history")
     if [(row["version"], row["type"]) for row in current_rows[:2]] != [
-        (RELEASE_VERSION, "Full"),
-        (RELEASE_VERSION, "Delta"),
+        (release_version, "Full"),
+        (release_version, "Delta"),
     ]:
-        raise ValueError("signed build release feed must begin with the 2.4.6 Full and Delta")
+        raise ValueError("signed build release feed must begin with the selected Full and Delta")
     _require_feed_matches_local(
         _single_feed_row(
             current_rows,
-            version=RELEASE_VERSION,
+            version=release_version,
             package_type="Full",
             label="signed build release feed",
         ),
@@ -425,7 +430,7 @@ def _validate_signed_build(
     _require_feed_matches_local(
         _single_feed_row(
             current_rows,
-            version=RELEASE_VERSION,
+            version=release_version,
             package_type="Delta",
             label="signed build release feed",
         ),
@@ -436,7 +441,7 @@ def _validate_signed_build(
     payload_descriptor = {
         **_file_descriptor(resolved),
         "schema": SIGNED_BUILD_SCHEMA,
-        "release_version": RELEASE_VERSION,
+        "release_version": release_version,
         "signer_thumbprint": str(payload["signer_thumbprint"]).strip().upper(),
         "full_gate": full_gate,
         "previous_feed": previous_feed,
