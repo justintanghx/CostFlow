@@ -812,6 +812,36 @@ compiler-only、生成文档一致性、Git 原始字节及锁文件检查通过
 父任务批准精确候选后、重新核对新 ref 不存在及 $0 额度/停付条件，再仅执行
 一次；本轮不激活、不重试或改动两个既有 activation refs。
 
+冻结预检源码 `c8d82c6c6be2326a3dbb10b42b69ed0c63583fd3`，tree
+`487cb5408fec9216defbe238e9cfd86b9444e8a9`；补充 `-B` 后同一原生/预检
+定向套件 **130 passed**，填入 pins 后再核对 **130 passed**。
+
+| 仅预检提案文件 | SHA-256 |
+| --- | --- |
+| [工作流](signing-native-approval/preflight.workflow.proposed.yml.txt) | `70d7bb992314669cbf627444011402a84156fe97377808918a6a9c64b05b86c2` |
+| [预检审批](signing-native-approval/preflight.approval.proposed.json) | `71322fbbb4b16b95c5fb1a554ffd5a0ad7250732aa726ea6bb41a5e6f79a9777` |
+| [父任务账单观察](signing-native-approval/preflight.billing-evidence.json) | `e93c0310e6f3c70e448da3316bee041a0b2ee6928bb9ac1dc1ddc47d600a8417` |
+
+唯一待批准的预检候选
+`539e686a8955bdafbd37881fb5fd5caf7337396e`，tree
+`b590806343416ffa9ad13170ae834e2974a14956`，普通分支
+`prep/signing-native-preflight-packet`。单父
+`48887c5ff9b16fe30ce8c927ba96d6cdfe0ee295`；仅替换实际 native workflow 为
+上述 Python-only 工作流，并放置独立 preflight schema 的审批 JSON，两项字节
+与提案相同。四项源码哈希绑定上述冻结 Git blobs，工作流诊断哈希与审批一致。
+已有两个 activation refs 保留原 SHA，新 preflight activation ref 检查为不存在。
+十项 push 工作流均不匹配四个 signing 准备 refs，只有该 workflow 匹配新的
+preflight activation ref。source 分支中的实际 native 配置仍禁用。
+
+审批 JSON 的 enabled/zero-spend true 只是待批准执行字节，不能代替外部批准。
+账单观察显式 execution_approved=false、action_time_recheck_required=true；
+5 分钟 Windows 作业保守预留 10 个 included 分钟，不将旧观察当作当前费用
+证明。父任务必须先批准这个完整候选 SHA，再于行动时核对新 ref 不存在、
+当前额度及账户 `$0` Stop usage，才能普通非 force push **一次**至精确的新 ref。
+不授权 native rehearsal、rerun、dispatch、ref 重建或更新已有 ref。历史 skip
+祖先仍存在，HEAD 单父且无 skip；不保证事件一定触发，若无运行或预检失败
+先报告实际证据。预检成功也不授予随后原生执行、真实密钥托管或发布资格。
+
 Native probe preparation started from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
 tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
 ownership C# is extracted by `Invoke-SigningNativeRehearsal.ps1`; the existing
