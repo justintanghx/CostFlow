@@ -1,0 +1,49 @@
+{
+  "schema": "costflow.owner_onedrive_metadata_approval.v1",
+  "source_thread_id": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b",
+  "provenance": "parent-forwarded approval transcript and delivery report; not an independently obtained owner-console/Library transcript",
+  "approval_prompt": {
+    "event_id": "Sentinel_836efb67138c8191a389097dc21eed00",
+    "at": "2026-10-03T15:17:52Z",
+    "text": "请批准一次 OneDrive 元数据检查：使用服务器已有连接，查询剩余容量，以及 CostFlowBackups 中今天 21:00 的小时备份和今天的每日备份这两个指定文件的大小、时间。\n为读取这两个路径，会查询必要的父目录信息；如果现有登录状态到期，允许程序正常刷新并保存已有登录凭据。不创建新授权、不显示凭据、不浏览其他私人目录、不下载备份正文，也不上传、删除或共享文件。\n一次执行最长两分钟，失败就停止。是否批准？"
+  },
+  "owner_response": {
+    "event_id": "Sentinel_eb436c8ad33c819193258a285d4c904e",
+    "at": "2026-10-03T15:18:12Z",
+    "text": "批准"
+  },
+  "prepared_commit": "dd6435ef1bb4020b813bec5cf0f7f6788ad53330",
+  "prepared_tree": "dd2f4af409afa73860ae19b312fd0eabb60b174d",
+  "prepared_scope": "docs/rehearsal/onedrive-metadata-owner-20261003/scope.json",
+  "local_bindings_verified": [
+    {
+      "path": "docs/rehearsal/onedrive-metadata-owner-20261003/costflow-onedrive-metadata-owner-20261003.py",
+      "bytes": 15760,
+      "sha256": "38efb21d589b62c4bca3a3bf7f1191fb011441a09749d52b1794fa1bf4b0759d"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-metadata-owner-20261003/owner.command.txt",
+      "bytes": 705,
+      "sha256": "e0b6ebed8afa2561a3f4014aeeef7f15941aeed2847762e97227e580df86a754"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-metadata-owner-20261003/owner-instructions.zh-CN.txt",
+      "bytes": 2714,
+      "sha256": "b7b18e65b3b8851f4050884c6607b1dde55eed0ad8dc6978a36aad3c75cfb659"
+    }
+  ],
+  "parent_reported_delivery": {
+    "program_library_file_id": "libfile_cd80bc22b0b88191b7171f7bf1654f25",
+    "instructions_library_file_id": "libfile_7280f49d34448191b622a2da7e9a26a0",
+    "program_exact_bytes_and_sha256_reported": true,
+    "exact705byte_paste_sent": true,
+    "library_contents_independently_fetched": false
+  },
+  "authorized_executor": "owner, once through existing selected OrcaTerm connection; this workstream must not execute remotely",
+  "attempt_limit": 1,
+  "retry_authority": false,
+  "receipt_received": false,
+  "state": "owner_approved_one_attempt_awaiting_receipt",
+  "workstream_remote_calls": false,
+  "checked_at": "2026-10-03T15:20:01.751652+00:00"
+}
