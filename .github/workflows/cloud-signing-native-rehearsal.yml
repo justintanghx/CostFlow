@@ -1,7 +1,7 @@
 name: Synthetic native signing ownership rehearsal (disabled)
 'on':
   push:
-    branches: [cloud/signing-native-ownership-activation-v2]
+    branches: [cloud/signing-native-ownership-activation-v3]
 permissions:
   contents: read
 concurrency:
@@ -18,7 +18,7 @@ jobs:
       github.event.before == '0000000000000000000000000000000000000000' &&
       github.actor == 'justintanghx' &&
       github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
-      github.ref == 'refs/heads/cloud/signing-native-ownership-activation-v2' &&
+      github.ref == 'refs/heads/cloud/signing-native-ownership-activation-v3' &&
       github.workflow_sha == github.sha && github.event.after == github.sha
     runs-on: windows-2025
     timeout-minutes: 15
@@ -53,7 +53,9 @@ jobs:
           ref: ${{ github.workflow_sha }}
           path: authorization
           persist-credentials: false
-          sparse-checkout: scripts/cloud_signing_native_approval.json
+          sparse-checkout: |
+            .gitattributes
+            scripts/cloud_signing_native_approval.json
           sparse-checkout-cone-mode: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -99,4 +101,18 @@ jobs:
             Write-Host ('Native rehearsal status: ' + [string]$result.succeeded)
             Write-Host ('Stage: ' + [string]$result.stage)
             Write-Host ('Release qualified: ' + [string]$result.release_qualified)
+            if ($result.schema -cne 'costflow.native_signing_rehearsal_result.v1' -or
+                @($result.persisted_cases).Count -gt 8) { throw 'Public native receipt shape rejected' }
+            # Only fields authored by the frozen probe; no key, blob, arbitrary
+            # store inventory, exception, or file content is included.
+            $public = $result | Select-Object schema, succeeded, stage, implementation, approval_sha256,
+              control_flow, process_local_passed, preflight_absence_confirmed, final_absence_confirmed,
+              preexisting_public_store_preserved, release_qualified, promotion_allowed, real_identity_used,
+              trust_store_changed, artifact_signed, private_blob_file_created, abrupt_termination_proved,
+              live_session_cleanup_unverified
+            $cases = @($result.persisted_cases | Select-Object Case, Passed, Rejected, MutationKnown,
+              KeyCreated, LeafCreated, KeyDeleteSucceeded, LeafDeleteSucceeded, KeyAbsent, LeafAbsent,
+              IdentityReadback, BorrowedViewsDisposed, KeyDeleteCalls, LeafDeleteCalls)
+            $public | Add-Member -NotePropertyName persisted_cases -NotePropertyValue $cases
+            Write-Host ('COSTFLOW_NATIVE_PUBLIC_RECEIPT:' + ($public | ConvertTo-Json -Depth 8 -Compress))
           } else { Write-Host 'No native rehearsal receipt; qualification remains unverified' }

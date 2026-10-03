@@ -32,7 +32,7 @@ def bound_approval(tmp_path):
     context = {
         "repository": signing.REPOSITORY, "event": "push", "actor": "justintanghx",
         "triggering_actor": "justintanghx", "attempt": 1, "job": "native_ownership_rehearsal",
-        "ref": "refs/heads/cloud/signing-native-ownership-activation-v2", "workflow_sha": "4" * 40,
+        "ref": "refs/heads/cloud/signing-native-ownership-activation-v3", "workflow_sha": "4" * 40,
         "activation_sha": "4" * 40, "hosted": "github-hosted", "os": "Windows",
         "push": {"created": True, "deleted": False, "forced": False, "before": "0" * 40, "after": "4" * 40},
         "implementation": copy.deepcopy(approval["implementation"]),
@@ -107,6 +107,8 @@ def test_owner_scope_forbids_main_changes_repeat_runs_and_ref_recreation(bound_a
 @pytest.mark.parametrize("ref", ["refs/heads/prep/signing-native-rehearsal",
                                 "refs/heads/prep/signing-native-activation-packet",
                                 "refs/heads/prep/signing-native-activation-v2",
+                                "refs/heads/prep/signing-native-activation-v3",
+                                "refs/heads/cloud/signing-native-ownership-activation-v2",
                                 "refs/heads/cloud/signing-native-ownership-activation", "refs/tags/test"])
 def test_ordinary_prep_refs_and_tags_never_authorize_native_mutation(bound_approval, ref):
     approval, context, root = bound_approval
@@ -453,13 +455,17 @@ def test_preflight_proposal_contains_only_a_pure_read_only_job():
     assert ".gitattributes" in sparse and "scripts/cloud_signing_native_approval.json" in sparse
 
 
-def test_workflow_public_powershell_blocks_parse_without_execution(tmp_path):
+@pytest.mark.parametrize(("workflow_path", "job_name"), [
+    ("docs/signing-native-approval/preflight.workflow.proposed.yml.txt", "native_approval_preflight"),
+    (".github/workflows/cloud-signing-native-rehearsal.yml", "native_ownership_rehearsal"),
+])
+def test_workflow_public_powershell_blocks_parse_without_execution(tmp_path, workflow_path, job_name):
     pwsh = os.environ.get("COSTFLOW_TEST_PWSH") or shutil.which("pwsh")
     if not pwsh:
         pytest.skip("PowerShell required for parser-only checks")
-    workflow = yaml.safe_load((ROOT / "docs/signing-native-approval/preflight.workflow.proposed.yml.txt").read_text())
+    workflow = yaml.safe_load((ROOT / workflow_path).read_text())
     blocks = []
-    for index, step in enumerate(workflow["jobs"]["native_approval_preflight"]["steps"]):
+    for index, step in enumerate(workflow["jobs"][job_name]["steps"]):
         if "run" in step:
             path = tmp_path / f"public-block-{index}.ps1"
             path.write_text(re.sub(r"\$\{\{.*?\}\}", "PUBLIC_LITERAL", step["run"]))
@@ -509,7 +515,7 @@ def test_workflow_is_one_disabled_initial_push_standard_hosted_job():
     path = ROOT / ".github/workflows/cloud-signing-native-rehearsal.yml"
     source = path.read_text()
     workflow = yaml.safe_load(source)
-    assert workflow["on"] == {"push": {"branches": ["cloud/signing-native-ownership-activation-v2"]}}
+    assert workflow["on"] == {"push": {"branches": ["cloud/signing-native-ownership-activation-v3"]}}
     assert "workflow_dispatch" not in source and "inputs." not in source
     assert workflow["permissions"] == {"contents": "read"}
     assert set(workflow["jobs"]) == {"native_ownership_rehearsal"}
@@ -534,6 +540,15 @@ def test_workflow_is_one_disabled_initial_push_standard_hosted_job():
     runs = [step.get("run", "") for step in job["steps"]]
     assert "-ValidateOnly" in runs[4] and "prepared_signing_ownership.ps1" in runs[5]
     assert "-Confirmation 'REHEARSE ONLY TWO SYNTHETIC CURRENTUSER TEST IDENTITIES'" in runs[6]
+    assert job["steps"][1]["with"]["sparse-checkout"].splitlines() == [
+        ".gitattributes", "scripts/cloud_signing_native_approval.json"]
+    assert job["steps"][7]["if"] == "always()"
+    for field in ("COSTFLOW_NATIVE_PUBLIC_RECEIPT:", "preflight_absence_confirmed",
+                  "final_absence_confirmed", "preexisting_public_store_preserved",
+                  "live_session_cleanup_unverified", "KeyDeleteSucceeded", "LeafDeleteSucceeded",
+                  "KeyAbsent", "LeafAbsent", "BorrowedViewsDisposed", "KeyDeleteCalls", "LeafDeleteCalls"):
+        assert field in runs[7]
+    assert "Select-Object" in runs[7] and "PrivateBlob" not in runs[7]
 
 
 def test_probe_preserves_phase_ownership_and_never_signs_an_artifact():

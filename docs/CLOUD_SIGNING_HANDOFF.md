@@ -872,6 +872,31 @@ SmartScreen 和发布仍未获资格，不自动授权下一原生运行。
 仍分别为 `7aeaa122` 与 `bab9aaa9`。本地行动及脱敏 predicate 证据：
 `/tmp/costflow-native-preflight-activation-20261003/activation.json`、`result.json`。
 
+### 同一原批准范围的首次原生阶段候选（2026-10-03）
+
+父任务随后授权：采用已通过 Windows 严格 LF 预检的启动修复，独立核对
+原生操作范围后，范围完全一致即可继续 owner `04:59:09Z` 批准的同一项
+首次合成原生试验；无需为启动修复制造重复批准。旧 `bab9aaa9` 的失败发生
+在原生阶段前；尚未执行任何原生创建阶段。新 ref 仅为
+`refs/heads/cloud/signing-native-ownership-activation-v3`，旧三个 activation
+refs 保持原 SHA。原生阶段开始后不得 retry、rerun、重建或更新 ref。
+
+逐字节核对原批准源码 `dabaa8ff87d1d456e8231cc9eda2c32b1123e698`：
+确认边界之后完整 PowerShell/C# 段共 **21886 字节**，SHA-256
+`5984aeb29f6bea822e4793b8d762a73ebb9ce750c050137c1621c7832b0c61b7`，
+完全相同；生产 helper 与 33 项 mock 的完整文件也完全相同。批准 JSON 的
+objects/provider/CurrentUser My/names/cleanup/cap 均不改变。仅新 ref 路由、
+已验证 LF/公开启动诊断、authorization sparse checkout 的 `.gitattributes`
+及固定公开字段的完整清理收据回读有变化。原生脚本本身不新增调用或改变
+清理路径。实际源码 workflow 仍 literal `false`、空 pins，approval 仍 disabled。
+
+全收据只输出固定公开字段和逐 case 的创建、成功删除、缺席读回、借用视图
+释放及调用次数；无私钥字节、store 清单、异常文本、artifact/cache 上传。
+首次原生结果只可能证明这两个合成身份的所有权/正常清理/有界 graceful
+Stop；不证明 abrupt kill、真实私钥托管、产品签名、CA 信任、时间戳、安装、
+SmartScreen 或发布资格。后续真实签名、持久凭据、任何安全配置改变仍需
+精确行动时批准。若独立比较发现范围实质变化，应停止交由父任务审查。
+
 Native probe preparation started from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
 tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
 ownership C# is extracted by `Invoke-SigningNativeRehearsal.ps1`; the existing

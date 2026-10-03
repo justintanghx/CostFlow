@@ -577,7 +577,7 @@ NATIVE_REHEARSAL_FILES = {
     "scripts/release_signing_preflight.py", "tests/prepared_signing_ownership.ps1",
 }
 NATIVE_REHEARSAL_ACTIVATION = {
-    "event": "push", "ref": "refs/heads/cloud/signing-native-ownership-activation-v2",
+    "event": "push", "ref": "refs/heads/cloud/signing-native-ownership-activation-v3",
     "new_branch_only": True, "max_runs": 1, "max_attempts": 1,
     "allow_ref_recreation": False, "main_change": False,
 }
