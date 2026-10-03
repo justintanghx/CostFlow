@@ -1,0 +1,64 @@
+{
+  "schema": "costflow.historical_window_guard_design.v1",
+  "status": "design awaiting independent review; no implementation or native execution",
+  "base": "bf40407d4289af2966c842725a19adfee19d35a8",
+  "scope": "scripts/cloud_windows_historical_diagnostic.py only; original cloud_windows_acceptance.py and signature/trust helper byte-preserved",
+  "problem": "global security basename presence is telemetry, not OS denial; baseline visible windows were grandfathered; silent installer window policy was ambiguous",
+  "decision": "Only stable readable bounded observations may remove the process-presence-only block. All unclassified visible windows, including baseline shell/taskbar windows, block. No filename/class/title-only benign shell allowlist exists. This may still block the existing hosted desktop; no claim of prior false positive or guaranteed completion.",
+  "desktop": [
+    "before/after each snapshot require caller positive session, WinSta0/thread Default, readable input Default desktop, and local WTSActive connection state",
+    "EnumDesktopWindows on an explicitly opened DESKTOP_READOBJECTS input handle, all top-level windows including hidden; close only owned handles, never switch/elevate/unlock"
+  ],
+  "identity": [
+    "global counts of four security basename roles remain telemetry; bounded identities for matched processes and every observed HWND owner",
+    "PID/create_time/canonical exe path/file SHA256/session before and after hashing; file descriptor/path stat must remain bound; finite positive creation time",
+    "HWND/creator TID/PID/visible/class fingerprint/owner HWND before and after process lookup; process and window maps equal across two bounded snapshots; caps256HWND/32processes/16securityprocesses/128MiB per file/15second observation",
+    "baseline full identity rows retained transiently; do not grandfather visibility; detectable baseline PID/TID/path/hash/session changes and new unknown windows block; disappearance also blocks while baseline identity is being depended on"
+  ],
+  "classification": [
+    "visible security-process-owned window: block security UI candidate, not semantic confirmation",
+    "visible unowned window even explorer/ShellExperienceHost baseline or new: block unknown; this includes shell-hosted security prompts regardless basename",
+    "no matching visible window + all observations readable/stable: background/other-session process presence alone is nonblocking within observed desktop; not proof no prompt anywhere",
+    "silent-install/preinstall scope: any visible Setup/updater/app window blocks; ordinary installer UI is outside requested silent scope, not labelled security prompt",
+    "login-visibility scope: only exact owned/hash-bound product image, existing shipping-splash/login window contract and exact login HWND; all other windows block; interactive-flow remains unsupported/blocked"
+  ],
+  "integration": [
+    "capture and evaluate baseline before loopback or Setup; recheck before/after launches and periodic existing guard calls; no automatic retries",
+    "persist bounded latest/baseline observation identities/counts/disposition, fixed failure codes; no captions/commandlines/UIAcontent/screenshots/global tree/actions",
+    "record exact subprocess.Popen shellFalse direct argv/cwd/launch PID/flags for Setup and cold app attempts; retain existing provenance/native trust results unchanged"
+  ],
+  "regressions": [
+    "background security processes no windows",
+    "same/other-session telemetry",
+    "visible security-owned prompt",
+    "prompt hosted by shell regardless security-process name",
+    "baseline prompt/unknown window",
+    "new unknown/owned updater/normal installer visible in silent scope",
+    "inaccessible desktop/WTS/process/image/window identity",
+    "PID/create-time/path/hash/session changes; HWNDcreatorTID/PID/class reuse",
+    "snapshot appearance/disappearance and overflow/time budget",
+    "silent versus login visibility and unsupported interactive-flow",
+    "all qualification flags false and exact startup method recorded"
+  ],
+  "limits": [
+    "No reliable universal SmartScreen semantic UI contract is available: unknown windows block instead of being classified benign.",
+    "Top-level input desktop polling cannot cover other sessions/desktops or detect every transient/ABA same-owner HWND recreation; observations are point-in-time, not continuous OS safety proof.",
+    "Class/name/path/hash checks establish identity only, not Microsoft publisher trust or absence of warning.",
+    "No native execution or new CI is authorized; no existing protections/trust/MOTW/security processes change."
+  ],
+  "primary_sources": [
+    "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumdesktopwindows",
+    "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-openinputdesktop",
+    "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowthreadprocessid",
+    "https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsquerysessioninformationw",
+    "https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ne-wtsapi32-wts_connectstate_class"
+  ],
+  "execution_boundary": {
+    "child": "fixed read-only --observe-windows path, existing locked Python, source/locks checked before and after; no assets/profile/installer",
+    "hard_parent_timeout_seconds": 15,
+    "internal_deadline_seconds": 12,
+    "snapshots": 2,
+    "accepted_stdout_stderr_cap_bytes_each": 262144,
+    "parent_validation": "bounded exact schema, source identity, process/window shapes and matching snapshots; any failure/timeout is blocked"
+  }
+}

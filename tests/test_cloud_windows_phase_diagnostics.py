@@ -567,6 +567,35 @@ def driver(tmp_path, monkeypatch):
     monkeypatch.setattr(d, "verify_public_provenance", lambda *_, **__: None)
     monkeypatch.setattr(d, "default_desktop", desktop)
     monkeypatch.setattr(d, "visible_windows", windows)
+    monkeypatch.setattr(d, "local_process_session", lambda _: 2)
+    monkeypatch.setattr(d, "desktop_context", lambda _=None: {"session_query_succeeded": True,
+        "session_id": 2, "station_available": True, "station_is_winsta0": True,
+        "thread_desktop_available": True, "thread_desktop_is_default": True})
+
+    def observation(checks, source):
+        native = windows(checks)
+        d.infrastructure_check(checks, "guard.scan", lambda: list(process_iter(["name"])))
+        rows = {str(hwnd): {"hwnd": hwnd, "tid": 1, "pid": pid, "visible": hwnd != 10,
+                           "owner_hwnd": 0, "class_sha256": "d" * 64} for hwnd, pid in native.items()}
+        processes = {}
+        for pid in set(native.values()):
+            p = state.processes.get(pid)
+            processes[str(pid)] = {"pid": pid, "created": p.create_time() if p else 1000.0 + pid,
+                "path": str(p.path if p else tmp_path / "unknown.exe"), "sha256": "a" * 64, "session_id": 2}
+        security = {role: [] for role in d.SECURITY_PROCESSES}
+        if state.mode in {"guard.security", "background_security"}:
+            security["smartscreen.exe"] = [999]
+            if state.mode == "guard.security":
+                rows["999"] = {"hwnd": 999, "tid": 1, "pid": 999, "visible": True,
+                               "owner_hwnd": 0, "class_sha256": "d" * 64}
+            processes["999"] = {"pid": 999, "created": 1999.0, "path": str(tmp_path / "smartscreen.exe"),
+                                "sha256": "b" * 64, "session_id": 2}
+        if state.mode == "baseline_shell_prompt":
+            rows["10"]["visible"] = True
+        return {"session_id": 2, "desktop": "WinSta0/Default", "active": True,
+                "windows": rows, "processes": processes, "security": security}
+
+    monkeypatch.setattr(d, "observe_windows", observation)
     monkeypatch.setattr(d, "window_kind", lambda *_, **__: "login-candidate")
     monkeypatch.setattr(d, "run_json", run_json)
     monkeypatch.setattr(d.signatures, "_bound_file", bound)
@@ -636,6 +665,28 @@ def test_complete_synthetic_driver_retains_two_cold_witnesses_and_guards_before_
     for index, call in enumerate(driver.calls):
         if call[0] in {"setup.start", "app.start"}:
             assert driver.calls[index - 1] == ("guard",)
+    starts = result["startup_attempts"]
+    assert len(starts) == 3 and all(s["method"] == "subprocess.Popen" and s["shell"] is False and s["started"] for s in starts)
+    assert starts[0]["window_scope"] == "silent-install" and starts[0]["argv"][1:3] == ["--silent", "--installto"]
+    assert all(s["window_scope"] == "login-visibility" and len(s["argv"]) == 1 for s in starts[1:])
+    assert not result["interactive_flow_qualified"]
+
+
+def test_synthetic_full_driver_accepts_stable_background_process_telemetry_without_security_action(driver):
+    driver.mode = "background_security"
+    result = driver.execute()
+    assert result["passed"], result["failure"]
+    assert result["infrastructure_checks"]["guard.security"]["conditions"]["smartscreen_count"] == 1
+    assert not any(c[0] == "terminate" for c in driver.calls)
+    assert all(not value for key, value in result.items() if key.endswith("_qualified"))
+
+
+def test_existing_shell_hosted_baseline_prompt_is_blocked_before_setup(driver):
+    driver.mode = "baseline_shell_prompt"
+    result = driver.execute()
+    assert result["failure"]["infrastructure_code"] == "guard.new_owner"
+    assert result["failure"]["step"] == "desktop_preparation"
+    assert result["startup_attempts"] == [] and not result["packaged_code_executed"]
 
 
 @pytest.mark.parametrize(

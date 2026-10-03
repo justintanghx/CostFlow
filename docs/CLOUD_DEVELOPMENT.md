@@ -620,8 +620,28 @@ separately. The local 2.4.6 feed is an explicitly new synthetic fixture.
 The package manifest must declare no runtime prerequisites before Setup runs;
 no prerequisite download or installation is permitted.
 
-Any security process/dialog, inaccessible or non-Default desktop, unknown window,
-ambiguous control, source/byte drift or timeout stops the diagnostic. There is no
+The reviewed historical window guard keeps security-process counts as telemetry;
+process presence alone does not establish an OS denial. Two complete bounded
+input-desktop snapshots bind session, PID/birth/path/hash and HWND/TID/class/owner
+identity. Visible security-associated and all unclassified baseline/new windows,
+unreadable/non-Default or disconnected desktops, identity drift, ambiguous
+controls, source/byte drift and timeout block. Baseline windows are not a benign
+allowlist. Silent installation rejects every visible installer/product window;
+the later explicit scope covers owned shipping splash/login visibility only.
+Interactive installer flow and full UI acceptance remain unsupported.
+
+Observation uses the verified base Python image with `-I -S -B` and the existing
+venv site-packages appended after stdlib, without executing `.pth` files or
+changing prefixes. Interpreter path overrides are rejected. The direct worker
+has a 15-second deadline plus at most five seconds to kill/reap that exact owned
+process; the internal observation budget is 12 seconds. Image reads reject
+remote/device/reparse paths and are capped at 256 MiB to admit the recorded
+184 MB Setup. Fixed failure stages, process lifecycle and exact direct startup
+method/argv/flags are retained; arbitrary captions/commandlines are omitted.
+Polling cannot establish warning absence elsewhere or rule out every transient
+or same-owner HWND recreation. No prior run is relabeled a false positive.
+This correction is offline-tested source preparation; it does not authorize
+native execution or activation. There is no
 certificate import, FullSetup execution, unblocking, elevation, warning dismissal,
 policy change, authentication, or external application feed. Acquired binaries
 are used in place without stripping existing ADS/MOTW; this hosted API acquisition

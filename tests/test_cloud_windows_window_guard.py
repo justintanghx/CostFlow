@@ -1,0 +1,764 @@
+"""Synthetic negative security/identity cases; no native Windows execution."""
+
+import copy
+import ctypes
+import hashlib
+import json
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from scripts import cloud_windows_historical_diagnostic as d
+
+SOURCE = {"commit": "1" * 40, "tree": "2" * 40}
+
+
+class Function:
+    def __init__(self, callback):
+        self.callback = callback
+
+    def __call__(self, *args):
+        return self.callback(*args)
+
+
+def snapshot(tmp_path, *, name="smartscreen.exe", session=2, visible=False, hwnd=False):
+    s = {
+        "session_id": 2,
+        "desktop": "WinSta0/Default",
+        "active": True,
+        "windows": {},
+        "processes": {},
+        "security": {role: [] for role in d.SECURITY_PROCESSES},
+    }
+    if name:
+        s["processes"]["10"] = {
+            "pid": 10,
+            "created": 100.0,
+            "path": str(tmp_path / name),
+            "sha256": "a" * 64,
+            "session_id": session,
+        }
+        if name in s["security"]:
+            s["security"][name] = [10]
+    if hwnd:
+        s["windows"]["20"] = {
+            "hwnd": 20,
+            "tid": 30,
+            "pid": 10,
+            "visible": visible,
+            "owner_hwnd": 0,
+            "class_sha256": "b" * 64,
+        }
+    return s
+
+
+def payload(s):
+    return {
+        "schema": d.WINDOW_OBSERVATION_SCHEMA,
+        "source": dict(SOURCE),
+        "snapshots": [copy.deepcopy(s), copy.deepcopy(s)],
+    }
+
+
+@pytest.mark.parametrize("name", sorted(d.SECURITY_PROCESSES))
+@pytest.mark.parametrize("session", [0, 2, 3])
+def test_stable_background_security_identity_is_telemetry_only(tmp_path, name, session):
+    s = d.validate_window_observation(
+        payload(snapshot(tmp_path, name=name, session=session)), SOURCE
+    )
+    checks = {}
+    d.guard_window_scope(s, s, "silent-install", {}, tmp_path / "CostFlow.exe", "c" * 64, checks)
+    assert checks["guard.security"]["conditions"]["security_count"] == 1
+    assert checks["guard.security"]["conditions"]["visible"] is False
+
+
+@pytest.mark.parametrize("baseline", [False, True])
+@pytest.mark.parametrize(
+    "name,code",
+    [
+        ("smartscreen.exe", "guard.security"),
+        ("consent.exe", "guard.security"),
+        ("explorer.exe", "guard.new_owner"),
+        ("ShellExperienceHost.exe", "guard.new_owner"),
+        ("unknown.exe", "guard.new_owner"),
+    ],
+)
+def test_visible_security_or_shell_hosted_prompt_and_unknown_windows_block(
+    tmp_path, baseline, name, code
+):
+    s = snapshot(tmp_path, name=name, hwnd=True, visible=True)
+    before = copy.deepcopy(s) if baseline else snapshot(tmp_path, name=None)
+    # No caption/class heuristic is used to declare shell-owned UI benign.
+    with pytest.raises(d.InfrastructureFailure) as caught:
+        d.guard_window_scope(
+            s, before, "silent-install", {}, tmp_path / "CostFlow.exe", "c" * 64, {}
+        )
+    assert caught.value.receipt["infrastructure_code"] == code
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "pid",
+        "created",
+        "path",
+        "sha256",
+        "session_id",
+        "tid",
+        "class_sha256",
+        "owner_hwnd",
+        "visible",
+        "disappeared",
+    ],
+)
+def test_baseline_process_and_hwnd_reuse_never_inherits_permission(tmp_path, change):
+    before = snapshot(tmp_path, name="explorer.exe", hwnd=True)
+    now = copy.deepcopy(before)
+    if change == "disappeared":
+        now["windows"] = {}
+    elif change in now["processes"]["10"]:
+        p = now["processes"]["10"]
+        p[change] = p[change] + 1 if isinstance(p[change], (int, float)) else p[change] + "x"
+    else:
+        w = now["windows"]["20"]
+        w[change] = (
+            not w[change]
+            if change == "visible"
+            else w[change] + 1
+            if isinstance(w[change], int)
+            else "c" * 64
+        )
+    with pytest.raises(d.InfrastructureFailure) as caught:
+        d.guard_window_scope(
+            now, before, "login-visibility", {}, tmp_path / "CostFlow.exe", "c" * 64, {}
+        )
+    assert caught.value.receipt["infrastructure_code"] == "guard.baseline"
+
+
+@pytest.mark.parametrize("scope", [None, "", "interactive-flow", "silENT-install"])
+def test_phase_must_be_explicit_and_interactive_flow_is_unsupported(tmp_path, scope):
+    s = snapshot(tmp_path, name=None)
+    with pytest.raises(d.InfrastructureFailure, match="guard.scope"):
+        d.guard_window_scope(s, s, scope, {}, tmp_path / "CostFlow.exe", "a" * 64, {})
+
+
+@pytest.mark.parametrize(
+    "scope,name,sha,code",
+    [
+        ("silent-install", "Setup.exe", "a" * 64, "guard.setup_window"),
+        ("silent-install", "CostFlow.exe", "a" * 64, "guard.setup_window"),
+        ("login-visibility", "Setup.exe", "a" * 64, "guard.image_only"),
+        ("login-visibility", "Update.exe", "a" * 64, "guard.image_only"),
+        ("login-visibility", "CostFlow.exe", "b" * 64, "guard.image_only"),
+        ("login-visibility", "CostFlow.exe", "a" * 64, None),
+    ],
+)
+def test_normal_installer_ui_is_outside_silent_scope_and_login_owner_is_exact(
+    tmp_path, scope, name, sha, code
+):
+    s = snapshot(tmp_path, name=name, visible=True, hwnd=True)
+    s["processes"]["10"]["sha256"] = sha
+
+    def action():
+        d.guard_window_scope(
+            s,
+            snapshot(tmp_path, name=None),
+            scope,
+            {10: (100.0, tmp_path / name)},
+            tmp_path / "CostFlow.exe",
+            "a" * 64,
+            {},
+        )
+
+    if code:
+        with pytest.raises(d.InfrastructureFailure, match=code):
+            action()
+    else:
+        action()  # Window kind/login proof is separately required by the real driver.
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "missing",
+        "extra",
+        "source",
+        "snapshots",
+        "active",
+        "desktop",
+        "session",
+        "missing-process",
+        "path",
+        "birth",
+        "sha",
+        "pid-bool",
+        "missing-security",
+        "duplicate-security",
+        "role-path",
+        "window-session",
+        "hidden-unknown-field",
+        "snapshot-change",
+        "hwnd-reuse",
+    ],
+)
+def test_partial_unreadable_and_raced_observations_fail_closed(tmp_path, mutation):
+    s = snapshot(tmp_path, hwnd=True)
+    value = payload(s)
+    if mutation == "missing":
+        del value["snapshots"]
+    elif mutation == "extra":
+        value["unknown"] = "SECRET"
+    elif mutation == "source":
+        value["source"]["commit"] = "3" * 40
+    elif mutation == "snapshots":
+        value["snapshots"].pop()
+    elif mutation == "snapshot-change":
+        value["snapshots"][1]["processes"]["10"]["created"] += 1
+    elif mutation == "hwnd-reuse":
+        value["snapshots"][1]["windows"]["20"]["tid"] += 1
+    else:
+        for s in value["snapshots"]:
+            p, w = s["processes"]["10"], s["windows"]["20"]
+            if mutation == "active":
+                s["active"] = False
+            elif mutation == "desktop":
+                s["desktop"] = "WinSta0/Winlogon"
+            elif mutation == "session":
+                s["session_id"] = 0
+            elif mutation == "missing-process":
+                s["processes"] = {}
+            elif mutation == "path":
+                p["path"] = "relative.exe"
+            elif mutation == "birth":
+                p["created"] = float("nan")
+            elif mutation == "sha":
+                p["sha256"] = ""
+            elif mutation == "pid-bool":
+                p["pid"] = True
+            elif mutation == "missing-security":
+                del s["security"]["logonui.exe"]
+            elif mutation == "duplicate-security":
+                s["security"]["smartscreen.exe"] = [10, 10]
+            elif mutation == "role-path":
+                p["path"] = str(tmp_path / "fake.exe")
+            elif mutation == "window-session":
+                p["session_id"] = 3
+            elif mutation == "hidden-unknown-field":
+                w["visible"] = False
+                w["unknown"] = 1
+    with pytest.raises(RuntimeError):
+        d.validate_window_observation(value, SOURCE)
+
+
+@pytest.mark.parametrize(
+    "state,size,ok,has_buffer,expected",
+    [
+        (0, 4, True, True, True),
+        (4, 4, True, True, False),
+        (0, 8, True, True, None),
+        (0, 4, False, True, None),
+        (0, 4, True, False, None),
+    ],
+)
+def test_local_wts_typed_state_owned_buffer_and_no_remote_access(
+    monkeypatch, state, size, ok, has_buffer, expected
+):
+    storage, freed = ctypes.c_int(state), []
+
+    def query(server, session, kind, buffer, size_out):
+        assert server is None and session == 2 and kind == 8
+        buffer._obj.value = ctypes.addressof(storage) if has_buffer else None
+        size_out._obj.value = size
+        return ok
+
+    api = SimpleNamespace(
+        WTSQuerySessionInformationW=Function(query),
+        WTSFreeMemory=Function(lambda p: freed.append(p.value)),
+    )
+    monkeypatch.setattr(d.ctypes, "WinDLL", lambda *_, **__: api, raising=False)
+    if expected is None:
+        with pytest.raises(OSError):
+            d.local_session_active(2)
+    else:
+        assert d.local_session_active(2) is expected
+    assert bool(freed) == has_buffer
+
+
+@pytest.mark.parametrize("mutation", [None, "birth", "path", "session", "denied", "budget"])
+def test_real_synthetic_file_hash_and_fresh_process_identity(tmp_path, monkeypatch, mutation):
+    import psutil
+
+    image = tmp_path / "fake.exe"
+    image.write_bytes(b"synthetic-image")
+    reads = []
+
+    def process(pid):
+        reads.append(pid)
+        if mutation == "denied":
+            raise psutil.AccessDenied(pid)
+        return SimpleNamespace(
+            create_time=lambda: 101.0 if mutation == "birth" and len(reads) > 1 else 100.0,
+            exe=lambda: (
+                str(tmp_path / "reused.exe")
+                if mutation == "path" and len(reads) > 1
+                else str(image)
+            ),
+        )
+
+    monkeypatch.setattr(psutil, "Process", process)
+    monkeypatch.setattr(
+        d, "local_process_session", lambda _: 3 if mutation == "session" and len(reads) > 1 else 2
+    )
+    monkeypatch.setattr(d.time, "monotonic", lambda: 100 if mutation == "budget" else 0)
+    if mutation:
+        with pytest.raises((RuntimeError, OSError, psutil.Error)):
+            d.observed_process(10, 10)
+    else:
+        p = d.observed_process(10, 10)
+        assert p["sha256"] == hashlib.sha256(image.read_bytes()).hexdigest() and reads == [10, 10]
+
+
+@pytest.mark.parametrize("mode", ["timeout", "output-limit", "exit", "json", "valid"])
+def test_observation_child_has_hard_timeout_no_pipes_and_fail_closed_output(
+    tmp_path, monkeypatch, mode
+):
+    s = snapshot(tmp_path, name=None)
+
+    command = (
+        "/synthetic/base-python",
+        "-I",
+        "-S",
+        "-B",
+        "-c",
+        d.OBSERVER_BOOTSTRAP,
+        "/synthetic/venv-site",
+        str(d.Path(d.__file__).resolve()),
+        "--observe-windows",
+        "--source-commit",
+        SOURCE["commit"],
+        "--source-tree",
+        SOURCE["tree"],
+    )
+    monkeypatch.setattr(d, "observation_command", lambda _: command)
+
+    def child(args, metadata, outgoing, errors):
+        assert (
+            "--observe-windows" in args
+            and args[1:4] == ("-I", "-S", "-B")
+            and metadata["timeout_seconds"] == 15
+        )
+        assert outgoing != subprocess.PIPE and errors != subprocess.PIPE
+        metadata.update(direct_worker=True, worker_reaped=True, worker_terminated=False)
+        if mode == "timeout":
+            raise subprocess.TimeoutExpired(args, 15)
+        outgoing.write(
+            b"x" * 262145
+            if mode == "output-limit"
+            else b"{"
+            if mode == "json"
+            else json.dumps(payload(s)).encode()
+        )
+        metadata["exit_code"] = 1 if mode == "exit" else 0
+
+    monkeypatch.setattr(d, "observation_process", child)
+    if mode == "valid":
+        checks = {}
+        assert d.observe_windows(checks, SOURCE) == s
+        assert checks["guard.observe"]["child_process"]["direct_worker"]
+        assert checks["guard.observe"]["child_process"]["worker_reaped"]
+    else:
+        with pytest.raises(d.InfrastructureFailure):
+            d.observe_windows({}, SOURCE)
+
+
+@pytest.fixture
+def native(tmp_path, monkeypatch):
+    import psutil
+
+    state = SimpleNamespace(mode=None, rounds=0, closed=[], names=[], owner_calls=0)
+
+    def name(handle, index, buffer, size, needed):
+        buffer.value = "Default"
+        return True
+
+    def pid(hwnd, target):
+        state.owner_calls += 1
+        target._obj.value = 10
+        return (
+            0
+            if state.mode == "owner"
+            else 30
+            if state.mode != "reuse" or state.owner_calls == 1
+            else 31
+        )
+
+    def classname(hwnd, buf, length):
+        buf.value = "synthetic-class"
+        return 15
+
+    def enumerate_windows(handle, callback, _):
+        assert handle == 123
+        state.rounds += 1
+        if state.mode == "enum":
+            return False
+        count = 257 if state.mode == "cap" else 1
+        for hwnd in range(20, 20 + count):
+            if not callback(hwnd, 0):
+                return False
+        return True
+
+    api = SimpleNamespace(
+        OpenInputDesktop=Function(lambda *a: 0 if state.mode == "open" else 123),
+        CloseDesktop=Function(lambda h: state.closed.append(h) or state.mode != "close"),
+        GetUserObjectInformationW=Function(name),
+        GetWindowThreadProcessId=Function(pid),
+        IsWindow=Function(lambda _: state.mode != "gone"),
+        IsWindowVisible=Function(lambda _: False),
+        GetClassNameW=Function(classname),
+        GetWindow=Function(lambda *a: 0),
+        EnumDesktopWindows=Function(enumerate_windows),
+    )
+    context = {
+        "session_query_succeeded": True,
+        "session_id": 2,
+        "station_available": True,
+        "station_is_winsta0": True,
+        "thread_desktop_available": True,
+        "thread_desktop_is_default": True,
+    }
+    monkeypatch.setattr(d.ctypes, "WinDLL", lambda *a, **k: api, raising=False)
+    monkeypatch.setattr(d.ctypes, "WINFUNCTYPE", lambda *a: lambda fn: fn, raising=False)
+    monkeypatch.setattr(d, "win32_error", lambda: 0)
+    monkeypatch.setattr(d, "default_desktop", lambda _: None)
+    monkeypatch.setattr(
+        d, "desktop_context", lambda _: {**context, "station_is_winsta0": state.mode != "station"}
+    )
+    monkeypatch.setattr(d, "local_session_active", lambda _: state.mode != "disconnected")
+    monkeypatch.setattr(d.time, "monotonic", lambda: 0)
+    monkeypatch.setattr(
+        psutil,
+        "process_iter",
+        lambda fields: (
+            [SimpleNamespace(pid=10, info={"name": None})] if state.mode == "name-denied" else []
+        ),
+    )
+
+    def process(pid, deadline):
+        if state.mode == "process-denied":
+            raise psutil.AccessDenied(pid)
+        return {
+            "pid": pid,
+            "created": 100.0,
+            "path": str(tmp_path / "fake.exe"),
+            "sha256": "a" * 64,
+            "session_id": 2,
+        }
+
+    monkeypatch.setattr(d, "observed_process", process)
+    state.capture = lambda: d.native_window_observation({}, 10)
+    return state
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "open",
+        "station",
+        "disconnected",
+        "enum",
+        "cap",
+        "owner",
+        "reuse",
+        "gone",
+        "close",
+        "name-denied",
+        "process-denied",
+    ],
+)
+def test_native_read_denial_incomplete_enum_or_identity_race_never_becomes_empty(native, mode):
+    native.mode = mode
+    with pytest.raises((RuntimeError, OSError)):
+        native.capture()
+    assert bool(native.closed) == (mode not in {"open", "station", "disconnected"})
+
+
+def test_complete_native_hidden_window_owner_observed_twice_and_handle_closed(native):
+    s = native.capture()
+    assert s["windows"]["20"]["visible"] is False and s["processes"]["10"]["pid"] == 10
+    assert native.rounds == 2 and native.closed == [123]
+
+
+@pytest.mark.parametrize("change", ["program", "flag", "commit", "timeout"])
+def test_observation_role_cannot_run_an_arbitrary_program_or_unbound_source(monkeypatch, change):
+    args = [
+        d.sys.executable,
+        str(d.Path(d.__file__).resolve()),
+        "--observe-windows",
+        "--source-commit",
+        "1" * 40,
+        "--source-tree",
+        "2" * 40,
+    ]
+    timeout = 15
+    if change == "program":
+        args[1] = "other.py"
+    elif change == "flag":
+        args[2] = "--apply"
+    elif change == "commit":
+        args[4] = "moving-ref"
+    else:
+        timeout = 30
+    monkeypatch.setattr(
+        d.subprocess, "run", lambda *a, **k: pytest.fail("Unreviewed child started")
+    )
+    with pytest.raises(ValueError):
+        d.run_json(*args, role="observation", timeout=timeout)
+
+
+def test_large_synthetic_setup_sized_image_is_observable_with_bounded_streaming(
+    tmp_path, monkeypatch
+):
+    import psutil
+
+    image = tmp_path / "synthetic-Setup.exe"
+    with image.open("wb") as stream:
+        stream.truncate(184105920)  # Sparse fake bytes, same length as recorded historical Setup.
+    monkeypatch.setattr(
+        psutil,
+        "Process",
+        lambda _: SimpleNamespace(create_time=lambda: 100.0, exe=lambda: str(image)),
+    )
+    monkeypatch.setattr(d, "local_process_session", lambda _: 2)
+    p = d.observed_process(10, d.time.monotonic() + 12)
+    assert len(p["sha256"]) == 64 and p["path"] == str(image)
+
+
+def test_fresh_desktop_context_types_64_bit_borrowed_handles_before_reads(monkeypatch):
+    from ctypes import wintypes
+
+    station, desktop = 2**33 + 1, 2**34 + 1
+
+    def session(pid, out):
+        out._obj.value = 2
+        return True
+
+    def name(handle, index, buf, size, needed):
+        assert user.GetUserObjectInformationW.argtypes[0] is wintypes.HANDLE
+        assert user.GetUserObjectInformationW.restype is wintypes.BOOL
+        assert handle in {station, desktop} and index == 2
+        buf.value = "WinSta0" if handle == station else "Default"
+        return True
+
+    kernel = SimpleNamespace(
+        ProcessIdToSessionId=Function(session), GetCurrentThreadId=Function(lambda: 4)
+    )
+    user = SimpleNamespace(
+        GetProcessWindowStation=Function(lambda: station),
+        GetThreadDesktop=Function(lambda _: desktop),
+        GetUserObjectInformationW=Function(name),
+    )
+    monkeypatch.setattr(
+        d.ctypes, "WinDLL", lambda name, **kw: user if name == "user32" else kernel, raising=False
+    )
+    c = d.desktop_context()
+    assert c["session_id"] == 2 and c["station_is_winsta0"] and c["thread_desktop_is_default"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        r"\\server\share\image.exe",
+        "//server/share/image.exe",
+        r"\\?\C:\image.exe",
+        r"\\.\device",
+        "relative.exe",
+    ],
+)
+def test_remote_device_and_relative_paths_are_rejected_before_file_reads(monkeypatch, path):
+    monkeypatch.setattr(d.Path, "open", lambda *a, **k: pytest.fail("Remote image opened"))
+    monkeypatch.setattr(d.Path, "resolve", lambda *a, **k: pytest.fail("Remote path resolved"))
+    with pytest.raises(RuntimeError):
+        d.local_image_path(path)
+
+
+def test_observer_stage_error_envelope_preserves_fixed_code_without_content(monkeypatch):
+    monkeypatch.setattr(d.cloud_dev, "check_python", lambda: None)
+    monkeypatch.setattr(d.cloud_dev, "check_locks", lambda: None)
+    monkeypatch.setattr(d.cloud_dev, "check_source", lambda **kw: None)
+
+    def denied(*args):
+        raise d.InfrastructureFailure("guard.window_identity", {}, PermissionError(5, "SECRET"))
+
+    monkeypatch.setattr(d, "native_window_observation", denied)
+    value = d.execute_window_observer(SOURCE)
+    assert value["failure"]["stage"] == "snapshot-first"
+    assert value["failure"]["infrastructure_code"] == "guard.window_identity"
+    assert (
+        value["failure"]["exception_kind"] == "PermissionError"
+        and value["failure"]["os_error"] == 5
+    )
+    assert "SECRET" not in json.dumps(value)
+
+
+def test_actual_direct_synthetic_observer_timeout_kills_and_reaps_worker(tmp_path, monkeypatch):
+    import tempfile
+
+    import psutil
+
+    base = str(d.Path(d.sys._base_executable).resolve())
+    args = (base, "-I", "-S", "-B", "-c", "import time;time.sleep(10)")
+    monkeypatch.setattr(d, "local_process_session", lambda _: 2)
+    metadata = {"timeout_seconds": 0.2, "timed_out": False}
+    with tempfile.TemporaryFile() as outgoing, tempfile.TemporaryFile() as errors:
+        d.observation_process(args, metadata, outgoing, errors)
+    assert (
+        metadata["timed_out"]
+        and metadata["direct_worker"]
+        and metadata["worker_terminated"]
+        and metadata["worker_reaped"]
+    )
+    assert not psutil.pid_exists(metadata["worker_pid"])
+
+
+def test_known_redirector_command_never_starts_a_potential_surviving_worker(monkeypatch):
+    # A venv launcher-only timeout would leave this synthetic worker alive.
+    # The corrected role rejects that startup method before launching either PID.
+    state = {"launcher_started": False, "worker_alive": False}
+
+    def wrong_launcher(*a, **k):
+        state.update(launcher_started=True, worker_alive=True)
+        pytest.fail("Redirector could orphan worker")
+
+    monkeypatch.setattr(d.subprocess, "Popen", wrong_launcher)
+    args = (
+        d.sys.executable,
+        str(d.Path(d.__file__).resolve()),
+        "--observe-windows",
+        "--source-commit",
+        SOURCE["commit"],
+        "--source-tree",
+        SOURCE["tree"],
+    )
+    with pytest.raises(ValueError):
+        d.run_json(*args, role="observation", timeout=15)
+    assert not any(state.values())
+
+
+def test_fixed_failure_envelope_roundtrip_retains_stage_code_and_reaped_worker(monkeypatch):
+    command = (
+        "/synthetic/base-python",
+        "-I",
+        "-S",
+        "-B",
+        "-c",
+        d.OBSERVER_BOOTSTRAP,
+        "/synthetic/venv-site",
+        str(d.Path(d.__file__).resolve()),
+        "--observe-windows",
+        "--source-commit",
+        SOURCE["commit"],
+        "--source-tree",
+        SOURCE["tree"],
+    )
+    monkeypatch.setattr(d, "observation_command", lambda _: command)
+
+    def child(args, metadata, outgoing, errors):
+        metadata.update(exit_code=1, worker_reaped=True, direct_worker=True, worker_pid=99)
+        errors.write(b"SECRET-error-content")
+        outgoing.write(
+            json.dumps(
+                {
+                    "schema": d.WINDOW_OBSERVATION_SCHEMA,
+                    "failure": {
+                        "stage": "snapshot-second",
+                        "infrastructure_code": "guard.window_identity",
+                        "exception_kind": "AccessDenied",
+                        "os_error": 5,
+                    },
+                }
+            ).encode()
+        )
+
+    monkeypatch.setattr(d, "observation_process", child)
+    with pytest.raises(d.HistoricalChildFailure) as caught:
+        d.run_json(*command, role="observation", timeout=15)
+    x = caught.value.receipt
+    assert x["diagnostic_code"] == "child.observation_failed"
+    assert (
+        x["child_process"]["observer_stage"] == "snapshot-second"
+        and x["child_process"]["worker_reaped"]
+    )
+    assert "SECRET" not in json.dumps(x)
+
+
+@pytest.mark.parametrize("mode", ["remote-drive", "reparse", "denied", "valid"])
+def test_windows_local_volume_and_each_component_checked_without_following_reparse(
+    monkeypatch, mode
+):
+    from pathlib import PureWindowsPath
+
+    reads = []
+
+    def attrs(path):
+        reads.append(path)
+        if path.lower() == r"c:\pivot":
+            return 0x400 if mode == "reparse" else 0xFFFFFFFF if mode == "denied" else 0x10
+        return 0x80
+
+    api = SimpleNamespace(
+        GetDriveTypeW=Function(lambda _: 4 if mode == "remote-drive" else 3),
+        GetFileAttributesW=Function(attrs),
+    )
+    monkeypatch.setattr(d.sys, "platform", "win32")
+    monkeypatch.setattr(d, "Path", PureWindowsPath)
+    monkeypatch.setattr(d.ctypes, "WinDLL", lambda *a, **kw: api, raising=False)
+    if mode == "valid":
+        assert str(d.local_image_path(r"C:\pivot\image.exe")) == r"C:\pivot\image.exe"
+    else:
+        with pytest.raises(RuntimeError):
+            d.local_image_path(r"C:\pivot\image.exe")
+        assert r"C:\pivot\image.exe" not in reads
+
+
+def test_isolated_direct_bootstrap_appends_only_site_without_pth_or_bytecode(tmp_path):
+    site = tmp_path / "fake-site"
+    site.mkdir()
+    (site / "collector_fake.py").write_text("VALUE = 42\n")
+    marker = tmp_path / "pth-executed"
+    (site / "evil.pth").write_text(
+        "import pathlib; pathlib.Path(" + repr(str(marker)) + ").touch()\n"
+    )
+    script = tmp_path / "synthetic observer 雲.py"
+    script.write_text(
+        "import collector_fake,json,sys; print(json.dumps({'value':collector_fake.VALUE,'site':sys.path[-1],'readonly':sys.dont_write_bytecode,'prefix':sys.prefix}))\n"
+    )
+    base = str(d.Path(d.sys._base_executable).resolve())
+    result = subprocess.run(
+        [base, "-I", "-S", "-B", "-c", d.OBSERVER_BOOTSTRAP, str(site), str(script)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=5,
+        check=True,
+    )
+    value = json.loads(result.stdout)
+    assert value["value"] == 42 and value["site"] == str(site) and value["readonly"]
+    assert not marker.exists() and not list(site.glob("__pycache__"))
+
+
+@pytest.mark.parametrize("placement", ["adjacent-cfg", "parent-cfg", "exe-pth", "dll-pth", "none"])
+def test_getpath_cfg_and_adjacent_executable_or_library_overrides_block(tmp_path, placement):
+    home = tmp_path / "base"
+    binary_dir = home / "bin"
+    binary_dir.mkdir(parents=True)
+    base = binary_dir / "python.exe"
+    base.write_bytes(b"synthetic-only")
+    locations = {
+        "adjacent-cfg": binary_dir / "pyvenv.cfg",
+        "parent-cfg": home / "pyvenv.cfg",
+        "exe-pth": binary_dir / "python._pth",
+        "dll-pth": binary_dir / "python313._pth",
+    }
+    if placement != "none":
+        locations[placement].write_text("import site\n")
+    assert d.observer_path_overrides(base) == (placement != "none")

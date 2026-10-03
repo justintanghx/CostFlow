@@ -1,5 +1,48 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
+## Historical window guard correction — 2026-10-03
+
+An independently reviewed design corrects only the historical diagnostic's
+process-presence proxy. Security-process counts remain telemetry; readable,
+stable input-desktop/session and PID/birth/path/hash/HWND/TID observations are
+required. Visible security-associated windows, all unknown baseline/new visible
+windows (including shell/taskbar hosts), inaccessible/secure/disconnected state
+and detectable identity races remain blocking. There is no generic benign shell
+allowlist. Silent installation and owned splash/login visibility are separate
+explicit scopes; interactive installation and full UI acceptance are unsupported.
+
+The source proposal uses a verified direct Python base worker with isolated
+stdlib and existing venv packages, preserving exact startup method and trust
+evidence. A 15-second observation timeout kills/reaps only that owned worker;
+cleanup has a separate five-second bound. No venv redirector is launched, no
+`.pth` file is executed and no Python prefix is spoofed. Fixed error envelopes
+retain causal stage/code without arbitrary child content. The final image cap
+is 256 MiB, correcting the initial design's 128 MiB limit so the recorded
+184 MB Setup is observable. This resource-bound correction adds no trust or
+visible-window exception.
+
+This is **offline-tested source preparation**, with independently reviewed code;
+the final seven-file suite passed [**491 tests**](qualification/windows-historical-window-guard-focused-20261003.xml)
+with zero failures, errors or skips, including 114 new guard contracts. Ruff and
+diff checks passed. The [source review](qualification/windows-historical-window-guard-source-review-20261003.json)
+binds the final runtime/test hashes and JUnit evidence; the original
+[design](qualification/windows-historical-window-guard-design-20261003.json) and
+[design review](qualification/windows-historical-window-guard-design-review-20261003.json)
+remain immutable. No native Windows run or CI activation has occurred. The original acceptance
+`Valid`/no-import gate, signature helper, workflows and all 45 historical archive
+records are byte-preserved. Run 37075156076 still proves its conservative guard
+decision, not an OS denial or a confirmed false positive: 55 provenance checks
+completed, native SignedCms and synthetic DPAPI passed, native trust stayed false,
+and Setup/product UI were not reached. Every release/BUSINESS/upgrade/interactive
+qualification remains false.
+
+The existing hosted desktop may still block because its visible baseline windows
+lack a safe classification contract. Top-level polling cannot prove warning
+absence in other sessions/desktops or detect every transient/same-owner HWND
+recreation. Native execution, if later authorized, must retain these limits,
+exact immutable source/fixture inputs, an eligible environment and unchanged OS
+protections. No security process, MOTW, warning, trust store or policy is altered.
+
 ## Historical Windows harness integration — 2026-10-02
 
 The ordinary Windows candidate retains the reviewed bounded Git preflight,
@@ -26,16 +69,17 @@ settings, SQLite integrity and one verified venv launcher hop each. It then
 failed `desktop_preparation.guard.security` because `smartscreen_count` was 1.
 The caller was in session 2 / WinSta0 / Default; no process-to-window evidence
 establishes a visible SmartScreen warning or a false positive. **Loopback,
-Setup and product UI were never executed.** The existing process guard and OS
-protections remain unchanged. Release, BUSINESS, current-candidate, upgrade,
+Setup and product UI were never executed.** At that integration checkpoint the process guard and OS
+protections were unchanged. Release, BUSINESS, current-candidate, upgrade,
 exact 2.4.5 baseline and consumer SmartScreen qualification all remain false.
 
 The [45-record archive](qualification/archive/2026-10-02-windows-historical-diagnostics/INDEX.json)
 preserves cancellation metadata, failed/successful partial receipts, original
 artifact bytes and repair evidence from seven actual runs. Earlier failures retain
 their original unknown causes; the latest SmartScreen process observation is
-not attributed to them. The metadata-observer proposal remains unimplemented
-and unexecuted; no additional CI run is planned for it. The latest executable
+not attributed to them. At that checkpoint the metadata-observer proposal was
+unimplemented and unexecuted; the 2026-10-03 section above records its subsequent
+offline preparation. No additional CI run is planned for it. The latest executable
 harness previously passed **358 focused synthetic tests**; final ordinary branch
 verification passed [**375**](qualification/windows-harness-integration-20261002.xml),
 including 17 bounded Git preflight cases, with

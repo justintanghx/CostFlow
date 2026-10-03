@@ -1,0 +1,124 @@
+{
+  "schema": "costflow.historical_window_guard_source_independent_review.v2",
+  "decision": "clear for ordinary source preparation and freezing; no native or CI activation qualification",
+  "base_commit": "bf40407d4289af2966c842725a19adfee19d35a8",
+  "reviewed_runtime": {
+    "path": "/workspace/CostFlow-windows-release-path-20261002/scripts/cloud_windows_historical_diagnostic.py",
+    "bytes": 122802,
+    "sha256": "257e51756ec39697c69901cc7d1fc781b247135e760ca0417be9f22a9d8dfa70"
+  },
+  "reviewed_tests": [
+    {
+      "path": "/workspace/CostFlow-windows-release-path-20261002/tests/test_cloud_windows_window_guard.py",
+      "bytes": 26177,
+      "sha256": "9039e3aaa42eb469c5e235d393b101254c15c83581d4bc970269101767c08c5f"
+    },
+    {
+      "path": "/workspace/CostFlow-windows-release-path-20261002/tests/test_cloud_windows_phase_diagnostics.py",
+      "bytes": 40750,
+      "sha256": "c8067001cc1aa2a652125cc5a861527ddd8cd18a03f11d5e66c9386014a2ebda"
+    }
+  ],
+  "immutable_preimplementation_design": {
+    "path": "/workspace/CostFlow-windows-release-path-20261002/docs/qualification/windows-historical-window-guard-design-20261003.json",
+    "bytes": 5662,
+    "sha256": "fecdaa281aad4acef898f22f56467b7518734fe2d77690fa3f11710cab42f51e"
+  },
+  "unchanged_boundaries": [
+    {
+      "path": "/workspace/CostFlow-windows-release-path-20261002/scripts/cloud_windows_acceptance.py",
+      "bytes": 43039,
+      "sha256": "77c2bfabc92628d4158bc03f359116791dd3713c14babb7c681b83c7406ac9fc",
+      "byte_identical_to_base": true
+    },
+    {
+      "path": "/workspace/CostFlow-windows-release-path-20261002/scripts/cloud_windows_signature.py",
+      "bytes": 22572,
+      "sha256": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+      "byte_identical_to_base": true
+    },
+    {
+      "path": "/workspace/CostFlow-windows-release-path-20261002/scripts/cloud_dev.py",
+      "bytes": 23717,
+      "sha256": "aa2c79f389bb47361cf26c1cbbf3a195ab059821283b366f319e07b271238df5",
+      "byte_identical_to_base": true
+    },
+    {
+      "path": "/workspace/CostFlow-windows-release-path-20261002/.github/workflows/cloud-windows-historical-diagnostic.yml",
+      "bytes": 5365,
+      "sha256": "9ee3840f76f2e8d3a53c17fbaf331f87765603a4333cf87a6590db192a7750f7",
+      "byte_identical_to_base": true
+    },
+    {
+      "path": "/workspace/CostFlow-windows-release-path-20261002/.github/workflows/cloud-windows-acceptance.yml",
+      "bytes": 5708,
+      "sha256": "ceb0cb05ba4f7be9c6847e55acb84d3c291a250fb61250e987760719f0e031e6",
+      "byte_identical_to_base": true
+    }
+  ],
+  "archive": {
+    "records": 45,
+    "index_and_record_bytes_identical_to_base": true,
+    "all_declared_byte_and_SHA256_checks_passed": true
+  },
+  "remaining_source_blockers": [],
+  "resolved_findings": [
+    "GetUserObjectInformationW uses its own typed HANDLE/BOOL prototype on every fresh DLL path.",
+    "Observer launches the exact live-controller base CPython image directly with fixed -I -S -B bootstrap, appends only the existing venv site after stdlib, and does not spoof prefixes or execute package .pth files.",
+    "Both pyvenv.cfg locations and ._pth overrides next to the actual executable and current Python DLL are rejected before launching; denied/unreadable queries fail closed.",
+    "Observer PID/birth/image hash/direct-parent/cmdline are checked. Timeout kills only the owned Popen process handle and waits at most five additional seconds for reaping; surviving venv redirector startup is rejected.",
+    "A bounded exact fixed-stage/error envelope retains original sanitized native error kind and number without raw child content.",
+    "Successful worker lifecycle evidence is retained after the validation row completes instead of being overwritten.",
+    "Image paths reject remote/device/relative/parent traversal and mapped-network/reparse components before reads; descriptor/path stat and hash bind process identity with a 256MiB read cap.",
+    "Exact fixed launch witnesses record Popen/shellFalse/argv/cwd/PID/scope/creationflags0/default startupinfo/three DEVNULL streams without environment dumps."
+  ],
+  "policy": {
+    "complete_EnumDesktopWindows_including_hidden": true,
+    "two_readable_stable_local_WTSActive_Default_desktop_snapshots_required": true,
+    "process_counts_telemetry_only": true,
+    "all_unknown_visible_baseline_and_new_windows_block": true,
+    "no_generic_shell_or_semantic_prompt_allowlist": true,
+    "silent_installer_and_product_visible_windows_block": true,
+    "login_visibility_requires_exact_tracked_image_hash_and_shipping_window_contract": true,
+    "release_native_Valid_gate_signature_trust_and_MOTW_unchanged": true,
+    "all_historical_qualification_flags_false": true
+  },
+  "limits": [
+    "The existing hosted desktop may still block; no previous failed run is established as a false positive or OS denial.",
+    "Two top-level input-desktop observations do not prove warning absence across other desktops/sessions or continuously; transient and same-identity ABA recreation limits remain explicit.",
+    "Identity/path observations are point-in-time measurements, not publisher trust or universal security-state proof.",
+    "Direct worker timeout is 15 seconds with a separate bounded five-second kill/reap allowance; internal observation budget is 12 seconds. Temporary-output growth is bounded by lifetime, while 256KiB caps bound accepted/read output.",
+    "The 256MiB cap is a separately documented refinement of the immutable original 128MiB design, admitting the recorded184105920-byte Setup without a trust/classification exception."
+  ],
+  "validation": {
+    "parent_reported_postfix_guard_contracts_passed": 114,
+    "latest_read_JUnit": {
+      "path": "/workspace/costflow-component-provenance-evidence-20261002/window-guard-final-reviewed.xml",
+      "durable_repository_path": "/workspace/CostFlow-windows-release-path-20261002/docs/qualification/windows-historical-window-guard-focused-20261003.xml",
+      "bytes": 90363,
+      "sha256": "3ec79dc0323c997a7fac5604276c4092d0783bfa0a91a08d44dd304e38d27d96",
+      "counts": {
+        "tests": 491,
+        "errors": 0,
+        "failures": 0,
+        "skipped": 0
+      },
+      "duration_seconds": 6.811,
+      "test_class_counts": {
+        "tests.test_cloud_git_preflight": 17,
+        "tests.test_cloud_windows_phase_diagnostics": 127,
+        "tests.test_cloud_windows_historical_diagnostic": 81,
+        "tests.test_cloud_windows_probe_diagnostics": 43,
+        "tests.test_cloud_windows_provenance_diagnostics": 43,
+        "tests.test_cloud_windows_signature": 66,
+        "tests.test_cloud_windows_window_guard": 114
+      },
+      "scope": "Final post-review491-test focused aggregate independently read; durable copy byte-identical. Runtime and both changed test hashes remain identical to the reviewed source."
+    },
+    "reviewer_reran_tests": false,
+    "reviewer_native_execution": false,
+    "reviewer_ci_activation": false
+  },
+  "primary_source_for_interpreter_override_checks": "https://raw.githubusercontent.com/python/cpython/v3.13.7/Modules/getpath.py",
+  "next_boundary": "Final focused491-test aggregate passed. Parent may freeze/publish ordinary preparation under existing authorization. Any native/CI execution requires separately reviewed exact inputs and parent authorization."
+}
