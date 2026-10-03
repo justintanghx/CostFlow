@@ -26,10 +26,10 @@ jobs:
         working-directory: rehearsal-code
     env:
       PYTHONDONTWRITEBYTECODE: '1'
-      FROZEN_PROBE_SHA: ''
-      FROZEN_PROBE_TREE: ''
-      FROZEN_APPROVAL_SHA256: ''
-      FROZEN_SOURCE_HASHES: '{}'
+      FROZEN_PROBE_SHA: 'c8d82c6c6be2326a3dbb10b42b69ed0c63583fd3'
+      FROZEN_PROBE_TREE: '487cb5408fec9216defbe238e9cfd86b9444e8a9'
+      FROZEN_APPROVAL_SHA256: '71322fbbb4b16b95c5fb1a554ffd5a0ad7250732aa726ea6bb41a5e6f79a9777'
+      FROZEN_SOURCE_HASHES: '{"scripts/Invoke-PreparedSigning.ps1":"93217e8fcd63fab389a954cc8ebd0c1be4b3bf725a4482166ec82b7262f92fc0","scripts/Invoke-SigningNativeRehearsal.ps1":"a52f432b71a837886055e3293043d9722af1b2131f6c47debfeef513e1c1376a","scripts/release_signing_preflight.py":"fe85115749b1d834735d27cb13ccd6d92f47a5c5f4c7fda312aefa73e1a0dd9c","tests/prepared_signing_ownership.ps1":"707eff7e1f3e6629762135692b1698ebdd160bab357f797b3d6160dcb1413238"}'
       ACTIVATION_SHA: ${{ github.sha }}
     steps:
       - name: Reject missing read-only preflight allocation approval
