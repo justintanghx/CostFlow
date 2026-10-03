@@ -1,0 +1,15 @@
+{
+  "schema": "costflow.same_host_synthetic_activation_authorization.v1",
+  "parent_thread": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b",
+  "source_commit": "6eeda785e527386524f3693d71ea705cf06b8048",
+  "source_tree": "bc5628d752d096f4ca48511c331bb47e91f0b52d",
+  "scope": "one parent-reviewed synthetic native qualification on dedicated branch; no production/main/integration changes",
+  "integration_owner_freeze_process_note_exception": "parent directly reviewed and approved this exact source; no unrelated integration prerequisite",
+  "activation_branch": "cloud/same-host-recovery-qualify-20261003",
+  "attempt": 1,
+  "job_max_minutes": 25,
+  "guards_unchanged": true,
+  "allowance_reused": "parent_reused_20261003T1533_zeroUSD_StopYes_1657p7minutes",
+  "automatic_retry": false,
+  "activation_workflow_sha256": "f90c44908630c9e638be9c5dd6a5b551f94e9e5d9502a753f546201995a09b4d"
+}

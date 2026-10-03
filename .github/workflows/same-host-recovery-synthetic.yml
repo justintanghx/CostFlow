@@ -1,4 +1,4 @@
-name: Bounded Supabase same-host qualification (activation disabled)
+name: Bounded Supabase same-host qualification (one reviewed activation)
 on:
   push:
     branches: [cloud/same-host-recovery-qualify-20261003]
@@ -11,7 +11,7 @@ concurrency:
 jobs:
   linux:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -21,8 +21,8 @@ jobs:
     timeout-minutes: 25
     env:
       PYTHONDONTWRITEBYTECODE: '1'
-      FROZEN_SOURCE_SHA: ''
-      FROZEN_SOURCE_TREE: ''
+      FROZEN_SOURCE_SHA: '6eeda785e527386524f3693d71ea705cf06b8048'
+      FROZEN_SOURCE_TREE: 'bc5628d752d096f4ca48511c331bb47e91f0b52d'
       MAX_INCREMENTAL_USD: '0'
       REVIEWED_PLAN: GitHubFree
       REVIEWED_ZERO_USD_STOP_USAGE: 'true'
