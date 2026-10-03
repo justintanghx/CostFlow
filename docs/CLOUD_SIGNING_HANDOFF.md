@@ -576,8 +576,9 @@ Timestamp and warning handling follows [Microsoft SignTool](https://learn.micros
 
 | 冻结提案附件 | 文件字节 SHA-256 |
 | --- | --- |
-| [拟启用工作流](signing-native-approval/workflow.proposed.yml.txt) | `2aec82732cf67cc978dc01735c199ce0ceacb613378f915683f03fb62a6c4240` |
-| [拟审批 JSON](signing-native-approval/approval.proposed.json) | `e10526f4abb86494c6da9b162fdd8a3ef6936f58d53f0045af6f74da6b12b5c6` |
+| [拟启用工作流](signing-native-approval/workflow.proposed.yml.txt) | `000c3eeec947c9726a5c44f47bd9b99a94c892fd6c2437cc813ec32e3b908fd0` |
+| [拟审批 JSON](signing-native-approval/approval.proposed.json) | `2bb9908d05204f1af3b66682f0737441ff2c630ace05317b9681533d736d6f17` |
+| [父任务核验的账单观察记录](signing-native-approval/billing-evidence.json) | `053ec15d234d205c313c5f941ac1142bca540ddecae8b0a1d1304ce1b200276e` |
 
 **拟授权范围：**仅一次标准 GitHub 托管的临时 `windows-2025` 作业
 `native_ownership_rehearsal`，最长 **15 分钟**；先运行现有 33 项模拟测试，
@@ -599,17 +600,28 @@ runner 突然消失不能证明清理。停止未确认时不并发清零、释�
 SmartScreen 或发布晋级的资格证明。本范围不含真实私钥、机器键、Root/
 TrustedPublisher、私钥文件、产品签名、凭据或持久访问变更。
 
-**零新增费用门槛及缺项：**上限是 **$0**。目前没有本次 Windows 分钟、
-账户共享余量及超额停付的最新证据，不能声称额度已获验证。因此拟工作流
-仍有字面量 `false`，拟 JSON 的 `zero_spend.approved=false`、证据哈希为空，
-现有离线校验器必定拒绝原生执行。JSON 中 `enabled` 和三阶段的 `true`
-仅表示拟提交审阅的授权范围，并不代表已经批准。尚缺：①当前 $0 容量与
-停付证据及其真实哈希；②对上述精确源码、作业、对象和清理限制的执行批准；
-③补证据后重新冻结的 JSON/工作流文件哈希，以及未来启用提交的完整 SHA、
-默认分支手动工作流注册和指定启用分支操作的逐项批准。此包没有创建启用
-分支、注册或触发 CI。任何补值或启用位变化都会产生新字节，需重新审阅哈希；
-不能直接把本次提案哈希当作已批准的可执行配置。真实私钥交接、Secrets、
-专用签名仓库和应用排除是后续独立审批，本次合成资格测试不需要它们。
+**零新增费用门槛：**上限是 **$0**。父任务于 `2026-10-03T04:14:02Z`
+从登录后的 GitHub UI 核验：分钟使用 `270.7/2000`，账单显示存储
+`0/0.5 GB`，Actions billable `$0`，账户 Actions 预算 `$0`、spent `$0`、
+`stop_usage=true`。附件保存原始 JSON 和末尾换行，哈希与父任务给定值一致。
+这是观察记录，报表可能滞后，不是费用保证；离线校验器只验证哈希绑定，
+不认证 GitHub UI。执行时核对该观察仍适用，禁止额外/更大 runner、重跑、
+缓存和 artifact 上传；账户 $0 停付须保持有效。额度不足或停付条件不满足
+即停止，不修改账单设置。GitHub 的共享额度和预算规则见
+[Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+及 [Budgets](https://docs.github.com/en/billing/concepts/budgets-and-alerts)。
+
+**一次性行动审批范围：**批准上表精确字节和下述完整候选提交仅用于上述
+合成作业；在批准前只保存于普通准备分支。批准后，将候选提交绑定到唯一
+`cloud/signing-native-ownership-activation` ref，以候选完整 SHA 作为
+`approved_workflow_sha`，由 `justintanghx` 手动 dispatch 一次、attempt 1。
+若默认分支尚未注册手动工作流，只注册现有禁用版本，提交须含 `[skip ci]`，
+不触发其他 CI；集成方负责该操作的权限与精确提交回读。无需新 secrets、
+凭据、仓库、app 权限或收费服务。完整候选字节已准备，无需再补费用字段或
+改启用位；真正的 ref/注册/dispatch 操作仍待 owner 行动时批准。任何字节、
+候选 SHA、运行次数、环境或费用条件变化须重新审阅；不自动重试或放宽范围。
+此包尚未创建激活 ref、注册或触发 CI。真实私钥交接、Secrets、专用签名仓库
+和 app 排除属于后续独立托管范围，本次合成资格测试不需要它们。
 
 The next bounded proposal starts from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
 tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production

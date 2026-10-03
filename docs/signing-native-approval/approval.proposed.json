@@ -39,7 +39,7 @@
     "cleanup": "successful-creation-handles-only; no lookup deletion; uncertainty rejects"
   },
   "zero_spend": {
-    "approved": false,
-    "evidence_sha256": ""
+    "approved": true,
+    "evidence_sha256": "053ec15d234d205c313c5f941ac1142bca540ddecae8b0a1d1304ce1b200276e"
   }
 }
