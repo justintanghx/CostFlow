@@ -1150,3 +1150,37 @@ native fixtures remain historical evidence, not qualification for the modified
 helper, real PostgreSQL image/archive, or production ten-container stack.
 The new command is uncreated/uninvoked preparation here; no old command update,
 ledger reuse, diagnostic retry, grant, credential or activation action follows.
+
+### 2026-10-03 native synthetic recovery qualification integrated
+
+The parent-forwarded [passed native path attempt](rehearsal/same-host-native-path-attempt-20261003/README.md)
+supersedes the earlier missing target/controller-loss qualification only within
+its synthetic scope. Run `37146137477` attempt1 used frozen source
+`900b738bbbf5b6d82a6e36a118c9b94ca3b59739`, tree
+`323d04356f4164050a25a61c1525974a0f913097`: real bounded zstd decode, fresh
+pinned Supabase PostgreSQL150008 target restore of37 rows, exact source/target
+owner/ACL/RLS/policy/sequence/extensions oracle, actual controller SIGKILL−9,
+intrinsic expiry without OOM and retained exact-owned cleanup all passed.
+All three exact source/positive/loss container names were absent, and the owned
+decoded file was removed. Private fixture disposal still relies on ephemeral
+VM teardown, whose completion is not witnessed by that receipt.
+
+Integration selected preparation/evidence source
+`fcffc73a126fc8a9037667760a285b2a46990e25`, tree
+`9f26f13f64d553cb65df6dcb2b8710355fd3fd2b`. Restore helper, native harness,
+test-only path adapter and inert workflow match the qualified source bytes,
+including the earlier root-storage budget repair. Only an offline test's
+private directory was made workspace-relative. The actual runner used a safe
+root-owned `/srv` ancestor and newly bound0700 fixture directories; this does
+not qualify or alter production fixed paths. Previous failed attempts and frozen
+TAT/metadata packets remain unchanged. Activation ancestry was excluded; no native
+rerun, host call or deployment occurred in Recovery.
+
+The [deferred owner update](rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md)
+proposes Content-only replacement on existing `cmd-580w5nc8`, preserving settings.
+It is not host-applied or invoked. The old consumed ledger remains terminal,
+and the old caller intentionally rejects the new body until a separately reviewed
+body-version execution binding exists. All preparation workflows/policies remain
+disabled. Actual production archive/path/coverage, fresh host budgets, narrowly
+authorized wrapper, full ten-container recovery/migration/rollback and secure
+owner-selected offhost retention remain pending.

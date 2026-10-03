@@ -115,6 +115,28 @@ def test_actual_local_zstd_stream_hard_limits_private_binding_and_no_repeat(inpu
     assert run(inputs, name="second.json")[0] == 2
 
 
+def test_invalid_synthetic_frame_records_real_decoder_exit_stderr_and_internal_stage(inputs):
+    raw = b"\x28\xb5\x2f\xfd-invalid-synthetic-zstd-frame"
+    inputs["source"].write_bytes(raw)
+    source_sha = hashlib.sha256(raw).hexdigest()
+    inputs["precheck"]["daily"]["selected"].update(sha256=source_sha, bytes=len(raw))
+    inputs["budget"].update(source_dump_sha256=source_sha, source_bytes=len(raw),
+        precheck_sha256=private_json(inputs["precheck_path"], inputs["precheck"]))
+    inputs["budget_sha"] = private_json(inputs["budget_path"], inputs["budget"])
+    observed = []
+    stdout = io.StringIO()
+    code = mod.main(["--same-host-decode", "--budget-json", str(inputs["budget_path"]),
+        "--expected-budget-sha256", inputs["budget_sha"], "--precheck-json", str(inputs["precheck_path"]),
+        "--json-out", str(inputs["state"] / "invalid-result.json"), "--apply"], stdout=stdout,
+        synthetic_decode_observer=lambda **facts: observed.append(facts))
+    result = json.loads(stdout.getvalue())
+    assert code == 2 and result["failure_stage"] == "decode_process"
+    assert result["exception_type"] == "RestoreFailure" and result["errno"] is None
+    assert result["cleanup"] == "owned_partial_removed"
+    assert observed[0]["returncode"] != 0 and observed[0]["stderr"]
+    assert len(observed[0]["stderr"]) <= 4096 and b"invalid-synthetic" not in observed[0]["stderr"]
+
+
 def test_unbudgeted_decode_state_filesystem_blocks_before_partial_creation(inputs, monkeypatch):
     monkeypatch.setattr(mod, "_diagnostic_storage_binding", inputs['storage_check'])
     original_stat = mod.os.stat

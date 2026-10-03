@@ -1,0 +1,49 @@
+{
+  "schema": "costflow.deferred_existing_command_update.v1",
+  "deferred_until_next_owner_window": true,
+  "implemented_or_invoked": false,
+  "region": "ap-shanghai",
+  "action": "ModifyCommand",
+  "command_id": "cmd-580w5nc8",
+  "command_id_reused_not_new_command_created": true,
+  "fields_changed_only": [
+    "Content"
+  ],
+  "old_body": {
+    "bytes": 11668,
+    "sha256": "9e7f628b321a0ba327cc132834de88cbdbde973fe6b7bff4a169261c5d8f5066",
+    "final_lf": false,
+    "archived_file": "old.accepted-wire.command.txt"
+  },
+  "new_body": {
+    "bytes": 20497,
+    "sha256": "76849a4fe0258864f7c1212287f05782b9bf22b3b15cdb2179910cc68073fc5a",
+    "final_lf": false,
+    "complete_file": "new.command.txt"
+  },
+  "unchanged_settings_required_before_and_after": {
+    "CommandName": "costflow-backup-local-check-20261003",
+    "CommandType": "SHELL",
+    "Username": "root",
+    "WorkingDirectory": "/",
+    "Timeout": 50,
+    "EnableParameter": false,
+    "DefaultParameters": "empty",
+    "DefaultParameterConfs": "empty",
+    "OutputCOSBucketUrl": "empty",
+    "OutputCOSKeyPrefix": "empty"
+  },
+  "new_commands_policies_permissions_keys_or_storage": false,
+  "consumed_old_ledger_preserved": true,
+  "new_body_version_execution_ledger_required_under_existing_private_state_directory": true,
+  "existing_command_id_cross_version_lock_required": true,
+  "current_old_caller_intentionally_rejects_updated_body": true,
+  "no_automatic_invoke_after_modify": true,
+  "new_body_execution_binding_not_yet_installed": true,
+  "references": {
+    "old_wire_acceptance": "../backup-precheck-result-20261003/wire-acceptance.json",
+    "old_execution": "../backup-precheck-result-20261003/actual-precheck-result.json",
+    "new_native_qualification": "../daily-file-diagnostic-preparation-20261003/native-execution.json",
+    "official_modify_api": "https://cloud.tencent.com/document/api/1340/52677"
+  }
+}

@@ -1,0 +1,172 @@
+{
+  "schema": "costflow.same_host_native_diagnostics_repair.v1",
+  "checked_at": "2026-10-03T18:26:49.674312+00:00",
+  "branch": "prep/cloud-recovery-zero-spend-20261003",
+  "base_commit": "a36f5931d75aa07ab9ee903ec172da12b1712308",
+  "original_native_source": "6eeda785e527386524f3693d71ea705cf06b8048",
+  "original_native_run_id": 37141746691,
+  "actual_first_startup_source37_and_cleanup_preserved": true,
+  "historical_exact_failure_cause_recoverable": false,
+  "proposed_activation_ref": "refs/heads/cloud/same-host-recovery-diagnostic-qualify-20261003",
+  "workflow_disabled": true,
+  "native_repaired_candidate_executed": false,
+  "additional_full_image_pulls": 0,
+  "additional_server_calls": 0,
+  "resource_guards_changed": false,
+  "default_production_stderr_policy_changed": false,
+  "observability": {
+    "receipt_max_bytes": 65536,
+    "diagnostics_max_bytes": 24576,
+    "stderr_prefix_max_bytes": 4096,
+    "allowlisted_synthetic_stderr_tools": [
+      "pg_dump",
+      "zstd",
+      "pg_restore",
+      "psql",
+      "pg_isready"
+    ],
+    "exception_message_or_argv_or_env_capture": false,
+    "bootstrap_early_stop_location": true,
+    "private_atomic_child_snapshots": true,
+    "primary_work_failure_preserved_through_cleanup": true,
+    "precheck_and_helper_result_summary_max_bytes": 4096
+  },
+  "checks": {
+    "focused_passed": 409,
+    "skipped": 0,
+    "junit": "focused-tests.xml",
+    "ruff": "passed",
+    "diff_check": "passed",
+    "native_root_python310_import": "passed",
+    "unchanged_resource_limits_match_first_receipt": true,
+    "full_mocked_orchestration_early_stop_phases": [
+      "reviewed_authority",
+      "root_route",
+      "source_commit_tree",
+      "new_output",
+      "private_io_setup",
+      "initial_resources",
+      "initial_admission",
+      "host_docker_path",
+      "host_docker_version",
+      "host_zstd_path",
+      "host_zstd_version",
+      "docker_backing",
+      "fixed_synthetic_paths",
+      "root_storage_binding",
+      "cold_image_absence",
+      "single_image_pull",
+      "image_provenance",
+      "public_defaults",
+      "pinned_startup",
+      "source_create",
+      "source_container_identity",
+      "source_isolation_resources",
+      "source_ready",
+      "source_role",
+      "source_database",
+      "source_seed",
+      "source_oracle",
+      "image_pg_dump_version",
+      "fixture_dump",
+      "fixture_dump_readback",
+      "source_remove",
+      "fixture_compress",
+      "fixture_compressed_readback",
+      "daily_precheck",
+      "precheck_persist",
+      "decoder_identity_read",
+      "decode_budget",
+      "bounded_decode",
+      "positive_fresh_precheck",
+      "positive_budget",
+      "positive_spawn",
+      "positive_flight",
+      "positive_oracle_pause",
+      "positive_controller_finish",
+      "controller-loss_fresh_precheck",
+      "controller-loss_budget",
+      "controller-loss_spawn",
+      "controller-loss_flight",
+      "controller_loss_SIGKILL",
+      "controller_loss_intrinsic_expiry",
+      "controller_loss_owned_cleanup",
+      "final_exact_name_absence",
+      "receipt_write"
+    ],
+    "additional_cleanup_failure_phase": "final_owned_cleanup",
+    "real_client_cases": [
+      "nonzero exit",
+      "missing executable errno2",
+      "output permission errno13",
+      "timeout",
+      "stdout file-size limit",
+      "stderr 64KiB stop threshold",
+      "retained-client output limit",
+      "invalid zstd frame with stderr/exit capture"
+    ],
+    "mock_orchestration_is_not_postgresql_qualification": true
+  },
+  "remaining": [
+    "parent review and approval of exact new frozen source for one native qualification",
+    "historical root cause not retained; new instrumentation must observe any recurrence",
+    "target restore and killed-controller expiry/owned cleanup remain unqualified",
+    "production archive and full-stack deployment/rollback remain unqualified"
+  ],
+  "ordinary_output_expires": "2026-10-10",
+  "worktree_retirement": "within24hours after merge/archive; no broad cleanup",
+  "saved_candidate": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+  "saved_python": "3.13.7",
+  "files": [
+    {
+      "path": "scripts/phase9_local_dump_restore.py",
+      "bytes": 137812,
+      "sha256": "cba456ba4444f8ca9c5afe42c12ed7caf4c3892088814d069a6322d343021090"
+    },
+    {
+      "path": "tests/native_same_host_supabase_recovery.py",
+      "bytes": 46834,
+      "sha256": "445f572c6a4eaad10b2b813038fffc1b7fbd283540502498eaec0deeeaab854e"
+    },
+    {
+      "path": "tests/test_same_host_native_diagnostics.py",
+      "bytes": 20922,
+      "sha256": "cce15eea1cedbe3777d45ca29c07a107f11e2238e6009eb3e04dc1de1f4ee805"
+    },
+    {
+      "path": "tests/test_same_host_decode_diagnostic.py",
+      "bytes": 11342,
+      "sha256": "6341bcfd1c535c48316a74b040fb0b6d36efd04f92e057ed97fb604ad089b990"
+    },
+    {
+      "path": "tests/test_same_host_recovery_ci_proposal.py",
+      "bytes": 6269,
+      "sha256": "6090ce01a4b9f58724136c1d2d0436e78dd5ff8cb8949ab7b4d5a36e9fd5cf69"
+    },
+    {
+      "path": ".github/workflows/same-host-recovery-synthetic.yml",
+      "bytes": 2782,
+      "sha256": "eefea2d994debf7674701f9d14eb3cace4ff961a7996509d782520a92451bae6"
+    },
+    {
+      "path": "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+      "bytes": 9650,
+      "sha256": "76cc2af7f0bf4a418adc7658d6cad8caad30b5010e60a5595057b91ad8df584a"
+    },
+    {
+      "path": "docs/rehearsal/same-host-native-diagnostics-repair-20261003/README.md",
+      "bytes": 5572,
+      "sha256": "169bcaccc11332b5f5d05fd04d226abd55396780916526f95b874172fd83680c"
+    },
+    {
+      "path": "docs/rehearsal/same-host-native-diagnostics-repair-20261003/focused-tests.xml",
+      "bytes": 74455,
+      "sha256": "156b9e35f72d11e9e0ab4c3c7f98a12c685479ce65556806f651b1e5d9666163"
+    },
+    {
+      "path": "docs/rehearsal/same-host-native-diagnostics-repair-20261003/native-python310-import.json",
+      "bytes": 557,
+      "sha256": "d950c0662f1a60dd3f10883d52c967c6e767e3553c66ac5b284cc9314a7e65d7"
+    }
+  ]
+}

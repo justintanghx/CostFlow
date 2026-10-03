@@ -4,6 +4,7 @@ import io
 import json
 import os
 import subprocess
+import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -62,10 +63,11 @@ def inputs(tmp_path, monkeypatch):
     # This supplies no native root/PG/process qualification.
     original_stat,original_fstat = os.stat,os.fstat
     fixture_uid = os.geteuid()
+    root_info = original_stat('/')
 
     def as_root(info):
         values = {key:getattr(info,key) for key in dir(info) if key.startswith('st_')}
-        if info.st_uid == fixture_uid:
+        if info.st_uid == fixture_uid or (info.st_dev,info.st_ino)==(root_info.st_dev,root_info.st_ino):
             values['st_uid'] = 0
         return SimpleNamespace(**values)
 
@@ -285,3 +287,75 @@ def test_image_startup_digest_mismatch_blocks_before_create(inputs):
     code, record = run(inputs, docker)
     assert code == 2 and record['error_code'] == 'diagnostic_image_startup_unverified'
     assert docker.created is False
+
+
+def unfinished_attempt(inputs):
+    # Synthetic interrupted reservation, not a production ledger reset.
+    path = inputs['state'] / f"attempt-{inputs['budget_sha']}.json"
+    private_json(path, {'schema':'costflow.same_host_diagnostic_attempt.v1','budget_sha256':inputs['budget_sha'],
+        'run_id':RUN_ID,'state':'reserved_before_container_creation','decoded_basename':inputs['dump'].name})
+    with path.open('a') as stream:
+        stream.write('\n')
+    (inputs['state'] / 'same-host-restore.lock').touch(mode=0o600)
+    return path
+
+
+def cleanup(inputs, runner, *, remove=True):
+    output = io.StringIO()
+    args = ['--same-host-cleanup','--budget-json',str(inputs['budget_path']),
+            '--expected-budget-sha256',inputs['budget_sha'],'--json-out',str(inputs['state']/'cleanup.json')]
+    if remove:
+        args.append('--remove-owned-decoded')
+    code = mod.main(args,runner=runner,stdout=output)
+    return code,json.loads(output.getvalue())
+
+
+def test_interrupted_controller_owned_cleanup_ignores_stale_resource_gate(inputs,monkeypatch):
+    path = unfinished_attempt(inputs)
+    monkeypatch.setattr(mod,'_diagnostic_capacity',lambda:pytest.fail('cleanup must not require admission'))
+    docker = Docker(inputs)
+    code,record = cleanup(inputs,docker)
+    assert code == 0 and record['status'] == 'owned_cleanup_passed'
+    assert record['decoded_cleanup'] == 'verified_owned_decoded_removed' and not inputs['dump'].exists()
+    assert docker.calls[-1] == ['docker','rm','--force',CID]
+    assert len(path.read_text().splitlines()) == 2
+
+
+@pytest.mark.parametrize('change',['identity','decoded','links','attempt_path','completed'])
+def test_cleanup_unknown_identity_or_changed_private_file_never_succeeds(inputs,change):
+    path = unfinished_attempt(inputs)
+    if change == 'decoded':
+        inputs['dump'].write_bytes(b'PGDMP-PRIVATE-CHANGED')
+    elif change == 'links':
+        os.link(inputs['dump'],inputs['state']/'alias.dump')
+    elif change == 'attempt_path':
+        record=json.loads(path.read_text())
+        record['decoded_basename']='../private'
+        private_json(path,record)
+    elif change == 'completed':
+        with path.open('a') as stream:
+            stream.write('\n{"state":"terminal"}\n')
+    docker = Docker(inputs,'identity' if change == 'identity' else None)
+    code,record = cleanup(inputs,docker)
+    assert code == 2 and record['status'] == 'blocked' and inputs['dump'].exists()
+    assert 'PRIVATE' not in json.dumps(record)
+    if change in ('identity','attempt_path','completed'):
+        assert not any(call[1]=='rm' for call in docker.calls)
+
+
+def test_pinned_supabase_defaults_exact_public_content_and_private_modes(inputs,monkeypatch):
+    state=Path(tempfile.mkdtemp(prefix='costflow-synthetic-image-default-',dir=mod.ROOT.parent))
+    monkeypatch.setattr(mod,'DIAGNOSTIC_STATE',state)
+    directory=state/'image-defaults'
+    directory.mkdir(mode=0o700)
+    vendor=mod.ROOT/'deployment/server-reference/vendor/supabase/pg15-image-defaults'
+    for relative in mod.SUPABASE_IMAGE_DEFAULTS:
+        path=directory/relative
+        path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        path.write_bytes((vendor/relative).read_bytes())
+        path.chmod(0o644)
+    observed=mod._diagnostic_image_defaults(mod.SUPABASE_DIAGNOSTIC_IMAGE)
+    assert set(observed)==set(mod.SUPABASE_IMAGE_DEFAULTS)
+    (directory/'wal-g.conf').write_text('PRIVATE-CHANGED')
+    with pytest.raises(mod.RestoreFailure,match='defaults_unverified'):
+        mod._diagnostic_image_defaults(mod.SUPABASE_DIAGNOSTIC_IMAGE)
