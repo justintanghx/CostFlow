@@ -1166,3 +1166,22 @@ existing enforcement boundary or bootstrap capability is available here.
 One public pinned-image pull also failed on this workspace's Docker backing
 store capacity; no complete Supabase image, restore container or production
 payload was acquired. No retry, prune, platform change or data transfer followed.
+
+### 2026-10-03 new fixed command and actual settings readback
+
+The owner created `cmd-580w5nc8` and reported its separate exact-resource policy
+association (`Sentinel_cd9aa11973848191b686257c2b46da61`,
+`Sentinel_062e7c9652e081919f793572545c8e30`). Two authorized bounded TAT settings
+reads succeeded from this selected environment. All settings matched, but the
+saved body omitted only the final LF:11668B/`9e7f628b…` instead of the frozen
+11669B/`a579a1…`. **No Invoke was sent.** The frozen proposal/program/body remain
+unchanged. [Caller, exact readback and EOF comparison evidence](rehearsal/backup-check-client-readback-20261003/README.md)
+record the blocker and a successfully tested native Python3.10 EOF variant,
+whose embedded Python is byte-identical. Execution still requires exact body
+restoration or explicit acceptance of that bound wire variant.
+
+The new adapter reuses the accepted report transport and requires no additional
+mediator. It rejects all override fields and uses a separate designated one-shot
+ledger; old report state/approval are not reused. Record the current worker and
+state continuity, effective no-COS/custody and existing startup acceptance before
+live execution. Current private read activation does not enable execution.

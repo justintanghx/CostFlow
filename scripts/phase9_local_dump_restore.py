@@ -15,17 +15,19 @@ import json
 import os
 import re
 import secrets
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
+UTC = timezone.utc  # noqa: UP017 -- retained server Python3.10 has no datetime.UTC alias.
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -662,7 +664,11 @@ def _create_container(
     timeout: int,
     memory_mib: int = DEFAULT_MEMORY_MIB,
     cpus: int = DEFAULT_CPUS,
+    network_none: bool = False,
+    pgdata_tmpfs_mib: int = 0,
 ) -> str:
+    if network_none and (type(pgdata_tmpfs_mib) is not int or not 128 <= pgdata_tmpfs_mib <= 512):
+        raise RestoreFailure("diagnostic_tmpfs_budget_invalid")
     with tempfile.TemporaryDirectory(prefix="costflow-restore-env-") as temp_dir:
         env_file = Path(temp_dir) / "postgres.env"
         env_file.write_text(
@@ -671,6 +677,7 @@ def _create_container(
                 f"POSTGRES_DB={ADMIN_DATABASE}\n"
                 f"POSTGRES_PASSWORD={password}\n"
                 f"PGPASSWORD={password}\n"
+                + ("PGDATA=/var/lib/postgresql/data\n" if network_none else "")
             ),
             encoding="utf-8",
             newline="\n",
@@ -688,8 +695,6 @@ def _create_container(
             f"costflow.restore.run_id={run_id}",
             "--label",
             f"costflow.restore.dump_sha256={dump_sha256}",
-            "--publish",
-            "127.0.0.1::5432",
             "--memory",
             f"{memory_mib}m",
             "--memory-swap",
@@ -717,6 +722,21 @@ def _create_container(
             f"type=bind,source={dump_path},target=/restore/input.dump,readonly",
             image,
         ]
+        if network_none:
+            command[command.index("--log-driver") + 1] = "none"
+            for _ in range(2):
+                index = command.index("--log-opt")
+                del command[index:index + 2]
+            command[-1:-1] = [
+                "--network", "none", "--read-only", "--restart", "no",
+                "--label", "costflow.restore.same_host=true",
+                "--tmpfs", f"/var/lib/postgresql/data:rw,nosuid,nodev,size={pgdata_tmpfs_mib}m",
+                "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=16m",
+                "--tmpfs", "/run:rw,nosuid,nodev,size=16m",
+                "--tmpfs", "/etc/postgresql-custom:rw,nosuid,nodev,size=16m",
+            ]
+        else:
+            command[-1:-1] = ["--publish", "127.0.0.1::5432"]
         completed = _run(runner, command, timeout=timeout)
     if completed.returncode != 0:
         raise RestoreFailure("container_create_failed")
@@ -733,12 +753,17 @@ def _verify_resource_limits(
     memory_mib: int,
     cpus: int,
     timeout: int,
+    log_none: bool = False,
 ) -> None:
+    template = RESOURCE_FORMAT if not log_none else (
+        "{{.HostConfig.Memory}}|{{.HostConfig.MemorySwap}}|"
+        "{{.HostConfig.NanoCpus}}|{{.HostConfig.PidsLimit}}|{{.HostConfig.LogConfig.Type}}"
+    )
     completed = _run(
-        runner, ["docker", "inspect", "--format", RESOURCE_FORMAT, container_id], timeout=timeout
+        runner, ["docker", "inspect", "--format", template, container_id], timeout=timeout
     )
     memory_bytes = memory_mib * 1024**2
-    expected = f"{memory_bytes}|{memory_bytes}|{cpus * 10**9}|256|json-file|2m|1"
+    expected = f"{memory_bytes}|{memory_bytes}|{cpus * 10**9}|256|" + ("none" if log_none else "json-file|2m|1")
     if completed.returncode != 0 or (completed.stdout or "").strip() != expected:
         raise RestoreFailure("container_resource_limits_mismatch")
 
@@ -798,19 +823,17 @@ def _wait_ready(
     database: str,
     timeout: int,
     sleeper: Callable[[float], None],
+    log_none: bool = False,
 ) -> tuple[int, dict[str, Any]]:
     last_summary: dict[str, Any] = {}
     for attempt in range(1, READY_ATTEMPTS + 1):
-        init_logs = _run(
-            runner,
-            ["docker", "logs", "--tail", "200", container_id],
-            timeout=timeout,
-        )
+        init_logs = (subprocess.CompletedProcess([], 0, stdout="", stderr="") if log_none else
+                     _run(runner, ["docker", "logs", "--tail", "200", container_id], timeout=timeout))
         combined_logs = (init_logs.stdout or "") + (init_logs.stderr or "")
         init_marker_index = combined_logs.rfind(POSTGRES_INIT_COMPLETE_MARKER)
         final_ready_index = combined_logs.lower().rfind(POSTGRES_FINAL_READY_MARKER)
         init_complete = init_logs.returncode == 0 and init_marker_index >= 0
-        final_server_ready = init_complete and final_ready_index > init_marker_index
+        final_server_ready = log_none or init_complete and final_ready_index > init_marker_index
         completed = _run(
             runner,
             [
@@ -822,6 +845,7 @@ def _wait_ready(
                 RESTORE_ROLE,
                 "-d",
                 database,
+                *(["-h", "127.0.0.1", "-t", "1"] if log_none else []),
             ],
             timeout=timeout,
         )
@@ -1541,6 +1565,454 @@ def _execute(
     return True
 
 
+DIAGNOSTIC_SQL = """
+create function pg_temp.costflow_row_total() returns bigint language plpgsql as $$
+declare item record; total bigint := 0; amount bigint;
+begin
+  for item in select n.nspname, c.relname from pg_class c
+    join pg_namespace n on n.oid=c.relnamespace
+    where c.relkind in ('r','p') and not c.relispartition
+    and n.nspname not in ('pg_catalog','information_schema')
+    and n.nspname not like 'pg_toast%'
+  loop
+    execute format('select count(*) from %I.%I', item.nspname, item.relname) into amount;
+    total := total + amount;
+  end loop;
+  return total;
+end $$;
+select json_build_object(
+  'server_version_num',current_setting('server_version_num')::integer,
+  'role_count',(select count(*) from pg_roles),
+  'schema_count',(select count(*) from information_schema.schemata),
+  'table_count',(select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace
+    where c.relkind in ('r','p') and not c.relispartition
+    and n.nspname not in ('pg_catalog','information_schema') and n.nspname not like 'pg_toast%'),
+  'row_count',pg_temp.costflow_row_total(),
+  'extension_count',(select count(*) from pg_extension))::text;
+""".strip()
+DIAGNOSTIC_STATE = Path("/var/lib/costflow-ops/same-host-recovery")
+
+
+def _diagnostic_file_identity(info):
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+            info.st_uid, info.st_gid, info.st_mode, info.st_nlink)
+
+
+def _diagnostic_run(command, *, private_dir, check_capacity, **kwargs):
+    """Bound both output streams and watch reserves while a Docker client runs.
+
+    Files are newly created, private, unlinked TemporaryFiles. Child limits
+    apply to the local Docker client; the separately checked container cgroup
+    caps PostgreSQL. A client timeout triggers owned-container cleanup.
+    """
+    import resource
+
+    def limits():
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (65536, 65536))
+
+    finish = time.monotonic() + kwargs["timeout"]
+    with tempfile.TemporaryFile(dir=private_dir) as out, tempfile.TemporaryFile(dir=private_dir) as err:
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                   env=kwargs["env"], preexec_fn=limits, start_new_session=True)
+        try:
+            while process.poll() is None:
+                check_capacity()
+                if time.monotonic() >= finish:
+                    raise RestoreFailure("diagnostic_command_timed_out")
+                time.sleep(0.2)
+            check_capacity()
+            if any(os.fstat(stream.fileno()).st_size >= 65536 for stream in (out, err)):
+                raise RestoreFailure("diagnostic_command_output_limit")
+            out.seek(0)
+            err.seek(0)
+            return subprocess.CompletedProcess(command, process.returncode,
+                    out.read(65536).decode("utf-8", errors="replace"),
+                    err.read(65536).decode("utf-8", errors="replace"))
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=5)
+
+
+def _diagnostic_record(path: Path, expected_hash: str | None = None) -> dict:
+    try:
+        if path.resolve() != path.absolute():
+            raise ValueError
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            before = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= 16384
+                    or before.st_uid != os.geteuid() or before.st_mode & 0o077 or before.st_nlink != 1):
+                raise ValueError
+            raw = stream.read(16385)
+            if (len(raw) != before.st_size
+                    or _diagnostic_file_identity(before) != _diagnostic_file_identity(os.fstat(stream.fileno()))
+                    or _diagnostic_file_identity(before) != _diagnostic_file_identity(os.stat(path, follow_symlinks=False))):
+                raise ValueError
+        if expected_hash is not None and hashlib.sha256(raw).hexdigest() != expected_hash:
+            raise ValueError
+
+        def pairs(items):
+            result = {}
+            for key, value in items:
+                if key in result:
+                    raise ValueError
+                result[key] = value
+            return result
+
+        def constant(_):
+            raise ValueError
+
+        record = json.loads(raw, object_pairs_hook=pairs, parse_constant=constant)
+        if type(record) is not dict:
+            raise ValueError
+        return record
+    except (ValueError, TypeError, OSError):
+        raise RestoreFailure("diagnostic_record_rejected") from None
+
+
+def _diagnostic_budget(budget: dict, precheck: dict, *, now: datetime) -> dict:
+    keys = {"schema", "instance_id", "accepted_decision_reference", "precheck_sha256",
+            "source_dump_sha256", "decoded_dump_sha256", "decoded_bytes",
+            "decoded_source_binding_reference", "image", "image_id", "memory_mib",
+            "pgdata_tmpfs_mib", "production_memory_reserve_bytes", "helper_memory_reserve_bytes",
+            "production_root_reserve_bytes", "additional_root_peak_bytes", "swap_free_floor_bytes",
+            "docker_root_dir", "timeout_seconds", "isolated_image_startup_qualification_reference",
+            "controller_loss_cleanup_qualification_reference"}
+    if set(budget) != keys or budget["schema"] != "costflow.same_host_diagnostic_budget.v1":
+        raise RestoreFailure("diagnostic_budget_rejected")
+    for key in ("accepted_decision_reference", "decoded_source_binding_reference",
+                "isolated_image_startup_qualification_reference", "controller_loss_cleanup_qualification_reference"):
+        if type(budget[key]) is not str or not 1 <= len(budget[key]) <= 256:
+            raise RestoreFailure("diagnostic_budget_not_accepted")
+    for key in ("precheck_sha256", "source_dump_sha256", "decoded_dump_sha256"):
+        if type(budget[key]) is not str or re.fullmatch(r"[0-9a-f]{64}", budget[key]) is None:
+            raise RestoreFailure("diagnostic_budget_rejected")
+    if (budget["instance_id"] != "lhins-aj1j9uqu"
+            or type(budget["image"]) is not str or not IMMUTABLE_IMAGE_RE.fullmatch(budget["image"])
+            or type(budget["image_id"]) is not str or not IMAGE_ID_RE.fullmatch(budget["image_id"])
+            or budget["docker_root_dir"] != "/var/lib/docker"):
+        raise RestoreFailure("diagnostic_target_rejected")
+    for key in ("decoded_bytes", "memory_mib", "pgdata_tmpfs_mib", "production_memory_reserve_bytes",
+                "helper_memory_reserve_bytes", "production_root_reserve_bytes", "additional_root_peak_bytes",
+                "swap_free_floor_bytes", "timeout_seconds"):
+        if type(budget[key]) is not int or not 0 <= budget[key] <= 2**60:
+            raise RestoreFailure("diagnostic_budget_rejected")
+    if (not 512 <= budget["memory_mib"] <= 1024
+            or not 128 <= budget["pgdata_tmpfs_mib"] <= min(512, budget["memory_mib"] - 256)
+            or not 1 <= budget["timeout_seconds"] <= 300
+            or not 0 < budget["decoded_bytes"] <= 4 * 1024**3
+            or budget["helper_memory_reserve_bytes"] < 128 * 1024**2
+            or budget["production_memory_reserve_bytes"] <= 0
+            or budget["production_root_reserve_bytes"] <= 0
+            or budget["additional_root_peak_bytes"] < budget["decoded_bytes"] + 4 * 1024**2):
+        raise RestoreFailure("diagnostic_complete_budget_required")
+    try:
+        observed = datetime.fromisoformat(precheck["observed_at"].replace("Z", "+00:00"))
+        age = (now - observed).total_seconds()
+        selected = precheck["local_backup_check"]["selected_daily"]
+        if (precheck["schema"] != "costflow.same_host_restore_resource_observation.v1"
+                or precheck["status"] != "resource_observation" or precheck["restore_admitted"] is not False
+                or not -60 <= age <= 300 or selected["status"] != "hash_observation"
+                or selected["stat_unchanged"] is not True
+                or selected["sha256"] != budget["source_dump_sha256"]):
+            raise ValueError
+        root_free = precheck["root"]["available_bytes"]
+        available = precheck["memory_bytes"]["MemAvailable"]
+        swap_free = precheck["memory_bytes"]["SwapFree"]
+        if any(type(v) is not int or not 0 <= v <= 2**60 for v in (root_free, available, swap_free)):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise RestoreFailure("diagnostic_precheck_rejected_or_stale") from None
+    memory_required = (budget["memory_mib"] * 1024**2 + budget["helper_memory_reserve_bytes"]
+                       + budget["production_memory_reserve_bytes"])
+    disk_required = budget["additional_root_peak_bytes"] + budget["production_root_reserve_bytes"]
+    if available < memory_required or root_free < disk_required or swap_free < budget["swap_free_floor_bytes"]:
+        raise RestoreFailure("diagnostic_headroom_insufficient")
+    return {"memory_required_bytes": memory_required, "root_required_bytes": disk_required,
+            "deployment_floors_used_as_restore_gate": False}
+
+
+def _diagnostic_capacity() -> tuple[int, int, int]:
+    from scripts.ops_same_host_restore_preflight import parse_meminfo
+
+    with open("/proc/meminfo", "rb") as stream:
+        memory = parse_meminfo(stream.read(8193))
+    root = os.statvfs("/")
+    return memory["MemAvailable"], root.f_bavail * root.f_frsize, memory["SwapFree"]
+
+
+def _verify_diagnostic_isolation(*, runner, container_id, dump_path, budget, timeout):
+    result = _run(runner, ["docker", "inspect", "--format", "{{json .}}", container_id], timeout=timeout)
+    try:
+        item = json.loads(result.stdout or "")
+        host, mounts = item["HostConfig"], item["Mounts"]
+        expected_tmpfs = {
+            "/var/lib/postgresql/data": f"rw,nosuid,nodev,size={budget['pgdata_tmpfs_mib']}m",
+            "/tmp": "rw,nosuid,nodev,noexec,size=16m", "/run": "rw,nosuid,nodev,size=16m",
+            "/etc/postgresql-custom": "rw,nosuid,nodev,size=16m",
+        }
+        if (result.returncode != 0 or host["NetworkMode"] != "none"
+                or host["ReadonlyRootfs"] is not True or host["Privileged"] is not False
+                or host["PidMode"] not in ("", "private") or host["IpcMode"] not in ("", "private")
+                or host["UTSMode"] not in ("", "private") or host["UsernsMode"] not in ("", "private")
+                or host["RestartPolicy"]["Name"] != "no"
+                or host.get("Devices") or host.get("DeviceRequests") or host.get("CapAdd")
+                or host.get("VolumesFrom") or host.get("PortBindings")
+                or any(value is not None for value in (item["NetworkSettings"].get("Ports") or {}).values())
+                or host.get("Tmpfs") != expected_tmpfs
+                or item["Config"]["Env"].count("PGDATA=/var/lib/postgresql/data") != 1):
+            raise ValueError
+        binds = [m for m in mounts if m["Type"] == "bind"]
+        if (len(binds) != 1 or binds[0]["Source"] != str(dump_path)
+                or binds[0]["Destination"] != "/restore/input.dump" or binds[0]["RW"] is not False
+                or any(m["Type"] not in ("bind", "tmpfs") for m in mounts)
+                or any(m["Type"] == "tmpfs" and m["Destination"] not in expected_tmpfs for m in mounts)):
+            raise ValueError
+    except (KeyError, ValueError, TypeError, AttributeError):
+        raise RestoreFailure("diagnostic_isolation_mismatch") from None
+
+
+def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, environ, stdout):
+    parser = argparse.ArgumentParser(description="Private decoded-dump diagnostic; no network or production writes")
+    parser.add_argument("--dump", type=Path, required=True)
+    parser.add_argument("--budget-json", type=Path, required=True)
+    parser.add_argument("--expected-budget-sha256", required=True)
+    parser.add_argument("--precheck-json", type=Path, required=True)
+    parser.add_argument("--json-out", type=Path, required=True)
+    parser.add_argument("--apply", action="store_true")
+    args = parser.parse_args(argv)
+    evidence = {"schema": "costflow.same_host_database_diagnostic.v1", "mode": "apply" if args.apply else "plan",
+                "status": "blocked", "complete_recovery_qualified": False, "application_restore_qualified": False,
+                "production_database_modified": False, "offhost_transfer_performed": False,
+                "cleanup": "not_needed"}
+    container_id, identity_verified = None, False
+    lock_fd, dump_fd, output_fd = None, None, None
+    output = args.json_out.absolute()
+    command_runner = runner or subprocess.run
+    environment = os.environ if environ is None else environ
+    run_id = (run_id_factory or _default_run_id)()
+    budget = None
+    deadline = time.monotonic() + 300
+    creation_attempted = False
+    attempt_fd = None
+    docker_config = None
+
+    def check_capacity():
+        if time.monotonic() >= deadline:
+            raise RestoreFailure("diagnostic_deadline")
+        memory, disk, swap = _diagnostic_capacity()
+        if (memory < budget["production_memory_reserve_bytes"] + budget["helper_memory_reserve_bytes"]
+                or disk < budget["production_root_reserve_bytes"]
+                or swap < budget["swap_free_floor_bytes"]):
+            raise RestoreFailure("diagnostic_production_reserve_breached")
+
+    def guarded(command, **kwargs):
+        check_capacity()
+        argv = ["docker", "--config", docker_config.name, "--host", "unix:///var/run/docker.sock", *command[1:]]
+        kwargs["timeout"] = max(0.1, min(kwargs["timeout"], deadline - time.monotonic()))
+        kwargs["env"] = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
+        if runner is None:
+            return _diagnostic_run(argv, private_dir=output.parent, check_capacity=check_capacity, **kwargs)
+        result = command_runner(argv, **kwargs)
+        check_capacity()
+        return result
+
+    try:
+        if (output.is_symlink() or output.resolve().is_relative_to(ROOT)
+                or not output.parent.is_dir() or output.parent.is_symlink()
+                or stat.S_IMODE(output.parent.stat().st_mode) != 0o700
+                or output.parent.stat().st_uid != os.geteuid()):
+            raise RestoreFailure("diagnostic_private_new_output_required")
+        output_fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        if args.apply and (args.budget_json.absolute().parent != DIAGNOSTIC_STATE
+                           or args.precheck_json.absolute().parent != DIAGNOSTIC_STATE):
+            raise RestoreFailure("diagnostic_private_decisions_required")
+        budget = _diagnostic_record(args.budget_json, args.expected_budget_sha256)
+        precheck = _diagnostic_record(args.precheck_json, budget.get("precheck_sha256"))
+        evidence["resource_admission"] = _diagnostic_budget(budget, precheck, now=datetime.now(UTC))
+        deadline = time.monotonic() + budget["timeout_seconds"]
+        evidence["budget_sha256"] = args.expected_budget_sha256
+        evidence["status"] = "planned"
+        if args.apply:
+            import fcntl
+
+            if (os.geteuid() != 0 or any(environment.get(key) for key in
+                    ("DOCKER_HOST", "DOCKER_CONTEXT", "PGSERVICE", "PGSERVICEFILE", "PGHOSTADDR", "PGOPTIONS"))
+                    or not RUN_ID_RE.fullmatch(run_id) or output.parent != DIAGNOSTIC_STATE
+                    or DIAGNOSTIC_STATE.resolve() != DIAGNOSTIC_STATE):
+                raise RestoreFailure("diagnostic_local_root_route_required")
+            docker_config = tempfile.TemporaryDirectory(prefix="docker-config-", dir=DIAGNOSTIC_STATE)
+            # The private directory and persistent lock inode must survive attempts.
+            lock_fd = os.open(output.parent / "same-host-restore.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            info = os.fstat(lock_fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1 or info.st_mode & 0o077:
+                raise RestoreFailure("diagnostic_lock_rejected")
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RestoreFailure("diagnostic_already_running") from None
+            dump_path = args.dump.absolute()
+            if dump_path.resolve() != dump_path or dump_path.parent != DIAGNOSTIC_STATE:
+                raise RestoreFailure("diagnostic_private_decoded_path_required")
+            dump_fd = os.open(dump_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            before = os.fstat(dump_fd)
+            if (not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or before.st_mode & 0o077
+                    or before.st_nlink != 1 or before.st_size != budget["decoded_bytes"]):
+                raise RestoreFailure("diagnostic_decoded_file_rejected")
+            with os.fdopen(os.dup(dump_fd), "rb") as stream:
+                header, digest = stream.read(5), hashlib.sha256()
+                stream.seek(0)
+                count = 0
+                for block in iter(lambda: stream.read(65536), b""):
+                    count += len(block)
+                    if count > budget["decoded_bytes"] or time.monotonic() >= deadline:
+                        raise RestoreFailure("diagnostic_decoded_file_changed_or_deadline")
+                    digest.update(block)
+            if (header != b"PGDMP" or digest.hexdigest() != budget["decoded_dump_sha256"]
+                    or count != before.st_size
+                    or _diagnostic_file_identity(os.fstat(dump_fd)) != _diagnostic_file_identity(before)):
+                raise RestoreFailure("diagnostic_decoded_identity_mismatch")
+            memory, disk, swap = _diagnostic_capacity()
+            if (memory < evidence["resource_admission"]["memory_required_bytes"]
+                    or disk < evidence["resource_admission"]["root_required_bytes"]
+                    or swap < budget["swap_free_floor_bytes"]):
+                raise RestoreFailure("diagnostic_live_headroom_insufficient")
+            active = _run(guarded, ["docker", "ps", "-aq", "--filter", "label=costflow.restore.same_host=true"], timeout=10)
+            if active.returncode != 0 or (active.stdout or "").strip():
+                raise RestoreFailure("diagnostic_owned_flight_present_or_unverified")
+            root = _run(guarded, ["docker", "info", "--format", "{{.DockerRootDir}}"], timeout=10)
+            if root.returncode != 0 or (root.stdout or "").strip() != budget["docker_root_dir"]:
+                raise RestoreFailure("diagnostic_docker_root_unverified")
+            image_id, _ = _image_provenance(runner=guarded, image=budget["image"], timeout=10)
+            if image_id != budget["image_id"]:
+                raise RestoreFailure("diagnostic_image_id_mismatch")
+            volumes = _run(guarded, ["docker", "image", "inspect", "--format", "{{json .Config.Volumes}}", budget["image"]], timeout=10)
+            try:
+                declared = json.loads(volumes.stdout or "")
+                if (volumes.returncode != 0 or declared is not None and
+                        (type(declared) is not dict or not set(declared) <= {
+                            "/var/lib/postgresql/data", "/tmp", "/run", "/etc/postgresql-custom"})):
+                    raise ValueError
+            except (ValueError, TypeError):
+                raise RestoreFailure("diagnostic_image_volume_unverified") from None
+            password = (secret_factory or _default_secret)()
+            if not password or any(c in password for c in "\n\r"):
+                raise RestoreFailure("generated_secret_invalid")
+            name = f"{CONTAINER_PREFIX}{run_id}"
+            try:
+                attempt_fd = os.open(DIAGNOSTIC_STATE / f"attempt-{args.expected_budget_sha256}.json",
+                                     os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            except FileExistsError:
+                raise RestoreFailure("diagnostic_budget_attempt_already_reserved") from None
+            reservation = json.dumps({"schema": "costflow.same_host_diagnostic_attempt.v1",
+                                      "budget_sha256": args.expected_budget_sha256, "run_id": run_id,
+                                      "state": "reserved_before_container_creation"}, sort_keys=True).encode("ascii") + b"\n"
+            os.write(attempt_fd, reservation)
+            os.fsync(attempt_fd)
+            directory_fd = os.open(DIAGNOSTIC_STATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+            evidence["attempt_reserved"] = True
+            creation_attempted = True
+            container_id = _create_container(
+                runner=guarded, dump_path=dump_path, dump_sha256=budget["decoded_dump_sha256"], image=budget["image"],
+                container_name=name, run_id=run_id, password=password, timeout=10,
+                memory_mib=budget["memory_mib"], cpus=1, network_none=True, pgdata_tmpfs_mib=budget["pgdata_tmpfs_mib"],
+            )
+            _verify_container_identity(runner=guarded, container_id=container_id, container_name=name,
+                                       image_id=image_id, run_id=run_id, dump_sha256=budget["decoded_dump_sha256"], timeout=10)
+            identity_verified = True
+            _verify_resource_limits(runner=guarded, container_id=container_id, memory_mib=budget["memory_mib"], cpus=1, timeout=10, log_none=True)
+            _verify_diagnostic_isolation(runner=guarded, container_id=container_id, dump_path=dump_path, budget=budget, timeout=10)
+            _wait_ready(runner=guarded, container_id=container_id, database=ADMIN_DATABASE, timeout=10, sleeper=sleeper or time.sleep, log_none=True)
+            _verify_restore_role(runner=guarded, container_id=container_id, database=ADMIN_DATABASE, timeout=10)
+            _create_restore_database(runner=guarded, container_id=container_id, database=DEFAULT_RESTORE_DATABASE, timeout=10)
+            if any(_diagnostic_file_identity(info) != _diagnostic_file_identity(before) for info in
+                   (os.stat(dump_path, follow_symlinks=False), os.fstat(dump_fd))):
+                raise RestoreFailure("diagnostic_decoded_file_changed")
+            restored = _restore_dump(runner=guarded, container_id=container_id, database=DEFAULT_RESTORE_DATABASE,
+                                     no_owner=False, no_acl=False, schemas=[], timeout=budget["timeout_seconds"])
+            if restored.returncode != 0:
+                raise RestoreFailure("diagnostic_restore_failed_" + _restore_diagnostic_code(restored.stderr))
+            if any(_diagnostic_file_identity(info) != _diagnostic_file_identity(before) for info in
+                   (os.stat(dump_path, follow_symlinks=False), os.fstat(dump_fd))):
+                raise RestoreFailure("diagnostic_decoded_file_changed")
+            measured = _run(guarded, ["docker", "exec", container_id, "psql", "-U", RESTORE_ROLE,
+                           "-d", DEFAULT_RESTORE_DATABASE, "-AtX", "--set=ON_ERROR_STOP=1", "--quiet", "--command", DIAGNOSTIC_SQL], timeout=30)
+            try:
+                counts = json.loads(measured.stdout or "")
+                if (measured.returncode != 0 or set(counts) != {"server_version_num", "role_count", "schema_count",
+                        "table_count", "row_count", "extension_count"}
+                        or any(type(v) is not int or not 0 <= v <= 2**63 - 1 for v in counts.values())
+                        or counts["server_version_num"] != 150008):
+                    raise ValueError
+            except (ValueError, TypeError):
+                raise RestoreFailure("diagnostic_aggregate_readback_rejected") from None
+            evidence.update(status="database_diagnostic_passed", aggregates=counts)
+    except (RestoreFailure, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        evidence.update(status="blocked", error_code=exc.error_code if isinstance(exc, RestoreFailure) else "diagnostic_local_operation_failed")
+    except (KeyboardInterrupt, SystemExit):
+        evidence.update(status="blocked", error_code="diagnostic_interrupted")
+    finally:
+        def cleanup_runner(command, **kwargs):
+            argv = ["docker", "--config", docker_config.name, "--host", "unix:///var/run/docker.sock", *command[1:]]
+            kwargs["env"] = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
+            if runner is None:
+                return _diagnostic_run(argv, private_dir=output.parent, check_capacity=lambda: None, **kwargs)
+            return command_runner(argv, **kwargs)
+
+        if creation_attempted and (container_id is None or not identity_verified):
+            evidence["cleanup"] = "unresolved_creation_or_identity"
+            try:
+                found = _run(cleanup_runner, ["docker", "inspect", "--format", IDENTITY_FORMAT, name], timeout=10)
+                parts = (found.stdout or "").strip().split("|")
+                if (found.returncode != 0 or len(parts) != 5 or not CONTAINER_ID_RE.fullmatch(parts[0])
+                        or parts[1:] != [f"/{name}", image_id, run_id, budget["decoded_dump_sha256"]]):
+                    raise RestoreFailure("diagnostic_creation_readback_unverified")
+                container_id, identity_verified = parts[0], True
+            except RestoreFailure:
+                evidence.update(status="blocked", error_code="diagnostic_cleanup_unverified")
+        if container_id is not None:
+            evidence["cleanup"] = "skipped_unverified_identity"
+            if identity_verified:
+                try:
+                    # Cleanup is allowed when admission expires or production reserve is breached.
+                    _verify_container_identity(runner=cleanup_runner,
+                        container_id=container_id, container_name=name, image_id=image_id, run_id=run_id,
+                        dump_sha256=budget["decoded_dump_sha256"], timeout=10)
+                    cleaned = _run(cleanup_runner, ["docker", "rm", "--force", container_id], timeout=10)
+                    evidence["cleanup"] = "passed" if cleaned.returncode == 0 else "failed"
+                except (RestoreFailure, OSError, subprocess.TimeoutExpired):
+                    evidence["cleanup"] = "failed"
+            if evidence["cleanup"] != "passed":
+                evidence.update(status="blocked", error_code="diagnostic_cleanup_unverified")
+        for fd in (dump_fd, lock_fd):
+            if fd is not None:
+                os.close(fd)
+        if attempt_fd is not None:
+            try:
+                os.write(attempt_fd, (json.dumps({"state": "terminal", "status": evidence["status"],
+                                                "cleanup": evidence["cleanup"]}, sort_keys=True) + "\n").encode("ascii"))
+                os.fsync(attempt_fd)
+            except OSError:
+                evidence.update(status="blocked", error_code="diagnostic_attempt_terminal_not_persisted")
+            finally:
+                os.close(attempt_fd)
+        if docker_config is not None:
+            docker_config.cleanup()
+        raw = (json.dumps(evidence, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+        if output_fd is not None:
+            with os.fdopen(output_fd, "wb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+        stdout.write(raw.decode("ascii"))
+    return 0 if evidence["status"] in ("planned", "database_diagnostic_passed") else 2
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dump", type=Path, required=True)
@@ -1587,6 +2059,11 @@ def main(
     environ: Mapping[str, str] | None = None,
     stdout: TextIO | None = None,
 ) -> int:
+    arguments = sys.argv[1:] if argv is None else argv
+    if arguments and arguments[0] == "--same-host-diagnostic":
+        return _diagnostic_main(arguments[1:], runner=runner, run_id_factory=run_id_factory,
+                                secret_factory=secret_factory, sleeper=sleeper, environ=environ,
+                                stdout=stdout or sys.stdout)
     args = _parser().parse_args(argv)
     output_stream = stdout or sys.stdout
     command_runner = runner or subprocess.run
