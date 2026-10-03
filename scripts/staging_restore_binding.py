@@ -5,9 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
+UTC = timezone.utc  # noqa: UP017 -- retained server Python3.10 has no datetime.UTC alias.
 SCHEMA = "costflow.staging_restore_binding.v1"
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 RECOVERY_SCHEMA = "costflow.recovery_coverage.v1"

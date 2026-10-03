@@ -1,0 +1,57 @@
+{
+  "schema": "costflow.daily_diagnostic_preparation.v1",
+  "command_id": null,
+  "invoked": false,
+  "consumed_command_preserved": "cmd-580w5nc8",
+  "body_bytes": 20497,
+  "body_sha256": "76849a4fe0258864f7c1212287f05782b9bf22b3b15cdb2179910cc68073fc5a",
+  "final_newline": false,
+  "helper_sha256": "309b3420c3e4fd013ae8c15f97eccc62be038aecef2a03b7973c516a3bfb816d",
+  "frozen_resource_helper_sha256": "aa7130aa09365e28568077f8dbfc4e22c9eaf4b7dacf4b681584af2d55c307ae",
+  "resource_functions_reused_unchanged": [
+    "_identity",
+    "_integer",
+    "_read_meminfo",
+    "observe",
+    "parse_meminfo",
+    "root_capacity"
+  ],
+  "output_limit_bytes_including_newline": 8192,
+  "hash_count_maximum_including_failed_attempts": 1,
+  "snapshot_entries_limit": 16,
+  "overflow_sentinel_entry_maximum": 1,
+  "current_fixed_packet_binding": false,
+  "production_recovery_qualified": false,
+  "requires_new_exact_command_id_readback_and_own_ledger": true,
+  "focused_restore_tests": {
+    "passed": 285,
+    "skipped": 0,
+    "junit": "focused-tests.xml"
+  },
+  "unchanged_production_deploy_gate_tests": {
+    "passed": 26
+  },
+  "native_daily_scenarios": {
+    "passed": 10,
+    "whole_final_EOF_packet_passed": true,
+    "evidence": "native-execution.json"
+  },
+  "native_restore_python310_import": {
+    "passed": true,
+    "evidence": "native-restore-import.json"
+  },
+  "native_intrinsic_expiry": {
+    "passed": true,
+    "evidence": "native-intrinsic-expiry.json"
+  },
+  "final_decode_followup_tests": {
+    "passed": 17
+  },
+  "ruff": "passed",
+  "additional_production_calls": 0,
+  "consumed_command_and_ledger_reused": false,
+  "production_pg_image_startup_qualified": false,
+  "production_full_stack_backup_restore_qualified": false,
+  "new_cloud_resources_keys_grants_or_CI_created": false,
+  "saved_e7a82530_and_python3137_preserved": true
+}

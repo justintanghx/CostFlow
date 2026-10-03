@@ -1,0 +1,101 @@
+# Bounded same-host database diagnostic preparation
+
+The retained `scripts/phase9_local_dump_restore.py` now has an explicitly selected
+`--same-host-diagnostic` path. Existing formal application/staging restore flags
+and deployment resource floors are unchanged. This candidate is **not qualified
+for a real backup or the ten-container production stack**. Current TAT command
+`cmd-580w5nc8` is the read-only precheck; it cannot run this restore.
+
+[Budget template](same_host_diagnostic_budget.template.json) leaves every
+unmeasured size, identity, reserve and acceptance reference unresolved. Plan
+mode makes no Docker calls. Apply requires a fresh, SHA-bound successful
+precheck, independently verified private decoded PGDMP file and compressed-source
+binding, current cached immutable image/ID, an accepted complete peak budget,
+isolated image-startup qualification, and controller-loss cleanup qualification.
+References are operator attestations, not proof manufactured by this script.
+Independent integration review reproduced root-only budget admission despite
+a different filesystem for Docker storage or the private decoded output. Apply
+now binds `/`, the private state directory and (for DB work) `/var/lib/docker`
+to the same measured root filesystem, rejects symlink/unsafe directory targets,
+and rechecks directory identities during child execution. A separate filesystem
+requires its own measured budget and cannot use this root-only route. The two
+synthetic regressions fail before the repair and reject before mutation afterward.
+Archived native source-worker receipts remain tied to their original helper;
+this integration repair has no new real PostgreSQL or host qualification.
+This candidate now implements a separately admitted `--same-host-decode` stage
+and an intrinsic image-local expiration wrapper. Their synthetic qualification
+does not qualify the vendor PostgreSQL startup or its real archive. The existing vendor image could not be acquired here after its
+one public pull failed backing-store capacity; no retry/prune followed.
+
+The candidate reuses the existing image, creation, role, database, pg_restore
+and ownership-cleanup helpers. It creates one disposable database/container,
+preserves archive ownership/ACL, injects no missing roles and records only
+aggregate version/role/schema/table/row/extension counts. Missing roles are a
+visible constant failure; these counts are not a source oracle. Complete DB
+scope, globals, config/key files, attachments and image coverage still require
+the retained recovery coverage manifest and independent source comparisons.
+
+Isolation uses the local literal Docker socket and a newly created private empty
+Docker config, `--pull never`, network none, no ports, read-only rootfs, no shared
+production mounts/namespaces,1CPU,512–1024MiB memory with swap disabled,256PIDs,
+no Docker logs and hard-sized tmpfs for PGDATA,run,tmp and custom config. The
+runtime guard checks identities, limits, effective network/mounts/PGDATA and
+declared image volumes before any restore. PGDATA/tmpfs usage counts against
+the memory cap; exceeding the cap can fail the diagnostic. It does not prove
+that a large real archive fits. [Docker tmpfs documentation](https://docs.docker.com/engine/storage/tmpfs/)
+describes memory accounting and swap behavior; this mode checks equal memory
+and memory-swap limits before DB work.
+
+Fresh disk/memory/swap reserves are checked before mutation and while each real
+Docker client runs. The client has a wall timeout and64KiB hard limit per private
+temporary stdout/stderr file; no private error text is emitted. A fixed private
+flock and fsynced, exclusive per-budget reservation prevent simultaneous/repeated
+trials with the same budget. Any unknown creation result is read back only by
+this run's exact name/image/run/hash; only verified owned IDs may be removed.
+Cleanup runs after deadline/reserve failures and rechecks identity. Unknown or
+failed cleanup remains visibly blocked. Loss of the controlling process is
+bounded by the image's existing `/usr/bin/timeout`: it sends TERM at the accepted
+deadline and KILL after 5 seconds. The original image Entrypoint+Cmd is read from
+the pinned cached image, bounded, SHA-bound to the accepted budget and checked
+again in effective container config. No operator-supplied startup command is
+appended. Native Ubuntu evidence shows the detached container stops after its
+creation client exits even when the synthetic child ignores TERM. The exact
+vendor image must still qualify that binary, original startup and mounts under
+the caps. Stopped metadata and the private decoded file still require exact owned
+cleanup after controller loss; its qualification reference remains mandatory.
+No label or finally block is treated as sufficient proof.
+
+The [decode budget](same_host_decode_budget.template.json) is independently
+admitted before decompression. It requires a fresh SHA-bound successful daily
+diagnostic, exact source basename/hash/bytes, measured existing `/usr/bin/zstd`
+identity, an accepted maximum decoded size through 4 GiB, timeout through 180 seconds,
+and positive production memory/root reserves plus a measured swap floor. New disk
+peak includes the full decoded upper bound plus 4 MiB. No compressed-to-decoded
+multiplier is guessed. This stage creates no database/container. The child streams
+from a held source FD to one new 0600 file in the fixed private state directory,
+with 256 MiB address-space,128 MiB decoder-window,CPU/time and hard file-size limits.
+Capacity and complete source FD/path/selection identities are checked before,
+during and after decode. The shared lock excludes simultaneous decode/restore;
+an exclusive fsynced per-budget reservation forbids replay. Errors emit constant
+codes, suppress zstd stderr and remove only the verified new partial. A successful
+result binds compressed/decoded hashes and bytes, checks the PGDMP prefix and stays
+private. It does not prove pg_restore readability or coverage.
+
+Future installation is limited to the reviewed existing helpers and stdlib
+dependencies in a root-owned helper package, plus a root-private
+`/var/lib/costflow-ops/same-host-recovery` state directory. No installation has
+occurred here. UTC aliases in the retained restore/binding modules were made
+compatible with existing server Python3.10; saved Python3.13.7 is unchanged.
+The exact host wrapper/package must still be qualified and bound after actual
+precheck, decoder, image and budget facts are accepted. No generic root runner
+or live restore command has been granted.
+
+Focused checks exercise budget rejection/staleness, root-free values below the
+deployment floor, network/identity mismatch, creation timeout/malformed ID,
+missing-role privacy, cleanup failure, per-budget duplicate submission, unsafe
+decision files, and real local subprocess output/time limits. Fake Docker tests
+map their synthetic UID namespace to root while preserving real file modes,
+links, inodes and timestamps; they do not qualify native root or PostgreSQL.
+The original restore, deployment gate and coverage tests also remain applicable.
+No production data, migration, deployment, rollback, transfer or CI execution
+has taken place in this workstream.

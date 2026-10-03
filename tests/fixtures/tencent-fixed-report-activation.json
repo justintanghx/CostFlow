@@ -1,0 +1,68 @@
+{
+  "target": {
+    "region": "ap-shanghai",
+    "instance_id": "lhins-aj1j9uqu",
+    "owner_uin": "100049796149",
+    "command_id": "cmd-im4yg8hw",
+    "principal_id": "100053394717",
+    "principal_name": "costflow-dot-ops"
+  },
+  "proposed_policy_for_owner_review_only": {
+    "version": "2.0",
+    "statement": [
+      {
+        "effect": "allow",
+        "action": [
+          "tat:InvokeCommand",
+          "tat:DescribeInvocationTasks"
+        ],
+        "resource": [
+          "qcs::tat:ap-shanghai:uin/100049796149:command/cmd-im4yg8hw",
+          "qcs::lighthouse:ap-shanghai:uin/100049796149:instance/lhins-aj1j9uqu"
+        ]
+      },
+      {
+        "effect": "deny",
+        "action": [
+          "tat:CreateCommand",
+          "tat:ModifyCommand",
+          "tat:RunCommand"
+        ],
+        "resource": [
+          "*"
+        ]
+      }
+    ]
+  },
+  "next_permission_proposal": {
+    "command_settings_read_only_policy": {
+      "version": "2.0",
+      "statement": [
+        {
+          "effect": "allow",
+          "action": [
+            "tat:DescribeCommands"
+          ],
+          "resource": [
+            "qcs::tat:ap-shanghai:uin/100049796149:command/cmd-im4yg8hw"
+          ]
+        }
+      ]
+    }
+  },
+  "pc_off_fixed_report_route_proposal": {
+    "fixed_adapter_activation": {
+      "enabled": false,
+      "owner_approval_confirmed": false,
+      "owner_approval_reference": null,
+      "grant_association_confirmed": false,
+      "grant_confirmation_reference": null,
+      "network_route_confirmed": false,
+      "network_confirmation_reference": null,
+      "designated_state_continuity_confirmed": false,
+      "state_confirmation_reference": null,
+      "execution_task_id": "01a1012d-4ad2-7008-a73f-5dae611d601c",
+      "purpose": "inert_operator_evidence_gate; actual_CAM_and_secure_channel_enforce_authority; do_not_activate_published_source"
+    }
+  }
+}

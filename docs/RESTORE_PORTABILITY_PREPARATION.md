@@ -1092,3 +1092,61 @@ See the [current pending acceptance record](CLOUD_CHAIN_PENDING_20261003.md)
 for the separate backup identity/coverage, resource, isolation, unsigned product,
 Windows and signing gates. These development changes keep policies and jobs
 disabled and authorize no command, permission, server or signing action.
+
+### 2026-10-03 new fixed command and actual settings readback
+
+The owner created `cmd-580w5nc8` and reported its separate exact-resource policy
+association (`Sentinel_cd9aa11973848191b686257c2b46da61`,
+`Sentinel_062e7c9652e081919f793572545c8e30`). Two authorized bounded TAT settings
+reads succeeded from this selected environment. All settings matched, but the
+saved body omitted only the final LF:11668B/`9e7f628b…` instead of the frozen
+11669B/`a579a1…`. **No Invoke was sent.** The frozen proposal/program/body remain
+unchanged. [Caller, exact readback and EOF comparison evidence](rehearsal/backup-check-client-readback-20261003/README.md)
+record the blocker and a successfully tested native Python3.10 EOF variant,
+whose embedded Python is byte-identical. Execution still requires exact body
+restoration or explicit acceptance of that bound wire variant.
+
+The new adapter reuses the accepted report transport and requires no additional
+mediator. It rejects all override fields and uses a separate designated one-shot
+ledger; old report state/approval are not reused. Record the current worker and
+state continuity, effective no-COS/custody and existing startup acceptance before
+live execution. Current private read activation does not enable execution.
+
+### 2026-10-03 16:41:33 UTC one bounded fixed backup check completed
+
+The parent explicitly accepted only the reviewed final-LF EOF serialization,
+without widening A/B scope or changing the frozen program. The adapter now
+accepts exactly11668B/`9e7f628b…`, reread all settings and invoked `cmd-580w5nc8`
+once using the existing new unconsumed D ledger. [Actual result and acceptance](rehearsal/backup-precheck-result-20261003/README.md)
+bind invocation `inv-w9f5wwgcvf`, task `invt-w9f5wwgcvg` and RequestId
+`8f8a56d1-ea9d-4c3f-b53d-b2eef0b69606`. Root available13.01GiB/usage66.86%,
+MemAvailable1.57GiB, SwapFree54.69MiB. Both installed script hashes and cron
+hashes were observed, but the selected daily returned
+`selected_file_unavailable_or_unsafe`; no daily SHA or readability was obtained.
+This does not diagnose absence/corruption or the effective schedule.
+
+The check explicitly refused recovery admission and created no container/DB.
+Its ledger is terminal/consumed, the private execution flag is disabled again,
+and no automatic retry, wider read, repair, restore or transfer follows. The
+exact EOF selector rejects every other body variation; frozen packet/helper,
+original policies and old report state remain unchanged.345 client checks pass;
+the independently budgeted real restore remains blocked on the stated facts.
+
+### Current integration addendum for bounded recovery preparation
+
+The above archived D settings/accepted EOF-wire result supersedes the earlier
+integration handoff's missing CommandId/readback status. It is source-worker
+evidence forwarded by the parent; this integration made no provider/host call.
+The consumed `cmd-580w5nc8` and its original frozen packet remain unchanged.
+The selected daily's generic unavailable/unsafe result has no established cause.
+
+D source `0b2739547f1bd790c7b5bb4ed7f923eebe85271d` prepares the new
+bounded current/previous Shanghai daily diagnostic and separate decode/DB stages.
+The [stage preparation](SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md) documents
+maximum decoded bytes, complete per-stage reserves, network-none/no-port mounts,
+cached image/startup pins and image-local expiry. Integration review also fixes
+admission of state/Docker storage outside the measured root filesystem. Source
+native fixtures remain historical evidence, not qualification for the modified
+helper, real PostgreSQL image/archive, or production ten-container stack.
+The new command is uncreated/uninvoked preparation here; no old command update,
+ledger reuse, diagnostic retry, grant, credential or activation action follows.

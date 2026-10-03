@@ -1,0 +1,25 @@
+{
+  "version": "2.0",
+  "statement": [
+    {
+      "effect": "allow",
+      "action": [
+        "tat:DescribeCommands"
+      ],
+      "resource": [
+        "qcs::tat:ap-shanghai:uin/100049796149:command/cmd-580w5nc8"
+      ]
+    },
+    {
+      "effect": "allow",
+      "action": [
+        "tat:InvokeCommand",
+        "tat:DescribeInvocationTasks"
+      ],
+      "resource": [
+        "qcs::tat:ap-shanghai:uin/100049796149:command/cmd-580w5nc8",
+        "qcs::lighthouse:ap-shanghai:uin/100049796149:instance/lhins-aj1j9uqu"
+      ]
+    }
+  ]
+}

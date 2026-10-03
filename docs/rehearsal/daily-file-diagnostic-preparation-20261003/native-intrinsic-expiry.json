@@ -1,0 +1,20 @@
+{
+  "schema": "costflow.native_intrinsic_expiry_fixture.v1",
+  "cached_image_id": "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+  "detached_creation_client_exited_before_expiry": true,
+  "initial_running": true,
+  "final_running": false,
+  "exit_code": 124,
+  "term_ignoring_child_killed": true,
+  "timeout_seconds": 2,
+  "kill_grace_seconds": 1,
+  "elapsed_observed_seconds": 3.18,
+  "network": "none",
+  "memory_mib": 128,
+  "cpus": 1,
+  "pids_limit": 32,
+  "rootfs_readonly": true,
+  "production_pg_image_qualified": false,
+  "production_data_used": false,
+  "owned_container_removed": true
+}

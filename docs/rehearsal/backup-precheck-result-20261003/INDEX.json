@@ -1,0 +1,18 @@
+{
+  "schema": "costflow.accepted_backup_precheck_artifact_index.v1",
+  "prepared_from_commit": "e43211cc5ff6c6345f6dcab062adf6e1c65435de",
+  "files": {
+    "scripts/tencent_backup_command_binding.py": {
+      "bytes": 8750,
+      "sha256": "e28539ae4cf963aa487cf622f78e58b076e25a9e332aec4d56559c3da19c0693"
+    },
+    "scripts/tencent_tat_backup_check.py": {
+      "bytes": 9769,
+      "sha256": "0bf70cf189510f6954380a3056ef5b49d68a13b99e4b48287594296609e14961"
+    },
+    "deployment/server-reference/backup-check.activation.template.json": {
+      "bytes": 1444,
+      "sha256": "41ff3052faaa8a62906d79729c24351c0abebbce4b5ae96e3f1bf256f375d65f"
+    }
+  }
+}
