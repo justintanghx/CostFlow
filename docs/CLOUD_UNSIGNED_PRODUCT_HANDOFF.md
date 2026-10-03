@@ -2,42 +2,55 @@
 
 ## Latest actual result and next disabled repair — October 3
 
-The parent-approved [run 37148059528](https://github.com/justintanghx/CostFlow/actions/runs/37148059528)
-used source `14c9c5e42577649fbfe78df7e772ae02d2d9f414`, tree
-`e349c84fb901dc76b6bb8ee08abfb8ffc7450bd0`. Source/allocation, locked
-environment, real CostFlow build/self-test, inventory and the single actual
-vpk pack passed. Full member coverage, NuSpec identity and locked updater
-readback passed before `FIXTURE_CONTENT_TYPES_COVERAGE_REJECTED`.
-The [immutable outcome](unsigned-product-approval/run-37148059528.json)
-records the 611-byte failure artifact. Its frozen diagnostic did not retain
-the XML or actual extension difference; complete readback remains unqualified.
+The parent-approved [run 37152993809](https://github.com/justintanghx/CostFlow/actions/runs/37152993809)
+used source `ddc4667d2df78daa095907c1435a6712ab7e3c75`, tree
+`018c19bde2bc6a57e099f4582b06b06983412925`. Real build/self-test and the
+single vpk pack passed (exit 0). Readback found 60 required and 61 actual
+content-type descriptors: no missing or extra extensions, exactly one duplicate
+`rels`, with the relationship MIME first and `application/octet` later.
+The [immutable outcome](unsigned-product-approval/run-37152993809.json)
+and [exact 4044-byte XML](unsigned-product-approval/run-37152993809.Content_Types.xml)
+retain this failure. Later package/portable/Setup readback remains unqualified.
 
 The pinned [Velopack writer](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/vpk/Velopack.Packaging/PackageBuilder.cs)
-uses .NET `Path.GetExtension`, then trims dots, lowercases and deduplicates
-nonempty extensions **before** writing root XML/rels. Python `Path.suffix`
-missed leading-dot resource names. The repaired shared predicate follows that
-producer rule; it omits extensionless resources, includes payload XML, and
-continues requiring the exact locked MIME values and descriptor shapes.
-Duplicate `rels` descriptors stay rejected, including the pinned writer's
-ambiguous output if an application itself contains a `.rels` resource.
-The [independent .NET comparison](unsigned-product-approval/content-types-corpus-audit-20261003.json)
-covers 5,144 broader PyInstaller resource names, 85 extension classes and 673
-extensionless files: zero repaired-rule mismatches versus two old-rule mismatches.
-These Linux resource examples do not establish the prior Windows first failure.
+prepends a relationship descriptor and also emits every distinct payload
+extension as `application/octet`. A payload `.rels` therefore produces this
+exact pair. The existing .NET extension predicate remains unchanged.
 
-The disabled v4 proposal retains the actual generated `[Content_Types].xml`
-after safe full-ZIP/CRC readback, including when later identity checks fail.
-Failure uploads contain one `failure.zip`, capped at the existing 128 KiB,
-with receipt, measured XML and at most 16 missing/extra/duplicate samples.
-Missing-member examples preserve relative path, actual bytes and reason.
-Successful transport also includes that XML. Arbitrary command output,
-exception text, host files and secret values are excluded. Inventory size
-errors now retain the actual integer size. Traversal, collisions, CRC, hashes,
-member identities, native-binary and signing-target checks remain enforced.
-The one Windows job, 40-minute limit, 240 MiB aggregate upload allocation,
-one-day retention and zero-dollar Stop budget scope are unchanged. The fresh
-activation-v4 proposal remains disabled until the parent freezes/approves it;
-no owner reauthorization, additional runner or automatic retry is requested.
+The [offline consumer audit](unsigned-product-approval/rels-consumer-audit-20261003.json)
+loads actual NuGet 7.6.0 and Velopack 1.2.0 DLLs from the SHA-256-locked vpk
+archive. Both read synthetic packages carrying the exact retained XML; an
+incorrect duplicate-exe control also reads successfully. The pinned
+[NuGet reader](https://github.com/NuGet/NuGet.Client/blob/f333d9ade72a3409b54795f649efcac8f362054d/src/NuGet.Core/NuGet.Packaging/PackageArchiveReader.cs),
+[Velopack C# reader](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/lib-csharp/NuGet/ZipPackage.cs)
+and [Rust installation reader](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/lib-rust/src/bundle.rs)
+read ZIP members/NuSpec without resolving the OPC content-type table. This
+supports compatibility for these locked consumers, not generic OPC compliance
+or a completed Windows installation. Consumer acceptance alone is insufficient.
+
+The shared readback now accepts **only** the exact locked-producer pair when
+an actual nonmetadata payload `.rels` exists: exactly two lowercase `rels`
+descriptors, relationship descriptor as the first row, exact relationship MIME,
+and exact `application/octet` second MIME. Every other duplicate, missing/extra
+extension, descriptor shape, wrong MIME or unexpected pair still fails. A
+payload `.rels` with only one descriptor also fails because it differs from the
+locked producer. Diagnostics retain the observed duplicate and explicitly mark
+this narrow compatibility. The package bytes are never rewritten.
+
+Tests replay all 60 actual extension classes with the exact retained XML through
+full, portable and Setup embedded readback. Adversarial combinations and payload,
+portable, path/collision and embedded drift stay rejected. The durable consumer
+test needs an explicitly supplied already-downloaded locked vpk archive; it
+never downloads dependencies or runs an installer. A producer correction would
+instead require a newly audited tool and complete regeneration of full package,
+portable, Setup, feeds and all hashes; patching only full.nupkg is forbidden.
+
+Bounded XML/failure evidence, native binary/signing-target checks, ZIP safety,
+CRC, hashes, every-member identity and Setup byte binding remain enforced.
+The one Windows job, 40-minute limit, 240 MiB aggregate artifact allocation,
+one-day retention and zero-dollar Stop budget scope are unchanged. This source
+is disabled and proposes a fresh activation-v5 ref only after parent review;
+no CI, automatic retry, private material or trust changes occur during repair.
 
 This private development proposal incorporates integration
 `231f4489c3e7b4fdb261436910e2296e21cbad9a`, tree
@@ -57,7 +70,7 @@ is disabled. A normal preparation push cannot allocate this runner.
 
 After the parent approves the exact source, scope and the accepted zero-dollar Stop budget evidence,
 the reviewed activation proposal would create one new private activation ref,
-`cloud/unsigned-product-activation-v4`, for one attempt. Ref recreation, updates,
+`cloud/unsigned-product-activation-v5`, for one attempt. Ref recreation, updates,
 reruns and automatic retries are outside that approval. Main remains unchanged.
 The runner checks owner/event/ref/source/tree/clean state, lock files and measured
 public helper bytes before installing dependencies.

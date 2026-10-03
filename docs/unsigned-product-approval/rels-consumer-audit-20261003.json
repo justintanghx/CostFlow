@@ -1,0 +1,154 @@
+{
+  "schema": "costflow.locked_rels_consumer_audit.v1",
+  "scope": "Offline synthetic packages carrying the exact XML from Windows run 37152993809; real locked consumer DLLs, no install or signing.",
+  "locked_vpk_archive": {
+    "bytes": 130524468,
+    "sha256": "c3a2d80cef556dcd0dbd27b3c0363c642d79842be6b6955de116d30bfe2f399f",
+    "url": "https://api.nuget.org/v3-flatcontainer/vpk/1.2.0/vpk.1.2.0.nupkg"
+  },
+  "observed_windows_run_id": 37152993809,
+  "retained_xml_bytes": 4044,
+  "retained_xml_sha256": "92b4f58d0f18a4254a188a7c159611868f18f8741a82c2a8d91a46cf1f7f45be",
+  "sources": [
+    {
+      "url": "https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/vpk/Velopack.Packaging/PackageBuilder.cs",
+      "snapshot_bytes": 18045,
+      "snapshot_sha256": "b4ce6f69949fe162125651da88945018c54bc3a416d76a425d03049bc4ba8d38",
+      "commit": "f2edcbcafb81da5b3c884aaea330e225ad91d8b6"
+    },
+    {
+      "url": "https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/lib-csharp/NuGet/ZipPackage.cs",
+      "snapshot_bytes": 2321,
+      "snapshot_sha256": "0afb62fbce2c9dd9ac1509c63abff6c88a15c080ef2c90a74407214dd3d365cf",
+      "commit": "f2edcbcafb81da5b3c884aaea330e225ad91d8b6"
+    },
+    {
+      "url": "https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/lib-rust/src/bundle.rs",
+      "snapshot_bytes": 23530,
+      "snapshot_sha256": "5bc2d4fb9015d20fddca4faa7bbd28f1006a26bd47efd2a4a7e45c0a2908a576",
+      "commit": "f2edcbcafb81da5b3c884aaea330e225ad91d8b6"
+    },
+    {
+      "url": "https://github.com/NuGet/NuGet.Client/blob/f333d9ade72a3409b54795f649efcac8f362054d/src/NuGet.Core/NuGet.Packaging/PackageArchiveReader.cs",
+      "snapshot_bytes": 21967,
+      "snapshot_sha256": "935ab4a95034db38a5c6cafd8b8d51667632c4a1c3b031195abc7675a9416c9b",
+      "commit": "f333d9ade72a3409b54795f649efcac8f362054d"
+    }
+  ],
+  "consumer_dlls": [
+    {
+      "archive_member": "tools/net8.0/any/NuGet.Common.dll",
+      "bytes": 108576,
+      "sha256": "2486b7d4b891d509c92c45913decf1c58bd0b762e85a116577f181aa632ea629"
+    },
+    {
+      "archive_member": "tools/net8.0/any/NuGet.Versioning.dll",
+      "bytes": 62024,
+      "sha256": "457f94606721f8534623b572cde896050750357da0172d139faa25defd5042c8"
+    },
+    {
+      "archive_member": "tools/net8.0/any/NuGet.Frameworks.dll",
+      "bytes": 122912,
+      "sha256": "80528b5f0c5482a33866669d460df7120c1b1a135e38d3337fa31207ba0398bb"
+    },
+    {
+      "archive_member": "tools/net8.0/any/NuGet.Packaging.dll",
+      "bytes": 728096,
+      "sha256": "05a065acafaf18c02c5abb44542eb838f0a6516a7fb17b79a077e4f42a5b0eda"
+    },
+    {
+      "archive_member": "tools/net8.0/any/Velopack.dll",
+      "bytes": 267264,
+      "sha256": "b35698f5f66978d7bfd0ab12a2a2899f05912d9a1890d5e64c2dce9bacf2662f"
+    }
+  ],
+  "actual_readback": {
+    "cases": [
+      {
+        "case": "actual",
+        "velopack": {
+          "id": "CostFlow",
+          "version": "2.4.7-rc.1",
+          "files": [
+            "lib/app/_internal/ordinary.rels",
+            "lib/app/CostFlow.exe"
+          ]
+        },
+        "nuget": {
+          "id": "CostFlow",
+          "version": "2.4.7-rc.1",
+          "files": [
+            "[Content_Types].xml",
+            "CostFlow.nuspec",
+            "lib/app/_internal/ordinary.rels",
+            "lib/app/CostFlow.exe"
+          ],
+          "rels_sha256": "128c17f4c8022ef5e099cc8491a79030811dbb47020ce3bb23cb67656ff7d2dd"
+        }
+      },
+      {
+        "case": "unexpected",
+        "velopack": {
+          "id": "CostFlow",
+          "version": "2.4.7-rc.1",
+          "files": [
+            "lib/app/_internal/ordinary.rels",
+            "lib/app/CostFlow.exe"
+          ]
+        },
+        "nuget": {
+          "id": "CostFlow",
+          "version": "2.4.7-rc.1",
+          "files": [
+            "[Content_Types].xml",
+            "CostFlow.nuspec",
+            "lib/app/_internal/ordinary.rels",
+            "lib/app/CostFlow.exe"
+          ],
+          "rels_sha256": "128c17f4c8022ef5e099cc8491a79030811dbb47020ce3bb23cb67656ff7d2dd"
+        }
+      }
+    ],
+    "consumers": [
+      {
+        "type": "NuGet.Packaging.PackageArchiveReader",
+        "informational_version": "7.6.0+f333d9ade72a3409b54795f649efcac8f362054d.f333d9ade72a3409b54795f649efcac8f362054d",
+        "assembly": "NuGet.Packaging, Version=7.6.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35"
+      },
+      {
+        "type": "Velopack.NuGet.ZipPackage",
+        "informational_version": "1.2.0+f2edcbc",
+        "assembly": "Velopack, Version=1.2.0.0, Culture=neutral, PublicKeyToken=5a523ff9c49fd93d"
+      }
+    ],
+    "runtime": "9.0.8"
+  },
+  "read_script_sha256": "3735c31827d5790f60ec40bd6d982f130657bc8902f772f8e092637d69b8244f",
+  "durable_reproduction_test": "tests/test_product_content_types.py::test_locked_actual_nuget_and_velopack_consumers_read_retained_xml",
+  "reproduction_environment": {
+    "COSTFLOW_VPK_ARCHIVE": "Path to already-downloaded hash-locked vpk.1.2.0.nupkg; test performs no download",
+    "PowerShell": "7.5.3 on Linux, .NET 9.0.8"
+  },
+  "interpretation": "Both actual consumers read the exact duplicate-rels XML and also a deliberately incorrect duplicate-exe control. They use ZIP/NuSpec, not OPC content-type resolution. Consumer acceptance therefore cannot replace strict local metadata validation.",
+  "selected_fix": "Read-only compatibility for the locked producer exact rels pair only when a real payload .rels exists; relationship first, exactly two rels descriptors and both exact MIME values. All other duplicate/missing/extra, member/path/CRC/hash and full/portable/embedded checks remain.",
+  "alternate_producer_fix": "A producer correction requires a new audited vendor tool and fresh generation of full package, portable, Setup embedded package, feeds and every hash binding. Never patch only full.nupkg.",
+  "generic_opc_compliance_qualified": false,
+  "actual_windows_install_qualified": false,
+  "actual_full_windows_readback_qualified": false,
+  "real_signing_qualified": false,
+  "ci_activated": false,
+  "private_material_used": false,
+  "validation": {
+    "retained_gate_files": 21,
+    "passed": 1233,
+    "skipped": 21,
+    "failures": 0,
+    "errors": 0,
+    "actual_consumer_test_ran": true,
+    "junit_path": "/tmp/costflow-rels-final-20261003.xml",
+    "junit_sha256": "d85c1d40615a9ae973970d29f0775e8d1f6cf9c45529ab360817877831827b65",
+    "ruff": "passed",
+    "workflow_powershell_blocks": 6,
+    "github_expressions_replaced_for_offline_ast_parse": true
+  }
+}

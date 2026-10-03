@@ -23,7 +23,7 @@ from scripts import release_226_feed as feed  # noqa: E402
 from scripts import release_signing_preflight as signing  # noqa: E402
 
 VERSION = "2.4.7-rc.1"
-REF = "refs/heads/cloud/unsigned-product-activation-v4"
+REF = "refs/heads/cloud/unsigned-product-activation-v5"
 LIMITS = {"job_minutes": 40, "max_runs": 1, "max_attempts": 1,
           "pack_calls": 1, "patch_calls": 0, "payload_bytes": 1073741824,
           "package_total_bytes": 805306368, "source_archive_bytes": 134217728,
@@ -139,7 +139,7 @@ def verify_run_once(context: dict) -> None:
     try:
         runs = acquisition._json_response(acquisition.HttpTransport(),
             "https://api.github.com/repos/justintanghx/CostFlow/actions/runs?"
-            "branch=cloud%2Funsigned-product-activation-v4&per_page=2",
+            "branch=cloud%2Funsigned-product-activation-v5&per_page=2",
             {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json",
              "X-GitHub-Api-Version": "2022-11-28"}, time.monotonic() + 30)
     except Exception:

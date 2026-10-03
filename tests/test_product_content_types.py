@@ -1,10 +1,15 @@
 """Locked producer rules plus byte-bound public failure evidence; no CI/key calls."""
 import hashlib
 import json
+import os
+import shutil
 import struct
+import subprocess
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+import certifi
 import pytest
 
 from scripts import cloud_unsigned_product as product
@@ -98,7 +103,7 @@ def test_resource_names_use_real_producer_rules_and_every_member_remains_bound(e
     assert 'gitignore' not in old_extensions and 'load-order' not in old_extensions
 
 
-@pytest.mark.parametrize('change', ['missing', 'extra', 'duplicate', 'uppercase_descriptor', 'override', 'wrong_mime', 'rels_resource'])
+@pytest.mark.parametrize('change', ['missing', 'extra', 'duplicate', 'uppercase_descriptor', 'override', 'wrong_mime'])
 def test_metadata_ambiguity_and_wrong_declared_rules_still_fail(expanded_product, tmp_path, change):
     payload, full, portable, setup, _, files, portable_files = expanded_product
     raw = files['[Content_Types].xml']
@@ -115,14 +120,6 @@ def test_metadata_ambiguity_and_wrong_declared_rules_still_fail(expanded_product
         raw = raw.replace(b'</Types>', b'<Override PartName="/lib/app/Fixture.exe" ContentType="application/octet"/></Types>')
     elif change == 'wrong_mime':
         raw = raw.replace(b'application/octet', b'application/unexpected', 1)
-    else:
-        name = '_internal/ordinary.rels'
-        (payload / name).write_bytes(b'public resource')
-        files['lib/app/' + name] = b'public resource'
-        portable_files['current/' + name] = b'public resource'
-        # The pinned writer itself emits ambiguous duplicate rels defaults for
-        # such input. Keep rejecting that package; do not weaken OPC identity.
-        raw = producer_xml(set(files) - {'[Content_Types].xml', '_rels/.rels'})
     files['[Content_Types].xml'] = raw
     rewrite_archives(full, portable, setup, files, portable_files)
     metadata_output = tmp_path / 'package-metadata'
@@ -145,6 +142,195 @@ def test_metadata_ambiguity_and_wrong_declared_rules_still_fail(expanded_product
         assert difference['first_missing_members'][0]['relative_path'] == 'lib/app/_internal/.gitignore'
         assert difference['first_missing_members'][0]['actual_bytes'] == 0
         assert difference['first_missing_members'][0]['reason'] == 'missing_content_type'
+
+
+@pytest.fixture
+def rels_product(expanded_product):
+    payload, full, portable, setup, _, files, portable_files = expanded_product
+    name = '_internal/ordinary.rels'
+    (payload / name).write_bytes(b'public rels resource')
+    files['lib/app/' + name] = b'public rels resource'
+    portable_files['current/' + name] = b'public rels resource'
+    files['[Content_Types].xml'] = producer_xml(set(files) - {'[Content_Types].xml', '_rels/.rels'})
+    rewrite_archives(full, portable, setup, files, portable_files)
+    return expanded_product
+
+
+def test_exact_locked_producer_rels_pair_preserves_full_portable_and_embedded_bytes(rels_product, tmp_path):
+    before = [path.read_bytes() for path in rels_product[1:4]]
+    metadata = tmp_path / 'metadata'
+    metadata.mkdir()
+    diagnostics = {}
+    result = readback(rels_product, diagnostics, metadata)
+    assert result['full']['packaged_tree_matches'] and result['portable']['packaged_tree_matches']
+    assert result['setup']['embedded_package_matches']
+    assert [path.read_bytes() for path in rels_product[1:4]] == before
+    difference = diagnostics['readback']['content_types_difference']
+    assert difference['duplicate_count'] == 1
+    assert difference['locked_producer_rels_pair_accepted'] is True
+    assert (metadata / '[Content_Types].xml').read_bytes() == rels_product[5]['[Content_Types].xml']
+
+
+@pytest.mark.parametrize('change', ['third_rels', 'two_relationships', 'two_octet', 'wrong_mime',
+    'reversed', 'not_first', 'other_duplicate', 'missing', 'extra', 'uppercase', 'single_rels', 'override'])
+def test_rels_compatibility_rejects_every_other_combination(rels_product, tmp_path, change):
+    _, full, portable, setup, _, files, portable_files = rels_product
+    relationship = b'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    generic = b'<Default Extension="rels" ContentType="application/octet"/>'
+    ordinary = b'<Default Extension="gitignore" ContentType="application/octet"/>'
+    raw = files['[Content_Types].xml']
+    if change == 'third_rels':
+        raw = raw.replace(b'</Types>', generic + b'</Types>')
+    elif change == 'two_relationships':
+        raw = raw.replace(generic, relationship)
+    elif change == 'two_octet':
+        raw = raw.replace(relationship, generic)
+    elif change == 'wrong_mime':
+        raw = raw.replace(generic, generic.replace(b'application/octet', b'text/plain'))
+    elif change == 'reversed':
+        raw = raw.replace(relationship, b'REPLACEMENT').replace(generic, relationship).replace(b'REPLACEMENT', generic)
+    elif change == 'not_first':
+        raw = raw.replace(ordinary, b'').replace(relationship, ordinary + relationship)
+    elif change == 'other_duplicate':
+        raw = raw.replace(b'</Types>', ordinary + b'</Types>')
+    elif change == 'missing':
+        raw = raw.replace(ordinary, b'')
+    elif change == 'extra':
+        raw = raw.replace(b'</Types>', b'<Default Extension="unknown" ContentType="application/octet"/></Types>')
+    elif change == 'uppercase':
+        raw = raw.replace(b'Extension="rels"', b'Extension="RELS"')
+    elif change == 'single_rels':
+        raw = raw.replace(generic, b'')
+    else:
+        raw = raw.replace(b'</Types>', b'<Override PartName="/lib/app/a.rels" ContentType="application/octet"/></Types>')
+    files['[Content_Types].xml'] = raw
+    rewrite_archives(full, portable, setup, files, portable_files)
+    metadata = tmp_path / 'metadata'
+    metadata.mkdir()
+    with pytest.raises(signing.PreparationError):
+        readback(rels_product, {}, metadata)
+
+
+def test_exact_rels_pair_without_payload_rels_is_rejected(expanded_product, tmp_path):
+    _, full, portable, setup, _, files, portable_files = expanded_product
+    files['[Content_Types].xml'] = files['[Content_Types].xml'].replace(b'</Types>',
+        b'<Default Extension="rels" ContentType="application/octet"/></Types>')
+    rewrite_archives(full, portable, setup, files, portable_files)
+    metadata = tmp_path / 'metadata'
+    metadata.mkdir()
+    with pytest.raises(signing.PreparationError, match='Content type extensions differ'):
+        readback(expanded_product, {}, metadata)
+
+
+def test_exact_retained_windows_xml_passes_with_all_60_extensions_and_bound_members(tmp_path):
+    payload, full, portable, setup, generated, portable_files = contracts.packaged_fixture.__wrapped__(tmp_path)
+    with zipfile.ZipFile(full) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    # Match the retained Windows extension corpus, using public synthetic bytes.
+    (payload / '_internal/data.bin').rename(payload / '_internal/data.dll')
+    files['lib/app/_internal/data.dll'] = files.pop('lib/app/_internal/data.bin')
+    portable_files['current/_internal/data.dll'] = portable_files.pop('current/_internal/data.bin')
+    raw = (product.ROOT / 'docs/unsigned-product-approval/run-37152993809.Content_Types.xml').read_bytes()
+    extensions = {row.get('Extension') for row in ET.fromstring(raw)}
+    assert len(extensions) == 60 and len(list(ET.fromstring(raw))) == 61
+    for extension in sorted(extensions):
+        name = '_internal/certifi/cacert.pem' if extension == 'pem' else '_internal/public.' + extension
+        content = ('public synthetic resource ' + extension).encode()
+        if extension == 'pem':
+            content = Path(certifi.where()).read_bytes()
+        (payload / name).parent.mkdir(parents=True, exist_ok=True)
+        (payload / name).write_bytes(content)
+        files['lib/app/' + name] = content
+        portable_files['current/' + name] = content
+    files['[Content_Types].xml'] = raw
+    rewrite_archives(full, portable, setup, files, portable_files)
+    expanded = payload, full, portable, setup, generated, files, portable_files
+    metadata = tmp_path / 'metadata'
+    metadata.mkdir()
+    diagnostics = {}
+    result = readback(expanded, diagnostics, metadata)
+    assert result['full']['packaged_tree_matches'] and result['setup']['embedded_package_matches']
+    assert result['portable']['packaged_tree_matches']
+    assert (metadata / '[Content_Types].xml').read_bytes() == raw
+    assert diagnostics['readback']['content_types_difference']['locked_producer_rels_pair_accepted']
+
+
+@pytest.mark.parametrize('drift', ['full_payload', 'portable_payload', 'stale_setup', 'traversal', 'collision'])
+def test_rels_pair_does_not_bypass_package_and_embedded_safety(rels_product, tmp_path, drift):
+    _, full, portable, setup, _, files, portable_files = rels_product
+    old_setup = setup.read_bytes()
+    if drift in {'full_payload', 'stale_setup'}:
+        files['lib/app/_internal/ordinary.rels'] = b'changed payload'
+    elif drift == 'portable_payload':
+        portable_files['current/_internal/ordinary.rels'] = b'changed payload'
+    elif drift == 'traversal':
+        files['lib/app/../outside.rels'] = b'unsafe'
+    else:
+        files['lib/app/_internal/ORDINARY.rels'] = b'case collision'
+    rewrite_archives(full, portable, setup, files, portable_files)
+    if drift == 'stale_setup':
+        setup.write_bytes(old_setup)
+    metadata = tmp_path / 'metadata'
+    metadata.mkdir()
+    with pytest.raises((signing.PreparationError, ValueError)):
+        readback(rels_product, {}, metadata)
+
+
+def test_locked_actual_nuget_and_velopack_consumers_read_retained_xml(tmp_path):
+    archive_path = os.environ.get('COSTFLOW_VPK_ARCHIVE')
+    if not archive_path or not shutil.which('pwsh'):
+        pytest.skip('Explicit already-downloaded locked vpk archive and PowerShell required; never download in tests')
+    lock = json.loads((product.ROOT / fixture.LOCK_NAME).read_text())
+    raw_archive = Path(archive_path).read_bytes()
+    assert len(raw_archive) == lock['package']['bytes']
+    assert hashlib.sha256(raw_archive).hexdigest() == lock['package']['sha256']
+    with zipfile.ZipFile(archive_path) as archive:
+        for name in ['NuGet.Common', 'NuGet.Versioning', 'NuGet.Frameworks', 'NuGet.Packaging', 'Velopack']:
+            (tmp_path / (name + '.dll')).write_bytes(archive.read('tools/net8.0/any/' + name + '.dll'))
+    raw_xml = (product.ROOT / 'docs/unsigned-product-approval/run-37152993809.Content_Types.xml').read_bytes()
+    for label, metadata in [('actual', raw_xml), ('unexpected', raw_xml.replace(
+            b'Extension="rels" ContentType="application/octet"', b'Extension="exe" ContentType="application/octet"'))]:
+        with zipfile.ZipFile(tmp_path / (label + '.nupkg'), 'w') as archive:
+            archive.writestr('[Content_Types].xml', metadata)
+            archive.writestr('CostFlow.nuspec', '<package><metadata><id>CostFlow</id><version>2.4.7-rc.1</version>'
+                '<authors>CostFlow</authors><description>Public offline sample</description>'
+                '<mainExe>CostFlow.exe</mainExe><os>win</os><rid>win-x64</rid></metadata></package>')
+            archive.writestr('lib/app/_internal/ordinary.rels', b'public rels resource')
+    command = r'''
+param([string]$Directory)
+$ErrorActionPreference='Stop'
+foreach($name in 'NuGet.Common','NuGet.Versioning','NuGet.Frameworks','NuGet.Packaging','Velopack') {
+    $null=[Reflection.Assembly]::LoadFrom((Join-Path $Directory ($name+'.dll')))
+}
+$cases=@()
+foreach($label in 'actual','unexpected') {
+    $path=Join-Path $Directory ($label+'.nupkg')
+    $n=[NuGet.Packaging.PackageArchiveReader]::new($path)
+    try {
+        $stream=$n.GetStream('lib/app/_internal/ordinary.rels');$ms=[IO.MemoryStream]::new()
+        try {$stream.CopyTo($ms);$hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($ms.ToArray())).ToLowerInvariant()}
+        finally {$stream.Dispose();$ms.Dispose()}
+        $id=$n.NuspecReader.GetId();$version=$n.NuspecReader.GetVersion().ToNormalizedString()
+    } finally {$n.Dispose()}
+    $v=[Velopack.NuGet.ZipPackage]::new($path,$false)
+    $cases+=@{case=$label;nuget_id=$id;nuget_version=$version;rels_sha256=$hash;
+        velopack_id=$v.Id;velopack_version=$v.Version.ToString();files=@($v.Files|ForEach-Object {$_.Path})}
+}
+ConvertTo-Json -InputObject $cases -Depth 5 -Compress
+'''
+    script = tmp_path / 'read-consumers.ps1'
+    script.write_text(command)
+    result = subprocess.run(['pwsh', '-NoProfile', '-File', str(script), str(tmp_path)],
+        capture_output=True, text=True, timeout=30, check=True)
+    cases = json.loads(result.stdout)
+    assert [row['case'] for row in cases] == ['actual', 'unexpected']
+    for row in cases:
+        assert row['nuget_id'] == row['velopack_id'] == 'CostFlow'
+        assert row['nuget_version'] == row['velopack_version'] == '2.4.7-rc.1'
+        assert row['rels_sha256'] == hashlib.sha256(b'public rels resource').hexdigest()
+        assert row['files'] == ['lib/app/_internal/ordinary.rels']
+    # Consumers ignore the content-type table; their acceptance is deliberately
+    # insufficient to accept arbitrary duplicates in our package validator.
 
 
 def test_public_xml_retained_even_when_later_member_identity_fails(expanded_product, tmp_path):

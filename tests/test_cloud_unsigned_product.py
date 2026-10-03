@@ -185,7 +185,7 @@ def test_run_history_blocks_ref_recreation_before_dependencies(monkeypatch, chan
     elif change == 'token':
         context.pop('GITHUB_TOKEN')
     def response(transport, url, headers, deadline):
-        assert url.endswith('branch=cloud%2Funsigned-product-activation-v4&per_page=2')
+        assert url.endswith('branch=cloud%2Funsigned-product-activation-v5&per_page=2')
         if change == 'api':
             raise RuntimeError('SYNTHETIC_TOKEN_MUST_NOT_LEAK')
         return runs

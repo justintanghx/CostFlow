@@ -610,11 +610,24 @@ def validate_fixture_assets(payload: Path, full: Path, portable: Path, setup: Pa
                 signing._require(all(row.tag == ns + "Default" and set(row.attrib) == {"Extension", "ContentType"}
                     and not list(row) for row in defaults), "Content type descriptors differ", "FIXTURE_CONTENT_TYPES_DESCRIPTOR_REJECTED")
                 extensions = [row.get("Extension") for row in defaults]
-                required_extensions = {locked_vpk_extension(item) for item in names - metadata
-                                       if locked_vpk_extension(item)} | {"nuspec", "rels"}
+                payload_extensions = {locked_vpk_extension(item) for item in names - metadata
+                                      if locked_vpk_extension(item)}
+                required_extensions = payload_extensions | {"nuspec", "rels"}
                 missing = sorted(required_extensions - set(extensions))
                 extra = sorted(set(extensions) - required_extensions)
                 duplicated = sorted({item for item in extensions if extensions.count(item) > 1})
+                relationship_mime = "application/vnd.openxmlformats-package.relationships+xml"
+                rels_rows = [row for row in defaults if row.get("Extension") == "rels"]
+                # Locked vpk 1.2.0 prepends its relationship Default, then emits
+                # every payload extension as application/octet. Its ZIP/NuSpec
+                # consumers do not resolve OPC MIME descriptors. Preserve all
+                # package/embedded Setup bytes; accept only that exact output.
+                locked_rels_duplicate = (
+                    "rels" in payload_extensions and duplicated == ["rels"] and len(rels_rows) == 2
+                    and defaults[0] is rels_rows[0]
+                    and rels_rows[0].get("ContentType") == relationship_mime
+                    and rels_rows[1].get("ContentType") == "application/octet"
+                )
                 def public_extension(item):
                     if isinstance(item, str) and len(item) <= 64 and item.isascii() and not signing._inventory_path_reason("file." + item):
                         return {"extension": item}
@@ -635,11 +648,14 @@ def validate_fixture_assets(payload: Path, full: Path, portable: Path, setup: Pa
                     "extra": [public_extension(item) for item in extra[:16]],
                     "duplicates": [public_extension(item) for item in duplicated[:16]],
                     "first_missing_members": examples, "sample_limit": 16,
+                    "locked_producer_rels_pair_accepted": locked_rels_duplicate and not missing and not extra,
                 }
-                signing._require(len(extensions) == len(set(extensions)) and set(extensions) == required_extensions,
+                signing._require(not missing and not extra and (
+                    locked_rels_duplicate if "rels" in payload_extensions else not duplicated),
                                  "Content type extensions differ", "FIXTURE_CONTENT_TYPES_COVERAGE_REJECTED")
                 signing._require(all(row.get("ContentType") == (
-                    "application/vnd.openxmlformats-package.relationships+xml" if row.get("Extension") == "rels"
+                    relationship_mime if row.get("Extension") == "rels" and (
+                        not locked_rels_duplicate or row is rels_rows[0])
                     else "application/octet") for row in defaults),
                     "Content type values differ", "FIXTURE_CONTENT_TYPES_VALUE_REJECTED")
             else:

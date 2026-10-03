@@ -3,7 +3,7 @@
   "enabled": false,
   "repository": "justintanghx/CostFlow",
   "owner": "justintanghx",
-  "ref": "refs/heads/cloud/unsigned-product-activation-v4",
+  "ref": "refs/heads/cloud/unsigned-product-activation-v5",
   "source": {"commit": "", "tree": ""},
   "version": "2.4.7-rc.1",
   "files": {},
