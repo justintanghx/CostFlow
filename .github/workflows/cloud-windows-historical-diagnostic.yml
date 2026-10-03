@@ -1,17 +1,17 @@
-name: Disabled coherent guard and historical installation
+name: One action-scoped historical Windows diagnostic without background input
 on:
   push:
-    branches: [cloud/windows-coherent-guard-activation-20261003]
+    branches: [cloud/windows-owned-read-scope-activation-20261003]
 permissions:
   contents: read
 jobs:
   historical:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      true && github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
-      github.ref == 'refs/heads/cloud/windows-coherent-guard-activation-20261003' &&
+      github.ref == 'refs/heads/cloud/windows-owned-read-scope-activation-20261003' &&
       github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 18
@@ -22,14 +22,14 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
-      FROZEN_SOURCE_SHA: ''
-      FROZEN_SOURCE_TREE: ''
-      FROZEN_MANIFEST_SHA256: ''
-      FROZEN_ACQUISITION_SHA256: ''
-      FROZEN_FIXTURE_SHA: ''
-      FROZEN_FIXTURE_TREE: ''
-      FROZEN_FIXTURE_BLOB: ''
-      FROZEN_FIXTURE_SHA256: ''
+      FROZEN_SOURCE_SHA: '1cd42f80c3f3da4c38a29e965e726d5ba54ec44e'
+      FROZEN_SOURCE_TREE: '6caf4d4b9210ec32af4d875534ada92148962f28'
+      FROZEN_MANIFEST_SHA256: '33c3caa8869599e0670c7ba1abccab84d1ee71450c04d687705ad86277649bb0'
+      FROZEN_ACQUISITION_SHA256: '20291cdccb42f075a45659ebe1b818cb2eefd80d0d8dc19785cbef4094045c2c'
+      FROZEN_FIXTURE_SHA: '1a13c9ebe5d68a830b3b8dc8f68b17bb2d64ff23'
+      FROZEN_FIXTURE_TREE: '4612bafed4601dc92157228956e54e0aa68731e3'
+      FROZEN_FIXTURE_BLOB: '4b0f338536c931115d5910177b2aba122a369057'
+      FROZEN_FIXTURE_SHA256: '006e58d3b53e195806ab4be2f8d76630adb7249629b150f699af187216491808'
     steps:
       - name: Reject missing immutable inputs
         shell: pwsh
@@ -81,10 +81,10 @@ jobs:
       - uses: microsoft/setup-WinAppCli@07e45eaf0aaadc0334d061257805477991612ce6
         with:
           version: v0.7.0
-      - name: Bound catalog and body precheck then historical installation and cold launches
+      - name: Direct silent Setup and two cold launches; observe bound background only
         timeout-minutes: 12
         run: |
-          & "$env:RUNNER_TEMP/costflow-historical-venv/Scripts/python.exe" scripts/cloud_windows_historical_diagnostic.py --freeze "$env:RUNNER_TEMP/costflow-historical-input/freeze.json" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --acquired "$env:RUNNER_TEMP/costflow-historical-assets" --output "$env:RUNNER_TEMP/costflow-historical-diagnostic" --apply --confirm 'RUN ONE HISTORICAL COSTFLOW WINDOWS INFRASTRUCTURE DIAGNOSTIC'
+          & "$env:RUNNER_TEMP/costflow-historical-venv/Scripts/python.exe" scripts/cloud_windows_historical_diagnostic.py --apply --observe-preexisting-paging-notice --freeze "$env:RUNNER_TEMP/costflow-historical-input/freeze.json" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --acquired "$env:RUNNER_TEMP/costflow-historical-assets" --output "$env:RUNNER_TEMP/costflow-historical-diagnostic" --confirm 'RUN ONE HISTORICAL COSTFLOW WINDOWS INFRASTRUCTURE DIAGNOSTIC'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
