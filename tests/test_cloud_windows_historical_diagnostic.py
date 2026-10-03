@@ -341,10 +341,12 @@ def test_new_lane_is_disabled_and_existing_release_gate_unchanged():
     root = Path(__file__).resolve().parents[1]
     workflow = (root / ".github/workflows/cloud-windows-historical-diagnostic.yml").read_text()
     assert "false && github.repository == 'justintanghx/CostFlow'" in workflow
-    assert "timeout-minutes: 45" in workflow and "retention-days: 1" in workflow
+    assert "timeout-minutes: 18" in workflow and "timeout-minutes: 12" in workflow
+    assert "retention-days: 1" in workflow
     assert "workflow_dispatch" not in workflow and "compression-level: 0" in workflow
-    assert "cloud/windows-historical-activation-20261002" in workflow
-    assert "paths: [.github/workflows/cloud-windows-historical-diagnostic.yml]" in workflow
+    assert "cloud/windows-historical-stamp-activation-20261003" in workflow
+    assert "github.event.created == true" in workflow and "github.run_attempt == 1" in workflow
+    assert "paths:" not in workflow
     assert "path: source" in workflow and "path: public-fixture" in workflow
     assert "sparse-checkout:" not in workflow and "filter:" not in workflow
     assert "FROZEN_FIXTURE_BLOB" in workflow and "FROZEN_FIXTURE_SHA256" in workflow
@@ -432,3 +434,66 @@ def test_repository_fixture_requires_every_identity_before_extracting(repository
         with pytest.raises(RuntimeError):
             diagnostic.repository_fixture(**args)
         assert not Path(args["output"]).exists()
+
+
+@pytest.mark.parametrize("entry", ["historical", "selfcheck"])
+@pytest.mark.parametrize("mutation", [None, "unknown_codes", "malformed_child", "truthy_booleans"])
+def test_applied_cli_failure_stdout_keeps_only_fixed_fields(monkeypatch, capsys, entry, mutation):
+    from types import SimpleNamespace
+
+    source = {"commit": "1" * 40, "tree": "2" * 40}
+    failure = {"step": "desktop_preparation", "type": "InfrastructureFailure",
+               "infrastructure_code": "guard.observe", "diagnostic_code": "child.start_failed",
+               "exception_kind": "RuntimeError", "conditions": {"pid": 123456, "hwnd": 123456},
+               "message": "SECRET-raw-error", "subprocess": {"command": "SECRET-command"},
+               "child_process": {"observer_primitive": "image.stable_before.ctime", "observer_stage": "runtime",
+                   "worker_pid": 123456, "worker_image_path": "SECRET-VM-path",
+                   "worker_created": 123456.789, "worker_image_sha256": "SECRET-image-hash",
+                   "timed_out": False, "worker_reaped": True, "output_measured": True}}
+    if mutation == "unknown_codes":
+        for key in ("step", "type", "infrastructure_code", "diagnostic_code", "exception_kind"):
+            failure[key] = "SECRET-unknown-code"
+        failure["child_process"]["observer_primitive"] = "SECRET-unknown-primitive"
+        failure["child_process"]["observer_stage"] = "SECRET-unknown-stage"
+    elif mutation == "malformed_child":
+        failure["child_process"] = ["SECRET-child"]
+    elif mutation == "truthy_booleans":
+        failure["child_process"].update(timed_out=1, worker_reaped="SECRET-truthy", output_measured=[True])
+    retained = copy.deepcopy(failure)
+    result = {"passed": False, "failure": failure, "diagnostic_mode": "historical-infrastructure"}
+    if entry == "selfcheck":
+        monkeypatch.setattr(diagnostic, "os", SimpleNamespace(name="nt", environ={"GITHUB_ACTIONS": "true",
+                             "RUNNER_OS": "Windows", "GITHUB_RUN_ATTEMPT": "1"}))
+        argv = ["diagnostic", "--observer-launch-selfcheck", "--output", "/synthetic/output",
+                "--source-commit", source["commit"], "--source-tree", source["tree"]]
+        monkeypatch.setattr(diagnostic, "observer_launch_selfcheck", lambda *_: result)
+    else:
+        argv = ["diagnostic", "--freeze", "/synthetic/freeze", "--freeze-sha256", "a" * 64,
+                "--output", "/synthetic/output", "--apply", "--confirm", diagnostic.CONFIRM]
+        monkeypatch.setattr(diagnostic.cloud_dev, "check_python", lambda: None)
+        monkeypatch.setattr(diagnostic.cloud_dev, "check_locks", lambda: None)
+        monkeypatch.setattr(diagnostic.cloud_dev, "check_source", lambda **_: None)
+        monkeypatch.setattr(diagnostic, "validate", lambda *_: {"freeze": {"source": source}})
+        monkeypatch.setattr(diagnostic, "execute", lambda *_a, **_k: result)
+    monkeypatch.setattr(diagnostic.sys, "argv", argv)
+    assert diagnostic.main() == 1
+    out = capsys.readouterr().out
+    assert "SECRET" not in out and "123456" not in out
+    public = json.loads(out)["failure"]
+    assert failure == retained  # Private receipt and first failure remain unchanged.
+    assert "conditions" not in public and "child_process" not in public and "subprocess" not in public
+    if mutation is None:
+        assert public["observer_primitive"] == "image.stable_before.ctime"
+        assert public["observer_stage"] == "runtime" and public["worker_reaped"] is True
+    if mutation == "truthy_booleans":
+        assert not {"timed_out", "worker_reaped", "output_measured"} & public.keys()
+
+
+@pytest.mark.parametrize("failure", ["SECRET-failure", 123456, True, ["SECRET-failure"], {},
+                                     {"observer_primitive": ["SECRET-field"]}])
+def test_public_failure_summary_malformed_input_has_fixed_fallback(failure):
+    assert diagnostic.public_failure_summary(failure) == {"exception_kind": "other"}
+
+
+def test_public_success_summary_keeps_null_failure():
+    assert diagnostic.public_failure_summary(None) is None

@@ -271,12 +271,17 @@ def test_readonly_provenance_flag_cannot_claim_dry_prepared_execution(monkeypatc
     assert caught.value.code == 2
 
 
-def test_next_disabled_workflow_is_readonly_and_bounded_before_installation():
+def test_combined_workflow_keeps_readonly_provenance_before_guarded_installation():
     workflow = (Path(diagnostic.ROOT) / ".github/workflows/cloud-windows-historical-diagnostic.yml").read_text()
     assert "false && github.repository" in workflow
-    assert "--provenance-only" in workflow and "timeout-minutes: 3" in workflow
-    assert "setup-WinAppCli" not in workflow and "timeout-minutes: 45" in workflow
+    assert "timeout-minutes: 18" in workflow and "timeout-minutes: 12" in workflow
     assert "timeout-minutes: 2" in workflow and "retention-days: 1" in workflow
+    validate = workflow.index("- name: Validate separate historical freeze and public proof")
+    tools = workflow.index("- uses: microsoft/setup-WinAppCli@")
+    applied = workflow.index("- name: Passive precheck then historical installation and cold launches")
+    assert validate < tools < applied and "--apply" not in workflow[validate:tools]
+    assert "--apply --confirm" in workflow[applied:]
+    assert "--provenance-only" not in workflow
 
 
 def test_error_objects_cannot_publish_unknown_process_or_parser_fields():

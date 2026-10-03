@@ -1,34 +1,33 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
-## Observer file-stamp repair after native selfcheck — 2026-10-03
+## Observer file-stamp qualification and historical continuation — 2026-10-03
 
-[Observer-only run 37094688009](https://github.com/justintanghx/CostFlow/actions/runs/37094688009)
-reached the nonce ready barrier, then failed at `image.stable_before` before image
-hashing and direct-worker verification. Output sizes were actually measured as
-zero; owned cleanup and source readback completed. The receipt did not identify
-the differing stamp field. No window, DPAPI, Setup or product acceptance ran.
+[Observer-only run 37096231690](https://github.com/justintanghx/CostFlow/actions/runs/37096231690)
+passed on attempt 1 at activation `16d8cca7`, source `4bb390c1`. The native
+receipt and independent review confirm direct worker, handle/path stamp and hash,
+parent/argv/birth checks, exit zero, owned reap and source readback. No timeout,
+forced termination, window collection, DPAPI, product or install was executed.
+The previous [run 37094688009](https://github.com/justintanghx/CostFlow/actions/runs/37094688009)
+failed before hashing at `image.stable_before`; its exact differing field remains
+unmeasured.
 
 Pinned CPython 3.13.7 [Windows path stat](https://github.com/python/cpython/blob/v3.13.7/Modules/posixmodule.c#L2063-L2072)
 copies birthtime into ctime, while [fstat](https://github.com/python/cpython/blob/v3.13.7/Python/fileutils.c#L1143-L1191)
-retains ChangeTime. The former five-field cross-API tuple therefore compares
-unlike time semantics. This source defect is confirmed; the actual failing field
-in the native run remains unmeasured. The repair compares device/inode, size,
-mtime and birthtime across handle/path snapshots, preserves ChangeTime and all
-other fields on the same handle across hashing, and checks pinned path-ctime
-semantics. Missing/malformed fields, unsupported Windows runtimes and every
-mismatch fail closed with fixed per-field codes; no values enter the diagnostic.
-Linux retains its original ctime comparison. PID/birth/path/session, hash, PPID,
-arguments and fresh identity readback remain required without mismatch retries.
+retains ChangeTime. The qualified repair compares device/inode, size, mtime and
+birthtime across handle/path snapshots, preserving same-handle ChangeTime and
+all fields across hashing. Missing/malformed data, unsupported Windows runtimes
+and mismatches fail closed with fixed per-field codes. Linux ctime checks and
+all process/launcher/passive/security rules remain unchanged.
 
-The disabled `cloud-windows-observer-launch-selfcheck.yml` now names a fresh
-stamp-qualification branch. It retains the smallest observer-only scope: locked
-build tools and psutil, no product assets, provenance, DPAPI, window collection
-or installation. The job is capped at five minutes, launch step at one minute,
-worker at 15 seconds and owned reap at five seconds. Only the bounded private
-receipt has one-day retention. Focused offline validation and independent source
-review qualify preparation only. A new native run needs reviewed exact source
-and activation pins, fresh budget evidence and specific parent authorization;
-none is automatically triggered by preparation publication.
+The next combined historical preparation inherits this exact repair and rebinds
+only harness identities in the four-member public input fixture; proof and
+canonical evidence bytes and every historical asset identity remain unchanged.
+Both freeze and acquisition source pins must match the new source. Historical
+CLI stdout now contains only fixed failure stage/type/code and boolean fields;
+detailed conditions and VM process identities remain in the private one-day
+receipt. Source/fixture validation and independent review qualify preparation;
+no further observer-only run is needed. Combined native acceptance remains
+pending reviewed exact activation pins and applicable fresh budget checks.
 
 ## Combined passive precheck and historical installation proposal — 2026-10-03
 
@@ -38,7 +37,7 @@ detailed ephemeral VM evidence stays outside Git history. WS_VISIBLE alone is
 not proof of displayed UI and the previously blocked baseline is not an OS
 installation prohibition.
 
-The new disabled proposal performs a bounded passive precheck before synthetic
+The refreshed disabled proposal performs a bounded passive precheck before synthetic
 DPAPI and Setup in the same historical job, then continues only if every visible
 baseline HWND has a reviewed exact role. Both guard paths use the same decision;
 only tracked exact-image CostFlow HWNDs reach the product window-kind check.
@@ -61,6 +60,16 @@ not run; an unresolved input layer still stops before Setup. The existing
 may be uploaded to the private Actions artifact for one day under owner approval;
 no detailed VM metadata is committed. Frozen pin review and fresh budget evidence
 remain required before any activation.
+
+The existing sequence supports ordinary silent 2.4.6 Setup, installed image/
+updater/version readback and two distinct cold native login-visibility launches.
+It has no exact 2.4.5 baseline or immutable current signed candidate; upgrade,
+current-candidate, release, BUSINESS, interactive-flow and consumer SmartScreen
+qualification remain false even if this historical diagnostic passes. No
+certificate import, warning suppression, trust change or launch-policy exception
+is added. Unknown/security-associated windows, real prompts and secure desktops
+remain blocking. Existing provenance and DPAPI controls run in this fresh VM
+before product execution; prior partial success does not authorize skipping them.
 
 ## Read-only Windows baseline inventory preparation — 2026-10-03
 

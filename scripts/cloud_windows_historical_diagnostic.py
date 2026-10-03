@@ -2378,6 +2378,44 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
     return result
 
 
+def public_failure_summary(failure) -> dict | None:
+    """Fixed diagnostic fields only; ephemeral VM details stay in private receipts."""
+    if failure is None:
+        return None
+    if not isinstance(failure, dict):
+        return {"exception_kind": "other"}
+    allowed = {
+        "step": {"probe_controller_identity", "public_provenance", "desktop_preparation",
+                 "dpapi_cold_persistence", "loopback_preparation", "ordinary_setup_install",
+                 "two_cold_native_launches", "loopback_cleanup", "cleanup_untracked",
+                 "leftover_owned_process", "cleanup_access", "source_readback"},
+        "type": PROBE_EXCEPTION_KINDS | {"InfrastructureFailure", "HistoricalChildFailure",
+                                        "ObserverPrimitiveFailure", "ProvenanceFailure"},
+        "exception_kind": PROBE_EXCEPTION_KINDS,
+        "infrastructure_code": INFRA_CODES,
+        "diagnostic_code": CHILD_CODES,
+        "code": PROVENANCE_CODES | signatures.CMS_ERROR_CODES | signatures.PE_ERROR_CODES,
+        "observer_primitive": OBSERVER_PRIMITIVES,
+        "observer_stage": OBSERVER_STAGES,
+        "output_measurement_primitive": OBSERVER_PRIMITIVES,
+        "observer_cleanup_primitive": OBSERVER_PRIMITIVES,
+        "barrier_cleanup_primitive": OBSERVER_PRIMITIVES,
+    }
+    safe = {key: value for key, value in failure.items()
+            if key in allowed and isinstance(value, str) and value in allowed[key]}
+    child = failure.get("child_process")
+    if isinstance(child, dict):
+        for key in ("observer_primitive", "observer_stage", "output_measurement_primitive",
+                    "observer_cleanup_primitive", "barrier_cleanup_primitive"):
+            value = child.get(key)
+            if key not in safe and isinstance(value, str) and value in allowed[key]:
+                safe[key] = value
+        for key in ("timed_out", "worker_reaped", "output_measured"):
+            if type(child.get(key)) is bool:
+                safe[key] = child[key]
+    return safe or {"exception_kind": "other"}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--freeze", type=Path)
@@ -2411,13 +2449,8 @@ def main() -> int:
             parser.error("One hosted Windows launch selfcheck is separate from product execution")
         source = {"commit": args.source_commit, "tree": args.source_tree}
         value = observer_launch_selfcheck(source, args.output)
-        failure = value["failure"] or {}
-        child = failure.get("child_process", {})
-        safe = {key: failure[key] for key in ("infrastructure_code", "diagnostic_code", "observer_primitive") if key in failure}
-        safe.update({key: child[key] for key in ("observer_stage", "observer_primitive", "timed_out",
-                    "worker_reaped", "output_measured", "output_measurement_primitive", "observer_cleanup_primitive",
-                    "barrier_cleanup_primitive") if key in child})
-        print(json.dumps({"passed": value["passed"], "failure": safe or None, "release_qualified": False}))
+        print(json.dumps({"passed": value["passed"], "failure": public_failure_summary(value["failure"]),
+                          "release_qualified": False}))
         return 0 if value["passed"] else 1
     if args.observe_windows or args.observer_selfcheck_worker:
         if args.observer_selfcheck_worker:
@@ -2460,7 +2493,7 @@ def main() -> int:
         parser.error("Fresh diagnostic output required")
     result = execute(context, args.output, args.confirm, provenance_only=args.provenance_only)
     print(json.dumps({"passed": result["passed"], "diagnostic_mode": result["diagnostic_mode"],
-                      "failure": result["failure"], "current_candidate_qualified": False}))
+                      "failure": public_failure_summary(result["failure"]), "current_candidate_qualified": False}))
     return 0 if result["passed"] else 1
 
 
