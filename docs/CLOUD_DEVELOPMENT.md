@@ -649,6 +649,15 @@ and a final native identity/session readback before `WM_CLOSE`; ownership alone
 does not authorize an action on an unknown confirmation or security warning.
 The broader baseline guard and existing step/observer/output budgets remain intact.
 
+The [2026-10-03 historical milestone receipt](qualification/archive/2026-10-03-windows-historical-milestone/run-37155692769/receipt.json)
+archives actual run `37155692769`, source `1cd42f80`, with Setup 2.4.6 exit 0,
+synthetic same-user DPAPI persistence, two distinct native cold launches and two
+normal owned `WM_CLOSE` completions without forced termination. The last sampled
+login root was dialog/modal with all six identity checks passing. Cached native
+trust remained `false / 0x800b010a`; broader qualification flags remain false.
+The receipt contains fixed states, counts and hashes, without private argv,
+selectors, native identifiers, screenshots or profile contents.
+
 Observation uses the verified base Python image with `-I -S -B` and the existing
 venv site-packages appended after stdlib, without executing `.pth` files or
 changing prefixes. Interpreter path overrides are rejected. The direct worker
@@ -659,7 +668,7 @@ remote/device/reparse paths and are capped at 256 MiB to admit the recorded
 method/argv/flags are retained; arbitrary captions/commandlines are omitted.
 Polling cannot establish warning absence elsewhere or rule out every transient
 or same-owner HWND recreation. No prior run is relabeled a false positive.
-This correction is offline-tested source preparation; it does not authorize
+Source preparation and archived results do not authorize future
 native execution or activation. There is no
 certificate import, FullSetup execution, unblocking, elevation, warning dismissal,
 policy change, authentication, or external application feed. Acquired binaries
@@ -683,7 +692,7 @@ limit. Its full checkout avoids the checkout action's implicit `blob:none` spars
 clone after temporary credentials have been removed. Missing objects or dirty
 state fail closed; no fixture or source identity assertion is relaxed.
 
-The next prepared historical lane uses `--provenance-only`: it verifies the
+The earlier separately prepared historical lane uses `--provenance-only`: it verifies the
 package, image, updater, Setup and embedded package without launching packaged
 code, creating a loopback feed, or reading/seeding DPAPI or a device profile.
 Its applied step is limited to three minutes; the full historical CLI mode
