@@ -1074,8 +1074,16 @@ custody、trust、签名/时间戳、安装、SmartScreen、release 或 promotio
 的 enabled/zero_spend 布尔是预拟配置，不是 owner 批准或账单认证。
 冻结 executable source 为 `0c155cba62b6c969de62f313dcca9dd62fbe34ae`，tree
 `f65e41c3e2acc4897a1dbed8ae49612c50ba3819`；该源码本身仍 disabled。
-以下为新提案文件，旧提案保持原字节。candidate 的精确 SHA/tree 由最终
-交接回读提供；它只替换 workflow/approval 两项 runtime 文件。
+以下为新提案文件，旧提案保持原字节。candidate 普通分支
+`prep/signing-native-activation-v4` 已本地冻结为
+`ee068f9a14601762d2c7114ec2cb5658783980b3`，tree
+`b5d2eee5bdb0d0b04b9e610a1cbe65029ace9cfb`，唯一父提交
+`d6b8b60293aa8c55abb03617a42e60db85e15e5b`。它只替换 workflow/approval
+两项 runtime 文件，字节等于下表提案。普通分支 push routing 不匹配任何
+workflow；精确 v4 cloud ref 只匹配 native rehearsal，仍不创建。
+以假设首次 push context 运行纯 CLI checker：`reason_code=OK` /
+`validation_stage=complete`，五项公开文件 LF/hash 完全匹配；execution、
+native verification、spend authentication、signing/release/promotion 仍 false。
 
 | v4 公开提案 | SHA-256 |
 | --- | --- |
