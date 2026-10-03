@@ -95,6 +95,67 @@ def test_actual_script_ast_is_valid_and_default_does_not_submit(tmp_path):
     assert "$base64Length -gt 49152" in text and "$item.Length -gt 36864" in text
     assert "PRIVATE_OWNER_DESTINATION_REQUIRED" in text and "SECRET_NAMES_NOT_READY_NO_OVERWRITE" in text
     assert "REVIEWED_CONSUMER_REF_CHANGED" in text and "REVIEWED_CUSTODY_RECORD_CHANGED" in text
+    assert "'StoreDisabled'" in text and "DISABLED_BOOTSTRAP_BYTES_CHANGED" in text
+    assert text.count("Assert-DisabledOwnerBootstrap") == 3  # definition plus before/after storage checks
+
+
+def test_storage_guard_checks_inert_inventory_without_active_consumer(tmp_path):
+    # Exercise the real decision function with public synthetic metadata. SHA
+    # computation itself is standard SHA256; no actual GitHub or private input.
+    path = str(HELPER).replace("'", "''")
+    script = f"$source=[IO.File]::ReadAllText('{path}');$ast=[Management.Automation.Language.Parser]::ParseInput($source,[ref]$null,[ref]$null)\n"
+    script += "$function=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-DisabledOwnerBootstrap'},$true);. ([scriptblock]::Create($function.Extent.Text))\n"
+    script += r'''
+$destination='justintanghx/CostFlow-Signing'
+$fixturePins=@{
+ '.gitattributes'=@(177,'e3e1a5b95bb024014f821acb85dcb17e9c56ccd3fa7421ca57c05eb39b4b74a7')
+ '.github/workflows/cloud-signing-prepared.yml'=@(1453,'cc18372d4474944fd08500fc245868d5f26ab7679c9d6ff53054f1423b1e9695')
+ 'README.md'=@(2627,'28d3051142cadc4f12754cac80819016a669b7e9b94eceaa41b85ca419224053')
+ 'scripts/cloud_signing_approval.json'=@(2539,'d958958e314292cd61551ea38ded3a3a9363268109e32f8dbfabfb006d07fa99')
+ 'scripts/cloud_signing_policy.json'=@(1792,'99d5cbb9c9dc19cde58fb6f0e9c5d388ddd0560dcd711e8d4eb13f9fe5fe754b')
+}
+function Hash-OwnerBytes([byte[]]$Bytes){if($mode -eq 'changed_bytes'){return ('0'*64)};return $script:expectedHash}
+function Invoke-OwnerGh([string[]]$Arguments){
+ $uri=$Arguments[1]
+ if($uri -match 'git/ref') {if($mode -eq 'changed_ref'){return ('0'*40)};return '6896550fc696b6c18fe79f9dafa8c51c4a973396'}
+ if($uri -match '/branches') {if($mode -eq 'extra_branch'){return '[{"name":"main"},{"name":"other"}]'};return '[{"name":"main"}]'}
+ if($uri -match 'git/trees') {
+  $items=@($fixturePins.Keys|ForEach-Object{@{path=$_;type='blob';mode='100644'}})
+  if($mode -eq 'extra_workflow'){$items+=@{path='.github/workflows/other.yml';type='blob';mode='100644'}}
+  if($mode -eq 'link'){$items[0].mode='120000'}
+  return (@{tree=$items;truncated=($mode -eq 'truncated')}|ConvertTo-Json -Depth 5 -Compress)
+ }
+ if($uri -match '/contents/(.+)\?ref=') {
+  $name=$Matches[1];$script:expectedHash=$fixturePins[$name][1];$size=$fixturePins[$name][0]
+  if($mode -eq 'changed_size'){$size++};return [Convert]::ToBase64String([byte[]]::new($size))
+ }
+ if($uri -match 'actions/runs'){return (@{total_count=$(if($mode -eq 'run_present'){1}else{0})}|ConvertTo-Json -Compress)}
+ throw 'UNEXPECTED_TEST_METADATA'
+}
+$result=@{}
+foreach($mode in ('inert','changed_ref','extra_branch','extra_workflow','link','truncated','changed_bytes','changed_size','run_present')){
+ try{Assert-DisabledOwnerBootstrap;$result[$mode]=$true}catch{$result[$mode]=$false}
+}
+$result|ConvertTo-Json -Compress
+'''
+    result = run_pwsh(script, tmp_path)
+    assert result == {name: name == "inert" for name in result}
+
+
+def test_cli_transfer_uses_exact_utf8_stdin_without_secret_arguments(tmp_path):
+    fake = tmp_path / "public-gh-fixture"
+    fake.write_text("#!/usr/bin/env python3\nimport hashlib,json,os,sys\nprint(json.dumps({'args':sys.argv[1:],'stdin_sha256':hashlib.sha256(sys.stdin.buffer.read()).hexdigest(),'host':os.environ.get('GH_HOST')}))\n")
+    fake.chmod(0o700)
+    helper = str(HELPER).replace("'", "''")
+    cli = str(fake).replace("'", "''")
+    synthetic = "synthetic-not-a-credential-中文-🚀"
+    script = f"$source=[IO.File]::ReadAllText('{helper}');$ast=[Management.Automation.Language.Parser]::ParseInput($source,[ref]$null,[ref]$null)\n"
+    script += "$function=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-OwnerGh'},$true);. ([scriptblock]::Create($function.Extent.Text))\n"
+    script += f"$script:ghPath='{cli}';Invoke-OwnerGh @('secret','set','PUBLIC_SYNTHETIC_FIXTURE') '{synthetic}'\n"
+    result = run_pwsh(script, tmp_path)
+    import hashlib
+    assert result == {"args": ["secret", "set", "PUBLIC_SYNTHETIC_FIXTURE"],
+                      "stdin_sha256": hashlib.sha256(synthetic.encode()).hexdigest(), "host": "github.com"}
 
 
 @pytest.mark.parametrize("size", [1, 36863, 36864, 36865])

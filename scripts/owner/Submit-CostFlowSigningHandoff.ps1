@@ -1,11 +1,12 @@
 <# OWNER LOCAL ONLY. Default Check reads the newly exported encrypted PFX but
    never uploads, imports a certificate, exports a key, or changes trust.
-   Submit requires the reviewed consumer/approval pins. No private value belongs
+   StoreDisabled checks the exact inert bootstrap; Submit requires the reviewed
+   active consumer/approval pins. No private value belongs
    in this file, its arguments, chat, a transcript, or an unattended agent session.
    Extended certificate/bag properties are permitted. Base64 is not encryption. #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Check', 'Submit')][string]$Mode = 'Check',
+    [ValidateSet('Check', 'StoreDisabled', 'Submit')][string]$Mode = 'Check',
     [string]$ApprovedPfxSha256 = '',
     [long]$ApprovedPfxBytes = 0,
     [string]$ConsumerWorkflowSha = '',
@@ -101,6 +102,7 @@ function Invoke-OwnerGh([string[]]$Arguments, [string]$PrivateInput = $null) {
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = $script:ghPath
     $start.UseShellExecute = $false
+    $start.EnvironmentVariables['GH_HOST'] = 'github.com'
     $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
     $start.RedirectStandardInput = $true
     # All arguments below are fixed names or validated public hexadecimal pins.
@@ -110,8 +112,11 @@ function Invoke-OwnerGh([string[]]$Arguments, [string]$PrivateInput = $null) {
     try {
         if (-not $child.Start()) { throw 'GH_START_FAILED' }
         $stdout = $child.StandardOutput.ReadToEndAsync(); $stderr = $child.StandardError.ReadToEndAsync()
-        if ($null -ne $PrivateInput) { $child.StandardInput.WriteLine($PrivateInput) }
-        $child.StandardInput.Close()
+        # Exact UTF-8 bytes, no BOM/newline/clipboard/argv value, including on
+        # Windows PowerShell 5.1 with a non-UTF-8 console code page.
+        $writer = [IO.StreamWriter]::new($child.StandardInput.BaseStream, [Text.UTF8Encoding]::new($false), 4096, $true)
+        try { if ($null -ne $PrivateInput) { $writer.Write($PrivateInput) }; $writer.Flush() }
+        finally { $writer.Dispose(); $child.StandardInput.Close() }
         if (-not $child.WaitForExit(45000)) { $child.Kill(); throw 'GH_RESPONSE_UNCERTAIN' }
         $reply = $stdout.GetAwaiter().GetResult(); [void]$stderr.GetAwaiter().GetResult()
         if ($child.ExitCode -ne 0) { throw 'GH_RESPONSE_UNCERTAIN' }
@@ -122,12 +127,41 @@ function Get-OwnerSecretNames {
     $raw = Invoke-OwnerGh @('secret','list','--repo',$destination,'--app','actions','--json','name')
     return @($raw | ConvertFrom-Json | ForEach-Object { $_.name })
 }
+function Assert-DisabledOwnerBootstrap {
+    # These five public bytes were uploaded by the owner and inspected before
+    # custody approval. This is a storage-only boundary, not signing readiness.
+    $bootstrap = '6896550fc696b6c18fe79f9dafa8c51c4a973396'
+    $pins = @{
+        '.gitattributes' = @(177,'e3e1a5b95bb024014f821acb85dcb17e9c56ccd3fa7421ca57c05eb39b4b74a7')
+        '.github/workflows/cloud-signing-prepared.yml' = @(1453,'cc18372d4474944fd08500fc245868d5f26ab7679c9d6ff53054f1423b1e9695')
+        'README.md' = @(2627,'28d3051142cadc4f12754cac80819016a669b7e9b94eceaa41b85ca419224053')
+        'scripts/cloud_signing_approval.json' = @(2539,'d958958e314292cd61551ea38ded3a3a9363268109e32f8dbfabfb006d07fa99')
+        'scripts/cloud_signing_policy.json' = @(1792,'99d5cbb9c9dc19cde58fb6f0e9c5d388ddd0560dcd711e8d4eb13f9fe5fe754b')
+    }
+    $ref = (Invoke-OwnerGh @('api',"repos/$destination/git/ref/heads/main",'--jq','.object.sha')).Trim()
+    if ($ref -cne $bootstrap) { throw 'DISABLED_BOOTSTRAP_REF_CHANGED' }
+    $branches = @(Invoke-OwnerGh @('api',"repos/$destination/branches?per_page=100") | ConvertFrom-Json)
+    if ($branches.Count -ne 1 -or $branches[0].name -cne 'main') { throw 'UNREVIEWED_SIGNING_BRANCH_PRESENT' }
+    $tree = Invoke-OwnerGh @('api',"repos/$destination/git/trees/$bootstrap`?recursive=1") | ConvertFrom-Json
+    $blobs = @($tree.tree | Where-Object { $_.type -eq 'blob' })
+    if ($tree.truncated -ne $false -or $blobs.Count -ne 5 -or
+        @($tree.tree | Where-Object { $_.type -notin @('tree','blob') }).Count -ne 0 -or
+        @($blobs | Where-Object { $_.mode -cne '100644' -or -not $pins.ContainsKey($_.path) }).Count -ne 0) { throw 'DISABLED_BOOTSTRAP_INVENTORY_CHANGED' }
+    foreach ($name in $pins.Keys) {
+        $content = (Invoke-OwnerGh @('api',"repos/$destination/contents/$name`?ref=$bootstrap",'--jq','.content')).Trim()
+        $publicBytes = [Convert]::FromBase64String($content)
+        if ($publicBytes.Length -ne $pins[$name][0] -or (Hash-OwnerBytes $publicBytes) -cne $pins[$name][1]) { throw 'DISABLED_BOOTSTRAP_BYTES_CHANGED' }
+    }
+    $runs = Invoke-OwnerGh @('api',"repos/$destination/actions/runs?per_page=1") | ConvertFrom-Json
+    if ($runs.total_count -ne 0) { throw 'UNEXPECTED_SIGNING_RUN_PRESENT' }
+}
 try {
     $remote = Get-Variable -Name PSSenderInfo -ErrorAction SilentlyContinue
     if ($env:OS -ne 'Windows_NT' -or $Host.Name -ne 'ConsoleHost' -or ($null -ne $remote -and $null -ne $remote.Value)) { throw 'OWNER_LOCAL_WINDOWS_CONSOLE_REQUIRED' }
-    if ($Mode -eq 'Submit' -and ($ApprovedPfxSha256 -cnotmatch '^[0-9a-f]{64}$' -or
-        $ApprovedPfxBytes -le 0 -or $ApprovedPfxBytes -gt 36864 -or
-        $ConsumerWorkflowSha -cnotmatch '^[0-9a-f]{40}$' -or $CustodyApprovalSha256 -cnotmatch '^[0-9a-f]{64}$')) { throw 'REVIEWED_PUBLIC_SUBMISSION_PINS_REQUIRED' }
+    if ($Mode -ne 'Check' -and ($ApprovedPfxSha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        $ApprovedPfxBytes -le 0 -or $ApprovedPfxBytes -gt 36864)) { throw 'REVIEWED_PFX_PUBLIC_PINS_REQUIRED' }
+    if ($Mode -eq 'Submit' -and ($ConsumerWorkflowSha -cnotmatch '^[0-9a-f]{40}$' -or
+        $CustodyApprovalSha256 -cnotmatch '^[0-9a-f]{64}$')) { throw 'REVIEWED_PUBLIC_SUBMISSION_PINS_REQUIRED' }
     $item = Get-Item -LiteralPath $handoffPath
     $parent = Get-Item -LiteralPath (Split-Path -Parent $handoffPath)
     if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
@@ -165,8 +199,12 @@ try {
         if ($env:GH_DEBUG -or $env:GH_TOKEN -or $env:GITHUB_TOKEN -or ($env:GH_HOST -and $env:GH_HOST -cne 'github.com')) { throw 'OWNER_AUTH_CONTEXT_OVERRIDE_REJECTED' }
         $script:ghPath = (Get-Command gh.exe -CommandType Application).Source
         $login = (Invoke-OwnerGh @('api','user','--jq','.login')).Trim()
-        $repoInfo = Invoke-OwnerGh @('repo','view',$destination,'--json','nameWithOwner,isPrivate,viewerPermission') | ConvertFrom-Json
+        $repoInfo = Invoke-OwnerGh @('repo','view',$destination,'--json','nameWithOwner,isPrivate,viewerPermission,defaultBranchRef') | ConvertFrom-Json
         if ($login -cne 'justintanghx' -or $repoInfo.nameWithOwner -cne $destination -or $repoInfo.isPrivate -ne $true -or $repoInfo.viewerPermission -cne 'ADMIN') { throw 'PRIVATE_OWNER_DESTINATION_REQUIRED' }
+        if ($Mode -eq 'StoreDisabled') {
+            if ($repoInfo.defaultBranchRef.name -cne 'main') { throw 'DISABLED_DEFAULT_BRANCH_CHANGED' }
+            Assert-DisabledOwnerBootstrap
+        } else {
         $ref = (Invoke-OwnerGh @('api',"repos/$destination/git/ref/heads/cloud/signing-owner-activation",'--jq','.object.sha')).Trim()
         if ($ref -cne $ConsumerWorkflowSha) { throw 'REVIEWED_CONSUMER_REF_CHANGED' }
         $approvalContent = (Invoke-OwnerGh @('api',"repos/$destination/contents/scripts/cloud_signing_approval.json?ref=$ConsumerWorkflowSha",'--jq','.content')).Trim()
@@ -176,6 +214,7 @@ try {
         if ($custody.schema -cne 'costflow.prepared_signing_approval.v3' -or $custody.enabled -ne $true -or
             $custody.repository -cne $destination -or $custody.custody.approved -ne $true -or
             $custody.custody.pfx_sha256 -cne $pfxHash -or $custody.custody.pfx_bytes -ne $buffer.Length) { throw 'EXACT_CUSTODY_RECORD_REQUIRED' }
+        }
         $names = @(Get-OwnerSecretNames)
         if ($names -notcontains 'COSTFLOW_BUILD_READ_TOKEN' -or $names -contains 'COSTFLOW_SIGNING_LEAF_PFX_B64' -or $names -contains 'COSTFLOW_SIGNING_LEAF_PFX_PASSWORD') { throw 'SECRET_NAMES_NOT_READY_NO_OVERWRITE' }
         # Serialize owner submissions. Secret set is an upsert; name readback is
@@ -193,9 +232,13 @@ try {
         } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr); $plain = $null }
         $names = @(Get-OwnerSecretNames)
         if ($names -notcontains 'COSTFLOW_SIGNING_LEAF_PFX_B64' -or $names -notcontains 'COSTFLOW_SIGNING_LEAF_PFX_PASSWORD') { throw 'PAIRED_STATE_UNCERTAIN_STOP' }
+        if ($Mode -eq 'StoreDisabled') { Assert-DisabledOwnerBootstrap }
         [pscustomobject]@{schema='costflow.owner_pfx_submission.v1'; passed=$true; destination=$destination;
             pfx_sha256=$pfxHash; pfx_bytes=$buffer.Length; paired_names_present=$true;
-            secret_values_read_back=$false; workflow_started=$false} | ConvertTo-Json -Compress
+            storage_only=($Mode -eq 'StoreDisabled'); disabled_bootstrap_unchanged=($Mode -eq 'StoreDisabled');
+            leaf_cdp_present=(@($leaves[0].Extensions | Where-Object {$_.Oid.Value -eq '2.5.29.31'}).Count -gt 0);
+            leaf_aia_present=(@($leaves[0].Extensions | Where-Object {$_.Oid.Value -eq '1.3.6.1.5.5.7.1.1'}).Count -gt 0);
+            private_key_use_proved=$false; secret_values_read_back=$false; workflow_started=$false} | ConvertTo-Json -Compress
     }
 } catch {
     Write-Output ('OWNER_HANDOFF_STOPPED stage=' + $stage + '; no retry or workflow run. Read secret names before owner recovery.')
