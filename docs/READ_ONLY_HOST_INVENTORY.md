@@ -8,10 +8,10 @@ integration `1f566bdc519cc83c8baaf4dc5a617d3b9395ea47`, tree
 The conditional installer follows preparation commit
 `c685545c01f86e74b885876b95b505d301242aee`, tree
 `c205202402a53e81d459a7a5908f00ca42b86ac3`, and leaves report code unchanged.
-The current invocation proposal follows canonical preparation commit
-`77c25ac92919d160a3f6fbbf7afc12de33d7b06d`, tree
-`8595eb721e8d03696d70ff5e95fe526924611fda`; helper, installer, readers and locks
-remain unchanged.
+The invocation adapter follows reviewed proposal commit
+`324f25df41f46482e283422ad397f5f3d6676bf5`, tree
+`5e01fb33a9f120ac5000cee6172c262bcd8cfe16`; helper, installer, existing readers
+and locks remain unchanged.
 This is the single runbook for the connection, missing recovery facts and
 staged action-time approvals. The preserved
 `e7a82530ea6c2cbd1a886192da50636cb5bc23d9` checkout and locked Python 3.13.7
@@ -19,8 +19,16 @@ environment remain separate. Repository `AGENTS.md`, cloud development,
 server-reference and storage instructions were reviewed; this source has no
 `.agents/skills` directory and the workspace `.agents` directory is empty.
 
-**Connection preparation; fixed command readback is verified, and the exact
-invocation grant awaits one owner decision.** Fresh Recovery task
+**Connection preparation; the owner has approved the exact report grant and
+reports its association. First TAT report acceptance is still pending.**
+Approval was forwarded at `2026-10-03T10:29:48Z`, reply
+`Sentinel_e3a31a06673881918e5d1871c4e7e170`, to request
+`Sentinel_2036075d792c81918e84c64c83a17c2f`. The owner confirmed
+`CostFlowDotOpsFixedHostReport` creation/association at `2026-10-03T10:32:30Z`,
+`Sentinel_369045608e3881919c30e7fe4e35d82c`. These are parent-forwarded text
+confirmations, not this worker's policy mutation/API receipt. The source adapter
+stays disabled until reviewed and handed to the designated fresh Recovery task;
+no live report is run in this preparation environment. Fresh Recovery task
 `01a1012d-4ad2-7008-a73f-5dae611d601c` successfully authenticated
 `DescribeCommands` at `2026-10-03T10:11:39Z`, RequestId
 `580e30c1-640a-497c-bed6-108510e06dd9`. The parent forwarded a sanitized
@@ -161,7 +169,8 @@ Poll only that invocation with command/instance filters, a bounded deadline and
 `HideOutput=false`; decode bounded output and accept only the routine's closed
 JSON schema and exit status. Discard raw API/agent errors, command documents and
 output URLs; reject truncation/dropped bytes, uploads, duplicates and drift.
-No invocation client, credential or live call is added in this preparation.
+The separate fixed adapter below is prepared offline; no credential or live
+call is added by this preparation.
 
 The following assessment uses the unchanged helper and Tencent's public agent
 at revision `3c448fe41fa502d0d3294181d37018380235c6be`:
@@ -185,7 +194,7 @@ frequency remain disclosed residuals. The owner can approve that practical
 tradeoff without purchasing infrastructure. Approved fixed calls use the free
 TAT service and add no paid service or COS copy; this is not a guarantee of zero
 cost after raw-credential compromise. Minimal future logins remains the goal;
-actual reusable execution still needs the exact grant and first accepted report.
+actual reusable execution still needs the reviewed adapter and first accepted report.
 
 ## Production facts still needed, collected privately by the operator
 
@@ -965,12 +974,14 @@ neither lack of negative tests nor completed readback authorizes its removal.
 The repository's read and execution activation flags stay disabled; they are
 not a representation of the fresh task's actual permission state.
 
-The next owner decision is the exact two-action capability in Step 3. The
+The owner has approved the exact two-action capability in Step 3 and reports
+association. Do not repeat that approval or recreate the policy. The
 command body/settings prerequisite is resolved. Existing host/agent startup
 trust, inability of CAM resource scoping to prevent COS/rate overrides, and
 unobserved total-effective-policy isolation are disclosed in the risk table;
 they are not a demand for another service, new credential or indefinite probes.
-No execution is authorized by the prior read approval or this successful read.
+The later explicit report approval supplies first-report authority; this worker
+still remains offline and the designated fresh worker waits for reviewed code.
 
 Later operation-specific, no-argument commands can reuse the report's fixed
 paths, cleared environment, privilege drop and bounded output design, each
@@ -1012,7 +1023,8 @@ existing isolated resources for any additional real rehearsal. Do not add a brok
 
 ### Step 3 — one owner decision for exact report invocation and result read
 
-**Prepared, unapproved and disabled.** Add one policy named
+**Owner approved and association owner-reported; adapter source disabled.** The
+approved addition is one policy named
 `CostFlowDotOpsFixedHostReport` to existing `costflow-dot-ops`, user ID
 `100053394717`, owner UIN `100049796149`, in Shanghai. Keep the existing three
 Lighthouse reads, both original policy associations and the approved
@@ -1105,7 +1117,8 @@ remain until owner-directed revocation. After a successful first report,
 retain this exact report policy for the same bounded on-demand use; no repeated
 manual add/remove or owner login is required for each routine report.
 
-One clear owner decision, with the JSON and risk table attached:
+The owner approved this one decision; retain its wording as scope evidence,
+not a request to repeat approval:
 
 > 批准给现有 `costflow-dot-ops` 增加上述两项权限，仅用于
 > `cmd-im4yg8hw` 在 `lhins-aj1j9uqu` 的固定只读报告，并先执行一次及读取结果；
@@ -1115,7 +1128,7 @@ One clear owner decision, with the JSON and risk table attached:
 > 恶意重复调用的剩余风险；这些风险并不等于获得任意命令或数据库权限。
 > 若首份报告失败，停止调用并报告，不自动扩大或撤销权限。
 
-After that exact approval, the simple owner CAM sequence is:
+The owner reports completing this CAM sequence; do not repeat it:
 
 1. 「访问管理 → 策略 → 新建自定义策略 → 按策略语法创建」；需要模板时选「空白模板」。
 2. 名称填 `CostFlowDotOpsFixedHostReport`，只粘贴上面的 JSON 并保存。
@@ -1128,10 +1141,93 @@ Tencent's [syntax guide](https://www.tencentcloud.com/document/product/598/58328
 and [association guide](https://www.tencentcloud.com/document/product/598/10602)
 document these UI steps. Credential access stays in the existing owner-entered
 Personal secure cloud channel; no key is copied to GitHub, chat or CI. This
-preparation neither requests nor changes the live grant and does not implement
-or run the future invocation client. After approval, its fixed adapter and
-closed result validator must be reviewed before the one actual report; no
-general-purpose TAT runner is needed.
+preparation does not change the live grant or run a report. The fixed adapter
+and closed result validator below must be reviewed before the actual report;
+no general-purpose TAT runner is needed.
+
+### Fixed adapter and designated live handoff
+
+[tencent_tat_report.py](../scripts/tencent_tat_report.py) is a separate fixed
+client reusing the unchanged settings reader's pinned SDK, existing-CA checks,
+64KiB decompressed response bound, quiet diagnostic handling and closed
+command-settings validator. It never widens the original three-action
+Lighthouse client or the one-action TAT reader. Default/import/`--help` read no
+credential values, import no SDK, open no network and write no state. The only
+live form is exactly `--live-report`; there are no caller paths, IDs, parameters
+or overrides. The source `fixed_adapter_activation` stays disabled even though
+owner approval and association evidence are archived separately.
+
+After its receipt gate, the client holds a permanent nonblocking lock in
+`/workspace/.costflow-ops/host-report.lock` throughout settings read, dispatch,
+polling and validation. A separate bounded owner-only0600/nonsymlink/single-link
+ledger `host-report.state.json` records one attempt **durably before dispatch**.
+Only a genuinely new directory created by the client initializes those files;
+missing either file or both in an established directory fails without recreation.
+Failed fsync/write prevents submission. Known unfinished invocations can only
+resume the same exact filtered result read; unknown/malformed Invoke responses
+leave an unresolved reservation and forbid another submission, even after one
+hour. Terminal validation failures block subsequent calls. No automatic reset,
+retry, file removal or state recreation is provided. Successful terminal
+readback permits another explicit report only after 3600 seconds; clock rollback
+or malformed state blocks. The lock and ledger coordinate only processes sharing
+this one designated saved environment, not raw credentials or other Recovery
+environments. Confirm persistent-state continuity before activation; never start
+each turn with a new ledger or copy an activated configuration into a fresh
+environment. Exceptional unresolved state needs authoritative owner/provider
+resolution, not a guessed ID, broad list query or automatic resubmission.
+
+Every submitted request is checked again at the signed transport: exact
+endpoint/version/region/action/payload, TLS on with existing fixed CA, redirects
+rejected before body/netrc processing, no SDK/HTTP retries, at most one command
+read, one invocation and 12 exact polls. One90-second SIGALRM and independent
+monotonic checks bound the full live process; a fixed outer `/usr/bin/timeout`
+with95 seconds plus2-second kill grace provides the final process bound.
+This does not cancel remote work; unresolved ledger state survives local exit.
+The decoded task output ceiling is24KiB (encoded ceiling32768 bytes).
+Only the helper's compact ASCII JSON plus one newline is accepted; duplicate
+keys, profile text, extra fields, NaN/Infinity, wrong types/IDs/body/settings,
+truncation, failed status and upload indicators are rejected without logging
+their values. Valid unhealthy/stopped container states remain observations,
+not application-health acceptance. Current recovery metadata is exactly
+`not_supplied`/coveragefalse; publishing metadata remains separately approved.
+
+The parent designates **only fresh Recovery task
+`01a1012d-4ad2-7008-a73f-5dae611d601c`** for the first live report. This old
+preparation environment never executes it. Give that worker the published
+canonical adapter SHA/tree and review/check results; it must fetch/verify that
+immutable source, preserve Python3.13.7 and the locked app environment, and use
+the existing separately hash-locked optional SDK runtime. No new secret,
+GitHub credential, trust change or policy mutation is needed. It locally records
+the already-received owner, association and authenticated-route references plus
+designated-state continuity in the inert gate; these flags are operating
+evidence, not a security boundary or another owner decision. Published source
+remains disabled. Bind the actual absolute runtime/script paths and run the
+single approved live entry under the outer timeout; retain only sanitized
+accepted report/error, known invocation/task IDs and request ID. On ambiguity
+or failed acceptance, preserve ledger state and stop. Backup bytes, raw provider
+objects/errors/URLs and credentials never enter Git, CI logs/artifacts or output.
+
+Offline checks use only synthetic credentials/responses and temporary state:
+
+```sh
+env -u TENCENTCLOUD_SECRET_ID -u TENCENTCLOUD_SECRET_KEY \
+  /tmp/costflow-tat-read-runtime-fYKzUd/venv/bin/python -m unittest discover \
+  -s tests -p 'test_tencent*.py'
+env -u TENCENTCLOUD_SECRET_ID -u TENCENTCLOUD_SECRET_KEY \
+  /workspace/CostFlow-Recovery-venv/bin/python -I scripts/tencent_tat_report.py
+```
+
+The first command exercises actual pinned SDK signing/transport only through
+mocked adapters; it never connects to Tencent. Test-owned state is temporary;
+the designated live state directory is not initialized by these checks.
+Final offline validation passes **77 Tencent client contracts** with all pinned
+SDK cases enabled (29 new adapter contracts plus48 retained reader contracts).
+The unchanged application runtime passes199 host/installer/adapter tests, with
+six optional-SDK adapter cases explicitly skipped. Ruff, source preservation,
+disabled-policy/receipt gates, bounds and AST/compile checks pass. Linux-only
+adapter tests skip before importing POSIX-only code on other platforms; this
+does not qualify Windows behavior. No authenticated call or live-state directory
+is created by these checks.
 
 ### Separate upcoming owner decisions
 
@@ -1199,8 +1295,10 @@ also matches none of the nine checked-in push workflow filters at this source.
 The new `prep/server-ops-conditional-install-20261003` also matches none.
 The v3 repair branch `prep/server-ops-v3-20261003` also matches none at this source.
 The receipt/proposal branch `prep/server-ops-host-accepted-20261003` also matches none.
-The current `prep/server-ops-invocation-proposal-20261003` also matches none;
-only this runbook and disabled template change, with no workflow edits.
+The reviewed `prep/server-ops-invocation-proposal-20261003` also matches none;
+that proposal changed only this runbook and disabled template, with no workflow edits.
+The adapter branch `prep/server-ops-fixed-report-client-20261003` also matches
+none; it adds only the fixed adapter/tests and updates this runbook/inert template.
 Do not open a PR: existing PR CI would run. Recheck remote workflow triggers
 before publication; unknown external integrations are not claimed enumerated.
 Integration, Windows and fresh-cluster files remain owned by other workers.

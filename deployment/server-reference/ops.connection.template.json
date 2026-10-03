@@ -4,8 +4,8 @@
   "execution_supported": false,
   "max_incremental_usd": 0,
   "source": {
-    "commit": "77c25ac92919d160a3f6fbbf7afc12de33d7b06d",
-    "tree": "8595eb721e8d03696d70ff5e95fe526924611fda"
+    "commit": "324f25df41f46482e283422ad397f5f3d6676bf5",
+    "tree": "5e01fb33a9f120ac5000cee6172c262bcd8cfe16"
   },
   "target": {
     "region": "ap-shanghai",
@@ -144,7 +144,7 @@
       "host_receipt_reference": "owner_supplied_v3_install_receipt_summary"
     },
     "restricted_persistent_grant": {
-      "approval": "not_requested; exact_two_action_proposal_only",
+      "approval": "owner_approved_exact_grant_first_report_and_bounded_ongoing_use_2026-10-03T10:29:48Z; association_owner_reported_2026-10-03T10:32:30Z; no_live_report_acceptance",
       "principal_name": "costflow-dot-ops",
       "existing_three_lighthouse_actions": "preserve",
       "new_actions": [
@@ -638,7 +638,7 @@
     "execution_supported": false,
     "persistent_access_established": false,
     "desired_interface": "costflow_host_report() with no arguments or caller-selected fields",
-    "preferred_existing_boundary": "existing_owner_entered_Personal_secure_cloud_credential_channel; no_new_service_or_key; future_fixed_adapter_not_implemented",
+    "preferred_existing_boundary": "existing_owner_entered_Personal_secure_cloud_credential_channel; fixed_adapter_prepared_offline_and_disabled; no_new_service_or_key",
     "new_daemon_broker_service_runner_or_spend_proposed": false,
     "invoke_input_after_owner_CommandId_readback": {
       "CommandId": "cmd-im4yg8hw",
@@ -665,10 +665,10 @@
       "bounded_exact_task_readback_only; reject_truncation_extra_text_unknown_fields_and_raw_errors"
     ],
     "direct_CAM_status": "practical_exact_two_resource_report_capability_for_owner_review; no_verified_request_field_or_rate_conditions; residual_risks_disclosed",
-    "DescribeInvocationTasks_direct_grant_status": "proposed_only; exact_command_and_instance_resources; same_report_historical_result_access_possible; no_claim_of_per_invocation_CAM_isolation",
-    "owner_account_UIN_principal_CommandId_and_exact_policy_hash": "owner_screenshot_observed_UIN100049796149_principal100053394717_CommandIdcmd-im4yg8hw; execution_policy_approval_and_acceptance_unresolved",
-    "next_approval_scope": "one_new_exact_InvokeCommand_and_DescribeInvocationTasks_policy_plus_one_first_fixed_report; ongoing_same_bounded_reports_after_acceptance; retain_existing_approved_DescribeCommands",
-    "after_creation": "actual_command_already_read_and_verified; await_exact_owner_invocation_approval_and_reviewed_fixed_adapter; no_new_grant_or_call_in_preparation",
+    "DescribeInvocationTasks_direct_grant_status": "owner_approved_and_association_owner_reported; exact_command_and_instance_resources; live_acceptance_pending; same_report_historical_result_access_possible; no_claim_of_per_invocation_CAM_isolation",
+    "owner_account_UIN_principal_CommandId_and_exact_policy_hash": "bound_UIN100049796149_principal100053394717_CommandIdcmd-im4yg8hw; policy_owner_approved_and_association_reported; effective_isolation_and_first_report_acceptance_unverified",
+    "next_approval_scope": "none_for_exact_report_grant_first_acceptance_and_bounded_ongoing_use_already_approved; preserve_existing_DescribeCommands; other_operations_remain_separate",
+    "after_creation": "owner_approval_and_association_reported; finish_adapter_review_and_handoff_to_designated_fresh_Recovery_worker_before_first_call; no_call_by_this_worker",
     "verified_official_sources": [
       "https://cloud.tencent.com/document/product/1340/56294",
       "https://cloud.tencent.com/document/product/598/70026",
@@ -678,7 +678,7 @@
       "https://cloud.tencent.com/document/api/1340/61762",
       "https://cloud.tencent.com/document/api/1340/52687"
     ],
-    "preferred_route": "on_demand_operation_specific_fixed_commands_with_override_resistant_helpers_and_verified_CAM_semantics; report_is_only_one_limited_capability",
+    "preferred_route": "on_demand_fixed_commands_with_bounded_helpers_documented_CAM_resource_scope_and_explicit_residual_risks; report_is_only_one_limited_capability",
     "on_demand_route": "direct_exact_CAM_capability_plus_fixed_adapter_and_explicit_residual_risk_acceptance; no_broker_requirement",
     "scheduled_report_is_optional_not_goal_replacement": true,
     "policy_name": "CostFlowDotOpsFixedHostReport",
@@ -716,6 +716,49 @@
     "max_invocations_per_hour": 1,
     "rate_enforcement": "approved_client_operating_limit_only; raw_credential_abuse_not_CAM_bounded",
     "zero_spend_scope": "approved_fixed_calls_use_free_TAT_omit_COS_add_no_paid_service; not_raw_credential_compromise_cost_guarantee",
+    "fixed_adapter_activation": {
+      "enabled": false,
+      "owner_approval_confirmed": false,
+      "owner_approval_reference": null,
+      "grant_association_confirmed": false,
+      "grant_confirmation_reference": null,
+      "network_route_confirmed": false,
+      "network_confirmation_reference": null,
+      "designated_state_continuity_confirmed": false,
+      "state_confirmation_reference": null,
+      "execution_task_id": "01a1012d-4ad2-7008-a73f-5dae611d601c",
+      "purpose": "inert_operator_evidence_gate; actual_CAM_and_secure_channel_enforce_authority; do_not_activate_published_source"
+    },
+    "fixed_adapter": {
+      "path": "scripts/tencent_tat_report.py",
+      "tests": "tests/test_tencent_tat_report.py",
+      "default": "dry_run_no_SDK_credential_values_network_or_state_writes",
+      "live_entry": "exact_--live-report_only_after_gate_and_review; this_worker_never_runs_it",
+      "pre_read_action": "DescribeCommands_reuses_existing_retained_permission_and_closed_settings_validator",
+      "TLS": "ON_existing_fixed_CA_no_redirects_no_retry_no_trust_change",
+      "total_process_seconds": 90,
+      "fixed_state_directory": "/workspace/.costflow-ops",
+      "state_files": ["host-report.lock", "host-report.state.json"],
+      "state_scope": "only_designated_saved_environment_and_same_persistent_directory; not_global_CAM_or_cross_environment_rate_limit",
+      "state_continuity": "designated_fresh_worker_must_confirm_persistent_path_and_no_prior_unrecorded_dispatch; never_recreate_clean_state_each_turn",
+      "ambiguous_dispatch": "durably_reserved_before_send; no_new_submission_even_after_hour_until_exact_terminal_readback_or_authoritative_owner_resolution",
+      "pending_known_id": "next_explicit_live_entry_may_only_pre_read_and_poll_same_recorded_invocation; never_resubmit",
+      "terminal_failure": "closed_failure_and_blocked_ledger; stop_calls_no_auto_clear_or_reset",
+      "current_metadata_schema": "only_not_supplied_and_coverage_verified_false; future_published_metadata_requires_separate_review",
+      "safe_external_process_bound": "/usr/bin/timeout --signal=TERM --kill-after=2s 95s PYTHON3.13.7 -I scripts/tencent_tat_report.py --live-report; actual_absolute_runtime_and_script_paths_bound_by_designated_worker"
+    },
+    "owner_execution_approval_evidence": {
+      "provenance": "parent_forwarded_owner_text_confirmations; not_this_workers_grant_change_or_API_readback",
+      "approval_utc": "2026-10-03T10:29:48Z",
+      "request_message_id": "Sentinel_2036075d792c81918e84c64c83a17c2f",
+      "approval_message_id": "Sentinel_e3a31a06673881918e5d1871c4e7e170",
+      "reply": "批准",
+      "scope": "exact_two_action_policy_first_fixed_report_then_retained_singleflight_at_most_hourly_no_retry_use_with_disclosed_COS_rate_residuals",
+      "association_policy_name": "CostFlowDotOpsFixedHostReport",
+      "association_owner_confirmation_utc": "2026-10-03T10:32:30Z",
+      "association_owner_message_id": "Sentinel_369045608e3881919c30e7fe4e35d82c",
+      "first_report_performed_or_accepted": false
+    },
     "public_agent_reference": {
       "repository": "https://github.com/Tencent/tat-agent",
       "commit": "3c448fe41fa502d0d3294181d37018380235c6be",
@@ -845,7 +888,7 @@
   "next_permission_proposal": {
     "enabled": false,
     "execution_supported": false,
-    "owner_approval": "approved_exact_DescribeCommands_at_2026-10-03T09:11:09Z; fresh_task_authenticated_read_success; no_InvokeCommand_or_DescribeInvocationTasks_approval",
+    "owner_approval": "approved_exact_DescribeCommands_09:11:09Z_and_authenticated_read_success; exact_InvokeCommand_and_DescribeInvocationTasks_first_report_and_ongoing_bounded_use_owner_approved_10:29:48Z; association_owner_reported_10:32:30Z; no_live_acceptance_by_this_worker",
     "owner_approval_evidence": {
       "request_message_id": "Sentinel_81e77b4745f88191b44cd59eefcd1d3a",
       "request_utc": "2026-10-03T09:06:04Z",
@@ -907,10 +950,10 @@
       "network_approval_received": true,
       "historical_probe_only_superseded_by_fresh_task_success": true
     },
-    "supported_route_preparation_still_needed": "none_for_completed_command_readback; invocation_adapter_and_exact_execution_approval_are_separate_pending_work",
+    "supported_route_preparation_still_needed": "none_for_completed_command_readback; owner_report_approval_and_association_forwarded; reviewed_adapter_and_designated_fresh_task_live_acceptance_pending",
     "owner_UI_sequence_zh_after_exact_approval_and_route_confirmation": [
       "历史命令读取策略步骤已经完成；保留已批准的读取权限，不重复创建或自动撤销。",
-      "下一步仅按本 runbook 的 Step 3，等待固定报告权限的单次明确批准。"
+      "报告权限已获批准且关联由所有者确认；只待已审查固定程序交给指定的新 Recovery 任务进行首次验收，不重复授权。"
     ],
     "smallest_new_permission": "tat:DescribeCommands_only_for_cmd-im4yg8hw; separately_approved_preparation_read_not_execution_access",
     "command_settings_read_only_policy": {
@@ -950,7 +993,7 @@
     "readback_handling": "request_only_actual_command; retain_only_exact_body_comparison_and_sanitized_setting_status; default_parameter_fields_empty_or_nonempty_status_only_never_values; discard_unexpected_command_body_errors_or_output_URLs; no_unrelated_command_listing",
     "read_only_grant_post_acceptance": "successful_exact_command_readback_forwarded; effective_policy_exclusivity_not_proven; no_automatic_mutation",
     "read_only_preparation_retention": "retain_existing_owner_approved_scoped_DescribeCommands_for_future_drift_checks_until_owner_revokes_or_scope_changes; no_repeated_add_remove",
-    "later_execution_policy_reference": "proposed_policy_for_owner_review_only; exact_two_actions_command_and_instance; ready_for_owner_review_not_authorized_or_attached",
+    "later_execution_policy_reference": "proposed_policy_for_owner_review_only; exact_two_actions_command_and_instance; owner_approved_association_reported; source_disabled_first_live_acceptance_pending",
     "later_execution_allow_actions": [
       "tat:InvokeCommand",
       "tat:DescribeInvocationTasks"
@@ -962,7 +1005,7 @@
       "raw_credential_override_and_rate_abuse_not_prevented_by_CAM_ID_scope"
     ],
     "direct_InvokeCommand_condition_status": "no_documented_TAT_CAM_request_field_condition_found; do_not_invent_Username_cwd_timeout_COS_keys_or_claim_ID_scope_prevents_overrides",
-    "execution_activation": "one_separate_exact_owner_approval_of_two_action_grant_first_report_and_disclosed_residuals; future_fixed_adapter_review_before_call; no_live_action_now",
+    "execution_activation": "owner_approved_exact_grant_first_report_and_disclosed_residuals_2026-10-03T10:29:48Z; association_owner_reported_10:32:30Z; source_gate_disabled_until_designated_fresh_task_handoff; no_live_action_by_this_worker",
     "owner_run_report_fallback": "optional_only; direct_practical_report_capability_is_preferred; no_new_service_or_key",
     "backup_restore_deployment_authority": "excluded; separately_scoped_operations_in_existing_runbook",
     "verified_official_sources": [
