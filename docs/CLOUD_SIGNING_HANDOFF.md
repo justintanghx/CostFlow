@@ -14,11 +14,12 @@ tree `c0ed7c05cb0852ad83c633a94ccddc0c31d02e39`. This signing branch retains
 its requested d9098f39 base; it does not rebase or move integration. Its policy
 must be repinned to the final reviewed source before any future qualification.
 
-**Next owner handoff:** privately identify the existing encrypted leaf backup,
-confirm exportability, and name the intended existing secure vault/destination.
-No key/password is requested. The implementation team prepares the manifest,
-workflow/tool pins, spend evidence, exact cleanup list and approval record;
-the owner approves concrete actions and does not design technical fields.
+**Next owner handoff:** the owner has identified the local store key and an
+existing PFX path. The preferred later local action is a fresh leaf-only encrypted
+Windows UI export to the exact new path below; original file and store key stay
+intact. Do not submit secrets yet. The team prepares the workflow guards and exact
+custody approval; the owner approves the exposure and enters the two values locally.
+No technical field design, key/password in chat, or CA private key is required.
 
 ## Existing identity and the remaining blockers
 
@@ -30,9 +31,14 @@ identifies CN `CostFlow Code Signing`, issuer `CostFlow Internal CA`, thumbprint
 validity 2026–2036, and public root SHA-256
 `5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9`.
 These facts are inherited verified evidence, not checks rerun in this task.
-Neither a private key nor cloud custody has been proved. A public certificate
-cannot recover its private key. The CA private key is unnecessary; do not export it.
-Do not generate a replacement identity or invoke `gen_signing_cert.ps1`.
+The owner's later read-only local Codex result reports this exact thumbprint in
+`Cert:\CurrentUser\My`, absent from LocalMachine, `HasPrivateKey=True`, provider
+policy `AllowExport`, and existing `C:\CostFlowSigningCerts\code-signing.pfx`.
+This is **owner-supplied metadata**, not our execution or cryptographic proof.
+AllowExport is permission, not a successful export test. File encryption, contained
+certificate/private-key identity and cloud custody are still unverified. A public
+certificate cannot recover its private key. The CA private key is unnecessary;
+do not export it or invoke `gen_signing_cert.ps1`.
 
 Native Windows SignedCms/DPAPI tests previously passed, but native trust was
 false (`0x800b010a`). CMS verification does not qualify PE image integrity,
@@ -111,14 +117,155 @@ python scripts/release_signing_preflight.py readback --policy scripts/cloud_sign
 
 ## Bounded future path and owner approvals
 
-The smallest initial owner input is **metadata only**: the private locator of the
-existing encrypted leaf-key backup, whether that existing key is exportable, and
-the intended approved secure vault/destination. Record the locator through the
-owner's secure channel. Do not request a password/key in chat, upload/export it
-for this preparation, search secret stores, or touch unrelated CodexRecovery
-Tencent secrets. If the leaf key cannot be recovered/exported into the chosen
-existing cloud facility, signing stays blocked; there is no automatic paid service,
-new certificate, or MSIX distribution change.
+### Minimal owner-driven secure handoff (prepared, not executed)
+
+The concrete proposed destination is **GitHub Actions repository secrets in
+`justintanghx/CostFlow`**, not a new repository/vault. Persistent custody is not
+approved by this document. The owner must accept the writer/app exposure below;
+if isolation from those principals is required, stop this path and obtain a
+separate reviewed access/setup plan. Never request a password/key in chat, search
+secret stores, or touch unrelated CodexRecovery Tencent secrets.
+
+1. **Local preparation approval, then one owner UI export.** Because the old PFX
+   has unknown contents/encryption/password status, the simplest unambiguous route
+   is `certmgr.msc` → Personal → Certificates → exact thumbprint
+   `91BBE2E6D18AB05DBF80BC02DDE18C358D58E896` → All Tasks → Export. The owner
+   checks Details/Thumbprint (SHA-1; DER SHA-256 is checked in step 2), selects **Yes,
+   export the private key**, PKCS#12/PFX, **Password**, and **AES256-SHA256**.
+   Leave “include all certificates in the certification path”, “export all
+   extended properties” and “delete the private key if export is successful”
+   unchecked. Choose the new exact path
+   `C:\CostFlowSigningCerts\code-signing-cloud-handoff-91BBE2E6.pfx`; if it exists,
+   stop rather than overwrite. Keep the password only in the owner's existing
+   approved local password manager. If export or AES selection is unavailable,
+   stop; do not silently choose another identity/algorithm or create a CA key.
+   The equivalent reviewed export policy is `EndEntityCertOnly`,
+   `AES256_SHA256`, `NoProperties`, `NoClobber`; no export command is run here.
+   [Microsoft PFX export options](https://learn.microsoft.com/en-us/powershell/module/pki/export-pfxcertificate?view=windowsserver2025-ps).
+2. **Owner-only local check, no transfer.** Confirm wizard completion and locally
+   reopen certificate metadata using `Get-PfxData` with a password entered through
+   `Read-Host -AsSecureString`, never a literal argument/history/environment value.
+   Require exactly the intended end-entity leaf, the exact thumbprint and DER
+   SHA-256 above. The following prepared check runs only on the owner's local
+   Windows host after that local approval; no remote agent, screen-share, transcript, object dump, or certificate-store
+   import is involved. Return only match/pass flags and PFX-file hash/size.
+   `Get-PfxData` confirms password opening/certificate content, not shrouded-key
+   encryption or private-key usability by itself. The fresh wizard encryption
+   selection/export result is separate evidence; private-key possession/actual
+   export qualification remains a later native check. Original-backup inspection
+   is optional and separate: matching its leaf cannot establish its unknown
+   encryption/private-key contents. Default to the new leaf-only export for
+   transfer. [Microsoft Get-PfxData](https://learn.microsoft.com/en-us/powershell/module/pki/get-pfxdata?view=windowsserver2025-ps).
+   Keep this owner file quiescent during the check; before/after hash and size
+   comparison detects ordinary drift but is not an atomic file-lock guarantee.
+
+   ```powershell
+   # OWNER ONLY; local metadata check, NOT RUN HERE. No store import or export.
+   $handoffPath = 'C:\CostFlowSigningCerts\code-signing-cloud-handoff-91BBE2E6.pfx'
+   $handoffPassword = Read-Host 'PFX password (local only)' -AsSecureString
+   $handoffInfo = $null
+   $handoffLeaves = @()
+   $handoffOthers = @()
+   try {
+       $handoffBeforeHash = (Get-FileHash -LiteralPath $handoffPath -Algorithm SHA256 -ErrorAction Stop).Hash
+       $handoffBeforeBytes = (Get-Item -LiteralPath $handoffPath -ErrorAction Stop).Length
+       $handoffInfo = Get-PfxData -FilePath $handoffPath -Password $handoffPassword -ErrorAction Stop
+       $handoffLeaves = @($handoffInfo.EndEntityCertificates)
+       $handoffOthers = @($handoffInfo.OtherCertificates | Where-Object { $null -ne $_ })
+       if ($handoffLeaves.Count -ne 1 -or $handoffOthers.Count -ne 0 -or $handoffLeaves[0].Thumbprint -ne '91BBE2E6D18AB05DBF80BC02DDE18C358D58E896') { throw 'Unexpected certificate set' }
+       $handoffHasher = [Security.Cryptography.SHA256]::Create()
+       try { $handoffLeafHash = [BitConverter]::ToString($handoffHasher.ComputeHash($handoffLeaves[0].RawData)).Replace('-', '').ToLowerInvariant() }
+       finally { $handoffHasher.Dispose() }
+       if ($handoffLeafHash -ne '7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e') { throw 'Unexpected leaf DER' }
+       $handoffAfterHash = (Get-FileHash -LiteralPath $handoffPath -Algorithm SHA256 -ErrorAction Stop).Hash
+       $handoffAfterBytes = (Get-Item -LiteralPath $handoffPath -ErrorAction Stop).Length
+       if ($handoffBeforeHash -ne $handoffAfterHash -or $handoffBeforeBytes -ne $handoffAfterBytes) { throw 'PFX changed during metadata check' }
+       [pscustomobject]@{ LeafIdentityMatch = $true; PrivateKeyUseProved = $false; EncryptionIndependentlyProved = $false; PfxFileSha256 = $handoffAfterHash; FileBytes = $handoffAfterBytes }
+   } catch { Write-Output 'LOCAL_PFX_CHECK_FAILED; do not transfer' }
+   finally {
+       foreach ($handoffCertificate in @($handoffLeaves) + @($handoffOthers)) { if ($null -ne $handoffCertificate) { $handoffCertificate.Dispose() } }
+       if ($null -ne $handoffPassword) { $handoffPassword.Dispose() }
+       $handoffInfo = $null; $handoffLeaves = @(); $handoffOthers = @(); $handoffPassword = $null
+   }
+   # Close this owner terminal afterwards; no claim of cryptographic memory erasure.
+   ```
+3. **Team readiness, then exact persistent-custody approval.** Before owner secret
+   entry, the team supplies an immutable reviewed signing implementation with the
+   guards/cleanup below and confirms both intended secret names are absent using
+   name-only metadata through an authorized path. No values are read; unexpected
+   existing names stop the proposed submission. GitHub secret set is an upsert,
+   so these checks cannot promise atomic no-overwrite. Require a serialized owner
+   submission window and accept the remaining race with other authorized writers.
+   Current repository has **no signing workflow**;
+   its policy is inert and existing Windows acceptance is disabled. Preparation
+   alone does not make this step ready. Present one concrete approval record:
+   owner-only upload of the newly verified leaf PFX as
+   `COSTFLOW_SIGNING_LEAF_PFX_B64` and its password as
+   `COSTFLOW_SIGNING_LEAF_PFX_PASSWORD`, **Actions app / repository scope**, exact
+   repository above, approved file hash/size, accepted writer/Codex exposure,
+   immutable consumer code, retention, paired removal/recovery and no overwrite.
+   This approval covers storing two persistent secrets only; no workflow run,
+   trust import, signing, release or production mutation is included.
+4. **Owner enters and submits locally, after that approval.** Use the owner's
+   existing authenticated GitHub CLI in a private local terminal, outside Codex
+   automation and without recording. The first value goes directly to stdin;
+   the second is entered only at the CLI's masked interactive secret prompt
+   (stop if the installed CLI does not provide a hidden prompt).
+   No clipboard, base64 file, `--body`, password in script/arguments, or chat is
+   needed. Team fills the exact approved SHA-256/length in the code at action time;
+   owner does not invent those fields. Load once, check the approved hash/length,
+   and submit that same buffer; changed bytes stop transfer. Recheck name absence
+   immediately before each submission. Confirm the local base64 payload fits GitHub's 48 KB secret limit;
+   oversized payload stops this path. The final submissions are exactly:
+
+   ```powershell
+   # OWNER ONLY, after exact paired persistent-custody approval; NOT RUN HERE.
+   $handoffApprovedSha256 = 'TEAM_FILLS_FROM_APPROVED_RECORD'
+   $handoffApprovedBytes = 0 # Team replaces with approved integer; sample stops.
+   if ($handoffApprovedSha256 -cnotmatch '^[0-9a-f]{64}$' -or $handoffApprovedBytes -le 0 -or $handoffApprovedBytes -gt 36864) { throw 'Approved PFX hash/length unavailable' }
+   $handoffPayload = $null
+   $handoffBase64 = $null
+   try {
+       $handoffPayload = [IO.File]::ReadAllBytes('C:\CostFlowSigningCerts\code-signing-cloud-handoff-91BBE2E6.pfx')
+       $handoffHasher = [Security.Cryptography.SHA256]::Create()
+       try { $handoffActualSha256 = [BitConverter]::ToString($handoffHasher.ComputeHash($handoffPayload)).Replace('-', '').ToLowerInvariant() }
+       finally { $handoffHasher.Dispose() }
+       if ($handoffPayload.Length -ne $handoffApprovedBytes -or $handoffActualSha256 -cne $handoffApprovedSha256) { throw 'Approved PFX bytes changed; stop' }
+       $handoffBase64 = [Convert]::ToBase64String($handoffPayload)
+       $handoffNames = @(gh secret list --repo justintanghx/CostFlow --app actions --json name --jq '.[].name')
+       if ($LASTEXITCODE -ne 0 -or $handoffNames -contains 'COSTFLOW_SIGNING_LEAF_PFX_B64' -or $handoffNames -contains 'COSTFLOW_SIGNING_LEAF_PFX_PASSWORD') { throw 'Secret absence unavailable; stop' }
+       $handoffBase64 | gh secret set COSTFLOW_SIGNING_LEAF_PFX_B64 --repo justintanghx/CostFlow --app actions
+       if ($LASTEXITCODE -ne 0) { throw 'PFX secret submission failed; paired readback/recovery required' }
+       $handoffNames = @(gh secret list --repo justintanghx/CostFlow --app actions --json name --jq '.[].name')
+       if ($LASTEXITCODE -ne 0 -or $handoffNames -contains 'COSTFLOW_SIGNING_LEAF_PFX_PASSWORD' -or $handoffNames -notcontains 'COSTFLOW_SIGNING_LEAF_PFX_B64') { throw 'Paired secret metadata changed; owner cleanup required' }
+       gh secret set COSTFLOW_SIGNING_LEAF_PFX_PASSWORD --repo justintanghx/CostFlow --app actions
+       if ($LASTEXITCODE -ne 0) { throw 'Password secret submission failed; paired readback/recovery required' }
+   } finally { $handoffBase64 = $null; $handoffPayload = $null; $handoffNames = @() }
+   # Close this owner terminal; clearing references does not prove memory erasure.
+   ```
+
+   The CLI encrypts values locally before transmission. Do not install/connect a
+   new CLI account inside this preparation. If the already authenticated local CLI
+   is unavailable, pause for a separately prepared owner-browser entry route.
+   The owner reports only completion/name metadata, not terminal output containing
+   values. On any uncertain submission response, stop and read back names first;
+   no run is allowed. Approved recovery removes only the pair newly created in
+   this serialized owner window, after metadata readback, before retry; no
+   unrelated/pre-existing secret is deleted. PFX contents and
+   password become extractable together through authorized workflow use; neither
+   stdin nor GitHub encryption removes that custody risk.
+   [GitHub CLI secret submission](https://cli.github.com/manual/gh_secret_set).
+
+No operation above has occurred here. Exact local verification/export approval
+and later paired persistent-custody approval are distinct. If the existing leaf
+cannot be exported into approved existing capacity, signing stays blocked; no
+paid service, replacement certificate or MSIX distribution change is introduced.
+The owner PowerShell snippets have independent static review only: `pwsh` is
+unavailable in this Linux environment, so no syntax/runtime/native qualification
+is claimed. The unchanged offline preflight suite passed 61 tests again for this
+document update; saved Python/locks and the e7a82530 checkout remain unchanged.
+
+### Later build, signing and promotion approvals
 
 1. **Custody approval:** name the exact leaf/root identity, source/destination,
    operator, transfer method, retention, access scope, and recovery/deletion path.
@@ -191,9 +338,8 @@ installation/upgrade/rollback evidence and controller adaptation.
 
 Repository Actions Secrets are a possible existing facility, with significant
 key leakage risk. Their present contents/custody were **not inspected**.
-If separately approved, proposed names are `COSTFLOW_SIGNING_LEAF_PFX_B64` and
-`COSTFLOW_SIGNING_LEAF_PFX_PASSWORD`, supplied separately by the owner through
-secure tools only. The password-encrypted PFX and base64 are not an HSM: workflow
+The exact proposed secret names and owner submission are fixed above; no current
+workflow references either name. The password-encrypted PFX and base64 are not an HSM: workflow
 code and repository writers can extract the key/password. Job `if` checks and
 owner dispatch are process controls that writers can edit, not access isolation.
 GitHub also warns that transformed secrets may evade log redaction. The team
@@ -204,12 +350,36 @@ the owner accepts the stated exposure risk at setup time.
 No environment-secrets/reviewer gate is assumed: GitHub Free/private does not
 provide it. No plan upgrade or paid protection feature is required by this
 preparation. [GitHub environment availability](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
-An owner-only dedicated private signing repository could reduce writer exposure;
-it is only a proposal needing exact repository/access/setup approval, never an
-instruction to create one here.
+An owner-only private signing repository could reduce ordinary collaborator
+exposure, but **does not establish isolation from Codex under the owner-reported
+“All repositories” installation**. Repository selection and granted app permissions
+both matter. All-repository scope covers that additional repo; permitted
+workflow/code changes or run capabilities can create an extraction path. This
+does not mean GitHub's secret API returns plaintext values. No installation
+permission audit or change occurred here, so no app-isolation claim is justified.
+For actual separation, a separately approved owner-created repository would need
+explicit verified exclusion from applicable Codex installation/authorization and
+other writer/app/token access, plus fresh-runner separation. “Only selected
+repositories” requires explicit readback; repositories created by an app can be
+automatically accessible to that app. Owner creates any such repo through GitHub
+UI, never through Codex, only after exact setup approval. No repo, installation
+scope, GitHub setting, or token change is authorized by this handoff.
+[GitHub App access and permissions](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps).
+
+Current inspected guards are concrete but **are not a signing implementation**:
+`cloud_signing_policy.json` has `enabled=false`, `workflow_enabled=false`,
+`key_handoff_approved=false` and `persistent_secrets_approved=false`;
+`cloud-windows-acceptance.yml` starts its job condition with literal `false`, has
+same-repository/ref/new-branch/before/attempt-1 checks, blank frozen identities,
+`contents: read`/`actions: read`, concurrency, a 45-minute cap, immutable action
+pins and checkout `persist-credentials: false`. Historical diagnostics also have
+literal `false`. Neither consumes these signing secrets, and the acceptance job
+does not provide a signing-owner actor gate. No secret custody/cleanup is supplied
+by these guards. Do not repurpose their push activation as signing authorization.
 
 A future signing workflow must be owner-dispatched from an approved immutable
-workflow/ref, same repository, attempt 1, serialized, with fresh runner and
+workflow/ref, same repository, `github.actor` and `github.triggering_actor` both
+`justintanghx`, attempt 1, serialized, with fresh runner and
 `contents: read`, `actions: read` only. No `environment`, OIDC/write token, PR,
 `pull_request_target`, `workflow_run`, push, tag, scheduled or reusable caller
 trigger may expose the key. Owner identity/ref checks occur before secret use;
@@ -219,8 +389,12 @@ inputs rather than interpolating shell code; no candidate checkout can supply a
 signing script. All actions must use verified full commit SHAs. Existing inspected
 pins are checkout `d23441a48e516b6c34aea4fa41551a30e30af803`, setup-python
 `ece7cb06caefa5fff74198d8649806c4678c61a1`, upload-artifact
-`b7c566a772e6b6bfb58ed0dc250532a479d7789f`; any added download/other action needs
-its own verified pin. Upload only reviewed public manifests/receipts and exact
+`b7c566a772e6b6bfb58ed0dc250532a479d7789f`; existing download-artifact pin is
+`018cc2cf5baa6db3ef3c5f8a56943fffe632ef53`. Any repin/added action needs review.
+Before secret exposure require the exact signing workflow SHA/ref, approved
+unsigned manifest SHA and source/tree; inject the two secrets only into the
+bounded signing step after all other setup/verification. Mutable guard edits by
+writers remain a bypass risk, even with owner actor checks. Upload only reviewed public manifests/receipts and exact
 signed assets after cleanup. No secret references or live signing workflow were
 added by this task.
 
