@@ -160,7 +160,7 @@ def prepare_release_feed(
 
     release_version, previous_version = release_versions(release_version, previous_version)
     previous_sha256 = _digest(Path(previous_feed_path), "sha256")
-    previous, baseline = validate_release_baseline(
+    _, baseline = validate_release_baseline(
         previous_feed_path=previous_feed_path,
         baseline_full_nupkg_path=baseline_full_nupkg_path,
         previous_version=previous_version,

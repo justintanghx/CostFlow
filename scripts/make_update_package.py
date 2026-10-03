@@ -150,8 +150,7 @@ def build_prepared_package(handoff: Path, handoff_sha256: str, dist_dir: str, ou
         import release_signing_preflight as signing
     root = Path(dist_dir)
     context, loaded = signing.verify_prepared_handoff(handoff, handoff_sha256, root)
-    policy, unsigned, readback, result = [loaded[name] for name in
-                                        ("policy", "unsigned", "readback", "result")]
+    policy, readback = loaded["policy"], loaded["readback"]
     def check_signed():
         signing.verify_prepared_handoff(handoff, handoff_sha256, root)
     signing._require(all(row["path"] == "CostFlow.exe" or row["path"].startswith("_internal/")

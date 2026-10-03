@@ -637,6 +637,7 @@ def verify_prepared_handoff(handoff: Path, handoff_sha256: str, root: Path) -> t
             loaded[name] = _json(Path(item["path"]), item["sha256"])
     policy, unsigned, readback, result = [loaded[name] for name in
                                          ("policy", "unsigned", "readback", "result")]
+    check_policy(policy)
     archive = Path(context["source_archive"]["path"])
     _ordinary(archive)
     _require(0 < archive.stat().st_size <= MAX_BYTES, "Source archive size differs")
@@ -683,7 +684,9 @@ def verify_packaged_tree(receipt: dict, package: Path, layout: str,
     if layout == "full_nupkg":
         _require(all(not name.casefold().startswith(prefix) and (
             name == "[Content_Types].xml" or name == "_rels/.rels"
-            or PurePosixPath(name).suffix.lower() in {".nuspec", ".psmdcp"})
+            or ("/" not in name and name.endswith(".nuspec"))
+            or (name.startswith("package/services/metadata/core-properties/")
+                and name.endswith(".psmdcp")))
             for name in extra), "Only separately inventoried NuGet metadata allowed")
     expected.update(extra)
     if layout == "portable":

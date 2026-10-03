@@ -678,7 +678,7 @@ def test_json_self_hash_refuses_links_before_reading_bytes(tmp_path, monkeypatch
 
 
 @pytest.fixture
-def assembled_release(package_handoff, tmp_path):
+def assembled_release(package_handoff, tmp_path, request):
     """Tiny synthetic 2.4.7 bytes; no actual signing, Velopack or installer runs."""
     from scripts.release_226_feed import prepare_release_feed
     handoff, payload, context, _, receipt = package_handoff
@@ -723,6 +723,11 @@ def assembled_release(package_handoff, tmp_path):
     full, portable = tmp_path / "CostFlow-2.4.7-full.nupkg", tmp_path / "CostFlow-win-Portable-2.4.7.zip"
     metadata = {"CostFlow.nuspec": b"<package><metadata><id>CostFlow</id><version>2.4.7</version></metadata></package>",
                 "[Content_Types].xml": b"<Types/>"}
+    variation = getattr(request, "param", None)
+    if variation == "nuspec_version":
+        metadata["CostFlow.nuspec"] = metadata["CostFlow.nuspec"].replace(b"2.4.7", b"2.4.6")
+    elif variation == "nuspec_id":
+        metadata["CostFlow.nuspec"] = metadata["CostFlow.nuspec"].replace(b"CostFlow", b"OtherProduct")
     with zipfile.ZipFile(full, "w", zipfile.ZIP_STORED) as archive:
         for row in receipt["files"]:
             archive.writestr("lib/app/" + row["path"], (payload / row["path"]).read_bytes())
@@ -899,3 +904,22 @@ def test_assembly_detects_asset_mutation_during_readback(assembled_release, monk
     monkeypatch.setattr(gate, "verify_packaged_tree", mutated)
     with pytest.raises(gate.PreparationError, match="changed"):
         assembly_call(assembled_release)
+
+
+@pytest.mark.parametrize("assembled_release", ["nuspec_version", "nuspec_id"], indirect=True)
+def test_assembly_rejects_self_consistent_package_with_wrong_nuget_identity(assembled_release):
+    with pytest.raises(gate.PreparationError, match="NuGet identity/version"):
+        assembly_call(assembled_release)
+
+
+def test_shared_handoff_validates_policy_before_selecting_archive_members(package_handoff, monkeypatch):
+    handoff, payload, context, _, _ = package_handoff
+    path = Path(context["policy"]["path"])
+    policy = json.loads(path.read_text())
+    policy["recipe_sha256"] = {"unapproved.key": "0" * 64}
+    path.write_text(json.dumps(policy))
+    context["policy"]["sha256"] = sha(path)
+    handoff.write_text(json.dumps(context))
+    monkeypatch.setattr(gate, "verify_source_archive", lambda *a: pytest.fail("unapproved source selection"))
+    with pytest.raises(gate.PreparationError, match="recipe pins"):
+        gate.verify_prepared_handoff(handoff, sha(handoff), payload)
