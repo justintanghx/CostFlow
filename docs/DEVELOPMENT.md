@@ -13,9 +13,11 @@
 | **Verification** | `python scripts/gen_docs.py --check` (also in `check.ps1`, pre-commit, CI) |
 | **Verified against** | Device-private/migration SQLite `SCHEMA_VERSION=34`; 2.4.0 candidate PostgreSQL application migration catalogue through 086, upgrading a verified 060 baseline; production migration and deployment acceptance remain separate; module counts from §8 autogen block |
 
-The current cloud development source remains a **2.4.6 candidate** for preparation.
+The current private cloud development proposal uses a **2.4.7-rc.1 candidate** for unsigned preparation;
+the public shipping baseline remains **2.4.6**.
 Its signing and packaging path is documented in [CLOUD_SIGNING_HANDOFF.md](CLOUD_SIGNING_HANDOFF.md).
-Changed source requires a separately approved greater version before public promotion.
+Changed source requires final acceptance and a separately approved release before public promotion.
+The disabled real-app experiment is described in [CLOUD_UNSIGNED_PRODUCT_HANDOFF.md](CLOUD_UNSIGNED_PRODUCT_HANDOFF.md).
 
 Table of contents
 0. [Document metadata](#0-document-metadata)

@@ -137,7 +137,7 @@ def check_policy(policy: dict) -> None:
     _require(_hex(source["commit"], 40) and _hex(source["tree"], 40)
              and _hex(source["lock_manifest_sha256"]) and source["python"] == "3.13.7"
              and isinstance(source["release_version"], str)
-             and re.fullmatch(r"\d+\.\d+\.\d+", source["release_version"]) is not None,
+             and re.fullmatch(r"\d+\.\d+\.\d+(?:-rc\.[1-9][0-9]*)?", source["release_version"]) is not None,
              "Immutable source/version/Python/lock pins required")
     recipes = policy["recipe_sha256"]
     _require(isinstance(recipes, dict) and set(recipes) == {"CostFlow.spec", "scripts/cloud_dev.py"}
@@ -783,6 +783,33 @@ def verify_velopack_setup_bound(setup: Path, package: Path) -> dict:
             "installer_executed": False, "signature_verified": False, **_disabled()}
 
 
+def verify_inno_payload_bound(extracted: Path, setup: Path, ca: Path,
+                              install_script: Path, full_package: Path) -> dict:
+    """Bind all three FullSetup files after independent read-only extraction.
+
+    This checks public bytes only. It grants no CA import or installer execution
+    and does not authenticate the extractor's invocation or native signatures.
+    """
+    for path in (setup, ca, install_script):
+        _ordinary(path)
+    _require(_sha256(ca) == SIGNER["root_sha256"], "Bundled public root differs", "INNO_PUBLIC_CA_DIFFER")
+    expected = [{"path": "tmp/" + name, "bytes": path.stat().st_size, "sha256": _sha256(path)}
+                for name, path in (("CostFlow-Setup.exe", setup), ("costflow_ca.cer", ca),
+                                   ("InstallCert.ps1", install_script))]
+    inputs = [{"path": str(path.absolute()), "bytes": row["bytes"], "sha256": row["sha256"]}
+              for path, row in zip((setup, ca, install_script), expected, strict=True)]
+    _require(inventory_rows(extracted) == sorted(expected, key=lambda row: row["path"]),
+             "FullSetup embedded payload differs", "INNO_EMBEDDED_PAYLOAD_DIFFER")
+    bundle = verify_velopack_setup_bound(extracted / "tmp/CostFlow-Setup.exe", full_package)
+    for descriptor in inputs:
+        _bound_public_file(descriptor)
+    _require(inventory_rows(extracted) == sorted(expected, key=lambda row: row["path"]),
+             "FullSetup payload changed during readback", "INNO_PAYLOAD_CHANGED")
+    return {"embedded_files_match": True, "file_count": 3, "velopack_setup": bundle,
+            "extractor_authenticated": False, "installer_executed": False,
+            "trust_store_changed": False, **_disabled()}
+
+
 def _bound_public_file(value: object) -> Path:
     """Check strict descriptors before an existing controller resolves paths."""
     _require(isinstance(value, dict) and {"path", "bytes", "sha256"} <= set(value)
@@ -1061,7 +1088,7 @@ def _rejection_code(error: Exception) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, exit_on_error=False)
-    parser.add_argument("mode", choices=("input", "intake", "package", "setup-bundle", "assembly", "assembly-plan", "readback", "approval", "prepare", "cms", "publication",
+    parser.add_argument("mode", choices=("input", "intake", "package", "setup-bundle", "inno-payload", "assembly", "assembly-plan", "readback", "approval", "prepare", "cms", "publication",
                                         "native-rehearsal", "native-preflight"))
     parser.add_argument("--policy", type=Path)
     parser.add_argument("--policy-sha256")
@@ -1083,6 +1110,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--result", type=Path)
     parser.add_argument("--build-selection", type=Path)
     parser.add_argument("--package", type=Path)
+    parser.add_argument("--velopack-setup", type=Path)
+    parser.add_argument("--public-ca", type=Path)
+    parser.add_argument("--install-script", type=Path)
     parser.add_argument("--layout", choices=("update", "portable", "velopack_portable", "full_nupkg"))
     parser.add_argument("--additions", type=Path)
     parser.add_argument("--additions-sha256")
@@ -1138,6 +1168,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.mode == "setup-bundle":
             _require(isinstance(args.package, Path), "Explicit frozen full package required")
             print(json.dumps(verify_velopack_setup_bound(args.artifact_root, args.package), sort_keys=True))
+            return 0
+        if args.mode == "inno-payload":
+            _require(all(isinstance(path, Path) for path in (args.velopack_setup, args.public_ca,
+                      args.install_script, args.package)), "Exact public FullSetup inputs required")
+            print(json.dumps(verify_inno_payload_bound(args.artifact_root, args.velopack_setup,
+                  args.public_ca, args.install_script, args.package), sort_keys=True))
             return 0
         if args.mode in {"assembly", "assembly-plan"}:
             _require(all(isinstance(value, Path) for value in (

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -63,6 +64,9 @@ def main(argv: list[str]) -> int:
         help="可选: 用 Windows CurrentUser\\My 证书库中的 SHA1 thumbprint 签名",
     )
     args = ap.parse_args(argv[1:])
+    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?", args.version) is None:
+        print("[ERROR] Explicit numeric release or rc candidate version required")
+        return 2
     cert_thumbprint = "".join(str(args.cert_thumbprint or "").split()).upper()
     if cert_thumbprint and (
         len(cert_thumbprint) != 40
@@ -147,6 +151,7 @@ def main(argv: list[str]) -> int:
     iscc_args = [
         iscc_path,
         f"/dMyAppVersion={args.version}",
+        f"/dMyAppNumericVersion={args.version.split('-')[0]}",
         f"/dOutputDir={output_dir}",
         installer_iss,
     ]

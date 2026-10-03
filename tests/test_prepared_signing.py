@@ -456,6 +456,10 @@ def package_handoff(publication, tmp_path):
         for name in (*policy["recipe_sha256"], "requirements/cloud-locks.json",
                      ".python-version", "costflow/__init__.py"):
             raw = (ROOT / name).read_bytes()
+            if name == "costflow/__init__.py":
+                # This retained synthetic receipt tests its explicit historical
+                # policy, independently of the current private rc proposal.
+                raw = f'__version__ = "{policy["source"]["release_version"]}"\n'.encode()
             archive.writestr(name, raw)
             if name in policy["recipe_sha256"]:
                 policy["recipe_sha256"][name] = hashlib.sha256(raw).hexdigest()

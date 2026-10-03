@@ -1,0 +1,98 @@
+{
+  "schema": "costflow.same_host_resource_candidate_offline_qualification.v1",
+  "checked_at": "2026-10-03T16:00:11.418614+00:00",
+  "candidate_only_no_server_or_account_action": true,
+  "files": [
+    {
+      "path": "scripts/ops_same_host_restore_preflight.py",
+      "bytes": 11490,
+      "sha256": "aa7130aa09365e28568077f8dbfc4e22c9eaf4b7dacf4b681584af2d55c307ae"
+    },
+    {
+      "path": "tests/test_ops_same_host_restore_preflight.py",
+      "bytes": 12026,
+      "sha256": "513df6ff185d0cf082632b4a6d46453fd24f9525e242b4e74d5a10e6a848ba46"
+    },
+    {
+      "path": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+      "bytes": 82634,
+      "sha256": "0f225a2d9fe235d212d5b4a738acfa5fae8ec15f5bbd039d78dc4d2dc83b8122"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-tat-proposal-20261003/README.md",
+      "bytes": 12607,
+      "sha256": "0f200edccfeab2930a52ea940e1a0740d208f933bab62462b05e21562958fc91"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-tat-proposal-20261003/focused-tests.xml",
+      "bytes": 15114,
+      "sha256": "62e1d0d208ec2beec2ee6dd9b00bb65efaaefff89050ad7037a01e181e701770"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-tat-proposal-20261003/independent-review.json",
+      "bytes": 951,
+      "sha256": "ec10a12569f660450aaefef3c166852f707763506e5ba7749e6d51bf42d97f09"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-tat-proposal-20261003/native-execution.json",
+      "bytes": 1285,
+      "sha256": "0bbe3d1e695b5ef7e414b95812f2bf74c107c2d81041a77f07424aeb8cbbce21"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-tat-proposal-20261003/native-fs-results.json",
+      "bytes": 302,
+      "sha256": "d8ae5d96004cf4391604a8b6c7da3cb95322ba36616f967a1d364038c36a0d78"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-tat-proposal-20261003/owner-decisions.zh-CN.txt",
+      "bytes": 3028,
+      "sha256": "89085f7feacbffc80b06cac4327ce15c3d0b5ca5d37cdc78ef1cad41f197fc37"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-tat-proposal-20261003/readiness.json",
+      "bytes": 1888,
+      "sha256": "ecd48a6a08ba6c3cdf0325cdbaa73c30337b94ac9dda0ee0893b135cadd05e66"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-tat-proposal-20261003/resource-preflight.command.txt",
+      "bytes": 11669,
+      "sha256": "a579a1cfacb7ce3539d488303174eb0d926485a138c268c53ebf462a627a7f74"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-tat-proposal-20261003/resource-preflight.create-command-input.json",
+      "bytes": 15913,
+      "sha256": "5198f8f21195e273ae5112f720945ed47e14502ba84cde274b0efc2f634dd2ae"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-tat-proposal-20261003/scope.json",
+      "bytes": 8053,
+      "sha256": "f4374138c1b3b8baa8ab0392fea737d37f8737e50f01962252e84d7644830319"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-tat-proposal-20261003/source-review.json",
+      "bytes": 1984,
+      "sha256": "36d12f45365b68389f69f7310d44b93cca646544da06a08b06c49c1361ea89af"
+    }
+  ],
+  "checks": {
+    "focused_tests": 44,
+    "ruff": "passed",
+    "bash_syntax": "passed",
+    "native_python310_exact_command": "passed",
+    "native_python310_root0_FS_cases": 9,
+    "independent_source_and_body_review": "no material code/security blocker",
+    "original_frozen_artifacts_unchanged": 18,
+    "local_fallback_bindings_unchanged": 6,
+    "short_local_commands_unchanged": 2,
+    "approved_OneDrive_packet_bindings_unchanged_excluding_evolving_canonical_doc": 14,
+    "local_markdown_targets_resolve": 48,
+    "saved_candidate_clean": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+    "saved_python": "Python 3.13.7",
+    "reporter_sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e"
+  },
+  "apply_blocked_until_actual_access_settings_and_startup_acceptance": true,
+  "restore_admitted": false,
+  "blockers_documented_in": "scope.json",
+  "production_data_or_credentials_used": false,
+  "retention": "ordinary private build/test output expires after7days; no broad cleanup"
+}

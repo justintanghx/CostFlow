@@ -1,5 +1,11 @@
 # CostFlow_X 版本演进
 
+## 2.4.7-rc.1
+
+- Private cloud development candidate for unsigned preparation; final product acceptance, signing and release remain pending. The shipping release remains 2.4.6.
+- Prepare one bounded real CostFlow build/self-test/Velopack packaging workflow and complete source/payload/archive readback using the existing helpers.
+- Add pinned read-only Inno extraction and exact three-file FullSetup verification. Preserve separate certificate custody, trust and production approvals.
+
 ## 2.4.6
 
 - Commit an open cell editor through the existing save path before changing view or project scope. Clicking navigation no longer discards typed project type, cost owner or progress values; Escape still cancels without writing.

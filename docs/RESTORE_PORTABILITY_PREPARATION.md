@@ -1026,3 +1026,69 @@ limit. Official upstream source inputs have a [hash manifest](rehearsal/onedrive
 No product code changed or broad/full cluster rerun was performed. Remote
 quota/object metadata, privacy, encryption custody, retention, transfer and real
 production-data/ten-container restore remain separate unresolved gates.
+
+### 2026-10-03 15:21 UTC completed owner metadata observation
+
+The [bounded owner result](rehearsal/onedrive-metadata-owner-result-20261003/owner-forwarded-result.json)
+reports 234,397,840,179 bytes free (218.30 GiB), and the exact daily object at
+174,699,150 bytes / `2026-10-02T16:01:07Z`, matching forwarded local V3 stat.
+This is not full-hash identity, capture completeness or consistency evidence.
+The hourly key is `not_observed`, not a verified HTTP404: reviewed v1.74.3
+OneDrive `NewFs` can suppress a failed parent lookup, and files-only `StatJSON`
+can return null for absent/directory/excluded-root cases. Do not infer the
+hourly file was not uploaded or rule out every internal lookup failure.
+Config changed under approved existing-auth maintenance, reported safe after
+the call; stored-token persistence remains unproven and auth-temp files were
+not inventoried/cleaned. The one-attempt approval is consumed. No retry,
+config/token rollback, credential repair or additional remote check follows.
+Private destination, encryption custody/retention, transfer and complete real
+recovery remain separate. This workstream has not called the server/account.
+
+### 2026-10-03 15:39:46 UTC A/B approval and same-host TAT preparation
+
+The parent forwarded literal owner approval
+`Sentinel_647e19172f348191a2983f386a0767ff` for the limited fixed-operation
+channel/helper (A) and existing-backup same-host isolated trial (B). D does not
+interpret C. The [reviewed proposal and first fixed resource candidate](rehearsal/same-host-recovery-tat-proposal-20261003/README.md)
+preserve the report command and 15 GiB floor, constrain the existing exact target,
+and describe owner bootstrap/access, agent/override restrictions and remaining
+restore guards. No new grant, command, helper installation or host invocation
+has occurred in this workstream. Approval does not prove these controls exist.
+
+The candidate embeds a standalone Python3.10 local backup/resource helper into
+one parameter-disabled command. It reads bounded meminfo/root statvfs and only
+the exact dated daily file, two installed backup/upload scripts and root/ubuntu
+crontabs. It emits full SHA256/stable-file flags, a format enum and sanitized
+schedule/mention facts, with per-file visible failures and no payload/command/
+credential output or copy. It never admits or starts recovery; no full gate
+rerun. Exact size/hash and focused/native checks are bound in the proposal.
+Saved e7a82530/Python3.13.7 and the existing reporter remain unchanged.
+
+The 15 GiB / 65% / projected 12 GiB constants belong to production deployment; they are
+unchanged. The historic 12.91 GiB root sample fails deployment, but does not
+prohibit the read-only check or independently budgeted small diagnostic. Same-
+host recovery still needs a fresh complete archive/data/WAL/temp/Docker/production-
+reserve and memory/health budget, enforced limits and job non-overlap. Those
+measurements have not been accepted. The retained restore uses default Docker
+networking plus a loopback port, so it requires a tested no-network/no-port
+adapter before this trial. ID-scoped TAT Invoke permits user/cwd/timeout/COS override fields; no verified
+existing enforcement boundary or bootstrap capability is available here.
+One public pinned-image pull also failed on this workspace's Docker backing
+store capacity; no complete Supabase image, restore container or production
+payload was acquired. No retry, prune, platform change or data transfer followed.
+
+### Current integration handoff
+
+The parent reports that the exact local resource/backup preflight file was
+delivered to the owner for manual TAT command creation. No CommandId, API body
+or setting readback, associated permission or server execution has been
+reported. The embedded source and creation input remain the frozen preparation
+from `de35c420a206ea4d2c63c2046a25dd1cb9342a6c`; delivery does not qualify the
+saved command or admit recovery. Earlier runnable OneDrive-client preparation
+commits were not merged into this integration. The consumed owner result is
+archived as forwarded evidence, with pinned source links.
+
+See the [current pending acceptance record](CLOUD_CHAIN_PENDING_20261003.md)
+for the separate backup identity/coverage, resource, isolation, unsigned product,
+Windows and signing gates. These development changes keep policies and jobs
+disabled and authorize no command, permission, server or signing action.

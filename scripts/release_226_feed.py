@@ -61,7 +61,8 @@ def _load_feed(path: Path, *, label: str, preserve_rows: bool = False,
     return [dict(row) for row in rows] if preserve_rows else normalized
 
 
-def _validate_asset(value: object, *, label: str, package_id: str = "CostFlow") -> dict[str, Any]:
+def _validate_asset(value: object, *, label: str, package_id: str = "CostFlow",
+                    candidate_prerelease: bool = False) -> dict[str, Any]:
     if not isinstance(value, Mapping):
         raise FeedReadbackError(f"{label} must be an object", "FEED_ASSET_OBJECT_REQUIRED")
     row = dict(value)
@@ -73,7 +74,8 @@ def _validate_asset(value: object, *, label: str, package_id: str = "CostFlow") 
     size = row.get("Size")
     for condition, code in (
         (row.get("PackageId") == package_id, "FEED_PACKAGE_ID_REJECTED"),
-        (_SEMVER.fullmatch(version) is not None, "FEED_VERSION_REJECTED"),
+        (_SEMVER.fullmatch(version) is not None or (candidate_prerelease is True
+          and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*", version) is not None), "FEED_VERSION_REJECTED"),
         (package_type in {"Full", "Delta"}, "FEED_TYPE_REJECTED"),
         (_SAFE_NAME.fullmatch(name) is not None and Path(name).name == name, "FEED_NAME_REJECTED"),
         (_HEX40.fullmatch(sha1) is not None, "FEED_SHA1_FORMAT_REJECTED"),
