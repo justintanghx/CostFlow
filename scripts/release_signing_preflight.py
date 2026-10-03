@@ -11,8 +11,10 @@ import argparse
 import base64
 import hashlib
 import json
+import mmap
 import re
 import stat
+import struct
 import zipfile
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -71,20 +73,20 @@ def _ordinary(path: Path, *, public_ca_bundle: bool = False) -> None:
         import ssl
 
         _require(path.name == "cacert.pem" and 0 < path.stat().st_size <= MAX_JSON,
-                 "Bounded public CA bundle required")
+                 "Bounded public CA bundle required", "PUBLIC_CA_BYTES_CAP")
         raw = path.read_text(encoding="ascii")
         blocks = re.findall(r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----", raw)
         remainder = raw
         for block in blocks:
             remainder = remainder.replace(block, "", 1)
         _require(bool(blocks) and all(not line.strip() or line.startswith("#")
-                 for line in remainder.splitlines()), "Only public certificate data allowed")
+                 for line in remainder.splitlines()), "Only public certificate data allowed", "PUBLIC_CA_CONTENT_REJECTED")
         try:
             # Explicit public data only: new process-local context, no default
             # store loading, OS trust change, network, key or credential access.
             ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=raw)
         except ssl.SSLError:
-            raise PreparationError("Public certificate bundle decode failed") from None
+            raise PreparationError("Public certificate bundle decode failed", "PUBLIC_CA_DECODE_REJECTED") from None
     else:
         _require(path.suffix.lower() not in PRIVATE_SUFFIXES, "Private material input refused",
                  "PRIVATE_MATERIAL_REFUSED")
@@ -160,30 +162,31 @@ def check_policy(policy: dict) -> None:
 
 
 def _declared_inventory(rows: object, *, generated: bool = False) -> dict[str, dict]:
-    _require(isinstance(rows, list) and 0 < len(rows) <= MAX_FILES, "Bounded inventory required")
+    _require(isinstance(rows, list) and 0 < len(rows) <= MAX_FILES, "Bounded inventory required", "INVENTORY_COUNT_REJECTED")
     declared = {}
     folded = set()
     total = 0
     for row in rows:
         _require(isinstance(row, dict) and set(row) == {"path", "bytes", "sha256"},
-                 "Inventory descriptor differs")
+                 "Inventory descriptor differs", "INVENTORY_DESCRIPTOR_REJECTED")
         name = row["path"]
         _require(isinstance(name, str) and len(name) <= 240
                  and re.fullmatch(r"[A-Za-z0-9_./ \[\]-]+" if generated else r"[A-Za-z0-9_./ -]+", name) is not None
                  and all(part not in {"", ".", ".."} for part in name.split("/"))
                  and not PurePosixPath(name).is_absolute()
                  and all(not part.endswith((".", " ")) for part in name.split("/")),
-                 "Unsafe inventory path")
+                 "Unsafe inventory path", "INVENTORY_PATH_REJECTED")
         _require(all(part.split(".")[0].upper() not in {
             "CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
             *(f"LPT{i}" for i in range(1, 10))} for part in name.split("/")),
-            "Windows device path refused")
-        _require(name.casefold() not in folded, "Case-insensitive inventory overlap")
+            "Windows device path refused", "INVENTORY_DEVICE_PATH_REJECTED")
+        _require(name.casefold() not in folded, "Case-insensitive inventory overlap", "INVENTORY_PATH_COLLISION")
         folded.add(name.casefold())
-        _require(type(row["bytes"]) is int and row["bytes"] > 0 and _hex(row["sha256"]),
-                 "Inventory size/hash invalid")
+        _require(type(row["bytes"]) is int and row["bytes"] > 0,
+                 "Inventory size/hash invalid", "INVENTORY_SIZE_REJECTED")
+        _require(_hex(row["sha256"]), "Inventory size/hash invalid", "INVENTORY_HASH_REJECTED")
         total += row["bytes"]
-        _require(total <= MAX_BYTES, "Artifact byte limit exceeded")
+        _require(total <= MAX_BYTES, "Artifact byte limit exceeded", "INVENTORY_BYTES_CAP")
         declared[name] = row
     return declared
 
@@ -191,22 +194,24 @@ def _declared_inventory(rows: object, *, generated: bool = False) -> dict[str, d
 def _inventory(rows: object, root: Path) -> dict[str, dict]:
     declared = _declared_inventory(rows)
     _require(not any(item.is_symlink() or item.is_junction() for item in (root, *root.parents))
-             and root.is_dir(), "Ordinary artifact directory required")
+             and root.is_dir(), "Ordinary artifact directory required", "INVENTORY_ROOT_REJECTED")
     actual = set()
     # rglob does not follow directory symlinks; each encountered link is refused.
     for path in root.rglob("*"):
-        _require(not path.is_symlink() and not path.is_junction(), "Link artifact refused")
+        _require(not path.is_symlink() and not path.is_junction(), "Link artifact refused", "INVENTORY_LINK_REJECTED")
         if path.is_dir():
             continue
         name = path.relative_to(root).as_posix()
         _ordinary(path, public_ca_bundle=name == "_internal/certifi/cacert.pem")
-        _require(name in declared, "Unapproved artifact present")
+        _require(name in declared, "Unapproved artifact present", "INVENTORY_FILE_UNAPPROVED")
         row = declared[name]
-        _require(path.stat().st_size == row["bytes"] and _sha256(path) == row["sha256"],
-                 "Artifact bytes differ from approved inventory")
+        _require(path.stat().st_size == row["bytes"],
+                 "Artifact bytes differ from approved inventory", "INVENTORY_FILE_LENGTH_DIFFER")
+        _require(_sha256(path) == row["sha256"],
+                 "Artifact bytes differ from approved inventory", "INVENTORY_FILE_HASH_DIFFER")
         actual.add(name)
-        _require(len(actual) <= MAX_FILES, "Artifact file limit exceeded")
-    _require(actual == set(declared), "Approved artifact missing")
+        _require(len(actual) <= MAX_FILES, "Artifact file limit exceeded", "INVENTORY_COUNT_CAP")
+    _require(actual == set(declared), "Approved artifact missing", "INVENTORY_FILE_MISSING")
     return declared
 
 
@@ -324,14 +329,14 @@ def prepare_input(policy: dict, build: dict, root: Path, archive: Path,
 def inventory_rows(root: Path) -> list[dict]:
     rows = []
     for path in sorted(root.rglob("*")):
-        _require(not path.is_symlink() and not path.is_junction(), "Link artifact refused")
+        _require(not path.is_symlink() and not path.is_junction(), "Link artifact refused", "INVENTORY_LINK_REJECTED")
         if path.is_dir():
             continue
         name = path.relative_to(root).as_posix()
         _ordinary(path, public_ca_bundle=name == "_internal/certifi/cacert.pem")
         rows.append({"path": name, "bytes": path.stat().st_size,
                      "sha256": _sha256(path)})
-        _require(len(rows) <= MAX_FILES, "Artifact file limit exceeded")
+        _require(len(rows) <= MAX_FILES, "Artifact file limit exceeded", "INVENTORY_COUNT_CAP")
     _inventory(rows, root)
     return rows
 
@@ -392,7 +397,7 @@ def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
     _require(set(approval) == {"schema", "enabled", "repository", "implementation", "source",
                               "policy_sha256", "unsigned_manifest_sha256", "build", "custody",
                               "signing", "qualification", "promotion_allowed"}
-             and approval["schema"] == "costflow.prepared_signing_approval.v2"
+             and approval["schema"] == "costflow.prepared_signing_approval.v3"
              and approval["enabled"] is True and approval["repository"] == SIGNING_REPOSITORY
              and approval["source"] == policy["source"] and approval["promotion_allowed"] is False,
              "Exact enabled owner execution approval required")
@@ -412,14 +417,26 @@ def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
     build = approval["build"]
     verify_build_provenance(manifest, build, run, artifact)
     custody = approval["custody"]
+    review = custody["access_review"]
+    expected_review = {
+        "owner_only": True, "codex_app_excluded": True,
+        "other_writer_app_token_access_reviewed": True,
+        "source_read_token_repository": REPOSITORY,
+        "source_read_token_permissions": {"contents": "read", "actions": "read"},
+    }
+    _require(isinstance(review, dict) and set(review) == set(expected_review) | {"credential_custody"}
+             and _same({key: review[key] for key in expected_review}, expected_review),
+             "Reviewed repository/client access required", "CUSTODY_ACCESS_REVIEW_REJECTED")
+    clients = review["credential_custody"]
+    _require(isinstance(clients, dict) and set(clients) == {"mode", "other_writers_absent", "owner_attestation_sha256"}
+             and _hex(clients["owner_attestation_sha256"]),
+             "Separate owner credential-custody attestation required", "CUSTODY_CLIENT_ATTESTATION_REQUIRED")
+    _require((clients["mode"] == "owner-trusted-clients" and clients["other_writers_absent"] is False)
+             or (clients["mode"] == "exclusive-owner-credentials" and clients["other_writers_absent"] is True),
+             "Reviewed grants do not establish absent writers", "CUSTODY_WRITER_ABSENCE_CONTRADICTED")
     _require(set(custody) == {"approved", "destination", "pfx_sha256", "pfx_bytes", "access_review"}
              and custody["approved"] is True
              and custody["destination"] == f"{SIGNING_REPOSITORY} repository Actions secrets"
-             and _same(custody["access_review"], {
-                 "owner_only": True, "codex_app_excluded": True,
-                 "other_writer_app_token_access_reviewed": True,
-                 "source_read_token_repository": REPOSITORY,
-                 "source_read_token_permissions": {"contents": "read", "actions": "read"}})
              and _hex(custody["pfx_sha256"]) and type(custody["pfx_bytes"]) is int
              and 0 < custody["pfx_bytes"] <= 36864, "Separate bounded custody approval required")
     signing = approval["signing"]
@@ -655,7 +672,8 @@ def verify_prepared_handoff(handoff: Path, handoff_sha256: str, root: Path) -> t
 
 
 def verify_packaged_tree(receipt: dict, package: Path, layout: str,
-                         additions: list[dict] | None = None) -> dict:
+                         additions: list[dict] | None = None, *, main_exe: str = "CostFlow.exe",
+                         diagnostics: dict | None = None) -> dict:
     """Read every packaged byte against the signed tree, never just the EXE.
 
     Generated package metadata must be separately inventoried. This does not
@@ -667,43 +685,102 @@ def verify_packaged_tree(receipt: dict, package: Path, layout: str,
         import sys
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from costflow.services.package_content import package_content_digest
-    _require(layout in {"update", "portable", "full_nupkg"}, "Explicit package layout required")
+    _require(layout in {"update", "portable", "velopack_portable", "full_nupkg"}, "Explicit package layout required", "PACKAGED_LAYOUT_REJECTED")
     _ordinary(package)
-    _require(0 < package.stat().st_size <= MAX_BYTES, "Package byte limit exceeded")
+    _require(0 < package.stat().st_size <= MAX_BYTES, "Package byte limit exceeded", "PACKAGED_BYTES_CAP")
     before = _sha256(package)
     # Retained shared validation rejects ZIP aliases, links, encryption, Windows
     # device names, collisions and excessive unpacked sizes before member reads.
     content = package_content_digest(package)
-    prefix = {"update": "", "portable": "current/", "full_nupkg": "lib/app/"}[layout]
-    expected = {prefix + name: row for name, row in _declared_inventory(receipt["files"]).items()}
+    prefix = {"update": "", "portable": "current/", "velopack_portable": "current/", "full_nupkg": "lib/app/"}[layout]
+    _require(isinstance(receipt, dict) and "files" in receipt,
+             "Packaged receipt files required", "PACKAGED_RECEIPT_REJECTED")
+    declared = _declared_inventory(receipt["files"])
+    expected = {prefix + name: row for name, row in declared.items()}
+    if layout == "velopack_portable":
+        _require(isinstance(main_exe, str) and re.fullmatch(r"[A-Za-z0-9_-]+\.exe", main_exe) is not None,
+                 "Explicit Velopack main executable required", "PACKAGED_MAIN_EXE_REJECTED")
+        stub = PurePosixPath(main_exe).stem + "_ExecutionStub.exe"
+        _require({main_exe, stub, "Squirrel.exe", "sq.version"} <= set(declared),
+                 "Approved Velopack generated payload required", "PACKAGED_GENERATED_PAYLOAD_MISSING")
+        expected.pop(prefix + "Squirrel.exe")
+        expected.pop(prefix + stub)
+        expected["Update.exe"] = declared["Squirrel.exe"]
+        expected[main_exe] = declared[stub]
     extra = _declared_inventory(additions, generated=True) if additions else {}
     _require(all(PurePosixPath(name).suffix.lower() not in PRIVATE_SUFFIXES | {".exe", ".dll"}
-                 for name in extra), "Private material or executable additions refused")
+                 for name in extra), "Private material or executable additions refused", "PACKAGED_ADDITION_PRIVATE_OR_EXECUTABLE")
     _require(not any(name.casefold() in {key.casefold() for key in expected}
-             for name in extra), "Generated metadata overlaps the signed payload")
+             for name in extra), "Generated metadata overlaps the signed payload", "PACKAGED_ADDITION_OVERLAP")
     if layout == "full_nupkg":
         _require(all(not name.casefold().startswith(prefix) and (
             name == "[Content_Types].xml" or name == "_rels/.rels"
             or ("/" not in name and name.endswith(".nuspec"))
             or (name.startswith("package/services/metadata/core-properties/")
                 and name.endswith(".psmdcp")))
-            for name in extra), "Only separately inventoried NuGet metadata allowed")
+            for name in extra), "Only separately inventoried NuGet metadata allowed", "PACKAGED_METADATA_PATH_REJECTED")
     expected.update(extra)
-    if layout == "portable":
-        _require(".portable" not in extra, "Portable marker must be empty")
+    if layout in {"portable", "velopack_portable"}:
+        _require(".portable" not in extra, "Portable marker must be empty", "PACKAGED_PORTABLE_MARKER_REJECTED")
         expected[".portable"] = {"bytes": 0, "sha256": hashlib.sha256(b"").hexdigest()}
     with zipfile.ZipFile(package) as archive:
         files = [info for info in archive.infolist() if not info.is_dir()]
-        _require({info.filename for info in files} == set(expected), "Packaged tree path coverage differs")
-        for info in files:
+        _require({info.filename for info in files} == set(expected), "Packaged tree path coverage differs", "PACKAGED_TREE_PATH_COVERAGE")
+        for index, info in enumerate(files):
             row = expected[info.filename]
-            _require(info.file_size == row["bytes"], "Packaged member length differs")
+            if diagnostics is not None:
+                diagnostics["member_index"] = index
+                diagnostics["member_expected_bytes"] = row["bytes"]
+                diagnostics["member_actual_bytes"] = info.file_size
+            _require(info.file_size == row["bytes"], "Packaged member length differs", "PACKAGED_MEMBER_LENGTH")
             with archive.open(info) as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            _require(digest == row["sha256"], "Packaged member bytes differ")
-    _require(_sha256(package) == before, "Package changed during readback")
+            if diagnostics is not None:
+                diagnostics["member_expected_sha256"] = row["sha256"]
+                diagnostics["member_actual_sha256"] = digest
+            _require(digest == row["sha256"], "Packaged member bytes differ", "PACKAGED_MEMBER_BYTES")
+    _require(_sha256(package) == before, "Package changed during readback", "PACKAGE_CHANGED_DURING_READBACK")
     return {"packaged_tree_matches": True, "layout": layout, "sha256": before,
             "content_digest": content, "receipt_authenticated": False, **_disabled()}
+
+
+VELOPACK_BUNDLE_MARKER = bytes.fromhex(
+    "94f0b17b6893e02937eb34ef53aae7d42b54f5707ef5d6f57854983e5e94ed7d")
+
+
+def verify_velopack_setup_bound(setup: Path, package: Path) -> dict:
+    """Read the locked v1.2.0 bundle header and exact embedded nupkg bytes.
+
+    Source: Velopack f2edcbca, Packaging.Windows/SetupBundle.cs and bins/setup.rs.
+    No extraction or executable launch; appended Authenticode data is permitted,
+    but this neither verifies native trust nor proves installation behavior.
+    """
+    _ordinary(setup)
+    _ordinary(package)
+    _require(0 < setup.stat().st_size <= MAX_BYTES and 0 < package.stat().st_size <= MAX_BYTES
+             and setup.resolve() != package.resolve(), "Separate bounded Setup/package required", "VELOPACK_SETUP_INPUT_REJECTED")
+    setup_sha, package_sha = _sha256(setup), _sha256(package)
+    with setup.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+        position = mapped.find(VELOPACK_BUNDLE_MARKER)
+        _require(position >= 16 and mapped.find(VELOPACK_BUNDLE_MARKER, position + 1) == -1,
+                 "Unique Velopack bundle header required", "VELOPACK_SETUP_HEADER_REJECTED")
+        offset, length = struct.unpack_from("<qq", mapped, position - 16)
+        _require(mapped[:2] == b"MZ", "Velopack embedded package range differs", "VELOPACK_SETUP_PE_HEADER_REJECTED")
+        _require(position + len(VELOPACK_BUNDLE_MARKER) <= offset,
+                 "Velopack embedded package range differs", "VELOPACK_SETUP_OFFSET_REJECTED")
+        _require(length == package.stat().st_size,
+                 "Velopack embedded package range differs", "VELOPACK_SETUP_LENGTH_REJECTED")
+        _require(offset + length <= len(mapped),
+                 "Velopack embedded package range differs", "VELOPACK_SETUP_BOUNDS_REJECTED")
+        digest = hashlib.sha256()
+        for start in range(offset, offset + length, 1024 * 1024):
+            digest.update(mapped[start:min(start + 1024 * 1024, offset + length)])
+        _require(digest.hexdigest() == package_sha, "Velopack embedded nupkg bytes differ", "VELOPACK_SETUP_BYTES_DIFFER")
+    _require(_sha256(setup) == setup_sha, "Setup/package changed during readback", "VELOPACK_SETUP_HASH_CHANGED")
+    _require(_sha256(package) == package_sha, "Setup/package changed during readback", "VELOPACK_SETUP_PACKAGE_HASH_CHANGED")
+    return {"setup_sha256": setup_sha, "package_sha256": package_sha,
+            "embedded_offset": offset, "embedded_bytes": length, "embedded_package_matches": True,
+            "installer_executed": False, "signature_verified": False, **_disabled()}
 
 
 def _bound_public_file(value: object) -> Path:
@@ -711,11 +788,11 @@ def _bound_public_file(value: object) -> Path:
     _require(isinstance(value, dict) and {"path", "bytes", "sha256"} <= set(value)
              and isinstance(value["path"], str) and Path(value["path"]).is_absolute()
              and type(value["bytes"]) is int and 0 < value["bytes"] <= MAX_BYTES
-             and _hex(value["sha256"]), "Strict public file binding required")
+             and _hex(value["sha256"]), "Strict public file binding required", "PUBLIC_FILE_DESCRIPTOR_REJECTED")
     path = Path(value["path"])
     _ordinary(path)
-    _require(path.stat().st_size == value["bytes"] and _sha256(path) == value["sha256"],
-             "Bound public file changed")
+    _require(path.stat().st_size == value["bytes"], "Bound public file changed", "PUBLIC_FILE_LENGTH_DIFFER")
+    _require(_sha256(path) == value["sha256"], "Bound public file changed", "PUBLIC_FILE_HASH_DIFFER")
     return path
 
 
@@ -771,7 +848,9 @@ def verify_assembled_release(handoff: Path, handoff_sha256: str, root: Path,
              and reconstructed.resolve() != updater.resolve(),
              "Separate bounded reconstructed output required")
     full = verify_packaged_tree(receipt, Path(by_label["full_nupkg"]["path"]), "full_nupkg", additions)
-    portable = verify_packaged_tree(receipt, Path(by_label["portable"]["path"]), "portable")
+    portable_layout = ("velopack_portable" if {"Squirrel.exe", "CostFlow_ExecutionStub.exe", "sq.version"}
+                       <= set(_declared_inventory(receipt["files"])) else "portable")
+    portable = verify_packaged_tree(receipt, Path(by_label["portable"]["path"]), portable_layout)
     with zipfile.ZipFile(Path(by_label["full_nupkg"]["path"])) as archive:
         baked = archive.read("lib/app/_internal/_baked_version.txt").decode().strip()
         nuspecs = [row for row in archive.infolist()
@@ -982,7 +1061,7 @@ def _rejection_code(error: Exception) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, exit_on_error=False)
-    parser.add_argument("mode", choices=("input", "intake", "package", "assembly", "assembly-plan", "readback", "approval", "prepare", "cms", "publication",
+    parser.add_argument("mode", choices=("input", "intake", "package", "setup-bundle", "assembly", "assembly-plan", "readback", "approval", "prepare", "cms", "publication",
                                         "native-rehearsal", "native-preflight"))
     parser.add_argument("--policy", type=Path)
     parser.add_argument("--policy-sha256")
@@ -1004,7 +1083,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--result", type=Path)
     parser.add_argument("--build-selection", type=Path)
     parser.add_argument("--package", type=Path)
-    parser.add_argument("--layout", choices=("update", "portable", "full_nupkg"))
+    parser.add_argument("--layout", choices=("update", "portable", "velopack_portable", "full_nupkg"))
     parser.add_argument("--additions", type=Path)
     parser.add_argument("--additions-sha256")
     parser.add_argument("--updater", type=Path)
@@ -1055,6 +1134,10 @@ def main(argv: list[str] | None = None) -> int:
                 from cloud_windows_signature import _cms_payload
             _ordinary(args.artifact_root)
             print(base64.b64encode(_cms_payload(args.artifact_root)).decode("ascii"))
+            return 0
+        if args.mode == "setup-bundle":
+            _require(isinstance(args.package, Path), "Explicit frozen full package required")
+            print(json.dumps(verify_velopack_setup_bound(args.artifact_root, args.package), sort_keys=True))
             return 0
         if args.mode in {"assembly", "assembly-plan"}:
             _require(all(isinstance(value, Path) for value in (

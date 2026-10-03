@@ -1,5 +1,5 @@
 {
-  "schema": "costflow.prepared_signing_approval.v2",
+  "schema": "costflow.prepared_signing_approval.v3",
   "enabled": false,
   "repository": "justintanghx/CostFlow-Signing",
   "implementation": {"commit": "", "tree": ""},
@@ -17,6 +17,10 @@
     "access_review": {
       "owner_only": false, "codex_app_excluded": false,
       "other_writer_app_token_access_reviewed": false,
+      "credential_custody": {
+        "mode": "", "other_writers_absent": false,
+        "owner_attestation_sha256": ""
+      },
       "source_read_token_repository": "justintanghx/CostFlow",
       "source_read_token_permissions": {"contents": "read", "actions": "read"}
     }

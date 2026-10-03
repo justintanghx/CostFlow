@@ -12,3 +12,12 @@
 /scripts/Invoke-PreparedSigning.ps1 text eol=lf
 /scripts/release_signing_preflight.py text eol=lf
 /tests/prepared_signing_ownership.ps1 text eol=lf
+# Synthetic Velopack approval pins compare these public bytes on Windows too.
+/scripts/cloud_velopack_fixture_approval.json text eol=lf
+/scripts/cloud_velopack_tool_lock.json text eol=lf
+/scripts/cloud_velopack_fixture.py text eol=lf
+/scripts/cloud_dev.py text eol=lf
+/scripts/cloud_release_assets.py text eol=lf
+/scripts/release_226_feed.py text eol=lf
+/costflow/services/package_content.py text eol=lf
+/scripts/fixtures/VelopackPackagingFixture.cs text eol=lf

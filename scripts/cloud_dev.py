@@ -52,6 +52,14 @@ QUALIFICATION = {
 QUALIFICATION_PG = {"finance-windows": 170011, "finance-pg": 150008}
 
 
+class SourceBindingError(RuntimeError):
+    """Identify a fixed source-binding predicate without paths or Git output."""
+
+    def __init__(self, message: str, code: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 def check_qualification_platform(command: str) -> None:
     if os.environ.get("PYTEST_ADDOPTS", "").strip():
         raise RuntimeError("Remove PYTEST_ADDOPTS for fixed financial qualification")
@@ -161,17 +169,17 @@ def check_source(commit: str, tree: str, attempt: str = "1") -> dict:
     """Bind an unsigned experiment to immutable, clean source before setup/build."""
     if any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{40}", value) is None
            for value in (commit, tree)):
-        raise RuntimeError("Unsigned source requires lowercase full commit and tree SHA")
+        raise SourceBindingError("Unsigned source requires lowercase full commit and tree SHA", "SOURCE_PIN_FORMAT_REJECTED")
     if attempt != "1":
-        raise RuntimeError("Unsigned experiment permits attempt 1 only")
+        raise SourceBindingError("Unsigned experiment permits attempt 1 only", "SOURCE_ATTEMPT_REJECTED")
     actual = {
         "commit": git_preflight(ROOT, "rev-parse", "HEAD", phase="source.commit").strip(),
         "tree": git_preflight(ROOT, "rev-parse", "HEAD^{tree}", phase="source.tree").strip(),
     }
     if actual != {"commit": commit, "tree": tree}:
-        raise RuntimeError("Unsigned source commit/tree mismatch")
+        raise SourceBindingError("Unsigned source commit/tree mismatch", "SOURCE_COMMIT_TREE_DIFFER")
     if git_preflight(ROOT, "status", "--porcelain", "--untracked-files=all", phase="source.clean"):
-        raise RuntimeError("Unsigned source requires a clean checkout")
+        raise SourceBindingError("Unsigned source requires a clean checkout", "SOURCE_DIRTY_REJECTED")
     return {**actual, "run_attempt": 1, "clean": True, "release_qualified": False}
 
 

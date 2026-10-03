@@ -5,6 +5,13 @@
 **Preparation is complete on an isolated task branch; real signing is blocked.**
 This section supersedes the older primary-repository secret submission proposal
 and pre-native-qualification status below. Do not run those older owner snippets.
+The latest [synthetic Velopack fixture preparation](CLOUD_VELOPACK_FIXTURE_HANDOFF.md)
+is disabled. Separately approved [run 37128292232](https://github.com/justintanghx/CostFlow/actions/runs/37128292232)
+passed two unsigned packs, all-member full/portable/embedded-Setup readback and
+the official native delta patch, with final hash rereads. **Synthetic mechanics**
+are qualified only at source `76a89550be4761b9cb5c75f0d3582420544f3b30`, tree
+`52ef89d4d15444a0c0997b7f9a182b9fa12740a8`; this adds no real-key, trust or
+product-release authority. No retry or additional native run is authorized.
 The task started at `7f5708ba9e7c5372083f36593ae9f047f0272492` and incorporated
 the integration owner's `d0ccad1afcb6fc6b5b0ef6c72a499d7f2fc4fe32`, tree
 `4ad3622179e61d775ba9bac4aa0cf6491643fe0e`, only into its own branch.
@@ -39,32 +46,48 @@ design a workflow or send a password/key in chat. Read-only checks and ordinary
 preparation coding/push need no extra approval. There are two future action
 packets in this signing workstream; promotion remains a later release decision.
 
-1. **Secure setup packet, after the owner chooses the trust target.** Approve
-   owner-created private `justintanghx/CostFlow-Signing`, with no collaborators,
-   and its verified exclusion from Codex and every other applicable writer/app/
-   token path. In GitHub Settings → Applications → Installed GitHub Apps →
-   Codex → Configure, choose “Only select repositories”, preserve the intended
-   existing source selections, and exclude `CostFlow-Signing`; review authorized
-   apps/tokens as well. The current “All repositories” report fails isolation.
-   The owner creates the repository through GitHub UI, never through Codex; an
-   app-created repository may automatically become accessible to that app.
-   No such change is made here. Account owners, GitHub and trusted workflow
-   code retain access; this is not an HSM or proof of private-key non-exportability.
+1. **Bootstrap complete; source-read credential still needs approval.** The
+   owner-browser setup completed 2026-10-03 12:43 UTC at Signing commit
+   `6896550fc696b6c18fe79f9dafa8c51c4a973396`: private, owner-only, five exact
+   disabled bootstrap files, zero Actions runs, no secrets/tokens/collaborators.
+   Codex App was rechecked as selected-repositories **CostFlow only**, excluding
+   Signing; the earlier Codex All-repositories report is superseded. The parent's
+   13:38 UTC owner-browser audit found Supabase installation **135227551** with
+   **All repositories**, read code/metadata and read/write Actions/checks/PRs/
+   workflows. At that time, Signing remained reachable by another workflow writer.
+   Explicit owner approval at 13:54:15 UTC was followed by parent owner-browser
+   verification at **13:56 UTC**: Supabase now persists **Only select repositories**,
+   exactly **CostFlow**, excluding Signing. Both visible installed apps therefore
+   exclude Signing. This workstream made no app-setting change or destination
+   access. The parent's 14:01 UTC audit additionally found zero Signing
+   collaborators/deploy keys/repository-installed Apps; zero fine-grained PATs;
+   one expired, never-used classic repo PAT; and four ordinary OAuth clients
+   (GitHub CLI, Git Credential Manager, GitHub iOS, VS Code) with full private-repo/
+   workflow write grants. Their grants were inventoried; actual credential/device
+   custody remains unverified. No token values were read or normal clients revoked.
+   Approval v3 distinguishes reviewed access from absent writers and requires an
+   owner-selected public attestation for either explicitly retained trusted clients
+   or evidenced exclusive owner credentials. No attestation/authority is filled
+   here; normal clients need no blanket revocation. The derived local tree is not authoritative.
+   The team did not access the excluded destination through Codex or its App.
+   Account owners, GitHub and trusted workflow code retain access; this is not
+   an HSM or proof of private-key non-exportability.
    [GitHub App access rules](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps).
-   The same packet approves an expiring fine-grained source-read token restricted
+   A future, separate approval would cover an expiring fine-grained source-read token restricted
    to **CostFlow only**, `Contents: read` and `Actions: read`, entered by the owner
    into the signing repository as `COSTFLOW_BUILD_READ_TOKEN`. Metadata access is
    implicit; no write, workflow-management or administration permissions.
-   This additional read credential is required because the signing repository's
-   default token cannot read the private source repository.
+   Propose at most seven days, revoked after the approved batch if sooner. It is
+   needed only once the exact source artifact and complete reviewed workflow are
+   ready; the inert bootstrap needs no token. The signing repository's default
+   token cannot read the private source repository.
    [GITHUB_TOKEN repository scope](https://docs.github.com/en/actions/concepts/security/github_token).
-   The team supplies the immutable disabled workflow/approval files for the owner
-   to install and read back in the excluded repository. Source implementation
-   remains hash-pinned in CostFlow; the signing repository holds only its approved
-   registration/authorization and scoped secrets. No automatic cross-repo writer,
-   PR, fork or reusable caller is introduced.
+   Source implementation remains hash-pinned in CostFlow. The installed bootstrap
+   has no signing commands or secret references, empty token permissions, a
+   literal-false manual job and an unconditional refusal step. No automatic
+   cross-repo writer, PR, fork or reusable caller is introduced.
 
-   Keep the real key local until isolation, tool/image/trust readiness and $0
+   **Private handoff remains later and separately approved.** Keep the real key local until isolation, tool/image/trust readiness and $0
    capacity are verified. Only then does the owner perform the already-described
    one fresh leaf-only AES256-SHA256 UI export to
    `C:\CostFlowSigningCerts\code-signing-cloud-handoff-91BBE2E6.pfx`, refusing an
@@ -88,10 +111,10 @@ packets in this signing workstream; promotion remains a later release decision.
    and readback in this one reviewable packet, while retaining separate phases
    and keeping keys unavailable during candidate execution. Owner-only manual
    signing in the isolated repository occurs only after parent cost/scope review;
-   no CI activation is authorized now. GitHub Free/private supplies no paid
-   environment reviewers. Private workflow registration must exist on that
-   repository's default branch before dispatch; preparing it here registers
-   nothing. Unused free quota/storage is not assumed, and an approved trust
+   no signing CI activation is authorized now. GitHub Free/private supplies no
+   paid environment reviewers. Inert registration already exists; a complete
+   actual execution workflow requires separate review/upload before owner dispatch.
+   Unused free quota/storage is not assumed, and an approved trust
    target requiring paid capacity stops the $0 route.
 
 **Trust decision cannot be omitted.** The existing publisher is issued by
@@ -126,9 +149,10 @@ suppression. [Microsoft SmartScreen reputation behavior](https://learn.microsoft
   artifacts are rejected. The retained approval verifier uses the same provenance
   predicate. JSON/API readback consistency does not authenticate a fabricated
   receipt; independently acquired owner-selected hashes remain mandatory.
-- Approval schema v2 and the literally disabled prepared workflow now require
+- Approval schema v3 and the literally disabled prepared workflow now require
   **CostFlow-Signing** custody and explicit owner/app/token access attestations.
-  Primary CostFlow custody and old v1 records are rejected. Attestations are
+  It separates review from writer absence and requires explicit owner credential-
+  custody attestation; primary CostFlow custody and old v1/v2 records are rejected. Attestations are
   consistency checks, not a programmatic audit of GitHub access. The source-read
   token is used only for pinned implementation checkout and source API/artifact
   reads; the two real-key secret references remain confined to one signing step.
@@ -238,7 +262,18 @@ custody path, and prove FullSetup actually embeds the selected signed Setup/publ
 CA. Do not re-sign the application after its readback or allow generated executable
 members outside its approved inventory. Velopack's current CLI documents candidate
 checks and signing/exclusion options; it is not proof of the pinned historical
-0.0.1298 behavior. Review that exact tool on the approved runner before use.
+tool behavior. Repository CLI notes actually record 1.2.0; the earlier 0.0.1298
+fields were synthetic receipt fixtures. The separate
+[key-free native fixture packet](CLOUD_VELOPACK_FIXTURE_HANDOFF.md) now locks the
+official 1.2.0 archive/source and prepares two unsigned packs/one patch, still
+literal-disabled. The separately approved v3 run passed at frozen source
+`76a89550be4761b9cb5c75f0d3582420544f3b30`: explicit win-x64 metadata, two packs,
+every full/portable/Setup member and one actual delta patch with final rereads.
+Its pre-run diagnostics gate passed 1065 scoped offline tests, with 32 native skips.
+The consumed v3 ref is immutable evidence; no retry/additional CI run is authorized.
+Review exact source/receipt pins before transferring this limited qualification.
+Its shared Setup bundle reader is implemented;
+Inno FullSetup extraction and product signing/installation remain open.
 [Official vpk Windows CLI](https://docs.velopack.io/reference/cli/content/vpk-windows).
 The retained native patch contract is `Update.exe patch --old <BASELINE_FULL>
 --delta <TARGET_DELTA> --output <NEW_EXTERNAL_FULL>`; never replace it with a

@@ -45,6 +45,9 @@ def bundle(tmp_path):
     approval["custody"].update(approved=True, pfx_sha256="f" * 64, pfx_bytes=1024)
     approval["custody"]["access_review"].update(owner_only=True, codex_app_excluded=True,
                                                other_writer_app_token_access_reviewed=True)
+    approval["custody"]["access_review"]["credential_custody"] = {
+        "mode": "owner-trusted-clients", "other_writers_absent": False,
+        "owner_attestation_sha256": "4" * 64}
     approval["signing"].update(approved=True, native_rehearsal_sha256="1" * 64,
                                zero_spend_sha256="2" * 64, signtool_sha256="3" * 64)
     approval["qualification"]["source"] = copy.deepcopy(policy["source"])
@@ -661,6 +664,34 @@ def test_primary_repository_cannot_be_the_real_key_destination(bundle):
     bundle[2]["repository"] = gate.REPOSITORY
     bundle[4]["repository"] = gate.REPOSITORY
     bundle[2]["custody"]["destination"] = f"{gate.REPOSITORY} repository Actions secrets"
+    with pytest.raises(gate.PreparationError):
+        gate.verify_approval(*bundle)
+
+
+@pytest.mark.parametrize("mode,absent,attestation", [
+    ("", False, "4" * 64), ("owner-trusted-clients", True, "4" * 64),
+    ("exclusive-owner-credentials", False, "4" * 64),
+    ("exclusive-owner-credentials", 1, "4" * 64),
+    ("owner-trusted-clients", False, ""),
+])
+def test_reviewed_access_cannot_replace_owner_credential_custody_attestation(bundle, mode, absent, attestation):
+    bundle[2]["custody"]["access_review"]["credential_custody"] = {
+        "mode": mode, "other_writers_absent": absent, "owner_attestation_sha256": attestation}
+    with pytest.raises(gate.PreparationError):
+        gate.verify_approval(*bundle)
+
+
+@pytest.mark.parametrize("mode,absent", [("owner-trusted-clients", False), ("exclusive-owner-credentials", True)])
+def test_future_owner_custody_modes_preserve_explicit_writer_distinction(bundle, mode, absent):
+    clients = bundle[2]["custody"]["access_review"]["credential_custody"]
+    clients.update(mode=mode, other_writers_absent=absent)
+    result = gate.verify_approval(*bundle)
+    assert result["custody_access_authenticated"] is False
+    assert result["signing_allowed"] is False
+
+
+def test_prior_approval_schema_cannot_skip_credential_custody_attestation(bundle):
+    bundle[2]["schema"] = "costflow.prepared_signing_approval.v2"
     with pytest.raises(gate.PreparationError):
         gate.verify_approval(*bundle)
 

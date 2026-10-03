@@ -1,0 +1,39 @@
+{
+  "members": {
+    "tools/net8.0/any/vpk.dll": {
+      "bytes": 133632,
+      "sha256": "056ab002bc25b1e89a333e942a8921a2dd4295c352ee3c3c49f4bbc185d455d1"
+    },
+    "tools/net8.0/any/vpk.runtimeconfig.json": {
+      "bytes": 328,
+      "sha256": "97c9700542b659150b230c3578b29530fd76ab01ec66a92cd16945e0245713df"
+    },
+    "vendor/setup.exe": {
+      "bytes": 4461568,
+      "sha256": "715d20a329bf1315904219d5a20fc92f8a555a60308d2d478b258c4acc683b80"
+    },
+    "vendor/stub.exe": {
+      "bytes": 389632,
+      "sha256": "6737c74c3df7ab50e089112edd5fa8b67e37c31a55c54b469e6215840b343e31"
+    },
+    "vendor/update.exe": {
+      "bytes": 3866112,
+      "sha256": "6849325f8fb57ff5d13497c984b9de82e6b5d46ddfbc857145012d104886287f"
+    },
+    "vendor/zstd.exe": {
+      "bytes": 1545981,
+      "sha256": "31a011833a9524ca7a199b0e3779f865651d5660154367bf06ef4a6f2248d8b8"
+    }
+  },
+  "package": {
+    "bytes": 130524468,
+    "sha256": "c3a2d80cef556dcd0dbd27b3c0363c642d79842be6b6955de116d30bfe2f399f",
+    "url": "https://api.nuget.org/v3-flatcontainer/vpk/1.2.0/vpk.1.2.0.nupkg"
+  },
+  "publisher": "Velopack Ltd",
+  "runtime": "Microsoft.NETCore.App 8.0; preinstalled only; observed host/runtime recorded",
+  "schema": "costflow.velopack_fixture_tool_lock.v1",
+  "signing_tools_extracted": false,
+  "source_commit": "f2edcbcafb81da5b3c884aaea330e225ad91d8b6",
+  "version": "1.2.0"
+}
