@@ -90,6 +90,16 @@ qualifies the actual image, bounded decode, restored source oracle and killed
 controller cleanup with synthetic data. It has not run; these changes therefore
 remain unqualified for the actual vendor runtime or production archive.
 
+The single [native attempt](rehearsal/same-host-native-attempt-20261003/README.md)
+subsequently qualified the actual pinned vendor source startup, 37 synthetic
+rows and isolation, then stopped before bounded decode confirmation. Target
+restore and controller-loss qualification remain open. The
+[disabled diagnostic repair](rehearsal/same-host-native-diagnostics-repair-20261003/README.md)
+retains bounded synthetic stage/tool/exit/exception/errno and safe allowlisted
+stderr evidence, plus private precheck/helper summaries. Default production
+stderr suppression and all resource, identity and restore assertions remain.
+No second native run is authorized or executed by that preparation.
+
 The [decode budget](same_host_decode_budget.template.json) is independently
 admitted before decompression. It requires a fresh SHA-bound successful daily
 diagnostic, exact source basename/hash/bytes, measured existing `/usr/bin/zstd`

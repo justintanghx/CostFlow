@@ -1626,12 +1626,14 @@ def _diagnostic_file_identity(info):
             info.st_uid, info.st_gid, info.st_mode, info.st_nlink)
 
 
-def _diagnostic_run(command, *, private_dir, check_capacity, **kwargs):
+def _diagnostic_run(command, *, private_dir, check_capacity, synthetic_observer=None, **kwargs):
     """Bound both output streams and watch reserves while a Docker client runs.
 
     Files are newly created, private, unlinked TemporaryFiles. Child limits
     apply to the local Docker client; the separately checked container cgroup
-    caps PostgreSQL. A client timeout triggers owned-container cleanup.
+    caps PostgreSQL. A client timeout triggers owned-container cleanup. The
+    optional observer is used only by the pure synthetic native test and has
+    no effect on the normal private/production route's suppressed stderr.
     """
     import resource
 
@@ -1661,6 +1663,10 @@ def _diagnostic_run(command, *, private_dir, check_capacity, **kwargs):
             if process.poll() is None:
                 process.kill()
             process.wait(timeout=5)
+            if synthetic_observer is not None:
+                err.seek(0)
+                synthetic_observer(returncode=process.returncode, stderr=err.read(4096),
+                    stderr_bytes=os.fstat(err.fileno()).st_size, error=sys.exc_info()[1])
 
 
 def _diagnostic_record(path: Path, expected_hash: str | None = None) -> dict:
@@ -1897,7 +1903,7 @@ def _diagnostic_startup(*, runner, budget):
     return ["--signal=TERM", "--kill-after=5s", f"{budget['timeout_seconds']}s", *argv]
 
 
-def _bounded_decode(source_fd, output_fd, *, binary_fd, maximum_bytes, timeout, check_capacity):
+def _bounded_decode(source_fd, output_fd, *, binary_fd, maximum_bytes, timeout, check_capacity, synthetic_observer=None):
     """Stream one already bound source FD to a new private file with hard caps."""
     import resource
 
@@ -1912,15 +1918,37 @@ def _bounded_decode(source_fd, output_fd, *, binary_fd, maximum_bytes, timeout, 
     finish = time.monotonic() + timeout
     process = subprocess.Popen([f"/proc/self/fd/{binary_fd}", "--decompress", "--stdout", "--quiet",
                                 "--memory=128MiB"], stdin=source_fd, stdout=output_fd,
-                               stderr=subprocess.DEVNULL, pass_fds=(binary_fd,), preexec_fn=limits,
+                               stderr=subprocess.PIPE if synthetic_observer is not None else subprocess.DEVNULL,
+                               pass_fds=(binary_fd,), preexec_fn=limits,
                                env={"LANG": "C", "LC_ALL": "C"}, start_new_session=True)
+    prefix, stderr_bytes = bytearray(), 0
+    if process.stderr is not None:
+        os.set_blocking(process.stderr.fileno(), False)
+
+    def drain():
+        nonlocal stderr_bytes
+        if process.stderr is None:
+            return
+        while True:
+            try:
+                chunk = os.read(process.stderr.fileno(), 65536)
+            except BlockingIOError:
+                return
+            if not chunk:
+                return
+            stderr_bytes += len(chunk)
+            prefix.extend(chunk[:max(0, 4096 - len(prefix))])
+            if stderr_bytes >= 65536:
+                raise RestoreFailure("diagnostic_decode_stderr_limit")
     try:
         while process.poll() is None:
             check_capacity()
+            drain()
             if time.monotonic() >= finish:
                 raise RestoreFailure("diagnostic_decode_timeout")
             time.sleep(0.1)
         check_capacity()
+        drain()
         if process.returncode != 0:
             raise RestoreFailure("diagnostic_decode_failed_or_limit")
         os.fsync(output_fd)
@@ -1931,6 +1959,10 @@ def _bounded_decode(source_fd, output_fd, *, binary_fd, maximum_bytes, timeout, 
         if process.poll() is None:
             process.kill()
         process.wait(timeout=5)
+        if synthetic_observer is not None:
+            synthetic_observer(returncode=process.returncode, stderr=bytes(prefix),
+                stderr_bytes=stderr_bytes, error=sys.exc_info()[1])
+            process.stderr.close()
 
 
 def _decode_budget(budget, precheck, *, now):
@@ -1988,7 +2020,7 @@ def _decode_budget(budget, precheck, *, now):
             "maximum_decoded_bytes": budget["maximum_decoded_bytes"], "deployment_floors_used_as_restore_gate": False}
 
 
-def _decode_main(argv, *, stdout):
+def _decode_main(argv, *, stdout, synthetic_observer=None):
     from scripts import ops_backup_daily_diagnostics as daily
     from scripts.ops_same_host_restore_preflight import bounded_file
 
@@ -2006,24 +2038,32 @@ def _decode_main(argv, *, stdout):
     decoded_path = None
     output = args.json_out.absolute()
     success = False
+    stage = "input_validation"
     try:
         if (output.resolve().is_relative_to(ROOT) or output.parent.resolve() != output.parent
                 or output.parent.stat().st_uid != os.geteuid() or stat.S_IMODE(output.parent.stat().st_mode) != 0o700):
             raise RestoreFailure("diagnostic_private_new_output_required")
+        stage = "output_create"
         output_fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        stage = "budget_read"
         budget = _diagnostic_record(args.budget_json, args.expected_budget_sha256)
+        stage = "precheck_read"
         precheck = _diagnostic_record(args.precheck_json, budget.get("precheck_sha256"))
+        stage = "budget_admission"
         record["resource_admission"] = _decode_budget(budget, precheck, now=datetime.now(UTC))
         record["budget_sha256"] = args.expected_budget_sha256
         record["status"] = "planned"
         if args.apply:
             import fcntl
 
+            stage = "private_root_route"
             if (os.getuid() != 0 or os.geteuid() != 0 or output.parent != DIAGNOSTIC_STATE
                     or any(path.absolute().parent != DIAGNOSTIC_STATE for path in (args.budget_json, args.precheck_json))):
                 raise RestoreFailure("diagnostic_private_root_decode_route_required")
+            stage = "root_storage_binding"
             storage_binding = _diagnostic_storage_binding()
             record["root_storage_binding"] = storage_binding
+            stage = "lock_acquire"
             lock_fd = os.open(DIAGNOSTIC_STATE / "same-host-restore.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             lock_info = os.fstat(lock_fd)
             if (not stat.S_ISREG(lock_info.st_mode) or lock_info.st_uid != 0 or lock_info.st_mode & 0o077 or lock_info.st_nlink != 1):
@@ -2040,10 +2080,13 @@ def _decode_main(argv, *, stdout):
                 if time.monotonic() >= deadline or memory < memory_floor or disk < disk_floor or swap < budget["swap_free_floor_bytes"]:
                     raise RestoreFailure("diagnostic_decode_deadline_or_reserve_breached")
 
+            stage = "live_admission"
             capacity(initial=True)
+            stage = "decoder_path_hash"
             decoder, _, _ = bounded_file("/usr/bin/zstd", limit=16 * 1024**2)
             if decoder["sha256"] != budget["decoder_sha256"]:
                 raise RestoreFailure("diagnostic_decoder_identity_mismatch")
+            stage = "decoder_executable_bind"
             binary_fd = os.open("/usr/bin/zstd", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
             binary_before = os.fstat(binary_fd)
             if (not stat.S_ISREG(binary_before.st_mode) or binary_before.st_uid != 0 or binary_before.st_mode & 0o022
@@ -2061,6 +2104,7 @@ def _decode_main(argv, *, stdout):
                 if (binary_bytes != binary_before.st_size or binary_digest.hexdigest() != budget["decoder_sha256"]
                         or _diagnostic_file_identity(os.fstat(binary_fd)) != _diagnostic_file_identity(binary_before)):
                     raise RestoreFailure("diagnostic_decoder_identity_mismatch")
+            stage = "source_directory_bind"
             directory_fd, parents = daily.open_directory()
             directory_before = os.fstat(directory_fd)
             captured = datetime.fromisoformat(precheck["observed_at"].replace("Z", "+00:00"))
@@ -2071,9 +2115,11 @@ def _decode_main(argv, *, stdout):
                     for suffix in (".partial", ".tmp"))
                     or source_name == previous and snapshot[today]["status"] != "absent"):
                 raise RestoreFailure("diagnostic_decode_selection_changed")
+            stage = "source_leaf_predicates"
             source_info = daily.leaf_stat(directory_fd, source_name)
             if daily.leaf_predicates(source_info, datetime.now(UTC)) or source_info.st_size != budget["source_bytes"]:
                 raise RestoreFailure("diagnostic_decode_source_rejected")
+            stage = "source_file_bind"
             source_fd = os.open(source_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOATIME, dir_fd=directory_fd)
             if _diagnostic_file_identity(os.fstat(source_fd)) != _diagnostic_file_identity(source_info):
                 raise RestoreFailure("diagnostic_decode_source_changed_before_open")
@@ -2095,7 +2141,9 @@ def _decode_main(argv, *, stdout):
                     raise RestoreFailure("diagnostic_decode_source_changed")
                 daily.recheck_directory(parents, directory_before, snapshot)
 
+            stage = "source_hash_before"
             source_hash()
+            stage = "attempt_reserve"
             attempt_fd = os.open(DIAGNOSTIC_STATE / f"decode-attempt-{args.expected_budget_sha256}.json",
                                  os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             os.write(attempt_fd, b'{"state":"reserved_before_decode"}\n')
@@ -2106,10 +2154,14 @@ def _decode_main(argv, *, stdout):
             finally:
                 os.close(state_fd)
             decoded_path = DIAGNOSTIC_STATE / f"decoded-{args.expected_budget_sha256}.dump"
+            stage = "decoded_file_create"
             decoded_fd = os.open(decoded_path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            stage = "decode_process"
             _bounded_decode(source_fd, decoded_fd, binary_fd=binary_fd, maximum_bytes=budget["maximum_decoded_bytes"],
-                            timeout=budget["timeout_seconds"], check_capacity=capacity)
+                            timeout=budget["timeout_seconds"], check_capacity=capacity, synthetic_observer=synthetic_observer)
+            stage = "source_hash_after"
             source_hash()
+            stage = "decoded_readback"
             if (_diagnostic_file_identity(os.fstat(binary_fd)) != _diagnostic_file_identity(binary_before)
                     or _diagnostic_file_identity(os.stat("/usr/bin/zstd", follow_symlinks=False)) != _diagnostic_file_identity(binary_before)):
                 raise RestoreFailure("diagnostic_decoder_identity_changed")
@@ -2139,8 +2191,12 @@ def _decode_main(argv, *, stdout):
                           decoded_basename=decoded_path.name, decoder_sha256=budget["decoder_sha256"])
             success = True
     except (RestoreFailure, daily.Rejected, OSError, ValueError, TypeError, AttributeError, KeyError) as error:
+        record.update(failure_stage=stage, exception_type=type(error).__name__, errno=error.errno if isinstance(error, OSError) else None)
+        if isinstance(error, daily.Rejected):
+            record["source_failure"] = error.record
         record.update(status="blocked", error_code=error.error_code if isinstance(error, RestoreFailure) else "diagnostic_decode_local_operation_rejected")
-    except (KeyboardInterrupt, SystemExit):
+    except (KeyboardInterrupt, SystemExit) as error:
+        record.update(failure_stage=stage, exception_type=type(error).__name__, errno=None)
         record.update(status="blocked", error_code="diagnostic_decode_interrupted")
     finally:
         if decoded_fd is not None and not success:
@@ -2149,13 +2205,16 @@ def _decode_main(argv, *, stdout):
                     raise ValueError
                 decoded_path.unlink()
                 record["cleanup"] = "owned_partial_removed"
-            except (OSError, ValueError):
+            except (OSError, ValueError) as error:
+                record["cleanup_failure"] = {"stage": "decode_partial_remove", "exception_type": type(error).__name__,
+                                             "errno": error.errno if isinstance(error, OSError) else None}
                 record.update(status="blocked", cleanup="unverified_partial_retained")
         if attempt_fd is not None:
             try:
                 os.write(attempt_fd, (json.dumps({"state": "terminal", "status": record["status"], "cleanup": record["cleanup"]}) + "\n").encode("ascii"))
                 os.fsync(attempt_fd)
-            except OSError:
+            except OSError as error:
+                record["terminal_failure"] = {"stage": "decode_terminal_persist", "exception_type": type(error).__name__, "errno": error.errno}
                 record.update(status="blocked", error_code="diagnostic_decode_terminal_not_persisted")
         for fd in (attempt_fd, decoded_fd, source_fd, binary_fd, directory_fd, lock_fd):
             if fd is not None:
@@ -2193,6 +2252,7 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
     creation_attempted = False
     attempt_fd = None
     docker_config = None
+    stage = "input_validation"
     storage_binding = None
 
     def check_capacity():
@@ -2223,12 +2283,16 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                 or stat.S_IMODE(output.parent.stat().st_mode) != 0o700
                 or output.parent.stat().st_uid != os.geteuid()):
             raise RestoreFailure("diagnostic_private_new_output_required")
+        stage = "output_create"
         output_fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         if args.apply and (args.budget_json.absolute().parent != DIAGNOSTIC_STATE
                            or args.precheck_json.absolute().parent != DIAGNOSTIC_STATE):
             raise RestoreFailure("diagnostic_private_decisions_required")
+        stage = "budget_read"
         budget = _diagnostic_record(args.budget_json, args.expected_budget_sha256)
+        stage = "precheck_read"
         precheck = _diagnostic_record(args.precheck_json, budget.get("precheck_sha256"))
+        stage = "budget_admission"
         evidence["resource_admission"] = _diagnostic_budget(budget, precheck, now=datetime.now(UTC))
         deadline = time.monotonic() + budget["timeout_seconds"]
         evidence["budget_sha256"] = args.expected_budget_sha256
@@ -2241,10 +2305,12 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                     or not RUN_ID_RE.fullmatch(run_id) or output.parent != DIAGNOSTIC_STATE
                     or DIAGNOSTIC_STATE.resolve() != DIAGNOSTIC_STATE):
                 raise RestoreFailure("diagnostic_local_root_route_required")
+            stage = "root_storage_binding"
             storage_binding = _diagnostic_storage_binding(include_docker=True)
             evidence["root_storage_binding"] = storage_binding
             docker_config = tempfile.TemporaryDirectory(prefix="docker-config-", dir=DIAGNOSTIC_STATE)
             # The private directory and persistent lock inode must survive attempts.
+            stage = "lock_acquire"
             lock_fd = os.open(output.parent / "same-host-restore.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             info = os.fstat(lock_fd)
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1 or info.st_mode & 0o077:
@@ -2256,6 +2322,7 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
             dump_path = args.dump.absolute()
             if dump_path.resolve() != dump_path or dump_path.parent != DIAGNOSTIC_STATE:
                 raise RestoreFailure("diagnostic_private_decoded_path_required")
+            stage = "decoded_file_bind"
             dump_fd = os.open(dump_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             before = os.fstat(dump_fd)
             if (not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or before.st_mode & 0o077
@@ -2279,12 +2346,14 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                     or disk < evidence["resource_admission"]["root_required_bytes"]
                     or swap < budget["swap_free_floor_bytes"]):
                 raise RestoreFailure("diagnostic_live_headroom_insufficient")
+            stage = "owned_flight_exclusion"
             active = _run(guarded, ["docker", "ps", "-aq", "--filter", "label=costflow.restore.same_host=true"], timeout=10)
             if active.returncode != 0 or (active.stdout or "").strip():
                 raise RestoreFailure("diagnostic_owned_flight_present_or_unverified")
             root = _run(guarded, ["docker", "info", "--format", "{{.DockerRootDir}}"], timeout=10)
             if root.returncode != 0 or (root.stdout or "").strip() != budget["docker_root_dir"]:
                 raise RestoreFailure("diagnostic_docker_root_unverified")
+            stage = "cached_image_identity"
             image_id, _ = _image_provenance(runner=guarded, image=budget["image"], timeout=10)
             if image_id != budget["image_id"]:
                 raise RestoreFailure("diagnostic_image_id_mismatch")
@@ -2297,12 +2366,15 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                     raise ValueError
             except (ValueError, TypeError):
                 raise RestoreFailure("diagnostic_image_volume_unverified") from None
+            stage = "pinned_startup"
             startup = _diagnostic_startup(runner=guarded, budget=budget)
+            stage = "public_defaults"
             image_defaults = _diagnostic_image_defaults(budget["image"])
             password = (secret_factory or _default_secret)()
             if not password or any(c in password for c in "\n\r"):
                 raise RestoreFailure("generated_secret_invalid")
             name = f"{CONTAINER_PREFIX}{run_id}"
+            stage = "attempt_reserve"
             try:
                 attempt_fd = os.open(DIAGNOSTIC_STATE / f"attempt-{args.expected_budget_sha256}.json",
                                      os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -2321,6 +2393,7 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                 os.close(directory_fd)
             evidence["attempt_reserved"] = True
             creation_attempted = True
+            stage = "container_create"
             container_id = _create_container(
                 runner=guarded, dump_path=dump_path, dump_sha256=budget["decoded_dump_sha256"], image=budget["image"],
                 container_name=name, run_id=run_id, password=password, timeout=10,
@@ -2346,12 +2419,16 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
             evidence["intrinsic_container_expiry"] = {"timeout_seconds": budget["timeout_seconds"],
                 "term_then_kill_grace_seconds": 5, "startup_sha256": budget["image_startup_sha256"],
                 "controller_loss_stopped_metadata_cleanup_still_required": True}
+            stage = "server_ready"
             _wait_ready(runner=guarded, container_id=container_id, database=ADMIN_DATABASE, timeout=10, sleeper=sleeper or time.sleep, log_none=True)
+            stage = "restore_role"
             _verify_restore_role(runner=guarded, container_id=container_id, database=ADMIN_DATABASE, timeout=10)
+            stage = "restore_database"
             _create_restore_database(runner=guarded, container_id=container_id, database=DEFAULT_RESTORE_DATABASE, timeout=10)
             if any(_diagnostic_file_identity(info) != _diagnostic_file_identity(before) for info in
                    (os.stat(dump_path, follow_symlinks=False), os.fstat(dump_fd))):
                 raise RestoreFailure("diagnostic_decoded_file_changed")
+            stage = "pg_restore"
             restored = _restore_dump(runner=guarded, container_id=container_id, database=DEFAULT_RESTORE_DATABASE,
                                      no_owner=False, no_acl=False, schemas=[], timeout=budget["timeout_seconds"])
             if restored.returncode != 0:
@@ -2359,6 +2436,7 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
             if any(_diagnostic_file_identity(info) != _diagnostic_file_identity(before) for info in
                    (os.stat(dump_path, follow_symlinks=False), os.fstat(dump_fd))):
                 raise RestoreFailure("diagnostic_decoded_file_changed")
+            stage = "aggregate_readback"
             measured = _run(guarded, ["docker", "exec", container_id, "psql", "-U", RESTORE_ROLE,
                            "-d", DEFAULT_RESTORE_DATABASE, "-AtX", "--set=ON_ERROR_STOP=1", "--quiet", "--command", DIAGNOSTIC_SQL], timeout=30)
             try:
@@ -2372,8 +2450,10 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                 raise RestoreFailure("diagnostic_aggregate_readback_rejected") from None
             evidence.update(status="database_diagnostic_passed", aggregates=counts)
     except (RestoreFailure, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        evidence.update(failure_stage=stage, exception_type=type(exc).__name__, errno=exc.errno if isinstance(exc, OSError) else None)
         evidence.update(status="blocked", error_code=exc.error_code if isinstance(exc, RestoreFailure) else "diagnostic_local_operation_failed")
-    except (KeyboardInterrupt, SystemExit):
+    except (KeyboardInterrupt, SystemExit) as error:
+        evidence.update(failure_stage=stage, exception_type=type(error).__name__, errno=None)
         evidence.update(status="blocked", error_code="diagnostic_interrupted")
     finally:
         def cleanup_runner(command, **kwargs):
@@ -2392,19 +2472,25 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                         or parts[1:] != [f"/{name}", image_id, run_id, budget["decoded_dump_sha256"]]):
                     raise RestoreFailure("diagnostic_creation_readback_unverified")
                 container_id, identity_verified = parts[0], True
-            except RestoreFailure:
+            except RestoreFailure as error:
+                evidence["cleanup_failure"] = {"stage": "creation_readback", "exception_type": type(error).__name__,
+                                               "errno": None, "error_code": error.error_code}
                 evidence.update(status="blocked", error_code="diagnostic_cleanup_unverified")
         if container_id is not None:
             evidence["cleanup"] = "skipped_unverified_identity"
             if identity_verified:
                 try:
                     # Cleanup is allowed when admission expires or production reserve is breached.
+                    cleanup_stage = "owned_identity_recheck"
                     _verify_container_identity(runner=cleanup_runner,
                         container_id=container_id, container_name=name, image_id=image_id, run_id=run_id,
                         dump_sha256=budget["decoded_dump_sha256"], timeout=10)
+                    cleanup_stage = "owned_container_remove"
                     cleaned = _run(cleanup_runner, ["docker", "rm", "--force", container_id], timeout=10)
                     evidence["cleanup"] = "passed" if cleaned.returncode == 0 else "failed"
-                except (RestoreFailure, OSError, subprocess.TimeoutExpired):
+                except (RestoreFailure, OSError, subprocess.TimeoutExpired) as error:
+                    evidence["cleanup_failure"] = {"stage": cleanup_stage, "exception_type": type(error).__name__,
+                        "errno": error.errno if isinstance(error, OSError) else None}
                     evidence["cleanup"] = "failed"
             if evidence["cleanup"] != "passed":
                 evidence.update(status="blocked", error_code="diagnostic_cleanup_unverified")
@@ -2416,7 +2502,8 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                 os.write(attempt_fd, (json.dumps({"state": "terminal", "status": evidence["status"],
                                                 "cleanup": evidence["cleanup"]}, sort_keys=True) + "\n").encode("ascii"))
                 os.fsync(attempt_fd)
-            except OSError:
+            except OSError as error:
+                evidence["terminal_failure"] = {"stage": "attempt_terminal_persist", "exception_type": type(error).__name__, "errno": error.errno}
                 evidence.update(status="blocked", error_code="diagnostic_attempt_terminal_not_persisted")
             finally:
                 os.close(attempt_fd)
@@ -2448,24 +2535,29 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
     lock_fd = attempt_fd = output_fd = decoded_fd = None
     output = args.json_out.absolute()
     config = None
+    stage = "cleanup_input_validation"
     try:
         if (os.geteuid() != 0 or output.parent != DIAGNOSTIC_STATE or output.resolve().is_relative_to(ROOT)
                 or DIAGNOSTIC_STATE.resolve() != DIAGNOSTIC_STATE or args.budget_json.absolute().parent != DIAGNOSTIC_STATE
                 or DIAGNOSTIC_STATE.stat().st_uid != 0 or stat.S_IMODE(DIAGNOSTIC_STATE.stat().st_mode) != 0o700):
             raise RestoreFailure("diagnostic_cleanup_private_root_route_required")
+        stage = "cleanup_output_create"
         output_fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        stage = "cleanup_budget_read"
         budget = _diagnostic_record(args.budget_json, args.expected_budget_sha256)
         if (budget.get("schema") != "costflow.same_host_diagnostic_budget.v1"
                 or budget.get("instance_id") != "lhins-aj1j9uqu" or not IMAGE_ID_RE.fullmatch(str(budget.get("image_id")))
                 or not re.fullmatch("[0-9a-f]{64}", str(budget.get("decoded_dump_sha256")))
                 or type(budget.get("decoded_bytes")) is not int or not 0 < budget["decoded_bytes"] <= 4 * 1024**3):
             raise RestoreFailure("diagnostic_cleanup_budget_rejected")
+        stage = "cleanup_lock"
         lock_fd = os.open(DIAGNOSTIC_STATE / "same-host-restore.lock", os.O_RDWR | os.O_NOFOLLOW)
         info = os.fstat(lock_fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077 or info.st_nlink != 1:
             raise RestoreFailure("diagnostic_lock_rejected")
         fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         attempt_path = DIAGNOSTIC_STATE / f"attempt-{args.expected_budget_sha256}.json"
+        stage = "cleanup_attempt_bind"
         attempt_fd = os.open(attempt_path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
         before = os.fstat(attempt_fd)
         if (not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or before.st_mode & 0o077
@@ -2505,6 +2597,7 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
                     if runner is None else runner(arguments, **kwargs))
 
         name = CONTAINER_PREFIX + attempt["run_id"]
+        stage = "cleanup_container_identity"
         found = _run(bounded, ["docker", "inspect", "--format", IDENTITY_FORMAT, name], timeout=10)
         fields = (found.stdout or "").strip().split("|")
         if (found.returncode != 0 or len(fields) != 5 or not CONTAINER_ID_RE.fullmatch(fields[0])
@@ -2512,12 +2605,14 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
             raise RestoreFailure("diagnostic_cleanup_container_identity_unverified")
         _verify_container_identity(runner=bounded, container_id=fields[0], container_name=name,
             image_id=budget["image_id"], run_id=attempt["run_id"], dump_sha256=budget["decoded_dump_sha256"], timeout=10)
+        stage = "cleanup_owned_container_remove"
         removed = _run(bounded, ["docker", "rm", "--force", fields[0]], timeout=10)
         if removed.returncode != 0:
             raise RestoreFailure("diagnostic_cleanup_container_failed")
         evidence["container_cleanup"] = "verified_owned_container_removed"
         if args.remove_owned_decoded:
             decoded = DIAGNOSTIC_STATE / attempt["decoded_basename"]
+            stage = "cleanup_decoded_bind"
             decoded_fd = os.open(decoded, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             before = os.fstat(decoded_fd)
             if (not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or before.st_mode & 0o077
@@ -2536,6 +2631,7 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
                     or _diagnostic_file_identity(before) != _diagnostic_file_identity(os.fstat(decoded_fd))
                     or _diagnostic_file_identity(before) != _diagnostic_file_identity(os.stat(decoded, follow_symlinks=False))):
                 raise RestoreFailure("diagnostic_cleanup_decoded_unverified")
+            stage = "cleanup_decoded_unlink"
             decoded.unlink()
             evidence["decoded_cleanup"] = "verified_owned_decoded_removed"
         evidence["status"] = "owned_cleanup_passed"
@@ -2545,9 +2641,11 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
         finally:
             os.close(directory_fd)
         os.lseek(attempt_fd, 0, os.SEEK_END)
+        stage = "cleanup_terminal_persist"
         os.write(attempt_fd, (json.dumps({"state": "cleanup_terminal", "status": evidence["status"]}) + "\n").encode("ascii"))
         os.fsync(attempt_fd)
     except (RestoreFailure, OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        evidence.update(failure_stage=stage, exception_type=type(error).__name__, errno=error.errno if isinstance(error, OSError) else None)
         evidence.update(status="blocked", error_code=error.error_code if isinstance(error, RestoreFailure) else "diagnostic_cleanup_local_operation_failed")
     finally:
         for fd in (decoded_fd, attempt_fd, lock_fd):
@@ -2609,12 +2707,13 @@ def main(
     sleeper: Callable[[float], None] | None = None,
     environ: Mapping[str, str] | None = None,
     stdout: TextIO | None = None,
+    synthetic_decode_observer=None,
 ) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     if arguments and arguments[0] == "--same-host-cleanup":
         return _diagnostic_cleanup_main(arguments[1:], runner=runner, stdout=stdout or sys.stdout)
     if arguments and arguments[0] == "--same-host-decode":
-        return _decode_main(arguments[1:], stdout=stdout or sys.stdout)
+        return _decode_main(arguments[1:], stdout=stdout or sys.stdout, synthetic_observer=synthetic_decode_observer)
     if arguments and arguments[0] == "--same-host-diagnostic":
         return _diagnostic_main(arguments[1:], runner=runner, run_id_factory=run_id_factory,
                                 secret_factory=secret_factory, sleeper=sleeper, environ=environ,

@@ -88,6 +88,7 @@ def test_workflow_remains_disabled_and_uploads_only_bounded_public_receipt():
     assert "runs-on: ubuntu-24.04" in workflow and "timeout-minutes: 25" in workflow
     assert "retention-days: 1" in workflow and "path: ${{ runner.temp }}/same-host-recovery-receipt/receipt.json" in workflow
     assert "workflow_dispatch" not in workflow and "secrets." not in workflow
+    assert native.ACTIVATION_REF in workflow
 
 
 def test_receipt_cannot_promote_synthetic_or_incomplete_result_to_qualification(tmp_path):

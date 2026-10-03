@@ -1,0 +1,18 @@
+{
+  "schema": "costflow.diagnostic_repair_native_import.v1",
+  "observed_at": "2026-10-03T18:22:32.900352+00:00",
+  "python": "3.10.12",
+  "uid": 0,
+  "helper_sha256": "cba456ba4444f8ca9c5afe42c12ed7caf4c3892088814d069a6322d343021090",
+  "cached_image_id": "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+  "network": "none",
+  "read_only_root": true,
+  "cap_drop": [
+    "ALL"
+  ],
+  "memory_mib": 128,
+  "owned_container_absence": true,
+  "image_pulls": 0,
+  "production_data_used": false,
+  "PostgreSQL_qualification": false
+}
