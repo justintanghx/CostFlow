@@ -1419,6 +1419,20 @@ warning-free. Target/owned-process controls, secure desktop, UAC/SmartScreen,
 actual measured warnings and unexpected interactive roots remain blocking.
 This is local source/offline preparation; no further native run is implied.
 
+The authorized direct run [37140895453](https://github.com/justintanghx/CostFlow/actions/runs/37140895453)
+passed native provenance, the finite OS baseline and distinct-process DPAPI checks,
+and actually started silent Setup. It stopped before Setup completion/exit readback
+at `guard.observe`: the second observation failed projected UIA `descendant_scan`
+stability. The differing pair/root was not retained, so neither benign background
+churn nor a product/security failure is established; zero cold launches followed.
+The follow-up preparation makes the direct observer mode explicit, false by default,
+at both intra-observation and inter-observation comparisons. Every finite non-target
+OS root must independently pass identity/trust/no-warning/applicability checks in
+each capture; descendant text/node/layout/focus telemetry can vary while raw facts
+and unknown coverage stay intact. Native root geometry, process/window ownership,
+unknown/owned/product roots, performance/action bodies and security barriers remain
+strict. No retry or new Windows execution is implied by this preparation.
+
 ## Existing Shanghai Lighthouse and connection path
 
 The user's console screenshot shows Shanghai zone 2, instance ID displayed as

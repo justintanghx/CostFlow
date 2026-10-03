@@ -743,6 +743,7 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
                 or any(re.fullmatch(r"[0-9a-f]{40}", x) is None for x in source.values())
                 or tuple(args) != (observation_command(source, selfcheck=True) if args[8] == "--observer-selfcheck-worker"
                     else observation_command(source, targeted=True) if args[8] == "--targeted-windows-worker"
+                    else observation_command(source, direct_baseline=True) if args[8] == "--observe-direct-baseline"
                     else observation_command(source))):
             raise ValueError("Fixed direct source-bound read-only observation worker required")
     metadata = {"role": role, "timeout_seconds": timeout, "timed_out": False, "exit_code": None,
@@ -1393,8 +1394,9 @@ def local_image_path(raw: str) -> Path:
     return path
 
 
-def observation_command(source: dict, *, selfcheck: bool = False, targeted: bool = False) -> tuple[str, ...]:
-    if selfcheck and targeted:
+def observation_command(source: dict, *, selfcheck: bool = False, targeted: bool = False,
+                        direct_baseline: bool = False) -> tuple[str, ...]:
+    if any(type(v) is not bool for v in (selfcheck, targeted, direct_baseline)) or sum((selfcheck, targeted, direct_baseline)) > 1:
         raise ValueError("Separate read-only worker modes required")
     base = observer_call("command.base", lambda: local_image_path(sys._base_executable))
     site = observer_call("command.site", lambda: local_image_path(sysconfig.get_path("purelib")))
@@ -1406,7 +1408,8 @@ def observation_command(source: dict, *, selfcheck: bool = False, targeted: bool
     observer_require("command.image_binding", base_image == controller_image)
     # Direct base worker, never the Windows venv redirector. -S prevents .pth execution.
     return (str(base), "-I", "-S", "-B", "-c", OBSERVER_BOOTSTRAP, str(site), str(Path(__file__).resolve()),
-            "--observer-selfcheck-worker" if selfcheck else "--targeted-windows-worker" if targeted else "--observe-windows",
+            "--observer-selfcheck-worker" if selfcheck else "--targeted-windows-worker" if targeted else
+            "--observe-direct-baseline" if direct_baseline else "--observe-windows",
             "--source-commit", source["commit"], "--source-tree", source["tree"])
 
 
@@ -1608,7 +1611,9 @@ def safe_check_states(checks):
     return value if valid_check_states(value) else {}
 
 
-def execute_window_observer(source: dict, *, selfcheck: bool = False) -> dict:
+def execute_window_observer(source: dict, *, selfcheck: bool = False, direct_baseline: bool = False) -> dict:
+    if type(direct_baseline) is not bool or selfcheck and direct_baseline:
+        raise ValueError("Separate read-only worker modes required")
     stage, checks, deadline = "runtime", {}, time.monotonic() + 12
     try:
         observer_call("snapshot.runtime.python", cloud_dev.check_python)
@@ -1621,15 +1626,16 @@ def execute_window_observer(source: dict, *, selfcheck: bool = False) -> dict:
             observation_budget(deadline)
             return {"schema": OBSERVER_SELFCHECK_SCHEMA, "source": source, "passed": True}
         stage = "snapshot-first"
-        first = native_window_observation(checks, deadline)
+        observe = (lambda: native_window_observation(checks, deadline, direct_baseline=True)) if direct_baseline else (lambda: native_window_observation(checks, deadline))
+        first = observe()
         stage = "snapshot-second"
-        second = native_window_observation(checks, deadline)
+        second = observe()
         stage = "source-after"
         observer_call("snapshot.source.after", lambda: selfcheck_source(source))
         observation_budget(deadline)
         stage = "validation"
         value = {"schema": WINDOW_OBSERVATION_SCHEMA, "source": source, "snapshots": [first, second]}
-        validate_window_observation(value, source)
+        validate_window_observation(value, source, direct_baseline=True) if direct_baseline else validate_window_observation(value, source)
         return value
     except Exception as exc:
         code = exc.receipt["infrastructure_code"] if isinstance(exc, InfrastructureFailure) else "guard.observe"
@@ -2539,15 +2545,46 @@ def passive_operation_projection(evidence):
     return result
 
 
-def operation_snapshot(snapshot):
-    result = {key: value for key, value in snapshot.items() if key != "non_target_inventory"}
-    if "passive" in result:
-        result["passive"] = passive_operation_projection(result["passive"])
+def direct_baseline_projection(snapshot):
+    """Compare applicability, not changing telemetry of positively bound finite OS roots.
+
+    Each capture is independently validated and classified. This comparison copy
+    never changes the raw capture, completes unknown coverage, or exempts a target.
+    """
+    passive.validate_evidence(snapshot["passive"], snapshot["windows"], snapshot["processes"])
+    result = passive_operation_projection(snapshot["passive"])
+    for key, window in snapshot["windows"].items():
+        if not window["visible"]:
+            continue
+        role = passive.background_role(snapshot, snapshot, window, operation_scope="silent-install")
+        if role not in {"desktop", "taskbar", "preexisting-runner-terminal"}:
+            continue
+        metadata = result["windows"][key]
+        uia = metadata["uia"]
+        if any(row["properties"].get("window_pattern") is True for row in uia.get("body", {}).get("rows", [])):
+            raise ObserverPrimitiveFailure("snapshot.guard.untracked")
+        private_name = uia.get("private_name", {})
+        if private_name.get("state") == "measured" and passive.warning_text(private_name["text"]):
+            raise ObserverPrimitiveFailure("snapshot.guard.untracked")
+        metadata.pop("foreground", None)
+        metadata["uia"] = {"applicable_baseline_role": role, **{field: uia.get(field) for field in
+            ("control_type_id", "native_hwnd", "pid")}}
     return result
 
 
-def native_window_observation(checks: dict, deadline: float) -> dict:
+def operation_snapshot(snapshot, *, direct_baseline=False):
+    if type(direct_baseline) is not bool:
+        raise ValueError("Explicit direct baseline mode required")
+    result = {key: value for key, value in snapshot.items() if key != "non_target_inventory"}
+    if "passive" in result:
+        result["passive"] = direct_baseline_projection(snapshot) if direct_baseline else passive_operation_projection(result["passive"])
+    return result
+
+
+def native_window_observation(checks: dict, deadline: float, *, direct_baseline=False) -> dict:
     """Read top-level owners and bounded bound OS baseline UIA bodies; never send input."""
+    if type(direct_baseline) is not bool:
+        raise ValueError("Explicit direct baseline mode required")
     from ctypes import wintypes
 
     import psutil
@@ -2689,7 +2726,14 @@ def native_window_observation(checks: dict, deadline: float) -> dict:
         after = infrastructure_check(checks, "guard.window_identity", windows)
         require_stable(checks, "guard.window_identity", before, after, "window", mapping=True)
         passive_after = infrastructure_check(checks, "guard.passive", passive_snapshot)
-        require_stable(checks, "guard.passive", passive_operation_projection(passive_before), passive_operation_projection(passive_after), "passive")
+        def projection(evidence):
+            if not direct_baseline:
+                return passive_operation_projection(evidence)
+            frame = {"session_id": context["session_id"], "desktop": "WinSta0/Default", "active": True,
+                "windows": {str(hwnd): row for hwnd, row in before.items()}, "processes": processes,
+                "security": security, "passive": evidence}
+            return direct_baseline_projection(frame)
+        require_stable(checks, "guard.passive", projection(passive_before), projection(passive_after), "passive")
         for pid, process in processes.items():
             readback = observed_process(int(pid), deadline)
             require_stable(checks, "guard.identity", process, readback, "process")
@@ -2717,8 +2761,10 @@ def diagnostic_condition(code, action):
     return observer_call(code, action)
 
 
-def validate_window_observation(value: dict, source: dict) -> dict:
+def validate_window_observation(value: dict, source: dict, *, direct_baseline=False) -> dict:
     """Exact shapes prevent missing/denied data becoming an empty safe desktop."""
+    if type(direct_baseline) is not bool:
+        raise ValueError("Explicit direct baseline mode required")
     def number(v, *, positive=False):
         return type(v) is int and (0 < v < 2 ** 32 if positive else 0 <= v < 2 ** 32)
 
@@ -2842,8 +2888,10 @@ def validate_window_observation(value: dict, source: dict) -> dict:
         if "passive" in s:
             passive.validate_evidence(s["passive"], s["windows"], s["processes"])
     observer_require("snapshot.inventory.schema", ("non_target_inventory" in value["snapshots"][0]) == ("non_target_inventory" in value["snapshots"][1]))
-    if operation_snapshot(value["snapshots"][0]) != operation_snapshot(value["snapshots"][1]):
-        predicate = stability_predicate(operation_snapshot(value["snapshots"][0]), operation_snapshot(value["snapshots"][1]), "snapshot")
+    left = operation_snapshot(value["snapshots"][0], direct_baseline=direct_baseline)
+    right = operation_snapshot(value["snapshots"][1], direct_baseline=direct_baseline)
+    if left != right:
+        predicate = stability_predicate(left, right, "snapshot")
         raise InfrastructureFailure("guard.snapshot", {"snapshot_stable": False}, ObserverPrimitiveFailure(predicate))
     result = dict(value["snapshots"][0])
     if "non_target_inventory" in result:
@@ -2851,11 +2899,13 @@ def validate_window_observation(value: dict, source: dict) -> dict:
     return result
 
 
-def observe_windows(checks: dict, source: dict) -> dict:
+def observe_windows(checks: dict, source: dict, *, direct_baseline=False) -> dict:
+    if type(direct_baseline) is not bool:
+        raise ValueError("Explicit direct baseline mode required")
     value = infrastructure_check(checks, "guard.observe", lambda: run_json(
-        *observation_command(source), role="observation", timeout=15))
+        *(observation_command(source, direct_baseline=True) if direct_baseline else observation_command(source)), role="observation", timeout=15))
     runtime = value.pop("observer_runtime")
-    observed = infrastructure_check(checks, "guard.observe", lambda: validate_window_observation(value, source))
+    observed = infrastructure_check(checks, "guard.observe", lambda: validate_window_observation(value, source, direct_baseline=True) if direct_baseline else validate_window_observation(value, source))
     checks["guard.observe"]["child_process"] = runtime
     return observed
 
@@ -3361,7 +3411,8 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
         require("guard.session", caller.get("session_query_succeeded") is True and all(caller.get(k) is True for k in
                 ("station_available", "station_is_winsta0", "thread_desktop_available", "thread_desktop_is_default")), **caller)
         call("guard.children", refresh_children, tracked_count=len(tracked))
-        current = call("guard.windows", lambda: observe_windows(checks, source))
+        current = call("guard.windows", lambda: observe_windows(checks, source, direct_baseline=True)
+                       if allow_preexisting_paging_notice else observe_windows(checks, source))
         result["window_observation"] = current
         if forbid_paging_configuration:
             guard_post_paging_configuration(current, checks)
@@ -3499,7 +3550,8 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
             return result
         step = "desktop_preparation"
         default_desktop(checks)
-        baseline_windows = call("baseline.capture", lambda: observe_windows(checks, source))
+        baseline_windows = call("baseline.capture", lambda: observe_windows(checks, source, direct_baseline=True)
+                                if allow_preexisting_paging_notice else observe_windows(checks, source))
         result["baseline_window_observation"] = baseline_windows
         guard()
         result["steps"]["passive_baseline_precheck"] = {"passed": True, "before_setup": True,
@@ -3723,6 +3775,7 @@ def main() -> int:
     parser.add_argument("--ownership", type=Path)
     parser.add_argument("--ownership-sha256")
     parser.add_argument("--observe-windows", action="store_true")
+    parser.add_argument("--observe-direct-baseline", action="store_true")
     parser.add_argument("--observer-launch-selfcheck", action="store_true")
     parser.add_argument("--window-snapshot-diagnostic", action="store_true")
     parser.add_argument("--targeted-windows-diagnostic", action="store_true")
@@ -3730,7 +3783,7 @@ def main() -> int:
     parser.add_argument("--observer-selfcheck-worker", action="store_true")
     args = parser.parse_args()
     if args.observe_preexisting_paging_notice and (not args.apply or args.provenance_only
-            or args.probe or args.repository_fixture or args.observe_windows
+            or args.probe or args.repository_fixture or args.observe_windows or args.observe_direct_baseline
             or args.targeted_windows_diagnostic or args.targeted_windows_worker
             or args.window_snapshot_diagnostic or args.observer_launch_selfcheck or args.observer_selfcheck_worker):
         parser.error("Read-only paging baseline is separate from probes and requires applied historical mode")
@@ -3774,17 +3827,24 @@ def main() -> int:
         print(json.dumps({"passed": value["passed"], "failure": public_failure_summary(value["failure"]),
                           "release_qualified": False}))
         return 0 if value["passed"] else 1
-    if args.observe_windows or args.observer_selfcheck_worker:
+    if args.observe_windows or args.observer_selfcheck_worker or args.observe_direct_baseline:
+        if args.observe_direct_baseline:
+            allowed = {"observe_direct_baseline", "source_commit", "source_tree"}
+            if (any(value for name, value in vars(args).items() if name not in allowed)
+                    or os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_OS") != "Windows"
+                    or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"):
+                parser.error("Fixed direct baseline worker accepts only its source identity")
         if args.observer_selfcheck_worker:
             allowed = {"observer_selfcheck_worker", "source_commit", "source_tree"}
             if any(value for name, value in vars(args).items() if name not in allowed):
                 parser.error("Fixed selfcheck worker accepts only its source identity")
         if (args.apply or args.probe or args.freeze or args.acquired or args.repository_fixture or args.data
                 or args.output or args.provenance_only or args.confirm or args.ownership or args.window_snapshot_diagnostic or os.name != "nt"
-                or args.observe_windows and args.observer_selfcheck_worker):
+                or sum((args.observe_windows, args.observer_selfcheck_worker, args.observe_direct_baseline)) != 1):
             parser.error("Source-bound read-only Windows observation is separate from execution")
         source = {"commit": args.source_commit, "tree": args.source_tree}
-        value = execute_window_observer(source, selfcheck=True) if args.observer_selfcheck_worker else execute_window_observer(source)
+        value = (execute_window_observer(source, selfcheck=True) if args.observer_selfcheck_worker else
+                 execute_window_observer(source, direct_baseline=True) if args.observe_direct_baseline else execute_window_observer(source))
         print(json.dumps(value))
         return 1 if "failure" in value else 0
     if args.provenance_only and (not args.apply or args.probe or args.repository_fixture is not None):

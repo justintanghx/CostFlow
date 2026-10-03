@@ -36,7 +36,7 @@ def chrome(snapshot, *, wrapped=False, icon=True, close=True):
 
 def partial_root(snapshot, hwnd):
     w = snapshot["windows"][str(hwnd)]
-    role = "terminal" if hwnd == 400 else "taskbar"
+    role = {100: "desktop", 200: "taskbar", 400: "terminal"}[hwnd]
     u = snapshot["passive"]["windows"][str(hwnd)]["uia"]
     row = body_row(50025 if hwnd == 400 else 50020, "", pid=w["pid"])
     row["name"] = unsupported_name()
@@ -377,4 +377,272 @@ def test_direct_guard_still_blocks_security_or_changed_interactive_scope(monkeyp
             "0" * 64,
             {},
             allow_preexisting_paging_notice=True,
+        )
+
+
+DIRECT_SOURCE = {"commit": "a" * 40, "tree": "b" * 40}
+
+
+@pytest.fixture
+def windows_paths(monkeypatch):
+    from pathlib import PureWindowsPath
+
+    monkeypatch.setattr(d, "Path", PureWindowsPath)
+
+
+def telemetry_pair(hwnd=400):
+    before = scoped_fixture()
+    owner = before["windows"][str(hwnd)]["pid"]
+    install_body(
+        before["passive"]["windows"][str(hwnd)]["uia"], [body_row(50020, "Ready", pid=owner)]
+    )
+    return before, copy.deepcopy(before)
+
+
+def pair_packet(before, after):
+    return {
+        "schema": d.WINDOW_OBSERVATION_SCHEMA,
+        "source": DIRECT_SOURCE,
+        "snapshots": [before, after],
+    }
+
+
+@pytest.mark.parametrize("hwnd", [100, 200, 400])
+@pytest.mark.parametrize(
+    "drift", ["text", "nodes", "layout", "focus", "enabled", "root_name", "partial"]
+)
+def test_direct_finite_baseline_telemetry_drift_keeps_raw_and_both_gates(
+    windows_paths, hwnd, drift
+):
+    from test_cloud_windows_coherent_guard import name
+
+    before, after = telemetry_pair(hwnd)
+    u = after["passive"]["windows"][str(hwnd)]["uia"]
+    rows = copy.deepcopy(u["body"]["rows"])
+    if drift == "text":
+        rows[0]["name"] = name("Installing synthetic package 37 percent")
+    elif drift == "nodes":
+        rows.append(body_row(50020, "New ordinary label", pid=after["windows"][str(hwnd)]["pid"]))
+    elif drift == "layout":
+        rows[0]["geometry"]["rect"] = [25.0, 40.0, 300.0, 45.0]
+    elif drift == "focus":
+        u["keyboard_focus"] = not u["keyboard_focus"]
+        after["passive"]["windows"][str(hwnd)]["foreground"] = not after["passive"]["windows"][
+            str(hwnd)
+        ]["foreground"]
+        rows[0]["properties"]["keyboard_focus"] = True
+    elif drift == "enabled":
+        u["enabled"] = not u["enabled"]
+        rows[0]["properties"]["enabled"] = False
+    elif drift == "root_name":
+        u["private_name"] = name("Ordinary background title")
+    if drift == "partial":
+        partial_root(after, hwnd)
+    else:
+        install_body(u, rows)
+    raw = copy.deepcopy(pair_packet(before, after))
+    assert d.direct_baseline_projection(before) == d.direct_baseline_projection(after)
+    assert d.validate_window_observation(raw, DIRECT_SOURCE, direct_baseline=True) == before
+    assert raw == pair_packet(before, after)
+    with pytest.raises(d.InfrastructureFailure):
+        d.validate_window_observation(raw, DIRECT_SOURCE)
+    assert (
+        d.guard_window_scope(
+            after,
+            before,
+            "silent-install",
+            {},
+            d.Path("synthetic.exe"),
+            "0" * 64,
+            {},
+            allow_preexisting_paging_notice=True,
+        )
+        == set()
+    )
+
+
+@pytest.mark.parametrize("hwnd", [100, 200, 400])
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "warning",
+        "modal",
+        "dialog",
+        "Window",
+        "WindowPattern",
+        "foreign",
+        "owner",
+        "birth",
+        "hash",
+        "trust",
+        "rectangle",
+        "class",
+        "scan_incomplete",
+        "unknown_name",
+        "root_warning",
+    ],
+)
+def test_direct_telemetry_projection_does_not_admit_changed_safety_facts(
+    windows_paths, hwnd, fault
+):
+    import hashlib
+
+    from test_cloud_windows_coherent_guard import name
+
+    before, after = telemetry_pair(hwnd)
+    window = after["windows"][str(hwnd)]
+    metadata = after["passive"]["windows"][str(hwnd)]
+    u = metadata["uia"]
+    rows = copy.deepcopy(u["body"]["rows"])
+    if fault == "warning":
+        rows[0]["name"] = name("Windows protected your PC: warning")
+    elif fault in {"modal", "dialog", "Window", "WindowPattern", "foreign"}:
+        prop, value = {
+            "modal": ("is_modal", True),
+            "dialog": ("is_dialog", True),
+            "Window": ("control_type_id", 50032),
+            "WindowPattern": ("window_pattern", True),
+            "foreign": ("pid", 999),
+        }[fault]
+        rows[0]["properties"][prop] = value
+    elif fault == "owner":
+        window["owner_hwnd"] = 999
+    elif fault in {"birth", "hash"}:
+        after["processes"][str(window["pid"])]["created" if fault == "birth" else "sha256"] = (
+            1234.0 if fault == "birth" else "f" * 64
+        )
+    elif fault == "trust":
+        after["passive"]["signers"][str(window["pid"])]["trusted"] = False
+    elif fault == "rectangle":
+        metadata["rect"][2] += 1
+    elif fault == "class":
+        metadata["class"] = "UnapprovedInteractiveRoot"
+        window["class_sha256"] = hashlib.sha256(metadata["class"].encode()).hexdigest()
+    elif fault == "scan_incomplete":
+        u["descendant_scan"]["complete"] = False
+    elif fault == "unknown_name":
+        rows[0]["name"] = {"state": "not_read", "reason": "foreign_or_unknown_owner"}
+    elif fault == "root_warning":
+        u["private_name"] = name("User account control: do you want to allow")
+    if fault != "scan_incomplete":
+        install_body(u, rows)
+        if fault == "warning":
+            u["body"]["warning_text"] = u["descendant_scan"]["warning"] = True
+    with pytest.raises(
+        (d.InfrastructureFailure, d.ObserverPrimitiveFailure, p.PassivePredicateFailure)
+    ):
+        d.validate_window_observation(
+            pair_packet(before, after), DIRECT_SOURCE, direct_baseline=True
+        )
+
+
+def test_direct_does_not_project_performance_or_unapproved_target_body(monkeypatch):
+    from test_cloud_windows_coherent_guard import name, performance
+
+    before = performance(monkeypatch)
+    after = copy.deepcopy(before)
+    row = after["passive"]["windows"]["700"]["uia"]["body"]["rows"][0]
+    row["name"] = name("Different performance setting")
+    assert d.direct_baseline_projection(before) != d.direct_baseline_projection(after)
+
+
+@pytest.mark.parametrize("scope", ["silent-install", "login-visibility"])
+def test_symmetric_warning_is_not_cleared_by_direct_comparison(scope):
+    from test_cloud_windows_coherent_guard import name
+
+    before, after = telemetry_pair()
+    for s in (before, after):
+        u = s["passive"]["windows"]["400"]["uia"]
+        rows = copy.deepcopy(u["body"]["rows"])
+        rows[0]["name"] = name("Restart required: warning")
+        install_body(u, rows)
+        u["body"]["warning_text"] = u["descendant_scan"]["warning"] = True
+    with pytest.raises(d.InfrastructureFailure):
+        d.guard_window_scope(
+            after,
+            before,
+            scope,
+            {},
+            d.Path("synthetic.exe"),
+            "0" * 64,
+            {},
+            allow_preexisting_paging_notice=True,
+        )
+
+
+def test_direct_observer_parent_and_worker_use_same_explicit_mode(monkeypatch, windows_paths):
+    before, after = telemetry_pair()
+    after["passive"]["windows"]["400"]["uia"]["body"]["rows"][0]["geometry"]["rect"][0] += 2
+    calls = []
+    snapshots = iter((before, after))
+    monkeypatch.setattr(d.cloud_dev, "check_python", lambda: None)
+    monkeypatch.setattr(d.cloud_dev, "check_locks", lambda: None)
+    monkeypatch.setattr(d, "selfcheck_source", lambda _: None)
+    monkeypatch.setattr(d, "observation_budget", lambda _: None)
+
+    def native(_checks, _deadline, **kwargs):
+        calls.append(kwargs)
+        return next(snapshots)
+
+    monkeypatch.setattr(d, "native_window_observation", native)
+    value = d.execute_window_observer(DIRECT_SOURCE, direct_baseline=True)
+    assert "failure" not in value and calls == [{"direct_baseline": True}] * 2
+    command = tuple(str(i) for i in range(13))
+
+    def cmd(_source, **kwargs):
+        calls.append(kwargs)
+        return command
+
+    monkeypatch.setattr(d, "observation_command", cmd)
+
+    def run(*args, **kwargs):
+        assert args == command and kwargs == {"role": "observation", "timeout": 15}
+        return {**value, "observer_runtime": {}}
+
+    monkeypatch.setattr(d, "run_json", run)
+    assert d.observe_windows({}, DIRECT_SOURCE, direct_baseline=True) == before
+    assert calls[-1] == {"direct_baseline": True}
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "--observe-windows",
+        "--observer-selfcheck-worker",
+        "--targeted-windows-worker",
+        "--apply",
+        "--observe-preexisting-paging-notice",
+    ],
+)
+def test_direct_baseline_worker_cannot_mix_execution_or_other_modes(monkeypatch, other):
+    monkeypatch.setattr(d.sys, "argv", ["diagnostic", "--observe-direct-baseline", other])
+    with pytest.raises(SystemExit) as caught:
+        d.main()
+    assert caught.value.code == 2
+
+
+@pytest.mark.parametrize("value", [1, "true", None])
+def test_nonboolean_direct_mode_never_enters_observation(value):
+    with pytest.raises(ValueError):
+        d.observe_windows({}, DIRECT_SOURCE, direct_baseline=value)
+    with pytest.raises(ValueError):
+        d.execute_window_observer(DIRECT_SOURCE, direct_baseline=value)
+
+
+@pytest.mark.parametrize("fault", ["WindowPattern", "root_warning"])
+def test_direct_symmetric_interactive_risk_is_not_just_a_stability_difference(windows_paths, fault):
+    from test_cloud_windows_coherent_guard import name
+
+    before, after = telemetry_pair()
+    for snapshot in (before, after):
+        u = snapshot["passive"]["windows"]["400"]["uia"]
+        if fault == "root_warning":
+            u["private_name"] = name("Windows protected your PC: warning")
+        else:
+            rows = copy.deepcopy(u["body"]["rows"])
+            rows[0]["properties"]["window_pattern"] = True
+            install_body(u, rows)
+    with pytest.raises(d.ObserverPrimitiveFailure):
+        d.validate_window_observation(
+            pair_packet(before, after), DIRECT_SOURCE, direct_baseline=True
         )
