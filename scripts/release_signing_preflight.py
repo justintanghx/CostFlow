@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 REPOSITORY = "justintanghx/CostFlow"
+SIGNING_REPOSITORY = "justintanghx/CostFlow-Signing"
 SIGNER = {
     "subject": "CN=CostFlow Code Signing",
     "issuer": "CN=CostFlow Internal CA",
@@ -49,6 +50,10 @@ def _hex(value: object, size: int = 64) -> bool:
 
 
 def _sha256(path: Path) -> str:
+    # Validate before opening even when callers are computing a JSON's local
+    # hash. A link must not cause an unintended read before _json rejects it.
+    _ordinary(path, public_ca_bundle=path.name == "cacert.pem"
+              and path.parent.name == "certifi" and path.parent.parent.name == "_internal")
     result = hashlib.sha256()
     with path.open("rb") as stream:
         while chunk := stream.read(1024 * 1024):
@@ -364,6 +369,8 @@ def verify_intake(policy: dict, manifest: dict, root: Path, build: dict,
              for path in (root, *root.parents)), "Ordinary intake directory required")
     _require({path.name for path in root.iterdir()} == {
         "unsigned.json", "source.zip", "payload", "evidence"}, "Unsigned bundle layout differs")
+    input_path = root / "unsigned.json"
+    _require(_same(_json(input_path, _sha256(input_path)), manifest), "Intake manifest differs")
     evidence = root / "evidence"
     _require(evidence.is_dir() and not evidence.is_symlink() and not evidence.is_junction()
              and {path.name for path in evidence.iterdir()} == {
@@ -385,8 +392,8 @@ def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
     _require(set(approval) == {"schema", "enabled", "repository", "implementation", "source",
                               "policy_sha256", "unsigned_manifest_sha256", "build", "custody",
                               "signing", "qualification", "promotion_allowed"}
-             and approval["schema"] == "costflow.prepared_signing_approval.v1"
-             and approval["enabled"] is True and approval["repository"] == REPOSITORY
+             and approval["schema"] == "costflow.prepared_signing_approval.v2"
+             and approval["enabled"] is True and approval["repository"] == SIGNING_REPOSITORY
              and approval["source"] == policy["source"] and approval["promotion_allowed"] is False,
              "Exact enabled owner execution approval required")
     implementation = approval["implementation"]
@@ -395,7 +402,7 @@ def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
              and context["implementation"] == implementation, "Immutable implementation differs")
     _require(set(context) == {"repository", "event", "actor", "triggering_actor", "attempt",
                               "workflow_sha", "approved_workflow_sha", "ref", "implementation"}
-             and context["repository"] == REPOSITORY and context["event"] == "workflow_dispatch"
+             and context["repository"] == SIGNING_REPOSITORY and context["event"] == "workflow_dispatch"
              and context["actor"] == context["triggering_actor"] == "justintanghx"
              and type(context["attempt"]) is int and context["attempt"] == 1
              and _hex(context["workflow_sha"], 40)
@@ -405,9 +412,14 @@ def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
     build = approval["build"]
     verify_build_provenance(manifest, build, run, artifact)
     custody = approval["custody"]
-    _require(set(custody) == {"approved", "destination", "pfx_sha256", "pfx_bytes"}
+    _require(set(custody) == {"approved", "destination", "pfx_sha256", "pfx_bytes", "access_review"}
              and custody["approved"] is True
-             and custody["destination"] == "justintanghx/CostFlow repository Actions secrets"
+             and custody["destination"] == f"{SIGNING_REPOSITORY} repository Actions secrets"
+             and _same(custody["access_review"], {
+                 "owner_only": True, "codex_app_excluded": True,
+                 "other_writer_app_token_access_reviewed": True,
+                 "source_read_token_repository": REPOSITORY,
+                 "source_read_token_permissions": {"contents": "read", "actions": "read"}})
              and _hex(custody["pfx_sha256"]) and type(custody["pfx_bytes"]) is int
              and 0 < custody["pfx_bytes"] <= 36864, "Separate bounded custody approval required")
     signing = approval["signing"]
@@ -506,7 +518,8 @@ def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
     _require(_hex(approval["policy_sha256"]) and _hex(approval["unsigned_manifest_sha256"]),
              "Approval policy/input hashes required")
     return {"approval_consistent": True, "api_readback_consistent": True,
-            "qualification_evidence_authenticated": False, **_disabled()}
+            "qualification_evidence_authenticated": False, "custody_access_authenticated": False,
+            **_disabled()}
 
 
 def _disabled() -> dict:
@@ -630,6 +643,8 @@ def verify_packaged_tree(receipt: dict, package: Path, layout: str,
     prefix = {"update": "", "portable": "current/", "full_nupkg": "lib/app/"}[layout]
     expected = {prefix + name: row for name, row in _declared_inventory(receipt["files"]).items()}
     extra = _declared_inventory(additions) if additions else {}
+    _require(all(PurePosixPath(name).suffix.lower() not in PRIVATE_SUFFIXES | {".exe", ".dll"}
+                 for name in extra), "Private material or executable additions refused")
     _require(not any(name.casefold() in {key.casefold() for key in expected}
              for name in extra), "Generated metadata overlaps the signed payload")
     expected.update(extra)

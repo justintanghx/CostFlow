@@ -17,7 +17,7 @@ jobs:
     # No runner, secret exposure, or billable execution while literally false.
     # Repository writers can edit this: it is not an environment/HSM boundary.
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      false && github.repository == 'justintanghx/CostFlow-Signing' &&
       github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' &&
       github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
       github.ref == 'refs/heads/cloud/signing-owner-activation' &&
@@ -66,14 +66,16 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ env.FROZEN_IMPLEMENTATION_SHA }}
+          repository: justintanghx/CostFlow
+          token: ${{ secrets.COSTFLOW_BUILD_READ_TOKEN }}
           path: signing-code
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.13.7'
-      - name: Read exact same-repository build and artifact provenance
+      - name: Read exact source-repository build and artifact provenance
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.COSTFLOW_BUILD_READ_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
           try {
@@ -91,7 +93,7 @@ jobs:
           artifact-ids: ${{ env.FROZEN_INPUT_ARTIFACT_ID }}
           run-id: ${{ env.FROZEN_BUILD_RUN_ID }}
           repository: justintanghx/CostFlow
-          github-token: ${{ github.token }}
+          github-token: ${{ secrets.COSTFLOW_BUILD_READ_TOKEN }}
           merge-multiple: true
           path: ${{ runner.temp }}/costflow-prepared-input
       - name: Validate approval and exact unsigned bytes before secret exposure

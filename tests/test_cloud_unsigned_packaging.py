@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import re
+import subprocess
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -312,3 +313,69 @@ def test_workflow_resource_and_publication_contract():
     text = WORKFLOW.read_text()
     assert "secrets." not in text and "actions/cache" not in text
     assert "signtool" not in text and "build_full_setup" not in text
+
+
+def test_prepare_disabled_policy_measures_real_clean_git_source(tmp_path, monkeypatch):
+    """A tiny real Git tree with copied public lock inputs; never a build."""
+    original = cloud_dev.ROOT
+    source_root = tmp_path / "source"
+    source_root.mkdir()
+    names = [".python-version", "scripts/cloud_signing_policy.json", "CostFlow.spec",
+             "scripts/cloud_dev.py", "costflow/__init__.py", "requirements/cloud-locks.json"]
+    locks = json.loads((original / "requirements/cloud-locks.json").read_text())
+    for name in [*names, *locks["sha256"]]:
+        destination = source_root / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes((original / name).read_bytes())
+    subprocess.run(["git", "init", "-q", str(source_root)], check=True)
+    subprocess.run(["git", "-C", str(source_root), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(source_root), "-c", "user.name=Synthetic Test",
+                    "-c", "user.email=test@example.invalid", "commit", "-qm", "public synthetic source"], check=True)
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(source_root), *args], text=True).strip()
+    commit, tree = git("rev-parse", "HEAD"), git("rev-parse", "HEAD^{tree}")
+    monkeypatch.setattr(cloud_dev, "ROOT", source_root)
+    before = (source_root / "scripts/cloud_signing_policy.json").read_bytes()
+    policy = cloud_dev.prepare_signing_policy(commit, tree)
+    assert policy["source"]["commit"] == commit and policy["source"]["tree"] == tree
+    assert policy["enabled"] is False and policy["execution"]["workflow_enabled"] is False
+    assert policy["promotion"]["enabled"] is False
+    for name, expected in policy["recipe_sha256"].items():
+        assert hashlib.sha256((source_root / name).read_bytes()).hexdigest() == expected
+    assert (source_root / "scripts/cloud_signing_policy.json").read_bytes() == before
+    assert git("status", "--porcelain") == ""
+    (source_root / "CostFlow.spec").write_text("changed after freeze")
+    with pytest.raises(RuntimeError):
+        cloud_dev.prepare_signing_policy(commit, tree)
+
+
+@pytest.mark.parametrize("warning,create", [(2, True), (0, False)])
+def test_full_setup_warning_or_missing_output_cannot_claim_success(tmp_path, monkeypatch, warning, create):
+    from scripts import build_full_setup
+    setup = tmp_path / "CostFlow-Setup.exe"
+    setup.write_bytes(b"synthetic setup never executed")
+    ca = tmp_path / "approved-public.cer"
+    ca.write_bytes(b"synthetic public metadata")
+    installer = tmp_path / "CostFlow-Full-Setup.iss"
+    installer.write_text("synthetic template")
+    output = tmp_path / "assets"
+    commands = []
+    def call(command):
+        commands.append(command)
+        if command[0] == "synthetic-iscc" and create:
+            (output / "CostFlow-Full-Setup-2.4.6.exe").write_bytes(b"synthetic result")
+        return 0
+    def verify(command, **kwargs):
+        commands.append(command)
+        assert command == ["synthetic-signtool", "verify", "/pa", "/all", "/tw",
+                           str(output / "CostFlow-Full-Setup-2.4.6.exe")]
+        return SimpleNamespace(returncode=warning, stdout="synthetic timestamp warning", stderr="")
+    monkeypatch.setattr(build_full_setup, "find_iscc", lambda: "synthetic-iscc")
+    monkeypatch.setattr(build_full_setup, "find_signtool", lambda: "synthetic-signtool")
+    monkeypatch.setattr(build_full_setup.subprocess, "call", call)
+    monkeypatch.setattr(build_full_setup.subprocess, "run", verify)
+    code = build_full_setup.main(["build_full_setup", "2.4.6", "--velopack-setup", str(setup),
+        "--ca-cer", str(ca), "--installer-iss", str(installer), "--output-dir", str(output),
+        "--staging-dir", str(tmp_path / "stage"), "--cert-thumbprint", "A" * 40])
+    assert code == (7 if create else 5)
+    assert not any(command[0] == "synthetic-signtool" for command in commands) if not create else True

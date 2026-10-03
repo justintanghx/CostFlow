@@ -136,7 +136,8 @@ def build_package(
 
 
 def build_prepared_package(handoff: Path, handoff_sha256: str, dist_dir: str, out_dir: str,
-                           *, url: str = "", min_supported: str = "", notes: str = "") -> dict:
+                           *, url: str = "", min_supported: str = "", notes: str = "",
+                           expected_version: str | None = None) -> dict:
     """Package previously signed bytes after cleanup, without a key or rebuild.
 
     The team prepares one hash-selected public handoff. Every receipt is checked
@@ -163,6 +164,8 @@ def build_prepared_package(handoff: Path, handoff_sha256: str, dist_dir: str, ou
     policy, unsigned, readback, result = [loaded[name] for name in
                                         ("policy", "unsigned", "readback", "result")]
     archive = Path(context["source_archive"]["path"])
+    signing._ordinary(archive)
+    signing._require(0 < archive.stat().st_size <= signing.MAX_BYTES, "Source archive size differs")
     signing._require(signing._hex(context["source_archive"]["sha256"])
                      and signing._same(unsigned["source_archive"], {
                          "bytes": archive.stat().st_size,
@@ -179,12 +182,16 @@ def build_prepared_package(handoff: Path, handoff_sha256: str, dist_dir: str, ou
     signing._require(all(row["path"] == "CostFlow.exe" or row["path"].startswith("_internal/")
                          for row in readback["files"]), "Code package would omit approved signed files")
     version = policy["source"]["release_version"]
+    signing._require(not expected_version or expected_version == version,
+                     "Requested prepared version differs")
     signing._require(_dist_baked_version(dist_dir) == version,
                      "Prepared package requires the exact baked version; no source fallback")
     destination = Path(out_dir)
     signing._require(not any(path.is_symlink() or path.is_junction()
                      for path in (destination, *destination.parents))
-                     and not destination.exists(), "New ordinary package output required")
+                     and not destination.exists()
+                     and root.absolute() not in destination.absolute().parents,
+                     "New ordinary package output required")
     manifest = build_package(version, dist_dir, out_dir, url=url,
                              min_supported=min_supported, notes=notes, exclusive=True)
     packaged = signing.verify_packaged_tree(readback, destination / f"CostFlow-{version}.zip", "update")
@@ -222,9 +229,8 @@ def main() -> int:
         try:
             result = build_prepared_package(a.prepared_handoff, a.prepared_handoff_sha256,
                                            a.dist_dir, a.out_dir, url=a.url,
-                                           min_supported=a.min_supported, notes=a.notes)
-            if a.version and a.version != result["latest_version"]:
-                raise ValueError("Requested prepared version differs")
+                                           min_supported=a.min_supported, notes=a.notes,
+                                           expected_version=a.version)
         except (OSError, ValueError, TypeError, KeyError, AttributeError, zipfile.BadZipFile):
             print('{"error":"Prepared packaging rejected; no upload or release authorized"}')
             return 2

@@ -43,6 +43,8 @@ def bundle(tmp_path):
         build={"run_id": "123", "artifact_id": "456", "workflow_commit": "a" * 40,
                "workflow_path": ".github/workflows/cloud-foundation.yml"})
     approval["custody"].update(approved=True, pfx_sha256="f" * 64, pfx_bytes=1024)
+    approval["custody"]["access_review"].update(owner_only=True, codex_app_excluded=True,
+                                               other_writer_app_token_access_reviewed=True)
     approval["signing"].update(approved=True, native_rehearsal_sha256="1" * 64,
                                zero_spend_sha256="2" * 64, signtool_sha256="3" * 64)
     approval["qualification"]["source"] = copy.deepcopy(policy["source"])
@@ -77,7 +79,7 @@ def bundle(tmp_path):
         path = evidence / name
         path.write_text(json.dumps({**evidence_values[name], "synthetic": True}))
         approval["qualification"]["evidence"][name] = {"bytes": path.stat().st_size, "sha256": sha(path)}
-    context = {"repository": gate.REPOSITORY, "event": "workflow_dispatch", "actor": "justintanghx",
+    context = {"repository": gate.SIGNING_REPOSITORY, "event": "workflow_dispatch", "actor": "justintanghx",
         "triggering_actor": "justintanghx", "attempt": 1, "workflow_sha": "4" * 40,
         "approved_workflow_sha": "4" * 40, "ref": "refs/heads/cloud/signing-owner-activation",
         "implementation": copy.deepcopy(approval["implementation"])}
@@ -86,6 +88,7 @@ def bundle(tmp_path):
         "actor": {"login": "justintanghx"}, "triggering_actor": {"login": "justintanghx"},
         "repository": {"full_name": gate.REPOSITORY}, "head_repository": {"full_name": gate.REPOSITORY}}
     artifact = {"id": 456, "expired": False, "size_in_bytes": 100,
+                "name": "costflow-prepared-unsigned-123-attempt1",
                 "workflow_run": {"id": 123, "head_sha": "a" * 40}}
     return policy, manifest, approval, tmp_path, context, run, artifact
 
@@ -392,9 +395,14 @@ def test_workflow_is_disabled_manual_owner_only_with_pinned_code_and_step_secret
     assert [step["with"]["ref"] for step in checkouts] == ["${{ github.workflow_sha }}", "${{ env.FROZEN_IMPLEMENTATION_SHA }}"]
     assert all(step["with"]["persist-credentials"] == "false" for step in checkouts)
     secret_steps = [step for step in steps if "secrets." in json.dumps(step)]
-    assert len(secret_steps) == 1 and secret_steps[0]["id"] == "prepared"
-    assert set(secret_steps[0]["env"]) == {"COSTFLOW_SIGNING_LEAF_PFX_B64", "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD"}
-    index = steps.index(secret_steps[0])
+    key_steps = [step for step in secret_steps if "COSTFLOW_SIGNING_LEAF_PFX" in json.dumps(step)]
+    assert len(key_steps) == 1 and key_steps[0]["id"] == "prepared"
+    assert set(key_steps[0]["env"]) == {"COSTFLOW_SIGNING_LEAF_PFX_B64", "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD"}
+    assert len(secret_steps) == 4
+    assert all("COSTFLOW_BUILD_READ_TOKEN" in json.dumps(step) for step in secret_steps if step not in key_steps)
+    assert "github.repository == 'justintanghx/CostFlow-Signing'" in job["if"]
+    assert checkouts[1]["with"]["repository"] == "justintanghx/CostFlow"
+    index = steps.index(key_steps[0])
     assert "before secret exposure" in steps[index - 1]["name"]
     assert "publication" in steps[index + 1]["run"]
     uploads = [step for step in steps if step.get("uses", "").startswith("actions/upload-artifact@")]
@@ -426,3 +434,228 @@ def test_signprepared_exits_before_legacy_build_or_upload():
     assert helper.index('[CostFlowSigningNative]::CreateDirectoryExclusive($output)') < helper.index('$outputOwned = $true')
     assert helper.index("Exact target bytes changed before signing") < helper.index("$code = Invoke-SignTool @('sign'")
     assert "VerifySignatureForSignerInfo" in helper and "'/all', '/tw'" in helper
+
+
+@pytest.fixture
+def package_handoff(publication, tmp_path):
+    """Synthetic receipts only: no certificate, key, Windows or PE execution."""
+    policy, receipt, payload, unsigned, *_ = publication
+    internal = payload / "_internal"
+    internal.mkdir()
+    (payload / "data.json").rename(internal / "data.json")
+    (internal / "_baked_version.txt").write_text(policy["source"]["release_version"])
+    files = gate.inventory_rows(payload)
+    unsigned["files"] = copy.deepcopy(files)
+    receipt["files"] = copy.deepcopy(files)
+    source = tmp_path / "source.zip"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.comment = policy["source"]["commit"].encode()
+        for name in (*policy["recipe_sha256"], "requirements/cloud-locks.json",
+                     ".python-version", "costflow/__init__.py"):
+            raw = (ROOT / name).read_bytes()
+            archive.writestr(name, raw)
+            if name in policy["recipe_sha256"]:
+                policy["recipe_sha256"][name] = hashlib.sha256(raw).hexdigest()
+    unsigned["recipe_sha256"] = copy.deepcopy(policy["recipe_sha256"])
+    unsigned["source_archive"] = {"bytes": source.stat().st_size, "sha256": sha(source)}
+    context = {"schema": "costflow.prepared_package_handoff.v1", "approval_sha256": "f" * 64}
+    for name, value in (("policy", policy), ("unsigned", unsigned)):
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps(value))
+        context[name] = {"path": str(path), "sha256": sha(path)}
+    receipt["unsigned_manifest_sha256"] = context["unsigned"]["sha256"]
+    readback = tmp_path / "readback.json"
+    readback.write_text(json.dumps(receipt))
+    context["readback"] = {"path": str(readback), "sha256": sha(readback)}
+    result = native_result(policy)
+    result["unsigned_manifest_sha256"] = context["unsigned"]["sha256"]
+    result["readback_sha256"] = context["readback"]["sha256"]
+    path = tmp_path / "result.json"
+    path.write_text(json.dumps(result))
+    context["result"] = {"path": str(path), "sha256": sha(path)}
+    context["source_archive"] = {"path": str(source), "sha256": sha(source)}
+    handoff = tmp_path / "handoff.json"
+    handoff.write_text(json.dumps(context))
+    return handoff, payload, context, tmp_path / "new-package", receipt
+
+
+def package_call(package_handoff, **kwargs):
+    from scripts.make_update_package import build_prepared_package
+    handoff, payload, _, output, _ = package_handoff
+    return build_prepared_package(handoff, sha(handoff), str(payload), str(output), **kwargs)
+
+
+def test_prepared_packager_reuses_exact_signed_bytes_and_cleanup(package_handoff):
+    before = gate.inventory_rows(package_handoff[1])
+    result = package_call(package_handoff)
+    proof = json.loads((package_handoff[3] / "package-readback.json").read_text())
+    assert result["prepared_package"] == proof
+    assert proof["packaged_tree_matches"] is True
+    assert all(proof[key] is False for key in gate._disabled())
+    assert gate.inventory_rows(package_handoff[1]) == before
+    with zipfile.ZipFile(package_handoff[3] / f"CostFlow-{result['latest_version']}.zip") as archive:
+        assert archive.read("CostFlow.exe") == (package_handoff[1] / "CostFlow.exe").read_bytes()
+    first = (package_handoff[3] / "manifest.json").read_bytes()
+    with pytest.raises(gate.PreparationError):
+        package_call(package_handoff)
+    assert (package_handoff[3] / "manifest.json").read_bytes() == first
+
+
+@pytest.mark.parametrize("change", ["unsigned_hash", "cleanup", "native_code", "missing_timestamp",
+    "stale_source", "private_extra", "omitted_file", "stamp", "no_stamp", "old_result", "version"])
+def test_prepared_package_rejects_unqualified_or_changed_inputs_before_output(package_handoff, change):
+    handoff, payload, context, output, _ = package_handoff
+    kwargs = {}
+    if change in {"cleanup", "native_code", "old_result"}:
+        path = Path(context["result"]["path"])
+        value = json.loads(path.read_text())
+        if change == "cleanup":
+            value["cleanup"]["key_handle_delete_succeeded"] = False
+        elif change == "native_code":
+            value["native_codes"]["ProviderFree"] = "0x00000007"
+        else:
+            value["schema"] = "costflow.prepared_signing_result.v2"
+        path.write_text(json.dumps(value))
+        context["result"]["sha256"] = sha(path)
+    elif change == "unsigned_hash":
+        context["unsigned"]["sha256"] = "0" * 64
+    elif change == "missing_timestamp":
+        path = Path(context["readback"]["path"])
+        value = json.loads(path.read_text())
+        value["signatures"][0]["timestamp"]["verified"] = False
+        path.write_text(json.dumps(value))
+        context["readback"]["sha256"] = sha(path)
+    elif change == "stale_source":
+        Path(context["source_archive"]["path"]).write_bytes(b"changed source")
+    elif change == "private_extra":
+        (payload / "fake.pfx").write_bytes(b"labelled synthetic placeholder")
+    elif change == "omitted_file":
+        (payload / "_internal/data.json").unlink()
+    elif change == "stamp":
+        (payload / "_internal/_baked_version.txt").write_text("2.4.7")
+    elif change == "no_stamp":
+        (payload / "_internal/_baked_version.txt").unlink()
+    else:
+        kwargs["expected_version"] = "2.4.7"
+    handoff.write_text(json.dumps(context))
+    with pytest.raises((gate.PreparationError, OSError)):
+        package_call(package_handoff, **kwargs)
+    assert not output.exists()
+
+
+def test_package_failure_leaves_evidence_without_success_receipt(package_handoff, monkeypatch):
+    from scripts import make_update_package
+    original = make_update_package.build_package
+    def corrupted(*args, **kwargs):
+        result = original(*args, **kwargs)
+        archive_path = package_handoff[3] / f"CostFlow-{result['latest_version']}.zip"
+        with zipfile.ZipFile(archive_path, "a") as archive:
+            archive.writestr("_internal/extra.dll", b"unexpected")
+        return result
+    monkeypatch.setattr(make_update_package, "build_package", corrupted)
+    with pytest.raises(gate.PreparationError):
+        package_call(package_handoff)
+    assert (package_handoff[3] / "manifest.json").exists()
+    assert not (package_handoff[3] / "package-readback.json").exists()
+
+
+@pytest.mark.parametrize("layout", ["update", "portable", "full_nupkg"])
+@pytest.mark.parametrize("change", [None, "dependency", "missing", "alias", "unapproved_metadata", "case"])
+def test_all_packaged_members_are_bound_to_the_signed_tree(package_handoff, layout, change):
+    _, payload, _, output, receipt = package_handoff
+    prefix = {"update": "", "portable": "current/", "full_nupkg": "lib/app/"}[layout]
+    path = output.with_suffix(".zip")
+    with zipfile.ZipFile(path, "w") as archive:
+        for row in receipt["files"]:
+            name = row["path"]
+            if change == "missing" and name == "_internal/data.json":
+                continue
+            raw = (payload / name).read_bytes()
+            archive.writestr(prefix + name, b"tampered" if change == "dependency" and name == "_internal/data.json" else raw)
+        if layout == "portable":
+            archive.writestr(".portable", b"")
+        if change == "alias":
+            archive.writestr("../CostFlow.exe", b"escape")
+        elif change == "case":
+            archive.writestr(prefix + "costflow.EXE", b"overlap")
+        elif change == "unapproved_metadata":
+            archive.writestr("unexpected.json", b"extra")
+    if change:
+        with pytest.raises(ValueError):
+            gate.verify_packaged_tree(receipt, path, layout)
+    else:
+        result = gate.verify_packaged_tree(receipt, path, layout)
+        assert result["packaged_tree_matches"] and result["sha256"] == sha(path)
+
+
+def test_hash_selected_generated_metadata_cannot_replace_payload(package_handoff):
+    _, payload, _, output, receipt = package_handoff
+    path = output.with_suffix(".nupkg")
+    with zipfile.ZipFile(path, "w") as archive:
+        for row in receipt["files"]:
+            archive.writestr("lib/app/" + row["path"], (payload / row["path"]).read_bytes())
+        archive.writestr("CostFlow.nuspec", b"synthetic metadata")
+    additions = [{"path": "CostFlow.nuspec", "bytes": len(b"synthetic metadata"),
+                  "sha256": hashlib.sha256(b"synthetic metadata").hexdigest()}]
+    assert gate.verify_packaged_tree(receipt, path, "full_nupkg", additions)["packaged_tree_matches"]
+    additions.append({**receipt["files"][0], "path": "lib/app/CostFlow.exe"})
+    with pytest.raises(gate.PreparationError):
+        gate.verify_packaged_tree(receipt, path, "full_nupkg", additions)
+
+
+def test_exact_whole_bundle_intake_is_separate_from_custody(package_handoff, bundle):
+    handoff, payload, context, _, _ = package_handoff
+    _, _, approval, root, _, run, artifact = bundle
+    policy = json.loads(Path(context["policy"]["path"]).read_text())
+    unsigned = json.loads(Path(context["unsigned"]["path"]).read_text())
+    (root / "unsigned.json").write_bytes(Path(context["unsigned"]["path"]).read_bytes())
+    # Move public selected fixture files out of the transport root.
+    transport = root / "transport"
+    transport.mkdir()
+    (root / "unsigned.json").rename(transport / "unsigned.json")
+    Path(context["source_archive"]["path"]).rename(transport / "source.zip")
+    payload.rename(transport / "payload")
+    (root / "evidence").rename(transport / "evidence")
+    result = gate.verify_intake(policy, unsigned, transport, approval["build"], run, artifact)
+    assert result["intake_consistent"] and result["signing_allowed"] is False
+    (transport / "unexpected.txt").write_text("extra")
+    with pytest.raises(gate.PreparationError, match="layout"):
+        gate.verify_intake(policy, unsigned, transport, approval["build"], run, artifact)
+
+
+@pytest.mark.parametrize("field,value", [("name", "costflow-unsigned-evidence"), ("expired", True),
+                                       ("id", True), ("size_in_bytes", True)])
+def test_receipts_or_expired_artifact_cannot_enter_signing_intake(bundle, field, value):
+    policy, manifest, approval, root, context, run, artifact = bundle
+    artifact[field] = value
+    with pytest.raises(gate.PreparationError):
+        gate.verify_approval(policy, manifest, approval, root, context, run, artifact)
+
+
+@pytest.mark.parametrize("field,value", [("owner_only", False), ("codex_app_excluded", False),
+    ("other_writer_app_token_access_reviewed", False), ("source_read_token_repository", "other/repo"),
+    ("source_read_token_permissions", {"contents": "write", "actions": "read"})])
+def test_missing_isolation_or_broad_source_token_cannot_authorize_custody(bundle, field, value):
+    bundle[2]["custody"]["access_review"][field] = value
+    with pytest.raises(gate.PreparationError):
+        gate.verify_approval(*bundle)
+
+
+def test_primary_repository_cannot_be_the_real_key_destination(bundle):
+    bundle[2]["repository"] = gate.REPOSITORY
+    bundle[4]["repository"] = gate.REPOSITORY
+    bundle[2]["custody"]["destination"] = f"{gate.REPOSITORY} repository Actions secrets"
+    with pytest.raises(gate.PreparationError):
+        gate.verify_approval(*bundle)
+
+
+def test_json_self_hash_refuses_links_before_reading_bytes(tmp_path, monkeypatch):
+    ordinary = tmp_path / "public.json"
+    ordinary.write_text("synthetic metadata")
+    alias = tmp_path / "alias.json"
+    alias.symlink_to(ordinary)
+    def no_open(*args, **kwargs):
+        pytest.fail("Link input bytes must never be opened")
+    monkeypatch.setattr(Path, "open", no_open)
+    with pytest.raises(gate.PreparationError, match="Link"):
+        gate._sha256(alias)
