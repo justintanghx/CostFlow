@@ -57,6 +57,27 @@ SIP_SHA = "78c97f01fa18085e70cfd81ce41526551d237b9fdc7cce6c0bedbb93b189f7c2"
 LEAF_SHA = "ce08760345bd5a18aa9091e6f083522ad593bd42f587699e025afd55be589334"
 WORKER_SECONDS = 30
 LAUNCH_SECONDS = 35
+FAILURE_OBSERVATION_SCHEMA = "costflow.paging_notice_failure_observation.v1"
+FAILURE_OBSERVATION_BYTES = 256 * 1024
+FAILURE_PHASES = frozenset(
+    {
+        "attempt_check",
+        "capture_before",
+        "select_before",
+        "prepare",
+        "capture_fresh",
+        "select_fresh",
+        "recheck_before_intent",
+        "consume_intent",
+        "recheck_after_intent",
+        "persist_proof",
+        "invoke",
+        "capture_after",
+        "post_after",
+        "close",
+        "ledger_readback",
+    }
+)
 CODES = frozenset(
     "paging." + key
     for key in (
@@ -211,11 +232,19 @@ def measured_name(value, expected):
 def ordinary_roots(snapshot, excluded_pid=None):
     for window in snapshot["windows"].values():
         if window["visible"] and window["pid"] != excluded_pid:
-            require(
-                passive.background_role(snapshot, snapshot, window, operation_scope="read-only")
-                is not None,
-                "paging.post_warning_or_unknown",
+            diagnostics = {}
+            role = passive.background_role(
+                snapshot, snapshot, window, diagnostics, operation_scope="read-only"
             )
+            if role is None:
+                failure = PagingFailure("paging.post_warning_or_unknown")
+                failure.ordinary_rejection = {
+                    "window_hwnd": window["hwnd"],
+                    "owner_pid": window["pid"],
+                    "notice_owner_excluded": excluded_pid is not None,
+                    "diagnostics": diagnostics,
+                }
+                raise failure
 
 
 def select_notice(snapshot):
@@ -424,9 +453,13 @@ def post_outcome(before, after, target):
     ordinary_roots(after)
 
 
-def execute_once(backend, approval, source, ledger):
+def execute_once(backend, approval, source, ledger, *, failure_context=None):
     """Synthetic-testable engine; native entry additionally enforces hosted/source authority."""
     approval_contract(approval, source)
+    require(
+        failure_context is None or type(failure_context) is dict and not failure_context,
+        "paging.receipt",
+    )
     result = {
         "schema": SCHEMA,
         "source": source,
@@ -441,21 +474,36 @@ def execute_once(backend, approval, source, ledger):
         "failure_detail": None,
         "cleanup": [],
     }
+    phase = "attempt_check"
+
+    def remember_failure(exc):
+        if failure_context is not None and not failure_context:
+            failure_context.update(
+                phase=phase, ordinary_rejection=getattr(exc, "ordinary_rejection", None)
+            )
+
     try:
         require(not ledger.exists(), "paging.attempt")
+        phase = "capture_before"
         before = backend.capture()
+        phase = "select_before"
         target = select_notice(before)
         if target is None:
             result.update(outcome="notice_absent", may_enter_ordinary_historical_gates=True)
             return result
+        phase = "prepare"
         backend.prepare(target)
+        phase = "capture_fresh"
         fresh = backend.capture()
+        phase = "select_fresh"
         require(
             select_notice(fresh) == target
             and diagnostic.operation_snapshot(before) == diagnostic.operation_snapshot(fresh),
             "paging.binding",
         )
+        phase = "recheck_before_intent"
         backend.recheck(target)
+        phase = "consume_intent"
         consume_attempt(
             ledger,
             {
@@ -465,52 +513,66 @@ def execute_once(backend, approval, source, ledger):
             },
         )
         result["attempt_consumed"] = True
+        phase = "recheck_after_intent"
         backend.recheck(target)
         # Bounded exact-target/native proof is private evidence, not public stdout.
         # The already-durable intent binds its target hash before any dispatch.
+        phase = "persist_proof"
         write_action_proof(ledger.with_suffix(".proof.json"), source, target, backend)
         try:
+            phase = "invoke"
             hr = backend.invoke()
             result["invoke_hresult"] = hr if type(hr) is int and -(2**31) <= hr < 2**31 else None
             require(type(hr) is int and hr == 0, "paging.invoke")
         except Exception as exc:
+            remember_failure(exc)
             result["failure"] = "paging.invoke"
             result["failure_detail"] = fixed_detail(exc)
         dispatched = backend.dispatched()
         require(type(dispatched) is bool, "paging.receipt")
         result["invokes"] = int(dispatched)
         try:
+            phase = "capture_after"
             after = backend.capture()
+            phase = "post_after"
             post_outcome(before, after, target)
             if result["failure"] is None:
                 result.update(
                     acknowledgment_observed=True, may_enter_ordinary_historical_gates=True
                 )
         except PagingFailure as exc:
+            remember_failure(exc)
             result["failure"] = result["failure"] or exc.code
             result["failure_detail"] = result["failure_detail"] or fixed_detail(exc)
         except Exception as exc:
+            remember_failure(exc)
             result["failure"] = result["failure"] or "paging.post_observation"
             result["failure_detail"] = result["failure_detail"] or fixed_detail(exc)
     except PagingFailure as exc:
+        remember_failure(exc)
         result["failure"] = exc.code
         result["failure_detail"] = fixed_detail(exc)
         result["cleanup"].extend(exc.cleanup)
     except Exception as exc:
+        remember_failure(exc)
         result["failure"] = "paging.snapshot"
         result["failure_detail"] = fixed_detail(exc)
     finally:
         # A partly written intent or a preexisting consumed marker still consumes
         # this fixed run scope. No receipt suggests it can be retried.
         try:
+            phase = "ledger_readback"
             result["attempt_consumed"] = ledger.exists()
-        except Exception:
+        except Exception as exc:
+            remember_failure(exc)
             result["attempt_consumed"] = True
             result["failure"] = result["failure"] or "paging.attempt"
             result["may_enter_ordinary_historical_gates"] = False
         try:
+            phase = "close"
             backend.close()
-        except Exception:
+        except Exception as exc:
+            remember_failure(exc)
             result["cleanup"].append("paging.cleanup")
             result["may_enter_ordinary_historical_gates"] = False
             result["failure"] = result["failure"] or "paging.cleanup"
@@ -970,20 +1032,31 @@ class NativeBackend:
         self.source, self.checks = source, {}
         self.deadline, self.button = time.monotonic() + WORKER_SECONDS, None
         self.binding_checks, self.native_rect = 0, None
+        self.last_observation = None
+        self.observation_validated = False
 
     def capture(self):
+        self.last_observation = {
+            "schema": diagnostic.WINDOW_OBSERVATION_SCHEMA,
+            "source": self.source,
+            "snapshots": [],
+        }
+        self.observation_validated = False
         diagnostic.selfcheck_source(self.source)
         first = diagnostic.native_window_observation(self.checks, self.deadline)
+        self.last_observation["snapshots"].append(first)
         second = diagnostic.native_window_observation(self.checks, self.deadline)
+        self.last_observation["snapshots"].append(second)
         # Real independent captures retain the existing coherent snapshot contract.
-        return diagnostic.validate_window_observation(
-            {
-                "schema": diagnostic.WINDOW_OBSERVATION_SCHEMA,
-                "source": self.source,
-                "snapshots": [first, second],
-            },
-            self.source,
-        )
+        observation = {
+            "schema": diagnostic.WINDOW_OBSERVATION_SCHEMA,
+            "source": self.source,
+            "snapshots": [first, second],
+        }
+        snapshot = diagnostic.validate_window_observation(observation, self.source)
+        self.last_observation = observation
+        self.observation_validated = True
+        return snapshot
 
     def prepare(self, target):
         self.native_binding(target)
@@ -1174,6 +1247,141 @@ def native_ledger():
     return root / ("costflow-paging-once-" + os.environ["GITHUB_RUN_ID"] + ".json")
 
 
+def validate_failure_observation(packet, source, expected_result=None):
+    """Private retained evidence only: never supplies admission or action authority."""
+    require(
+        type(packet) is dict
+        and set(packet)
+        == {
+            "schema",
+            "source",
+            "action_result",
+            "failure_context",
+            "last_observation",
+            "observation_validated",
+            "observer_checks",
+        }
+        and packet["schema"] == FAILURE_OBSERVATION_SCHEMA
+        and packet["source"] == source,
+        "paging.receipt",
+    )
+    action = validate_receipt(packet["action_result"], source)
+    require(
+        action["failure"] is not None and (expected_result is None or action == expected_result),
+        "paging.receipt",
+    )
+    context = packet["failure_context"]
+    require(
+        type(context) is dict
+        and set(context) == {"phase", "ordinary_rejection"}
+        and type(context["phase"]) is str
+        and context["phase"] in FAILURE_PHASES,
+        "paging.receipt",
+    )
+    rejection = context["ordinary_rejection"]
+    if rejection is not None:
+        require(
+            type(rejection) is dict
+            and set(rejection)
+            == {"window_hwnd", "owner_pid", "notice_owner_excluded", "diagnostics"}
+            and type(rejection["window_hwnd"]) is int
+            and 0 < rejection["window_hwnd"] < 2**64
+            and type(rejection["owner_pid"]) is int
+            and 0 < rejection["owner_pid"] < 2**32
+            and type(rejection["notice_owner_excluded"]) is bool,
+            "paging.receipt",
+        )
+        diagnostics = rejection["diagnostics"]
+        require(
+            type(diagnostics) is dict
+            and set(diagnostics) <= {"predicates", "first_by_contract", "predicate"},
+            "paging.receipt",
+        )
+        predicates = diagnostics.get("predicates", [])
+        first = diagnostics.get("first_by_contract", {})
+        predicate = diagnostics.get("predicate")
+        require(
+            type(predicates) is list
+            and len(predicates) <= 16
+            and all(type(code) is str and code in passive.PREDICATES for code in predicates)
+            and type(first) is dict
+            and len(first) <= 16
+            and all(
+                type(code) is str and code in passive.PREDICATES and key == code.rsplit(".", 1)[0]
+                for key, code in first.items()
+            )
+            and (predicate is None or type(predicate) is str and predicate in passive.PREDICATES),
+            "paging.receipt",
+        )
+    observation = packet["last_observation"]
+    require(
+        type(packet["observation_validated"]) is bool and type(packet["observer_checks"]) is dict,
+        "paging.receipt",
+    )
+    if observation is not None:
+        require(
+            type(observation) is dict
+            and set(observation) == {"schema", "source", "snapshots"}
+            and observation["schema"] == diagnostic.WINDOW_OBSERVATION_SCHEMA
+            and observation["source"] == source
+            and type(observation["snapshots"]) is list
+            and len(observation["snapshots"]) <= 2
+            and all(type(snapshot) is dict for snapshot in observation["snapshots"]),
+            "paging.receipt",
+        )
+        if packet["observation_validated"]:
+            diagnostic.validate_window_observation(observation, source)
+        if rejection is not None:
+            require(packet["observation_validated"] is True, "paging.receipt")
+            for snapshot in observation["snapshots"]:
+                window = snapshot["windows"].get(str(rejection["window_hwnd"]))
+                require(
+                    window is not None
+                    and window["pid"] == rejection["owner_pid"]
+                    and window["visible"] is True,
+                    "paging.receipt",
+                )
+    else:
+        require(rejection is None and packet["observation_validated"] is False, "paging.receipt")
+    return packet
+
+
+def write_failure_observation(
+    path, source, result, context, observation, *, observation_validated=True, observer_checks=None
+):
+    packet = validate_failure_observation(
+        {
+            "schema": FAILURE_OBSERVATION_SCHEMA,
+            "source": source,
+            "action_result": result,
+            "failure_context": context,
+            "last_observation": observation,
+            "observation_validated": observation_validated,
+            "observer_checks": {} if observer_checks is None else observer_checks,
+        },
+        source,
+        result,
+    )
+    payload = canonical(packet)
+    require(len(payload) <= FAILURE_OBSERVATION_BYTES, "paging.receipt")
+    with path.open("xb") as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+    path.chmod(0o600)
+    require(path.read_bytes() == payload, "paging.receipt")
+
+
+def read_failure_observation(path, source, expected_result=None):
+    require(
+        path.is_file()
+        and not path.is_symlink()
+        and 0 < path.stat().st_size <= FAILURE_OBSERVATION_BYTES,
+        "paging.receipt",
+    )
+    return validate_failure_observation(json.loads(path.read_bytes()), source, expected_result)
+
+
 def read_action_proof(path, source):
     require(
         path.is_file() and not path.is_symlink() and path.stat().st_size <= 64 * 1024,
@@ -1274,11 +1482,15 @@ def launch(approval, source):
         "stderr_bytes": None,
     }
     ledger = None
+    result = None
     try:
         hosted_contract(approval, source)
         ledger = native_ledger()
         require(
-            not ledger.exists() and not ledger.with_suffix(".proof.json").exists(), "paging.attempt"
+            not ledger.exists()
+            and not ledger.with_suffix(".proof.json").exists()
+            and not ledger.with_suffix(".failure.json").exists(),
+            "paging.attempt",
         )
         command = diagnostic.observation_command(source)
         args = (
@@ -1384,14 +1596,28 @@ def launch(approval, source):
             "paging.receipt",
         )
         diagnostic.selfcheck_source(source)
+        failure_path = ledger.with_suffix(".failure.json")
+        failure_observation = (
+            read_failure_observation(failure_path, source, result)
+            if failure_path.exists()
+            else None
+        )
+        require(result["failure"] is None or failure_observation is not None, "paging.receipt")
         return {
             "action": result,
             "worker_runtime": metadata,
             "ledger": witness,
             "private_action_proof": private_proof,
+            "private_failure_observation": failure_observation,
         }
     except Exception as exc:
         failure = exc if isinstance(exc, PagingFailure) else PagingFailure("paging.worker")
+        evidence_debt = None
+        if result is not None and result["failure"] is not None:
+            # The owned, validated typed action survived. Peer evidence/readback
+            # failure is secondary debt; it never replaces that first cause.
+            evidence_debt = fixed_detail(exc)
+            failure = PagingFailure(result["failure"])
         witness = (
             ledger_readback(ledger, source=source, approval=approval)
             if ledger is not None
@@ -1410,15 +1636,28 @@ def launch(approval, source):
             "dispatch_uncertain": True,
             "first_detail": getattr(exc, "child_detail", None) or fixed_detail(exc),
         }
+        if result is not None:
+            failure.evidence["action"] = result
+            if evidence_debt is not None:
+                failure.evidence["first_detail"] = result["failure_detail"]
+                failure.evidence["evidence_debt"] = evidence_debt
         # A timeout may have occurred after proof creation or dispatch. Preserve
         # bounded proof when readable; never infer a zero invocation from silence.
-        if ledger is not None and ledger.with_suffix(".proof.json").is_file():
+        if ledger is not None:
             try:
-                failure.evidence["private_action_proof"] = read_action_proof(
-                    ledger.with_suffix(".proof.json"), source
-                )
+                if ledger.with_suffix(".proof.json").is_file():
+                    failure.evidence["private_action_proof"] = read_action_proof(
+                        ledger.with_suffix(".proof.json"), source
+                    )
             except Exception:
                 failure.evidence["private_action_proof"] = None
+            try:
+                if ledger.with_suffix(".failure.json").is_file():
+                    failure.evidence["private_failure_observation"] = read_failure_observation(
+                        ledger.with_suffix(".failure.json"), source, result
+                    )
+            except Exception:
+                failure.evidence["private_failure_observation"] = None
         raise failure from None
 
 
@@ -1511,7 +1750,23 @@ def main():
         approval = json.loads(args.worker)
         source = approval["source"]
         hosted_contract(approval, source)
-        result = execute_once(NativeBackend(source), approval, source, native_ledger())
+        backend, context, ledger = NativeBackend(source), {}, native_ledger()
+        result = execute_once(backend, approval, source, ledger, failure_context=context)
+        if result["failure"] is not None:
+            try:
+                write_failure_observation(
+                    ledger.with_suffix(".failure.json"),
+                    source,
+                    result,
+                    context,
+                    backend.last_observation,
+                    observation_validated=backend.observation_validated,
+                    observer_checks=backend.checks,
+                )
+            except Exception:
+                # The primary failure stays intact. Missing/partial private evidence
+                # cannot authorize admission; launcher preserves uncertainty.
+                result["cleanup"].append("paging.receipt")
         print(json.dumps(result))
         return 0
     require(

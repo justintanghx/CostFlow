@@ -1390,6 +1390,20 @@ independent. Source preparation and synthetic review do not authorize a native r
 parent confirmation of the frozen candidate and current included-budget headroom
 is still required before publication/activation. No new native action occurred.
 
+The subsequently approved exact source `823f37cc` / activation `2902d09a`
+ran once as [37134041139](https://github.com/justintanghx/CostFlow/actions/runs/37134041139)
+and failed before dispatch: zero Invokes, no consumed intent, normal owned-worker
+exit/reaping, and no historical DPAPI/Setup/cold launch. Its 1746-byte artifact
+retains `paging.post_warning_or_unknown`, but not the rejected root or inner
+predicate; neither notice presence nor the root's purpose can be inferred.
+The isolated evidence repair retains existing role diagnostics, the first failure
+stage, actual zero/one/two observations with explicit validation state, and existing
+observer checks in a private 256-KiB peer record nested into the same 1-MiB wrapper.
+It performs no extra native read and preserves the primary action failure when
+evidence persistence fails. Ordinary OS baseline readability is distinct from
+targeted interaction risk; this unidentified rejection is not reclassified as
+benign. No new warning permission, admission exception or retry is introduced.
+
 ## Existing Shanghai Lighthouse and connection path
 
 The user's console screenshot shows Shanghai zone 2, instance ID displayed as
