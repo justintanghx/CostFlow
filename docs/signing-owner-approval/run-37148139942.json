@@ -1,0 +1,150 @@
+{
+  "schema": "costflow.public_root_native_outcome.v2",
+  "source": {
+    "commit": "d589eff94ad3336c209a637c99218328473e103e",
+    "tree": "0405ea1747856ae81b7e4ee958212d84d39efaca"
+  },
+  "activation": {
+    "commit": "62cf60da2fc0f369f8942c7ad07e178859140bd5",
+    "tree": "a1663596e7aa122d3ab89882c8050550e5cad841",
+    "ref": "refs/heads/cloud/signing-root-rehearsal-activation-v2",
+    "only_changed_paths": [
+      ".github/workflows/cloud-signing-root-rehearsal.yml",
+      "scripts/cloud_signing_root_rehearsal_approval.json"
+    ]
+  },
+  "approval_sha256": "ac500e912b0b8b2d83de6b5ac7bfaac4ccf3a39d3106dbe5c609360d3fba36b9",
+  "allocation_sha256": "cac852dda7c780cd01f7bab0ce94f48819100e3f710c9d6d73e4e4cafb865a73",
+  "workflow_sha256": "39803a9e4d54ccca5ee93dbd8ce5f0e247b860f4f5c18bf3640e0c5a840ec078",
+  "run": {
+    "id": 37148139942,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37148139942",
+    "created_at": "2026-10-03T19:30:30Z",
+    "updated_at": "2026-10-03T19:32:11Z",
+    "attempt": 1,
+    "event": "push",
+    "status": "completed",
+    "conclusion": "failure",
+    "head_branch": "cloud/signing-root-rehearsal-activation-v2",
+    "head_sha": "62cf60da2fc0f369f8942c7ad07e178859140bd5",
+    "head_tree": "a1663596e7aa122d3ab89882c8050550e5cad841",
+    "actor": "justintanghx",
+    "triggering_actor": "justintanghx"
+  },
+  "job": {
+    "id": 111276200377,
+    "public_preflight": "passed",
+    "compile_adapter": "passed",
+    "open_current_user_root": "passed",
+    "baseline_snapshot": "passed",
+    "exact_public_root_add": "timeout_without_observed_return",
+    "native_call": "CertAddEncodedCertificateToStore",
+    "native_add_return_observed": false,
+    "native_add_error_known": false,
+    "stage_timeout_seconds": 60,
+    "child_total_timeout_seconds": 180,
+    "last_marker_at": "2026-10-03T19:31:01.2193336Z",
+    "timeout_at": "2026-10-03T19:32:01.2252914Z",
+    "observed_stage": "add exact public root begin",
+    "cleanup": "not_qualified",
+    "owned_child_terminated_by_supervisor": true
+  },
+  "observed_markers": [
+    {
+      "at": "2026-10-03T19:30:55.6994868Z",
+      "stage": "preflight begin"
+    },
+    {
+      "at": "2026-10-03T19:30:57.0406917Z",
+      "stage": "preflight complete"
+    },
+    {
+      "at": "2026-10-03T19:30:57.0924092Z",
+      "stage": "compile adapter begin"
+    },
+    {
+      "at": "2026-10-03T19:31:01.0460034Z",
+      "stage": "compile adapter complete"
+    },
+    {
+      "at": "2026-10-03T19:31:01.1204054Z",
+      "stage": "open CurrentUser Root begin"
+    },
+    {
+      "at": "2026-10-03T19:31:01.2189785Z",
+      "stage": "open CurrentUser Root complete"
+    },
+    {
+      "at": "2026-10-03T19:31:01.2191765Z",
+      "stage": "snapshot begin"
+    },
+    {
+      "at": "2026-10-03T19:31:01.2192493Z",
+      "stage": "snapshot complete"
+    },
+    {
+      "at": "2026-10-03T19:31:01.2193336Z",
+      "stage": "add exact public root begin"
+    }
+  ],
+  "artifact": {
+    "id": 11282253014,
+    "bytes": 790,
+    "sha256": "97bcf74b0c02de886114f9c37e152ede1825b533ff3b81c34f0512d474407df0",
+    "expires_at": "2026-10-04T19:32:02Z",
+    "member": "costflow-root-rehearsal.json",
+    "receipt_bytes": 620,
+    "receipt_sha256": "e95c5eb4179c106301555bbdd771644327a2c0223925b64f5ec196f8525067d7",
+    "all_members_reopened": true
+  },
+  "public_failure_receipt": {
+    "mutation_known": false,
+    "native_codes": {
+      "delete": false,
+      "add": null,
+      "delete_error": null,
+      "add_error": null
+    },
+    "preexisting": false,
+    "passed": false,
+    "scope": "CurrentUser/Root",
+    "release_qualified": false,
+    "cleanup_confirmed": false,
+    "baseline_preserved": false,
+    "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+    "abrupt_termination_proved": false,
+    "created": false,
+    "promotion_allowed": false,
+    "approval_sha256": "ac500e912b0b8b2d83de6b5ac7bfaac4ccf3a39d3106dbe5c609360d3fba36b9",
+    "core_exit_code": -1,
+    "schema": "costflow.current_user_root_result.v1",
+    "mode": "Rehearse",
+    "store_closed": false,
+    "introduced_absent": false
+  },
+  "job_log": {
+    "bytes": 42367,
+    "sha256": "93cc59825d85b9bdf96740ae0eaa59a97edb5f9d3a908323c6e4964e71b6f97f"
+  },
+  "diagnostic_limitations": {
+    "window_or_dialog_captured": false,
+    "confirmation_dialog_cause_proven": false,
+    "mutation_state_known": false,
+    "baseline_or_introduced_absence_proven": false,
+    "negative_placeholder_is_absence_evidence": false,
+    "reason": "The exact native add call did not return before the bounded timeout. No UI evidence was retained. Negative receipt placeholders do not prove that the store was unchanged or cleaned."
+  },
+  "trust_scope": "CurrentUser/Root on disposable hosted runner only",
+  "private_material_used": false,
+  "signing_attempted": false,
+  "publisher_chain_tested": false,
+  "tsa_tested": false,
+  "local_machine_or_trusted_publisher_changed": false,
+  "warning_automation": false,
+  "cleanup_qualified": false,
+  "real_signing_qualified": false,
+  "release_qualified": false,
+  "promotion_allowed": false,
+  "automatic_retry": false,
+  "additional_run_authorized": false
+}
