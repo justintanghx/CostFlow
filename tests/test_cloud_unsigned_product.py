@@ -105,6 +105,30 @@ def test_complete_transport_is_read_back_with_exact_provenance(transport):
         assert set(archive.namelist()) == {'source.zip', 'experiment.json', 'payload/CostFlow.exe', 'payload/data.dat'}
 
 
+def test_transport_rejects_mutation_during_final_input_readback(transport, monkeypatch):
+    destination, payload, *_ = transport
+    original = signing.inventory_rows
+    calls = 0
+
+    def reread(path):
+        nonlocal calls
+        rows = original(path)
+        if path == payload:
+            calls += 1
+            if calls == 2:
+                with zipfile.ZipFile(destination) as archive:
+                    members = {name: archive.read(name) for name in archive.namelist()}
+                members['payload/data.dat'] = b'changed after member readback'
+                with zipfile.ZipFile(destination, 'w') as archive:
+                    for name, raw in members.items():
+                        archive.writestr(name, raw)
+        return rows
+
+    monkeypatch.setattr(signing, 'inventory_rows', reread)
+    with pytest.raises(product.ProductError):
+        product.make_transport(*transport)
+
+
 @pytest.mark.parametrize('change', ['payload', 'source_cap', 'payload_cap', 'transport_cap', 'metadata', 'private', 'link'])
 def test_transport_caps_and_unsafe_inputs_block_upload(transport, monkeypatch, change):
     destination, payload, source, metadata, rows = transport
@@ -172,3 +196,11 @@ def test_run_history_blocks_ref_recreation_before_dependencies(monkeypatch, chan
         with pytest.raises(product.ProductError) as error:
             product.verify_run_once(context)
         assert 'SYNTHETIC' not in str(error.value)
+
+
+def test_combined_artifact_budget_reserves_outer_zip_within_240_mib():
+    assert product.LIMITS["transport_bytes"] == 238 * 1024 * 1024
+    assert product.LIMITS["upload_reserved_bytes"] == 240 * 1024 * 1024
+    assert product.LIMITS["upload_reserved_bytes"] - product.LIMITS["transport_bytes"] == 2 * 1024 * 1024
+    workflow = (product.ROOT / ".github/workflows/cloud-unsigned-product.yml").read_text()
+    assert "$limit = 249561088" in workflow

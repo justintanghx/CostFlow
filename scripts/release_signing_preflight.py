@@ -796,9 +796,13 @@ def verify_inno_payload_bound(extracted: Path, setup: Path, ca: Path,
     expected = [{"path": "tmp/" + name, "bytes": path.stat().st_size, "sha256": _sha256(path)}
                 for name, path in (("CostFlow-Setup.exe", setup), ("costflow_ca.cer", ca),
                                    ("InstallCert.ps1", install_script))]
+    inputs = [{"path": str(path.absolute()), "bytes": row["bytes"], "sha256": row["sha256"]}
+              for path, row in zip((setup, ca, install_script), expected, strict=True)]
     _require(inventory_rows(extracted) == sorted(expected, key=lambda row: row["path"]),
              "FullSetup embedded payload differs", "INNO_EMBEDDED_PAYLOAD_DIFFER")
     bundle = verify_velopack_setup_bound(extracted / "tmp/CostFlow-Setup.exe", full_package)
+    for descriptor in inputs:
+        _bound_public_file(descriptor)
     _require(inventory_rows(extracted) == sorted(expected, key=lambda row: row["path"]),
              "FullSetup payload changed during readback", "INNO_PAYLOAD_CHANGED")
     return {"embedded_files_match": True, "file_count": 3, "velopack_setup": bundle,

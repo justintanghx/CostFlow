@@ -52,6 +52,25 @@ def test_only_pinned_extractor_runs_and_extracted_programs_are_data(extracted):
     assert '--test' in extracted[5][-1] and '--no-extract-unknown' in extracted[5][-1]
 
 
+def test_extracted_bytes_rechecked_after_final_tool_readback(extracted, monkeypatch):
+    tool, _, _, _, output, _ = extracted
+    original = signing._sha256
+    calls = 0
+
+    def reread(path):
+        nonlocal calls
+        digest = original(path)
+        if path == tool:
+            calls += 1
+            if calls == 2:
+                (output / 'tmp/CostFlow-Setup.exe').write_bytes(b'MZ?')
+        return digest
+
+    monkeypatch.setattr(signing, '_sha256', reread)
+    with pytest.raises(inno.ExtractionError):
+        inno.extract_known(*extracted[:5])
+
+
 @pytest.mark.parametrize('change', ['tool', 'installer', 'lock', 'unknown', 'listing', 'missing', 'tamper', 'extra', 'link'])
 def test_extractor_drift_and_unknown_formats_cannot_qualify(extracted, monkeypatch, change):
     tool, lock, setup, manifest, output, calls = extracted
@@ -124,6 +143,20 @@ def test_all_three_embedded_files_and_nested_velopack_match(full_payload):
     assert result['embedded_files_match'] is True and result['file_count'] == 3
     assert result['velopack_setup']['embedded_package_matches'] is True
     assert result['installer_executed'] is False and result['trust_store_changed'] is False
+
+
+def test_public_inputs_rechecked_after_nested_package_readback(full_payload, monkeypatch):
+    original = signing.verify_velopack_setup_bound
+    ca = full_payload[2]
+
+    def reread(*args):
+        result = original(*args)
+        ca.write_bytes(b'changed public input after nested readback')
+        return result
+
+    monkeypatch.setattr(signing, 'verify_velopack_setup_bound', reread)
+    with pytest.raises(signing.PreparationError):
+        signing.verify_inno_payload_bound(*full_payload)
 
 
 @pytest.mark.parametrize('change', ['setup', 'ca', 'script', 'package', 'extra', 'missing'])

@@ -16,7 +16,7 @@ has one Windows 2025 job and a literal false condition. Its source/approval pins
 are blank; [`cloud_unsigned_product_approval.json`](../scripts/cloud_unsigned_product_approval.json)
 is disabled. A normal preparation push cannot allocate this runner.
 
-After the parent approves the exact source, scope and fresh free-quota evidence,
+After the parent approves the exact source, scope and the accepted zero-dollar Stop budget evidence,
 the reviewed activation proposal would create one new private activation ref,
 `cloud/unsigned-product-activation-v1`, for one attempt. Ref recreation, updates,
 reruns and automatic retries are outside that approval. Main remains unchanged.
@@ -58,14 +58,14 @@ The tracked preparation cannot enable itself.
 | Resource | Hard limit / required parent readback |
 | --- | --- |
 | Jobs / attempts | One Windows job, one run, attempt 1 |
-| Job timeout | 40 Windows runner minutes; reserve at least 100 free included minutes and have the parent verify the account's current Windows quota conversion before approval |
+| Job timeout | 40 standard Windows runner minutes; the parent accepted the 15:33 UTC account readback of 1,657.7 included minutes used and Actions budget $0 / Stop usage Yes |
 | Tool command | One pack, 600-second timeout; no signing/installer/trust commands |
 | Application payload | 1 GiB uncompressed; 10,000 shared inventory cap |
 | Ephemeral package total | 768 MiB; runner-local only |
 | Source archive | 128 MiB |
-| Uploaded transport | 240 MiB; reserve 242 MiB for the outer artifact ZIP |
+| Uploaded transport | 238 MiB transport plus 2 MiB reserved for the outer artifact ZIP; all uploaded artifacts together at most 240 MiB |
 | Artifact retention | One day, one artifact; failure receipt at most 128 KiB |
-| Spend | $0 added spend; fresh account-wide storage headroom at least 242 MiB, at least 100 included minutes, billable usage $0 and $0 budget with Stop enabled must be rechecked by the parent |
+| Spend | $0 added spend; accepted Actions product budget $0 with Stop usage Yes; no budget increase, retry, matrix, larger runner, new Packages or paid service |
 
 The historical 2.4.6 full package is 179,636,019 bytes and its ordinary Setup is
 184,105,920 bytes; the documented application directory is about 573 MB.
@@ -76,9 +76,14 @@ full-gate, real PostgreSQL, interactive Windows, upgrade or rollback acceptance.
 The current [GitHub billing documentation](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
 confirms that private-repository free allowances and account-wide shared artifact/
 Packages storage apply; accrued storage is distinct from current storage. The
-parent must read the actual account's current and accrued usage, rather than
-treating an old Windows multiplier or a currently empty artifact list as proof
-of zero added spend.
+0.5 GB allowance is accrued storage in GB-hours, not instantaneous remaining
+capacity. The parent expressly removed the earlier 242 MiB headroom gate and
+accepted the actual $0 Actions budget with Stop usage Yes as this run's spending
+guard. At the maximum 240 MiB for 24 hours, incremental storage is bounded by
+5.625 GiB-hours (about 0.00756 GiB-month). This does not prove all historical
+usage was free. Record actual artifact size and one-day expiry; read billing
+back later. Do not delete permanent evidence, request inaccessible inventories,
+raise a budget or start another run automatically.
 
 The experiment format is `costflow.unsigned_product_result.v1` with
 `signing_intake_eligible=false`. It records the real push event. It is deliberately
@@ -161,3 +166,13 @@ App 已排除 CostFlow-Signing。现有授权仍在，不能据此宣称只有�
 建议的临时 CurrentUser/Root 目标也尚未批准。FullSetup 的 LocalMachine/Root 与
 TrustedPublisher 导入是另一项安装权限。内部 CA 不代表公共 SmartScreen 信誉，且不能
 放宽 Online/NoFlag 的严格证书链和吊销检查来制造成功。
+
+## October 3 refreeze
+
+The paused `edff83364208487821f7c90e9efb9a6137283b27` source is not
+activated. This refreeze incorporates the independently reproduced final
+readback fixes from integration `f0afa4fca199718f978f493fcf23b1454c1158b9`:
+freeze the transport hash before nested byte reads, then reread the complete
+extracted Inno output and original Setup/CA/script after the last nested checks.
+The owner-intake/root preparation is on a separate branch and is not part of
+this key-free experiment. The parent allocation is [recorded here](unsigned-product-approval/allocation-20261003.json).

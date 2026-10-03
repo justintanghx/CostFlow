@@ -69,6 +69,18 @@ def known_inventory(rows: list[dict]) -> dict:
     return result
 
 
+def extracted_inventory(destination: Path) -> dict:
+    files = {}
+    for path in destination.rglob("*"):
+        require(not path.is_symlink() and not path.is_junction(), "INNO_OUTPUT_LINK_REJECTED")
+        if path.is_dir():
+            continue
+        signing._ordinary(path)
+        files[path.relative_to(destination).as_posix()] = {
+            "bytes": path.stat().st_size, "sha256": signing._sha256(path)}
+    return files
+
+
 def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, output: Path) -> dict:
     require(signing._same(lock, json.loads((ROOT / 'scripts/cloud_inno_extract_lock.json').read_text())),
             "INNO_TOOL_LOCK_DIFFER")
@@ -95,17 +107,11 @@ def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, outpu
     destination = cloud_dev.fresh_output(str(output))
     run_read(tool, ["--silent", "--extract", "--test", "--no-extract-unknown", "--collisions", "error",
                     "--timestamps", "none", "--output-dir", str(destination), "--", str(installer)])
-    files = {}
-    for path in destination.rglob("*"):
-        require(not path.is_symlink() and not path.is_junction(), "INNO_OUTPUT_LINK_REJECTED")
-        if path.is_dir():
-            continue
-        signing._ordinary(path)
-        files[path.relative_to(destination).as_posix()] = {
-            "bytes": path.stat().st_size, "sha256": signing._sha256(path)}
+    files = extracted_inventory(destination)
     require(files == expected, "INNO_EXTRACTED_BYTES_DIFFER")
     require(signing._sha256(tool) == lock["binary"]["sha256"]
             and signing._sha256(installer) == manifest["installer"]["sha256"], "INNO_FINAL_INPUT_CHANGED")
+    require(extracted_inventory(destination) == expected, "INNO_FINAL_OUTPUT_CHANGED")
     return {"schema": "costflow.inno_extract_readback.v1", "passed": True,
             "tool_sha256": lock["binary"]["sha256"], "installer_sha256": manifest["installer"]["sha256"],
             "setup_data_version": version, "file_count": len(files),

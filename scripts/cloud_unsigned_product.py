@@ -27,7 +27,7 @@ REF = "refs/heads/cloud/unsigned-product-activation-v1"
 LIMITS = {"job_minutes": 40, "max_runs": 1, "max_attempts": 1,
           "pack_calls": 1, "patch_calls": 0, "payload_bytes": 1073741824,
           "package_total_bytes": 805306368, "source_archive_bytes": 134217728,
-          "transport_bytes": 251658240, "upload_reserved_bytes": 253755392,
+          "transport_bytes": 249561088, "upload_reserved_bytes": 251658240,
           "failure_receipt_bytes": 131072, "retention_days": 1,
           "pack_timeout_seconds": 600, "max_incremental_usd": 0}
 FILES = mechanics.FILES - {"scripts/fixtures/VelopackPackagingFixture.cs"} | {
@@ -146,6 +146,8 @@ def make_transport(destination: Path, payload: Path, source: Path,
             archive.writestr(name, raw)
     if destination.stat().st_size > LIMITS["transport_bytes"]:
         raise ProductError("UNSIGNED_PRODUCT_UNSIGNED_TRANSPORT_CAP_EXCEEDED__UPLOAD_REFUSED")
+    transport_bytes = destination.stat().st_size
+    transport_sha256 = signing._sha256(destination)
     package_content_digest(destination)
     with zipfile.ZipFile(destination) as archive:
         if {info.filename for info in archive.infolist()} != set(expected):
@@ -158,7 +160,9 @@ def make_transport(destination: Path, payload: Path, source: Path,
                 raise ProductError("UNSIGNED_PRODUCT_TRANSPORT_MEMBER_DIFFERS")
     if signing.inventory_rows(payload) != rows or signing._sha256(source) != expected["source.zip"]["sha256"]:
         raise ProductError("UNSIGNED_PRODUCT_SOURCE_OR_PAYLOAD_CHANGED_DURING_TRANSPORT")
-    return {"bytes": destination.stat().st_size, "sha256": signing._sha256(destination),
+    if destination.stat().st_size != transport_bytes or signing._sha256(destination) != transport_sha256:
+        raise ProductError("UNSIGNED_PRODUCT_TRANSPORT_CHANGED_DURING_READBACK")
+    return {"bytes": transport_bytes, "sha256": transport_sha256,
             "files": len(expected), "all_members_reopened": True}
 
 
@@ -250,6 +254,7 @@ def package_product(value: dict, build: Path, output: Path) -> dict:
     if signing.inventory_rows(release) != packages or signing._sha256(archive) != lock["package"]["sha256"]:
         raise ProductError("UNSIGNED_PRODUCT_TOOL_OR_PACKAGES_CHANGED_DURING_FINAL_READBACK")
     verify_packet(value, os.environ)
+    signing._bound_public_file({"path": str(public / "unsigned-product.zip"), **result["transport"]})
     return result
 
 
