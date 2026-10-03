@@ -1,4 +1,4 @@
-name: One frozen fresh synthetic cluster qualification
+name: Fresh synthetic cluster qualification (one corrective activation)
 on:
   push:
     branches: [cloud/synthetic-fresh-cluster-qualify-20261002]
@@ -12,9 +12,9 @@ jobs:
   linux:
     if: >-
       true && github.repository == 'justintanghx/CostFlow' &&
-      github.event_name == 'push' && github.event.created == true &&
+      github.event_name == 'push' && github.event.created == false &&
       github.event.deleted == false &&
-      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.before == '3b3723a186098e9efde6b795a91e7b4d4669e427' &&
       github.ref == 'refs/heads/cloud/synthetic-fresh-cluster-qualify-20261002' &&
       github.run_attempt == 1
     runs-on: ubuntu-24.04
@@ -22,8 +22,8 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
-      FROZEN_SOURCE_SHA: 'af25315d70a3bf655782788501a801903758f964'
-      FROZEN_SOURCE_TREE: 'da3249085380e9c5b83f1b3ded868bc18a6c956e'
+      FROZEN_SOURCE_SHA: 'f83fe16b06dafd404153ea9c78b920ebcfda9ead'
+      FROZEN_SOURCE_TREE: '940a1e886a710d9e80c9a3f7feda826a7ba3f62e'
       FROZEN_MANIFEST_SHA256: 'deff1a74106498c6129deb2f8ddbcbdc2c6f2b80cf2e6b147081f044ef4bc179'
       REVIEWED_PLAN: 'GitHubFree'
       REVIEWED_ZERO_USD_STOP_USAGE: 'true'
@@ -73,7 +73,7 @@ jobs:
           assert hashlib.sha256(Path('docs/rehearsal/container-auth-qualified-20261002/full-manifest.json').read_bytes()).hexdigest() == os.environ['FROZEN_MANIFEST_SHA256']
           PY
           python -B scripts/cloud_dev.py setup --venv "$RUNNER_TEMP/fresh-cluster-venv"
-          "$RUNNER_TEMP/fresh-cluster-venv/bin/python" -B scripts/cloud_dev.py doctor --venv "$RUNNER_TEMP/fresh-cluster-venv"
+          "$RUNNER_TEMP/fresh-cluster-venv/bin/python" -B scripts/cloud_dev.py doctor
       - name: Read full memory hierarchy, acquire exact images once and qualify fresh cluster
         timeout-minutes: 17
         shell: bash

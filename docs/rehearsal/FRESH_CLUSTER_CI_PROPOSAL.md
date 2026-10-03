@@ -1,5 +1,28 @@
 # Inactive fresh-cluster hosted-VM qualification proposal
 
+## Actual first activation and focused repair
+
+The parent separately authorized one activation after reviewing fresh
+GitHubFree/account-wide $0 Stop usage at `2026-10-03T00:10:59Z`, with conservative
+1500-minute/2MiB allowances. Activation `3b3723a1`, tree `fb607d29`, first published
+directly to the designated previously absent ref, produced
+[run37081212239](https://github.com/justintanghx/CostFlow/actions/runs/37081212239),
+attempt1. It **failed during setup**, before resource preflight, image acquisition
+or any restore/container execution: locked installation and pip check passed,
+then doctor rejected the workflow's unsupported `--venv` argument with exit2.
+Receipt validation found no runtime receipt and no artifact was uploaded.
+The ordinary focused repair removes that argument while retaining setup's
+required `--venv`; the real doctor invocation and68 focused contracts passed.
+The [failed-run archive](../qualification/archive/2026-10-03-fresh-cluster-setup-failure/README.md)
+preserves the original failure metadata, exact selected error lines and distinct
+local repair JUnit. No actual fresh-cluster result or new qualification exists.
+
+The sections below describe the original reviewed proposal and its preparation
+checks. The consumed activation remains unchanged. This ordinary repair remains
+disabled with empty pins; future execution requires a new reviewed activation
+identity/ref, matching guard/control pins, fresh budget review and separate retry
+authority. It does not reuse the first attempt's authority or relax resource guards.
+
 The development integration is frozen at `d9098f39bfea8bb916124c33cff1c2b5cf06080a`,
 tree `6568c90afd373315abcfa48ede656534a3696234`, on both
 `cloud/night-rehearsal-integration-20261002` and
