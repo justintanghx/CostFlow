@@ -1,19 +1,28 @@
 {
-  "schema": "costflow.native_signing_rehearsal_approval.v1",
+  "schema": "costflow.native_signing_rehearsal_approval.v2",
   "enabled": true,
   "repository": "justintanghx/CostFlow",
   "owner": "justintanghx",
   "job": "native_ownership_rehearsal",
   "runner": "windows-2025",
   "max_minutes": 15,
+  "activation": {
+    "event": "push",
+    "ref": "refs/heads/cloud/signing-native-ownership-activation",
+    "new_branch_only": true,
+    "max_runs": 1,
+    "max_attempts": 1,
+    "allow_ref_recreation": false,
+    "main_change": false
+  },
   "implementation": {
-    "commit": "005cd9854ba60a2eabb271c9827b0c85f5002e0e",
-    "tree": "82e5da4a791f1041935fb6a6272a10504d9cc51a"
+    "commit": "9366e732fd4c822135fc6ffa47088924951b0e8b",
+    "tree": "bb6e0fafd67774e20a9172d73ec3e06e94c7539a"
   },
   "files": {
-    "scripts/Invoke-SigningNativeRehearsal.ps1": "587b0867dbb8c3be66abb6889c4224b6c13eef82679cc04b564c781f348e3575",
+    "scripts/Invoke-SigningNativeRehearsal.ps1": "0a5bd7b14afbf6fc3e69e735b8554a59ad7166f4df658895c381b837302560c3",
     "scripts/Invoke-PreparedSigning.ps1": "93217e8fcd63fab389a954cc8ebd0c1be4b3bf725a4482166ec82b7262f92fc0",
-    "scripts/release_signing_preflight.py": "000f5b765bd7c0570f7f1142458d87b1326ccf6b4aa04d95cc6d8d10078543da",
+    "scripts/release_signing_preflight.py": "43103cc25f6df5c3868672f929fec9eb2051c211be1184d2a4a0c64e710a4178",
     "tests/prepared_signing_ownership.ps1": "707eff7e1f3e6629762135692b1698ebdd160bab357f797b3d6160dcb1413238"
   },
   "phases": {
