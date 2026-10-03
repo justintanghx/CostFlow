@@ -976,3 +976,32 @@ def test_assembly_rejects_reconstruction_mutation_during_final_readback(assemble
     monkeypatch.setattr(gate, "verify_prepared_handoff", mutate_after_content_check)
     with pytest.raises(gate.PreparationError, match="Reconstructed delta changed"):
         assembly_call(assembled_release)
+
+
+
+def test_internal_readback_requires_truthful_full_native_contract(publication):
+    from scripts import cloud_signing_trust as trust
+
+    policy, receipt, root, unsigned, unsigned_hash, *_ = publication
+    receipt["schema"] = "costflow.cloud_signing_readback.v2"
+    receipt["verification_policy"] = "internal-disposable-test-v1"
+    proof = {"mode": "internal-disposable-test-v1", **trust.INTERNAL_VERIFICATION,
+             "publisher_chain_valid": True, "leaf_identity_valid": True,
+             "code_signing_eku_valid": True, "certificate_constraints_valid": True,
+             "current_validity_valid": True, "cms_signature_valid": True,
+             "pe_content_digest_valid": True, "authenticode": "Valid", "signtool_exit_code": 0,
+             "rfc3161_sha256_imprint_valid": True, "timestamp_signature_valid": True,
+             "timestamp_eku_valid": True, "timestamp_chain_valid": True,
+             "timestamp_time_binding_valid": True, "timestamp_authority_revocation_qualified": True,
+             "public_smartscreen_reputation_qualified": False}
+    receipt["signatures"][0]["internal_verification"] = proof
+    gate.verify_readback(policy, receipt, root, unsigned, unsigned_hash)
+    for name in ("publisher_revocation_qualified", "timestamp_authority_revocation_qualified", "cms_signature_valid", "public_smartscreen_reputation_qualified", "leaf_identity_valid"):
+        altered = copy.deepcopy(receipt)
+        altered["signatures"][0]["internal_verification"][name] = not proof[name]
+        with pytest.raises(gate.PreparationError):
+            gate.verify_readback(policy, altered, root, unsigned, unsigned_hash)
+    legacy_claim = copy.deepcopy(receipt)
+    legacy_claim["schema"] = "costflow.cloud_signing_readback.v1"
+    with pytest.raises(gate.PreparationError):
+        gate.verify_readback(policy, legacy_claim, root, unsigned, unsigned_hash)

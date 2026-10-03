@@ -28,10 +28,10 @@ def bundle(tmp_path, monkeypatch):
     policy_path, approval_path, trust_path = tmp_path / "policy.json", tmp_path / "approval.json", tmp_path / "trust.json"
     policy_hash = write(policy_path, {"source": {"commit": "a" * 40}})
     unsigned_hash = write(intake / "unsigned.json", {"synthetic": True})
-    readback_hash = write(signed / "readback.json", {"synthetic": True})
+    readback_hash = write(signed / "readback.json", {"schema": "costflow.cloud_signing_readback.v1", "synthetic": True})
     write(signed / "result.json", {"readback_sha256": readback_hash})
     write(trust_path, {"synthetic": True})
-    approval_hash = write(approval_path, {"policy_sha256": policy_hash, "unsigned_manifest_sha256": unsigned_hash})
+    approval_hash = write(approval_path, {"policy_sha256": policy_hash, "unsigned_manifest_sha256": unsigned_hash, "signing": {"trust": "existing-native-trusted-chain-no-import"}})
     monkeypatch.setattr(gate, "verify_input", lambda *args: None)
     monkeypatch.setattr(gate, "verify_publication", lambda *args: None)
     monkeypatch.setattr(handoff.trust, "check_trust_cleanup", lambda *args: None)

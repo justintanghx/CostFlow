@@ -39,6 +39,10 @@ def write_handoff(policy_path: Path, approval_path: Path, approval_sha256: str,
     gate.verify_input(policy, unsigned, input_root / "payload", source)
     gate.verify_publication(policy, readback, payload, unsigned, approval["unsigned_manifest_sha256"],
                             result, approval_sha256, result["readback_sha256"])
+    scope = approval["signing"]["trust"]
+    internal = isinstance(scope, dict) and scope.get("mode") == trust.INTERNAL_MODE
+    gate._require(internal == (readback.get("schema") == "costflow.cloud_signing_readback.v2"),
+                  "Signed verification mode differs from owner scope", "SIGNED_VERIFICATION_SCOPE_DIFFER")
     trust.check_trust_cleanup(approval, approval_sha256, root_result)
     rows = gate.inventory_rows(payload)
     gate._require(all(path.read_bytes() == metadata[name] for name, path in paths.items()),

@@ -50,6 +50,14 @@ def failure_code(error: Exception) -> str:
     return error.code if isinstance(error, ProductError) else mechanics.failure_code(error)
 
 
+def failure_result(error: Exception) -> dict:
+    result = {"schema": "costflow.unsigned_product_result.v1", "passed": False,
+              "failure_code": failure_code(error), **FALSE_FLAGS}
+    if isinstance(error, signing.PreparationError) and hasattr(error, "public_inventory_diagnostic"):
+        result["inventory_diagnostic"] = error.public_inventory_diagnostic
+    return result
+
+
 def packet() -> dict:
     """Measure public preparation pins from a clean committed checkout."""
     commit = cloud_dev.git_preflight(ROOT, "rev-parse", "HEAD", phase="product.commit").strip()
@@ -287,9 +295,8 @@ def main(argv=None) -> int:
     try:
         result = package_product(value, args.build, output)
     except Exception as error:
-        # Full exceptions can carry paths/tool text. Fixed categories only.
-        result = {"schema": "costflow.unsigned_product_result.v1", "passed": False,
-                  "failure_code": failure_code(error), **FALSE_FLAGS}
+        # Fixed categories plus bounded public inventory metadata only.
+        result = failure_result(error)
         if not (output / "public").exists():
             (output / "public").mkdir()
         (output / "failure.json").write_text(json.dumps(result) + "\n")
@@ -303,6 +310,5 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as error:
-        print(json.dumps({"schema": "costflow.unsigned_product_result.v1", "passed": False,
-                          "failure_code": failure_code(error), **FALSE_FLAGS}))
+        print(json.dumps(failure_result(error)))
         raise SystemExit(1) from None

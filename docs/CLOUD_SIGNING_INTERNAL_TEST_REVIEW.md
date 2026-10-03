@@ -1,7 +1,11 @@
 # Internal certificate test policy — parent review required
 
-This is a review proposal. The checked-in signer and root scope still require
-strict online revocation; this document does not authorize a change or run.
+The parent accepted this explicitly limited policy after review on October 3.
+The shared trust adapter/checker now recognizes a separate
+`disposable-current-user-root-internal-test-v1` mode. The parent transferred prepared-signer ownership to C; the existing core now
+implements the publisher-only per-call NoCheck branch, retains TSA Online
+and binds a distinct v2 readback; no real key run has been authorized by this file.
+The public Root rehearsal exercises ownership/cleanup only, not leaf trust.
 
 The existing `scripts/release.ps1` requires real `Get-AuthenticodeSignature`
 Valid status and exact signer checks. Its ordinary path does not explicitly
@@ -44,14 +48,13 @@ internal leaf, propose one new, explicitly named internal-test policy with:
   rollback executes in a separate job with no PFX secrets. Internal results carry
   release/promotion/public-reputation flags false; no final release is authorized.
 
-The protected prepared signer is owned by the parallel Windows workstream, so
-this workstream has not changed its chain checks. Parent review must coordinate
-one shared implementation and approval/readback schema, including truthful
-publisher and TSA revocation fields, rather than introduce a second signer.
-The current root adapter's strict mode also needs an explicit reviewed policy
-extension if this proposal is accepted. The full public leaf DN must be read
-from the existing public certificate before correcting the short subject/issuer
-strings; hash identity cannot be inferred from those strings.
+The parent transferred `Invoke-PreparedSigning.ps1` to C; the parallel Windows
+workstream retains the installation guards. There is one shared signer. The
+existing subject/issuer values are now compared as CN labels using native
+GetNameInfo, while exact raw leaf DER SHA256/thumbprint and the full raw issuer
+DN equality with the exact pinned root still establish complete identity. No
+full rendered DN is guessed or silently treated as its shortened CN. Leaf/root
+BasicConstraints and timestamp EKU/leaf validity-time binding are checked.
 
 There is an additional install boundary: the existing Full Setup invokes
 `velopack_poc/InstallCert.ps1` elevated and adds the CA to LocalMachine Root and
@@ -71,3 +74,20 @@ creates a new approved activation ref and dispatches its externally reviewed SHA
 No repository secret is read, replaced or deleted by that upload. This is not
 ready to seal until the exact eligible source artifact and five acceptance
 reports exist. The unsigned experiment is explicitly ineligible for signing.
+
+
+## Shared implementation contract for Windows owner
+
+`cloud_signing_trust.check_internal_verification` requires one exact public
+native observation object named `internal-disposable-test-v1`. It pins successful
+publisher chain, leaf, code-signing EKU, constraints, validity, CMS/PE content,
+actual Authenticode Valid and zero SignTool exit, plus RFC3161 SHA256 imprint,
+timestamp signature/EKU/chain/time binding and TSA online revocation qualified.
+Publisher revocation is explicitly not-checked/false, public release/SmartScreen
+false and system revocation settings changed false. No legacy receipt can be
+silently upgraded to this object. The shared core emits this contract only after successful native checks and
+publication rejects changed/missing fields. Signed transport binds v2 mode to
+the exact internal owner approval. The named-key native ownership C# block is
+unchanged; its prior native ownership result is retained at that narrow scope.
+No private signing job can start without an eligible immutable artifact, five
+acceptance reports, native trust/tool evidence and a reviewed owner launch packet.

@@ -46,10 +46,14 @@ try {
         if ($event.created -ne $true -or $event.deleted -ne $false -or $event.forced -ne $false -or
             $event.before -cne ('0'*40) -or $event.after -cne $env:GITHUB_WORKFLOW_SHA -or $event.ref -cne $ref) { throw 'Fresh non-forced rehearsal activation only' }
     }
-    if ($scope.mode -cne 'disposable-current-user-root-v1' -or $scope.root_sha256 -cne $rootHash -or $scope.repository -cne $repository -or
+    $internalTest = $signing -and $scope.mode -ceq 'disposable-current-user-root-internal-test-v1'
+    $expectedMode = $(if ($internalTest) {'disposable-current-user-root-internal-test-v1'} else {'disposable-current-user-root-v1'})
+    if ($scope.mode -cne $expectedMode -or $scope.root_sha256 -cne $rootHash -or $scope.repository -cne $repository -or
         $scope.runner -cne 'windows-2025' -or $scope.location -cne 'CurrentUser' -or $scope.store -cne 'Root' -or
         $scope.max_jobs -ne 1 -or $scope.max_attempts -ne 1 -or $scope.remove_only_new_exact_context -ne $true -or
-        $scope.strict_online_revocation -ne $true) { throw 'Exact approved public trust scope required' }
+        ($internalTest -and ($scope.publisher_revocation -cne 'not-checked' -or $scope.publisher_revocation_qualified -ne $false -or
+            $scope.timestamp_authority_revocation -cne 'online' -or $scope.public_release_allowed -ne $false -or $scope.system_revocation_settings_changed -ne $false)) -or
+        (-not $internalTest -and $scope.strict_online_revocation -ne $true)) { throw 'Exact approved public trust scope required' }
     $commit = (& git -C (Split-Path -Parent $PSScriptRoot) rev-parse HEAD).Trim()
     $tree = (& git -C (Split-Path -Parent $PSScriptRoot) rev-parse 'HEAD^{tree}').Trim()
     if ($LASTEXITCODE -ne 0 -or $commit -cne $approved.implementation.commit -or $tree -cne $approved.implementation.tree -or

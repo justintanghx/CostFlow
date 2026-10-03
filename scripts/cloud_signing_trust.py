@@ -11,19 +11,41 @@ from scripts import release_signing_preflight as gate
 
 ROOT_SHA256 = "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
 MODE = "disposable-current-user-root-v1"
+INTERNAL_MODE = "disposable-current-user-root-internal-test-v1"
+INTERNAL_VERIFICATION = {
+    "publisher_revocation": "not-checked", "publisher_revocation_qualified": False,
+    "timestamp_authority_revocation": "online", "public_release_allowed": False,
+    "system_revocation_settings_changed": False,
+}
 
 
 def check_trust_policy(value: object) -> None:
     if value == "existing-native-trusted-chain-no-import":
         return
-    fixed = {"mode": MODE, "root_sha256": ROOT_SHA256, "repository": gate.SIGNING_REPOSITORY,
+    internal = isinstance(value, dict) and value.get("mode") == INTERNAL_MODE
+    fixed = {"mode": INTERNAL_MODE if internal else MODE, "root_sha256": ROOT_SHA256, "repository": gate.SIGNING_REPOSITORY,
              "runner": "windows-2025", "location": "CurrentUser", "store": "Root",
-             "max_jobs": 1, "max_attempts": 1, "remove_only_new_exact_context": True,
-             "strict_online_revocation": True}
+             "max_jobs": 1, "max_attempts": 1, "remove_only_new_exact_context": True}
+    fixed.update(INTERNAL_VERIFICATION if internal else {"strict_online_revocation": True})
     gate._require(isinstance(value, dict) and set(value) == set(fixed) | {"native_rehearsal_sha256"}
                   and gate._same({name: value[name] for name in fixed}, fixed)
                   and gate._hex(value["native_rehearsal_sha256"]),
                   "Exact rehearsed disposable CurrentUser Root scope required", "TRUST_SCOPE_REJECTED")
+
+
+def check_internal_verification(value: dict) -> None:
+    """Truthful shared signer contract; native observations are required, never inferred."""
+    fixed = {"mode": "internal-disposable-test-v1", **INTERNAL_VERIFICATION,
+             "publisher_chain_valid": True, "leaf_identity_valid": True,
+             "code_signing_eku_valid": True, "certificate_constraints_valid": True,
+             "current_validity_valid": True, "cms_signature_valid": True,
+             "pe_content_digest_valid": True, "authenticode": "Valid", "signtool_exit_code": 0,
+             "rfc3161_sha256_imprint_valid": True, "timestamp_signature_valid": True,
+             "timestamp_eku_valid": True, "timestamp_chain_valid": True,
+             "timestamp_time_binding_valid": True, "timestamp_authority_revocation_qualified": True,
+             "public_smartscreen_reputation_qualified": False}
+    gate._require(gate._same(value, fixed), "Exact internal-test native observations required",
+                  "INTERNAL_VERIFICATION_REJECTED")
 
 
 def check_trust_cleanup(approval: dict, approval_sha256: str, result: dict) -> dict:

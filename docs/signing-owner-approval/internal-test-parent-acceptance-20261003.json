@@ -1,0 +1,16 @@
+{
+  "schema": "costflow.internal_test_parent_acceptance.v1",
+  "parent_thread_id": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b",
+  "approved": true,
+  "trust_mode": "disposable-current-user-root-internal-test-v1",
+  "scope": "one disposable standard Windows runner CurrentUser/Root",
+  "publisher_chain_call_revocation": "NoCheck",
+  "publisher_revocation_result": "not-checked",
+  "publisher_revocation_qualified": false,
+  "timestamp_authority_chain_revocation": "Online",
+  "system_revocation_settings_changed": false,
+  "public_release_allowed": false,
+  "windows_warnings_bypass_allowed": false,
+  "localmachine_or_trustedpublisher_allowed": false,
+  "real_key_use_proved": false
+}

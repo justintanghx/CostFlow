@@ -21,6 +21,7 @@ $privateBytes = $null; $password = $null
 $outputOwned = $false
 $attempts = @()
 $readbackHash = ''
+$internalTest = $false
 $nativePrivateBlob = $null
 # Copy only into this process, then immediately remove inherited values before
 # ANY subprocess (including the read-only verifier). No password in argv/files.
@@ -68,26 +69,41 @@ function Invoke-SignTool([string[]]$Arguments) {
 }
 function Check-Leaf($Certificate) {
     $eku = @($Certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' })
+    $constraints = @($Certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.19' })
+    # Policy subject/issuer are the existing CN labels, not complete rendered
+    # DNs. The complete certificate identity remains pinned by its raw DER hash.
     if ($Certificate.Thumbprint -cne $policy.signer.thumbprint -or
         (Hash-Bytes $Certificate.RawData) -cne $policy.signer.certificate_sha256 -or
-        $Certificate.Subject -cne $policy.signer.subject -or $Certificate.Issuer -cne $policy.signer.issuer -or
+        ('CN=' + $Certificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false)) -cne $policy.signer.subject -or
+        ('CN=' + $Certificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$true)) -cne $policy.signer.issuer -or
+        $constraints.Count -ne 1 -or $constraints[0].CertificateAuthority -or
         $eku.Count -ne 1 -or '1.3.6.1.5.5.7.3.3' -notin @($eku[0].EnhancedKeyUsages.Value) -or
         $Certificate.NotBefore.ToUniversalTime() -gt [DateTime]::UtcNow -or
         $Certificate.NotAfter.ToUniversalTime() -le [DateTime]::UtcNow) { throw 'Leaf identity or validity rejected' }
 }
+function Set-NativeChainPolicy($Chain, [string]$Purpose, [DateTime]$At) {
+    $publisherInternal = $internalTest -and $Purpose -ceq '1.3.6.1.5.5.7.3.3'
+    $Chain.ChainPolicy.RevocationMode = $(if ($publisherInternal) {'NoCheck'} else {'Online'})
+    $Chain.ChainPolicy.RevocationFlag = 'ExcludeRoot'
+    $Chain.ChainPolicy.VerificationFlags = 'NoFlag'
+    $Chain.ChainPolicy.DisableCertificateDownloads = $publisherInternal
+    $Chain.ChainPolicy.VerificationTime = $At
+    $Chain.ChainPolicy.UrlRetrievalTimeout = [TimeSpan]::FromSeconds(15)
+    [void]$Chain.ChainPolicy.ApplicationPolicy.Add([Security.Cryptography.Oid]::new($Purpose))
+}
 function Check-NativeChain($Certificate, [string]$Purpose, [DateTime]$At) {
     $chain = [Security.Cryptography.X509Certificates.X509Chain]::new()
     try {
-        $chain.ChainPolicy.RevocationMode = 'Online'
-        $chain.ChainPolicy.RevocationFlag = 'ExcludeRoot'
-        $chain.ChainPolicy.VerificationFlags = 'NoFlag'
-        $chain.ChainPolicy.VerificationTime = $At
-        $chain.ChainPolicy.UrlRetrievalTimeout = [TimeSpan]::FromSeconds(15)
-        [void]$chain.ChainPolicy.ApplicationPolicy.Add([Security.Cryptography.Oid]::new($Purpose))
+        Set-NativeChainPolicy $chain $Purpose $At
         if (-not $chain.Build($Certificate)) { throw 'Existing native chain unavailable' }
-        if ($Purpose -eq '1.3.6.1.5.5.7.3.3' -and
-            (Hash-Bytes $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate.RawData) -cne $policy.signer.root_sha256) {
-            throw 'Native publisher root differs'
+        if ($Purpose -ceq '1.3.6.1.5.5.7.3.3') {
+            $rootCertificate = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate
+            $rootConstraints = @($rootCertificate.Extensions | Where-Object {$_.Oid.Value -eq '2.5.29.19'})
+            if ($chain.ChainElements.Count -ne 2 -or (Hash-Bytes $rootCertificate.RawData) -cne $policy.signer.root_sha256 -or
+                $rootConstraints.Count -ne 1 -or -not $rootConstraints[0].CertificateAuthority -or
+                [Convert]::ToBase64String($Certificate.IssuerName.RawData) -cne [Convert]::ToBase64String($rootCertificate.SubjectName.RawData)) {
+                throw 'Exact native publisher leaf/root chain differs'
+            }
         }
     } finally { $chain.Dispose() }
 }
@@ -101,7 +117,8 @@ function Read-Signature([string]$Path, [string]$Relative) {
     $payload = Check-Python @('cms', '--artifact-root', $Path)
     $cms = [Security.Cryptography.Pkcs.SignedCms]::new()
     $cms.Decode([Convert]::FromBase64String($payload))
-    if ($cms.SignerInfos.Count -ne 1) { throw 'Ambiguous embedded signer' }
+    if ($cms.Detached -or $cms.ContentInfo.ContentType.Value -cne '1.3.6.1.4.1.311.2.1.4' -or
+        $cms.SignerInfos.Count -ne 1) { throw 'Ambiguous embedded signer' }
     $cms.CheckSignature($true)
     $signer = $cms.SignerInfos[0]; Check-Leaf $signer.Certificate
     $attributes = @($signer.UnsignedAttributes | Where-Object { $_.Oid.Value -eq '1.3.6.1.4.1.311.3.3.1' })
@@ -113,12 +130,29 @@ function Read-Signature([string]$Path, [string]$Relative) {
         $token.TokenInfo.HashAlgorithmId.Value -ne '2.16.840.1.101.3.4.2.1' -or
         -not $token.VerifySignatureForSignerInfo($signer, [ref]$authority, $null)) { throw 'Timestamp signature/imprint invalid' }
     $at = $token.TokenInfo.Timestamp
-    if ($at -gt [DateTimeOffset]::UtcNow.AddMinutes(5)) { throw 'Future timestamp rejected' }
+    if ($at -gt [DateTimeOffset]::UtcNow.AddMinutes(5) -or
+        $at.UtcDateTime -lt $signer.Certificate.NotBefore.ToUniversalTime() -or
+        $at.UtcDateTime -gt $signer.Certificate.NotAfter.ToUniversalTime()) { throw 'Timestamp validity binding rejected' }
+    $tsaEku = @($authority.Extensions | Where-Object {$_.Oid.Value -eq '2.5.29.37'})
+    if ($tsaEku.Count -ne 1 -or '1.3.6.1.5.5.7.3.8' -notin @($tsaEku[0].EnhancedKeyUsages.Value)) { throw 'Timestamp EKU rejected' }
     Check-NativeChain $authority '1.3.6.1.5.5.7.3.8' $at.UtcDateTime
-    return [ordered]@{path=$Relative; sha256=(Hash-File $Path); signer=$policy.signer;
+    $record = [ordered]@{path=$Relative; sha256=(Hash-File $Path); signer=$policy.signer;
         code_signing_eku=$true; authenticode='Valid'; native_trust=$true; signtool_exit_code=0;
         timestamp=@{protocol='RFC3161'; digest='sha256'; verified=$true;
             authority_certificate_sha256=(Hash-Bytes $authority.RawData); utc=$at.UtcDateTime.ToString('o')}}
+    if ($internalTest) {
+        # Emitted only after the actual native/CMS/TSA checks above. No system
+        # revocation setting changes and no publisher revocation/public claim.
+        $record.internal_verification = @{mode='internal-disposable-test-v1'; publisher_revocation='not-checked';
+            publisher_revocation_qualified=$false; timestamp_authority_revocation='online'; public_release_allowed=$false;
+            system_revocation_settings_changed=$false; publisher_chain_valid=$true; leaf_identity_valid=$true;
+            code_signing_eku_valid=$true; certificate_constraints_valid=$true; current_validity_valid=$true;
+            cms_signature_valid=$true; pe_content_digest_valid=$true; authenticode='Valid'; signtool_exit_code=0;
+            rfc3161_sha256_imprint_valid=$true; timestamp_signature_valid=$true; timestamp_eku_valid=$true;
+            timestamp_chain_valid=$true; timestamp_time_binding_valid=$true; timestamp_authority_revocation_qualified=$true;
+            public_smartscreen_reputation_qualified=$false}
+    }
+    return $record
 }
 
 # Retain successful creation handles in an owner allocated BEFORE mutation.
@@ -420,6 +454,8 @@ try {
         '--approval', $Approval, '--approval-sha256', $ApprovalSha256, '--context', (Join-Path $output 'context.json'),
         '--run', (Join-Path $env:RUNNER_TEMP 'costflow-signing-api/run.json'),
         '--artifact', (Join-Path $env:RUNNER_TEMP 'costflow-signing-api/artifact.json'))))
+    $internalTest = $approved.signing.trust -isnot [string] -and
+        $approved.signing.trust.mode -ceq 'disposable-current-user-root-internal-test-v1'
     if ((Hash-File $approved.signing.signtool_path) -cne $approved.signing.signtool_sha256) { throw 'Native tool hash differs' }
     Add-Type -AssemblyName System.Security.Cryptography.Pkcs
     if (-not ([Security.Cryptography.Pkcs.Rfc3161TimestampToken].GetMethods().Name -contains 'VerifySignatureForSignerInfo')) {
@@ -528,6 +564,10 @@ try {
     })
     $readback = @{schema='costflow.cloud_signing_readback.v1'; source=$policy.source;
         unsigned_manifest_sha256=$env:FROZEN_UNSIGNED_MANIFEST_SHA256; files=$files; signatures=$signatures}
+    if ($internalTest) {
+        $readback.schema = 'costflow.cloud_signing_readback.v2'
+        $readback.verification_policy = 'internal-disposable-test-v1'
+    }
     Write-NewJson (Join-Path $output 'readback.json') $readback
     $readbackHash = Hash-File (Join-Path $output 'readback.json')
     [void](Check-Python @('readback', '--policy', $policyPath, '--policy-sha256', $PolicySha256,

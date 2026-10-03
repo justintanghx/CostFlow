@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 #pragma warning disable SYSLIB0057 // Public DER only; retain compatibility with older Windows PowerShell.
 
 namespace CostFlow.SigningTrust {

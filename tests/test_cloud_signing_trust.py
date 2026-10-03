@@ -161,3 +161,58 @@ def test_trusted_workflow_shell_blocks_parse_before_native_allocation(tmp_path, 
     if "root-rehearsal" in workflow_name:
         assert "secrets." not in json.dumps(workflow)
         assert job["timeout-minutes"] == 10
+
+
+
+def internal_scope():
+    value = scope()
+    value["mode"] = trust.INTERNAL_MODE
+    value.pop("strict_online_revocation")
+    value.update(trust.INTERNAL_VERIFICATION)
+    return value
+
+
+def test_internal_policy_is_distinct_and_preserves_owned_root_cleanup():
+    value = internal_scope()
+    trust.check_trust_policy(value)
+    trust.check_trust_cleanup({"enabled": True, "signing": {"trust": value}}, "a" * 64, receipt())
+    for name, bad in [("publisher_revocation", "online"), ("publisher_revocation_qualified", True), ("timestamp_authority_revocation", "not-checked"), ("public_release_allowed", True), ("system_revocation_settings_changed", True), ("store", "TrustedPublisher"), ("location", "LocalMachine")]:
+        changed = copy.deepcopy(value)
+        changed[name] = bad
+        with pytest.raises(gate.PreparationError):
+            trust.check_trust_policy(changed)
+
+
+def test_internal_native_contract_never_infers_revocation_or_public_reputation():
+    value = {"mode": "internal-disposable-test-v1", **trust.INTERNAL_VERIFICATION,
+             "publisher_chain_valid": True, "leaf_identity_valid": True,
+             "code_signing_eku_valid": True, "certificate_constraints_valid": True,
+             "current_validity_valid": True, "cms_signature_valid": True,
+             "pe_content_digest_valid": True, "authenticode": "Valid", "signtool_exit_code": 0,
+             "rfc3161_sha256_imprint_valid": True, "timestamp_signature_valid": True,
+             "timestamp_eku_valid": True, "timestamp_chain_valid": True,
+             "timestamp_time_binding_valid": True, "timestamp_authority_revocation_qualified": True,
+             "public_smartscreen_reputation_qualified": False}
+    trust.check_internal_verification(value)
+    for name in value:
+        changed = copy.deepcopy(value)
+        changed[name] = not changed[name] if isinstance(changed[name], bool) else "different"
+        with pytest.raises(gate.PreparationError):
+            trust.check_internal_verification(changed)
+
+
+
+def test_actual_shared_signer_chain_policy_changes_only_internal_publisher_call(tmp_path):
+    path = str(ROOT / "scripts/Invoke-PreparedSigning.ps1").replace("'", "''")
+    script = f"$t=$null;$e=$null;$ast=[Management.Automation.Language.Parser]::ParseFile('{path}',[ref]$t,[ref]$e);if(@($e).Count -ne 0){{throw 'Invalid signer AST'}};$function=$ast.Find({{param($node)$node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Set-NativeChainPolicy'}},$true);Invoke-Expression $function.Extent.Text;$rows=@();foreach($mode in @($false,$true)){{foreach($purpose in @('1.3.6.1.5.5.7.3.3','1.3.6.1.5.5.7.3.8')){{$internalTest=$mode;$chain=[Security.Cryptography.X509Certificates.X509Chain]::new();try{{Set-NativeChainPolicy $chain $purpose ([DateTime]::UtcNow);$rows+=@{{internal=$mode;purpose=$purpose;revocation=[string]$chain.ChainPolicy.RevocationMode;flags=[string]$chain.ChainPolicy.VerificationFlags;no_download=$chain.ChainPolicy.DisableCertificateDownloads;eku=$chain.ChainPolicy.ApplicationPolicy[0].Value}}}}finally{{$chain.Dispose()}}}}}};@{{rows=$rows}}|ConvertTo-Json -Depth 5 -Compress"
+    result = run_pwsh(script, tmp_path)
+    for row in result["rows"]:
+        publisher_internal = row["internal"] and row["purpose"] == "1.3.6.1.5.5.7.3.3"
+        assert row["revocation"] == ("NoCheck" if publisher_internal else "Online")
+        assert row["no_download"] is publisher_internal
+        assert row["flags"] == "NoFlag" and row["eku"] == row["purpose"]
+    source = (ROOT / "scripts/Invoke-PreparedSigning.ps1").read_text()
+    assert source.index("$internalTest = $approved.signing.trust") > source.index("Check-Python (@('approval')")
+    assert "Timestamp validity binding rejected" in source and "Timestamp EKU rejected" in source
+    assert "cloud_signing_readback.v2" in source and "publisher_revocation_qualified=$false" in source
+    assert "Set-ItemProperty" not in source and "Certutil" not in source
