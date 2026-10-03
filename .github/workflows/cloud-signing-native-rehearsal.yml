@@ -1,7 +1,7 @@
 name: Synthetic native signing ownership rehearsal (disabled)
 'on':
   push:
-    branches: [cloud/signing-native-ownership-activation-v3]
+    branches: [cloud/signing-native-ownership-activation-v4]
 permissions:
   contents: read
 concurrency:
@@ -18,7 +18,7 @@ jobs:
       github.event.before == '0000000000000000000000000000000000000000' &&
       github.actor == 'justintanghx' &&
       github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
-      github.ref == 'refs/heads/cloud/signing-native-ownership-activation-v3' &&
+      github.ref == 'refs/heads/cloud/signing-native-ownership-activation-v4' &&
       github.workflow_sha == github.sha && github.event.after == github.sha
     runs-on: windows-2025
     timeout-minutes: 15
@@ -81,10 +81,10 @@ jobs:
             -Helper ./scripts/Invoke-PreparedSigning.ps1 -Scratch $scratch
           if ($LASTEXITCODE -ne 0) { throw 'Mock ownership checks failed' }
           $rows = $reply | ConvertFrom-Json -AsHashtable
-          if ($rows.Count -ne 33 -or @($rows.Values | Where-Object { $_ -isnot [bool] -or $_ -ne $true }).Count) {
+          if ($rows.Count -ne 53 -or @($rows.Values | Where-Object { $_ -isnot [bool] -or $_ -ne $true }).Count) {
             throw 'Complete mock coverage required'
           }
-          Write-Host 'Mock/control-flow cases passed: 33; native verification not performed'
+          Write-Host 'Mock/control-flow cases passed: 53; native verification not performed'
       - name: Process-local and persisted synthetic phases (separate readback)
         run: |
           & ./scripts/Invoke-SigningNativeRehearsal.ps1 `
@@ -106,13 +106,16 @@ jobs:
             # Only fields authored by the frozen probe; no key, blob, arbitrary
             # store inventory, exception, or file content is included.
             $public = $result | Select-Object schema, succeeded, stage, implementation, approval_sha256,
-              control_flow, process_local_passed, preflight_absence_confirmed, final_absence_confirmed,
+              control_flow, active_case, primary_failure_stage, primary_failure_case, process_local_passed, preflight_absence_confirmed, final_absence_confirmed,
               preexisting_public_store_preserved, release_qualified, promotion_allowed, real_identity_used,
               trust_store_changed, artifact_signed, private_blob_file_created, abrupt_termination_proved,
               live_session_cleanup_unverified
             $cases = @($result.persisted_cases | Select-Object Case, Passed, Rejected, MutationKnown,
               KeyCreated, LeafCreated, KeyDeleteSucceeded, LeafDeleteSucceeded, KeyAbsent, LeafAbsent,
-              IdentityReadback, BorrowedViewsDisposed, KeyDeleteCalls, LeafDeleteCalls)
+              IdentityReadback, BorrowedViewsDisposed, KeyDeleteCalls, LeafDeleteCalls,
+              CreateCalls, BlobLoadCalls, KeyFreeCalls, ProviderReleaseCalls, KeyFinalized, ProviderReleaseSucceeded,
+              KeyReadbackUnavailable, LeafReadbackUnavailable, FixturePreserved, FailureOperation,
+              UnderlyingCreateCode, CreateHandleReturned, UnexpectedCollisionReturn, NativeCodes)
             $public | Add-Member -NotePropertyName persisted_cases -NotePropertyValue $cases
             Write-Host ('COSTFLOW_NATIVE_PUBLIC_RECEIPT:' + ($public | ConvertTo-Json -Depth 8 -Compress))
           } else { Write-Host 'No native rehearsal receipt; qualification remains unverified' }

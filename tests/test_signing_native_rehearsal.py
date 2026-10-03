@@ -32,7 +32,7 @@ def bound_approval(tmp_path):
     context = {
         "repository": signing.REPOSITORY, "event": "push", "actor": "justintanghx",
         "triggering_actor": "justintanghx", "attempt": 1, "job": "native_ownership_rehearsal",
-        "ref": "refs/heads/cloud/signing-native-ownership-activation-v3", "workflow_sha": "4" * 40,
+        "ref": "refs/heads/cloud/signing-native-ownership-activation-v4", "workflow_sha": "4" * 40,
         "activation_sha": "4" * 40, "hosted": "github-hosted", "os": "Windows",
         "push": {"created": True, "deleted": False, "forced": False, "before": "0" * 40, "after": "4" * 40},
         "implementation": copy.deepcopy(approval["implementation"]),
@@ -109,6 +109,7 @@ def test_owner_scope_forbids_main_changes_repeat_runs_and_ref_recreation(bound_a
                                 "refs/heads/prep/signing-native-activation-v2",
                                 "refs/heads/prep/signing-native-activation-v3",
                                 "refs/heads/cloud/signing-native-ownership-activation-v2",
+                                "refs/heads/cloud/signing-native-ownership-activation-v3",
                                 "refs/heads/cloud/signing-native-ownership-activation", "refs/tags/test"])
 def test_ordinary_prep_refs_and_tags_never_authorize_native_mutation(bound_approval, ref):
     approval, context, root = bound_approval
@@ -515,7 +516,7 @@ def test_workflow_is_one_disabled_initial_push_standard_hosted_job():
     path = ROOT / ".github/workflows/cloud-signing-native-rehearsal.yml"
     source = path.read_text()
     workflow = yaml.safe_load(source)
-    assert workflow["on"] == {"push": {"branches": ["cloud/signing-native-ownership-activation-v3"]}}
+    assert workflow["on"] == {"push": {"branches": ["cloud/signing-native-ownership-activation-v4"]}}
     assert "workflow_dispatch" not in source and "inputs." not in source
     assert workflow["permissions"] == {"contents": "read"}
     assert set(workflow["jobs"]) == {"native_ownership_rehearsal"}

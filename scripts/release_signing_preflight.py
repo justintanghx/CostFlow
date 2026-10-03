@@ -530,9 +530,9 @@ def verify_publication(policy: dict, receipt: dict, root: Path, unsigned: dict,
     """Check native-result/cleanup consistency after key removal, before upload."""
     verify_readback(policy, receipt, root, unsigned, unsigned_sha256)
     _require(set(result) == {"schema", "stage", "succeeded", "source", "approval_sha256",
-                            "unsigned_manifest_sha256", "readback_sha256", "attempts", "cleanup",
+                            "unsigned_manifest_sha256", "readback_sha256", "attempts", "cleanup", "native_codes",
                             "release_qualified", "promotion_allowed"}
-             and result["schema"] == "costflow.prepared_signing_result.v2"
+             and result["schema"] == "costflow.prepared_signing_result.v3"
              and result["stage"] == "complete" and result["succeeded"] is True
              and result["source"] == policy["source"] and _hex(approval_sha256)
              and result["approval_sha256"] == approval_sha256
@@ -544,9 +544,17 @@ def verify_publication(policy: dict, receipt: dict, root: Path, unsigned: dict,
              "mutation_outcome_known": True, "key_creation_confirmed": True,
              "certificate_creation_confirmed": True, "ownership_identity_verified": True,
              "key_handle_delete_succeeded": True, "certificate_context_delete_succeeded": True,
+             "provider_release_succeeded": True, "key_finalized": True,
              "script_private_blob_file_created": False, "buffer_clear_attempted": True,
              "secret_references_released": True, "abrupt_termination_proved": False}),
              "Owned certificate/key cleanup unverified")
+    _require(_same(result["native_codes"], {
+        "ProviderOpen": "0x00000000", "Create": "0x00000000", "NativeCreate": "0x00000000", "LoadPrivateBlob": "0x00000000",
+        "ExportPolicy": "0x00000000", "Finalize": "0x00000000", "KeyDelete": "0x00000000",
+        "KeyFree": None, "ProviderFree": "0x00000000", "CertificateAdd": True,
+        "CertificateAddError": "0x00000000", "CertificateDelete": True,
+        "CertificateDeleteError": "0x00000000", "ExceptionOperations": []}),
+        "Exclusive creation/finalization and exact-handle cleanup codes unverified")
     attempts = result["attempts"]
     _require(isinstance(attempts, list) and 0 < len(attempts) <= 3 * len(unsigned["sign_targets"]),
              "Bounded signing attempts required")
@@ -577,7 +585,7 @@ NATIVE_REHEARSAL_FILES = {
     "scripts/release_signing_preflight.py", "tests/prepared_signing_ownership.ps1",
 }
 NATIVE_REHEARSAL_ACTIVATION = {
-    "event": "push", "ref": "refs/heads/cloud/signing-native-ownership-activation-v3",
+    "event": "push", "ref": "refs/heads/cloud/signing-native-ownership-activation-v4",
     "new_branch_only": True, "max_runs": 1, "max_attempts": 1,
     "allow_ref_recreation": False, "main_change": False,
 }

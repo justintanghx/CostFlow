@@ -84,19 +84,38 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 
-// Narrow native test adapter: real imports/adds/deletes; only policy/finalize
-// return codes may be injected AFTER a positively captured native import.
+// Real create/load/add/delete APIs. Policy/finalize codes may be injected only
+// AFTER positive exclusive creation. Unexpected collision success is stopped
+// before loading private bytes or claiming ownership of a possible fixture alias.
 public sealed class TrackedNative : ICostFlowSigningNative {
-    readonly CostFlowSigningNative native = new CostFlowSigningNative();
+    readonly ICostFlowSigningNative native;
     readonly string mode;
     IntPtr key, certificate;
-    public int KeyDeletes, CertificateDeletes, KeyFrees;
-    public TrackedNative(string mode) { this.mode=mode; }
-    public int Import(byte[] input,string name,out IntPtr output) {
-        int status=native.Import(input,name,out output);
+    public int Creates, BlobLoads, KeyDeletes, CertificateDeletes, KeyFrees, ProviderReleases;
+    public string UnderlyingCreateCode;
+    public bool CreateHandleReturned, UnexpectedCollisionReturn;
+    public int? ProviderOpenStatus { get { return native.ProviderOpenStatus; } }
+    public int? NativeCreateStatus { get { return native.NativeCreateStatus; } }
+    public int? ProviderFreeStatus { get { return native.ProviderFreeStatus; } }
+    public TrackedNative(string mode) : this(mode,new CostFlowSigningNative()) { }
+    // Assembly-local offline seam; hosted Session always uses the fixed default.
+    internal TrackedNative(string mode,ICostFlowSigningNative native) { this.mode=mode; this.native=native; }
+    public int Create(string name,out IntPtr output) {
+        Creates++;
+        int status=native.Create(name,out output);
+        UnderlyingCreateCode=native.NativeCreateStatus.HasValue ? "0x"+unchecked((uint)native.NativeCreateStatus.Value).ToString("X8") : null;
+        CreateHandleReturned=output!=IntPtr.Zero;
+        if(mode=="key_collision" && (native.ProviderOpenStatus!=0 ||
+            native.NativeCreateStatus!=unchecked((int)0x8009000f) ||
+            status!=unchecked((int)0x8009000f) || output!=IntPtr.Zero)) {
+            UnexpectedCollisionReturn=true;
+            throw new InvalidOperationException("Unexpected native collision result; ownership unconfirmed");
+        }
         if(status==0 && output!=IntPtr.Zero) key=output;
         return status;
     }
+    public int LoadPrivateBlob(IntPtr input,byte[] blob) { BlobLoads++; return native.LoadPrivateBlob(input,blob); }
+    public int ReleaseProvider() { ProviderReleases++; return native.ReleaseProvider(); }
     public int SetNoExport(IntPtr input) { return mode=="policy_failure" ? 7 : native.SetNoExport(input); }
     public int FinalizeKey(IntPtr input) { return mode=="finalize_failure" ? 7 : native.FinalizeKey(input); }
     public int DeleteKey(IntPtr input) {
@@ -112,9 +131,9 @@ public sealed class TrackedNative : ICostFlowSigningNative {
         if(added && output!=IntPtr.Zero) certificate=output;
         return added;
     }
-    public bool DeleteCertificate(IntPtr input) {
+    public bool DeleteCertificate(IntPtr input,out int error) {
         if(input==IntPtr.Zero || input!=certificate || ++CertificateDeletes!=1) throw new InvalidOperationException("Unowned leaf cleanup rejected");
-        return native.DeleteCertificate(input);
+        return native.DeleteCertificate(input,out error);
     }
 }
 public sealed class CaseReceipt {
@@ -132,6 +151,20 @@ public sealed class CaseReceipt {
     public bool BorrowedViewsDisposed {get;set;}
     public int KeyDeleteCalls {get;set;}
     public int LeafDeleteCalls {get;set;}
+    public int CreateCalls {get;set;}
+    public int BlobLoadCalls {get;set;}
+    public int KeyFreeCalls {get;set;}
+    public int ProviderReleaseCalls {get;set;}
+    public bool KeyFinalized {get;set;}
+    public bool ProviderReleaseSucceeded {get;set;}
+    public bool KeyReadbackUnavailable {get;set;}
+    public bool LeafReadbackUnavailable {get;set;}
+    public bool? FixturePreserved {get;set;}
+    public string FailureOperation {get;set;}
+    public string UnderlyingCreateCode {get;set;}
+    public bool CreateHandleReturned {get;set;}
+    public bool UnexpectedCollisionReturn {get;set;}
+    public CostFlowSigningNativeCodes NativeCodes {get;set;}
 }
 public sealed class Fixtures : IDisposable {
     public CngKey Key;
@@ -149,7 +182,7 @@ public sealed class Fixtures : IDisposable {
             Rsa=new RSACng(Key);
             Probe.Require(Key.IsEphemeral && !Key.IsMachineKey && Key.KeyName==null &&
                 Key.Provider==CngProvider.MicrosoftSoftwareKeyStorageProvider && Rsa.KeySize==2048);
-            PrivateBlob=Key.Export(CngKeyBlobFormat.Pkcs8PrivateBlob);
+            PrivateBlob=CostFlowRsaPrivateBlob.Export(Rsa);
             Probe.Require(PrivateBlob.Length>0 && PrivateBlob.Length<=16384);
             PublicKey=Rsa.ExportSubjectPublicKeyInfo();
             Owned=MakeLeaf(Probe.OwnedSubject); Collision=MakeLeaf(Probe.CollisionSubject);
@@ -186,6 +219,7 @@ public sealed class Session {
     readonly CostFlowSigningOwnership owner;
     CngKey borrowed; RSACng rsa; X509Certificate2 leaf;
     bool identity, viewsDisposed=true;
+    string failureOperation="";
     public readonly ManualResetEventSlim Ready=new ManualResetEventSlim(false);
     public Session(Fixtures fixtures,X509Store store,string name,string mode,bool collisionLeaf=false) {
         this.fixtures=fixtures; this.store=store; this.name=name; this.mode=mode;
@@ -193,20 +227,28 @@ public sealed class Session {
         api=new TrackedNative(mode); owner=new CostFlowSigningOwnership(api); // before mutations
     }
     public void Open(bool add) {
+        string operation="create_load_policy_finalize";
+        try {
         owner.Import(fixtures.PrivateBlob,name);
+        operation="borrow_key";
         borrowed=owner.BorrowKey(); rsa=new RSACng(borrowed);
+        operation="key_identity_readback";
         Probe.Require(!borrowed.IsEphemeral && !borrowed.IsMachineKey && borrowed.KeyName==name &&
             borrowed.Provider==CngProvider.MicrosoftSoftwareKeyStorageProvider && borrowed.ExportPolicy==CngExportPolicies.None &&
             rsa.ExportSubjectPublicKeyInfo().SequenceEqual(fixtures.PublicKey));
         if(add) {
+            operation="certificate_copy";
             leaf=expected.CopyWithPrivateKey(rsa);
+            operation="certificate_add";
             owner.AddCertificate(store.StoreHandle,leaf.Handle);
+            operation="certificate_identity_readback";
             using(var added=new X509Certificate2(owner.CertificateContext)) {
                 Probe.Require(added.RawData.SequenceEqual(expected.RawData));
                 Probe.AssertAssociation(added,name,borrowed.UniqueName,fixtures.PublicKey);
             }
         }
         identity=true; Ready.Set();
+        } catch { failureOperation=operation; throw; }
     }
     public void Cleanup() {
         owner.CleanupCertificate(); // consumes exactly the positively retained context
@@ -226,12 +268,20 @@ public sealed class Session {
             KeyCreated=owner.KeyCreated,LeafCreated=owner.CertificateCreated,
             KeyDeleteSucceeded=owner.KeyDeleteSucceeded,LeafDeleteSucceeded=owner.CertificateDeleteSucceeded,
             IdentityReadback=identity,BorrowedViewsDisposed=viewsDisposed,
-            KeyDeleteCalls=api.KeyDeletes,LeafDeleteCalls=api.CertificateDeletes
+            KeyDeleteCalls=api.KeyDeletes,LeafDeleteCalls=api.CertificateDeletes,
+            CreateCalls=api.Creates,BlobLoadCalls=api.BlobLoads,KeyFreeCalls=api.KeyFrees,
+            ProviderReleaseCalls=api.ProviderReleases,KeyFinalized=owner.KeyFinalized,
+            ProviderReleaseSucceeded=owner.ProviderReleaseSucceeded,NativeCodes=owner.Codes,
+            UnderlyingCreateCode=api.UnderlyingCreateCode,CreateHandleReturned=api.CreateHandleReturned,
+            UnexpectedCollisionReturn=api.UnexpectedCollisionReturn,FailureOperation=failureOperation
         };
-        if(owner.KeyCreated && owner.KeyDeleteSucceeded) result.KeyAbsent=!CngKey.Exists(name,CngProvider.MicrosoftSoftwareKeyStorageProvider);
-        if(owner.CertificateCreated && owner.CertificateDeleteSucceeded) result.LeafAbsent=!Probe.HasLeaf(store,expected.Thumbprint);
+        try { if(owner.KeyCreated && owner.KeyDeleteSucceeded) result.KeyAbsent=!CngKey.Exists(name,CngProvider.MicrosoftSoftwareKeyStorageProvider); }
+        catch { result.KeyReadbackUnavailable=true; }
+        try { if(owner.CertificateCreated && owner.CertificateDeleteSucceeded) result.LeafAbsent=!Probe.HasLeaf(store,expected.Thumbprint); }
+        catch { result.LeafReadbackUnavailable=true; }
         bool collision=mode=="key_collision";
         result.Passed=owner.MutationOutcomeKnown && rejected==expectRejection && viewsDisposed &&
+            owner.ProviderReleaseSucceeded && !result.KeyReadbackUnavailable && !result.LeafReadbackUnavailable &&
             (collision ? !owner.KeyCreated && api.KeyDeletes==0 : owner.KeyCreated && owner.KeyDeleteSucceeded && result.KeyAbsent==true && api.KeyDeletes==1) &&
             (owner.CertificateCreated ? owner.CertificateDeleteSucceeded && result.LeafAbsent==true && api.CertificateDeletes==1 : api.CertificateDeletes==0) &&
             owner.CertificateCreated==add && (expectRejection || identity);
@@ -297,8 +347,8 @@ public static class Probe {
             passed=true;
         } finally {
             // Detach before every consuming call, including CHECK close failure.
-            if(collision!=IntPtr.Zero) { var handle=collision; collision=IntPtr.Zero; try { clean=native.DeleteCertificate(handle) && clean; } catch { clean=false; } }
-            if(owned!=IntPtr.Zero) { var handle=owned; owned=IntPtr.Zero; try { clean=native.DeleteCertificate(handle) && clean; } catch { clean=false; } }
+            if(collision!=IntPtr.Zero) { var handle=collision; collision=IntPtr.Zero; try { clean=native.DeleteCertificate(handle,out _) && clean; } catch { clean=false; } }
+            if(owned!=IntPtr.Zero) { var handle=owned; owned=IntPtr.Zero; try { clean=native.DeleteCertificate(handle,out _) && clean; } catch { clean=false; } }
             if(store!=IntPtr.Zero) { var handle=store; store=IntPtr.Zero; try { clean=CertCloseStore(handle,2) && clean; } catch { clean=false; } }
         }
         Require(clean); return passed && clean;
@@ -311,7 +361,8 @@ $outputRoot = Join-Path $env:RUNNER_TEMP 'costflow-signing-native-rehearsal'
 $receipt = [ordered]@{
     schema = 'costflow.native_signing_rehearsal_result.v1'; succeeded = $false; stage = 'preflight'
     implementation = @{ commit = $head; tree = $tree }; approval_sha256 = $ApprovalSha256
-    control_flow = 'separate 33-case mock step'; process_local_passed = $false
+    control_flow = 'separate 53-case mock step'; process_local_passed = $false
+    active_case = ''; primary_failure_stage = ''; primary_failure_case = ''
     persisted_cases = @(); preflight_absence_confirmed = $false; final_absence_confirmed = $false
     preexisting_public_store_preserved = $false; release_qualified = $false; promotion_allowed = $false
     real_identity_used = $false; trust_store_changed = $false; artifact_signed = $false
@@ -340,12 +391,14 @@ try {
     $collision.Open($true)
     $fixtureUnique = [CostFlowNativeRehearsal.Probe]::FixtureUniqueName()
     foreach ($mode in @('success', 'key_collision', 'policy_failure', 'finalize_failure', 'store_collision', 'stop_after_import', 'stop_after_add')) {
+        $receipt.active_case = $mode
         $keyName = if ($mode -ceq 'key_collision') { [CostFlowNativeRehearsal.Probe]::CollisionName } else { [CostFlowNativeRehearsal.Probe]::OwnedName }
         $add = $mode -cin @('success', 'store_collision', 'stop_after_add')
         $expectRejection = $mode -cin @('key_collision', 'policy_failure', 'finalize_failure', 'store_collision')
         $expectedLeafCreated = $mode -cin @('success', 'stop_after_add')
         $session = [CostFlowNativeRehearsal.Session]::new($fixtures, $store, $keyName, $mode, ($mode -ceq 'store_collision'))
         $rejected = $false; $pipeline = $null; $terminationConfirmed = $true; $pipelineFailure = $false
+        $fixturePreserved = $false
         $gracefulStopConfirmed = -not $mode.StartsWith('stop_')
         try {
             if ($mode.StartsWith('stop_')) {
@@ -379,12 +432,18 @@ try {
             # Never delete a live session's key concurrently after uncertain Stop.
             if ($terminationConfirmed) {
                 try { $session.Cleanup() } finally { $session.Cleanup() }
+                # Always check the original fixture association, including a
+                # rejected/unknown collision; no lookup is deletion authority.
+                try { [CostFlowNativeRehearsal.Probe]::AssertFixture($store, $fixtures, $fixtureUnique); $fixturePreserved = $true }
+                catch { $fixturePreserved = $false }
             } else { $unconfirmedLiveSession = $true }
         }
         if (-not $terminationConfirmed -or $pipelineFailure -or -not $gracefulStopConfirmed) {
             throw 'Native graceful cancellation or pipeline termination unverified'
         }
         $case = $session.Receipt($mode, $rejected, $expectedLeafCreated, $expectRejection)
+        $case.FixturePreserved = $fixturePreserved
+        $case.Passed = $case.Passed -and $fixturePreserved
         $receipt.persisted_cases += $case
         if (-not $case.Passed) { throw 'Native case or cleanup unverified' }
         [CostFlowNativeRehearsal.Probe]::AssertFixture($store, $fixtures, $fixtureUnique)
@@ -392,6 +451,8 @@ try {
     $receipt.stage = 'cleanup_readback'
 } catch {
     # Never emit exception contents, stack, key data, or arbitrary external text.
+    $receipt.primary_failure_stage = $receipt.stage
+    $receipt.primary_failure_case = $receipt.active_case
     $receipt.stage = 'failed_' + $receipt.stage
 } finally {
     # Shared fixtures/store may still be in use by an unconfirmed native call.

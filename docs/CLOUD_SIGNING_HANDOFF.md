@@ -979,6 +979,100 @@ provider 行为，也没有输出 native 错误码或 free-handle 结果。
 完整脱敏回执与行动记录在本 workspace：
 `/tmp/costflow-native-activation-v3-20261003/result.json`、`activation.json`。
 
+**v4 离线修复及下一次提案（2026-10-03；尚无运行批准）。** 此段是当前
+实现状态；下方 33-case/早期测试数量描述历史冻结版本。上面的 v3 失败
+证据及全部旧 activation refs/proposal 文件保持原样。本次只修已有 helper、
+probe、checker、相关测试、禁用配置和本 handoff，不改产品/诊断/server 文件。
+
+已证明的缺陷是：旧 owner 把 named PKCS8 import 成功当成独占新建证明，
+但真实 `key_collision` 未拒绝；随后 fixture 逐句柄删除失败。现有日志
+没有 native 状态码/指针，无法确定 import 是否忽略名称、复用或覆盖
+fixture、finalize 延迟冲突或 provider 生命周期是否导致失败。
+最终指定名称缺席与某个 fixture 句柄删除失败并不矛盾；前者是事后按名
+查询，后者是该删除调用失败，不能互相代替或推断已成功清理。
+
+核对 [Microsoft SDK ncrypt.h](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/ncrypt.h)
+发现旧 `NCRYPTBUFFER_PKCS_KEY_NAME=45`、PKCS8 类型、SILENT `0x40`、
+DO_NOT_FINALIZE `0x400`、OVERWRITE `0x80` 和 DWORD/DWORD/pointer 布局
+正确；旧 flags `0x440` 无 overwrite，不能把这点宣称为保护已成立。
+[NCryptImportKey](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptimportkey)
+描述同名拒绝；没有找到 deferred finalize 可以免除碰撞拒绝的文档依据。
+[.NET 9 SafeNCryptKeyHandle 实现](https://github.com/dotnet/runtime/blob/v9.0.9/src/libraries/System.Security.Cryptography/src/Microsoft/Win32/SafeHandles/NCryptSafeHandles.cs)
+确认借用 parent/duplicate 保持引用；没有证明这里发生 double free。
+立即释放旧 provider 与 .NET import 持有 provider 的行为不同，但不是
+已证明的 Windows 根因，也不声称 Windows 强制 key-before-provider 顺序。
+
+修复采用 [Microsoft documented persisted-private-key sequence](https://learn.microsoft.com/en-us/windows/win32/seccng/key-import-and-export)：
+`NCryptCreatePersistedKey("RSA", name, legacySpec=0, flags=0)` →
+`NCryptSetProperty("RSAPRIVATEBLOB", flags=0)` → export policy None →
+`NCryptFinalizeKey(SILENT)`。不使用 overwrite、PERSIST/PERSIST_ONLY，
+不回退到 key generation/import。provider 打开 0、实际 create 0 和非零
+句柄均确认后才捕获所有权、加载已有 RSA 的私密 bytes；只有实际 create
+`NTE_EXISTS`、provider 打开 0、输出零才认定碰撞未修改。
+[CreatePersistedKey 文档](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptcreatepersistedkey)
+明确无 overwrite 的同名拒绝；Windows Software KSP 是否接受此加载路径
+仍须经批准原生验证。unfinalized context 不能假定从未持久化，仍需捕获
+句柄清理和缺席读回。Borrow/Add 在 finalize 成功之前被拒绝。
+
+RAM blob 按 [BCRYPT_RSAKEY_BLOB](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/ns-bcrypt-bcrypt_rsakey_blob)
+编码六个 little-endian DWORD 和 big-endian E/N/P/Q；不生成或替换 RSA。
+新增 `ExportParameters(true)` 的全部八个数组在 finally 清零，结果 blob
+在确认终止的成功、加载失败、graceful Stop 和最终清理路径清零；不明
+live session 保留共享 fixture、不并发清零，abrupt termination 未证明。
+不写私密文件。真实 leaf
+导入/凭据仍禁用。此 API/私密 RAM 表示变化属于新审批内容。
+
+provider 保留至已捕获 key 清理完成。[DeleteKey](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptdeletekey)
+成功消费句柄；普通失败允许一次 [FreeObject](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptfreeobject)，
+但 free 成功不证明 key 删除。异常/不明消费不 retry/free，不删除未知
+输出，不释放可能仍被未知 key 使用的 provider；资格失败。
+fixture 碰撞出现任何非预期结果，在私密加载/所有权捕获/删除之前停止；
+每个已终止 session 都读回原 fixture UniqueName、SPKI、provider、
+export policy、leaf bytes/关联，保留原拒绝和逐句柄删除断言。
+
+公开回执新增固定 hex 状态码：provider open、实际 create、adapter
+return、blob load、policy、finalize、key delete/free、provider free、cert
+add/delete 及错误码；未调用为 null，异常只记固定 operation 枚举。
+另有调用计数、返回句柄是否非零、fixture 保留、readback 不可用及
+`primary_failure_stage/case`，后续 finally 失败不会抹掉首个失败定位。
+不输出 pointer、私密 blob、exception 文本或 store inventory。
+实际签名结果升至 `costflow.prepared_signing_result.v3`：publication 必须
+finalized/provider released 且全部预期实际码成功；v2、缺码、异常、delete
+失败即便最终名称缺席也拒绝。真实 signer/readback/hash/source/timestamp/
+promotion 条件继续保留，当前所有执行/晋升资格 false。
+
+独立复核指出并修复 provider-open 错误冒充 create `NTE_EXISTS` 的判定
+缺口；保留五个 missing/inconsistent native-create/provider-error 反例。
+独立相关四套检查 **385 passed**；本 worker 扩展相关 unsigned/build/
+release/provenance suites **615 passed, 4 Windows-only skipped, 1 deselected**。
+后者仍是已有 quality-lane 断言不匹配，未修改 gate 或断言。53 个 owner/
+fixture-guard/编码/实际 finally doubles 均只使用 fake API、人工数组；
+PowerShell 7.5.4 parser/C# compilation、Ruff、actionlint、generated-doc
+consistency 和 diff 检查通过。JUnit `/tmp/costflow-native-v4-focused.xml`、
+`/tmp/costflow-native-v4-final.xml`；此阶段没有 native call 或 Actions run。
+
+实际 source workflow 仍 `false &&`、pins 空，approval disabled/phases false。
+精确新 ref 是 `refs/heads/cloud/signing-native-ownership-activation-v4`；
+旧四个 activation refs 不更新/删除/重建/重跑。提案先冻结 disabled
+source commit/tree 和四项 executable SHA-256，再冻结 candidate，其仅
+将两项 runtime config 替换为公开提案；普通 prep 分支不触发 CI。
+父任务/owner 必须批准精确 candidate/source/tree/approval/file hashes、
+**新 Create→RSAPRIVATEBLOB→policy→finalize 机制**及以下一次行动：
+新 ref 的首次非 force push、owner actor/triggering actor、attempt 1，
+标准 ephemeral `windows-2025`、contents read、15 分钟上限、无 retry。
+仍只生成一个 unnamed ephemeral RSA 2048、两个一小时 TEST leaves，
+在 Software KSP/CurrentUser/My 的上述两名 key/两名 leaf 内运行完整
+process-local 和七个 persisted cases + fixture cleanup；不增加对象范围。
+preexisting 名称/subjects 阻止运行且不移除；清理只基于成功新建句柄。
+遇到不支持、碰撞不保留、清理/读回不明立即失败，不临时加探索性原生
+命令或改变断言。成功最多证明合成 ownership rehearsal；不能解锁真实
+custody、trust、签名/时间戳、安装、SmartScreen、release 或 promotion。
+行动前另需当前 $0 billable/quota/Stop usage readback，无在途同范围 run，
+核对 source/candidate/旧 refs 精确不变，并确认新 ref 不存在。旧批准已消耗；提案 JSON
+的 enabled/zero_spend 布尔是预拟配置，不是 owner 批准或账单认证。
+真实密钥 secure handoff、任何 secrets/settings/security 改动仍需另行精确
+批准，不在本次提案中。无需私密材料上传/聊天输入或 CA private key。
+
 Native probe preparation started from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
 tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
 ownership C# is extracted by `Invoke-SigningNativeRehearsal.ps1`; the existing
