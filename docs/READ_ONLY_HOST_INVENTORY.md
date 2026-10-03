@@ -824,11 +824,12 @@ Its recovered SDK path also requires the optional common/Lighthouse 3.1.177
 distributions, absent from the locked Python 3.13.7 and other inspected runtimes.
 The existing [optional hash lock](../requirements/tencent-readonly-sdk.txt)
 and isolated-runtime setup remain reusable; the locked app environment is not
-changed. No SDK installation is performed in this preparation. A fixed TAT
-read adapter must preserve standard signing, verified existing CA, redirects
-off, bounded requests and discarded signed/raw diagnostics; it must not turn
-the Lighthouse client into an arbitrary action/endpoint caller. No callable
-Tencent/Vault connector is exposed here as an alternative.
+changed. The separate fixed TAT reader and optional runtime described below
+are now prepared offline. The retained Lighthouse client, its tests and its
+hash lock are byte-identical to this task's starting commit
+`9fdc10dc5e4ab4176362a8fd07cfeee8301e52ea`. Only the client source bytes are
+asserted identical to the earlier recovered `2410557bb` commit above.
+No callable Tencent/Vault connector is exposed here as an alternative.
 
 The separately requested unauthenticated HEAD check of `tat.tencentcloudapi.com`
 returned proxy **CONNECT 403**, endpoint status **000**, curl exit **56**.
@@ -843,6 +844,100 @@ attempted. After separate hostname approval and a supported fixed read path,
 the already-approved policy can be associated and this exact command read.
 Until then hold association; alternatively choose a separately approved owner
 API Explorer read rather than adding unusable access.
+
+#### Fixed command-settings reader and optional runtime
+
+[tencent_tat_readonly.py](../scripts/tencent_tat_readonly.py) accepts only the
+default dry run, `--help`, or the exact `--live-read` flag. Dry run imports no
+SDK and reads no environment values, credentials or network. It pins
+`DescribeCommands`, `tat.tencentcloudapi.com`, `ap-shanghai`, API version
+`2020-10-28`, and `{CommandIds:["cmd-im4yg8hw"], Limit:1, Offset:0}`. It has
+no filters, parameter input, command selection, pagination, retry, regional
+fallback, execution or mutation path. The inspected official SDK request
+model has no `ContentEncoding` argument; response Content is Base64 decoded
+internally with strict validation.
+
+The signed POST is checked again at the final transport. TLS verification is
+**enabled** and requires the existing fixed
+`/etc/ssl/certs/ca-certificates.crt`: regular file, no symlink, no group/other
+write permission; no caller-supplied CA, certifi fallback or `verify=False`.
+This saved environment exposes that approved mounted bundle as UID65534,
+mode0644; this preparation does not alter its ownership, content or trust.
+The SDK retains its existing configured proxy; Requests cannot rediscover
+netrc credentials. Every redirect status is rejected at the adapter before
+Requests can prepare a redirect or consume its body. Decompressed response
+bytes are bounded to 65,536 before SDK JSON/model parsing, including chunked
+responses, and the response is closed on acceptance or rejection. The decoded
+command has a separate 4,096-byte ceiling. The 25-second timeout bounds each
+connect/read operation, **not total wall time**; the eventual approved live
+entry should additionally use the existing `/usr/bin/timeout` with a fixed
+60-second process bound. No live entry is run now.
+
+Only exact returned command identity/count is accepted. Output contains the
+fixed command ID, expected body hash only when bytes match, booleans and
+closed match/empty/nonempty/unverified setting statuses. It never prints
+Content, default parameter values, command descriptions, output COS URLs,
+observed drift hashes, signed headers, raw responses or exception text. The
+SDK's omitted/null fields remain **unverified**, including parameter and COS
+fields; these cannot satisfy `settings_accepted`. A read can succeed while
+settings fail acceptance, in which case the CLI returns failure. This read
+does not establish safe Invoke overrides, host coverage or persistent access.
+
+`next_permission_proposal.command_settings_read_activation` stays disabled.
+Before any SDK import or credential value access, the live path requires the
+exact pinned owner/principal/instance/command, canonical read-policy hash,
+network approval, actual grant association and two nonsecret confirmation
+references. Operator evidence flags cannot enforce policy against a caller
+who edits the repository; actual CAM and environment egress remain authority
+boundaries. This gate deliberately does not require command settings that
+only this first read can establish. All execution activation remains separate.
+
+[tencent-tat-readonly-sdk.txt](../requirements/tencent-tat-readonly-sdk.txt)
+extends the existing seven-distribution optional lock with the official TAT
+3.1.106 wheel, SHA-256
+`5281ed2c64e8aaa72e1a58aeb91d91f04171332c509edf21da0f8c2978d63797`.
+Its common `>=3.1.106,<4` dependency accepts retained common3.1.177. A new
+Python3.13.7 runtime was prepared at
+`/tmp/costflow-tat-read-runtime-fYKzUd/venv`: all eight hash-bound wheels were
+downloaded from official PyPI, then installed offline with
+`--require-hashes --only-binary=:all: --no-index`. Installation and tests
+removed both Tencent credential variables. The application venv and Python
+pins were preserved. This optional directory is temporary task output, not
+an installed persistent connection; recreate it in a new approved isolated
+path using the committed lock when needed. Never update the app lock or reuse
+an occupied runtime path.
+
+Offline verification uses synthetic credentials and mocked adapters only:
+
+```sh
+env -u TENCENTCLOUD_SECRET_ID -u TENCENTCLOUD_SECRET_KEY \
+  /tmp/costflow-tat-read-runtime-fYKzUd/venv/bin/python -m unittest discover \
+  -s tests -p 'test_tencent*readonly_client.py' -v
+env -u TENCENTCLOUD_SECRET_ID -u TENCENTCLOUD_SECRET_KEY \
+  /tmp/costflow-tat-read-runtime-fYKzUd/venv/bin/python -I \
+  scripts/tencent_tat_readonly.py
+```
+
+All 48 Lighthouse/TAT contracts passed with the actual pinned SDKs; no SDK
+tests skipped. In the unchanged app runtime without optional SDKs, the new
+reader's 17 core contracts pass and its five SDK contracts explicitly skip;
+missing/mismatched SDKs still fail before credential access. The retained
+Lighthouse suite imports its repository package
+and therefore uses the first command without `-I`; the standalone reader
+supports `-I` through a literal neighboring helper import. The optional
+runtime supports request signing/serialization/deserialization tests, not a
+live authentication or production-equivalent security acceptance. No
+credential values, authenticated Tencent request, grant, network change,
+server operation or CI trigger was performed by this worker.
+
+The retained installer suite separately passes 88 tests. The unchanged host
+report suite stops after 14 passes on its `approved_preflight` fixture:
+its global `Path.stat` replacement lacks Python3.13's `follow_symlinks`
+argument and causes pytest's reporting to abort. Its template assertion also
+still expects the formerly unresolved command/owner IDs to be null. These
+are inherited report-fixture qualification issues; the accepted helper,
+installer and their test files are preserved. This preparation does not
+claim a complete helper rerun or the full product/security gate.
 
 Only after both exact approval and that route confirmation, the small owner
 sequence is:
@@ -1118,6 +1213,12 @@ or real security/recovery rehearsal is authorized by this preparation.
   InvokeCommand and DescribeInvocationTasks support command and instance resources.
 - [InvokeCommand](https://cloud.tencent.com/document/api/1340/52678):
   agent/VPC/online prerequisites and execution-user/cwd/timeout/COS overrides.
+- [DescribeCommands](https://cloud.tencent.com/document/api/1340/52681):
+  official request link embedded in the hash-verified TAT SDK; exact CommandIds,
+  Limit and Offset verified against its installed model (the web fetch timed out).
+- [Official TAT 3.1.106 PyPI metadata](https://pypi.org/pypi/tencentcloud-sdk-python-tat/3.1.106/json):
+  version-specific wheel hash and compatible common dependency; wheel model/client
+  inspected offline for DescribeCommands and Command response fields.
 - [DescribeInvocationTasks](https://cloud.tencent.com/document/api/1340/52680):
   invocation/command/instance filters, hidden-output default and task result.
 

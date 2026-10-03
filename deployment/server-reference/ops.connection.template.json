@@ -830,7 +830,7 @@
     "preserve_existing_policy_names": ["CostFlowDotOpsReadOnly", "QcloudCollPasswordManageAccess"],
     "ready_to_paste_syntax_only": true,
     "association_ready": false,
-    "sealed_API_route_status": "documented_Personal_env_TC3_channel_recovered_and_keys_present; existing_client_Lighthouse_only_rejects_DescribeCommands; current_optional_SDK_missing_and_TAT_hostname_blocked; association_not_ready",
+    "sealed_API_route_status": "fixed_TAT_read_client_and_isolated_optional_SDK_prepared_offline; existing_Personal_env_channel_retained; hostname_CONNECT403; no_grant_association_or_live_API_read",
     "route_validation_performed": "code_and_package_metadata; environment_key_names_presence_only; offline_ActionRejected_check; authorized_unauthenticated_HEAD_network_probe; no_secret_values_or_Tencent_API_action",
     "existing_route_source": {
       "branch": "cloud/tencent-readonly-client-20261002",
@@ -866,7 +866,7 @@
       "exact_additional_owner_decision": "saved_cloud_environment_additional_allowed_domain_tat.tencentcloudapi.com; preserve_lighthouse_existing_allow; no_firewall_SSH_proxy_or_trust_change",
       "network_approval_received": false
     },
-    "supported_route_preparation_still_needed": "fixed_DescribeCommands_only_adapter_reusing_reviewed_TC3_auth_TLS_redirect_and_log_guards; existing_Personal_env_channel_only; approved_optional_runtime_outside_locked_app_venv; never_general_API_caller_or_Lighthouse_scope_widening",
+    "supported_route_preparation_still_needed": "owner_approved_exact_hostname_route_and_confirmed_exact_grant_association; then_operator_gate_receipts; fixed_reader_prepared_offline_only",
     "owner_UI_sequence_zh_after_exact_approval_and_route_confirmation": [
       "访问管理 → 策略 → 新建自定义策略 → 按策略语法创建（需要模板时选空白模板）。",
       "名称填 CostFlowDotOpsFixedCommandReadOnly，只粘贴这一条读取权限的 JSON 并保存；同名已存在就停下，不覆盖。",
@@ -924,7 +924,36 @@
       "https://www.tencentcloud.com/document/product/598/10602",
       "https://www.tencentcloud.com/document/product/598/58328",
       "https://cloud.tencent.com/document/product/378/11245"
-    ]
+    ],
+    "command_settings_read_activation": {
+      "enabled": false,
+      "grant_association_confirmed": false,
+      "grant_confirmation_reference": null,
+      "network_route_confirmed": false,
+      "network_confirmation_reference": null,
+      "purpose": "operator_evidence_gate_only; actual_CAM_and_environment_egress_enforce_authority; no_execution"
+    },
+    "fixed_read_client": {
+      "path": "scripts/tencent_tat_readonly.py",
+      "default_mode": "dry-run_no_SDK_no_environment_values_no_network",
+      "action": "DescribeCommands",
+      "max_requests": 1,
+      "region": "ap-shanghai",
+      "command_id": "cmd-im4yg8hw",
+      "endpoint": "tat.tencentcloudapi.com",
+      "TLS_verification": "enabled; only_existing_/etc/ssl/certs/ca-certificates.crt; no_fallback_or_trust_changes",
+      "redirects": false,
+      "request_timeout_seconds": 25,
+      "timeout_semantics": "connect/read_only; not_a_total_wall_clock_deadline",
+      "maximum_decompressed_response_bytes": 65536,
+      "command_decoded_bytes_limit": 4096,
+      "SDK_lock": "requirements/tencent-tat-readonly-sdk.txt",
+      "SDK_common_version": "3.1.177",
+      "SDK_tat_version": "3.1.106",
+      "SDK_tat_wheel_sha256": "5281ed2c64e8aaa72e1a58aeb91d91f04171332c509edf21da0f8c2978d63797",
+      "optional_runtime": "separate_Python_3.13.7_venv; existing_locked_application_environment_unchanged",
+      "acceptance": "offline_synthetic_tests_only; no_live_Tencent_request; not_persistent_access_acceptance"
+    }
   },
   "owner_identifier_evidence": {
     "prior_context_owner_uin": "100049796149",
