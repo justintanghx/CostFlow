@@ -1,0 +1,20 @@
+{
+  "schema": "costflow.unsigned_inventory_repair.v1",
+  "failed_run": 37141101369,
+  "native_windows_inventory_retained": false,
+  "exact_native_first_rejected_path_known": false,
+  "windows_log_qt_hooks": [
+    "PyQt6.QtCore",
+    "PyQt6.QtGui",
+    "PyQt6.QtWidgets"
+  ],
+  "local_locked_qt6": "6.11.2",
+  "local_qml_old_ascii_rejections": 157,
+  "new_validator_exact_names_accepted": 157,
+  "local_qml_is_native_failure_proof": false,
+  "windows_naming_reference": "https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file",
+  "removed_or_renamed_resource_files": 0,
+  "host_path_diagnostics_allowed": false,
+  "next_ci_authorized": false,
+  "signing_allowed": false
+}

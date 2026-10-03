@@ -515,9 +515,22 @@ def command(args: list[str], cwd: Path, env: dict, logs: Path, label: str,
     return log.read_text(encoding="utf-8", errors="replace")
 
 
+def locked_vpk_extension(name: str) -> str:
+    """Match vpk 1.2.0 GetExtension/TrimStart/ToLower for public resource names.
+
+    Unlike pathlib.suffix, .NET treats a leading-dot filename as an extension.
+    The locked builder enumerates before creating its root XML and relationships;
+    extensionless resources therefore add no Default descriptor.
+    """
+    leaf = name.rsplit("/", 1)[-1]
+    extension = leaf.rpartition(".")[2] if "." in leaf else ""
+    return extension.lower() if extension.strip() else ""
+
+
 def validate_fixture_assets(payload: Path, full: Path, portable: Path, setup: Path, version: str,
                             update_sha256: str, diagnostics: dict | None = None, *,
-                            package_id: str = PACKAGE_ID, main_exe: str = MAIN_EXE) -> dict:
+                            package_id: str = PACKAGE_ID, main_exe: str = MAIN_EXE,
+                            metadata_output: Path | None = None) -> dict:
     """Shared locked-vpk readback; the original synthetic caller keeps its defaults."""
     observation = {"version": version, "check": "full-archive"}
     if diagnostics is not None:
@@ -532,6 +545,17 @@ def validate_fixture_assets(payload: Path, full: Path, portable: Path, setup: Pa
         observation["check"] = "full-member-coverage"
         names = {row.filename for row in archive.infolist() if not row.is_dir()}
         metadata = {package_id + ".nuspec", "[Content_Types].xml", "_rels/.rels"}
+        if "[Content_Types].xml" in names:
+            signing._require(archive.getinfo("[Content_Types].xml").file_size <= 65536,
+                             "Bounded package metadata required", "FIXTURE_METADATA_BYTES_CAP")
+            raw_types = archive.read("[Content_Types].xml")
+            observation["content_types_metadata"] = {"path": "[Content_Types].xml", "bytes": len(raw_types),
+                "sha256": hashlib.sha256(raw_types).hexdigest()}
+            if metadata_output is not None:
+                # Full ZIP safety/CRC readback already passed. Retain only this
+                # bounded public member, even if a later identity check fails.
+                with (metadata_output / "[Content_Types].xml").open("xb") as stream:
+                    stream.write(raw_types)
         signing._require(names == {"lib/app/" + name for name in set(expected) | generated} | metadata,
                          "Fixture full package coverage differs", "FIXTURE_FULL_COVERAGE_REJECTED")
         observation["check"] = "nuspec-size"
@@ -573,8 +597,9 @@ def validate_fixture_assets(payload: Path, full: Path, portable: Path, setup: Pa
             signing._require(archive.getinfo(name).file_size <= 65536,
                              "Bounded package metadata required", "FIXTURE_METADATA_BYTES_CAP")
             observation["check"] = "content-types" if name.startswith("[") else "relationships"
+            raw_metadata = archive.read(name)
             try:
-                xml = ET.fromstring(archive.read(name))
+                xml = ET.fromstring(raw_metadata)
             except ET.ParseError:
                 raise signing.PreparationError("Fixture metadata XML invalid", code) from None
             if name.startswith("["):
@@ -585,12 +610,52 @@ def validate_fixture_assets(payload: Path, full: Path, portable: Path, setup: Pa
                 signing._require(all(row.tag == ns + "Default" and set(row.attrib) == {"Extension", "ContentType"}
                     and not list(row) for row in defaults), "Content type descriptors differ", "FIXTURE_CONTENT_TYPES_DESCRIPTOR_REJECTED")
                 extensions = [row.get("Extension") for row in defaults]
-                required_extensions = {Path(item).suffix.removeprefix(".").lower() for item in names - metadata
-                                       if Path(item).suffix} | {"nuspec", "rels"}
-                signing._require(len(extensions) == len(set(extensions)) and set(extensions) == required_extensions,
+                payload_extensions = {locked_vpk_extension(item) for item in names - metadata
+                                      if locked_vpk_extension(item)}
+                required_extensions = payload_extensions | {"nuspec", "rels"}
+                missing = sorted(required_extensions - set(extensions))
+                extra = sorted(set(extensions) - required_extensions)
+                duplicated = sorted({item for item in extensions if extensions.count(item) > 1})
+                relationship_mime = "application/vnd.openxmlformats-package.relationships+xml"
+                rels_rows = [row for row in defaults if row.get("Extension") == "rels"]
+                # Locked vpk 1.2.0 prepends its relationship Default, then emits
+                # every payload extension as application/octet. Its ZIP/NuSpec
+                # consumers do not resolve OPC MIME descriptors. Preserve all
+                # package/embedded Setup bytes; accept only that exact output.
+                locked_rels_duplicate = (
+                    "rels" in payload_extensions and duplicated == ["rels"] and len(rels_rows) == 2
+                    and defaults[0] is rels_rows[0]
+                    and rels_rows[0].get("ContentType") == relationship_mime
+                    and rels_rows[1].get("ContentType") == "application/octet"
+                )
+                def public_extension(item):
+                    if isinstance(item, str) and len(item) <= 64 and item.isascii() and not signing._inventory_path_reason("file." + item):
+                        return {"extension": item}
+                    return {"extension": None, "sha256": hashlib.sha256(str(item).encode()).hexdigest()}
+                examples = []
+                for item in sorted(names - metadata):
+                    if locked_vpk_extension(item) in missing:
+                        examples.append({**signing._inventory_diagnostic(item, "missing_content_type"),
+                            "actual_bytes": archive.getinfo(item).file_size,
+                            **public_extension(locked_vpk_extension(item))})
+                        if len(examples) == 16:
+                            break
+                observation["content_types_difference"] = {
+                    "rule": "locked-vpk-1.2.0-dotnet-extension-before-generated-metadata",
+                    "required_count": len(required_extensions), "actual_count": len(extensions),
+                    "missing_count": len(missing), "extra_count": len(extra), "duplicate_count": len(duplicated),
+                    "missing": [public_extension(item) for item in missing[:16]],
+                    "extra": [public_extension(item) for item in extra[:16]],
+                    "duplicates": [public_extension(item) for item in duplicated[:16]],
+                    "first_missing_members": examples, "sample_limit": 16,
+                    "locked_producer_rels_pair_accepted": locked_rels_duplicate and not missing and not extra,
+                }
+                signing._require(not missing and not extra and (
+                    locked_rels_duplicate if "rels" in payload_extensions else not duplicated),
                                  "Content type extensions differ", "FIXTURE_CONTENT_TYPES_COVERAGE_REJECTED")
                 signing._require(all(row.get("ContentType") == (
-                    "application/vnd.openxmlformats-package.relationships+xml" if row.get("Extension") == "rels"
+                    relationship_mime if row.get("Extension") == "rels" and (
+                        not locked_rels_duplicate or row is rels_rows[0])
                     else "application/octet") for row in defaults),
                     "Content type values differ", "FIXTURE_CONTENT_TYPES_VALUE_REJECTED")
             else:

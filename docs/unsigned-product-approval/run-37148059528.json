@@ -1,0 +1,105 @@
+{
+  "schema": "costflow.unsigned_product_native_outcome.v1",
+  "source": {
+    "commit": "14c9c5e42577649fbfe78df7e772ae02d2d9f414",
+    "tree": "e349c84fb901dc76b6bb8ee08abfb8ffc7450bd0"
+  },
+  "activation": {
+    "commit": "15f2589f8e4f7dbe7d4409461ab267bf9a1628be",
+    "tree": "8472792d37f56dc8b033d6e1fda7079fc9c2c26f",
+    "ref": "refs/heads/cloud/unsigned-product-activation-v3",
+    "only_changed_paths": [
+      ".github/workflows/cloud-unsigned-product.yml",
+      "scripts/cloud_unsigned_product_approval.json"
+    ]
+  },
+  "approval_sha256": "6f61b5cc0dc18f443c0884e64aaabc51c7d20971002a662c15233fadb6edda17",
+  "source_packet_sha256": "88baa2bedf2c1af018bcb6ab5445a31d9860896d48496eb9a298fbb3844c5288",
+  "allocation_sha256": "35076648e80a578e44954050fec9fb8aba2a19ff21ae45fdf9ce1ebe561ac94b",
+  "workflow_sha256": "99be04d0d3ad5367dd7636b43c14fb0ddee68b90212ab60f49674b4f0f0bd41d",
+  "run": {
+    "id": 37148059528,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37148059528",
+    "created_at": "2026-10-03T19:29:14Z",
+    "updated_at": "2026-10-03T19:35:50Z",
+    "attempt": 1,
+    "event": "push",
+    "status": "completed",
+    "conclusion": "failure",
+    "head_branch": "cloud/unsigned-product-activation-v3",
+    "head_sha": "15f2589f8e4f7dbe7d4409461ab267bf9a1628be",
+    "head_tree": "8472792d37f56dc8b033d6e1fda7079fc9c2c26f",
+    "actor": "justintanghx",
+    "triggering_actor": "justintanghx"
+  },
+  "job": {
+    "id": 111275975326,
+    "source_and_allocation": "passed",
+    "locked_environment": "passed",
+    "real_costflow_build_and_frozen_self_test": "passed",
+    "payload_inventory": "passed",
+    "vpk_download_and_extraction": "passed",
+    "preinstalled_dotnet_runtime": "passed",
+    "pack": "passed",
+    "completed_pack_calls": 1,
+    "pack_success_evidence": "The frozen implementation calls validate_fixture_assets only after the single vpk command returned exit code zero and tool/source readback passed. The observed failure is inside that validator.",
+    "full_member_coverage": "passed",
+    "nuspec_identity": "passed",
+    "inner_outer_nuspec": "passed",
+    "locked_updater": "passed",
+    "package_readback": "FIXTURE_CONTENT_TYPES_COVERAGE_REJECTED",
+    "failure_observed_at": "2026-10-03T19:35:37.3001126Z",
+    "later_full_member_hash_readback": "not_reached",
+    "portable_tree": "not_reached",
+    "setup_embedded_payload": "not_reached",
+    "complete_unsigned_transport": "not_reached"
+  },
+  "artifact": {
+    "id": 11282848930,
+    "bytes": 611,
+    "sha256": "02471ab14561b72f236be0d578bbf5f9bee33348411883428fcdd358162cbcc5",
+    "expires_at": "2026-10-04T19:35:39Z",
+    "member": "failure.json",
+    "receipt_bytes": 473,
+    "receipt_sha256": "a0f36843fc95b0b76c2ca60d4458df82cfd00a6b300d37b32fe3db09641bb53a",
+    "all_members_reopened": true
+  },
+  "public_failure_receipt": {
+    "schema": "costflow.unsigned_product_result.v1",
+    "passed": false,
+    "failure_code": "FIXTURE_CONTENT_TYPES_COVERAGE_REJECTED",
+    "release_qualified": false,
+    "signed_qualified": false,
+    "real_signing_qualified": false,
+    "product_acceptance_qualified": false,
+    "inno_full_setup_qualified": false,
+    "installer_executed": false,
+    "trust_store_changed": false,
+    "key_operations_performed": false,
+    "signing_allowed": false,
+    "signing_intake_eligible": false,
+    "production_changed": false
+  },
+  "job_log": {
+    "bytes": 133799,
+    "sha256": "291d04f4526a9eb77238d1bdb5682b9b502f744541a719ec8af50854d1016a91"
+  },
+  "diagnostic_limitations": {
+    "frozen_gap_disclosed_before_activation": true,
+    "actual_missing_or_extra_content_type_extension_known": false,
+    "actual_failed_member_relative_path_known": false,
+    "actual_failed_member_size_known": false,
+    "content_types_xml_retained": false,
+    "failed_package_retained": false,
+    "native_windows_collect_inventory_retained": false,
+    "reason": "The frozen failure output retains a fixed failure code only at this later packaging stage. No actual mismatch can be reconstructed from the 611-byte artifact after ephemeral runner teardown."
+  },
+  "private_material_used": false,
+  "trust_store_changed": false,
+  "installer_executed": false,
+  "signing_intake_eligible": false,
+  "release_qualified": false,
+  "promotion_allowed": false,
+  "automatic_retry": false,
+  "additional_run_authorized": false
+}

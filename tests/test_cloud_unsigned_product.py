@@ -184,8 +184,9 @@ def test_run_history_blocks_ref_recreation_before_dependencies(monkeypatch, chan
             'retry': 2, 'head': 'd'*40, 'actor': {'login': 'someone'}}[change]
     elif change == 'token':
         context.pop('GITHUB_TOKEN')
-    def response(transport, url, headers, deadline):
-        assert url.endswith('branch=cloud%2Funsigned-product-activation-v1&per_page=2')
+    def response(transport, url, headers, deadline, *, stage, retries):
+        assert url.endswith('branch=cloud%2Funsigned-product-activation-v5&per_page=2')
+        assert stage == 'unsigned-run-history' and retries == []
         if change == 'api':
             raise RuntimeError('SYNTHETIC_TOKEN_MUST_NOT_LEAK')
         return runs
@@ -196,3 +197,53 @@ def test_run_history_blocks_ref_recreation_before_dependencies(monkeypatch, chan
         with pytest.raises(product.ProductError) as error:
             product.verify_run_once(context)
         assert 'SYNTHETIC' not in str(error.value)
+
+
+def test_combined_artifact_budget_reserves_outer_zip_within_240_mib():
+    assert product.LIMITS["transport_bytes"] == 238 * 1024 * 1024
+    assert product.LIMITS["upload_reserved_bytes"] == 240 * 1024 * 1024
+    assert product.LIMITS["upload_reserved_bytes"] - product.LIMITS["transport_bytes"] == 2 * 1024 * 1024
+    workflow = (product.ROOT / ".github/workflows/cloud-unsigned-product.yml").read_text()
+    assert "$limit = 249561088" in workflow
+
+
+@pytest.mark.parametrize('count', [1, 2])
+def test_run_history_uses_real_bounded_reader_and_rejects_consumed_allocation(monkeypatch, count):
+    """Exercise the integrated reader contract with no network or real token."""
+    run = {'id': 123, 'run_attempt': 1, 'event': 'push', 'head_sha': 'c' * 40,
+           'head_branch': product.REF.removeprefix('refs/heads/'),
+           'path': '.github/workflows/cloud-unsigned-product.yml',
+           'actor': {'login': 'justintanghx'}, 'triggering_actor': {'login': 'justintanghx'}}
+    payload = json.dumps({'total_count': count, 'workflow_runs': [run] * count}).encode()
+    calls = []
+
+    class Response:
+        status = 200
+        headers = {}
+
+        def __init__(self):
+            self.remaining = payload
+
+        def read(self, limit):
+            chunk, self.remaining = self.remaining[:limit], self.remaining[limit:]
+            return chunk
+
+        def close(self):
+            pass
+
+    class Transport:
+        def open(self, url, headers, timeout):
+            assert url.endswith('branch=cloud%2Funsigned-product-activation-v5&per_page=2')
+            assert 0 < timeout <= 30
+            calls.append(url)
+            return Response()
+
+    monkeypatch.setattr(product.acquisition, 'HttpTransport', Transport)
+    context = {'GITHUB_TOKEN': 'SYNTHETIC_ONLY', 'GITHUB_RUN_ID': '123', 'GITHUB_SHA': 'c' * 40}
+    if count == 1:
+        product.verify_run_once(context)
+    else:
+        with pytest.raises(product.ProductError) as caught:
+            product.verify_run_once(context)
+        assert caught.value.code == 'UNSIGNED_PRODUCT_RUN_ALLOCATION_ALREADY_CONSUMED'
+    assert len(calls) == 1

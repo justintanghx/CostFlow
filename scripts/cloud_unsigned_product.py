@@ -23,11 +23,11 @@ from scripts import release_226_feed as feed  # noqa: E402
 from scripts import release_signing_preflight as signing  # noqa: E402
 
 VERSION = "2.4.7-rc.1"
-REF = "refs/heads/cloud/unsigned-product-activation-v1"
+REF = "refs/heads/cloud/unsigned-product-activation-v5"
 LIMITS = {"job_minutes": 40, "max_runs": 1, "max_attempts": 1,
           "pack_calls": 1, "patch_calls": 0, "payload_bytes": 1073741824,
           "package_total_bytes": 805306368, "source_archive_bytes": 134217728,
-          "transport_bytes": 251658240, "upload_reserved_bytes": 253755392,
+          "transport_bytes": 249561088, "upload_reserved_bytes": 251658240,
           "failure_receipt_bytes": 131072, "retention_days": 1,
           "pack_timeout_seconds": 600, "max_incremental_usd": 0}
 FILES = mechanics.FILES - {"scripts/fixtures/VelopackPackagingFixture.cs"} | {
@@ -48,6 +48,46 @@ class ProductError(RuntimeError):
 
 def failure_code(error: Exception) -> str:
     return error.code if isinstance(error, ProductError) else mechanics.failure_code(error)
+
+
+def failure_result(error: Exception, diagnostics: dict | None = None) -> dict:
+    result = {"schema": "costflow.unsigned_product_result.v1", "passed": False,
+              "failure_code": failure_code(error), **FALSE_FLAGS}
+    if isinstance(error, signing.PreparationError) and hasattr(error, "public_inventory_diagnostic"):
+        result["inventory_diagnostic"] = error.public_inventory_diagnostic
+    if diagnostics is not None:
+        # These fields contain fixed stages, measured public metadata and
+        # bounded differences. Command output and exception text stay private.
+        readback = diagnostics.get("readback", {})
+        result["readback_diagnostic"] = {key: readback[key] for key in (
+            "check", "content_types_metadata", "content_types_difference") if key in readback}
+        result["pack_command"] = diagnostics.get("commands", {}).get("pack", {})
+    return result
+
+
+def make_failure_transport(output: Path, result: dict, diagnostics: dict) -> dict:
+    """Retain one tiny receipt/XML ZIP within the existing failure allocation."""
+    members = {"failure.json": (json.dumps(result) + "\n").encode()}
+    descriptor = diagnostics.get("readback", {}).get("content_types_metadata")
+    if descriptor is not None:
+        path = output / "package-metadata/[Content_Types].xml"
+        signing._ordinary(path)
+        if (path.stat().st_size > 65536 or path.stat().st_size != descriptor["bytes"]
+                or signing._sha256(path) != descriptor["sha256"]):
+            raise ProductError("UNSIGNED_PRODUCT_PUBLIC_METADATA_CHANGED__UPLOAD_REFUSED")
+        members["[Content_Types].xml"] = path.read_bytes()
+    destination = output / "failure.zip"
+    with destination.open("xb") as stream, zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_STORED) as archive:
+        for name, raw in members.items():
+            archive.writestr(name, raw)
+    if destination.stat().st_size > LIMITS["failure_receipt_bytes"]:
+        raise ProductError("UNSIGNED_PRODUCT_PUBLIC_FAILURE_CAP_EXCEEDED__UPLOAD_REFUSED")
+    package_content_digest(destination)
+    with zipfile.ZipFile(destination) as archive:
+        if set(archive.namelist()) != set(members) or any(archive.read(name) != raw for name, raw in members.items()):
+            raise ProductError("UNSIGNED_PRODUCT_PUBLIC_FAILURE_READBACK_DIFFERS__UPLOAD_REFUSED")
+    return {"bytes": destination.stat().st_size, "sha256": signing._sha256(destination),
+            "members": sorted(members), "all_members_reopened": True}
 
 
 def packet() -> dict:
@@ -99,9 +139,10 @@ def verify_run_once(context: dict) -> None:
     try:
         runs = acquisition._json_response(acquisition.HttpTransport(),
             "https://api.github.com/repos/justintanghx/CostFlow/actions/runs?"
-            "branch=cloud%2Funsigned-product-activation-v1&per_page=2",
+            "branch=cloud%2Funsigned-product-activation-v5&per_page=2",
             {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json",
-             "X-GitHub-Api-Version": "2022-11-28"}, time.monotonic() + 30)
+             "X-GitHub-Api-Version": "2022-11-28"}, time.monotonic() + 30,
+            stage="unsigned-run-history", retries=[])
     except Exception:
         raise ProductError("UNSIGNED_PRODUCT_RUN_HISTORY_UNAVAILABLE") from None
     items = runs.get("workflow_runs")
@@ -130,7 +171,8 @@ def make_transport(destination: Path, payload: Path, source: Path,
     expected["source.zip"] = {"bytes": source.stat().st_size, "sha256": signing._sha256(source)}
     for name, raw in metadata.items():
         if name not in {"experiment.json", "policy.json", "evidence/identity.json",
-                        "evidence/unsigned-build.json", "evidence/self-test.txt"}:
+                        "evidence/unsigned-build.json", "evidence/self-test.txt",
+                        "package-metadata/[Content_Types].xml"}:
             raise ProductError("UNSIGNED_PRODUCT_TRANSPORT_METADATA_ALLOWLIST_DIFFERS")
         if len(raw) > signing.MAX_JSON:
             raise ProductError("UNSIGNED_PRODUCT_TRANSPORT_METADATA_CAP_EXCEEDED")
@@ -166,7 +208,7 @@ def make_transport(destination: Path, payload: Path, source: Path,
             "files": len(expected), "all_members_reopened": True}
 
 
-def package_product(value: dict, build: Path, output: Path) -> dict:
+def package_product(value: dict, build: Path, output: Path, diagnostics: dict | None = None) -> dict:
     """Reuse the actual cloud_dev builder and qualified locked-vpk readbacks."""
     verify_packet(value, os.environ)
     build = Path(build).resolve()
@@ -196,7 +238,8 @@ def package_product(value: dict, build: Path, output: Path) -> dict:
         raise ProductError("UNSIGNED_PRODUCT_PREINSTALLED__NET_8_REQUIRED__NO_RUNTIME_INSTALLATION")
     release = output / "packages"
     release.mkdir()
-    diagnostics = {}
+    if diagnostics is None:
+        diagnostics = {}
     mechanics.command([dotnet, str(tool), "pack", "--packId", "CostFlow",
         "--packVersion", VERSION, "--packDir", str(payload), "--mainExe", "CostFlow.exe",
         "--runtime", "win-x64", "--outputDir", str(release), "--packTitle", "CostFlow",
@@ -207,10 +250,12 @@ def package_product(value: dict, build: Path, output: Path) -> dict:
         raise ProductError("UNSIGNED_PRODUCT_EPHEMERAL_PACKAGE_CAP_EXCEEDED")
     if signing.inventory_rows(payload) != rows:
         raise ProductError("UNSIGNED_PRODUCT_PACK_MUTATED_UNSIGNED_INPUTS")
+    metadata_output = output / "package-metadata"
+    metadata_output.mkdir()
     readback = mechanics.validate_fixture_assets(payload, release / f"CostFlow-{VERSION}-full.nupkg",
         release / "CostFlow-win-Portable.zip", release / "CostFlow-win-Setup.exe", VERSION,
         lock["members"]["vendor/update.exe"]["sha256"], diagnostics,
-        package_id="CostFlow", main_exe="CostFlow.exe")
+        package_id="CostFlow", main_exe="CostFlow.exe", metadata_output=metadata_output)
     feed_path = release / "releases.win.json"
     signing._ordinary(feed_path)
     if feed_path.stat().st_size > signing.MAX_JSON:
@@ -240,6 +285,7 @@ def package_product(value: dict, build: Path, output: Path) -> dict:
                   "image_os": os.environ.get("ImageOS"), "image_version": os.environ.get("ImageVersion")},
         "payload": rows, "packages": packages, "readback": readback,
         "dotnet_host": host, "vpk_archive_sha256": signing._sha256(archive),
+        "readback_diagnostic": diagnostics["readback"],
         "feed_sha256": signing._sha256(feed_path),
         "limits": LIMITS, **FALSE_FLAGS}
     # This experiment lacks retained acceptance reports. It cannot be relabelled
@@ -247,7 +293,8 @@ def package_product(value: dict, build: Path, output: Path) -> dict:
     public = output / "public"
     public.mkdir()
     metadata = {"experiment.json": (json.dumps(result, indent=2) + "\n").encode(),
-                "policy.json": (json.dumps(policy, indent=2) + "\n").encode()}
+                "policy.json": (json.dumps(policy, indent=2) + "\n").encode(),
+                "package-metadata/[Content_Types].xml": (metadata_output / "[Content_Types].xml").read_bytes()}
     metadata.update({"evidence/" + name: (build / name).read_bytes()
                      for name in ("identity.json", "unsigned-build.json", "self-test.txt")})
     result["transport"] = make_transport(public / "unsigned-product.zip", payload, source, metadata, rows)
@@ -279,15 +326,16 @@ def main(argv=None) -> int:
     if args.build is None or args.output is None:
         parser.error("Build and fresh output required together")
     output = cloud_dev.fresh_output(str(args.output))
+    diagnostics = {}
     try:
-        result = package_product(value, args.build, output)
+        result = package_product(value, args.build, output, diagnostics)
     except Exception as error:
-        # Full exceptions can carry paths/tool text. Fixed categories only.
-        result = {"schema": "costflow.unsigned_product_result.v1", "passed": False,
-                  "failure_code": failure_code(error), **FALSE_FLAGS}
+        # Fixed categories plus bounded public metadata differences only.
+        result = failure_result(error, diagnostics)
         if not (output / "public").exists():
             (output / "public").mkdir()
         (output / "failure.json").write_text(json.dumps(result) + "\n")
+        make_failure_transport(output, result, diagnostics)
         print(json.dumps(result))
         return 1
     print(json.dumps({"schema": result["schema"], "passed": True, "transport": result["transport"], **FALSE_FLAGS}))
@@ -298,6 +346,5 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as error:
-        print(json.dumps({"schema": "costflow.unsigned_product_result.v1", "passed": False,
-                          "failure_code": failure_code(error), **FALSE_FLAGS}))
+        print(json.dumps(failure_result(error)))
         raise SystemExit(1) from None

@@ -1,0 +1,65 @@
+{
+  "schema": "costflow.empty_resource_repair.v1",
+  "failed_run": 37146446786,
+  "actual_failure_predicate": "integer stat size must be >0; zero-byte file rejected",
+  "exact_native_first_empty_path_known": false,
+  "locked_local_empty_resources": [
+    {
+      "package": "xlwings",
+      "version": "0.37.5",
+      "path": "xlwings/py.typed",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "package": "matplotlib",
+      "version": "3.11.2",
+      "path": "matplotlib/backends/_macosx.pyi",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "package": "matplotlib",
+      "version": "3.11.2",
+      "path": "matplotlib/backends/_backend_agg.pyi",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "package": "matplotlib",
+      "version": "3.11.2",
+      "path": "matplotlib/_image.pyi",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "package": "matplotlib",
+      "version": "3.11.2",
+      "path": "matplotlib/_qhull.pyi",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "package": "matplotlib",
+      "version": "3.11.2",
+      "path": "matplotlib/py.typed",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "package": "certifi",
+      "version": "2026.7.22",
+      "path": "certifi/py.typed",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "explicit_spec_collect_data_files": "xlwings",
+  "local_examples_are_actual_first_path_proof": false,
+  "resource_renamed_removed_or_filled": false,
+  "empty_native_binary_allowed": false,
+  "negative_or_noninteger_size_allowed": false,
+  "resource_and_upload_caps_changed": false,
+  "next_ci_authorized": false,
+  "signing_allowed": false
+}

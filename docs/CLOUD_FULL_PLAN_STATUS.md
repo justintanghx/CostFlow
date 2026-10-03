@@ -1347,3 +1347,21 @@ remain mandatory; nonmodal predicates only describe the bound target. Recovery
 retained qualified code bytes, ran focused offline contracts and preserved prior
 source/runtime, main, frozen docs/receipts and consumed host ledgers. CI remains
 disabled and activation ancestry is excluded. No native Windows rerun occurred.
+
+
+## Pack v5 and public Root v4 outcome integration — 2026-10-03
+
+The selected disabled Pack v5 source550d14fb passed run37156911118: real build,
+self-test, one pack and full/portable/Setup embedded readback. Its upload contains
+unsigned payload/source/provenance; generated package/installer bytes were not
+retained in the artifact. See the [immutable Pack outcome](unsigned-product-approval/run-37156911118.json)
+and [current pending acceptance](CLOUD_CHAIN_PENDING_20261003.md). Independent
+artifact bytes/CRC/all-member readback and later billing readback remain open.
+This success grants no installation, signing/intake, BUSINESS, consumer or release acceptance.
+
+The separate [Root v4 observation](signing-owner-approval/run-37156983831.public.json)
+shows the exact public CA confirmation with no consent. Native add did not return;
+owned-child termination proves only process stop. Store mutation/absence, baseline
+preservation, trust and cleanup remain unqualified. The safe public image and
+closed result are retained without raw native identifiers. No Root implementation,
+activation, trust change, key operation or native rerun is part of this integration.
