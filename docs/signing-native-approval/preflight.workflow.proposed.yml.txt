@@ -1,0 +1,119 @@
+name: Read-only native signing approval preflight (proposal)
+'on':
+  push:
+    branches: [cloud/signing-native-preflight-activation]
+permissions:
+  contents: read
+concurrency:
+  group: costflow-signing-public-preflight
+  cancel-in-progress: false
+jobs:
+  native_approval_preflight:
+    if: >-
+      github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
+      github.run_attempt == 1 &&
+      github.ref == 'refs/heads/cloud/signing-native-preflight-activation' &&
+      github.workflow_sha == github.sha && github.event.after == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: rehearsal-code
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      FROZEN_PROBE_SHA: ''
+      FROZEN_PROBE_TREE: ''
+      FROZEN_APPROVAL_SHA256: ''
+      FROZEN_SOURCE_HASHES: '{}'
+      ACTIVATION_SHA: ${{ github.sha }}
+    steps:
+      - name: Reject missing read-only preflight allocation approval
+        working-directory: ${{ github.workspace }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($pin in @($env:FROZEN_PROBE_SHA, $env:FROZEN_PROBE_TREE, $env:ACTIVATION_SHA)) {
+            if ($pin -cnotmatch '^[0-9a-f]{40}$') { throw 'PREFLIGHT_IMMUTABLE_PINS_REQUIRED' }
+          }
+          if ($env:FROZEN_APPROVAL_SHA256 -cnotmatch '^[0-9a-f]{64}$') { throw 'PREFLIGHT_APPROVAL_HASH_REQUIRED' }
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') {
+            throw 'PREFLIGHT_HOSTED_WINDOWS_REQUIRED'
+          }
+          if ($env:GITHUB_WORKFLOW_SHA -cne $env:ACTIVATION_SHA) { throw 'PREFLIGHT_WORKFLOW_SHA_DIFFERS' }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: authorization
+          persist-credentials: false
+          sparse-checkout: |
+            .gitattributes
+            scripts/cloud_signing_native_approval.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_PROBE_SHA }}
+          path: rehearsal-code
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13.7'
+      - name: Read public checkout metadata and validate approval only
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-StrictMode -Version Latest
+          $root = [IO.Path]::GetFullPath('.')
+          $head = (& git -C $root rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'PREFLIGHT_SOURCE_COMMIT_UNAVAILABLE' }
+          $tree = (& git -C $root rev-parse 'HEAD^{tree}').Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'PREFLIGHT_SOURCE_TREE_UNAVAILABLE' }
+          $dirty = & git -C $root status --porcelain --untracked-files=all
+          if ($LASTEXITCODE -ne 0) { throw 'PREFLIGHT_SOURCE_STATUS_UNAVAILABLE' }
+          if ($dirty) { throw 'PREFLIGHT_SOURCE_DIRTY' }
+          if ($head -cne $env:FROZEN_PROBE_SHA) { throw 'PREFLIGHT_SOURCE_COMMIT_DIFFERS' }
+          if ($tree -cne $env:FROZEN_PROBE_TREE) { throw 'PREFLIGHT_SOURCE_TREE_DIFFERS' }
+          foreach ($checkout in @('authorization', 'rehearsal-code')) {
+            $directory = Join-Path '${{ github.workspace }}' $checkout
+            $autocrlf = & git -C $directory config --get core.autocrlf
+            $eol = & git -C $directory config --get core.eol
+            $metadata = @{
+              checkout = $checkout
+              autocrlf = if ($autocrlf -cin @('true', 'false', 'input')) { $autocrlf } else { 'unset-or-other' }
+              eol = if ($eol -cin @('lf', 'crlf', 'native')) { $eol } else { 'unset-or-other' }
+            }
+            Write-Host ($metadata | ConvertTo-Json -Compress)
+          }
+          try {
+            $event = [IO.File]::ReadAllText($env:GITHUB_EVENT_PATH) | ConvertFrom-Json -AsHashtable
+            $push = @{ created = $event.created; deleted = $event.deleted; forced = $event.forced
+                       before = $event.before; after = $event.after }
+          } catch { throw 'PREFLIGHT_PUSH_EVENT_UNAVAILABLE' }
+          $context = @{
+            repository = $env:GITHUB_REPOSITORY; event = $env:GITHUB_EVENT_NAME
+            actor = $env:GITHUB_ACTOR; triggering_actor = $env:GITHUB_TRIGGERING_ACTOR
+            attempt = [int]$env:GITHUB_RUN_ATTEMPT; job = $env:GITHUB_JOB; ref = $env:GITHUB_REF
+            workflow_sha = $env:GITHUB_WORKFLOW_SHA; activation_sha = $env:ACTIVATION_SHA; push = $push
+            hosted = $env:RUNNER_ENVIRONMENT; os = $env:RUNNER_OS
+            implementation = @{ commit = $head; tree = $tree }
+          }
+          $path = Join-Path $env:RUNNER_TEMP 'costflow-native-public-preflight-context.json'
+          try {
+            $stream = [IO.File]::Open($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+            try {
+              $bytes = [Text.Encoding]::UTF8.GetBytes(($context | ConvertTo-Json -Depth 20 -Compress))
+              $stream.Write($bytes, 0, $bytes.Length)
+            } finally { $stream.Dispose() }
+          } catch { throw 'PREFLIGHT_PUBLIC_CONTEXT_WRITE_FAILED' }
+          & python -I -X utf8 ./scripts/release_signing_preflight.py native-preflight `
+            --approval '${{ github.workspace }}/authorization/scripts/cloud_signing_native_approval.json' `
+            --approval-sha256 $env:FROZEN_APPROVAL_SHA256 --context $path --artifact-root $root `
+            --diagnostic-source-sha256 $env:FROZEN_SOURCE_HASHES
+          exit $LASTEXITCODE
+      - name: Preserve preflight-only qualification boundary
+        if: always()
+        run: |
+          Write-Host 'Read-only preflight only; no native rehearsal or key/certificate object creation step exists.'
+          Write-Host 'Native cleanup, real custody, signing, trust and release remain unqualified.'

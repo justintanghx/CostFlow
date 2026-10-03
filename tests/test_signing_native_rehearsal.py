@@ -178,6 +178,333 @@ def test_duplicate_and_malformed_approval_fail_closed(bound_approval, capsys):
         assert json.loads(capsys.readouterr().out)["native_verification_performed"] is False
 
 
+def native_cli_inputs(bound_approval):
+    approval, context, root = bound_approval
+    path = root / "authorization/scripts/cloud_signing_native_approval.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(approval), encoding="utf-8")
+    context_path = root / "context.json"
+    context_path.write_text(json.dumps(context), encoding="utf-8")
+    return path, context_path, ["native-rehearsal", "--approval", str(path), "--approval-sha256",
+        signing._sha256(path), "--context", str(context_path), "--artifact-root", str(root)]
+
+
+@pytest.mark.parametrize(("field", "value", "code"), [
+    ("implementation", None, "NATIVE_IMPLEMENTATION_FIELDS"),
+    ("implementation", ["commit", "tree"], "NATIVE_IMPLEMENTATION_FIELDS"),
+    ("files", None, "NATIVE_SOURCE_FIELDS"),
+    ("files", sorted(signing.NATIVE_REHEARSAL_FILES), "NATIVE_SOURCE_FIELDS"),
+    ("zero_spend", None, "NATIVE_ZERO_SPEND_FIELDS"),
+    ("zero_spend", ["approved", "evidence_sha256"], "NATIVE_ZERO_SPEND_FIELDS"),
+    ("activation", None, "NATIVE_ACTIVATION_FIELDS"),
+    ("objects", None, "NATIVE_OBJECTS"), ("phases", None, "NATIVE_PHASES"),
+    ("enabled", 1, "NATIVE_APPROVAL_ENABLED"), ("max_minutes", 15.0, "NATIVE_APPROVAL_MAX_MINUTES"),
+])
+def test_nested_shapes_and_scalar_types_have_fixed_predicate_codes(bound_approval, field, value, code):
+    approval, context, root = bound_approval
+    approval[field] = value
+    with pytest.raises(signing.PreparationError) as rejected:
+        signing.verify_native_rehearsal(approval, context, root)
+    assert rejected.value.code == code
+
+
+@pytest.mark.parametrize(("field", "value", "code"), [
+    ("push", None, "NATIVE_PUSH_FIELDS"), ("push", [], "NATIVE_PUSH_FIELDS"),
+    ("implementation", ["commit", "tree"], "NATIVE_IMPLEMENTATION_BINDING"),
+    ("attempt", 1.0, "NATIVE_CONTEXT_ATTEMPT"), ("actor", "PRIVATE_SENTINEL", "NATIVE_CONTEXT_ACTOR"),
+])
+def test_context_rejections_are_identifiable_without_exposing_values(bound_approval, capsys, field, value, code):
+    bound_approval[1][field] = value
+    _, _, args = native_cli_inputs(bound_approval)
+    assert signing.main(args) == 2
+    output = capsys.readouterr().out
+    result = json.loads(output)
+    assert result["reason_code"] == code and result["validation_stage"] == "approval_and_context"
+    assert "PRIVATE_SENTINEL" not in output
+    assert all(result[name] is False for name in signing._disabled())
+
+
+@pytest.mark.parametrize(("raw", "code"), [
+    (b'{"enabled":true,"enabled":false}', "JSON_DUPLICATE_FIELD"),
+    (b'{"x":NaN}', "JSON_NONFINITE_NUMBER"), (b'{"x":Infinity}', "JSON_NONFINITE_NUMBER"),
+    (b'{"x":-Infinity}', "JSON_NONFINITE_NUMBER"), (b'{broken PRIVATE_SENTINEL', "JSON_SYNTAX"),
+    (b'{"x":"\xff"}', "JSON_ENCODING"), (b'[]', "JSON_OBJECT_REQUIRED"),
+])
+def test_json_failures_are_sanitized_with_exact_reason(bound_approval, capsys, raw, code):
+    path, _, args = native_cli_inputs(bound_approval)
+    path.write_bytes(raw)
+    args[4] = signing._sha256(path)
+    assert signing.main(args) == 2
+    output = capsys.readouterr().out
+    assert "PRIVATE_SENTINEL" not in output and "Traceback" not in output
+    result = json.loads(output)
+    assert result["reason_code"] == code and result["validation_stage"] == "approval_file"
+    assert result["native_rehearsal_approval_consistent"] is False
+    assert result["native_preflight_approval_consistent"] is False
+
+
+def test_extreme_json_depth_and_missing_arguments_fail_closed(bound_approval, capsys):
+    path, _, args = native_cli_inputs(bound_approval)
+    path.write_bytes(b'[' * 10000 + b'0' + b']' * 10000)
+    args[4] = signing._sha256(path)
+    assert signing.main(args) == 2
+    assert json.loads(capsys.readouterr().out)["reason_code"] == "JSON_DEPTH_LIMIT"
+    assert signing.main(["native-preflight", "--artifact-root", str(bound_approval[2])]) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["reason_code"] == "NATIVE_ARGUMENTS"
+    assert all(row["expected_sha256"] is None for row in result["public_files"])
+
+
+def test_crlf_approval_and_source_diagnostics_never_normalize_or_authorize(bound_approval, capsys):
+    path, _, args = native_cli_inputs(bound_approval)
+    hashes = bound_approval[0]["files"]
+    args += ["--diagnostic-source-sha256", json.dumps(hashes)]
+    raw = path.read_bytes() + b'\n'
+    path.write_bytes(raw)
+    args[4] = signing._sha256(path)
+    path.write_bytes(raw.replace(b'\n', b'\r\n'))
+    assert signing.main(args) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["reason_code"] == "JSON_SHA256_MISMATCH"
+    assert len(result["public_files"]) == 5
+    approval_row = result["public_files"][0]
+    assert approval_row["line_endings"] == "CRLF" and approval_row["sha256_matches"] is False
+    assert approval_row["expected_sha256"] == args[4]
+    assert approval_row["actual_sha256"] == signing._sha256(path)
+    assert all(row["expected_source"] == "workflow argument; authentication external"
+               and row["sha256_matches"] is True for row in result["public_files"][1:])
+    assert result["diagnostic_expectations_authenticated"] is False
+    assert all(result[name] is False for name in signing._disabled())
+    assert signing.main(args[:-2]) == 2
+    rows = json.loads(capsys.readouterr().out)["public_files"][1:]
+    assert all(row["expected_sha256"] is None for row in rows)
+
+
+@pytest.mark.parametrize(("raw", "ending"), [(b'public\nsource\n', "LF"),
+    (b'public\r\nsource\r\n', "CRLF"), (b'public\rsource\r', "CR"),
+    (b'public\r\nsource\n', "mixed"), (b'public source', "none")])
+def test_read_only_public_line_ending_categories(bound_approval, capsys, raw, ending):
+    path, _, args = native_cli_inputs(bound_approval)
+    approval_bytes = path.read_bytes()
+    name = sorted(signing.NATIVE_REHEARSAL_FILES)[0]
+    (bound_approval[2] / name).write_bytes(raw)
+    assert signing.main(args) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["reason_code"] == "NATIVE_SOURCE_SHA256"
+    row = next(row for row in result["public_files"] if row["file"] == name)
+    assert row["line_endings"] == ending and row["sha256_matches"] is False
+    assert row["expected_source"] == "hash-checked approval"
+    assert path.read_bytes() == approval_bytes and (bound_approval[2] / name).read_bytes() == raw
+
+
+@pytest.mark.parametrize("case", ["missing", "directory", "symlink", "hardlink", "oversized"])
+def test_source_metadata_failures_have_public_codes(bound_approval, capsys, case):
+    _, _, args = native_cli_inputs(bound_approval)
+    path = bound_approval[2] / sorted(signing.NATIVE_REHEARSAL_FILES)[0]
+    original = path.read_bytes()
+    path.unlink()
+    if case == "directory":
+        path.mkdir()
+    elif case == "symlink":
+        path.symlink_to(bound_approval[2] / "PRIVATE_SENTINEL")
+    elif case == "hardlink":
+        other = bound_approval[2] / "public-fixture.txt"
+        other.write_bytes(original)
+        os.link(other, path)
+    elif case == "oversized":
+        with path.open("wb") as stream:
+            stream.truncate(signing.MAX_JSON + 1)
+    assert signing.main(args) == 2
+    output = capsys.readouterr().out
+    assert "PRIVATE_SENTINEL" not in output
+    expected = {"missing": "FILE_MISSING", "directory": "FILE_NOT_REGULAR", "symlink": "FILE_LINK_REFUSED",
+                "hardlink": "FILE_HARDLINK_REFUSED", "oversized": "NATIVE_SOURCE_SIZE_LIMIT"}[case]
+    result = json.loads(output)
+    assert result["reason_code"] == expected
+    row = next(row for row in result["public_files"] if row["file"] == path.relative_to(bound_approval[2]).as_posix())
+    assert row["actual_sha256"] is None and row["line_endings"] is None
+
+
+def test_diagnostics_never_read_extra_paths_or_echo_invalid_hash_values(bound_approval, capsys, monkeypatch):
+    bound_approval[0]["files"]["../PRIVATE_SENTINEL"] = "a" * 64
+    _, _, args = native_cli_inputs(bound_approval)
+    original_open = Path.open
+
+    def guarded_open(path, *values, **options):
+        assert "PRIVATE_SENTINEL" not in path.as_posix()
+        return original_open(path, *values, **options)
+
+    monkeypatch.setattr(Path, "open", guarded_open)
+    assert signing.main(args) == 2
+    output = capsys.readouterr().out
+    assert json.loads(output)["reason_code"] == "NATIVE_SOURCE_FIELDS" and "PRIVATE_SENTINEL" not in output
+    args += ["--diagnostic-source-sha256", '{"PRIVATE_SENTINEL":"secret"}']
+    assert signing.main(args) == 2
+    output = capsys.readouterr().out
+    assert json.loads(output)["reason_code"] == "NATIVE_DIAGNOSTIC_HASHES"
+    assert "PRIVATE_SENTINEL" not in output and "secret" not in output
+
+
+@pytest.mark.parametrize("case", ["private", "symlink", "oversized"])
+def test_context_is_refused_before_hash_or_read(bound_approval, capsys, monkeypatch, case):
+    _, path, args = native_cli_inputs(bound_approval)
+    if case == "private":
+        private = path.with_suffix(".pfx")
+        path.rename(private)
+        path = private
+        args[6] = str(path)
+    elif case == "symlink":
+        path.unlink()
+        path.symlink_to(bound_approval[2] / "PRIVATE_SENTINEL")
+    else:
+        with path.open("wb") as stream:
+            stream.truncate(signing.MAX_JSON + 1)
+    original_open = Path.open
+
+    def no_context_open(candidate, *values, **options):
+        assert candidate != path
+        return original_open(candidate, *values, **options)
+
+    monkeypatch.setattr(Path, "open", no_context_open)
+    assert signing.main(args) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["reason_code"] == {"private": "PRIVATE_MATERIAL_REFUSED", "symlink": "FILE_LINK_REFUSED",
+                                     "oversized": "JSON_SIZE_LIMIT"}[case]
+    assert result["validation_stage"] == "context_file"
+
+
+def test_preflight_only_success_is_separate_and_cannot_qualify_native_calls(bound_approval, capsys, monkeypatch):
+    approval, context, _ = bound_approval
+    approval.update(schema="costflow.native_signing_preflight_approval.v1", job="native_approval_preflight",
+                    max_minutes=5, activation=copy.deepcopy(signing.NATIVE_PREFLIGHT_ACTIVATION),
+                    phases=dict.fromkeys(("control_flow", "process_local", "persisted"), False))
+    context.update(job="native_approval_preflight", ref=signing.NATIVE_PREFLIGHT_ACTIVATION["ref"])
+    _, _, args = native_cli_inputs(bound_approval)
+    args[0] = "native-preflight"
+    original_import = __import__
+
+    def no_native_import(name, *values, **options):
+        assert name not in {"ssl", "ctypes", "cryptography", "cloud_windows_signature"}
+        return original_import(name, *values, **options)
+
+    monkeypatch.setattr("builtins.__import__", no_native_import)
+    assert signing.main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["reason_code"] == "OK" and result["native_preflight_approval_consistent"] is True
+    assert result["native_rehearsal_approval_consistent"] is False
+    assert all(result[name] is False for name in signing._disabled())
+    args[0] = "native-rehearsal"
+    assert signing.main(args) == 2
+    assert json.loads(capsys.readouterr().out)["reason_code"] == "NATIVE_APPROVAL_SCHEMA"
+
+
+def test_native_approval_cannot_be_reused_for_preflight_route(bound_approval, capsys):
+    _, _, args = native_cli_inputs(bound_approval)
+    args[0] = "native-preflight"
+    assert signing.main(args) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["reason_code"] == "NATIVE_APPROVAL_SCHEMA"
+    assert all(result[name] is False for name in signing._disabled())
+
+
+@pytest.mark.parametrize("phases", [{"control_flow": True, "process_local": False, "persisted": False},
+                                   {"control_flow": False, "process_local": True, "persisted": False},
+                                   {"control_flow": False, "process_local": False, "persisted": True}])
+def test_preflight_scope_refuses_any_mock_or_native_phase(bound_approval, phases):
+    approval, context, root = bound_approval
+    approval.update(schema="costflow.native_signing_preflight_approval.v1", job="native_approval_preflight",
+                    max_minutes=5, activation=copy.deepcopy(signing.NATIVE_PREFLIGHT_ACTIVATION), phases=phases)
+    context.update(job="native_approval_preflight", ref=signing.NATIVE_PREFLIGHT_ACTIVATION["ref"])
+    with pytest.raises(signing.PreparationError) as rejected:
+        signing.verify_native_rehearsal(approval, context, root, preflight_only=True)
+    assert rejected.value.code == "NATIVE_PHASES"
+
+
+def test_preflight_proposal_contains_only_a_pure_read_only_job():
+    path = ROOT / "docs/signing-native-approval/preflight.workflow.proposed.yml.txt"
+    source = path.read_text()
+    workflow = yaml.safe_load(source)
+    assert workflow["on"] == {"push": {"branches": ["cloud/signing-native-preflight-activation"]}}
+    assert set(workflow["jobs"]) == {"native_approval_preflight"}
+    job = workflow["jobs"]["native_approval_preflight"]
+    assert job["runs-on"] == "windows-2025" and job["timeout-minutes"] == 5
+    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["concurrency"]["cancel-in-progress"] is False
+    assert "secrets." not in source and "environment:" not in source and "workflow_dispatch" not in source
+    assert "upload-artifact" not in source and "download-artifact" not in source and "cache:" not in source
+    for guard in ("github.event.created == true", "github.event.deleted == false", "github.event.forced == false",
+                  "github.actor == 'justintanghx'", "github.triggering_actor == 'justintanghx'",
+                  "github.run_attempt == 1", "github.workflow_sha == github.sha", "github.event.after == github.sha",
+                  "github.event.before == '" + "0" * 40 + "'", signing.NATIVE_PREFLIGHT_ACTIVATION["ref"]):
+        assert guard in job["if"]
+    runs = "\n".join(step.get("run", "") for step in job["steps"])
+    assert "python -I -X utf8 ./scripts/release_signing_preflight.py native-preflight" in runs
+    assert "GITHUB_JOB" in runs and "GITHUB_REF" in runs and "--diagnostic-source-sha256" in runs
+    for forbidden in ("Add-Type", "Invoke-SigningNativeRehearsal.ps1", "Invoke-PreparedSigning.ps1",
+                      "prepared_signing_ownership.ps1", "CngKey", "X509", "Cert:", "Import-Module",
+                      "Invoke-Expression", "signtool", "-ValidateOnly", "-Confirmation"):
+        assert forbidden not in runs
+    for step in job["steps"]:
+        if "uses" in step:
+            assert re.fullmatch(r"actions/(checkout|setup-python)@[0-9a-f]{40}", step["uses"])
+        if step.get("uses", "").startswith("actions/checkout"):
+            assert step["with"]["persist-credentials"] is False
+    sparse = job["steps"][1]["with"]["sparse-checkout"].splitlines()
+    assert ".gitattributes" in sparse and "scripts/cloud_signing_native_approval.json" in sparse
+
+
+def test_workflow_public_powershell_blocks_parse_without_execution(tmp_path):
+    pwsh = os.environ.get("COSTFLOW_TEST_PWSH") or shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("PowerShell required for parser-only checks")
+    workflow = yaml.safe_load((ROOT / "docs/signing-native-approval/preflight.workflow.proposed.yml.txt").read_text())
+    blocks = []
+    for index, step in enumerate(workflow["jobs"]["native_approval_preflight"]["steps"]):
+        if "run" in step:
+            path = tmp_path / f"public-block-{index}.ps1"
+            path.write_text(re.sub(r"\$\{\{.*?\}\}", "PUBLIC_LITERAL", step["run"]))
+            blocks.append(path)
+    parser = tmp_path / "parse-only.ps1"
+    parser.write_text("""param([Parameter(ValueFromRemainingArguments=$true)][string[]]$Paths)
+$ErrorActionPreference='Stop'
+foreach($path in $Paths) {
+  $tokens=$null; $errors=$null
+  $null=[Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
+  if($errors.Count) { throw 'PUBLIC_WORKFLOW_AST_REJECTED' }
+}
+Write-Output 'parsed only; no workflow block executed'
+""")
+    env = os.environ.copy()
+    for name in ("COSTFLOW_SIGNING_LEAF_PFX_B64", "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD"):
+        env.pop(name, None)
+    for name, child in (("XDG_CACHE_HOME", "cache"), ("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data")):
+        env[name] = str(tmp_path / child)
+    result = subprocess.run([pwsh, "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(parser),
+                             *map(str, blocks)], capture_output=True, text=True, timeout=30, env=env, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "parsed only; no workflow block executed" in result.stdout
+
+
+def test_checksum_bound_files_keep_raw_bytes_under_both_git_checkout_modes(tmp_path):
+    index = tmp_path / "index"
+    index.mkdir()
+    names = [".gitattributes", "scripts/cloud_signing_native_approval.json", *sorted(signing.NATIVE_REHEARSAL_FILES)]
+    for name in names:
+        path = index / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((ROOT / name).read_bytes())
+    subprocess.run(["git", "init", "--quiet", str(index)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(index), "-c", "core.autocrlf=false", "add", "--", *names], check=True)
+    for mode in ("false", "true"):
+        checkout = tmp_path / mode
+        checkout.mkdir()
+        subprocess.run(["git", "-C", str(index), "-c", "core.autocrlf=" + mode, "checkout-index", "--all",
+                        "--prefix=" + str(checkout) + "/"], check=True)
+        for name in names[1:]:
+            assert (checkout / name).read_bytes() == (ROOT / name).read_bytes()
+            assert b'\r\n' not in (checkout / name).read_bytes()
+
+
 def test_workflow_is_one_disabled_initial_push_standard_hosted_job():
     path = ROOT / ".github/workflows/cloud-signing-native-rehearsal.yml"
     source = path.read_text()

@@ -773,6 +773,45 @@ Python 标准输出被 `$validation` 捕获，日志没有留下底层拒绝条�
 私钥托管和签名/晋级仍未取得。下一步须先由父任务处理此失败并明确授权精确
 修复或追加运行；不得由这份回读自动推导 retry 权限。
 
+**仅预检修复与下一提案（未激活）：**父任务随后授权离线修复及准备一个至多
+5 分钟的 Windows 预检候选。为五项校验绑定的公开文件增加精确 `text eol=lf`
+属性，不归一化校验输入、不接受其他哈希；两个本地 Git checkout 模式
+`core.autocrlf=false/true` 均保持五项原始字节一致。这修复已复现的换行缺陷，
+仍不认定失败 run 的实际根因。
+
+原生批准/context/activation/push/implementation/phase/source/zero-spend 字段
+逐项或按明确结构检查；错误包含固定 `reason_code` 和 `validation_stage`，
+例如 `JSON_SHA256_MISMATCH`、`NATIVE_CONTEXT_ACTOR`、`NATIVE_SOURCE_SHA256`。
+JSON 重复字段、非有限数、非法编码/语法、极深嵌套，以及类型、链接、硬链接、
+缺失、非普通和超限文件均拒绝。上下文先检查普通文件/私密后缀/大小再自哈希。
+仅输出固定五个公开文件名、期望/实际 SHA-256、大小及 LF/CRLF/CR/mixed/none
+类别，不输出文件内容、上下文值、路径或异常 payload。失败审批的 file-map
+不能提供“已批准”期望值；可用冻结工作流中四项诊断哈希，明确标为外部认证，
+这些参数从不影响是否通过校验。原生 PowerShell 包装器验证回复并保留公开
+诊断和拒绝码，不再捕获原因后只抛通用错误。
+
+[预检工作流提案](signing-native-approval/preflight.workflow.proposed.yml.txt)
+只运行 `python -I -X utf8 ... native-preflight`，使用独立
+`costflow.native_signing_preflight_approval.v1`、`native_approval_preflight` job
+及 `refs/heads/cloud/signing-native-preflight-activation`，记录真实 job/ref。
+该 schema 要求 5 分钟且 control-flow/process-local/persisted 三项均为 false；
+对象名称只作为待检查文档数据，不授予任何对象操作。两种批准 schema 互换
+均拒绝。工作流没有 helper/probe/模拟脚本调用、`Add-Type` 或 key/certificate
+步骤；即使所有校验通过，native/signing/promotion 标志仍 false。
+仍使用固定 checkout/setup-python、标准 Windows2025、contents:read、初次
+非 force owner push/attempt 1、精确 source/tree/hash；无 secrets、上传、cache、
+environment 功能或设置修改。只新增一个公开临时 context JSON，无原生回执。
+实际源码工作流仍 literal-false、审批 disabled/blank；提案只是普通文档文件。
+
+定向 **191 passed**；完整相关回归 **573 passed、4 Windows-only skipped、1
+同一已知基线断言 deselected**，JUnit `/tmp/costflow-native-preflight-final.xml`。
+独立五套定向回归 **397 passed**；Ruff、actionlint、PowerShell parser/C#
+compiler-only、生成文档一致性、Git 原始字节及锁文件检查通过。生产 helper、
+33-case 文件及原生 C# 内容未变，未调用原生方法或触发 CI。源码、提案和候选
+冻结 pins 由后续表格记录；普通分支发布不授予激活。实际 Windows 预检必须
+父任务批准精确候选后、重新核对新 ref 不存在及 $0 额度/停付条件，再仅执行
+一次；本轮不激活、不重试或改动两个既有 activation refs。
+
 Native probe preparation started from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
 tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
 ownership C# is extracted by `Invoke-SigningNativeRehearsal.ps1`; the existing

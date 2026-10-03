@@ -15,30 +15,32 @@ $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Invoke-PreparedSigning.ps1'))
 $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$errors)
-if ($errors.Count) { throw 'Production helper parse rejected' }
+if ($errors.Count) { throw 'NATIVE_HELPER_PARSE_REJECTED' }
 $writer = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Write-NewJson' }, $true)
-if (-not $writer) { throw 'Production public JSON writer missing' }
+if (-not $writer) { throw 'NATIVE_HELPER_JSON_WRITER_MISSING' }
 . ([scriptblock]::Create($writer.Extent.Text))
 if (-not $IsWindows -or $PSVersionTable.PSVersion.Major -lt 7 -or
     $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
-    $env:RUNNER_OS -cne 'Windows') { throw 'Approved standard hosted Windows required' }
+    $env:RUNNER_OS -cne 'Windows') { throw 'NATIVE_HOSTED_WINDOWS_REQUIRED' }
 foreach ($pin in @($env:FROZEN_PROBE_SHA, $env:FROZEN_PROBE_TREE, $env:ACTIVATION_SHA)) {
-    if ($pin -cnotmatch '^[0-9a-f]{40}$') { throw 'Immutable rehearsal pins required' }
+    if ($pin -cnotmatch '^[0-9a-f]{40}$') { throw 'NATIVE_ENV_IMMUTABLE_PINS_REQUIRED' }
 }
 if ($env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_SHA -cne $env:ACTIVATION_SHA -or
-    $env:GITHUB_WORKFLOW_SHA -cne $env:ACTIVATION_SHA) { throw 'Initial activation push required' }
+    $env:GITHUB_WORKFLOW_SHA -cne $env:ACTIVATION_SHA) { throw 'NATIVE_ENV_INITIAL_PUSH_REQUIRED' }
 try {
     $event = [IO.File]::ReadAllText($env:GITHUB_EVENT_PATH) | ConvertFrom-Json -AsHashtable
     $push = @{ created = $event.created; deleted = $event.deleted; forced = $event.forced
                before = $event.before; after = $event.after }
-} catch { throw 'Push event context unavailable' }
+} catch { throw 'NATIVE_PUSH_EVENT_UNAVAILABLE' }
 $head = (& git -C $root rev-parse HEAD).Trim()
-if ($LASTEXITCODE -ne 0) { throw 'Source identity unavailable' }
+if ($LASTEXITCODE -ne 0) { throw 'NATIVE_SOURCE_COMMIT_UNAVAILABLE' }
 $tree = (& git -C $root rev-parse 'HEAD^{tree}').Trim()
-if ($LASTEXITCODE -ne 0) { throw 'Source tree unavailable' }
+if ($LASTEXITCODE -ne 0) { throw 'NATIVE_SOURCE_TREE_UNAVAILABLE' }
 $dirty = & git -C $root status --porcelain --untracked-files=all
-if ($LASTEXITCODE -ne 0 -or $dirty -or $head -cne $env:FROZEN_PROBE_SHA -or
-    $tree -cne $env:FROZEN_PROBE_TREE) { throw 'Clean frozen implementation required' }
+if ($LASTEXITCODE -ne 0) { throw 'NATIVE_SOURCE_STATUS_UNAVAILABLE' }
+if ($dirty) { throw 'NATIVE_SOURCE_DIRTY' }
+if ($head -cne $env:FROZEN_PROBE_SHA) { throw 'NATIVE_SOURCE_COMMIT_DIFFERS' }
+if ($tree -cne $env:FROZEN_PROBE_TREE) { throw 'NATIVE_SOURCE_TREE_DIFFERS' }
 $context = @{
     repository = $env:GITHUB_REPOSITORY; event = $env:GITHUB_EVENT_NAME
     actor = $env:GITHUB_ACTOR; triggering_actor = $env:GITHUB_TRIGGERING_ACTOR
@@ -49,12 +51,24 @@ $context = @{
 }
 $contextName = if ($ValidateOnly) { 'costflow-native-validate-context.json' } else { 'costflow-native-execute-context.json' }
 $contextPath = Join-Path $env:RUNNER_TEMP $contextName
-Write-NewJson $contextPath $context
+try { Write-NewJson $contextPath $context } catch { throw 'NATIVE_PUBLIC_CONTEXT_WRITE_FAILED' }
 $validation = & python (Join-Path $PSScriptRoot 'release_signing_preflight.py') native-rehearsal `
     --approval $Approval --approval-sha256 $ApprovalSha256 --context $contextPath --artifact-root $root
-if ($LASTEXITCODE -ne 0) { throw 'Exact owner approval validation rejected' }
-$validated = $validation | ConvertFrom-Json
-if ($validated.native_rehearsal_approval_consistent -ne $true) { throw 'Exact approval unavailable' }
+$validationExit = $LASTEXITCODE
+try {
+    $validated = $validation | ConvertFrom-Json
+    if ($validated.reason_code -isnot [string] -or
+        $validated.reason_code -cnotmatch '^[A-Z][A-Z0-9_]+$' -or
+        $validated.validation_stage -cnotin @('arguments', 'approval_file', 'context_file', 'approval_and_context', 'complete')) {
+        throw 'Invalid public reply'
+    }
+} catch { throw 'NATIVE_VALIDATOR_REPLY_INVALID' }
+# The frozen pure checker emits allowlisted public hashes and fixed codes only.
+Write-Host ($validation -join [Environment]::NewLine)
+if ($validationExit -ne 0) {
+    throw ('NATIVE_APPROVAL_REJECTED:' + $validated.validation_stage + ':' + $validated.reason_code)
+}
+if ($validated.native_rehearsal_approval_consistent -ne $true) { throw 'NATIVE_APPROVAL_INCONSISTENT' }
 if ($ValidateOnly) { Write-Host 'Approval consistent; no native verification performed'; exit 0 }
 if ($Confirmation -cne 'REHEARSE ONLY TWO SYNTHETIC CURRENTUSER TEST IDENTITIES') {
     throw 'Exact synthetic-only confirmation required'

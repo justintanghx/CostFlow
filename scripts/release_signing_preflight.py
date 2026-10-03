@@ -12,7 +12,6 @@ import base64
 import hashlib
 import json
 import re
-import ssl
 import stat
 import zipfile
 from datetime import datetime
@@ -35,10 +34,14 @@ PRIVATE_SUFFIXES = {".pfx", ".p12", ".key", ".pem"}
 class PreparationError(ValueError):
     """Fixed messages only; input paths and payloads never enter diagnostics."""
 
+    def __init__(self, message: str, code: str = "PREPARATION_REJECTED") -> None:
+        super().__init__(message)
+        self.code = code
 
-def _require(condition: bool, message: str) -> None:
+
+def _require(condition: bool, message: str, code: str = "PREPARATION_REJECTED") -> None:
     if not condition:
-        raise PreparationError(message)
+        raise PreparationError(message, code)
 
 
 def _hex(value: object, size: int = 64) -> bool:
@@ -55,10 +58,13 @@ def _sha256(path: Path) -> str:
 
 def _ordinary(path: Path, *, public_ca_bundle: bool = False) -> None:
     _require(not any(item.is_symlink() or item.is_junction() for item in (path, *path.parents)),
-             "Link input refused")
-    _require(stat.S_ISREG(path.stat().st_mode) and path.stat().st_nlink == 1,
-             "Ordinary input file required")
+             "Link input refused", "FILE_LINK_REFUSED")
+    metadata = path.stat()
+    _require(stat.S_ISREG(metadata.st_mode), "Ordinary input file required", "FILE_NOT_REGULAR")
+    _require(metadata.st_nlink == 1, "Ordinary input file required", "FILE_HARDLINK_REFUSED")
     if public_ca_bundle:
+        import ssl
+
         _require(path.name == "cacert.pem" and 0 < path.stat().st_size <= MAX_JSON,
                  "Bounded public CA bundle required")
         raw = path.read_text(encoding="ascii")
@@ -75,13 +81,14 @@ def _ordinary(path: Path, *, public_ca_bundle: bool = False) -> None:
         except ssl.SSLError:
             raise PreparationError("Public certificate bundle decode failed") from None
     else:
-        _require(path.suffix.lower() not in PRIVATE_SUFFIXES, "Private material input refused")
+        _require(path.suffix.lower() not in PRIVATE_SUFFIXES, "Private material input refused",
+                 "PRIVATE_MATERIAL_REFUSED")
 
 
 def _unique_object(pairs: list) -> dict:
     result = {}
     for key, value in pairs:
-        _require(key not in result, "Duplicate manifest field")
+        _require(key not in result, "Duplicate manifest field", "JSON_DUPLICATE_FIELD")
         result[key] = value
     return result
 
@@ -92,14 +99,21 @@ def _same(actual: object, expected: object) -> bool:
 
 
 def _json(path: Path, expected_sha256: str) -> dict:
-    _require(_hex(expected_sha256), "Full owner-selected manifest SHA-256 required")
+    _require(_hex(expected_sha256), "Full owner-selected manifest SHA-256 required", "JSON_HASH_FORMAT")
     _ordinary(path)
-    _require(0 < path.stat().st_size <= MAX_JSON, "Manifest size limit exceeded")
-    raw = path.read_bytes()
-    _require(hashlib.sha256(raw).hexdigest() == expected_sha256, "Manifest SHA-256 mismatch")
-    value = json.loads(raw, object_pairs_hook=_unique_object)
-    _require(isinstance(value, dict), "Manifest object required")
+    _require(0 < path.stat().st_size <= MAX_JSON, "Manifest size limit exceeded", "JSON_SIZE_LIMIT")
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_JSON + 1)
+    _require(0 < len(raw) <= MAX_JSON, "Manifest size limit exceeded", "JSON_SIZE_LIMIT")
+    _require(hashlib.sha256(raw).hexdigest() == expected_sha256, "Manifest SHA-256 mismatch",
+             "JSON_SHA256_MISMATCH")
+    value = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_nonfinite_json)
+    _require(isinstance(value, dict), "Manifest object required", "JSON_OBJECT_REQUIRED")
     return value
+
+
+def _nonfinite_json(_: str) -> None:
+    raise PreparationError("Non-finite JSON number refused", "JSON_NONFINITE_NUMBER")
 
 
 def check_policy(policy: dict) -> None:
@@ -567,59 +581,152 @@ NATIVE_REHEARSAL_ACTIVATION = {
     "new_branch_only": True, "max_runs": 1, "max_attempts": 1,
     "allow_ref_recreation": False, "main_change": False,
 }
+NATIVE_PREFLIGHT_ACTIVATION = {
+    **NATIVE_REHEARSAL_ACTIVATION,
+    "ref": "refs/heads/cloud/signing-native-preflight-activation",
+}
 
 
-def verify_native_rehearsal(approval: dict, context: dict, root: Path) -> dict:
+def verify_native_rehearsal(approval: dict, context: dict, root: Path, *, preflight_only: bool = False) -> dict:
     """Read-only authorization consistency; never allocate/import a native object."""
-    _require(set(approval) == {"schema", "enabled", "repository", "owner", "job", "runner",
-                              "max_minutes", "implementation", "files", "phases", "objects", "zero_spend",
-                              "activation"}
-             and approval["schema"] == "costflow.native_signing_rehearsal_approval.v2"
-             and approval["enabled"] is True and approval["repository"] == REPOSITORY
-             and approval["owner"] == "justintanghx" and approval["job"] == "native_ownership_rehearsal"
-             and approval["runner"] == "windows-2025" and type(approval["max_minutes"]) is int
-             and approval["max_minutes"] == 15, "Disabled or broader native rehearsal refused")
-    _require(set(context) == {"repository", "event", "actor", "triggering_actor", "attempt", "job",
-                              "ref", "workflow_sha", "activation_sha", "push", "hosted", "os", "implementation"}
-             and context["repository"] == REPOSITORY and context["event"] == "push"
-             and context["actor"] == context["triggering_actor"] == "justintanghx"
-             and type(context["attempt"]) is int and context["attempt"] == 1
-             and context["job"] == approval["job"] and context["hosted"] == "github-hosted"
-             and context["os"] == "Windows"
-             and context["ref"] == "refs/heads/cloud/signing-native-ownership-activation-v2"
-             and _hex(context["workflow_sha"], 40)
-             and context["workflow_sha"] == context["activation_sha"],
-             "Exact owner/hosted Windows native rehearsal context required")
-    _require(_same(approval["activation"], NATIVE_REHEARSAL_ACTIVATION),
-             "One new activation ref without main changes required")
+    activation = NATIVE_PREFLIGHT_ACTIVATION if preflight_only else NATIVE_REHEARSAL_ACTIVATION
+    job = "native_approval_preflight" if preflight_only else "native_ownership_rehearsal"
+    schema = ("costflow.native_signing_preflight_approval.v1" if preflight_only
+              else "costflow.native_signing_rehearsal_approval.v2")
+    approval_fields = {"schema", "enabled", "repository", "owner", "job", "runner", "max_minutes",
+                       "implementation", "files", "phases", "objects", "zero_spend", "activation"}
+    _require(isinstance(approval, dict) and set(approval) == approval_fields,
+             "Native approval field set differs", "NATIVE_APPROVAL_FIELDS")
+    for name, expected in {"schema": schema, "enabled": True, "repository": REPOSITORY,
+                           "owner": "justintanghx", "job": job, "runner": "windows-2025",
+                           "max_minutes": 5 if preflight_only else 15}.items():
+        _require(_same(approval[name], expected), "Native approval field differs",
+                 "NATIVE_APPROVAL_" + name.upper())
+    context_fields = {"repository", "event", "actor", "triggering_actor", "attempt", "job", "ref",
+                      "workflow_sha", "activation_sha", "push", "hosted", "os", "implementation"}
+    _require(isinstance(context, dict) and set(context) == context_fields,
+             "Native context field set differs", "NATIVE_CONTEXT_FIELDS")
+    for name, expected in {"repository": REPOSITORY, "event": "push", "actor": "justintanghx",
+                           "triggering_actor": "justintanghx", "attempt": 1, "job": job,
+                           "hosted": "github-hosted", "os": "Windows", "ref": activation["ref"]}.items():
+        _require(_same(context[name], expected), "Native context field differs",
+                 "NATIVE_CONTEXT_" + name.upper())
+    _require(_hex(context["workflow_sha"], 40), "Immutable workflow commit required",
+             "NATIVE_WORKFLOW_SHA_FORMAT")
+    _require(context["workflow_sha"] == context["activation_sha"], "Activation commit differs",
+             "NATIVE_ACTIVATION_SHA_BINDING")
+    _require(isinstance(approval["activation"], dict) and set(approval["activation"]) == set(activation),
+             "Native activation field set differs", "NATIVE_ACTIVATION_FIELDS")
+    for name, expected in activation.items():
+        _require(_same(approval["activation"][name], expected), "Native activation field differs",
+                 "NATIVE_ACTIVATION_" + name.upper())
     push = context["push"]
-    _require(isinstance(push, dict) and set(push) == {"created", "deleted", "forced", "before", "after"}
-             and push["created"] is True and push["deleted"] is False and push["forced"] is False
-             and push["before"] == "0" * 40 and push["after"] == context["activation_sha"],
-             "Only initial non-force activation push accepted")
+    expected_push = {"created": True, "deleted": False, "forced": False,
+                     "before": "0" * 40, "after": context["activation_sha"]}
+    _require(isinstance(push, dict) and set(push) == set(expected_push),
+             "Push field set differs", "NATIVE_PUSH_FIELDS")
+    for name, expected in expected_push.items():
+        _require(_same(push[name], expected), "Initial non-force push field differs",
+                 "NATIVE_PUSH_" + name.upper())
     implementation = approval["implementation"]
-    _require(set(implementation) == {"commit", "tree"}
-             and all(_hex(value, 40) for value in implementation.values())
-             and context["implementation"] == implementation, "Frozen native probe identity differs")
-    _require(_same(approval["objects"], NATIVE_REHEARSAL_OBJECTS)
-             and _same(approval["phases"], {"control_flow": True, "process_local": True, "persisted": True}),
-             "Exact two synthetic identities and separate phase approval required")
-    _require(set(approval["zero_spend"]) == {"approved", "evidence_sha256"},
-             "Separate zero-spend evidence reference required")
+    _require(isinstance(implementation, dict) and set(implementation) == {"commit", "tree"},
+             "Implementation field set differs", "NATIVE_IMPLEMENTATION_FIELDS")
+    for name in ("commit", "tree"):
+        _require(_hex(implementation[name], 40), "Immutable implementation identity required",
+                 "NATIVE_IMPLEMENTATION_" + name.upper())
+    _require(_same(context["implementation"], implementation), "Frozen native probe identity differs",
+             "NATIVE_IMPLEMENTATION_BINDING")
+    _require(_same(approval["objects"], NATIVE_REHEARSAL_OBJECTS),
+             "Exact two synthetic identities required", "NATIVE_OBJECTS")
+    _require(_same(approval["phases"], dict.fromkeys(("control_flow", "process_local", "persisted"),
+                                                  not preflight_only)),
+             "Exact phase scope required", "NATIVE_PHASES")
+    _require(isinstance(approval["zero_spend"], dict)
+             and set(approval["zero_spend"]) == {"approved", "evidence_sha256"},
+             "Separate zero-spend evidence reference required", "NATIVE_ZERO_SPEND_FIELDS")
     _require(approval["zero_spend"]["approved"] is True
-             and _hex(approval["zero_spend"]["evidence_sha256"]), "Zero-spend approval missing")
-    _require(set(approval["files"]) == NATIVE_REHEARSAL_FILES, "Native rehearsal file coverage differs")
-    for name, expected in approval["files"].items():
+             and _hex(approval["zero_spend"]["evidence_sha256"]), "Zero-spend approval missing",
+             "NATIVE_ZERO_SPEND_BINDING")
+    _require(isinstance(approval["files"], dict) and set(approval["files"]) == NATIVE_REHEARSAL_FILES,
+             "Native rehearsal file coverage differs", "NATIVE_SOURCE_FIELDS")
+    for name in sorted(NATIVE_REHEARSAL_FILES):
+        expected = approval["files"][name]
+        _require(_hex(expected), "Native source hash format differs", "NATIVE_SOURCE_HASH_FORMAT")
         path = root / name
         _ordinary(path)
-        _require(_hex(expected) and _sha256(path) == expected, "Native rehearsal bytes differ")
-    return {"native_rehearsal_approval_consistent": True, "external_spend_evidence_authenticated": False,
+        _require(0 < path.stat().st_size <= MAX_JSON, "Native source size limit exceeded",
+                 "NATIVE_SOURCE_SIZE_LIMIT")
+        _require(_sha256(path) == expected, "Native rehearsal bytes differ", "NATIVE_SOURCE_SHA256")
+    return {"native_rehearsal_approval_consistent": not preflight_only,
+            "native_preflight_approval_consistent": preflight_only,
+            "external_spend_evidence_authenticated": False,
             **_disabled()}
 
 
+def _public_native_file(path: Path, name: str, expected: object) -> dict:
+    """Fixed public-file names only; never output bytes, paths or exception payloads."""
+    result = {"file": name, "expected_sha256": expected if _hex(expected) else None,
+              "actual_sha256": None, "line_endings": None, "bytes": None,
+              "sha256_matches": False, "reason_code": "PUBLIC_FILE_UNAVAILABLE"}
+    try:
+        _ordinary(path)
+        _require(0 < path.stat().st_size <= MAX_JSON, "Public source size limit exceeded",
+                 "PUBLIC_FILE_SIZE_LIMIT")
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_JSON + 1)
+        _require(0 < len(raw) <= MAX_JSON, "Public source size limit exceeded", "PUBLIC_FILE_SIZE_LIMIT")
+        crlf = raw.count(b"\r\n")
+        lf = raw.count(b"\n") - crlf
+        cr = raw.count(b"\r") - crlf
+        endings = [label for label, count in (("CRLF", crlf), ("LF", lf), ("CR", cr)) if count]
+        actual = hashlib.sha256(raw).hexdigest()
+        result.update(actual_sha256=actual, line_endings=endings[0] if len(endings) == 1
+                      else "mixed" if endings else "none", bytes=len(raw),
+                      sha256_matches=_hex(expected) and actual == expected, reason_code="PUBLIC_FILE_READ")
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError) as error:
+        result["reason_code"] = _rejection_code(error)
+    return result
+
+
+def _native_public_diagnostics(approval_path: Path | None, approval_sha256: str | None,
+                               root: Path | None, approval: dict | None,
+                               workflow_hashes: dict | None = None) -> list[dict]:
+    rows = []
+    # This argument is an explicitly selected public JSON, never private material.
+    if approval_path is not None and approval_path.name == "cloud_signing_native_approval.json":
+        rows.append(_public_native_file(approval_path, "scripts/cloud_signing_native_approval.json",
+                                        approval_sha256))
+    if root is not None:
+        files = approval.get("files", {}) if isinstance(approval, dict) else {}
+        for name in sorted(NATIVE_REHEARSAL_FILES):
+            expected = files.get(name) if isinstance(files, dict) else None
+            origin = "hash-checked approval" if _hex(expected) else "unavailable"
+            if not _hex(expected) and workflow_hashes is not None:
+                expected = workflow_hashes[name]
+                origin = "workflow argument; authentication external"
+            row = _public_native_file(root / name, name, expected)
+            row["expected_source"] = origin
+            rows.append(row)
+    return rows
+
+
+def _rejection_code(error: Exception) -> str:
+    if isinstance(error, PreparationError):
+        return error.code
+    for category, code in ((FileNotFoundError, "FILE_MISSING"), (PermissionError, "FILE_ACCESS_DENIED"),
+                           (UnicodeError, "JSON_ENCODING"), (json.JSONDecodeError, "JSON_SYNTAX"),
+                           (RecursionError, "JSON_DEPTH_LIMIT"), (OSError, "FILE_IO_ERROR"),
+                           (TypeError, "INPUT_TYPE_ERROR"), (KeyError, "INPUT_FIELD_MISSING"),
+                           (AttributeError, "INPUT_SHAPE_ERROR")):
+        if isinstance(error, category):
+            return code
+    return "PREPARATION_REJECTED"
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("input", "readback", "approval", "prepare", "cms", "publication", "native-rehearsal"))
+    parser = argparse.ArgumentParser(description=__doc__, exit_on_error=False)
+    parser.add_argument("mode", choices=("input", "readback", "approval", "prepare", "cms", "publication",
+                                        "native-rehearsal", "native-preflight"))
     parser.add_argument("--policy", type=Path)
     parser.add_argument("--policy-sha256")
     parser.add_argument("--manifest", type=Path)
@@ -637,12 +744,42 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--build-metadata", type=Path)
     parser.add_argument("--target", action="append")
     parser.add_argument("--result", type=Path)
-    args = parser.parse_args(argv)
+    parser.add_argument("--diagnostic-source-sha256", help="Fixed public source hashes for diagnostics only")
     try:
-        if args.mode == "native-rehearsal":
+        args = parser.parse_args(argv)
+    except argparse.ArgumentError:
+        print(json.dumps({"error": "Signing preparation arguments rejected", "reason_code": "CLI_ARGUMENTS",
+                          **_disabled()}, sort_keys=True))
+        return 2
+    native_mode = args.mode in {"native-rehearsal", "native-preflight"}
+    approval = None
+    workflow_hashes = None
+    stage = "arguments"
+    try:
+        if native_mode:
+            _require(all(isinstance(value, Path) for value in (args.approval, args.context, args.artifact_root)),
+                     "Explicit public approval, context and source root required", "NATIVE_ARGUMENTS")
+            if args.diagnostic_source_sha256 is not None:
+                workflow_hashes = json.loads(args.diagnostic_source_sha256, object_pairs_hook=_unique_object,
+                                             parse_constant=_nonfinite_json)
+                _require(isinstance(workflow_hashes, dict) and set(workflow_hashes) == NATIVE_REHEARSAL_FILES
+                         and all(_hex(value) for value in workflow_hashes.values()),
+                         "Fixed diagnostic source hash set required", "NATIVE_DIAGNOSTIC_HASHES")
+            stage = "approval_file"
             approval = _json(args.approval, args.approval_sha256)
+            stage = "context_file"
+            _ordinary(args.context)
+            _require(0 < args.context.stat().st_size <= MAX_JSON, "Manifest size limit exceeded",
+                     "JSON_SIZE_LIMIT")
             context = _json(args.context, _sha256(args.context))
-            print(json.dumps(verify_native_rehearsal(approval, context, args.artifact_root), sort_keys=True))
+            stage = "approval_and_context"
+            result = verify_native_rehearsal(approval, context, args.artifact_root,
+                                            preflight_only=args.mode == "native-preflight")
+            result.update(reason_code="OK", validation_stage="complete",
+                          diagnostic_expectations_authenticated=False,
+                          public_files=_native_public_diagnostics(args.approval, args.approval_sha256,
+                                                                 args.artifact_root, approval, workflow_hashes))
+            print(json.dumps(result, sort_keys=True))
             return 0
         if args.mode == "cms":
             # Reuse the existing diagnostic PE parser without calling its native
@@ -686,9 +823,20 @@ def main(argv: list[str] | None = None) -> int:
                                          args.unsigned_manifest_sha256 or "")
         print(json.dumps(result, sort_keys=True))
         return 0
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, zipfile.BadZipFile):
-        print(json.dumps({"error": "Signing preparation rejected; check policy, binding and bytes",
-                          **_disabled()}, sort_keys=True))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, zipfile.BadZipFile) as error:
+        result = {"error": "Signing preparation rejected; check policy, binding and bytes",
+                  "reason_code": _rejection_code(error), **_disabled()}
+        if native_mode:
+            result.update(native_rehearsal_approval_consistent=False, native_preflight_approval_consistent=False,
+                          validation_stage=stage,
+                          diagnostic_expectations_authenticated=False,
+                          public_files=_native_public_diagnostics(args.approval, args.approval_sha256,
+                                                                 args.artifact_root, approval,
+                                                                 workflow_hashes if isinstance(workflow_hashes, dict)
+                                                                 and set(workflow_hashes) == NATIVE_REHEARSAL_FILES
+                                                                 and all(_hex(value) for value in workflow_hashes.values())
+                                                                 else None))
+        print(json.dumps(result, sort_keys=True))
         return 2
 
 
