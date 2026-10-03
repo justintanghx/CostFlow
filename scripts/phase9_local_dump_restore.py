@@ -667,6 +667,7 @@ def _create_container(
     network_none: bool = False,
     pgdata_tmpfs_mib: int = 0,
     diagnostic_startup_argv: list[str] | None = None,
+    diagnostic_image_defaults: dict[str, Path] | None = None,
 ) -> str:
     if network_none and (type(pgdata_tmpfs_mib) is not int or not 128 <= pgdata_tmpfs_mib <= 512):
         raise RestoreFailure("diagnostic_tmpfs_budget_invalid")
@@ -739,6 +740,11 @@ def _create_container(
             if diagnostic_startup_argv is None:
                 raise RestoreFailure("diagnostic_intrinsic_expiry_required")
             command[-1:-1] = ["--entrypoint", "/usr/bin/timeout"]
+            for relative, source in (diagnostic_image_defaults or {}).items():
+                command[-1:-1] = ["--mount", f"type=bind,source={source},target=/etc/postgresql-custom/{relative},readonly"]
+            if image == SUPABASE_DIAGNOSTIC_IMAGE:
+                position = command.index("/etc/postgresql-custom:rw,nosuid,nodev,size=16m")
+                command[position] += ",mode=0700,uid=105,gid=106"
             command.extend(diagnostic_startup_argv)
         else:
             command[-1:-1] = ["--publish", "127.0.0.1::5432"]
@@ -1596,6 +1602,23 @@ select json_build_object(
   'extension_count',(select count(*) from pg_extension))::text;
 """.strip()
 DIAGNOSTIC_STATE = Path("/var/lib/costflow-ops/same-host-recovery")
+SUPABASE_DIAGNOSTIC_IMAGE = "supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b"
+SUPABASE_IMAGE_DEFAULTS = {
+    "supautils.conf": "fc6a74c86b808065c9a4b6d7c1a01eae51dcabb29d0e2ca2d4cb3b8a064ca34e",
+    "read-replica.conf": "099047dea6265a67dbac3c70a9d7780cce912de6b39d52dc2b64d600cd4ebe88",
+    "wal-g.conf": "4f40f09a86e15ea72bb35bed01c4ebcb35d9eaff6fbb708e7f7b8a7bbb8a38be",
+    "extension-custom-scripts/before-create.sql": "786b866e0c9d0921d2006e60af0e8f61ae1d40d780bfb010fdb069f24c124d84",
+    "extension-custom-scripts/dblink/after-create.sql": "1833f3658f1759c70da8e001abe47062e6917e37ff4e4b393a88fa89d67ced60",
+    "extension-custom-scripts/pg_cron/after-create.sql": "dc7901b468699c6b1bca1e26059b3306261953a504c46737b3fd1fa7fb58c415",
+    "extension-custom-scripts/pg_repack/after-create.sql": "76ef452c4c0e1b50dec6b62172f4f021282950b81a09082865cadf2669214a33",
+    "extension-custom-scripts/pg_tle/after-create.sql": "b1a25ca2a5641a8283131b1b7b10f23ca19926801bd61ae92f978631c8dfec0c",
+    "extension-custom-scripts/pgmq/after-create.sql": "6574f6600a4e68227a8e57924e92a739a824f43b7826de4cc255106edbed442c",
+    "extension-custom-scripts/pgsodium/after-create.sql": "978152f7a93d0eab0abf3cf654ed8b4d28a702352d2a60719ccf3475475cf651",
+    "extension-custom-scripts/pgsodium/before-create.sql": "4692a2a606b3ef378b91fb200bd62fa4cd39d66fb7184bb3ab641c0866faff87",
+    "extension-custom-scripts/postgis_tiger_geocoder/after-create.sql": "ed9b18bc428c6996e021303352666237b0795ae903d898736daf74bc49c8358f",
+    "extension-custom-scripts/postgres_fdw/after-create.sql": "5b38f0758e4d79f7c2e951fcaa6b1efe9b03ab80d38c651bcec03ff72046790e",
+    "extension-custom-scripts/supabase_vault/after-create.sql": "7ad832cac5008e9317c473c6090e8f38d30af2fc93c9d4799b345857d18fde84",
+}
 
 
 def _diagnostic_file_identity(info):
@@ -1758,6 +1781,30 @@ def _diagnostic_capacity() -> tuple[int, int, int]:
     return memory["MemAvailable"], root.f_bavail * root.f_frsize, memory["SwapFree"]
 
 
+def _diagnostic_storage_binding(*, include_docker=False):
+    """Bind every persistent stage target to the measured root filesystem.
+
+    A different mount needs its own measured and accepted budget; a matching
+    DockerRootDir string alone cannot admit it under this root-only contract.
+    Recheck directory identities while the child runs to reject mount changes.
+    """
+    paths = [Path("/"), DIAGNOSTIC_STATE]
+    if include_docker:
+        paths.append(Path("/var/lib/docker"))
+    try:
+        identities = []
+        for path in paths:
+            info = os.stat(path, follow_symlinks=False)
+            if (path.resolve() != path.absolute() or not stat.S_ISDIR(info.st_mode)
+                    or info.st_uid != 0 or info.st_mode & 0o022
+                    or identities and info.st_dev != identities[0][1]):
+                raise ValueError
+            identities.append((str(path), info.st_dev, info.st_ino))
+        return tuple(identities)
+    except (OSError, ValueError):
+        raise RestoreFailure("diagnostic_storage_not_bound_to_root_budget") from None
+
+
 def _verify_diagnostic_isolation(*, runner, container_id, dump_path, budget, timeout):
     result = _run(runner, ["docker", "inspect", "--format", "{{json .}}", container_id], timeout=timeout)
     try:
@@ -1768,6 +1815,9 @@ def _verify_diagnostic_isolation(*, runner, container_id, dump_path, budget, tim
             "/tmp": "rw,nosuid,nodev,noexec,size=16m", "/run": "rw,nosuid,nodev,size=16m",
             "/etc/postgresql-custom": "rw,nosuid,nodev,size=16m",
         }
+        defaults = _diagnostic_defaults_paths(budget["image"])
+        if defaults:
+            expected_tmpfs["/etc/postgresql-custom"] += ",mode=0700,uid=105,gid=106"
         if (result.returncode != 0 or host["NetworkMode"] != "none"
                 or host["ReadonlyRootfs"] is not True or host["Privileged"] is not False
                 or host["PidMode"] not in ("", "private") or host["IpcMode"] not in ("", "private")
@@ -1783,13 +1833,42 @@ def _verify_diagnostic_isolation(*, runner, container_id, dump_path, budget, tim
                 or item["Config"]["Env"].count("PGDATA=/var/lib/postgresql/data") != 1):
             raise ValueError
         binds = [m for m in mounts if m["Type"] == "bind"]
-        if (len(binds) != 1 or binds[0]["Source"] != str(dump_path)
-                or binds[0]["Destination"] != "/restore/input.dump" or binds[0]["RW"] is not False
+        expected_binds = {"/restore/input.dump": str(dump_path)}
+        expected_binds.update({"/etc/postgresql-custom/" + relative: str(path) for relative, path in defaults.items()})
+        if (len(binds) != len(expected_binds)
+                or {m["Destination"]: m["Source"] for m in binds} != expected_binds
+                or any(m["RW"] is not False for m in binds)
                 or any(m["Type"] not in ("bind", "tmpfs") for m in mounts)
                 or any(m["Type"] == "tmpfs" and m["Destination"] not in expected_tmpfs for m in mounts)):
             raise ValueError
     except (KeyError, ValueError, TypeError, AttributeError):
         raise RestoreFailure("diagnostic_isolation_mismatch") from None
+
+
+def _diagnostic_defaults_paths(image):
+    return {relative: DIAGNOSTIC_STATE / "image-defaults" / relative for relative in SUPABASE_IMAGE_DEFAULTS} if image == SUPABASE_DIAGNOSTIC_IMAGE else {}
+
+
+def _diagnostic_image_defaults(image):
+    """Preserve only hash-bound public defaults obscured by the private tmpfs."""
+    from scripts.ops_same_host_restore_preflight import bounded_file
+
+    defaults = _diagnostic_defaults_paths(image)
+    try:
+        if defaults:
+            directory = DIAGNOSTIC_STATE / "image-defaults"
+            info = directory.stat(follow_symlinks=False)
+            if (directory.resolve() != directory or not stat.S_ISDIR(info.st_mode)
+                    or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o700):
+                raise ValueError
+        for relative, path in defaults.items():
+            facts, _, _ = bounded_file(str(path), limit=8192)
+            info = path.stat(follow_symlinks=False)
+            if facts["sha256"] != SUPABASE_IMAGE_DEFAULTS[relative] or stat.S_IMODE(info.st_mode) != 0o644:
+                raise ValueError
+    except (OSError, ValueError):
+        raise RestoreFailure("diagnostic_image_defaults_unverified") from None
+    return defaults
 
 
 def _diagnostic_startup_digest(argv):
@@ -1943,6 +2022,8 @@ def _decode_main(argv, *, stdout):
             if (os.getuid() != 0 or os.geteuid() != 0 or output.parent != DIAGNOSTIC_STATE
                     or any(path.absolute().parent != DIAGNOSTIC_STATE for path in (args.budget_json, args.precheck_json))):
                 raise RestoreFailure("diagnostic_private_root_decode_route_required")
+            storage_binding = _diagnostic_storage_binding()
+            record["root_storage_binding"] = storage_binding
             lock_fd = os.open(DIAGNOSTIC_STATE / "same-host-restore.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             lock_info = os.fstat(lock_fd)
             if (not stat.S_ISREG(lock_info.st_mode) or lock_info.st_uid != 0 or lock_info.st_mode & 0o077 or lock_info.st_nlink != 1):
@@ -1951,6 +2032,8 @@ def _decode_main(argv, *, stdout):
             deadline = time.monotonic() + budget["timeout_seconds"]
 
             def capacity(initial=False):
+                if _diagnostic_storage_binding() != storage_binding:
+                    raise RestoreFailure("diagnostic_storage_binding_changed")
                 memory, disk, swap = _diagnostic_capacity()
                 memory_floor = record["resource_admission"]["memory_required_bytes"] if initial else budget["production_memory_reserve_bytes"] + budget["helper_memory_reserve_bytes"]
                 disk_floor = record["resource_admission"]["root_required_bytes"] if initial else budget["production_root_reserve_bytes"]
@@ -2110,10 +2193,13 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
     creation_attempted = False
     attempt_fd = None
     docker_config = None
+    storage_binding = None
 
     def check_capacity():
         if time.monotonic() >= deadline:
             raise RestoreFailure("diagnostic_deadline")
+        if storage_binding is not None and _diagnostic_storage_binding(include_docker=True) != storage_binding:
+            raise RestoreFailure("diagnostic_storage_binding_changed")
         memory, disk, swap = _diagnostic_capacity()
         if (memory < budget["production_memory_reserve_bytes"] + budget["helper_memory_reserve_bytes"]
                 or disk < budget["production_root_reserve_bytes"]
@@ -2155,6 +2241,8 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                     or not RUN_ID_RE.fullmatch(run_id) or output.parent != DIAGNOSTIC_STATE
                     or DIAGNOSTIC_STATE.resolve() != DIAGNOSTIC_STATE):
                 raise RestoreFailure("diagnostic_local_root_route_required")
+            storage_binding = _diagnostic_storage_binding(include_docker=True)
+            evidence["root_storage_binding"] = storage_binding
             docker_config = tempfile.TemporaryDirectory(prefix="docker-config-", dir=DIAGNOSTIC_STATE)
             # The private directory and persistent lock inode must survive attempts.
             lock_fd = os.open(output.parent / "same-host-restore.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -2210,6 +2298,7 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
             except (ValueError, TypeError):
                 raise RestoreFailure("diagnostic_image_volume_unverified") from None
             startup = _diagnostic_startup(runner=guarded, budget=budget)
+            image_defaults = _diagnostic_image_defaults(budget["image"])
             password = (secret_factory or _default_secret)()
             if not password or any(c in password for c in "\n\r"):
                 raise RestoreFailure("generated_secret_invalid")
@@ -2221,6 +2310,7 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                 raise RestoreFailure("diagnostic_budget_attempt_already_reserved") from None
             reservation = json.dumps({"schema": "costflow.same_host_diagnostic_attempt.v1",
                                       "budget_sha256": args.expected_budget_sha256, "run_id": run_id,
+                                      "decoded_basename": dump_path.name,
                                       "state": "reserved_before_container_creation"}, sort_keys=True).encode("ascii") + b"\n"
             os.write(attempt_fd, reservation)
             os.fsync(attempt_fd)
@@ -2236,12 +2326,23 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                 container_name=name, run_id=run_id, password=password, timeout=10,
                 memory_mib=budget["memory_mib"], cpus=1, network_none=True, pgdata_tmpfs_mib=budget["pgdata_tmpfs_mib"],
                 diagnostic_startup_argv=startup,
+                diagnostic_image_defaults=image_defaults,
             )
             _verify_container_identity(runner=guarded, container_id=container_id, container_name=name,
                                        image_id=image_id, run_id=run_id, dump_sha256=budget["decoded_dump_sha256"], timeout=10)
             identity_verified = True
             _verify_resource_limits(runner=guarded, container_id=container_id, memory_mib=budget["memory_mib"], cpus=1, timeout=10, log_none=True)
             _verify_diagnostic_isolation(runner=guarded, container_id=container_id, dump_path=dump_path, budget=budget, timeout=10)
+            flight_fd = os.open(DIAGNOSTIC_STATE / f"flight-{args.expected_budget_sha256}.json",
+                                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            try:
+                os.write(flight_fd, (json.dumps({"schema": "costflow.same_host_owned_flight.v1",
+                    "budget_sha256": args.expected_budget_sha256, "container_id": container_id,
+                    "run_id": run_id, "image_id": image_id, "decoded_sha256": budget["decoded_dump_sha256"],
+                    "isolation_and_resource_limits_verified": True}, sort_keys=True) + "\n").encode("ascii"))
+                os.fsync(flight_fd)
+            finally:
+                os.close(flight_fd)
             evidence["intrinsic_container_expiry"] = {"timeout_seconds": budget["timeout_seconds"],
                 "term_then_kill_grace_seconds": 5, "startup_sha256": budget["image_startup_sha256"],
                 "controller_loss_stopped_metadata_cleanup_still_required": True}
@@ -2331,6 +2432,138 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
     return 0 if evidence["status"] in ("planned", "database_diagnostic_passed") else 2
 
 
+def _diagnostic_cleanup_main(argv, *, runner, stdout):
+    """Recover one reserved owned attempt after controller loss; no broad sweep."""
+    import fcntl
+
+    parser = argparse.ArgumentParser(description="Clean only one private reserved diagnostic attempt")
+    parser.add_argument("--budget-json", type=Path, required=True)
+    parser.add_argument("--expected-budget-sha256", required=True)
+    parser.add_argument("--json-out", type=Path, required=True)
+    parser.add_argument("--remove-owned-decoded", action="store_true")
+    args = parser.parse_args(argv)
+    evidence = {"schema": "costflow.same_host_owned_cleanup.v1", "status": "blocked",
+                "production_database_modified": False, "container_cleanup": "not_attempted",
+                "decoded_cleanup": "retained", "complete_recovery_qualified": False}
+    lock_fd = attempt_fd = output_fd = decoded_fd = None
+    output = args.json_out.absolute()
+    config = None
+    try:
+        if (os.geteuid() != 0 or output.parent != DIAGNOSTIC_STATE or output.resolve().is_relative_to(ROOT)
+                or DIAGNOSTIC_STATE.resolve() != DIAGNOSTIC_STATE or args.budget_json.absolute().parent != DIAGNOSTIC_STATE
+                or DIAGNOSTIC_STATE.stat().st_uid != 0 or stat.S_IMODE(DIAGNOSTIC_STATE.stat().st_mode) != 0o700):
+            raise RestoreFailure("diagnostic_cleanup_private_root_route_required")
+        output_fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        budget = _diagnostic_record(args.budget_json, args.expected_budget_sha256)
+        if (budget.get("schema") != "costflow.same_host_diagnostic_budget.v1"
+                or budget.get("instance_id") != "lhins-aj1j9uqu" or not IMAGE_ID_RE.fullmatch(str(budget.get("image_id")))
+                or not re.fullmatch("[0-9a-f]{64}", str(budget.get("decoded_dump_sha256")))
+                or type(budget.get("decoded_bytes")) is not int or not 0 < budget["decoded_bytes"] <= 4 * 1024**3):
+            raise RestoreFailure("diagnostic_cleanup_budget_rejected")
+        lock_fd = os.open(DIAGNOSTIC_STATE / "same-host-restore.lock", os.O_RDWR | os.O_NOFOLLOW)
+        info = os.fstat(lock_fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077 or info.st_nlink != 1:
+            raise RestoreFailure("diagnostic_lock_rejected")
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        attempt_path = DIAGNOSTIC_STATE / f"attempt-{args.expected_budget_sha256}.json"
+        attempt_fd = os.open(attempt_path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
+        before = os.fstat(attempt_fd)
+        if (not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or before.st_mode & 0o077
+                or before.st_nlink != 1 or not 0 < before.st_size <= 8192):
+            raise RestoreFailure("diagnostic_cleanup_attempt_rejected")
+        raw = os.read(attempt_fd, 8193)
+        if (len(raw) != before.st_size or _diagnostic_file_identity(before) != _diagnostic_file_identity(os.fstat(attempt_fd))
+                or _diagnostic_file_identity(before) != _diagnostic_file_identity(os.stat(attempt_path, follow_symlinks=False))):
+            raise RestoreFailure("diagnostic_cleanup_attempt_changed")
+
+        def pairs(items):
+            result = {}
+            for key, value in items:
+                if key in result:
+                    raise ValueError
+                result[key] = value
+            return result
+
+        lines = raw.splitlines()
+        if len(lines) != 1 or not raw.endswith(b"\n"):
+            raise RestoreFailure("diagnostic_cleanup_requires_unfinished_attempt")
+        attempt = json.loads(lines[0], object_pairs_hook=pairs)
+        if (set(attempt) != {"schema", "budget_sha256", "run_id", "state", "decoded_basename"}
+                or attempt["schema"] != "costflow.same_host_diagnostic_attempt.v1"
+                or attempt["budget_sha256"] != args.expected_budget_sha256
+                or attempt["state"] != "reserved_before_container_creation"
+                or not RUN_ID_RE.fullmatch(str(attempt["run_id"]))
+                or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}", str(attempt["decoded_basename"]))
+                or ".." in attempt["decoded_basename"]):
+            raise RestoreFailure("diagnostic_cleanup_attempt_rejected")
+        config = tempfile.TemporaryDirectory(prefix="cleanup-docker-config-", dir=DIAGNOSTIC_STATE)
+
+        def bounded(command, **kwargs):
+            arguments = ["docker", "--config", config.name, "--host", "unix:///var/run/docker.sock", *command[1:]]
+            kwargs["env"] = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
+            return (_diagnostic_run(arguments, private_dir=DIAGNOSTIC_STATE, check_capacity=lambda: None, **kwargs)
+                    if runner is None else runner(arguments, **kwargs))
+
+        name = CONTAINER_PREFIX + attempt["run_id"]
+        found = _run(bounded, ["docker", "inspect", "--format", IDENTITY_FORMAT, name], timeout=10)
+        fields = (found.stdout or "").strip().split("|")
+        if (found.returncode != 0 or len(fields) != 5 or not CONTAINER_ID_RE.fullmatch(fields[0])
+                or fields[1:] != ["/" + name, budget["image_id"], attempt["run_id"], budget["decoded_dump_sha256"]]):
+            raise RestoreFailure("diagnostic_cleanup_container_identity_unverified")
+        _verify_container_identity(runner=bounded, container_id=fields[0], container_name=name,
+            image_id=budget["image_id"], run_id=attempt["run_id"], dump_sha256=budget["decoded_dump_sha256"], timeout=10)
+        removed = _run(bounded, ["docker", "rm", "--force", fields[0]], timeout=10)
+        if removed.returncode != 0:
+            raise RestoreFailure("diagnostic_cleanup_container_failed")
+        evidence["container_cleanup"] = "verified_owned_container_removed"
+        if args.remove_owned_decoded:
+            decoded = DIAGNOSTIC_STATE / attempt["decoded_basename"]
+            decoded_fd = os.open(decoded, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            before = os.fstat(decoded_fd)
+            if (not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or before.st_mode & 0o077
+                    or before.st_nlink != 1 or before.st_size != budget["decoded_bytes"]):
+                raise RestoreFailure("diagnostic_cleanup_decoded_unverified")
+            digest, count, deadline = hashlib.sha256(), 0, time.monotonic() + 30
+            while True:
+                block = os.read(decoded_fd, 65536)
+                if not block:
+                    break
+                count += len(block)
+                if count > before.st_size or time.monotonic() >= deadline:
+                    raise RestoreFailure("diagnostic_cleanup_decoded_unverified")
+                digest.update(block)
+            if (count != before.st_size or digest.hexdigest() != budget["decoded_dump_sha256"]
+                    or _diagnostic_file_identity(before) != _diagnostic_file_identity(os.fstat(decoded_fd))
+                    or _diagnostic_file_identity(before) != _diagnostic_file_identity(os.stat(decoded, follow_symlinks=False))):
+                raise RestoreFailure("diagnostic_cleanup_decoded_unverified")
+            decoded.unlink()
+            evidence["decoded_cleanup"] = "verified_owned_decoded_removed"
+        evidence["status"] = "owned_cleanup_passed"
+        directory_fd = os.open(DIAGNOSTIC_STATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+        os.lseek(attempt_fd, 0, os.SEEK_END)
+        os.write(attempt_fd, (json.dumps({"state": "cleanup_terminal", "status": evidence["status"]}) + "\n").encode("ascii"))
+        os.fsync(attempt_fd)
+    except (RestoreFailure, OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        evidence.update(status="blocked", error_code=error.error_code if isinstance(error, RestoreFailure) else "diagnostic_cleanup_local_operation_failed")
+    finally:
+        for fd in (decoded_fd, attempt_fd, lock_fd):
+            if fd is not None:
+                os.close(fd)
+        if config is not None:
+            config.cleanup()
+        raw = (json.dumps(evidence, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+        if output_fd is not None:
+            os.write(output_fd, raw)
+            os.fsync(output_fd)
+            os.close(output_fd)
+        stdout.write(raw.decode("ascii"))
+    return 0 if evidence["status"] == "owned_cleanup_passed" else 2
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dump", type=Path, required=True)
@@ -2378,6 +2611,8 @@ def main(
     stdout: TextIO | None = None,
 ) -> int:
     arguments = sys.argv[1:] if argv is None else argv
+    if arguments and arguments[0] == "--same-host-cleanup":
+        return _diagnostic_cleanup_main(arguments[1:], runner=runner, stdout=stdout or sys.stdout)
     if arguments and arguments[0] == "--same-host-decode":
         return _decode_main(arguments[1:], stdout=stdout or sys.stdout)
     if arguments and arguments[0] == "--same-host-diagnostic":

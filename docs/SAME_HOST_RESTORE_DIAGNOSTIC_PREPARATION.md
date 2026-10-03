@@ -6,6 +6,12 @@ and deployment resource floors are unchanged. This candidate is **not qualified
 for a real backup or the ten-container production stack**. Current TAT command
 `cmd-580w5nc8` is the read-only precheck; it cannot run this restore.
 
+The [deferred owner packet](rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md)
+reuses that command ID with a Content-only update in one future owner window.
+It supersedes the archived new-command suggestion and requests no action now.
+The consumed old ledger remains terminal; the existing caller will reject the
+new body until its exact version/output/ledger binding is reviewed.
+
 [Budget template](same_host_diagnostic_budget.template.json) leaves every
 unmeasured size, identity, reserve and acceptance reference unresolved. Plan
 mode makes no Docker calls. Apply requires a fresh, SHA-bound successful
@@ -13,6 +19,15 @@ precheck, independently verified private decoded PGDMP file and compressed-sourc
 binding, current cached immutable image/ID, an accepted complete peak budget,
 isolated image-startup qualification, and controller-loss cleanup qualification.
 References are operator attestations, not proof manufactured by this script.
+Independent integration review reproduced root-only budget admission despite
+a different filesystem for Docker storage or the private decoded output. Apply
+now binds `/`, the private state directory and (for DB work) `/var/lib/docker`
+to the same measured root filesystem, rejects symlink/unsafe directory targets,
+and rechecks directory identities during child execution. A separate filesystem
+requires its own measured budget and cannot use this root-only route. The two
+synthetic regressions fail before the repair and reject before mutation afterward.
+Archived native source-worker receipts remain tied to their original helper;
+this integration repair has no new real PostgreSQL or host qualification.
 This candidate now implements a separately admitted `--same-host-decode` stage
 and an intrinsic image-local expiration wrapper. Their synthetic qualification
 does not qualify the vendor PostgreSQL startup or its real archive. The existing vendor image could not be acquired here after its
@@ -55,6 +70,25 @@ vendor image must still qualify that binary, original startup and mounts under
 the caps. Stopped metadata and the private decoded file still require exact owned
 cleanup after controller loss; its qualification reference remains mandatory.
 No label or finally block is treated as sufficient proof.
+
+The retained helper now also offers `--same-host-cleanup` for one unfinished,
+root-private reserved attempt. It binds the exact budget hash, run/name/image/dump
+labels and CID, rechecks identity, then removes only that container. Optional
+decoded-file removal requires its reserved safe basename, private mode, link
+count, byte count and full FD/path/hash identity. Completed or changed attempts
+remain blocked. This route does not bypass identity when resource admission has
+expired and performs no label-wide deletion. Its new flight marker is private,
+fsynced and emitted only after actual container resource/isolation verification.
+
+Static inspection of the actual pinned public Supabase image found that its
+required custom configs and extension scripts were hidden by the private tmpfs.
+The candidate now binds only exact hash-verified public defaults read-only into
+that tmpfs and gives its private writable directory to the image's UID105/GID106.
+No installed production config or key is copied. The
+[disabled standard-runner proposal](rehearsal/same-host-recovery-ci-proposal-20261003/README.md)
+qualifies the actual image, bounded decode, restored source oracle and killed
+controller cleanup with synthetic data. It has not run; these changes therefore
+remain unqualified for the actual vendor runtime or production archive.
 
 The [decode budget](same_host_decode_budget.template.json) is independently
 admitted before decompression. It requires a fresh SHA-bound successful daily

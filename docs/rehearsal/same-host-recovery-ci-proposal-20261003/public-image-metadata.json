@@ -1,0 +1,26 @@
+{
+  "schema": "costflow.public_image_metadata.v1",
+  "source": "anonymous official Docker Hub registry metadata only; no layer download or Docker pull",
+  "reference": "supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b",
+  "profile": "linux/amd64",
+  "platform_manifest_digest": "sha256:caae3d066f437332d593011e3e7ecf78ab005ce9b89378efd53f97f0410563ad",
+  "image_id": "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d",
+  "manifest_bytes": 9392,
+  "manifest_sha256": "caae3d066f437332d593011e3e7ecf78ab005ce9b89378efd53f97f0410563ad",
+  "config_bytes": 20164,
+  "config_sha256": "8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d",
+  "compressed_layer_bytes": 680776146,
+  "layers": 48,
+  "entrypoint": [
+    "docker-entrypoint.sh"
+  ],
+  "command": [
+    "postgres",
+    "-D",
+    "/etc/postgresql"
+  ],
+  "declared_volumes": null,
+  "declared_user": null,
+  "created": "2025-05-05T14:33:13.382378253Z",
+  "runtime_qualified": false
+}

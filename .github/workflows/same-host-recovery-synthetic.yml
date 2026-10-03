@@ -1,0 +1,63 @@
+name: Bounded Supabase same-host qualification (activation disabled)
+on:
+  push:
+    branches: [cloud/same-host-recovery-qualify-20261003]
+    paths: [.github/workflows/same-host-recovery-synthetic.yml]
+permissions:
+  contents: read
+concurrency:
+  group: same-host-recovery-one-synthetic-qualification
+  cancel-in-progress: false
+jobs:
+  linux:
+    if: >-
+      false && github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.ref == 'refs/heads/cloud/same-host-recovery-qualify-20261003' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      FROZEN_SOURCE_SHA: ''
+      FROZEN_SOURCE_TREE: ''
+      MAX_INCREMENTAL_USD: '0'
+      REVIEWED_PLAN: GitHubFree
+      REVIEWED_ZERO_USD_STOP_USAGE: 'true'
+      BUDGET_REVIEW_UTC: '2026-10-03T15:33:00Z'
+      FREE_MINUTES_REMAINING: '1657.7'
+      ALLOWANCE_REUSE_REFERENCE: parent_reused_20261003T1533_zeroUSD_StopYes_1657p7minutes
+    steps:
+      - name: Check out parent-reviewed frozen source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_SOURCE_SHA }}
+          persist-credentials: false
+          set-safe-directory: false
+          fetch-depth: 1
+      - name: Qualify one public image with synthetic data and owned cleanup
+        timeout-minutes: 21
+        shell: bash
+        run: |
+          sudo --preserve-env=GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_RUN_ATTEMPT,MAX_INCREMENTAL_USD,REVIEWED_PLAN,REVIEWED_ZERO_USD_STOP_USAGE,BUDGET_REVIEW_UTC,FREE_MINUTES_REMAINING,ALLOWANCE_REUSE_REFERENCE \
+            /usr/bin/python3 -I -B tests/native_same_host_supabase_recovery.py --run \
+            --source-commit "$FROZEN_SOURCE_SHA" --source-tree "$FROZEN_SOURCE_TREE" \
+            --output "$RUNNER_TEMP/same-host-recovery-receipt"
+      - name: Validate the bounded synthetic receipt
+        id: receipt
+        if: always()
+        shell: bash
+        run: |
+          /usr/bin/python3 -I -B tests/native_same_host_supabase_recovery.py \
+            --validate-only --output "$RUNNER_TEMP/same-host-recovery-receipt"
+      - name: Preserve only the public text receipt for one day
+        if: always() && steps.receipt.outcome == 'success'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: same-host-synthetic-text-receipt
+          retention-days: 1
+          compression-level: 9
+          if-no-files-found: error
+          path: ${{ runner.temp }}/same-host-recovery-receipt/receipt.json

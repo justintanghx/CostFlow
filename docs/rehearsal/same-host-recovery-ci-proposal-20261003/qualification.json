@@ -1,0 +1,235 @@
+{
+  "schema": "costflow.same_host_recovery_followup_preparation.v1",
+  "checked_at": "2026-10-03T17:43:04.184731+00:00",
+  "branch": "prep/cloud-recovery-zero-spend-20261003",
+  "base_commit": "0b2739547f1bd790c7b5bb4ed7f923eebe85271d",
+  "incorporated_integration_fix_commit": "89c3576925053e429a0d43c1b6cdf7b39a1c012e",
+  "incorporated_integration_fix_tree": "19915edd19bb1e73b721999f20b1da63884ed71e",
+  "integration_refs_mutated": false,
+  "changes": [
+    "deferred same-ID Content-only owner update",
+    "public pinned Supabase defaults adaptation",
+    "private flight marker and exact-owned controller-loss cleanup",
+    "root storage budget binding before startup and during execution",
+    "disabled single standard Linux native qualification proposal"
+  ],
+  "checks": {
+    "focused_passed": 372,
+    "focused_skipped": 1,
+    "skip_reason": "unchanged optional pinned Tencent SDK signing test: SDK absent",
+    "focused_junit": "focused-tests.xml",
+    "ruff": "passed",
+    "git_diff_check": "passed",
+    "yaml_parse_disabled_gate": "passed",
+    "native_root_python310_import": "passed",
+    "saved_e7a82530_clean": true,
+    "saved_python": "3.13.7",
+    "old_command_and_consumed_ledger_unchanged": true
+  },
+  "native_supabase_startup_restore_cleanup_qualified": false,
+  "production_archive_qualified": false,
+  "ten_container_stack_qualified": false,
+  "CI_activated_or_executed": false,
+  "additional_server_or_account_mutations": 0,
+  "additional_production_calls": 0,
+  "additional_full_image_pulls": 0,
+  "new_commands_grants_keys_storage_or_paid_resources": false,
+  "same_command_deferred_update_only": true,
+  "remaining_barriers": [
+    "integration-owner review and freeze/activation of disabled synthetic candidate",
+    "actual Supabase image startup/restore/expiry/cleanup qualification",
+    "future owner Content-only update/readback and exact new-body caller binding",
+    "live accepted measured decoder/image/storage/resource budgets and fixed installed host package",
+    "owner-selected existing private encrypted offhost destination and retention/key custody",
+    "independent production archive coverage/oracle and complete stack deployment/rollback qualification"
+  ],
+  "ordinary_private_output_expires": "2026-10-10",
+  "worktree_retirement": "within24hours of merge/archive; no broad cleanup",
+  "files": [
+    {
+      "path": "scripts/phase9_local_dump_restore.py",
+      "bytes": 132507,
+      "sha256": "1b2b07c2f093bbb2a154f760e19e2e4ffe981c8785c4ee14a5659461bd65d3b8"
+    },
+    {
+      "path": "tests/native_same_host_supabase_recovery.py",
+      "bytes": 27654,
+      "sha256": "e69521c50d2e78650e97daafaefd263fca542ca01072bbefcc2172f680630861"
+    },
+    {
+      "path": "tests/test_same_host_recovery_ci_proposal.py",
+      "bytes": 6224,
+      "sha256": "8ad68c4551e889120e2209d3f506560baa17a00c440b0b691020aa896002f2c7"
+    },
+    {
+      "path": "tests/test_same_host_restore_diagnostic.py",
+      "bytes": 18664,
+      "sha256": "34741d5435d5f8a3dcd3bfb258850e6326e61b4449c1ecaf8f6100334f7b7d1f"
+    },
+    {
+      "path": "tests/test_same_host_decode_diagnostic.py",
+      "bytes": 9939,
+      "sha256": "e87090e2e5cca4fab8b166aac232107584d437c07db805de7427f29c393b14f2"
+    },
+    {
+      "path": "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+      "bytes": 8959,
+      "sha256": "bca38d9261a1a4b5962ccde53ce0105aed5cf0af711f294c8fb363e70dca0988"
+    },
+    {
+      "path": ".github/workflows/same-host-recovery-synthetic.yml",
+      "bytes": 2761,
+      "sha256": "750ed6327f3b1f156f67a796055aab1e975c4047bc5cfc084cd96553ff38d7c3"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/docker-entrypoint.sh",
+      "bytes": 12787,
+      "sha256": "1f8ff7a1e55307db27baf8b5b2f9b6fb50c7b12beec65a84e8b4bc2a629fc3bb"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/before-create.sql",
+      "bytes": 2617,
+      "sha256": "786b866e0c9d0921d2006e60af0e8f61ae1d40d780bfb010fdb069f24c124d84"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/dblink/after-create.sql",
+      "bytes": 380,
+      "sha256": "1833f3658f1759c70da8e001abe47062e6917e37ff4e4b393a88fa89d67ced60"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/pg_cron/after-create.sql",
+      "bytes": 683,
+      "sha256": "dc7901b468699c6b1bca1e26059b3306261953a504c46737b3fd1fa7fb58c415"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/pg_repack/after-create.sql",
+      "bytes": 247,
+      "sha256": "76ef452c4c0e1b50dec6b62172f4f021282950b81a09082865cadf2669214a33"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/pg_tle/after-create.sql",
+      "bytes": 31,
+      "sha256": "b1a25ca2a5641a8283131b1b7b10f23ca19926801bd61ae92f978631c8dfec0c"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/pgmq/after-create.sql",
+      "bytes": 4588,
+      "sha256": "6574f6600a4e68227a8e57924e92a739a824f43b7826de4cc255106edbed442c"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/pgsodium/after-create.sql",
+      "bytes": 752,
+      "sha256": "978152f7a93d0eab0abf3cf654ed8b4d28a702352d2a60719ccf3475475cf651"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/pgsodium/before-create.sql",
+      "bytes": 204,
+      "sha256": "4692a2a606b3ef378b91fb200bd62fa4cd39d66fb7184bb3ab641c0866faff87"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/postgis_tiger_geocoder/after-create.sql",
+      "bytes": 924,
+      "sha256": "ed9b18bc428c6996e021303352666237b0795ae903d898736daf74bc49c8358f"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/postgres_fdw/after-create.sql",
+      "bytes": 420,
+      "sha256": "5b38f0758e4d79f7c2e951fcaa6b1efe9b03ab80d38c651bcec03ff72046790e"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/supabase_vault/after-create.sql",
+      "bytes": 662,
+      "sha256": "7ad832cac5008e9317c473c6090e8f38d30af2fc93c9d4799b345857d18fde84"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/pgsodium_getkey.sh",
+      "bytes": 208,
+      "sha256": "359296e6e9d3ceb2f110e10f4f7c43d878b3bf339b4cd67a6c1b9b02d2044e43"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/postgresql.conf",
+      "bytes": 28344,
+      "sha256": "ac675b386548bf2f2202e9a04403e0aa0e45cd782d6d7bed3cb56854ae092e69"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/read-replica.conf",
+      "bytes": 217,
+      "sha256": "099047dea6265a67dbac3c70a9d7780cce912de6b39d52dc2b64d600cd4ebe88"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/supautils.conf",
+      "bytes": 4094,
+      "sha256": "fc6a74c86b808065c9a4b6d7c1a01eae51dcabb29d0e2ca2d4cb3b8a064ca34e"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/wal-g.conf",
+      "bytes": 487,
+      "sha256": "4f40f09a86e15ea72bb35bed01c4ebcb35d9eaff6fbb708e7f7b8a7bbb8a38be"
+    },
+    {
+      "path": "docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md",
+      "bytes": 2891,
+      "sha256": "6e38ca1bcb9cb388814c9cb983be1042c4a7bf63db459b7554f407d30bdb7946"
+    },
+    {
+      "path": "docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/modify-existing-command.input.json",
+      "bytes": 27383,
+      "sha256": "9af122421235e3e40bba4e7a5e7aa8da1b03f88b5e6399ee93f729d3032d8d06"
+    },
+    {
+      "path": "docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/new.command.txt",
+      "bytes": 20497,
+      "sha256": "76849a4fe0258864f7c1212287f05782b9bf22b3b15cdb2179910cc68073fc5a"
+    },
+    {
+      "path": "docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/old.accepted-wire.command.txt",
+      "bytes": 11668,
+      "sha256": "9e7f628b321a0ba327cc132834de88cbdbde973fe6b7bff4a169261c5d8f5066"
+    },
+    {
+      "path": "docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/plan.json",
+      "bytes": 1898,
+      "sha256": "dd0c84c9e2e254aa249a2dbff4ee1114b639e3cc20214878ac770e1b21f51865"
+    },
+    {
+      "path": "docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/rollback-content-only.input.json",
+      "bytes": 15611,
+      "sha256": "481c6f17fdebc683c6c3d09f1310022c781688781cc2c9da2ef3d2cbd85ca63a"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-ci-proposal-20261003/README.md",
+      "bytes": 4465,
+      "sha256": "15efcdfda46b09a02b1116ce005a43083a81a285812b83c31d0e0cf4eb23d759"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-ci-proposal-20261003/focused-tests.xml",
+      "bytes": 67539,
+      "sha256": "40447f05bfccf128cbc0c37415007905974425d9b4506d4ea7ae17a275a2ad43"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-ci-proposal-20261003/linux-amd64.config.json",
+      "bytes": 20164,
+      "sha256": "8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-ci-proposal-20261003/linux-amd64.manifest.json",
+      "bytes": 9392,
+      "sha256": "caae3d066f437332d593011e3e7ecf78ab005ce9b89378efd53f97f0410563ad"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-ci-proposal-20261003/native-python310-import.json",
+      "bytes": 813,
+      "sha256": "408632eab53ca081c0669c016cb8fc212b93ed3d3542e3358d6cbc14b57b6957"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-ci-proposal-20261003/public-image-defaults-provenance.json",
+      "bytes": 10325,
+      "sha256": "4ceac95a808efe4fe169b682278a1da8f2e2c676be654d9a9bf3cb0be2bf6275"
+    },
+    {
+      "path": "docs/rehearsal/same-host-recovery-ci-proposal-20261003/public-image-metadata.json",
+      "bytes": 1014,
+      "sha256": "1f537dd4517ae3b116275b04f476c96d9ddc95dea94ec9bde34016c9b173f85e"
+    }
+  ]
+}
