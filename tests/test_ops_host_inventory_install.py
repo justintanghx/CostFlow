@@ -642,7 +642,7 @@ def test_launcher_snapshot_hash_and_seal_before_fixed_exec(failure, capsys):
     position = 0
 
     def opening(path, flags):
-        assert path == "/tmp/costflow-host-inventory-install-candidate.py"
+        assert path == "/tmp/costflow-host-inventory-install-v2-diagnostic.py"
         assert flags == 15
         events.append("open")
         return 3

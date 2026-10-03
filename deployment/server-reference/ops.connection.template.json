@@ -432,16 +432,16 @@
       "execution_supported": false,
       "owner_approval": "not_requested_for_diagnostic_candidate; original approval does not transfer",
       "method": "existing OrcaTerm file upload plus one short pinned terminal paste after exact action-time approval",
-      "upload_path": "/tmp/costflow-host-inventory-install-candidate.py",
-      "package_filename": "costflow-host-inventory-install-candidate.py",
+      "upload_path": "/tmp/costflow-host-inventory-install-v2-diagnostic.py",
+      "package_filename": "costflow-host-inventory-install-v2-diagnostic.py",
       "package_bytes": 47557,
       "package_sha256": "f4d9de814d1d31a15e775ce104544153b9e6991549a1a1e455260b0fe02a420e",
       "installer_repository_path": "scripts/ops_host_inventory_install.py",
       "report_embedding": "existing exact reporter bytes as readable raw literal; repo installer has empty payload",
-      "launcher_filename": "costflow-host-inventory-launch-candidate.txt",
-      "launcher_bytes": 1588,
-      "launcher_sha256": "bdd69df55aa3fea7211ee6c854c4880b2b2c6a2ac2f82c1c47aa58e73e0988a4",
-      "launcher_content": "/usr/bin/sudo -n -u root /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=2s 120s /usr/bin/python3.10 -I -S -B - 2>/dev/null <<'COSTFLOW_FIXED_INSTALL'\nimport os,sys\ntry:\n import stat,hashlib,fcntl\n if (os.getuid(),os.geteuid(),os.getgid(),os.getegid())!=(0,0,0,0): raise ValueError()\n os.environ.clear(); os.chdir('/')\n fd=os.open('/tmp/costflow-host-inventory-install-candidate.py',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)\n try:\n  st=os.fstat(fd)\n  if not stat.S_ISREG(st.st_mode) or st.st_size!=47557: raise ValueError()\n  data=b''\n  while len(data)<=47557:\n   chunk=os.read(fd,min(4096,47557+1-len(data)))\n   if not chunk: break\n   data+=chunk\n finally: os.close(fd)\n if len(data)!=47557 or hashlib.sha256(data).hexdigest()!='f4d9de814d1d31a15e775ce104544153b9e6991549a1a1e455260b0fe02a420e': raise ValueError()\n m=os.memfd_create('costflow-fixed-install',os.MFD_ALLOW_SEALING|os.MFD_CLOEXEC)\n p=0\n while p<len(data):\n  n=os.write(m,data[p:])\n  if n<=0: raise ValueError()\n  p+=n\n seals=fcntl.F_SEAL_WRITE|fcntl.F_SEAL_GROW|fcntl.F_SEAL_SHRINK|fcntl.F_SEAL_SEAL\n fcntl.fcntl(m,fcntl.F_ADD_SEALS,seals)\n if fcntl.fcntl(m,fcntl.F_GET_SEALS)&seals!=seals: raise ValueError()\n os.set_inheritable(m,True)\n os.closerange(3,m); os.closerange(m+1,1048576)\n os.execve('/usr/bin/python3.10',['/usr/bin/python3.10','-I','-S','-B','/proc/self/fd/'+str(m)],{'LANG':'C','LC_ALL':'C'})\nexcept BaseException:\n print('{\"schema\":\"costflow.ops_install_receipt.v1\",\"status\":\"blocked\",\"error\":\"upload_or_sealed_launch_failed\"}')\n sys.exit(1)\nCOSTFLOW_FIXED_INSTALL\n",
+      "launcher_filename": "costflow-host-inventory-launch-v2-diagnostic.txt",
+      "launcher_bytes": 1592,
+      "launcher_sha256": "1c872df025985323ec2cb8a8bad7fc7627a24e92aab6fc4a861ce0a1aefb9eca",
+      "launcher_content": "/usr/bin/sudo -n -u root /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=2s 120s /usr/bin/python3.10 -I -S -B - 2>/dev/null <<'COSTFLOW_FIXED_INSTALL'\nimport os,sys\ntry:\n import stat,hashlib,fcntl\n if (os.getuid(),os.geteuid(),os.getgid(),os.getegid())!=(0,0,0,0): raise ValueError()\n os.environ.clear(); os.chdir('/')\n fd=os.open('/tmp/costflow-host-inventory-install-v2-diagnostic.py',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)\n try:\n  st=os.fstat(fd)\n  if not stat.S_ISREG(st.st_mode) or st.st_size!=47557: raise ValueError()\n  data=b''\n  while len(data)<=47557:\n   chunk=os.read(fd,min(4096,47557+1-len(data)))\n   if not chunk: break\n   data+=chunk\n finally: os.close(fd)\n if len(data)!=47557 or hashlib.sha256(data).hexdigest()!='f4d9de814d1d31a15e775ce104544153b9e6991549a1a1e455260b0fe02a420e': raise ValueError()\n m=os.memfd_create('costflow-fixed-install',os.MFD_ALLOW_SEALING|os.MFD_CLOEXEC)\n p=0\n while p<len(data):\n  n=os.write(m,data[p:])\n  if n<=0: raise ValueError()\n  p+=n\n seals=fcntl.F_SEAL_WRITE|fcntl.F_SEAL_GROW|fcntl.F_SEAL_SHRINK|fcntl.F_SEAL_SEAL\n fcntl.fcntl(m,fcntl.F_ADD_SEALS,seals)\n if fcntl.fcntl(m,fcntl.F_GET_SEALS)&seals!=seals: raise ValueError()\n os.set_inheritable(m,True)\n os.closerange(3,m); os.closerange(m+1,1048576)\n os.execve('/usr/bin/python3.10',['/usr/bin/python3.10','-I','-S','-B','/proc/self/fd/'+str(m)],{'LANG':'C','LC_ALL':'C'})\nexcept BaseException:\n print('{\"schema\":\"costflow.ops_install_receipt.v1\",\"status\":\"blocked\",\"error\":\"upload_or_sealed_launch_failed\"}')\n sys.exit(1)\nCOSTFLOW_FIXED_INSTALL\n",
       "sealed_memory_only": true,
       "account_and_installed_file_mutations_before_preflight": false,
       "package_upload_source_write": "explicitly included nonsecret temporary upload; not removed by installer",
@@ -466,7 +466,8 @@
           "pre_cleanup_poll",
           "unobserved"
         ],
-        "uncertain_primary_process_cleanup_forces_incomplete": true
+        "uncertain_primary_process_cleanup_forces_incomplete": true,
+        "distinct_upload_path_preserves_original": true
       }
     },
     "previous_frozen_package": {

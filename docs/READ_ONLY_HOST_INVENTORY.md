@@ -413,14 +413,14 @@ package. Command-name/account/agent/VPC and CAM checks belong to later work.
 
 The two handoff files are generated offline from this checkout:
 
-- `costflow-host-inventory-install-candidate.py`: readable installer plus the
+- `costflow-host-inventory-install-v2-diagnostic.py`: readable installer plus the
   unchanged reporter embedded as a raw bytes literal. No compressed/base64 or
   dynamic eval/exec source. Its installed helper remains the original hash.
-- `costflow-host-inventory-launch-candidate.txt`: one short terminal paste,
+- `costflow-host-inventory-launch-v2-diagnostic.txt`: one short terminal paste,
   pinned to the exact package size/SHA-256. It never downloads source.
 
 Use the owner's **existing OrcaTerm file upload**, saving the first file exactly
-at `/tmp/costflow-host-inventory-install-candidate.py` on the selected instance.
+at `/tmp/costflow-host-inventory-install-v2-diagnostic.py` on the selected instance.
 The fixed temporary upload is nonsecret reviewed source, under 64 KiB. Do not
 paste the full package or run it directly. After exact action-time approval,
 paste the second file once in the same existing owner terminal. Its existing
@@ -514,6 +514,9 @@ The frozen owner-approved source is commit
 Preserve those files and the original receipt. This separate candidate changes
 failure diagnostics and has **no inherited execution approval**. Its delivery
 manifest remains disabled and uses fresh source/package/launcher bindings.
+The v2 diagnostic upload uses a distinct fixed temporary filename, preserving
+the original source upload; only delivery names/path differ from the reviewed
+diagnostic installer bytes.
 
 The owner supplied an actual `rollback_incomplete` receipt with
 `error=command_failed`, `local_preflight_passed=true`, both report IDs null and
