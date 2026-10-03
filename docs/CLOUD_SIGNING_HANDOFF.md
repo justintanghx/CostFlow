@@ -1,5 +1,211 @@
 # CostFlow cloud signing preparation — zero added spend
 
+## Current owner handoff — workstream C, 2026-10-03
+
+**Preparation is complete on an isolated task branch; real signing is blocked.**
+This section supersedes the older primary-repository secret submission proposal
+and pre-native-qualification status below. Do not run those older owner snippets.
+The task started at `7f5708ba9e7c5372083f36593ae9f047f0272492` and incorporated
+the integration owner's `d0ccad1afcb6fc6b5b0ef6c72a499d7f2fc4fe32`, tree
+`4ad3622179e61d775ba9bac4aa0cf6491643fe0e`, only into its own branch.
+Saved `e7a82530`, Python 3.13.7, input/lock bytes, main and Windows guard files
+are preserved. No repository skills were present; the repository contract and
+cloud/release instructions were inspected. The integration owner alone merges.
+
+The inherited native ownership source is
+[`0c155cba62b6c969de62f313dcca9dd62fbe34ae`](https://github.com/justintanghx/CostFlow/commit/0c155cba62b6c969de62f313dcca9dd62fbe34ae), tree
+`f65e41c3e2acc4897a1dbed8ae49612c50ba3819`, with accepted outcome
+[`84e2fa227350dc613d213e96af105ca282171c32`](https://github.com/justintanghx/CostFlow/commit/84e2fa227350dc613d213e96af105ca282171c32).
+[Native run 37108990950](https://github.com/justintanghx/CostFlow/actions/runs/37108990950),
+attempt 1, passed eight synthetic cases with positive exact-handle cleanup.
+The original public receipt SHA-256 is
+`1cd6031f8739dfb5e48739adfc389ecc13ca432a0c90dfd4f5075896d24d5548`.
+This task did not rerun it. The qualified native helper and ownership probe stay
+byte-identical to the integrated baseline. Real-key custody, internal-CA trust,
+timestamps, signed artifacts, abrupt-loss cleanup and release remain unqualified.
+The checker has additional intake/package paths, so future implementation/source
+hashes must be measured again; never reuse the old four-file approval unchanged.
+
+### The owner's minimal decisions and actions
+
+The team prepares all hashes, files and commands. The owner is not asked to
+design a workflow or send a password/key in chat. Read-only checks and ordinary
+preparation coding/push need no extra approval. There are two future action
+packets in this signing workstream; promotion remains a later release decision.
+
+1. **Secure setup packet, after the owner chooses the trust target.** Approve
+   owner-created private `justintanghx/CostFlow-Signing`, with no collaborators,
+   and its verified exclusion from Codex and every other applicable writer/app/
+   token path. In GitHub Settings → Applications → Installed GitHub Apps →
+   Codex → Configure, choose “Only select repositories”, preserve the intended
+   existing source selections, and exclude `CostFlow-Signing`; review authorized
+   apps/tokens as well. The current “All repositories” report fails isolation.
+   The owner creates the repository through GitHub UI, never through Codex; an
+   app-created repository may automatically become accessible to that app.
+   No such change is made here. Account owners, GitHub and trusted workflow
+   code retain access; this is not an HSM or proof of private-key non-exportability.
+   [GitHub App access rules](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps).
+   The same packet approves an expiring fine-grained source-read token restricted
+   to **CostFlow only**, `Contents: read` and `Actions: read`, entered by the owner
+   into the signing repository as `COSTFLOW_BUILD_READ_TOKEN`. Metadata access is
+   implicit; no write, workflow-management or administration permissions.
+   This additional read credential is required because the signing repository's
+   default token cannot read the private source repository.
+   [GITHUB_TOKEN repository scope](https://docs.github.com/en/actions/concepts/security/github_token).
+   The team supplies the immutable disabled workflow/approval files for the owner
+   to install and read back in the excluded repository. Source implementation
+   remains hash-pinned in CostFlow; the signing repository holds only its approved
+   registration/authorization and scoped secrets. No automatic cross-repo writer,
+   PR, fork or reusable caller is introduced.
+
+   Keep the real key local until isolation, tool/image/trust readiness and $0
+   capacity are verified. Only then does the owner perform the already-described
+   one fresh leaf-only AES256-SHA256 UI export to
+   `C:\CostFlowSigningCerts\code-signing-cloud-handoff-91BBE2E6.pfx`, refusing an
+   existing destination. Original `code-signing.pfx` and store key remain intact.
+   An owner-only local check measures the exported file and exact leaf DER;
+   encryption choice and actual possession remain separate checks. Reuse the
+   existing leaf `91BBE2E6D18AB05DBF80BC02DDE18C358D58E896`; never export the CA
+   key, regenerate certificates or purchase a certificate. After the team fills
+   the exact file hash/length and paired recovery record, the owner submits
+   `COSTFLOW_SIGNING_LEAF_PFX_B64` and `COSTFLOW_SIGNING_LEAF_PFX_PASSWORD` only
+   to **CostFlow-Signing**, using private local stdin/masked entry. Name-only
+   absence/readback and serialized submission are required; GitHub secret upsert
+   cannot guarantee atomic no-overwrite. Paired removal is limited to newly
+   created names in that approved window; uncertainty stops execution.
+
+2. **One artifact-bound execution packet.** After the final candidate is frozen,
+   approve its exact unsigned build and signing implementation/workflow, owner
+   operator, first attempt, native trust target, current quota/hard-stop evidence,
+   exact SDK tool hash, public RFC3161 endpoints and at most three attempts per
+   target. The team bundles build → intake → signing → cleanup → local packaging
+   and readback in this one reviewable packet, while retaining separate phases
+   and keeping keys unavailable during candidate execution. Owner-only manual
+   signing in the isolated repository occurs only after parent cost/scope review;
+   no CI activation is authorized now. GitHub Free/private supplies no paid
+   environment reviewers. Private workflow registration must exist on that
+   repository's default branch before dispatch; preparing it here registers
+   nothing. Unused free quota/storage is not assumed, and an approved trust
+   target requiring paid capacity stops the $0 route.
+
+**Trust decision cannot be omitted.** The existing publisher is issued by
+`CostFlow Internal CA`; historical stock native trust was false `0x800b010a`.
+The team must identify an already operated Windows target that trusts the exact
+public root DER SHA-256
+`5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9`,
+or prepare a separately approved trust change naming the exact runner/image,
+CurrentUser/LocalMachine store, public certificate, collision handling, lifetime
+and positive cleanup/readback. No target has been selected or changed here.
+The current signer still refuses an untrusted chain and performs **Online**
+revocation checks with `NoFlag`; root import alone may not make an internal CA
+pass revocation. Missing CA revocation support is a blocker, not permission to
+switch to `NoCheck`/`AllowUnknownCertificateAuthority`. `Test-SigningCa.ps1`'s
+public chain-binding check is not the native trust gate. Full Setup's existing
+Root/TrustedPublisher installation is a separate, later installation approval.
+Internal managed trust cannot promise public SmartScreen reputation or warning
+suppression. [Microsoft SmartScreen reputation behavior](https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/).
+
+### Completed implementations and use by the team
+
+- `cloud_dev.py prepare-signing-policy` measures the exact clean Git commit/tree,
+  Python, version, lock-manifest and unsigned recipe hashes into the existing
+  **disabled** policy, printed to stdout. It checks the source before/after and
+  validates all seven lock inputs. It writes no source, activates no workflow and
+  changes no version. The team places its public output in the later immutable
+  signing implementation after the candidate freeze, avoiding a self-hash cycle.
+- `release_signing_preflight.py intake` validates the existing builder's exact
+  `unsigned.json/source.zip/payload/evidence` transport, bounded ordinary files,
+  archived recipe/version/lock bytes and exact owner-dispatched successful run/
+  artifact ID/name/attempt. Receipts-only, expired, foreign, extra or tampered
+  artifacts are rejected. The retained approval verifier uses the same provenance
+  predicate. JSON/API readback consistency does not authenticate a fabricated
+  receipt; independently acquired owner-selected hashes remain mandatory.
+- Approval schema v2 and the literally disabled prepared workflow now require
+  **CostFlow-Signing** custody and explicit owner/app/token access attestations.
+  Primary CostFlow custody and old v1 records are rejected. Attestations are
+  consistency checks, not a programmatic audit of GitHub access. The source-read
+  token is used only for pinned implementation checkout and source API/artifact
+  reads; the two real-key secret references remain confined to one signing step.
+  No secret has been read/set and no repository/security settings have changed.
+- `make_update_package.py --prepared-handoff` reuses the existing code-update
+  packager after retained v3 signing/cleanup verification. A team-prepared public
+  `costflow.prepared_package_handoff.v1` file contains `policy`, `unsigned`,
+  `readback`, `result`, and `source_archive`, each as an absolute public `path`
+  plus owner-selected SHA-256, and the approved `approval_sha256`. Its own hash is
+  selected independently. All inputs/source archive, baked version and complete
+  signed tree are checked before a new exclusive output directory is created.
+  Output containment compares normalized source/output paths; parent-directory
+  aliases cannot place new package files inside the signed input tree.
+  Rebuilds, signing, candidate execution, fallback version selection, overwrite,
+  silent omission, private material and remote writes are absent. A successful
+  local result has exactly the update ZIP, ordinary `manifest.json`, and
+  `package-readback.json`, with immutable input/output hashes and all qualification
+  flags false. Failure may retain partial files for review; no success receipt is
+  written and no upload follows. The input tree is rechecked after packaging.
+- `release_signing_preflight.py package` reuses the retained shared ZIP-content
+  validator and compares **every member**, including dependencies, against the
+  signed-tree receipt in update, `current/` portable or `lib/app/` full-nupkg
+  layouts. Only independently inventoried generated metadata may be added; extra
+  executable/private material, aliases and collisions fail. Portable additionally
+  requires an empty sibling `.portable` marker. This makes existing Velopack
+  output inspectable without introducing another packager, extractor or uploader.
+- Full Setup compilation now fails if its expected output is missing; signature
+  readback uses `/pa /all /tw` and rejects timestamp warnings. The stale retained
+  lane contract now asserts the existing A/B plus Windows/Linux C coverage path
+  and the already-documented exclusion of separately authorized performance
+  experiments. The actual lane implementation and CI behavior are unchanged.
+
+Team commands are preparation examples, never execution authority:
+
+```text
+python scripts/cloud_dev.py prepare-signing-policy --expected-commit <FROZEN_SOURCE_SHA> --expected-tree <FROZEN_SOURCE_TREE> --attempt 1
+python scripts/release_signing_preflight.py intake --policy <FROZEN_POLICY> --policy-sha256 <POLICY_SHA256> --manifest <BUNDLE>/unsigned.json --manifest-sha256 <UNSIGNED_SHA256> --artifact-root <BUNDLE> --build-selection <SELECTED_BUILD_JSON> --run <INDEPENDENT_RUN_READBACK_JSON> --artifact <INDEPENDENT_ARTIFACT_READBACK_JSON>
+python scripts/make_update_package.py <VERSION> <SIGNED_PAYLOAD_DIRECTORY> <NEW_EXTERNAL_OUTPUT_DIRECTORY> --prepared-handoff <PUBLIC_TEAM_HANDOFF_JSON> --prepared-handoff-sha256 <OWNER_HANDOFF_SHA256>
+python scripts/release_signing_preflight.py package --policy <FROZEN_POLICY> --policy-sha256 <POLICY_SHA256> --manifest <NATIVE_READBACK_JSON> --manifest-sha256 <READBACK_SHA256> --artifact-root <SIGNED_PAYLOAD_DIRECTORY> --unsigned-manifest <UNSIGNED_JSON> --unsigned-manifest-sha256 <UNSIGNED_SHA256> --package <EXISTING_PACKAGE> --layout <update|portable|full_nupkg>
+```
+
+The selected-build JSON has the existing approval `build` fields: `run_id`,
+`artifact_id`, `workflow_commit`, `workflow_path`. Optional generated metadata
+uses `--additions <PUBLIC_JSON> --additions-sha256 <OWNER_SHA256>`, with `files`
+holding the existing `{path, bytes, sha256}` descriptors. The team prepares these
+fields; the owner reviews a readable packet instead of writing JSON.
+
+**Remaining release boundaries:** code-update packaging and complete member
+readback are implemented offline. Existing `release.ps1 Build` still rebuilds and
+signs/packages together, and `DryRun` still signs. Do not use it with cloud keys
+to bypass prepared signing. Velopack Setup/Full Setup/delta assembly and wrapper
+signing must be adapted and rehearsed through the existing controllers, with
+trusted tool hashes, a real approved baseline, installer payload/source bindings,
+timestamp/native receipts, rollback and installed-image evidence. The new ZIP
+path is not a complete Setup release. Final BUSINESS/quality/signed-GUI/install/
+upgrade/rollback/release-tail gates remain mandatory. Version 2.4.6 is only a
+preparation candidate; changed source cannot overwrite or masquerade as its
+published assets. A new greater version and frozen final integration are still
+owner decisions. This task performs only local tests and normal preparation
+push; added cloud spend is zero and no free-cloud execution has been assumed.
+
+Final offline verification in the selected Linux environment passed **725 tests**,
+with **32 explicit Windows/PowerShell skips**, no failures or deselections.
+The broader run includes retained intake/signing/cleanup predicates, current-source
+unsigned and packaging contracts, all-member ZIP counterexamples and release
+feed/tail/finalize/canary contracts. JUnit is
+`/tmp/costflow-signing-c-final.xml`. Ruff for touched Python/tests, Python syntax,
+generated-doc consistency, all seven input/lock hashes and Git whitespace checks
+passed. No `costflow/` code changed, so generated symbols need no regeneration.
+PowerShell is unavailable in this selected environment; new workflow changes
+were YAML/guard/secret-scope checked, while embedded native scripts were unchanged.
+The run is offline contract evidence, not the full product Gate, a real build,
+native signing/trust, Windows installation/upgrade/rollback or production rehearsal.
+Local evidence expires under the existing seven-day lifecycle; the task worktree
+must be archived/retired after the integration owner accepts this handoff.
+
+## Historical preparation and immutable evidence
+
+The older notes below preserve decisions and receipts. Their primary-repository
+custody snippets and pre-native blocked status are superseded above. They are
+not current action instructions, and the v2 isolated-custody checker rejects
+their old approval/destination.
+
 Status: **disabled preparation; no current-source signed artifact or release qualification**.
 The inspected source is development integration
 `d9098f39bfea8bb916124c33cff1c2b5cf06080a`, tree

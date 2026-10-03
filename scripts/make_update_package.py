@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import zipfile
+from pathlib import Path
 
 #: 更新包**只**含这些代码件; 显式排除模型/自检产物/用户数据。
 PACKAGE_EXCLUDE_TOP = {"translation_model", "ollama_runtime", "_selftest.txt"}
@@ -64,6 +65,7 @@ def build_package(
     min_supported: str = "",
     notes: str = "",
     exe_name: str = "CostFlow.exe",
+    exclusive: bool = False,
 ) -> dict:
     """打更新包 zip + 写 manifest.json。返回 manifest dict。
 
@@ -109,10 +111,10 @@ def build_package(
     if not os.path.isfile(exe_path):
         raise FileNotFoundError(f"缺 exe: {exe_path}")
 
-    os.makedirs(out_dir, exist_ok=True)
+    os.makedirs(out_dir, exist_ok=not exclusive)
     zip_name = f"CostFlow-{version}.zip"
     zip_path = os.path.join(out_dir, zip_name)
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(zip_path, "x" if exclusive else "w", zipfile.ZIP_DEFLATED) as z:
         z.write(exe_path, exe_name)
         for root, _dirs, files in os.walk(internal):
             for fn in files:
@@ -128,9 +130,81 @@ def build_package(
         "min_supported_version": min_supported,
         "notes": notes,
     }
-    with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8") as fh:
+    with open(os.path.join(out_dir, "manifest.json"), "x" if exclusive else "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, ensure_ascii=False, indent=2)
     return manifest
+
+
+def build_prepared_package(handoff: Path, handoff_sha256: str, dist_dir: str, out_dir: str,
+                           *, url: str = "", min_supported: str = "", notes: str = "",
+                           expected_version: str | None = None) -> dict:
+    """Package previously signed bytes after cleanup, without a key or rebuild.
+
+    The team prepares one hash-selected public handoff. Every receipt is checked
+    through the retained signing verifier. This creates local code-update assets,
+    never grants native or complete Setup/release qualification.
+    """
+    try:
+        from scripts import release_signing_preflight as signing
+    except ModuleNotFoundError:
+        import release_signing_preflight as signing
+    context = signing._json(handoff, handoff_sha256)
+    signing._require(set(context) == {"schema", "policy", "unsigned", "readback", "result",
+                                     "source_archive", "approval_sha256"}
+                     and context["schema"] == "costflow.prepared_package_handoff.v1",
+                     "Prepared packaging handoff differs")
+    loaded = {}
+    for name in ("policy", "unsigned", "readback", "result", "source_archive"):
+        item = context[name]
+        signing._require(isinstance(item, dict) and set(item) == {"path", "sha256"}
+                         and isinstance(item["path"], str) and Path(item["path"]).is_absolute(),
+                         "Explicit public packaging input required")
+        if name != "source_archive":
+            loaded[name] = signing._json(Path(item["path"]), item["sha256"])
+    policy, unsigned, readback, result = [loaded[name] for name in
+                                        ("policy", "unsigned", "readback", "result")]
+    archive = Path(context["source_archive"]["path"])
+    signing._ordinary(archive)
+    signing._require(0 < archive.stat().st_size <= signing.MAX_BYTES, "Source archive size differs")
+    signing._require(signing._hex(context["source_archive"]["sha256"])
+                     and signing._same(unsigned["source_archive"], {
+                         "bytes": archive.stat().st_size,
+                         "sha256": context["source_archive"]["sha256"]})
+                     and signing._sha256(archive) == context["source_archive"]["sha256"],
+                     "Prepared packaging source archive differs")
+    signing.verify_source_archive(policy, archive)
+    root = Path(dist_dir)
+    def check_signed():
+        signing.verify_publication(policy, readback, root, unsigned,
+                                   context["unsigned"]["sha256"], result,
+                                   context["approval_sha256"], context["readback"]["sha256"])
+    check_signed()
+    signing._require(all(row["path"] == "CostFlow.exe" or row["path"].startswith("_internal/")
+                         for row in readback["files"]), "Code package would omit approved signed files")
+    version = policy["source"]["release_version"]
+    signing._require(not expected_version or expected_version == version,
+                     "Requested prepared version differs")
+    signing._require(_dist_baked_version(dist_dir) == version,
+                     "Prepared package requires the exact baked version; no source fallback")
+    destination = Path(out_dir)
+    signing._require(not any(path.is_symlink() or path.is_junction()
+                     for path in (destination, *destination.parents))
+                     and not destination.exists()
+                     and not destination.resolve().is_relative_to(root.resolve()),
+                     "New ordinary package output required")
+    manifest = build_package(version, dist_dir, out_dir, url=url,
+                             min_supported=min_supported, notes=notes, exclusive=True)
+    packaged = signing.verify_packaged_tree(readback, destination / f"CostFlow-{version}.zip", "update")
+    check_signed()
+    proof = {"schema": "costflow.prepared_package_readback.v1", "source": policy["source"],
+             "handoff_sha256": handoff_sha256,
+             "bindings": {name: context[name]["sha256"] for name in loaded},
+             "source_archive_sha256": context["source_archive"]["sha256"],
+             "approval_sha256": context["approval_sha256"],
+             "manifest_sha256": _sha256(str(destination / "manifest.json")), **packaged}
+    with (destination / "package-readback.json").open("x", encoding="utf-8") as stream:
+        json.dump(proof, stream, sort_keys=True, indent=2)
+    return {**manifest, "prepared_package": proof}
 
 
 def main() -> int:
@@ -146,7 +220,22 @@ def main() -> int:
     ap.add_argument("--url", default="", help="manifest 里的 zip 下载地址(放服务器后的真实 URL)")
     ap.add_argument("--min", dest="min_supported", default="", help="最低可编辑版本(低于则只读)")
     ap.add_argument("--notes", default="", help="更新说明(用户会看到)")
+    ap.add_argument("--prepared-handoff", type=Path, help="Team-prepared public signed-byte handoff")
+    ap.add_argument("--prepared-handoff-sha256", help="Independently approved full handoff hash")
     a = ap.parse_args()
+    if a.prepared_handoff or a.prepared_handoff_sha256:
+        if not a.prepared_handoff or not a.prepared_handoff_sha256:
+            ap.error("Prepared handoff path and SHA-256 are required together")
+        try:
+            result = build_prepared_package(a.prepared_handoff, a.prepared_handoff_sha256,
+                                           a.dist_dir, a.out_dir, url=a.url,
+                                           min_supported=a.min_supported, notes=a.notes,
+                                           expected_version=a.version)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, zipfile.BadZipFile):
+            print('{"error":"Prepared packaging rejected; no upload or release authorized"}')
+            return 2
+        print(json.dumps(result, sort_keys=True))
+        return 0
     m = build_package(
         a.version,
         a.dist_dir,

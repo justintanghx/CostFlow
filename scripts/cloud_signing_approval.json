@@ -1,7 +1,7 @@
 {
-  "schema": "costflow.prepared_signing_approval.v1",
+  "schema": "costflow.prepared_signing_approval.v2",
   "enabled": false,
-  "repository": "justintanghx/CostFlow",
+  "repository": "justintanghx/CostFlow-Signing",
   "implementation": {"commit": "", "tree": ""},
   "source": {},
   "policy_sha256": "",
@@ -12,8 +12,14 @@
   },
   "custody": {
     "approved": false,
-    "destination": "justintanghx/CostFlow repository Actions secrets",
-    "pfx_sha256": "", "pfx_bytes": 0
+    "destination": "justintanghx/CostFlow-Signing repository Actions secrets",
+    "pfx_sha256": "", "pfx_bytes": 0,
+    "access_review": {
+      "owner_only": false, "codex_app_excluded": false,
+      "other_writer_app_token_access_reviewed": false,
+      "source_read_token_repository": "justintanghx/CostFlow",
+      "source_read_token_permissions": {"contents": "read", "actions": "read"}
+    }
   },
   "signing": {
     "approved": false,

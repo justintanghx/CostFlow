@@ -12,6 +12,11 @@
 | **Regeneration** | `python scripts/gen_docs.py` updates §8 and [`SYMBOLS.md`](SYMBOLS.md) |
 | **Verification** | `python scripts/gen_docs.py --check` (also in `check.ps1`, pre-commit, CI) |
 | **Verified against** | Device-private/migration SQLite `SCHEMA_VERSION=34`; 2.4.0 candidate PostgreSQL application migration catalogue through 086, upgrading a verified 060 baseline; production migration and deployment acceptance remain separate; module counts from §8 autogen block |
+
+The current cloud development source remains a **2.4.6 candidate** for preparation.
+Its signing and packaging path is documented in [CLOUD_SIGNING_HANDOFF.md](CLOUD_SIGNING_HANDOFF.md).
+Changed source requires a separately approved greater version before public promotion.
+
 Table of contents
 0. [Document metadata](#0-document-metadata)
 0.5. [AI and contributor onboarding](#05-ai-and-contributor-onboarding)

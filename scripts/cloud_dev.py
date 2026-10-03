@@ -358,6 +358,34 @@ def save_identity(output: Path, command: str) -> None:
     (output / "identity.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
 
 
+def prepare_signing_policy(expected_commit: str, expected_tree: str) -> dict:
+    """Measure a clean source into the existing disabled policy; never enable it."""
+    try:
+        from scripts import release_signing_preflight as signing
+    except ModuleNotFoundError:
+        import release_signing_preflight as signing
+    check_source(expected_commit, expected_tree)
+    check_python()
+    check_locks()
+    policy = json.loads((ROOT / "scripts/cloud_signing_policy.json").read_text())
+    signing.check_policy(policy)
+    version = re.search(r'__version__\s*=\s*"([^"]+)"',
+                        (ROOT / "costflow/__init__.py").read_text())
+    if version is None:
+        raise RuntimeError("Committed release version unavailable")
+    policy["source"] = {
+        "commit": expected_commit, "tree": expected_tree, "release_version": version[1],
+        "python": (ROOT / ".python-version").read_text().strip(),
+        "lock_manifest_sha256": signing._sha256(ROOT / "requirements/cloud-locks.json"),
+    }
+    policy["recipe_sha256"] = {
+        name: signing._sha256(ROOT / name) for name in policy["recipe_sha256"]
+    }
+    signing.check_policy(policy)
+    check_source(expected_commit, expected_tree)
+    return policy
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -367,7 +395,7 @@ def main() -> int:
         "--venv", required=True, help="New disposable virtualenv; existing paths refused"
     )
     sub.add_parser("static")
-    for command in ("verify-source", "unsigned-evidence"):
+    for command in ("verify-source", "unsigned-evidence", "prepare-signing-policy"):
         child = sub.add_parser(command)
         child.add_argument("--expected-commit", required=True)
         child.add_argument("--expected-tree", required=True)
@@ -391,6 +419,11 @@ def main() -> int:
         return 0
     check_python()
     check_locks()
+    if args.command == "prepare-signing-policy":
+        if args.attempt != "1":
+            raise RuntimeError("Only first-attempt preparation is supported")
+        print(json.dumps(prepare_signing_policy(args.expected_commit, args.expected_tree), indent=2))
+        return 0
     if args.command == "verify-source":
         print(json.dumps(check_source(args.expected_commit, args.expected_tree, args.attempt)))
         return 0

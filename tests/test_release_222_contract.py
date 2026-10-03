@@ -2470,10 +2470,10 @@ def test_quality_lane_contract_is_shared_by_local_and_ci() -> None:
             "loadfile",
             "--max-worker-restart=0",
             "-m",
-            "gate_a",
+            "gate_a and not performance_experiment",
         ),
-        "b": ("--strict-markers", "-m", "gate_b"),
-        "c": ("--strict-markers", "-m", "gate_c"),
+        "b": ("--strict-markers", "-m", "gate_b and not performance_experiment"),
+        "c": ("--strict-markers", "-m", "gate_c and not performance_experiment"),
     }
     assert postgres_binding_mode(runtime_dsn="", admin_dsn="") == "missing_dsn"
     assert (
@@ -2505,7 +2505,15 @@ def test_quality_lane_contract_is_shared_by_local_and_ci() -> None:
     check_text = (ROOT / "scripts/check.ps1").read_text(encoding="utf-8-sig")
     ci_text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert "scripts/phase7s_pytest_lanes.py" in check_text
-    assert "python scripts/phase7s_pytest_lanes.py --lane all --evidence-dir" in ci_text
+    # CI retains A/B and partitions C across Windows/Linux with an exact-coverage
+    # readback. Local check.ps1 still runs all lanes. Neither route includes the
+    # separately authorized performance experiments.
+    assert 'python scripts/phase7s_pytest_lanes.py --lane a --workers 2 --require-postgres --evidence-dir' in ci_text
+    assert 'python scripts/phase7s_pytest_lanes.py --lane b --require-postgres --evidence-dir' in ci_text
+    assert 'python scripts/ci_postgres_partition.py --platform windows --output' in ci_text
+    assert 'python scripts/ci_postgres_partition.py --platform linux' in ci_text
+    assert 'python scripts/ci_postgres_partition.py --verify' in ci_text
+    assert 'windows-checks/costflow-c-windows/partition.json linux-recovery/partition.json' in ci_text
     assert "phase7s_identity" not in check_text
     assert "FormalReceipt" not in check_text
 
@@ -3478,7 +3486,7 @@ def test_release_build_is_no_cache_and_uses_frozen_source_archive() -> None:
     assert 'ap.add_argument(\n        "--staging-dir"' in full_setup
     assert 'dist_full = os.path.join(staging_root, "dist_full")' in full_setup
     assert "shutil.copy2(installer_iss, staged_installer_iss)" in full_setup
-    assert 'verify_cmd = [signtool, "verify", "/pa", "/all", setup_exe]' in full_setup
+    assert 'verify_cmd = [signtool, "verify", "/pa", "/all", "/tw", setup_exe]' in full_setup
     assert "verify_result.returncode != 0" in full_setup
     assert '["powershell", "-NoProfile", "-Command", ps]' not in full_setup
     assert "[switch]$ControlledFullSetupVerifyRecovery" in text
