@@ -814,6 +814,8 @@ class IdentityBackend(Backend):
     def process_snapshot(self, budget):
         assert budget()
         self.events.append(("snapshot",))
+        self.snapshot_result = c.native_result(True, 18)
+        self.snapshot_close = c.native_result(True, None)
 
     def process_identity(self, pid):
         self.events.append(("identity", pid))
@@ -1065,3 +1067,55 @@ def test_measured_creation_facts_and_unbound_snapshot_labels_are_not_identity_ac
     assert report["strict_acceptance_qualified"] is False
     c.validate_safe(report)
     c.validate_census(report)
+
+
+class CompleteUiaBackend(IdentityBackend):
+    def uia(self, hwnd, deadline):
+        root = {key: 42 if key == "pid" else hwnd if key == "native_hwnd" else 50033 if kind is int else False
+                for key, (_, kind) in c.passive.PROPERTIES.items()}
+        return c.uia_probe(SOURCE, hwnd, (42, 43), 1, backend=Backend(),
+                           root_reader=lambda _: root, now=lambda: 0)
+
+
+@pytest.mark.parametrize("failure", [None, "identity-error", "parent", "basename", "open", "close", "snapshot",
+    "snapshot_close", "times_before", "times_after", "query", "capacity", "snapshot-call-error", "snapshot-incomplete"])
+def test_final_uia_completeness_recomputes_private_fields_instead_of_dropping_or_latching_them(failure):
+    engine = c.Census(processes(pids=(42,))[0], CompleteUiaBackend(), SOURCE, now=lambda: 0)
+    report = engine.run()
+    assert report["coverage"]["all_requested_fields_measured"] is False  # UIA still pending.
+    item = {"reason": "added", "attempt": 1, "first": native_identity(42),
+            "readback": native_identity(42), "creation_matches": True}
+    report["private_processes"].append(item)
+    if failure == "identity-error":
+        item["readback"]["identity_error"] = c.error_shape(RuntimeError())
+    elif failure in {"parent", "basename"}:
+        item["readback"]["ppid" if failure == "parent" else "basename"] = None
+    elif failure in {"open", "close", "snapshot", "snapshot_close", "times_before", "times_after"}:
+        item["readback"][failure] = c.native_result(False, 5)
+    elif failure == "query":
+        item["readback"]["queries"]["native-image"].update(success=False, win_error=31)
+    elif failure == "capacity":
+        item["readback"]["queries"]["native-image"]["copied_count"] = c.IMAGE_CAPACITY
+    elif failure == "snapshot-call-error":
+        report["snapshot_reads"][0] = {"state": "error", **c.error_shape(RuntimeError())}
+    elif failure == "snapshot-incomplete":
+        report["snapshot_reads"][0]["facts"]["available"] = False
+    plan = c.make_plan(engine, SOURCE, "0" * 32)
+    c.enrich_uia(report, plan, SOURCE, 24, reader=lambda hwnd, owner, deadline: engine.backend.uia(hwnd, deadline), now=lambda: 0)
+    assert report["coverage"]["all_requested_fields_measured"] is (failure is None)
+    assert report["strict_acceptance_qualified"] is False
+    c.validate_safe(report)
+    c.validate_census(report)
+
+
+def test_failed_native_snapshot_cannot_be_hidden_when_no_private_process_rows_exist():
+    backend = CompleteUiaBackend()
+    def snapshot(budget):
+        backend.snapshot_result = c.native_result(False, 5)
+        backend.snapshot_close = c.native_result(True, None)
+    backend.process_snapshot = snapshot
+    report = census(processes(pids=(42,))[0], backend).run()
+    assert report["private_processes"] == []
+    assert report["snapshot_reads"][0]["state"] == "measured"
+    assert report["snapshot_reads"][0]["facts"]["available"] is False
+    assert report["coverage"]["all_requested_fields_measured"] is False

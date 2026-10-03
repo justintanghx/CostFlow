@@ -236,6 +236,39 @@ def empty_native_identity(pid):
     }
 
 
+def private_fields_measured(report):
+    # Recompute from the retained field outcomes after UIA enrichment. The
+    # collector's overall flag is deliberately false before UIA is attempted.
+    return all(
+        record["state"] == "measured" and record["facts"]["available"] is True
+        for record in report.get("snapshot_reads", [])
+    ) and all(
+        phase["identity_error"] is None
+        and phase["ppid"] is not None
+        and phase["basename"] is not None
+        and all(
+            phase[field]["success"] is True
+            for field in (
+                "open",
+                "close",
+                "snapshot",
+                "snapshot_close",
+                "times_before",
+                "times_after",
+            )
+        )
+        and all(
+            query["success"] is True
+            and query["path_kind"] != "unknown"
+            and type(query["copied_count"]) is int
+            and 0 <= query["copied_count"] < query["capacity"]
+            for query in phase["queries"].values()
+        )
+        for row in report["private_processes"]
+        for phase in (row["first"], row["readback"])
+    )
+
+
 def text_shape(value):
     result = {
         "python_type": python_type(value),
@@ -641,7 +674,10 @@ class Census:
         _, record = self.read(
             "process.identity.unavailable",
             lambda: self.backend.process_snapshot(self.budget),
-            lambda _: {"available": True},
+            lambda _: {
+                "available": getattr(self.backend, "snapshot_result", {}).get("success") is True
+                and getattr(self.backend, "snapshot_close", {}).get("success") is True
+            },
         )
         self.report.setdefault("snapshot_reads", []).append(record)
 
@@ -903,25 +939,7 @@ class Census:
                 self.note(kind + ".enumeration.changed")
         self.reconcile(pids, after_pids, pids_ok and after_pids_ok)
         rows = [*self.report["processes"], *self.report["windows"]]
-        identities_measured = all(
-            phase["ppid"] is not None
-            and phase["basename"] is not None
-            and phase["open"]["success"] is True
-            and phase["close"]["success"] is True
-            and phase["snapshot"]["success"] is True
-            and phase["snapshot_close"]["success"] is True
-            and phase["times_before"]["success"] is True
-            and phase["times_after"]["success"] is True
-            and all(
-                query["success"] is True
-                and query["path_kind"] != "unknown"
-                and type(query["copied_count"]) is int
-                and 0 <= query["copied_count"] < query["capacity"]
-                for query in phase["queries"].values()
-            )
-            for row in self.report["private_processes"]
-            for phase in (row["first"], row["readback"])
-        )
+        identities_measured = private_fields_measured(self.report)
         if not identities_measured:
             self.note("process.identity.unavailable")
         measured = all(
@@ -2704,6 +2722,7 @@ def enrich_uia(
     rows = [*report["processes"], *report["windows"]]
     report["coverage"]["all_requested_fields_measured"] = (
         not report["caps_hit"]
+        and private_fields_measured(report)
         and report["coverage"].get("all_rows_attempted") is True
         and all(
             report["coverage"].get(k) is True
