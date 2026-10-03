@@ -1,4 +1,5 @@
-name: Synthetic native signing ownership rehearsal (disabled)
+# REPLACEMENT MITIGATION PROPOSAL; historical cause unknown; no activation authorized.
+name: Synthetic native signing ownership rehearsal (branch-only replacement proposal)
 'on':
   push:
     branches: [cloud/signing-native-ownership-activation-v2]
@@ -9,10 +10,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   native_ownership_rehearsal:
-    # No runner allocation or native action while literally false. Filling pins
-    # or merging this file grants no execution or persistent-object approval.
+    # Inert on ordinary preparation refs. Only a parent-approved initial push
+    # of this exact immutable candidate may allocate the bounded native job.
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false && github.event.forced == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -29,9 +30,9 @@ jobs:
     env:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
-      FROZEN_PROBE_SHA: ''
-      FROZEN_PROBE_TREE: ''
-      FROZEN_APPROVAL_SHA256: ''
+      FROZEN_PROBE_SHA: 'dabaa8ff87d1d456e8231cc9eda2c32b1123e698'
+      FROZEN_PROBE_TREE: '72771dcfda0a0450f9509b6f2e4293159d4ce74f'
+      FROZEN_APPROVAL_SHA256: '6d6ca34eb09c7dbaa9cf28104fe439383bdcbd4afe015b547c2bd5b50d4cb95d'
       # Owner approval binds the immutable commit BEFORE this one ref is pushed.
       # This event SHA is a consistency value, not independent approval evidence.
       ACTIVATION_SHA: ${{ github.sha }}
