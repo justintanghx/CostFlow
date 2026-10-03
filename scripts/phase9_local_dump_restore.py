@@ -31,6 +31,7 @@ if str(ROOT) not in sys.path:
 
 from scripts.staging_restore_binding import (  # noqa: E402
     StagingBindingError,
+    validate_recovery_coverage,
     validate_verifier,
 )
 from scripts.staging_restore_binding import (  # noqa: E402
@@ -49,6 +50,15 @@ POSTGRES_FINAL_READY_MARKER = "database system is ready to accept connections"
 READY_ATTEMPTS = 90
 READY_POLL_SECONDS = 1.0
 DEFAULT_TIMEOUT_SECONDS = 900
+DEFAULT_MEMORY_MIB = 1024
+DEFAULT_CPUS = 1
+RESOURCE_FORMAT = (
+    "{{.HostConfig.Memory}}|{{.HostConfig.MemorySwap}}|"
+    "{{.HostConfig.NanoCpus}}|{{.HostConfig.PidsLimit}}|"
+    "{{.HostConfig.LogConfig.Type}}|"
+    '{{index .HostConfig.LogConfig.Config "max-size"}}|'
+    '{{index .HostConfig.LogConfig.Config "max-file"}}'
+)
 APPLICATION_RESTORE_EVIDENCE_TYPE = "costflow.application_restore_gate.v1"
 IDENTITY_FORMAT = (
     '{{.Id}}|{{.Name}}|{{.Image}}|'
@@ -650,6 +660,8 @@ def _create_container(
     run_id: str,
     password: str,
     timeout: int,
+    memory_mib: int = DEFAULT_MEMORY_MIB,
+    cpus: int = DEFAULT_CPUS,
 ) -> str:
     with tempfile.TemporaryDirectory(prefix="costflow-restore-env-") as temp_dir:
         env_file = Path(temp_dir) / "postgres.env"
@@ -668,6 +680,8 @@ def _create_container(
             "docker",
             "run",
             "--detach",
+            "--pull",
+            "never",
             "--name",
             container_name,
             "--label",
@@ -676,6 +690,20 @@ def _create_container(
             f"costflow.restore.dump_sha256={dump_sha256}",
             "--publish",
             "127.0.0.1::5432",
+            "--memory",
+            f"{memory_mib}m",
+            "--memory-swap",
+            f"{memory_mib}m",
+            "--cpus",
+            str(cpus),
+            "--pids-limit",
+            "256",
+            "--log-driver",
+            "json-file",
+            "--log-opt",
+            "max-size=2m",
+            "--log-opt",
+            "max-file=1",
             # The image's shell probe can orphan pg_isready when Docker times
             # it out during a database clone. PostgreSQL as PID 1 then mistakes
             # that child's exit 2 for a crashed backend and restarts the cluster.
@@ -696,6 +724,23 @@ def _create_container(
     if CONTAINER_ID_RE.fullmatch(container_id) is None:
         raise RestoreFailure("container_id_invalid")
     return container_id
+
+
+def _verify_resource_limits(
+    *,
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+    container_id: str,
+    memory_mib: int,
+    cpus: int,
+    timeout: int,
+) -> None:
+    completed = _run(
+        runner, ["docker", "inspect", "--format", RESOURCE_FORMAT, container_id], timeout=timeout
+    )
+    memory_bytes = memory_mib * 1024**2
+    expected = f"{memory_bytes}|{memory_bytes}|{cpus * 10**9}|256|json-file|2m|1"
+    if completed.returncode != 0 or (completed.stdout or "").strip() != expected:
+        raise RestoreFailure("container_resource_limits_mismatch")
 
 
 def _verify_container_identity(
@@ -1279,6 +1324,8 @@ def _execute(
             run_id=manifest["container"]["run_id"],
             password=password,
             timeout=timeout,
+            memory_mib=manifest["resource_budget"]["memory_mib"],
+            cpus=manifest["resource_budget"]["cpus"],
         )
         manifest["container"]["id"] = container_id
         _verify_container_identity(
@@ -1292,6 +1339,14 @@ def _execute(
         )
         identity_verified = True
         manifest["container"]["ownership_verified"] = True
+        _verify_resource_limits(
+            runner=runner,
+            container_id=container_id,
+            memory_mib=manifest["resource_budget"]["memory_mib"],
+            cpus=manifest["resource_budget"]["cpus"],
+            timeout=timeout,
+        )
+        manifest["resource_budget"]["runtime_verified"] = True
         port = _loopback_port(runner=runner, container_id=container_id, timeout=timeout)
         manifest["container"].update({"host": "127.0.0.1", "port": port})
         attempts, readiness = _wait_ready(
@@ -1494,6 +1549,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--release-version", choices=("2.2.2", "2.4.6"), default="2.2.2")
     parser.add_argument("--environment", choices=("development", "staging"), default="development")
     parser.add_argument("--staging-manifest", type=Path)
+    parser.add_argument("--recovery-coverage-manifest", type=Path)
+    parser.add_argument("--expected-recovery-coverage-sha256", default="")
+    parser.add_argument("--memory-mib", type=int, default=DEFAULT_MEMORY_MIB)
+    parser.add_argument("--cpus", type=int, default=DEFAULT_CPUS)
     parser.add_argument("--database", default=DEFAULT_RESTORE_DATABASE)
     parser.add_argument("--expected-commit", required=True)
     parser.add_argument("--expected-tree", required=True)
@@ -1557,6 +1616,10 @@ def main(
         return 2
     try:
         staging = None
+        if not 512 <= args.memory_mib <= 2048 or not 1 <= args.cpus <= 2:
+            raise RestoreFailure("resource_budget_invalid")
+        if bool(args.recovery_coverage_manifest) != bool(args.expected_recovery_coverage_sha256):
+            raise RestoreFailure("recovery_coverage_path_and_hash_required")
         if args.release_version == "2.4.6" and args.environment != "staging":
             raise RestoreFailure("current_restore_requires_staging_environment")
         if args.environment == "staging":
@@ -1613,6 +1676,34 @@ def main(
         if staging is not None:
             manifest["staging_binding"] = staging
             manifest["environment"] = "staging"
+        manifest["resource_budget"] = {
+            "memory_mib": args.memory_mib,
+            "cpus": args.cpus,
+            "pids_limit": 256,
+            "swap_bytes": 0,
+            "log_max_size": "2m",
+            "log_max_file": 1,
+            "runtime_verified": False,
+            "host_headroom_verified": False,
+        }
+        if args.recovery_coverage_manifest is not None:
+            if staging is None:
+                raise RestoreFailure("recovery_coverage_requires_staging_binding")
+            try:
+                oracle_path = Path(
+                    args.verify_command[args.verify_command.index("--expected-manifest") + 1]
+                )
+                business_manifest_sha256 = _sha256_file(oracle_path)
+            except (OSError, ValueError, IndexError) as exc:
+                raise RestoreFailure("recovery_business_oracle_unreadable") from exc
+            manifest["recovery_coverage"] = validate_recovery_coverage(
+                args.recovery_coverage_manifest,
+                expected_sha256=args.expected_recovery_coverage_sha256,
+                source_fingerprint_sha256=staging["source_fingerprint_sha256"],
+                dump_sha256=args.expected_sha256,
+                canonical_snapshot_sha256=args.expected_canonical_snapshot_sha256,
+                business_manifest_sha256=business_manifest_sha256,
+            )
     except StagingBindingError as exc:
         fallback_manifest["error_code"] = str(exc)
         _write_manifest(output, fallback_manifest)

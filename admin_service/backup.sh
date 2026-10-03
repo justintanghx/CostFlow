@@ -4,9 +4,9 @@
 # 每小时 pg_dump 整个 postgres 库(含 public 业务镜像表 + auth 用户/密码)→ 本机目录,
 # hourly 保留 14 天(= 保留半个月, ~336 份 ~118MB), daily(每天首份)保留 60 天。原子写入
 # (写完才改名, 防半截文件)。
-# 注: owner 在「真 WAL 秒级 vs 更高频备份」中权衡后选**保持每小时**——服务器数据小+变化慢, 且各机
-# 本地都存完整数据(服务器丢 1 小时也能从客户端补回), 故 1 小时足够; 真 WAL 的归档撑爆磁盘运维风险
-# 不值得。需要更高频时把下面 cron 的 `0` 改 `*/30`(半小时)或 `*/15` 即可, backup.sh 本身无需改。
+# Historical hourly database export only: this does not capture globals,
+# _supabase/pooler metadata, files, attachments or complete service identities.
+# Cloud clients are not recovery authority. See docs/RESTORE_PORTABILITY_PREPARATION.md.
 #
 # 安装(在服务器, 一次性):
 #   sudo install -m 755 backup.sh /opt/costflow/backup.sh
@@ -23,6 +23,115 @@
 #   可用 COSTFLOW_RCLONE_REMOTE 覆盖; rclone 没装/没配则**跳过不报错**(只本机副本)。OneDrive 会累积历史
 #   (~7MB/天), 满了 owner 手动清旧即可。
 set -euo pipefail
+
+# Explicit owner-selected existing destination only. This separate mode never
+# calls Docker, discovers credentials, creates keys/remotes, schedules work or
+# deletes backups. The legacy cron path below is unchanged and remains partial
+# coverage; its plaintext OneDrive copy is not accepted full-recovery evidence.
+encrypted_copy() {
+  if [ "$#" -ne 6 ]; then
+    echo "encrypted_copy_requires_bundle_hash_recipients_config_destination_private_directory" >&2
+    return 2
+  fi
+  local bundle="$1" expected="$2" recipients="$3" config="$4" destination="$5" output_dir="$6"
+  local actual size available ciphertext partial ciphertext_hash ciphertext_bytes remote_hash stat_rc
+  local variable recipient recipient_count=0
+  umask 077
+  for variable in ${!RCLONE_@}; do
+    echo "inherited_rclone_overrides_forbidden" >&2; return 2
+  done
+  [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "bundle_hash_invalid" >&2; return 2; }
+  [[ "$destination" =~ ^[a-zA-Z0-9_-]+:[a-zA-Z0-9_./-]+\.age$ ]] \
+    && [[ "$destination" != *".."* ]] || { echo "existing_destination_invalid" >&2; return 2; }
+  for file in "$bundle" "$recipients" "$config"; do
+    [ -f "$file" ] && [ ! -L "$file" ] || { echo "private_input_invalid" >&2; return 2; }
+  done
+  # Existing native X25519 public recipients only; do not activate plugins,
+  # key generation, passphrase prompts or credential-store discovery.
+  while IFS= read -r recipient || [ -n "$recipient" ]; do
+    case "$recipient" in
+      ''|'#'*) continue ;;
+    esac
+    [[ "$recipient" =~ ^age1[0-9a-z]{58}$ ]] \
+      || { echo "existing_native_recipients_required" >&2; return 2; }
+    recipient_count=$((recipient_count + 1))
+  done < "$recipients"
+  [ "$recipient_count" -gt 0 ] || { echo "existing_native_recipients_required" >&2; return 2; }
+  [ -d "$output_dir" ] && [ ! -L "$output_dir" ] \
+    && [ "$(stat -c '%a' "$output_dir")" = "700" ] \
+    || { echo "private_output_directory_requires_existing_mode_700" >&2; return 2; }
+  case "$(stat -c '%a' "$config")" in
+    400|600) ;;
+    *) echo "private_transfer_config_permissions_invalid" >&2; return 2 ;;
+  esac
+  size="$(stat -c '%s' "$bundle")"
+  [ "$size" -gt 0 ] && [ "$size" -le 1073741824 ] \
+    || { echo "bundle_exceeds_one_gib_budget" >&2; return 2; }
+  actual="$(sha256sum -- "$bundle")"; actual="${actual%% *}"
+  [ "$actual" = "$expected" ] || { echo "bundle_hash_mismatch" >&2; return 2; }
+  for executable in age rclone timeout; do
+    command -v "$executable" >/dev/null || { echo "existing_transfer_tool_missing" >&2; return 2; }
+  done
+  available="$(df -B1 --output=avail -- "$output_dir" | tail -n 1 | tr -d ' ')"
+  [ "$available" -ge $((size + 3221225472)) ] \
+    || { echo "private_transfer_disk_budget_unavailable" >&2; return 2; }
+  ciphertext="$output_dir/bundle-$expected.tar.age"
+  partial="$ciphertext.partial"
+  [ ! -e "$ciphertext" ] && [ ! -L "$ciphertext" ] \
+    || { echo "ciphertext_output_exists" >&2; return 2; }
+  # noclobber keeps an earlier attempt intact; no automatic cleanup on failure.
+  if ! (set -C; timeout --signal=TERM --kill-after=10s 600s age --encrypt \
+      --recipients-file "$recipients" "$bundle" > "$partial" 2>/dev/null); then
+    echo "bundle_encryption_failed" >&2; return 2
+  fi
+  # Verify source bytes again before publishing encrypted output.
+  actual="$(sha256sum -- "$bundle")"; actual="${actual%% *}"
+  [ "$actual" = "$expected" ] || { echo "bundle_changed_during_encryption" >&2; return 2; }
+  [ "$(head -c 22 -- "$partial")" = 'age-encryption.org/v1' ] \
+    || { echo "encrypted_output_format_invalid" >&2; return 2; }
+  # Hard-link publication is atomic and fails if another attempt won the name.
+  ln -- "$partial" "$ciphertext" || { echo "ciphertext_publication_failed" >&2; return 2; }
+  ciphertext_hash="$(sha256sum -- "$ciphertext")"; ciphertext_hash="${ciphertext_hash%% *}"
+  ciphertext_bytes="$(stat -c '%s' "$ciphertext")"
+  # copyto --immutable alone did overwrite with the retained rclone version.
+  # Reject any existing object; only its documented missing-path exit 3 permits
+  # the copy. Single-flight operation is an owner prerequisite, not an atomic
+  # cloud object-lock claim. ignore-existing adds protection if a file appears.
+  if timeout --signal=TERM --kill-after=10s 60s rclone --config "$config" \
+      lsjson "$destination" --stat --retries 1 --low-level-retries 1 \
+      --contimeout 15s --timeout 30s >/dev/null 2>&1; then
+    echo "encrypted_private_destination_exists" >&2; return 2
+  else
+    stat_rc=$?
+    [ "$stat_rc" -eq 3 ] || { echo "encrypted_private_destination_unverified" >&2; return 2; }
+  fi
+  if ! timeout --signal=TERM --kill-after=10s 600s rclone --config "$config" \
+      copyto "$ciphertext" "$destination" --immutable --ignore-existing --no-traverse \
+      --checksum --transfers 1 --checkers 1 --retries 1 --low-level-retries 1 \
+      --contimeout 15s --timeout 60s >/dev/null 2>&1; then
+    echo "encrypted_private_transfer_failed" >&2; return 2
+  fi
+  if ! remote_hash="$(timeout --signal=TERM --kill-after=10s 600s rclone --config "$config" \
+      cat "$destination" --head "$((ciphertext_bytes + 1))" --retries 1 --low-level-retries 1 \
+      --contimeout 15s --timeout 60s 2>/dev/null | sha256sum)"; then
+    echo "encrypted_private_readback_failed" >&2; return 2
+  fi
+  remote_hash="${remote_hash%% *}"
+  [ "$remote_hash" = "$ciphertext_hash" ] \
+    || { echo "encrypted_private_readback_mismatch" >&2; return 2; }
+  printf '{"ciphertext_sha256":"%s","ciphertext_bytes":%s,"readback_verified":true,"retention_verified":false}\n' \
+    "$ciphertext_hash" "$ciphertext_bytes"
+}
+
+if [ "${1:-}" = "--encrypted-copy" ]; then
+  shift
+  encrypted_copy "$@"
+  exit $?
+fi
+if [ "$#" -ne 0 ]; then
+  echo "unknown_backup_operation" >&2
+  exit 2
+fi
 
 BACKUP_DIR="${COSTFLOW_BACKUP_DIR:-/opt/costflow/backups}"
 DB_CONTAINER="${COSTFLOW_DB_CONTAINER:-supabase-db}"
