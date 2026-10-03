@@ -307,7 +307,7 @@ def test_workflow_resource_and_publication_contract():
     assert all("dist" not in step["with"]["path"] for step in uploads)
     for step in steps:
         if "uses" in step:
-            assert re.fullmatch(r"actions/(checkout|setup-python|upload-artifact)@[0-9a-f]{40}", step["uses"])
+            assert re.fullmatch(r"actions/(checkout|setup-python|upload-artifact|download-artifact)@[0-9a-f]{40}", step["uses"])
         assert "${{" not in step.get("run", "")
     text = WORKFLOW.read_text()
     assert "secrets." not in text and "actions/cache" not in text

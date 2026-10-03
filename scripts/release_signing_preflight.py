@@ -8,10 +8,13 @@ Existing Windows verification and release controllers remain authoritative.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import re
+import ssl
 import stat
+import zipfile
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
@@ -50,12 +53,29 @@ def _sha256(path: Path) -> str:
     return result.hexdigest()
 
 
-def _ordinary(path: Path) -> None:
+def _ordinary(path: Path, *, public_ca_bundle: bool = False) -> None:
     _require(not any(item.is_symlink() or item.is_junction() for item in (path, *path.parents)),
              "Link input refused")
     _require(stat.S_ISREG(path.stat().st_mode) and path.stat().st_nlink == 1,
              "Ordinary input file required")
-    _require(path.suffix.lower() not in PRIVATE_SUFFIXES, "Private material input refused")
+    if public_ca_bundle:
+        _require(path.name == "cacert.pem" and 0 < path.stat().st_size <= MAX_JSON,
+                 "Bounded public CA bundle required")
+        raw = path.read_text(encoding="ascii")
+        blocks = re.findall(r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----", raw)
+        remainder = raw
+        for block in blocks:
+            remainder = remainder.replace(block, "", 1)
+        _require(bool(blocks) and all(not line.strip() or line.startswith("#")
+                 for line in remainder.splitlines()), "Only public certificate data allowed")
+        try:
+            # Explicit public data only: new process-local context, no default
+            # store loading, OS trust change, network, key or credential access.
+            ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=raw)
+        except ssl.SSLError:
+            raise PreparationError("Public certificate bundle decode failed") from None
+    else:
+        _require(path.suffix.lower() not in PRIVATE_SUFFIXES, "Private material input refused")
 
 
 def _unique_object(pairs: list) -> dict:
@@ -135,6 +155,10 @@ def _declared_inventory(rows: object) -> dict[str, dict]:
                  and not PurePosixPath(name).is_absolute()
                  and all(not part.endswith((".", " ")) for part in name.split("/")),
                  "Unsafe inventory path")
+        _require(all(part.split(".")[0].upper() not in {
+            "CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
+            *(f"LPT{i}" for i in range(1, 10))} for part in name.split("/")),
+            "Windows device path refused")
         _require(name.casefold() not in folded, "Case-insensitive inventory overlap")
         folded.add(name.casefold())
         _require(type(row["bytes"]) is int and row["bytes"] > 0 and _hex(row["sha256"]),
@@ -155,8 +179,8 @@ def _inventory(rows: object, root: Path) -> dict[str, dict]:
         _require(not path.is_symlink() and not path.is_junction(), "Link artifact refused")
         if path.is_dir():
             continue
-        _ordinary(path)
         name = path.relative_to(root).as_posix()
+        _ordinary(path, public_ca_bundle=name == "_internal/certifi/cacert.pem")
         _require(name in declared, "Unapproved artifact present")
         row = declared[name]
         _require(path.stat().st_size == row["bytes"] and _sha256(path) == row["sha256"],
@@ -184,7 +208,8 @@ def _input_contract(policy: dict, manifest: dict) -> dict[str, dict]:
         and type(build["run_attempt"]) is int and build["run_attempt"] == 1,
         "Owner-selected Windows build identity required")
     tools = build["tools"]
-    _require(isinstance(tools, dict) and set(tools) == {"python", "pyinstaller", "vpk", "inno_setup"}
+    _require(isinstance(tools, dict) and set(tools) in (
+        {"python", "pyinstaller"}, {"python", "pyinstaller", "vpk", "inno_setup"})
              and tools["python"] == "3.13.7" and all(
                  isinstance(value, str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", value)
                  for value in tools.values()), "Pinned tool versions required")
@@ -211,6 +236,228 @@ def verify_input(policy: dict, manifest: dict, root: Path, archive: Path) -> dic
     return {"unsigned_bytes_match": True, "file_count": len(files),
             "sign_target_count": len(manifest["sign_targets"]),
             "build_provenance_authenticated": False, **_disabled()}
+
+
+def prepare_input(policy: dict, build: dict, root: Path, archive: Path,
+                  evidence: Path, targets: list[str]) -> dict:
+    """Expand the existing cloud_dev unsigned receipt; print only, never build/sign."""
+    check_policy(policy)
+    _ordinary(archive)
+    _require(0 < archive.stat().st_size <= MAX_BYTES, "Frozen archive size limit exceeded")
+    # Existing unsigned extension uses git archive, never an arbitrary ZIP or
+    # moving-ref download. Inspect selected public source data, never extract/run.
+    with zipfile.ZipFile(archive) as source_zip:
+        _require(source_zip.comment == policy["source"]["commit"].encode("ascii")
+                 and len(source_zip.namelist()) == len(set(source_zip.namelist())),
+                 "Frozen Git archive identity differs")
+        def source_bytes(name):
+            info = source_zip.getinfo(name)
+            _require(0 < info.file_size <= MAX_JSON, "Frozen source entry size limit exceeded")
+            with source_zip.open(info) as stream:
+                return stream.read(MAX_JSON + 1)
+        _require(source_bytes(".python-version").decode().strip() == policy["source"]["python"],
+                 "Archived Python pin differs")
+        version = re.search(r'__version__\s*=\s*"([^"]+)"', source_bytes("costflow/__init__.py").decode())
+        _require(version is not None and version[1] == policy["source"]["release_version"],
+                 "Archived source version differs")
+        for name, expected in {**policy["recipe_sha256"],
+                               "requirements/cloud-locks.json": policy["source"]["lock_manifest_sha256"]}.items():
+            _require(hashlib.sha256(source_bytes(name)).hexdigest() == expected,
+                     "Archived recipe or lock manifest differs")
+    for name in ("identity.json", "unsigned-build.json", "self-test.txt"):
+        path = evidence / name
+        _ordinary(path)
+        _require(0 < path.stat().st_size <= MAX_JSON, "Unsigned evidence size limit exceeded")
+    identity_path, result_path = evidence / "identity.json", evidence / "unsigned-build.json"
+    identity = _json(identity_path, _sha256(identity_path))
+    result = _json(result_path, _sha256(result_path))
+    self_test = (evidence / "self-test.txt").read_bytes()
+    _require(identity["head"] == policy["source"]["commit"]
+             and identity["tree"] == policy["source"]["tree"] and identity["dirty"] is False
+             and identity["command"] == "build-unsigned" and identity["python"] == "3.13.7"
+             and result["schema"] == "costflow.unsigned_build.v1"
+             and result["source"] == {"commit": identity["head"], "tree": identity["tree"]}
+             and result["release_qualified"] is False
+             and result["self_test_sha256"] == hashlib.sha256(self_test).hexdigest()
+             and self_test.splitlines() and self_test.splitlines()[-1] == b"SELFTEST_OK"
+             and b"SELFTEST_FAILED" not in self_test,
+             "Existing unsigned build/self-test receipt differs")
+    rows = inventory_rows(root)
+    main_rows = [row for row in rows if row["path"] == "CostFlow.exe"]
+    _require(len(main_rows) == 1, "Unsigned main executable missing")
+    main = main_rows[0]
+    _require(result["executable"] == {"name": "CostFlow.exe", "bytes": main["bytes"],
+                                      "sha256": main["sha256"]}, "Unsigned executable receipt differs")
+    _ordinary(archive)
+    manifest = {"schema": "costflow.cloud_signing_input.v1", "source": policy["source"],
+                "recipe_sha256": policy["recipe_sha256"], "build": build,
+                "source_archive": {"bytes": archive.stat().st_size, "sha256": _sha256(archive)},
+                "files": rows, "sign_targets": targets}
+    verify_input(policy, manifest, root, archive)
+    return manifest
+
+
+def inventory_rows(root: Path) -> list[dict]:
+    rows = []
+    for path in sorted(root.rglob("*")):
+        _require(not path.is_symlink() and not path.is_junction(), "Link artifact refused")
+        if path.is_dir():
+            continue
+        name = path.relative_to(root).as_posix()
+        _ordinary(path, public_ca_bundle=name == "_internal/certifi/cacert.pem")
+        rows.append({"path": name, "bytes": path.stat().st_size,
+                     "sha256": _sha256(path)})
+        _require(len(rows) <= MAX_FILES, "Artifact file limit exceeded")
+    _inventory(rows, root)
+    return rows
+
+
+def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
+                    context: dict, run: dict, artifact: dict) -> dict:
+    """Owner hash-selected approval plus GitHub API readbacks; no implied gate pass."""
+    _input_contract(policy, manifest)
+    _require(set(approval) == {"schema", "enabled", "repository", "implementation", "source",
+                              "policy_sha256", "unsigned_manifest_sha256", "build", "custody",
+                              "signing", "qualification", "promotion_allowed"}
+             and approval["schema"] == "costflow.prepared_signing_approval.v1"
+             and approval["enabled"] is True and approval["repository"] == REPOSITORY
+             and approval["source"] == policy["source"] and approval["promotion_allowed"] is False,
+             "Exact enabled owner execution approval required")
+    implementation = approval["implementation"]
+    _require(set(implementation) == {"commit", "tree"}
+             and all(_hex(value, 40) for value in implementation.values())
+             and context["implementation"] == implementation, "Immutable implementation differs")
+    _require(set(context) == {"repository", "event", "actor", "triggering_actor", "attempt",
+                              "workflow_sha", "approved_workflow_sha", "ref", "implementation"}
+             and context["repository"] == REPOSITORY and context["event"] == "workflow_dispatch"
+             and context["actor"] == context["triggering_actor"] == "justintanghx"
+             and type(context["attempt"]) is int and context["attempt"] == 1
+             and _hex(context["workflow_sha"], 40)
+             and context["workflow_sha"] == context["approved_workflow_sha"]
+             and context["ref"] == "refs/heads/cloud/signing-owner-activation",
+             "Owner-only immutable manual signing context required")
+    build = approval["build"]
+    _require(set(build) == {"run_id", "artifact_id", "workflow_commit", "workflow_path"}
+             and build["run_id"] == manifest["build"]["run_id"]
+             and build["workflow_commit"] == manifest["build"]["workflow_commit"]
+             and build["workflow_path"] == ".github/workflows/cloud-foundation.yml"
+             and isinstance(build["artifact_id"], str)
+             and re.fullmatch(r"[1-9][0-9]{0,19}", build["artifact_id"]) is not None,
+             "Approved existing unsigned build artifact required")
+    _require(str(run["id"]) == build["run_id"] and run["run_attempt"] == 1
+             and run["event"] == "workflow_dispatch" and run["status"] == "completed"
+             and run["conclusion"] == "success" and run["head_sha"] == build["workflow_commit"]
+             and run["path"] == build["workflow_path"]
+             and run["actor"]["login"] == run["triggering_actor"]["login"] == "justintanghx"
+             and run["repository"]["full_name"] == run["head_repository"]["full_name"] == REPOSITORY
+             and str(artifact["id"]) == build["artifact_id"] and artifact["expired"] is False
+             and artifact["workflow_run"]["id"] == run["id"]
+             and artifact["workflow_run"]["head_sha"] == run["head_sha"]
+             and type(artifact["size_in_bytes"]) is int and 0 < artifact["size_in_bytes"] <= MAX_BYTES,
+             "GitHub unsigned run/artifact provenance differs")
+    custody = approval["custody"]
+    _require(set(custody) == {"approved", "destination", "pfx_sha256", "pfx_bytes"}
+             and custody["approved"] is True
+             and custody["destination"] == "justintanghx/CostFlow repository Actions secrets"
+             and _hex(custody["pfx_sha256"]) and type(custody["pfx_bytes"]) is int
+             and 0 < custody["pfx_bytes"] <= 36864, "Separate bounded custody approval required")
+    signing = approval["signing"]
+    _require(set(signing) == {"approved", "native_rehearsal_sha256", "zero_spend_sha256",
+                              "signtool_path", "signtool_sha256", "trust"}
+             and signing["approved"] is True and all(_hex(signing[key]) for key in (
+                 "native_rehearsal_sha256", "zero_spend_sha256", "signtool_sha256"))
+             and signing["signtool_path"] == (
+                 "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe")
+             and signing["trust"] == "existing-native-trusted-chain-no-import",
+             "Native rehearsal, tool, trust and zero-spend approval required")
+    qualification = approval["qualification"]
+    _require(set(qualification) == {"candidate_kind", "source", "evidence", "post_sign_gates"}
+             and qualification["candidate_kind"] == "current_source"
+             and qualification["source"] == policy["source"]
+             and qualification["post_sign_gates"] == ["BUSINESS", "signed-GUI", "installation",
+                                                       "upgrade", "rollback", "release-tail"],
+             "Current-candidate and later qualification gates must remain explicit")
+    _require(set(qualification["evidence"]) == {"BUSINESS.json", "candidate.json", "full_gate.json",
+                                               "pytest_summary.json", "touched_source_ruff.json"},
+             "Owner-reviewed current-source evidence required")
+    for name, descriptor in qualification["evidence"].items():
+        _require(set(descriptor) == {"bytes", "sha256"} and type(descriptor["bytes"]) is int
+                 and 0 < descriptor["bytes"] <= MAX_JSON and _hex(descriptor["sha256"]),
+                 "Qualification evidence descriptor differs")
+        path = root / "evidence" / name
+        _ordinary(path)
+        _require(path.stat().st_size == descriptor["bytes"] and _sha256(path) == descriptor["sha256"],
+                 "Approved qualification evidence bytes differ")
+    # These are retained gate formats, never a replacement gate run. The owner
+    # selects their exact bytes; release controllers still revalidate originals.
+    try:
+        from business_api.performance_evidence_binding import _business_gate_is_green
+    except ModuleNotFoundError:
+        # Direct CLI starts in scripts/; add only the trusted implementation root.
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from business_api.performance_evidence_binding import _business_gate_is_green
+    evidence = {name: _json(root / "evidence" / name, descriptor["sha256"])
+                for name, descriptor in qualification["evidence"].items()}
+    business, candidate, full_gate = [evidence[name] for name in
+                                     ("BUSINESS.json", "candidate.json", "full_gate.json")]
+    _require(_business_gate_is_green(business), "Retained BUSINESS gate is not GREEN")
+    for record, field in ((business, "release_identity"), (candidate, "release_binding")):
+        binding = record.get(field, {})
+        _require(isinstance(binding, dict) and all(binding.get(key) == policy["source"][key]
+                 for key in ("commit", "tree", "release_version"))
+                 and binding.get("source_archive_sha256") == manifest["source_archive"]["sha256"]
+                 and record.get("execution_performed") is not False
+                 and record.get("schema") != "costflow.product_business_evidence_binding.v1"
+                 and str(record.get("terminal_status") or "").casefold() != "unverified"
+                 and str(record.get("acceptance_status") or "").casefold() != "unverified",
+                 "Current-source gate identity/execution differs")
+    _require(candidate.get("schema") == "costflow.product_candidate_behavior.report.v1"
+             and candidate.get("gate_name") == "PRODUCT_CANDIDATE_BEHAVIOR_GATE"
+             and candidate.get("evidence_type") == candidate.get("evidence_phase") == "candidate_behavior"
+             and candidate.get("release_version") == policy["source"]["release_version"]
+             and candidate.get("status") == "GREEN" and candidate.get("ready") is True
+             and candidate.get("candidate_behavior_ready") is True,
+             "Retained current-candidate gate is not GREEN")
+    sections = [section for section in full_gate.get("sections", []) if section.get("gating") is True]
+    _require(full_gate.get("schema") == "costflow.quality_gate.v2"
+             and full_gate.get("source_commit") == policy["source"]["commit"]
+             and full_gate.get("source_tree") == policy["source"]["tree"]
+             and full_gate.get("tracked_worktree_clean") is True
+             and full_gate.get("terminal_status") == "passed"
+             and type(full_gate.get("aggregate_exit_code")) is int and full_gate["aggregate_exit_code"] == 0
+             and full_gate.get("postgres_required") is True
+             and full_gate.get("postgres_binding_mode") == "explicit_dsn" and len(sections) >= 5
+             and all(section.get("passed") is True for section in sections)
+             and all(sum(section.get("name") == name for section in sections) == 1
+                     for name in ("postgres_contract", "ruff")),
+             "Retained current-source quality gate is not GREEN")
+    # Preserve release.ps1's raw lane-C and touched-source Ruff checks. Artifact
+    # transport changes the directory, never the original receipt bytes/hash.
+    for field, name in (("pytest_summary", "pytest_summary.json"),
+                        ("touched_source_ruff", "touched_source_ruff.json")):
+        descriptor = full_gate.get(field, {})
+        _require(descriptor.get("exists") is True
+                 and descriptor.get("sha256") == qualification["evidence"][name]["sha256"],
+                 "Full gate raw receipt binding differs")
+    summary = evidence["pytest_summary.json"]
+    lane_c = [row for row in summary.get("lanes", []) if row.get("lane") == "C"]
+    _require(summary.get("postgres_binding_mode") == "explicit_dsn" and len(lane_c) == 1
+             and lane_c[0].get("ready") is True and type(lane_c[0].get("exit_code")) is int
+             and lane_c[0]["exit_code"] == 0 and type(lane_c[0].get("counts", {}).get("tests")) is int
+             and lane_c[0]["counts"]["tests"] > 0 and all(
+                 type(lane_c[0]["counts"].get(key)) is int and lane_c[0]["counts"][key] == 0
+                 for key in ("failures", "errors", "skipped")),
+             "Retained real-PostgreSQL zero-skip lane is not GREEN")
+    ruff = evidence["touched_source_ruff.json"]
+    _require(ruff.get("schema") == "costflow.touched_ruff.v1" and ruff.get("ready") is True
+             and ruff.get("head_commit") == policy["source"]["commit"]
+             and type(ruff.get("new_diagnostic_count")) is int and ruff["new_diagnostic_count"] == 0,
+             "Retained touched-source Ruff is not GREEN")
+    _require(_hex(approval["policy_sha256"]) and _hex(approval["unsigned_manifest_sha256"]),
+             "Approval policy/input hashes required")
+    return {"approval_consistent": True, "api_readback_consistent": True,
+            "qualification_evidence_authenticated": False, **_disabled()}
 
 
 def _disabled() -> dict:
@@ -263,32 +510,108 @@ def verify_readback(policy: dict, receipt: dict, root: Path, unsigned_manifest: 
             "receipt_authenticated": False, **_disabled()}
 
 
+def verify_publication(policy: dict, receipt: dict, root: Path, unsigned: dict,
+                       unsigned_sha256: str, result: dict, approval_sha256: str,
+                       readback_sha256: str) -> dict:
+    """Check native-result/cleanup consistency after key removal, before upload."""
+    verify_readback(policy, receipt, root, unsigned, unsigned_sha256)
+    _require(set(result) == {"schema", "stage", "succeeded", "source", "approval_sha256",
+                            "unsigned_manifest_sha256", "readback_sha256", "attempts", "cleanup",
+                            "release_qualified", "promotion_allowed"}
+             and result["schema"] == "costflow.prepared_signing_result.v1"
+             and result["stage"] == "complete" and result["succeeded"] is True
+             and result["source"] == policy["source"] and _hex(approval_sha256)
+             and result["approval_sha256"] == approval_sha256
+             and result["unsigned_manifest_sha256"] == unsigned_sha256
+             and _hex(readback_sha256) and result["readback_sha256"] == readback_sha256
+             and result["release_qualified"] is False and result["promotion_allowed"] is False,
+             "Successful hash-bound native result required")
+    _require(_same(result["cleanup"], {"certificate_absent": True, "key_container_absent": True,
+             "script_private_blob_file_created": False, "buffer_clear_attempted": True,
+             "secret_references_released": True, "abrupt_termination_proved": False}),
+             "Owned certificate/key cleanup unverified")
+    attempts = result["attempts"]
+    _require(isinstance(attempts, list) and 0 < len(attempts) <= 3 * len(unsigned["sign_targets"]),
+             "Bounded signing attempts required")
+    for target in unsigned["sign_targets"]:
+        rows = [row for row in attempts if row.get("path") == target]
+        _require(1 <= len(rows) <= 3 and all(set(row) == {"path", "endpoint", "exit_code"}
+                 and type(row["exit_code"]) is int and row["exit_code"] >= 0
+                 and row["endpoint"] == policy["timestamp"]["servers"][index]
+                 for index, row in enumerate(rows))
+                 and rows[-1]["exit_code"] == 0
+                 and all(row["exit_code"] != 0 for row in rows[:-1]),
+                 "Timestamped attempt sequence differs")
+    _require(all(row["path"] in unsigned["sign_targets"] for row in attempts),
+             "Unapproved signing attempt")
+    return {"publication_receipt_consistent": True, "receipt_authenticated": False, **_disabled()}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("input", "readback"))
-    parser.add_argument("--policy", type=Path, required=True)
-    parser.add_argument("--policy-sha256", required=True)
-    parser.add_argument("--manifest", type=Path, required=True)
-    parser.add_argument("--manifest-sha256", required=True)
+    parser.add_argument("mode", choices=("input", "readback", "approval", "prepare", "cms", "publication"))
+    parser.add_argument("--policy", type=Path)
+    parser.add_argument("--policy-sha256")
+    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--manifest-sha256")
     parser.add_argument("--artifact-root", type=Path, required=True)
     parser.add_argument("--source-archive", type=Path)
     parser.add_argument("--unsigned-manifest", type=Path)
     parser.add_argument("--unsigned-manifest-sha256")
+    parser.add_argument("--approval", type=Path)
+    parser.add_argument("--approval-sha256")
+    parser.add_argument("--context", type=Path)
+    parser.add_argument("--run", type=Path)
+    parser.add_argument("--artifact", type=Path)
+    parser.add_argument("--build-evidence", type=Path)
+    parser.add_argument("--build-metadata", type=Path)
+    parser.add_argument("--target", action="append")
+    parser.add_argument("--result", type=Path)
     args = parser.parse_args(argv)
     try:
+        if args.mode == "cms":
+            # Reuse the existing diagnostic PE parser without calling its native
+            # trust/diagnostic runner. Public PKCS7 only, never candidate execution.
+            try:
+                from scripts.cloud_windows_signature import _cms_payload
+            except ImportError:
+                from cloud_windows_signature import _cms_payload
+            _ordinary(args.artifact_root)
+            print(base64.b64encode(_cms_payload(args.artifact_root)).decode("ascii"))
+            return 0
         policy = _json(args.policy, args.policy_sha256)
+        if args.mode == "prepare":
+            build = _json(args.build_metadata, _sha256(args.build_metadata))
+            result = prepare_input(policy, build, args.artifact_root, args.source_archive,
+                                   args.build_evidence, args.target or [])
+            print(json.dumps(result, sort_keys=True))
+            return 0
         manifest = _json(args.manifest, args.manifest_sha256)
         if args.mode == "input":
             _require(args.source_archive is not None, "Explicit frozen source archive required")
             result = verify_input(policy, manifest, args.artifact_root, args.source_archive)
+        elif args.mode == "approval":
+            approval = _json(args.approval, args.approval_sha256)
+            _require(approval["policy_sha256"] == args.policy_sha256
+                     and approval["unsigned_manifest_sha256"] == args.manifest_sha256,
+                     "Owner approval policy/input hashes differ")
+            context, run, artifact = [
+                _json(path, _sha256(path)) for path in (args.context, args.run, args.artifact)]
+            result = verify_approval(policy, manifest, approval, args.artifact_root, context, run, artifact)
         else:
             _require(args.unsigned_manifest is not None, "Explicit approved unsigned manifest required")
             unsigned = _json(args.unsigned_manifest, args.unsigned_manifest_sha256 or "")
-            result = verify_readback(policy, manifest, args.artifact_root, unsigned,
-                                     args.unsigned_manifest_sha256 or "")
+            if args.mode == "publication":
+                native_result = _json(args.result, _sha256(args.result))
+                result = verify_publication(policy, manifest, args.artifact_root, unsigned,
+                    args.unsigned_manifest_sha256 or "", native_result,
+                    args.approval_sha256 or "", args.manifest_sha256 or "")
+            else:
+                result = verify_readback(policy, manifest, args.artifact_root, unsigned,
+                                         args.unsigned_manifest_sha256 or "")
         print(json.dumps(result, sort_keys=True))
         return 0
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, zipfile.BadZipFile):
         print(json.dumps({"error": "Signing preparation rejected; check policy, binding and bytes",
                           **_disabled()}, sort_keys=True))
         return 2

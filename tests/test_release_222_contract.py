@@ -2859,7 +2859,7 @@ def test_release_script_never_mutates_committed_version() -> None:
     assert '$preFullSetupSignature.Status -ne "Valid"' in text
     assert "$fullSetupSignature" in text
     assert (
-        '[ValidateSet("PreFreeze", "Build", "ControlledRelease", "PrepareAndPromote", "PostPromoteFloor", "Finalize", "Terminal")]'
+        '[ValidateSet("PreFreeze", "Build", "SignPrepared", "ControlledRelease", "PrepareAndPromote", "PostPromoteFloor", "Finalize", "Terminal")]'
         in text
     )
     assert "--completion-matrix" in text
