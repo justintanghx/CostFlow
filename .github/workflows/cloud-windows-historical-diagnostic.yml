@@ -1,4 +1,4 @@
-name: Disabled coherent guard and historical installation
+name: One coherent-guard historical Windows diagnostic
 on:
   push:
     branches: [cloud/windows-coherent-guard-activation-20261003]
@@ -7,7 +7,7 @@ permissions:
 jobs:
   historical:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      true && github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -22,14 +22,14 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
-      FROZEN_SOURCE_SHA: ''
-      FROZEN_SOURCE_TREE: ''
-      FROZEN_MANIFEST_SHA256: ''
-      FROZEN_ACQUISITION_SHA256: ''
-      FROZEN_FIXTURE_SHA: ''
-      FROZEN_FIXTURE_TREE: ''
-      FROZEN_FIXTURE_BLOB: ''
-      FROZEN_FIXTURE_SHA256: ''
+      FROZEN_SOURCE_SHA: '8ce558d2d46f459c00cefed79d28a66c2f7727ea'
+      FROZEN_SOURCE_TREE: 'bd6e6680f1ebab41910820838d7158e676f2d48b'
+      FROZEN_MANIFEST_SHA256: '4ac19199b7884b354b4860de8cc209c9ff82c018b1fa8ffef81b2476af7bf64f'
+      FROZEN_ACQUISITION_SHA256: 'cb7bb3e6d50b4d6db0396b9e4cab894ef065f58fe1dde060a1f8107e84250d6b'
+      FROZEN_FIXTURE_SHA: '34b2093ff030b5e97c58b837fb03f7f28171abde'
+      FROZEN_FIXTURE_TREE: '09bb1b45d8ea0de8769e4b8abffc8814f1788509'
+      FROZEN_FIXTURE_BLOB: '29b8faf6bc87a38e3f8e94c00f734082f6504a38'
+      FROZEN_FIXTURE_SHA256: 'a2c04789a80e5de04c95d692d10edc80e9736e4851097e5ab11257d6f17df8b9'
     steps:
       - name: Reject missing immutable inputs
         shell: pwsh
