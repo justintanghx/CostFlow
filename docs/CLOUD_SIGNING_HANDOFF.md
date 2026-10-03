@@ -373,6 +373,19 @@ UI, never through Codex, only after exact setup approval. No repo, installation
 scope, GitHub setting, or token change is authorized by this handoff.
 [GitHub App access and permissions](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps).
 
+For a future custody decision, prefer the **proposal** `justintanghx/CostFlow-signing`,
+owner-created private and owner-only, with the Codex installation changed to
+**Only selected repositories**, retaining its currently intended repositories
+and explicitly excluding this signing repo. Verify exclusion and other writer,
+app and token access before any secret submission. This is a recommendation,
+not authorization to create the repo or change app/settings access; exact setup
+actions need owner approval. A new private repo shares the same account quota.
+It is not an HSM. If it must fetch private CostFlow artifacts, separately approve
+one expiring fine-grained token scoped only to `justintanghx/CostFlow`,
+**Actions: read**, through the owner's secure UI (never chat); the signing repo's
+`GITHUB_TOKEN` cannot read another private repo. That token/setup is not prepared
+or created here. [Artifact download permissions](https://docs.github.com/en/rest/actions/artifacts#download-an-artifact).
+
 Current inspected guards remain disabled:
 `cloud_signing_policy.json` has `enabled=false`, `workflow_enabled=false`,
 `key_handoff_approved=false` and `persistent_secrets_approved=false`;
@@ -554,6 +567,643 @@ reputation. [Microsoft SmartScreen](https://learn.microsoft.com/en-us/windows/se
 Timestamp and warning handling follows [Microsoft SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
 
 ## Local validation and handoff
+
+### 合成原生测试：一次新分支 push 的行动时审批
+
+本节取代旧手动 dispatch/默认分支注册提案。使用仓库现有 Windows 测试的
+新分支 push 模式；不修改 main/default，不需要 owner 手动 dispatch。
+[GitHub push 工作流无需合入默认分支](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push)。
+
+旧行动冻结测试源码：`9366e732fd4c822135fc6ffa47088924951b0e8b`，tree
+`bb6e0fafd67774e20a9172d73ec3e06e94c7539a`。普通准备分支
+`prep/signing-native-rehearsal` 的实际配置保留字面量 `false`；完整启用候选
+另存于普通 `prep/signing-native-activation-packet`，不满足允许执行的 ref。
+
+| 固定文件 | 字节 SHA-256 |
+| --- | --- |
+| [旧 push 工作流](https://github.com/justintanghx/CostFlow/blob/7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6/docs/signing-native-approval/workflow.proposed.yml.txt) | `ea00cee8d6a538fec2b04dbd352a2d7c33d8a8c3affcfcb47f424675694b674c` |
+| [旧审批 JSON v2](https://github.com/justintanghx/CostFlow/blob/7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6/docs/signing-native-approval/approval.proposed.json) | `0bdc34d2cb8c232dcaeecbac621c10273a1448c2dd9b485f264fac99170f6749` |
+| [父任务核验的账单观察](https://github.com/justintanghx/CostFlow/blob/7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6/docs/signing-native-approval/billing-evidence.json) | `053ec15d234d205c313c5f941ac1142bca540ddecae8b0a1d1304ce1b200276e` |
+
+旧行动绑定候选：
+[`7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6`](https://github.com/justintanghx/CostFlow/commit/7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6)，
+tree `e3fc32aa1ece34ca4185b97cb04084d169027d56`。该提交的实际工作流和审批
+文件与表内字节一致；HEAD 提交无 CI-skip 指令，实际 workflow 文件相对父提交
+有变化。这两项静态事实不足以证明 GitHub 实际新分支 push 的提交列表和文件
+差异满足触发条件。旧候选 `9af8c1a0` 已被本候选取代。
+
+**旧行动时审批范围（仅供审计，未产生运行）：**准许现有授权云端连接以 `justintanghx` 身份将下述
+完整候选提交一次 push 到全新 `refs/heads/cloud/signing-native-ownership-activation`，
+由这次 push 自动触发一个 `native_ownership_rehearsal` 作业；无需其他注册、
+dispatch、凭据或访问设置操作。若 ref 已存在先停止，不更新、不覆盖。
+触发仅限精确 branch/path、`created=true`、`deleted=false`、`forced=false`、
+`before=0000000000000000000000000000000000000000`、owner actor/triggering actor、
+attempt 1、事件 after=workflow SHA=触发 SHA。这个事件 SHA 只是执行一致性，
+不能自行证明审批；真正的批准在 push 之前绑定完整候选提交及本节精确范围。
+候选完整 SHA/tree 已固定如上，批准后不得另改字节或换提交。
+
+运行上限为一次标准临时 GitHub-hosted `windows-2025` 作业、**15 分钟**；
+先运行现有 33 项模拟测试，再分开验证进程内句柄和持久化测试对象。
+只生成一个无名称的临时 RSA 2048 密钥、自签两个一小时合成叶证书；仅
+Microsoft Software Key Storage Provider、已有 CurrentUser/My，同时最多两个
+命名键和两个 My 叶证书：
+
+| 临时命名密钥 | 临时叶证书主题 |
+| --- | --- |
+| `CostFlowPrepared-Native-Owned-7f5708ba` | `CN=CostFlow Native Owned TEST ONLY` |
+| `CostFlowPrepared-Native-Collision-7f5708ba` | `CN=CostFlow Native Collision TEST ONLY` |
+
+已有名称、主题或计划证书则停止，绝不删除原有对象。只用成功创建时保留的
+句柄清理，核验删除返回值、对象消失及原有 My 公开证书集合未改变；导出的
+PKCS#8 blob 只在内存，正常退出清零。命名键由 Windows KSP 临时持久化，
+属于上述精确审批对象；不另写 PFX/原始私钥文件。创建、删除、回读或停止
+不确定即不通过。仅证明可确认终止的 PowerShell Stop 路径；强杀、超时或
+runner 消失不能证明清理。
+停止未确认时不并发释放共享输入或删键，结果明确标记清理未验证。后续更新、
+force push 和 rerun 被门条件拒绝；删除再创建 ref 可能再次产生创建事件，
+所以本审批严格禁止删除/重建该 ref，不能把这些门条件称为不可绕过的一次性
+保险丝。保留已用 ref；额外运行需要新的独立审批。
+
+**零新增费用：**上限 **$0**。父任务 `2026-10-03T04:14:02Z` 登录 UI 核验
+分钟 `270.7/2000`、显示存储 `0/0.5 GB`、billable `$0`、账户 Actions
+预算/spent `$0`、`stop_usage=true`；原始 JSON 含末尾换行，哈希原样保留。
+这是可滞后的观察，不是费用保证；行动时核对它仍适用且 $0 停付有效。
+不新增 artifact/cache、收费服务或更大 runner，额度/停付条件不满足就停止。
+离线工具只验证绑定，不认证 GitHub UI。真实私钥托管、机器键、Root/
+TrustedPublisher、私钥文件、产品签名、安装、CA 信任、SmartScreen 和发布
+晋级都不在本范围，合成测试通过也不证明这些资格。
+
+离线验证 **524 passed，4 Windows-only skipped，1 已知基线断言 deselected**，
+JUnit `/tmp/costflow-signing-native-push-final.xml`；包含 114 项新分支授权、
+既有所有权/清理检查。Ruff、Python、PowerShell AST/C# 编译与文档一致性通过。
+原生 C#、七项锁清单输入和保存的 e7a82530 未改变。以上为准备阶段离线证据，
+不证明原生资格；普通准备分支的实际运行配置仍禁用，行动结果见下。
+
+**2026-10-03 行动回读：**原始请求为 `04:52:33Z`，owner 于 `04:59:09Z`
+批准上述唯一方案后，云端于
+`05:02:32Z` 执行且仅执行一次普通、非 force push；远端返回 `[new branch]`，
+`cloud/signing-native-ownership-activation` 固定指向 `7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6`。
+行动前核对 ref 不存在、SHA/tree/三项文件哈希一致；$0 判断使用父任务核验的
+`04:14:02Z` UI 记录和当前仓库此后两项已结束任务，连本次上限保守预留
+70 个额度分钟，余量 1659.3。此 worker 未重新认证账单 UI；没有改预算或设置。
+截至 `05:07:28Z`，GitHub 通用 Actions API 按完整 SHA 查询仍为
+`total_count=0`；先前按精确分支的独立查询也为零，该 SHA 的 check-runs
+也无记录。未取得 run/job ID 或
+原生 receipt，创建/冲突保护/清理全部仍未验证，不能记为原生测试通过。
+触发缺失原因未被证明。[任一 push 提交中的 skip 标记可抑制运行](https://github.blog/changelog/2021-02-08-github-actions-skip-pull-request-and-push-workflows-with-skip-ci/)，
+且 [新分支路径差异取决于实际最深推送祖先](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#git-diff-comparisons)；
+旧祖先含 skip 标记、既有提交到新 ref 的实际事件差异是否为空，均是未被证实
+的可能原因，不能当作确定诊断。本次批准不允许补 push、dispatch、retry、更新或
+删除/重建 ref。保持激活提交及 ref 原样，后续修复执行需要新的精确方案与批准。
+本地行动回读：`/tmp/costflow-native-activation-20261003/activation.json`。
+
+**只读触发对照（2026-10-03）：**已读取两项真实 Windows push 运行，并检查
+三个不可变 workflow 的 YAML/表达式；actionlint `1.7.7` 均通过（未调用
+shellcheck/pyflakes，也未执行 workflow）。官方 Linux 包 SHA-256
+`023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757`。
+
+| 提交 / 实际运行 | 提交形状 | push 筛选 | 全历史 skip 祖先 | actor / triggering actor |
+| --- | --- | --- | --- | --- |
+| `16d8cca7fd346215218813cbe36b90e1a85eeeaa` / [37096231690](https://github.com/justintanghx/CostFlow/actions/runs/37096231690) success | 单父提交，仅该 workflow 改动 | 精确 branch，无 paths | 2 | `justintanghx` / `justintanghx`，attempt 1 |
+| `5eb507d379c992c8ce7203fa6906b3e1ddcd8464` / [37097740388](https://github.com/justintanghx/CostFlow/actions/runs/37097740388) failure | 单父提交，仅该 workflow 改动 | 精确 branch，无 paths | 2 | `justintanghx` / `justintanghx`，attempt 1 |
+| `7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6` / 无运行 | 双父 merge | 精确 branch 加 workflow paths | 12 | 实际 push actor 未取得；MCP 登录不能代替 Git pusher 证据 |
+
+两条已运行方案共同含旧 skip 祖先 `ad9d11d8d3a44c725fe507d7f70c075fdd7a776a`
+及 `3f56904783c5b31a03c83d1b5dfb7c52e0afe73c`；所以仅见 skip 祖先不是因果证据。
+原生 `HEAD^1..HEAD` 有四项、含 `78757b05 [skip ci]`；`HEAD^2..HEAD` 有两项、
+含 `9af8c1a0 [skip ci]`；`d9098f39..HEAD` 有 24 项、含 10 个 skip 标记。
+这些是 Git 范围枚举，不冒充实际 push 提交列表；完整枚举在本地
+`/tmp/costflow-native-activation-20261003/commit-ranges.json`。
+两个已运行 Actions check-suite 的 before 均为全零，after 为各自完整 tip。
+原生 SHA 只有 `04:51:05Z` 准备分支的 Supabase suite（before `9af8c1a0`），
+没有激活分支的 Actions suite。服务端比较原生准备 SHA 与激活 ref 得到
+identical / zero files，但这也不是 GitHub 实际新分支事件的 path diff。
+
+已证明的缺陷仅是此前 HEAD/first-parent 静态预检覆盖不足；实际抑制原因尚未
+证明。connector 不允许读取原 push/activity，CLI 的仓库 GET 也被拒绝，故
+实际 pushed commits、事件 path diff、Git pusher/token 类别仍缺证据。
+actor 条件位于 job if；依[官方条件语义](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions)，
+不满足通常得到 skipped job，不能单凭零运行认定 actor 不匹配。
+[GITHUB_TOKEN 的事件抑制](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow)
+也只能列为尚未证明的 token 路径；未读 credential helper、环境凭据或 secret stores。
+观察和修复准备不需要再次向 owner 要批准；本轮不改批准字节、不生成基于
+猜测的执行候选、不触发测试。取得事件证据后由父任务决定精确修复执行方案。
+
+**Branch-only 替代方案（已执行一次，批准预检失败）：**旧 `7aeaa122` 从未产生原生 run/job/receipt；
+其历史原因仍未知。本提案采用已运行 Windows 方案的单父、精确 branch-only
+拓扑，消除 path-diff 依赖，不把缓解方案当成历史根因证明。
+新 ref 为 `refs/heads/cloud/signing-native-ownership-activation-v2`；旧批准 ref
+保持 `7aeaa122` 原样，绝不更新、删除或重建。
+
+冻结替代源码 `dabaa8ff87d1d456e8231cc9eda2c32b1123e698`，tree
+`72771dcfda0a0450f9509b6f2e4293159d4ce74f`。仅固定 ref 路由和 disabled
+工作流筛选改变；两个 PowerShell 原生/所有权脚本与 33-case 模拟脚本均与
+`9366e732` 字节相同，合成对象、清理、RSA 2048/一小时/My/Software KSP 范围未变。
+Python checker 只将两处精确 ref 换为 v2，不放宽任何其他门条件。
+
+| 替代提案文件 | SHA-256 |
+| --- | --- |
+| [Branch-only 工作流](signing-native-approval/workflow.proposed.yml.txt) | `e58b6945ba7d2626d309449b5f74aa133cad7cd158f31ceef9bf1002f9c44821` |
+| [绑定审批 JSON](signing-native-approval/approval.proposed.json) | `6d6ca34eb09c7dbaa9cf28104fe439383bdcbd4afe015b547c2bd5b50d4cb95d` |
+| [同一账单观察](signing-native-approval/billing-evidence.json) | `053ec15d234d205c313c5f941ac1142bca540ddecae8b0a1d1304ce1b200276e` |
+
+唯一替代候选：
+[`bab9aaa98798739f12e3ec4f689032d766a9421f`](https://github.com/justintanghx/CostFlow/commit/bab9aaa98798739f12e3ec4f689032d766a9421f)，
+tree `b81690467ec666eb6c08f299d069816a8cbddf75`，普通分支
+`prep/signing-native-activation-v2`。该触发提交只有父提交
+`8f6b23309c9bf183c0612ebf8f45ccf967934593`，HEAD 无 skip 指令；实际 workflow/
+approval 与表内字节一致。其祖先仍包含历史 skip 提交，不能宣称整个实际
+push 列表已验证无 skip，也不保证此次拓扑缓解一定触发；历史原因未知。
+
+父任务明确批准的唯一替代执行范围：将上述完整替代候选 SHA 一次普通 push 到上述
+全新 ref，触发同一标准 `windows-2025` 作业、15 分钟/$0 上限；仍要求
+created=true、deleted/forced=false、before 全零、owner actor/triggering actor、
+attempt 1、workflow SHA=事件 SHA=after、精确源码/tree/四文件/审批哈希。
+触发提交必须单父且不含 skip 指令；普通准备 refs 不匹配任何 push workflow。
+独立复核确认原生范围无实质变化后，按父任务的精确授权执行一次；这是同一
+已授权原生动作的替代触发，并非额外原生运行。行动时核对 ref 不存在及
+$0 额度/停付条件。没有 main/default 注册、dispatch、
+新增凭据、设置或对象范围。无 retry、ref 删除重建或额外原生运行；一次性 scope
+仍由外部约束，强杀/超时的清理限制和所有真实签名资格限制继续适用。
+
+行动前离线替代检查：**526 passed、4 Windows-only skipped、1 已知基线断言 deselected**；
+JUnit `/tmp/costflow-signing-native-v2-final.xml`。Ruff、actionlint、PowerShell
+AST/C# 编译与 finally doubles 通过；这些不是原生密码学或清理资格证明。
+普通源码分支仍 literal-false/disabled，替代执行字节只放在不匹配的准备 ref。
+所有十项 push 工作流均不匹配三个 signing 准备 refs；新 v2 activation ref
+只匹配 native rehearsal，其他九项均不匹配。旧批准 ref 仍为 `7aeaa122`，
+新 v2 activation ref 行动前不存在。pure checker 接受一致的 v2 合成上下文，
+拒绝旧 activation/准备 refs，且全部 execution/signing/promotion/native 资格
+标志保持 false；这些离线检查未触发 CI、原生密码学或 key/certificate 操作。
+最终独立复核通过，独立五套 focused 检查 **350 passed**；单父拓扑、提案
+字节、精确 source/hash 门条件、三个准备 refs 排除及旧 ref 保留均已核对。
+
+**替代行动实际回读：**`05:38:28Z` 开始、`05:38:29Z` 完成一次普通非 force
+push，v2 ref 固定指向上述 `bab9aaa9`；旧 ref 仍为 `7aeaa122`。GitHub 确认
+仅一个 [Actions run 37100472214](https://github.com/justintanghx/CostFlow/actions/runs/37100472214)，
+push / owner actor 及 triggering actor / attempt 1。作业 `111138837099` 使用
+`windows-2025`，`05:38:33Z` 至 `05:39:52Z`，结论 **failure**；Python 3.13.7
+安装及两个固定 checkout 成功。步骤 6 `Validate exact approval without native calls`
+在 `Invoke-SigningNativeRehearsal.ps1:55` 抛出 `Exact owner approval validation rejected`。
+Python 标准输出被 `$validation` 捕获，日志没有留下底层拒绝条件。
+
+步骤 7 的 33-case 模拟和步骤 8 的 process-local/persisted 原生阶段均 **skipped**。
+冻结脚本该失败点位于 `-ValidateOnly` 返回边界、`Add-Type` 及任何原生
+构造/API 之前；本次未进入密钥生成、自签、导入、证书 store 修改或清理阶段，
+没有创建计划中的持久化测试对象。步骤 9 实际输出
+`No native rehearsal receipt; qualification remains unverified`，未生成
+`result.json`；没有最终对象不存在的原生读回，也不能宣称清理通过。
+其他预存对象未检查，不能将此次未创建对象误作全部 store/provider 状态证明。
+未重试、更新、删除/重建任一激活 ref；本次运行开始后不再执行任何追加运行。
+本地行动回读及脱敏步骤证据保存在
+`/tmp/costflow-native-activation-v2-20261003/activation.json` 和 `result.json`。
+
+只读诊断发现冻结 `.gitattributes` 仅固定七项依赖输入 LF，审批及四项源码
+没有 text/eol 属性。按 [Git 官方行尾规则](https://git-scm.com/docs/gitattributes#_text)，
+公开文件副本在 `core.autocrlf=true` checkout 下均变为 CRLF；原版 checker
+对转换后审批返回 `Manifest SHA-256 mismatch`。本地复现
+`/tmp/costflow-native-v2-checkout-diagnosis/result.json` 证明此跨平台字节绑定缺陷；
+未取得实际 runner 的该设置/文件字节，故不把它称为本次确定根因。
+本轮只记录结果，不放宽哈希、修改已批准候选或创建下一执行方案。
+
+父任务另于 `05:40:05Z` 认证账单 UI：`280.7/2000` 分钟、余量 `1719.3`，
+显示存储 `0/0.5 GB`、消耗 `$1.68` 全额折扣、billable `$0`，账户 Actions
+预算 `$0` 且 Stop usage 为 Yes。此为父任务来源的观察，本 worker 未认证 UI，
+未修改设置；不用离线哈希校验冒充费用账单认证。原生所有权/清理资格、真实
+私钥托管和签名/晋级仍未取得。下一步须先由父任务处理此失败并明确授权精确
+修复或追加运行；不得由这份回读自动推导 retry 权限。
+
+**仅预检修复与提案（已执行一次，只获预检资格）：**父任务随后授权离线修复及准备一个至多
+5 分钟的 Windows 预检候选。为五项校验绑定的公开文件增加精确 `text eol=lf`
+属性，不归一化校验输入、不接受其他哈希；两个本地 Git checkout 模式
+`core.autocrlf=false/true` 均保持五项原始字节一致。这修复已复现的换行缺陷，
+仍不认定失败 run 的实际根因。
+
+原生批准/context/activation/push/implementation/phase/source/zero-spend 字段
+逐项或按明确结构检查；错误包含固定 `reason_code` 和 `validation_stage`，
+例如 `JSON_SHA256_MISMATCH`、`NATIVE_CONTEXT_ACTOR`、`NATIVE_SOURCE_SHA256`。
+JSON 重复字段、非有限数、非法编码/语法、极深嵌套，以及类型、链接、硬链接、
+缺失、非普通和超限文件均拒绝。上下文先检查普通文件/私密后缀/大小再自哈希。
+仅输出固定五个公开文件名、期望/实际 SHA-256、大小及 LF/CRLF/CR/mixed/none
+类别，不输出文件内容、上下文值、路径或异常 payload。失败审批的 file-map
+不能提供“已批准”期望值；可用冻结工作流中四项诊断哈希，明确标为外部认证，
+这些参数从不影响是否通过校验。原生 PowerShell 包装器验证回复并保留公开
+诊断和拒绝码，不再捕获原因后只抛通用错误。
+
+[预检工作流提案](signing-native-approval/preflight.workflow.proposed.yml.txt)
+只运行 `python -I -B -X utf8 ... native-preflight`（隔离且不写 bytecode），使用独立
+`costflow.native_signing_preflight_approval.v1`、`native_approval_preflight` job
+及 `refs/heads/cloud/signing-native-preflight-activation`，记录真实 job/ref。
+该 schema 要求 5 分钟且 control-flow/process-local/persisted 三项均为 false；
+对象名称只作为待检查文档数据，不授予任何对象操作。两种批准 schema 互换
+均拒绝。工作流没有 helper/probe/模拟脚本调用、`Add-Type` 或 key/certificate
+步骤；即使所有校验通过，native/signing/promotion 标志仍 false。
+仍使用固定 checkout/setup-python、标准 Windows2025、contents:read、初次
+非 force owner push/attempt 1、精确 source/tree/hash；无 secrets、上传、cache、
+environment 功能或设置修改。只新增一个公开临时 context JSON，无原生回执。
+实际源码工作流仍 literal-false、审批 disabled/blank；提案只是普通文档文件。
+
+定向 **191 passed**；完整相关回归 **573 passed、4 Windows-only skipped、1
+同一已知基线断言 deselected**，JUnit `/tmp/costflow-native-preflight-final.xml`。
+独立五套定向回归 **397 passed**；Ruff、actionlint、PowerShell parser/C#
+compiler-only、生成文档一致性、Git 原始字节及锁文件检查通过。生产 helper、
+33-case 文件及原生 C# 内容未变；准备阶段未调用原生方法或触发 CI。源码、提案和候选
+冻结 pins 由后续表格记录；普通分支发布不授予激活。实际 Windows 预检必须
+父任务批准精确候选后、重新核对新 ref 不存在及 $0 额度/停付条件，再仅执行
+一次；准备轮次不激活、不重试或改动两个既有 activation refs。实际执行结果见下。
+
+冻结预检源码 `c8d82c6c6be2326a3dbb10b42b69ed0c63583fd3`，tree
+`487cb5408fec9216defbe238e9cfd86b9444e8a9`；补充 `-B` 后同一原生/预检
+定向套件 **130 passed**，填入 pins 后再核对 **130 passed**。
+
+| 仅预检提案文件 | SHA-256 |
+| --- | --- |
+| [工作流](signing-native-approval/preflight.workflow.proposed.yml.txt) | `70d7bb992314669cbf627444011402a84156fe97377808918a6a9c64b05b86c2` |
+| [预检审批](signing-native-approval/preflight.approval.proposed.json) | `71322fbbb4b16b95c5fb1a554ffd5a0ad7250732aa726ea6bb41a5e6f79a9777` |
+| [父任务账单观察](signing-native-approval/preflight.billing-evidence.json) | `e93c0310e6f3c70e448da3316bee041a0b2ee6928bb9ac1dc1ddc47d600a8417` |
+
+父任务精确批准并执行的唯一预检候选
+`539e686a8955bdafbd37881fb5fd5caf7337396e`，tree
+`b590806343416ffa9ad13170ae834e2974a14956`，普通分支
+`prep/signing-native-preflight-packet`。单父
+`48887c5ff9b16fe30ce8c927ba96d6cdfe0ee295`；仅替换实际 native workflow 为
+上述 Python-only 工作流，并放置独立 preflight schema 的审批 JSON，两项字节
+与提案相同。四项源码哈希绑定上述冻结 Git blobs，工作流诊断哈希与审批一致。
+已有两个 activation refs 保留原 SHA，新 preflight activation ref 行动前检查为不存在。
+十项 push 工作流均不匹配四个 signing 准备 refs，只有该 workflow 匹配新的
+preflight activation ref。source 分支中的实际 native 配置仍禁用。
+
+审批 JSON 的 enabled/zero-spend true 只是待批准执行字节，不能代替外部批准。
+账单观察显式 execution_approved=false、action_time_recheck_required=true；
+5 分钟 Windows 作业保守预留 10 个 included 分钟，不将旧观察当作当前费用
+证明。父任务必须先批准这个完整候选 SHA，再于行动时核对新 ref 不存在、
+当前额度及账户 `$0` Stop usage，才能普通非 force push **一次**至精确的新 ref。
+不授权 native rehearsal、rerun、dispatch、ref 重建或更新已有 ref。历史 skip
+祖先仍存在，HEAD 单父且无 skip；不保证事件一定触发，若无运行或预检失败
+先报告实际证据。预检成功也不授予随后原生执行、真实密钥托管或发布资格。
+
+**预检行动回读（2026-10-03）：**父任务明确授权精确 `539e686a` 一次纯
+Python 预检，不含 native/mock/object 操作且不得重试。行动前核对新 ref
+不存在、不可变 tree/两项运行文件哈希及仅预检范围。父任务 `05:40:05Z`
+$0 billable/$0 Stop usage 观察后，仅查到两项已结束的 83 秒 Windows
+诊断作业；保守预留其 8 个额度分钟、此预检上限 10 分钟及此前原生预检
+观察滞后的额外 30 分钟，已知余量 1671.3；未遇已知额度/停付漂移。
+本 worker 未认证账单 UI，也未核验执行后的账户实收账单。
+
+`06:27:42Z` 至 `06:27:43Z` 完成一次普通非 force push，新 ref 指向精确
+`539e686a8955bdafbd37881fb5fd5caf7337396e`。仅一个
+[run 37103132331](https://github.com/justintanghx/CostFlow/actions/runs/37103132331)，
+owner actor/triggering actor、push、attempt 1；唯一作业 `111146425195`
+**success**，`06:27:49Z` 至 `06:29:54Z`，**125 秒 < 5 分钟**。
+两个固定 checkout、CPython 3.13.7、公开元数据及纯 Python 预检均成功。
+实际 predicate `reason_code=OK`、`validation_stage=complete`、
+`native_preflight_approval_consistent=true`。五项公开文件期望/实际 SHA-256
+全部相同且均 LF；两个 checkout 记录实际 `core.autocrlf=true`、`eol=unset-or-other`。
+这证明本次 Windows checkout 的严格字节绑定通过，不证明旧失败 run 的设置
+或字节；此前 CRLF 根因仍未确认。
+
+`native_rehearsal_approval_consistent`、native verification、execution、signing、
+promotion、release qualification 及诊断/费用的内部认证标志均 **false**。
+实际工作流与 steps 不含 native/helper/mock/`Add-Type`/key/certificate/signing
+操作；没有构造测试密钥/证书对象或生成原生清理回执，也没有上传 artifact。只获纯
+预检资格；真实私钥托管、原生所有权/清理、CA 信任、时间戳、签名、安装、
+SmartScreen 和发布仍未获资格，不自动授权下一原生运行。
+独立终态复核通过；未 retry、dispatch、更新或重建 ref，两个旧 activation refs
+仍分别为 `7aeaa122` 与 `bab9aaa9`。本地行动及脱敏 predicate 证据：
+`/tmp/costflow-native-preflight-activation-20261003/activation.json`、`result.json`。
+
+### 同一原批准范围的首次原生阶段候选（2026-10-03）
+
+父任务随后授权：采用已通过 Windows 严格 LF 预检的启动修复，独立核对
+原生操作范围后，范围完全一致即可继续 owner `04:59:09Z` 批准的同一项
+首次合成原生试验；无需为启动修复制造重复批准。旧 `bab9aaa9` 的失败发生
+在原生阶段前；尚未执行任何原生创建阶段。新 ref 仅为
+`refs/heads/cloud/signing-native-ownership-activation-v3`，旧三个 activation
+refs 保持原 SHA。原生阶段开始后不得 retry、rerun、重建或更新 ref。
+
+逐字节核对原批准源码 `dabaa8ff87d1d456e8231cc9eda2c32b1123e698`：
+确认边界之后完整 PowerShell/C# 段共 **21886 字节**，SHA-256
+`5984aeb29f6bea822e4793b8d762a73ebb9ce750c050137c1621c7832b0c61b7`，
+完全相同；生产 helper 与 33 项 mock 的完整文件也完全相同。批准 JSON 的
+objects/provider/CurrentUser My/names/cleanup/cap 均不改变。仅新 ref 路由、
+已验证 LF/公开启动诊断、authorization sparse checkout 的 `.gitattributes`
+及固定公开字段的完整清理收据回读有变化。原生脚本本身不新增调用或改变
+清理路径。实际源码 workflow 仍 literal `false`、空 pins，approval 仍 disabled。
+
+全收据只输出固定公开字段和逐 case 的创建、成功删除、缺席读回、借用视图
+释放及调用次数；无私钥字节、store 清单、异常文本、artifact/cache 上传。
+首次原生结果只可能证明这两个合成身份的所有权/正常清理/有界 graceful
+Stop；不证明 abrupt kill、真实私钥托管、产品签名、CA 信任、时间戳、安装、
+SmartScreen 或发布资格。后续真实签名、持久凭据、任何安全配置改变仍需
+精确行动时批准。若独立比较发现范围实质变化，应停止交由父任务审查。
+
+冻结 v3 启动源码为 `74befff977517d478a7050a38e8502ec64fb788a`，tree
+`ddbf5fa2cfcd0459680d20f2bfe57ad1947c7704`。执行候选只替换两项 runtime
+文件为以下已冻结提案；四个 executable source pins 指向这份 disabled 源码，
+其中 checker 唯一后续变化是精确 ref `v2` → `v3`，不改验收条件。
+
+| v3 公开提案 | SHA-256 |
+| --- | --- |
+| [workflow](signing-native-approval/native-v3.workflow.proposed.yml.txt) | `b808bd2bbe1968d9d0d1bc42e628de50fb8d89f50c7a4af3be8d552dd96530af` |
+| [approval](signing-native-approval/native-v3.approval.proposed.json) | `d021fb1199941e2db4e6fda659591def6f10b609f2dfbc29dba9346503d8abcc` |
+| [父任务费用观察及保守预留](signing-native-approval/native-v3.billing-evidence.json) | `195fd979defe9f1c0b13958a57a9fbb7c1cf3351e49cd37e0c11114e48cf114c` |
+
+额度记录沿用父任务 `05:40:05Z` 认证观察：1719.3 剩余额度分钟、billable
+$0、Actions budget $0、Stop usage Yes。已知随后两项 83 秒诊断和 125 秒
+纯预检共保守计入 14 分钟；为此项 15 分钟 Windows 作业预留 30 分钟，
+再为观察滞后额外留 30 分钟，已知余量 1645.3。记录不代替行动前查询；
+本 worker 未认证账单 UI，不能声称自行核验当前/事后账户账单。没有付费
+服务、存储 artifact/cache、环境 reviewer/secrets、设置或真实凭据改变。
+
+**v3 首次原生行动回读（2026-10-03）：失败；不重试。** 独立审查确认
+原生范围未改变，最终相关四套离线测试 **346 passed**，PowerShell parser/
+C# 仅编译/finally doubles、Ruff、actionlint 和 docs consistency 均通过。
+普通准备分支发布后 Actions 为 0。冻结候选
+`4ce3828dfcf0c2d9056f45be2cb1c16e74217755`，tree
+`51035168a84b4958546dbac4fdc82bfb303a6784`，唯一父提交
+`5dc70feb82b99ad8718e99ef6a65c2855a409425`；只更改两项 runtime config，
+字节等于上表提案。原 owner `04:59:09Z` 批准及父任务的未变范围续行条件
+适用于这项第一次原生阶段；没有为启动修复制重复批准。
+
+行动前核对新 ref 不存在、旧三个 ref 未改变、source/tree/proposal pins
+及当前 repository run history。费用条件沿用父任务认证观察，后续已知
+三项作业全部结束，保守预留后余量 1645.3 分钟；worker 未认证账单 UI，
+未核验运行后账户实收账单。`06:52:00Z` 至 `06:52:01Z` 一次普通非 force
+push 创建新 ref，指向精确候选。唯一
+[run 37104447066](https://github.com/justintanghx/CostFlow/actions/runs/37104447066)，
+push、owner actor/triggering actor、attempt 1；唯一作业 `111150131790`
+**failure**，`06:52:06Z` 至 `06:53:37Z`，**91 秒 < 15 分钟**。
+run 的 created `06:52:03Z` 至 updated `06:53:38Z` 为 **95 秒**，与父任务
+收到的失败通知一致；通知本身不证明原因，以下结论来自完整日志/回执。
+两次严格审批均 `reason_code=OK` / `validation_stage=complete`，五项公开
+文件实际/期望 SHA-256 全部一致且 LF；33 项 mock 通过。原生 step 确实于
+`06:53:28Z` 至 `06:53:30Z` 执行，生成完整公开收据：
+`succeeded=false`，终态 **`failed_fixture_cleanup`**。
+
+| 实际 case | 回读结果 |
+| --- | --- |
+| process-local | `process_local_passed=true`；只证明已执行的内存阶段 |
+| `success` | passed；key/leaf 各成功删除 1 次、各缺席读回 true；身份及借用视图释放 true |
+| `key_collision` | **failed**；`Rejected=false`、wrapper `KeyCreated=true`、identity true；该句柄 key 删除 1 次成功、名字缺席 true；未加 leaf、leaf 删除 0 次 |
+| `collision_fixture_cleanup` | **failed**；fixture key 删除调用 1 次但 `KeyDeleteSucceeded=false`、`KeyAbsent=null`；leaf 删除 1 次成功并缺席 true |
+
+共 **3 条 persisted receipt，而非要求的 8 条**。后续 policy/finalize/store
+collision/graceful Stop cases 未执行，不能以 mock 或第一个成功 case 代替。
+收据中的公共读回 `preflight_absence_confirmed=true`、
+`final_absence_confirmed=true`（两组指定 KSP key 名称不存在）、
+`preexisting_public_store_preserved=true`（CurrentUser/My 原公共证书 DER
+SHA-256 排序集合一致且两个 TEST subjects 不存在）。这些结果证明本次
+已读回范围内的最终缺席/公共集合一致，**不补足 fixture 的逐句柄删除失败**，
+不证明全 OS key/store、证书属性/私钥关联或 abrupt termination 的状态。
+`live_session_cleanup_unverified=false`；abrupt termination 未证明。
+真实身份、trust store 改动、artifact signing、private blob file、promotion 和
+release qualification 均 false；artifact 列表 0，没有追加清理/lookup deletion。
+
+碰撞未拒绝是实际所有权不变量失败。`KeyCreated=true` 只是 wrapper 对
+成功 native 返回的标志；本收据不能区分返回同一 key、覆盖或新建的内部
+provider 行为，也没有输出 native 错误码或 free-handle 结果。
+`MutationKnown=true` 不是 cleanup 成功证明。不能把未指定 overwrite flag
+当作本次碰撞保护成功。[Microsoft NCryptImportKey 文档](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptimportkey)
+描述无 overwrite 时的同名拒绝及 deferred finalize；该文档预期不能替代
+这个失败的 Windows 证据。根因尚未证明；本轮不修改原生 helper/作用域。
+
+原批准的一次原生尝试已消耗。没有 retry/rerun/dispatch、ref 更新或重建；
+旧 `7aeaa122`、`bab9aaa9`、`539e686a` 及新 `4ce3828d` ref 均保留。
+后续可先做无密钥的静态/离线调查，核对 import/finalize 的 native 定义与
+同名保护及所有权判定；必须保留碰撞拒绝、fixture 保留和 cleanup 断言。
+离线修正实现由父任务复核；再原生运行及任何新/持久安全动作需精确
+行动时 owner 批准，不能沿用本次一次性批准再跑。真实私钥 handoff、签名和发布
+仍阻塞；本次不新增信任、安装、时间戳或 SmartScreen 资格。
+保存的 `e7a82530`/Python 3.13.7
+和七项 lock inputs（另含 lock manifest/version）均未改变。
+完整脱敏回执与行动记录在本 workspace：
+`/tmp/costflow-native-activation-v3-20261003/result.json`、`activation.json`。
+
+**v4 修复、冻结提案及一次批准运行（2026-10-03）。** 精确修复版本的合成
+ownership 原生测试已通过；source 仍 disabled，真实 custody/signing/trust/
+release/promotion 未获资格。以下先记录冻结时的待批准提案，再记录段末
+已批准运行回读；下方 33-case/早期测试数量描述历史冻结版本。上面的 v3 失败
+证据及全部旧 activation refs/proposal 文件保持原样。本次只修已有 helper、
+probe、checker、相关测试、禁用配置和本 handoff，不改产品/诊断/server 文件。
+
+已证明的缺陷是：旧 owner 把 named PKCS8 import 成功当成独占新建证明，
+但真实 `key_collision` 未拒绝；随后 fixture 逐句柄删除失败。现有日志
+没有 native 状态码/指针，无法确定 import 是否忽略名称、复用或覆盖
+fixture、finalize 延迟冲突或 provider 生命周期是否导致失败。
+最终指定名称缺席与某个 fixture 句柄删除失败并不矛盾；前者是事后按名
+查询，后者是该删除调用失败，不能互相代替或推断已成功清理。
+
+核对 [Microsoft SDK ncrypt.h](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/ncrypt.h)
+发现旧 `NCRYPTBUFFER_PKCS_KEY_NAME=45`、PKCS8 类型、SILENT `0x40`、
+DO_NOT_FINALIZE `0x400`、OVERWRITE `0x80` 和 DWORD/DWORD/pointer 布局
+正确；旧 flags `0x440` 无 overwrite，不能把这点宣称为保护已成立。
+[NCryptImportKey](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptimportkey)
+描述同名拒绝；没有找到 deferred finalize 可以免除碰撞拒绝的文档依据。
+[.NET 9 SafeNCryptKeyHandle 实现](https://github.com/dotnet/runtime/blob/v9.0.9/src/libraries/System.Security.Cryptography/src/Microsoft/Win32/SafeHandles/NCryptSafeHandles.cs)
+确认借用 parent/duplicate 保持引用；没有证明这里发生 double free。
+立即释放旧 provider 与 .NET import 持有 provider 的行为不同，但不是
+已证明的 Windows 根因，也不声称 Windows 强制 key-before-provider 顺序。
+
+修复采用 [Microsoft documented persisted-private-key sequence](https://learn.microsoft.com/en-us/windows/win32/seccng/key-import-and-export)：
+`NCryptCreatePersistedKey("RSA", name, legacySpec=0, flags=0)` →
+`NCryptSetProperty("RSAPRIVATEBLOB", flags=0)` → export policy None →
+`NCryptFinalizeKey(SILENT)`。不使用 overwrite、PERSIST/PERSIST_ONLY，
+不回退到 key generation/import。provider 打开 0、实际 create 0 和非零
+句柄均确认后才捕获所有权、加载已有 RSA 的私密 bytes；只有实际 create
+`NTE_EXISTS`、provider 打开 0、输出零才认定碰撞未修改。
+[CreatePersistedKey 文档](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptcreatepersistedkey)
+明确无 overwrite 的同名拒绝；Windows Software KSP 是否接受此加载路径
+仍须经批准原生验证。unfinalized context 不能假定从未持久化，仍需捕获
+句柄清理和缺席读回。Borrow/Add 在 finalize 成功之前被拒绝。
+
+RAM blob 按 [BCRYPT_RSAKEY_BLOB](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/ns-bcrypt-bcrypt_rsakey_blob)
+编码六个 little-endian DWORD 和 big-endian E/N/P/Q；不生成或替换 RSA。
+新增 `ExportParameters(true)` 的全部八个数组在 finally 清零，结果 blob
+在确认终止的成功、加载失败、graceful Stop 和最终清理路径清零；不明
+live session 保留共享 fixture、不并发清零，abrupt termination 未证明。
+不写私密文件。真实 leaf
+导入/凭据仍禁用。此 API/私密 RAM 表示变化属于新审批内容。
+
+provider 保留至已捕获 key 清理完成。[DeleteKey](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptdeletekey)
+成功消费句柄；普通失败允许一次 [FreeObject](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptfreeobject)，
+但 free 成功不证明 key 删除。异常/不明消费不 retry/free，不删除未知
+输出，不释放可能仍被未知 key 使用的 provider；资格失败。
+fixture 碰撞出现任何非预期结果，在私密加载/所有权捕获/删除之前停止；
+每个已终止 session 都读回原 fixture UniqueName、SPKI、provider、
+export policy、leaf bytes/关联，保留原拒绝和逐句柄删除断言。
+
+公开回执新增固定 hex 状态码：provider open、实际 create、adapter
+return、blob load、policy、finalize、key delete/free、provider free；cert
+add/delete 是 nullable bool，错误码为 hex；未调用为 null，异常只记固定 operation 枚举。
+另有调用计数、返回句柄是否非零、fixture 保留、readback 不可用及
+`primary_failure_stage/case` 保留主 try/catch 中的首个失败，后续 finally
+失败不会抹掉它；首次发生在外层 finally 的失败由 final stage/fixture row
+报告，primary 字段可能为空。
+不输出 pointer、私密 blob、exception 文本或 store inventory。
+实际签名结果升至 `costflow.prepared_signing_result.v3`：publication 必须
+finalized/provider released 且全部预期实际码成功；v2、缺码、异常、delete
+失败即便最终名称缺席也拒绝。真实 signer/readback/hash/source/timestamp/
+promotion 条件继续保留，当前所有执行/晋升资格 false。
+
+独立复核指出并修复 provider-open 错误冒充 create `NTE_EXISTS` 的判定
+缺口；保留五个 missing/inconsistent native-create/provider-error 反例。
+独立相关四套检查 **385 passed**；本 worker 扩展相关 unsigned/build/
+release/provenance suites **615 passed, 4 Windows-only skipped, 1 deselected**。
+后者仍是已有 quality-lane 断言不匹配，未修改 gate 或断言。53 个 owner/
+fixture-guard/编码/实际 finally doubles 均只使用 fake API、人工数组；
+PowerShell 7.5.4 parser/C# compilation、Ruff、actionlint、generated-doc
+consistency 和 diff 检查通过。JUnit `/tmp/costflow-native-v4-focused.xml`、
+`/tmp/costflow-native-v4-final.xml`；此阶段没有 native call 或 Actions run。
+
+实际 source workflow 仍 `false &&`、pins 空，approval disabled/phases false。
+精确新 ref 是 `refs/heads/cloud/signing-native-ownership-activation-v4`；
+旧四个 activation refs 不更新/删除/重建/重跑。提案先冻结 disabled
+source commit/tree 和四项 executable SHA-256，再冻结 candidate，其仅
+将两项 runtime config 替换为公开提案；普通 prep 分支不触发 CI。
+父任务/owner 必须批准精确 candidate/source/tree/approval/file hashes、
+**新 Create→RSAPRIVATEBLOB→policy→finalize 机制**及以下一次行动：
+新 ref 的首次非 force push、owner actor/triggering actor、attempt 1，
+标准 ephemeral `windows-2025`、contents read、15 分钟上限、无 retry。
+仍只生成一个 unnamed ephemeral RSA 2048、两个一小时 TEST leaves，
+在 Software KSP/CurrentUser/My 的上述两名 key/两名 leaf 内运行完整
+process-local 和七个 persisted cases + fixture cleanup；不增加对象范围。
+preexisting 名称/subjects 阻止运行且不移除；清理只基于成功新建句柄。
+遇到不支持、碰撞不保留、清理/读回不明立即失败，不临时加探索性原生
+命令或改变断言。成功最多证明合成 ownership rehearsal；不能解锁真实
+custody、trust、签名/时间戳、安装、SmartScreen、release 或 promotion。
+行动前另需当前 $0 billable/quota/Stop usage readback，无在途同范围 run，
+核对 source/candidate/旧 refs 精确不变，并确认新 ref 不存在。旧批准已消耗；提案 JSON
+的 enabled/zero_spend 布尔是预拟配置，不是 owner 批准或账单认证。
+冻结 executable source 为 `0c155cba62b6c969de62f313dcca9dd62fbe34ae`，tree
+`f65e41c3e2acc4897a1dbed8ae49612c50ba3819`；该源码本身仍 disabled。
+以下为新提案文件，旧提案保持原字节。candidate 普通分支
+`prep/signing-native-activation-v4` 已本地冻结为
+`ee068f9a14601762d2c7114ec2cb5658783980b3`，tree
+`b5d2eee5bdb0d0b04b9e610a1cbe65029ace9cfb`，唯一父提交
+`d6b8b60293aa8c55abb03617a42e60db85e15e5b`。它只替换 workflow/approval
+两项 runtime 文件，字节等于下表提案。普通分支 push routing 不匹配任何
+workflow；精确 v4 cloud ref 只匹配 native rehearsal，仍不创建。
+以假设首次 push context 运行纯 CLI checker：`reason_code=OK` /
+`validation_stage=complete`，五项公开文件 LF/hash 完全匹配；execution、
+native verification、spend authentication、signing/release/promotion 仍 false。
+
+| v4 公开提案 | SHA-256 |
+| --- | --- |
+| [workflow](signing-native-approval/native-v4.workflow.proposed.yml.txt) | `1825b3796067727123b2400b1576f02253b42957ac590b5a5267852bc88a733f` |
+| [approval](signing-native-approval/native-v4.approval.proposed.json) | `c281428165c4e246559eebf799ab061719715f99302cff23959cb1a6ce1c9ac2` |
+| [历史费用观察及保守预留](signing-native-approval/native-v4.billing-evidence.json) | `4edc216905ed4066d63befdc0706379775d95d18b5f9005c4ae9b697147f3e46` |
+
+费用记录沿用父任务 `05:40:05Z` 认证观察：1719.3 分钟剩余、billable
+$0、budget $0、Stop usage Yes。之后本 repo 五项已结束的 Windows job
+83/83/125/91/137 秒保守计入 24 included 分钟；再预留此 job 最长 30
+included 分钟及观察滞后 30 分钟，历史已知余量 1635.3。此 worker 只有
+repo run readback，未认证当前账户账单/存储或其他 repo 用量；未来行动前
+仍须重新核验，记录 `execution_approved=false`，v3 原批准不能授权 v4。
+
+真实密钥 secure handoff、任何 secrets/settings/security 改动仍需另行精确
+批准，不在本次提案中。无需私密材料上传/聊天输入或 CA private key。
+
+**v4 行动及正面清理回读：通过；一次批准已消耗。** 父任务 `08:00:29Z`
+展示上述精确候选及变更机制，owner `08:09:41Z` 批准；父任务随后明确
+授权一次 native attempt、无 retry。行动前再次核对 candidate/tree/source/
+proposal hashes、无 dirty set、新 ref 不存在、旧四 refs 精确保留。最新 repo
+history 316 runs、无在途作业；父任务认证 billing `07:28:29Z` 为 299/2000
+included minutes used、storage 0/0.5GB、billable $0、account-wide Actions
+budget $0、Stop usage Yes，并报告无预算改变。其后仅一个 137 秒 census、
+artifact 733458 bytes；计入 6 included 分钟，native cap 30 和滞后 30，
+保守已知余量 1635.0 分钟。worker 未认证账户当前/事后账单 UI。
+
+`08:13:38.976865Z–08:13:40.098023Z` **一次普通非 force push** 创建 v4
+ref，指向 `ee068f9a14601762d2c7114ec2cb5658783980b3` / tree
+`b5d2eee5bdb0d0b04b9e610a1cbe65029ace9cfb`。唯一
+[run 37108990950](https://github.com/justintanghx/CostFlow/actions/runs/37108990950)，
+push、owner actor/triggering actor `justintanghx`、attempt 1；唯一 job
+`111163052886` **success**，`08:13:44Z–08:15:21Z`，**97 秒 < 15 分钟**。
+run created `08:13:41Z` 至 updated `08:15:22Z` 为 101 秒；native step
+`08:15:12Z–08:15:14Z` 成功。两次严格审批均 `OK/complete`，每次五项
+公开文件 actual/expected SHA-256 完全相同且 LF；单独 mock step 的 53 项通过。
+完整脱敏 receipt `succeeded=true/stage=cleanup_readback`，按序 **8/8**：
+
+| 实际 case | 拒绝及正面清理结果 |
+| --- | --- |
+| `success` | create/load/policy/finalize 0；key/cert delete 成功各 1 次、缺席 true |
+| `key_collision` | **实际** Create/NativeCreate `0x8009000F` (NTE_EXISTS)，输出句柄 false；load/delete/free 均 0 次，fixture preserved true；provider free 返回 0、调用 1 次 |
+| `policy_failure` | 正面 create/load 后故意注入 policy 7，未 finalize；owned key delete 返回 0、调用 1 次、缺席 true |
+| `finalize_failure` | 正面 create/load/policy 后故意注入 finalize 7；owned key delete 返回 0、调用 1 次、缺席 true |
+| `store_collision` | **实际** cert add FALSE / `0x80092005` (CRYPT_E_EXISTS)，无新 leaf/leaf delete；owned key delete 返回 0、调用 1 次、缺席 true，fixture preserved true |
+| `stop_after_import` | graceful Stop；已 finalize key delete 返回 0、调用 1 次、缺席 true，无 leaf |
+| `stop_after_add` | graceful Stop；key/cert delete 成功各 1 次、缺席 true |
+| `collision_fixture_cleanup` | 原 owned fixture key/cert delete 成功各 1 次、缺席 true；此行 FixturePreserved=null 为已删除 fixture 的 N/A |
+
+所有 7 个正面新建 key context 的 `KeyDelete=0x00000000`、调用各一次、
+key absent true；所有 3 个成功添加 cert context 的 consuming delete TRUE /
+error 0、调用各一次、leaf absent true。所有 8 个 provider release 各一次 /
+0，借用视图 disposed true、MutationKnown true、无不可用 readback 或
+unverified live session。七个迭代中的原 fixture UniqueName/SPKI/provider/
+export policy/leaf bytes/关联保留均 true。process-local、初始指定名缺席、
+最终两组指定 KSP key/TEST leaf 缺席、原 CurrentUser/My 公共 DER hash
+集合保持一致均 true。无需以 final absence 代替逐句柄删除：本次两者均
+有正面证据。全部 KeyFreeCalls 0，**未执行 native fallback FreeKey 路径**；
+policy/finalize 的 7 是注入值，不能当作 Windows 实际错误码。
+
+独立 worker 分别获取 terminal metadata/full public receipt/artifacts 并逐项
+断言上述结果，接受 **精确 source `0c155cba`/tree `f65e41c3` 的合成
+ownership rehearsal**。这证明新 Create/blob-loading/confirmed-handle cleanup
+路径在该 hosted Windows 测试中的行为；不证明旧 v3 import/provider 内部
+根因。真实身份、trust store 修改、artifact signing、private blob file、release
+qualification、promotion、abrupt termination 均 false，artifact 列表 0；
+native fallback-free 失败/异常 delete consumption/abrupt loss 仍未获资格。
+无 retry/rerun/dispatch、追加原生探索/清理、ref 更新/重建或 settings 改动。
+v4 与旧四个 activation refs 全部保留；实际 source workflow/approval 仍
+false/disabled，不因通过测试而自动启用真实签名或秘密 handoff。
+完整公开 receipt 和批准行动记录：
+`/tmp/costflow-native-activation-v4-20261003/result.json`（SHA-256
+`1cd6031f8739dfb5e48739adfc389ecc13ca432a0c90dfd4f5075896d24d5548`）、
+`activation.json`。localevidence 按现有七天生命周期保留；相关 worktrees
+在父任务接受归档后按既有规则退役。保存 e7a82530/Python3.13.7/locks 未改变。
+
+Native probe preparation started from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
+tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
+ownership C# is extracted by `Invoke-SigningNativeRehearsal.ps1`; the existing
+33-case fake suite remains separate. `cloud-signing-native-rehearsal.yml` adds
+one **disabled** initial-push job, `native_ownership_rehearsal`, on standard ephemeral
+GitHub-hosted `windows-2025`, capped at **15 minutes**. Approval JSON is disabled,
+all pins blank, no secrets, uploads or local-PC route. Each execution candidate
+binds the frozen probe commit/tree, four executable source SHA-256s, approval
+file SHA-256 and externally approved activation commit before the initial push. Execution also requires
+current $0 quota/hard-stop evidence; its hash reference is not authenticated by
+the offline checker. Preparation/merge alone authorizes no run.
+
+Exact future object scope is already chosen: Microsoft Software Key Storage
+Provider, CurrentUser/My, RSA 2048, containers
+`CostFlowPrepared-Native-Owned-7f5708ba` and
+`CostFlowPrepared-Native-Collision-7f5708ba`, leaves
+`CN=CostFlow Native Owned TEST ONLY` and
+`CN=CostFlow Native Collision TEST ONLY`, one-hour validity, at most two named
+keys/two My leaves at once. Approval explicitly includes generating one unnamed
+process-local ephemeral key and self-signing those two synthetic leaves, then
+the memory-store phase and bounded persisted import/collision/policy/finalize/
+graceful PowerShell Stop cases. No real key, machine key, Root/TrustedPublisher,
+private-blob file, artifact signing, installation or public release is included.
+Preexisting names or subjects block the probe without removal; planned public
+thumbprints are checked before persisted mutation. Cleanup uses successful
+creation handles only, never lookup deletion; readback confirms exact provider,
+key/leaf association, successful consuming deletes, absence and preservation of
+preexisting public My entries. Unknown creation, stop, deletion or readback
+fails acceptance. Abrupt runner loss/timeout cleanup remains unproved. A native
+pass would qualify only this synthetic ownership rehearsal, not real custody,
+native CA trust, signing/timestamps, installation, SmartScreen or promotion.
+CurrentUser/My must already be available; an absent store fails without extending
+the approved object scope. If pipeline termination is unconfirmed, shared
+native inputs/store are left untouched and cleanup is explicitly unverified.
+Offline validation passed **503 tests**, with four native Windows skips and the
+same known pre-existing quality-lane assertion deselection described below;
+JUnit is `/tmp/costflow-signing-native-final.xml`. This includes the retained
+33 fake ownership cases, six executions of the actual cleanup blocks against
+PowerShell doubles, strict approval/source-hash/context tests and parser/C#
+compiler-only checks. Python 3.13.7, Ruff, generated-doc consistency, all seven
+lock hashes and both primary/saved-checkout cleanliness were verified. No
+native constructor/method, key/certificate creation, signing or CI ran here.
 
 Tests use clearly labelled synthetic bytes, not release artifacts or native
 signatures. Saved Python 3.13.7 ran the preflight, existing unsigned-packaging and

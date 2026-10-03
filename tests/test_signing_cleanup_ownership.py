@@ -18,6 +18,13 @@ CASES = (
     "key_delete_failure", "key_delete_throw", "key_free_throw", "repeat_acquisition",
     "abrupt_cancellation", "powershell_stop_after_import", "powershell_stop_after_add",
     "existing_file_collision", "repeated_file_write",
+    "blob_failure", "blob_cancellation", "key_free_failure", "provider_free_failure",
+    "provider_free_throw", "borrow_unfinalized", "add_unfinalized",
+    "rsa_blob_format", "rsa_blob_bounds", "rsa_parameter_clear_success", "rsa_parameter_clear_failure",
+    "native_collision_unexpected_success_stopped", "native_collision_expected_rejection_preserves_fixture",
+    "actual_private_buffers_clear_success", "actual_private_buffers_clear_dispose_failure",
+    "provider_failure_collision", "missing_create_collision", "inconsistent_create_success",
+    "native_collision_provider_error_rejected", "native_collision_missing_create_rejected",
 )
 
 
