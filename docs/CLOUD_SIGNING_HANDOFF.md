@@ -979,8 +979,10 @@ provider 行为，也没有输出 native 错误码或 free-handle 结果。
 完整脱敏回执与行动记录在本 workspace：
 `/tmp/costflow-native-activation-v3-20261003/result.json`、`activation.json`。
 
-**v4 离线修复及下一次提案（2026-10-03；尚无运行批准）。** 此段是当前
-实现状态；下方 33-case/早期测试数量描述历史冻结版本。上面的 v3 失败
+**v4 修复、冻结提案及一次批准运行（2026-10-03）。** 精确修复版本的合成
+ownership 原生测试已通过；source 仍 disabled，真实 custody/signing/trust/
+release/promotion 未获资格。以下先记录冻结时的待批准提案，再记录段末
+已批准运行回读；下方 33-case/早期测试数量描述历史冻结版本。上面的 v3 失败
 证据及全部旧 activation refs/proposal 文件保持原样。本次只修已有 helper、
 probe、checker、相关测试、禁用配置和本 handoff，不改产品/诊断/server 文件。
 
@@ -1100,6 +1102,65 @@ repo run readback，未认证当前账户账单/存储或其他 repo 用量；�
 
 真实密钥 secure handoff、任何 secrets/settings/security 改动仍需另行精确
 批准，不在本次提案中。无需私密材料上传/聊天输入或 CA private key。
+
+**v4 行动及正面清理回读：通过；一次批准已消耗。** 父任务 `08:00:29Z`
+展示上述精确候选及变更机制，owner `08:09:41Z` 批准；父任务随后明确
+授权一次 native attempt、无 retry。行动前再次核对 candidate/tree/source/
+proposal hashes、无 dirty set、新 ref 不存在、旧四 refs 精确保留。最新 repo
+history 316 runs、无在途作业；父任务认证 billing `07:28:29Z` 为 299/2000
+included minutes used、storage 0/0.5GB、billable $0、account-wide Actions
+budget $0、Stop usage Yes，并报告无预算改变。其后仅一个 137 秒 census、
+artifact 733458 bytes；计入 6 included 分钟，native cap 30 和滞后 30，
+保守已知余量 1635.0 分钟。worker 未认证账户当前/事后账单 UI。
+
+`08:13:38.976865Z–08:13:40.098023Z` **一次普通非 force push** 创建 v4
+ref，指向 `ee068f9a14601762d2c7114ec2cb5658783980b3` / tree
+`b5d2eee5bdb0d0b04b9e610a1cbe65029ace9cfb`。唯一
+[run 37108990950](https://github.com/justintanghx/CostFlow/actions/runs/37108990950)，
+push、owner actor/triggering actor `justintanghx`、attempt 1；唯一 job
+`111163052886` **success**，`08:13:44Z–08:15:21Z`，**97 秒 < 15 分钟**。
+run created `08:13:41Z` 至 updated `08:15:22Z` 为 101 秒；native step
+`08:15:12Z–08:15:14Z` 成功。两次严格审批均 `OK/complete`，每次五项
+公开文件 actual/expected SHA-256 完全相同且 LF；单独 mock step 的 53 项通过。
+完整脱敏 receipt `succeeded=true/stage=cleanup_readback`，按序 **8/8**：
+
+| 实际 case | 拒绝及正面清理结果 |
+| --- | --- |
+| `success` | create/load/policy/finalize 0；key/cert delete 成功各 1 次、缺席 true |
+| `key_collision` | **实际** Create/NativeCreate `0x8009000F` (NTE_EXISTS)，输出句柄 false；load/delete/free 均 0 次，fixture preserved true；provider free 返回 0、调用 1 次 |
+| `policy_failure` | 正面 create/load 后故意注入 policy 7，未 finalize；owned key delete 返回 0、调用 1 次、缺席 true |
+| `finalize_failure` | 正面 create/load/policy 后故意注入 finalize 7；owned key delete 返回 0、调用 1 次、缺席 true |
+| `store_collision` | **实际** cert add FALSE / `0x80092005` (CRYPT_E_EXISTS)，无新 leaf/leaf delete；owned key delete 返回 0、调用 1 次、缺席 true，fixture preserved true |
+| `stop_after_import` | graceful Stop；已 finalize key delete 返回 0、调用 1 次、缺席 true，无 leaf |
+| `stop_after_add` | graceful Stop；key/cert delete 成功各 1 次、缺席 true |
+| `collision_fixture_cleanup` | 原 owned fixture key/cert delete 成功各 1 次、缺席 true；此行 FixturePreserved=null 为已删除 fixture 的 N/A |
+
+所有 7 个正面新建 key context 的 `KeyDelete=0x00000000`、调用各一次、
+key absent true；所有 3 个成功添加 cert context 的 consuming delete TRUE /
+error 0、调用各一次、leaf absent true。所有 8 个 provider release 各一次 /
+0，借用视图 disposed true、MutationKnown true、无不可用 readback 或
+unverified live session。七个迭代中的原 fixture UniqueName/SPKI/provider/
+export policy/leaf bytes/关联保留均 true。process-local、初始指定名缺席、
+最终两组指定 KSP key/TEST leaf 缺席、原 CurrentUser/My 公共 DER hash
+集合保持一致均 true。无需以 final absence 代替逐句柄删除：本次两者均
+有正面证据。全部 KeyFreeCalls 0，**未执行 native fallback FreeKey 路径**；
+policy/finalize 的 7 是注入值，不能当作 Windows 实际错误码。
+
+独立 worker 分别获取 terminal metadata/full public receipt/artifacts 并逐项
+断言上述结果，接受 **精确 source `0c155cba`/tree `f65e41c3` 的合成
+ownership rehearsal**。这证明新 Create/blob-loading/confirmed-handle cleanup
+路径在该 hosted Windows 测试中的行为；不证明旧 v3 import/provider 内部
+根因。真实身份、trust store 修改、artifact signing、private blob file、release
+qualification、promotion、abrupt termination 均 false，artifact 列表 0；
+native fallback-free 失败/异常 delete consumption/abrupt loss 仍未获资格。
+无 retry/rerun/dispatch、追加原生探索/清理、ref 更新/重建或 settings 改动。
+v4 与旧四个 activation refs 全部保留；实际 source workflow/approval 仍
+false/disabled，不因通过测试而自动启用真实签名或秘密 handoff。
+完整公开 receipt 和批准行动记录：
+`/tmp/costflow-native-activation-v4-20261003/result.json`（SHA-256
+`1cd6031f8739dfb5e48739adfc389ecc13ca432a0c90dfd4f5075896d24d5548`）、
+`activation.json`。localevidence 按现有七天生命周期保留；相关 worktrees
+在父任务接受归档后按既有规则退役。保存 e7a82530/Python3.13.7/locks 未改变。
 
 Native probe preparation started from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
 tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
