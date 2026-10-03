@@ -503,6 +503,72 @@ additional manual host-discovery round is needed. Do not execute on the owner's
 behalf in this preparation task. Successful owner host acceptance would qualify
 that report on this host, not persistent access, backup or full recovery.
 
+#### Offline diagnostic candidate after the blocked owner attempt
+
+The frozen owner-approved source is commit
+`6b70c58f7978ad4c99c081bc0a87438ba4ddf661`, tree
+`fe5891447787d276e71fb1bf6edbe4877ae2e97c`. Its 39,843-byte package SHA-256 is
+`6e8603886847ab5b6127a5e924f87f7656172c3d961b6c76ed453e43d8e70ad2`; its
+1,588-byte launcher SHA-256 is
+`09b401062a1fd8deac5691377427c0b5931b169908c20c279d10c2dd32ee65ca`.
+Preserve those files and the original receipt. This separate candidate changes
+failure diagnostics and has **no inherited execution approval**. Its delivery
+manifest remains disabled and uses fresh source/package/launcher bindings.
+
+The owner supplied an actual `rollback_incomplete` receipt with
+`error=command_failed`, `local_preflight_passed=true`, both report IDs null and
+both grant/TAT flags false. In the frozen source, that confines the primary
+nonzero exit to groupadd or useradd, before installation directories/files or
+the report. It does not identify which tool, its exit status, or account side
+effects. No userdel ran; groupdel may have run after a failed useradd. At
+04:18:27 UTC on 2026-10-03, owner readback reported both fixed getent lookups
+returned 2, package `passwd` version `1:4.8.1-2ubuntu2.2`, and both account tools'
+help commands returned 0 under the original LANG/LC_ALL-only environment.
+The owner also reported both installation directories absent. No named-account
+or installation-directory residue is currently observed; this does not prove
+account database/lock/backup files untouched or reconstruct the lost original
+stderr. Do not retry or clean up from these observations alone.
+
+The diagnostic candidate keeps the same command arguments, cleared LANG/LC_ALL
+environment, cwd, privilege requirements, deadlines, preflight and guarded
+rollback. It adds closed `failure` fields: fixed stage, actual numeric returncode
+when observed and its `wait`/`pre_cleanup_poll`/`unobserved` source, fixed
+reason/source enums, stderr status, numeric OS errno where
+applicable, and a process-cleanup-incomplete flag. The primary detail is copied
+before rollback; at most two account-cleanup failures are reported separately.
+Raw exception text, stderr, account files/rows and credentials are never emitted.
+
+Only the four fixed account tools receive an in-memory stderr pipe, drained
+under the existing five-second deadline. At most 4 KiB is retained; exceeding
+that cap stops the command with `diagnostic_limit`, preserving conservative
+incomplete rollback semantics. A status observed before a cleanup kill may be
+retained; a still-running command's original status remains null. A cleanup-induced
+kill status is never substituted for it. The report still
+has null stderr. A whole-message exact C-language match, consistent with its
+numeric exit status, can classify a database lock/open/write failure. No path or
+text capture enters the receipt. Other messages use advisory stock-shadow exit
+categories or `unclassified_nonzero_exit`; unknown or additional text is discarded.
+A signal remains a numeric negative wait status. Timeout/OS/cleanup failures
+have their own codes, and cleanup cannot replace the captured primary cause.
+Uncertain primary process cleanup forces `rollback_incomplete` even when guarded
+rollback of tracked files/accounts succeeds.
+These categories guide a subsequent precise read-only check, never an automatic
+repair, retry, lock deletion or widened privilege.
+
+[Ubuntu's Jammy package/source entry](https://packages.ubuntu.com/jammy/passwd)
+and its [official source descriptor](https://archive.ubuntu.com/ubuntu/pool/main/s/shadow/shadow_4.8.1-2ubuntu2.2.dsc)
+identify shadow 4.8.1. The reviewed upstream source and Ubuntu patch sets contain
+no missing-PATH fatal check in groupadd/useradd; known cache helpers use absolute
+paths. Missing PATH is therefore not a supported diagnosis of this incident.
+The reported installed version matches; exact binary provenance is not proven
+by a package-version string. The current-identity, no-PATH help diagnostic exits
+before account locks in the reviewed source and proves only startup/option handling.
+
+All new checks are synthetic subprocess/NSS/filesystem failures in the saved
+development environment. No security account is created, no production command
+is retried, and no grants, credentials or services change. A new exact attempt
+requires reviewed host-state resolution, candidate hashes and fresh owner approval.
+
 ### Later owner-console command creation, outside this package
 
 After successful host acceptance, separately confirm existing owner account,

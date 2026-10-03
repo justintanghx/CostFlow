@@ -430,18 +430,18 @@
     "package_delivery": {
       "enabled": false,
       "execution_supported": false,
-      "owner_approval": "not_requested",
+      "owner_approval": "not_requested_for_diagnostic_candidate; original approval does not transfer",
       "method": "existing OrcaTerm file upload plus one short pinned terminal paste after exact action-time approval",
       "upload_path": "/tmp/costflow-host-inventory-install-candidate.py",
       "package_filename": "costflow-host-inventory-install-candidate.py",
-      "package_bytes": 39843,
-      "package_sha256": "6e8603886847ab5b6127a5e924f87f7656172c3d961b6c76ed453e43d8e70ad2",
+      "package_bytes": 47557,
+      "package_sha256": "f4d9de814d1d31a15e775ce104544153b9e6991549a1a1e455260b0fe02a420e",
       "installer_repository_path": "scripts/ops_host_inventory_install.py",
       "report_embedding": "existing exact reporter bytes as readable raw literal; repo installer has empty payload",
       "launcher_filename": "costflow-host-inventory-launch-candidate.txt",
       "launcher_bytes": 1588,
-      "launcher_sha256": "09b401062a1fd8deac5691377427c0b5931b169908c20c279d10c2dd32ee65ca",
-      "launcher_content": "/usr/bin/sudo -n -u root /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=2s 120s /usr/bin/python3.10 -I -S -B - 2>/dev/null <<'COSTFLOW_FIXED_INSTALL'\nimport os,sys\ntry:\n import stat,hashlib,fcntl\n if (os.getuid(),os.geteuid(),os.getgid(),os.getegid())!=(0,0,0,0): raise ValueError()\n os.environ.clear(); os.chdir('/')\n fd=os.open('/tmp/costflow-host-inventory-install-candidate.py',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)\n try:\n  st=os.fstat(fd)\n  if not stat.S_ISREG(st.st_mode) or st.st_size!=39843: raise ValueError()\n  data=b''\n  while len(data)<=39843:\n   chunk=os.read(fd,min(4096,39843+1-len(data)))\n   if not chunk: break\n   data+=chunk\n finally: os.close(fd)\n if len(data)!=39843 or hashlib.sha256(data).hexdigest()!='6e8603886847ab5b6127a5e924f87f7656172c3d961b6c76ed453e43d8e70ad2': raise ValueError()\n m=os.memfd_create('costflow-fixed-install',os.MFD_ALLOW_SEALING|os.MFD_CLOEXEC)\n p=0\n while p<len(data):\n  n=os.write(m,data[p:])\n  if n<=0: raise ValueError()\n  p+=n\n seals=fcntl.F_SEAL_WRITE|fcntl.F_SEAL_GROW|fcntl.F_SEAL_SHRINK|fcntl.F_SEAL_SEAL\n fcntl.fcntl(m,fcntl.F_ADD_SEALS,seals)\n if fcntl.fcntl(m,fcntl.F_GET_SEALS)&seals!=seals: raise ValueError()\n os.set_inheritable(m,True)\n os.closerange(3,m); os.closerange(m+1,1048576)\n os.execve('/usr/bin/python3.10',['/usr/bin/python3.10','-I','-S','-B','/proc/self/fd/'+str(m)],{'LANG':'C','LC_ALL':'C'})\nexcept BaseException:\n print('{\"schema\":\"costflow.ops_install_receipt.v1\",\"status\":\"blocked\",\"error\":\"upload_or_sealed_launch_failed\"}')\n sys.exit(1)\nCOSTFLOW_FIXED_INSTALL\n",
+      "launcher_sha256": "bdd69df55aa3fea7211ee6c854c4880b2b2c6a2ac2f82c1c47aa58e73e0988a4",
+      "launcher_content": "/usr/bin/sudo -n -u root /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=2s 120s /usr/bin/python3.10 -I -S -B - 2>/dev/null <<'COSTFLOW_FIXED_INSTALL'\nimport os,sys\ntry:\n import stat,hashlib,fcntl\n if (os.getuid(),os.geteuid(),os.getgid(),os.getegid())!=(0,0,0,0): raise ValueError()\n os.environ.clear(); os.chdir('/')\n fd=os.open('/tmp/costflow-host-inventory-install-candidate.py',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)\n try:\n  st=os.fstat(fd)\n  if not stat.S_ISREG(st.st_mode) or st.st_size!=47557: raise ValueError()\n  data=b''\n  while len(data)<=47557:\n   chunk=os.read(fd,min(4096,47557+1-len(data)))\n   if not chunk: break\n   data+=chunk\n finally: os.close(fd)\n if len(data)!=47557 or hashlib.sha256(data).hexdigest()!='f4d9de814d1d31a15e775ce104544153b9e6991549a1a1e455260b0fe02a420e': raise ValueError()\n m=os.memfd_create('costflow-fixed-install',os.MFD_ALLOW_SEALING|os.MFD_CLOEXEC)\n p=0\n while p<len(data):\n  n=os.write(m,data[p:])\n  if n<=0: raise ValueError()\n  p+=n\n seals=fcntl.F_SEAL_WRITE|fcntl.F_SEAL_GROW|fcntl.F_SEAL_SHRINK|fcntl.F_SEAL_SEAL\n fcntl.fcntl(m,fcntl.F_ADD_SEALS,seals)\n if fcntl.fcntl(m,fcntl.F_GET_SEALS)&seals!=seals: raise ValueError()\n os.set_inheritable(m,True)\n os.closerange(3,m); os.closerange(m+1,1048576)\n os.execve('/usr/bin/python3.10',['/usr/bin/python3.10','-I','-S','-B','/proc/self/fd/'+str(m)],{'LANG':'C','LC_ALL':'C'})\nexcept BaseException:\n print('{\"schema\":\"costflow.ops_install_receipt.v1\",\"status\":\"blocked\",\"error\":\"upload_or_sealed_launch_failed\"}')\n sys.exit(1)\nCOSTFLOW_FIXED_INSTALL\n",
       "sealed_memory_only": true,
       "account_and_installed_file_mutations_before_preflight": false,
       "package_upload_source_write": "explicitly included nonsecret temporary upload; not removed by installer",
@@ -449,7 +449,34 @@
       "outer_seconds": 120,
       "kill_grace_seconds": 2,
       "maximum_stdout_bytes": 65536,
-      "network_or_tat_or_grant_actions": false
+      "network_or_tat_or_grant_actions": false,
+      "diagnostic_candidate": {
+        "enabled": false,
+        "execution_supported": false,
+        "maximum_in_memory_account_stderr_bytes": 4096,
+        "raw_stderr_returned_or_persisted": false,
+        "raw_account_files_read_for_diagnostics": false,
+        "environment_or_account_arguments_changed": false,
+        "primary_failure_preserved_before_rollback": true,
+        "maximum_account_rollback_failures": 2,
+        "reason_classification": "whole-message exact C strings with consistent status; otherwise advisory stock shadow 4.8.1 exit enums; never raw text",
+        "requires_new_exact_owner_approval": true,
+        "returncode_sources": [
+          "wait",
+          "pre_cleanup_poll",
+          "unobserved"
+        ],
+        "uncertain_primary_process_cleanup_forces_incomplete": true
+      }
+    },
+    "previous_frozen_package": {
+      "source_commit": "6b70c58f7978ad4c99c081bc0a87438ba4ddf661",
+      "source_tree": "fe5891447787d276e71fb1bf6edbe4877ae2e97c",
+      "package_bytes": 39843,
+      "package_sha256": "6e8603886847ab5b6127a5e924f87f7656172c3d961b6c76ed453e43d8e70ad2",
+      "launcher_bytes": 1588,
+      "launcher_sha256": "09b401062a1fd8deac5691377427c0b5931b169908c20c279d10c2dd32ee65ca",
+      "preservation": "Original owner-approved artifacts remain unchanged; approval does not transfer to this candidate."
     }
   }
 }

@@ -22,7 +22,7 @@ def no_identity_changes(monkeypatch):
 def state():
     return dict(files={}, dirs=[], group_created=False, user_created=False,
                 group_attempted=False, user_attempted=False, uncertain_mutation=False, uid=None, gid=None,
-                created_uid=None, created_gid=None)
+                created_uid=None, created_gid=None, stage="preflight", rollback_failures=[])
 
 
 def targets(monkeypatch, tmp_path):
@@ -334,6 +334,279 @@ def test_postmutation_failure_receipt_is_fixed_and_honest(monkeypatch, capsys, c
     receipt = json.loads(output)
     assert receipt["status"] == status and receipt["error"] == "installation_failed"
     assert receipt["local_preflight_passed"] and receipt["tat_created"] is False
+
+
+@pytest.mark.parametrize("tool,database,code", [
+    ("groupadd", "/etc/group", 10), ("groupadd", "/etc/gshadow", 10),
+    ("useradd", "/etc/passwd", 1), ("useradd", "/etc/shadow", 1),
+    ("useradd", "/etc/group", 10), ("useradd", "/etc/gshadow", 10),
+])
+@pytest.mark.parametrize("text,reason", [
+    ("cannot lock {database}; try again later.", "account_database_lock_failed"),
+    ("cannot open {database}", "account_database_open_failed"),
+    ("failure while writing changes to {database}", "account_database_write_failed"),
+])
+def test_exact_account_error_reduces_to_fixed_reason(tool, database, code, text, reason):
+    message = f"{tool}: {text.format(database=database)}\n".encode()
+    failure = installer.account_failure("/usr/sbin/" + tool, code, message)
+    detail = installer.failure_detail("create_group" if tool == "groupadd" else "create_user", failure)
+    assert detail["returncode"] == code and detail["reason"] == reason
+    assert detail["returncode_source"] == "wait"
+    assert detail["reason_source"] == "fixed_c_message" and detail["stderr_status"] == "matched"
+    assert database not in json.dumps(detail)  # No path/text captures leave the classifier.
+
+
+@pytest.mark.parametrize("message,code", [
+    (b"SECRET TOKEN password=private\n", 10),
+    (b"groupadd: cannot lock /etc/group; try again later.\nSECRET\n", 10),
+    (b"groupadd: cannot lock /etc/group; try again later.\n", 3),
+    (b"useradd: cannot lock /etc/group; try again later.\n", 10),
+    (b"groupadd: cannot lock /secret/path; try again later.\n", 10),
+    (b"\x1b[31mgroupadd: cannot lock /etc/group; try again later.\n", 10),
+    (b"\xff\x00SECRET", 255), (b"", -9),
+])
+def test_unknown_stderr_and_mismatched_status_never_escape(message, code):
+    failure = installer.account_failure("/usr/sbin/groupadd", code, message)
+    detail = installer.failure_detail("create_group", failure)
+    assert detail["returncode"] == code and detail["reason_source"] != "fixed_c_message"
+    assert detail["stderr_status"] == ("unrecognized" if message else "empty")
+    assert "SECRET" not in json.dumps(detail) and "/secret" not in json.dumps(detail)
+    if code == -9:
+        assert detail["reason"] == "command_terminated_by_signal"
+
+
+def fake_account_process(monkeypatch, chunks, returncode=10, timeout=False, cleanup_error=False,
+                         exited_before_cleanup=False):
+    """Only fake descriptors/processes; no real tools, account records or identities."""
+    events, pieces = [], iter(chunks)
+    stream = SimpleNamespace(fileno=lambda: 7, close=lambda: events.append("close"))
+
+    class Process:
+        pid = 12345
+        stdout = None
+        stderr = stream
+        reaped = False
+
+        def wait(self, timeout):
+            events.append("wait")
+            if globals_timeout and not self.reaped and timeout > 1:
+                raise subprocess.TimeoutExpired("SECRET", timeout)
+            self.reaped = True
+            return returncode
+
+        def poll(self):
+            return returncode if self.reaped or exited_before_cleanup else None
+
+    class Selector:
+        active = True
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def register(self, fileobj, _):
+            assert fileobj is stream
+
+        def unregister(self, _):
+            self.active = False
+
+        def get_map(self):
+            return {7: True} if self.active else {}
+
+        def select(self, _):
+            return [(SimpleNamespace(fileobj=stream), None)]
+
+    globals_timeout = timeout
+
+    def spawn(argv, **kwargs):
+        events.append(tuple(argv))
+        assert kwargs["stdout"] == subprocess.DEVNULL and kwargs["stderr"] == subprocess.PIPE
+        assert kwargs["stdin"] == subprocess.DEVNULL and kwargs["env"] == {"LANG": "C", "LC_ALL": "C"}
+        assert kwargs["cwd"] == "/" and kwargs["close_fds"] and kwargs["start_new_session"]
+        assert kwargs["shell"] is False
+        return Process()
+
+    def read(fd, limit):
+        assert fd == 7 and limit == 4096
+        result = next(pieces, b"")
+        assert len(result) <= limit
+        return result
+
+    def kill(pid, _):
+        events.append(("kill", pid))
+        if cleanup_error:
+            raise PermissionError(1, "SECRET cleanup")
+
+    monkeypatch.setattr(installer.subprocess, "Popen", spawn)
+    monkeypatch.setattr(installer.selectors, "DefaultSelector", Selector)
+    monkeypatch.setattr(installer.os, "read", read)
+    monkeypatch.setattr(installer.os, "killpg", kill)
+    return events
+
+
+def test_account_process_retains_status_and_classifies_split_stderr(monkeypatch):
+    events = fake_account_process(monkeypatch, [b"groupadd: cannot lock /etc/", b"group; try again later.\n"])
+    with pytest.raises(installer.InstallError, match="command_failed") as caught:
+        installer.run(("/usr/sbin/groupadd", "--system", installer.NAME), 5)
+    assert caught.value.diagnostic["returncode"] == 10
+    assert caught.value.diagnostic["reason"] == "account_database_lock_failed"
+    assert events[-2:] == ["wait", "close"] and ("kill", 12345) not in events
+
+
+def test_account_stderr_limit_has_no_raw_output_and_kills_only_owned_child(monkeypatch):
+    events = fake_account_process(monkeypatch, [b"SECRET" + b"x" * 4090, b"!"])
+    with pytest.raises(installer.InstallError, match="diagnostic_limit") as caught:
+        installer.run(("/usr/sbin/groupadd", "--system", installer.NAME), 5)
+    detail = installer.failure_detail("create_group", caught.value)
+    assert detail["returncode"] is None and detail["stderr_status"] == "limit_reached"
+    assert detail["returncode_source"] == "unobserved"  # Never report cleanup SIGKILL as the original status.
+    assert detail["reason"] == "account_stderr_limit" and "SECRET" not in json.dumps(detail)
+    assert events[-3:] == [("kill", 12345), "wait", "close"]
+
+
+@pytest.mark.parametrize("cleanup_error", [False, True])
+def test_timeout_remains_primary_even_if_process_cleanup_fails(monkeypatch, cleanup_error):
+    fake_account_process(monkeypatch, [b"SECRET"], timeout=True, cleanup_error=cleanup_error)
+    with pytest.raises(installer.InstallError, match="command_timeout") as caught:
+        installer.run(("/usr/sbin/useradd",), 5)
+    detail = installer.failure_detail("create_user", caught.value)
+    assert detail["returncode"] is None
+    assert detail["returncode_source"] == "unobserved"
+    assert detail["process_cleanup_incomplete"] is cleanup_error
+    assert "SECRET" not in json.dumps(detail)
+
+
+def test_spawn_os_error_retains_only_errno(monkeypatch):
+    def spawn(*_a, **_k):
+        raise FileNotFoundError(2, "SECRET", "/private/account")
+
+    monkeypatch.setattr(installer.subprocess, "Popen", spawn)
+    with pytest.raises(installer.InstallError, match="command_os_error") as caught:
+        installer.run(("/usr/sbin/groupadd",), 5)
+    detail = installer.failure_detail("create_group", caught.value)
+    assert detail["os_errno"] == 2 and detail["returncode"] is None
+    assert "SECRET" not in json.dumps(detail) and "/private" not in json.dumps(detail)
+
+
+@pytest.mark.parametrize("error_type", [ValueError, RuntimeError, KeyboardInterrupt])
+def test_unexpected_process_error_is_not_replaced_by_cleanup_failure(monkeypatch, error_type):
+    fake_account_process(monkeypatch, [], cleanup_error=True)
+
+    def read(*_):
+        raise error_type("SECRET original failure")
+
+    monkeypatch.setattr(installer.os, "read", read)
+    with pytest.raises(installer.InstallError, match="installation_failed") as caught:
+        installer.run(("/usr/sbin/groupadd",), 5)
+    detail = installer.failure_detail("create_group", caught.value)
+    assert detail["reason"] == "installation_failed" and detail["process_cleanup_incomplete"]
+    assert "SECRET" not in json.dumps(detail)
+
+
+@pytest.mark.parametrize("returncode", [0, 10, -9])
+def test_limit_keeps_status_observed_before_cleanup_without_relabeling_primary(monkeypatch, returncode):
+    events = fake_account_process(monkeypatch, [b"x" * 4096, b"!"], returncode=returncode,
+                                  exited_before_cleanup=True)
+    with pytest.raises(installer.InstallError, match="diagnostic_limit") as caught:
+        installer.run(("/usr/sbin/groupadd",), 5)
+    detail = installer.failure_detail("create_group", caught.value)
+    assert detail["returncode"] == returncode and detail["returncode_source"] == "pre_cleanup_poll"
+    assert detail["reason"] == "account_stderr_limit"
+    assert ("kill", 12345) not in events and "wait" not in events
+
+
+def test_uncertain_process_cleanup_forces_incomplete_even_if_tracked_rollback_succeeds(monkeypatch, capsys):
+    monkeypatch.setattr(installer, "preflight", lambda: {})
+    rolled_back = []
+
+    def install(_prepared, s):
+        s["stage"] = "host_report"
+        error = installer.InstallError("command_timeout")
+        error.diagnostic["process_cleanup_incomplete"] = True
+        raise error
+
+    monkeypatch.setattr(installer, "install", install)
+    monkeypatch.setattr(installer, "rollback", lambda *_: rolled_back.append(True) or True)
+    assert installer.main() == 1
+    receipt = json.loads(capsys.readouterr().out)
+    assert rolled_back == [True] and receipt["status"] == "rollback_incomplete"
+    assert receipt["error"] == "command_timeout" and receipt["failure"]["stage"] == "host_report"
+    assert receipt["failure"]["process_cleanup_incomplete"]
+
+
+@pytest.mark.parametrize("cleanup_error", [KeyboardInterrupt, SystemExit])
+def test_cleanup_interrupt_cannot_replace_observed_account_failure(monkeypatch, cleanup_error):
+    fake_account_process(monkeypatch, [b"SECRET"], returncode=10)
+    # The owned process already exited; interrupt only closing its diagnostic pipe.
+    def stream_close():
+        raise cleanup_error("SECRET cleanup")
+
+    original_spawn = installer.subprocess.Popen
+
+    def spawn(*args, **kwargs):
+        process = original_spawn(*args, **kwargs)
+        process.stderr.close = stream_close
+        return process
+
+    monkeypatch.setattr(installer.subprocess, "Popen", spawn)
+    with pytest.raises(installer.InstallError, match="command_failed") as caught:
+        installer.run(("/usr/sbin/groupadd",), 5)
+    detail = installer.failure_detail("create_group", caught.value)
+    assert detail["returncode"] == 10 and detail["returncode_source"] == "wait"
+    assert detail["process_cleanup_incomplete"] and "SECRET" not in json.dumps(detail)
+
+
+@pytest.mark.parametrize("returncode", [0, 10])
+def test_account_stderr_exact_limit_is_bounded_and_never_returned(monkeypatch, capsys, returncode):
+    fake_account_process(monkeypatch, [b"SECRET" + b"x" * 4090], returncode=returncode)
+    if returncode == 0:
+        assert installer.run(("/usr/sbin/groupadd",), 5) == b""
+    else:
+        with pytest.raises(installer.InstallError, match="command_failed") as caught:
+            installer.run(("/usr/sbin/groupadd",), 5)
+        assert caught.value.diagnostic["returncode"] == 10
+        assert caught.value.diagnostic["stderr_status"] == "unrecognized"
+    captured = capsys.readouterr()
+    assert captured.out == captured.err == ""
+
+
+@pytest.mark.parametrize("primary_tool,rollback_code", [("groupadd", None), ("useradd", None), ("useradd", 8)])
+def test_actual_account_failure_receipt_preserves_primary_stage_before_rollback(
+        monkeypatch, capsys, primary_tool, rollback_code):
+    account(monkeypatch)
+    calls = []
+    monkeypatch.setattr(installer, "preflight", lambda: {})
+    monkeypatch.setattr(installer, "directory", lambda *_: pytest.fail("must not reach files"))
+
+    def command(argv, _):
+        calls.append(argv[0])
+        if argv[0] == "/usr/sbin/" + primary_tool:
+            raise installer.account_failure(argv[0], 10, b"SECRET original error")
+        if argv[0] == "/usr/sbin/groupdel" and rollback_code is not None:
+            raise installer.account_failure(argv[0], rollback_code, b"SECRET rollback error")
+
+    monkeypatch.setattr(installer, "command", command)
+    assert installer.main() == 1
+    raw = capsys.readouterr().out
+    assert "SECRET" not in raw
+    receipt = json.loads(raw)
+    assert receipt["status"] == "rollback_incomplete" and receipt["error"] == "command_failed"
+    assert receipt["report_uid"] is receipt["report_gid"] is None
+    assert receipt["failure"]["stage"] == ("create_group" if primary_tool == "groupadd" else "create_user")
+    assert receipt["failure"]["returncode"] == 10
+    assert "/usr/sbin/userdel" not in calls
+    if primary_tool == "groupadd":
+        assert calls == ["/usr/sbin/groupadd"]
+    else:
+        assert calls == ["/usr/sbin/groupadd", "/usr/sbin/useradd", "/usr/sbin/groupdel"]
+    if rollback_code is None:
+        assert receipt["rollback_failures"] == []
+    else:
+        assert len(receipt["rollback_failures"]) == 1
+        assert receipt["rollback_failures"][0]["stage"] == "rollback_group"
+        assert receipt["rollback_failures"][0]["returncode"] == rollback_code
 
 
 def prepared_package():

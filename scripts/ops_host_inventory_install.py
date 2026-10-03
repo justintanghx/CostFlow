@@ -75,10 +75,38 @@ REPORT_ARGV = (
     "-I", "-S", "-B", str(HELPER),
 )
 MAX_BYTES = 65536
+MAX_DIAGNOSTIC_BYTES = 4096
+
+# Advisory meanings from stock Ubuntu Jammy shadow 4.8.1. Always retain the
+# actual numeric status: installed/patched tools may use different meanings.
+ACCOUNT_EXIT_REASONS = {
+    "/usr/sbin/groupadd": {
+        2: "command_syntax_rejected", 3: "account_argument_rejected",
+        4: "group_id_unavailable", 9: "account_name_in_use", 10: "group_database_update_failed",
+    },
+    "/usr/sbin/useradd": {
+        1: "password_database_update_failed", 2: "command_syntax_rejected",
+        3: "account_argument_rejected", 4: "user_id_unavailable", 6: "primary_group_not_found",
+        9: "account_name_in_use", 10: "group_database_update_failed",
+        12: "home_creation_failed", 14: "selinux_mapping_update_failed",
+        16: "subordinate_user_id_update_failed", 18: "subordinate_group_id_update_failed",
+    },
+}
 
 
 class InstallError(Exception):
     """Only fixed internal codes cross stdout."""
+
+    def __init__(self, code, *, returncode=None, reason=None, reason_source="installer_code",
+                 stderr_status="not_captured", os_errno=None, returncode_source=None):
+        super().__init__(code)
+        self.diagnostic = {
+            "returncode": returncode, "returncode_source": returncode_source or
+            ("unobserved" if returncode is None else "wait"),
+            "reason": reason or code, "reason_source": reason_source,
+            "stderr_status": stderr_status, "os_errno": os_errno,
+            "process_cleanup_incomplete": False,
+        }
 
 
 def fail(code):
@@ -198,18 +226,58 @@ def preflight():
     return {"hashes": hashes, "create_libexec": libexec_absent}
 
 
+def account_failure(path, returncode, message):
+    """Reduce a bounded tool message to constants; never emit bytes or captures."""
+    status = "unrecognized" if message else "empty"
+    databases = {
+        "/usr/sbin/groupadd": {"/etc/group": 10, "/etc/gshadow": 10},
+        "/usr/sbin/useradd": {"/etc/passwd": 1, "/etc/shadow": 1,
+                              "/etc/group": 10, "/etc/gshadow": 10},
+    }
+    for database, expected in databases.get(path, {}).items():
+        if returncode != expected:
+            continue
+        tool = path.rsplit("/", 1)[-1]
+        for text, reason in (
+            (f"cannot lock {database}; try again later.", "account_database_lock_failed"),
+            (f"cannot open {database}", "account_database_open_failed"),
+            (f"failure while writing changes to {database}", "account_database_write_failed"),
+        ):
+            if message == f"{tool}: {text}\n".encode("ascii"):
+                return InstallError("command_failed", returncode=returncode, reason=reason,
+                                    reason_source="fixed_c_message", stderr_status="matched")
+    reason = ("command_terminated_by_signal" if returncode < 0 else
+              ACCOUNT_EXIT_REASONS.get(path, {}).get(returncode, "unclassified_nonzero_exit"))
+    source = ("wait_status" if returncode < 0 else
+              "shadow_4_8_1_exit_code" if returncode in ACCOUNT_EXIT_REASONS.get(path, {}) else "wait_status")
+    return InstallError("command_failed", returncode=returncode, reason=reason,
+                        reason_source=source, stderr_status=status)
+
+
+def failure_detail(stage, exc):
+    if isinstance(exc, InstallError):
+        return {"stage": stage, **exc.diagnostic}
+    return {"stage": stage, "returncode": None, "returncode_source": "unobserved", "reason": "installation_failed",
+            "reason_source": "os_errno" if isinstance(exc, OSError) else "installer_code",
+            "stderr_status": "not_captured", "os_errno": exc.errno if isinstance(exc, OSError) else None,
+            "process_cleanup_incomplete": False}
+
+
 def run(argv, seconds, output=False):
-    process = None
+    process, primary = None, None
+    account_diagnostic = argv[0] in TOOLS and not output
     try:
         process = subprocess.Popen(
             argv, cwd="/", env={"LANG": "C", "LC_ALL": "C"}, shell=False,
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if output else subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True,
+            stderr=subprocess.PIPE if account_diagnostic else subprocess.DEVNULL,
+            close_fds=True, start_new_session=True,
         )
-        data, expires = bytearray(), time.monotonic() + seconds
-        if output:
+        data, diagnostic, expires = bytearray(), bytearray(), time.monotonic() + seconds
+        if output or account_diagnostic:
             with selectors.DefaultSelector() as selector:
-                selector.register(process.stdout, selectors.EVENT_READ)
+                stream = process.stdout if output else process.stderr
+                selector.register(stream, selectors.EVENT_READ)
                 while selector.get_map():
                     remaining = expires - time.monotonic()
                     if remaining <= 0:
@@ -219,24 +287,72 @@ def run(argv, seconds, output=False):
                         if not chunk:
                             selector.unregister(event.fileobj)
                         else:
-                            data.extend(chunk)
+                            if account_diagnostic:
+                                if len(diagnostic) + len(chunk) > MAX_DIAGNOSTIC_BYTES:
+                                    raise InstallError("diagnostic_limit", reason="account_stderr_limit",
+                                                       stderr_status="limit_reached")
+                                diagnostic.extend(chunk)
+                            else:
+                                data.extend(chunk)
                             if len(data) > MAX_BYTES:
                                 fail("output_limit")
-        if process.wait(timeout=max(0, expires - time.monotonic())) != 0:
-            fail("command_failed")
+        returncode = process.wait(timeout=max(0, expires - time.monotonic()))
+        if returncode != 0:
+            if account_diagnostic:
+                raise account_failure(argv[0], returncode, bytes(diagnostic))
+            raise InstallError("command_failed", returncode=returncode,
+                               reason="command_terminated_by_signal" if returncode < 0 else "unclassified_nonzero_exit",
+                               reason_source="wait_status")
         return bytes(data)
+    except InstallError as exc:
+        primary = exc
+        raise
     except subprocess.TimeoutExpired:
-        fail("command_timeout")
+        primary = InstallError("command_timeout")
+        raise primary from None
+    except OSError as exc:
+        primary = InstallError("command_os_error", reason="command_os_error",
+                               reason_source="os_errno", os_errno=exc.errno)
+        raise primary from None
+    except BaseException:
+        primary = InstallError("installation_failed")
+        raise primary from None
     finally:
         if process is not None:
-            if process.poll() is None:  # Unreaped owned leader: PGID cannot have been reused.
+            body_failed, cleanup_error, observed = primary is not None, None, None
+            try:
+                observed = process.poll()  # Observe BEFORE any cleanup kill.
+                if observed is None:  # Unreaped owned leader: PGID cannot have been reused.
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait(timeout=1)
+                elif primary is not None and primary.diagnostic["returncode"] is None:
+                    primary.diagnostic["returncode"] = observed
+                    primary.diagnostic["returncode_source"] = "pre_cleanup_poll"
+            except BaseException as exc:
+                cleanup_error = exc
+            for stream in (getattr(process, "stdout", None), getattr(process, "stderr", None)):
                 try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.wait(timeout=1)
-            if process.stdout:
-                process.stdout.close()
+                    if stream:
+                        stream.close()
+                except BaseException as exc:
+                    if cleanup_error is None:
+                        cleanup_error = exc
+            if cleanup_error is not None:
+                if primary is None:
+                    primary = cleanup_error if isinstance(cleanup_error, InstallError) else InstallError(
+                        "command_cleanup_failed", returncode=observed,
+                        returncode_source="unobserved" if observed is None else "pre_cleanup_poll",
+                        reason="command_cleanup_interrupted" if isinstance(cleanup_error, (KeyboardInterrupt, SystemExit)) else "command_cleanup_failed",
+                        os_errno=cleanup_error.errno if isinstance(cleanup_error, OSError) else None)
+                    if observed is not None and primary.diagnostic["returncode"] is None:
+                        primary.diagnostic["returncode"] = observed
+                        primary.diagnostic["returncode_source"] = "pre_cleanup_poll"
+                primary.diagnostic["process_cleanup_incomplete"] = True
+                if not body_failed:
+                    raise primary from None
 
 
 def command(argv, prepared):
@@ -343,40 +459,49 @@ def rollback(state, prepared):
             if state["uid"] != state["created_uid"] or state["gid"] != state["created_gid"]:
                 fail("rollback_drift")
             command(("/usr/sbin/userdel", NAME), prepared)  # No force, home or file deletion.
-        except Exception:
+        except Exception as exc:
             complete = False
+            state.setdefault("rollback_failures", []).append(failure_detail("rollback_user", exc))
     if state["group_created"]:
         try:
             group = grp.getgrnam(NAME)
             if group.gr_gid != state["created_gid"] or group.gr_mem:
                 fail("rollback_drift")
             command(("/usr/sbin/groupdel", NAME), prepared)
-        except Exception:
+        except Exception as exc:
             complete = False
+            state.setdefault("rollback_failures", []).append(failure_detail("rollback_group", exc))
     return complete
 
 
 def install(prepared, state):
+    state["stage"] = "create_group"
     state["group_attempted"] = True
     command(("/usr/sbin/groupadd", "--system", NAME), prepared)
     state["group_created"] = True
+    state["stage"] = "group_readback"
     state["created_gid"] = grp.getgrnam(NAME).gr_gid
     if not 0 < state["created_gid"] < 65534 or state["created_gid"] == 999:
         fail("account_readback_failed")
     state["user_attempted"] = True
+    state["stage"] = "create_user"
     command(("/usr/sbin/useradd", "--system", "--gid", NAME, "--no-create-home", "--home-dir",
              "/nonexistent", "--shell", "/usr/sbin/nologin", "--password", "!",
              "--no-log-init", "-K", "CREATE_MAIL_SPOOL=no", NAME), prepared)
     state["user_created"] = True
+    state["stage"] = "account_readback"
     state["created_uid"] = pwd.getpwnam(NAME).pw_uid
     checked_account(state)
+    state["stage"] = "create_directories"
     if prepared["create_libexec"]:
         directory(Path("/usr/local/libexec"), 0o755, state)
     directory(ROOT, 0o755, state)
     directory(CONFIG, 0o755, state)
     directory(CONFIG / "docker", 0o700, state)
+    state["stage"] = "write_helper"
     write_new(HELPER_PENDING, REPORT_SOURCE, 0o755, state)
     promote(HELPER_PENDING, HELPER, state)
+    state["stage"] = "write_disabled_approval"
     approval = {
         "schema": "costflow.host_inventory_owner_approval.v2", "enabled": False,
         "instance_id": INSTANCE, "script_sha256": HELPER_HASH,
@@ -385,6 +510,7 @@ def install(prepared, state):
     }
     write_new(APPROVAL_PENDING, json.dumps(approval, separators=(",", ":")).encode(), 0o600, state)
     promote(APPROVAL_PENDING, APPROVAL, state)
+    state["stage"] = "verify_installation"
     for path, item in state["files"].items():
         trusted(path)
         if file_hash(path) != item[2]:
@@ -394,6 +520,7 @@ def install(prepared, state):
         if file_hash(Path(name)) != expected:
             fail("binary_drift")
     checked_account(state)
+    state["stage"] = "enable_approval"
     approval["enabled"] = True
     write_new(APPROVAL_PENDING, json.dumps(approval, separators=(",", ":")).encode(), 0o600, state)
     owned_file(APPROVAL, state["files"][APPROVAL])
@@ -403,6 +530,7 @@ def install(prepared, state):
     os.replace(APPROVAL_PENDING, APPROVAL)
     state["files"][APPROVAL] = state["files"].pop(APPROVAL_PENDING)
     state["uncertain_mutation"] = False
+    state["stage"] = "host_report"
     raw = run(REPORT_ARGV, 50, output=True)
     report = json.loads(raw)
     if (set(report) != {"schema", "status", "routine_sha256", "instance_id", "observed_at", "host", "containers", "recovery_metadata"}
@@ -415,7 +543,8 @@ def install(prepared, state):
 def main():
     state = {"files": {}, "dirs": [], "group_created": False, "user_created": False,
              "group_attempted": False, "user_attempted": False, "uncertain_mutation": False,
-             "uid": None, "gid": None, "created_uid": None, "created_gid": None}
+             "uid": None, "gid": None, "created_uid": None, "created_gid": None,
+             "stage": "preflight", "rollback_failures": []}
     prepared = None
 
     def timed_out(_signum, _frame):
@@ -427,6 +556,7 @@ def main():
     try:
         prepared = preflight()  # EVERY local prerequisite before ANY mutation.
         report = install(prepared, state)
+        state["stage"] = "encode_receipt"
         result = {"schema": SCHEMA, "status": "installed_host_only", "instance_id": INSTANCE,
                   "report_uid": state["uid"], "report_gid": state["gid"],
                   "helper_sha256": HELPER_HASH, "tool_sha256": prepared["hashes"],
@@ -438,12 +568,15 @@ def main():
         return 0
     except BaseException as exc:
         signal.setitimer(signal.ITIMER_REAL, 0)
+        failure = failure_detail(state["stage"], exc)  # Freeze the PRIMARY cause before rollback.
         complete = True if prepared is None else rollback(state, prepared)
+        complete = complete and not failure["process_cleanup_incomplete"]
         code = str(exc) if isinstance(exc, InstallError) else "installation_failed"
         print(json.dumps({"schema": SCHEMA, "status": "blocked" if complete else "rollback_incomplete",
                           "error": code, "local_preflight_passed": prepared is not None,
                           "report_uid": state["uid"], "report_gid": state["gid"],
-                          "grants_changed": False, "tat_created": False}, separators=(",", ":")))
+                          "grants_changed": False, "tat_created": False, "failure": failure,
+                          "rollback_failures": state["rollback_failures"]}, separators=(",", ":")))
         return 1
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
