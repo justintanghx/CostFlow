@@ -35,6 +35,17 @@ This establishes why logical restoration needs that comparison; it does not
 rewrite the earlier receipt's missing diagnosis.
 
 The next possible bounded closure is [fresh synthetic cluster reconstruction](rehearsal/REAL_AUTH_REHEARSAL.md#fresh-synthetic-cluster-reconstruction).
+The separately authorized hosted first attempt
+[37081212239](https://github.com/justintanghx/CostFlow/actions/runs/37081212239)
+on activation `3b3723a1` and frozen runtime source `af25315d` failed during setup:
+locked dependency installation and pip check passed, then doctor rejected an
+unsupported workflow `--venv` argument with exit2. Image acquisition, resource
+preflight and all container/restore execution were skipped; no receipt artifact
+was produced. This remains a failed setup attempt, not a restore failure.
+The [failed-run archive and focused ordinary repair](qualification/archive/2026-10-03-fresh-cluster-setup-failure/README.md)
+preserve that scope. The corrected real doctor invocation and68 focused contracts
+passed locally, but the fresh-cluster gate remains unqualified. No retry or
+resource/security guard relaxation is authorized by this source publication.
 A separate owned target stack reuses the same exact images, reconstructs only
 known synthetic roles/memberships/settings and existing per-run passwords, restore
 the private database dump, prove a different PG system identifier, and repeat

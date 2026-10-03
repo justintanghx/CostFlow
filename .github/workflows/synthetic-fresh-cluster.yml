@@ -73,7 +73,7 @@ jobs:
           assert hashlib.sha256(Path('docs/rehearsal/container-auth-qualified-20261002/full-manifest.json').read_bytes()).hexdigest() == os.environ['FROZEN_MANIFEST_SHA256']
           PY
           python -B scripts/cloud_dev.py setup --venv "$RUNNER_TEMP/fresh-cluster-venv"
-          "$RUNNER_TEMP/fresh-cluster-venv/bin/python" -B scripts/cloud_dev.py doctor --venv "$RUNNER_TEMP/fresh-cluster-venv"
+          "$RUNNER_TEMP/fresh-cluster-venv/bin/python" -B scripts/cloud_dev.py doctor
       - name: Read full memory hierarchy, acquire exact images once and qualify fresh cluster
         timeout-minutes: 17
         shell: bash
