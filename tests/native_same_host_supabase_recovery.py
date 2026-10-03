@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -24,10 +25,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts import ops_backup_daily_diagnostics as daily  # noqa: E402
 from scripts import phase9_local_dump_restore as restore  # noqa: E402
+from tests.synthetic_recovery_paths import FixturePathRejected, FixturePaths  # noqa: E402
 
 IMAGE = restore.SUPABASE_DIAGNOSTIC_IMAGE
 IMAGE_ID = "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d"
-ACTIVATION_REF = "refs/heads/cloud/same-host-recovery-diagnostic-qualify-20261003"
+ACTIVATION_REF = "refs/heads/cloud/same-host-recovery-path-qualify-20261003"
 REUSE = "parent_reused_20261003T1533_zeroUSD_StopYes_1657p7minutes"
 MIB, GIB = 1024**2, 1024**3
 TEXT_MAX = 64 * 1024
@@ -64,7 +66,7 @@ def error_facts(error):
     facts = {"exception_type": type(error).__name__[:64], "errno": None}
     if isinstance(error, OSError) and type(error.errno) is int:
         facts["errno"] = error.errno
-    if isinstance(error, restore.RestoreFailure):
+    if isinstance(error, (restore.RestoreFailure, FixturePathRejected)):
         facts["error_code"] = error.error_code
     if isinstance(error, subprocess.CalledProcessError):
         facts["exit_code"] = error.returncode
@@ -224,7 +226,42 @@ def read_private(path, limit):
         os.close(fd)
 
 
-def controller_entry(arguments, run_id, phase, evidence_path):
+@contextmanager
+def fixture_binding(paths):
+    global STATE, SOURCE
+    original_state, original_source = STATE, SOURCE
+    with paths.bind(restore, daily):
+        STATE, SOURCE = paths.state, paths.source
+        try:
+            yield
+        finally:
+            STATE, SOURCE = original_state, original_source
+
+
+def fixture_diagnose(captured):
+    # Only the displayed directory changes; status, selection, hashes and
+    # parent/leaf checks are the actual retained diagnostic's result.
+    return {**daily.diagnose(captured), "directory": str(SOURCE),
+            "synthetic_path_adapter": True, "production_default_directory": "/opt/costflow/backups/daily"}
+
+
+def controller_entry(arguments, run_id, phase, evidence_path, fixture_record=None):
+    with ExitStack() as bindings:
+        if fixture_record is not None:
+            try:
+                paths = FixturePaths.attach(fixture_record)
+                bindings.enter_context(fixture_binding(paths))
+            except (FixturePathRejected, OSError, KeyError, TypeError, ValueError) as error:
+                # A rejected state path is not a safe snapshot destination.
+                # Only fixed bootstrap facts go to the already bounded private
+                # child stdout; no message, argv, environment or traceback.
+                print(json.dumps({"schema": "costflow.synthetic_child_binding_failure.v1",
+                    "stage": "controller_fixture_binding", "tool": "filesystem", **error_facts(error)}, sort_keys=True))
+                return 2
+        return controller_bound(arguments, run_id, phase, evidence_path)
+
+
+def controller_bound(arguments, run_id, phase, evidence_path):
     """Test-only child: keep actual helper assertions and write atomic diagnostics."""
     record = {}
     diagnostics = Diagnostics(record)
@@ -299,6 +336,23 @@ def spawn_controller(program, private):
 def collect_controller(phase, child, out, err, evidence_path, receipt, diagnostics):
     result = {"exit_code": child.returncode, "stdout_bytes": os.fstat(out.fileno()).st_size,
               "stderr_bytes": os.fstat(err.fileno()).st_size, "stderr_policy": "python_stderr_not_allowlisted"}
+    if 0 < result["stdout_bytes"] <= 4096:
+        out.seek(0)
+        try:
+            bootstrap = json.loads(out.read(4096))
+            keys = {"schema", "stage", "tool", "exception_type", "errno", "error_code"}
+            if (type(bootstrap) is dict and set(bootstrap) <= keys
+                    and bootstrap.get("schema") == "costflow.synthetic_child_binding_failure.v1"
+                    and bootstrap.get("stage") == "controller_fixture_binding" and bootstrap.get("tool") == "filesystem"
+                    and type(bootstrap.get("exception_type")) is str
+                    and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", bootstrap["exception_type"])
+                    and (bootstrap.get("errno") is None or type(bootstrap["errno"]) is int)
+                    and ("error_code" not in bootstrap or (type(bootstrap["error_code"]) is str
+                        and re.fullmatch(r"ci_fixture_[a-z_]{1,64}", bootstrap["error_code"])))):
+                result["fixture_binding_failure"] = bootstrap
+                diagnostics.append({"kind": "exception", **bootstrap, "controller_phase": phase})
+        except (ValueError, TypeError):
+            pass
     err.seek(max(0, result["stderr_bytes"] - STDERR_MAX))
     tail = err.read(STDERR_MAX).decode("utf-8", errors="replace")
     classes = re.findall(r"(?m)^([A-Za-z_][A-Za-z0-9_.]{0,63}(?:Error|Exception)):", tail)
@@ -426,7 +480,7 @@ def run(args):
         "checks": {}, "owned_container_cleanup": False, "image_pull_attempts": 0,
         "workflow_activated_for_this_run": False}
     diagnostics = Diagnostics(receipt)
-    context = {"output": None, "written": False}
+    context = {"output": None, "written": False, "bindings": ExitStack(), "fixture": None}
     try:
         return run_checked(args, receipt, diagnostics, context)
     except (Exception, KeyboardInterrupt) as error:
@@ -441,6 +495,8 @@ def run(args):
             print(json.dumps({"schema": "costflow.synthetic_early_stop.v1",
                 "failure": diagnostics.data["primary_failure"], "receipt_written": False}, sort_keys=True))
         return 2
+    finally:
+        context["bindings"].close()
 
 
 def run_checked(args, receipt, diagnostics, context):
@@ -478,6 +534,7 @@ def run_checked(args, receipt, diagnostics, context):
     storage_binding = None
 
     def storage():
+        context["fixture"].recheck()
         binding = restore._diagnostic_storage_binding(include_docker=True)
         for path in (SOURCE, output, private):
             item = path.stat(follow_symlinks=False)
@@ -542,8 +599,10 @@ def run_checked(args, receipt, diagnostics, context):
         receipt["docker_driver"] = host["Driver"]
         diagnostics.stage("fixed_synthetic_paths", "filesystem")
         require(not Path("/opt/costflow").exists() and not Path("/var/lib/costflow-ops").exists(), "ci_synthetic_paths_must_be_absent")
-        STATE.mkdir(mode=0o700, parents=True)
-        SOURCE.mkdir(mode=0o700, parents=True)
+        paths = FixturePaths.create(diagnostics.stage, creation=receipt.setdefault("synthetic_fixture_creation", {}))
+        context["fixture"] = paths
+        context["bindings"].enter_context(fixture_binding(paths))
+        receipt["synthetic_fixture_path_binding"] = paths.record()
         created_state = True
         diagnostics.stage("root_storage_binding", "filesystem")
         storage_binding = storage()
@@ -635,7 +694,7 @@ def run_checked(args, receipt, diagnostics, context):
         diagnostics.stage("daily_precheck", "filesystem")
         captured = datetime.now(UTC)
         precheck = {"schema": "costflow.backup_daily_diagnostic.v1", "observed_at": captured.isoformat(),
-            "host_resources": daily.preflight.observe(), "daily": daily.diagnose(captured), "restore_admitted": False}
+            "host_resources": daily.preflight.observe(), "daily": fixture_diagnose(captured), "restore_admitted": False}
         receipt["source_daily_precheck"] = summary(precheck["daily"])
         require(precheck["daily"].get("status") == "diagnostic_observation" and "selected" in precheck["daily"],
                 "ci_daily_precheck_not_selected")
@@ -668,7 +727,7 @@ def run_checked(args, receipt, diagnostics, context):
             diagnostics.stage(phase + "_fresh_precheck", "filesystem")
             capacity()
             captured = datetime.now(UTC)
-            fresh = {**precheck, "observed_at": captured.isoformat(), "host_resources": daily.preflight.observe(), "daily": daily.diagnose(captured)}
+            fresh = {**precheck, "observed_at": captured.isoformat(), "host_resources": daily.preflight.observe(), "daily": fixture_diagnose(captured)}
             receipt.setdefault("trial_prechecks", {})[phase] = summary(fresh["daily"])
             require(fresh["daily"].get("status") == "diagnostic_observation" and "selected" in fresh["daily"],
                     "ci_trial_precheck_not_selected")
@@ -694,7 +753,7 @@ def run_checked(args, receipt, diagnostics, context):
                 "--expected-budget-sha256", trial_sha, "--precheck-json", str(fresh_path), "--json-out", str(STATE / (phase + "-result.json")), "--apply"]
             evidence_path = STATE / (phase + "-diagnostics.json")
             script = "import sys,runpy\nsys.path.insert(0," + repr(str(ROOT)) + ")\nn=runpy.run_path(" + repr(str(Path(__file__).resolve())) + ")\n"
-            script += "sys.exit(n['controller_entry'](" + repr(controller_args) + "," + repr(run_id) + "," + repr(phase) + ",n['Path'](" + repr(str(evidence_path)) + ")))"
+            script += "sys.exit(n['controller_entry'](" + repr(controller_args) + "," + repr(run_id) + "," + repr(phase) + ",n['Path'](" + repr(str(evidence_path)) + ")," + repr(paths.record()) + "))"
             diagnostics.stage(phase + "_spawn")
             child, child_out, child_err = spawn_controller(script, private)
             try:
@@ -761,7 +820,7 @@ def run_checked(args, receipt, diagnostics, context):
         receipt["status"] = "passed"
     except (Exception, KeyboardInterrupt) as error:
         diagnostics.fail(error)
-        receipt["error_code"] = error.error_code if isinstance(error, restore.RestoreFailure) else "ci_synthetic_operation_failed"
+        receipt["error_code"] = error.error_code if isinstance(error, (restore.RestoreFailure, FixturePathRejected)) else "ci_synthetic_operation_failed"
     finally:
         deadline = time.monotonic() + 120  # Reserved exact owned cleanup is independent of work admission.
         cleanup_mode = True
@@ -785,7 +844,8 @@ def run_checked(args, receipt, diagnostics, context):
                 diagnostics.fail(error)
                 cleanup_errors.append("owned_container_absence_unverified")
         receipt["owned_container_cleanup"] = not cleanup_errors
-        receipt["private_synthetic_files_remain_until_ephemeral_VM_teardown"] = created_state
+        receipt["private_synthetic_files_remain_until_ephemeral_VM_teardown"] = (
+            created_state or receipt.get("synthetic_fixture_creation", {}).get("residue_possible", False))
         receipt["image_pull_completed"] = pull_completed
         receipt["partial_pull_disposal_observed"] = False
         receipt["image_disposal_policy"] = "ephemeral hosted VM teardown; teardown not observed here"

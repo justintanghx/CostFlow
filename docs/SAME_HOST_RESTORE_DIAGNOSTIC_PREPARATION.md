@@ -108,6 +108,13 @@ This failure is precisely located; the full parent-chain guard remains intact.
 Owned container absence passed. Bounded decode, target restore and controller
 loss remain unqualified. No permission repair or automatic rerun followed.
 
+The [synthetic path repair](rehearsal/same-host-synthetic-path-repair-20261003/README.md)
+measures safe existing `/srv` or `/var/lib` ancestors and binds a new per-run0700
+fixture directory only within the test process and its real retained controller.
+Production fixed paths and guards remain unchanged. Root path/selection checks
+and local real zstd decoding pass separately; the next native workflow remains
+disabled, and vendor target restore/controller-loss qualification is still open.
+
 The [decode budget](same_host_decode_budget.template.json) is independently
 admitted before decompression. It requires a fresh SHA-bound successful daily
 diagnostic, exact source basename/hash/bytes, measured existing `/usr/bin/zstd`

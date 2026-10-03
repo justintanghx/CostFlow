@@ -7,6 +7,7 @@ import os
 import signal
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,7 +18,8 @@ from tests.test_same_host_recovery_ci_proposal import native
 PHASES = (
     "reviewed_authority", "root_route", "source_commit_tree", "new_output", "private_io_setup", "initial_resources",
     "initial_admission", "host_docker_path", "host_docker_version", "host_zstd_path", "host_zstd_version",
-    "docker_backing", "fixed_synthetic_paths", "root_storage_binding", "cold_image_absence", "single_image_pull",
+    "docker_backing", "fixed_synthetic_paths", "fixture_parent_selection", "fixture_create", "fixture_binding",
+    "root_storage_binding", "cold_image_absence", "single_image_pull",
     "image_provenance", "public_defaults", "pinned_startup", "source_create", "source_container_identity", "source_isolation_resources",
     "source_ready", "source_role", "source_database", "source_seed", "source_oracle", "image_pg_dump_version",
     "fixture_dump", "fixture_dump_readback", "source_remove", "fixture_compress", "fixture_compressed_readback",
@@ -35,6 +37,29 @@ def orchestration(tmp_path, monkeypatch):
     monkeypatch.setattr(native, "STATE", state)
     monkeypatch.setattr(native, "SOURCE", source)
     monkeypatch.setattr(native.restore, "DIAGNOSTIC_STATE", state)
+    class OfflinePaths:
+        def __init__(self):
+            self.state, self.source = state, source
+
+        @classmethod
+        def create(cls, stage, creation=None):
+            stage("fixture_parent_selection", "filesystem")
+            stage("fixture_create", "filesystem")
+            state.mkdir(mode=0o700)
+            source.mkdir(mode=0o700)
+            stage("fixture_binding", "filesystem")
+            return cls()
+
+        def bind(self, *_):
+            return nullcontext()
+
+        def recheck(self):
+            pass
+
+        def record(self):
+            return {"offline_mock_only": True, "production_paths_qualified": False}
+
+    monkeypatch.setattr(native, "FixturePaths", OfflinePaths)
     monkeypatch.setattr(native, "reviewed_ci", lambda _: {"max_incremental_usd": 0})
     monkeypatch.setattr(native.os, "getuid", lambda: 0)
     monkeypatch.setattr(native.os, "geteuid", lambda: 0)
@@ -274,6 +299,46 @@ def test_daily_missing_selection_keeps_exact_leaf_failure_in_receipt(orchestrati
     assert record["error_code"] == "ci_daily_precheck_not_selected"
     assert record["diagnostics"]["primary_failure"]["stage"] == "daily_precheck"
     assert record["source_daily_precheck"]["failure"]["errno"] == errno.EACCES
+
+
+def test_unsafe_fixture_parent_blocks_before_any_image_pull(orchestration, monkeypatch):
+    args, output, _ = orchestration
+    def reject(stage, creation=None):
+        stage("fixture_parent_selection", "filesystem")
+        raise native.FixturePathRejected("ci_fixture_no_safe_existing_parent")
+    monkeypatch.setattr(native.FixturePaths, "create", reject)
+    assert native.run(args) == 2
+    record = native.validate(output)
+    assert record["image_pull_attempts"] == 0 and record["checks"] == {}
+    assert record["diagnostics"]["primary_failure"]["stage"] == "fixture_parent_selection"
+    assert record["diagnostics"]["primary_failure"]["error_code"] == "ci_fixture_no_safe_existing_parent"
+
+
+def test_child_rejected_fixture_reports_fixed_facts_without_writing_unbound_path(tmp_path, capsys):
+    evidence = tmp_path / "must-not-write.json"
+    code = native.controller_entry([], "synthetic-controller", "positive", evidence, {"schema": "unsafe"})
+    result = json.loads(capsys.readouterr().out)
+    assert code == 2 and not evidence.exists()
+    assert result["stage"] == "controller_fixture_binding" and result["exception_type"] == "FixturePathRejected"
+    assert result["error_code"] == "ci_fixture_child_binding_required" and result["errno"] is None
+
+
+@pytest.mark.parametrize("safe", [True, False])
+def test_parent_collects_only_closed_child_binding_failure(tmp_path, safe):
+    child = SimpleNamespace(returncode=2)
+    record = {}
+    diagnostics = native.Diagnostics(record)
+    payload = {"schema": "costflow.synthetic_child_binding_failure.v1", "stage": "controller_fixture_binding",
+        "tool": "filesystem", "exception_type": "FixturePathRejected", "errno": None, "error_code": "ci_fixture_child_binding_required"}
+    if not safe:
+        payload["unapproved_message"] = "PRIVATE_MESSAGE_NEVER_RETAIN"
+    with native.tempfile.TemporaryFile(dir=tmp_path) as out, native.tempfile.TemporaryFile(dir=tmp_path) as err:
+        out.write(json.dumps(payload).encode())
+        out.flush()
+        native.collect_controller("positive", child, out, err, tmp_path / "missing.json", record, diagnostics)
+    result = record["controllers"]["positive"]
+    assert ("fixture_binding_failure" in result) is safe
+    assert "PRIVATE_MESSAGE" not in json.dumps(record)
 
 
 def test_all_reviewed_resource_and_artifact_bounds_match_original_run():
