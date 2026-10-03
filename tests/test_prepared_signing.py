@@ -559,6 +559,22 @@ def test_package_failure_leaves_evidence_without_success_receipt(package_handoff
     assert not (package_handoff[3] / "package-readback.json").exists()
 
 
+@pytest.mark.parametrize("root_alias", [False, True])
+def test_prepared_package_rejects_parent_alias_output_inside_signed_input(package_handoff, root_alias):
+    from scripts.make_update_package import build_prepared_package
+    handoff, payload, _, _, _ = package_handoff
+    sibling = payload.parent / "ordinary-sibling"
+    sibling.mkdir()
+    alias = sibling / ".." / payload.name
+    source = alias if root_alias else payload
+    output = (payload if root_alias else alias) / "new-package"
+    before = gate.inventory_rows(payload)
+    with pytest.raises(gate.PreparationError):
+        build_prepared_package(handoff, sha(handoff), str(source), str(output))
+    assert not output.exists()
+    assert gate.inventory_rows(payload) == before
+
+
 @pytest.mark.parametrize("layout", ["update", "portable", "full_nupkg"])
 @pytest.mark.parametrize("change", [None, "dependency", "missing", "alias", "unapproved_metadata", "case"])
 def test_all_packaged_members_are_bound_to_the_signed_tree(package_handoff, layout, change):

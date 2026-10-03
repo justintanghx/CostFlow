@@ -134,6 +134,8 @@ suppression. [Microsoft SmartScreen reputation behavior](https://learn.microsoft
   plus owner-selected SHA-256, and the approved `approval_sha256`. Its own hash is
   selected independently. All inputs/source archive, baked version and complete
   signed tree are checked before a new exclusive output directory is created.
+  Output containment compares normalized source/output paths; parent-directory
+  aliases cannot place new package files inside the signed input tree.
   Rebuilds, signing, candidate execution, fallback version selection, overwrite,
   silent omission, private material and remote writes are absent. A successful
   local result has exactly the update ZIP, ordinary `manifest.json`, and

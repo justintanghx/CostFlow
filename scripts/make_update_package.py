@@ -165,7 +165,7 @@ def build_prepared_package(handoff: Path, handoff_sha256: str, dist_dir: str, ou
     signing._require(not any(path.is_symlink() or path.is_junction()
                      for path in (destination, *destination.parents))
                      and not destination.exists()
-                     and root.absolute() not in destination.absolute().parents,
+                     and not destination.resolve().is_relative_to(root.resolve()),
                      "New ordinary package output required")
     manifest = build_package(version, dist_dir, out_dir, url=url,
                              min_supported=min_supported, notes=notes, exclusive=True)
