@@ -438,12 +438,14 @@ apply. Preparation/publication grants no server execution authority.
    sourcing/evaluating shell or dumping cron, `.env`, logs or configuration.
    Unsupported syntax, multiple unresolved routes, inherited routing overrides
    or an unexpected path produces `unknown`/`blocked`, not a guessed fallback.
-   Return installed rclone version/hash and only the selected remote's type.
-   The existing backend may use `listremotes --long` internally; filter its
-   output to the selected alias/type, discarding descriptions and other remotes.
-   Credential values stay inside the existing privileged backend and are never
-   inspected or returned to the agent. Encrypted/unavailable config stops with
-   a generic code; no password prompt, token export or account reconnect.
+   The implemented first probe below does not execute rclone at all. A static
+   allowlist extracts only a selected section name/backend `type` and recognized
+   nonsecret route declarations. Other config fields, including token/secret
+   lines, are discarded without parsing or emitting their values. No full config
+   is copied, persisted or returned. Encrypted config returns an encrypted/
+   unresolved type marker; no password prompt, token decoding/export, decryption
+   or account reconnect. Actual rclone version/hash is later operator work,
+   outside this first probe's execution scope.
    Stat only known CostFlow hourly/daily directory entries (bounded, no recursive
    walk), returning counts/bytes and at most the latest two artifact metadata
    records. Never open/hash/download a dump. Existing small sanitized checksum/
@@ -581,7 +583,7 @@ permission request or an execution authorization. Current OneDrive access,
 private sharing, quota, custody and complete production recovery remain
 unverified until their separate evidence is accepted.
 
-The only executed command-shape probe used the already-installed local rclone
+The earlier destination proposal's rclone command-shape probe used the already-installed local rclone
 1.60.1-DEV with a private synthetic config containing just remote types and an
 unrelated description, no credential fields. `listremotes --long` yielded the
 selected alias/type; the output filter omitted the unrelated remote/description,
@@ -591,4 +593,112 @@ operations were not requested. The private synthetic receipt is
 SHA256 `8ac0c74892bcc2dfac9658e0bee47e0f2bfdcea6988202da1abdffb37c407852`,
 ordinary seven-day test output. This verifies a local command shape, not the
 server version, live credential boundary, OneDrive access or the proposed helper.
-Documentation-only changes need no repeated full product/recovery gate.
+That destination proposal was documentation-only and needed no repeated full
+product/recovery gate.
+
+### Implemented first local metadata operation
+
+[`scripts/ops_backup_metadata.py`](../scripts/ops_backup_metadata.py) now implements
+the first local step. It is a temporary, standard-library-only metadata helper,
+not a backup/capture/transfer service. It never starts a subprocess, executes
+rclone/backup scripts, contacts an account, reads dump bytes, opens `.env` or
+process environment values, writes a file, modifies permissions or deletes
+anything. Static shell declarations are parsed without sourcing, `eval` or
+command substitution; defaults are labelled **not effective environment values**.
+Effective running-job routing, host identity, account access and recovery
+acceptance remain unverified. The cloud target must be independently bound by
+the owner/operator; the helper's instance label is an expected target, not a
+cloud identity observation.
+
+The scoped reads are:
+
+- The three documented script basenames beneath `/opt/costflow`, `/opt/supabase`
+  and the specific CostFlow/Supabase children of `/home/ubuntu`. Discover at most
+  two directory levels; do not descend into volumes, database data, storage,
+  backups, personal folders or an arbitrary caller path. Hash only those bounded
+  script source files; return no source lines.
+- Matching CostFlow/Supabase cron files plus the exact root/ubuntu cron spools,
+  reducing output to matching script/schedule/user and allowlisted nonsecret
+  routing declarations. No raw cron or unrelated command/secret values appear.
+- The two documented root/ubuntu rclone config files and narrowly validated
+  `rclone.conf` declarations under the known config/rclone directories. Return
+  selected alias and allowlisted backend type only; no tokens, drive/account IDs, passwords,
+  client secrets, descriptions or other accounts. No config hash is emitted.
+- Known local CostFlow hourly/daily/cluster backup directories and compatible
+  declared `backups` roots. Stat matching final filenames; ignore temporary
+  suffixes. Report count/bytes and the latest two objects per directory. A small
+  existing `.sha256` sidecar supplies only a **recorded assertion**; invalid
+  sidecars are visible as invalid. `hash_verified=false` and `completed_at=null`
+  remain true for the statted files because their content was never opened.
+- The already-defined optional owner recovery-metadata record, if present,
+  within its 8 KiB, closed-schema boundary. Return it as a prior assertion with
+  `local_artifact_binding_verified=false`; do not equate that record to a current
+  dump or independently accept its completion/readback claims.
+
+Reads use descriptor-relative `O_NOFOLLOW` traversal, checked root/ubuntu
+ownership, no writable ancestors, ordinary single-link files and before/after
+inode/size/time checks. Resolve the existing ubuntu home UID from filesystem
+metadata, without NSS/account-network calls. Config/owner metadata must be
+private. Size, entry, deadline, ownership, alias/schema or output violations
+return one fixed blocked JSON record without partial success or raw errors.
+
+The helper refuses execution from the repository and rejects every argument.
+Only a root-owned, mode-0400 `probe.py` inside a root-owned mode-0700 ephemeral
+`/run/costflow-backup-metadata-<exact-source-SHA256>` directory can pass its
+source binding. Ubuntu 22.04 `/usr/bin/python3.10 -I -S -B`, cleared environment,
+trusted standard-library paths and the host namespace are checked before target
+reads. Address space is limited to 128 MiB, CPU to 5 seconds, descriptors to 32,
+core dumps disabled, report/file-size ceiling 8 KiB; internal alarm 37 seconds,
+outer timeout 40 seconds plus 3-second kill grace. The filesystem traversal has
+its own 35-second deadline, 512 entries per directory/2048 total, eight script
+maximum, 128 KiB individual text/64 KiB config/1 MiB aggregate text limits.
+No file is opened for writing; the size limit permits bounded stdout capture.
+
+The exact temporary execution body is in
+[`ops_backup_metadata_probe.command.txt`](ops_backup_metadata_probe.command.txt),
+with no trailing newline. Its hashes, literal ephemeral entry and inactive
+approval/scope fields are bound in
+[`ops_backup_metadata_probe.scope.json`](ops_backup_metadata_probe.scope.json).
+Source SHA256 is `c3b1b483334fbad2d8e0c07050240f1b444c3483d5b8ca34f254d66b6f9e61d9`;
+body SHA256 is `f8e361277f83a6beb9296fbc85ae2dfc17a8e8e4ef6fbfd5d8bc61106956c4a6`.
+Neither artifact stages, installs or executes anything. All staging, execution
+and retirement approvals are false; the actual interpreter hash/action window
+are intentionally null. No new operator identity, grants, keys, saved command
+or permanent installation is required or performed by this preparation.
+
+**Ops handoff:** verify the published source/body hashes, existing interpreter
+identity, fresh host headroom and trusted exact-target/private-output route.
+Obtain one action-time owner approval that explicitly includes placing this
+single private ephemeral helper and running this exact no-argument body. Use
+owner custody through the existing private console or an already-qualified
+channel; do not expand UID/GID 998 or invoke/modify `cmd-im4yg8hw`, add a new CAM
+grant or silently substitute arbitrary shell. Any existing path collision stops
+staging; no overwrite. Proposed retirement is only the two literal paths in the
+scope record, through a separately reviewed cleanup list. The probe itself
+contains no staging or cleanup code. TAT startup/COS/output-isolation barriers
+are not solved by this helper.
+
+Owner-readable purpose/scope for later review:
+
+> 这次只检查服务器上的备份元数据：确认现有备份脚本、两条 OneDrive 备份
+> 路径的静态配置，以及本机备份文件的时间、大小和已有的小型校验记录。
+> 不执行备份或 rclone，不访问网盘、不读取备份正文或业务数据，不上传、
+> 删除或修改账户、权限、定时任务。操作人员将使用一次性私有程序；放置
+> 程序和执行这一次检查仍需单独批准，现有只读报告命令保持不变。
+
+Focused validation covers actual synthetic descriptor/file operations,
+redaction and traversal, malicious shell/config/schema inputs, symlinks/hardlinks,
+permissions, file replacement, input/deadline/output budgets, startup/source
+binding and exact inactive artifact hashes. A native Linux Python 3.13.7 child
+also ran the collector on synthetic files with the actual kernel resource limits;
+it explicitly did not qualify the runtime preflight. Python 3.10 compatibility
+is source-checked with its grammar, compatible standard-library APIs and Ruff
+`--target-version py310`; native Ubuntu/Python 3.10 execution is not claimed.
+No production or authenticated-remote operation has run.
+The final focused set passed **138 tests** (50 new probe tests plus 88 retained
+host-inventory regressions), no failures/errors/skips, in 0.65 seconds. Ruff,
+format, documentation consistency and the inert rebuild-reference check passed.
+[Original synthetic JUnit and hash-bound qualification](rehearsal/local-backup-metadata-synthetic-20261003/README.md)
+are archived separately from the earlier native-age and destination-draft work.
+The existing host reporter SHA256 remains
+`13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e`.
