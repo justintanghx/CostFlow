@@ -28,8 +28,9 @@ report = _neighbor("tencent_tat_report")
 binding = _neighbor("tencent_backup_command_binding")
 output = _neighbor("tencent_tat_backup_output")
 COMMAND = "cmd-580w5nc8"
-BODY = binding.frozen_body()
-BODY_HASH = binding.BODY_SHA256
+BODY = binding.accepted_eof_wire_body()
+BODY_HASH = binding.EOF_WIRE_SHA256
+WIRE_ACCEPTANCE_REFERENCE = "parent_exact_EOF_variant_acceptance_20261003"
 STATE_DIR = Path("/workspace/.costflow-ops-backup-check")
 ACTIVATION = Path("/workspace/.costflow-ops-backup-check.activation.json")
 POLICY_HASH = hashlib.sha256(json.dumps(binding.policy(COMMAND), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -54,7 +55,7 @@ def sanitize_response(response):
         command = response.CommandSet[0]
         fields = ("CommandId", "Content", "CommandName", "CommandType", "Username", "WorkingDirectory",
                   "Timeout", "EnableParameter", "DefaultParameters", "DefaultParameterConfs", "OutputCOSBucketUrl", "OutputCOSKeyPrefix")
-        return binding.settings({key: getattr(command, key, None) for key in fields}, COMMAND)
+        return binding.settings({key: getattr(command, key, None) for key in fields}, COMMAND, accepted_eof_wire=True)
     except binding.BindingError:
         report.fail("SettingsRejected")
 
@@ -111,6 +112,7 @@ def require_activation(*, execute):
                 or record["target"] != {"command_id": COMMAND, "instance_id": binding.INSTANCE, "region": binding.REGION,
                                         "owner_uin": binding.OWNER_UIN, "principal_id": "100053394717", "principal_name": "costflow-dot-ops"}
                 or record["body_sha256"] != BODY_HASH or record["policy_canonical_sha256"] != POLICY_HASH
+                or record["wire_acceptance_reference"] != WIRE_ACCEPTANCE_REFERENCE
                 or record["owner_approval_reference"] != "Sentinel_647e19172f348191a2983f386a0767ff"
                 or record["command_creation_reference"] != "Sentinel_cd9aa11973848191b686257c2b46da61"):
             raise ValueError

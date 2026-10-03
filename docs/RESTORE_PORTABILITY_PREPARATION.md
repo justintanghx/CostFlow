@@ -1185,3 +1185,23 @@ mediator. It rejects all override fields and uses a separate designated one-shot
 ledger; old report state/approval are not reused. Record the current worker and
 state continuity, effective no-COS/custody and existing startup acceptance before
 live execution. Current private read activation does not enable execution.
+
+### 2026-10-03 16:41:33 UTC one bounded fixed backup check completed
+
+The parent explicitly accepted only the reviewed final-LF EOF serialization,
+without widening A/B scope or changing the frozen program. The adapter now
+accepts exactly11668B/`9e7f628b…`, reread all settings and invoked `cmd-580w5nc8`
+once using the existing new unconsumed D ledger. [Actual result and acceptance](rehearsal/backup-precheck-result-20261003/README.md)
+bind invocation `inv-w9f5wwgcvf`, task `invt-w9f5wwgcvg` and RequestId
+`8f8a56d1-ea9d-4c3f-b53d-b2eef0b69606`. Root available13.01GiB/usage66.86%,
+MemAvailable1.57GiB, SwapFree54.69MiB. Both installed script hashes and cron
+hashes were observed, but the selected daily returned
+`selected_file_unavailable_or_unsafe`; no daily SHA or readability was obtained.
+This does not diagnose absence/corruption or the effective schedule.
+
+The check explicitly refused recovery admission and created no container/DB.
+Its ledger is terminal/consumed, the private execution flag is disabled again,
+and no automatic retry, wider read, repair, restore or transfer follows. The
+exact EOF selector rejects every other body variation; frozen packet/helper,
+original policies and old report state remain unchanged.345 client checks pass;
+the independently budgeted real restore remains blocked on the stated facts.

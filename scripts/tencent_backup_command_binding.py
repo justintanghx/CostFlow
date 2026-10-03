@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKET = ROOT / "docs/rehearsal/same-host-recovery-tat-proposal-20261003"
 BODY_SHA256 = "a579a1cfacb7ce3539d488303174eb0d926485a138c268c53ebf462a627a7f74"
 BODY_BYTES = 11669
+EOF_WIRE_SHA256 = "9e7f628b321a0ba327cc132834de88cbdbde973fe6b7bff4a169261c5d8f5066"
+EOF_WIRE_BYTES = 11668
 MAX_READBACK_BODY_BYTES = 16384  # Bounded diagnosis only; acceptance remains exact frozen bytes.
 INSTANCE = "lhins-aj1j9uqu"
 REGION = "ap-shanghai"
@@ -69,6 +71,16 @@ def frozen_body():
     return raw
 
 
+def accepted_eof_wire_body():
+    """Only the independently reviewed and explicitly accepted final-LF variant."""
+    raw = frozen_body()
+    wire = raw[:-1]
+    if (raw[-1:] != b"\n" or len(wire) != EOF_WIRE_BYTES
+            or hashlib.sha256(wire).hexdigest() != EOF_WIRE_SHA256):
+        raise BindingError("accepted_wire_identity_mismatch")
+    return wire
+
+
 def requests(actual_command_id, invocation_id=None):
     target = command_id(actual_command_id)
     result = {
@@ -99,7 +111,7 @@ def policy(actual_command_id):
     ]}
 
 
-def settings(command, actual_command_id):
+def settings(command, actual_command_id, *, accepted_eof_wire=False):
     """Validate an SDK command converted to a dict; absent/null stays unverified."""
     if type(command) is not dict or command.get("CommandId") != command_id(actual_command_id):
         raise BindingError("unexpected_command")
@@ -112,7 +124,11 @@ def settings(command, actual_command_id):
         raise BindingError("command_content_rejected") from None
     if len(body) > MAX_READBACK_BODY_BYTES:
         raise BindingError("command_content_rejected")
-    expected_body = frozen_body()
+    if type(accepted_eof_wire) is not bool:
+        raise BindingError("accepted_wire_selector_rejected")
+    original_body = frozen_body()
+    expected_body = accepted_eof_wire_body() if accepted_eof_wire else original_body
+    expected_hash = EOF_WIRE_SHA256 if accepted_eof_wire else BODY_SHA256
     body_matches = body == expected_body
     expected = {
         "CommandName": "costflow-backup-local-check-20261003", "CommandType": "SHELL",
@@ -141,15 +157,16 @@ def settings(command, actual_command_id):
     return {
         "command_id": actual_command_id, "body_matches": body_matches,
         "observed_body_bytes": len(body), "observed_body_sha256": hashlib.sha256(body).hexdigest(),
+        "accepted_body_reference": "exact_final_lf_variant" if accepted_eof_wire else "frozen_original",
         "diagnostic_body_comparisons": {
-            "equals_without_final_lf": body == expected_body.removesuffix(b"\n"),
-            "equals_with_crlf": body == expected_body.replace(b"\n", b"\r\n"),
-            "equals_with_utf8_bom": body == b"\xef\xbb\xbf" + expected_body,
-            "first_difference_offset": next((index for index, pair in enumerate(zip(body, expected_body, strict=False))
-                                             if pair[0] != pair[1]), min(len(body), len(expected_body)))
-            if not body_matches else None,
+            "equals_without_final_lf": body == original_body[:-1],
+            "equals_with_crlf": body == original_body.replace(b"\n", b"\r\n"),
+            "equals_with_utf8_bom": body == b"\xef\xbb\xbf" + original_body,
+            "first_difference_offset": next((index for index, pair in enumerate(zip(body, original_body, strict=False))
+                                             if pair[0] != pair[1]), min(len(body), len(original_body)))
+            if body != original_body else None,
         },
-        "verified_body_sha256": BODY_SHA256 if body_matches else None,
+        "verified_body_sha256": expected_hash if body_matches else None,
         "setting_status": statuses,
         "settings_accepted": body_matches and all(s in {"match", "empty"} for s in statuses.values()),
     }

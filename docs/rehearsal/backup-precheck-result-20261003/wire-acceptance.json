@@ -1,0 +1,15 @@
+{
+  "schema": "costflow.exact_EOF_wire_acceptance.v1",
+  "authority": "parent_delegation",
+  "source_thread_id": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b",
+  "reference": "parent_exact_EOF_variant_acceptance_20261003",
+  "accepted_scope": "only exact frozen body minus final LF; no general trim/hash bypass/other variants",
+  "frozen_body_bytes": 11669,
+  "frozen_body_sha256": "a579a1cfacb7ce3539d488303174eb0d926485a138c268c53ebf462a627a7f74",
+  "accepted_body_bytes": 11668,
+  "accepted_body_sha256": "9e7f628b321a0ba327cc132834de88cbdbde973fe6b7bff4a169261c5d8f5066",
+  "embedded_python_sha256": "aa7130aa09365e28568077f8dbfc4e22c9eaf4b7dacf4b681584af2d55c307ae",
+  "proof_folder": "../backup-check-client-readback-20261003",
+  "server_command_modified": false,
+  "frozen_packet_modified": false
+}

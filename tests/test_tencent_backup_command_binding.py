@@ -56,3 +56,17 @@ def test_absent_or_null_remains_unverified(key):
 def test_strict_json(raw):
     with pytest.raises(mod.BindingError):
         mod.strict_json(raw)
+
+
+@pytest.mark.parametrize("variant", ["accepted", "original", "extra_lf", "crlf", "space"])
+def test_accepted_eof_wire_is_exactly_one_reviewed_identity(variant):
+    original = mod.frozen_body()
+    bodies = {"accepted": original[:-1], "original": original, "extra_lf": original+b"\n",
+              "crlf": original.replace(b"\n", b"\r\n"), "space": original[:-1]+b" "}
+    command = saved_command()
+    command["Content"] = base64.b64encode(bodies[variant]).decode()
+    result = mod.settings(command, "cmd-580w5nc8", accepted_eof_wire=True)
+    assert result["settings_accepted"] is (variant == "accepted")
+    if variant == "accepted":
+        assert result["verified_body_sha256"] == mod.EOF_WIRE_SHA256
+        assert result["observed_body_bytes"] == mod.EOF_WIRE_BYTES

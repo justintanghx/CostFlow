@@ -22,6 +22,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts/tencent_tat_backup_check
 def saved_command():
     value = json.loads((tencent_backup_command_binding.PACKET / "resource-preflight.create-command-input.json").read_text())
     return {**value, "CommandId": "cmd-580w5nc8", "DefaultParameters": "{}", "DefaultParameterConfs": [],
+            "Content": base64.b64encode(tencent_backup_command_binding.accepted_eof_wire_body()).decode(),
             "OutputCOSBucketUrl": "", "OutputCOSKeyPrefix": ""}
 
 
