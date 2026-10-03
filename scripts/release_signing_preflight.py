@@ -11,8 +11,10 @@ import argparse
 import base64
 import hashlib
 import json
+import mmap
 import re
 import stat
+import struct
 import zipfile
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -655,7 +657,7 @@ def verify_prepared_handoff(handoff: Path, handoff_sha256: str, root: Path) -> t
 
 
 def verify_packaged_tree(receipt: dict, package: Path, layout: str,
-                         additions: list[dict] | None = None) -> dict:
+                         additions: list[dict] | None = None, *, main_exe: str = "CostFlow.exe") -> dict:
     """Read every packaged byte against the signed tree, never just the EXE.
 
     Generated package metadata must be separately inventoried. This does not
@@ -667,15 +669,26 @@ def verify_packaged_tree(receipt: dict, package: Path, layout: str,
         import sys
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from costflow.services.package_content import package_content_digest
-    _require(layout in {"update", "portable", "full_nupkg"}, "Explicit package layout required")
+    _require(layout in {"update", "portable", "velopack_portable", "full_nupkg"}, "Explicit package layout required")
     _ordinary(package)
     _require(0 < package.stat().st_size <= MAX_BYTES, "Package byte limit exceeded")
     before = _sha256(package)
     # Retained shared validation rejects ZIP aliases, links, encryption, Windows
     # device names, collisions and excessive unpacked sizes before member reads.
     content = package_content_digest(package)
-    prefix = {"update": "", "portable": "current/", "full_nupkg": "lib/app/"}[layout]
-    expected = {prefix + name: row for name, row in _declared_inventory(receipt["files"]).items()}
+    prefix = {"update": "", "portable": "current/", "velopack_portable": "current/", "full_nupkg": "lib/app/"}[layout]
+    declared = _declared_inventory(receipt["files"])
+    expected = {prefix + name: row for name, row in declared.items()}
+    if layout == "velopack_portable":
+        _require(isinstance(main_exe, str) and re.fullmatch(r"[A-Za-z0-9_-]+\.exe", main_exe) is not None,
+                 "Explicit Velopack main executable required")
+        stub = PurePosixPath(main_exe).stem + "_ExecutionStub.exe"
+        _require({main_exe, stub, "Squirrel.exe", "sq.version"} <= set(declared),
+                 "Approved Velopack generated payload required")
+        expected.pop(prefix + "Squirrel.exe")
+        expected.pop(prefix + stub)
+        expected["Update.exe"] = declared["Squirrel.exe"]
+        expected[main_exe] = declared[stub]
     extra = _declared_inventory(additions, generated=True) if additions else {}
     _require(all(PurePosixPath(name).suffix.lower() not in PRIVATE_SUFFIXES | {".exe", ".dll"}
                  for name in extra), "Private material or executable additions refused")
@@ -689,7 +702,7 @@ def verify_packaged_tree(receipt: dict, package: Path, layout: str,
                 and name.endswith(".psmdcp")))
             for name in extra), "Only separately inventoried NuGet metadata allowed")
     expected.update(extra)
-    if layout == "portable":
+    if layout in {"portable", "velopack_portable"}:
         _require(".portable" not in extra, "Portable marker must be empty")
         expected[".portable"] = {"bytes": 0, "sha256": hashlib.sha256(b"").hexdigest()}
     with zipfile.ZipFile(package) as archive:
@@ -704,6 +717,41 @@ def verify_packaged_tree(receipt: dict, package: Path, layout: str,
     _require(_sha256(package) == before, "Package changed during readback")
     return {"packaged_tree_matches": True, "layout": layout, "sha256": before,
             "content_digest": content, "receipt_authenticated": False, **_disabled()}
+
+
+VELOPACK_BUNDLE_MARKER = bytes.fromhex(
+    "94f0b17b6893e02937eb34ef53aae7d42b54f5707ef5d6f57854983e5e94ed7d")
+
+
+def verify_velopack_setup_bound(setup: Path, package: Path) -> dict:
+    """Read the locked v1.2.0 bundle header and exact embedded nupkg bytes.
+
+    Source: Velopack f2edcbca, Packaging.Windows/SetupBundle.cs and bins/setup.rs.
+    No extraction or executable launch; appended Authenticode data is permitted,
+    but this neither verifies native trust nor proves installation behavior.
+    """
+    _ordinary(setup)
+    _ordinary(package)
+    _require(0 < setup.stat().st_size <= MAX_BYTES and 0 < package.stat().st_size <= MAX_BYTES
+             and setup.resolve() != package.resolve(), "Separate bounded Setup/package required")
+    setup_sha, package_sha = _sha256(setup), _sha256(package)
+    with setup.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+        position = mapped.find(VELOPACK_BUNDLE_MARKER)
+        _require(position >= 16 and mapped.find(VELOPACK_BUNDLE_MARKER, position + 1) == -1,
+                 "Unique Velopack bundle header required")
+        offset, length = struct.unpack_from("<qq", mapped, position - 16)
+        _require(mapped[:2] == b"MZ" and position + len(VELOPACK_BUNDLE_MARKER) <= offset
+                 and length == package.stat().st_size and offset + length <= len(mapped),
+                 "Velopack embedded package range differs")
+        digest = hashlib.sha256()
+        for start in range(offset, offset + length, 1024 * 1024):
+            digest.update(mapped[start:min(start + 1024 * 1024, offset + length)])
+        _require(digest.hexdigest() == package_sha, "Velopack embedded nupkg bytes differ")
+    _require(_sha256(setup) == setup_sha and _sha256(package) == package_sha,
+             "Setup/package changed during readback")
+    return {"setup_sha256": setup_sha, "package_sha256": package_sha,
+            "embedded_offset": offset, "embedded_bytes": length, "embedded_package_matches": True,
+            "installer_executed": False, "signature_verified": False, **_disabled()}
 
 
 def _bound_public_file(value: object) -> Path:
@@ -771,7 +819,9 @@ def verify_assembled_release(handoff: Path, handoff_sha256: str, root: Path,
              and reconstructed.resolve() != updater.resolve(),
              "Separate bounded reconstructed output required")
     full = verify_packaged_tree(receipt, Path(by_label["full_nupkg"]["path"]), "full_nupkg", additions)
-    portable = verify_packaged_tree(receipt, Path(by_label["portable"]["path"]), "portable")
+    portable_layout = ("velopack_portable" if {"Squirrel.exe", "CostFlow_ExecutionStub.exe", "sq.version"}
+                       <= set(_declared_inventory(receipt["files"])) else "portable")
+    portable = verify_packaged_tree(receipt, Path(by_label["portable"]["path"]), portable_layout)
     with zipfile.ZipFile(Path(by_label["full_nupkg"]["path"])) as archive:
         baked = archive.read("lib/app/_internal/_baked_version.txt").decode().strip()
         nuspecs = [row for row in archive.infolist()
@@ -980,7 +1030,7 @@ def _rejection_code(error: Exception) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, exit_on_error=False)
-    parser.add_argument("mode", choices=("input", "intake", "package", "assembly", "assembly-plan", "readback", "approval", "prepare", "cms", "publication",
+    parser.add_argument("mode", choices=("input", "intake", "package", "setup-bundle", "assembly", "assembly-plan", "readback", "approval", "prepare", "cms", "publication",
                                         "native-rehearsal", "native-preflight"))
     parser.add_argument("--policy", type=Path)
     parser.add_argument("--policy-sha256")
@@ -1002,7 +1052,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--result", type=Path)
     parser.add_argument("--build-selection", type=Path)
     parser.add_argument("--package", type=Path)
-    parser.add_argument("--layout", choices=("update", "portable", "full_nupkg"))
+    parser.add_argument("--layout", choices=("update", "portable", "velopack_portable", "full_nupkg"))
     parser.add_argument("--additions", type=Path)
     parser.add_argument("--additions-sha256")
     parser.add_argument("--updater", type=Path)
@@ -1053,6 +1103,10 @@ def main(argv: list[str] | None = None) -> int:
                 from cloud_windows_signature import _cms_payload
             _ordinary(args.artifact_root)
             print(base64.b64encode(_cms_payload(args.artifact_root)).decode("ascii"))
+            return 0
+        if args.mode == "setup-bundle":
+            _require(isinstance(args.package, Path), "Explicit frozen full package required")
+            print(json.dumps(verify_velopack_setup_bound(args.artifact_root, args.package), sort_keys=True))
             return 0
         if args.mode in {"assembly", "assembly-plan"}:
             _require(all(isinstance(value, Path) for value in (

@@ -1,0 +1,60 @@
+{
+  "activation": {
+    "allow_ref_recreation": false,
+    "event": "push",
+    "main_change": false,
+    "max_attempts": 1,
+    "max_runs": 1,
+    "new_branch_only": true,
+    "ref": "refs/heads/cloud/velopack-fixture-activation-v1"
+  },
+  "enabled": false,
+  "files": {
+    "costflow/services/package_content.py": "",
+    "scripts/cloud_dev.py": "",
+    "scripts/cloud_release_assets.py": "",
+    "scripts/cloud_velopack_fixture.py": "",
+    "scripts/cloud_velopack_tool_lock.json": "",
+    "scripts/fixtures/VelopackPackagingFixture.cs": "",
+    "scripts/release_226_feed.py": "",
+    "scripts/release_signing_preflight.py": ""
+  },
+  "fixture": {
+    "install": false,
+    "main_exe": "Fixture.exe",
+    "package_id": "CostFlowPackagingFixture",
+    "skip_app_check": true,
+    "unsigned": true,
+    "versions": [
+      "0.0.1",
+      "0.0.2"
+    ]
+  },
+  "implementation": {
+    "commit": "",
+    "tree": ""
+  },
+  "job": "velopack_fixture",
+  "limits": {
+    "artifact_bytes": 131072,
+    "artifact_files": 1,
+    "artifact_retention_days": 1,
+    "command_timeout_seconds": 120,
+    "fixture_blob_bytes": 2097152,
+    "generated_bytes": 134217728,
+    "max_incremental_usd": 0,
+    "max_minutes": 10,
+    "pack_calls": 2,
+    "patch_calls": 1,
+    "tool_download_bytes": 134217728,
+    "tool_extracted_bytes": 67108864
+  },
+  "owner": "justintanghx",
+  "repository": "justintanghx/CostFlow",
+  "runner": "windows-2025",
+  "schema": "costflow.velopack_fixture_approval.v1",
+  "zero_spend": {
+    "approved": false,
+    "evidence_sha256": ""
+  }
+}

@@ -30,7 +30,8 @@ def _digest(path: Path, algorithm: str) -> str:
     return hasher.hexdigest()
 
 
-def _load_feed(path: Path, *, label: str, preserve_rows: bool = False) -> list[dict[str, Any]]:
+def _load_feed(path: Path, *, label: str, preserve_rows: bool = False,
+               package_id: str = "CostFlow") -> list[dict[str, Any]]:
     resolved = Path(path).resolve()
     if not resolved.is_file():
         raise ValueError(f"{label} is missing")
@@ -41,7 +42,8 @@ def _load_feed(path: Path, *, label: str, preserve_rows: bool = False) -> list[d
     rows = payload.get("Assets") if isinstance(payload, Mapping) else None
     if not isinstance(rows, list) or not rows:
         raise ValueError(f"{label} has no assets")
-    normalized = [_validate_asset(row, label=f"{label} Assets[{index}]") for index, row in enumerate(rows)]
+    normalized = [_validate_asset(row, label=f"{label} Assets[{index}]", package_id=package_id)
+                  for index, row in enumerate(rows)]
     names = [row["FileName"] for row in normalized]
     identities = [(row["Version"], row["Type"]) for row in normalized]
     if len(names) != len(set(names)) or len(identities) != len(set(identities)):
@@ -49,7 +51,7 @@ def _load_feed(path: Path, *, label: str, preserve_rows: bool = False) -> list[d
     return [dict(row) for row in rows] if preserve_rows else normalized
 
 
-def _validate_asset(value: object, *, label: str) -> dict[str, Any]:
+def _validate_asset(value: object, *, label: str, package_id: str = "CostFlow") -> dict[str, Any]:
     if not isinstance(value, Mapping):
         raise ValueError(f"{label} must be an object")
     row = dict(value)
@@ -60,7 +62,7 @@ def _validate_asset(value: object, *, label: str) -> dict[str, Any]:
     sha256 = str(row.get("SHA256") or "")
     size = row.get("Size")
     if (
-        row.get("PackageId") != "CostFlow"
+        row.get("PackageId") != package_id
         or _SEMVER.fullmatch(version) is None
         or package_type not in {"Full", "Delta"}
         or _SAFE_NAME.fullmatch(name) is None
