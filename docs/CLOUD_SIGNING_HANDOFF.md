@@ -41,32 +41,32 @@ design a workflow or send a password/key in chat. Read-only checks and ordinary
 preparation coding/push need no extra approval. There are two future action
 packets in this signing workstream; promotion remains a later release decision.
 
-1. **Secure setup packet, after the owner chooses the trust target.** Approve
-   owner-created private `justintanghx/CostFlow-Signing`, with no collaborators,
-   and its verified exclusion from Codex and every other applicable writer/app/
-   token path. In GitHub Settings → Applications → Installed GitHub Apps →
-   Codex → Configure, choose “Only select repositories”, preserve the intended
-   existing source selections, and exclude `CostFlow-Signing`; review authorized
-   apps/tokens as well. The current “All repositories” report fails isolation.
-   The owner creates the repository through GitHub UI, never through Codex; an
-   app-created repository may automatically become accessible to that app.
-   No such change is made here. Account owners, GitHub and trusted workflow
-   code retain access; this is not an HSM or proof of private-key non-exportability.
+1. **Bootstrap complete; source-read credential still needs approval.** The
+   owner-browser setup completed 2026-10-03 12:43 UTC at Signing commit
+   `6896550fc696b6c18fe79f9dafa8c51c4a973396`: private, owner-only, five exact
+   disabled bootstrap files, zero Actions runs, no secrets/tokens/collaborators.
+   Codex App was rechecked as selected-repositories **CostFlow only**, excluding
+   Signing; the earlier All-repositories report is superseded. Other writer-app/
+   token access remains unverified. The derived local tree is not authoritative.
+   The team did not access the excluded destination through Codex or its App.
+   Account owners, GitHub and trusted workflow code retain access; this is not
+   an HSM or proof of private-key non-exportability.
    [GitHub App access rules](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps).
-   The same packet approves an expiring fine-grained source-read token restricted
+   A future, separate approval would cover an expiring fine-grained source-read token restricted
    to **CostFlow only**, `Contents: read` and `Actions: read`, entered by the owner
    into the signing repository as `COSTFLOW_BUILD_READ_TOKEN`. Metadata access is
    implicit; no write, workflow-management or administration permissions.
-   This additional read credential is required because the signing repository's
-   default token cannot read the private source repository.
+   Propose at most seven days, revoked after the approved batch if sooner. It is
+   needed only once the exact source artifact and complete reviewed workflow are
+   ready; the inert bootstrap needs no token. The signing repository's default
+   token cannot read the private source repository.
    [GITHUB_TOKEN repository scope](https://docs.github.com/en/actions/concepts/security/github_token).
-   The team supplies the immutable disabled workflow/approval files for the owner
-   to install and read back in the excluded repository. Source implementation
-   remains hash-pinned in CostFlow; the signing repository holds only its approved
-   registration/authorization and scoped secrets. No automatic cross-repo writer,
-   PR, fork or reusable caller is introduced.
+   Source implementation remains hash-pinned in CostFlow. The installed bootstrap
+   has no signing commands or secret references, empty token permissions, a
+   literal-false manual job and an unconditional refusal step. No automatic
+   cross-repo writer, PR, fork or reusable caller is introduced.
 
-   Keep the real key local until isolation, tool/image/trust readiness and $0
+   **Private handoff remains later and separately approved.** Keep the real key local until isolation, tool/image/trust readiness and $0
    capacity are verified. Only then does the owner perform the already-described
    one fresh leaf-only AES256-SHA256 UI export to
    `C:\CostFlowSigningCerts\code-signing-cloud-handoff-91BBE2E6.pfx`, refusing an
@@ -90,10 +90,10 @@ packets in this signing workstream; promotion remains a later release decision.
    and readback in this one reviewable packet, while retaining separate phases
    and keeping keys unavailable during candidate execution. Owner-only manual
    signing in the isolated repository occurs only after parent cost/scope review;
-   no CI activation is authorized now. GitHub Free/private supplies no paid
-   environment reviewers. Private workflow registration must exist on that
-   repository's default branch before dispatch; preparing it here registers
-   nothing. Unused free quota/storage is not assumed, and an approved trust
+   no signing CI activation is authorized now. GitHub Free/private supplies no
+   paid environment reviewers. Inert registration already exists; a complete
+   actual execution workflow requires separate review/upload before owner dispatch.
+   Unused free quota/storage is not assumed, and an approved trust
    target requiring paid capacity stops the $0 route.
 
 **Trust decision cannot be omitted.** The existing publisher is issued by

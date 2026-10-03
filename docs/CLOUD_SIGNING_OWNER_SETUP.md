@@ -1,13 +1,48 @@
 # Owner proposal: CostFlow signing custody at zero added spend
 
-This is a reviewable proposal. No repository, permission, credential, key or trust
-change has been made. The team handles code, source hashes, public manifests and
-commands. The owner handles GitHub account settings and private values outside
-chat. Existing synthetic ownership qualification does not qualify the real key.
+The owner-browser bootstrap completed **2026-10-03 12:43 UTC**, as reported by
+the parent: private owner-only `justintanghx/CostFlow-Signing`, commit
+`6896550fc696b6c18fe79f9dafa8c51c4a973396`. All five public bootstrap files were
+downloaded through the owner's session and matched the approved byte/SHA-256
+manifest. Codex App was rechecked with only CostFlow selected; Signing is excluded.
+Actions had zero runs; no secrets, tokens or collaborators were added. Other
+writer-app/token access remains **unverified**. The locally derived tree
+`a5aa14fac6c33df49e72800cef618ad8a3eddd7b` is not an authoritative GitHub tree.
+The team has not accessed the excluded destination through Codex or its App.
 
-## 1. Repository and disabled workflow setup — no private-key handoff
+The immutable bootstrap pins source
+`87a6a910129ec7352fdce7f431f7d78ba0a28f51`, tree
+`f8da1799f47944446f2b57881a549691dfbad0eb`; its external five-file manifest SHA-256
+is `01cd472e099cbfef0eb081b31fd9d94d7d0a4e74322f88b51c26f90fcfa6ca67`.
+Its manual workflow is literal-disabled, has empty permissions and no signing
+commands or secret references; its only step refuses execution. Both JSON
+authority flags remain false. Bootstrap registration does not approve signing.
 
-After explicit approval, the owner uses GitHub's website to:
+No credential, key or trust change has been made. The team handles code, source
+hashes, public manifests and commands. The owner handles account settings and
+private values outside chat. Existing synthetic ownership qualification does not
+qualify the real key. The remaining steps below are proposals, not current authority.
+
+## 1. Remaining access review and source-read credential — separate approval
+
+Repository creation, Codex selection and disabled-file upload are complete.
+Preserve those facts without repeating setup. Before any future custody approval,
+the owner still needs to review other writer apps and existing token access.
+The minimum proposed next credential is:
+
+- One **expiring fine-grained token**, restricted to **justintanghx/CostFlow only**,
+  **Contents: read** and **Actions: read**; Metadata is implicit. No write,
+  workflow, administration, organization or all-repository grant.
+- Proposed maximum lifetime **7 days**, revoked after the approved batch if sooner.
+  Owner enters it directly as `COSTFLOW_BUILD_READ_TOKEN` in Signing Actions
+  secrets, outside chat and outside Codex. No token is authorized or created now.
+- It becomes necessary only when a complete reviewed signing workflow and exact
+  source run/artifact exist: source checkout and artifact/provenance reads cross
+  repository boundaries. The inert bootstrap requires no token.
+
+Keep source artifact/run IDs and manifest hashes absent until those real artifacts
+exist. Do not create a broad PAT, grant Signing to Codex, or use a read token to
+introduce an unreviewed full workflow. Historical setup details follow for audit:
 
 1. Open Settings → Applications → Installed GitHub Apps → Codex → Configure.
    Change **All repositories** to **Only select repositories**, retaining the
@@ -40,7 +75,7 @@ The owner, GitHub and authorized workflow code remain in the custody boundary;
 this is not an HSM or a guarantee against private-key export.
 [Environment availability](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
 
-## 2. Separate private handoff and bounded native qualification
+## 2. Exact trust-target decision before any private handoff
 
 The owner first selects the **exact disposable Windows trust target**, including
 whether machine Root/TrustedPublisher installation is permitted. The existing
@@ -48,6 +83,20 @@ leaf is issued by **CostFlow Internal CA**. A fresh runner needs approved public
 root trust; root installation alone may not satisfy online revocation. The signer
 must retain the strict native chain/revocation checks. Existing PFX encryption,
 internal leaf identity, password and usable private key are still unverified.
+
+The narrow cloud proposal is **one disposable standard Windows 2025 signing
+runner**, public CA DER hash
+`5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9`,
+and **CurrentUser Root only** for that job, with explicit readback and removal of
+only a newly introduced, exactly matched public certificate. This is a decision
+proposal, not an approved trust implementation. LocalMachine Root,
+TrustedPublisher and user/production machines are outside that proposed scope.
+The current signing approval contract explicitly permits only
+`existing-native-trusted-chain-no-import`; any CA import requires a newly reviewed
+packet that records its real target/scope and cleanup rather than disguising it
+as existing trust. Native chain/revocation behavior must remain strict. An
+already-trusted, separately authorized disposable Windows target is another
+possible choice; no target has been approved yet.
 
 The team then supplies one final approval packet binding source/version, unsigned
 artifact/run, tool hashes, trust scope, cleanup, output retention and a confirmed

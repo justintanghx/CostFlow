@@ -1,14 +1,62 @@
 # One key-free native Velopack fixture — prepared, disabled
 
-Parent review is required before activation. No job has run. This is synthetic
-packaging-mechanics preparation, with no CostFlow product build, signing key,
+The parent approved one run, now archived as a failed tools-stage outcome below.
+This checked-in preparation workflow remains disabled; no retry is authorized.
+This is synthetic packaging-mechanics preparation, with no CostFlow product build, signing key,
 certificate generation/import, trust change, installer execution, users or data.
+
+## Actual attempt and offline startup repair
+
+One normal first-ref push activated commit
+`877034df7fa3238a1201567301f863b33820f441`, tree
+`4c5c630a8fd6e3888f1e9a7bf39f96df5ca576e9`, with source
+`87a6a910129ec7352fdce7f431f7d78ba0a28f51` / tree
+`f8da1799f47944446f2b57881a549691dfbad0eb`.
+[Run 37122314784](https://github.com/justintanghx/CostFlow/actions/runs/37122314784),
+attempt 1, had one standard Windows job lasting **111 seconds**. Read-only
+source/approval preflight passed. It failed at generic `tools` before any native
+invocation: zero completed packs, no patch, no mechanics qualification. The sole
+public receipt was **1206 bytes**, SHA-256
+`56d69605ceaa59717d5b7f385110c117c414111ab797d42a0f5d78c77cd184a8`;
+the private artifact ZIP was **679 bytes**, ID `11274425487`, one-day retention.
+The activation branch is evidence only and must not be merged into development.
+
+The old handler discarded the exact exception. Existing logs cannot distinguish
+anonymous acquisition, extraction or host-file readback. Missing runtime or vpk
+arguments could not have caused that observed pre-invocation failure. No finer
+cause is asserted retroactively, and no native rerun has occurred.
+
+Offline repair now reports fixed stages for download, extraction, dotnet path and
+readback, compiler readback, runtime observation, vpk command contract, compilation
+and pack. Fixed predicates identify HTTP/origin/declared or actual length/hash,
+DNS/TLS/timeouts, NuSpec version/source, required net8 dependency layout, extraction
+caps/member hashes, missing or linked host paths, absent .NET 8 and command exit.
+Receipts include only public counters, known member names, hashes and numeric
+status/exit values; exception messages, arbitrary tool text and environment values
+are never serialized. Failed-command logs remain disposable and unuploaded.
+
+The Windows compiler was previously measured with the owned-file validator,
+which rejects every hardlink. Host binaries now use separate read-only observation
+that records hardlink count and stable file identity; owned input/key/output link
+guards are unchanged. This fixes a legitimate system-file rejection risk, but the
+failed run did not retain its host link count, so it is not a proven root cause.
+Also corrected `--packTitle` to **Fixture**: the locked vpk source chooses portable
+root launcher name from title, so the earlier descriptive title would have
+violated the exact `Fixture.exe` layout after a successful pack.
+
+The captured image was `windows-2025-vs2026`, **20260925.250.1**. Its
+[immutable inventory](https://github.com/actions/runner-images/blob/win25-vs2026/20260925.250/images/windows/Windows2025-VS2026-Readme.md)
+lists Microsoft.NETCore.App 8.0.6/8.0.22/8.0.31 and Framework 4.8/4.8.1. The
+official archive contains net8 DLL/config/deps, requires Microsoft.NETCore.App
+8.0.0 and identifies vpk 1.2.0/source f2edcbca. No runtime installation or
+unsupported `--version` call is introduced; locked archive metadata proves tool
+version and the retained `pack -H` call verifies actual supported options.
 
 ## Exact proposed run
 
 | Boundary | Fixed scope |
 |---|---|
-| Activation | First non-force creation push to `cloud/velopack-fixture-activation-v1`; owner `justintanghx`; one run, attempt 1; no ref recreation/default-branch change |
+| Activation | Pending a new parent review: first non-force creation push to `cloud/velopack-fixture-activation-v2`; owner `justintanghx`; one run, attempt 1; no ref recreation/default-branch change |
 | Job | One standard `windows-2025`, **10-minute** timeout; workflow job remains literal `false` |
 | Spend | **$0 added**; parent must confirm current included quota/storage and freeze public cost evidence before activation; a JSON attestation alone cannot authenticate billing |
 | Native actions | Two unsigned `vpk pack` calls, two tiny fixture compilations, one official `Update.exe patch`; no install/apply/uninstall or fixture launch |
@@ -28,8 +76,8 @@ and vendor Setup/Update/stub/zstd bytes. The runner requires preinstalled .NET 8
 and the Windows Framework compiler, and records host/compiler/runtime identities;
 those hosted-image components are observed, not claimed to be hermetically pinned.
 Local archive/hash/member extraction passed; **no executable was launched locally**.
-The final scoped offline gate passed **976 tests**, with **32 Windows/PowerShell
-skips**; the new fixture contracts account for 37 passing cases. Ruff, compile,
+The repaired candidate's final scoped offline gate passed **1012 tests**, with
+**32 Windows/PowerShell skips**; fixture contracts account for 73 passing cases. Ruff, compile,
 generated-document consistency and whitespace checks passed. These checks include
 the actual clean-source return shape and late source/tool/archive/reconstruction
 drift; all native command-control-flow fixtures are mocks. They do not replace a

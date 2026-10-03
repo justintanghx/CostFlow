@@ -6,7 +6,7 @@
     "max_attempts": 1,
     "max_runs": 1,
     "new_branch_only": true,
-    "ref": "refs/heads/cloud/velopack-fixture-activation-v1"
+    "ref": "refs/heads/cloud/velopack-fixture-activation-v2"
   },
   "enabled": false,
   "files": {

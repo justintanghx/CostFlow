@@ -10,9 +10,14 @@ import hashlib
 import json
 import os
 import shutil
+import socket
+import ssl
+import stat
 import subprocess
 import sys
 import time
+import urllib.error
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
@@ -34,7 +39,7 @@ FILES = {"scripts/cloud_velopack_fixture.py", LOCK_NAME, "scripts/cloud_dev.py",
          "scripts/cloud_release_assets.py", "scripts/release_signing_preflight.py",
          "scripts/release_226_feed.py",
          "costflow/services/package_content.py", "scripts/fixtures/VelopackPackagingFixture.cs"}
-ACTIVATION = {"event": "push", "ref": "refs/heads/cloud/velopack-fixture-activation-v1",
+ACTIVATION = {"event": "push", "ref": "refs/heads/cloud/velopack-fixture-activation-v2",
               "new_branch_only": True, "max_runs": 1, "max_attempts": 1,
               "allow_ref_recreation": False, "main_change": False}
 LIMITS = {"max_minutes": 10, "tool_download_bytes": 134217728, "generated_bytes": 134217728,
@@ -51,6 +56,81 @@ PUBLIC_FLAGS = {**signing._disabled(), "signing_performed": False, "trust_store_
                 "fixture_executed": False, "product_code_used": False, "production_data_used": False,
                 "product_release_qualified": False, "real_signing_qualified": False,
                 "inno_full_setup_qualified": False}
+FAILURE_CODES = {
+    "FILE_LINK_REFUSED", "FILE_HARDLINK_REFUSED", "FILE_NOT_REGULAR",
+    "JSON_HASH_FORMAT", "JSON_SIZE_LIMIT", "JSON_SHA256_MISMATCH", "JSON_OBJECT_REQUIRED",
+    "FIXTURE_LOCK_SCHEMA_REJECTED", "FIXTURE_LOCK_PACKAGE_REJECTED", "FIXTURE_LOCK_MEMBERS_REJECTED",
+    "FIXTURE_LOCK_MEMBER_PIN_REJECTED", "FIXTURE_LOCK_DRIFT", "FIXTURE_HOST_CONTEXT_REJECTED",
+    "FIXTURE_OUTPUT_PATH_REJECTED", "FIXTURE_HOST_PATH_REJECTED", "FIXTURE_HOST_FILE_REJECTED",
+    "FIXTURE_HOST_CHANGED", "FIXTURE_TOOL_LAYOUT_MISSING", "FIXTURE_NUSPEC_SIZE_REJECTED",
+    "FIXTURE_TOOL_VERSION_REJECTED", "FIXTURE_TOOL_SOURCE_REJECTED", "FIXTURE_TOOL_RUNTIME_REJECTED",
+    "FIXTURE_TOOL_DEPENDENCIES_REJECTED", "FIXTURE_EXTRACTION_MEMBER_CAP", "FIXTURE_EXTRACTION_TOTAL_CAP",
+    "FIXTURE_DEPENDENCIES_SIZE_REJECTED", "FIXTURE_DOWNLOAD_CONTENT_LENGTH_REJECTED",
+    "FIXTURE_NUSPEC_XML_REJECTED", "FIXTURE_RUNTIME_JSON_REJECTED", "FIXTURE_DEPENDENCIES_JSON_REJECTED",
+    "FIXTURE_ARCHIVE_LENGTH_REJECTED", "FIXTURE_ARCHIVE_HASH_REJECTED",
+    "FIXTURE_EXTRACTED_MEMBER_LENGTH_REJECTED", "FIXTURE_EXTRACTED_MEMBER_HASH_REJECTED",
+    "FIXTURE_DOWNLOAD_HTTP_STATUS", "FIXTURE_DOWNLOAD_URL_REJECTED", "FIXTURE_DOWNLOAD_DEADLINE",
+    "FIXTURE_DOWNLOAD_BYTE_CAP", "FIXTURE_DOWNLOAD_LENGTH_REJECTED", "FIXTURE_DOWNLOAD_HASH_REJECTED",
+    "FIXTURE_COMMAND_LOG_CAP", "FIXTURE_COMMAND_EXIT_REJECTED", "FIXTURE_DOTNET_NOT_FOUND",
+    "FIXTURE_NET8_RUNTIME_MISSING", "FIXTURE_VPK_COMMAND_CONTRACT_REJECTED",
+}
+
+
+def failure_code(error: Exception) -> str:
+    """Fixed categories only; never serialize exception messages or URLs."""
+    if isinstance(error, signing.PreparationError):
+        return error.code if error.code in FAILURE_CODES else "FIXTURE_PREDICATE_REJECTED"
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return "FIXTURE_TLS_CERTIFICATE_REJECTED"
+    if isinstance(reason, ssl.SSLError):
+        return "FIXTURE_TLS_FAILED"
+    if isinstance(reason, socket.gaierror):
+        return "FIXTURE_DNS_FAILED"
+    if isinstance(reason, (TimeoutError, subprocess.TimeoutExpired)):
+        return "FIXTURE_TIMEOUT"
+    if isinstance(reason, FileExistsError):
+        return "FIXTURE_OUTPUT_EXISTS"
+    if isinstance(reason, FileNotFoundError):
+        return "FIXTURE_FILE_MISSING"
+    if isinstance(reason, PermissionError):
+        return "FIXTURE_FILE_ACCESS_DENIED"
+    if isinstance(reason, zipfile.BadZipFile):
+        return "FIXTURE_ZIP_INVALID"
+    if isinstance(error, urllib.error.URLError):
+        return "FIXTURE_NETWORK_FAILED"
+    if isinstance(reason, OSError):
+        return "FIXTURE_IO_FAILED"
+    return "FIXTURE_PREDICATE_REJECTED"
+
+
+def failure_numbers(error: Exception) -> dict:
+    """Only numeric OS/TLS categories; never exception text or filename."""
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    return {name: value for name in ("errno", "winerror", "verify_code")
+            if type(value := getattr(reason, name, None)) is int}
+
+
+def host_identity(path: Path) -> dict:
+    """Observe shared OS tools read-only; owning a system hardlink is unnecessary.
+
+    Owned inputs/outputs still use the retained strict signing validators.
+    This never writes, replaces, deletes or acquires ownership of the host file.
+    """
+    signing._require(path.is_absolute() and path.suffix.lower() == ".exe"
+        and not any(item.is_symlink() or item.is_junction()
+        for item in (path, *path.parents)), "Ordinary absolute host path required", "FIXTURE_HOST_PATH_REJECTED")
+    before = path.stat()
+    signing._require(stat.S_ISREG(before.st_mode) and 0 < before.st_size <= signing.MAX_BYTES,
+                     "Bounded regular host executable required", "FIXTURE_HOST_FILE_REJECTED")
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    after = path.stat()
+    signing._require((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
+        == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns),
+        "Host file changed during observation", "FIXTURE_HOST_CHANGED")
+    return {"sha256": digest, "bytes": after.st_size, "hardlinks": after.st_nlink,
+            "observed_only": True, "ownership_required": False}
 
 
 def verify_approval(approval: dict, context: dict, root: Path) -> dict:
@@ -89,25 +169,69 @@ def validate_lock(lock: dict) -> None:
     signing._require(set(lock) == {"schema", "version", "publisher", "source_commit", "package", "members", "runtime", "signing_tools_extracted"}
         and lock["schema"] == "costflow.velopack_fixture_tool_lock.v1" and lock["version"] == "1.2.0"
         and lock["publisher"] == "Velopack Ltd" and lock["source_commit"] == SOURCE_COMMIT
-        and lock["signing_tools_extracted"] is False, "Official locked vpk 1.2.0 required")
+        and lock["signing_tools_extracted"] is False, "Official locked vpk 1.2.0 required", "FIXTURE_LOCK_SCHEMA_REJECTED")
     package = lock["package"]
     signing._require(set(package) == {"url", "bytes", "sha256"} and package["url"] == TOOL_URL
         and type(package["bytes"]) is int and 0 < package["bytes"] <= LIMITS["tool_download_bytes"]
-        and signing._hex(package["sha256"]), "Fixed public tool download required")
+        and signing._hex(package["sha256"]), "Fixed public tool download required", "FIXTURE_LOCK_PACKAGE_REJECTED")
     signing._require(set(lock["members"]) == {"tools/net8.0/any/vpk.dll", "tools/net8.0/any/vpk.runtimeconfig.json",
-        "vendor/setup.exe", "vendor/update.exe", "vendor/stub.exe", "vendor/zstd.exe"}, "Exact tool member pins required")
+        "vendor/setup.exe", "vendor/update.exe", "vendor/stub.exe", "vendor/zstd.exe"}, "Exact tool member pins required", "FIXTURE_LOCK_MEMBERS_REJECTED")
     for row in lock["members"].values():
         signing._require(set(row) == {"bytes", "sha256"} and type(row["bytes"]) is int
-            and 0 < row["bytes"] <= 16777216 and signing._hex(row["sha256"]), "Tool member binding differs")
+            and 0 < row["bytes"] <= 16777216 and signing._hex(row["sha256"]), "Tool member binding differs", "FIXTURE_LOCK_MEMBER_PIN_REJECTED")
 
 
-def extract_locked_tool(package: Path, destination: Path, lock: dict) -> Path:
+def extract_locked_tool(package: Path, destination: Path, lock: dict, diagnostics: dict | None = None) -> Path:
     validate_lock(lock)
-    signing._bound_public_file({"path": str(package), **{key: lock["package"][key] for key in ("bytes", "sha256")}})
+    signing._ordinary(package)
+    signing._require(package.stat().st_size == lock["package"]["bytes"],
+                     "Tool archive length differs", "FIXTURE_ARCHIVE_LENGTH_REJECTED")
+    signing._require(signing._sha256(package) == lock["package"]["sha256"],
+                     "Tool archive hash differs", "FIXTURE_ARCHIVE_HASH_REJECTED")
     package_content_digest(package)  # shared collision/link/path/size validation
     destination.mkdir()  # new path only; failed evidence retained
     extracted = 0
     with zipfile.ZipFile(package) as archive:
+        required = set(lock["members"]) | {"vpk.nuspec", "tools/net8.0/any/vpk.deps.json"}
+        missing = sorted(required - set(archive.namelist()))
+        if diagnostics is not None:
+            diagnostics["missing_required_members"] = missing
+        signing._require(not missing, "Tool layout lacks a required member", "FIXTURE_TOOL_LAYOUT_MISSING")
+        signing._require(archive.getinfo("vpk.nuspec").file_size <= 65536,
+                         "Bounded tool NuSpec required", "FIXTURE_NUSPEC_SIZE_REJECTED")
+        try:
+            metadata = ET.fromstring(archive.read("vpk.nuspec")).find("{*}metadata")
+        except ET.ParseError:
+            raise signing.PreparationError("Tool NuSpec XML invalid", "FIXTURE_NUSPEC_XML_REJECTED") from None
+        signing._require(metadata is not None and metadata.findtext("{*}id") == "vpk"
+            and metadata.findtext("{*}version") == lock["version"],
+            "Tool NuSpec identity differs", "FIXTURE_TOOL_VERSION_REJECTED")
+        repository = metadata.find("{*}repository")
+        signing._require(repository is not None and repository.get("commit") == SOURCE_COMMIT,
+                         "Tool source commit differs", "FIXTURE_TOOL_SOURCE_REJECTED")
+        try:
+            runtime = json.loads(archive.read("tools/net8.0/any/vpk.runtimeconfig.json"))
+        except ValueError:
+            raise signing.PreparationError("Tool runtime JSON invalid", "FIXTURE_RUNTIME_JSON_REJECTED") from None
+        signing._require(isinstance(runtime, dict) and isinstance(runtime.get("runtimeOptions"), dict)
+            and runtime["runtimeOptions"].get("tfm") == "net8.0"
+            and runtime["runtimeOptions"].get("framework") == {
+                "name": "Microsoft.NETCore.App", "version": "8.0.0"},
+            "Tool runtime configuration differs", "FIXTURE_TOOL_RUNTIME_REJECTED")
+        signing._require(archive.getinfo("tools/net8.0/any/vpk.deps.json").file_size <= 1048576,
+                         "Bounded dependency manifest required", "FIXTURE_DEPENDENCIES_SIZE_REJECTED")
+        try:
+            dependencies = json.loads(archive.read("tools/net8.0/any/vpk.deps.json"))
+        except ValueError:
+            raise signing.PreparationError("Tool dependency JSON invalid", "FIXTURE_DEPENDENCIES_JSON_REJECTED") from None
+        signing._require(isinstance(dependencies, dict) and isinstance(dependencies.get("runtimeTarget"), dict)
+            and dependencies["runtimeTarget"].get("name") == ".NETCoreApp,Version=v8.0"
+            and isinstance(dependencies.get("libraries"), dict) and "vpk/1.2.0" in dependencies["libraries"],
+            "Tool dependency layout differs", "FIXTURE_TOOL_DEPENDENCIES_REJECTED")
+        observation = {"bytes": 0, "tool_version": lock["version"], "source_commit": SOURCE_COMMIT,
+                       "runtime": "Microsoft.NETCore.App 8.0.0", "dependencies_present": True}
+        if diagnostics is not None:
+            diagnostics["extraction"] = observation
         for info in archive.infolist():
             name = info.filename
             if info.is_dir() or not (name.startswith("tools/net8.0/any/") or name in lock["members"]):
@@ -115,34 +239,56 @@ def extract_locked_tool(package: Path, destination: Path, lock: dict) -> Path:
             if "/runtimes/" in name and "/runtimes/win-" not in name:
                 continue
             extracted += info.file_size
-            signing._require(info.file_size <= 16777216, "Tool extraction member cap exceeded")
-            signing._require(extracted <= LIMITS["tool_extracted_bytes"], "Tool extraction total cap exceeded")
+            observation["bytes"] = extracted
+            signing._require(info.file_size <= 16777216, "Tool extraction member cap exceeded", "FIXTURE_EXTRACTION_MEMBER_CAP")
+            signing._require(extracted <= LIMITS["tool_extracted_bytes"], "Tool extraction total cap exceeded", "FIXTURE_EXTRACTION_TOTAL_CAP")
             target = destination / name
             target.parent.mkdir(parents=True, exist_ok=True)
             with target.open("xb") as stream, archive.open(info) as source:
                 shutil.copyfileobj(source, stream, 1024 * 1024)
     for name, row in lock["members"].items():
-        signing._bound_public_file({"path": str(destination / name), **row})
+        if diagnostics is not None:
+            diagnostics["extraction"]["last_member_readback"] = name
+        member = destination / name
+        signing._ordinary(member)
+        signing._require(member.stat().st_size == row["bytes"],
+                         "Extracted tool member length differs", "FIXTURE_EXTRACTED_MEMBER_LENGTH_REJECTED")
+        signing._require(signing._sha256(member) == row["sha256"],
+                         "Extracted tool member hash differs", "FIXTURE_EXTRACTED_MEMBER_HASH_REJECTED")
     return destination / "tools/net8.0/any/vpk.dll"
 
 
-def download_tool(destination: Path, lock: dict) -> None:
+def download_tool(destination: Path, lock: dict, diagnostics: dict | None = None) -> None:
     validate_lock(lock)
     transport = cloud_release_assets.HttpTransport()  # redirects disabled; no Authorization header
     response = transport.open(TOOL_URL, {"Accept": "application/octet-stream"}, 30)
     try:
-        signing._require(response.status == 200, "Direct public tool response required")
+        observation = {"http_status": response.status, "bytes_received": 0,
+                       "exact_url": response.geturl() == TOOL_URL}
+        if diagnostics is not None:
+            diagnostics["download"] = observation
+        signing._require(response.status == 200, "Direct public tool response required", "FIXTURE_DOWNLOAD_HTTP_STATUS")
+        signing._require(observation["exact_url"], "Exact public tool origin required", "FIXTURE_DOWNLOAD_URL_REJECTED")
+        declared = response.headers.get("Content-Length")
+        valid_declared = declared is None or (len(declared) <= 20 and declared.isascii() and declared.isdigit())
+        observation["declared_bytes"] = int(declared) if declared is not None and valid_declared else None
+        signing._require(valid_declared and (declared is None or observation["declared_bytes"] == lock["package"]["bytes"]),
+            "Declared tool response length differs", "FIXTURE_DOWNLOAD_CONTENT_LENGTH_REJECTED")
         total, deadline = 0, time.monotonic() + 120
         with destination.open("xb") as stream:
             while True:
-                signing._require(time.monotonic() < deadline, "Tool acquisition deadline exceeded")
+                signing._require(time.monotonic() < deadline, "Tool acquisition deadline exceeded", "FIXTURE_DOWNLOAD_DEADLINE")
                 chunk = response.read(1024 * 1024)
                 if not chunk:
                     break
                 total += len(chunk)
-                signing._require(total <= lock["package"]["bytes"], "Tool acquisition byte cap exceeded")
+                observation["bytes_received"] = total
+                signing._require(total <= lock["package"]["bytes"], "Tool acquisition byte cap exceeded", "FIXTURE_DOWNLOAD_BYTE_CAP")
                 stream.write(chunk)
-        signing._require(total == lock["package"]["bytes"] and signing._sha256(destination) == lock["package"]["sha256"], "Downloaded tool identity differs")
+        signing._require(total == lock["package"]["bytes"], "Downloaded tool length differs", "FIXTURE_DOWNLOAD_LENGTH_REJECTED")
+        signing._require(signing._sha256(destination) == lock["package"]["sha256"],
+                         "Downloaded tool hash differs", "FIXTURE_DOWNLOAD_HASH_REJECTED")
+        observation["archive_sha256_verified"] = True
     finally:
         response.close()
 
@@ -157,12 +303,23 @@ def child_environment(environ) -> dict:
     return child
 
 
-def command(args: list[str], cwd: Path, env: dict, logs: Path, label: str) -> str:
+def command(args: list[str], cwd: Path, env: dict, logs: Path, label: str,
+            diagnostics: dict | None = None) -> str:
     log = logs / (label + ".txt")
     with log.open("xb") as stream:
-        completed = subprocess.run(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=stream,
-            stderr=subprocess.STDOUT, timeout=LIMITS["command_timeout_seconds"], check=False)
-    signing._require(log.stat().st_size <= 1048576 and completed.returncode == 0, "Bounded tool command failed")
+        try:
+            completed = subprocess.run(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=stream,
+                stderr=subprocess.STDOUT, timeout=LIMITS["command_timeout_seconds"], check=False)
+        except subprocess.TimeoutExpired:
+            if diagnostics is not None:
+                diagnostics.setdefault("commands", {})[label] = {"exit_code": None, "timed_out": True,
+                    "timeout_seconds": LIMITS["command_timeout_seconds"]}
+            raise
+    if diagnostics is not None:
+        diagnostics.setdefault("commands", {})[label] = {"exit_code": completed.returncode,
+                                                         "log_bytes": log.stat().st_size}
+    signing._require(log.stat().st_size <= 1048576, "Tool command log cap exceeded", "FIXTURE_COMMAND_LOG_CAP")
+    signing._require(completed.returncode == 0, "Tool command failed", "FIXTURE_COMMAND_EXIT_REJECTED")
     return log.read_text(encoding="utf-8", errors="replace")
 
 
@@ -209,23 +366,24 @@ def host_context(environ, implementation: dict) -> dict:
 
 
 def run_fixture(approval: dict, approval_sha256: str, lock: dict, root: Path, environ) -> dict:
-    signing._require(sys.platform == "win32" and environ.get("GITHUB_ACTIONS") == "true", "Hosted native Windows only")
+    signing._require(sys.platform == "win32" and environ.get("GITHUB_ACTIONS") == "true", "Hosted native Windows only", "FIXTURE_HOST_CONTEXT_REJECTED")
     implementation = cloud_dev.check_source(environ["FROZEN_PROBE_SHA"], environ["FROZEN_PROBE_TREE"], "1")
     verify_approval(approval, host_context(environ, implementation), root)
     signing._require(signing._same(lock, signing._json(root / LOCK_NAME, approval["files"][LOCK_NAME])),
-                     "Tool lock changed before native execution")
+                     "Tool lock changed before native execution", "FIXTURE_LOCK_DRIFT")
     validate_lock(lock)
     work = Path(environ["RUNNER_TEMP"]) / "costflow-velopack-fixture"
     signing._require(work.is_absolute() and not work.resolve().is_relative_to(root.resolve())
-        and not any(path.is_symlink() or path.is_junction() for path in (work, *work.parents)), "New external fixture output required")
+        and not any(path.is_symlink() or path.is_junction() for path in (work, *work.parents)), "New external fixture output required", "FIXTURE_OUTPUT_PATH_REJECTED")
     work.mkdir()
     public, logs = work / "public", work / "logs"
     public.mkdir()
     logs.mkdir()
-    result = {"schema": "costflow.velopack_fixture_result.v1", "succeeded": False, "stage": "tools",
+    result = {"schema": "costflow.velopack_fixture_result.v1", "succeeded": False, "stage": "tool-download",
               "implementation": approval["implementation"], "approval_sha256": approval_sha256,
               "fixture_only": True, "patch_invoked": False, "cases": {},
               "native_velopack_mechanics_verified": False, "native_fixture_execution_performed": False,
+              "native_vpk_invocation_attempted": False, "completed_pack_calls": 0, "diagnostics": {},
               **PUBLIC_FLAGS}
     result["run"] = {"id": environ["GITHUB_RUN_ID"], "attempt": int(environ["GITHUB_RUN_ATTEMPT"]),
                      "activation_sha": environ["GITHUB_SHA"], "workflow_sha": environ["GITHUB_WORKFLOW_SHA"]}
@@ -233,26 +391,41 @@ def run_fixture(approval: dict, approval_sha256: str, lock: dict, root: Path, en
                      and int(result["run"]["id"]) > 0, "Public hosted run identity required")
     try:
         package = work / "vpk.1.2.0.nupkg"
-        download_tool(package, lock)
-        vpk = extract_locked_tool(package, work / "tools", lock)
+        diagnostics = result["diagnostics"]
+        download_tool(package, lock, diagnostics)
+        result["stage"] = "tool-extraction"
+        vpk = extract_locked_tool(package, work / "tools", lock, diagnostics)
         compiler = Path(r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe")
-        dotnet = Path(shutil.which("dotnet") or "")
+        result["stage"] = "dotnet-path"
+        dotnet_name = shutil.which("dotnet")
+        diagnostics["dotnet_found_on_path"] = dotnet_name is not None
+        signing._require(dotnet_name is not None, "Preinstalled dotnet host unavailable", "FIXTURE_DOTNET_NOT_FOUND")
+        dotnet = Path(dotnet_name)
         env = child_environment(environ)
-        result["observed_host"] = {"dotnet_sha256": signing._sha256(dotnet), "compiler_sha256": signing._sha256(compiler)}
+        result["observed_host"] = {}
+        result["stage"] = "dotnet-readback"
+        result["observed_host"]["dotnet"] = host_identity(dotnet)
+        result["stage"] = "compiler-readback"
+        result["observed_host"]["compiler"] = host_identity(compiler)
+        result["stage"] = "runtime-observation"
         result["native_fixture_execution_performed"] = True
-        runtime = command([str(dotnet), "--list-runtimes"], work, env, logs, "runtimes")
-        signing._require(any(line.startswith("Microsoft.NETCore.App 8.0.") for line in runtime.splitlines()), "Preinstalled .NET 8 runtime required")
+        runtime = command([str(dotnet), "--list-runtimes"], work, env, logs, "runtimes", diagnostics)
+        diagnostics["net8_runtime_present"] = any(line.startswith("Microsoft.NETCore.App 8.0.") for line in runtime.splitlines())
+        signing._require(diagnostics["net8_runtime_present"], "Preinstalled .NET 8 runtime required", "FIXTURE_NET8_RUNTIME_MISSING")
         result["observed_host"]["runtime_output_sha256"] = hashlib.sha256(runtime.encode()).hexdigest()
         base = [str(dotnet), str(vpk), "--skip-updates", "--yes", "--legacyConsole"]
-        help_text = command([*base, "pack", "-H"], work, env, logs, "pack-help")
-        signing._require(all(token in help_text for token in ("--packId", "--skipVeloAppCheck", "--delta")), "Locked pack command contract differs")
+        result["stage"] = "vpk-command-contract"
+        result["native_vpk_invocation_attempted"] = True
+        help_text = command([*base, "pack", "-H"], work, env, logs, "pack-help", diagnostics)
+        signing._require(all(token in help_text for token in ("--packId", "--skipVeloAppCheck", "--delta")), "Locked pack command contract differs", "FIXTURE_VPK_COMMAND_CONTRACT_REJECTED")
         result["tool_lock_sha256"] = signing._sha256(root / LOCK_NAME)
         result["tool_package_sha256"] = lock["package"]["sha256"]
-        result["stage"] = "pack"
         release = work / "releases"
         release.mkdir()
         version_paths = {}
         for index, version in enumerate(VERSIONS):
+            result["fixture_version"] = version
+            result["stage"] = "fixture-compilation"
             payload = work / ("payload-" + version)
             payload.mkdir()
             internal = payload / "_internal"
@@ -260,7 +433,7 @@ def run_fixture(approval: dict, approval_sha256: str, lock: dict, root: Path, en
             args = [str(compiler), "/nologo", "/target:winexe", "/platform:x64", "/out:" + str(payload / MAIN_EXE)]
             if index == 0:
                 args.append("/define:BASELINE")
-            command([*args, str(root / "scripts/fixtures/VelopackPackagingFixture.cs")], work, env, logs, "compile-" + version)
+            command([*args, str(root / "scripts/fixtures/VelopackPackagingFixture.cs")], work, env, logs, "compile-" + version, diagnostics)
             (internal / "_baked_version.txt").write_text(version, encoding="ascii")
             blob = bytearray(b"SYNTHETIC FIXTURE ONLY\n" * 100000)[:LIMITS["fixture_blob_bytes"]]
             if index:
@@ -268,10 +441,13 @@ def run_fixture(approval: dict, approval_sha256: str, lock: dict, root: Path, en
             (internal / "blob.bin").write_bytes(blob)
             (internal / ("removed.txt" if index == 0 else "added.txt")).write_text("SYNTHETIC " + version)
             before = signing.inventory_rows(payload)
+            result["stage"] = "fixture-pack"
             command([*base, "pack", "--packId", PACKAGE_ID, "--packVersion", version, "--packDir", str(payload),
-                "--mainExe", MAIN_EXE, "--outputDir", str(release), "--packTitle", "SYNTHETIC PACKAGING FIXTURE ONLY",
+                "--mainExe", MAIN_EXE, "--outputDir", str(release), "--packTitle", Path(MAIN_EXE).stem,
                 "--packAuthors", "TEST ONLY", "--delta", "BestSpeed", "--skipVeloAppCheck", "--noDefaultExclude"],
-                work, env, logs, "pack-" + version)
+                work, env, logs, "pack-" + version, diagnostics)
+            result["completed_pack_calls"] += 1
+            result["stage"] = "fixture-payload-readback"
             signing._require(signing.inventory_rows(payload) == before, "Pack mutated fixture inputs")
             full = release / f"{PACKAGE_ID}-{version}-full.nupkg"
             portable = release / f"{PACKAGE_ID}-win-Portable.zip"
@@ -303,23 +479,27 @@ def run_fixture(approval: dict, approval_sha256: str, lock: dict, root: Path, en
         result["patch_invoked"] = True
         result["patch_exit_code"] = None
         command([str(work / "tools/vendor/update.exe"), "patch", "--old", str(baseline),
-                 "--delta", str(delta), "--output", str(reconstructed)], work, env, logs, "patch")
+                 "--delta", str(delta), "--output", str(reconstructed)], work, env, logs, "patch", diagnostics)
         result["patch_exit_code"] = 0
         content = package_content_digest(reconstructed)
         signing._require(content == package_content_digest(full), "Native reconstructed payload differs")
         result["delta"] = {"baseline_sha256": signing._sha256(baseline), "delta_sha256": signing._sha256(delta),
                            "target_sha256": signing._sha256(full), "reconstructed_sha256": signing._sha256(reconstructed),
                            "all_member_content": content, "all_members_match": True}
+        result["stage"] = "final-payload-readback"
         for version in VERSIONS:
             reread = validate_fixture_assets(work / ("payload-" + version),
                 release / f"{PACKAGE_ID}-{version}-full.nupkg", version_paths[(version, "portable")],
                 version_paths[(version, "setup")], version, lock["members"]["vendor/update.exe"]["sha256"])
             signing._require(reread == result["cases"][version], "Fixture inputs or outputs changed during final readback")
+        result["stage"] = "final-source-readback"
         final_source = cloud_dev.check_source(environ["FROZEN_PROBE_SHA"], environ["FROZEN_PROBE_TREE"], "1")
         verify_approval(approval, host_context(environ, final_source), root)
+        result["stage"] = "final-tool-readback"
         for name, row in lock["members"].items():
             signing._bound_public_file({"path": str(work / "tools" / name), **row})
         signing._require(signing._sha256(package) == lock["package"]["sha256"], "Tool archive changed during native fixture")
+        result["stage"] = "final-delta-readback"
         signing._require(signing._sha256(reconstructed) == result["delta"]["reconstructed_sha256"]
             and package_content_digest(reconstructed) == content
             and signing._sha256(delta) == result["delta"]["delta_sha256"]
@@ -329,8 +509,9 @@ def run_fixture(approval: dict, approval_sha256: str, lock: dict, root: Path, en
                             and not path.is_relative_to(work / "tools") and path != package) <= LIMITS["generated_bytes"],
                          "Generated fixture byte cap exceeded")
         result.update(succeeded=True, stage="complete", native_velopack_mechanics_verified=True)
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.TimeoutExpired, zipfile.BadZipFile):
-        result["failure_code"] = "FIXTURE_STAGE_FAILED"
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.TimeoutExpired, zipfile.BadZipFile) as error:
+        result["failure_code"] = failure_code(error)
+        result["failure_numbers"] = failure_numbers(error)
     finally:
         raw = json.dumps(result, sort_keys=True, indent=2).encode()
         signing._require(len(raw) <= LIMITS["artifact_bytes"], "Public fixture receipt byte cap exceeded")
@@ -345,20 +526,27 @@ def main(argv=None) -> int:
     parser.add_argument("--approval-sha256", required=True)
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
+    stage = "approval-readback"
     try:
         approval = signing._json(args.approval, args.approval_sha256)
+        stage = "source-readback"
         implementation = cloud_dev.check_source(os.environ["FROZEN_PROBE_SHA"], os.environ["FROZEN_PROBE_TREE"], "1")
+        stage = "approval-context"
         verify_approval(approval, host_context(os.environ, implementation), ROOT)
+        stage = "tool-lock-readback"
         lock = signing._json(ROOT / LOCK_NAME, approval["files"][LOCK_NAME])
         validate_lock(lock)
         if not args.apply:
             print(json.dumps({"approval_consistent": True, "native_execution_performed": False, **PUBLIC_FLAGS}))
             return 0
+        stage = "fixture-start"
         result = run_fixture(approval, args.approval_sha256, lock, ROOT, os.environ)
-        print(json.dumps({"stage": result["stage"], "succeeded": result["succeeded"], **PUBLIC_FLAGS}))
+        print(json.dumps({"stage": result["stage"], "succeeded": result["succeeded"],
+                         "failure_code": result.get("failure_code"), **PUBLIC_FLAGS}))
         return 0 if result["succeeded"] else 2
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
-        print(json.dumps({"failure_code": "FIXTURE_PREFLIGHT_FAILED", **PUBLIC_FLAGS}))
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        print(json.dumps({"stage": stage, "failure_code": failure_code(error),
+                         "failure_numbers": failure_numbers(error), **PUBLIC_FLAGS}))
         return 2
 
 

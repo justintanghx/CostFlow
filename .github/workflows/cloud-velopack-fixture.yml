@@ -1,7 +1,7 @@
 name: Synthetic unsigned Velopack mechanics (disabled)
 'on':
   push:
-    branches: [cloud/velopack-fixture-activation-v1]
+    branches: [cloud/velopack-fixture-activation-v2]
 permissions:
   contents: read
 concurrency:
@@ -17,7 +17,7 @@ jobs:
       github.event.deleted == false && github.event.forced == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
       github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
-      github.run_attempt == 1 && github.ref == 'refs/heads/cloud/velopack-fixture-activation-v1' &&
+      github.run_attempt == 1 && github.ref == 'refs/heads/cloud/velopack-fixture-activation-v2' &&
       github.workflow_sha == github.sha && github.event.after == github.sha
     runs-on: windows-2025
     timeout-minutes: 10
