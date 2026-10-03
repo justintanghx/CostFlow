@@ -589,7 +589,8 @@ Timestamp and warning handling follows [Microsoft SignTool](https://learn.micros
 [`7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6`](https://github.com/justintanghx/CostFlow/commit/7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6)，
 tree `e3fc32aa1ece34ca4185b97cb04084d169027d56`。该提交的实际工作流和审批
 文件与表内字节一致；HEAD 提交无 CI-skip 指令，实际 workflow 文件相对父提交
-有变化，满足新分支路径筛选。旧候选 `9af8c1a0` 已被本候选取代。
+有变化。这两项静态事实不足以证明 GitHub 实际新分支 push 的提交列表和文件
+差异满足触发条件。旧候选 `9af8c1a0` 已被本候选取代。
 
 **唯一行动时审批范围：**准许现有授权云端连接以 `justintanghx` 身份将下述
 完整候选提交一次 push 到全新 `refs/heads/cloud/signing-native-ownership-activation`，
@@ -635,8 +636,25 @@ TrustedPublisher、私钥文件、产品签名、安装、CA 信任、SmartScree
 离线验证 **524 passed，4 Windows-only skipped，1 已知基线断言 deselected**，
 JUnit `/tmp/costflow-signing-native-push-final.xml`；包含 114 项新分支授权、
 既有所有权/清理检查。Ruff、Python、PowerShell AST/C# 编译与文档一致性通过。
-原生 C#、七个锁文件和保存的 e7a82530 未改变。仅准备普通分支；尚未 push
-允许执行的激活 ref，未执行 CI、原生密码学、密钥/证书操作或 main 变更。
+原生 C#、七个锁文件和保存的 e7a82530 未改变。以上为准备阶段离线证据，
+不证明原生资格；普通准备分支的实际运行配置仍禁用，行动结果见下。
+
+**2026-10-03 行动回读：**owner 于 `04:59:09Z` 批准上述唯一方案后，云端于
+`05:02:32Z` 执行且仅执行一次普通、非 force push；远端返回 `[new branch]`，
+`cloud/signing-native-ownership-activation` 固定指向 `7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6`。
+行动前核对 ref 不存在、SHA/tree/三项文件哈希一致；$0 判断使用父任务核验的
+`04:14:02Z` UI 记录和当前仓库此后两项已结束任务，连本次上限保守预留
+70 个额度分钟，余量 1659.3。此 worker 未重新认证账单 UI；没有改预算或设置。
+截至 `05:07:28Z`，GitHub 通用 Actions API 按完整 SHA 查询仍为
+`total_count=0`；先前按精确分支的独立查询也为零，该 SHA 的 check-runs
+也无记录。未取得 run/job ID 或
+原生 receipt，创建/冲突保护/清理全部仍未验证，不能记为原生测试通过。
+触发缺失原因未被证明。[任一 push 提交中的 skip 标记可抑制运行](https://github.blog/changelog/2021-02-08-github-actions-skip-pull-request-and-push-workflows-with-skip-ci/)，
+且 [新分支路径差异取决于实际最深推送祖先](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#git-diff-comparisons)；
+旧祖先含 skip 标记、既有提交到新 ref 的实际事件差异是否为空，均是未被证实
+的可能原因，不能当作确定诊断。本次批准不允许补 push、dispatch、retry、更新或
+删除/重建 ref。保持激活提交及 ref 原样，后续修复执行需要新的精确方案与批准。
+本地行动回读：`/tmp/costflow-native-activation-20261003/activation.json`。
 
 The next bounded proposal starts from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
 tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
