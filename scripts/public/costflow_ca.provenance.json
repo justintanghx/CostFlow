@@ -1,0 +1,17 @@
+{
+  "schema": "costflow.public_root_source.v1",
+  "source_commit": "c15178e87eef5175e49b409fd0ed572c495d3471",
+  "source_path": "tests/fixtures/cloud_windows_historical_246/inputs.zip",
+  "source_blob": "87063e7dd5a2619b2955a1917a79c3d9be43fdce",
+  "source_bytes": 38568,
+  "source_sha256": "6ac9ec911ad0d7d8d832cb2217e3902b0f5603fa623640eb1191f2243dcd3262",
+  "member": "public-proof.json",
+  "member_sha256": "2104a5719387af3935d61529c7b1e8c0021ed25717d769daa7cf5e40edd144e0",
+  "public_root": {
+    "path": "scripts/public/costflow_ca.cer",
+    "bytes": 1382,
+    "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+  },
+  "private_values_read": false,
+  "trust_imported": false
+}

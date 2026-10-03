@@ -118,7 +118,7 @@ def verify_run_once(context: dict) -> None:
 
 
 def make_transport(destination: Path, payload: Path, source: Path,
-                   metadata: dict[str, bytes], rows: list[dict]) -> dict:
+                   metadata: dict[str, bytes], rows: list[dict], *, kind: str = "unsigned") -> dict:
     """Write one measured ZIP and reopen every byte before upload eligibility."""
     if source.stat().st_size > LIMITS["source_archive_bytes"]:
         raise ProductError("UNSIGNED_PRODUCT_SOURCE_ARCHIVE_CAP_EXCEEDED")
@@ -128,9 +128,14 @@ def make_transport(destination: Path, payload: Path, source: Path,
         raise ProductError("UNSIGNED_PRODUCT_PAYLOAD_CHANGED_BEFORE_TRANSPORT")
     expected = {"payload/" + row["path"]: row for row in rows}
     expected["source.zip"] = {"bytes": source.stat().st_size, "sha256": signing._sha256(source)}
+    allowed = {"experiment.json", "policy.json", "evidence/identity.json",
+               "evidence/unsigned-build.json", "evidence/self-test.txt"}
+    if kind == "signed":
+        allowed = {"policy.json", "unsigned.json", "readback.json", "result.json", "trust.json", "approval.json"}
+    elif kind != "unsigned":
+        raise ProductError("UNSIGNED_PRODUCT_TRANSPORT_KIND_REJECTED")
     for name, raw in metadata.items():
-        if name not in {"experiment.json", "policy.json", "evidence/identity.json",
-                        "evidence/unsigned-build.json", "evidence/self-test.txt"}:
+        if name not in allowed:
             raise ProductError("UNSIGNED_PRODUCT_TRANSPORT_METADATA_ALLOWLIST_DIFFERS")
         if len(raw) > signing.MAX_JSON:
             raise ProductError("UNSIGNED_PRODUCT_TRANSPORT_METADATA_CAP_EXCEEDED")
@@ -146,6 +151,8 @@ def make_transport(destination: Path, payload: Path, source: Path,
             archive.writestr(name, raw)
     if destination.stat().st_size > LIMITS["transport_bytes"]:
         raise ProductError("UNSIGNED_PRODUCT_UNSIGNED_TRANSPORT_CAP_EXCEEDED__UPLOAD_REFUSED")
+    transport_bytes = destination.stat().st_size
+    transport_sha256 = signing._sha256(destination)
     package_content_digest(destination)
     with zipfile.ZipFile(destination) as archive:
         if {info.filename for info in archive.infolist()} != set(expected):
@@ -158,7 +165,9 @@ def make_transport(destination: Path, payload: Path, source: Path,
                 raise ProductError("UNSIGNED_PRODUCT_TRANSPORT_MEMBER_DIFFERS")
     if signing.inventory_rows(payload) != rows or signing._sha256(source) != expected["source.zip"]["sha256"]:
         raise ProductError("UNSIGNED_PRODUCT_SOURCE_OR_PAYLOAD_CHANGED_DURING_TRANSPORT")
-    return {"bytes": destination.stat().st_size, "sha256": signing._sha256(destination),
+    if destination.stat().st_size != transport_bytes or signing._sha256(destination) != transport_sha256:
+        raise ProductError("UNSIGNED_PRODUCT_TRANSPORT_CHANGED_DURING_READBACK")
+    return {"bytes": transport_bytes, "sha256": transport_sha256,
             "files": len(expected), "all_members_reopened": True}
 
 
@@ -250,6 +259,7 @@ def package_product(value: dict, build: Path, output: Path) -> dict:
     if signing.inventory_rows(release) != packages or signing._sha256(archive) != lock["package"]["sha256"]:
         raise ProductError("UNSIGNED_PRODUCT_TOOL_OR_PACKAGES_CHANGED_DURING_FINAL_READBACK")
     verify_packet(value, os.environ)
+    signing._bound_public_file({"path": str(public / "unsigned-product.zip"), **result["transport"]})
     return result
 
 

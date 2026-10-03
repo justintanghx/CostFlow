@@ -440,14 +440,20 @@ def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
              and _hex(custody["pfx_sha256"]) and type(custody["pfx_bytes"]) is int
              and 0 < custody["pfx_bytes"] <= 36864, "Separate bounded custody approval required")
     signing = approval["signing"]
+    try:
+        from scripts.cloud_signing_trust import check_trust_policy
+    except ModuleNotFoundError:
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from scripts.cloud_signing_trust import check_trust_policy
     _require(set(signing) == {"approved", "native_rehearsal_sha256", "zero_spend_sha256",
                               "signtool_path", "signtool_sha256", "trust"}
              and signing["approved"] is True and all(_hex(signing[key]) for key in (
                  "native_rehearsal_sha256", "zero_spend_sha256", "signtool_sha256"))
              and signing["signtool_path"] == (
-                 "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe")
-             and signing["trust"] == "existing-native-trusted-chain-no-import",
+                 "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe"),
              "Native rehearsal, tool, trust and zero-spend approval required")
+    check_trust_policy(signing["trust"])
     qualification = approval["qualification"]
     _require(set(qualification) == {"candidate_kind", "source", "evidence", "post_sign_gates"}
              and qualification["candidate_kind"] == "current_source"
@@ -796,9 +802,13 @@ def verify_inno_payload_bound(extracted: Path, setup: Path, ca: Path,
     expected = [{"path": "tmp/" + name, "bytes": path.stat().st_size, "sha256": _sha256(path)}
                 for name, path in (("CostFlow-Setup.exe", setup), ("costflow_ca.cer", ca),
                                    ("InstallCert.ps1", install_script))]
+    inputs = [{"path": str(path.absolute()), "bytes": row["bytes"], "sha256": row["sha256"]}
+              for path, row in zip((setup, ca, install_script), expected, strict=True)]
     _require(inventory_rows(extracted) == sorted(expected, key=lambda row: row["path"]),
              "FullSetup embedded payload differs", "INNO_EMBEDDED_PAYLOAD_DIFFER")
     bundle = verify_velopack_setup_bound(extracted / "tmp/CostFlow-Setup.exe", full_package)
+    for descriptor in inputs:
+        _bound_public_file(descriptor)
     _require(inventory_rows(extracted) == sorted(expected, key=lambda row: row["path"]),
              "FullSetup payload changed during readback", "INNO_PAYLOAD_CHANGED")
     return {"embedded_files_match": True, "file_count": 3, "velopack_setup": bundle,

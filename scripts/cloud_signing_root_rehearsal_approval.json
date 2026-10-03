@@ -1,0 +1,19 @@
+{
+  "schema": "costflow.current_user_root_rehearsal_approval.v1",
+  "enabled": false,
+  "repository": "justintanghx/CostFlow",
+  "implementation": {"commit": "", "tree": ""},
+  "trust": {
+    "mode": "disposable-current-user-root-v1",
+    "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+    "repository": "justintanghx/CostFlow",
+    "runner": "windows-2025",
+    "location": "CurrentUser",
+    "store": "Root",
+    "max_jobs": 1,
+    "max_attempts": 1,
+    "remove_only_new_exact_context": true,
+    "strict_online_revocation": true
+  },
+  "zero_spend": {"approved": false, "evidence_sha256": ""}
+}

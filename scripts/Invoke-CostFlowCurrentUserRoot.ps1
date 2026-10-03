@@ -1,0 +1,128 @@
+<# One hosted Windows job/attempt. Public CurrentUser Root only, exact-context
+   cleanup. Sign delegates to the existing prepared signer; it does not build,
+   package, execute candidates or relax chain/revocation. Rehearse never uses keys.
+   This script is preparation; enabled hash-bound approval and native rehearsal
+   are required before the owner-controlled signing workflow can run it. #>
+[CmdletBinding()]
+param(
+    [ValidateSet('Rehearse','Sign')][string]$Mode,
+    [string]$Approval, [string]$ApprovalSha256, [string]$PublicRoot,
+    [string]$ResultPath, [string]$Version, [string]$PolicySha256,
+    [string]$InputRoot, [string]$OutputRoot
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$rootHash = '5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9'
+$owner = $null; $native = $null; $root = $null; $output = $null; $passed = $false; $coreExit = -1
+$encoded = $env:COSTFLOW_SIGNING_LEAF_PFX_B64
+$password = $env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD
+$env:COSTFLOW_SIGNING_LEAF_PFX_B64 = $null
+$env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD = $null
+$apiToken = $env:GITHUB_TOKEN; $env:GITHUB_TOKEN = $null
+function Hash-PublicFile([string]$Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+try {
+    if ($ApprovalSha256 -cnotmatch '^[0-9a-f]{64}$' -or (Hash-PublicFile $Approval) -cne $ApprovalSha256) { throw 'Approval hash differs' }
+    $approved = Get-Content -LiteralPath $Approval -Raw | ConvertFrom-Json
+    $signing = $Mode -eq 'Sign'
+    $repository = $(if ($signing) {'justintanghx/CostFlow-Signing'} else {'justintanghx/CostFlow'})
+    $ref = $(if ($signing) {'refs/heads/cloud/signing-owner-activation'} else {'refs/heads/cloud/signing-root-rehearsal-activation-v1'})
+    $eventName = $(if ($signing) {'workflow_dispatch'} else {'push'})
+    $job = $(if ($signing) {'sign'} else {'root_rehearsal'})
+    if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne $repository -or
+        $env:GITHUB_EVENT_NAME -cne $eventName -or $env:GITHUB_ACTOR -cne 'justintanghx' -or
+        $env:GITHUB_TRIGGERING_ACTOR -cne 'justintanghx' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or
+        $env:GITHUB_REF -cne $ref -or $env:GITHUB_JOB -cne $job -or $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+        $env:GITHUB_WORKFLOW_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:GITHUB_WORKFLOW_SHA -cne $env:APPROVED_WORKFLOW_SHA) { throw 'Hosted owner-only single attempt required' }
+    if ($approved.enabled -ne $true -or $approved.repository -cne $repository) { throw 'Enabled exact repository approval required' }
+    if ($signing) {
+        if ($approved.schema -cne 'costflow.prepared_signing_approval.v3' -or $approved.signing.approved -ne $true) { throw 'Signing approval required' }
+        $scope = $approved.signing.trust
+        if ($scope.native_rehearsal_sha256 -cnotmatch '^[0-9a-f]{64}$' -or -not $encoded -or -not $password) { throw 'Rehearsal and bounded leaf handoff required' }
+    } else {
+        if ($encoded -or $password -or $approved.schema -cne 'costflow.current_user_root_rehearsal_approval.v1' -or
+            $approved.zero_spend.approved -ne $true -or $approved.zero_spend.evidence_sha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Public-only rehearsal allocation required' }
+        $scope = $approved.trust
+        $event = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
+        if ($event.created -ne $true -or $event.deleted -ne $false -or $event.forced -ne $false -or
+            $event.before -cne ('0'*40) -or $event.after -cne $env:GITHUB_WORKFLOW_SHA -or $event.ref -cne $ref) { throw 'Fresh non-forced rehearsal activation only' }
+    }
+    if ($scope.mode -cne 'disposable-current-user-root-v1' -or $scope.root_sha256 -cne $rootHash -or $scope.repository -cne $repository -or
+        $scope.runner -cne 'windows-2025' -or $scope.location -cne 'CurrentUser' -or $scope.store -cne 'Root' -or
+        $scope.max_jobs -ne 1 -or $scope.max_attempts -ne 1 -or $scope.remove_only_new_exact_context -ne $true -or
+        $scope.strict_online_revocation -ne $true) { throw 'Exact approved public trust scope required' }
+    $commit = (& git -C (Split-Path -Parent $PSScriptRoot) rev-parse HEAD).Trim()
+    $tree = (& git -C (Split-Path -Parent $PSScriptRoot) rev-parse 'HEAD^{tree}').Trim()
+    if ($LASTEXITCODE -ne 0 -or $commit -cne $approved.implementation.commit -or $tree -cne $approved.implementation.tree -or
+        @(& git -C (Split-Path -Parent $PSScriptRoot) status --porcelain).Count -ne 0) { throw 'Immutable clean trust implementation required' }
+    if (-not $apiToken) { throw 'Ephemeral read-only run-history token required' }
+    $headers = @{Authorization=('Bearer ' + $apiToken); Accept='application/vnd.github+json'; 'X-GitHub-Api-Version'='2022-11-28'}
+    $branch = [Uri]::EscapeDataString($ref.Substring(11))
+    $history = Invoke-RestMethod -Uri "https://api.github.com/repos/$repository/actions/runs?branch=$branch&per_page=2" -Headers $headers -TimeoutSec 30 -MaximumRedirection 0
+    $runs = @($history.workflow_runs)
+    if ($history.total_count -ne 1 -or $runs.Count -ne 1 -or [string]$runs[0].id -cne $env:GITHUB_RUN_ID -or
+        $runs[0].run_attempt -ne 1 -or $runs[0].event -cne $eventName -or
+        $runs[0].head_branch -cne $ref.Substring(11) -or
+        $runs[0].path -cne $(if($signing){'.github/workflows/cloud-signing-prepared.yml'}else{'.github/workflows/cloud-signing-root-rehearsal.yml'}) -or
+        $runs[0].head_sha -cne $env:GITHUB_WORKFLOW_SHA -or $runs[0].actor.login -cne 'justintanghx' -or
+        $runs[0].triggering_actor.login -cne 'justintanghx') { throw 'One run only; recreation and retries forbidden' }
+    $apiToken = $null; $headers = $null
+    $inputItem = Get-Item -LiteralPath $PublicRoot
+    if ($inputItem.PSIsContainer -or ($inputItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $inputItem.Length -le 0 -or $inputItem.Length -gt 16384 -or (Hash-PublicFile $PublicRoot) -cne $rootHash) { throw 'Exact bounded public root DER required' }
+    $rootBytes = [IO.File]::ReadAllBytes($PublicRoot)
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try { $actualHash = [BitConverter]::ToString($hasher.ComputeHash($rootBytes)).Replace('-', '').ToLowerInvariant() } finally { $hasher.Dispose() }
+    if ($actualHash -cne $rootHash) { throw 'Public root changed' }
+    $root = [Security.Cryptography.X509Certificates.X509Certificate2]::new($rootBytes)
+    $constraints = @($root.Extensions | Where-Object {$_.Oid.Value -eq '2.5.29.19'})
+    if ($root.HasPrivateKey -or $constraints.Count -ne 1 -or -not $constraints[0].CertificateAuthority -or
+        [Convert]::ToBase64String($root.SubjectName.RawData) -cne [Convert]::ToBase64String($root.IssuerName.RawData) -or
+        $root.NotBefore.ToUniversalTime() -gt [DateTime]::UtcNow -or $root.NotAfter.ToUniversalTime() -le [DateTime]::UtcNow) { throw 'Valid public root only' }
+    $expectedParent = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\','/')
+    $actualParent = [IO.Path]::GetFullPath((Split-Path -Parent $ResultPath)).TrimEnd('\','/')
+    $expectedName = $(if ($signing) {'costflow-root-result.json'} else {'costflow-root-rehearsal.json'})
+    if ($actualParent -cne $expectedParent -or [IO.Path]::GetFileName($ResultPath) -cne $expectedName) { throw 'Exact public result child required' }
+    $output = [IO.File]::Open($ResultPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    Add-Type -LiteralPath (Join-Path $PSScriptRoot 'CostFlowCurrentUserRoot.cs')
+    $native = [CostFlow.SigningTrust.WindowsCurrentUserRoot]::new()
+    $owner = [CostFlow.SigningTrust.OwnedRoot]::new($native,[CostFlow.SigningTrust.RootRow]::FromDer($rootBytes),$rootBytes)
+    $owner.Acquire()
+    if ($signing) {
+        # The existing signer immediately captures and clears both variables
+        # before its first subprocess. No child receives the source-read token.
+        $env:COSTFLOW_SIGNING_LEAF_PFX_B64 = $encoded
+        $env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD = $password
+        $encoded = $null; $password = $null
+        & (Join-Path $PSScriptRoot 'release.ps1') -Version $Version -ReleasePhase SignPrepared `
+            -SigningApproval $Approval -SigningApprovalSha256 $ApprovalSha256 -SigningPolicySha256 $PolicySha256 `
+            -SigningInput $InputRoot -SigningOutput $OutputRoot -SigningConfirmation 'SIGN ONLY THE APPROVED CURRENT COSTFLOW ARTIFACT'
+        $coreExit = $LASTEXITCODE
+        if ($coreExit -ne 0) { throw 'Prepared signer failed' }
+    } else { $coreExit = 0 }
+    $passed = $true
+} catch { $passed = $false }
+finally {
+    $env:COSTFLOW_SIGNING_LEAF_PFX_B64 = $null; $env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD = $null
+    $encoded = $null; $password = $null; $apiToken = $null; $headers = $null
+    if ($null -ne $owner) { $owner.Cleanup() }
+    elseif ($null -ne $native) { [void]$native.Close() }
+    if ($null -ne $root) { $root.Dispose() }
+    if ($null -ne $output) {
+        $confirmed = $null -ne $owner -and $owner.CleanupConfirmed
+        $receipt = @{schema='costflow.current_user_root_result.v1'; passed=($passed -and $confirmed);
+            approval_sha256=$ApprovalSha256; root_sha256=$rootHash; scope='CurrentUser/Root'; mode=$Mode;
+            preexisting=($null -ne $owner -and $owner.Preexisting); created=($null -ne $owner -and $owner.Created);
+            mutation_known=($null -ne $owner -and $owner.MutationKnown); introduced_absent=($null -ne $owner -and $owner.IntroducedAbsent);
+            baseline_preserved=($null -ne $owner -and $owner.BaselinePreserved); store_closed=($null -ne $owner -and $owner.Closed);
+            cleanup_confirmed=$confirmed; native_codes=@{add=$(if($owner){$owner.AddSucceeded}else{$null});
+                add_error=$(if($owner){$owner.AddError}else{$null}); delete=($null -ne $owner -and $owner.DeleteSucceeded);
+                delete_error=$(if($owner){$owner.DeleteError}else{$null})}; core_exit_code=$coreExit;
+            abrupt_termination_proved=$false; release_qualified=$false; promotion_allowed=$false}
+        try { $raw = [Text.Encoding]::UTF8.GetBytes(($receipt | ConvertTo-Json -Depth 8 -Compress)); $output.Write($raw,0,$raw.Length) }
+        finally { $output.Dispose() }
+    }
+}
+if (-not $passed -or $null -eq $owner -or -not $owner.CleanupConfirmed) {
+    Write-Host 'Temporary CurrentUser Root or cleanup failed; output blocked'; exit 2
+}
+Write-Host 'Temporary public root readback and cleanup complete; release remains unqualified'; exit 0

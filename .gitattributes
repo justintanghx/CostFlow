@@ -32,3 +32,10 @@
 /velopack_poc/InstallCert.ps1 text eol=lf
 /.python-version text eol=lf
 /requirements/cloud-locks.json text eol=lf
+
+# Public trust adapter pins preserve exact Windows checkout bytes.
+/scripts/CostFlowCurrentUserRoot.cs text eol=lf
+/scripts/Invoke-CostFlowCurrentUserRoot.ps1 text eol=lf
+/scripts/cloud_signing_trust.py text eol=lf
+/scripts/cloud_signed_transport.py text eol=lf
+/scripts/public/*.cer -text

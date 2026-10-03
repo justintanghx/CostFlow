@@ -400,7 +400,8 @@ def test_workflow_is_disabled_manual_owner_only_with_pinned_code_and_step_secret
     secret_steps = [step for step in steps if "secrets." in json.dumps(step)]
     key_steps = [step for step in secret_steps if "COSTFLOW_SIGNING_LEAF_PFX" in json.dumps(step)]
     assert len(key_steps) == 1 and key_steps[0]["id"] == "prepared"
-    assert set(key_steps[0]["env"]) == {"COSTFLOW_SIGNING_LEAF_PFX_B64", "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD"}
+    assert set(key_steps[0]["env"]) == {"COSTFLOW_SIGNING_LEAF_PFX_B64", "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD", "GITHUB_TOKEN"}
+    assert key_steps[0]["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
     assert len(secret_steps) == 4
     assert all("COSTFLOW_BUILD_READ_TOKEN" in json.dumps(step) for step in secret_steps if step not in key_steps)
     assert "github.repository == 'justintanghx/CostFlow-Signing'" in job["if"]
@@ -411,10 +412,9 @@ def test_workflow_is_disabled_manual_owner_only_with_pinned_code_and_step_secret
     uploads = [step for step in steps if step.get("uses", "").startswith("actions/upload-artifact@")]
     assert len(uploads) == 1 and uploads[0]["if"] == "success() && steps.prepared.outcome == 'success'"
     assert uploads[0]["with"]["retention-days"] == "1"
-    assert uploads[0]["with"]["path"].splitlines() == [
-        "${{ runner.temp }}/costflow-prepared-signing/payload",
-        "${{ runner.temp }}/costflow-prepared-signing/readback.json",
-        "${{ runner.temp }}/costflow-prepared-signing/result.json"]
+    assert uploads[0]["with"]["path"] == "${{ runner.temp }}/costflow-signed-handoff.zip"
+    assert "cloud_signed_transport.py" in steps[index + 1]["run"]
+    assert "251658240" in steps[index + 1]["run"]
 
 
 def test_signprepared_exits_before_legacy_build_or_upload():

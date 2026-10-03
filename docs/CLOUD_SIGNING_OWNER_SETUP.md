@@ -1,5 +1,53 @@
 # Owner proposal: CostFlow signing custody at zero added spend
 
+## Current boundary — October 3 owner storage complete
+
+The owner reported successful `StoreDisabled` at 17:24:17 UTC, message
+`Sentinel_525d6c0595f081918dde924e89e0cb36`. The [public receipt](signing-owner-approval/owner-storage-20261003.json)
+pins the new encrypted PFX to SHA-256 `1aba17552ac6b47c8e141e95ca2f07f2038ef426804b1bd2df70aaa6b0aa9f69`,
+4,540 bytes; both PFX secret names exist and the five-file disabled bootstrap
+is unchanged. The source-read secret name was checked before storage; its
+actual permission scope, usable access and expiration have not been read.
+No signing job ran and no private value was returned to the team. Owner
+approval already covers persistent custody for this batch, the source-only
+seven-day read token, trusted normal clients and temporary CurrentUser Root
+on one disposable runner. These decisions need no repeated permission request.
+
+The leaf has no CDP or AIA. The prepared signer retains strict online
+revocation, so adding its internal root does not qualify the real signing
+chain. The existing short subject/issuer policy strings also require exact
+comparison with the real public leaf before consumer activation; the known
+public root subject includes O=CostFlow and C=CN. No revocation exception,
+replacement certificate, LocalMachine trust or public SmartScreen claim is
+approved by this preparation. The public CA is recovered from an immutable
+existing public fixture, with [source evidence](../scripts/public/costflow_ca.provenance.json);
+it is neither an owner key export nor a trust installation.
+
+The new root adapter preserves preexisting roots, owns only a successful
+new exact native certificate context, removes that context once, and compares
+the complete Root baseline after cleanup. Unknown mutation blocks upload.
+The real core signer still owns the private-key import and cleanup. Signed
+output uses the existing bounded ZIP/member/source readback after both
+key and root cleanup. The source root rehearsal and signing workflows stay
+literal-disabled; Linux tests do not qualify native trust or real keys.
+
+The execution entry remains owner-local `gh` using the already controlled
+GitHub CLI credential. The team must supply one public, hash-bound upload
+and dispatch bundle for parent review, preserving Codex/Supabase exclusion.
+It will register reviewed static signer code, pin a separate owner activation
+ref and dispatch exactly that approved candidate; no new long-lived Actions
+write token is proposed. Source-read credentials cannot perform this upload.
+Build/product execution belongs in jobs without PFX secrets, with immutable
+intake and output readback between stages. Source artifacts cannot replace
+the trusted signing implementation. This upload/dispatch has not occurred.
+
+After the accepted batch, the owner must remove all three Actions secrets and
+revoke the source token. The actual expiration date must be read from the
+owner account; the local October 4 creation date is not an expiry proof.
+The historical proposal text below describes earlier states and is superseded
+by this current boundary. Release, deployment, real-key use and installed
+product acceptance remain unqualified.
+
 The owner-browser bootstrap completed **2026-10-03 12:43 UTC**, as reported by
 the parent: private owner-only `justintanghx/CostFlow-Signing`, commit
 `6896550fc696b6c18fe79f9dafa8c51c4a973396`. All five public bootstrap files were

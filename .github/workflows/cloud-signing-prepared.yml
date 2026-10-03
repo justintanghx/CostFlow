@@ -61,7 +61,9 @@ jobs:
           ref: ${{ github.workflow_sha }}
           path: authorization
           persist-credentials: false
-          sparse-checkout: scripts/cloud_signing_approval.json
+          sparse-checkout: |
+            scripts/cloud_signing_approval.json
+            scripts/public/costflow_ca.cer
           sparse-checkout-cone-mode: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -113,20 +115,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/release_signing_preflight.py approval @base --artifact-root "$env:RUNNER_TEMP/costflow-prepared-input" --approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_approval.json" --approval-sha256 "$env:FROZEN_APPROVAL_SHA256" --context "$contextPath" --run "$env:RUNNER_TEMP/costflow-signing-api/run.json" --artifact "$env:RUNNER_TEMP/costflow-signing-api/artifact.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Sign prepared bytes and verify owned key cleanup
+      - name: Sign prepared bytes within owned CurrentUser Root scope and verify cleanup
         id: prepared
         env:
           # Proposed names only; this preparation creates no values. Owner custody
           # approval and secure entry are required before any activation.
           COSTFLOW_SIGNING_LEAF_PFX_B64: ${{ secrets.COSTFLOW_SIGNING_LEAF_PFX_B64 }}
           COSTFLOW_SIGNING_LEAF_PFX_PASSWORD: ${{ secrets.COSTFLOW_SIGNING_LEAF_PFX_PASSWORD }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           $version = (Get-Content -LiteralPath scripts/cloud_signing_policy.json -Raw | ConvertFrom-Json).source.release_version
-          ./scripts/release.ps1 -Version $version -ReleasePhase SignPrepared `
-            -SigningApproval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_approval.json" `
-            -SigningApprovalSha256 $env:FROZEN_APPROVAL_SHA256 -SigningPolicySha256 $env:FROZEN_POLICY_SHA256 `
-            -SigningInput "$env:RUNNER_TEMP/costflow-prepared-input" -SigningOutput "$env:RUNNER_TEMP/costflow-prepared-signing" `
-            -SigningConfirmation 'SIGN ONLY THE APPROVED CURRENT COSTFLOW ARTIFACT'
+          # Adapter delegates only to the existing release.ps1 -ReleasePhase SignPrepared.
+          ./scripts/Invoke-CostFlowCurrentUserRoot.ps1 -Mode Sign -Version $version `
+            -Approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_approval.json" `
+            -ApprovalSha256 $env:FROZEN_APPROVAL_SHA256 -PolicySha256 $env:FROZEN_POLICY_SHA256 `
+            -PublicRoot "$env:GITHUB_WORKSPACE/authorization/scripts/public/costflow_ca.cer" `
+            -ResultPath "$env:RUNNER_TEMP/costflow-root-result.json" `
+            -InputRoot "$env:RUNNER_TEMP/costflow-prepared-input" -OutputRoot "$env:RUNNER_TEMP/costflow-prepared-signing"
           exit $LASTEXITCODE
       - name: Require readback and cleanup before upload
         run: |
@@ -134,6 +139,12 @@ jobs:
           $hash = (Get-FileHash -LiteralPath $readback -Algorithm SHA256).Hash.ToLowerInvariant()
           python scripts/release_signing_preflight.py publication --policy scripts/cloud_signing_policy.json --policy-sha256 "$env:FROZEN_POLICY_SHA256" --manifest "$readback" --manifest-sha256 "$hash" --artifact-root "$env:RUNNER_TEMP/costflow-prepared-signing/payload" --unsigned-manifest "$env:RUNNER_TEMP/costflow-prepared-input/unsigned.json" --unsigned-manifest-sha256 "$env:FROZEN_UNSIGNED_MANIFEST_SHA256" --result "$env:RUNNER_TEMP/costflow-prepared-signing/result.json" --approval-sha256 "$env:FROZEN_APPROVAL_SHA256"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/cloud_signing_trust.py --approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_approval.json" --approval-sha256 "$env:FROZEN_APPROVAL_SHA256" --result "$env:RUNNER_TEMP/costflow-root-result.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/cloud_signed_transport.py --policy scripts/cloud_signing_policy.json --approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_approval.json" --approval-sha256 "$env:FROZEN_APPROVAL_SHA256" --input-root "$env:RUNNER_TEMP/costflow-prepared-input" --signed-root "$env:RUNNER_TEMP/costflow-prepared-signing" --trust-result "$env:RUNNER_TEMP/costflow-root-result.json" --output "$env:RUNNER_TEMP/costflow-signed-handoff.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $handoff = Get-Item -LiteralPath "$env:RUNNER_TEMP/costflow-signed-handoff.zip"
+          if ($handoff.Length -gt 251658240 -or ($handoff.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Signed transport cap/type differs' }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: success() && steps.prepared.outcome == 'success'
         with:
@@ -141,10 +152,7 @@ jobs:
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-          path: |
-            ${{ runner.temp }}/costflow-prepared-signing/payload
-            ${{ runner.temp }}/costflow-prepared-signing/readback.json
-            ${{ runner.temp }}/costflow-prepared-signing/result.json
+          path: ${{ runner.temp }}/costflow-signed-handoff.zip
       - name: Sanitized cleanup evidence only
         if: always()
         run: |

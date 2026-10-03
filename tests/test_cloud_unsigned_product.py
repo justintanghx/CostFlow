@@ -105,6 +105,30 @@ def test_complete_transport_is_read_back_with_exact_provenance(transport):
         assert set(archive.namelist()) == {'source.zip', 'experiment.json', 'payload/CostFlow.exe', 'payload/data.dat'}
 
 
+def test_transport_rejects_mutation_during_final_input_readback(transport, monkeypatch):
+    destination, payload, *_ = transport
+    original = signing.inventory_rows
+    calls = 0
+
+    def reread(path):
+        nonlocal calls
+        rows = original(path)
+        if path == payload:
+            calls += 1
+            if calls == 2:
+                with zipfile.ZipFile(destination) as archive:
+                    members = {name: archive.read(name) for name in archive.namelist()}
+                members['payload/data.dat'] = b'changed after member readback'
+                with zipfile.ZipFile(destination, 'w') as archive:
+                    for name, raw in members.items():
+                        archive.writestr(name, raw)
+        return rows
+
+    monkeypatch.setattr(signing, 'inventory_rows', reread)
+    with pytest.raises(product.ProductError):
+        product.make_transport(*transport)
+
+
 @pytest.mark.parametrize('change', ['payload', 'source_cap', 'payload_cap', 'transport_cap', 'metadata', 'private', 'link'])
 def test_transport_caps_and_unsafe_inputs_block_upload(transport, monkeypatch, change):
     destination, payload, source, metadata, rows = transport

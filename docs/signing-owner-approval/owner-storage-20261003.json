@@ -1,0 +1,34 @@
+{
+  "schema": "costflow.owner_handoff_public_record.v1",
+  "owner_message": "Sentinel_525d6c0595f081918dde924e89e0cb36",
+  "reported_at": "2026-10-03T17:24:17Z",
+  "receipt": {
+    "schema": "costflow.owner_pfx_submission.v1",
+    "passed": true,
+    "destination": "justintanghx/CostFlow-Signing",
+    "pfx_sha256": "1aba17552ac6b47c8e141e95ca2f07f2038ef426804b1bd2df70aaa6b0aa9f69",
+    "pfx_bytes": 4540,
+    "paired_names_present": true,
+    "storage_only": true,
+    "disabled_bootstrap_unchanged": true,
+    "leaf_cdp_present": false,
+    "leaf_aia_present": false,
+    "private_key_use_proved": false,
+    "secret_values_read_back": false,
+    "workflow_started": false
+  },
+  "storage_consumer": "6896550fc696b6c18fe79f9dafa8c51c4a973396",
+  "source_read_token": {
+    "name_present_before_store": true,
+    "scope_value_read": false,
+    "expiration_read": false,
+    "requested_max_days": 7
+  },
+  "cleanup_required": [
+    "COSTFLOW_SIGNING_LEAF_PFX_B64",
+    "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD",
+    "COSTFLOW_BUILD_READ_TOKEN"
+  ],
+  "revoke_source_token_after_batch": true,
+  "release_qualified": false
+}
