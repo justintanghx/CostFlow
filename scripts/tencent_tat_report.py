@@ -419,8 +419,11 @@ def make_client(secret_id, secret_key, protocol):
 class Guard:
     """One permanent lock plus a durable ledger in the designated saved workspace."""
 
-    def __init__(self, *, state_dir=None, stem="host-report", schema="costflow.fixed_report_attempt.v1"):
+    def __init__(self, *, state_dir=None, stem="host-report", schema="costflow.fixed_report_attempt.v1", lock_stem=None,
+                 allow_initialize=True):
         self.state_dir, self.stem, self.schema = STATE_DIR if state_dir is None else state_dir, stem, schema
+        self.lock_stem = stem if lock_stem is None else lock_stem
+        self.allow_initialize = allow_initialize
         self.fds = []
         self.record = None
 
@@ -454,23 +457,27 @@ class Guard:
                 if not stat.S_ISDIR(path.lstat().st_mode):
                     fail("LedgerInvalid")
             initialize = False
-            try:
-                self.state_dir.mkdir(mode=0o700)
-                initialize = True
-            except FileExistsError:
-                pass
+            if self.allow_initialize:
+                try:
+                    self.state_dir.mkdir(mode=0o700)
+                    initialize = True
+                except FileExistsError:
+                    pass
             if initialize:
                 parent = os.open(self.state_dir.parent, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
                 try:
                     os.fsync(parent)  # Persist the new directory's name before dispatch.
                 finally:
                     os.close(parent)
-            self.directory = os.open(self.state_dir, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            try:
+                self.directory = os.open(self.state_dir, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            except OSError:
+                fail("LedgerInvalid")
             self.fds.append(self.directory)
             info = os.fstat(self.directory)
             if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
                 fail("LedgerInvalid")
-            lock = self.file(self.stem + ".lock", initialize=initialize)
+            lock = self.file(self.lock_stem + ".lock", initialize=initialize)
             if initialize:
                 os.fsync(lock)
             try:

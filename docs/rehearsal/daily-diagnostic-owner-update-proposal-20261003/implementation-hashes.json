@@ -1,0 +1,27 @@
+{
+  "files": {
+    "deployment/server-reference/README.md": "e48585b49384126daba4450664dad260f926194a7360ba2eda4f2794fb49a16d",
+    "deployment/server-reference/backup-daily-check.activation.template.json": "07e87766ce47df86dd671202447f62397684f11543e53a2f86d4fe93900fbfd1",
+    "deployment/server-reference/runtime.reference.json": "99399b999db880a91f29db128323602bfdf1fbfd9a8de7b92f2e7a8720650c94",
+    "docs/RESTORE_PORTABILITY_PREPARATION.md": "c92a2de6ea396858c1972ff73ed0cd48017008c63cc9dd406350443d0d08da36",
+    "docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md": "2b59b33a1b12a39cb6969c970484d59854c94d6665336071097f0d30d0f7e0a0",
+    "docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/backup-repair-proposal.json": "fcb27d13d2700bb1a85dd669f2b000a3b5778fcf51cafb61e96ebb4097faa1c7",
+    "docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/new-execution-ledger.seed.json": "126d8c60254e25c17d23042ae1f740d5e9a26b6bc75cf142f7dbf983f97e4660",
+    "docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/plan.json": "c8bb5e7f964a0b4188a8146782a586dd110562d18470165673579ad5af6496e2",
+    "docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/resource-model.json": "aa0d216b63956d94bc955b2f58d247445239e0f45f9a28a0fd274bca1d47937d",
+    "docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/source-recovery-audit.json": "1e6ed90bbd027b7de8e5c04d0181b043a540c98bf9859821cd60a279d1a2df93",
+    "scripts/server_rebuild_reference.py": "4661eafb659a4b7684ad1aed040f078efb2891df4264a1b1dd1033dcfa8f6645",
+    "scripts/tencent_backup_command_binding.py": "7bc65b76577edf3d640fbc00efba4a10f8aeb1a3e5654a775d4dc2c0e9ae74a8",
+    "scripts/tencent_tat_backup_check.py": "40f1900f4d18a5597abbfd68fd7e75b83e3bbf8a4be9095789acb282cf5c0451",
+    "scripts/tencent_tat_backup_output.py": "8e1f533cbb21056a8f2136e5bc3cde10acda0a3223d439e75d7b8271fc3658e6",
+    "scripts/tencent_tat_report.py": "56b906a3ef374e3f9641c7de81aaae3d15854aa646387ef23640863f38612317",
+    "tests/test_ops_backup_daily_diagnostics.py": "872f0fe1944d9a16c270c1b09d18fef89a221352ad45e328c68e76888fe020d7",
+    "tests/test_server_rebuild_reference.py": "a8e0a420b49ad6c61e93dc684062bcd5dd6638447b5e875d82772bcad5161b90",
+    "tests/test_tencent_tat_backup_check.py": "55bee399f1f24589582115703db477534714f8650193e9b330ed03cdfdb3c028"
+  },
+  "retained_production_restore_helper_sha256": "cba456ba4444f8ca9c5afe42c12ed7caf4c3892088814d069a6322d343021090",
+  "schema": "costflow.offline_operator_implementation_hashes.v1",
+  "scope": "source-only preparation; no production or native rerun",
+  "source_base_commit": "fcffc73a126fc8a9037667760a285b2a46990e25",
+  "unchanged_server_body_sha256": "76849a4fe0258864f7c1212287f05782b9bf22b3b15cdb2179910cc68073fc5a"
+}

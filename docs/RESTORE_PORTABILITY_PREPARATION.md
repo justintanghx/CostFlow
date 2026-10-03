@@ -128,6 +128,14 @@ scoped owner operation through the existing administrative channel.
 
 ### One bounded consistent capture
 
+The consolidated [deferred operator package](rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md)
+reuses the existing restricted command with one Content-only update, prepares an
+inactive exact-body caller/version ledger, and includes a reproducible ten-service
+source audit, backup-gap repair proposal and measured-resource worksheet. It
+performs no production operation and requests no owner action during the resting
+window. All production coverage, image and capacity decisions remain private
+prerequisites; the accepted native synthetic lane is not rerun.
+
 Reuse the existing backup operator and destinations. The legacy no-argument
 `admin_service/backup.sh` remains the hourly single-`postgres` export and its
 historical retention/transfer path. Its schedule, local file or success message

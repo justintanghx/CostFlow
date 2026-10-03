@@ -45,5 +45,11 @@
     "old_execution": "../backup-precheck-result-20261003/actual-precheck-result.json",
     "new_native_qualification": "../daily-file-diagnostic-preparation-20261003/native-execution.json",
     "official_modify_api": "https://cloud.tencent.com/document/api/1340/52677"
-  }
+  },
+  "offline_caller_profile_prepared": true,
+  "caller_profile_argument": "--daily-diagnostic",
+  "caller_activation_template": "../../../deployment/server-reference/backup-daily-check.activation.template.json",
+  "new_execution_ledger_name": "backup-check-76849a4fe0258864f7c1212287f05782b9bf22b3b15cdb2179910cc68073fc5a.state.json",
+  "shared_existing_command_lock": "backup-check.lock",
+  "version_ledger_preprovision_exclusively_after_future_owner_acceptance": true
 }

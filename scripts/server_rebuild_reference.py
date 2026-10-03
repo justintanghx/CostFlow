@@ -350,17 +350,92 @@ def validate(value, *, root=ROOT):
             "unreferenced_inputs": sorted(set(inputs) - used)}
 
 
+def recovery_audit(definition, *, root=ROOT):
+    """Derive a source-only gap inventory from the retained definition; no host I/O."""
+    validate(definition, root=root)
+    parameters = definition["production_parameters"]
+
+    def referenced(value):
+        if isinstance(value, dict):
+            return ({value["input"]} if set(value) == {"input"} else
+                    set().union(*(referenced(item) for item in value.values())))
+        if isinstance(value, list):
+            return set().union(*(referenced(item) for item in value))
+        return set()
+
+    rows = {}
+    for name, service in definition["services"].items():
+        refs = referenced(service)
+        build = "business_api" if name in {"business_api", "projection_job_executor", "diagnostics_retention"} else name
+        build_files = [build + "/Dockerfile", build + "/requirements.txt"] if build in {"business_api", "admin_service", "ai_gateway"} else []
+        files = sorted(set(build_files + [service["source_definition"]]))
+        rows[name] = {
+            "source_files": [{"path": path, "sha256": hashlib.sha256((root / path).read_bytes()).hexdigest()} for path in files],
+            "build_context": "." if build == "business_api" else build if build_files else None,
+            "dockerfile_base": next((line[5:] for line in (root / build_files[0]).read_text().splitlines() if line.startswith("FROM ")), None) if build_files else None,
+            "observed_tag": service["observed_tag"], "immutable_image_input": service["image"]["input"],
+            "image_identity_verified": False, "configuration_verified": service["configuration_verified"],
+            "command_input": service["command"]["input"], "startup_after": service["startup_after"],
+            "secret_locator_inputs": sorted(ref for ref in refs if parameters[ref]["kind"] in {"secret_locator", "existing_key_locator"}),
+            "configuration_inputs": sorted(ref for ref in refs if parameters[ref]["kind"] not in {"secret_locator", "existing_key_locator", "image_digest"}),
+            "unresolved_input_count": len(refs), "production_reconstructable": False,
+            "migration_prerequisites": {
+                "db": "Restore mapped globals, every discovered database, settings and extensions; never empty-init restored PGDATA.",
+                "auth": "GoTrue owns auth migrations; restore roles/search_path and auth schema before version-specific startup writes.",
+                "kong": "No SQL migrations; exact declarative routes, plugins, JWT and TLS configuration required.",
+                "rest": "No domain migration runner; verify schemas, authenticator/anon roles, ACL/RLS and schema cache.",
+                "supavisor": "Supavisor owns _supabase/_supavisor metadata migrations and tenant configuration; both database scopes required.",
+                "business_api": "Established baseline plus exact ledger; retained checksum-bound 013..086 only, no synthetic baseline substitution.",
+                "admin_service": "admin_service/schema.sql UUID compatibility and 032 ACL/RLS; no drop/recreate of incompatible restored tables.",
+                "ai_gateway": "Private ai_gw role provisioning and privilege readback; raw role SQL is not a hardened migration executor.",
+                "projection_job_executor": "Shared Business image/schema; durable job and least-privilege lease recovery before worker startup.",
+                "diagnostics_retention": "Shared Business schema; independent deletion-policy/target approval before any retention schedule.",
+            }[name],
+        }
+    backup = (root / "admin_service/backup.sh").read_bytes()
+    default = backup.decode().partition('\nBACKUP_DIR="')[2]
+    require(bool(default), "backup_default_route_missing")
+    commands = "\n".join(line for line in default.splitlines() if not line.lstrip().startswith("#"))
+    return {
+        "schema": "costflow.source_recovery_audit.v1", "mode": "offline_repository_only",
+        "production_calls": 0, "production_script_contents_observed": False,
+        "production_recovery_qualified": False, "services": rows,
+        "migration_guards": {key: definition["migrations"][key] for key in (
+            "empty_bootstrap_complete", "baseline_required_input", "synthetic_fixture_is_production_baseline",
+            "raw_ai_role_sql_executable", "ledger_policy", "retained_engine", "role_verification")},
+        "numbered_migration_inventory_count": len(definition["migrations"]["numbered_business"]),
+        "upstream_compatibility": definition["upstream"]["compatibility_with_observed_versions"],
+        "repository_backup": {
+            "path": "admin_service/backup.sh", "sha256": hashlib.sha256(backup).hexdigest(),
+            "default_database_arguments": re.findall(r"pg_dump\s+.*?-d\s+([a-zA-Z0-9_]+)", commands),
+            "default_globals_command_present": "pg_dumpall" in commands,
+            "default_supabase_database_command_present": bool(re.search(r"-d\s+_supabase(?:\s|$)", commands)),
+            "default_attachment_capture_defined": False, "default_configuration_capture_defined": False,
+            "default_image_inventory_defined": False, "default_upload_failure_blocks_success": False,
+            "encrypted_copy_is_explicit_separate_operation": True,
+            "literal_detection_is_not_execution_or_production_coverage_proof": True,
+        },
+        "required_private_evidence": ["all_database_scope_and_consistency_epoch", "globals_roles_memberships_settings",
+            "files_configuration_tls_and_secret_custody", "attachments_or_independent_absence_inventory",
+            "ten_container_current_and_rollback_image_identity", "independent_business_oracle",
+            "existing_zero_cost_private_destination_and_bounded_retention", "actual_peak_disk_memory_swap_budget"],
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--definition", type=Path, default=DEFAULT)
     parser.add_argument("--synthetic-plan", action="store_true",
                         help="Show derived nonsecret component defaults; no execution or credential generation")
+    parser.add_argument("--recovery-audit", action="store_true", help="List ten-service source references and unresolved recovery evidence; offline only")
     args = parser.parse_args()
     try:
         definition = read_definition(args.definition)
         result = validate(definition)
         if args.synthetic_plan:
             result["synthetic_development"] = definition["synthetic_development"]
+        if args.recovery_audit:
+            result["recovery_audit"] = recovery_audit(definition)
         print(json.dumps(result, sort_keys=True))
         return 0
     except (ReferenceError, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:

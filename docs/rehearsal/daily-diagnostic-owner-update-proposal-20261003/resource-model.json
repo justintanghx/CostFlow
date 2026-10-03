@@ -1,0 +1,65 @@
+{
+  "schema": "costflow.recovery_resource_worksheet.v1",
+  "status": "inert_unmeasured_production_not_admitted",
+  "additional_spend": 0,
+  "parallel_production_load_or_new_staging_stack_admitted": false,
+  "owner_sample": {
+    "instance_id": "lhins-aj1j9uqu",
+    "observed_at": "2026-10-03T05:38:28Z",
+    "source": "owner-forwarded host report; historical sample, not a fresh read",
+    "available_memory_bytes": 1774362624,
+    "root_available_bytes": 13866549248,
+    "swap_free_bytes": 204800,
+    "deployment_root_floor_bytes": 16106127360,
+    "deployment_root_floor_passed": false,
+    "deployment_floor_is_restore_admission": false
+  },
+  "synthetic_example_only": {
+    "reference": "native run37146137477; not a production decision",
+    "fixture_decoded_bytes": 3332,
+    "container_memory_bytes": 805306368,
+    "helper_reserve_bytes": 134217728,
+    "production_reserve_example_bytes": 2147483648,
+    "memory_required_example_bytes": 3087007744,
+    "owner_sample_deficit_vs_example_bytes": 1312645120,
+    "acceptance_on_current_production_host": false,
+    "swap_counts_as_available_ram": false
+  },
+  "peak_formulas": {
+    "capture_disk": "production_root_reserve + max(all live new capture artifacts + new bundle tar + exclusive ciphertext + temporary verification overhead at each stage) + other concurrent explicitly accepted growth; retain prior-stage artifacts in every later-stage peak unless their exact disposal has been separately accepted and verified; serial execution alone does not remove retained files",
+    "decode_disk": "production_root_reserve + maximum_decoded_bytes + measured temporary/receipt overhead; existing compressed source is already included in current free-space observation and is not double-counted",
+    "root_diagnostic_disk": "production_root_reserve + retained decoded dump + measured container writable/image/config/receipt growth; image must already be cached, no pull assumed",
+    "diagnostic_memory": "production_memory_reserve + helper_memory_reserve + container_memory_limit; PGDATA/tmpfs is included in that container limit, not counted twice",
+    "full_stack_restore": "Distinct target's measured concurrent ten-service memory, PGDATA+WAL+indexes, files and current/rollback images plus host reserves; unavailable from this diagnostic model",
+    "serial_peak_rule": "Use max of measured stage peaks only when exclusive scheduling proves stages do not overlap; include all retained live artifacts at each stage",
+    "headroom_rule": "Fresh available memory/root/swap must each meet accepted bounds before mutation and throughout execution; unknown sizes or reserve values block"
+  },
+  "private_production_inputs_required": {
+    "fresh_precheck_hash_and_timestamp": null,
+    "actual_daily_name_hash_and_bytes": null,
+    "maximum_decoded_bytes_and_decoder_identity": null,
+    "restored_pgdata_wal_and_index_peak_bytes": null,
+    "consistent_complete_capture_and_bundle_peak_bytes": null,
+    "encrypted_copy_and_verification_peak_bytes": null,
+    "current_cached_image_digest_id_platform_and_startup_hash": null,
+    "current_and_verified_rollback_image_disk_residency": null,
+    "root_and_docker_backing_store_device_identity": null,
+    "production_memory_root_and_swap_reserves": null,
+    "deadline_cpu_pids_and_log_bounds": null,
+    "existing_destination_quota_retention_and_monthly_traffic_remaining": null,
+    "accepted_owner_decision": null
+  },
+  "retained_boundaries": {
+    "daily_file_limit_bytes": 268435456,
+    "directory_scan_entry_limit": 16,
+    "decode_output_upper_limit_bytes": 4294967296,
+    "decode_deadline_max_seconds": 180,
+    "diagnostic_deadline_max_seconds": 300,
+    "diagnostic_container_memory_mib_range": [512, 1024],
+    "diagnostic_pgdata_tmpfs_mib_range": [128, 512],
+    "pgdata_tmpfs_also_requires_memory_mib_minus_256": true,
+    "root_only_same_host_route": true,
+    "large_production_dataset_fits_caps_verified": false,
+    "production_scope_qualified": false
+  }
+}

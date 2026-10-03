@@ -50,14 +50,31 @@ def observed(now):
     return record
 
 
-def command_reply():
-    return SimpleNamespace(TotalCount=1, CommandSet=[SimpleNamespace(**saved_command())], RequestId=None)
+def command_reply(daily=False):
+    command = saved_command()
+    if daily:
+        command["Content"] = base64.b64encode(tencent_backup_command_binding.daily_body()).decode()
+    return SimpleNamespace(TotalCount=1, CommandSet=[SimpleNamespace(**command)], RequestId=None)
 
 
-def task_reply(now, **overrides):
-    raw = (json.dumps(observed(now), sort_keys=True, separators=(",", ":")) + "\n").encode()
+def task_reply(now, *, daily=False, **overrides):
+    value = observed(now)
+    command = saved_command()
+    if daily:
+        from scripts.ops_backup_daily_diagnostics import allowed_names
+        command["Content"] = base64.b64encode(tencent_backup_command_binding.daily_body()).decode()
+        value.pop("local_backup_check")
+        today, previous, _ = allowed_names(datetime.fromtimestamp(now, UTC))
+        value = {"schema": "costflow.backup_daily_diagnostic.v1", "observed_at": value["observed_at"],
+                 "host_resources": value, "daily": {"directory": "/opt/costflow/backups/daily",
+                    "calendar_offset": "+08:00", "today_name": today, "previous_name": previous,
+                    "old_fixed_name": "costflow-20261003.dump.zst", "restore_admitted": False,
+                    "status": "partial_observation", "failure": {"status": "blocked", "phase": "parent_open",
+                        "component_index": 4, "rejected_predicates": [], "errno": 2, "errno_name": "ENOENT"}},
+                 "production_backup_changed": False, "container_or_database_created": False, "restore_admitted": False}
+    raw = (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode()
     task = SimpleNamespace(InvocationId="synthetic-invocation", CommandId="cmd-580w5nc8", InstanceId="lhins-aj1j9uqu",
-        InvocationTaskId="synthetic-task", TaskStatus="SUCCESS", CommandDocument=SimpleNamespace(**saved_command()),
+        InvocationTaskId="synthetic-task", TaskStatus="SUCCESS", CommandDocument=SimpleNamespace(**command),
         TaskResult=SimpleNamespace(ExitCode=0, Dropped=0, Output=base64.b64encode(raw).decode(), OutputUrl="", OutputUploadCOSErrorInfo=""))
     task.__dict__.update(overrides)
     return SimpleNamespace(TotalCount=1, InvocationTaskSet=[task], RequestId=None)
@@ -99,8 +116,142 @@ def test_default_and_disabled_live_gate_access_no_credentials_sdk_state_or_netwo
         assert tool.main([]) == 0
         assert tool.main(["--live-check"]) == 1
         assert tool.main(["--live-settings"]) == 1
+        assert tool.main(["--daily-diagnostic"]) == 0
+        assert tool.main(["--daily-diagnostic", "--live-check"]) == 1
+        assert tool.main(["--daily-diagnostic", "--live-settings"]) == 1
     assert not (tmp_path / "absent").exists()
     assert '"credentials_accessed":false' in output.getvalue()
+
+
+def provision_versions(tool, path):
+    with patch.object(tool, "STATE_DIR", path), tool.OneShotGuard() as old:
+        old.record.update(submitted_at=int(tool.report.time.time()) - 1,
+                          invocation_id="synthetic-old-invocation", task_id="synthetic-old-task", terminal=True)
+        old.save()
+    seed = {"schema": tool.DAILY_SCHEMA, "submitted_at": None, "invocation_id": None,
+            "task_id": None, "terminal": True, "blocked": False}
+    ledger = path / (tool.DAILY_STEM + ".state.json")
+    with ledger.open("x") as stream:
+        json.dump(seed, stream)
+    ledger.chmod(0o600)
+    return (path / "backup-check.state.json").read_bytes()
+
+
+def test_version_once_and_old_ledger_preserved_with_shared_command_lock(tool, tmp_path):
+    state = tmp_path / "saved-state"
+    old_bytes = provision_versions(tool, state)
+    with patch.object(tool, "STATE_DIR", state), tool.DailyOneShotGuard() as guard:
+        assert guard.lock_stem == "backup-check"
+        with pytest.raises(tool.report.ReportError, match="ReportAlreadyRunning"):
+            with tool.OneShotGuard():
+                pytest.fail("old profile must share new profile's command lock")
+        guard.reserve()
+    assert (state / "backup-check.state.json").read_bytes() == old_bytes
+    with patch.object(tool, "STATE_DIR", state), pytest.raises(tool.report.ReportError, match="ReportBlocked"):
+        with tool.DailyOneShotGuard():
+            pytest.fail("new version cannot replay even when prior submission lost its result")
+
+
+@pytest.mark.parametrize("drift", ["missing_new", "new_symlink", "new_schema", "old_unresolved"])
+def test_version_ledger_requires_existing_private_seed_and_consumed_old_record(tool, tmp_path, drift):
+    state = tmp_path / "saved-state"
+    provision_versions(tool, state)
+    ledger = state / (tool.DAILY_STEM + ".state.json")
+    if drift == "missing_new":
+        ledger.unlink()
+    elif drift == "new_symlink":
+        ledger.unlink()
+        ledger.symlink_to(state / "backup-check.state.json")
+    elif drift == "new_schema":
+        value = json.loads(ledger.read_text())
+        value["schema"] = "other-version"
+        ledger.write_text(json.dumps(value))
+    else:
+        old = state / "backup-check.state.json"
+        value = json.loads(old.read_text())
+        value["terminal"] = False
+        old.write_text(json.dumps(value))
+    with patch.object(tool, "STATE_DIR", state), pytest.raises(tool.report.ReportError):
+        with tool.DailyOneShotGuard():
+            pytest.fail("must not silently seed or repair a ledger")
+
+
+def test_new_body_profile_is_exact_and_old_settings_do_not_accept_it(tool):
+    reply = command_reply()
+    reply.CommandSet[0].Content = base64.b64encode(tool.DAILY_BODY).decode()
+    assert tool.DailyBinding.sanitize_response(reply)["settings_accepted"] is True
+    with pytest.raises(tool.report.ReportError):
+        tool.FixedBinding.sanitize_response(reply)
+    reply.CommandSet[0].Content = base64.b64encode(tool.DAILY_BODY + b"\n").decode()
+    assert tool.DailyBinding.sanitize_response(reply)["settings_accepted"] is False
+
+
+def test_daily_activation_does_not_accept_historical_approval(tool, tmp_path):
+    template = json.loads((SCRIPT.parents[1] / "deployment/server-reference/backup-daily-check.activation.template.json").read_text())
+    template.update(owner_approval_confirmed=True, settings_read_enabled=True,
+                    grant_association_confirmed=True, network_route_confirmed=True,
+                    owner_approval_reference="synthetic-new-owner-decision", body_update_readback_reference="synthetic-new-readback",
+                    body_review_reference="synthetic-new-review", grant_confirmation_reference="synthetic-grant", network_confirmation_reference="synthetic-route")
+    path = tmp_path / "activation.json"
+    path.write_text(json.dumps(template))
+    path.chmod(0o600)
+    with patch.object(tool, "ACTIVATION", path):
+        tool.require_activation(execute=False, daily=True)
+        template["owner_approval_reference"] = "Sentinel_647e19172f348191a2983f386a0767ff"
+        path.write_text(json.dumps(template))
+        with pytest.raises(tool.report.ReportError, match="ReportActivationBlocked"):
+            tool.require_activation(execute=False, daily=True)
+
+
+def test_daily_activation_binds_actual_new_ledger_inode_before_sdk(tool, tmp_path):
+    state = tmp_path / "saved-state"
+    provision_versions(tool, state)
+    template = json.loads((SCRIPT.parents[1] / "deployment/server-reference/backup-daily-check.activation.template.json").read_text())
+    for key in ("owner_approval_confirmed", "grant_association_confirmed", "network_route_confirmed", "settings_read_enabled",
+                "execution_enabled", "startup_boundary_accepted", "no_cos_effective_permissions_accepted",
+                "fixed_final_request_guard_accepted", "designated_one_shot_state_accepted"):
+        template[key] = True
+    for key in ("owner_approval_reference", "body_update_readback_reference", "body_review_reference",
+                "grant_confirmation_reference", "network_confirmation_reference", "startup_acceptance_reference",
+                "no_cos_acceptance_reference", "caller_acceptance_reference", "state_acceptance_reference", "selected_worker_reference"):
+        template[key] = "synthetic-new-acceptance"
+    ledger = state / (tool.DAILY_STEM + ".state.json")
+    template.update(state_directory=str(state), state_device=state.stat().st_dev, state_inode=state.stat().st_ino,
+                    execution_ledger_device=ledger.stat().st_dev, execution_ledger_inode=ledger.stat().st_ino)
+    path = tmp_path / "activation.json"
+    path.write_text(json.dumps(template))
+    path.chmod(0o600)
+    with patch.object(tool, "ACTIVATION", path), patch.object(tool, "STATE_DIR", state):
+        accepted = tool.require_activation(execute=True, daily=True)
+        with tool.DailyOneShotGuard(accepted):
+            pass
+        # Simulate a new inode after activation without overwriting the old seed.
+        ledger.rename(ledger.with_suffix(".retained"))
+        ledger.write_text(json.dumps({"schema": tool.DAILY_SCHEMA, "submitted_at": None,
+                                     "invocation_id": None, "task_id": None, "terminal": True, "blocked": False}))
+        ledger.chmod(0o600)
+        with pytest.raises(tool.report.ReportError, match="LedgerInvalid"):
+            with tool.DailyOneShotGuard(accepted):
+                pytest.fail("accepted inode must be checked after acquiring the lock")
+
+
+def test_daily_directory_disappearance_never_recreates_lock_or_seed(tool, tmp_path):
+    state = tmp_path / "saved-state"
+    old_bytes = provision_versions(tool, state)
+    retained = tmp_path / "retained-state"
+    original = Path.is_dir
+
+    def disappear(path):
+        exists = original(path)
+        if path == state:
+            state.rename(retained)
+        return exists
+
+    with patch.object(tool, "STATE_DIR", state), patch.object(Path, "is_dir", disappear), pytest.raises(tool.report.ReportError, match="LedgerInvalid"):
+        with tool.DailyOneShotGuard():
+            pytest.fail("directory disappearance must not initialize a replacement")
+    assert not state.exists()
+    assert (retained / "backup-check.state.json").read_bytes() == old_bytes
 
 
 def test_exact_new_target_before_one_shot_submission(tool, tmp_path):
@@ -189,7 +340,8 @@ def test_activation_receipts_separate_read_and_execute(tool, tmp_path):
             tool.require_activation(execute=True)
 
 
-def test_actual_pinned_sdk_signs_new_check_without_socket_or_netrc(tool, tmp_path):
+@pytest.mark.parametrize("daily", [False, True])
+def test_actual_pinned_sdk_signs_new_check_without_socket_or_netrc(tool, tmp_path, daily):
     try:
         if any(importlib.metadata.version(name) != version for name, version in tool.report.reader.SDK_PINS.items()):
             pytest.skip("pinned optional SDK not present")
@@ -208,21 +360,28 @@ def test_actual_pinned_sdk_signs_new_check_without_socket_or_netrc(tool, tmp_pat
         assert options["stream"] is True and options["timeout"] == 25
         response = requests.Response()
         response.status_code = 200
-        value = command_reply() if action == "DescribeCommands" else task_reply(now) if action == "DescribeInvocationTasks" else SimpleNamespace(InvocationId="synthetic-invocation", RequestId=None)
+        value = command_reply(daily) if action == "DescribeCommands" else task_reply(now, daily=daily) if action == "DescribeInvocationTasks" else SimpleNamespace(InvocationId="synthetic-invocation", RequestId=None)
         response._content = json.dumps({"Response": value}, default=vars).encode()
         response._content_consumed = True
         return response
 
-    protocol = tool.report.Protocol(binding=tool.FixedBinding)
+    selected = tool.DailyBinding if daily else tool.FixedBinding
+    protocol = tool.report.Protocol(binding=selected)
     models = tool.report.reader._sdk()[-1]
-    with patch.object(tool, "STATE_DIR", tmp_path / "sdk-state"), patch("requests.adapters.HTTPAdapter.send", autospec=True, side_effect=send), patch("requests.sessions.get_netrc_auth", side_effect=AssertionError("netrc forbidden")), patch.object(socket, "socket", side_effect=AssertionError("network forbidden")), tool.OneShotGuard() as guard:
+    state = tmp_path / "sdk-state"
+    if daily:
+        provision_versions(tool, state)
+    with patch.object(tool, "STATE_DIR", state), patch("requests.adapters.HTTPAdapter.send", autospec=True, side_effect=send), patch("requests.sessions.get_netrc_auth", side_effect=AssertionError("netrc forbidden")), patch.object(socket, "socket", side_effect=AssertionError("network forbidden")), (tool.DailyOneShotGuard() if daily else tool.OneShotGuard()) as guard:
         client = tool.report.make_client("SYNTHETIC_PRIVATE_ID", "SYNTHETIC_PRIVATE_KEY", protocol)
-        result = tool.report.collect(client, models, protocol, guard, ("SYNTHETIC_PRIVATE_ID", "SYNTHETIC_PRIVATE_KEY"), binding=tool.FixedBinding)
+        result = tool.report.collect(client, models, protocol, guard, ("SYNTHETIC_PRIVATE_ID", "SYNTHETIC_PRIVATE_KEY"), binding=selected)
     assert result["result"] == "success"
     assert observed_requests == [("DescribeCommands", tool.payload("DescribeCommands")),
                                  ("InvokeCommand", tool.payload("InvokeCommand")),
                                  ("DescribeInvocationTasks", tool.poll_payload("synthetic-invocation"))]
     assert "PRIVATE_KEY" not in json.dumps(result)
+    if daily:
+        assert result["report"]["daily"]["failure"]["phase"] == "parent_open"
+        assert result["report"]["restore_admitted"] is False
 
 
 def test_client_construction_retains_credential_substring_filter(tool):

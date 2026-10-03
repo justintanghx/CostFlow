@@ -31,6 +31,33 @@ def test_checked_in_definition_validates_without_operational_readiness(reference
     assert result["secret_values_read"] is False
 
 
+def test_recovery_audit_covers_exact_ten_services_and_known_backup_gap(reference):
+    result = mod.recovery_audit(reference)
+    assert set(result["services"]) == set(reference["services"])
+    assert len(result["services"]) == 10
+    assert result["production_calls"] == 0 and result["production_script_contents_observed"] is False
+    assert result["production_recovery_qualified"] is False
+    for row in result["services"].values():
+        assert row["production_reconstructable"] is False
+        assert row["source_files"] and row["migration_prerequisites"]
+        assert row["unresolved_input_count"] > 0
+    assert result["services"]["business_api"]["immutable_image_input"] == result["services"]["projection_job_executor"]["immutable_image_input"] == result["services"]["diagnostics_retention"]["immutable_image_input"]
+    assert result["services"]["auth"]["secret_locator_inputs"]
+    backup = result["repository_backup"]
+    assert backup["default_database_arguments"] == ["postgres"]
+    assert backup["default_globals_command_present"] is False
+    assert backup["default_supabase_database_command_present"] is False
+    assert backup["default_attachment_capture_defined"] is False
+    assert backup["default_upload_failure_blocks_success"] is False
+
+
+def test_recovery_audit_keeps_inert_definition_guards(reference):
+    reference["production_parameters"]["db_postgres_password"]["value"] = "SENTINEL_SECRET"
+    with pytest.raises(mod.ReferenceError, match="input_must_remain_external") as raised:
+        mod.recovery_audit(reference)
+    assert "SENTINEL_SECRET" not in str(raised.value)
+
+
 @pytest.mark.parametrize("field,value", [("ready", True), ("execution_supported", True),
                                            ("production_parity", "verified")])
 def test_definition_cannot_promote_itself_to_acceptance(reference, field, value):
