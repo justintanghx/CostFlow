@@ -197,8 +197,17 @@ Pin `acquisition.json` by SHA-256 and choose `setup-245` or `staged-244-245`;
 `cloud_release_assets.example.json` is blocked until the final source is pinned.
 The adapter checks retained asset IDs, release/source/publication state, sizes
 and SHA-256 before any executable use. A single HTTPS redirect to the scoped
-GitHub release-asset origin receives no token. No retries, persistent credential,
-COS proxy bypass, signing, asset upload or new storage are introduced. Transfer
+GitHub release-asset origin receives no token. A completed GET/open may retry
+twice only for typed transient network errors or HTTP 429/500/502/503/504, using
+1/2-second backoff and a supported numeric Retry-After of at most thirty seconds
+within the original deadline. Unsupported or longer hints stop. HTTP 401/403/404,
+body reads, abandoned wall timeouts, metadata/identity/hash failures never retry;
+there is no automatic job rerun or alternate source. Failure stderr records fixed
+stage/type, observed HTTP status, GET attempt and cleanup states, without exception
+text, credentials or signed URL queries. Response close is requested asynchronously,
+not proved completed; failed close requests stop and preserve the first cause.
+No persistent credential, COS proxy bypass, signing, asset upload or new storage
+are introduced. Transfer
 is capped at 1GiB, a ten-minute network deadline and a thirty-second wall limit
 on each HTTP operation; filesystem/source checks remain under the job's
 forty-five-minute bound. A fresh
