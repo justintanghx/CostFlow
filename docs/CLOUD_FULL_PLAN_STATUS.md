@@ -1273,6 +1273,22 @@ Actual historical install/UI, current product, signed release, 2.4.5 baseline,
 upgrade, BUSINESS and consumer SmartScreen qualification remain unexecuted or
 unqualified by this change. `nativeTrust=false` is no release qualification.
 
+The parent subsequently authorized exactly one attempt using fresh included-minute
+and zero-overage evidence. Run `37114708393`, attempt 1, failed in
+`desktop_preparation` before DPAPI, profile access, loopback, Setup or product
+launches. Public-provenance checks completed, but the passive guard did not pass:
+an unapproved visible dialog and incomplete descendant-clearance observations
+remain blockers. The reported signer-change predicate compared a missing current
+entry's `{}` default with a missing baseline entry's `None`; it did not prove a
+signer mutation. The local `cloud/windows-guard-diagnostic-fix-20261003` branch
+aligns those comparison defaults while preserving rejection of absent trust.
+Synthetic tests also distinguish permitted canonical NotSupported witnesses from
+dialog, modal, focus, owner and unknown-property failures. Existing private
+evidence lacks dialog text, its owner's signer/lineage and the failed descendant's
+property witness, so it cannot certify the dialog's purpose or exact subtree
+failure. This offline correction grants no retry or broader diagnostic authority;
+any next native plan requires independent review and fresh parent authorization.
+
 ## Existing Shanghai Lighthouse and connection path
 
 The user's console screenshot shows Shanghai zone 2, instance ID displayed as

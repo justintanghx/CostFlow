@@ -154,6 +154,49 @@ def test_exact_preexisting_native_roles_without_process_wide_permission(hwnd, ro
     assert p.background_role(s, s, s["windows"][str(hwnd)]) == role
 
 
+@pytest.mark.parametrize("hwnd", [100, 400])
+@pytest.mark.parametrize("baseline_kind,current_kind", [
+    ("missing", "missing"), ("empty", "empty"), ("missing", "empty"), ("empty", "missing"),
+])
+def test_absent_signer_evidence_is_not_misreported_as_changed_or_accepted(hwnd, baseline_kind, current_kind):
+    before = fixture()
+    now = copy.deepcopy(before)
+    key = str(before["windows"][str(hwnd)]["pid"])
+    for snapshot, kind in ((before, baseline_kind), (now, current_kind)):
+        if kind == "missing":
+            del snapshot["passive"]["signers"][key]
+        else:
+            snapshot["passive"]["signers"][key] = {}
+    classification = {}
+    assert p.background_role(now, before, now["windows"][str(hwnd)], classification) is None
+    assert classification["predicate"] == "passive.role.contract03.p02"
+
+
+@pytest.mark.parametrize("missing_side", ["baseline", "current"])
+def test_one_sided_signer_evidence_still_reports_a_changed_witness(missing_side):
+    before = fixture()
+    now = copy.deepcopy(before)
+    del (before if missing_side == "baseline" else now)["passive"]["signers"]["10"]
+    classification = {}
+    assert p.background_role(now, before, now["windows"]["100"], classification) is None
+    assert classification["predicate"] == "passive.role.contract03.p01"
+
+
+def test_unknown_dialog_with_missing_signers_still_blocks_before_product_scope():
+    before = fixture()
+    before["windows"]["100"]["class_sha256"] = hashlib.sha256(b"#32770").hexdigest()
+    before["passive"]["windows"]["100"]["class"] = "other"
+    before["passive"]["windows"]["100"]["uia"].update(is_dialog=True, window_pattern=True, is_modal=False)
+    del before["passive"]["signers"]["10"]
+    now = copy.deepcopy(before)
+    checks = {}
+    with pytest.raises(d.InfrastructureFailure) as caught:
+        d.guard_window_scope(now, before, "silent-install", {}, d.Path("synthetic/CostFlow.exe"), "0" * 64, checks)
+    assert caught.value.receipt["infrastructure_code"] == "guard.new_owner"
+    assert caught.value.receipt["observer_primitive"] == "passive.role.contract03.p02"
+    assert caught.value.receipt["conditions"]["owner_tracked"] is False
+
+
 @pytest.mark.parametrize("hwnd", [100, 200, 300, 350, 400, 500])
 @pytest.mark.parametrize("change", ["new", "birth", "path", "hash", "session", "class", "tid", "owner", "trust", "leaf"])
 def test_unknown_new_or_reused_identity_never_inherits_baseline_permission(hwnd, change):
@@ -666,6 +709,51 @@ def child_uia(**changes):
     value.update(pid=10, native_hwnd=0, control_type_id=50033)
     value.update(changes)
     return value
+
+
+@pytest.mark.parametrize("case,accepted", [
+    ("modal", True), ("pattern", True), ("offscreen", True),
+    ("dialog", False), ("focus", False), ("modal-on-window", False),
+    ("modal-without-witness", False), ("modal-wrong-type", False), ("modal-cleanup-failed", False),
+    ("real-dialog", False), ("real-modal", False), ("focused", False), ("window-control", False),
+    ("foreign-owner", False),
+])
+def test_descendant_canonical_not_supported_is_distinct_from_warning_or_unknown(case, accepted):
+    value = child_uia()
+    unsupported = {"modal": "is_modal", "pattern": "window_pattern", "offscreen": "offscreen",
+                   "dialog": "is_dialog", "focus": "keyboard_focus", "modal-on-window": "is_modal",
+                   "modal-wrong-type": "is_modal", "modal-cleanup-failed": "is_modal"}
+    if case in unsupported:
+        key = unsupported[case]
+        value[key] = None
+        value["property_errors"][key] = {"kind": "NativeFailure", "hresult": "0x00000000",
+                                         "predicate": f"passive.uia.{key}.unsupported"}
+        if case == "modal-on-window":
+            value["window_pattern"] = True
+        elif case == "modal-wrong-type":
+            value["property_errors"][key]["predicate"] = "passive.uia.is_modal.variant_type"
+        elif case == "modal-cleanup-failed":
+            value["property_errors"][key]["cleanup"] = ["passive.uia.is_modal.clear"]
+    elif case == "modal-without-witness":
+        value["is_modal"] = None
+    else:
+        key, scalar = {"real-dialog": ("is_dialog", True), "real-modal": ("is_modal", True),
+                       "focused": ("keyboard_focus", True), "window-control": ("control_type_id", 50032),
+                       "foreign-owner": ("pid", 99)}[case]
+        value[key] = scalar
+    released = []
+    def scan():
+        return p.bounded_descendant_scan(0, 10, lambda parent: 1 if parent == 0 else None,
+            lambda node: None, lambda node: value, released.append, lambda: True)
+    if accepted:
+        measured = scan()
+        p.validate_descendant_scan(measured)
+        assert measured["nodes"] == 1
+    else:
+        with pytest.raises(p.PassivePredicateFailure) as caught:
+            scan()
+        assert caught.value.code == "passive.descendants.warning_or_unknown"
+    assert released == [1]
 
 
 @pytest.mark.parametrize("fault", [None, "dialog", "modal", "unknown", "owner", "window", "focus", "read", "budget", "nodes", "depth", "navigation", "release", "release-debt"])

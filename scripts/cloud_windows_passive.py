@@ -975,7 +975,8 @@ def background_role(current, baseline, window, diagnostics=None):
     if (role_condition('passive.role.contract02.p01', lambda: (any(metadata.get(k) != before.get(k) for k in identity)), diagnostics, reject=True)):
         return None
     trust = evidence.get("signers", {}).get(pid, {})
-    if (role_condition('passive.role.contract03.p01', lambda: (trust != old.get("signers", {}).get(pid)), diagnostics, reject=True)
+    # Missing evidence uses the same comparison default; the trust gate below still rejects it.
+    if (role_condition('passive.role.contract03.p01', lambda: (trust != old.get("signers", {}).get(pid, {})), diagnostics, reject=True)
             or role_condition('passive.role.contract03.p02', lambda: (any(trust.get(k) is not True for k in
             ("trusted", "microsoft_leaf", "state_closed"))), diagnostics, reject=True) or role_condition('passive.role.contract03.p03', lambda: (trust.get("status") != "0x00000000"), diagnostics, reject=True) or role_condition('passive.role.contract03.p04', lambda: (not isinstance(trust.get("leaf_sha256"), str)), diagnostics, reject=True) or role_condition('passive.role.contract03.p05', lambda: (re.fullmatch(r"[0-9a-f]{64}", trust["leaf_sha256"]) is None), diagnostics, reject=True)):
         return None
