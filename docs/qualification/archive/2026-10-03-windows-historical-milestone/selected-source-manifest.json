@@ -1,0 +1,137 @@
+{
+  "scripts/cloud_release_assets.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 33780,
+    "sha256": "029ad0fc698b610a0540afce88659658d081f27813ecd3f2dea82555bd9ee074"
+  },
+  "scripts/cloud_windows_catalog.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 32239,
+    "sha256": "4d893bab2ed7ab3bb77522c5c204e7a3df6545de470527d475ded32e9d25573c"
+  },
+  "scripts/cloud_windows_historical_diagnostic.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 276727,
+    "sha256": "2a3633e4d739a5a247367f2f3841961af605d511c18bd61e3dff5ae648d40b19"
+  },
+  "scripts/cloud_windows_paging_ack.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 71484,
+    "sha256": "50747090f9a4b7cd3b8c7cd9b31074a9b4cac8ff97fc92bf1f77b57ac6ff0bed"
+  },
+  "scripts/cloud_windows_passive.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 103352,
+    "sha256": "b77022071771ff69ea81376208a8434eee5735c3140a0c5a2218790d4adf9b53"
+  },
+  "scripts/cloud_windows_uia_contracts.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 24227,
+    "sha256": "6c2aa476e623b5219b4dbd5d4032c53cbe1a2ffeb5577f13cd7788b545384434"
+  },
+  "tests/test_cloud_release_assets.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 44199,
+    "sha256": "d3097770e682ad5a83739b3f4d36741fc6c23b5bc82eaf5c6c5aa4deb7fc996c"
+  },
+  "tests/test_cloud_windows_catalog.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 32846,
+    "sha256": "fbb1105bffc7cee3fd5825408499b6f51c810c67bd4894af96e08ff9c9407f2a"
+  },
+  "tests/test_cloud_windows_coherent_body_native.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 28080,
+    "sha256": "44f20ab1b8d569190be09b865bd5729490d24c477d6bc6af5a3b1a0dcaeeb035"
+  },
+  "tests/test_cloud_windows_coherent_guard.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 20963,
+    "sha256": "11360937cf9842e9ac801b11e7eb813853ad55e9746ba6dd3abf088d327002db"
+  },
+  "tests/test_cloud_windows_direct_historical.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 23199,
+    "sha256": "6753f48921950f76d223634c973056edc5c71420890b56b5a63a6e33d776c029"
+  },
+  "tests/test_cloud_windows_guard_failure_pair.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 12135,
+    "sha256": "3b6149f7458ab27edd5fdccc1dc066a07131af3822afc062ba0ca2f60c1507c7"
+  },
+  "tests/test_cloud_windows_historical_diagnostic.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 28544,
+    "sha256": "397043705e6c7e133b0a52504cb89801a10c44a5b6c8b03e8d348c2efd9f812a"
+  },
+  "tests/test_cloud_windows_observer_primitives.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 21920,
+    "sha256": "6e4b0e1abfb51340045a5e256576eb70f37048dfca742ed97d6b0b6f87e9167c"
+  },
+  "tests/test_cloud_windows_paging_ack.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 32512,
+    "sha256": "5d0dc0ba32e574e762b9cf1146fcb0a301eb1eabbe448cef5761a4c64f9f58e4"
+  },
+  "tests/test_cloud_windows_paging_failure_observation.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 12286,
+    "sha256": "7205ca549ef50b244bebb7781261d3ec0682f6ae111d7eabc776079f721b7531"
+  },
+  "tests/test_cloud_windows_passive.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 46093,
+    "sha256": "ba74bdec495d2fb6d48e5ff5472eae2d9ecf78516f1aab11acb6db4c6cae6410"
+  },
+  "tests/test_cloud_windows_phase_diagnostics.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 42198,
+    "sha256": "7edea488cedab52d1680cb29b5789c0de79a02c65bf3fcfc2ce9f58faafa7b35"
+  },
+  "tests/test_cloud_windows_probe_diagnostics.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 17062,
+    "sha256": "9731cead983da805e9af9cb292c107ab5f136306eaa9663a1467edfb3a4280c7"
+  },
+  "tests/test_cloud_windows_provenance_diagnostics.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 19300,
+    "sha256": "ef17c0ba5c0be9a55a64fb2add2fbf554e973aa873b9e24c35d83b737f7328e6"
+  },
+  "tests/test_cloud_windows_setup_lifecycle_evidence.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 38467,
+    "sha256": "e56957d85de8027993e1c997ae96ee060a53bfdac25994a4e5f5cebca155427c"
+  },
+  "tests/test_cloud_windows_targeted_diagnostic.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 26234,
+    "sha256": "80fc9b3d109713639aa534bae9b4fe348a4a21a752a88ebf0f61a836536a1526"
+  },
+  "tests/test_cloud_windows_window_guard.py": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 62391,
+    "sha256": "7340f43e8fa824af475d82541d6dc8af5c9eee197b55d272e9465df105db7c21"
+  },
+  ".github/workflows/cloud-windows-historical-diagnostic.yml": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 5433,
+    "sha256": "7a9850761452b66962c3d1dc411e199774a2c5ee58c5db765f1ffc0076a75597"
+  },
+  "tests/fixtures/cloud_windows_historical_246/inputs.zip": {
+    "source": "1a13c9ebe5d68a830b3b8dc8f68b17bb2d64ff23",
+    "bytes": 38568,
+    "sha256": "006e58d3b53e195806ab4be2f8d76630adb7249629b150f699af187216491808"
+  },
+  ".github/workflows/cloud-windows-targeted-diagnostic.yml": {
+    "source": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "bytes": 2869,
+    "sha256": "3862e809bd0fdcbb3fb359e6908a4a6581f430c9cfce3543e94d465d38efcb77"
+  },
+  "docs/qualification/archive/2026-10-03-windows-historical-milestone/run-37155692769/receipt.json": {
+    "source": "3c23548b19b0156293d685db49d06144d24a9e50",
+    "bytes": 8173,
+    "sha256": "2f7a993e8013b00961d15c9c5023183fadc7405e3f4aafa52747403a316c4f3d"
+  }
+}

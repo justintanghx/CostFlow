@@ -1,9 +1,12 @@
 """Synthetic bounded transport contracts; no GitHub token or real asset reads."""
 
 import copy
+import errno
 import hashlib
 import io
 import json
+import socket
+import ssl
 import threading
 import time
 import traceback
@@ -49,7 +52,10 @@ class Transport:
 
     def open(self, url, headers, timeout):
         self.calls.append((url, dict(headers), timeout))
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        if isinstance(response, BaseException):
+            raise response
+        return response
 
 
 def json_response(value):
@@ -291,8 +297,11 @@ def test_native_platform_and_source_guard_precede_token(frozen, tmp_path, monkey
     monkeypatch.setattr(assets.sys, "platform", "win32")
     monkeypatch.setattr(assets.cloud_dev, "check_source",
                         lambda *a: (_ for _ in ()).throw(RuntimeError("Source changed")))
-    with pytest.raises(RuntimeError, match="Source changed"):
+    with pytest.raises(assets.AcquisitionError) as error:
         apply(frozen, tmp_path / "fresh", Transport([]))
+    assert error.value.diagnostic()["stage"] == "source-before"
+    assert error.value.diagnostic()["kind"] == "source"
+    assert "Source changed" not in str(error.value)
     assert not (tmp_path / "fresh").exists()
 
 
@@ -552,3 +561,365 @@ def test_default_transport_disables_automatic_redirects():
                 if isinstance(handler, assets.urllib.request.HTTPRedirectHandler)]
     assert len(handlers) == 1
     assert handlers[0].redirect_request(None, None, 302, "", {}, REDIRECT) is None
+
+
+def transport_failure_at(frozen, stage, failure):
+    responses = [json_response(frozen[3]), json_response(frozen[2]), Response(BODY)]
+    index = {"release-metadata-get": 0, "asset-metadata-get": 1, "binary-api-get": 2}.get(stage)
+    if stage == "binary-redirect-get":
+        responses[2] = Response(status=302, headers={"Location": REDIRECT})
+        responses.append(failure)
+    else:
+        responses[index] = failure
+    return Transport(responses)
+
+
+@pytest.mark.parametrize("stage", ["release-metadata-get", "asset-metadata-get",
+                                  "binary-api-get", "binary-redirect-get"])
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_terminal_http_preserves_stage_status_without_retry(frozen, tmp_path, monkeypatch,
+                                                          stage, status):
+    monkeypatch.setattr(assets.time, "sleep", lambda _: pytest.fail("No retry"))
+    response = Response(status=status, headers={"Retry-After": "1", "Location": REDIRECT})
+    transport = transport_failure_at(frozen, stage, response)
+    with pytest.raises(assets.AcquisitionError) as error:
+        apply(frozen, tmp_path / "fresh", transport)
+    diagnostic = error.value.diagnostic()
+    assert diagnostic == {"schema": "costflow.cloud_release_asset_failure.v1", "stage": stage,
+                          "kind": "http", "http_status": status, "get_attempt": 1,
+                          "asset_id": frozen[0]["assets"][0]["asset_id"],
+                          "response_close_request": "requested",
+                          "staging_cleanup": "removed"}
+    assert len(transport.calls) == {"release-metadata-get": 1, "asset-metadata-get": 2,
+                                    "binary-api-get": 3, "binary-redirect-get": 4}[stage]
+    assert not response.read_counts and response.close_event.wait(0.5)
+    assert not (tmp_path / "fresh").exists()
+    assert TOKEN not in json.dumps(diagnostic) and REDIRECT not in json.dumps(diagnostic)
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
+@pytest.mark.parametrize("stage", ["release-metadata-get", "binary-redirect-get"])
+def test_transient_http_retries_same_get_without_credential_forwarding(frozen, tmp_path,
+                                                                    monkeypatch, status, stage):
+    waits = []
+    monkeypatch.setattr(assets.time, "sleep", waits.append)
+    transient = Response(status=status, headers={"Location": REDIRECT})
+    transport = transport_failure_at(frozen, stage, transient)
+    replacement = json_response(frozen[3]) if stage == "release-metadata-get" else Response(BODY)
+    index = 1 if stage == "release-metadata-get" else 4
+    transport.responses.insert(index, replacement)
+    result = apply(frozen, tmp_path / "fresh", transport)
+    calls = transport.calls[:2] if stage == "release-metadata-get" else transport.calls[-2:]
+    assert calls[0][:2] == calls[1][:2]
+    assert waits == [1] and transient.close_event.wait(0.5)
+    if stage == "binary-redirect-get":
+        assert calls[0][1] == {"Accept": "application/octet-stream"}
+    assert result["get_retries"] == [{"stage": stage, "kind": "http", "http_status": status,
+                                     "get_attempt": 1, "wait_seconds": 1}]
+    assert TOKEN not in json.dumps(result) and REDIRECT not in json.dumps(result)
+
+
+@pytest.mark.parametrize("failure,kind", [
+    (TimeoutError(TOKEN + REDIRECT), "timeout"),
+    (assets.urllib.error.URLError(TimeoutError(TOKEN + REDIRECT)), "timeout"),
+    (ConnectionResetError(errno.ECONNRESET, TOKEN + REDIRECT), "network"),
+    (OSError(errno.ECONNABORTED, TOKEN + REDIRECT), "network"),
+    (OSError(errno.ETIMEDOUT, TOKEN + REDIRECT), "timeout"),
+    (socket.gaierror(socket.EAI_AGAIN, TOKEN + REDIRECT), "network"),
+])
+def test_completed_transient_open_error_retries_with_typed_safe_evidence(frozen, tmp_path,
+                                                                      monkeypatch, failure, kind):
+    waits = []
+    monkeypatch.setattr(assets.time, "sleep", waits.append)
+    transport = transport_for(frozen)
+    transport.responses.insert(0, failure)
+    result = apply(frozen, tmp_path / "fresh", transport)
+    assert len(transport.calls) == 4 and transport.calls[0][:2] == transport.calls[1][:2]
+    assert waits == [1] and result["get_retries"][0]["kind"] == kind
+    assert TOKEN not in json.dumps(result) and REDIRECT not in json.dumps(result)
+
+
+@pytest.mark.parametrize("failure,kind", [
+    (ssl.SSLError(TOKEN + REDIRECT), "tls"),
+    (assets.urllib.error.URLError(ssl.SSLCertVerificationError(TOKEN + REDIRECT)), "tls"),
+    (PermissionError(errno.EACCES, TOKEN + REDIRECT), "network"),
+    (socket.gaierror(socket.EAI_NONAME, TOKEN + REDIRECT), "network"),
+    (RuntimeError(TOKEN + REDIRECT), "transport"),
+])
+def test_unproven_or_nonrecoverable_transport_error_never_retries(frozen, tmp_path, monkeypatch,
+                                                               failure, kind):
+    monkeypatch.setattr(assets.time, "sleep", lambda _: pytest.fail("No retry"))
+    transport = Transport([failure])
+    with pytest.raises(assets.AcquisitionError) as error:
+        apply(frozen, tmp_path / "fresh", transport)
+    assert len(transport.calls) == 1 and not (tmp_path / "fresh").exists()
+    assert error.value.diagnostic()["stage"] == "release-metadata-get"
+    assert error.value.diagnostic()["kind"] == kind
+    rendered = "".join(traceback.format_exception(error.value)) + json.dumps(error.value.diagnostic())
+    assert TOKEN not in rendered and REDIRECT not in rendered
+
+
+def test_transient_get_stops_after_three_attempts_with_exponential_backoff(frozen, tmp_path,
+                                                                        monkeypatch):
+    waits = []
+    monkeypatch.setattr(assets.time, "sleep", waits.append)
+    responses = [Response(status=503) for _ in range(4)]
+    transport = Transport(responses)
+    with pytest.raises(assets.AcquisitionError) as error:
+        apply(frozen, tmp_path / "fresh", transport)
+    assert waits == [1, 2] and len(transport.calls) == 3
+    assert error.value.diagnostic()["http_status"] == 503
+    assert error.value.diagnostic()["get_attempt"] == 3
+    assert all(call[:2] == transport.calls[0][:2] for call in transport.calls)
+    assert all(response.close_event.wait(0.5) for response in responses[:3])
+    assert not responses[3].closed and not (tmp_path / "fresh").exists()
+
+
+@pytest.mark.parametrize("hint,wait", [("0", 1), ("5", 5), ("30", 30), ("31", None),
+                                     ("999", None), ("-1", None), ("nan", None),
+                                     ("Sat, 03 Oct 2026 20:15:00 GMT", None), (TOKEN, None)])
+def test_retry_after_never_retries_earlier_than_supported_bounded_hint(frozen, tmp_path,
+                                                                    monkeypatch, hint, wait):
+    waits = []
+    monkeypatch.setattr(assets.time, "sleep", waits.append)
+    transport = transport_for(frozen)
+    response = Response(status=429, headers={"Retry-After": hint})
+    transport.responses.insert(0, response)
+    if wait is None:
+        with pytest.raises(assets.AcquisitionError) as error:
+            apply(frozen, tmp_path / "fresh", transport)
+        assert len(transport.calls) == 1 and error.value.http_status == 429
+        assert waits == [] and TOKEN not in json.dumps(error.value.diagnostic())
+    else:
+        result = apply(frozen, tmp_path / "fresh", transport)
+        assert len(transport.calls) == 4 and waits == [wait]
+        assert result["get_retries"][0]["wait_seconds"] == wait
+    assert response.close_event.wait(0.5)
+
+
+@pytest.mark.parametrize("remaining,hint", [(0.5, None), (20, "30")])
+def test_retry_wait_cannot_exceed_original_deadline(frozen, tmp_path, monkeypatch, remaining, hint):
+    clock = [0.0]
+    monkeypatch.setattr(assets.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(assets.time, "sleep", lambda _: pytest.fail("Deadline blocks retry"))
+
+    class NearDeadline(Transport):
+        def open(self, *args):
+            response = super().open(*args)
+            clock[0] = assets.TOTAL_TIMEOUT - remaining
+            return response
+
+    response = Response(status=503, headers={} if hint is None else {"Retry-After": hint})
+    transport = NearDeadline([response])
+    with pytest.raises(assets.AcquisitionError) as error:
+        apply(frozen, tmp_path / "fresh", transport)
+    assert error.value.http_status == 503 and error.value.attempt == 1
+    assert len(transport.calls) == 1 and not (tmp_path / "fresh").exists()
+
+
+@pytest.mark.parametrize("stage", ["release-metadata-body", "binary-body"])
+def test_body_timeout_never_restarts_get_or_partial_bytes(frozen, tmp_path, monkeypatch, stage):
+    monkeypatch.setattr(assets.time, "sleep", lambda _: pytest.fail("No body retry"))
+    response = Response(error=TimeoutError(TOKEN + REDIRECT))
+    transport = transport_for(frozen, response)
+    if stage == "release-metadata-body":
+        transport.responses[0] = response
+    with pytest.raises(assets.AcquisitionError) as error:
+        apply(frozen, tmp_path / "fresh", transport)
+    diagnostic = error.value.diagnostic()
+    assert diagnostic["stage"] == stage and diagnostic["kind"] == "timeout"
+    assert diagnostic["staging_cleanup"] == "removed" and not (tmp_path / "fresh").exists()
+    assert len(transport.calls) == (1 if stage == "release-metadata-body" else 3)
+    assert TOKEN not in json.dumps(diagnostic) and REDIRECT not in json.dumps(diagnostic)
+
+
+@pytest.mark.parametrize("failure,stage,kind", [
+    (Response(b"{" + TOKEN.encode()), "release-metadata-decode", "metadata-json"),
+    (Response(b"[]"), "release-metadata-decode", "metadata-json"),
+    (Response(b"x" * (assets.MAX_METADATA_BYTES + 1)), "release-metadata-body", "metadata-limit"),
+    (Response(b"x" * len(BODY)), "binary-verification", "hash"),
+    (Response(BODY[:-1]), "binary-verification", "length"),
+    (Response(BODY, headers={"Content-Length": "999"}), "binary-headers", "length"),
+])
+def test_metadata_and_binary_validation_failures_keep_specific_stage_without_retry(frozen, tmp_path,
+                                                                                 monkeypatch,
+                                                                                 failure, stage, kind):
+    monkeypatch.setattr(assets.time, "sleep", lambda _: pytest.fail("No validation retry"))
+    transport = transport_for(frozen, failure)
+    if stage.startswith("release-"):
+        transport.responses[0] = failure
+    with pytest.raises(assets.AcquisitionError) as error:
+        apply(frozen, tmp_path / "fresh", transport)
+    assert error.value.stage == stage and error.value.kind == kind
+    assert error.value.http_status is None
+    assert len(transport.calls) == (1 if stage.startswith("release-") else 3)
+    assert not (tmp_path / "fresh").exists()
+
+
+@pytest.mark.parametrize("cleanup_error", [OSError(TOKEN + REDIRECT), RuntimeError(TOKEN + REDIRECT)])
+def test_cleanup_failure_preserves_first_hash_failure(frozen, tmp_path, monkeypatch, cleanup_error):
+    output = tmp_path / "fresh"
+    original_rmdir = Path.rmdir
+
+    def blocked_rmdir(path):
+        if path == output:
+            raise cleanup_error
+        return original_rmdir(path)
+
+    monkeypatch.setattr(Path, "rmdir", blocked_rmdir)
+    transport = transport_for(frozen, Response(b"x" * len(BODY)))
+    with pytest.raises(assets.AcquisitionError, match="cleanup requires review") as error:
+        apply(frozen, output, transport)
+    diagnostic = error.value.diagnostic()
+    assert diagnostic["stage"] == "binary-verification" and diagnostic["kind"] == "hash"
+    assert diagnostic["staging_cleanup"] == "review-required"
+    assert list(output.iterdir()) == [] and len(transport.calls) == 3
+    rendered = "".join(traceback.format_exception(error.value)) + json.dumps(diagnostic)
+    assert TOKEN not in rendered and REDIRECT not in rendered
+
+
+def test_cli_failure_emits_only_sanitized_structured_diagnostic(frozen, tmp_path, monkeypatch, capsys):
+    path = tmp_path / "acquisition.json"
+    payload = json.dumps(frozen[0]).encode()
+    path.write_bytes(payload)
+    monkeypatch.setattr(assets.os, "environ", frozen[1])
+    transport = Transport([Response(status=403, headers={"Location": REDIRECT})])
+    monkeypatch.setattr(assets, "HttpTransport", lambda: transport)
+    assert assets.main(["--manifest", str(path), "--manifest-sha256",
+                        hashlib.sha256(payload).hexdigest(), "--apply",
+                        "--output", str(tmp_path / "fresh")]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    diagnostic = json.loads(captured.err)
+    assert diagnostic["stage"] == "release-metadata-get" and diagnostic["http_status"] == 403
+    assert TOKEN not in captured.err and REDIRECT not in captured.err and "jwt" not in captured.err
+
+
+@pytest.mark.parametrize("nonliteral", [TOKEN, [TOKEN], {"secret": TOKEN}])
+def test_diagnostic_rejects_nonliteral_fields_and_http_status(nonliteral):
+    failure = assets.AcquisitionError(TOKEN + REDIRECT, stage=nonliteral, kind=nonliteral,
+                                     http_status=TOKEN, attempt=True)
+    failure.asset_id, failure.cleanup = TOKEN, nonliteral
+    diagnostic = failure.diagnostic()
+    assert diagnostic["stage"] == "unknown" and diagnostic["kind"] == "unknown"
+    assert diagnostic["http_status"] is None and diagnostic["get_attempt"] is None
+    assert diagnostic["asset_id"] is None and diagnostic["staging_cleanup"] == "unknown"
+    assert TOKEN not in json.dumps(diagnostic) and REDIRECT not in json.dumps(diagnostic)
+
+
+@pytest.mark.parametrize("stage", ["release-metadata-get", "binary-redirect-get"])
+@pytest.mark.parametrize("terminal", ["http", "body", "validation"])
+def test_failure_after_retry_preserves_actual_successful_open_attempt(frozen, tmp_path, monkeypatch,
+                                                                    stage, terminal):
+    monkeypatch.setattr(assets.time, "sleep", lambda _: None)
+    transport = transport_failure_at(frozen, stage, Response(status=503))
+    if terminal == "http":
+        response = Response(status=401)
+    elif terminal == "body":
+        response = Response(error=TimeoutError(TOKEN + REDIRECT))
+    else:
+        response = Response(b"{" if stage == "release-metadata-get" else b"x" * len(BODY))
+    transport.responses.insert(1 if stage == "release-metadata-get" else 4, response)
+    with pytest.raises(assets.AcquisitionError) as error:
+        apply(frozen, tmp_path / "fresh", transport)
+    assert error.value.attempt == 2
+    assert error.value.kind == {"http": "http", "body": "timeout", "validation":
+                              "metadata-json" if stage == "release-metadata-get" else "hash"}[terminal]
+    assert len(transport.calls) == (2 if stage == "release-metadata-get" else 5)
+    assert not (tmp_path / "fresh").exists()
+
+
+def test_unbound_new_staging_identity_reports_cleanup_debt_without_adoption(frozen, tmp_path,
+                                                                          monkeypatch):
+    output = tmp_path / "fresh"
+    original_identity = assets._identity
+
+    def unreadable_identity(path):
+        if path == output:
+            raise OSError(TOKEN + REDIRECT)
+        return original_identity(path)
+
+    monkeypatch.setattr(assets, "_identity", unreadable_identity)
+    transport = Transport([])
+    with pytest.raises(assets.AcquisitionError, match="cleanup requires review") as error:
+        apply(frozen, output, transport)
+    assert error.value.diagnostic()["stage"] == "fresh-staging"
+    assert error.value.diagnostic()["kind"] == "identity"
+    assert error.value.diagnostic()["staging_cleanup"] == "review-required"
+    assert output.is_dir() and list(output.iterdir()) == [] and transport.calls == []
+    assert TOKEN not in json.dumps(error.value.diagnostic())
+
+
+@pytest.mark.parametrize("stage,kind", [("release-metadata-get", "http"),
+                                     ("binary-verification", "hash"),
+                                     ("binary-body", "timeout")])
+def test_close_worker_start_failure_preserves_primary_without_retry(frozen, tmp_path, monkeypatch,
+                                                                  stage, kind):
+    original_start = threading.Thread.start
+    monkeypatch.setattr(assets.time, "sleep", lambda _: pytest.fail("No retry after close debt"))
+
+    def reject_close_worker(thread):
+        if thread._target.__name__ == "close_worker":
+            raise RuntimeError(TOKEN + REDIRECT)
+        return original_start(thread)
+
+    response = (Response(status=503) if kind == "http" else Response(b"x" * len(BODY))
+                if kind == "hash" else Response(error=TimeoutError(TOKEN + REDIRECT)))
+    transport = transport_for(frozen, response)
+    if kind == "http":
+        transport.responses[0] = response
+    else:
+        # Allow prior metadata responses to close; reject only binary close requests.
+        original_close = assets._close
+        monkeypatch.setattr(assets, "_close", lambda value: False if value is response else original_close(value))
+    if kind == "http":
+        monkeypatch.setattr(threading.Thread, "start", reject_close_worker)
+    with pytest.raises(assets.AcquisitionError) as error:
+        apply(frozen, tmp_path / "fresh", transport)
+    diagnostic = error.value.diagnostic()
+    assert diagnostic["stage"] == stage and diagnostic["kind"] == kind
+    assert diagnostic["response_close_request"] == "review-required"
+    assert diagnostic["staging_cleanup"] == "removed" and not (tmp_path / "fresh").exists()
+    assert len(transport.calls) == (1 if kind == "http" else 3)
+    assert TOKEN not in json.dumps(diagnostic) and REDIRECT not in json.dumps(diagnostic)
+
+
+def test_successful_body_with_unavailable_close_request_is_not_accepted(frozen, tmp_path, monkeypatch):
+    response = Response(BODY)
+    original_close = assets._close
+    monkeypatch.setattr(assets, "_close", lambda value: False if value is response else original_close(value))
+    transport = transport_for(frozen, response)
+    with pytest.raises(assets.AcquisitionError) as error:
+        apply(frozen, tmp_path / "fresh", transport)
+    assert error.value.stage == "binary-response-close" and error.value.kind == "response-close"
+    assert error.value.response_close_request == "review-required"
+    assert len(transport.calls) == 3 and not (tmp_path / "fresh").exists()
+
+
+def test_io_worker_start_failure_is_safe_terminal_get_failure(frozen, tmp_path, monkeypatch):
+    def reject_start(thread):
+        raise RuntimeError(TOKEN + REDIRECT)
+
+    monkeypatch.setattr(threading.Thread, "start", reject_start)
+    monkeypatch.setattr(assets.time, "sleep", lambda _: pytest.fail("No worker retry"))
+    transport = Transport([])
+    with pytest.raises(assets.AcquisitionError) as error:
+        apply(frozen, tmp_path / "fresh", transport)
+    assert error.value.stage == "release-metadata-get" and error.value.kind == "transport"
+    assert error.value.attempt == 1 and transport.calls == [] and not (tmp_path / "fresh").exists()
+    assert TOKEN not in json.dumps(error.value.diagnostic())
+
+
+@pytest.mark.parametrize("stage", ["release-metadata-validation", "asset-metadata-validation"])
+def test_metadata_identity_failure_reports_exact_validation_stage(frozen, tmp_path, monkeypatch, stage):
+    monkeypatch.setattr(assets.time, "sleep", lambda _: pytest.fail("No metadata retry"))
+    if stage == "release-metadata-validation":
+        frozen[3]["target_commitish"] = "c" * 40
+    else:
+        frozen[2]["digest"] = "sha256:" + "c" * 64
+    transport = transport_for(frozen)
+    with pytest.raises(assets.AcquisitionError) as error:
+        apply(frozen, tmp_path / "fresh", transport)
+    assert error.value.stage == stage and error.value.kind == "metadata-identity"
+    assert len(transport.calls) == (1 if stage == "release-metadata-validation" else 2)
+    assert not (tmp_path / "fresh").exists()

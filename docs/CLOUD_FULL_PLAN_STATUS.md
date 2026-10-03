@@ -20,7 +20,7 @@ It does not complete the full cloud qualification or a release.
 | Synthetic database restore and native API loopback TLS | **Passed on the existing owned PG cluster.** Frozen `aaee1dc` passed all15 session checks in13.989seconds, exit0. Its443,147-byte private custom dump restored143 auth/public tables,160 rows and74 migration ledger entries with strict logical schema, data, ownership/ACL/RLS, policies/functions/sequences, database/default settings and existing roles matching. Real provider/REST/SQL and shipping Business/Admin readback passed TLS1.2/1.3 plus certificate/plaintext/bearer rejection; final SQL proved restored-session revocation while the retained source stayed active. Six PIDs/listeners, four containers, one network and private files were absent after cleanup. [Failed and passed originals plus hash index](rehearsal/synthetic-restore-tls-20261002/README.md) remain distinct. This same-cluster receipt alone does not qualify fresh-cluster reconstruction; the separately qualified synthetic path is below. Production globals/restore remain unqualified. |
 | Fresh synthetic PG cluster reconstruction | **Passed bounded synthetic cold-image qualification.** [Run37082582776, attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37082582776), activation `47c9943d`, frozen source `f83fe16b`/tree `940a1e88`, completed in132seconds. Four exact official images were initially absent, acquired once and removed; distinct source/target PG identities, all15 provider/shipping session checks, all17 fresh proofs and TLS1.2/1.3 passed. Ten tracked processes, eight containers, two networks, eight listeners, owned private files/directories and all four image references/IDs were positively absent. [Original four receipts and hash index](qualification/archive/2026-10-03-fresh-cluster-qualified/README.md). Earlier saved-executor resource block and first hosted setup failure remain separate failed evidence. This does not qualify a new physical server or production globals/backup. |
 | Production backup and isolated application restore | **Unqualified.** Earlier tiny synthetic API/worker, dump/restore and 086 rehearsals retain their own evidence. Actual backup provenance/coverage, approved isolated target, current expected BUSINESS manifest and executed application/rollback readback remain required by the existing restore gate. The production server rebuild definition remains inert and reference-only. |
-| Current signed Windows candidate and release | **Current release unqualified.** Historical run37075156076 completed55 provenance checks, native SignedCms and synthetic DPAPI seed/read. Native OS trust was false (`0x800b010a`); the retained SmartScreen process guard then blocked before Loopback/Setup/product UI. Visible prompt state is unknown. [Original45-record evidence](qualification/archive/2026-10-02-windows-historical-diagnostics/INDEX.json) preserves those narrower passes without qualifying current signing, interactive GUI/UAC, installation or upgrades. |
+| Current signed Windows candidate and release | **Current release unqualified.** Historical run37075156076 completed55 provenance checks, native SignedCms and synthetic DPAPI seed/read. Native OS trust was false (`0x800b010a`); the retained SmartScreen process guard then blocked before Loopback/Setup/product UI. Visible prompt state is unknown. [Original45-record evidence](qualification/archive/2026-10-02-windows-historical-diagnostics/INDEX.json) preserves those narrower passes without qualifying current signing, interactive GUI/UAC, installation or upgrades. The later [historical2.4.6 milestone](qualification/archive/2026-10-03-windows-historical-milestone/README.md) passed bounded Setup/two cold launches on exact source1cd42f80, with synthetic DPAPI and owned normal closure. Native cache-only trust remains false; current source, upgrade, BUSINESS, consumer and release remain unqualified. |
 
 The [synthetic restore and native API TLS continuation](rehearsal/REAL_AUTH_REHEARSAL.md#optional-synthetic-restore-and-native-api-tls-continuation)
 is now runtime accepted on frozen
@@ -1333,3 +1333,17 @@ visible.
 Signing preparation can proceed now, but the master plan places the formal
 performance gate before the final signed build. This handoff does not reorder
 that release sequence.
+
+
+## Qualified historical Windows milestone integration — 2026-10-03
+
+Run37155692769 attempt1 passed only the exact historical2.4.6 infrastructure lane
+on source `1cd42f80c3f3da4c38a29e965e726d5ba54ec44e`, tree
+`6caf4d4b9210ec32af4d875534ada92148962f28`. The
+[closed public archive](qualification/archive/2026-10-03-windows-historical-milestone/README.md)
+records independently verified metadata/receipt bindings and the remaining false
+qualification gates. Exact source identity, session and owned action requirements
+remain mandatory; nonmodal predicates only describe the bound target. Recovery
+retained qualified code bytes, ran focused offline contracts and preserved prior
+source/runtime, main, frozen docs/receipts and consumed host ledgers. CI remains
+disabled and activation ancestry is excluded. No native Windows rerun occurred.

@@ -1,0 +1,225 @@
+{
+  "acquisition": {
+    "assets": [
+      {
+        "asset_id": 598034903,
+        "bytes": 184105920,
+        "release_id": 399073136,
+        "sha256": "dce2316f36870ea002a5e7bd7c7b375ca763c6c2d08f88c91df766a58f58a001",
+        "verified": true
+      },
+      {
+        "asset_id": 598034912,
+        "bytes": 179636019,
+        "release_id": 399073136,
+        "sha256": "1666f93cd34c6aa7de09b2015dfc7625070e8f20791faa0d96bbfe4c65f9b814",
+        "verified": true
+      }
+    ],
+    "get_retry_count": 0,
+    "network_executed": true,
+    "total_bytes": 363741939
+  },
+  "activation": {
+    "blob": "eb3db8f5b4c85f4b69cc095a9ee85b7e630dadb2",
+    "commit": "9b70f47dc38dea976345bbbce72d01260b1dced2",
+    "sha256": "81444fb855a52d6b1cd93214357104b673267082145969337f969c45086fdeb9",
+    "tree": "488bb8b28976dd16e6642125585146f678c2ceaa"
+  },
+  "authority": "This archived result does not authorize future workflow or native execution",
+  "budget": {
+    "approved_incremental_monetary_cap_usd": 0,
+    "fresh_billing_readback": false,
+    "new_billable_resources": false,
+    "stop_usage": true
+  },
+  "classification": "real-executed-historical-functional-diagnostic-only",
+  "cleanup": {
+    "all_retained_handles_closed": true,
+    "cleanup_poll_complete": true,
+    "forced_owned_process_cleanup": false,
+    "loopback_requests": {
+      "app_manifest": 0,
+      "app_velopack": 2,
+      "other": 0,
+      "selfcheck_manifest": 1,
+      "selfcheck_velopack": 1
+    },
+    "loopback_shutdown_checked": true,
+    "no_cleanup_failure_recorded": true,
+    "source_after_checked": true,
+    "terminate_check_present": false
+  },
+  "elapsed": {
+    "acquisition_step_seconds": 12,
+    "job_seconds": 230,
+    "native_step_seconds": 53,
+    "run_wall_seconds": 235
+  },
+  "evidence": {
+    "artifact": {
+      "created_at": "2026-10-03T21:40:12Z",
+      "digest": "sha256:ec2be4f61ac77905d7a7bec95dbab8b6587f5c7074ff30e72aed0231b7490df0",
+      "expired": false,
+      "expires_at": "2026-10-04T21:40:11Z",
+      "id": 11285467051,
+      "name": "historical-windows-diagnostic-37155692769-attempt1",
+      "size_in_bytes": 25590
+    },
+    "candidate_review_sha256": "d0f43fc992bee55864f60a00188b13809c102293993601ed294bfabb826b84ac",
+    "focused_tests": {
+      "errors": 0,
+      "failures": 0,
+      "independent_targeted_passed": 132,
+      "junit_sha256": "8e028d4214c63dde127ceb501296024af93bb3b2f61176aa2841f7a15dcafdc0",
+      "modules": 16,
+      "skipped": 0,
+      "targeted_module_passed": 132,
+      "tests": 1979
+    },
+    "independent_actual_review_sha256": "e0cdd819e025a9efec4f8a9d0ff45992b1f116e2c7f593a21d011f91f1a377d5",
+    "private_receipt": {
+      "artifact_zip_sha256": "ec2be4f61ac77905d7a7bec95dbab8b6587f5c7074ff30e72aed0231b7490df0",
+      "bytes": 25452,
+      "sha256": "cc022348985bbbeb93b3838b667dab76de70cdc773dbce6bea05fed39db4c992"
+    },
+    "source_review_sha256": "49d4865c7ff6efc4373e67c167ba49825a9a052516748b2df02fd7ed8dac87cd"
+  },
+  "fixture": {
+    "blob": "4b0f338536c931115d5910177b2aba122a369057",
+    "bytes": 38568,
+    "commit": "1a13c9ebe5d68a830b3b8dc8f68b17bb2d64ff23",
+    "sha256": "006e58d3b53e195806ab4be2f8d76630adb7249629b150f699af187216491808",
+    "tree": "4612bafed4601dc92157228956e54e0aa68731e3"
+  },
+  "historical_native_executed": {
+    "app_inspect_operations_completed": 2,
+    "app_numeric_native_exit_codes_retained": false,
+    "cold_launch_attempts": 2,
+    "cold_launch_completions": 2,
+    "cold_owner_pids_distinct": true,
+    "cold_username_visible_properties_verified": 2,
+    "diagnostic_passed": true,
+    "dpapi_all_four_profile_probes_passed_and_canonical_hash_same": true,
+    "failure": null,
+    "fresh_before_close_functional_checks": "Both source-bound completed iterations necessarily refreshed selected visible/enabled/nonpassword type and exact synthetic username before final binding; phase text and each intermediate condition are not retained separately",
+    "installed_image_updater_version_checks_complete": true,
+    "last_launcher_natural_poll": null,
+    "normal_app_process_completion_observed": true,
+    "property_reads_completed": 4,
+    "public_provenance_checks_completed": 55,
+    "same_user_synthetic_dpapi_writer_reader_distinct": true,
+    "setup": {
+      "auto_launch_count": 0,
+      "completed": true,
+      "exit_code": 0,
+      "image_sha256": "8931a9420e9c20abfade8d635f937377970491a1f43f32232cbc3834c4197b95",
+      "installed_version": "2.4.6",
+      "started": true
+    },
+    "setup_exit_observed_during_setup_wait_before_cleanup": true,
+    "value_reads_completed": 6,
+    "wm_close_and_wait_completed": true,
+    "wm_close_posts": 2
+  },
+  "last_owned_target_sample": {
+    "facts": {
+      "root_hwnd_matches": true,
+      "root_is_window": true,
+      "root_nonmodal": false,
+      "root_owner_matches": true,
+      "root_parent_zero": true,
+      "root_pid_matches": true,
+      "root_read_succeeded": true
+    },
+    "nonmodal_diagnostics": {
+      "predicates": {
+        "is_dialog_false": false,
+        "is_modal_false": false,
+        "property_errors_empty": true,
+        "uia_error_absent": true,
+        "window_pattern_boolean": true
+      },
+      "properties": {
+        "control_type_id": "integer",
+        "enabled": "true",
+        "is_dialog": "true",
+        "is_modal": "true",
+        "keyboard_focus": "false",
+        "native_hwnd": "integer",
+        "offscreen": "false",
+        "pid": "integer",
+        "window_pattern": "true"
+      },
+      "property_errors": {},
+      "required_for_owned_target": false,
+      "root_nonmodal": false,
+      "schema": "costflow.target_nonmodal_diagnostics.v1",
+      "unknown_property_error": false
+    },
+    "scope": "Last sample in this run only; old371530 nonmodal components were not collected"
+  },
+  "native_cached_trust": {
+    "image.native_trust": {
+      "acceptance_gate": "not-evaluated",
+      "state_closed": true,
+      "status": "0x800b010a",
+      "trusted": false
+    },
+    "setup.native_trust": {
+      "acceptance_gate": "not-evaluated",
+      "state_closed": true,
+      "status": "0x800b010a",
+      "trusted": false
+    },
+    "updater.native_trust": {
+      "acceptance_gate": "not-evaluated",
+      "state_closed": true,
+      "status": "0x800b010a",
+      "trusted": false
+    }
+  },
+  "private_retention": {
+    "local_raw_expires_utc": "2026-10-04T21:36:26Z",
+    "no_deletion_or_schedule": true,
+    "platform_artifact_expires_utc": "2026-10-04T21:40:11Z",
+    "run_created_utc": "2026-10-03T21:36:26Z"
+  },
+  "product_source": {
+    "commit": "095e488d85ac9c5540d8383992054922af42d2c0"
+  },
+  "qualification_flags": {
+    "business_qualified": false,
+    "consumer_smartscreen_qualified": false,
+    "current_candidate_qualified": false,
+    "exact_245_baseline_qualified": false,
+    "interactive_flow_qualified": false,
+    "release_qualified": false,
+    "upgrade_qualified": false
+  },
+  "run": {
+    "conclusion": "success",
+    "created_at": "2026-10-03T21:36:26Z",
+    "event": "push",
+    "head_branch": "cloud/windows-owned-read-scope-activation-20261003",
+    "head_sha": "9b70f47dc38dea976345bbbce72d01260b1dced2",
+    "html_url": "https://github.com/justintanghx/CostFlow/actions/runs/37155692769",
+    "id": 37155692769,
+    "run_attempt": 1,
+    "run_started_at": "2026-10-03T21:36:26Z",
+    "status": "completed",
+    "updated_at": "2026-10-03T21:40:21Z"
+  },
+  "schema": "costflow.historical_windows_milestone_public.v1",
+  "scope_limits": [
+    "Synthetic settings/cache/DPAPI profile only; no actual backup/database/server/Tencent data",
+    "No input/focus/invoke/click on unknown windows; no UAC/SmartScreen or confirmation dismissal",
+    "No global warning-absence qualification; native cached trust false is not security acceptance",
+    "No current-source signed-build, exact2.4.5 Setup, upgrade, rollback, BUSINESS or interactive/consumer qualification",
+    "App numeric native exit codes were not retained; successful close/wait and no forced termination are separately established"
+  ],
+  "source": {
+    "commit": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "tree": "6caf4d4b9210ec32af4d875534ada92148962f28"
+  }
+}

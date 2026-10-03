@@ -1,8 +1,7 @@
-name: Disabled historical Windows infrastructure diagnostic
+name: Disabled coherent guard and historical installation
 on:
   push:
-    branches: [cloud/windows-historical-activation-20261002]
-    paths: [.github/workflows/cloud-windows-historical-diagnostic.yml]
+    branches: [cloud/windows-coherent-guard-activation-20261003]
 permissions:
   contents: read
 jobs:
@@ -12,10 +11,10 @@ jobs:
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
-      github.ref == 'refs/heads/cloud/windows-historical-activation-20261002' &&
+      github.ref == 'refs/heads/cloud/windows-coherent-guard-activation-20261003' &&
       github.run_attempt == 1
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 18
     defaults:
       run:
         working-directory: source
@@ -79,10 +78,13 @@ jobs:
         run: |
           & "$env:RUNNER_TEMP/costflow-historical-venv/Scripts/python.exe" scripts/cloud_windows_historical_diagnostic.py --freeze "$env:RUNNER_TEMP/costflow-historical-input/freeze.json" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --acquired "$env:RUNNER_TEMP/costflow-historical-assets"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Read-only historical public provenance diagnostic
-        timeout-minutes: 3
+      - uses: microsoft/setup-WinAppCli@07e45eaf0aaadc0334d061257805477991612ce6
+        with:
+          version: v0.7.0
+      - name: Bound catalog and body precheck then historical installation and cold launches
+        timeout-minutes: 12
         run: |
-          & "$env:RUNNER_TEMP/costflow-historical-venv/Scripts/python.exe" scripts/cloud_windows_historical_diagnostic.py --freeze "$env:RUNNER_TEMP/costflow-historical-input/freeze.json" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --acquired "$env:RUNNER_TEMP/costflow-historical-assets" --output "$env:RUNNER_TEMP/costflow-historical-diagnostic" --apply --provenance-only --confirm 'RUN ONE HISTORICAL COSTFLOW WINDOWS INFRASTRUCTURE DIAGNOSTIC'
+          & "$env:RUNNER_TEMP/costflow-historical-venv/Scripts/python.exe" scripts/cloud_windows_historical_diagnostic.py --freeze "$env:RUNNER_TEMP/costflow-historical-input/freeze.json" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --acquired "$env:RUNNER_TEMP/costflow-historical-assets" --output "$env:RUNNER_TEMP/costflow-historical-diagnostic" --apply --confirm 'RUN ONE HISTORICAL COSTFLOW WINDOWS INFRASTRUCTURE DIAGNOSTIC'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
