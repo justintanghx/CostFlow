@@ -1,7 +1,8 @@
 # One key-free native Velopack fixture — prepared, disabled
 
-The parent approved one run, now archived as a failed tools-stage outcome below.
-This checked-in preparation workflow remains disabled; no retry is authorized.
+Two separately approved first-ref attempts are archived below. The second reached
+one successful native pack, then failed payload readback. This checked-in
+preparation workflow remains disabled; no additional run or retry is authorized.
 This is synthetic packaging-mechanics preparation, with no CostFlow product build, signing key,
 certificate generation/import, trust change, installer execution, users or data.
 
@@ -24,7 +25,7 @@ The activation branch is evidence only and must not be merged into development.
 The old handler discarded the exact exception. Existing logs cannot distinguish
 anonymous acquisition, extraction or host-file readback. Missing runtime or vpk
 arguments could not have caused that observed pre-invocation failure. No finer
-cause is asserted retroactively, and no native rerun has occurred.
+cause is asserted retroactively. That activation was not retried.
 
 Offline repair now reports fixed stages for download, extraction, dotnet path and
 readback, compiler readback, runtime observation, vpk command contract, compilation
@@ -52,15 +53,65 @@ official archive contains net8 DLL/config/deps, requires Microsoft.NETCore.App
 unsupported `--version` call is introduced; locked archive metadata proves tool
 version and the retained `pack -H` call verifies actual supported options.
 
+### Repaired startup attempt and offline x64 correction
+
+After a separate parent review of current quota/scope, one first-ref push activated
+`aec4738b5a7ae5f782ac54b83b0a4169e31a7433`, tree
+`144e2023b7559107d5f43028d13b0fe1b02e1f8b`, with source
+`4e3ea6302bf1183aa9511a1f1685e95ae2e372bc`, tree
+`7a1a67989f7f19ea3dc48e7da5cb0cc152daefc9`.
+[Run 37125855260](https://github.com/justintanghx/CostFlow/actions/runs/37125855260),
+attempt 1, had exactly one standard Windows job lasting **75 seconds**. Source
+approval, exact 130524468-byte download/hash, 45856122-byte extraction, .NET 8
+observation, command contract, first compilation and first pack all passed.
+The compiler actually had **two hardlinks**, observed without changing owned-file
+guards. Pack 0.0.1 exited zero; the run then failed at `fixture-payload-readback`
+with `FIXTURE_PREDICATE_REJECTED`. No second pack or patch occurred; full/portable/
+Setup readback and native mechanics remain **unqualified**. Real-key, signing,
+trust, installer/fixture launch and product-release flags were all false.
+
+The sole public JSON receipt is **3033 bytes**, SHA-256
+`c5a94ce8d371ec1ba46035e454869a364e064e629c911b1331292e11534311bf`.
+Private Actions artifact **11274911192** is **1382 bytes**, ZIP SHA-256
+`33a69e37f6c43937c69bbd83388d4b47356f239dd949a3072c3dd5acaf2a5902`,
+with one-day retention. The public outcome summary SHA-256 is
+`adf06c4c149ba56cb26cfe4b66fb3e1f4b0e385a64175181e3e3baf6912b4b6b`.
+Parent authenticated billing at 12:29 UTC: 325.7/2000 included minutes, $0 billable,
+0/0.5 GB storage and $0 Actions budget with Stop enabled. The runner does not
+authenticate billing, and no post-run charge observation is asserted here.
+Both activation branches are immutable evidence and must not be merged.
+
+The receipt retains the failed stage, but its generic predicate code cannot prove
+which readback assertion failed. Offline source review found a deterministic
+contract mismatch: v1.2.0 writes `sq.version` while the default RID is `win`,
+then infers x64, then writes the outer NuSpec including `win-x64` and
+`machineArchitecture`. Their required byte equality therefore needs an explicit
+RID. The preparation now supplies **`--runtime win-x64`** before preprocessing,
+checks actual help support and requires matching OS/RID/architecture/main-exe
+metadata. It keeps exact inner/outer bytes and every-member checks strict.
+[Locked preprocessing order](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/vpk/Velopack.Packaging.Windows/Commands/WindowsPackCommandRunner.cs),
+[NuSpec generation](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/vpk/Velopack.Packaging/PackageBuilder.cs),
+[runtime option](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/vpk/Velopack.Vpk/Commands/PlatformCommand.cs).
+This is a source-proven correction, not a recovered predicate or passing rerun.
+Specific fixed codes now distinguish full coverage, malformed/incorrect NuSpec,
+inner/outer bytes, locked updater bytes, package member coverage/length/hash and
+Setup header/range/hash failures without serializing arbitrary paths/tool text.
+The x64 correction's final scoped offline gate passed **1022 tests**, with
+**32 Windows/PowerShell skips**, including **83 fixture cases**. It covers the
+pre-inference metadata mismatch, wrong OS/RID/architecture/main executable,
+same-length dependency tampering and fixed package/Setup failure codes. Ruff,
+compile, generated-document consistency and whitespace checks passed. Native
+command control flow remains mocked; this does not qualify Windows mechanics.
+
 ## Exact proposed run
 
 | Boundary | Fixed scope |
 |---|---|
-| Activation | Pending a new parent review: first non-force creation push to `cloud/velopack-fixture-activation-v2`; owner `justintanghx`; one run, attempt 1; no ref recreation/default-branch change |
+| Activation | Pending a new parent review: first non-force creation push to `cloud/velopack-fixture-activation-v3`; owner `justintanghx`; one run, attempt 1; no ref recreation/default-branch change |
 | Job | One standard `windows-2025`, **10-minute** timeout; workflow job remains literal `false` |
 | Spend | **$0 added**; parent must confirm current included quota/storage and freeze public cost evidence before activation; a JSON attestation alone cannot authenticate billing |
 | Native actions | Two unsigned `vpk pack` calls, two tiny fixture compilations, one official `Update.exe patch`; no install/apply/uninstall or fixture launch |
-| Fixture | `CostFlowPackagingFixture`, `Fixture.exe`, **0.0.1 → 0.0.2**, 2 MiB synthetic blob plus changed/added/removed files; app check explicitly skipped |
+| Fixture | `CostFlowPackagingFixture`, `Fixture.exe`, **win-x64**, **0.0.1 → 0.0.2**, 2 MiB synthetic blob plus changed/added/removed files; app check explicitly skipped |
 | Tool acquisition | One anonymous HTTPS download from exact NuGet URL; no redirects; ≤128 MiB download, ≤64 MiB Windows/.NET 8 extraction; no global tool installation/cache/signing vendor extraction |
 | Scratch/output | New runner-temp directory; ≤128 MiB generated fixture output; 120-second command timeouts; failures retained on disposable runner |
 | Artifact | One fixed public `result.json`, ≤128 KiB, one-day retention; no binaries, tool archives, arbitrary logs or credentials |
@@ -76,8 +127,8 @@ and vendor Setup/Update/stub/zstd bytes. The runner requires preinstalled .NET 8
 and the Windows Framework compiler, and records host/compiler/runtime identities;
 those hosted-image components are observed, not claimed to be hermetically pinned.
 Local archive/hash/member extraction passed; **no executable was launched locally**.
-The repaired candidate's final scoped offline gate passed **1012 tests**, with
-**32 Windows/PowerShell skips**; fixture contracts account for 73 passing cases. Ruff, compile,
+The startup candidate's scoped offline gate passed **1012 tests**, with
+**32 Windows/PowerShell skips**; fixture contracts accounted for 73 passing cases. Ruff, compile,
 generated-document consistency and whitespace checks passed. These checks include
 the actual clean-source return shape and late source/tool/archive/reconstruction
 drift; all native command-control-flow fixtures are mocks. They do not replace a
@@ -140,12 +191,12 @@ can qualify only `native_velopack_mechanics_verified`, never product release.
 
 ## Short owner approval wording for the parent
 
-“Approve owner-only private **justintanghx/CostFlow-Signing** setup through GitHub's
-website. Change Codex from **All repositories** to **Only select repositories**,
-preserving intended source access and excluding Signing; review other writer
-apps/tokens too. Upload only the reviewed disabled workflow/public files and add
-an expiring source-read token restricted to **CostFlow**, **Contents: read** and
-**Actions: read**. This approval does not move a private key or start CI.”
+“Signing bootstrap and Codex exclusion are complete. Approve reviewing other
+writer apps/tokens and, once the exact build artifact and complete reviewed
+workflow exist, one source-read token restricted to **CostFlow**,
+**Contents: read**, **Actions: read**, maximum seven days and revoked after the
+batch. The owner enters it directly in Signing outside chat. This approval does
+not move a private key or start signing CI.”
 
 “Before a separate private-key handoff, choose the exact disposable Windows trust
 target/CA scope. Later approve the final hash-bound $0 native packet; the owner
@@ -154,4 +205,5 @@ directly in Signing, outside chat. Existing backups/store keys stay intact; no
 CA private key, paid certificate or public SmartScreen reputation is promised.”
 
 [Owner custody proposal](CLOUD_SIGNING_OWNER_SETUP.md) contains the precise UI path,
-secret names and trust boundary. No security/persistent-access action occurred.
+secret names and trust boundary. The owner completed the inert bootstrap through
+their browser; this workstream made no security/persistent-access changes.

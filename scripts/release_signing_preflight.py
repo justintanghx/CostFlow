@@ -707,14 +707,14 @@ def verify_packaged_tree(receipt: dict, package: Path, layout: str,
         expected[".portable"] = {"bytes": 0, "sha256": hashlib.sha256(b"").hexdigest()}
     with zipfile.ZipFile(package) as archive:
         files = [info for info in archive.infolist() if not info.is_dir()]
-        _require({info.filename for info in files} == set(expected), "Packaged tree path coverage differs")
+        _require({info.filename for info in files} == set(expected), "Packaged tree path coverage differs", "PACKAGED_TREE_PATH_COVERAGE")
         for info in files:
             row = expected[info.filename]
-            _require(info.file_size == row["bytes"], "Packaged member length differs")
+            _require(info.file_size == row["bytes"], "Packaged member length differs", "PACKAGED_MEMBER_LENGTH")
             with archive.open(info) as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            _require(digest == row["sha256"], "Packaged member bytes differ")
-    _require(_sha256(package) == before, "Package changed during readback")
+            _require(digest == row["sha256"], "Packaged member bytes differ", "PACKAGED_MEMBER_BYTES")
+    _require(_sha256(package) == before, "Package changed during readback", "PACKAGE_CHANGED_DURING_READBACK")
     return {"packaged_tree_matches": True, "layout": layout, "sha256": before,
             "content_digest": content, "receipt_authenticated": False, **_disabled()}
 
@@ -733,22 +733,22 @@ def verify_velopack_setup_bound(setup: Path, package: Path) -> dict:
     _ordinary(setup)
     _ordinary(package)
     _require(0 < setup.stat().st_size <= MAX_BYTES and 0 < package.stat().st_size <= MAX_BYTES
-             and setup.resolve() != package.resolve(), "Separate bounded Setup/package required")
+             and setup.resolve() != package.resolve(), "Separate bounded Setup/package required", "VELOPACK_SETUP_INPUT_REJECTED")
     setup_sha, package_sha = _sha256(setup), _sha256(package)
     with setup.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
         position = mapped.find(VELOPACK_BUNDLE_MARKER)
         _require(position >= 16 and mapped.find(VELOPACK_BUNDLE_MARKER, position + 1) == -1,
-                 "Unique Velopack bundle header required")
+                 "Unique Velopack bundle header required", "VELOPACK_SETUP_HEADER_REJECTED")
         offset, length = struct.unpack_from("<qq", mapped, position - 16)
         _require(mapped[:2] == b"MZ" and position + len(VELOPACK_BUNDLE_MARKER) <= offset
                  and length == package.stat().st_size and offset + length <= len(mapped),
-                 "Velopack embedded package range differs")
+                 "Velopack embedded package range differs", "VELOPACK_SETUP_RANGE_REJECTED")
         digest = hashlib.sha256()
         for start in range(offset, offset + length, 1024 * 1024):
             digest.update(mapped[start:min(start + 1024 * 1024, offset + length)])
-        _require(digest.hexdigest() == package_sha, "Velopack embedded nupkg bytes differ")
+        _require(digest.hexdigest() == package_sha, "Velopack embedded nupkg bytes differ", "VELOPACK_SETUP_BYTES_DIFFER")
     _require(_sha256(setup) == setup_sha and _sha256(package) == package_sha,
-             "Setup/package changed during readback")
+             "Setup/package changed during readback", "VELOPACK_SETUP_CHANGED_DURING_READBACK")
     return {"setup_sha256": setup_sha, "package_sha256": package_sha,
             "embedded_offset": offset, "embedded_bytes": length, "embedded_package_matches": True,
             "installer_executed": False, "signature_verified": False, **_disabled()}

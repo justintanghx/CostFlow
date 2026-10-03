@@ -39,7 +39,7 @@ FILES = {"scripts/cloud_velopack_fixture.py", LOCK_NAME, "scripts/cloud_dev.py",
          "scripts/cloud_release_assets.py", "scripts/release_signing_preflight.py",
          "scripts/release_226_feed.py",
          "costflow/services/package_content.py", "scripts/fixtures/VelopackPackagingFixture.cs"}
-ACTIVATION = {"event": "push", "ref": "refs/heads/cloud/velopack-fixture-activation-v2",
+ACTIVATION = {"event": "push", "ref": "refs/heads/cloud/velopack-fixture-activation-v3",
               "new_branch_only": True, "max_runs": 1, "max_attempts": 1,
               "allow_ref_recreation": False, "main_change": False}
 LIMITS = {"max_minutes": 10, "tool_download_bytes": 134217728, "generated_bytes": 134217728,
@@ -73,6 +73,13 @@ FAILURE_CODES = {
     "FIXTURE_DOWNLOAD_BYTE_CAP", "FIXTURE_DOWNLOAD_LENGTH_REJECTED", "FIXTURE_DOWNLOAD_HASH_REJECTED",
     "FIXTURE_COMMAND_LOG_CAP", "FIXTURE_COMMAND_EXIT_REJECTED", "FIXTURE_DOTNET_NOT_FOUND",
     "FIXTURE_NET8_RUNTIME_MISSING", "FIXTURE_VPK_COMMAND_CONTRACT_REJECTED",
+    "FIXTURE_INPUT_MUTATED", "FIXTURE_FULL_COVERAGE_REJECTED", "FIXTURE_PACKAGE_NUSPEC_SIZE_REJECTED",
+    "FIXTURE_PACKAGE_NUSPEC_XML_REJECTED", "FIXTURE_PACKAGE_NUSPEC_IDENTITY_REJECTED",
+    "FIXTURE_PACKAGE_NUSPEC_BYTES_DIFFER", "FIXTURE_UPDATER_BYTES_DIFFER",
+    "PACKAGED_TREE_PATH_COVERAGE", "PACKAGED_MEMBER_LENGTH", "PACKAGED_MEMBER_BYTES",
+    "PACKAGE_CHANGED_DURING_READBACK",
+    "VELOPACK_SETUP_INPUT_REJECTED", "VELOPACK_SETUP_HEADER_REJECTED", "VELOPACK_SETUP_RANGE_REJECTED",
+    "VELOPACK_SETUP_BYTES_DIFFER", "VELOPACK_SETUP_CHANGED_DURING_READBACK",
 }
 
 
@@ -140,7 +147,7 @@ def verify_approval(approval: dict, context: dict, root: Path) -> dict:
         "repository": signing.REPOSITORY, "owner": "justintanghx", "job": "velopack_fixture",
         "runner": "windows-2025", "activation": ACTIVATION, "limits": LIMITS,
         "fixture": {"package_id": PACKAGE_ID, "main_exe": MAIN_EXE, "versions": list(VERSIONS),
-                    "unsigned": True, "skip_app_check": True, "install": False}}.items():
+                    "runtime": "win-x64", "unsigned": True, "skip_app_check": True, "install": False}}.items():
         signing._require(signing._same(approval[name], expected), "Exact bounded fixture approval required")
     implementation = approval["implementation"]
     signing._require(isinstance(implementation, dict) and set(implementation) == {"commit", "tree"}
@@ -332,17 +339,27 @@ def validate_fixture_assets(payload: Path, full: Path, portable: Path, setup: Pa
         names = {row.filename for row in archive.infolist() if not row.is_dir()}
         metadata = {PACKAGE_ID + ".nuspec", "[Content_Types].xml", "_rels/.rels"}
         signing._require(names == {"lib/app/" + name for name in set(expected) | generated} | metadata,
-                         "Fixture full package coverage differs")
+                         "Fixture full package coverage differs", "FIXTURE_FULL_COVERAGE_REJECTED")
+        signing._require(archive.getinfo(PACKAGE_ID + ".nuspec").file_size <= 65536,
+                         "Bounded fixture NuSpec required", "FIXTURE_PACKAGE_NUSPEC_SIZE_REJECTED")
         nuspec = archive.read(PACKAGE_ID + ".nuspec")
-        import xml.etree.ElementTree as ET
-        node = ET.fromstring(nuspec).find("{*}metadata")
+        try:
+            node = ET.fromstring(nuspec).find("{*}metadata")
+        except ET.ParseError:
+            raise signing.PreparationError("Fixture NuSpec XML invalid", "FIXTURE_PACKAGE_NUSPEC_XML_REJECTED") from None
         signing._require(node is not None and node.findtext("{*}id") == PACKAGE_ID
                          and node.findtext("{*}version") == version
-                         and archive.read("lib/app/sq.version") == nuspec, "Fixture NuGet identity differs")
+                         and node.findtext("{*}os") == "win" and node.findtext("{*}rid") == "win-x64"
+                         and node.findtext("{*}machineArchitecture") == "x64"
+                         and node.findtext("{*}mainExe") == MAIN_EXE,
+                         "Fixture NuGet identity differs", "FIXTURE_PACKAGE_NUSPEC_IDENTITY_REJECTED")
+        signing._require(archive.read("lib/app/sq.version") == nuspec, "Fixture NuSpec bytes differ",
+                         "FIXTURE_PACKAGE_NUSPEC_BYTES_DIFFER")
         for name in generated:
             raw = archive.read("lib/app/" + name)
             expected[name] = {"path": name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
-        signing._require(expected["Squirrel.exe"]["sha256"] == update_sha256, "Fixture updater differs from locked vendor bytes")
+        signing._require(expected["Squirrel.exe"]["sha256"] == update_sha256,
+                         "Fixture updater differs from locked vendor bytes", "FIXTURE_UPDATER_BYTES_DIFFER")
         additions = [{"path": name, "bytes": archive.getinfo(name).file_size,
                       "sha256": hashlib.sha256(archive.read(name)).hexdigest()} for name in sorted(metadata)]
     receipt = {"files": list(expected.values())}
@@ -417,7 +434,7 @@ def run_fixture(approval: dict, approval_sha256: str, lock: dict, root: Path, en
         result["stage"] = "vpk-command-contract"
         result["native_vpk_invocation_attempted"] = True
         help_text = command([*base, "pack", "-H"], work, env, logs, "pack-help", diagnostics)
-        signing._require(all(token in help_text for token in ("--packId", "--skipVeloAppCheck", "--delta")), "Locked pack command contract differs", "FIXTURE_VPK_COMMAND_CONTRACT_REJECTED")
+        signing._require(all(token in help_text for token in ("--packId", "--skipVeloAppCheck", "--delta", "--runtime")), "Locked pack command contract differs", "FIXTURE_VPK_COMMAND_CONTRACT_REJECTED")
         result["tool_lock_sha256"] = signing._sha256(root / LOCK_NAME)
         result["tool_package_sha256"] = lock["package"]["sha256"]
         release = work / "releases"
@@ -442,13 +459,15 @@ def run_fixture(approval: dict, approval_sha256: str, lock: dict, root: Path, en
             (internal / ("removed.txt" if index == 0 else "added.txt")).write_text("SYNTHETIC " + version)
             before = signing.inventory_rows(payload)
             result["stage"] = "fixture-pack"
+            # v1.2.0 writes sq.version before inferring architecture. Pin x64
+            # first so inner/outer NuSpec bytes describe the same fixture.
             command([*base, "pack", "--packId", PACKAGE_ID, "--packVersion", version, "--packDir", str(payload),
-                "--mainExe", MAIN_EXE, "--outputDir", str(release), "--packTitle", Path(MAIN_EXE).stem,
+                "--mainExe", MAIN_EXE, "--runtime", "win-x64", "--outputDir", str(release), "--packTitle", Path(MAIN_EXE).stem,
                 "--packAuthors", "TEST ONLY", "--delta", "BestSpeed", "--skipVeloAppCheck", "--noDefaultExclude"],
                 work, env, logs, "pack-" + version, diagnostics)
             result["completed_pack_calls"] += 1
             result["stage"] = "fixture-payload-readback"
-            signing._require(signing.inventory_rows(payload) == before, "Pack mutated fixture inputs")
+            signing._require(signing.inventory_rows(payload) == before, "Pack mutated fixture inputs", "FIXTURE_INPUT_MUTATED")
             full = release / f"{PACKAGE_ID}-{version}-full.nupkg"
             portable = release / f"{PACKAGE_ID}-win-Portable.zip"
             setup = release / f"{PACKAGE_ID}-win-Setup.exe"

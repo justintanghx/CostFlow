@@ -59,7 +59,7 @@ def test_host_context_binds_identity_from_actual_clean_source_return_shape(autho
 
 
 @pytest.mark.parametrize("change", ["disabled", "enabled_integer", "repeat", "minutes", "spend", "file",
-    "created", "force", "before", "after", "attempt", "actor", "branch", "os", "workflow_sha"])
+    "created", "force", "before", "after", "attempt", "actor", "branch", "os", "workflow_sha", "runtime"])
 def test_native_fixture_rejects_scope_replay_cost_and_source_drift(authorization, change):
     approval, context, root = authorization
     if change == "disabled":
@@ -74,6 +74,8 @@ def test_native_fixture_rejects_scope_replay_cost_and_source_drift(authorization
         approval["zero_spend"]["approved"] = False
     elif change == "file":
         approval["files"][next(iter(approval["files"]))] = "0" * 64
+    elif change == "runtime":
+        approval["fixture"]["runtime"] = "win-arm64"
     elif change in {"created", "force", "before", "after"}:
         key = "forced" if change == "force" else change
         context["push"][key] = {"created": False, "forced": True, "before": "1" * 40, "after": "5" * 40}[key]
@@ -92,7 +94,9 @@ def packaged_fixture(tmp_path):
                     "_internal/_baked_version.txt": b"0.0.2"}
     for name, raw in source_files.items():
         (payload / name).write_bytes(raw)
-    nuspec = b"<package><metadata><id>CostFlowPackagingFixture</id><version>0.0.2</version></metadata></package>"
+    nuspec = (b"<package><metadata><id>CostFlowPackagingFixture</id><version>0.0.2</version>"
+              b"<os>win</os><rid>win-x64</rid><machineArchitecture>x64</machineArchitecture>"
+              b"<mainExe>Fixture.exe</mainExe></metadata></package>")
     generated = {"Squirrel.exe": b"synthetic locked updater", "Fixture_ExecutionStub.exe": b"synthetic generated stub",
                  "sq.version": nuspec}
     full_files = {"lib/app/" + name: raw for name, raw in {**source_files, **generated}.items()}
@@ -122,16 +126,56 @@ def test_actual_vpk_portable_map_binds_all_generated_and_input_members(packaged_
     assert reply["setup"]["signature_verified"] is reply["setup"]["installer_executed"] is False
 
 
-@pytest.mark.parametrize("change", ["dependency", "stub", "updater", "extra", "marker"])
+@pytest.mark.parametrize("change,code", [
+    ("pre_inference_sq_version", "FIXTURE_PACKAGE_NUSPEC_BYTES_DIFFER"),
+    ("rid", "FIXTURE_PACKAGE_NUSPEC_IDENTITY_REJECTED"),
+    ("arch", "FIXTURE_PACKAGE_NUSPEC_IDENTITY_REJECTED"),
+    ("os", "FIXTURE_PACKAGE_NUSPEC_IDENTITY_REJECTED"),
+    ("main", "FIXTURE_PACKAGE_NUSPEC_IDENTITY_REJECTED"),
+    ("xml", "FIXTURE_PACKAGE_NUSPEC_XML_REJECTED"),
+    ("extra", "FIXTURE_FULL_COVERAGE_REJECTED"),
+    ("updater", "FIXTURE_UPDATER_BYTES_DIFFER"),
+])
+def test_full_metadata_and_generated_byte_failures_keep_safe_specific_codes(packaged_fixture, change, code):
+    _, full, _, _, _, _ = packaged_fixture
+    with zipfile.ZipFile(full) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    spec = fixture.PACKAGE_ID + ".nuspec"
+    if change == "pre_inference_sq_version":
+        # Locked vpk generates sq.version before inferring x64 when RID is absent.
+        files["lib/app/sq.version"] = files[spec].replace(b"win-x64", b"win").replace(
+            b"<machineArchitecture>x64</machineArchitecture>", b"")
+    elif change == "extra":
+        files["lib/app/unexpected.exe"] = b"PRIVATE_SENTINEL"
+    elif change == "updater":
+        files["lib/app/Squirrel.exe"] = b"PRIVATE_SENTINEL"
+    else:
+        old, new = {"rid": (b"win-x64", b"win"), "arch": (b">x64<", b">arm64<"),
+                    "os": (b">win<", b">linux<"), "main": (b"Fixture.exe", b"Other.exe"),
+                    "xml": (b"<package>", b"PRIVATE_SENTINEL<")}[change]
+        files[spec] = files[spec].replace(old, new)
+    with zipfile.ZipFile(full, "w") as archive:
+        for name, raw in files.items():
+            archive.writestr(name, raw)
+    with pytest.raises(signing.PreparationError) as error:
+        fixture.validate_fixture_assets(*packaged_fixture[:4], "0.0.2", digest(packaged_fixture[4]["Squirrel.exe"]))
+    assert fixture.failure_code(error.value) == code
+    assert "PRIVATE_" not in fixture.failure_code(error.value)
+
+
+@pytest.mark.parametrize("change", ["dependency", "dependency_same_length", "stub", "updater", "extra", "marker"])
 def test_portable_generated_member_or_input_drift_is_rejected(packaged_fixture, change):
     payload, full, portable, setup, generated, files = packaged_fixture
-    names = {"dependency": "current/_internal/data.bin", "stub": "Fixture.exe", "updater": "Update.exe", "extra": "unexpected.exe", "marker": ".portable"}
-    files[names[change]] = b"changed"
+    names = {"dependency": "current/_internal/data.bin", "dependency_same_length": "current/_internal/data.bin",
+             "stub": "Fixture.exe", "updater": "Update.exe", "extra": "unexpected.exe", "marker": ".portable"}
+    files[names[change]] = (b"x" * len(files[names[change]]) if change == "dependency_same_length" else b"changed")
     with zipfile.ZipFile(portable, "w") as archive:
         for name, raw in files.items():
             archive.writestr(name, raw)
-    with pytest.raises(signing.PreparationError):
+    with pytest.raises(signing.PreparationError) as error:
         fixture.validate_fixture_assets(payload, full, portable, setup, "0.0.2", digest(generated["Squirrel.exe"]))
+    assert fixture.failure_code(error.value) == {"extra": "PACKAGED_TREE_PATH_COVERAGE",
+        "dependency_same_length": "PACKAGED_MEMBER_BYTES"}.get(change, "PACKAGED_MEMBER_LENGTH")
 
 
 @pytest.mark.parametrize("change", ["package", "negative", "length", "outside", "duplicate", "missing"])
@@ -149,8 +193,12 @@ def test_setup_embedded_byte_proof_rejects_wrong_or_ambiguous_bundle(packaged_fi
     else:
         raw[80:112] = b"0" * 32
     setup.write_bytes(raw)
-    with pytest.raises(signing.PreparationError):
+    with pytest.raises(signing.PreparationError) as error:
         signing.verify_velopack_setup_bound(setup, full)
+    assert fixture.failure_code(error.value) == {"package": "VELOPACK_SETUP_BYTES_DIFFER",
+        "negative": "VELOPACK_SETUP_RANGE_REJECTED", "length": "VELOPACK_SETUP_RANGE_REJECTED",
+        "outside": "VELOPACK_SETUP_RANGE_REJECTED", "duplicate": "VELOPACK_SETUP_HEADER_REJECTED",
+        "missing": "VELOPACK_SETUP_HEADER_REJECTED"}[change]
 
 
 def test_no_tool_key_or_vpk_signing_environment_is_read_or_forwarded():
@@ -468,7 +516,7 @@ def test_fixture_control_flow_fakes_bind_outputs_and_reject_stale_success(tmp_pa
         if label == "runtimes":
             return "Microsoft.NETCore.App " + ("9.0.0" if late_mutation == "net8_missing" else "8.0.0") + " [SYNTHETIC]"
         if label == "pack-help":
-            return "PRIVATE_HELP_SENTINEL" if late_mutation == "vpk_badhelp" else "--packId --skipVeloAppCheck --delta"
+            return "PRIVATE_HELP_SENTINEL" if late_mutation == "vpk_badhelp" else "--packId --skipVeloAppCheck --delta --runtime"
         if label.startswith("compile"):
             output = Path(next(arg.removeprefix("/out:") for arg in args if arg.startswith("/out:")))
             output.write_bytes(b"SYNTHETIC MOCK PE " + label.encode())
@@ -476,9 +524,12 @@ def test_fixture_control_flow_fakes_bind_outputs_and_reject_stale_success(tmp_pa
         release = cwd / "releases"
         if label.startswith("pack-"):
             assert args[args.index("--packTitle") + 1] == "Fixture"
+            assert args[args.index("--runtime") + 1] == "win-x64"
             version = label.removeprefix("pack-")
             payload = cwd / ("payload-" + version)
-            nuspec = f"<package><metadata><id>{fixture.PACKAGE_ID}</id><version>{version}</version></metadata></package>".encode()
+            nuspec = (f"<package><metadata><id>{fixture.PACKAGE_ID}</id><version>{version}</version>"
+                      "<os>win</os><rid>win-x64</rid><machineArchitecture>x64</machineArchitecture>"
+                      "<mainExe>Fixture.exe</mainExe></metadata></package>").encode()
             source = {row["path"]: (payload / row["path"]).read_bytes() for row in signing.inventory_rows(payload)}
             generated = {"Squirrel.exe": vendor, "Fixture_ExecutionStub.exe": b"SYNTHETIC MOCK STUB " + version.encode(), "sq.version": nuspec}
             full = release / f"{fixture.PACKAGE_ID}-{version}-full.nupkg"

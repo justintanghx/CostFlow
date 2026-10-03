@@ -6,7 +6,7 @@
     "max_attempts": 1,
     "max_runs": 1,
     "new_branch_only": true,
-    "ref": "refs/heads/cloud/velopack-fixture-activation-v2"
+    "ref": "refs/heads/cloud/velopack-fixture-activation-v3"
   },
   "enabled": false,
   "files": {
@@ -23,6 +23,7 @@
     "install": false,
     "main_exe": "Fixture.exe",
     "package_id": "CostFlowPackagingFixture",
+    "runtime": "win-x64",
     "skip_app_check": true,
     "unsigned": true,
     "versions": [
