@@ -550,9 +550,63 @@ def verify_publication(policy: dict, receipt: dict, root: Path, unsigned: dict,
     return {"publication_receipt_consistent": True, "receipt_authenticated": False, **_disabled()}
 
 
+NATIVE_REHEARSAL_OBJECTS = {
+    "provider": "Microsoft Software Key Storage Provider", "store": "CurrentUser/My",
+    "containers": ["CostFlowPrepared-Native-Owned-7f5708ba", "CostFlowPrepared-Native-Collision-7f5708ba"],
+    "leaves": ["CN=CostFlow Native Owned TEST ONLY", "CN=CostFlow Native Collision TEST ONLY"],
+    "rsa_bits": 2048, "validity_hours": 1, "max_simultaneous_named_keys": 2,
+    "max_simultaneous_my_leaves": 2,
+    "cleanup": "successful-creation-handles-only; no lookup deletion; uncertainty rejects",
+}
+NATIVE_REHEARSAL_FILES = {
+    "scripts/Invoke-SigningNativeRehearsal.ps1", "scripts/Invoke-PreparedSigning.ps1",
+    "scripts/release_signing_preflight.py", "tests/prepared_signing_ownership.ps1",
+}
+
+
+def verify_native_rehearsal(approval: dict, context: dict, root: Path) -> dict:
+    """Read-only authorization consistency; never allocate/import a native object."""
+    _require(set(approval) == {"schema", "enabled", "repository", "owner", "job", "runner",
+                              "max_minutes", "implementation", "files", "phases", "objects", "zero_spend"}
+             and approval["schema"] == "costflow.native_signing_rehearsal_approval.v1"
+             and approval["enabled"] is True and approval["repository"] == REPOSITORY
+             and approval["owner"] == "justintanghx" and approval["job"] == "native_ownership_rehearsal"
+             and approval["runner"] == "windows-2025" and type(approval["max_minutes"]) is int
+             and approval["max_minutes"] == 15, "Disabled or broader native rehearsal refused")
+    _require(set(context) == {"repository", "event", "actor", "triggering_actor", "attempt", "job",
+                              "ref", "workflow_sha", "approved_workflow_sha", "hosted", "os", "implementation"}
+             and context["repository"] == REPOSITORY and context["event"] == "workflow_dispatch"
+             and context["actor"] == context["triggering_actor"] == "justintanghx"
+             and type(context["attempt"]) is int and context["attempt"] == 1
+             and context["job"] == approval["job"] and context["hosted"] == "github-hosted"
+             and context["os"] == "Windows"
+             and context["ref"] == "refs/heads/cloud/signing-native-ownership-activation"
+             and _hex(context["workflow_sha"], 40)
+             and context["workflow_sha"] == context["approved_workflow_sha"],
+             "Exact owner/hosted Windows native rehearsal context required")
+    implementation = approval["implementation"]
+    _require(set(implementation) == {"commit", "tree"}
+             and all(_hex(value, 40) for value in implementation.values())
+             and context["implementation"] == implementation, "Frozen native probe identity differs")
+    _require(_same(approval["objects"], NATIVE_REHEARSAL_OBJECTS)
+             and _same(approval["phases"], {"control_flow": True, "process_local": True, "persisted": True}),
+             "Exact two synthetic identities and separate phase approval required")
+    _require(set(approval["zero_spend"]) == {"approved", "evidence_sha256"},
+             "Separate zero-spend evidence reference required")
+    _require(approval["zero_spend"]["approved"] is True
+             and _hex(approval["zero_spend"]["evidence_sha256"]), "Zero-spend approval missing")
+    _require(set(approval["files"]) == NATIVE_REHEARSAL_FILES, "Native rehearsal file coverage differs")
+    for name, expected in approval["files"].items():
+        path = root / name
+        _ordinary(path)
+        _require(_hex(expected) and _sha256(path) == expected, "Native rehearsal bytes differ")
+    return {"native_rehearsal_approval_consistent": True, "external_spend_evidence_authenticated": False,
+            **_disabled()}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("input", "readback", "approval", "prepare", "cms", "publication"))
+    parser.add_argument("mode", choices=("input", "readback", "approval", "prepare", "cms", "publication", "native-rehearsal"))
     parser.add_argument("--policy", type=Path)
     parser.add_argument("--policy-sha256")
     parser.add_argument("--manifest", type=Path)
@@ -572,6 +626,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--result", type=Path)
     args = parser.parse_args(argv)
     try:
+        if args.mode == "native-rehearsal":
+            approval = _json(args.approval, args.approval_sha256)
+            context = _json(args.context, _sha256(args.context))
+            print(json.dumps(verify_native_rehearsal(approval, context, args.artifact_root), sort_keys=True))
+            return 0
         if args.mode == "cms":
             # Reuse the existing diagnostic PE parser without calling its native
             # trust/diagnostic runner. Public PKCS7 only, never candidate execution.

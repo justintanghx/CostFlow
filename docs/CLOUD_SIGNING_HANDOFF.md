@@ -373,6 +373,19 @@ UI, never through Codex, only after exact setup approval. No repo, installation
 scope, GitHub setting, or token change is authorized by this handoff.
 [GitHub App access and permissions](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps).
 
+For a future custody decision, prefer the **proposal** `justintanghx/CostFlow-signing`,
+owner-created private and owner-only, with the Codex installation changed to
+**Only selected repositories**, retaining its currently intended repositories
+and explicitly excluding this signing repo. Verify exclusion and other writer,
+app and token access before any secret submission. This is a recommendation,
+not authorization to create the repo or change app/settings access; exact setup
+actions need owner approval. A new private repo shares the same account quota.
+It is not an HSM. If it must fetch private CostFlow artifacts, separately approve
+one expiring fine-grained token scoped only to `justintanghx/CostFlow`,
+**Actions: read**, through the owner's secure UI (never chat); the signing repo's
+`GITHUB_TOKEN` cannot read another private repo. That token/setup is not prepared
+or created here. [Artifact download permissions](https://docs.github.com/en/rest/actions/artifacts#download-an-artifact).
+
 Current inspected guards remain disabled:
 `cloud_signing_policy.json` has `enabled=false`, `workflow_enabled=false`,
 `key_handoff_approved=false` and `persistent_secrets_approved=false`;
@@ -554,6 +567,49 @@ reputation. [Microsoft SmartScreen](https://learn.microsoft.com/en-us/windows/se
 Timestamp and warning handling follows [Microsoft SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
 
 ## Local validation and handoff
+
+The next bounded proposal starts from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
+tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
+ownership C# is extracted by `Invoke-SigningNativeRehearsal.ps1`; the existing
+33-case fake suite remains separate. `cloud-signing-native-rehearsal.yml` adds
+one **disabled** manual job, `native_ownership_rehearsal`, on standard ephemeral
+GitHub-hosted `windows-2025`, capped at **15 minutes**. Approval JSON is disabled,
+all pins blank, no secrets, uploads or local-PC route. A future activation commit
+must bind the frozen probe commit/tree, four executable source SHA-256s, approval
+file SHA-256 and separately approved workflow SHA. Owner approval also requires
+current $0 quota/hard-stop evidence; its hash reference is not authenticated by
+the offline checker. Preparation/merge alone authorizes no run.
+
+Exact future object scope is already chosen: Microsoft Software Key Storage
+Provider, CurrentUser/My, RSA 2048, containers
+`CostFlowPrepared-Native-Owned-7f5708ba` and
+`CostFlowPrepared-Native-Collision-7f5708ba`, leaves
+`CN=CostFlow Native Owned TEST ONLY` and
+`CN=CostFlow Native Collision TEST ONLY`, one-hour validity, at most two named
+keys/two My leaves at once. Approval explicitly includes generating one unnamed
+process-local ephemeral key and self-signing those two synthetic leaves, then
+the memory-store phase and bounded persisted import/collision/policy/finalize/
+graceful PowerShell Stop cases. No real key, machine key, Root/TrustedPublisher,
+private-blob file, artifact signing, installation or public release is included.
+Preexisting names or subjects block the probe without removal; planned public
+thumbprints are checked before persisted mutation. Cleanup uses successful
+creation handles only, never lookup deletion; readback confirms exact provider,
+key/leaf association, successful consuming deletes, absence and preservation of
+preexisting public My entries. Unknown creation, stop, deletion or readback
+fails acceptance. Abrupt runner loss/timeout cleanup remains unproved. A native
+pass would qualify only this synthetic ownership rehearsal, not real custody,
+native CA trust, signing/timestamps, installation, SmartScreen or promotion.
+CurrentUser/My must already be available; an absent store fails without extending
+the approved object scope. If pipeline termination is unconfirmed, shared
+native inputs/store are left untouched and cleanup is explicitly unverified.
+Offline validation passed **503 tests**, with four native Windows skips and the
+same known pre-existing quality-lane assertion deselection described below;
+JUnit is `/tmp/costflow-signing-native-final.xml`. This includes the retained
+33 fake ownership cases, six executions of the actual cleanup blocks against
+PowerShell doubles, strict approval/source-hash/context tests and parser/C#
+compiler-only checks. Python 3.13.7, Ruff, generated-doc consistency, all seven
+lock hashes and both primary/saved-checkout cleanliness were verified. No
+native constructor/method, key/certificate creation, signing or CI ran here.
 
 Tests use clearly labelled synthetic bytes, not release artifacts or native
 signatures. Saved Python 3.13.7 ran the preflight, existing unsigned-packaging and
