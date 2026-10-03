@@ -42,7 +42,7 @@ try {
     $approved = Get-Content -LiteralPath $Approval -Raw | ConvertFrom-Json
     $signing = $Mode -eq 'Sign'
     $repository = $(if ($signing) {'justintanghx/CostFlow-Signing'} else {'justintanghx/CostFlow'})
-    $ref = $(if ($signing) {'refs/heads/cloud/signing-owner-activation'} else {'refs/heads/cloud/signing-root-rehearsal-activation-v2'})
+    $ref = $(if ($signing) {'refs/heads/cloud/signing-owner-activation'} else {'refs/heads/cloud/signing-root-rehearsal-activation-v3'})
     $eventName = $(if ($signing) {'workflow_dispatch'} else {'push'})
     $job = $(if ($signing) {'sign'} else {'root_rehearsal'})
     if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne $repository -or
@@ -108,6 +108,15 @@ try {
     [Console]::WriteLine('Public root stage: preflight complete')
     [Console]::WriteLine('Public root stage: compile adapter begin')
     Add-Type -LiteralPath (Join-Path $PSScriptRoot 'CostFlowCurrentUserRoot.cs')
+    if (-not $signing) {
+        Add-Type -LiteralPath (Join-Path $PSScriptRoot 'CostFlowPublicRootObserver.cs')
+        $nativeTid=[CostFlow.PublicRootObservation.Native]::GetCurrentThreadId()
+        $nativeContext=@{pid=$PID;tid=$nativeTid;sid=[CostFlow.PublicRootObservation.Native]::ProcessSid($PID);
+            session=[Diagnostics.Process]::GetCurrentProcess().SessionId;
+            window_station=[CostFlow.PublicRootObservation.Native]::WindowStation();
+            thread_desktop=[CostFlow.PublicRootObservation.Native]::ThreadDesktop($nativeTid)}
+        [Console]::WriteLine('Public root native context: '+($nativeContext|ConvertTo-Json -Compress))
+    }
     [Console]::WriteLine('Public root stage: compile adapter complete')
     $native = [CostFlow.SigningTrust.WindowsCurrentUserRoot]::new()
     $owner = [CostFlow.SigningTrust.OwnedRoot]::new($native,[CostFlow.SigningTrust.RootRow]::FromDer($rootBytes),$rootBytes)

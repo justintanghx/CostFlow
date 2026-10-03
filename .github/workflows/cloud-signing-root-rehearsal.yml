@@ -1,7 +1,7 @@
 name: Public CurrentUser Root ownership rehearsal (disabled)
 'on':
   push:
-    branches: [cloud/signing-root-rehearsal-activation-v2]
+    branches: [cloud/signing-root-rehearsal-activation-v3]
 permissions:
   contents: read
   actions: read
@@ -16,7 +16,7 @@ jobs:
       github.event.deleted == false && github.event.forced == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
       github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
-      github.run_attempt == 1 && github.ref == 'refs/heads/cloud/signing-root-rehearsal-activation-v2' &&
+      github.run_attempt == 1 && github.ref == 'refs/heads/cloud/signing-root-rehearsal-activation-v3' &&
       github.workflow_sha == github.sha && github.event.after == github.sha
     runs-on: windows-2025
     timeout-minutes: 10
@@ -78,6 +78,9 @@ jobs:
               $result.passed -isnot [bool] -or $result.release_qualified -ne $false -or
               $result.promotion_allowed -ne $false) { throw 'Exact public result required' }
           Get-Content -LiteralPath $path
+          $path = Join-Path $env:RUNNER_TEMP 'costflow-root-diagnostics/evidence.zip'
+          $item = Get-Item -LiteralPath $path
+          if ($item.Length -le 0 -or $item.Length -gt 131072 -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Public diagnostic ZIP cap/type differs' }
           "path=$path" >> $env:GITHUB_OUTPUT
           'ready=true' >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f

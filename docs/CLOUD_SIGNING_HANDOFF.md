@@ -2,24 +2,59 @@
 
 ## Latest staged outcome — October 3
 
-The unsigned path repair is independently frozen and pushed at
-`2967853e935f756e971ab48d87d6432f37b1ac30`, tree
-`ac780c776f367207f0eaf645ade37ad868f2ed70`, branch
-`cloud/unsigned-product-inventory-frozen-c-20261003`. It replaces the ASCII
-filename whitelist with Windows legality checks and bounded relative failure
-diagnostics. Its 1,154 passed / 36 skipped preparation gate does not qualify
-packaging. The fresh `cloud/unsigned-product-activation-v2` ref remains absent;
-only the parent can approve that single capped run. It does not depend on signer
-readiness. The actual first failing filename in run 37141101369 was not retained.
+The unsigned ContentTypes repair is independently frozen at
+`ddc4667d2df78daa095907c1435a6712ab7e3c75`, tree
+`018c19bde2bc6a57e099f4582b06b06983412925`, branch
+`cloud/unsigned-product-content-types-c-20261003`. The actual v3 run completed
+one real vpk pack but failed metadata readback. The repaired shared validator
+matches the pinned writer's leading-dot extension rule and retains actual XML
+and bounded differences. Its 1,213 passed / 21 skipped preparation gate does
+not qualify packaging; activation-v4 remains disabled and independent of Root.
 
-The separately approved public-only Root [run 37144219003](https://github.com/justintanghx/CostFlow/actions/runs/37144219003)
-timed out at its ten-minute cap. Its exact downloaded ZIP contains one zero-byte
-receipt, so Root introduction and cleanup are unobserved and unqualified. The
-[immutable outcome](signing-owner-approval/root-run-37144219003.json) records the
-source, activation, artifact and log hashes. No retry was made. The adapter now
-persists a negative receipt before native calls, emits fixed public stage markers,
-and refuses empty readback. These repairs have only offline evidence; they do
-not establish the cause of the native block or bypass Windows trust warnings.
+The public-only Root [run 37148139942](https://github.com/justintanghx/CostFlow/actions/runs/37148139942)
+used source `d589eff94ad3336c209a637c99218328473e103e`, tree
+`0405ea1747856ae81b7e4ee958212d84d39efaca`. Opening CurrentUser/Root and the
+baseline snapshot completed. `CertAddEncodedCertificateToStore` did not return
+before the 60-second stage deadline. Its 790-byte artifact retains a negative
+receipt: mutation state unknown, cleanup unqualified. No window was captured,
+so the native confirmation-dialog explanation remains a hypothesis.
+
+The [Microsoft SDK header](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/wincrypt.h#L9566-L9571)
+documents protected Root add **and delete** confirmation UI and access-denied
+behavior if refused. The [CertOpenStore reference](https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certopenstore)
+describes the protected-root behavior overridden by `UNPROTECTED_FLAG`; that
+flag is not introduced here. The crypt32 parameters and ownership implementation
+remain unchanged. Another frontend is not assumed to remove protected consent.
+
+The disabled **single v3 observation proposal** uses the same public CA SHA-256
+`5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9`, same
+CurrentUser/Root scope, one standard Windows job/attempt, ten-minute job limit,
+60-second stages, 180-second native-child cap and one-day retention. An independent
+observer must become ready within 15 seconds before the importer starts; it
+has a 220-second deadline and separate owned-process termination. No new owner
+cost authorization, certificate, key, repository permission or security change
+is requested. The parent selects the immutable source and enables the fresh ref.
+
+The importer reports PID/TID, SID/session, window station and thread desktop.
+The observer queries its accessible desktop, read-only input-desktop access/error,
+bounded top-level window/owner relations and process-thread states. It reads
+control text with 50 ms `WM_GETTEXT` timeouts. Text/screenshot export requires
+the exact public CA subject plus SHA-1/SHA-256 fingerprint, same SID/session;
+the evidence separately states whether the importer owns that window. Password
+and writable edit controls are excluded. Unknown controls suppress screenshots.
+No input, confirmation, focus, desktop switching, ACL, debug privilege, alternate
+store or global-policy API is used. Both add and delete stages are observed.
+
+One diagnostic ZIP replaces the previous receipt-only upload within the same
+128 KiB cap: the negative/positive native receipt, supervisor exit/deadline/
+termination evidence, at most 32 KiB observation JSON and at most two 32 KiB
+dialog-only PNGs. Only exact allowed members are included and all bytes are
+reopened before upload. An existing native return/error and cleanup snapshot
+survives a negative supervisor override. Observer stdout, token, environment,
+unrelated window text and desktop-wide screenshots are excluded.
+Empty/inaccessible observation does **not** prove no dialog. Killing the importer
+does **not** prove Root cleanup. UI evidence alone does not qualify private-key
+custody, Authenticode signing, TSA, public trust or SmartScreen reputation.
 
 The parent accepted the explicit internal test publisher policy described in
 [CLOUD_SIGNING_INTERNAL_TEST_REVIEW.md](CLOUD_SIGNING_INTERNAL_TEST_REVIEW.md).
