@@ -1,5 +1,28 @@
 # Inactive fresh-cluster hosted-VM qualification proposal
 
+## Authorized corrective result — 2026-10-03
+
+The parent explicitly approved one corrective transition from failed activation
+`3b3723a1`, with `created=false` and that exact predecessor guard. Reviewed
+activation `47c9943d396c91c2401e2f94dc795fece76d5193`, tree
+`4b382e2bc2bfe7cbe440b655fc1c03c240f06cf5`, was first published directly to the
+same dedicated ref, with parents `3b3723a1` and reviewed repair `f83fe16b`.
+Runtime source was exactly `f83fe16b06dafd404153ea9c78b920ebcfda9ead`, tree
+`940a1e886a710d9e80c9a3f7feda826a7ba3f62e`. No bounds or resource guards changed.
+The original parent account snapshot remained `2026-10-03T00:10:59Z`; only the
+short failed setup had run since, and conservative1500-minute/2MiB allowances
+were reused as explicitly authorized without inventing a new billing observation.
+
+[Run37082582776, attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37082582776)
+**passed in132seconds**. All15 provider/shipping session checks, all17 fresh
+proofs, TLS1.2/1.3 and positive runtime/image cleanup passed. The7976-byte artifact
+contains only the four allowed original JSON receipts,27044 uncompressed bytes,
+retained for one day. [Archive and hash index](../qualification/archive/2026-10-03-fresh-cluster-qualified/README.md)
+preserve those exact bytes and distinct source/run identities; local read-only
+receipt validation also passed. Production restore, full-stack and release flags
+remain false. The original first failure below stays failed. This ordinary
+workflow remains disabled; no further automatic retry is authorized.
+
 ## Actual first activation and focused repair
 
 The parent separately authorized one activation after reviewing fresh
@@ -15,10 +38,12 @@ The ordinary focused repair removes that argument while retaining setup's
 required `--venv`; the real doctor invocation and68 focused contracts passed.
 The [failed-run archive](../qualification/archive/2026-10-03-fresh-cluster-setup-failure/README.md)
 preserves the original failure metadata, exact selected error lines and distinct
-local repair JUnit. No actual fresh-cluster result or new qualification exists.
+local repair JUnit. At that first repair checkpoint, no actual fresh-cluster result
+or new qualification existed; the separately approved corrective result above
+was obtained afterward.
 
-The sections below describe the original reviewed proposal and its preparation
-checks. The consumed activation remains unchanged. This ordinary repair remains
+The sections below describe the original reviewed proposal, first failure and
+its preparation checks; future-tense activation statements are historical. The consumed activation remains unchanged. This ordinary repair remains
 disabled with empty pins; future execution requires a new reviewed activation
 identity/ref, matching guard/control pins, fresh budget review and separate retry
 authority. It does not reuse the first attempt's authority or relax resource guards.

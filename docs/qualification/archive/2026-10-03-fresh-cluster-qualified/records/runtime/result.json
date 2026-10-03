@@ -1,0 +1,403 @@
+{
+  "source": {
+    "head": "f83fe16b06dafd404153ea9c78b920ebcfda9ead",
+    "tree": "940a1e886a710d9e80c9a3f7feda826a7ba3f62e",
+    "python": "/home/runner/work/_temp/fresh-cluster-venv/bin/python",
+    "python_version": "3.13.7",
+    "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+  },
+  "image_ids": {
+    "gotrue": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+    "kong": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+    "postgrest": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+    "postgres": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+  },
+  "run_id": "18df2fb35f134312963779064328b9fb",
+  "owned_resource_plan": {
+    "network": "cf-auth-18df2fb35f134312963779064328b9fb",
+    "containers": [
+      "cf-auth-18df2fb35f134312963779064328b9fb-gotrue",
+      "cf-auth-18df2fb35f134312963779064328b9fb-kong",
+      "cf-auth-18df2fb35f134312963779064328b9fb-postgrest",
+      "cf-auth-18df2fb35f134312963779064328b9fb-postgres"
+    ],
+    "target": {
+      "run_id": "b98fcbb56add4460aceef832aa496c0f",
+      "network": "cf-auth-b98fcbb56add4460aceef832aa496c0f",
+      "containers": [
+        "cf-auth-b98fcbb56add4460aceef832aa496c0f-gotrue",
+        "cf-auth-b98fcbb56add4460aceef832aa496c0f-kong",
+        "cf-auth-b98fcbb56add4460aceef832aa496c0f-postgrest",
+        "cf-auth-b98fcbb56add4460aceef832aa496c0f-postgres"
+      ]
+    }
+  },
+  "real_auth_accepted": true,
+  "status": "protocol_passed",
+  "fresh_cluster_bounds": {
+    "memory": {
+      "host_available_bytes": 7191490560,
+      "bounded_cgroup_headrooms_bytes": [],
+      "effective_available_bytes": 7191490560
+    },
+    "available_memory_bytes": 7191490560,
+    "temporary_free_bytes": 11045240832,
+    "open_file_descriptors": 6,
+    "descriptor_soft_limit": 65536,
+    "max_containers": 8,
+    "max_networks": 2,
+    "max_native_handles": 8,
+    "max_transfer_children": 2,
+    "work_seconds": 180,
+    "overall_seconds_including_cleanup": 300
+  },
+  "synthetic_fresh_cluster_accepted": true,
+  "protocol": {
+    "protocol_checks": [
+      "synthetic_user",
+      "rejected_password",
+      "login",
+      "provider_token_validation",
+      "invalid_token",
+      "missing_session",
+      "unknown_session",
+      "heartbeat",
+      "postgrest_session_readback",
+      "postgres_session_readback",
+      "protected_api",
+      "logout",
+      "postgres_revocation_readback",
+      "revoked_session",
+      "revoked_heartbeat"
+    ],
+    "real_auth_accepted": false,
+    "scope": "protocol_only_requires_independent_runtime_qualification",
+    "invalid_token_rejection": {
+      "contract": "kong_3_9_1_gotrue_2_189_0_403_bad_jwt",
+      "provider_status": 403,
+      "provider_error_code": "bad_jwt",
+      "business_status": 401,
+      "business_error_code": "invalid_token",
+      "identity_and_token_absent": true,
+      "independent_session_absent_before_and_after": true
+    },
+    "synthetic_recovery": {
+      "all_auth_public_rows_match": true,
+      "table_owner_acl_rls_match": true,
+      "schema_function_policy_sequence_match": true,
+      "database_owner_acl_settings_and_default_acls_match": true,
+      "migration_schema_and_ledger_match": true,
+      "schema_comparison": "logical_surviving_column_order_all_other_fields_unchanged",
+      "physical_columns": {
+        "count": 15,
+        "examples": [
+          {
+            "object": "auth.oauth_clients.client_name",
+            "before": 7,
+            "after": 6
+          },
+          {
+            "object": "auth.oauth_clients.client_secret_hash",
+            "before": 3,
+            "after": 2
+          },
+          {
+            "object": "auth.oauth_clients.client_type",
+            "before": 13,
+            "after": 12
+          },
+          {
+            "object": "auth.oauth_clients.client_uri",
+            "before": 8,
+            "after": 7
+          },
+          {
+            "object": "auth.oauth_clients.created_at",
+            "before": 10,
+            "after": 9
+          },
+          {
+            "object": "auth.oauth_clients.deleted_at",
+            "before": 12,
+            "after": 11
+          },
+          {
+            "object": "auth.oauth_clients.grant_types",
+            "before": 6,
+            "after": 5
+          },
+          {
+            "object": "auth.oauth_clients.logo_uri",
+            "before": 9,
+            "after": 8
+          },
+          {
+            "object": "auth.oauth_clients.redirect_uris",
+            "before": 5,
+            "after": 4
+          },
+          {
+            "object": "auth.oauth_clients.registration_type",
+            "before": 4,
+            "after": 3
+          },
+          {
+            "object": "auth.oauth_clients.token_endpoint_auth_method",
+            "before": 14,
+            "after": 13
+          },
+          {
+            "object": "auth.oauth_clients.updated_at",
+            "before": 11,
+            "after": 10
+          },
+          {
+            "object": "auth.saml_relay_states.created_at",
+            "before": 7,
+            "after": 6
+          },
+          {
+            "object": "auth.saml_relay_states.flow_state_id",
+            "before": 9,
+            "after": 8
+          },
+          {
+            "object": "auth.saml_relay_states.updated_at",
+            "before": 8,
+            "after": 7
+          }
+        ],
+        "truncated": false,
+        "scope": "physical_column_numbers_are_diagnostic_only"
+      },
+      "table_count": 143,
+      "row_count": 160,
+      "migration_count": 74,
+      "reconstructed_cluster_roles_match": true,
+      "source_system_identifier": "7692233686671523864",
+      "target_system_identifier": "7692233737517486106",
+      "distinct_owned_clusters_verified": true,
+      "target_unseeded_empty_before_restore": true,
+      "typed_synthetic_globals_reconstructed": true,
+      "known_login_credentials_verified": true,
+      "dump_sha256": "1d7d956f5fc049b564183408517f174514a3b655ad23ecb92e7e584999a75dad",
+      "dump_bytes": 443137,
+      "three_way_dump_integrity_verified": true,
+      "owners_and_acls_preserved": true,
+      "scope": "synthetic_fresh_cluster_on_same_executor_not_new_server_or_production_globals",
+      "restored_provider_user_verified": true,
+      "restored_postgrest_and_sql_session_verified": true,
+      "tls_versions": [
+        "TLSv1.2",
+        "TLSv1.3"
+      ],
+      "protected_business_and_admin_heartbeat_over_tls": true,
+      "untrusted_certificate_wrong_host_and_plaintext_rejected": true,
+      "missing_invalid_bearer_rejected": true,
+      "certificate_sha256": "d7cc5cf4c6abe8be609d27efa687f723d922015b2ad889851ff17bdb53776597",
+      "tls_scope": "native_business_admin_loopback_edge_internal_provider_gateway_remains_http",
+      "remaining_logout_revocation_checks_use_restored_database_and_tls": true,
+      "restored_session_revoked_and_source_cluster_session_still_active": true
+    }
+  },
+  "cleanup": {
+    "target": {
+      "complete": true,
+      "errors": [],
+      "resources": {
+        "processes": [
+          {
+            "pid": 7950,
+            "create_time": 1790987736.8,
+            "port": 57429,
+            "absent": true
+          },
+          {
+            "pid": 7949,
+            "create_time": 1790987736.8,
+            "port": 51739,
+            "absent": true
+          },
+          {
+            "pid": 6220,
+            "create_time": 1790987734.51,
+            "port": 40335,
+            "absent": true
+          },
+          {
+            "pid": 5587,
+            "create_time": 1790987732.97,
+            "port": null,
+            "absent": true
+          },
+          {
+            "pid": 5535,
+            "create_time": 1790987732.86,
+            "port": null,
+            "absent": true
+          },
+          {
+            "pid": 5445,
+            "create_time": 1790987731.72,
+            "port": 38397,
+            "absent": true
+          }
+        ],
+        "containers": [
+          {
+            "name": "cf-auth-b98fcbb56add4460aceef832aa496c0f-postgrest",
+            "image_id": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+            "absent": true,
+            "id": "8502a20916b8417b42ee294cbc52c06e6a78101c94a32d60f7f4e29b39abfc3f"
+          },
+          {
+            "name": "cf-auth-b98fcbb56add4460aceef832aa496c0f-gotrue",
+            "image_id": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+            "absent": true,
+            "id": "d5259d9c37e2586ce47a4de4d908f3c6437f3b919aa8d8cd443243bd58f99402"
+          },
+          {
+            "name": "cf-auth-b98fcbb56add4460aceef832aa496c0f-kong",
+            "image_id": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+            "absent": true,
+            "id": "f8345e1e3921c17739c083d30612e6dc8b5ec5f5e4b6ad25fc619d155f07e644"
+          },
+          {
+            "name": "cf-auth-b98fcbb56add4460aceef832aa496c0f-postgres",
+            "image_id": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d",
+            "absent": true,
+            "id": "49641fa686ad9b4d32589222a11e779fe6b98ec14abe5a1b1ce3cf7a25d52da4"
+          }
+        ],
+        "network": {
+          "name": "cf-auth-b98fcbb56add4460aceef832aa496c0f",
+          "absent": true,
+          "id": "8e82e7df0419113c33a47f6d4cfeb762b4fc044570b0bc7e940616dd969d1e03"
+        },
+        "ports": [
+          {
+            "service": "admin",
+            "host": "127.0.0.1",
+            "port": 57429,
+            "closed": true
+          },
+          {
+            "service": "business",
+            "host": "127.0.0.1",
+            "port": 51739,
+            "closed": true
+          },
+          {
+            "service": "kong-relay",
+            "host": "127.0.0.1",
+            "port": 40335,
+            "closed": true
+          },
+          {
+            "service": "postgres-relay",
+            "host": "127.0.0.1",
+            "port": 38397,
+            "closed": true
+          }
+        ]
+      },
+      "private_files_absent": true,
+      "private_directory_absent": true
+    },
+    "source": {
+      "complete": true,
+      "errors": [],
+      "resources": {
+        "processes": [
+          {
+            "pid": 4679,
+            "create_time": 1790987725.86,
+            "port": 35515,
+            "absent": true
+          },
+          {
+            "pid": 4678,
+            "create_time": 1790987725.86,
+            "port": 48489,
+            "absent": true
+          },
+          {
+            "pid": 3041,
+            "create_time": 1790987723.74,
+            "port": 44459,
+            "absent": true
+          },
+          {
+            "pid": 2744,
+            "create_time": 1790987719.9,
+            "port": 47501,
+            "absent": true
+          }
+        ],
+        "containers": [
+          {
+            "name": "cf-auth-18df2fb35f134312963779064328b9fb-postgrest",
+            "image_id": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+            "absent": true,
+            "id": "885aab54e574fef0868c9b4f043762a0faf20a95a6a8c7f8c470cb5a2632d1fb"
+          },
+          {
+            "name": "cf-auth-18df2fb35f134312963779064328b9fb-gotrue",
+            "image_id": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+            "absent": true,
+            "id": "31e5dd82f74d19bc39f1363b4bfe82f716a98eb0df91b9c4d11dac8d85c7cd3f"
+          },
+          {
+            "name": "cf-auth-18df2fb35f134312963779064328b9fb-kong",
+            "image_id": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+            "absent": true,
+            "id": "a9c3979ba640127dc03ffd08a71a0224e88540655ad2f61794e5e0187e633817"
+          },
+          {
+            "name": "cf-auth-18df2fb35f134312963779064328b9fb-postgres",
+            "image_id": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d",
+            "absent": true,
+            "id": "f5483043a2821b65029f4b774f879a5da8578ac05fef07a5f3a4b51d9e57a316"
+          }
+        ],
+        "network": {
+          "name": "cf-auth-18df2fb35f134312963779064328b9fb",
+          "absent": true,
+          "id": "98892fa29d7969614c2b7145abd4437101a107ce160495e94e2aa88bbd3118d1"
+        },
+        "ports": [
+          {
+            "service": "admin",
+            "host": "127.0.0.1",
+            "port": 35515,
+            "closed": true
+          },
+          {
+            "service": "business",
+            "host": "127.0.0.1",
+            "port": 48489,
+            "closed": true
+          },
+          {
+            "service": "kong-relay",
+            "host": "127.0.0.1",
+            "port": 44459,
+            "closed": true
+          },
+          {
+            "service": "postgres-relay",
+            "host": "127.0.0.1",
+            "port": 47501,
+            "closed": true
+          }
+        ]
+      },
+      "private_files_absent": true,
+      "private_directory_absent": true
+    },
+    "overall_deadline_met": true,
+    "complete": true
+  },
+  "last_stage": "fresh_cluster_backup",
+  "fresh_target_last_stage": "restored_session_tls_readback"
+}

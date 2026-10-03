@@ -17,8 +17,8 @@ It does not complete the full cloud qualification or a release.
 | --- | --- |
 | Cache-independent Linux native auth/session chain | **Passed.** Ten PG checks, six provider/Admin/PostgREST/SQL component checks, all 15 shipping session checks, 69 auth migrations and six least-privilege roles. Five native services, the PG supervisor/foreground/group/detached workers, loopback listeners and owned PG/artifact roots were positively cleaned up. |
 | Exact Docker/Kong/Supabase stack | **Passed bounded synthetic four-container auth/session gate.** Frozen `ca10994e` ran all 15 real provider and shipping API/session checks in 9.652 seconds, exit0. Malformed bearer returned provider403/`bad_jwt` and shipping API401/`invalid_token`, with no identity/token and independent session absence before/after. Four owned processes, four containers, four loopback listeners, the internal network and private files were positively absent after cleanup. [Passing receipts](rehearsal/container-auth-qualified-20261002/README.md) and the [earlier failed full run plus passing compatibility probe](rehearsal/container-auth-20261002/README.md) retain distinct source bindings. This does not qualify the production ten-container stack, Supavisor, production permissions, TLS edge, performance or Windows release. |
-| Synthetic database restore and native API loopback TLS | **Passed on the existing owned PG cluster.** Frozen `aaee1dc` passed all15 session checks in13.989seconds, exit0. Its443,147-byte private custom dump restored143 auth/public tables,160 rows and74 migration ledger entries with strict logical schema, data, ownership/ACL/RLS, policies/functions/sequences, database/default settings and existing roles matching. Real provider/REST/SQL and shipping Business/Admin readback passed TLS1.2/1.3 plus certificate/plaintext/bearer rejection; final SQL proved restored-session revocation while the retained source stayed active. Six PIDs/listeners, four containers, one network and private files were absent after cleanup. [Failed and passed originals plus hash index](rehearsal/synthetic-restore-tls-20261002/README.md) remain distinct. Fresh-cluster/global-role reconstruction and production restore remain unqualified. |
-| Fresh synthetic PG cluster reconstruction | **Implemented; saved-executor resource preflight blocked before runtime.** Frozen `c673737c` rejected hidden memory ancestors; no containers were created and no restore was attempted. Separate owned source/target clusters, typed known globals and builtin database security, empty target, three-way bounded private dump integrity, full logical/data/role equality, retained provider/API/TLS/session proofs and independent cleanup. [Explicit flag, manifest and resource/deadline bounds](rehearsal/REAL_AUTH_REHEARSAL.md#fresh-synthetic-cluster-reconstruction). This source preparation does not qualify a new physical server or production globals/backup. |
+| Synthetic database restore and native API loopback TLS | **Passed on the existing owned PG cluster.** Frozen `aaee1dc` passed all15 session checks in13.989seconds, exit0. Its443,147-byte private custom dump restored143 auth/public tables,160 rows and74 migration ledger entries with strict logical schema, data, ownership/ACL/RLS, policies/functions/sequences, database/default settings and existing roles matching. Real provider/REST/SQL and shipping Business/Admin readback passed TLS1.2/1.3 plus certificate/plaintext/bearer rejection; final SQL proved restored-session revocation while the retained source stayed active. Six PIDs/listeners, four containers, one network and private files were absent after cleanup. [Failed and passed originals plus hash index](rehearsal/synthetic-restore-tls-20261002/README.md) remain distinct. This same-cluster receipt alone does not qualify fresh-cluster reconstruction; the separately qualified synthetic path is below. Production globals/restore remain unqualified. |
+| Fresh synthetic PG cluster reconstruction | **Passed bounded synthetic cold-image qualification.** [Run37082582776, attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37082582776), activation `47c9943d`, frozen source `f83fe16b`/tree `940a1e88`, completed in132seconds. Four exact official images were initially absent, acquired once and removed; distinct source/target PG identities, all15 provider/shipping session checks, all17 fresh proofs and TLS1.2/1.3 passed. Ten tracked processes, eight containers, two networks, eight listeners, owned private files/directories and all four image references/IDs were positively absent. [Original four receipts and hash index](qualification/archive/2026-10-03-fresh-cluster-qualified/README.md). Earlier saved-executor resource block and first hosted setup failure remain separate failed evidence. This does not qualify a new physical server or production globals/backup. |
 | Production backup and isolated application restore | **Unqualified.** Earlier tiny synthetic API/worker, dump/restore and 086 rehearsals retain their own evidence. Actual backup provenance/coverage, approved isolated target, current expected BUSINESS manifest and executed application/rollback readback remain required by the existing restore gate. The production server rebuild definition remains inert and reference-only. |
 | Current signed Windows candidate and release | **Current release unqualified.** Historical run37075156076 completed55 provenance checks, native SignedCms and synthetic DPAPI seed/read. Native OS trust was false (`0x800b010a`); the retained SmartScreen process guard then blocked before Loopback/Setup/product UI. Visible prompt state is unknown. [Original45-record evidence](qualification/archive/2026-10-02-windows-historical-diagnostics/INDEX.json) preserves those narrower passes without qualifying current signing, interactive GUI/UAC, installation or upgrades. |
 
@@ -34,7 +34,7 @@ and `auth.saml_relay_states` while all surviving-column logical contracts matche
 This establishes why logical restoration needs that comparison; it does not
 rewrite the earlier receipt's missing diagnosis.
 
-The next possible bounded closure is [fresh synthetic cluster reconstruction](rehearsal/REAL_AUTH_REHEARSAL.md#fresh-synthetic-cluster-reconstruction).
+The bounded closure now passed is [fresh synthetic cluster reconstruction](rehearsal/REAL_AUTH_REHEARSAL.md#fresh-synthetic-cluster-reconstruction).
 The separately authorized hosted first attempt
 [37081212239](https://github.com/justintanghx/CostFlow/actions/runs/37081212239)
 on activation `3b3723a1` and frozen runtime source `af25315d` failed during setup:
@@ -44,8 +44,14 @@ preflight and all container/restore execution were skipped; no receipt artifact
 was produced. This remains a failed setup attempt, not a restore failure.
 The [failed-run archive and focused ordinary repair](qualification/archive/2026-10-03-fresh-cluster-setup-failure/README.md)
 preserve that scope. The corrected real doctor invocation and68 focused contracts
-passed locally, but the fresh-cluster gate remains unqualified. No retry or
-resource/security guard relaxation is authorized by this source publication.
+passed locally. The separately approved corrective activation `47c9943d`
+then passed [run37082582776](https://github.com/justintanghx/CostFlow/actions/runs/37082582776),
+using exact repair `f83fe16b06dafd404153ea9c78b920ebcfda9ead`, tree
+`940a1e886a710d9e80c9a3f7feda826a7ba3f62e`. The
+[original passing receipts](qualification/archive/2026-10-03-fresh-cluster-qualified/README.md)
+validate all retained proofs and positive cleanup. No resource/security guard
+was relaxed. The ordinary workflow remains disabled; both separately approved
+activations are consumed and no further automatic retry is authorized.
 A separate owned target stack reuses the same exact images, reconstructs only
 known synthetic roles/memberships/settings and existing per-run passwords, restore
 the private database dump, prove a different PG system identifier, and repeat
@@ -57,10 +63,10 @@ expose a private cgroup view. The parent reported a visible16GiB limit with
 8.15GiB used, host available16.61GiB, temporary disk8.70GiB and FD soft limit16384
 with5 open, but hidden ancestor capacity remained unverifiable. No containers
 were created, no restore was attempted, and the guard remains unchanged.
-A standard Ubuntu24.04 hosted VM with a complete initial cgroup-v2 hierarchy may
-support a later bounded qualification using normal pulls of the exact official
-image digests. That remains an inactive proposal pending frozen pins and a fresh
-account-wide $0 Stop usage/headroom check; no CI or image pull is activated here.
+The eligible standard Ubuntu24.04 hosted VM passed the unchanged complete
+initial-cgroup resource guard and normal one-time pulls of the exact official
+image digests in the corrective run. The ordinary source remains an inactive
+proposal; its immutable activation is separate from this documentation update.
 Unknown globals fail closed. Production backup
 provenance, actual fresh-server recovery, formal BUSINESS restore/rollback,
 persistent TLS/full-stack and current Windows release remain open.
@@ -1128,37 +1134,124 @@ template is deliberately blocked.
 
 ## Existing execution and acceptance owners
 
-- Staging: verify the provider/account/resource identity and independent DB,
-  network and TLS scope before running the retained migration, rollback and
-  application readback tools. `scripts/phase9_application_restore_gate.py`
-  requires `--apply`, an exact expected manifest/database/source identity and
-  separate business/migration evidence outputs; it must target an authorized
-  isolated database. The retained Docker recovery partition is distinct from
-  an actual backup restore. Never infer production backup coverage from a
-  managed-DB policy when PG may run in a Lighthouse container.
-- Windows: use `scripts/phase9_windows_sandbox_config.py` with the exact
-  candidate/fixture/runtime/operation manifests once signed artifacts exist.
-  Historical 2.2.2 retains `costflow.signed_build.v1` and host/Sandbox support.
-  Explicit 2.4.6 uses `costflow.product_recovery_signed_build.v1`, full executed
-  BUSINESS inputs and a source-pinned v2 plan on an isolated Windows host;
-  current full evidence paths are not supported by Sandbox mapping. The script
-  verifies actual launched image hash/signature and fresh Full Setup login.
-  Separately record interactive focus/paint, two-client convergence, UAC,
-  baseline-to-candidate upgrade, cancellation, uninstall and rollback. The
-  cloud VM's license and test-account approval are operator gates; offscreen
-  hosted tests do not cover them. Reject an old-writer downgrade until its
-  manual-cell behavior is proven safe.
-- Signing: identify the eligible subject/service and current certificate before
-  any signing. Reuse the signed-build/promotion manifest and Authenticode
-  validators; compare signer thumbprint, actual bytes, launched image and
-  source/archive identity. Prior-release signatures do not certify this build.
-- Backup: first inspect the existing Shanghai Lighthouse/PG backup references
-  read-only against the exact instance and database fingerprint. Restore only
-  to a separately identified isolated target. Use the existing application
-  restore gate for migration rollback/reapply, roles/RLS, business facts and
-  application readback. `phase9_ops_backup_restore_monitoring.py` has a
-  read-only default; its `--run-restore-drill` and monitoring-install options
-  are actions and are not part of this preparation.
+Updated 2026-10-03: the completion agreement includes every unfinished item
+below. The parent coordinates one implementation owner per scope and merges
+reviewed commit/tree pins; the Linux integration writer does not edit Windows
+or restricted-ops implementation files concurrently. Preparation and ordinary
+repository tests/publication are approved. This plan is not action-time authority
+for signing-key transfer/use, persistent credentials, expanded server access,
+CA import, production mutation or deployment. Those operations require the
+owner's approval of the exact identity, action and recovery path when performed.
+
+- **Linux integration writer; parent accepts:** complete the fresh synthetic
+  cluster gate on the eligible included runner with the retained resource,
+  identity, deadline, zero-spend and cleanup guards. The first hosted activation
+  failed during setup; retain that failure independently of the corrected run.
+  Acceptance requires all15 real provider/shipping session checks, all17 fresh
+  proofs, TLS1.2/1.3, distinct source/target clusters and every positive owned
+  cleanup assertion. This remains synthetic evidence; persistent full-stack TLS
+  and actual production backup restoration require their own receipts. One
+  corrective execution was separately authorized on frozen repair `f83fe16b`,
+  tree `940a1e88`; activation `47c9943d`, tree `4b382e2b`, runs
+  [37082582776](https://github.com/justintanghx/CostFlow/actions/runs/37082582776).
+  The corrective run passed with original receipts retained; no further
+  automatic retry is authorized. The Linux writer also owns preparation for
+  complete isolated full-stack staging: identify an already eligible private
+  zero-incremental-cost target, bind provider/account, manifest/source, independent
+  DB/network and TLS identities, and run the retained complete provider/API,
+  permissions/pooling, migration/rollback and application readback gates with
+  Auth/Business/Admin/AI coverage and positive cleanup after exact execution
+  approval. Bounded four-container results do not certify the production
+  ten-container stack or Supavisor. No persistent staging host is presumed
+  available and production cannot be repurposed as that target.
+- **Windows worker; Windows operator accepts:** correct the current diagnostic
+  guard using independent process and visible-window evidence, with regression
+  coverage that still blocks a genuine security prompt or unknown observation.
+  Process presence alone cannot establish what was displayed. Preserve OS trust,
+  SmartScreen, UAC and signature assertions and host security settings. Then
+  execute actual install/login, focus/paint, second-instance handling,
+  two-client convergence and the complete baseline2.4.5-to-candidate2.4.6
+  shipping updater path on an eligible licensed isolated Windows host. Retain
+  hashes of installed/launched images, visible UAC accept/deny, automatic update
+  notification/user confirmation, cancellation/no-drift, uninstall and safe
+  rollback. Direct Update.exe invocation, offscreen tests and historical CMS or
+  DPAPI passes cannot fill these cells. Use the existing
+  [current candidate boundary](CLOUD_DEVELOPMENT.md#current-246-windows-inputs-and-generator-boundary)
+  and [manual matrix](CLOUD_DEVELOPMENT.md#exact-manual-windows-terminal-matrix-all-unverified),
+  not a second checklist. Reject an old-writer downgrade until manual-cell
+  compatibility is proven.
+- **Windows/signing worker prepares; existing leaf-key owner approves:** bind
+  the current eligible signing identity, leaf certificate and matching existing
+  private key to the frozen candidate and signed-build/promotion manifest.
+  Prepare a protected, task-scoped cloud handoff with explicit custody and
+  deletion/readback evidence; the owner must approve the actual key transfer
+  and signing operation. Keep keys and credentials out of chat, Git, CI
+  artifacts and receipts; do not create persistent credentials or import a CA.
+  Build/sign immutable assets once and verify actual bytes, SHA256, signer,
+  source/archive and launched image. Record certificate chain, timestamp and
+  actual native OS trust separately from cryptographic signature validity and
+  visible SmartScreen state. Historical signer evidence does not prove current
+  key availability, chain trust or signed candidate acceptance. Unknown trust
+  remains unverified; secure handoff does not itself close the Windows gate.
+- **Restricted-ops worker prepares; production owner approves each connection:**
+  prepare the fixed-command TAT route against the exact approved account,
+  Shanghai region and live instance identity. First establish availability and
+  the approved command/response contract. Before each actual invocation, obtain
+  precise approval of the command, target, duration/output bounds and sanitized
+  readback. Acceptance requires a successful bounded connection and the exact
+  allowed inventory result, with invocation identity and observed exit status.
+  No generic remote shell, arbitrary command forwarding, new persistent
+  credential, account/key, agent installation, firewall change or wider grant
+  follows from agreement to this plan. Do not substitute console metadata for
+  host/PostgreSQL evidence or assume TAT is already available.
+- **Restricted-ops worker; backup/production owner accepts:** establish actual
+  backup coverage of the live production PostgreSQL database, including its
+  database fingerprint, container/volume identity, roles/memberships,
+  extensions/configuration and any required non-database files. Verify existing
+  completed provider/export references and their age, scope, hash/readability
+  and RPO; a managed-database policy is insufficient for PG in Lighthouse.
+  Obtain an approved private isolated restore target distinct from production
+  and bind the independent current BUSINESS expected manifest/source identity.
+  Execute the existing application restore gate for migration rollback/reapply,
+  roles/ACL/RLS, business facts and application readback, measuring recovery
+  time and retaining positive cleanup. Use explicit current release-version
+  inputs; the historical2.2.2 default does not qualify2.4.6. Confirm the existing
+  off-host provider/server/OneDrive retention through actual completed,
+  readable/restorable copies, expiry and owner-controlled encryption custody.
+  Keep current plus verified rollback evidence under the existing policy;
+  neither local cache nor a retention policy alone proves recovery. Follow
+  [restore preparation](RESTORE_PORTABILITY_PREPARATION.md) and
+  [accepted backup evidence](STORAGE_LIFECYCLE_RUNBOOK.md#6-backup-evidence-accepted-by-deployment);
+  create no parallel backup stack, storage purchase or production restore.
+  `phase9_ops_backup_restore_monitoring.py` remains read-only by default;
+  restore-drill and monitoring installation are separately approved actions.
+- **Parent/release owner; restricted-ops worker executes approved operations:**
+  prepare release-specific controlled deployment and rollback against one frozen
+  current version/commit/tree, signed packages, prebuilt image hashes and
+  configuration. Bind accepted backup evidence, disk headroom, current and
+  rollback identities, data-compatible recovery commands and stop triggers
+  before mutation. The owner approves the exact production target, command set,
+  mutation window and recovery path at execution time. Retain four-entry
+  Auth/Business/Admin/AI smoke, hostname/CA-verifying TLS, closed debug/docs
+  surfaces, image/configuration and asset readbacks, feed-last promotion and
+  actual update canary before version-floor/main/tag/release finalization.
+  Verify rollback/readback for the release's immediate predecessor rather than
+  borrowing historical commands or receipts. Follow the retained
+  [cutover safety and rollback evidence](CLOUD_CUTOVER_RUNBOOK.md#production-release-entry-safety)
+  subject to its historical-version notices and the
+  [storage/deployment guard](STORAGE_LIFECYCLE_RUNBOOK.md#6-backup-evidence-accepted-by-deployment).
+  Production never builds images; a failed preflight blocks deployment.
+
+Full cloud acceptance remains pending until the relevant provider/API/TLS,
+current signed Windows install/UI/upgrade, actual backup/isolated application
+restore and rollback evidence bind the intended frozen candidate, with the
+retained BUSINESS, PRODUCT and full quality gates satisfied. Missing independent
+oracle provenance remains a blocker; do not derive expected facts from the
+restored output or relabel synthetic receipts. The parent records acceptance
+before starting performance or broad A/B/C work. Formal performance and final
+release signing/promotion then retain the master plan's order; candidate signing
+needed for Windows qualification is not a final release promotion. No production
+deployment or persistent resource is authorized by this planning update.
 
 ### Candidate producer compatibility (local unit qualification only)
 
@@ -1196,12 +1289,14 @@ For future read-only inspection, first confirm the exact instance ID and
 authorized route in Tencent's console. Tencent documents login to an existing
 Lighthouse Linux instance by [SSH with an associated key or password](https://cloud.tencent.com/document/product/1207/44643);
 [CAM](https://cloud.tencent.com/document/product/598/18564) can separately
-scope console/API metadata visibility. The preferred persistent cloud route is
-an existing approved SSH identity in an approved secret store/agent, bound to
-this instance's verified host key and a read-only OS role. Confirm reachability
-from the chosen cloud workspace before relying on it. Do not put an SSH key in
-Git, CI artifacts or chat, reuse a production DSN, bind a new key, alter the
-firewall or probe the public host under this preparation. Console-only read
+scope console/API metadata visibility. The current unfinished connection work
+is the restricted-ops worker's fixed-command TAT preparation described above;
+its availability and each exact invocation still require owner verification and
+approval. An already approved SSH identity, verified host key and read-only OS
+role remain an alternative only within their existing authorized scope. This
+plan creates neither route nor credential. Do not put an SSH key in Git, CI
+artifacts or chat, reuse a production DSN, bind a new key, alter the firewall or
+probe the public host under this preparation. Console-only read
 access can inventory provider backup metadata but cannot by itself prove
 Docker PostgreSQL backup coverage or restore success. Any new OS account/key,
 network rule or resource needs a separate exact approval and zero-cost check.
