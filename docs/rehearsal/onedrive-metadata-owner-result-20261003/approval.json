@@ -42,8 +42,13 @@
   "authorized_executor": "owner, once through existing selected OrcaTerm connection; this workstream must not execute remotely",
   "attempt_limit": 1,
   "retry_authority": false,
-  "receipt_received": false,
-  "state": "owner_approved_one_attempt_awaiting_receipt",
+  "receipt_received": true,
+  "state": "owner_one_attempt_completed_approval_consumed",
   "workstream_remote_calls": false,
-  "checked_at": "2026-10-03T15:20:01.751652+00:00"
+  "checked_at": "2026-10-03T15:20:01.751652+00:00",
+  "execution_receipt_event_id": "Sentinel_54349f1729288191a39390a212677125",
+  "execution_observed_at": "2026-10-03T15:21:06Z",
+  "receipt_received_at": "2026-10-03T15:21:40Z",
+  "approval_consumed": true,
+  "result_archived_at": "2026-10-03T15:41:27.778074+00:00"
 }

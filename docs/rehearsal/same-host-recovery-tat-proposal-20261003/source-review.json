@@ -1,0 +1,50 @@
+{
+  "schema": "costflow.tat_same_host_primary_source_review.v1",
+  "checked_at": "2026-10-03T15:41:27.778074+00:00",
+  "method": "public web pages and one normal HTTPS public-source read; no credentials or Tencent account API call",
+  "sources": [
+    {
+      "url": "https://cloud.tencent.com/document/product/598/70026",
+      "page_updated": "2026-09-11",
+      "findings": [
+        "InvokeCommand and DescribeInvocationTasks have command and Lighthouse instance resource authorization",
+        "CreateCommand is operation-level",
+        "no request-field restriction claim established by this table"
+      ]
+    },
+    {
+      "url": "https://cloud.tencent.com/document/product/1340/56294",
+      "page_updated": "2026-06-02",
+      "findings": [
+        "command and lighthouse instance resource syntax",
+        "examples use separate command and instance permissions"
+      ]
+    },
+    {
+      "url": "https://raw.githubusercontent.com/TencentCloud/tencentcloud-sdk-python/master/tencentcloud/tat/v20201028/models.py",
+      "bytes": 239896,
+      "sha256": "a47233b94830266d7661c4700a1fc53b145cfc6fa0d3f81467f71b2dac1a0a08",
+      "request_model": "InvokeCommandRequest",
+      "fields": [
+        "CommandId",
+        "InstanceIds",
+        "Parameters",
+        "Username",
+        "WorkingDirectory",
+        "Timeout",
+        "OutputCOSBucketUrl",
+        "OutputCOSKeyPrefix"
+      ],
+      "mutable_source_hashed_not_a_runtime_version_pin": true,
+      "independent_signature_verification": false
+    }
+  ],
+  "api_page_fetch_limitations": [
+    "InvokeCommand API page could not be fetched through web tool; override fields corroborated with current official SDK model instead"
+  ],
+  "interpretations": [
+    "ID resource scope does not establish locks on username/cwd/timeout/COS or request frequency",
+    "root helper env clearing cannot by itself qualify agent/pre-shell startup",
+    "code/client filtering does not prove provider effective authority"
+  ]
+}

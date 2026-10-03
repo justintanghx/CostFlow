@@ -1,0 +1,30 @@
+{
+  "schema": "costflow.same_host_candidate_native_execution.v1",
+  "checked_at": "2026-10-03T16:00:11.418614+00:00",
+  "image_id": "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+  "python": "3.10",
+  "network": "none",
+  "filesystem": "read-only",
+  "memory_mib": 128,
+  "cpu": 1,
+  "pids": 32,
+  "user": "0:0",
+  "capabilities": "all dropped",
+  "exact_final_command_exit_code": 0,
+  "output_schema": "costflow.same_host_restore_resource_observation.v1",
+  "status": "resource_observation",
+  "restore_admitted": false,
+  "expected_missing_selected_paths": {
+    "backup_script": "blocked",
+    "root_cron": "blocked",
+    "selected_daily": "blocked",
+    "ubuntu_cron": "blocked",
+    "upload_script": "blocked"
+  },
+  "raw_local_resource_output_private_only": true,
+  "raw_output_sha256": "48fea132890927438e46538fde9dbf07cc16402dd5f21f25e5921d692e99c065",
+  "source_FS_fixture_root_UID_remapped": false,
+  "workspace_pytest_root_UID_remapped_for_FS_fixture_only": true,
+  "native_fixture_is_not_TAT_or_production_acceptance": true,
+  "initial_fixture_bind_permission_failures": "new nonsecret script/command0600 under cap-drop fixture; changed those new candidate files to0644 and repeated successful native tests; no production permissions changed"
+}

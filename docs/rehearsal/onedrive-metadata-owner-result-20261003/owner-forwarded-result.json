@@ -1,0 +1,79 @@
+{
+  "schema": "costflow.owner_forwarded_onedrive_metadata_result.v1",
+  "provenance": {
+    "event_id": "Sentinel_54349f1729288191a39390a212677125",
+    "observed_at": "2026-10-03T15:21:06Z",
+    "received_at": "2026-10-03T15:21:40Z",
+    "kind": "parent_forwarded_owner_bounded_result",
+    "representation": "sanitized normalization of compressed forwarded fields, not a verbatim console transcript",
+    "independent_console_cloud_library_or_provider_response_obtained": false,
+    "workstream_remote_calls": false
+  },
+  "binding": {
+    "prepared_commit": "dd6435ef1bb4020b813bec5cf0f7f6788ad53330",
+    "prepared_program_bytes": 15760,
+    "prepared_program_sha256": "38efb21d589b62c4bca3a3bf7f1191fb011441a09749d52b1794fa1bf4b0759d",
+    "executed_program_hash_independently_reported": false,
+    "prepared_binding_is_not_an_independent_execution_observation": true,
+    "owner_approval_event_id": "Sentinel_eb436c8ad33c819193258a285d4c904e",
+    "one_owner_approval_consumed": true,
+    "retry_or_future_remote_authority": false
+  },
+  "reported_observation": {
+    "prepared_schema": "costflow.existing_onedrive_metadata.v2",
+    "forwarded_schema_suffix": "existing_onedrive_metadata.v2",
+    "status": "metadata_observation",
+    "route": "onedrive:CostFlowBackups",
+    "rclone_version": "1.74.3",
+    "rclone_sha256": "9700aa1273ac73d6d0833c43ba63fe830516422cb131960b8c1a24ced789cba0",
+    "drive_id_sha256": "f794fb50c3e0ede394954bdb34a5e3b4d5f3e4264e7b91dc5894e64d800c3a7a",
+    "drive_type": "personal",
+    "effective_region": "global",
+    "region_basis": "reported as global default",
+    "quota": {
+      "total": 1104880336896,
+      "used": 870482496717,
+      "free": 234397840179,
+      "trashed": 0
+    },
+    "objects": [
+      {
+        "key": "hourly/costflow-20261003-210001.dump.zst",
+        "status": "not_observed",
+        "bytes": null,
+        "mtime": null
+      },
+      {
+        "key": "daily/costflow-20261003.dump.zst",
+        "status": "observed",
+        "bytes": 174699150,
+        "mtime": "2026-10-02T16:01:07Z"
+      }
+    ],
+    "error": null,
+    "mem_available_bytes": 1658535936,
+    "config_changed": true,
+    "auth_file_state": "safe_after_call_persistence_unproven",
+    "auth_temporary_files_state": "not_inventoried_no_cleanup",
+    "token_persistence_verified": false,
+    "private_verified": "unknown",
+    "coverage": "unknown",
+    "transfer_performed": false,
+    "peak_child_rss_bytes": 66805760
+  },
+  "interpretation": {
+    "quota_sum_consistent": true,
+    "hourly_is_not_a_verified_404_or_absence": "Files-only StatJSON null can represent absent/directory/excluded root. OneDrive NewFs may suppress a failed parent FindRoot and return an Fs treated as directory/root. Underlying ancestor lookup failures are not ruled out.",
+    "daily_size_mtime_matches_forwarded_local_v3_stat": true,
+    "matching_stat_tuple_establishes_content_identity": false,
+    "full_payload_hash_or_backup_completion_or_snapshot_consistency": false,
+    "config_change_is_authorized_existing_auth_maintenance": true,
+    "config_change_proves_persisted_token": false,
+    "current_private_auth_file_safety_is_reported_not_independently_verified": true,
+    "three_cli_calls_are_not_three_http_requests": true,
+    "generic_reported_error_null_does_not_prove_all_internal_provider_lookups_succeeded": true,
+    "production_restore_accepted": false
+  },
+  "excluded_fields": "no raw drive/account IDs, tokens/config, URLs/provider errors, backup content or private object inventories",
+  "checked_at": "2026-10-03T15:31:51.138955+00:00"
+}
