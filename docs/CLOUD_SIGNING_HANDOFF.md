@@ -915,6 +915,70 @@ $0、Actions budget $0、Stop usage Yes。已知随后两项 83 秒诊断和 125
 本 worker 未认证账单 UI，不能声称自行核验当前/事后账户账单。没有付费
 服务、存储 artifact/cache、环境 reviewer/secrets、设置或真实凭据改变。
 
+**v3 首次原生行动回读（2026-10-03）：失败；不重试。** 独立审查确认
+原生范围未改变，最终相关四套离线测试 **346 passed**，PowerShell parser/
+C# 仅编译/finally doubles、Ruff、actionlint 和 docs consistency 均通过。
+普通准备分支发布后 Actions 为 0。冻结候选
+`4ce3828dfcf0c2d9056f45be2cb1c16e74217755`，tree
+`51035168a84b4958546dbac4fdc82bfb303a6784`，唯一父提交
+`5dc70feb82b99ad8718e99ef6a65c2855a409425`；只更改两项 runtime config，
+字节等于上表提案。原 owner `04:59:09Z` 批准及父任务的未变范围续行条件
+适用于这项第一次原生阶段；没有为启动修复制重复批准。
+
+行动前核对新 ref 不存在、旧三个 ref 未改变、source/tree/proposal pins
+及当前 repository run history。费用条件沿用父任务认证观察，后续已知
+三项作业全部结束，保守预留后余量 1645.3 分钟；worker 未认证账单 UI，
+未核验运行后账户实收账单。`06:52:00Z` 至 `06:52:01Z` 一次普通非 force
+push 创建新 ref，指向精确候选。唯一
+[run 37104447066](https://github.com/justintanghx/CostFlow/actions/runs/37104447066)，
+push、owner actor/triggering actor、attempt 1；唯一作业 `111150131790`
+**failure**，`06:52:06Z` 至 `06:53:37Z`，**91 秒 < 15 分钟**。
+run 的 created `06:52:03Z` 至 updated `06:53:38Z` 为 **95 秒**，与父任务
+收到的失败通知一致；通知本身不证明原因，以下结论来自完整日志/回执。
+两次严格审批均 `reason_code=OK` / `validation_stage=complete`，五项公开
+文件实际/期望 SHA-256 全部一致且 LF；33 项 mock 通过。原生 step 确实于
+`06:53:28Z` 至 `06:53:30Z` 执行，生成完整公开收据：
+`succeeded=false`，终态 **`failed_fixture_cleanup`**。
+
+| 实际 case | 回读结果 |
+| --- | --- |
+| process-local | `process_local_passed=true`；只证明已执行的内存阶段 |
+| `success` | passed；key/leaf 各成功删除 1 次、各缺席读回 true；身份及借用视图释放 true |
+| `key_collision` | **failed**；`Rejected=false`、wrapper `KeyCreated=true`、identity true；该句柄 key 删除 1 次成功、名字缺席 true；未加 leaf、leaf 删除 0 次 |
+| `collision_fixture_cleanup` | **failed**；fixture key 删除调用 1 次但 `KeyDeleteSucceeded=false`、`KeyAbsent=null`；leaf 删除 1 次成功并缺席 true |
+
+共 **3 条 persisted receipt，而非要求的 8 条**。后续 policy/finalize/store
+collision/graceful Stop cases 未执行，不能以 mock 或第一个成功 case 代替。
+收据中的公共读回 `preflight_absence_confirmed=true`、
+`final_absence_confirmed=true`（两组指定 KSP key 名称不存在）、
+`preexisting_public_store_preserved=true`（CurrentUser/My 原公共证书 DER
+SHA-256 排序集合一致且两个 TEST subjects 不存在）。这些结果证明本次
+已读回范围内的最终缺席/公共集合一致，**不补足 fixture 的逐句柄删除失败**，
+不证明全 OS key/store、证书属性/私钥关联或 abrupt termination 的状态。
+`live_session_cleanup_unverified=false`；abrupt termination 未证明。
+真实身份、trust store 改动、artifact signing、private blob file、promotion 和
+release qualification 均 false；artifact 列表 0，没有追加清理/lookup deletion。
+
+碰撞未拒绝是实际所有权不变量失败。`KeyCreated=true` 只是 wrapper 对
+成功 native 返回的标志；本收据不能区分返回同一 key、覆盖或新建的内部
+provider 行为，也没有输出 native 错误码或 free-handle 结果。
+`MutationKnown=true` 不是 cleanup 成功证明。不能把未指定 overwrite flag
+当作本次碰撞保护成功。[Microsoft NCryptImportKey 文档](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptimportkey)
+描述无 overwrite 时的同名拒绝及 deferred finalize；该文档预期不能替代
+这个失败的 Windows 证据。根因尚未证明；本轮不修改原生 helper/作用域。
+
+原批准的一次原生尝试已消耗。没有 retry/rerun/dispatch、ref 更新或重建；
+旧 `7aeaa122`、`bab9aaa9`、`539e686a` 及新 `4ce3828d` ref 均保留。
+后续可先做无密钥的静态/离线调查，核对 import/finalize 的 native 定义与
+同名保护及所有权判定；必须保留碰撞拒绝、fixture 保留和 cleanup 断言。
+离线修正实现由父任务复核；再原生运行及任何新/持久安全动作需精确
+行动时 owner 批准，不能沿用本次一次性批准再跑。真实私钥 handoff、签名和发布
+仍阻塞；本次不新增信任、安装、时间戳或 SmartScreen 资格。
+保存的 `e7a82530`/Python 3.13.7
+和七项 lock inputs（另含 lock manifest/version）均未改变。
+完整脱敏回执与行动记录在本 workspace：
+`/tmp/costflow-native-activation-v3-20261003/result.json`、`activation.json`。
+
 Native probe preparation started from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
 tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
 ownership C# is extracted by `Invoke-SigningNativeRehearsal.ps1`; the existing
