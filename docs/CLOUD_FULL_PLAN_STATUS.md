@@ -1312,6 +1312,26 @@ is authorized by this preparation. Inspected pinned official provisioning source
 contains no explicit performance-dialog invocation; that is not attribution of
 the actual VM's dialog purpose.
 
+
+The next coherent guard repair is local preparation only. It combines bounded
+same-owner UIA Name/rectangle reads and cache-only native catalog/member
+verification in the existing historical installation precheck, before DPAPI or
+setup. Every raw typed focus/unsupported result remains evidence; only operations
+that prohibit global input ignore ordinary typed focus for admission/stability.
+Canonical unsupported IsDialog on a typed non-window control requires the scoped
+complete body scan, with unknown values preserved. A performance-settings window
+requires the exact stable native owner/hash, a verified Microsoft catalog leaf,
+nonmodal typed root geometry, and a finite positive Visual Effects content profile;
+caption/signature/no-warning alone never admits it. Unexpected content, actual
+warnings, incomplete bodies, unknown owners, secure desktops and cleanup failures
+stop. Missing historical parent identity supplies no invented proof and is not a
+prerequisite for this narrowly measured baseline role. Product native trust and
+release qualification remain false; the previous embedded status 0x800b0100
+leaves catalog trust unmeasured. No global process census, new native run,
+publication, dismissal, settings change, signing or release is authorized by this
+preparation. The same disabled historical job retains its 18-minute job,
+12-minute applied-step and sole one-day private receipt limits.
+
 ## Existing Shanghai Lighthouse and connection path
 
 The user's console screenshot shows Shanghai zone 2, instance ID displayed as

@@ -1,7 +1,7 @@
-name: Disabled operation-scoped guard and historical installation
+name: Disabled coherent guard and historical installation
 on:
   push:
-    branches: [cloud/windows-operation-guard-activation-20261003]
+    branches: [cloud/windows-coherent-guard-activation-20261003]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
-      github.ref == 'refs/heads/cloud/windows-operation-guard-activation-20261003' &&
+      github.ref == 'refs/heads/cloud/windows-coherent-guard-activation-20261003' &&
       github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 18
@@ -81,7 +81,7 @@ jobs:
       - uses: microsoft/setup-WinAppCli@07e45eaf0aaadc0334d061257805477991612ce6
         with:
           version: v0.7.0
-      - name: Passive precheck then historical installation and cold launches
+      - name: Bound catalog and body precheck then historical installation and cold launches
         timeout-minutes: 12
         run: |
           & "$env:RUNNER_TEMP/costflow-historical-venv/Scripts/python.exe" scripts/cloud_windows_historical_diagnostic.py --freeze "$env:RUNNER_TEMP/costflow-historical-input/freeze.json" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --acquired "$env:RUNNER_TEMP/costflow-historical-assets" --output "$env:RUNNER_TEMP/costflow-historical-diagnostic" --apply --confirm 'RUN ONE HISTORICAL COSTFLOW WINDOWS INFRASTRUCTURE DIAGNOSTIC'

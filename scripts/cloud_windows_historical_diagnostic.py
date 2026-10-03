@@ -39,6 +39,7 @@ if str(ROOT) not in sys.path:
 
 from scripts import cloud_dev, cloud_release_assets  # noqa: E402
 from scripts import cloud_windows_acceptance as acceptance  # noqa: E402
+from scripts import cloud_windows_catalog as catalog  # noqa: E402
 from scripts import cloud_windows_passive as passive  # noqa: E402
 from scripts import cloud_windows_signature as signatures  # noqa: E402
 
@@ -1531,7 +1532,7 @@ STABILITY_FIELDS = {
     "context": ("shell_hwnd", "console_hwnd", "windows_directory", "program_files"),
     "metadata": ("class", "root_owner_hwnd", "parent_hwnd", "rect", "cloaked", "dpi_awareness",
                  "screen_intersects", "foreground", "geometry_errors", "uia", "error"),
-    "uia": (*passive.PROPERTIES, "root_only", "property_errors", "descendant_scan", "error"),
+    "uia": (*passive.PROPERTIES, "root_only", "property_errors", "descendant_scan", "body", "private_name", "descendant_witness", "error"),
     "signer": ("trusted", "microsoft_leaf", "leaf_sha256", "state_closed", "policy", "status", "error"),
     "snapshot": ("session_id", "desktop", "active", "windows", "processes", "security", "passive"),
     "security": tuple(sorted(SECURITY_PROCESSES)),
@@ -2528,13 +2529,32 @@ def validate_non_target_inventory(value):
     observer_require("snapshot.inventory.schema", valid)
 
 
+def passive_operation_projection(evidence):
+    """Keep raw focus facts private; compare the safety facts for no-global-input scopes."""
+    import copy
+    result = copy.deepcopy(evidence)
+    for metadata in result.get("windows", {}).values():
+        uia = metadata.get("uia", {})
+        body = uia.get("body", {})
+        if body.get("input_policy") != "no-global-input" or body.get("complete") is not True:
+            continue
+        uia.pop("keyboard_focus", None)
+        for row in body.get("rows", []):
+            row["properties"].pop("keyboard_focus", None)
+        # Raw traversal hash includes actual focus. Complete validated body rows retain every other fact.
+        uia.get("descendant_scan", {}).pop("sha256", None)
+    return result
+
+
 def operation_snapshot(snapshot):
-    # All actual desktop HWNDs/owners remain strict. Only unrelated inventory is telemetry.
-    return {key: value for key, value in snapshot.items() if key != "non_target_inventory"}
+    result = {key: value for key, value in snapshot.items() if key != "non_target_inventory"}
+    if "passive" in result:
+        result["passive"] = passive_operation_projection(result["passive"])
+    return result
 
 
 def native_window_observation(checks: dict, deadline: float) -> dict:
-    """Read all top-level input-desktop HWNDs; no caption, UIA or input APIs."""
+    """Read top-level owners and bounded bound OS baseline UIA bodies; never send input."""
     from ctypes import wintypes
 
     import psutil
@@ -2632,39 +2652,59 @@ def native_window_observation(checks: dict, deadline: float) -> dict:
         for role, pids in security.items():
             require_infrastructure(checks, "guard.identity", all(Path(processes[str(pid)]["path"]).name.casefold() == role for pid in pids))
         def passive_snapshot():
-            context = passive.native_context()
-            metadata, signers = {}, {}
+            native = passive.native_context()
+            metadata, signers, catalogs = {}, {}, {}
+            names = {hashlib.sha256(name.encode()).hexdigest(): name for name in TARGET_CLASSES.values()}
             for hwnd, row in before.items():
                 observation_budget(deadline)
                 if not row["visible"]:
                     continue
-                metadata[str(hwnd)] = passive.native_window(hwnd, deadline=deadline)
-                if metadata[str(hwnd)]["class"] in passive.CLASSES:
-                    key = str(row["pid"])
-                    if key not in signers:
-                        try:
-                            signers[key] = passive.microsoft_trust(processes[key]["path"])
-                        except (OSError, RuntimeError, AttributeError) as exc:
-                            signers[key] = {"error": passive.failure(exc)}
-            return {"context": context, "windows": metadata, "signers": signers}
+                key, process = str(row["pid"]), processes[str(row["pid"])]
+                role = targeted_role(names.get(row["class_sha256"]), process["path"], native)
+                def binding_check(hwnd=hwnd, row=row, process=process):
+                    observation_budget(deadline)
+                    pid, classname = wintypes.DWORD(), ctypes.create_unicode_buffer(256)
+                    if not api.IsWindow(hwnd) or api.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)) != row["tid"] or pid.value != row["pid"]:
+                        return False
+                    count = api.GetClassNameW(hwnd, classname, len(classname))
+                    if not 0 < count < 255 or hashlib.sha256(classname.value.encode()).hexdigest() != row["class_sha256"] or bool(api.IsWindowVisible(hwnd)) != row["visible"] or int(api.GetWindow(hwnd, 4) or 0) != row["owner_hwnd"]:
+                        return False
+                    current = psutil.Process(row["pid"])
+                    if current.create_time() != process["created"] or PureWindowsPath(current.exe()) != PureWindowsPath(process["path"]):
+                        return False
+                    readback = wintypes.DWORD()
+                    return bool(api.IsWindow(hwnd) and api.GetWindowThreadProcessId(hwnd, ctypes.byref(readback)) == row["tid"] and readback.value == row["pid"])
+                metadata[str(hwnd)] = passive.native_window(hwnd, deadline=deadline,
+                    private_root_text=role == "performance", private_owner_pid=row["pid"] if role else None,
+                    private_binding_check=binding_check if role else None, operation_scope="read-only" if role else None,
+                    collect_body=role is not None)
+                if metadata[str(hwnd)]["class"] in passive.CLASSES and key not in signers:
+                    try:
+                        signers[key] = passive.microsoft_trust(process["path"])
+                    except (OSError, RuntimeError, AttributeError) as exc:
+                        signers[key] = {"error": passive.failure(exc)}
+                if role == "performance" and key not in catalogs:
+                    try:
+                        catalogs[key] = catalog.catalog_trust(process["path"], process["sha256"], native["windows_directory"], deadline)
+                    except catalog.CatalogFailure as exc:
+                        catalogs[key] = {"trust": None, "evidence": exc.evidence, "error": exc.code, "cleanup": list(exc.cleanup)}
+            return {"context": native, "windows": metadata, "signers": signers, "catalogs": catalogs}
 
         passive_before = infrastructure_check(checks, "guard.passive", passive_snapshot)
         after = infrastructure_check(checks, "guard.window_identity", windows)
         require_stable(checks, "guard.window_identity", before, after, "window", mapping=True)
         passive_after = infrastructure_check(checks, "guard.passive", passive_snapshot)
-        require_stable(checks, "guard.passive", passive_before, passive_after, "passive")
+        require_stable(checks, "guard.passive", passive_operation_projection(passive_before), passive_operation_projection(passive_after), "passive")
         for pid, process in processes.items():
             readback = observed_process(int(pid), deadline)
             require_stable(checks, "guard.identity", process, readback, "process")
-        inventory = infrastructure_check(checks, "guard.scan", lambda: non_target_inventory(psutil, pids, deadline))
         default_desktop(checks)
         after_context = desktop_context(api)
         require_infrastructure(checks, "guard.session", context == after_context and local_session_active(context["session_id"]) is True,
                                session_id=context["session_id"], identity_stable=context == after_context)
         return {"session_id": context["session_id"], "desktop": "WinSta0/Default", "active": True,
                 "windows": {str(hwnd): row for hwnd, row in sorted(before.items())}, "processes": processes,
-                "security": security, "passive": passive_before,
-                "non_target_inventory": inventory}
+                "security": security, "passive": passive_before}
     except Exception as exc:
         primary = exc
         raise
@@ -2926,7 +2966,7 @@ def guard_window_scope(current: dict, baseline: dict, scope: str, tracked: dict,
         if not w["visible"]:
             continue
         classification = {}
-        if passive.background_role(current, baseline, w, classification) is not None:
+        if passive.background_role(current, baseline, w, classification, operation_scope=scope) is not None:
             continue
         pid = w["pid"]
         infrastructure_check(checks, "guard.new_owner", lambda classification=classification, pid=pid: observer_require(
@@ -3443,7 +3483,7 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
         guard()
         result["steps"]["passive_baseline_precheck"] = {"passed": True, "before_setup": True,
             "visible_windows": sum(w["visible"] for w in baseline_windows["windows"].values()),
-            "roles": sorted(passive.background_role(baseline_windows, baseline_windows, w)
+            "roles": sorted(passive.background_role(baseline_windows, baseline_windows, w, operation_scope="silent-install")
                             for w in baseline_windows["windows"].values() if w["visible"])}
         step = "dpapi_cold_persistence"
         result["profile_accessed"] = True

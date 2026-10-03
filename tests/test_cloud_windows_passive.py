@@ -146,6 +146,16 @@ def fixture():
     return s
 
 
+def scoped_fixture():
+    s = fixture()
+    for hwnd in (100, 200, 400):
+        uia = s["passive"]["windows"][str(hwnd)]["uia"]
+        uia["body"] = {"schema": "costflow.private_uia_body.v1", "complete": True,
+                       "input_policy": "no-global-input", "warning_text": False, "rows": []}
+        uia["descendant_scan"].update(input_policy="no-global-input", sha256=hashlib.sha256(b"[]").hexdigest())
+    return s
+
+
 @pytest.mark.parametrize("hwnd,role", [(100, "desktop"), (200, "taskbar"), (300, "passive-explorer-helper"),
     (350, "passive-explorer-helper"), (400, "preexisting-runner-terminal"), (500, "preexisting-empty-pseudoconsole")])
 def test_exact_preexisting_native_roles_without_process_wide_permission(hwnd, role):
@@ -295,7 +305,7 @@ def test_passive_receipt_cannot_add_unbounded_sensitive_fields(field):
 
 
 def test_both_guard_paths_skip_exact_background_and_inspect_only_owned_product(tmp_path, monkeypatch):
-    baseline = fixture()
+    baseline = scoped_fixture()
     current = copy.deepcopy(baseline)
     image = tmp_path / "CostFlow.exe"
     current["processes"]["40"] = {"pid": 40, "created": 140.0, "path": str(image),
@@ -321,7 +331,7 @@ def test_visible_security_window_cannot_inherit_infrastructure_exception(tmp_pat
 
 @pytest.mark.parametrize("flag", ["is_dialog", "is_modal"])
 def test_observed_product_prompt_still_blocks_after_exact_image_ownership(tmp_path, flag):
-    before = fixture()
+    before = scoped_fixture()
     now = copy.deepcopy(before)
     image = tmp_path / "CostFlow.exe"
     now["processes"]["40"] = {"pid": 40, "created": 140.0, "path": str(image),

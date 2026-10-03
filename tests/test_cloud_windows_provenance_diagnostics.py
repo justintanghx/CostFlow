@@ -278,7 +278,7 @@ def test_combined_workflow_keeps_readonly_provenance_before_guarded_installation
     assert "timeout-minutes: 2" in workflow and "retention-days: 1" in workflow
     validate = workflow.index("- name: Validate separate historical freeze and public proof")
     tools = workflow.index("- uses: microsoft/setup-WinAppCli@")
-    applied = workflow.index("- name: Passive precheck then historical installation and cold launches")
+    applied = workflow.index("- name: Bound catalog and body precheck then historical installation and cold launches")
     assert validate < tools < applied and "--apply" not in workflow[validate:tools]
     assert "--apply --confirm" in workflow[applied:]
     assert "--provenance-only" not in workflow

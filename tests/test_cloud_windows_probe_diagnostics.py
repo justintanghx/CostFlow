@@ -229,7 +229,15 @@ def test_full_driver_retains_seed_witness_if_reader_fails(tmp_path, monkeypatch)
     monkeypatch.setattr(diagnostic.cloud_dev, 'check_source', lambda **_: None)
     monkeypatch.setattr(psutil, 'process_iter', lambda *_, **__: [])
     monkeypatch.setattr(diagnostic, 'verify_public_provenance', lambda *_, **__: None)
-    monkeypatch.setattr(diagnostic, 'default_desktop', lambda: pytest.fail('Desktop unreached'))
+    monkeypatch.setattr(diagnostic, 'default_desktop', lambda *_: None)
+    baseline = {'session_id': 2, 'active': True, 'desktop': 'WinSta0/Default', 'windows': {},
+                'processes': {}, 'security': {role: [] for role in diagnostic.SECURITY_PROCESSES},
+                'passive': {'context': {}, 'windows': {}, 'signers': {}}}
+    monkeypatch.setattr(diagnostic, 'observe_windows', lambda *_: baseline)
+    monkeypatch.setattr(diagnostic, 'desktop_context', lambda: {'session_query_succeeded': True,
+        'station_available': True, 'station_is_winsta0': True, 'thread_desktop_available': True,
+        'thread_desktop_is_default': True})
+    monkeypatch.setattr(diagnostic, 'local_process_session', lambda *_: 2)
     writer = {'pid': 30, 'dpapi_default_protector': True, 'settings_preserved': True, 'cache_canonical_hash': 'a' * 64}
     calls = []
     def run(*_, **kwargs):
@@ -240,7 +248,8 @@ def test_full_driver_retains_seed_witness_if_reader_fails(tmp_path, monkeypatch)
         raise diagnostic.HistoricalChildFailure('child.probe_failed', {'role': 'probe', 'probe_phase': 'cache_unprotect',
             'exit_code': 1, 'exception_kind': 'ReadCacheProtectionError'})
     monkeypatch.setattr(diagnostic, 'run_json', run)
-    context = {'freeze': {'source': {'commit': '1' * 40, 'tree': '2' * 40}}, 'freeze_sha256': 'a' * 64, 'files': {}, 'proof': {}}
+    context = {'freeze': {'source': {'commit': '1' * 40, 'tree': '2' * 40}}, 'freeze_sha256': 'a' * 64,
+               'files': {}, 'proof': {'files': {'image': {'sha256': 'c' * 64}}}}
     root = tmp_path / 'full'
     result = diagnostic.execute(context, str(root), diagnostic.CONFIRM)
     assert result['steps']['dpapi_cold_persistence'] == {'writer': writer, 'reader': None}
