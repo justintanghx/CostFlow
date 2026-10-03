@@ -684,8 +684,9 @@
       "https://cloud.tencent.com/document/api/1340/61762",
       "https://cloud.tencent.com/document/api/1340/52687"
     ],
-    "preferred_route": "owner_controlled_native_hourly_TAT_schedule_with_delegated_results_only; separate_approval_and_acceptance_required",
-    "on_demand_route": "the_existing_trusted_mediator_contract_above_is_an_alternative_only; availability_not_verified"
+    "preferred_route": "on_demand_operation_specific_fixed_commands_with_override_resistant_helpers_and_verified_CAM_semantics; report_is_only_one_limited_capability",
+    "on_demand_route": "the_existing_trusted_mediator_contract_above_is_an_alternative_only; availability_not_verified",
+    "scheduled_report_is_optional_not_goal_replacement": true
   },
   "future_native_scheduled_read_only_route": {
     "enabled": false,
@@ -772,5 +773,14 @@
       "effective policies deny Invoke/Run/command or invoker edits and shell sessions; retain existing three Lighthouse reads"
     ],
     "conditional_activation_approval_scope": "separate later approval: create exact resolved hourly invoker (production schedule enabled), first scheduled report, conditional exact task-read grant and safe read-only permission checks; owner disables/removes only new schedule/grant if acceptance fails; no helper or command editing"
+  },
+  "owner_identifier_evidence": {
+    "prior_context_owner_uin": "100049796149",
+    "status": "prior_context_claim_not_verified_in_inspected_repository_ops_records",
+    "authoritative_console_or_CAM_readback_reference": null,
+    "policy_owner_uin_still_unresolved": true,
+    "existing_principal_name": "costflow-dot-ops",
+    "numeric_principal_id": null,
+    "credential_values_needed": false
   }
 }

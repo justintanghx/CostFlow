@@ -671,8 +671,11 @@ new key or production call is included. Read back the actual created CommandId
 and decoded content/settings. The cloud browser's Tencent restriction remains
 in force; this preparation does not bypass it.
 
-The intended PC-off interface is one existing trusted cloud tool,
-`costflow_host_report()`, with no caller parameters. Its trusted execution
+The report is one limited capability of the intended PC-off operations connection.
+On-demand reporting and separately scoped backup/recovery/deployment remain
+the goal; collecting hourly reports does not complete it. A no-argument
+`costflow_host_report()` interface may use an existing trusted cloud tool.
+Its trusted execution
 boundary must keep raw TAT credentials inaccessible to the caller, fix the one
 command/instance request, reject all overrides, enforce an approved frequency
 and single-flight execution, and return only bounded, identity-bound sanitized
@@ -691,7 +694,7 @@ direct task-output grant disabled if isolation cannot be proved. If no existing
 enforcing boundary can be verified, report that specific blocker instead of
 exposing an execution credential to a general shell or buying infrastructure.
 
-A narrower preferred **future alternative** is an owner-controlled native hourly
+An optional **future alternative** is an owner-controlled native hourly
 TAT schedule with **result-read permission only** for `costflow-dot-ops`.
 [CreateInvoker](https://cloud.tencent.com/document/api/1340/61762) documents
 SCHEDULE execution on Lighthouse. The disabled
@@ -715,6 +718,37 @@ wrong identities and stale/failed reports; never accept hourly output as fresh
 release/deployment evidence. If resource-isolated reads cannot be verified,
 do not attach that read grant. No native invoker or grant is created here.
 The immediate creation-only approval below **does not include** this alternative.
+
+The next owner handoff is the Library TXT
+`costflow-tat-save-command-only-20261003.txt`. It provides the decoded readable
+body and settings for the existing Lighthouse console: Shanghai → 自动化助手 →
+命令列表 → 创建命令 → 确定. It stops at saving and returning the actual ID.
+The console receives readable text; Base64 is only the API representation.
+Prior context names account UIN `100049796149`, but no authoritative evidence
+for that number was located in the inspected repository/ops records. It remains
+a prior-context claim, not a filled policy identifier. Saving this command needs
+no manually entered UIN; actual console/CAM account and principal evidence must
+be bound before a later grant. No credential values are sought to establish it.
+
+The practical follow-up is a small set of operation-specific, no-argument
+commands around reviewed root-owned helpers. Reuse the report's fixed paths,
+cleared environment, UID/cwd checks, bounded execution and output safeguards;
+bind each helper to an exact approved manifest and refuse state/hash/window drift.
+Each fixed command may receive only exact command/instance authority, after
+actual both-resource/effective-policy tests and startup/COS override acceptance.
+This is an achievable qualification path, not a claim that general server work
+is impossible or that the current report already authorizes it. A helper guards
+its operation; it cannot by itself restrict agent-side COS or pre-shell behavior.
+
+| Next operation | Bounded preparation and separate approval |
+|---|---|
+| Backup/capture and transfer | First verify existing completed backup coverage and OneDrive/server/provider copies. Bind the exact database fingerprint, all databases/global roles, attachments/config/decryption custody, private destination, byte/traffic budget and capture window. Prefer verified existing backup bytes; additional capture extends the existing backup path. Do not blindly call `admin_service/backup.sh`: it accepts environment paths and deletes retention files. A reviewed fixed adapter must not expose those choices or inherit unrelated retention actions. Return sanitized completion/checksum metadata only; backup bytes stay in the approved private channel, never TAT output, Git or CI. |
+| Isolated recovery | Reuse `staging_restore_binding.py`, `phase9_local_dump_restore.py` and the retained application/business restore gates on the approved existing nonproduction cloud target, bound to private checksummed inputs and approved image/source. Preserve ownership/ACL/global roles and required auth extensions. No restore stack on production; no additional purchased service. |
+| Release deployment/rollback | Reuse `production_deploy_gate.py` and the existing deployment/release-binding code in a release-specific fixed helper with frozen image/Compose/migration/source and rollback identities. Verify accepted backup, fresh resource evidence and the exact mutation list before applying. The last 12.9 GiB free sample fails the 15 GiB deployment floor; any cleanup requires its own literal approved manifest. Grant only that operation's command for the approved window and revoke it afterward unless continuing authority is explicitly approved. |
+
+These helpers, any grants and the production operations are later work requiring
+exact approval. No arbitrary shell, general sudo/Docker membership or blanket
+execution grant is proposed. Optional scheduled reports do not replace this path.
 
 Creation-only approval draft, not an execution request in this preparation:
 
