@@ -1,4 +1,4 @@
-name: Fresh synthetic cluster qualification (activation disabled)
+name: One frozen fresh synthetic cluster qualification
 on:
   push:
     branches: [cloud/synthetic-fresh-cluster-qualify-20261002]
@@ -11,7 +11,7 @@ concurrency:
 jobs:
   linux:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      true && github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -22,15 +22,15 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
-      FROZEN_SOURCE_SHA: ''
-      FROZEN_SOURCE_TREE: ''
-      FROZEN_MANIFEST_SHA256: ''
-      REVIEWED_PLAN: ''
-      REVIEWED_ZERO_USD_STOP_USAGE: ''
+      FROZEN_SOURCE_SHA: 'af25315d70a3bf655782788501a801903758f964'
+      FROZEN_SOURCE_TREE: 'da3249085380e9c5b83f1b3ded868bc18a6c956e'
+      FROZEN_MANIFEST_SHA256: 'deff1a74106498c6129deb2f8ddbcbdc2c6f2b80cf2e6b147081f044ef4bc179'
+      REVIEWED_PLAN: 'GitHubFree'
+      REVIEWED_ZERO_USD_STOP_USAGE: 'true'
       MAX_INCREMENTAL_USD: '0'
-      BUDGET_REVIEW_UTC: ''
-      FREE_MINUTES_REMAINING: '0'
-      FREE_STORAGE_MIB_REMAINING: '0'
+      BUDGET_REVIEW_UTC: '2026-10-03T00:10:59Z'
+      FREE_MINUTES_REMAINING: '1500'
+      FREE_STORAGE_MIB_REMAINING: '2'
     steps:
       - name: Require parent-reviewed frozen inputs and fresh zero-cost allowance
         shell: bash
