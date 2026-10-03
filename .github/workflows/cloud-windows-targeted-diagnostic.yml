@@ -1,4 +1,4 @@
-name: Disabled targeted read-only Windows diagnostic
+name: Targeted read-only Windows diagnostic
 on:
   push:
     branches: [cloud/windows-targeted-guard-activation-20261003]
@@ -7,7 +7,7 @@ permissions:
 jobs:
   targeted:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      true && github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -22,8 +22,8 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
-      FROZEN_SOURCE_SHA: ''
-      FROZEN_SOURCE_TREE: ''
+      FROZEN_SOURCE_SHA: '6c0ebd7ae7de80c46335971010086c05154657e9'
+      FROZEN_SOURCE_TREE: '403e0b57ac61f9746c5670b13561afa90d5540a6'
     steps:
       - name: Reject missing immutable source
         working-directory: ${{ github.workspace }}
