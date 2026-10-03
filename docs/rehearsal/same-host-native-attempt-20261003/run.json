@@ -1,0 +1,100 @@
+{
+  "schema": "costflow.same_host_native_attempt.v1",
+  "run_id": 37141746691,
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "failure",
+  "html_url": "https://github.com/justintanghx/CostFlow/actions/runs/37141746691",
+  "activation_commit": "834ca38e79a75586dcadf38ca134abd932c55d69",
+  "activation_branch": "cloud/same-host-recovery-qualify-20261003",
+  "source_commit": "6eeda785e527386524f3693d71ea705cf06b8048",
+  "source_tree": "bc5628d752d096f4ca48511c331bb47e91f0b52d",
+  "started_at": "2026-10-03T17:46:31Z",
+  "finished_observed_at": "2026-10-03T17:48:01Z",
+  "job": {
+    "id": 111257448452,
+    "name": "linux",
+    "status": "completed",
+    "conclusion": "failure",
+    "run_id": 37141746691,
+    "logs_url": null,
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1
+      },
+      {
+        "name": "Check out parent-reviewed frozen source",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2
+      },
+      {
+        "name": "Qualify one public image with synthetic data and owned cleanup",
+        "status": "completed",
+        "conclusion": "failure",
+        "number": 3
+      },
+      {
+        "name": "Validate the bounded synthetic receipt",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4
+      },
+      {
+        "name": "Preserve only the public text receipt for one day",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5
+      },
+      {
+        "name": "Post Check out parent-reviewed frozen source",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 10
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 11
+      }
+    ]
+  },
+  "artifact": {
+    "id": 11279704900,
+    "name": "same-host-synthetic-text-receipt",
+    "zip_bytes": 1324,
+    "zip_sha256": "sha256:15eba6e89eb471ec974a8b0221d7908c94179fac739c8f997b4aeb140db35651",
+    "created_at": "2026-10-03T17:47:59Z",
+    "expires_at": "2026-10-04T17:47:59Z",
+    "receipt_bytes": 2444,
+    "receipt_sha256": "0017ee0fa9c196166ec38cb1a6902ff0490e295be35c8a41126e6f2457419768"
+  },
+  "guards_unchanged": true,
+  "reruns": 0,
+  "provider_resource_failure_proven": false,
+  "production_access": false,
+  "native_supabase_startup_observed": true,
+  "native_restored_target_oracle_observed": false,
+  "killed_controller_expiry_cleanup_observed": false,
+  "exact_owned_container_absence_observed": true,
+  "root_cause": "generic ci_synthetic_operation_failed after successful source startup and before bounded_decode confirmation; exact substage/cause absent from receipt",
+  "github_timing": {
+    "billable": {
+      "UBUNTU": {
+        "total_ms": 0,
+        "jobs": 1,
+        "job_runs": [
+          {
+            "job_id": 111257448452,
+            "duration_ms": 0
+          }
+        ]
+      }
+    },
+    "run_duration_ms": 90000
+  }
+}
