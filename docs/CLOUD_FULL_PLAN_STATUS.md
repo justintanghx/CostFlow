@@ -1313,24 +1313,36 @@ contains no explicit performance-dialog invocation; that is not attribution of
 the actual VM's dialog purpose.
 
 
-The next coherent guard repair is local preparation only. It combines bounded
-same-owner UIA Name/rectangle reads and cache-only native catalog/member
-verification in the existing historical installation precheck, before DPAPI or
-setup. Every raw typed focus/unsupported result remains evidence; only operations
-that prohibit global input ignore ordinary typed focus for admission/stability.
-Canonical unsupported IsDialog on a typed non-window control requires the scoped
-complete body scan, with unknown values preserved. A performance-settings window
-requires the exact stable native owner/hash, a verified Microsoft catalog leaf,
-nonmodal typed root geometry, and a finite positive Visual Effects content profile;
-caption/signature/no-warning alone never admits it. Unexpected content, actual
-warnings, incomplete bodies, unknown owners, secure desktops and cleanup failures
-stop. Missing historical parent identity supplies no invented proof and is not a
-prerequisite for this narrowly measured baseline role. Product native trust and
-release qualification remain false; the previous embedded status 0x800b0100
-leaves catalog trust unmeasured. No global process census, new native run,
-publication, dismissal, settings change, signing or release is authorized by this
-preparation. The same disabled historical job retains its 18-minute job,
-12-minute applied-step and sole one-day private receipt limits.
+The coherent guard run [37123232110](https://github.com/justintanghx/CostFlow/actions/runs/37123232110)
+on source `8ce558d2d46f459c00cefed79d28a66c2f7727ea` failed before DPAPI,
+profile access or product execution. Public historical provenance passed; product
+native trust remained false (`0x800b010a`), so no release qualification follows.
+A canonical unsupported Name on a baseline Terminal Tab and taskbar Pane stopped
+the body scan; the exact OpenConsole owner lacked embedded trust (`0x800b0100`)
+and catalog trust was unmeasured. No performance dialog existed in that snapshot.
+
+The next operation rule is local preparation with CI held for review. Canonical
+unsupported Name is serialized as unknown with VT_UNKNOWN, CheckNotSupported true,
+and read/check/clear S_OK; it supplies no text or warning/benign proof. Only bound
+Tab/Pane descendants of finite exact baseline roles may continue inspection in an
+operation that prohibits global input. Structural completeness is distinct from
+text coverage; descendants, warnings, identity, geometry, security desktops,
+unknown interactive roots, modal/Window controls and limits retain their gates.
+Positive performance labels and product Name assertions remain mandatory.
+[Tab's Name requirement](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-supporttabcontroltype)
+and [Pane's property/pattern contract](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-supportpanecontroltype)
+explain the operation scope; missing Pane Name is still an accessibility deficiency.
+
+Every visible owner with a closed exact FILE NOSIGNATURE result now selects a
+separate cache-only catalog measurement. Eligibility includes actual Windows
+Explorer, direct System32 executables and the exact native ProgramFiles Terminal
+package's WindowsTerminal/OpenConsole members. Held file identity and raw hash,
+native member hash, registered CatRoot catalog, WinVerifyTrust success, Microsoft
+provider leaf, readbacks and cleanup remain required; a package filename or catalog
+signature alone grants no role. Missing catalogs remain a blocking unknown.
+No new native run, publication, dispatch, signing, trust/input/settings change or
+release is authorized. Existing job/step/receipt caps remain 18 minutes,
+12 minutes and one day; full 086 rehearsal is unaffected and is not repeated.
 
 ## Existing Shanghai Lighthouse and connection path
 

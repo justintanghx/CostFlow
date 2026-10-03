@@ -320,6 +320,9 @@ def test_private_bstr_bounds_all_hresult_outputs_and_external_owner_scope(monkey
         assert answer["clear_hresult"] is not None
         if mode in {"name", "empty"}:
             assert answer["state"] == "measured" and answer["text"] == ("" if mode == "empty" else "SAFE")
+        elif mode == "unsupported":
+            assert p.canonical_unsupported_name(answer) and "text" not in answer and "error" not in answer
+            assert "length" not in events
         else:
             assert answer["state"] == "unavailable" and "text" not in answer
         if mode == "check-failed":
@@ -435,3 +438,23 @@ def test_partial_missing_target_and_cleanup_failures_remain_inspectable(native):
     value["desktop_closed"] = False
     value["failure"] = d.targeted_error(d.ObserverPrimitiveFailure("snapshot.desktop.close"))
     assert validate(value)["failure"] and not value["collection_complete"]
+
+
+@pytest.mark.parametrize("mutation", [None, "s_false", "fake_empty", "bad_bool"])
+def test_targeted_unknown_name_is_telemetry_with_exact_native_witness(native, mutation):
+    value = complete_capture(native)
+    name = {"state": "unsupported", "variant_tag": 13, "read_hresult": 0,
+            "check_hresult": 0, "check_bool": 1, "clear_hresult": 0, "bstr_units": None}
+    value["roots"]["performance"]["metadata"]["uia"]["private_name"] = name
+    if mutation == "s_false":
+        name["clear_hresult"] = 1
+    elif mutation == "fake_empty":
+        name["text"] = ""
+    elif mutation == "bad_bool":
+        name["check_bool"] = True
+    if mutation:
+        with pytest.raises((d.ObserverPrimitiveFailure, p.PassivePredicateFailure)):
+            validate(value)
+    else:
+        result = validate(value)
+        assert not result["guard_qualified"] and not result["product_executed"]

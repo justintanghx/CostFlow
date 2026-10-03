@@ -39,6 +39,7 @@ class Borrowed(ctypes.Structure):
 class BodyCOM:
     def __init__(self, monkeypatch, *, mode="normal", nodes=2, chain=False):
         self.mode, self.events, self.held, self.node_index = mode, [], [], {}
+        self.structural_kind = 50018
         self.names, self.rectangles, self.elements, self.chain = {}, {}, [], chain
         self.count = nodes
         callback = ctypes.CFUNCTYPE
@@ -104,9 +105,10 @@ class BodyCOM:
         ctypes.memset(variant, 0, 24)
         tag = ctypes.c_uint16.from_address(variant)
         if identifier == 30005:
-            tag.value = 3 if self.mode == "name_type" and index == 1 else 8
+            tag.value = (13 if (self.mode.startswith("structural_") and index == 1 or self.mode == "root_unsupported" and index == 0) else
+                         3 if self.mode == "name_type" and index == 1 else 8)
             ctypes.c_uint64.from_address(variant + 8).value = ctypes.addressof(self.names[index])
-            return E_FAIL if self.mode == "name_read" and index == 1 else 0
+            return E_FAIL if self.mode == "name_read" and index == 1 else 1 if self.mode == "structural_read_s_false" and index == 1 else 0
         if identifier == 30001:
             tag.value = 3 if self.mode == "geometry_type" and index == 1 else 0x2005
             ctypes.c_uint64.from_address(variant + 8).value = ctypes.addressof(self.rectangles[index])
@@ -119,12 +121,15 @@ class BodyCOM:
         if kind is int:
             value = {"pid": 99 if self.mode == "foreign" and index else 42,
                      "native_hwnd": 100 if index == 0 else 0,
-                     "control_type_id": 50032 if index == 0 else 99999 if self.mode == "unknown_control" else 50007}[key]
+                     "control_type_id": (50032 if index == 0 else self.structural_kind if index == 1 and self.mode.startswith("structural_")
+                                         else 99999 if self.mode == "unknown_control" else 50007)}[key]
             ctypes.c_int32.from_address(variant + 8).value = value
         else:
             value = (key in {"is_dialog", "window_pattern"} and index == 0
                      or key == "enabled" or key == "keyboard_focus" and index > 0
-                     or key == "is_modal" and index > 0 and self.mode == "actual_modal")
+                     or key == "is_modal" and index > 0 and self.mode in {"actual_modal", "structural_modal"}
+                     or key == "is_dialog" and index > 0 and self.mode == "structural_dialog"
+                     or key == "window_pattern" and index > 0 and self.mode == "structural_window_pattern")
             ctypes.c_int16.from_address(variant + 8).value = -1 if value else 0
         return 0
 
@@ -132,20 +137,20 @@ class BodyCOM:
         pointer = variant.payload[0]
         is_name = pointer == ctypes.addressof(self.names[1])
         is_box = pointer == ctypes.addressof(self.rectangles[1])
-        failure = self.mode == "name_check" and is_name or self.mode == "geometry_check" and is_box
+        failure = self.mode in {"name_check", "structural_check"} and is_name or self.mode == "geometry_check" and is_box
         unsupported = (variant.vt == 13 or self.mode == "name_unsupported" and is_name
                        or self.mode == "geometry_unsupported" and is_box)
         output.contents.value = 7 if failure else 1 if unsupported else 0
-        return E_FAIL if failure else 0
+        return E_FAIL if failure else 1 if self.mode == "structural_check_s_false" and is_name else 0
 
     def clear(self, variant):
         address = ctypes.cast(variant, ctypes.c_void_p).value
         tag, pointer = ctypes.c_uint16.from_address(address).value, ctypes.c_uint64.from_address(address + 8).value
         self.events.append(("clear", tag))
         ctypes.c_uint16.from_address(address).value = 0
-        failure = (self.mode == "name_clear" and pointer == ctypes.addressof(self.names[1])
+        failure = (self.mode in {"name_clear", "structural_clear"} and pointer == ctypes.addressof(self.names[1])
                    or self.mode == "geometry_clear" and pointer == ctypes.addressof(self.rectangles[1]))
-        return E_FAIL if failure else 0
+        return E_FAIL if failure else 1 if self.mode == "structural_clear_s_false" and pointer == ctypes.addressof(self.names[1]) else 0
 
     def string_length(self, pointer):
         index = next(index for index, text in self.names.items() if ctypes.addressof(text) == pointer)
@@ -409,3 +414,57 @@ def test_external_owner_mismatch_keeps_root_and_child_names_unread(monkeypatch):
     assert result["private_name"] == {"state": "not_read", "reason": "unbound_root"}
     assert result["body"]["rows"] == [] and result["error"]["predicate"] == "passive.body.binding"
     assert not any(event[0] == "read" and event[2] == 30005 for event in native.events)
+
+
+@pytest.mark.parametrize("kind", [50018, 50033])
+@pytest.mark.parametrize("role", ["terminal", "taskbar", "desktop", "performance"])
+def test_bound_structural_unsupported_name_keeps_unknown_and_visits_children(monkeypatch, kind, role):
+    native = BodyCOM(monkeypatch, mode="structural_unknown", nodes=3, chain=True)
+    native.structural_kind = kind
+    result = native.run(baseline_role=role)
+    assert result["body"]["complete"] and not result["body"]["text_complete"] and "error" not in result
+    assert len(result["body"]["rows"]) == 3 and result["descendant_scan"]["depth"] == 3
+    witness = result["body"]["rows"][0]["name"]
+    assert p.canonical_unsupported_name(witness) and "text" not in witness and "error" not in witness
+    assert witness["bstr_units"] is None and result["body"]["rows"][1]["name"]["text"] == "Normal Item"
+    assert set(event[1] for event in native.events if event[0] == "release") == {0, 1, 2, 3, "walker", "automation"}
+
+
+@pytest.mark.parametrize("kind", [50000, 50007, 50020, 50032, 99999])
+def test_unsupported_name_on_nonstructural_controls_still_stops(monkeypatch, kind):
+    native = BodyCOM(monkeypatch, mode="structural_unknown", nodes=3, chain=True)
+    native.structural_kind = kind
+    result = native.run(baseline_role="terminal")
+    assert not result["body"]["complete"] and result["error"]["predicate"] == "passive.body.name"
+
+
+@pytest.mark.parametrize("mode", ["structural_check", "structural_clear", "structural_modal", "structural_dialog", "structural_window_pattern", "structural_read_s_false", "structural_check_s_false", "structural_clear_s_false"])
+def test_structural_unknown_never_masks_failure_or_dialog(monkeypatch, mode):
+    native = BodyCOM(monkeypatch, mode=mode, nodes=3, chain=True)
+    result = native.run(baseline_role="terminal")
+    assert not result["body"]["complete"] and "error" in result
+
+
+def test_warning_below_unknown_structural_container_still_stops(monkeypatch):
+    native = BodyCOM(monkeypatch, mode="structural_unknown", nodes=3, chain=True)
+    native.names[2].value = "warning"
+    result = native.run(baseline_role="terminal")
+    assert not result["body"]["complete"] and result["body"]["warning_text"]
+    assert result["error"]["predicate"] == "passive.body.warning"
+    assert len(result["body"]["rows"]) == 2
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"operation_scope": None}, {"private_owner_pid": 99}])
+def test_name_unknown_requires_explicit_bound_no_input_baseline_role(monkeypatch, kwargs):
+    native = BodyCOM(monkeypatch, mode="structural_unknown")
+    result = native.run(**kwargs)
+    assert not result["body"]["complete"] and "error" in result
+
+
+
+def test_unsupported_root_name_supplies_no_positive_performance_identity(monkeypatch):
+    native = BodyCOM(monkeypatch, mode="root_unsupported")
+    result = native.run(baseline_role="performance")
+    assert p.canonical_unsupported_name(result["private_name"])
+    assert result["body"]["complete"]
+    assert not p.benign_performance_body(result)

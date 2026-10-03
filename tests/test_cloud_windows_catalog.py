@@ -15,11 +15,16 @@ MEMBER = WINDOWS + r"\System32\SystemPropertiesPerformance.exe"
 CATALOG = WINDOWS + r"\System32\CatRoot\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}\synthetic.cat"
 SHA = hashlib.sha256(b"synthetic member").hexdigest()
 LEAF = hashlib.sha256(b"synthetic certificate").hexdigest()
+PROGRAM_FILES = r"C:\Program Files"
+TERMINAL_PACKAGE = PROGRAM_FILES + r"\WindowsApps\Microsoft.WindowsTerminal_1.23.12811.0_x64__8wekyb3d8bbwe"
+BASELINE_MEMBERS = (WINDOWS + r"\Explorer.EXE", TERMINAL_PACKAGE + r"\WindowsTerminal.exe",
+                    TERMINAL_PACKAGE + r"\OpenConsole.exe")
 
 
 class FakeNative:
-    def __init__(self, *, fail=None, missing=(), trusted=True, microsoft=True, change=None):
+    def __init__(self, *, fail=None, missing=(), trusted=True, microsoft=True, change=None, member_path=MEMBER):
         self.fail, self.missing, self.trusted, self.microsoft, self.change = fail, missing, trusted, microsoft, change
+        self.member_path = member_path
         self.events, self.live, self.proofs = [], set(), {}
 
     def event(self, name, *values):
@@ -28,7 +33,7 @@ class FakeNative:
             raise RuntimeError("private raw exception must never escape")
 
     def open_file(self, path):
-        name = "member" if path == MEMBER else "catalog"
+        name = "member" if path == self.member_path else "catalog"
         self.event("open_" + name, path)
         self.live.add(name)
         return name
@@ -535,3 +540,132 @@ def test_failed_parent_schema_stays_bounded_and_never_promotes(monkeypatch, fail
         invoke(monkeypatch, fake)
     receipt = {"trust": None, "evidence": caught.value.evidence}
     catalog.validate_result(receipt, MEMBER, SHA, WINDOWS, failed=True)
+
+
+@pytest.mark.parametrize("member", BASELINE_MEMBERS)
+def test_existing_os_baseline_image_catalog_binding_has_unchanged_native_requirements(monkeypatch, member):
+    fake = FakeNative(member_path=member)
+    result = invoke(monkeypatch, fake, path=member, program_files=PROGRAM_FILES)
+    catalog.validate_result(result, member, SHA, WINDOWS, program_files=PROGRAM_FILES)
+    assert result["trust"]["trusted"] and result["trust"]["microsoft_leaf"]
+    assert result["evidence"]["member_before"] == result["evidence"]["member_after"]
+    assert result["evidence"]["member_path"] == member
+    assert result["evidence"]["attempts"][0]["catalog_path"] == CATALOG
+    assert result["evidence"]["attempts"][0]["native_member_hash"] == (b"H" * 32).hex()
+    assert result["evidence"]["cleanup"] == {"member_closed": True, "catalog_files_closed": 1,
+                                             "catalogs_released": 1, "contexts_released": 1, "errors": []}
+    assert not fake.live
+
+
+def test_explorer_needs_only_actual_windows_root_and_old_system32_call_still_works(monkeypatch):
+    explorer = WINDOWS + r"\Explorer.EXE"
+    result = invoke(monkeypatch, FakeNative(member_path=explorer), path=explorer)
+    catalog.validate_result(result, explorer, SHA, WINDOWS)
+    result = invoke(monkeypatch, FakeNative())
+    catalog.validate_result(result, MEMBER, SHA, WINDOWS)
+
+
+@pytest.mark.parametrize("member", BASELINE_MEMBERS)
+@pytest.mark.parametrize("failure", ["acquire", "hash", "enumerate", "catalog_path", "proof_catalog", "verify", "close_catalog", "release_catalog", "release_context", "close_member"])
+def test_expanded_baseline_members_keep_bounded_native_failure_and_cleanup_receipts(monkeypatch, member, failure):
+    fake = FakeNative(member_path=member, fail=failure)
+    with pytest.raises(catalog.CatalogFailure) as caught:
+        invoke(monkeypatch, fake, path=member, program_files=PROGRAM_FILES)
+    catalog.validate_result({"trust": None, "evidence": caught.value.evidence}, member, SHA, WINDOWS,
+                            failed=True, program_files=PROGRAM_FILES)
+    assert caught.value.code in catalog.CODES
+    assert len(caught.value.evidence["attempts"]) <= 2
+    assert "private raw" not in str(caught.value)
+
+
+@pytest.mark.parametrize("member", BASELINE_MEMBERS)
+@pytest.mark.parametrize("condition,expected", [("publisher", "catalog.publisher"), ("member_changed", "catalog.member_changed"),
+                                                ("catalog_changed", "catalog.catalog_changed"), ("missing", "catalog.missing")])
+def test_extended_eligibility_never_substitutes_for_signer_or_file_binding(monkeypatch, member, condition, expected):
+    fake = FakeNative(member_path=member, microsoft=condition != "publisher",
+                      change="member" if condition == "member_changed" else "catalog" if condition == "catalog_changed" else None,
+                      missing=("SHA256", "SHA1") if condition == "missing" else ())
+    with pytest.raises(catalog.CatalogFailure) as caught:
+        invoke(monkeypatch, fake, path=member, program_files=PROGRAM_FILES)
+    assert caught.value.code == expected and not fake.live
+    catalog.validate_result({"trust": None, "evidence": caught.value.evidence}, member, SHA, WINDOWS,
+                            failed=True, program_files=PROGRAM_FILES)
+
+
+@pytest.mark.parametrize("tail", [
+    r"Microsoft.WindowsTerminalPreview_1.23.12811.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe",
+    r"Microsoft.WindowsTerminal_1.23.12811.0_x86__8wekyb3d8bbwe\WindowsTerminal.exe",
+    r"Microsoft.WindowsTerminal_1.23.12811.0_x64__otherpublisher\WindowsTerminal.exe",
+    r"Microsoft.WindowsTerminal_1.23.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe",
+    r"Microsoft.WindowsTerminal_1.23.12811.0.1_x64__8wekyb3d8bbwe\WindowsTerminal.exe",
+    r"Microsoft.WindowsTerminal_65536.23.12811.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe",
+    r"Microsoft.WindowsTerminal_01.23.12811.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe",
+    r"Microsoft.WindowsTerminal_1.23.12811.0_x64__8wekyb3d8bbwe\other.exe",
+    r"Microsoft.WindowsTerminal_1.23.12811.0_x64__8wekyb3d8bbwe\nested\OpenConsole.exe",
+    r"Microsoft.WindowsTerminal_1.23.12811.0_x64__8wekyb3d8bbwe\..\WindowsTerminal.exe",
+    r"Microsoft.WindowsTerminal_1.23.12811.0_x64__8wekyb3d8bbwe\OpenConsole.exe:stream",
+])
+def test_wrong_package_version_architecture_publisher_or_member_rejected_before_measurement(monkeypatch, tail):
+    member = PROGRAM_FILES + "\\WindowsApps\\" + tail
+    fake = FakeNative(member_path=member)
+    with pytest.raises(catalog.CatalogFailure) as caught:
+        invoke(monkeypatch, fake, path=member, program_files=PROGRAM_FILES)
+    assert caught.value.code == "catalog.path" and not fake.events
+    failed = {"trust": None, "evidence": caught.value.evidence}
+    catalog.validate_result(failed, member, SHA, WINDOWS, failed=True, program_files=PROGRAM_FILES)
+    assert failed["evidence"]["member_path"] is None and failed["evidence"]["attempts"] == []
+    with pytest.raises(catalog.CatalogFailure):
+        catalog.validate_result(failed, member, SHA, WINDOWS, program_files=PROGRAM_FILES)
+
+
+@pytest.mark.parametrize("member,program_files", [
+    (BASELINE_MEMBERS[1], None), (BASELINE_MEMBERS[1], r"D:\Native Programs"),
+    (r"C:\Temp\Windows\Explorer.EXE", PROGRAM_FILES),
+    (r"C:\Windows\Explorer.EXE.", PROGRAM_FILES),
+    (r"C:\Windows\System32\synthetic.dll", PROGRAM_FILES),
+    (r"C:\Windows\System32\nested\synthetic.exe", PROGRAM_FILES),
+    (r"C:\Temp\WindowsApps\Microsoft.WindowsTerminal_1.23.12811.0_x64__8wekyb3d8bbwe\OpenConsole.exe", PROGRAM_FILES),
+    (BASELINE_MEMBERS[2], r"\\server\programs"),
+])
+def test_actual_native_roots_must_be_supplied_without_guessing_or_temp_substitution(monkeypatch, member, program_files):
+    fake = FakeNative(member_path=member)
+    with pytest.raises(catalog.CatalogFailure) as caught:
+        invoke(monkeypatch, fake, path=member, program_files=program_files)
+    assert caught.value.code == "catalog.path" and not fake.events
+    catalog.validate_result({"trust": None, "evidence": caught.value.evidence}, member, SHA, WINDOWS,
+                            failed=True, program_files=program_files)
+
+
+def test_pure_member_selector_accepts_measured_nondefault_native_roots_and_windows_case():
+    windows, programs = r"Z:\Native Windows", r"D:\Native Programs"
+    members = (windows + r"\Explorer.EXE", windows + r"\System32\synthetic.EXE",
+               programs + r"\WindowsApps\Microsoft.WindowsTerminal_0.65535.0.1_x64__8wekyb3d8bbwe\WindowsTerminal.exe")
+    for member in members:
+        assert catalog._member_path(member, windows, programs) == member
+        assert catalog._member_path(member.lower(), windows, programs) == member.lower()
+
+
+@pytest.mark.parametrize("member", BASELINE_MEMBERS)
+def test_native_extended_member_reparse_stops_without_open_and_retains_bounded_failure(monkeypatch, member):
+    backend = object.__new__(catalog._Native)
+    opened = []
+    backend.kernel = SimpleNamespace(GetFileAttributesW=lambda path: 0x400 if path == member else 32,
+                                    CreateFileW=lambda *args: opened.append(args) or 100)
+    fake = FakeNative(member_path=member)
+    fake.open_file = backend.open_file
+    with pytest.raises(catalog.CatalogFailure) as caught:
+        invoke(monkeypatch, fake, path=member, program_files=PROGRAM_FILES)
+    assert caught.value.code == "catalog.reparse" and not opened
+    catalog.validate_result({"trust": None, "evidence": caught.value.evidence}, member, SHA, WINDOWS,
+                            failed=True, program_files=PROGRAM_FILES)
+
+
+def test_missing_program_files_cannot_validate_measured_terminal_receipt(monkeypatch):
+    member = BASELINE_MEMBERS[1]
+    result = invoke(monkeypatch, FakeNative(member_path=member), path=member, program_files=PROGRAM_FILES)
+    with pytest.raises(catalog.CatalogFailure) as caught:
+        catalog.validate_result(result, member, SHA, WINDOWS)
+    assert caught.value.code == "catalog.receipt"
+    result["trust"] = None
+    with pytest.raises(catalog.CatalogFailure):
+        catalog.validate_result(result, member, SHA, WINDOWS, failed=True)

@@ -1688,19 +1688,7 @@ TARGET_CLASSES = {"performance": "#32770", "desktop": "Progman", "taskbar": "She
 
 def targeted_role(name, path, context):
     """Selection only; a filename never grants trust or a passive-role exemption."""
-    from pathlib import PureWindowsPath
-    image = PureWindowsPath(path)
-    windows = PureWindowsPath(context["windows_directory"])
-    if name == "#32770" and image == windows / "System32" / "SystemPropertiesPerformance.exe":
-        return "performance"
-    if image == windows / "Explorer.EXE":
-        return {"Progman": "desktop", "Shell_TrayWnd": "taskbar"}.get(name)
-    if (name == "CASCADIA_HOSTING_WINDOW_CLASS" and image.name.casefold() == "windowsterminal.exe"
-            and image.parent.parent == PureWindowsPath(context["program_files"]) / "WindowsApps"
-            and re.fullmatch(r"Microsoft\.WindowsTerminal_\d+\.\d+\.\d+\.\d+_x64__8wekyb3d8bbwe",
-                             image.parent.name, re.IGNORECASE)):
-        return "terminal"
-    return None
+    return passive.baseline_body_role(name, path, context)
 
 
 def targeted_error(exc):
@@ -1983,7 +1971,7 @@ def validate_targeted_observation(value, source):
                 and PureWindowsPath(value["path"]).is_absolute() and all(ord(c) >= 32 for c in value["path"])
                 and isinstance(value["sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", value["sha256"]) is not None)
     def text(value, *, name):
-        require(isinstance(value, dict) and value.get("state") in {"measured", "unavailable", "not_read"})
+        require(isinstance(value, dict) and value.get("state") in {"measured", "unsupported", "unavailable", "not_read"})
         numeric = {"variant_tag", "read_hresult", "check_hresult", "check_bool", "clear_hresult", "bstr_units"}
         allowed = {"state", "error", "reason", "text", "utf16_units", "utf8_bytes"} | (numeric if name else set())
         require(set(value) <= allowed)
@@ -1995,6 +1983,8 @@ def validate_targeted_observation(value, source):
                         and value["bstr_units"] == value["utf16_units"]
                         and all(integer(value[k], 0, 2**31) for k in ("read_hresult", "check_hresult", "clear_hresult")))
             require("error" not in value and "reason" not in value)
+        elif value["state"] == "unsupported":
+            require(name and passive.canonical_unsupported_name(value))
         else:
             require(not {"text", "utf16_units", "utf8_bytes"} & set(value))
             if value["state"] == "not_read":
@@ -2677,15 +2667,17 @@ def native_window_observation(checks: dict, deadline: float) -> dict:
                 metadata[str(hwnd)] = passive.native_window(hwnd, deadline=deadline,
                     private_root_text=role == "performance", private_owner_pid=row["pid"] if role else None,
                     private_binding_check=binding_check if role else None, operation_scope="read-only" if role else None,
-                    collect_body=role is not None)
-                if metadata[str(hwnd)]["class"] in passive.CLASSES and key not in signers:
+                    collect_body=role is not None, baseline_role=role)
+                if key not in signers:
                     try:
                         signers[key] = passive.microsoft_trust(process["path"])
                     except (OSError, RuntimeError, AttributeError) as exc:
                         signers[key] = {"error": passive.failure(exc)}
-                if role == "performance" and key not in catalogs:
+                if (key not in catalogs and signers[key].get("status") == "0x800b0100"
+                        and signers[key].get("state_closed") is True and signers[key].get("trusted") is False
+                        and "error" not in signers[key]):
                     try:
-                        catalogs[key] = catalog.catalog_trust(process["path"], process["sha256"], native["windows_directory"], deadline)
+                        catalogs[key] = catalog.catalog_trust(process["path"], process["sha256"], native["windows_directory"], deadline, program_files=native["program_files"])
                     except catalog.CatalogFailure as exc:
                         catalogs[key] = {"trust": None, "evidence": exc.evidence, "error": exc.code, "cleanup": list(exc.cleanup)}
             return {"context": native, "windows": metadata, "signers": signers, "catalogs": catalogs}

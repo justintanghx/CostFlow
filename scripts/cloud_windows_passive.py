@@ -391,6 +391,44 @@ def warning_text(text):
                      r"windows protected|blocked|temporary paging file|restart required)\b", text, re.IGNORECASE) is not None
 
 
+def canonical_unsupported_name(value):
+    """Unknown Name, with native S_OK witnesses; never empty text or a failure."""
+    return (type(value) is dict and set(value) == {"state", "variant_tag", "read_hresult", "check_hresult",
+            "check_bool", "clear_hresult", "bstr_units"}
+            and value["state"] == "unsupported" and type(value["variant_tag"]) is int
+            and value["variant_tag"] == 13 and type(value["check_bool"]) is int and value["check_bool"] == 1
+            and value["bstr_units"] is None
+            and all(type(value[k]) is int and value[k] == 0 for k in ("read_hresult", "check_hresult", "clear_hresult")))
+
+
+def baseline_body_role(name, path, context):
+    """Finite selection only; actual trust and preexisting identity are separate gates."""
+    image, windows = PureWindowsPath(path), PureWindowsPath(context["windows_directory"])
+    if name == "#32770" and image == windows / "System32" / "SystemPropertiesPerformance.exe":
+        return "performance"
+    if image == windows / "Explorer.EXE":
+        return {"Progman": "desktop", "Shell_TrayWnd": "taskbar"}.get(name)
+    if (name == "CASCADIA_HOSTING_WINDOW_CLASS" and image.name.casefold() == "windowsterminal.exe"
+            and image.parent.parent == PureWindowsPath(context["program_files"]) / "WindowsApps"
+            and re.fullmatch(r"Microsoft\.WindowsTerminal_\d+\.\d+\.\d+\.\d+_x64__8wekyb3d8bbwe",
+                             image.parent.name, re.IGNORECASE)):
+        return "terminal"
+    return None
+
+
+def structural_name_unknown(row, owner_pid, baseline_role):
+    """Only nonmodal bound Tab/Pane containers may lack text during a scoped scan."""
+    if baseline_role not in {"performance", "desktop", "taskbar", "terminal"}:
+        return False
+    facts = descendant_rejection_facts(row["properties"] | {"property_errors": row["property_errors"]},
+                                       owner_pid, operation_scope="read-only")
+    return (row["properties"].get("control_type_id") in {50018, 50033}
+            and canonical_unsupported_name(row["name"]) and row["geometry"].get("state") == "measured"
+            and all(facts[k] for k in ("owner_valid", "owner_matches", "control_known", "nonmodal"))
+            and not any(facts[k] for k in ("dialog_true", "modal_true", "window_control"))
+            and row["properties"].get("window_pattern") is not True)
+
+
 def validate_private_body(uia, owner_pid, error):
     """Bounded private scalar witnesses, preserving failures without trusting them."""
     def require(condition):
@@ -400,7 +438,7 @@ def validate_private_body(uia, owner_pid, error):
         return type(value) is int and low <= value < high
     def name(value):
         numeric = {"variant_tag", "read_hresult", "check_hresult", "check_bool", "clear_hresult", "bstr_units"}
-        require(type(value) is dict and value.get("state") in {"measured", "unavailable", "not_read"}
+        require(type(value) is dict and value.get("state") in {"measured", "unsupported", "unavailable", "not_read"}
                 and set(value) <= numeric | {"state", "error", "reason", "text", "utf16_units", "utf8_bytes"})
         if value["state"] == "measured":
             measured = bounded_private_text(value.get("text"))
@@ -409,6 +447,8 @@ def validate_private_body(uia, owner_pid, error):
                     and value["variant_tag"] == 8 and value["check_bool"] == 0
                     and value["bstr_units"] == measured["utf16_units"]
                     and all(integer(value[k], 0) for k in ("read_hresult", "check_hresult", "clear_hresult")))
+        elif value["state"] == "unsupported":
+            require(canonical_unsupported_name(value))
         else:
             require(not {"text", "utf16_units", "utf8_bytes"} & set(value))
             require(set(value) in ({"state", "reason"}, {"state", "reason", "error"})
@@ -421,12 +461,14 @@ def validate_private_body(uia, owner_pid, error):
     if "private_name" in uia:
         name(uia["private_name"])
     body = uia["body"]
-    require(type(body) is dict and set(body) in ({"schema", "complete", "input_policy", "warning_text", "rows"},
+    require(type(body) is dict and set(body) - {"baseline_role", "text_complete"} in ({"schema", "complete", "input_policy", "warning_text", "rows"},
             {"schema", "complete", "input_policy", "warning_text", "rows", "error"})
             and body["schema"] == "costflow.private_uia_body.v1" and body["input_policy"] == "no-global-input"
             and type(body["complete"]) is bool and type(body["warning_text"]) is bool
             and type(body["rows"]) is list and len(body["rows"]) <= 128
             and ("error" not in body or error(body["error"])))
+    require("baseline_role" not in body or body["baseline_role"] in {"performance", "desktop", "taskbar", "terminal"})
+    require("text_complete" not in body or type(body["text_complete"]) is bool)
     total, warned = 0, False
     for row in body["rows"]:
         require(type(row) is dict and set(row) == {"depth", "properties", "property_errors", "name", "geometry"}
@@ -457,10 +499,13 @@ def validate_private_body(uia, owner_pid, error):
         if body["complete"]:
             facts = descendant_rejection_facts(row["properties"] | {"property_errors": row["property_errors"]}, owner_pid,
                                                operation_scope="read-only")
-            require(row["name"]["state"] == box["state"] == "measured"
+            require(box["state"] == "measured"
+                    and (row["name"]["state"] == "measured" or structural_name_unknown(row, owner_pid, body.get("baseline_role")))
                     and all(facts[key] for key in ("owner_valid", "owner_matches", "control_known", "nonmodal"))
                     and not any(facts[key] for key in ("dialog_true", "modal_true", "window_control")))
     require(total <= 4096 + 512 and body["warning_text"] == warned)
+    text_complete = all(row["name"]["state"] == "measured" for row in body["rows"])
+    require(body.get("text_complete", True) == text_complete)
     if body["complete"]:
         require(total <= 4096 and not warned and "error" not in body and "error" not in uia)
         validate_descendant_scan(uia.get("descendant_scan"))
@@ -502,6 +547,10 @@ def benign_performance_body(uia):
         50020: {"Select the settings you want to use for the appearance and performance of Windows on this computer."}}
     labels = set()
     for row in rows:
+        if row["name"].get("state") != "measured":
+            if structural_name_unknown(row, uia.get("pid"), body.get("baseline_role")):
+                continue  # No label evidence is contributed by an unknown structural Name.
+            return False
         kind, text = row["properties"]["control_type_id"], row["name"]["text"].replace("&", "").strip()
         if text not in allowed.get(kind, set()) or row["geometry"].get("state") != "measured":
             return False
@@ -575,7 +624,7 @@ def bounded_descendant_scan(root, owner_pid, first, sibling, read, release, budg
 
 @diagnostic_stage("passive.root_uia.unclassified")
 def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline=None,
-             private_diagnostic=False, private_root_text=False, private_owner_pid=None, private_binding_check=None, operation_scope=None, collect_body=False):
+             private_diagnostic=False, private_root_text=False, private_owner_pid=None, private_binding_check=None, operation_scope=None, collect_body=False, baseline_role=None):
     """Fixed typed properties; private target mode adds bounded Name getters only."""
     diagnostic_details = diagnostic_details or private_diagnostic or collect_body
     class Record(ctypes.Structure):
@@ -779,6 +828,9 @@ def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline
                 answer["check_bool"] = int(supported.value)
                 return hr
             checked("passive.private_name.check", lambda: remember(name_supported, "check_hresult"))
+            if supported.value == 1 and value.vt == 13 and answer["read_hresult"] == answer["check_hresult"] == 0:
+                answer["state"] = "unsupported"
+                return answer  # finally still clears the owned VARIANT and records any failure.
             if supported.value or value.vt != 8:
                 raise PassivePredicateFailure("passive.private_name.type")
             units = native_call("passive.private_name.size", lambda: auto.SysStringLen(value.data.bstr))
@@ -798,6 +850,8 @@ def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline
                     primary = exc
                 else:
                     primary.cleanup.append(exc.code)
+            if primary is None and answer["state"] == "unsupported" and answer["clear_hresult"] != 0:
+                primary = PassivePredicateFailure("passive.private_name.clear")
             if primary is not None:
                 for key in ("text", "utf16_units", "utf8_bytes"):
                     answer.pop(key, None)
@@ -838,7 +892,11 @@ def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline
         if scan_descendants:
             if collect_body:
                 result["body"] = {"schema": "costflow.private_uia_body.v1", "complete": False,
-                                  "input_policy": "no-global-input", "warning_text": False, "rows": []}
+                                  "input_policy": "no-global-input", "warning_text": False, "rows": [], "text_complete": True}
+                if baseline_role is not None:
+                    if baseline_role not in {"performance", "desktop", "taskbar", "terminal"} or operation_scope not in NO_GLOBAL_INPUT_SCOPES:
+                        raise PassivePredicateFailure("passive.body.binding")
+                    result["body"]["baseline_role"] = baseline_role
                 text_units = 0
             walker = ctypes.c_void_p()
             walker_primary = None
@@ -872,13 +930,16 @@ def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline
                     if name.get("state") == "measured" and warning_text(name["text"]):
                         result["body"]["warning_text"] = True
                     if name.get("state") != "measured":
-                        raise PassivePredicateFailure("passive.body.name")
-                    text_units += name["utf16_units"]
+                        result["body"]["text_complete"] = False
+                        if not structural_name_unknown(row, result.get("pid"), baseline_role):
+                            raise PassivePredicateFailure("passive.body.name")
+                    else:
+                        text_units += name["utf16_units"]
                     if text_units > 4096:
                         raise PassivePredicateFailure("passive.body.limit")
                     if box.get("state") != "measured":
                         raise PassivePredicateFailure("passive.body.geometry")
-                    if warning_text(name["text"]):
+                    if name.get("state") == "measured" and warning_text(name["text"]):
                         result["body"]["warning_text"] = True
                         raise PassivePredicateFailure("passive.body.warning")
                 result["descendant_scan"] = bounded_descendant_scan(element, result.get("pid"),
@@ -1135,7 +1196,7 @@ def native_context():
 
 
 @diagnostic_stage("passive.native_window.unclassified")
-def native_window(hwnd, *, deadline=None, private_diagnostic=False, private_root_text=False, private_owner_pid=None, private_binding_check=None, operation_scope=None, collect_body=False):
+def native_window(hwnd, *, deadline=None, private_diagnostic=False, private_root_text=False, private_owner_pid=None, private_binding_check=None, operation_scope=None, collect_body=False, baseline_role=None):
     api = ctypes.WinDLL("user32", use_last_error=True, winmode=0x800)
     api.GetClassNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int32]
     api.GetClassNameW.restype = ctypes.c_int32
@@ -1160,7 +1221,7 @@ def native_window(hwnd, *, deadline=None, private_diagnostic=False, private_root
         result["uia"] = root_uia(hwnd, diagnostic_details=True, scan_descendants=interactive, deadline=deadline,
                                 private_diagnostic=private_diagnostic, private_root_text=private_root_text,
                                 private_owner_pid=private_owner_pid, private_binding_check=private_binding_check,
-                                operation_scope=operation_scope, collect_body=collect_body)
+                                operation_scope=operation_scope, collect_body=collect_body, baseline_role=baseline_role)
         if not private_diagnostic:
             result["uia"].pop("variant_facts", None)
     except (OSError, RuntimeError, AttributeError) as exc:
@@ -1268,6 +1329,11 @@ def validate_evidence(evidence, windows, processes):
             raise PassivePredicateFailure('passive.validate.uia.10', 'Fixed root passive UIA required')
         if "body" in uia:
             owner = next(w["pid"] for key, w in windows.items() if rows.get(key) is m)
+            body_role = uia["body"].get("baseline_role")
+            if body_role is not None and (baseline_body_role(m["class"], processes[str(owner)]["path"], context) != body_role
+                    or uia["body"]["complete"] and (uia.get("pid") != owner
+                        or uia.get("native_hwnd") != int(next(key for key in rows if rows[key] is m)))):
+                raise PassivePredicateFailure("passive.body.binding")
             validate_private_body(uia, owner, error)
         elif {"private_name", "descendant_witness"} & set(uia):
             raise PassivePredicateFailure("passive.body.schema")
@@ -1279,8 +1345,6 @@ def validate_evidence(evidence, windows, processes):
     from scripts import cloud_windows_catalog as catalog
     for pid, result in catalogs.items():
         process = processes[pid]
-        if PureWindowsPath(process["path"]) != PureWindowsPath(context["windows_directory"]) / "System32" / "SystemPropertiesPerformance.exe":
-            raise PassivePredicateFailure("passive.body.binding")
         failed = type(result) is dict and "error" in result
         if not failed and (type(result) is not dict or set(result) != {"trust", "evidence"}):
             raise PassivePredicateFailure("passive.body.schema")
@@ -1288,7 +1352,7 @@ def validate_evidence(evidence, windows, processes):
             if set(result) != {"trust", "evidence", "error", "cleanup"} or result["error"] not in catalog.CODES or type(result["cleanup"]) is not list or len(result["cleanup"]) > 8 or any(code not in catalog.CODES for code in result["cleanup"]):
                 raise PassivePredicateFailure("passive.body.schema")
         try:
-            catalog.validate_result({k: result[k] for k in ("trust", "evidence")}, process["path"], process["sha256"], context["windows_directory"], failed=failed)
+            catalog.validate_result({k: result[k] for k in ("trust", "evidence")}, process["path"], process["sha256"], context["windows_directory"], program_files=context["program_files"], failed=failed)
         except (catalog.CatalogFailure, KeyError, TypeError):
             raise PassivePredicateFailure("passive.body.schema") from None
     for value in signers.values():
@@ -1363,8 +1427,11 @@ def background_role(current, baseline, window, diagnostics=None, *, operation_sc
         return None
     trust = evidence.get("signers", {}).get(pid, {})
     previous_trust = old.get("signers", {}).get(pid, {})
-    exact_performance = (PureWindowsPath(process["path"]) == PureWindowsPath(context["windows_directory"]) / "System32" / "SystemPropertiesPerformance.exe" and metadata["class"] == "#32770")
-    if exact_performance and operation_scope in NO_GLOBAL_INPUT_SCOPES:
+    # Only FILE's closed, exact NOSIGNATURE result selects the separately measured member trust.
+    # Stable native member/hash/chain proofs do not confer a role; finite owner rules below still apply.
+    if (operation_scope in NO_GLOBAL_INPUT_SCOPES and trust == previous_trust
+            and trust.get("status") == "0x800b0100" and trust.get("state_closed") is True
+            and trust.get("trusted") is False and "error" not in trust):
         current_catalog, previous_catalog = evidence.get("catalogs", {}).get(pid), old.get("catalogs", {}).get(pid)
         if not current_catalog or current_catalog != previous_catalog or "error" in current_catalog:
             return None

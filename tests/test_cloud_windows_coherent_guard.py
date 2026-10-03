@@ -399,3 +399,120 @@ def test_same_historical_job_disabled_and_bounded_without_global_census():
     assert "catalog.catalog_trust" in observer and "collect_body=role is not None" in observer
     assert "non_target_inventory(" not in observer and "targeted_parent(" not in observer
     assert 'operation_scope="read-only" if role else None' in observer
+
+
+
+def unsupported_name():
+    return {"state": "unsupported", "variant_tag": 13, "read_hresult": 0,
+            "check_hresult": 0, "check_bool": 1, "clear_hresult": 0, "bstr_units": None}
+
+
+def structural_baseline(hwnd=200, kind=50033):
+    s = scoped_fixture()
+    key = str(hwnd)
+    w = s["windows"][key]
+    row = body_row(kind, "unused", pid=w["pid"])
+    row["name"] = unsupported_name()
+    uia = s["passive"]["windows"][key]["uia"]
+    install_body(uia, [row, body_row(50020, "Normal text", pid=w["pid"])])
+    uia["body"].update(baseline_role="taskbar" if hwnd == 200 else "terminal", text_complete=False)
+    return s
+
+
+@pytest.mark.parametrize("hwnd,kind,role", [(200, 50033, "taskbar"), (400, 50018, "preexisting-runner-terminal")])
+def test_scoped_bound_baseline_structural_completeness_does_not_assert_text_coverage(hwnd, kind, role):
+    before = structural_baseline(hwnd, kind)
+    validate(before)
+    now = copy.deepcopy(before)
+    assert p.background_role(now, before, now["windows"][str(hwnd)], operation_scope="silent-install") == role
+    assert not now["passive"]["windows"][str(hwnd)]["uia"]["body"]["text_complete"]
+    assert p.background_role(now, before, now["windows"][str(hwnd)]) is None
+
+
+@pytest.mark.parametrize("mutation", ["name_read", "name_check", "name_clear", "bool", "tag", "text", "units", "missing_role",
+    "wrong_role", "unknown_root", "changed_birth", "changed_hash", "changed_body", "window", "dialog", "modal", "pattern", "geometry", "coverage"])
+def test_structural_name_exception_keeps_all_other_gates(mutation):
+    before = structural_baseline()
+    now = copy.deepcopy(before)
+    uia = now["passive"]["windows"]["200"]["uia"]
+    row = uia["body"]["rows"][0]
+    if mutation.startswith("name_"):
+        row["name"][mutation.removeprefix("name_") + "_hresult"] = 1
+    elif mutation in {"bool", "tag"}:
+        row["name"]["check_bool" if mutation == "bool" else "variant_tag"] = 0
+    elif mutation == "text":
+        row["name"]["text"] = ""
+    elif mutation == "units":
+        row["name"]["bstr_units"] = 0
+    elif mutation == "missing_role":
+        uia["body"].pop("baseline_role")
+    elif mutation == "wrong_role":
+        uia["body"]["baseline_role"] = "terminal"
+    elif mutation == "unknown_root":
+        now["passive"]["windows"]["200"]["class"] = "other"
+    elif mutation == "changed_birth":
+        now["processes"]["10"]["created"] += 1
+    elif mutation == "changed_hash":
+        now["processes"]["10"]["sha256"] = "f" * 64
+    elif mutation == "changed_body":
+        uia["body"]["rows"][1]["name"] = name("Security alert")
+    elif mutation == "window":
+        row["properties"]["control_type_id"] = 50032
+    elif mutation in {"dialog", "modal", "pattern"}:
+        row["properties"][{"dialog":"is_dialog", "modal":"is_modal", "pattern":"window_pattern"}[mutation]] = True
+    elif mutation == "geometry":
+        row["geometry"]["clear_hresult"] = -1
+    elif mutation == "coverage":
+        uia["body"]["text_complete"] = True
+    try:
+        validate(now)
+    except p.PassivePredicateFailure:
+        return
+    assert p.background_role(now, before, now["windows"]["200"], operation_scope="silent-install") is None
+
+
+@pytest.mark.parametrize("hwnd", [100, 200, 300, 400, 500])
+def test_catalog_member_trust_can_cover_each_exact_baseline_owner(monkeypatch, hwnd):
+    from scripts import cloud_windows_catalog as catalog
+    s = scoped_fixture()
+    pid = str(s["windows"][str(hwnd)]["pid"])
+    process = s["processes"][pid]
+    process["sha256"] = SHA
+    native = FakeNative(member_path=process["path"])
+    monkeypatch.setattr(catalog, "_Native", lambda: native)
+    result = catalog.catalog_trust(process["path"], SHA, s["passive"]["context"]["windows_directory"],
+        p.time.monotonic() + 12, program_files=s["passive"]["context"]["program_files"])
+    s["passive"]["catalogs"] = {pid: result}
+    s["passive"]["signers"][pid].update(trusted=False, microsoft_leaf=False, leaf_sha256=None, status="0x800b0100")
+    validate(s)
+    assert p.background_role(s, copy.deepcopy(s), s["windows"][str(hwnd)], operation_scope="silent-install") is not None
+    for status in ("0x800b010a", "0x800b0111"):
+        changed = copy.deepcopy(s)
+        changed["passive"]["signers"][pid]["status"] = status
+        assert p.background_role(changed, copy.deepcopy(changed), changed["windows"][str(hwnd)], operation_scope="silent-install") is None
+
+
+
+def test_verified_catalog_never_admits_an_unclassified_interactive_root(monkeypatch):
+    s = performance(monkeypatch)
+    s["passive"]["windows"]["700"]["class"] = "other"
+    s["windows"]["700"]["class_sha256"] = hashlib.sha256(b"other").hexdigest()
+    validate(s)
+    assert p.background_role(s, copy.deepcopy(s), s["windows"]["700"], operation_scope="silent-install") is None
+
+
+def test_unknown_structural_name_contributes_no_positive_performance_label(monkeypatch):
+    s = performance(monkeypatch)
+    uia = s["passive"]["windows"]["700"]["uia"]
+    row = body_row(50018, "unused")
+    row["name"] = unsupported_name()
+    install_body(uia, uia["body"]["rows"] + [row])
+    uia["body"].update(baseline_role="performance", text_complete=False)
+    validate(s)
+    assert p.benign_performance_body(uia)
+    # The required positive labels remain mandatory even with structural completeness.
+    rows = [r for r in uia["body"]["rows"] if r["name"].get("text") != "OK"]
+    install_body(uia, rows)
+    uia["body"].update(baseline_role="performance", text_complete=False)
+    validate(s)
+    assert not p.benign_performance_body(uia)

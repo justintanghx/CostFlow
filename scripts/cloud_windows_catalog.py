@@ -1,7 +1,7 @@
 """Read-only, cache-only native catalog/member verification for OS baseline owners.
 
 The caller must independently bind the current process birth/PID/window to the
-exact native Windows/System32 image. This helper proves catalog membership and
+exact eligible image under the caller's measured native OS roots. This helper proves catalog membership and
 publisher, not a benign window role or product release acceptance. It never
 adds catalogs, imports certificates, downloads content, or changes trust.
 
@@ -113,6 +113,28 @@ def _path(value):
 
 def _same_path(left, right):
     return _path(left).casefold() == _path(right).casefold()
+
+
+def _member_path(path, windows_directory, program_files=None):
+    """Select bounded measurement targets; eligibility is never publisher/role trust."""
+    path, windows_directory = _path(str(path)), _path(str(windows_directory))
+    if program_files is not None:
+        program_files = _path(str(program_files))
+    if (_same_path(ntpath.dirname(path), ntpath.join(windows_directory, "System32"))
+            and ntpath.basename(path).casefold().endswith(".exe")):
+        return path
+    if _same_path(path, ntpath.join(windows_directory, "Explorer.EXE")):
+        return path
+    if program_files is not None:
+        root = ntpath.join(program_files, "WindowsApps") + "\\"
+        if path.casefold().startswith(root.casefold()):
+            tail = path[len(root):]
+            matched = re.fullmatch(
+                r"Microsoft\.WindowsTerminal_([0-9]{1,5}(?:\.[0-9]{1,5}){3})_x64__8wekyb3d8bbwe\\"
+                r"(?:WindowsTerminal|OpenConsole)\.exe", tail, re.IGNORECASE)
+            if matched and all(int(part) <= 65535 and str(int(part)) == part for part in matched[1].split(".")):
+                return path
+    raise CatalogFailure("catalog.path")
 
 
 def _catalog_path(value, windows_directory):
@@ -346,7 +368,7 @@ class _Native:
             raise CatalogFailure("catalog.file_close")
 
 
-def catalog_trust(path, expected_sha256, windows_directory, deadline):
+def catalog_trust(path, expected_sha256, windows_directory, deadline, *, program_files=None):
     """Bind one OS member to a locally registered catalog; all failures close resources.
 
 At most the first catalog for SHA256, then the first for SHA1 compatibility,
@@ -362,9 +384,8 @@ The result's trust witness retains the existing six-field native schema.
         if (type(deadline) not in (int, float) or not time.monotonic() < deadline < float("inf")
                 or type(expected_sha256) is not str or re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None):
             raise CatalogFailure("catalog.arguments")
-        path, windows_directory = _path(str(path)), _path(str(windows_directory))
-        if not _same_path(ntpath.dirname(path), ntpath.join(windows_directory, "System32")):
-            raise CatalogFailure("catalog.path")
+        path = _member_path(path, windows_directory, program_files)
+        windows_directory = _path(str(windows_directory))
         evidence.update(member_path=path, expected_sha256=expected_sha256)
         native = _call("catalog.native_unavailable", _Native, deadline)
         member = _call("catalog.open", lambda: native.open_file(path), deadline)
@@ -458,7 +479,7 @@ The result's trust witness retains the existing six-field native schema.
     return {"trust": trust, "evidence": evidence}
 
 
-def validate_result(result, path, expected_sha256, windows_directory, *, failed=False):
+def validate_result(result, path, expected_sha256, windows_directory, *, failed=False, program_files=None):
     """Validate exact bounded private receipt shape and positive trust implications.
 
 For a caught CatalogFailure, pass {"trust": None, "evidence": exc.evidence}
@@ -511,14 +532,27 @@ This validates data only and never promotes failed evidence to trusted.
 
     try:
         require(type(failed) is bool)
-        path, windows_directory = _path(str(path)), _path(str(windows_directory))
-        require(_same_path(ntpath.dirname(path), ntpath.join(windows_directory, "System32")) and sha(expected_sha256))
+        require(sha(expected_sha256))
+        eligible = True
+        try:
+            path = _member_path(path, windows_directory, program_files)
+            windows_directory = _path(str(windows_directory))
+        except CatalogFailure:
+            require(failed)
+            eligible = False
         keys(result, ("trust", "evidence"))
         trust(result["trust"], positive=not failed)
         if failed:
             require(result["trust"] is None)
         evidence = result["evidence"]
         keys(evidence, ("schema", "member_path", "expected_sha256", "member_before", "member_after", "attempts", "binding_stable", "cleanup"))
+        if not eligible:
+            # A rejected target retains no argument strings or acquired resources.
+            # Measured evidence still requires the exact native-root eligibility.
+            require(evidence == {"schema": SCHEMA, "member_path": None, "expected_sha256": None,
+                    "member_before": None, "member_after": None, "attempts": [], "binding_stable": False,
+                    "cleanup": {"member_closed": False, "catalog_files_closed": 0,
+                                "catalogs_released": 0, "contexts_released": 0, "errors": []}})
         require(evidence["schema"] == SCHEMA and type(evidence["binding_stable"]) is bool)
         if evidence["member_path"] is None:
             require(failed and evidence["expected_sha256"] is None)
