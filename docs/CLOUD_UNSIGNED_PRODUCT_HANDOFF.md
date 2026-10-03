@@ -1,5 +1,35 @@
 # Real CostFlow unsigned preparation — 2.4.7-rc.1
 
+## Latest actual result and next disabled repair — October 3
+
+The parent-approved [run 37146446786](https://github.com/justintanghx/CostFlow/actions/runs/37146446786)
+used source `2967853e935f756e971ab48d87d6432f37b1ac30`, tree
+`ac780c776f367207f0eaf645ade37ad868f2ed70`, activation
+`645a5b449b1d3704e850421573b999694838499c`, tree
+`1fca4201e0c16161499775de17e4bbefec56182b`. Source/allocation,
+locked environment, actual CostFlow build and frozen self-test passed.
+The corrected path validation progressed to `INVENTORY_SIZE_REJECTED` before
+vpk download/pack. The [downloaded outcome](unsigned-product-approval/run-37146446786.json)
+records the one 595-byte failure artifact and exact hashes; no package or
+transport success is claimed and no rerun occurred.
+
+The remaining predicate required every ordinary resource to have positive size.
+`inventory_rows` supplies an integer, nonnegative actual stat size; its observed
+size predicate failure therefore establishes a zero-byte file. The precise
+native first filename was not retained. The existing spec explicitly collects
+xlwings data; the locked local wheel contains empty `xlwings/py.typed`.
+[Public examples](unsigned-product-approval/empty-resource-repair-20261003.json)
+are reproduced inputs, not proof of that native first path.
+
+The next disabled v3 proposal accepts exact empty resources with the canonical
+empty SHA-256, preserves every file/member and full reread, and still rejects
+empty native binaries, negative/noninteger sizes, invalid hashes, links, path
+escapes and collisions. Signing targets remain positive-size PEs. No resource
+is dropped, renamed or padded. Payload/package/source/transport/upload caps
+are unchanged. A fresh activation-v3 requires new parent cost/scope approval;
+it has not been created or run. This unsigned pack remains independent of
+Root/signing qualification.
+
 This private development proposal incorporates integration
 `231f4489c3e7b4fdb261436910e2296e21cbad9a`, tree
 `3e129ac8c7e8e558104731494e4d115e9c611a62`, including the previous disabled

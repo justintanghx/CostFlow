@@ -358,3 +358,57 @@ def test_public_inventory_diagnostic_keeps_windows_rejections_and_hides_host_pat
 def test_windows_forbidden_characters_and_superscript_devices_remain_blocked(name):
     with pytest.raises(gate.PreparationError):
         gate._declared_inventory([{"path": name, "bytes": 1, "sha256": "a" * 64}])
+
+
+def test_empty_typing_marker_survives_inventory_transport_and_package_readback(prepared, tmp_path):
+    from scripts import cloud_unsigned_product as product
+
+    policy, manifest, payload, source = prepared
+    name = '_internal/xlwings/py.typed'
+    marker = payload / name
+    marker.parent.mkdir(parents=True)
+    marker.write_bytes(b'')
+    rows = gate.inventory_rows(payload)
+    empty = next(row for row in rows if row['path'] == name)
+    assert empty == {'path': name, 'bytes': 0, 'sha256': hashlib.sha256(b'').hexdigest()}
+    manifest['files'] = rows
+    assert gate.verify_input(policy, manifest, payload, source)['unsigned_bytes_match'] is True
+    archive = tmp_path / 'public.zip'
+    product.make_transport(archive, payload, source, {'experiment.json': b'{}'}, rows)
+    with zipfile.ZipFile(archive) as zipped:
+        assert zipped.read('payload/' + name) == b''
+    package = tmp_path / 'update.zip'
+    with zipfile.ZipFile(package, 'w') as zipped:
+        for row in rows:
+            zipped.writestr(row['path'], (payload / row['path']).read_bytes())
+    assert gate.verify_packaged_tree({'files': rows}, package, layout='update')['packaged_tree_matches'] is True
+    marker.write_bytes(b'changed')
+    with pytest.raises(gate.PreparationError):
+        gate._inventory(rows, payload)
+
+
+@pytest.mark.parametrize('value', [-1, True, False, 0.0, '0'])
+def test_invalid_inventory_size_remains_blocked_with_bounded_relative_diagnostic(value):
+    from scripts import cloud_unsigned_product as product
+
+    with pytest.raises(gate.PreparationError) as caught:
+        gate._declared_inventory([{'path': '_internal/data/empty-marker', 'bytes': value, 'sha256': hashlib.sha256(b'').hexdigest()}])
+    result = product.failure_result(caught.value)
+    assert result['failure_code'] == 'INVENTORY_SIZE_REJECTED'
+    assert result['inventory_diagnostic']['relative_path'] == '_internal/data/empty-marker'
+    assert result['inventory_diagnostic']['reason'] == 'nonnegative_integer_bytes_required'
+    assert result['passed'] is False and not any(result[name] for name in product.FALSE_FLAGS)
+
+
+@pytest.mark.parametrize('name', ['CostFlow.exe', '_internal/empty.DLL', '_internal/empty.pyd', '_internal/empty.sys'])
+def test_empty_native_binary_is_still_rejected(name):
+    with pytest.raises(gate.PreparationError) as caught:
+        gate._declared_inventory([{'path': name, 'bytes': 0, 'sha256': hashlib.sha256(b'').hexdigest()}])
+    assert caught.value.code == 'INVENTORY_SIZE_REJECTED'
+    assert caught.value.public_inventory_diagnostic['reason'] == 'empty_native_binary'
+
+
+def test_zero_byte_resource_requires_exact_empty_hash():
+    with pytest.raises(gate.PreparationError) as caught:
+        gate._declared_inventory([{'path': '_internal/xlwings/py.typed', 'bytes': 0, 'sha256': 'a'*64}])
+    assert caught.value.code == 'INVENTORY_HASH_REJECTED'

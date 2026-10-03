@@ -1,0 +1,58 @@
+{
+  "schema": "costflow.unsigned_product_native_outcome.v1",
+  "source": {
+    "commit": "2967853e935f756e971ab48d87d6432f37b1ac30",
+    "tree": "ac780c776f367207f0eaf645ade37ad868f2ed70"
+  },
+  "activation": {
+    "commit": "645a5b449b1d3704e850421573b999694838499c",
+    "tree": "1fca4201e0c16161499775de17e4bbefec56182b",
+    "ref": "refs/heads/cloud/unsigned-product-activation-v2",
+    "only_changed_paths": [
+      ".github/workflows/cloud-unsigned-product.yml",
+      "scripts/cloud_unsigned_product_approval.json"
+    ]
+  },
+  "run": {
+    "id": 37146446786,
+    "attempt": 1,
+    "event": "push",
+    "actor": "justintanghx",
+    "created_at": "2026-10-03T19:02:19Z",
+    "updated_at": "2026-10-03T19:09:34Z",
+    "conclusion": "failure"
+  },
+  "job": {
+    "id": 111271271854,
+    "source_and_allocation": "passed",
+    "locked_environment": "passed",
+    "real_costflow_build_and_frozen_self_test": "passed",
+    "inventory": "INVENTORY_SIZE_REJECTED",
+    "vpk_download": "not_reached",
+    "pack": "not_reached",
+    "package_readback": "not_reached",
+    "transport": "not_reached"
+  },
+  "artifact": {
+    "id": 11282701398,
+    "bytes": 595,
+    "sha256": "7639e154b4656cf1cf61d7aa9694e5b58fc9113580c8e569008c1767b50e59a2",
+    "expires_at": "2026-10-04T19:09:20Z",
+    "member": "failure.json",
+    "receipt_bytes": 457,
+    "receipt_sha256": "67cb39d46c8fa9225244b8b5564fc36ed1e88089ed1c3c50d6ca13cc1a94b46a",
+    "all_members_reopened": true
+  },
+  "job_log": {
+    "bytes": 133925,
+    "sha256": "83afc801608ae078998bb545542dabbde9435ff11c1bca74445d39b940192ccf"
+  },
+  "known_predicate_failure": "actual ordinary file stat size zero; integer and nonnegative by inventory_rows implementation",
+  "exact_first_empty_path_known": false,
+  "native_windows_inventory_retained": false,
+  "warning_bypass_added": false,
+  "private_material_used": false,
+  "release_qualified": false,
+  "promotion_allowed": false,
+  "automatic_retry": false
+}
