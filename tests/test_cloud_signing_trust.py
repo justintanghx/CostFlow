@@ -138,3 +138,26 @@ def test_owner_file_size_receipt_never_contains_pfx_or_password():
     # Public metadata contracts carry only fingerprints, quantities and booleans.
     result = json.dumps(receipt())
     assert "PFX_B64" not in result and "PASSWORD" not in result
+
+
+@pytest.mark.parametrize("workflow_name", ["cloud-signing-prepared.yml", "cloud-signing-root-rehearsal.yml"])
+def test_trusted_workflow_shell_blocks_parse_before_native_allocation(tmp_path, workflow_name):
+    import re
+
+    import yaml
+
+    workflow = yaml.safe_load((ROOT / ".github/workflows" / workflow_name).read_text())
+    job = next(iter(workflow["jobs"].values()))
+    assert len(workflow["jobs"]) == 1 and job["if"].startswith("false &&")
+    checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+    assert ".gitattributes" in checkout["with"]["sparse-checkout"].splitlines()
+    blocks = [re.sub(r"\$\{\{[^}]+\}\}", "C:/github/workspace", step["run"]) for step in job["steps"] if "run" in step]
+    path = tmp_path / "public-blocks.json"
+    path.write_text(json.dumps(blocks))
+    literal = str(path).replace("'", "''")
+    script = f"$blocks=Get-Content -LiteralPath '{literal}' -Raw|ConvertFrom-Json;$count=0;foreach($block in $blocks){{$t=$null;$e=$null;[void][Management.Automation.Language.Parser]::ParseInput($block,[ref]$t,[ref]$e);if(@($e).Count -ne 0){{throw 'Invalid public workflow shell'}};$count++}};@{{count=$count}}|ConvertTo-Json -Compress"
+    result = run_pwsh(script, tmp_path)
+    assert result["count"] == len(blocks)
+    if "root-rehearsal" in workflow_name:
+        assert "secrets." not in json.dumps(workflow)
+        assert job["timeout-minutes"] == 10

@@ -43,6 +43,7 @@ jobs:
           path: authorization
           persist-credentials: false
           sparse-checkout: |
+            .gitattributes
             scripts/cloud_signing_root_rehearsal_approval.json
             scripts/public/costflow_ca.cer
           sparse-checkout-cone-mode: false

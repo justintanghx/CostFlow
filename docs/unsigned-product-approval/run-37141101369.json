@@ -1,0 +1,68 @@
+{
+  "schema": "costflow.unsigned_product_execution_readback.v1",
+  "run": {
+    "id": 37141101369,
+    "attempt": 1,
+    "event": "push",
+    "head_sha": "8086368bd8fe0a4bcd2310bd6921ad8d8febdf06",
+    "status": "completed",
+    "conclusion": "failure"
+  },
+  "job": {
+    "id": 111255533304,
+    "runner": "windows-2025",
+    "started_at": "2026-10-03T17:36:02Z",
+    "completed_at": "2026-10-03T17:40:57Z",
+    "seconds": 295
+  },
+  "source": {
+    "commit": "2e6da08096795215ea7a6e1a864be541ffc72be2",
+    "tree": "828b4b10dcbc4ea9316f947efde6425eb7b83a41"
+  },
+  "stages": {
+    "source_allocation": "passed",
+    "hash_locked_environment": "passed",
+    "real_product_build_self_test": "passed",
+    "application_inventory": "failed",
+    "pack": "not reached",
+    "package_readback": "not reached",
+    "success_transport": "not created"
+  },
+  "artifact": {
+    "id": 11280716675,
+    "name": "costflow-unsigned-product",
+    "size_in_bytes": 595,
+    "digest": "sha256:01b678b411ed5b25f2478e0e5481d4f75fcdc205ab3b19c42825c73353121028",
+    "expires_at": "2026-10-04T17:40:47Z",
+    "downloaded_and_digest_checked": true,
+    "members": [
+      "failure.json"
+    ],
+    "failure_receipt_sha256": "e77763389120f76e8cb5626e78d1019598f7a1852596202b298b3a2ae07fd122"
+  },
+  "receipt": {
+    "schema": "costflow.unsigned_product_result.v1",
+    "passed": false,
+    "failure_code": "INVENTORY_PATH_REJECTED",
+    "release_qualified": false,
+    "signed_qualified": false,
+    "real_signing_qualified": false,
+    "product_acceptance_qualified": false,
+    "inno_full_setup_qualified": false,
+    "installer_executed": false,
+    "trust_store_changed": false,
+    "key_operations_performed": false,
+    "signing_allowed": false,
+    "signing_intake_eligible": false,
+    "production_changed": false
+  },
+  "same_ref_run_count": 1,
+  "rerun_performed": false,
+  "activation_ref_recreated": false,
+  "promotion_allowed": false,
+  "real_signing_qualified": false,
+  "retained_product_acceptance_qualified": false,
+  "historical_usage_free_proved": false,
+  "later_billing_readback_pending": true,
+  "ordinary_scratch_retention_days": 7
+}

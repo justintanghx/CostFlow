@@ -414,7 +414,7 @@ def test_workflow_is_disabled_manual_owner_only_with_pinned_code_and_step_secret
     assert uploads[0]["with"]["retention-days"] == "1"
     assert uploads[0]["with"]["path"] == "${{ runner.temp }}/costflow-signed-handoff.zip"
     assert "cloud_signed_transport.py" in steps[index + 1]["run"]
-    assert "251658240" in steps[index + 1]["run"]
+    assert "249561088" in steps[index + 1]["run"]
 
 
 def test_signprepared_exits_before_legacy_build_or_upload():

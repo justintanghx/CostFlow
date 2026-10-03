@@ -62,6 +62,7 @@ jobs:
           path: authorization
           persist-credentials: false
           sparse-checkout: |
+            .gitattributes
             scripts/cloud_signing_approval.json
             scripts/public/costflow_ca.cer
           sparse-checkout-cone-mode: false
@@ -144,7 +145,7 @@ jobs:
           python scripts/cloud_signed_transport.py --policy scripts/cloud_signing_policy.json --approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_approval.json" --approval-sha256 "$env:FROZEN_APPROVAL_SHA256" --input-root "$env:RUNNER_TEMP/costflow-prepared-input" --signed-root "$env:RUNNER_TEMP/costflow-prepared-signing" --trust-result "$env:RUNNER_TEMP/costflow-root-result.json" --output "$env:RUNNER_TEMP/costflow-signed-handoff.zip"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $handoff = Get-Item -LiteralPath "$env:RUNNER_TEMP/costflow-signed-handoff.zip"
-          if ($handoff.Length -gt 251658240 -or ($handoff.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Signed transport cap/type differs' }
+          if ($handoff.Length -gt 249561088 -or ($handoff.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Signed transport cap/type differs' }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: success() && steps.prepared.outcome == 'success'
         with:

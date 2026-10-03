@@ -27,7 +27,7 @@ REF = "refs/heads/cloud/unsigned-product-activation-v1"
 LIMITS = {"job_minutes": 40, "max_runs": 1, "max_attempts": 1,
           "pack_calls": 1, "patch_calls": 0, "payload_bytes": 1073741824,
           "package_total_bytes": 805306368, "source_archive_bytes": 134217728,
-          "transport_bytes": 251658240, "upload_reserved_bytes": 253755392,
+          "transport_bytes": 249561088, "upload_reserved_bytes": 251658240,
           "failure_receipt_bytes": 131072, "retention_days": 1,
           "pack_timeout_seconds": 600, "max_incremental_usd": 0}
 FILES = mechanics.FILES - {"scripts/fixtures/VelopackPackagingFixture.cs"} | {

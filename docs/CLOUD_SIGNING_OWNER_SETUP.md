@@ -13,6 +13,9 @@ approval already covers persistent custody for this batch, the source-only
 seven-day read token, trusted normal clients and temporary CurrentUser Root
 on one disposable runner. These decisions need no repeated permission request.
 
+The [internal certificate test proposal](CLOUD_SIGNING_INTERNAL_TEST_REVIEW.md)
+distinguishes the later framework Online requirement from actual Windows policy,
+and identifies Full Setup's additional LocalMachine trust boundary for parent review.
 The leaf has no CDP or AIA. The prepared signer retains strict online
 revocation, so adding its internal root does not qualify the real signing
 chain. The existing short subject/issuer policy strings also require exact
