@@ -1,17 +1,17 @@
-name: Disabled coherent guard and historical installation
+name: One exact paging notice historical Windows diagnostic
 on:
   push:
-    branches: [cloud/windows-coherent-guard-activation-20261003]
+    branches: [cloud/windows-paging-ack-activation-20261003]
 permissions:
   contents: read
 jobs:
   historical:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      true && github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
-      github.ref == 'refs/heads/cloud/windows-coherent-guard-activation-20261003' &&
+      github.ref == 'refs/heads/cloud/windows-paging-ack-activation-20261003' &&
       github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 18
@@ -22,14 +22,14 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
-      FROZEN_SOURCE_SHA: ''
-      FROZEN_SOURCE_TREE: ''
-      FROZEN_MANIFEST_SHA256: ''
-      FROZEN_ACQUISITION_SHA256: ''
-      FROZEN_FIXTURE_SHA: ''
-      FROZEN_FIXTURE_TREE: ''
-      FROZEN_FIXTURE_BLOB: ''
-      FROZEN_FIXTURE_SHA256: ''
+      FROZEN_SOURCE_SHA: '823f37ccdf569a83c2a73df07fc536ebb0236390'
+      FROZEN_SOURCE_TREE: '85029b03f8b16a0bc19f6a618be5eb8dcd20fd8a'
+      FROZEN_MANIFEST_SHA256: 'd8bb8b39cba1bbb061dca1a2997c5f74175a984b582c1bac94121f92805b87f8'
+      FROZEN_ACQUISITION_SHA256: 'fb34fe718030627afa604848757f2a98406ef827bfe82a4a674711b7eaf7396b'
+      FROZEN_FIXTURE_SHA: '3c34cfe7d60ef0c8a4c1bab700ad739e33aa237d'
+      FROZEN_FIXTURE_TREE: '1e412031592b0d1810be2a353f5f7398c58837a5'
+      FROZEN_FIXTURE_BLOB: 'fbf7e3290f84e8f18a67668d7bad0ef7210518ec'
+      FROZEN_FIXTURE_SHA256: '53e8c291a32b2165b545e826614900ec2aa11e45fb594c8e365e0e2760239cc8'
     steps:
       - name: Reject missing immutable inputs
         shell: pwsh
@@ -81,10 +81,21 @@ jobs:
       - uses: microsoft/setup-WinAppCli@07e45eaf0aaadc0334d061257805477991612ce6
         with:
           version: v0.7.0
-      - name: Bound catalog and body precheck then historical installation and cold launches
+      - name: One exact paging OK then unchanged historical gates
         timeout-minutes: 12
         run: |
-          & "$env:RUNNER_TEMP/costflow-historical-venv/Scripts/python.exe" scripts/cloud_windows_historical_diagnostic.py --freeze "$env:RUNNER_TEMP/costflow-historical-input/freeze.json" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --acquired "$env:RUNNER_TEMP/costflow-historical-assets" --output "$env:RUNNER_TEMP/costflow-historical-diagnostic" --apply --confirm 'RUN ONE HISTORICAL COSTFLOW WINDOWS INFRASTRUCTURE DIAGNOSTIC'
+          $approval = @{
+            schema = 'costflow.paging_notice_one_shot.v1'
+            scope = 'ephemeral-github-windows-exact-paging-notice-OK-once'
+            source = @{ commit = $env:FROZEN_SOURCE_SHA; tree = $env:FROZEN_SOURCE_TREE }
+            activation_commit = $env:GITHUB_SHA
+            max_invokes = 1
+            owner_authorized = $true
+            configuration_page_stops = $true
+            continue_historical = $true
+          }
+          $approval | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$env:RUNNER_TEMP/costflow-paging-approval.json" -Encoding utf8NoBOM
+          & "$env:RUNNER_TEMP/costflow-historical-venv/Scripts/python.exe" scripts/cloud_windows_paging_ack.py --approval "$env:RUNNER_TEMP/costflow-paging-approval.json" --freeze "$env:RUNNER_TEMP/costflow-historical-input/freeze.json" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --acquired "$env:RUNNER_TEMP/costflow-historical-assets" --output "$env:RUNNER_TEMP/costflow-historical-diagnostic" --confirm 'RUN ONE HISTORICAL COSTFLOW WINDOWS INFRASTRUCTURE DIAGNOSTIC'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
