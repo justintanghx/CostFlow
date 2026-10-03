@@ -22,6 +22,9 @@ BODY_BYTES = 11669
 EOF_WIRE_SHA256 = "9e7f628b321a0ba327cc132834de88cbdbde973fe6b7bff4a169261c5d8f5066"
 EOF_WIRE_BYTES = 11668
 MAX_READBACK_BODY_BYTES = 16384  # Bounded diagnosis only; acceptance remains exact frozen bytes.
+DAILY_PACKET = ROOT / "docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003"
+DAILY_SHA256 = "76849a4fe0258864f7c1212287f05782b9bf22b3b15cdb2179910cc68073fc5a"
+DAILY_BYTES = 20497
 INSTANCE = "lhins-aj1j9uqu"
 REGION = "ap-shanghai"
 OWNER_UIN = "100049796149"
@@ -81,6 +84,13 @@ def accepted_eof_wire_body():
     return wire
 
 
+def daily_body():
+    raw = (DAILY_PACKET / "new.command.txt").read_bytes()
+    if len(raw) != DAILY_BYTES or hashlib.sha256(raw).hexdigest() != DAILY_SHA256:
+        raise BindingError("daily_body_identity_mismatch")
+    return raw
+
+
 def requests(actual_command_id, invocation_id=None):
     target = command_id(actual_command_id)
     result = {
@@ -111,24 +121,26 @@ def policy(actual_command_id):
     ]}
 
 
-def settings(command, actual_command_id, *, accepted_eof_wire=False):
+def settings(command, actual_command_id, *, accepted_eof_wire=False, daily_diagnostic=False):
     """Validate an SDK command converted to a dict; absent/null stays unverified."""
     if type(command) is not dict or command.get("CommandId") != command_id(actual_command_id):
         raise BindingError("unexpected_command")
+    if (type(accepted_eof_wire) is not bool or type(daily_diagnostic) is not bool
+            or (accepted_eof_wire and daily_diagnostic)):
+        raise BindingError("accepted_wire_selector_rejected")
+    maximum = 32768 if daily_diagnostic else MAX_READBACK_BODY_BYTES
     content = command.get("Content")
-    if type(content) is not str or len(content) > ((MAX_READBACK_BODY_BYTES + 2) // 3) * 4:
+    if type(content) is not str or len(content) > ((maximum + 2) // 3) * 4:
         raise BindingError("command_content_rejected")
     try:
         body = base64.b64decode(content, validate=True)
     except (ValueError, TypeError):
         raise BindingError("command_content_rejected") from None
-    if len(body) > MAX_READBACK_BODY_BYTES:
+    if len(body) > maximum or base64.b64encode(body).decode("ascii") != content:
         raise BindingError("command_content_rejected")
-    if type(accepted_eof_wire) is not bool:
-        raise BindingError("accepted_wire_selector_rejected")
     original_body = frozen_body()
-    expected_body = accepted_eof_wire_body() if accepted_eof_wire else original_body
-    expected_hash = EOF_WIRE_SHA256 if accepted_eof_wire else BODY_SHA256
+    expected_body = daily_body() if daily_diagnostic else accepted_eof_wire_body() if accepted_eof_wire else original_body
+    expected_hash = DAILY_SHA256 if daily_diagnostic else EOF_WIRE_SHA256 if accepted_eof_wire else BODY_SHA256
     body_matches = body == expected_body
     expected = {
         "CommandName": "costflow-backup-local-check-20261003", "CommandType": "SHELL",
@@ -157,7 +169,8 @@ def settings(command, actual_command_id, *, accepted_eof_wire=False):
     return {
         "command_id": actual_command_id, "body_matches": body_matches,
         "observed_body_bytes": len(body), "observed_body_sha256": hashlib.sha256(body).hexdigest(),
-        "accepted_body_reference": "exact_final_lf_variant" if accepted_eof_wire else "frozen_original",
+        "accepted_body_reference": "exact_daily_diagnostic" if daily_diagnostic else
+                                   "exact_final_lf_variant" if accepted_eof_wire else "frozen_original",
         "diagnostic_body_comparisons": {
             "equals_without_final_lf": body == original_body[:-1],
             "equals_with_crlf": body == original_body.replace(b"\n", b"\r\n"),
@@ -177,6 +190,7 @@ def main(argv=None):
     parser.add_argument("--command-id", required=True, help="actual owner-created CommandId")
     parser.add_argument("--invocation-id", help="actual InvokeCommand response ID, never guessed")
     parser.add_argument("--readback-json", type=Path, help="private SDK command dict, not raw provider logs")
+    parser.add_argument("--daily-diagnostic", action="store_true", help="Validate the deferred exact Content update, never invoke it")
     args = parser.parse_args(argv)
     try:
         frozen_body()
@@ -186,13 +200,15 @@ def main(argv=None):
             "target": {"command_id": command_id(args.command_id), "instance_id": INSTANCE, "region": REGION},
             "requests": requests(args.command_id, args.invocation_id),
             "policy_for_owner_review_only": policy(args.command_id),
-            "body_sha256": BODY_SHA256, "body_bytes": BODY_BYTES,
+            "body_sha256": DAILY_SHA256 if args.daily_diagnostic else BODY_SHA256,
+            "body_bytes": DAILY_BYTES if args.daily_diagnostic else BODY_BYTES,
             "caller_adaptation_required": True,
         }
         if args.readback_json is not None:
             if args.readback_json.stat().st_size > 65536:
                 raise BindingError("readback_size_rejected")
-            result["command_settings"] = settings(strict_json(args.readback_json.read_bytes()), args.command_id)
+            result["command_settings"] = settings(strict_json(args.readback_json.read_bytes()), args.command_id,
+                                                  daily_diagnostic=args.daily_diagnostic)
     except (BindingError, OSError) as exc:
         code = str(exc) if isinstance(exc, BindingError) else "local_file_unavailable"
         result = {"status": "blocked", "error": code, "execution_supported": False}

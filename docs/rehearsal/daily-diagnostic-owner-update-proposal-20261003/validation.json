@@ -1,0 +1,54 @@
+{
+  "diff_check": "passed",
+  "errors": 0,
+  "failures": 0,
+  "implementation_manifest_sha256": "80fe735b372cf5bfc37fc7814ade6dce744f3e2b6124ee877b3d43eb95378b8f",
+  "interrupted_session": "first unsaved test-session transport disconnect is not counted as passed; saved final test is independently complete",
+  "junit_sha256": "77566af9443ac91119a3ac8424e3eaecf9d2a12ee9b81b2a9f6ace74c671ba51",
+  "junit_suites": [
+    {
+      "errors": "0",
+      "failures": "0",
+      "hostname": "5279accd4fee",
+      "name": "pytest",
+      "skipped": "0",
+      "tests": "606",
+      "time": "2.097",
+      "timestamp": "2026-10-03T19:24:30.216907+00:00"
+    }
+  ],
+  "log_sha256": "ec1d7c02e7396b220cb9acb8eac86be6c74b5057748143d91b0d823509f640db",
+  "modify_and_rollback_content_only_payloads_exact": true,
+  "native_rerun_performed": false,
+  "ordinary_tests_passed": 461,
+  "private_ordinary_output_expiry": "2026-10-10",
+  "production_calls": 0,
+  "production_credentials_or_business_data_used": false,
+  "production_helper_unchanged": true,
+  "production_recovery_qualified": false,
+  "python": "3.13.7",
+  "ruff": "passed",
+  "schema": "costflow.offline_operator_validation.v1",
+  "sdk_deprecation_warnings": 10,
+  "sdk_origin": "already-retained isolated SDK-test packages; no install; signing requests intercepted before transport; socket/netrc forbidden",
+  "sdk_versions": {
+    "tencentcloud-sdk-python-common": "3.1.177",
+    "tencentcloud-sdk-python-tat": "3.1.106"
+  },
+  "server_body_unchanged": true,
+  "skipped": 0,
+  "source_audit_snapshot_exact": true,
+  "source_base_commit": "fcffc73a126fc8a9037667760a285b2a46990e25",
+  "status": "passed",
+  "subtests_passed": 145,
+  "test_files": [
+    "tests/test_tencent_tat_backup_check.py",
+    "tests/test_tencent_tat_backup_output.py",
+    "tests/test_tencent_backup_command_binding.py",
+    "tests/test_ops_backup_daily_diagnostics.py",
+    "tests/test_server_rebuild_reference.py",
+    "tests/test_tencent_tat_report.py",
+    "tests/test_tencent_tat_readonly_client.py"
+  ],
+  "workflow_changes": false
+}

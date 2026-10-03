@@ -1,0 +1,54 @@
+{
+  "schema": "costflow.existing_backup_repair_proposal.v1",
+  "status": "proposal_only_not_applied",
+  "production_calls": 0,
+  "new_backup_framework": false,
+  "existing_entry": "admin_service/backup.sh",
+  "legacy_default_route_and_schedule_changed": false,
+  "production_installed_script": {
+    "path": "/opt/costflow/backup.sh",
+    "owner_forwarded_sha256": "67892ba789ed7bb5a8d7db828f7f913888ccc8c970de6d3a0289626022df6621",
+    "contents_or_default_coverage_observed": false,
+    "effective_cron_route_verified": false,
+    "source": "../owner-backup-metadata-v3-result-20261003/owner-forwarded-receipt.json"
+  },
+  "detection": {
+    "source_command": "python -B scripts/server_rebuild_reference.py --recovery-audit",
+    "repository_default_scope": ["postgres"],
+    "repository_default_missing_capture": ["globals", "_supabase", "other_discovered_databases", "persistent_files", "effective_configuration", "attachments_or_absence_inventory", "ten_service_image_inventory", "independent_business_oracle"],
+    "repository_default_remote_transfer": "rclone copy of plaintext daily files; missing/failed upload warns but does not block final backup-ok message",
+    "static_command_presence_is_not_execution_or_production_coverage_proof": true,
+    "coverage_validator": "scripts/phase9_ops_backup_restore_monitoring.py --recovery-coverage-manifest",
+    "coverage_template": "docs/recovery_coverage_manifest.template.json",
+    "unknown_or_missing_component_blocks_complete_recovery": true
+  },
+  "proposed_repair": {
+    "executor": "existing backup operator using existing admin channel; no automatic installation or new TAT command",
+    "first_action": "Compare actual installed script/config/cron privately with source and active image/DB inventory; classify complete-vs-single-database route before editing",
+    "existing_routes_reused": ["scripts/phase9_capture_business_restore_expected.py", "admin_service/backup.sh --encrypted-copy", "scripts/staging_restore_binding.py", "scripts/phase9_local_dump_restore.py", "scripts/production_deploy_gate.py"],
+    "ordered_operations": [
+      "Approve existing target/resource budget and explicit maintenance abort/resume; check disk/memory/swap plus current and rollback identities before stopping writers",
+      "Quiesce every known writer including API/admin/AI/worker/retention and auth/pooler startup writes; capture independent writer absence and UTC epoch; do not rely on default read-only alone",
+      "Inventory all non-template databases; serial full custom pg_dump for postgres, _supabase and every discovered additional DB with ownership, ACL, large objects, schema, data and sequence state",
+      "Capture private pg_dumpall --globals-only role/membership/settings/tablespace state and DB-level settings/ACL evidence during the same freeze; never blindly apply bootstrap-role conflicts",
+      "Capture exact allowlisted persistent files/config/overlays/TLS and secret locators with private recovery values and separate decryption custody; do not tar live PGDATA as a logical backup",
+      "Inventory DB-linked attachment objects/content with hashes or an independently reviewed nonempty absence inventory",
+      "Capture independent source business/account/permission/RLS/migration/sequence/extension oracle and exact ten-service current plus verified rollback image/config inventory in the same epoch",
+      "Record each complete private artifact bytes/hash and successful archive listing/readback; exclusive private staging and final manifest commit only after every component succeeds and epoch remains stable",
+      "Package only reviewed artifacts outside Git/CI; encrypt with existing native age recipients and use existing encrypted-copy to unused owner-selected private object; verify remote ciphertext readback",
+      "Separately verify existing remote quota/traffic and bounded retention; do not equate encrypted-copy retention_verified=false with retention acceptance",
+      "Resume previously verified source services under accepted abort/resume procedure; do not change cron, retention deletion, CAM or destination automatically"
+    ],
+    "complete_status_terminal": "Only complete component coverage, common epoch, independent oracle, ciphertext readback and separately verified retention may produce a complete-recovery-capture receipt",
+    "failure_terminal": "Mark incomplete with sanitized phase; never final complete-backup success. Preserve partial private evidence and resume only the accepted old source procedure",
+    "partial_artifact_handling": "Private retention and exact reviewed cleanup list; no broad find-delete/prune/recursive cleanup added"
+  },
+  "future_acceptance_tests_before_installation": [
+    "Synthetic multi-database fixture including _supabase/_supavisor tenant state and mapped global roles/settings; restore all required components and compare independent oracle",
+    "Omitted globals/database/attachment/config/image/oracle and nonquiescent/stale/mismatched capture all fail coverage validation",
+    "Each capture/transfer failure cannot publish complete status or overwrite old evidence; source resume and bounded private cleanup are verified",
+    "Current retained encrypted-copy conflict/readback/retention tests remain applicable; no replacement implementation",
+    "Actual selected target/image/version compatibility and measured peak budgets must be accepted independently of synthetic fixtures"
+  ],
+  "remaining_dependencies": ["actual installed route and complete scope", "existing owner-selected private destination and existing key custody", "actual peak resource budget", "maintenance and abort/resume acceptance", "complete independent source oracle and multi-component restore qualification"]
+}

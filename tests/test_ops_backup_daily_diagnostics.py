@@ -1,3 +1,5 @@
+import base64
+import copy
 import errno
 import hashlib
 import json
@@ -11,6 +13,8 @@ from types import SimpleNamespace
 import pytest
 
 from scripts import ops_backup_daily_diagnostics as mod
+from scripts import ops_same_host_restore_preflight as preflight
+from scripts import tencent_tat_backup_output as wire_profile
 
 NOW = datetime(2026, 10, 3, 16, 41, 33, tzinfo=UTC)
 TODAY = "costflow-20261004.dump.zst"
@@ -79,6 +83,75 @@ def test_previous_requires_explicit_enoent(daily):
     assert result["selection_reason"] == "today_absent_previous_present"
     assert result["candidate_presence"][TODAY]["errno"] == errno.ENOENT
     assert result["selected"]["name"] == PREVIOUS
+
+
+def diagnostic_wire_record(diagnosis):
+    host = preflight.observe(
+        read_meminfo=lambda: b"MemTotal: 4194304 kB\nMemAvailable: 1732776 kB\nSwapTotal: 2097152 kB\nSwapFree: 200 kB\n",
+        statvfs=lambda _: SimpleNamespace(f_blocks=40 * 1024**3, f_bfree=13 * 1024**3, f_bavail=13 * 1024**3, f_frsize=1))
+    host["observed_at"] = NOW.isoformat().replace("+00:00", "Z")
+    # Fixture path relocation never changes the production wire directory.
+    return {"schema": "costflow.backup_daily_diagnostic.v1", "observed_at": host["observed_at"],
+            "host_resources": host, "daily": diagnosis, "production_backup_changed": False,
+            "container_or_database_created": False, "restore_admitted": False}
+
+
+def wire_record(value):
+    return base64.b64encode((json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode()).decode()
+
+
+@pytest.mark.parametrize("scenario", ["today", "previous", "missing", "unsafe", "marker", "overflow", "errno"])
+def test_new_wire_profile_accepts_real_retained_daily_helper_results(daily, monkeypatch, scenario):
+    _, create = daily
+    if scenario not in {"missing", "previous"}:
+        create(TODAY, mode=0o664 if scenario == "unsafe" else 0o644)
+    if scenario == "previous":
+        create(PREVIOUS)
+    if scenario == "marker":
+        create(TODAY + ".tmp")
+    if scenario == "overflow":
+        for index in range(17):
+            create("PRIVATE-NAME-" + str(index))
+    if scenario == "errno":
+        original = mod.os.open
+        def open_file(name, *args, **kwargs):
+            if name == TODAY:
+                raise PermissionError(errno.EACCES, "PRIVATE-PAYLOAD")
+            return original(name, *args, **kwargs)
+        monkeypatch.setattr(mod.os, "open", open_file)
+    record = diagnostic_wire_record(mod.diagnose(NOW))
+    result = wire_profile.validate_daily_report(wire_record(record), NOW.timestamp() - 1, NOW.timestamp() + 1)
+    assert result == record and result["restore_admitted"] is False
+    assert "PRIVATE" not in json.dumps(result)
+    if scenario in {"today", "previous"}:
+        assert result["daily"]["selected"]["sha256"] == hashlib.sha256(PAYLOAD).hexdigest()
+    else:
+        assert result["daily"]["status"] == "partial_observation"
+
+
+@pytest.mark.parametrize("change", ["calendar", "selection", "false_claim", "errno", "extra_field", "unsafe_filename", "stale"])
+def test_new_wire_profile_rejects_unbound_or_unclosed_diagnostics(daily, change):
+    _, create = daily
+    create(TODAY)
+    value = copy.deepcopy(diagnostic_wire_record(mod.diagnose(NOW)))
+    now = NOW.timestamp() + 1
+    if change == "calendar":
+        value["daily"]["today_name"] = PREVIOUS
+    elif change == "selection":
+        value["daily"]["selected_name"] = PREVIOUS
+    elif change == "false_claim":
+        value["restore_admitted"] = True
+    elif change == "errno":
+        value["daily"]["old_fixed_selection"]["errno_name"] = "PRIVATE-ERROR"
+    elif change == "extra_field":
+        value["daily"]["selected"]["raw_dump"] = "PRIVATE-PAYLOAD"
+    elif change == "unsafe_filename":
+        value["daily"]["allowlisted_entries"]["PRIVATE-FILE"] = value["daily"]["allowlisted_entries"].pop(TODAY)
+    else:
+        now += 301
+    with pytest.raises(ValueError, match="^ReportInvalid$") as raised:
+        wire_profile.validate_daily_report(wire_record(value), NOW.timestamp() - 1, now)
+    assert raised.value.__context__ is None and raised.value.__cause__ is None
 
 
 @pytest.mark.parametrize("bad", ["permissions", "symlink", "hardlink", "empty", "stale", "future", "oversize"])

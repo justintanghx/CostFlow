@@ -49,6 +49,7 @@ Use the existing locked Python environment for this read-only contract check:
 ```bash
 python -B scripts/server_rebuild_reference.py
 python -B scripts/server_rebuild_reference.py --synthetic-plan
+python -B scripts/server_rebuild_reference.py --recovery-audit
 ```
 
 Exit 0 means the inert definition and repository file hashes are valid. The
@@ -58,6 +59,11 @@ result still says `ready=false`, `execution_supported=false` and
 generates credentials nor runs the component or any service.
 Modified artifacts, missing references, cycles, enabled services, populated input
 values or acceptance claims fail closed. There is no `--apply` or renderer.
+The recovery audit lists source/build/dependency hashes, configuration and secret
+locator names, per-service migration prerequisites and the repository default
+backup route's gaps. It never reads installed scripts, credentials or the server.
+Use the [single deferred operator package](../../docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md)
+for the prepared Content update, resource worksheet and actual-production barriers.
 
 ## Verified provider component and derived development defaults
 
