@@ -772,7 +772,7 @@ def test_getpath_cfg_and_adjacent_executable_or_library_overrides_block(tmp_path
 @pytest.mark.parametrize("mode,code,kind", [
     ("enumerate", "snapshot.names.enumerate", "AccessDenied"),
     ("gone", "snapshot.names.process", "NoSuchProcess"),
-    ("birth-denied", "snapshot.names.birth", "AccessDenied"),
+    ("birth-denied", "snapshot.names.birth_read", "AccessDenied"),
     ("name-denied", "snapshot.names.read", "AccessDenied"),
     ("zombie", "snapshot.names.read", "ZombieProcess"),
     ("none", "snapshot.names.type", "RuntimeError"),
@@ -780,9 +780,9 @@ def test_getpath_cfg_and_adjacent_executable_or_library_overrides_block(tmp_path
     ("long", "snapshot.names.type", "RuntimeError"),
     ("pid-bool", "snapshot.names.pid", "RuntimeError"),
     ("duplicate", "snapshot.names.duplicate", "RuntimeError"),
-    ("birth-bool", "snapshot.names.birth", "RuntimeError"),
+    ("birth-bool", "snapshot.names.birth_type", "RuntimeError"),
     ("reused", "snapshot.names.identity_changed", "RuntimeError"),
-    ("readback-gone", "snapshot.names.birth_readback", "NoSuchProcess"),
+    ("readback-gone", "snapshot.names.process", "NoSuchProcess"),
 ])
 def test_fresh_process_name_failures_keep_exact_predicate_and_exception(monkeypatch, mode, code, kind):
     import psutil
@@ -815,7 +815,8 @@ def test_fresh_process_name_failures_keep_exact_predicate_and_exception(monkeypa
     monkeypatch.setattr(d.time, "monotonic", lambda: 0)
     with pytest.raises(d.ObserverPrimitiveFailure) as caught:
         d.security_process_names(SimpleNamespace(pids=pids, Process=process), 12)
-    assert caught.value.receipt == {"observer_primitive": code, "exception_kind": kind, "os_error": None}
+    assert {key: caught.value.receipt[key] for key in ("observer_primitive", "exception_kind", "os_error")} == {"observer_primitive": code, "exception_kind": kind, "os_error": None}
+    assert d.valid_name_scan(caught.value.receipt["name_scan"])
     assert "synthetic.exe" not in json.dumps(caught.value.receipt)
 
 
@@ -1039,3 +1040,210 @@ def test_child_failure_envelope_retains_only_valid_fixed_checkpoints_and_cleanup
         assert receipt["diagnostic_code"] == "child.exit"
         assert receipt["child_process"]["observer_primitive"] == "snapshot.json.failure"
     assert "private" not in json.dumps(d.public_failure_summary(receipt))
+
+
+@pytest.mark.parametrize("system_birth", [0.0, 100.0])
+def test_pinned_windows_system_placeholders_and_full_warning_scan(monkeypatch, system_birth):
+    created = []
+    monkeypatch.setattr(d.sys, "platform", "win32")
+    monkeypatch.setattr(d.time, "monotonic", lambda: 0)
+
+    def process(pid):
+        created.append(pid)
+        return SimpleNamespace(create_time=lambda: 0.0 if pid == 0 else system_birth if pid == 4 else 100.0,
+            name=lambda: "System Idle Process" if pid == 0 else "System" if pid == 4 else "SMARTSCREEN.EXE")
+    mock = SimpleNamespace(__version__="7.2.2", pids=lambda: [0, 4, 42], Process=process)
+    result = d.security_process_names(mock, 12)
+    assert created == [0, 0, 4, 4, 42, 42]
+    assert result["smartscreen.exe"] == [42] and sum(map(len, result.values())) == 1
+
+
+@pytest.mark.parametrize("pid,before,after,code,value_kind", [
+    (0, 0.0, 1.0, "snapshot.names.birth_readback_sentinel", "finite-positive"),
+    (0, -1.0, -1.0, "snapshot.names.birth_sentinel", "finite-negative"),
+    (0, True, True, "snapshot.names.birth_type", "wrong-type"),
+    (4, 0.0, 100.0, "snapshot.names.identity_changed", "finite-positive"),
+    (4, 100.0, 0.0, "snapshot.names.identity_changed", "finite-zero"),
+    (4, -1.0, -1.0, "snapshot.names.birth_sentinel", "finite-negative"),
+    (42, 0.0, 0.0, "snapshot.names.birth_positive", "finite-zero"),
+    (42, -1.0, -1.0, "snapshot.names.birth_positive", "finite-negative"),
+    (42, 100.0, 0.0, "snapshot.names.birth_readback_positive", "finite-zero"),
+    (42, 100.0, 101.0, "snapshot.names.identity_changed", "finite-positive"),
+    (42, float("nan"), 100.0, "snapshot.names.birth_finite", "nonfinite"),
+    (42, 100.0, float("inf"), "snapshot.names.birth_readback_finite", "nonfinite"),
+    (42, 10**1000, 100.0, "snapshot.names.birth_finite", "unrepresentable"),
+    (42, [], 100.0, "snapshot.names.birth_type", "wrong-type"),
+])
+def test_placeholder_sentinel_never_relaxes_ordinary_or_changing_birth(monkeypatch, pid, before, after, code, value_kind):
+    created = []
+    monkeypatch.setattr(d.sys, "platform", "win32")
+    monkeypatch.setattr(d.time, "monotonic", lambda: 0)
+
+    def process(process_pid):
+        created.append(process_pid)
+        return SimpleNamespace(create_time=lambda: before if len(created) == 1 else after,
+            name=lambda: "System Idle Process" if pid == 0 else "System" if pid == 4 else "synthetic.exe")
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.security_process_names(SimpleNamespace(__version__="7.2.2", pids=lambda: [pid], Process=process), 12)
+    assert caught.value.code == code
+    facts = caught.value.receipt["name_scan"]
+    assert d.valid_name_scan(facts)
+    assert facts["pid_category"] == ("windows-idle-placeholder" if pid == 0 else "windows-system-placeholder" if pid == 4 else "ordinary")
+    field = "readback_value" if len(created) == 2 else "birth_value"
+    assert facts[field] == value_kind
+    assert "synthetic.exe" not in json.dumps(caught.value.receipt)
+
+
+@pytest.mark.parametrize("pid", [0, 4, 42])
+@pytest.mark.parametrize("phase", ["first-process", "first-birth", "first-name", "second-process", "second-birth", "second-name"])
+@pytest.mark.parametrize("error_kind", ["denial", "exit"])
+def test_no_placeholder_or_ordinary_denial_or_exit_is_ignored(monkeypatch, pid, phase, error_kind):
+    import psutil
+
+    created = []
+    monkeypatch.setattr(d.sys, "platform", "win32")
+    monkeypatch.setattr(d.time, "monotonic", lambda: 0)
+
+    def fail():
+        raise psutil.AccessDenied(pid) if error_kind == "denial" else psutil.NoSuchProcess(pid)
+
+    def process(process_pid):
+        created.append(process_pid)
+        round_name = "first" if len(created) == 1 else "second"
+        if phase == round_name + "-process":
+            fail()
+
+        def birth():
+            if phase == round_name + "-birth":
+                fail()
+            return 0.0 if pid in (0, 4) else 100.0
+
+        def name():
+            if phase == round_name + "-name":
+                fail()
+            return "System Idle Process" if pid == 0 else "System" if pid == 4 else "consent.exe"
+        return SimpleNamespace(create_time=birth, name=name)
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.security_process_names(SimpleNamespace(__version__="7.2.2", pids=lambda: [pid], Process=process), 12)
+    expected = {"first-process": "snapshot.names.process", "first-birth": "snapshot.names.birth_read",
+        "first-name": "snapshot.names.read", "second-process": "snapshot.names.process",
+        "second-birth": "snapshot.names.birth_readback_read", "second-name": "snapshot.names.name_readback"}
+    assert caught.value.code == expected[phase]
+    assert caught.value.receipt["exception_kind"] == ("AccessDenied" if error_kind == "denial" else "NoSuchProcess")
+    assert d.valid_name_scan(caught.value.receipt["name_scan"])
+
+
+@pytest.mark.parametrize("pid", [0, 4, 42])
+def test_process_name_change_or_wrong_system_name_stays_blocking(monkeypatch, pid):
+    created = []
+    monkeypatch.setattr(d.sys, "platform", "win32")
+    monkeypatch.setattr(d.time, "monotonic", lambda: 0)
+
+    def process(process_pid):
+        created.append(process_pid)
+        return SimpleNamespace(create_time=lambda: 0.0 if pid in (0, 4) else 100.0,
+            name=lambda: "consent.exe" if pid in (0, 4) or len(created) == 1 else "benign.exe")
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.security_process_names(SimpleNamespace(__version__="7.2.2", pids=lambda: [pid], Process=process), 12)
+    assert caught.value.code == ("snapshot.names.name_changed" if pid == 42 else "snapshot.names.placeholder_name")
+
+
+@pytest.mark.parametrize("bad_version", [None, "7.2.1", "7.3.0", True])
+def test_placeholder_semantics_are_bound_to_pinned_psutil(monkeypatch, bad_version):
+    monkeypatch.setattr(d.sys, "platform", "win32")
+    monkeypatch.setattr(d.time, "monotonic", lambda: 0)
+    mock = SimpleNamespace(__version__=bad_version, pids=lambda: [0], Process=lambda pid: pytest.fail("unqualified placeholder read"))
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.security_process_names(mock, 12)
+    assert caught.value.code == "snapshot.names.placeholder_runtime"
+
+
+def test_zero_sentinel_facts_roundtrip_without_pid_name_or_time(monkeypatch):
+    facts = {"pid_category": "windows-idle-placeholder", "birth_value": "finite-zero", "readback_value": "unread",
+             "name_valid": None, "readback_name_matches": None, "placeholder_name_matches": None}
+    command = ("/synthetic/python", "-I", "-S", "-B", "-c", d.OBSERVER_BOOTSTRAP, "/synthetic/site",
+               "/synthetic/observer.py", "--observe-windows", "--source-commit", SOURCE["commit"], "--source-tree", SOURCE["tree"])
+    monkeypatch.setattr(d, "observation_command", lambda source: command)
+    failure = {"stage": "snapshot-first", "infrastructure_code": "guard.scan", "exception_kind": "RuntimeError",
+               "os_error": None, "observer_primitive": "snapshot.names.birth_positive", "name_scan": facts}
+
+    def child(args, metadata, outgoing, errors):
+        outgoing.write(json.dumps({"schema": d.WINDOW_OBSERVATION_SCHEMA, "failure": failure}).encode())
+        metadata.update(exit_code=1, worker_reaped=True)
+    monkeypatch.setattr(d, "observation_process", child)
+    with pytest.raises(d.HistoricalChildFailure) as caught:
+        d.run_json(*command, role="observation", timeout=15)
+    assert caught.value.receipt["child_process"]["name_scan"] == facts
+    assert "name_scan" not in d.public_failure_summary(caught.value.receipt)
+
+
+def test_real_census_failure_facts_survive_worker_envelope(monkeypatch):
+    monkeypatch.setattr(d.cloud_dev, "check_python", lambda: None)
+    monkeypatch.setattr(d.cloud_dev, "check_locks", lambda: None)
+    monkeypatch.setattr(d, "selfcheck_source", lambda source: None)
+    monkeypatch.setattr(d.sys, "platform", "win32")
+    monkeypatch.setattr(d.time, "monotonic", lambda: 0)
+
+    def snapshot(checks, deadline):
+        try:
+            d.security_process_names(SimpleNamespace(__version__="7.2.2", pids=lambda: [42],
+                Process=lambda pid: SimpleNamespace(create_time=lambda: 0.0, name=lambda: "consent.exe")), deadline)
+        except d.ObserverPrimitiveFailure as exc:
+            raise d.InfrastructureFailure("guard.scan", checks, exc) from None
+    monkeypatch.setattr(d, "native_window_observation", snapshot)
+    result = d.execute_window_observer(SOURCE)
+    assert result["failure"]["observer_primitive"] == "snapshot.names.birth_positive"
+    assert result["failure"]["name_scan"] == {
+        "pid_category": "ordinary", "birth_value": "finite-zero", "readback_value": "unread",
+        "name_valid": None, "readback_name_matches": None, "placeholder_name_matches": None}
+
+
+@pytest.mark.parametrize("field,value", [("pid_category", "PID-12345"), ("birth_value", 12345.67),
+    ("readback_value", []), ("name_valid", "private-name"), ("readback_name_matches", 1), ("placeholder_name_matches", {})])
+def test_name_scan_facts_reject_raw_values_and_nonfixed_shapes(field, value):
+    facts = {"pid_category": "ordinary", "birth_value": "finite-positive", "readback_value": "finite-positive",
+             "name_valid": True, "readback_name_matches": True, "placeholder_name_matches": None}
+    facts[field] = value
+    assert not d.valid_name_scan(facts)
+    receipt = d.HistoricalChildFailure("child.observation_failed", {"name_scan": facts}).receipt
+    assert "name_scan" not in receipt["child_process"]
+
+
+def test_actual_pinned_windows_fallback_body_drives_complete_census(monkeypatch):
+    """Run the installed7.2.2 Windows bodies with synthetic native return values."""
+    import ast
+    import os
+    from pathlib import Path
+
+    import psutil
+
+    assert psutil.__version__ == "7.2.2"
+    tree = ast.parse(Path(psutil.__file__).with_name("_pswindows.py").read_text())
+    process_class = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Process")
+    functions = [copy.deepcopy(next(node for node in process_class.body if isinstance(node, ast.FunctionDef) and node.name == name))
+                 for name in ("create_time", "name")]
+    for node in functions:
+        node.decorator_list = []
+    events = []
+
+    def native_times(pid):
+        events.append(("times", pid))
+        if pid in (0, 4):
+            raise PermissionError(5, "synthetic-native-denial-with-library-fallback")
+        return 0.0, 0.0, 100.0
+    env = {"cext": SimpleNamespace(proc_times=native_times), "is_permission_err": lambda err: isinstance(err, PermissionError),
+           "debug": lambda message: None, "pinfo_map": {"create_time": 4}, "os": os}
+    exec(compile(ast.Module(body=functions, type_ignores=[]), "pinned-psutil-windows-bodies", "exec"), env)
+
+    def public_process(pid):
+        def fallback():
+            events.append(("fallback", pid))
+            return [0, 0, 0, 0, 0.0]
+        low = SimpleNamespace(pid=pid, _proc_info=fallback, exe=lambda: "/synthetic/smartscreen.exe")
+        return SimpleNamespace(create_time=lambda: env["create_time"](low), name=lambda: env["name"](low))
+    monkeypatch.setattr(d.sys, "platform", "win32")
+    monkeypatch.setattr(d.time, "monotonic", lambda: 0)
+    result = d.security_process_names(SimpleNamespace(__version__=psutil.__version__, pids=lambda: [0, 4, 42], Process=public_process), 12)
+    assert result["smartscreen.exe"] == [42]
+    assert events == [("times", 0), ("fallback", 0), ("times", 0), ("fallback", 0),
+                      ("times", 4), ("fallback", 4), ("times", 4), ("fallback", 4), ("times", 42), ("times", 42)]

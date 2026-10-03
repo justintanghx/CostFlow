@@ -560,6 +560,24 @@ OBSERVER_PRIMITIVES.update({
 })
 OBSERVER_PRIMITIVES.update(passive.PREDICATES)
 OBSERVER_PRIMITIVES.update({
+    'snapshot.names.birth_finite',
+    'snapshot.names.birth_positive',
+    'snapshot.names.birth_read',
+    'snapshot.names.birth_readback_finite',
+    'snapshot.names.birth_readback_positive',
+    'snapshot.names.birth_readback_read',
+    'snapshot.names.birth_readback_sentinel',
+    'snapshot.names.birth_readback_type',
+    'snapshot.names.birth_sentinel',
+    'snapshot.names.birth_type',
+    'snapshot.names.name_changed',
+    'snapshot.names.name_readback',
+    'snapshot.names.name_readback_type',
+    'snapshot.names.placeholder_name',
+    'snapshot.names.placeholder_name_readback',
+    'snapshot.names.placeholder_runtime',
+})
+OBSERVER_PRIMITIVES.update({
     'snapshot.api',
     'snapshot.context.thread_id',
     'snapshot.context.station_handle',
@@ -705,6 +723,8 @@ class HistoricalChildFailure(RuntimeError):
                                 "argv_tail_same", "birth_stable", "argv_executable_path_equal",
                                 "argv_executable_literal_equal", "argv_arguments_equal"} and type(value) is bool)):
                 clean[key] = value
+        if "name_scan" in receipt and valid_name_scan(receipt["name_scan"]):
+            clean["name_scan"] = dict(receipt["name_scan"])
         if "check_states" in receipt and valid_check_states(receipt["check_states"]):
             clean["check_states"] = receipt["check_states"]
         self.receipt = {"diagnostic_code": code, "child_process": clean}
@@ -820,7 +840,8 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
         if (role == "observation" and isinstance(value, dict) and set(value) == {"schema", "failure"}
                 and value["schema"] == WINDOW_OBSERVATION_SCHEMA and isinstance(failure, dict)
                 and {"stage", "infrastructure_code", "exception_kind", "os_error"} <= set(failure)
-                and set(failure) <= {"stage", "infrastructure_code", "exception_kind", "os_error", "observer_primitive", "observer_cleanup_primitive", "check_states"}
+                and set(failure) <= {"stage", "infrastructure_code", "exception_kind", "os_error", "observer_primitive", "observer_cleanup_primitive", "check_states", "name_scan"}
+                and ("name_scan" not in failure or valid_name_scan(failure["name_scan"]))
                 and ("check_states" not in failure or valid_check_states(failure["check_states"]))
                 and ("observer_cleanup_primitive" not in failure or isinstance(failure["observer_cleanup_primitive"], str) and failure["observer_cleanup_primitive"] in OBSERVER_PRIMITIVES)
                 and ("observer_primitive" not in failure or isinstance(failure["observer_primitive"], str)
@@ -831,7 +852,7 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
                 and (failure["os_error"] is None or type(failure["os_error"]) is int and 0 <= failure["os_error"] < 2 ** 32)):
             metadata.update(observer_stage=failure["stage"], infrastructure_code=failure["infrastructure_code"],
                             exception_kind=failure["exception_kind"], os_error=failure["os_error"])
-            for key in ("observer_primitive", "observer_cleanup_primitive", "check_states"):
+            for key in ("observer_primitive", "observer_cleanup_primitive", "check_states", "name_scan"):
                 if key in failure:
                     metadata[key] = failure[key]
             blocked("child.observation_failed")
@@ -1604,7 +1625,7 @@ def execute_window_observer(source: dict, *, selfcheck: bool = False) -> dict:
         failed = exc.receipt if isinstance(exc, InfrastructureFailure) else InfrastructureFailure(code, {}, classified).receipt
         failure = {"stage": stage, "infrastructure_code": code,
                    "exception_kind": failed["exception_kind"], "os_error": failed["os_error"]}
-        for key in ("observer_primitive", "observer_cleanup_primitive"):
+        for key in ("observer_primitive", "observer_cleanup_primitive", "name_scan"):
             if key in failed:
                 failure[key] = failed[key]
         failure["check_states"] = safe_check_states(checks)
@@ -1822,31 +1843,105 @@ def verify_observer_argv(command, args, metadata):
     observer_require("worker.argv_arguments", metadata["argv_tail_same"])
 
 
+NAME_SCAN_CATEGORIES = {"enumeration", "ordinary", "windows-idle-placeholder", "windows-system-placeholder"}
+BIRTH_VALUE_KINDS = {"unread", "wrong-type", "nonfinite", "unrepresentable", "finite-zero", "finite-positive", "finite-negative"}
+
+
+def valid_name_scan(value):
+    """Only fixed categories/validity cross the boundary, never PID/name/time."""
+    return (isinstance(value, dict) and set(value) == {"pid_category", "birth_value", "readback_value",
+                                                      "name_valid", "readback_name_matches", "placeholder_name_matches"}
+            and isinstance(value["pid_category"], str) and value["pid_category"] in NAME_SCAN_CATEGORIES
+            and all(isinstance(value[key], str) and value[key] in BIRTH_VALUE_KINDS
+                    for key in ("birth_value", "readback_value"))
+            and all(value[key] is None or type(value[key]) is bool
+                    for key in ("name_valid", "readback_name_matches", "placeholder_name_matches")))
+
+
+def birth_value_kind(value):
+    if type(value) not in (int, float):
+        return "wrong-type"
+    try:
+        if not math.isfinite(value):
+            return "nonfinite"
+    except OverflowError:
+        return "unrepresentable"
+    return "finite-zero" if value == 0 else "finite-positive" if value > 0 else "finite-negative"
+
+
+def scan_birth(value, category, facts, *, readback=False):
+    prefix = "snapshot.names.birth_readback" if readback else "snapshot.names.birth"
+    kind = birth_value_kind(value)
+    facts["readback_value" if readback else "birth_value"] = kind
+    observer_require(prefix + "_type", kind != "wrong-type")
+    observer_require(prefix + "_finite", kind in {"finite-zero", "finite-positive", "finite-negative"})
+    if category == "ordinary":
+        observer_require(prefix + "_positive", kind == "finite-positive")
+        return ("ordinary-process-time", value)
+    # psutil7.2.2's PID0 fallback deliberately returns0. PID4 may use
+    # either a native positive time or the documented0 fallback. These
+    # are fixed system placeholders, never ordinary user-process identities.
+    allowed = {"finite-zero"} if category == "windows-idle-placeholder" else {"finite-zero", "finite-positive"}
+    observer_require(prefix + "_sentinel", kind in allowed)
+    return (category, "system-placeholder-zero") if kind == "finite-zero" else (category, value)
+
+
 def security_process_names(psutil, deadline):
     security = {role: [] for role in sorted(SECURITY_PROCESSES)}
-    pids = observer_call("snapshot.names.enumerate", psutil.pids)
-    observer_require("snapshot.names.shape", isinstance(pids, list))
-    seen = set()
-    for pid in pids:
-        observation_budget(deadline)
-        observer_require("snapshot.names.pid", type(pid) is int and 0 <= pid < 2**32)
-        observer_require("snapshot.names.duplicate", pid not in seen)
-        seen.add(pid)
-        process = observer_call("snapshot.names.process", lambda pid=pid: psutil.Process(pid))
-        birth = observer_call("snapshot.names.birth", process.create_time)
-        observer_require("snapshot.names.birth", type(birth) in (int, float) and math.isfinite(birth) and birth > 0)
-        name = observer_call("snapshot.names.read", process.name)
-        observer_require("snapshot.names.type", isinstance(name, str) and 0 < len(name) <= 256)
-        # A fresh object prevents create_time/name cache reuse from certifying PID reuse.
-        after = observer_call("snapshot.names.birth_readback", lambda pid=pid: psutil.Process(pid).create_time())
-        observer_require("snapshot.names.identity_changed", type(after) in (int, float) and math.isfinite(after) and after == birth)
-        if name.casefold() in security:
-            security[name.casefold()].append(pid)
-    after_pids = observer_call("snapshot.names.enumerate", psutil.pids)
-    observer_require("snapshot.names.enumeration_stable", isinstance(after_pids, list)
-                     and all(type(pid) is int and 0 <= pid < 2**32 for pid in after_pids)
-                     and len(after_pids) == len(seen) and set(after_pids) == seen)
-    return security
+    facts = {"pid_category": "enumeration", "birth_value": "unread", "readback_value": "unread",
+             "name_valid": None, "readback_name_matches": None, "placeholder_name_matches": None}
+    try:
+        pids = observer_call("snapshot.names.enumerate", psutil.pids)
+        observer_require("snapshot.names.shape", isinstance(pids, list))
+        seen = set()
+        for pid in pids:
+            facts = {"pid_category": "enumeration", "birth_value": "unread", "readback_value": "unread",
+                     "name_valid": None, "readback_name_matches": None, "placeholder_name_matches": None}
+            observation_budget(deadline)
+            observer_require("snapshot.names.pid", type(pid) is int and 0 <= pid < 2**32)
+            placeholder = sys.platform == "win32" and pid in (0, 4)
+            category = ("windows-idle-placeholder" if pid == 0 else "windows-system-placeholder") if placeholder else "ordinary"
+            facts = {"pid_category": category, "birth_value": "unread", "readback_value": "unread",
+                     "name_valid": None, "readback_name_matches": None, "placeholder_name_matches": None}
+            observer_require("snapshot.names.duplicate", pid not in seen)
+            seen.add(pid)
+            if placeholder:
+                observer_require("snapshot.names.placeholder_runtime", getattr(psutil, "__version__", None) == "7.2.2")
+            process = observer_call("snapshot.names.process", lambda pid=pid: psutil.Process(pid))
+            birth = observer_call("snapshot.names.birth_read", process.create_time)
+            identity = scan_birth(birth, category, facts)
+            name = observer_call("snapshot.names.read", process.name)
+            facts["name_valid"] = isinstance(name, str) and 0 < len(name) <= 256
+            observer_require("snapshot.names.type", facts["name_valid"])
+            if placeholder:
+                expected = "System Idle Process" if pid == 0 else "System"
+                facts["placeholder_name_matches"] = name == expected
+                observer_require("snapshot.names.placeholder_name", facts["placeholder_name_matches"])
+            # Fresh readbacks retain ordinary PID-reuse and name-change detection.
+            # Denial/disappearance on either placeholder or ordinary reads blocks;
+            # no process is omitted from the complete scan.
+            after_process = observer_call("snapshot.names.process", lambda pid=pid: psutil.Process(pid))
+            after = observer_call("snapshot.names.birth_readback_read", after_process.create_time)
+            after_identity = scan_birth(after, category, facts, readback=True)
+            observer_require("snapshot.names.identity_changed", after_identity == identity)
+            after_name = observer_call("snapshot.names.name_readback", after_process.name)
+            observer_require("snapshot.names.name_readback_type", isinstance(after_name, str) and 0 < len(after_name) <= 256)
+            facts["readback_name_matches"] = after_name == name
+            observer_require("snapshot.names.name_changed", facts["readback_name_matches"])
+            if placeholder:
+                observer_require("snapshot.names.placeholder_name_readback", after_name == expected)
+            if name.casefold() in security:
+                security[name.casefold()].append(pid)
+        facts = {"pid_category": "enumeration", "birth_value": "unread", "readback_value": "unread",
+                 "name_valid": None, "readback_name_matches": None, "placeholder_name_matches": None}
+        after_pids = observer_call("snapshot.names.enumerate", psutil.pids)
+        observer_require("snapshot.names.enumeration_stable", isinstance(after_pids, list)
+                         and all(type(pid) is int and 0 <= pid < 2**32 for pid in after_pids)
+                         and len(after_pids) == len(seen) and set(after_pids) == seen)
+        return security
+    except ObserverPrimitiveFailure as exc:
+        exc.receipt["name_scan"] = facts
+        raise
 
 
 def native_window_observation(checks: dict, deadline: float) -> dict:

@@ -1,7 +1,7 @@
 name: Disabled Windows preinstall snapshot diagnostic
 on:
   push:
-    branches: [cloud/windows-snapshot-diagnostics-activation-20261003]
+    branches: [cloud/windows-snapshot-sentinel-activation-20261003]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
-      github.ref == 'refs/heads/cloud/windows-snapshot-diagnostics-activation-20261003' &&
+      github.ref == 'refs/heads/cloud/windows-snapshot-sentinel-activation-20261003' &&
       github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 5

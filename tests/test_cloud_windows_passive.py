@@ -278,7 +278,7 @@ def test_actual_provider_leaf_is_read_before_state_close_and_only_signer_zero(mo
         assert events == ["verify", "leaf", "organization", "close"]
 
 
-@pytest.mark.parametrize("mode", ["normal", "unsupported-dialog", "invalid-bool", "read-error"])
+@pytest.mark.parametrize("mode", ["normal", "unsupported-dialog", "invalid-bool", "read-error", "s-false", "native-zero", "vt-unknown"])
 def test_root_com_never_defaults_unsupported_properties_or_reads_values(monkeypatch, mode):
     held, events = [], []
 
@@ -298,12 +298,14 @@ def test_root_com_never_defaults_unsupported_properties_or_reads_values(monkeypa
         ctypes.memset(variant, 0, 24)
         if mode == "read-error" and identifier == 30174:
             return -2147467259
-        if mode == "unsupported-dialog" and identifier == 30174:
+        if mode in {"unsupported-dialog", "vt-unknown"} and identifier == 30174:
+            if mode == "vt-unknown":
+                ctypes.c_uint16.from_address(variant).value = 13  # VT_UNKNOWN reserved unsupported value.
             return 0  # VT_EMPTY, never the default false.
         numeric = identifier in (30003, 30020, 30002)
         ctypes.c_uint16.from_address(variant).value = 3 if numeric else 11
         if numeric:
-            ctypes.c_int32.from_address(variant + 8).value = {30003: 50033, 30020: 100, 30002: 10}[identifier]
+            ctypes.c_int32.from_address(variant + 8).value = {30003: 50033, 30020: 0 if mode == "native-zero" else 100, 30002: 10}[identifier]
         else:
             ctypes.c_int16.from_address(variant + 8).value = 1 if mode == "invalid-bool" and identifier == 30174 else 0
         return 0
@@ -313,15 +315,24 @@ def test_root_com_never_defaults_unsupported_properties_or_reads_values(monkeypa
     from_handle = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p,
         ctypes.POINTER(ctypes.c_void_p))(lambda _a, hwnd, output: setattr(output.contents, "value", element) or 0)
     automation = table({2: release, 6: from_handle})
-    ole = SimpleNamespace(CoInitializeEx=Function(lambda _a, _b: 0),
+    ole = SimpleNamespace(CoInitializeEx=Function(lambda _a, _b: 1 if mode == "s-false" else 0),
         CoUninitialize=Function(lambda: events.append("uninitialize")),
         CoCreateInstance=Function(lambda _a, _b, _c, _d, output: setattr(output._obj, "value", automation) or 0))
     auto = SimpleNamespace(VariantClear=Function(lambda _v: 0))
     monkeypatch.setattr(p.ctypes, "WinDLL", lambda name, **kw: auto if name == "oleaut32" else ole, raising=False)
     monkeypatch.setattr(p.ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE, raising=False)
     result = p.root_uia(100)
-    assert result["is_dialog"] is (False if mode == "normal" else None)
-    assert p.no_dialog(result) is (mode == "normal")
+    success = mode in {"normal", "s-false", "native-zero"}
+    assert result["is_dialog"] is (False if success else None)
+    assert p.no_dialog(result) is success
+    if mode == "native-zero":
+        s = fixture()
+        s["passive"]["windows"]["100"]["uia"] = result
+        assert result["native_hwnd"] == 0
+        p.validate_evidence(s["passive"], s["windows"], s["processes"])
+        assert p.background_role(s, s, s["windows"]["100"]) is None
+    if mode == "vt-unknown":
+        assert result["property_errors"]["is_dialog"]["predicate"] == "passive.uia.is_dialog.variant_type"
     assert events.count("release") == 2 and events[-1] == "uninitialize"
 
 
@@ -447,3 +458,73 @@ def test_native_trust_first_leaf_failure_survives_close_exception(monkeypatch):
     assert error["predicate"] == "passive.microsoft_trust.native_signer_leaf_unavailable.01"
     assert error["cleanup"] == ["passive.trust.close"] and events == ["verify", "close"]
     assert "private" not in str(error)
+
+
+def test_native_context_null_shell_and_console_are_readable_ineligible_witnesses(monkeypatch):
+    program_files = ctypes.create_unicode_buffer("C:\\Program Files")
+    freed = []
+
+    def windows(out, limit):
+        out.value = "C:\\Windows"
+        return len(out.value)
+
+    def known_folder(folder, flags, token, out):
+        out._obj.value = ctypes.addressof(program_files)
+        return 0
+    api = SimpleNamespace(GetShellWindow=Function(lambda: None))
+    kernel = SimpleNamespace(GetConsoleWindow=Function(lambda: None), GetWindowsDirectoryW=Function(windows))
+    shell = SimpleNamespace(SHGetKnownFolderPath=Function(known_folder))
+    ole = SimpleNamespace(CoTaskMemFree=Function(lambda pointer: freed.append(pointer.value)))
+    monkeypatch.setattr(p.ctypes, "WinDLL", lambda name, **kw: {"user32": api, "kernel32": kernel, "shell32": shell, "ole32": ole}[name], raising=False)
+    context = p.native_context()
+    assert context["shell_hwnd"] == context["console_hwnd"] == 0 and len(freed) == 1
+    s = fixture()
+    s["passive"]["context"] = context
+    p.validate_evidence(s["passive"], s["windows"], s["processes"])
+    assert p.background_role(s, s, s["windows"]["100"]) is None
+    assert p.background_role(s, s, s["windows"]["500"]) is None
+
+
+def test_native_parent_root_zero_remain_telemetry_without_terminal_root_permission(monkeypatch):
+    api = SimpleNamespace(GetClassNameW=Function(lambda hwnd, text, limit: setattr(text, "value", "CASCADIA_HOSTING_WINDOW_CLASS") or 27),
+        GetAncestor=Function(lambda *args: None), GetParent=Function(lambda *args: None))
+    monkeypatch.setattr(p.ctypes, "WinDLL", lambda *args, **kw: api, raising=False)
+    s = fixture()
+    existing = s["passive"]["windows"]["400"]
+    monkeypatch.setattr(p, "geometry", lambda hwnd: {key: value for key, value in existing.items()
+        if key in {"rect", "cloaked", "dpi_awareness", "screen_intersects", "foreground", "geometry_errors"}})
+    monkeypatch.setattr(p, "root_uia", lambda hwnd: existing["uia"])
+    metadata = p.native_window(400)
+    assert metadata["parent_hwnd"] == metadata["root_owner_hwnd"] == 0
+    s["passive"]["windows"]["400"] = metadata
+    p.validate_evidence(s["passive"], s["windows"], s["processes"])
+    assert p.background_role(s, s, s["windows"]["400"]) is None
+
+
+@pytest.mark.parametrize("cloaked", [0, 1, 7])
+def test_empty_rectangle_and_foreground_null_are_valid_geometry_without_prompt_permission(monkeypatch, cloaked):
+    def rectangle(hwnd, out):
+        out._obj.left, out._obj.top, out._obj.right, out._obj.bottom = -10, -10, -10, -10
+        return 1
+
+    def cloak(hwnd, attribute, out, limit):
+        out._obj.value = cloaked
+        return 0
+
+    def monitors(dc, clip, callback, data):
+        assert callback(None, None, SimpleNamespace(contents=SimpleNamespace(left=-100, top=-100, right=100, bottom=100)), data) == 1
+        return 1
+    api = SimpleNamespace(GetWindowRect=Function(rectangle), GetForegroundWindow=Function(lambda: None),
+        GetThreadDpiAwarenessContext=Function(lambda: 1), GetAwarenessFromDpiAwarenessContext=Function(lambda _: 0),
+        EnumDisplayMonitors=Function(monitors))
+    dwm = SimpleNamespace(DwmGetWindowAttribute=Function(cloak))
+    monkeypatch.setattr(p.ctypes, "WinDLL", lambda name, **kw: dwm if name == "dwmapi" else api, raising=False)
+    monkeypatch.setattr(p.ctypes, "WINFUNCTYPE", lambda *args: lambda function: function, raising=False)
+    geometry = p.geometry(350)
+    assert geometry["foreground"] is False and geometry["screen_intersects"] is False
+    assert geometry["rect"] == [-10, -10, -10, -10] and geometry["cloaked"] == cloaked
+    s = fixture()
+    s["passive"]["windows"]["350"].update(geometry)
+    s["passive"]["windows"]["350"]["uia"]["is_dialog"] = True
+    p.validate_evidence(s["passive"], s["windows"], s["processes"])
+    assert p.background_role(s, s, s["windows"]["350"]) is None

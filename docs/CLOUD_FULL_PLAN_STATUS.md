@@ -1,5 +1,34 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
+## Window process census sentinel correction — 2026-10-03
+
+[Snapshot run 37100655872](https://github.com/justintanghx/CostFlow/actions/runs/37100655872)
+failed before a returned baseline at `snapshot-first / guard.scan /
+snapshot.names.birth`. The receipt proves worker identity, owned reap and source
+readback, but does not identify the actual PID or birth value. The historical
+run's earlier generic failure also remains unattributed.
+
+Pinned psutil 7.2.2's Windows implementation deliberately returns zero creation
+time for PID 0 and for PID 4 on its documented permission fallback. The previous
+uniform positive-time census predicate therefore rejected supported system
+placeholders. The correction recognizes only those two Windows entries under
+the pinned runtime, checks their exact system names, and gives them distinct
+placeholder tokens. Ordinary processes still require finite positive birth
+times; changed birth/name, denied reads, exit races and changed PID coverage
+block. Every process receives fresh birth and name readbacks, including warning
+processes. Fixed category and value-validity facts identify a failed predicate
+without recording PID, name or time values in that diagnostic field.
+
+The whole snapshot sentinel audit found no other source-proven compatibility
+repair. Synthetic fixtures cover null shell/console/foreground/parent metadata,
+COM `S_FALSE` with balanced cleanup, UIA native HWND zero without role binding,
+unsupported VARIANTs, empty/negative-coordinate rectangles and cloaking values.
+Existing exact role, warning, unknown-state and trust checks remain unchanged.
+The corrected snapshot-only workflow remains disabled with blank source pins
+until its reviewed activation candidate. It retains the existing five-minute
+job and private one-day receipt; installation and release acceptance remain
+unqualified.
+
 ## Window snapshot diagnostic preparation — 2026-10-03
 
 [Historical run 37097740388](https://github.com/justintanghx/CostFlow/actions/runs/37097740388)
