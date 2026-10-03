@@ -1,0 +1,136 @@
+{
+  "schema": "costflow.onedrive_local_identity_qualification.v1",
+  "source_parent_commit": "c913b9ded9fa1515ccc50649e00b92fad38eda5a",
+  "checked_at": "2026-10-03T14:10:28Z",
+  "files": [
+    {
+      "path": "scripts/ops_onedrive_local_identity.py",
+      "bytes": 19475,
+      "sha256": "38b94b7712f1e6741688c11fa0ce04c591bac08f4889cd18812ab0eb6a80e28e"
+    },
+    {
+      "path": "tests/test_ops_onedrive_local_identity.py",
+      "bytes": 10485,
+      "sha256": "76c5bb5d0986b6446e50e8c5368f8942a061856ec2198a90a291d336cd9c42e5"
+    },
+    {
+      "path": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+      "bytes": 74476,
+      "sha256": "6390892d3f3ec547a33f838a8f214cb3e5bc18e646458bdb56020757105b8202"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-existing-metadata-proposal-20261003/README.md",
+      "bytes": 11222,
+      "sha256": "43ad8bc26e38c7c0d28c1a7da8ed094112e98f7a16801769070e3aa161f70d19"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-existing-metadata-proposal-20261003/scope.json",
+      "bytes": 9777,
+      "sha256": "56f0b23a100c812ece97d09ab6fc059829dbca0e4407dc6d840b258d99b14e84"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-local-identity-owner-20261003/README.md",
+      "bytes": 6724,
+      "sha256": "a728ca98fe1e925471ff62b7c87129765a01f7e3578d4d0a3e7c46d85444ec6e"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-local-identity-owner-20261003/costflow-onedrive-local-identity-owner-20261003.py",
+      "bytes": 63100,
+      "sha256": "f00664fac689808c7598c61be785c270cf56ce87ac9e29fb24e8dc476fc617c2"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-local-identity-owner-20261003/focused-tests.xml",
+      "bytes": 2496,
+      "sha256": "4fd4305f7922a565a8c76fa177a086153a75f4d3125242ef3e5e0435312408cf"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-local-identity-owner-20261003/native-ubuntu310-tests.log",
+      "bytes": 1731,
+      "sha256": "8040dea40ed86bce3bd8e24c3b7d60177ac241dc00f6d27974898db07a0c0d0a"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-local-identity-owner-20261003/owner-instructions.zh-CN.txt",
+      "bytes": 4153,
+      "sha256": "ec04f9c3da1e064dadd51fbf58d54c21c1e273de7fc604566ebce8a58d4b6779"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-local-identity-owner-20261003/owner.command.txt",
+      "bytes": 1575,
+      "sha256": "8b503b9d4a8c48d6b8d017280ed048e31a19971b21d098ca2f2de7c6a242cdc0"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-local-identity-owner-20261003/scope.json",
+      "bytes": 6054,
+      "sha256": "7f3450d9ce721b862f6bc4d5357bdc7b49b312f0e98efaf0f83b8f7f5932aaf2"
+    }
+  ],
+  "checks": {
+    "scope_hashes": true,
+    "embedded_frozen_reader_exact": true,
+    "console_chunks_join_exactly": true,
+    "console_chunks_bytes": [
+      755,
+      820
+    ],
+    "packet_bytes": 63100,
+    "packet_limit_bytes": 65536,
+    "frozen_v1_v2_v3_artifacts_unchanged": 18,
+    "local_links_checked": 41,
+    "ruff_py310": "passed",
+    "format": "passed",
+    "bash_syntax": "passed",
+    "git_diff_check": "passed"
+  },
+  "tests": {
+    "project_python": "3.13.7",
+    "project_passed_methods": 15,
+    "successful_subtests": 4,
+    "native_ubuntu": "22.04",
+    "native_python": "3.10.12",
+    "native_passed_methods": 15,
+    "native_skips": 0,
+    "native_source": "network-disabled workspace Docker; local synthetic files and mounted workspace rclone only",
+    "native_image": "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+    "native_version_measurement": {
+      "version": "rclone v1.60.1-DEV",
+      "config": "/dev/null",
+      "peak_rss_bytes": 26251264,
+      "exit": 0,
+      "raw_output_returned": false,
+      "source": "separate sanitized tool receipt from the existing network-disabled Ubuntu test image",
+      "actual_server_version_observation": false
+    },
+    "native_seconds": 0.331
+  },
+  "policy": {
+    "one_local_version_invocation_maximum": true,
+    "go_rlimit_as_added": false,
+    "frozen_v3_resource_limit_functions_called": false,
+    "rss_watchdog_is_kernel_hard_limit": false,
+    "new_mem_available_floor": null,
+    "existing_scope_approved_cgroup_optional_for_later_remote_work": true,
+    "credential_bearing_config_bytes_read_locally_in_future_owner_action": true,
+    "tokens_decoded_or_used": false,
+    "private_ids_returned": false,
+    "no_claim_of_effective_job_path_or_private_destination": true
+  },
+  "operations": {
+    "server_invoked": false,
+    "remote_account_calls": false,
+    "production_credentials_read_or_used": false,
+    "new_keys_grants_storage_spend": false,
+    "new_unit_or_security_changes": false,
+    "integration_refs_modified": false,
+    "ci_activated": false,
+    "library_attempted": false,
+    "full_suite_or_cluster_rerun": false
+  },
+  "remaining": [
+    "parent review and private Library/file handoff",
+    "fresh exact local-only owner execution approval",
+    "actual rclone/config identity receipt before binding the remote packet",
+    "fresh remote metadata/initialization/auth-maintenance approval",
+    "separate privacy/encryption custody/retention/transfer/real restore acceptance"
+  ],
+  "retirement": "ordinary private preparation inputs expire after 7 days; worktree within 24h after archival; no broad cleanup"
+}

@@ -1010,3 +1010,38 @@ limit. Official upstream source inputs have a [hash manifest](rehearsal/onedrive
 No product code changed or broad/full cluster rerun was performed. Remote
 quota/object metadata, privacy, encryption custody, retention, transfer and real
 production-data/ten-container restore remain separate unresolved gates.
+
+### Minimal local OneDrive identity packet and practical memory readiness
+
+The parent requested a small local diagnostic rather than requiring a perfect
+sandbox or an invented memory floor. The [new fixed local identity packet](rehearsal/onedrive-local-identity-owner-20261003/README.md)
+reuses the frozen V3 reader and its sealed-memory launcher. It observes the two
+normal rclone candidate paths, streams bounded SHA256 reads, executes exactly one
+existing safe binary's `version` with `/dev/null` config, and extracts only
+selected config routing enums/binding hashes/override-presence flags. It returns
+current available memory and measured helper/child RSS without setting Go's
+address-space limit. It neither stages root files nor calls an account, refreshes
+tokens, changes config, creates a unit/grant or alters reporter/TAT authority.
+Candidate order does not claim the effective scheduled PATH. No token/private
+ID is returned; the bounded credential-bearing config bytes are locally read
+and its token fields discarded without decoding or authentication.
+
+This supersedes the preceding proposal's mandatory before-version manual code
+review, 384 MiB free-memory floor and mandatory kernel-memory boundary as local
+readiness requirements. The narrow diagnostic trusts the existing root-owned
+ordinary binary and reports its actual identity. One fresh reviewed helper and
+owner approval remain required before **local** server execution. The exact
+upload fits the existing 64 KiB cap; its two console chunks remain under 900
+bytes. The repository template itself refuses direct unsealed execution.
+
+For the later three-call quota/exact-file operation, choose a responsible budget
+from those measured facts, bounded time/output and owned-child RSS monitoring.
+An existing cgroup/systemd transient unit is optional hard enforcement only
+after its exact creation/retirement is scope-approved; do not change production
+security or add paid infrastructure to satisfy a hypothetical sandbox. The
+monitor is a polling watchdog, not a kernel hard RSS cap. Provider initialization
+can fetch root/path metadata and ordinary existing OAuth renewal can use the
+provider and replace auth config/temp/`.old` files. A new approval must explain
+that limited network/auth maintenance; no new login, consent, permissions,
+upload, backup deletion or sharing follows. Privacy/transfer/real restore gates
+remain separate. This preparation executes neither the server nor an account.

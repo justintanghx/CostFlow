@@ -1,0 +1,20 @@
+test_absent_encrypted_and_unknown_values_stay_explicit (test_ops_onedrive_local_identity.IdentityTests) ... ok
+test_binary_disappearance_after_version_is_explicit (test_ops_onedrive_local_identity.IdentityTests) ... ok
+test_binary_path_replacement_discards_old_identity_version (test_ops_onedrive_local_identity.IdentityTests) ... ok
+test_duplicate_selected_alias_or_binding_is_ambiguous (test_ops_onedrive_local_identity.IdentityTests) ... ok
+test_existing_workspace_rclone_version_uses_no_account_config (test_ops_onedrive_local_identity.IdentityTests) ... ok
+test_fixed_precedence_executes_only_one_version (test_ops_onedrive_local_identity.IdentityTests) ... ok
+test_global_interruption_cannot_be_swallowed_as_optional (test_ops_onedrive_local_identity.IdentityTests) ... ok
+test_malformed_section_cannot_leak_adjacent_binding (test_ops_onedrive_local_identity.IdentityTests) ... ok
+test_override_values_are_presence_only (test_ops_onedrive_local_identity.IdentityTests) ... ok
+test_owned_child_output_limit_and_deadline (test_ops_onedrive_local_identity.IdentityTests) ... ok
+test_owned_child_rss_watch_stops_without_security_mutation (test_ops_onedrive_local_identity.IdentityTests) ... ok
+test_private_config_unsafe_mode_is_unread (test_ops_onedrive_local_identity.IdentityTests) ... ok
+test_selected_binding_is_hashed_and_credentials_discarded (test_ops_onedrive_local_identity.IdentityTests) ... ok
+test_unsafe_first_candidate_does_not_execute_lower_priority (test_ops_onedrive_local_identity.IdentityTests) ... ok
+test_unsealed_repository_entry_refuses_before_reads (test_ops_onedrive_local_identity.IdentityTests) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 0.331s
+
+OK

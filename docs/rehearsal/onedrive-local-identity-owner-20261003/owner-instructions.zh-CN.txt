@@ -1,0 +1,61 @@
+CostFlow 已有 OneDrive：本机版本和配置绑定检查（尚未批准执行）
+
+这次只在原有服务器私密终端核对已有 rclone 的文件身份/版本，以及已有
+OneDrive 配置中的网盘类型、区域、绑定摘要。不查询微软账号，不刷新令牌，
+不读取备份或 cron，不改配置/权限，不安装工具，不新建资源，也不部署。
+网盘 ID 只返回哈希摘要；不会返回令牌或配置正文。版本命令使用空配置
+/dev/null，已有 OneDrive 登录不会传给这个命令。
+
+程序：costflow-onedrive-local-identity-owner-20261003.py
+大小：63100 字节
+SHA256：f00664fac689808c7598c61be785c270cf56ce87ac9e29fb24e8dc476fc617c2
+目标：原来已选好的 lhins-aj1j9uqu 私密终端连接。
+
+必须先由父线程审核这些准确文件，并单独征得你的同意；不要沿用 V3 的同意。
+建议同意文字：“同意在原有私密终端执行一次此哈希绑定的本机检查，只读取
+列明 rclone 文件的非秘密身份/版本和已有配置的非秘密路由摘要。不同意账号
+访问、令牌刷新、配置修改、备份正文读取、传输、删除、分享、授权或部署。”
+
+获准之后：
+1. 用原来的文件上传界面，把上述唯一的非秘密程序上传到准确位置：
+   /tmp/costflow-onedrive-local-identity-owner-20261003.py
+   这是新文件；若已存在，不覆盖，不改权限，停止并由操作人员核对。
+   不上传配置或令牌。上传后十分钟内按下面两段依次粘贴，合起来只启动一次。
+2. 第一段贴完终端等待后续输入是正常的，再贴第二段。两段都小于900字节。
+3. 最长约35秒返回删敏的 JSON；只把该结果交给父线程/操作人员的私密通道。
+   没有结果或显示 blocked/unavailable 都停止，不重试、不改权限或补授权。
+
+程序不设置 Go 的虚拟地址空间上限。会记录内存使用，并监测自己启动的
+版本子进程；这不是内核硬隔离。不建立 systemd/cgroup 单元或新安全规则。
+新上传的程序保留，你之后可用原有文件界面只处理这个新文件。
+
+后续查询 OneDrive 容量/准确备份文件元数据是另一项行动，需要准确绑定
+版本和配置后再审核、单独同意。它会有必要的已有网盘定位网络请求，可能
+维护已有登录并改写认证配置，但不包括新登录、同意权限、上传、删除备份
+或分享。上述任何账号操作都不在这次本机检查中。
+
+第一段：
+```sh
+sudo -n /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=3s 35s /usr/bin/python3.10 -I -S -B - <<'CF_LOCAL'
+import os,stat,hashlib,fcntl,json
+try:
+ f=os.open('/tmp/costflow-onedrive-local-identity-owner-20261003.py',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK);s=os.fstat(f);b=os.read(f,65537);t=os.fstat(f);os.close(f)
+ def ident(x):return [x.st_dev,x.st_ino,x.st_uid,x.st_gid,x.st_mode,x.st_nlink,x.st_size,x.st_mtime_ns,x.st_ctime_ns]
+ assert stat.S_ISREG(s.st_mode) and s.st_nlink==1 and not s.st_mode&18 and s.st_size==63100 and ident(s)==ident(t) and len(b)==63100 and hashlib.sha256(b).hexdigest()=='f00664fac689808c7598c61be785c270cf56ce87ac9e29fb24e8dc476fc617c2'
+ ids=[]
+ for payload in (b,json.dumps(ident(s)).encode()):
+```
+
+第二段：
+```sh
+  d=os.memfd_create('cf-local',os.MFD_ALLOW_SEALING);assert os.write(d,payload)==len(payload);fcntl.fcntl(d,fcntl.F_ADD_SEALS,fcntl.F_SEAL_WRITE|fcntl.F_SEAL_GROW|fcntl.F_SEAL_SHRINK|fcntl.F_SEAL_SEAL);os.set_inheritable(d,True);ids.append('/proc/self/fd/'+str(d))
+ for k in os.listdir('/proc/self/fd'):
+  n=int(k)
+  if n>2 and '/proc/self/fd/'+k not in ids:
+   try:os.close(n)
+   except OSError:pass
+ os.execve('/usr/bin/python3.10',['/usr/bin/python3.10','-I','-S','-B',*ids],{'LANG':'C','LC_ALL':'C'})
+except Exception:
+ print(json.dumps({'status':'blocked','error':'upload_or_sealed_launch_invalid','diagnostic':{'stage':'launcher','path_category':'uploaded_source','observed':{'uid':s.st_uid,'gid':s.st_gid,'mode':format(stat.S_IMODE(s.st_mode),'04o')} if 's' in locals() else None}}));raise SystemExit(1)
+CF_LOCAL
+```

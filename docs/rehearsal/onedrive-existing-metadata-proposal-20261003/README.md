@@ -2,7 +2,12 @@
 
 This is a concrete review scope, **not an execution-ready launcher or an approval
 request to run now**. No server or remote-account call has been made. The
-[machine-readable scope](scope.json) selects the existing declaration
+[local identity packet](../onedrive-local-identity-owner-20261003/README.md) is now
+materialized for parent review and fresh owner approval. The current scope
+supersedes `c913b9de`'s before-version manual audit, memory-floor and mandatory
+kernel-limit draft gates; that commit's validation manifest remains historical.
+
+The [machine-readable scope](scope.json) selects the existing declaration
 `onedrive:CostFlowBackups`, config `/home/ubuntu/.config/rclone/rclone.conf`,
 and two exact keys from the [owner-forwarded V3 observation](../owner-backup-metadata-v3-result-20261003/README.md).
 It never falls back to `onedrive:costflow-backups`. The declaration is observed;
@@ -11,20 +16,21 @@ were outside V3. This explicit selection is for review, not destination acceptan
 
 ## Minimal next actions through the retained private owner console
 
-1. Parent reviews this proposal. Prepare a separately bound, **local-only**
-   identity step using the existing no-follow reader/delivery, then obtain fresh
-   approval. Report existing rclone path/hash/owner/mode/link/type and reviewed
+1. Parent reviews the prepared, separately bound **local-only** identity packet
+   using the existing no-follow reader/launcher, then obtains fresh
+   approval. Report existing rclone path/hash/owner/mode/link/type and observed
    version; selected config backend, hashed existing drive binding, drive-type/
-   region enums and override-presence booleans; fresh host headroom and an
-   available enforceable resource boundary. Do not print configuration or token
+   region enums and override-presence booleans; fresh host headroom and
+   measured process memory. Do not print configuration or token
    values, call a provider, install a tool, inspect unrelated accounts or change
-   grants. The actual server rclone binary/version is absent from V3. A binary
-   identity must be reviewed before invoking it; do not guess `/usr/bin/rclone`
+   grants. The actual server rclone binary/version is absent from V3. Binary
+   identity is read back while invoking local version mode; do not guess `/usr/bin/rclone`
    from this workspace or treat its `v1.60.1-DEV` as a server observation.
 2. Bind the actual binary/drive/region and review its backend semantics. Reject
    ambiguous config, custom authentication endpoints, unreviewed root-folder or
    account overrides, encrypted config requiring a password, absent existing
-   drive identity, unsafe paths, required new tooling or unavailable limits.
+   drive identity, unsafe paths or required new tooling. Choose practical time,
+   output and measured process-memory limits from the local result.
    Reuse the existing metadata delivery mechanics; do not introduce another
    backup, credentials, Graph-client or job framework. The old V3 package is
    frozen and local-only: never alter or reuse it as remote execution authority.
@@ -117,15 +123,19 @@ states this maintenance scope plainly.
 ## Limits and interpretation
 
 Proposal limits: one in-flight action, 120 seconds total, at most 30 seconds per
-rclone child plus three seconds kill grace; 128 MiB combined **resident** memory
-under an existing hard resource boundary; no core dump; 1 MiB total private
+rclone child plus three seconds kill grace; a responsible combined **resident**
+memory budget (proposed 256 MiB, checked against observed RSS/headroom), owned-child
+monitoring, no core dump; 1 MiB total private
 stdout/stderr capture and at most 8 KiB sanitized output. Closed stdin, cleared
 environment, no routing/proxy overrides or debug/HTTP dumps, no concurrent backup,
 restore or readback load, fresh memory and monthly traffic headroom checks.
 A capture limit is not a network-byte cap. The old V3 Python address-space limit
 does not qualify Go/rclone memory; do not inherit 128 MiB RLIMIT_AS and call it a
-resident-memory budget. If the existing channel cannot enforce the reviewed
-budget, stop. No extra host stack or paid infrastructure is authorized.
+resident-memory budget. An existing cgroup/systemd transient unit can enforce a
+hard limit only if its exact temporary creation/retirement is scope-approved.
+Without it, describe measured usage and polling limits honestly and assess this
+small workload; do not impose a new arbitrary free-memory floor or perfect
+sandbox requirement. No extra host stack or paid infrastructure is authorized.
 
 The sanitizer must allowlist numbers/enums/fixed keys and discard raw IDs,
 names/emails, URL/link fields, config/tokens, unexpected JSON and raw errors

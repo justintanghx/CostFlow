@@ -1,0 +1,151 @@
+{
+  "schema": "costflow.onedrive_local_identity_owner_scope.v1",
+  "execution_approved": false,
+  "server_operation_performed": false,
+  "technical_packet_ready_for_parent_review": true,
+  "target": {
+    "intended_instance_id": "lhins-aj1j9uqu",
+    "channel": "existing owner-selected OrcaTerm private console",
+    "cloud_identity_observation": false
+  },
+  "approval_required": [
+    "parent review of these exact bytes",
+    "fresh separate owner approval for one local-only execution",
+    "fresh nonsecret helper upload to the exact previously absent path"
+  ],
+  "scope": [
+    "root-owned no-follow stat/streamed SHA256 of two fixed rclone candidates",
+    "one existing safe first candidate version invocation with /dev/null config through its hashed open fd",
+    "bounded selected config alias/type/drive binding hashes/region/override presence only",
+    "own process memory and current MemAvailable observation"
+  ],
+  "excluded": [
+    "account/provider calls or token renewal",
+    "config or host permission changes",
+    "new cgroup/systemd unit/security changes",
+    "report TAT or UID/GID998 grant expansion",
+    "token decoding/export or raw private ID output",
+    "dump/cron/database/Docker access",
+    "transfer/backup deletion/sharing/new login or consent/deployment"
+  ],
+  "fixed_paths": {
+    "binary_candidates": [
+      "/usr/local/bin/rclone",
+      "/usr/bin/rclone"
+    ],
+    "selected_config": "/home/ubuntu/.config/rclone/rclone.conf",
+    "selected_alias": "onedrive",
+    "upload": "/tmp/costflow-onedrive-local-identity-owner-20261003.py"
+  },
+  "selection": "first present safe ordinary root-owned candidate in stated order; one version call; unsafe earlier candidate prevents silent lower-path execution; scheduled PATH not observed",
+  "runtime": {
+    "python": "/usr/bin/python3.10",
+    "version": "3.10.12",
+    "flags": [
+      "-I",
+      "-S",
+      "-B"
+    ],
+    "pins": {
+      "/usr/bin/python3.10": "45692c3da2492563eabf0a8f5dc18d20dc9c34ffe3a18202563e00bae684be91",
+      "/usr/bin/env": "9b5a2c349d5f54684960e3282e56dadce404ce27bb136bd3b3f6bc18390d4d40",
+      "/usr/bin/timeout": "0618e1ae490fafc2fa57664dae2f6f7c11f469f97e7083406f823d9083d43361"
+    },
+    "rclone_hash_pin_before_diagnostic_required": false,
+    "rclone_existing_root_path_trust": "ordinary root-owned no-follow ELF; actual hash and version observed by this diagnostic, not sandboxing malicious code"
+  },
+  "limits": {
+    "internal_wall_seconds": 25,
+    "outer_wall_seconds": 35,
+    "outer_kill_grace_seconds": 3,
+    "one_version_child_seconds": 8,
+    "maximum_child_capture_bytes": 8192,
+    "maximum_sanitized_receipt_bytes": 8192,
+    "maximum_config_bytes": 65536,
+    "maximum_binary_bytes_each": 268435456,
+    "maximum_packet_bytes": 65536,
+    "cpu_seconds": 12,
+    "fd_limit": 48,
+    "core_bytes": 0,
+    "regular_file_write_bytes": 0,
+    "new_address_space_limit": null,
+    "version_child_rss_watch_bytes": 134217728,
+    "memory_enforcement": "owned child 50ms polling and peak accounting; not a kernel hard memory cap",
+    "new_mem_available_floor": null
+  },
+  "freshness": {
+    "maximum_upload_age_seconds": 600,
+    "clock_skew_seconds": 30,
+    "launches_per_approval": 1,
+    "retries": 0,
+    "technical_one_shot_lock": false,
+    "upload_preserved": true,
+    "root_disk_staging_created": false
+  },
+  "output_policy": {
+    "config_token_bytes_may_be_locally_read_but_discarded": true,
+    "token_json_decoded": false,
+    "stored_grant_used": false,
+    "private_ids": "SHA256 only",
+    "version_output": "strict first-line version only; all stderr and other lines discarded",
+    "current_memory": "numeric available/own peak values only",
+    "coverage": "unknown",
+    "backup_or_restore_acceptance": false
+  },
+  "future_remote_readiness": {
+    "actual_identity_receipt_required": true,
+    "scope_approved_cgroup_transient_unit_optional": true,
+    "mandatory_384m_floor_or_128m_go_address_space_limit": false,
+    "bounded_time_output_and_measured_memory_budget": true,
+    "fresh_metadata_and_auth_maintenance_approval_required": true,
+    "initialization_root_path_metadata_must_be_explicit": true,
+    "stored_token_refresh_and_config_temp_old_writes_must_be_explicit": true,
+    "upload_delete_share_new_permissions": false
+  },
+  "files": {
+    "template": {
+      "repository_path": "scripts/ops_onedrive_local_identity.py",
+      "bytes": 19475,
+      "sha256": "38b94b7712f1e6741688c11fa0ce04c591bac08f4889cd18812ab0eb6a80e28e"
+    },
+    "frozen_reader": {
+      "repository_path": "scripts/ops_backup_metadata_v3.py",
+      "bytes": 42429,
+      "sha256": "1beb99571918d13d5e7f1c717c03f5e802857533eabe6f68596f53f1608d56ec"
+    },
+    "reused_launcher_source": {
+      "repository_path": "scripts/ops_backup_metadata_delivery_v3.py",
+      "bytes": 20823,
+      "sha256": "4661432afac68086fb519d564dc5bf090640a97dd23ed1dc6ec3bfbfd2412b1c"
+    },
+    "program": {
+      "repository_path": "docs/rehearsal/onedrive-local-identity-owner-20261003/costflow-onedrive-local-identity-owner-20261003.py",
+      "bytes": 63100,
+      "sha256": "f00664fac689808c7598c61be785c270cf56ce87ac9e29fb24e8dc476fc617c2"
+    },
+    "command": {
+      "repository_path": "docs/rehearsal/onedrive-local-identity-owner-20261003/owner.command.txt",
+      "bytes": 1575,
+      "sha256": "8b503b9d4a8c48d6b8d017280ed048e31a19971b21d098ca2f2de7c6a242cdc0"
+    },
+    "instructions": {
+      "repository_path": "docs/rehearsal/onedrive-local-identity-owner-20261003/owner-instructions.zh-CN.txt",
+      "bytes": 4153,
+      "sha256": "ec04f9c3da1e064dadd51fbf58d54c21c1e273de7fc604566ebce8a58d4b6779"
+    }
+  },
+  "console_chunks": [
+    {
+      "bytes": 755,
+      "sha256": "643db849d4343c18e0c806f1a250e7d5b269960e560e7e4b8a229ccd55ff7207"
+    },
+    {
+      "bytes": 820,
+      "sha256": "4ce9163561a2e1364722f0d08387db387dd3497ef92a376f4e2373bc1145dea3"
+    }
+  ],
+  "library_handoff": {
+    "attempted_from_this_workspace": false,
+    "parent_working_private_delivery_route_required": true
+  }
+}

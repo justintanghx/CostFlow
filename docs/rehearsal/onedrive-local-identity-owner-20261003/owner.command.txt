@@ -1,0 +1,18 @@
+sudo -n /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=3s 35s /usr/bin/python3.10 -I -S -B - <<'CF_LOCAL'
+import os,stat,hashlib,fcntl,json
+try:
+ f=os.open('/tmp/costflow-onedrive-local-identity-owner-20261003.py',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK);s=os.fstat(f);b=os.read(f,65537);t=os.fstat(f);os.close(f)
+ def ident(x):return [x.st_dev,x.st_ino,x.st_uid,x.st_gid,x.st_mode,x.st_nlink,x.st_size,x.st_mtime_ns,x.st_ctime_ns]
+ assert stat.S_ISREG(s.st_mode) and s.st_nlink==1 and not s.st_mode&18 and s.st_size==63100 and ident(s)==ident(t) and len(b)==63100 and hashlib.sha256(b).hexdigest()=='f00664fac689808c7598c61be785c270cf56ce87ac9e29fb24e8dc476fc617c2'
+ ids=[]
+ for payload in (b,json.dumps(ident(s)).encode()):
+  d=os.memfd_create('cf-local',os.MFD_ALLOW_SEALING);assert os.write(d,payload)==len(payload);fcntl.fcntl(d,fcntl.F_ADD_SEALS,fcntl.F_SEAL_WRITE|fcntl.F_SEAL_GROW|fcntl.F_SEAL_SHRINK|fcntl.F_SEAL_SEAL);os.set_inheritable(d,True);ids.append('/proc/self/fd/'+str(d))
+ for k in os.listdir('/proc/self/fd'):
+  n=int(k)
+  if n>2 and '/proc/self/fd/'+k not in ids:
+   try:os.close(n)
+   except OSError:pass
+ os.execve('/usr/bin/python3.10',['/usr/bin/python3.10','-I','-S','-B',*ids],{'LANG':'C','LC_ALL':'C'})
+except Exception:
+ print(json.dumps({'status':'blocked','error':'upload_or_sealed_launch_invalid','diagnostic':{'stage':'launcher','path_category':'uploaded_source','observed':{'uid':s.st_uid,'gid':s.st_gid,'mode':format(stat.S_IMODE(s.st_mode),'04o')} if 's' in locals() else None}}));raise SystemExit(1)
+CF_LOCAL

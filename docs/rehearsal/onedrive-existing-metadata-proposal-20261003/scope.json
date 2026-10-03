@@ -32,28 +32,87 @@
   },
   "prerequisite_local_scope_separately_bound": {
     "network_permitted": false,
-    "read_only_binary_identity": ["existing rclone resolved path", "nofollow owner/mode/link/type and bounded SHA256", "version text after code identity review"],
-    "selected_config_nonsecret_routing_metadata": ["type", "existing drive_id reduced to SHA256", "drive_type", "region", "root_folder_id presence", "auth_url or token_url override presence", "access_scopes override presence", "client identity override presence"],
+    "read_only_binary_identity": [
+      "fixed existing root-owned rclone candidates",
+      "nofollow owner/mode/link/type and bounded SHA256",
+      "one first-safe-candidate version call with /dev/null config using hashed open fd"
+    ],
+    "selected_config_nonsecret_routing_metadata": [
+      "type",
+      "existing drive_id reduced to SHA256",
+      "drive_type",
+      "region",
+      "root_folder_id presence",
+      "auth_url or token_url override presence",
+      "access_scopes override presence",
+      "client identity override presence"
+    ],
     "credential_values_returned_or_decoded": false,
     "config_values_to_stdout": "allowlisted type/drive-type/region enums, drive binding hash and presence booleans only",
     "new_authorization_or_installation_permitted": false,
     "host_resource_metadata_required": true,
-    "existing_enforceable_resource_boundary_required": true,
+    "existing_enforceable_resource_boundary_required": false,
     "source_review_for_actual_binary_required": true,
-    "unexpected_root_folder_or_endpoint_or_account_override": "stop for operator review; no guessed fallback"
+    "unexpected_root_folder_or_endpoint_or_account_override": "stop for operator review; no guessed fallback",
+    "before_version_manual_code_review_required": false,
+    "source_review_scope": "Actual installed-version CLI/backend semantics for subsequent remote calls; no malicious-binary sandbox gate before local version diagnosis"
   },
   "reviewed_command_shapes_not_a_launcher": {
-    "common_argv": ["--config", "/home/ubuntu/.config/rclone/rclone.conf", "--ask-password=false", "--log-level", "ERROR", "--stats", "0", "--retries", "1", "--low-level-retries", "1", "--contimeout", "10s", "--timeout", "20s"],
+    "common_argv": [
+      "--config",
+      "/home/ubuntu/.config/rclone/rclone.conf",
+      "--ask-password=false",
+      "--log-level",
+      "ERROR",
+      "--stats",
+      "0",
+      "--retries",
+      "1",
+      "--low-level-retries",
+      "1",
+      "--contimeout",
+      "10s",
+      "--timeout",
+      "20s"
+    ],
     "sequential_calls": [
-      {"operation": "account_quota", "argv": ["about", "onedrive:CostFlowBackups", "--json"]},
-      {"operation": "known_hourly_object_metadata", "argv": ["lsjson", "onedrive:CostFlowBackups/hourly/costflow-20261003-210001.dump.zst", "--stat", "--files-only", "--no-mimetype"]},
-      {"operation": "known_daily_object_metadata", "argv": ["lsjson", "onedrive:CostFlowBackups/daily/costflow-20261003.dump.zst", "--stat", "--files-only", "--no-mimetype"]}
+      {
+        "operation": "account_quota",
+        "argv": [
+          "about",
+          "onedrive:CostFlowBackups",
+          "--json"
+        ]
+      },
+      {
+        "operation": "known_hourly_object_metadata",
+        "argv": [
+          "lsjson",
+          "onedrive:CostFlowBackups/hourly/costflow-20261003-210001.dump.zst",
+          "--stat",
+          "--files-only",
+          "--no-mimetype"
+        ]
+      },
+      {
+        "operation": "known_daily_object_metadata",
+        "argv": [
+          "lsjson",
+          "onedrive:CostFlowBackups/daily/costflow-20261003.dump.zst",
+          "--stat",
+          "--files-only",
+          "--no-mimetype"
+        ]
+      }
     ],
     "rclone_invocations_maximum": 3,
     "wrapper_or_owner_relaunches_per_approval": 0,
     "one_console_launch_per_approval": true,
     "http_request_count_is_not_equal_to_invocation_count": true,
-    "backend_bootstrap_metadata_must_be_explicit_in_final_approval": ["configured existing drive root item metadata needed for path resolution, without listing children", "exact CostFlowBackups path ancestors and the two fixed object paths"],
+    "backend_bootstrap_metadata_must_be_explicit_in_final_approval": [
+      "configured existing drive root item metadata needed for path resolution, without listing children",
+      "exact CostFlowBackups path ancestors and the two fixed object paths"
+    ],
     "zero_account_root_item_metadata_claim": false,
     "configured_drive_id_is_not_proof_of_resolved_target_drive": true,
     "source_version_reviewed": "upstream v1.60.1 only; actual server revision remains unknown",
@@ -68,7 +127,12 @@
     "stored_access_or_refresh_token_used_inside_existing_rclone_only": true,
     "ordinary_refresh_exchange_permitted_only_if_explicitly_approved": true,
     "existing_config_rewrite_and_auth_temporary_files_permitted_only_if_explicitly_approved": true,
-    "v1601_save_side_effects": ["private temporary file beside the existing config", "rename existing config to rclone.conf.old", "rename new config to configured path", "remove temporary and .old files when successful"],
+    "v1601_save_side_effects": [
+      "private temporary file beside the existing config",
+      "rename existing config to rclone.conf.old",
+      "rename new config to configured path",
+      "remove temporary and .old files when successful"
+    ],
     "new_account_or_app_registration_or_consent_or_scopes": false,
     "config_wizard_authorize_reconnect_or_interactive_login": false,
     "credential_export_copy_to_agent_env_argv_git_or_ci": false,
@@ -84,10 +148,9 @@
     "wall_deadline_seconds_total": 120,
     "wall_deadline_seconds_per_rclone_child": 30,
     "kill_grace_seconds": 3,
-    "combined_resident_memory_hard_cap_bytes": 134217728,
     "go_address_space_limit_128m_is_not_a_rss_cap": true,
-    "existing_cgroup_or_equivalent_enforcement_required": true,
-    "minimum_mem_available_bytes": 402653184,
+    "existing_cgroup_or_equivalent_enforcement_required": false,
+    "minimum_mem_available_bytes": null,
     "stdout_stderr_capture_bytes_total": 1048576,
     "sanitized_receipt_bytes": 8192,
     "capture_cap_is_not_wire_traffic_cap": true,
@@ -96,12 +159,38 @@
     "core_bytes": 0,
     "closed_stdin_and_cleared_environment": true,
     "no_debug_http_dump_or_raw_error_return": true,
-    "enforcement_qualified": false
+    "enforcement_qualified": false,
+    "combined_resident_memory_budget_bytes": 268435456,
+    "memory_budget_basis": "Choose/respect a responsible budget from observed local helper/version RSS and available memory; bounded metadata workload, time/output and owned-process monitoring",
+    "scope_approved_existing_cgroup_or_systemd_transient_unit_optional": true,
+    "memory_watchdog_is_not_kernel_hard_enforcement": true
   },
   "sanitized_result_contract": {
     "schema": "costflow.existing_onedrive_metadata.v1",
-    "allowed_fields": ["action-time approval binding", "observation time", "intended target and existing route", "rclone version/hash", "drive binding hash/type/region", "quota total/used/free/trashed bytes or null", "exact approved object key/size/mtime or not_observed", "generic error codes", "auth-maintenance approval flag", "credential-file identity/mode changed or unknown", "auth-save verification status", "detail/resource limits", "coverage unknown"],
-    "discard_before_output": ["raw account or drive IDs", "display names and email addresses", "ID/OrigID", "web/share/download URLs", "tokens or OAuth response bodies", "raw config and provider errors", "unrequested JSON fields"],
+    "allowed_fields": [
+      "action-time approval binding",
+      "observation time",
+      "intended target and existing route",
+      "rclone version/hash",
+      "drive binding hash/type/region",
+      "quota total/used/free/trashed bytes or null",
+      "exact approved object key/size/mtime or not_observed",
+      "generic error codes",
+      "auth-maintenance approval flag",
+      "credential-file identity/mode changed or unknown",
+      "auth-save verification status",
+      "detail/resource limits",
+      "coverage unknown"
+    ],
+    "discard_before_output": [
+      "raw account or drive IDs",
+      "display names and email addresses",
+      "ID/OrigID",
+      "web/share/download URLs",
+      "tokens or OAuth response bodies",
+      "raw config and provider errors",
+      "unrequested JSON fields"
+    ],
     "private_verified": "unknown",
     "retention_accepted": false,
     "full_artifact_hash_verified": false,
@@ -110,7 +199,19 @@
     "transfer_performed": false,
     "new_spend": false
   },
-  "excluded_actions": ["account-root or sibling/children listing", "recursive listing or inventory", "content read/download/hash/check", "upload/copy/move/sync", "delete/retention cleanup", "create folder/storage/account/key", "new login/consent or credential export", "link/createLink/sharing/permission reads or changes", "database/Docker/host-permission mutation", "deploy/migrate/rollback", "TAT or reporter grant expansion"],
+  "excluded_actions": [
+    "account-root or sibling/children listing",
+    "recursive listing or inventory",
+    "content read/download/hash/check",
+    "upload/copy/move/sync",
+    "delete/retention cleanup",
+    "create folder/storage/account/key",
+    "new login/consent or credential export",
+    "link/createLink/sharing/permission reads or changes",
+    "database/Docker/host-permission mutation",
+    "deploy/migrate/rollback",
+    "TAT or reporter grant expansion"
+  ],
   "approval_gate": {
     "parent_proposal_review_before_owner_prompt": true,
     "local_identity_scope_needs_fresh_owner_approval": true,
@@ -119,5 +220,7 @@
     "owner_must_explicitly_accept_existing_auth_refresh_and_local_config_write_scope": true,
     "no_remote_action_before_that_approval": true,
     "prior_v3_approval_reusable": false
-  }
+  },
+  "revision": "practical readiness after parent instruction; supersedes c913b9de draft memory/diagnostic gates",
+  "local_identity_packet": "docs/rehearsal/onedrive-local-identity-owner-20261003/scope.json"
 }
