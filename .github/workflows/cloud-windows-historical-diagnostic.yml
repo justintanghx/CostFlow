@@ -1,4 +1,4 @@
-name: Disabled combined passive precheck and historical installation
+name: Combined passive precheck and historical installation
 on:
   push:
     branches: [cloud/windows-passive-precheck-activation-20261003]
@@ -7,7 +7,7 @@ permissions:
 jobs:
   historical:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -22,14 +22,14 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
-      FROZEN_SOURCE_SHA: ''
-      FROZEN_SOURCE_TREE: ''
-      FROZEN_MANIFEST_SHA256: ''
-      FROZEN_ACQUISITION_SHA256: ''
-      FROZEN_FIXTURE_SHA: ''
-      FROZEN_FIXTURE_TREE: ''
-      FROZEN_FIXTURE_BLOB: ''
-      FROZEN_FIXTURE_SHA256: ''
+      FROZEN_SOURCE_SHA: '86ec6575a2f06a0416d3d3926d17de0d38006828'
+      FROZEN_SOURCE_TREE: '7114c26580c20dc06e5efee45505220c8365494d'
+      FROZEN_MANIFEST_SHA256: 'cb8f1600e0470b976eea35e1c1bc9fa2bd6b5e8b577358a5db8b859f9d752c1a'
+      FROZEN_ACQUISITION_SHA256: 'fb108427ed260b56b657be29be6344d0aac299089bfc83da3d173e8f3f9522ec'
+      FROZEN_FIXTURE_SHA: 'f03b39a310606ebae6cc3a5e297df03bef8079c0'
+      FROZEN_FIXTURE_TREE: '7385f7017cb1204eb658ac15214f7cb14cb4b19e'
+      FROZEN_FIXTURE_BLOB: '88ddb8f8bb925a29517a89444c8dc44158f20052'
+      FROZEN_FIXTURE_SHA256: 'c29481bb78e1b949031aee47b7d50f6db610c370aab9c36afb4fc42984647b82'
     steps:
       - name: Reject missing immutable inputs
         shell: pwsh
