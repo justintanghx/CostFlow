@@ -639,6 +639,16 @@ allowlist. Silent installation rejects every visible installer/product window;
 the later explicit scope covers owned shipping splash/login visibility only.
 Interactive installer flow and full UI acceptance remain unsupported.
 
+The separate `--observe-preexisting-paging-notice` scope permits read-only UIA
+inspection of an exact hash/path/held-process-bound app root after successful
+root/owner/parent/type/provider-PID/provider-HWND checks. Its already-read
+nonmodal aggregate is informational: receipts retain each of its five predicates
+and fixed property/error states. Normal app login dialogs may be modal. Closing
+requires a fresh visible, nonpassword remembered-username control/value proof
+and a final native identity/session readback before `WM_CLOSE`; ownership alone
+does not authorize an action on an unknown confirmation or security warning.
+The broader baseline guard and existing step/observer/output budgets remain intact.
+
 Observation uses the verified base Python image with `-I -S -B` and the existing
 venv site-packages appended after stdlib, without executing `.pth` files or
 changing prefixes. Interpreter path overrides are rejected. The direct worker

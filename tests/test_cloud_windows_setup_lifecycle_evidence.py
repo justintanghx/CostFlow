@@ -13,6 +13,222 @@ from scripts import cloud_windows_historical_diagnostic as d
 driver = driver_fixture
 
 
+def target_evidence(uia=None):
+    diagnostics = d.target_nonmodal_diagnostics(uia or {"is_dialog": False, "is_modal": False,
+                                                       "window_pattern": True, "property_errors": {}})
+    return {"target_root_facts": {key: diagnostics["root_nonmodal"] if key == "root_nonmodal" else True
+                                   for key in d.TARGET_ROOT_FACTS},
+            "target_nonmodal_diagnostics": diagnostics}
+
+
+@pytest.mark.parametrize("fault", ["dialog", "modal", "unknown"])
+def test_owned_app_read_allows_dialog_modal_and_unrelated_property_unknown(target_worker, fault):
+    target_worker.fault = fault
+    value = d.execute_window_observer(SOURCE, direct_baseline=True)
+    assert d.valid_gui_binding(value, SOURCE, GUI_TARGET)
+    diagnostics = value["target_nonmodal_diagnostics"]
+    assert diagnostics["required_for_owned_target"] is False and diagnostics["root_nonmodal"] is False
+    assert all(value["target_root_facts"][key] for key in d.TARGET_IDENTITY_FACTS)
+    assert target_worker.owner_reads == 2 and target_worker.metadata_reads == 1
+    assert target_worker.closed == [True]
+    expected = {"dialog": "is_dialog_false", "modal": "is_modal_false", "unknown": "property_errors_empty"}[fault]
+    assert diagnostics["predicates"][expected] is False
+
+
+@pytest.mark.parametrize("key,changed,failed_predicate,state", [
+    ("is_dialog", True, "is_dialog_false", "true"),
+    ("is_modal", True, "is_modal_false", "true"),
+    ("window_pattern", None, "window_pattern_boolean", "unmeasured"),
+    ("window_pattern", "SECRET-provider-value", "window_pattern_boolean", "invalid"),
+    ("is_dialog", None, "is_dialog_false", "unmeasured"),
+    ("is_modal", None, "is_modal_false", "unmeasured"),
+])
+def test_each_strict_nonmodal_predicate_is_recorded_without_guessing(key, changed,
+                                                                  failed_predicate, state):
+    import json
+
+    uia = {"is_dialog": False, "is_modal": False, "window_pattern": True, "property_errors": {}}
+    uia[key] = changed
+    value = d.target_nonmodal_diagnostics(uia)
+    assert d.valid_target_nonmodal_diagnostics(value)
+    assert value["root_nonmodal"] == d.passive.root_nonmodal(uia) is False
+    assert value["predicates"][failed_predicate] is False
+    assert value["properties"][key] == state and value["required_for_owned_target"] is False
+    assert "SECRET" not in json.dumps(value)
+
+
+@pytest.mark.parametrize("key", list(d.passive.PROPERTIES))
+@pytest.mark.parametrize("cleanup,hresult", [(False, "0x00000000"), (True, "0x00000000"),
+                                          (False, "0x80070005")])
+def test_all_already_sampled_property_errors_keep_fixed_code_and_hresult(key, cleanup, hresult):
+    uia = {"is_dialog": False, "is_modal": False, "window_pattern": True,
+           "property_errors": {key: {"predicate": f"passive.uia.{key}.unsupported", "hresult": hresult}}}
+    uia[key] = None
+    if cleanup:
+        uia["property_errors"][key]["cleanup"] = ["passive.root_uia.VariantClear"]
+    value = d.target_nonmodal_diagnostics(uia)
+    assert d.valid_target_nonmodal_diagnostics(value)
+    assert value["root_nonmodal"] == d.passive.root_nonmodal(uia) is False
+    assert value["predicates"]["property_errors_empty"] is False
+    expected_unsupported = not cleanup and hresult == "0x00000000"
+    assert value["properties"][key] == ("unsupported" if expected_unsupported else "failed")
+    assert value["property_errors"][key] == {
+        "predicate": f"passive.uia.{key}.unsupported", "hresult": hresult,
+        "cleanup_reported": cleanup, "canonical_unsupported": expected_unsupported}
+
+
+def test_uia_root_error_is_distinct_from_nonmodal_and_remains_binding_failure(target_worker, monkeypatch):
+    original = d.passive.native_window
+
+    def metadata(*a, **k):
+        value = original(*a, **k)
+        value["uia"]["error"] = {"message": "SECRET-root-error"}
+        return value
+
+    monkeypatch.setattr(d.passive, "native_window", metadata)
+    value = d.execute_window_observer(SOURCE, direct_baseline=True)
+    assert value["failure"]["target_root_facts"]["root_read_succeeded"] is False
+    diag = value["failure"]["target_nonmodal_diagnostics"]
+    assert diag["predicates"]["uia_error_absent"] is False and diag["root_nonmodal"] is False
+    assert d.valid_target_nonmodal_diagnostics(diag)
+    assert target_worker.closed == [True] and "bound" not in value
+
+
+def test_nonmodal_diagnostics_sanitize_unknown_property_errors_and_values():
+    import json
+
+    value = d.target_nonmodal_diagnostics({"is_dialog": None, "is_modal": "SECRET-value",
+        "property_errors": {"SECRET-key": {"message": "SECRET-caption"},
+                            "is_dialog": {"predicate": "SECRET-predicate", "hresult": "SECRET-url"}}})
+    assert d.valid_target_nonmodal_diagnostics(value) and value["unknown_property_error"] is True
+    assert value["property_errors"]["is_dialog"]["predicate"] == "unknown"
+    assert value["property_errors"]["is_dialog"]["hresult"] is None
+    assert "SECRET" not in json.dumps(value)
+
+
+@pytest.mark.parametrize("fault", ["extra", "schema", "required", "missing-predicate", "bool-as-int",
+                                  "bad-state", "missing-property", "unknown-error", "raw-predicate",
+                                  "raw-hresult", "raw-cleanup", "inconsistent"])
+def test_nonmodal_transport_rejects_malformed_or_raw_diagnostics(fault):
+    value = target_evidence()["target_nonmodal_diagnostics"]
+    if fault == "extra":
+        value["caption"] = "SECRET"
+    elif fault == "schema":
+        value["schema"] = "other"
+    elif fault == "required":
+        value["required_for_owned_target"] = True
+    elif fault == "missing-predicate":
+        value["predicates"].pop("is_modal_false")
+    elif fault == "bool-as-int":
+        value["predicates"]["is_modal_false"] = 0
+    elif fault == "bad-state":
+        value["properties"]["is_modal"] = {"SECRET": "text"}
+    elif fault == "missing-property":
+        value["properties"].pop("is_modal")
+    elif fault == "inconsistent":
+        value["root_nonmodal"] = not value["root_nonmodal"]
+    else:
+        error = {"predicate": "passive.uia.is_modal.unsupported", "hresult": "0x00000000",
+                 "cleanup_reported": False, "canonical_unsupported": True}
+        value["property_errors"]["SECRET" if fault == "unknown-error" else "is_modal"] = error
+        if fault == "raw-predicate":
+            error["predicate"] = "SECRET"
+        elif fault == "raw-hresult":
+            error["hresult"] = "SECRET"
+        elif fault == "raw-cleanup":
+            error["cleanup_reported"] = ["SECRET"]
+    assert not d.valid_target_nonmodal_diagnostics(value)
+    cleaned = d.HistoricalChildFailure("child.observation_failed", {"target_nonmodal_diagnostics": value})
+    assert "target_nonmodal_diagnostics" not in cleaned.receipt["child_process"]
+
+
+@pytest.mark.parametrize("nonmodal", ["dialog", "modal", "unsupported"])
+def test_modal_or_unknown_owned_login_reads_and_fresh_functional_close_complete(direct_driver,
+                                                                              monkeypatch, nonmodal):
+    original = d.run_json
+    uia = {"is_dialog": nonmodal == "dialog", "is_modal": nonmodal == "modal",
+           "window_pattern": True, "property_errors": {}}
+    if nonmodal == "unsupported":
+        uia["is_dialog"] = None
+        uia["property_errors"] = {"is_dialog": {"predicate": "passive.uia.is_dialog.unsupported",
+                                               "hresult": "0x00000000"}}
+    reads = []
+
+    def run(*a, **k):
+        value = original(*a, **k)
+        if k.get("role") == "observation":
+            value.update(target_evidence(uia))
+        elif a[0] == "winapp":
+            reads.append(a[2])
+        return value
+
+    monkeypatch.setattr(d, "run_json", run)
+    result = direct_driver.execute()
+    assert result["passed"], result["failure"]
+    assert result["steps"]["ordinary_setup_install"]["completed"]
+    assert result["steps"]["ordinary_setup_install"]["process_exit_observation"]["exit_code"] == 0
+    assert all(v["completed"] for v in result["steps"]["two_cold_native_launches"])
+    assert result["last_target_root_facts"]["root_nonmodal"] is False
+    assert result["last_target_nonmodal_diagnostics"]["required_for_owned_target"] is False
+    assert reads.count("get-property") == 4 and reads.count("get-value") == 4
+    assert result["infrastructure_checks"]["app.close_message"]["state"] == "complete"
+    assert result["infrastructure_checks"]["app.close_owner"]["conditions"]["identity_stable"] is True
+
+
+@pytest.mark.parametrize("fault", ["selector", "disabled", "offscreen", "size", "type", "password",
+                                  "property-error", "value-selector", "value-text", "value-error"])
+def test_changed_login_or_unknown_confirmation_cannot_inherit_close_eligibility(direct_driver,
+                                                                              monkeypatch, fault):
+    original = d.run_json
+    properties = []
+
+    def run(*a, **k):
+        if k.get("role") == "observation":
+            value = original(*a, **k)
+            value.update(target_evidence({"is_dialog": True, "is_modal": True, "window_pattern": True}))
+            return value
+        if a[0] == "winapp" and a[2] == "get-property":
+            properties.append(1)
+            if len(properties) == 2 and fault == "property-error":
+                raise d.HistoricalChildFailure("child.uia_failed", {"uia_error_code": "stale_element"})
+            value = original(*a, **k)
+            if len(properties) == 2:
+                if fault == "selector":
+                    value["elementId"] = "unproved-confirmation"
+                for key, changed in {"disabled": ("isEnabled", False), "offscreen": ("isOffscreen", True),
+                                     "size": ("width", 0), "type": ("type", "Button"),
+                                     "password": ("isPassword", True)}.items():
+                    if fault == key:
+                        value["element"][changed[0]] = changed[1]
+            return value
+        if a[0] == "winapp" and a[2] == "get-value" and len(properties) == 2:
+            if fault == "value-error":
+                raise d.HistoricalChildFailure("child.uia_failed", {"uia_error_code": "stale_element"})
+            value = original(*a, **k)
+            if fault == "value-selector":
+                value["elementId"] = "unproved-confirmation"
+            elif fault == "value-text":
+                value["text"] = "unknown confirmation content"
+            return value
+        return original(*a, **k)
+
+    monkeypatch.setattr(d, "run_json", run)
+    result = direct_driver.execute()
+    assert not result["passed"] and result["failure"]["step"] == "two_cold_native_launches"
+    assert result["steps"]["ordinary_setup_install"]["completed"]
+    assert result["steps"]["ordinary_setup_install"]["exit_code"] == 0
+    assert result["steps"]["two_cold_native_launches"][0]["completed"] is False
+    assert "app.close_message" not in result["infrastructure_checks"]
+    assert result["forced_cleanup"] and result["last_target_root_facts"]["root_nonmodal"] is False
+
+
+def test_default_os_baseline_nonmodal_policy_remains_strict_for_dialogs_and_unknowns():
+    for uia in ({"is_dialog": True, "is_modal": False, "window_pattern": True},
+                {"is_dialog": False, "is_modal": True, "window_pattern": True},
+                {"is_dialog": None, "is_modal": False, "window_pattern": True}):
+        assert d.passive.root_nonmodal(uia) is False
+
+
 @pytest.mark.parametrize("mode,exit_code", [(None, 0), ("setup.exit", 9)])
 def test_setup_exit_poll_is_retained_including_success_after_final_step_update(
     driver,
@@ -144,6 +360,7 @@ def direct_driver(driver, monkeypatch):
                 "bound": True,
                 "native_binding": [1, target["pid"], "d" * 64],
                 "observer_runtime": {},
+                **target_evidence(),
             }
         return original_run(*a, **k)
 
@@ -373,15 +590,12 @@ def test_gui_action_binds_only_concrete_target_twice(target):
         "uia-owner",
         "uia-hwnd",
         "uia-type",
-        "dialog",
-        "modal",
-        "unknown",
         "root-owner",
         "parent",
         "native-error",
     ],
 )
-def test_gui_action_rejects_ambiguous_reused_modal_or_unmeasured_target(target, fault):
+def test_gui_target_rejects_ambiguous_reused_or_unbound_identity(target, fault):
     target.fault = fault
     with pytest.raises((d.InfrastructureFailure, RuntimeError)):
         target.bind()
@@ -454,7 +668,7 @@ def test_target_worker_early_return_is_source_bound_and_handle_closed(target_wor
 
 
 @pytest.mark.parametrize(
-    "fault", ["dialog", "modal", "unknown", "thread-reuse", "class-reuse", "hash"]
+    "fault", ["uia-owner", "uia-hwnd", "thread-reuse", "class-reuse", "hash"]
 )
 def test_target_worker_failure_closes_handle_without_ui_action(target_worker, fault):
     target_worker.fault = fault
@@ -501,6 +715,7 @@ def test_parent_rejects_stale_or_unbound_target_response(fault):
         "target": GUI_TARGET,
         "bound": True,
         "native_binding": [10, 7, "d" * 64],
+        **target_evidence(),
     }
     value = copy.deepcopy(value)
     if fault == "source":
@@ -623,6 +838,7 @@ def test_target_result_uses_real_run_json_validation_and_timeout_transport(monke
             "target": target,
             "bound": True,
             "native_binding": [10, 7, "d" * 64],
+            **target_evidence(),
         }
         metadata.update(
             exit_code=0, output_measured=True, worker_reaped=True, timed_out=fault == "timeout"
@@ -663,7 +879,7 @@ def test_exited_setup_does_not_need_live_image_query(direct_driver, monkeypatch)
 
 
 def test_target_primary_failure_survives_handle_cleanup_failure(target_worker, monkeypatch):
-    target_worker.fault = "modal"
+    target_worker.fault = "uia-owner"
 
     def close(_):
         raise d.ObserverPrimitiveFailure("owned.handle.close", OSError(5, "synthetic cleanup"))
@@ -692,10 +908,11 @@ def test_stronger_configuration_stop_and_direct_wait_cannot_be_combined(driver):
         monkeypatch.undo()
 
 
-def test_target_root_rejection_retains_exact_bounded_boolean_predicates(target_worker):
+def test_modal_app_root_is_read_bound_and_retains_exact_boolean_predicates(target_worker):
     target_worker.fault = "modal"
     value = d.execute_window_observer(SOURCE, direct_baseline=True)
-    facts = value["failure"]["target_root_facts"]
+    assert d.valid_gui_binding(value, SOURCE, GUI_TARGET)
+    facts = value["target_root_facts"]
     assert d.valid_target_root_facts(facts)
     assert facts["root_nonmodal"] is False and all(
         v for k, v in facts.items() if k != "root_nonmodal"

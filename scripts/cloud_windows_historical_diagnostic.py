@@ -697,10 +697,69 @@ UIA_ERROR_CODES = {"missing_app", "missing_selector", "element_not_found", "stal
 UIA_OPERATIONS = {"ui.inspect", "ui.get_value", "ui.get_property"}
 TARGET_ROOT_FACTS = {"root_read_succeeded", "root_owner_matches", "root_parent_zero", "root_is_window",
                      "root_nonmodal", "root_pid_matches", "root_hwnd_matches"}
+TARGET_IDENTITY_FACTS = TARGET_ROOT_FACTS - {"root_nonmodal"}
+NONMODAL_PREDICATES = {"uia_error_absent", "is_dialog_false", "property_errors_empty",
+                      "window_pattern_boolean", "is_modal_false"}
+TARGET_PROPERTY_STATES = {"true", "false", "integer", "unsupported", "failed", "unmeasured", "invalid"}
 
 
 def valid_target_root_facts(value):
     return type(value) is dict and set(value) == TARGET_ROOT_FACTS and all(type(v) is bool for v in value.values())
+
+
+def target_nonmodal_diagnostics(uia):
+    """Describe already-read properties; no names, native IDs or extra UIA reads."""
+    raw_errors = uia.get("property_errors", {})
+    errors = raw_errors if type(raw_errors) is dict else {}
+    predicates = {"uia_error_absent": "error" not in uia,
+                  "is_dialog_false": uia.get("is_dialog") is False,
+                  "property_errors_empty": type(raw_errors) is dict and not raw_errors,
+                  "window_pattern_boolean": type(uia.get("window_pattern")) is bool,
+                  "is_modal_false": uia.get("is_modal") is False}
+    properties, failure_states = {}, {}
+    for key, (_, kind) in passive.PROPERTIES.items():
+        value = uia.get(key)
+        if key in errors:
+            error = errors[key] if type(errors[key]) is dict else {}
+            unsupported = passive.canonical_unknown(uia, key) if type(errors[key]) is dict else False
+            properties[key] = "unsupported" if unsupported else "failed"
+            predicate, hresult = error.get("predicate"), error.get("hresult")
+            failure_states[key] = {
+                "predicate": predicate if type(predicate) is str and predicate in passive.PREDICATES else "unknown",
+                "hresult": hresult if type(hresult) is str and re.fullmatch(r"0x[0-9a-f]{8}", hresult) else None,
+                "cleanup_reported": bool(error.get("cleanup")), "canonical_unsupported": unsupported}
+        elif type(value) is kind:
+            properties[key] = ("true" if value else "false") if kind is bool else "integer"
+        else:
+            properties[key] = "unmeasured" if value is None else "invalid"
+    return {"schema": "costflow.target_nonmodal_diagnostics.v1", "required_for_owned_target": False,
+            "root_nonmodal": all(predicates.values()), "predicates": predicates,
+            "properties": properties, "property_errors": failure_states,
+            "unknown_property_error": type(raw_errors) is not dict or bool(set(errors) - set(passive.PROPERTIES))}
+
+
+def valid_target_nonmodal_diagnostics(value):
+    if (type(value) is not dict or set(value) != {"schema", "required_for_owned_target", "root_nonmodal",
+            "predicates", "properties", "property_errors", "unknown_property_error"}
+            or value["schema"] != "costflow.target_nonmodal_diagnostics.v1"
+            or value["required_for_owned_target"] is not False
+            or type(value["root_nonmodal"]) is not bool or type(value["unknown_property_error"]) is not bool
+            or type(value["predicates"]) is not dict or set(value["predicates"]) != NONMODAL_PREDICATES
+            or any(type(v) is not bool for v in value["predicates"].values())
+            or value["root_nonmodal"] != all(value["predicates"].values())
+            or type(value["properties"]) is not dict or set(value["properties"]) != set(passive.PROPERTIES)
+            or any(type(v) is not str or v not in TARGET_PROPERTY_STATES for v in value["properties"].values())
+            or type(value["property_errors"]) is not dict or set(value["property_errors"]) - set(passive.PROPERTIES)):
+        return False
+    for error in value["property_errors"].values():
+        if (type(error) is not dict or set(error) != {"predicate", "hresult", "cleanup_reported", "canonical_unsupported"}
+                or type(error["predicate"]) is not str
+                or error["predicate"] != "unknown" and error["predicate"] not in passive.PREDICATES
+                or error["hresult"] is not None and (type(error["hresult"]) is not str
+                    or re.fullmatch(r"0x[0-9a-f]{8}", error["hresult"]) is None)
+                or any(type(error[k]) is not bool for k in ("cleanup_reported", "canonical_unsupported"))):
+            return False
+    return True
 
 
 class HistoricalChildFailure(RuntimeError):
@@ -742,6 +801,8 @@ class HistoricalChildFailure(RuntimeError):
             clean["check_states"] = receipt["check_states"]
         if "target_root_facts" in receipt and valid_target_root_facts(receipt["target_root_facts"]):
             clean["target_root_facts"] = dict(receipt["target_root_facts"])
+        if "target_nonmodal_diagnostics" in receipt and valid_target_nonmodal_diagnostics(receipt["target_nonmodal_diagnostics"]):
+            clean["target_nonmodal_diagnostics"] = receipt["target_nonmodal_diagnostics"]
         self.receipt = {"diagnostic_code": code, "child_process": clean}
         self.failure_observation = failure_observation
         super().__init__(code)
@@ -863,8 +924,9 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia", gui_target=None) 
         if (role == "observation" and isinstance(value, dict) and {"schema", "failure"} <= set(value) <= {"schema", "failure", "failure_observation"}
                 and value["schema"] == WINDOW_OBSERVATION_SCHEMA and isinstance(failure, dict)
                 and {"stage", "infrastructure_code", "exception_kind", "os_error"} <= set(failure)
-                and set(failure) <= {"stage", "infrastructure_code", "exception_kind", "os_error", "observer_primitive", "observer_cleanup_primitive", "check_states", "name_scan", "target_root_facts"}
+                and set(failure) <= {"stage", "infrastructure_code", "exception_kind", "os_error", "observer_primitive", "observer_cleanup_primitive", "check_states", "name_scan", "target_root_facts", "target_nonmodal_diagnostics"}
                 and ("target_root_facts" not in failure or valid_target_root_facts(failure["target_root_facts"]))
+                and ("target_nonmodal_diagnostics" not in failure or valid_target_nonmodal_diagnostics(failure["target_nonmodal_diagnostics"]))
                 and ("name_scan" not in failure or valid_name_scan(failure["name_scan"]))
                 and ("check_states" not in failure or valid_check_states(failure["check_states"]))
                 and ("observer_cleanup_primitive" not in failure or isinstance(failure["observer_cleanup_primitive"], str) and failure["observer_cleanup_primitive"] in OBSERVER_PRIMITIVES)
@@ -882,7 +944,7 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia", gui_target=None) 
                     failure_observation = {"schema": FAILURE_PAIR_SCHEMA, "source": source, "evidence_debt": "invalid-transport"}
             metadata.update(observer_stage=failure["stage"], infrastructure_code=failure["infrastructure_code"],
                             exception_kind=failure["exception_kind"], os_error=failure["os_error"])
-            for key in ("observer_primitive", "observer_cleanup_primitive", "check_states", "name_scan", "target_root_facts"):
+            for key in ("observer_primitive", "observer_cleanup_primitive", "check_states", "name_scan", "target_root_facts", "target_nonmodal_diagnostics"):
                 if key in failure:
                     metadata[key] = failure[key]
             blocked("child.observation_failed")
@@ -1842,7 +1904,9 @@ def execute_window_observer(source: dict, *, selfcheck: bool = False, direct_bas
             observer_call("snapshot.source.after", lambda: selfcheck_source(source))
             observation_budget(deadline)
             return {"schema": "costflow.bound_gui_target.v1", "source": source, "target": target,
-                    "native_binding": list(native_binding), "bound": True}
+                    "native_binding": list(native_binding), "bound": True,
+                    "target_root_facts": {key: checks["guard.passive"]["conditions"][key] for key in TARGET_ROOT_FACTS},
+                    "target_nonmodal_diagnostics": checks["guard.passive"]["target_nonmodal_diagnostics"]}
         stage = "snapshot-first"
         if context is not None:
             context["stage"] = stage
@@ -1876,6 +1940,9 @@ def execute_window_observer(source: dict, *, selfcheck: bool = False, direct_bas
         facts = {key: checks.get("guard.passive", {}).get("conditions", {}).get(key) for key in TARGET_ROOT_FACTS}
         if stage == "target-binding" and valid_target_root_facts(facts):
             failure["target_root_facts"] = facts
+        diagnostics = checks.get("guard.passive", {}).get("target_nonmodal_diagnostics")
+        if stage == "target-binding" and valid_target_nonmodal_diagnostics(diagnostics):
+            failure["target_nonmodal_diagnostics"] = diagnostics
         result = {"schema": WINDOW_OBSERVATION_SCHEMA, "failure": failure}
         if context is not None:
             context["stage"] = stage
@@ -3346,10 +3413,15 @@ def valid_gui_target(value):
 
 
 def valid_gui_binding(value, source, target, *, runtime=False):
-    keys = {"schema", "source", "target", "native_binding", "bound"} | ({"observer_runtime"} if runtime else set())
+    keys = {"schema", "source", "target", "native_binding", "bound", "target_root_facts",
+            "target_nonmodal_diagnostics"} | ({"observer_runtime"} if runtime else set())
     native = value.get("native_binding") if type(value) is dict else None
     return (type(value) is dict and set(value) == keys and value["schema"] == "costflow.bound_gui_target.v1"
             and value["source"] == source and value["target"] == target and value["bound"] is True
+            and valid_target_root_facts(value["target_root_facts"])
+            and all(value["target_root_facts"][key] for key in TARGET_IDENTITY_FACTS)
+            and valid_target_nonmodal_diagnostics(value["target_nonmodal_diagnostics"])
+            and value["target_root_facts"]["root_nonmodal"] == value["target_nonmodal_diagnostics"]["root_nonmodal"]
             and type(native) is list and len(native) == 3 and type(native[0]) is int and 0 < native[0] < 2**32
             and type(native[1]) is int and native[1] == target["pid"] and type(native[2]) is str
             and re.fullmatch(r"[0-9a-f]{64}", native[2]) is not None)
@@ -3383,7 +3455,7 @@ def gui_target_native_identity(hwnd, pid, identity, proof, binding, checks):
 
 
 def bind_gui_target(hwnd, pid, identity, proof, binding, checks, *, deadline=None):
-    """Positive current target proof; never inspect or operate unrelated roots."""
+    """Exact owned app identity for reading; this alone grants no close action."""
     default_desktop(checks)
     context = desktop_context()
     require_infrastructure(checks, "guard.session", context.get("session_query_succeeded") is True
@@ -3396,13 +3468,20 @@ def bind_gui_target(hwnd, pid, identity, proof, binding, checks, *, deadline=Non
     before = read()
     metadata = infrastructure_check(checks, "guard.passive", lambda: passive.native_window(hwnd, deadline=deadline if deadline is not None else time.monotonic() + 12))
     uia = metadata.get("uia", {})
+    diagnostics = target_nonmodal_diagnostics(uia)
     facts = {"root_read_succeeded": "error" not in metadata and "error" not in uia,
              "root_owner_matches": metadata.get("root_owner_hwnd") == hwnd,
              "root_parent_zero": metadata.get("parent_hwnd") == 0,
              "root_is_window": uia.get("control_type_id") == 50032,
-             "root_nonmodal": passive.root_nonmodal(uia),
+             "root_nonmodal": diagnostics["root_nonmodal"],
              "root_pid_matches": uia.get("pid") == pid, "root_hwnd_matches": uia.get("native_hwnd") == hwnd}
-    require_infrastructure(checks, "guard.passive", all(facts.values()), hwnd=hwnd, pid=pid, **facts)
+    try:
+        # Normal app login/startup windows may be dialogs or modal. Nonmodal
+        # telemetry grants no permission and is not an identity/read gate.
+        require_infrastructure(checks, "guard.passive", all(facts[key] for key in TARGET_IDENTITY_FACTS),
+                               hwnd=hwnd, pid=pid, **facts)
+    finally:
+        checks["guard.passive"]["target_nonmodal_diagnostics"] = diagnostics
     require_stable(checks, "guard.window_identity", before, read(), "window", hwnd=hwnd, pid=pid)
     default_desktop(checks)
     require_infrastructure(checks, "guard.session", context == desktop_context(), hwnd=hwnd, pid=pid)
@@ -3889,15 +3968,39 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
         native = value.get("native_binding")
         require("guard.passive", valid_gui_binding(value, source, target, runtime=True), hwnd=hwnd, pid=pid)
         result["last_target_observer_runtime"] = value["observer_runtime"]
+        result["last_target_root_facts"] = value["target_root_facts"]
+        result["last_target_nonmodal_diagnostics"] = value["target_nonmodal_diagnostics"]
         return tuple(native)
 
-    def close_owned(process, hwnd):
+    def close_owned(process, selected):
         from ctypes import wintypes
 
+        hwnd = selected["hwnd"]
         guard()
         user32 = call("app.close_api", lambda: ctypes.WinDLL("user32", use_last_error=True))
         user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
         user32.PostMessageW.restype = wintypes.BOOL
+        if allow_preexisting_paging_notice:
+            # Ownership is insufficient: refresh this exact expected login
+            # control after any intervening profile read, before WM_CLOSE.
+            action_target(hwnd, process.pid)
+            property_value = call("app.property", lambda: run_json("winapp", "ui", "get-property",
+                selected["selector"], "-w", str(hwnd), "--json"), hwnd=hwnd, phase="before-owned-close")
+            action_target(hwnd, process.pid)
+            element = property_value.get("element", {})
+            same_id = property_value.get("elementId") == selected["selector"]
+            visible = isinstance(element, dict) and visible_element(element)
+            expected_type = isinstance(element, dict) and element.get("type") == selected["type"]
+            not_password = isinstance(element, dict) and element.get("isPassword") is not True
+            require("app.close_owner", same_id and visible and expected_type and not_password,
+                    element_id_matches=same_id, visible_control=visible, type_matches=expected_type,
+                    nonpassword_control=not_password, phase="before-owned-close")
+            value = call("app.value", lambda: run_json("winapp", "ui", "get-value", selected["selector"],
+                "-w", str(hwnd), "--json"), hwnd=hwnd, phase="before-owned-close")
+            same_value_id = value.get("elementId") == selected["selector"]
+            username_matches = value.get("text") == acceptance.USERNAME
+            require("app.close_owner", same_value_id and username_matches,
+                    element_id_matches=same_value_id, username_matches=username_matches, phase="before-owned-close")
         native_binding = action_target(hwnd, process.pid)
         proved = proved_login_windows.get(process.pid) == hwnd
         same_pid = native_binding is not None if allow_preexisting_paging_notice else windows().get(hwnd) == process.pid
@@ -4071,7 +4174,7 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
                     if p.info["exe"] and Path(p.info["exe"]).resolve() == exe.resolve()])
         if auto:
             process, selected = login_owner()
-            close_owned(process, selected["hwnd"])
+            close_owned(process, selected)
             wait_no_apps()
         result["steps"][step].update(installed_version="2.4.6", auto_launch_count=len(auto),
                                    image_sha256=proof["files"]["image"]["sha256"], completed=True)
@@ -4106,7 +4209,7 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
                     type_matches=mapped and element.get("type") == selected["type"], positive_dimensions=mapped and visible_element(element))
             witness.update(image_sha256=proof["files"]["image"]["sha256"], profile=call("app.profile", cold_probe),
                            visible_property_verified=True)
-            close_owned(process, selected["hwnd"])
+            close_owned(process, selected)
             wait_no_apps()
             call("app.hash_after", lambda: signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"]))
             witness["completed"] = True
