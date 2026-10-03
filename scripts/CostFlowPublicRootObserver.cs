@@ -41,10 +41,17 @@ public static class Native {
     public static IntPtr Owner(IntPtr hwnd) { return GetWindow(hwnd,4); } // GW_OWNER, read only
     public static bool Visible(IntPtr hwnd) { return IsWindowVisible(hwnd); }
     public static bool ReadOnlyEdit(IntPtr hwnd) { int style=GetWindowLongW(hwnd,-16); return (style & 0x800)!=0 && (style & 0x20)==0; }
-    public static string Text(IntPtr hwnd) {
+    public static bool PasswordEdit(IntPtr hwnd) { return (GetWindowLongW(hwnd,-16) & 0x20)!=0; }
+    public sealed class TextRead {
+        public string Value; public bool Success; public int Error; public bool CharacterCapReached;
+    }
+    public static TextRead ReadText(IntPtr hwnd) {
         var value=new StringBuilder(1025); UIntPtr length;
         // WM_GETTEXT only. Never command, input, focus or confirmation messages.
-        return SendMessageTimeoutW(hwnd,0x000D,(UIntPtr)1025,value,3,50,out length)==IntPtr.Zero ? "" : value.ToString();
+        Marshal.SetLastPInvokeError(0);
+        bool success=SendMessageTimeoutW(hwnd,0x000D,(UIntPtr)1025,value,3,50,out length)!=IntPtr.Zero;
+        return new TextRead { Value=success ? value.ToString() : "", Success=success,
+            Error=success ? 0 : Marshal.GetLastWin32Error(), CharacterCapReached=success && value.Length>=1024 };
     }
     public static string ProcessSid(uint pid) {
         IntPtr process=OpenProcess(0x1000,false,pid), token=IntPtr.Zero; // QUERY_LIMITED_INFORMATION

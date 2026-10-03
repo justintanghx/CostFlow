@@ -1,0 +1,159 @@
+{
+  "schema": "costflow.public_root_ui_diagnostic_repair.v1",
+  "base": {
+    "commit": "c8533b71024fead81db6b89f479d61ff75dd235e",
+    "tree": "f59e6a187cfe3648c97cd255b1f1377f5a92c184"
+  },
+  "prior_actual_run": {
+    "id": 37153018661,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37153018661",
+    "exact_ca_dialog_qualified": false,
+    "cleanup_qualified": false,
+    "mutation_known": false
+  },
+  "public_identity": {
+    "der_bytes": 1382,
+    "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+    "sha1": "87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4",
+    "common_name": "CostFlow Internal CA",
+    "subject": "CN=CostFlow Internal CA, O=CostFlow, C=CN",
+    "issuer": "CN=CostFlow Internal CA, O=CostFlow, C=CN"
+  },
+  "confirmed_source_gaps": [
+    "Old literal CostFlowInternalCA differs from actual DER CN CostFlow Internal CA",
+    "Uppercased observed hex was compared ordinally with lowercase SHA256",
+    "Rejected subject/fingerprint match discarded every candidate and safe text"
+  ],
+  "gaps_prove_prior_actual_dialog_cause": false,
+  "new_observation_scope": {
+    "window_class": "#32770",
+    "pid": "exact importer",
+    "tid": "exact native importer thread",
+    "sid": "known and equal to observer",
+    "session": "known and equal to observer",
+    "stage": "add exact public root begin"
+  },
+  "matching": {
+    "cn_from_bound_der": true,
+    "full_subject_indicator_recorded": true,
+    "sha1_and_sha256_normalized_uppercase": true,
+    "predicate_failures_retained": true,
+    "match_is_not_safe_text_observation_precondition": true
+  },
+  "privacy": {
+    "style_inspection_precedes_any_text": true,
+    "any_writable_or_password_edit_blocks_all_text_and_png": true,
+    "incomplete_child_enumeration_blocks_all_text": true,
+    "readable_controls": [
+      "Static",
+      "Button",
+      "read-only nonpassword Edit",
+      "read-only nonpassword RichEdit20W",
+      "read-only nonpassword RICHEDIT50W"
+    ],
+    "unknown_control_text_read": false,
+    "unknown_controls_block_png": true,
+    "top_level_title_read": false,
+    "unrelated_dialog_text_read": false,
+    "environment_or_stdout_dump": false
+  },
+  "evidence": {
+    "schema": "costflow.public_root_ui_observation.v2",
+    "max_dialog_observations": 2,
+    "max_enumerated_controls": 32,
+    "max_text_controls": 16,
+    "max_text_utf8_bytes_per_dialog": 2048,
+    "per_text_timeout_ms": 50,
+    "read_success_error_and_character_caps_retained": true,
+    "scope_and_safe_text_written_before_image_capture": true,
+    "latest_failed_predicates_separate_from_dated_prior_safe_text": true,
+    "image_requires_current_exact_identity_scope_and_complete_safe_controls": true,
+    "image_window_timestamp_match_proof_retained": true,
+    "existing_image_not_reattributed_to_current_window": true,
+    "observation_json_max_bytes": 32768,
+    "image_max_bytes_each": 32768,
+    "diagnostic_zip_max_bytes": 131072
+  },
+  "execution": {
+    "fresh_proposed_ref": "refs/heads/cloud/signing-root-rehearsal-activation-v4",
+    "enabled": false,
+    "standard_windows_jobs": 1,
+    "max_runs": 1,
+    "max_attempts": 1,
+    "job_timeout_minutes": 10,
+    "stage_timeout_seconds": 60,
+    "child_timeout_seconds": 180,
+    "observer_timeout_seconds": 220,
+    "retention_days": 1,
+    "max_incremental_usd": 0
+  },
+  "unchanged_or_excluded_critical_files": [
+    {
+      "path": "scripts/CostFlowCurrentUserRoot.cs",
+      "sha256": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/Invoke-PreparedSigning.ps1",
+      "sha256": "234eac604d5b4f6d5250d6c07cfa4d453fedd8a5e020add70d46f01e73fcbab8",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/Invoke-SigningNativeRehearsal.ps1",
+      "sha256": "97eafd649737db24f3abeb0b3ff27a9d646f845980cef176d364dcb5d17407b5",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "tests/prepared_signing_ownership.ps1",
+      "sha256": "e1d5d60e11be7e0568d3f1d164869b33beba5a029d5c4c76bcff061e4156cd86",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_guard.py",
+      "absent_from_base_and_candidate": true,
+      "created_or_touched": false
+    },
+    {
+      "path": "scripts/cloud_windows_acceptance.py",
+      "sha256": "77c2bfabc92628d4158bc03f359116791dd3713c14babb7c681b83c7406ac9fc",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_signature.py",
+      "sha256": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_inputs.py",
+      "sha256": "8aee2e4d6108e6df01acc4dd24e8b5e6c115ca1ab0d5d373435f2a7180b8639b",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_recovery.py",
+      "absent_from_base_and_candidate": true,
+      "created_or_touched": false
+    }
+  ],
+  "ui_input_sent": false,
+  "alternate_store_or_policy_used": false,
+  "private_material_used": false,
+  "ci_activated": false,
+  "actual_windows_ui_repair_qualified": false,
+  "root_cleanup_qualified": false,
+  "real_signing_qualified": false,
+  "validation": {
+    "retained_gate_files": 10,
+    "passed": 607,
+    "skipped": 0,
+    "failures": 0,
+    "errors": 0,
+    "junit_path": "/tmp/costflow-root-diagnostics-final-20261003.xml",
+    "junit_sha256": "16fe14d2c208af65f8689dbdf81eeea1e8bff5400246c5a9e60dd423fe326d13",
+    "ruff": "passed",
+    "parsed_powershell_scripts": 3,
+    "parsed_workflow_blocks": 3,
+    "native_readonly_helper_compiled_without_winapi_calls": true,
+    "functional_control_tests_used_synthetic_native_reader": true,
+    "real_windows_ui_not_executed": true
+  }
+}
