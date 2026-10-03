@@ -791,7 +791,7 @@ JSON 重复字段、非有限数、非法编码/语法、极深嵌套，以及�
 诊断和拒绝码，不再捕获原因后只抛通用错误。
 
 [预检工作流提案](signing-native-approval/preflight.workflow.proposed.yml.txt)
-只运行 `python -I -X utf8 ... native-preflight`，使用独立
+只运行 `python -I -B -X utf8 ... native-preflight`（隔离且不写 bytecode），使用独立
 `costflow.native_signing_preflight_approval.v1`、`native_approval_preflight` job
 及 `refs/heads/cloud/signing-native-preflight-activation`，记录真实 job/ref。
 该 schema 要求 5 分钟且 control-flow/process-local/persisted 三项均为 false；

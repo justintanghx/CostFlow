@@ -438,7 +438,7 @@ def test_preflight_proposal_contains_only_a_pure_read_only_job():
                   "github.event.before == '" + "0" * 40 + "'", signing.NATIVE_PREFLIGHT_ACTIVATION["ref"]):
         assert guard in job["if"]
     runs = "\n".join(step.get("run", "") for step in job["steps"])
-    assert "python -I -X utf8 ./scripts/release_signing_preflight.py native-preflight" in runs
+    assert "python -I -B -X utf8 ./scripts/release_signing_preflight.py native-preflight" in runs
     assert "GITHUB_JOB" in runs and "GITHUB_REF" in runs and "--diagnostic-source-sha256" in runs
     for forbidden in ("Add-Type", "Invoke-SigningNativeRehearsal.ps1", "Invoke-PreparedSigning.ps1",
                       "prepared_signing_ownership.ps1", "CngKey", "X509", "Cert:", "Import-Module",

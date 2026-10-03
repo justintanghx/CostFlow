@@ -107,7 +107,7 @@ jobs:
               $stream.Write($bytes, 0, $bytes.Length)
             } finally { $stream.Dispose() }
           } catch { throw 'PREFLIGHT_PUBLIC_CONTEXT_WRITE_FAILED' }
-          & python -I -X utf8 ./scripts/release_signing_preflight.py native-preflight `
+          & python -I -B -X utf8 ./scripts/release_signing_preflight.py native-preflight `
             --approval '${{ github.workspace }}/authorization/scripts/cloud_signing_native_approval.json' `
             --approval-sha256 $env:FROZEN_APPROVAL_SHA256 --context $path --artifact-root $root `
             --diagnostic-source-sha256 $env:FROZEN_SOURCE_HASHES
