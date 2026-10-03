@@ -1,0 +1,363 @@
+{
+  "schema": "costflow.public_root_run_outcome.v1",
+  "run": {
+    "id": 37161185057,
+    "html_url": "https://github.com/justintanghx/CostFlow/actions/runs/37161185057",
+    "event": "push",
+    "status": "completed",
+    "conclusion": "failure",
+    "run_attempt": 1,
+    "head_sha": "55bfe2cbd2cde071a61d817969e1d5dbf37d53af",
+    "head_branch": "cloud/signing-root-rehearsal-activation-v5",
+    "path": ".github/workflows/cloud-signing-root-rehearsal.yml",
+    "created_at": "2026-10-03T23:15:29Z",
+    "updated_at": "2026-10-03T23:16:11Z"
+  },
+  "source": {
+    "commit": "e74676ddf40731c4b8ffb722ff33807d7ffbbf9c",
+    "tree": "2aaa25cc193f46558f1fd872e065121dc219bd3c"
+  },
+  "activation": {
+    "commit": "55bfe2cbd2cde071a61d817969e1d5dbf37d53af",
+    "tree": "f69ebea5f1d3eabc867f6b99f618637571afc556",
+    "ref": "refs/heads/cloud/signing-root-rehearsal-activation-v5",
+    "only_changed_paths": [
+      ".github/workflows/cloud-signing-root-rehearsal.yml",
+      "scripts/cloud_signing_root_rehearsal_approval.json"
+    ]
+  },
+  "approval_sha256": "29d59a1bb80d07f718af4aa5d2f94ca563131c1496130c0f29ca7feb0bebc357",
+  "allocation_sha256": "617d6aaac7a8133d958b16ce7423a71d89ffcfe09799ad26714cae4873b1a74e",
+  "workflow_sha256": "f83999fa30c35fa659a22867f99737c1337a9b25485154e19bb57765ab6bbeca",
+  "artifact": {
+    "id": 11287935598,
+    "name": "costflow-public-root-result",
+    "size_in_bytes": 26779,
+    "url": "https://api.github.com/repos/justintanghx/CostFlow/actions/artifacts/11287935598",
+    "archive_download_url": "https://api.github.com/repos/justintanghx/CostFlow/actions/artifacts/11287935598/zip",
+    "expired": false,
+    "created_at": "2026-10-03T23:16:05Z",
+    "expires_at": "2026-10-04T23:16:04Z",
+    "updated_at": "2026-10-03T23:16:05Z",
+    "digest": "sha256:cc3ca1829f84067d61a1ba91ad743787834d4585d63955487201cc68fc369542",
+    "workflow_run": {
+      "id": 37161185057,
+      "repository_id": 1250301815,
+      "head_repository_id": 1250301815,
+      "head_branch": "cloud/signing-root-rehearsal-activation-v5",
+      "head_sha": "55bfe2cbd2cde071a61d817969e1d5dbf37d53af"
+    },
+    "outer_member": "evidence.zip",
+    "inner_zip_bytes": 26641,
+    "inner_zip_sha256": "1336097632c4030d73ab814695ac599436974cb8eff753d207ce44b61ecc6dc2",
+    "members": [
+      {
+        "path": "costflow-root-rehearsal.json",
+        "bytes": 620,
+        "sha256": "e9376013db6ca728fc27d173c11046dca268022b117021fb4ebe9a620a0fe9d6"
+      },
+      {
+        "path": "dialog-add.png",
+        "bytes": 18249,
+        "sha256": "398daf76041bf379ea203cfb0fb9b087ddc44ffcc7ca3952eb36cf0a20ffa663"
+      },
+      {
+        "path": "observation.json",
+        "bytes": 6643,
+        "sha256": "d90c413456fcb6ec2101cf5df911199dda71e0b0a52a02d982f36895f11ebee1"
+      },
+      {
+        "path": "supervisor.json",
+        "bytes": 657,
+        "sha256": "1201111fa363d7d2eb307d2dbb44cbf2dbe13f8766c7fa75b7586a23fa17d4ce"
+      }
+    ],
+    "exact_member_allowlist_checked": true,
+    "all_outer_and_inner_members_reopened": true,
+    "all_crc_checks_passed": true
+  },
+  "job_log": {
+    "bytes": 42668,
+    "sha256": "b7ee1de22263b67d8f39c6b5d4a4234dba2fb11b7e693abab6b55768ad16d0de",
+    "actual_workflow_step_reported_process_exit_code": 1,
+    "public_stage_lines": [
+      "2026-10-03T23:15:58.5495998Z Public root observed stage: preflight begin",
+      "2026-10-03T23:16:01.5525508Z Public root observed stage: preflight complete",
+      "2026-10-03T23:16:01.6124069Z Public root observed stage: compile adapter begin",
+      "2026-10-03T23:16:02.4048697Z Public root observed stage: compile adapter complete",
+      "2026-10-03T23:16:02.4080128Z Public root observed stage: open CurrentUser Root begin",
+      "2026-10-03T23:16:02.4086532Z Public root observed stage: open CurrentUser Root complete",
+      "2026-10-03T23:16:02.4092688Z Public root observed stage: snapshot begin",
+      "2026-10-03T23:16:02.4098646Z Public root observed stage: snapshot complete",
+      "2026-10-03T23:16:02.4105116Z Public root observed stage: add exact public root begin"
+    ]
+  },
+  "public_failure_receipt": {
+    "preexisting": false,
+    "approval_sha256": "29d59a1bb80d07f718af4aa5d2f94ca563131c1496130c0f29ca7feb0bebc357",
+    "created": false,
+    "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+    "baseline_preserved": false,
+    "abrupt_termination_proved": false,
+    "passed": false,
+    "mode": "Rehearse",
+    "mutation_known": false,
+    "introduced_absent": false,
+    "promotion_allowed": false,
+    "cleanup_confirmed": false,
+    "schema": "costflow.current_user_root_result.v1",
+    "scope": "CurrentUser/Root",
+    "store_closed": false,
+    "native_codes": {
+      "add": null,
+      "delete_error": null,
+      "add_error": null,
+      "delete": false
+    },
+    "release_qualified": false,
+    "core_exit_code": -1
+  },
+  "supervisor_readback": {
+    "native_receipt_before_override": {
+      "store_closed": false,
+      "native_codes": {
+        "add": null,
+        "delete_error": null,
+        "add_error": null,
+        "delete": false
+      },
+      "baseline_preserved": false,
+      "preexisting": false,
+      "created": false,
+      "introduced_absent": false,
+      "cleanup_confirmed": false,
+      "passed": false,
+      "mutation_known": false,
+      "core_exit_code": -1
+    },
+    "wrapper_exit_code": 2,
+    "confirmation_count": 1,
+    "importer_stopped": true,
+    "observer_exit_code": 2,
+    "observer_stopped": true,
+    "consent_sent": false,
+    "actual_importer_exit_code": -1,
+    "importer": null,
+    "release_qualified": false,
+    "schema": "costflow.public_root_supervisor_result.v1",
+    "observer_ready": true,
+    "cleanup_qualified": false,
+    "confirmation_readback_failed": true
+  },
+  "confirmation_record": {
+    "native_error": 0,
+    "native_reason": "window_enumeration_incomplete",
+    "message_completed": false,
+    "message_attempted": false,
+    "attempt_reserved": true,
+    "operation": "add",
+    "decision": {
+      "reasons": [],
+      "predicates": {
+        "displayed_sha1": true,
+        "owned_delete": true,
+        "fresh_scope": true,
+        "safe_controls": true,
+        "exact_ca": true,
+        "user": true,
+        "operation": true,
+        "live_importer": true,
+        "session": true,
+        "process_start": true,
+        "current_stage": true,
+        "unique_yes_no": true,
+        "strict_control_classes": true,
+        "exact_operation_question": true,
+        "pid": true,
+        "public_der": true,
+        "tid": true,
+        "desktop": true
+      },
+      "operation": "add",
+      "allowed": true
+    },
+    "at": "2026-10-03T23:16:03.6880401Z",
+    "window": {
+      "tid": 5780,
+      "pid": 7304,
+      "hwnd": 131454,
+      "class": "#32770"
+    },
+    "importer_started_ticks": 639266661581225910
+  },
+  "public_identity": {
+    "sha1": "87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4",
+    "sha256": "5D4E6BA6D3BB0AC2A39E270874F3EA6A9AFA3239C05CB9D706583B0CBD44E5A9",
+    "issuer": "CN=CostFlow Internal CA, O=CostFlow, C=CN",
+    "subject": "CN=CostFlow Internal CA, O=CostFlow, C=CN",
+    "common_name": "CostFlow Internal CA"
+  },
+  "ca_dialog_scope_and_controls": {
+    "control_observation": {
+      "text_cap_reached": false,
+      "text_bytes": 693,
+      "text_read_allowed": true,
+      "structure": [
+        {
+          "password_edit": false,
+          "readonly_edit": false,
+          "readable": true,
+          "class": "Button"
+        },
+        {
+          "password_edit": false,
+          "readonly_edit": false,
+          "readable": true,
+          "class": "Button"
+        },
+        {
+          "password_edit": false,
+          "readonly_edit": false,
+          "readable": true,
+          "class": "Static"
+        },
+        {
+          "password_edit": false,
+          "readonly_edit": false,
+          "readable": true,
+          "class": "Static"
+        }
+      ],
+      "reasons": [],
+      "screenshot_safe": true,
+      "controls": [
+        {
+          "read_error": 0,
+          "text": "&Yes",
+          "class": "Button",
+          "character_cap_reached": false,
+          "read_succeeded": true
+        },
+        {
+          "read_error": 0,
+          "text": "&No",
+          "class": "Button",
+          "character_cap_reached": false,
+          "read_succeeded": true
+        },
+        {
+          "read_error": 0,
+          "text": "",
+          "class": "Static",
+          "character_cap_reached": false,
+          "read_succeeded": true
+        },
+        {
+          "read_error": 0,
+          "text": "You are about to install a certificate from a certification authority (CA) claiming to represent:\r\n\r\nCostFlow Internal CA\r\n\r\nWindows cannot validate that the certificate is actually from \"CostFlow Internal CA\". You should confirm its origin by contacting \"CostFlow Internal CA\". The following number will assist you in this process:\r\n\r\nThumbprint (sha1): 87734B6E F04C407D 3DC2E149 06C8ECBE EAEB8EC4\r\n\r\nWarning:\r\nIf you install this root certificate, Windows will automatically trust any certificate issued by this CA. Installing a certificate with an unconfirmed thumbprint is a security risk. If you click \"Yes\" you acknowledge this risk.\r\n\r\nDo you want to install this certificate?\r\n",
+          "class": "Static",
+          "character_cap_reached": false,
+          "read_succeeded": true
+        }
+      ]
+    },
+    "observation_scope": {
+      "reasons": [],
+      "predicates": {
+        "public_operation_stage": true,
+        "native_tid": true,
+        "window_class": true,
+        "importer_pid": true,
+        "session": true,
+        "sid": true
+      },
+      "allowed": true
+    },
+    "preserved_prior_safe_text": false,
+    "at": "2026-10-03T23:16:03.2860085Z",
+    "last_read": {
+      "at": "2026-10-03T23:16:03.2860085Z",
+      "safe_text_count": 4,
+      "observation_scope": {
+        "reasons": [],
+        "predicates": {
+          "public_operation_stage": true,
+          "native_tid": true,
+          "window_class": true,
+          "importer_pid": true,
+          "session": true,
+          "sid": true
+        },
+        "allowed": true
+      },
+      "text_read_allowed": true,
+      "control_reasons": [],
+      "public_ca_match": {
+        "full_subject": false,
+        "sha256": false,
+        "reasons": [],
+        "sha1": true,
+        "common_name": true,
+        "exact_public_ca": true
+      }
+    },
+    "sid": "S-1-5-21-1643835476-1616584234-1346609752-500",
+    "safe_text_observed_at": "2026-10-03T23:16:03.2860085Z",
+    "stage": "add exact public root begin",
+    "session": 2,
+    "public_ca_match": {
+      "full_subject": false,
+      "sha256": false,
+      "reasons": [],
+      "sha1": true,
+      "common_name": true,
+      "exact_public_ca": true
+    },
+    "screenshot": {
+      "bytes": 18249,
+      "sha256": "398daf76041bf379ea203cfb0fb9b087ddc44ffcc7ca3952eb36cf0a20ffa663",
+      "captured": true,
+      "name": "dialog-add.png"
+    },
+    "window": {
+      "tid": 5780,
+      "pid": 7304,
+      "owner": 0,
+      "hwnd": 131454,
+      "class": "#32770"
+    }
+  },
+  "blocking_native_reason": "window_enumeration_incomplete",
+  "source_reason": "CostFlowPublicRootConfirmation.cs rejects Native.Windows(IntPtr.Zero).Length >= 32 before counting the bound importer native-thread dialogs. Native.Windows collects global top-level handles before visible/PID/TID filtering. This proves an incomplete global enumeration, not an ambiguous matching CA dialog.",
+  "receipt_interpretation": {
+    "reservation_exists": true,
+    "reported_message_attempted": false,
+    "false_consent_alone_proves_no_input": false,
+    "reservation_with_false_consent_treated_as_uncertain": true,
+    "unknown_certificate_mutation": true,
+    "cleanup_or_baseline_absence_proved": false,
+    "native_add_returned": false,
+    "native_delete_stage_reached": false,
+    "automatic_retry_allowed": false
+  },
+  "budget": {
+    "baseline_parent_corrected_used": 342.3,
+    "baseline_parent_corrected_remaining": 1657.7,
+    "known_pre_run_later_minutes_estimate": 172,
+    "this_run_elapsed_seconds_including_queue_and_finalization": 42,
+    "this_run_conservative_windows_weighted_minutes_estimate": 2,
+    "known_remaining_estimate_after_this_run": 1483.7,
+    "reserved_remaining_estimate": 1465.7,
+    "estimates_are_actual_billing_readback": false,
+    "account_actions_budget_usd": 0,
+    "stop_usage": "Yes",
+    "paid_service_or_larger_runner_used": false
+  },
+  "qualification": {
+    "temporary_root_cleanup": false,
+    "targeted_native_consent": false,
+    "real_signing": false,
+    "release": false,
+    "production_changed": false
+  }
+}
