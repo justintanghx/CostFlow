@@ -160,7 +160,7 @@ def test_approval_stays_disabled_until_verified_then_one_report(monkeypatch, tmp
     assert installer.install({"create_libexec": False}, s) == report
     assert [a["enabled"] for a in approvals] == [False, True]
     assert all((a["report_uid"], a["report_gid"]) == (200, 201) for a in approvals)
-    assert "--no-log-init" in calls[1] and "CREATE_MAIL_SPOOL=no" in calls[1]
+    assert "--no-log-init" in calls[1] and "--system" in calls[1]
     assert calls[-1] == installer.REPORT_ARGV and len(calls) == 3
     assert set(s["files"]) == {installer.HELPER, installer.APPROVAL}
     assert not installer.HELPER_PENDING.exists() and not installer.APPROVAL_PENDING.exists()
@@ -236,6 +236,57 @@ def test_actual_preflight_on_fake_host(monkeypatch, failure, code):
         result = installer.preflight()
         assert result["create_libexec"] is True
         assert result["hashes"]["/usr/sbin/userdel"] == "tools"
+
+
+def test_system_account_argv_suppresses_mail_without_invalid_login_defs_key(monkeypatch):
+    # Ubuntu shadow 4.8.1 src/useradd.c: --system sets rflg; create_mail()
+    # runs only if !rflg, irrespective of /etc/default/useradd mail settings.
+    # CREATE_MAIL_SPOOL is not a lib/getdef.c login.defs key for -K.
+    # Source provenance and exact paths are in READ_ONLY_HOST_INVENTORY.md.
+    account(monkeypatch)
+    calls = []
+
+    def command(argv, _prepared):
+        calls.append(argv)
+        if argv[0] == "/usr/sbin/useradd":
+            raise RuntimeError("synthetic stop before account creation")
+
+    monkeypatch.setattr(installer, "command", command)
+    monkeypatch.setattr(installer, "directory", lambda *_: pytest.fail("no filesystem mutation"))
+    with pytest.raises(RuntimeError, match="synthetic stop"):
+        installer.install({}, state())
+    argv = calls[1]
+    assert "--system" in argv  # Source contract preventing create_mail(), even if defaults say yes.
+    assert "--no-create-home" in argv  # Separate home-creation safeguard, not mail suppression.
+    assert "-K" not in argv and not any("CREATE_MAIL_SPOOL" in arg for arg in argv)
+    assert argv == ("/usr/sbin/useradd", "--system", "--gid", installer.NAME,
+                    "--no-create-home", "--home-dir", "/nonexistent", "--shell",
+                    "/usr/sbin/nologin", "--password", "!", "--no-log-init", installer.NAME)
+
+
+@pytest.mark.parametrize("present", ["user", "group", "both"])
+def test_current_account_collision_blocks_before_install_or_cleanup(monkeypatch, capsys, present):
+    original_account_absent = installer.account_absent
+    fake_host(monkeypatch)
+    monkeypatch.setattr(installer, "account_absent", original_account_absent)
+
+    def lookup(kind):
+        def get(name):
+            assert name == installer.NAME
+            if present in (kind, "both"):
+                return SimpleNamespace()
+            raise KeyError(name)
+        return get
+
+    monkeypatch.setattr(installer.pwd, "getpwnam", lookup("user"))
+    monkeypatch.setattr(installer.grp, "getgrnam", lookup("group"))
+    monkeypatch.setattr(installer, "install", lambda *_: pytest.fail("pre-existing account"))
+    monkeypatch.setattr(installer, "rollback", lambda *_: pytest.fail("no cleanup authority"))
+    assert installer.main() == 1
+    receipt = json.loads(capsys.readouterr().out)
+    assert receipt["status"] == "blocked" and receipt["error"] == "account_collision"
+    assert receipt["local_preflight_passed"] is False
+    assert receipt["grants_changed"] is receipt["tat_created"] is False
 
 
 def test_mkdir_identification_failure_is_incomplete(monkeypatch, tmp_path):
@@ -630,6 +681,15 @@ def test_package_is_exact_readable_source_and_disabled_manifest():
     launch = manifest["launcher_content"].encode()
     assert len(launch) == manifest["launcher_bytes"] < 2000
     assert hashlib.sha256(launch).hexdigest() == manifest["launcher_sha256"]
+    chunks = manifest["launcher_paste_chunks"]
+    assert [item["order"] for item in chunks] == [1, 2]
+    assert b"".join(item["content"].encode("ascii") for item in chunks) == launch
+    for item in chunks:
+        chunk = item["content"].encode("ascii")
+        assert len(chunk) == item["bytes"] <= 900
+        assert hashlib.sha256(chunk).hexdigest() == item["sha256"]
+    assert "\nCOSTFLOW_FIXED_INSTALL\n" not in chunks[0]["content"]
+    assert chunks[1]["content"].endswith("\nCOSTFLOW_FIXED_INSTALL\n")
     assert manifest["enabled"] is manifest["execution_supported"] is False
     assert manifest["network_or_tat_or_grant_actions"] is False
 
@@ -642,7 +702,7 @@ def test_launcher_snapshot_hash_and_seal_before_fixed_exec(failure, capsys):
     position = 0
 
     def opening(path, flags):
-        assert path == "/tmp/costflow-host-inventory-install-v2-diagnostic.py"
+        assert path == "/tmp/costflow-host-inventory-install-v3-fixed.py"
         assert flags == 15
         events.append("open")
         return 3

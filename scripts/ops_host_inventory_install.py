@@ -487,7 +487,7 @@ def install(prepared, state):
     state["stage"] = "create_user"
     command(("/usr/sbin/useradd", "--system", "--gid", NAME, "--no-create-home", "--home-dir",
              "/nonexistent", "--shell", "/usr/sbin/nologin", "--password", "!",
-             "--no-log-init", "-K", "CREATE_MAIL_SPOOL=no", NAME), prepared)
+             "--no-log-init", NAME), prepared)
     state["user_created"] = True
     state["stage"] = "account_readback"
     state["created_uid"] = pwd.getpwnam(NAME).pw_uid

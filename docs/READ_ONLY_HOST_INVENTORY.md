@@ -413,17 +413,21 @@ package. Command-name/account/agent/VPC and CAM checks belong to later work.
 
 The two handoff files are generated offline from this checkout:
 
-- `costflow-host-inventory-install-v2-diagnostic.py`: readable installer plus the
+- `costflow-host-inventory-install-v3-fixed.py`: readable installer plus the
   unchanged reporter embedded as a raw bytes literal. No compressed/base64 or
   dynamic eval/exec source. Its installed helper remains the original hash.
-- `costflow-host-inventory-launch-v2-diagnostic.txt`: one short terminal paste,
+- `costflow-host-inventory-launch-v3-fixed.txt`: two short terminal pastes,
   pinned to the exact package size/SHA-256. It never downloads source.
 
 Use the owner's **existing OrcaTerm file upload**, saving the first file exactly
-at `/tmp/costflow-host-inventory-install-v2-diagnostic.py` on the selected instance.
+at `/tmp/costflow-host-inventory-install-v3-fixed.py` on the selected instance.
 The fixed temporary upload is nonsecret reviewed source, under 64 KiB. Do not
 paste the full package or run it directly. After exact action-time approval,
-paste the second file once in the same existing owner terminal. Its existing
+paste its two manifest chunks in order in the same retained interactive shell,
+each at most 900 ASCII characters. The first leaves the heredoc open: wait for
+the continuation prompt, then paste the second including its final newline.
+Do not use separate AI command executions. Their exact concatenation is the
+launcher file. Its existing
 noninteractive sudo authority starts fixed isolated Python with a cleared
 environment/cwd `/`, an outer 120-second timeout and two-second kill grace.
 No new sudoers entry, login or credential is created.
@@ -448,7 +452,8 @@ The exact manifest uses only these actions after local checks pass:
 
 1. Create only new system group/user `costflow-report`; OS allocates actual IDs.
    User settings: locked password marker `!`, nologin, home `/nonexistent`, no
-   home creation, `--no-log-init`, `CREATE_MAIL_SPOOL=no`. No supplementary groups,
+   home creation, `--no-log-init`, `--system` (which suppresses mail spool creation
+   in the reviewed shadow source). No supplementary groups,
    Docker socket access or sudo. Verify positive IDs below 65534, distinct from
    socket GID 999, primary-group-only membership and exact name/shell/home.
    Normal OS account database/lock/backup-record writes are included; existing
@@ -527,12 +532,12 @@ effects. No userdel ran; groupdel may have run after a failed useradd. At
 04:18:27 UTC on 2026-10-03, owner readback reported both fixed getent lookups
 returned 2, package `passwd` version `1:4.8.1-2ubuntu2.2`, and both account tools'
 help commands returned 0 under the original LANG/LC_ALL-only environment.
-The owner also reported both installation directories absent. No named-account
-or installation-directory residue is currently observed; this does not prove
+The owner also reported both installation directories absent. At that readback,
+no named-account or installation-directory residue was observed; this does not prove
 account database/lock/backup files untouched or reconstruct the lost original
 stderr. Do not retry or clean up from these observations alone.
 
-The diagnostic candidate keeps the same command arguments, cleared LANG/LC_ALL
+The v2 diagnostic candidate kept the same command arguments, cleared LANG/LC_ALL
 environment, cwd, privilege requirements, deadlines, preflight and guarded
 rollback. It adds closed `failure` fields: fixed stage, actual numeric returncode
 when observed and its `wait`/`pre_cleanup_poll`/`unobserved` source, fixed
@@ -571,6 +576,44 @@ All new checks are synthetic subprocess/NSS/filesystem failures in the saved
 development environment. No security account is created, no production command
 is retried, and no grants, credentials or services change. A new exact attempt
 requires reviewed host-state resolution, candidate hashes and fresh owner approval.
+
+#### V3 fixed account arguments after the diagnostic attempt
+
+At 05:02:16 UTC on 2026-10-03 the owner returned the v2 receipt with
+`status=rollback_incomplete`, `failure.stage=create_user`, actual wait returncode
+3, `reason=account_argument_rejected`, `stderr_status=unrecognized` and no
+rollback failures. Group creation/readback succeeded; user creation failed before
+installer-directory writes or the report. The guarded group deletion returned
+successfully, but current account/group absence is not inferred from that alone.
+The prior 04:18 readback predates this attempt. No automatic cleanup or retry is
+authorized; v2's one approved diagnostic attempt was consumed.
+
+The installer mistakenly used `-K CREATE_MAIL_SPOOL=no`. In the
+[official Ubuntu shadow 4.8.1 source](https://archive.ubuntu.com/ubuntu/pool/main/s/shadow/shadow_4.8.1.orig.tar.xz),
+`src/useradd.c`'s `case 'K'` calls `lib/getdef.c`'s `putdef_str` for login.defs
+keys. `CREATE_MAIL_SPOOL` is absent from that table and is instead parsed from
+`/etc/default/useradd`; rejection exits 3 before account locks/writes. The
+[Ubuntu .2 patches](https://archive.ubuntu.com/ubuntu/pool/main/s/shadow/shadow_4.8.1-2ubuntu2.2.debian.tar.xz)
+do not change these paths. `case 'r'` sets `rflg`, and `create_mail()` runs only
+under `if (!rflg)`: retained `--system` suppresses the spool even if defaults say
+yes. `--no-create-home` separately suppresses home creation. Exact installed
+binary provenance remains unverified; the source proves this argv defect and
+supports the receipt attribution.
+
+V3 removes exactly the two tokens `-K`, `CREATE_MAIL_SPOOL=no`, retaining every
+other argument, diagnostic field, bound, pin, privilege requirement, preflight,
+rollback and unchanged reporter. No default configuration is modified. Before
+any mutation its existing NSS checks reject either named user or group, and
+its existing path checks reject installation-directory residue. A collision
+returns `blocked`; it never adopts or removes existing state. Fresh current-state
+preflight is automatic in the approved installer, not an additional manual
+discovery round. Its manifest and approval remain disabled. Distinct v3 filenames
+preserve both earlier packages, and execution needs one new exact owner approval.
+
+Synthetic regressions explicitly reject the invalid -K key, require the source's
+system-user no-spool option and all retained argv, and verify current user-only,
+group-only or both collisions stop before installation or cleanup. They do not
+execute account tools or qualify real-host behavior.
 
 ### Later owner-console command creation, outside this package
 
@@ -716,6 +759,7 @@ branches (main/master or exact activation branches); the follow-up `prep/server-
 The receipt/installation-review branch `prep/server-ops-install-review-20261003`
 also matches none of the nine checked-in push workflow filters at this source.
 The new `prep/server-ops-conditional-install-20261003` also matches none.
+The v3 repair branch `prep/server-ops-v3-20261003` also matches none at this source.
 Do not open a PR: existing PR CI would run. Recheck remote workflow triggers
 before publication; unknown external integrations are not claimed enumerated.
 Integration, Windows and fresh-cluster files remain owned by other workers.
