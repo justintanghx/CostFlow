@@ -1031,10 +1031,12 @@ fixture 碰撞出现任何非预期结果，在私密加载/所有权捕获/删�
 export policy、leaf bytes/关联，保留原拒绝和逐句柄删除断言。
 
 公开回执新增固定 hex 状态码：provider open、实际 create、adapter
-return、blob load、policy、finalize、key delete/free、provider free、cert
-add/delete 及错误码；未调用为 null，异常只记固定 operation 枚举。
+return、blob load、policy、finalize、key delete/free、provider free；cert
+add/delete 是 nullable bool，错误码为 hex；未调用为 null，异常只记固定 operation 枚举。
 另有调用计数、返回句柄是否非零、fixture 保留、readback 不可用及
-`primary_failure_stage/case`，后续 finally 失败不会抹掉首个失败定位。
+`primary_failure_stage/case` 保留主 try/catch 中的首个失败，后续 finally
+失败不会抹掉它；首次发生在外层 finally 的失败由 final stage/fixture row
+报告，primary 字段可能为空。
 不输出 pointer、私密 blob、exception 文本或 store inventory。
 实际签名结果升至 `costflow.prepared_signing_result.v3`：publication 必须
 finalized/provider released 且全部预期实际码成功；v2、缺码、异常、delete
@@ -1070,6 +1072,24 @@ custody、trust、签名/时间戳、安装、SmartScreen、release 或 promotio
 行动前另需当前 $0 billable/quota/Stop usage readback，无在途同范围 run，
 核对 source/candidate/旧 refs 精确不变，并确认新 ref 不存在。旧批准已消耗；提案 JSON
 的 enabled/zero_spend 布尔是预拟配置，不是 owner 批准或账单认证。
+冻结 executable source 为 `0c155cba62b6c969de62f313dcca9dd62fbe34ae`，tree
+`f65e41c3e2acc4897a1dbed8ae49612c50ba3819`；该源码本身仍 disabled。
+以下为新提案文件，旧提案保持原字节。candidate 的精确 SHA/tree 由最终
+交接回读提供；它只替换 workflow/approval 两项 runtime 文件。
+
+| v4 公开提案 | SHA-256 |
+| --- | --- |
+| [workflow](signing-native-approval/native-v4.workflow.proposed.yml.txt) | `1825b3796067727123b2400b1576f02253b42957ac590b5a5267852bc88a733f` |
+| [approval](signing-native-approval/native-v4.approval.proposed.json) | `c281428165c4e246559eebf799ab061719715f99302cff23959cb1a6ce1c9ac2` |
+| [历史费用观察及保守预留](signing-native-approval/native-v4.billing-evidence.json) | `4edc216905ed4066d63befdc0706379775d95d18b5f9005c4ae9b697147f3e46` |
+
+费用记录沿用父任务 `05:40:05Z` 认证观察：1719.3 分钟剩余、billable
+$0、budget $0、Stop usage Yes。之后本 repo 五项已结束的 Windows job
+83/83/125/91/137 秒保守计入 24 included 分钟；再预留此 job 最长 30
+included 分钟及观察滞后 30 分钟，历史已知余量 1635.3。此 worker 只有
+repo run readback，未认证当前账户账单/存储或其他 repo 用量；未来行动前
+仍须重新核验，记录 `execution_approved=false`，v3 原批准不能授权 v4。
+
 真实密钥 secure handoff、任何 secrets/settings/security 改动仍需另行精确
 批准，不在本次提案中。无需私密材料上传/聊天输入或 CA private key。
 
