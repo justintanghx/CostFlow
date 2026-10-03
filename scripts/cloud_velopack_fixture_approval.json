@@ -8,16 +8,16 @@
     "new_branch_only": true,
     "ref": "refs/heads/cloud/velopack-fixture-activation-v3"
   },
-  "enabled": false,
+  "enabled": true,
   "files": {
-    "costflow/services/package_content.py": "",
-    "scripts/cloud_dev.py": "",
-    "scripts/cloud_release_assets.py": "",
-    "scripts/cloud_velopack_fixture.py": "",
-    "scripts/cloud_velopack_tool_lock.json": "",
-    "scripts/fixtures/VelopackPackagingFixture.cs": "",
-    "scripts/release_226_feed.py": "",
-    "scripts/release_signing_preflight.py": ""
+    "costflow/services/package_content.py": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a",
+    "scripts/cloud_dev.py": "cbc74795eda3a8bb46f2e4bea6e42daf709a06ad2e13f321f39e69826d8b10ce",
+    "scripts/cloud_release_assets.py": "7c6961ef565d0970ae53d16c414252ef8f94551070b39b7824704739f258160a",
+    "scripts/cloud_velopack_fixture.py": "83d9e30fd64fd39e34d23a3f67edc6bd4765cadac4a25ff2111397c1de45775c",
+    "scripts/cloud_velopack_tool_lock.json": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
+    "scripts/fixtures/VelopackPackagingFixture.cs": "58ed4e843ad1cb0ec8daf0830ba3b3e54b9f17b3b2bca782421661cb4c224d85",
+    "scripts/release_226_feed.py": "f9c4aea9939eb54cf0588cc72c0b1c3abc8f66bc1ada34ea89e65c0f9cc7b128",
+    "scripts/release_signing_preflight.py": "5fc3e91a58aaea6df8b9c7ec1149838cbe85635eefb86758370fb21bd898b6c8"
   },
   "fixture": {
     "install": false,
@@ -32,8 +32,8 @@
     ]
   },
   "implementation": {
-    "commit": "",
-    "tree": ""
+    "commit": "76a89550be4761b9cb5c75f0d3582420544f3b30",
+    "tree": "52ef89d4d15444a0c0997b7f9a182b9fa12740a8"
   },
   "job": "velopack_fixture",
   "limits": {
@@ -55,7 +55,7 @@
   "runner": "windows-2025",
   "schema": "costflow.velopack_fixture_approval.v1",
   "zero_spend": {
-    "approved": false,
-    "evidence_sha256": ""
+    "approved": true,
+    "evidence_sha256": "737257bc2c8e2135dfb8728903f9dced8580014422d266120a98836553f5903f"
   }
 }
