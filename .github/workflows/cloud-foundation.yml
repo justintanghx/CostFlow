@@ -103,6 +103,9 @@ jobs:
             ${{ runner.temp }}/costflow-workload/identity.json
             ${{ runner.temp }}/costflow-workload/result-*.json
   windows:
+    permissions:
+      contents: read
+      actions: read
     if: >-
       github.repository == 'justintanghx/CostFlow' &&
       ((github.event_name == 'workflow_dispatch' &&
@@ -120,6 +123,12 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
       COSTFLOW_UNSIGNED_ONLY: ${{ github.event_name == 'push' || inputs.validation_mode == 'windows-unsigned' }}
+      # Disabled full unsigned payload handoff, separate from tiny smoke receipts.
+      FROZEN_SIGNING_HELPER_SHA: ''
+      FROZEN_SIGNING_POLICY_SHA256: ''
+      FROZEN_QUALIFICATION_RUN_ID: ''
+      FROZEN_QUALIFICATION_ARTIFACT_ID: ''
+      FROZEN_UNSIGNED_ZERO_SPEND_SHA256: ''
     steps:
       - name: Validate immutable unsigned inputs before checkout
         id: unsigned_inputs
@@ -207,3 +216,76 @@ jobs:
             ${{ runner.temp }}/costflow-build/self-test.txt
             ${{ runner.temp }}/costflow-build/identity.json
             ${{ runner.temp }}/costflow-build/unsigned-build.json
+      - name: Disabled prepared-signing input handoff guard
+        id: signing_bundle_guard
+        if: >-
+          false && github.event_name == 'workflow_dispatch' &&
+          github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
+          github.run_attempt == 1 && env.COSTFLOW_UNSIGNED_ONLY == 'true' &&
+          steps.build.outcome == 'success' && steps.evidence.outcome == 'success'
+        run: |
+          if ($env:FROZEN_SIGNING_HELPER_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Approved immutable manifest helper required' }
+          foreach ($value in @($env:FROZEN_SIGNING_POLICY_SHA256, $env:FROZEN_UNSIGNED_ZERO_SPEND_SHA256)) {
+            if ($value -cnotmatch '^[0-9a-f]{64}$') { throw 'Separate source/policy and zero-spend build approval required' }
+          }
+          foreach ($value in @($env:FROZEN_QUALIFICATION_RUN_ID, $env:FROZEN_QUALIFICATION_ARTIFACT_ID)) {
+            if ($value -cnotmatch '^[1-9][0-9]{0,19}$') { throw 'Existing reviewed current-source qualification artifact required' }
+          }
+          'enabled=true' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        if: steps.signing_bundle_guard.outputs.enabled == 'true'
+        with:
+          ref: ${{ env.FROZEN_SIGNING_HELPER_SHA }}
+          path: signing-manifest-tools
+          persist-credentials: false
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        if: steps.signing_bundle_guard.outputs.enabled == 'true'
+        with:
+          artifact-ids: ${{ env.FROZEN_QUALIFICATION_ARTIFACT_ID }}
+          run-id: ${{ env.FROZEN_QUALIFICATION_RUN_ID }}
+          repository: justintanghx/CostFlow
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/costflow-signing-qualification
+      - name: Stage the complete unsigned application from the existing builder
+        id: signing_bundle
+        if: steps.signing_bundle_guard.outputs.enabled == 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = Join-Path $env:RUNNER_TEMP 'costflow-signing-input'
+          if (Test-Path -LiteralPath $bundle) { throw 'Fresh bounded unsigned bundle required' }
+          $tools = Join-Path $env:GITHUB_WORKSPACE 'signing-manifest-tools'
+          $policy = Join-Path $tools 'scripts/cloud_signing_policy.json'
+          $metadata = Join-Path $env:RUNNER_TEMP 'costflow-signing-build-metadata.json'
+          $python = Join-Path $env:RUNNER_TEMP 'costflow-venv/Scripts/python.exe'
+          $versions = & $python -c 'import sys, importlib.metadata; print(sys.version.split()[0]); print(importlib.metadata.version("pyinstaller"))'
+          if ($LASTEXITCODE -ne 0 -or $versions.Count -ne 2) { throw 'Actual build tool identity unavailable' }
+          $build = @{repository=$env:GITHUB_REPOSITORY; event=$env:GITHUB_EVENT_NAME; actor=$env:GITHUB_ACTOR;
+            workflow_commit=$env:GITHUB_SHA; run_id=$env:GITHUB_RUN_ID; run_attempt=[int]$env:GITHUB_RUN_ATTEMPT;
+            platform='win32'; tools=@{python=$versions[0]; pyinstaller=$versions[1]}}
+          [IO.File]::WriteAllText($metadata, ($build | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+          [void](New-Item -ItemType Directory -Path $bundle)
+          $source = Join-Path $bundle 'source.zip'
+          git archive --format=zip --output $source $env:COSTFLOW_UNSIGNED_SOURCE_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Exact committed source archive unavailable' }
+          # No candidate invocation after the existing build/self-test. The trusted
+          # helper validates ordinary paths, public CA data and complete inventory.
+          $reply = & $python "$tools/scripts/release_signing_preflight.py" prepare --policy $policy --policy-sha256 $env:FROZEN_SIGNING_POLICY_SHA256 --artifact-root "$env:RUNNER_TEMP/costflow-build/dist/CostFlow" --source-archive $source --build-evidence "$env:RUNNER_TEMP/costflow-build" --build-metadata $metadata --target CostFlow.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Complete unsigned manifest preparation failed' }
+          [IO.File]::WriteAllText((Join-Path $bundle 'unsigned.json'), $reply, [Text.UTF8Encoding]::new($false))
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/costflow-build/dist/CostFlow" -Destination (Join-Path $bundle 'payload') -Recurse
+          [void](New-Item -ItemType Directory -Path (Join-Path $bundle 'evidence'))
+          foreach ($name in @('BUSINESS.json', 'candidate.json', 'full_gate.json', 'pytest_summary.json', 'touched_source_ruff.json')) {
+            Copy-Item -LiteralPath (Join-Path "$env:RUNNER_TEMP/costflow-signing-qualification" $name) -Destination (Join-Path (Join-Path $bundle 'evidence') $name)
+          }
+          $manifestHash = (Get-FileHash -LiteralPath (Join-Path $bundle 'unsigned.json') -Algorithm SHA256).Hash.ToLowerInvariant()
+          & $python "$tools/scripts/release_signing_preflight.py" input --policy $policy --policy-sha256 $env:FROZEN_SIGNING_POLICY_SHA256 --manifest (Join-Path $bundle 'unsigned.json') --manifest-sha256 $manifestHash --artifact-root (Join-Path $bundle 'payload') --source-archive $source
+          if ($LASTEXITCODE -ne 0) { throw 'Copied unsigned artifact inventory differs' }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: success() && steps.signing_bundle_guard.outputs.enabled == 'true' && steps.signing_bundle.outcome == 'success'
+        with:
+          name: costflow-prepared-unsigned-${{ github.run_id }}-attempt1
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: ${{ runner.temp }}/costflow-signing-input/

@@ -1193,6 +1193,14 @@ owner's approval of the exact identity, action and recovery path when performed.
   visible SmartScreen state. Historical signer evidence does not prove current
   key availability, chain trust or signed candidate acceptance. Unknown trust
   remains unverified; secure handoff does not itself close the Windows gate.
+  Independent integration review of disabled implementation `e57eab2a` found
+  an additional **preactivation blocker**: its key/store ownership flags are set
+  before the native import/add succeeds, while cleanup removes by key name or
+  certificate identity. A same-name/same-thumbprint collision in that interval
+  could remove material not created by the task. The signing worker must repair
+  and qualify ownership on collision, partial import and store-add failure before
+  activation; reserved intent and a GUID do not prove successful owned mutation.
+  This ordinary disabled merge authorizes no native test, key or store action.
 - **Restricted-ops worker prepares; production owner approves each connection:**
   prepare the fixed-command TAT route against the exact approved account,
   Shanghai region and live instance identity. First establish availability and

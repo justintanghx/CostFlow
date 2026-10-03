@@ -68,7 +68,7 @@ param(
     [switch]$FullSetup,
     [switch]$DryRun,
 
-    [ValidateSet("PreFreeze", "Build", "ControlledRelease", "PrepareAndPromote", "PostPromoteFloor", "Finalize", "Terminal")]
+    [ValidateSet("PreFreeze", "Build", "SignPrepared", "ControlledRelease", "PrepareAndPromote", "PostPromoteFloor", "Finalize", "Terminal")]
     [string]$ReleasePhase = "Build",
 
     [string]$PlanComplianceEvidence = "",
@@ -112,10 +112,26 @@ param(
     [switch]$ControlledProductRecovery,
     [switch]$ControlledDeltaRecovery,
     [switch]$ControlledFullSetupVerifyRecovery,
-    [switch]$ControlledTerminalProductRecovery
+    [switch]$ControlledTerminalProductRecovery,
+    [string]$SigningApproval = "",
+    [string]$SigningApprovalSha256 = "",
+    [string]$SigningPolicySha256 = "",
+    [string]$SigningInput = "",
+    [string]$SigningOutput = "",
+    [string]$SigningConfirmation = ""
 )
 
 $ErrorActionPreference = "Stop"
+# Separate prepared-byte authority; never falls through to build/package/upload.
+# The checked-in approval and workflow are disabled. This phase requires a later
+# exact owner approval, immutable implementation, and native rehearsal evidence.
+if ($ReleasePhase -eq "SignPrepared") {
+    & (Join-Path $PSScriptRoot 'Invoke-PreparedSigning.ps1') `
+        -Version $Version -Approval $SigningApproval -ApprovalSha256 $SigningApprovalSha256 `
+        -PolicySha256 $SigningPolicySha256 -InputRoot $SigningInput -OutputRoot $SigningOutput `
+        -Confirmation $SigningConfirmation
+    exit $LASTEXITCODE
+}
 $requestedReleaseVersion = [version]$Version
 $productRecoveryRelease = $requestedReleaseVersion -ge [version]"2.2.3"
 $repoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Definition)

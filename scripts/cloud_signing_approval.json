@@ -1,0 +1,37 @@
+{
+  "schema": "costflow.prepared_signing_approval.v1",
+  "enabled": false,
+  "repository": "justintanghx/CostFlow",
+  "implementation": {"commit": "", "tree": ""},
+  "source": {},
+  "policy_sha256": "",
+  "unsigned_manifest_sha256": "",
+  "build": {
+    "run_id": "", "artifact_id": "", "workflow_commit": "",
+    "workflow_path": ".github/workflows/cloud-foundation.yml"
+  },
+  "custody": {
+    "approved": false,
+    "destination": "justintanghx/CostFlow repository Actions secrets",
+    "pfx_sha256": "", "pfx_bytes": 0
+  },
+  "signing": {
+    "approved": false,
+    "native_rehearsal_sha256": "", "zero_spend_sha256": "",
+    "signtool_path": "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe",
+    "signtool_sha256": "",
+    "trust": "existing-native-trusted-chain-no-import"
+  },
+  "qualification": {
+    "candidate_kind": "current_source", "source": {},
+    "evidence": {
+      "BUSINESS.json": {"bytes": 0, "sha256": ""},
+      "candidate.json": {"bytes": 0, "sha256": ""},
+      "full_gate.json": {"bytes": 0, "sha256": ""},
+      "pytest_summary.json": {"bytes": 0, "sha256": ""},
+      "touched_source_ruff.json": {"bytes": 0, "sha256": ""}
+    },
+    "post_sign_gates": ["BUSINESS", "signed-GUI", "installation", "upgrade", "rollback", "release-tail"]
+  },
+  "promotion_allowed": false
+}

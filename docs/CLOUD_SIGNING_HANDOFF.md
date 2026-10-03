@@ -92,7 +92,8 @@ package, portable, feed and installed-image gates remain the existing controller
 The input contract `costflow.cloud_signing_input.v1` contains `source` and
 `recipe_sha256` exactly as pinned in policy; `build` has repository, owner actor,
 manual event, immutable workflow commit, numeric run ID, attempt 1, Windows
-platform, and exact Python/PyInstaller/vpk/Inno Setup versions. `source_archive`
+platform, and measured Python/PyInstaller versions; packaging versions are
+required only when those tools were used. `source_archive`
 has bytes/SHA-256. `files` lists every regular file as `{path, bytes, sha256}`;
 `sign_targets` lists only approved owned `.exe`/`.dll` paths, including
 `CostFlow.exe`. Manifests stay outside the artifact directory. The existing
@@ -196,9 +197,11 @@ secret stores, or touch unrelated CodexRecovery Tencent secrets.
    existing names stop the proposed submission. GitHub secret set is an upsert,
    so these checks cannot promise atomic no-overwrite. Require a serialized owner
    submission window and accept the remaining race with other authorized writers.
-   Current repository has **no signing workflow**;
-   its policy is inert and existing Windows acceptance is disabled. Preparation
-   alone does not make this step ready. Present one concrete approval record:
+   The repository now has a **literally disabled prepared-byte signing workflow**,
+   disabled approval record and disabled unsigned payload upload extension.
+   Preparation alone does not make this step ready: native rehearsal, final source
+   pins, zero-spend evidence and exact action-time approvals are still missing.
+   Present one concrete approval record:
    owner-only upload of the newly verified leaf PFX as
    `COSTFLOW_SIGNING_LEAF_PFX_B64` and its password as
    `COSTFLOW_SIGNING_LEAF_PFX_PASSWORD`, **Actions app / repository scope**, exact
@@ -260,10 +263,11 @@ No operation above has occurred here. Exact local verification/export approval
 and later paired persistent-custody approval are distinct. If the existing leaf
 cannot be exported into approved existing capacity, signing stays blocked; no
 paid service, replacement certificate or MSIX distribution change is introduced.
-The owner PowerShell snippets have independent static review only: `pwsh` is
-unavailable in this Linux environment, so no syntax/runtime/native qualification
-is claimed. The unchanged offline preflight suite passed 61 tests again for this
-document update; saved Python/locks and the e7a82530 checkout remain unchanged.
+The owner PowerShell snippets received static review during the earlier document
+update, when `pwsh` was unavailable. This continuation downloaded a hash-verified
+portable parser only for the new runner/release AST and embedded-C# checks. No
+owner snippet or native operation was executed. Saved Python/locks and the
+e7a82530 checkout remain unchanged.
 
 ### Later build, signing and promotion approvals
 
@@ -286,9 +290,11 @@ document update; saved Python/locks and the e7a82530 checkout remain unchanged.
    private-key possession before signing any artifact. Do not rebuild source,
    install dependencies, self-test/run candidate code, or read PR-controlled input
    while the key is available. Packaging tools are trusted code executing with key
-   access and must also be pinned/reviewed. The current `release.ps1` builds and
-   signs together; it must be adapted within its existing path before cloud use,
-   not invoked as though the new verifier separated it. Its `-DryRun` still signs.
+   access and must also be pinned/reviewed. The new `release.ps1 -ReleasePhase
+   SignPrepared` signs only a verified application tree and exits before Build.
+   Existing Build still builds/packages/signs together and its `-DryRun` still
+   signs. Do not invoke Build with cloud keys or claim SignPrepared is a complete
+   Setup/full-package/delta production release.
 4. **Signature/readback approval:** recheck the signer/chain on actual signed
    bytes. Use `/fd sha256 /tr <approved RFC3161 endpoint> /td sha256`.
    Existing endpoint fallback is capped at three attempts and recorded; never
@@ -338,8 +344,9 @@ installation/upgrade/rollback evidence and controller adaptation.
 
 Repository Actions Secrets are a possible existing facility, with significant
 key leakage risk. Their present contents/custody were **not inspected**.
-The exact proposed secret names and owner submission are fixed above; no current
-workflow references either name. The password-encrypted PFX and base64 are not an HSM: workflow
+The exact proposed secret names and owner submission are fixed above. The new
+disabled workflow references them only in its bounded signing step; no values
+were inspected or configured. The password-encrypted PFX and base64 are not an HSM: workflow
 code and repository writers can extract the key/password. Job `if` checks and
 owner dispatch are process controls that writers can edit, not access isolation.
 GitHub also warns that transformed secrets may evade log redaction. The team
@@ -366,7 +373,7 @@ UI, never through Codex, only after exact setup approval. No repo, installation
 scope, GitHub setting, or token change is authorized by this handoff.
 [GitHub App access and permissions](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps).
 
-Current inspected guards are concrete but **are not a signing implementation**:
+Current inspected guards remain disabled:
 `cloud_signing_policy.json` has `enabled=false`, `workflow_enabled=false`,
 `key_handoff_approved=false` and `persistent_secrets_approved=false`;
 `cloud-windows-acceptance.yml` starts its job condition with literal `false`, has
@@ -377,8 +384,9 @@ literal `false`. Neither consumes these signing secrets, and the acceptance job
 does not provide a signing-owner actor gate. No secret custody/cleanup is supplied
 by these guards. Do not repurpose their push activation as signing authorization.
 
-A future signing workflow must be owner-dispatched from an approved immutable
-workflow/ref, same repository, `github.actor` and `github.triggering_actor` both
+The new `cloud-signing-prepared.yml` is manual-only, starts with literal `false`,
+has blank frozen pins, and requires an approved immutable workflow SHA/ref, same
+repository, `github.actor` and `github.triggering_actor` both
 `justintanghx`, attempt 1, serialized, with fresh runner and
 `contents: read`, `actions: read` only. No `environment`, OIDC/write token, PR,
 `pull_request_target`, `workflow_run`, push, tag, scheduled or reusable caller
@@ -395,8 +403,120 @@ Before secret exposure require the exact signing workflow SHA/ref, approved
 unsigned manifest SHA and source/tree; inject the two secrets only into the
 bounded signing step after all other setup/verification. Mutable guard edits by
 writers remain a bypass risk, even with owner actor checks. Upload only reviewed public manifests/receipts and exact
-signed assets after cleanup. No secret references or live signing workflow were
-added by this task.
+signed application files after cleanup. No workflow was dispatched; secret
+references are preparation only and grant no custody or execution authority.
+
+### Concrete disabled execution path and pre-activation record
+
+[`cloud_signing_approval.json`](../scripts/cloud_signing_approval.json) is the
+team-filled, owner-reviewed execution record. It is checked in with
+`enabled=false`, custody/signing approvals false, empty hashes and no artifacts.
+No field is evidence of an approval merely because it is filled. Keep
+`cloud_signing_policy.json` as the disabled source/identity preparation contract;
+its flags cannot activate a run. Only a separately approved activation change,
+exact record hash and owner dispatch can authorize the new phase.
+
+1. **Freeze current source and original qualification.** Repin policy to the
+   final current candidate commit/tree/version/recipe/lock identity; preserve
+   original retained BUSINESS and current-candidate reports plus full Gate,
+   raw zero-skip PostgreSQL lane-C summary and touched-source Ruff evidence.
+   Original report hashes and current-source/archive bindings must pass. The
+   verifier reuses the retained BUSINESS GREEN predicate and checks those
+   retained report formats; it authenticates neither a producer nor a report.
+   Full retained release validators and post-sign BUSINESS/signed-GUI,
+   installation, upgrade, rollback and release-tail gates remain authoritative.
+2. **Build without signing secrets.** Existing `cloud_dev.py build-unsigned`
+   performs the clean frozen build/self-test. Its ordinary smoke upload still
+   contains only tiny receipts. The new literal-false extension in the existing
+   `cloud-foundation.yml` adds the missing full payload upload only after a
+   separate owner build/quota approval. It selects a pinned manifest helper and
+   exact existing qualification run/artifact, archives the approved commit, and
+   expands the original builder receipt using `release_signing_preflight.py
+   prepare`. The resulting artifact layout is `unsigned.json`, `source.zip`,
+   `payload/` and `evidence/{BUSINESS,candidate,full_gate,pytest_summary,
+   touched_source_ruff}.json`. PyInstaller/Python versions are measured; unused
+   vpk/Inno versions are omitted for this application-only build. The narrow
+   public `_internal/certifi/cacert.pem` exception decodes certificates in a new
+   process-local SSL context; other private suffixes/key envelopes remain refused.
+   No such current Actions artifact was produced here. Never reuse the old
+   receipts-only or historical diagnostic artifact as a signing input.
+3. **Owner approves one unsigned artifact.** Team fills the approval's exact
+   manifest/policy hashes, source, build workflow SHA/run ID/artifact ID,
+   implementation SHA/tree and five original evidence descriptors. GitHub API
+   readback must confirm owner manual dispatch, successful attempt 1, same
+   repository/head repository, workflow path/SHA and exact non-expired artifact.
+   The manifest hashes then bind every file and owned PE target. Only the current
+   candidate's `CostFlow.exe` is selected by this initial builder extension;
+   future owned DLL targets need an explicit reviewed manifest change. Historical
+   signatures cannot satisfy this current-source record.
+4. **Separate custody and native execution approvals.** Custody destination is
+   exactly `justintanghx/CostFlow`, Actions app, repository scope, the two names
+   above, approved encrypted PFX hash/length (at most 36,864 bytes), existing leaf
+   only. Execution approval names an immutable implementation, reviewed native
+   rehearsal hash, zero-spend record hash, exact SDK SignTool path/hash,
+   RFC3161 endpoint/three-attempt limit, operator `justintanghx` and activation
+   ref `refs/heads/cloud/signing-owner-activation`. Record acceptance of repository
+   writer and all-repositories app exposure; changing guards does not isolate
+   those actors. No paid reviewers, environment secrets, new repository or
+   credential/certificate identity are assumed.
+5. **Bound the transient key action explicitly.** Future authorized native code
+   first removes secret environment values before launching subprocesses, checks
+   exact PFX bytes, one leaf, DER/thumbprint/EKU/validity, native trusted chain and
+   RSA possession using an ephemeral PFX import. It temporarily encodes the same
+   key as PKCS8 **in RAM** and imports it into an absent GUID-named user CNG
+   container with no-overwrite semantics and export policy None. This RAM
+   encoding/provider storage is a sensitive private-key action requiring exact
+   approval; it creates no replacement identity or script-written blob file.
+   Destinations are that newly named Microsoft Software KSP container and
+   `Cert:\CurrentUser\My\91BBE2E6D18AB05DBF80BC02DDE18C358D58E896`, refusing an
+   existing store leaf. No CA key or Root/TrustedPublisher import occurs.
+   `Invoke-PreparedSigning.ps1` copies only approved files into the new literal
+   `RUNNER_TEMP/costflow-prepared-signing/payload` directory; each retry rechecks
+   the original target length/hash immediately before SignTool, resets to the
+   unsigned bytes, and never appends another signature.
+6. **Readback, cleanup, then limited output.** SignTool `/pa /all /tw` must exit
+   zero, native Authenticode and pinned publisher/root must pass, and .NET
+   RFC3161 token verification binds SHA256 timestamp to the exact signer
+   signature, TSA certificate/chain and UTC time. The existing PE CMS parser is
+   reused. Full-tree readback preserves non-target bytes. Finally removes only
+   the newly added leaf and exactly named key container, checks their absence,
+   clears owned buffers and releases secret references. A failed or unknown
+   cleanup blocks upload. Provider-backed key storage is private material even
+   though no PFX/PKCS8 file is written by the script. Memory clearing is not proof
+   of erasure; abrupt cancellation/runner destruction cannot guarantee finally.
+   Only the exact signed application payload, `readback.json` and sanitized
+   `result.json` may be uploaded (one-day retention), after repeated hash/readback
+   and cleanup consistency checks. Failures leave a fixed stage/cleanup record
+   for review; missing receipt means unverified. No native stderr/key names/raw
+   logs or broad directory are uploaded.
+
+Implementation checkout is pinned separately from the activation workflow.
+The first checkout retrieves only the approval file at `github.workflow_sha`;
+the second retrieves trusted signing implementation at its fixed earlier SHA.
+Dispatch supplies the externally approved activation SHA, avoiding a self-hash
+cycle. No current-candidate/PR checkout, build, dependency installation or
+candidate execution occurs in the signing job. The approval's signing tool is
+fixed at `C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe`;
+its real hash must be measured/reviewed on the intended Windows image before
+activation, never invented from this Linux preparation.
+GitHub manual dispatch also requires the workflow file on the default branch.
+This preparation publishes neither that registration nor an activation branch.
+Normal reviewed integration of the still-disabled workflow, then exact owner
+activation approval, is required; a preparation-branch push alone cannot make
+it runnable. [GitHub manual workflow requirements](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+
+**Native pre-activation blockers:** Windows provider import/no-overwrite/export
+policy and exact-container cleanup; partial import/store errors, timestamp
+fallback, injected cleanup errors and actual cancellation; PE byte binding,
+timestamp-imprint/TSA trust and log exposure; actual frozen artifact/qualification
+acquisition and $0 quota/storage proof. Stock native trust was false
+`0x800b010a`; the selected hosted Windows image is not proven to trust this
+internal CA. This runner refuses that state and never imports trust. A separately
+approved and verified native-trust target/path is required before enabling it;
+key handoff alone cannot resolve that gate. No native result or artifact exists
+yet. Final Setup/Full Setup/package/delta/portable assembly and promotion remain
+the existing release controllers' separately qualified authority, not outputs
+of this application-tree signing phase.
 
 The added-spend ceiling is **$0**, not the earlier cloud testing $2 envelope.
 Do not start hosted CI on the assumption it is free. Before any future build or
@@ -424,11 +544,24 @@ Timestamp and warning handling follows [Microsoft SignTool](https://learn.micros
 Tests use clearly labelled synthetic bytes, not release artifacts or native
 signatures. Saved Python 3.13.7 ran the preflight, existing unsigned-packaging and
 cloud-dev contract suites: **132 passed, 1 skipped** (real Windows DPAPI on Linux).
-The independent reviewer reran the **61 new preflight tests**, all passed, and
-reviewed the handoff. Ruff, compilation, generated documentation consistency,
+The independent reviewer reran the **61 initial preflight tests**, all passed, and
+reviewed the handoff. This continuation adds synthetic approval/provenance,
+current-source/pass/raw-Gate, timestamp-attempt and cleanup/publication tests;
+the independent focused rerun passed **227 tests**. Broader focused validation
+passed **340 tests**, with four native Windows-only skips and one deselection:
+`test_quality_lane_contract_is_shared_by_local_and_ci` has a pre-existing
+assertion mismatch with `gate_* and not performance_experiment`; the lane
+implementation is byte-identical to d9098f39 and this work did not alter that
+behavior or assertion. Final JUnit is `/tmp/costflow-prepared-signing-final.xml`.
+PowerShell 7.5.4 parser-only checks covered the two scripts and fourteen public
+workflow blocks; independent embedded-C# compilation also passed on Linux;
+no helper/native method was invoked. The public portable parser archive matched
+Microsoft's release SHA256 `1fd7983fe56ca9e6233f126925edb24bf6b6b33e356b69996d925c4db94e2fef`.
+Neither parsing nor compilation proves Windows provider/timestamp behavior.
+Ruff, compilation, generated documentation consistency,
 and seven input/lock byte hashes passed; saved e7a82530 remains clean. Local JUnit
-is `/tmp/costflow-signing-preparation-focused.xml` (ordinary evidence, seven-day
-retention under the existing lifecycle rules). The completion response records
+and portable parser output are ordinary evidence with seven-day retention under
+the existing lifecycle rules. The completion response records
 the immutable preparation commit/tree and remote readback. No full product/native Windows Gate was
 run here; zero-spend CI, real key cleanup, native signing/timestamps/trust, final
 packaging and promotion rehearsals remain blocked until the exact approvals above.

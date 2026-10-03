@@ -312,4 +312,8 @@ def test_policy_pins_match_exact_integration_git_objects():
         raw = subprocess.check_output(["git", "show", f"{commit}:{name}"], cwd=ROOT)
         assert hashlib.sha256(raw).hexdigest() == expected
     assert POLICY_PATH.parent == ROOT / "scripts"  # Outside Actions' recognized workflow directory.
-    assert not list((ROOT / ".github/workflows").glob("*signing*"))
+    # The later prepared-byte path is manual-only and literally disabled.
+    workflow = (ROOT / ".github/workflows/cloud-signing-prepared.yml").read_text()
+    assert "false && github.repository" in workflow and "  workflow_dispatch:" in workflow
+    approval = json.loads((ROOT / "scripts/cloud_signing_approval.json").read_text())
+    assert approval["enabled"] is False and approval["custody"]["approved"] is False
