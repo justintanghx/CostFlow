@@ -159,7 +159,7 @@ def check_policy(policy: dict) -> None:
         "rollback_manifest_sha256": "", "approval_sha256": ""}), "Promotion must remain disabled")
 
 
-def _declared_inventory(rows: object) -> dict[str, dict]:
+def _declared_inventory(rows: object, *, generated: bool = False) -> dict[str, dict]:
     _require(isinstance(rows, list) and 0 < len(rows) <= MAX_FILES, "Bounded inventory required")
     declared = {}
     folded = set()
@@ -169,7 +169,7 @@ def _declared_inventory(rows: object) -> dict[str, dict]:
                  "Inventory descriptor differs")
         name = row["path"]
         _require(isinstance(name, str) and len(name) <= 240
-                 and re.fullmatch(r"[A-Za-z0-9_./ -]+", name) is not None
+                 and re.fullmatch(r"[A-Za-z0-9_./ \[\]-]+" if generated else r"[A-Za-z0-9_./ -]+", name) is not None
                  and all(part not in {"", ".", ".."} for part in name.split("/"))
                  and not PurePosixPath(name).is_absolute()
                  and all(not part.endswith((".", " ")) for part in name.split("/")),
@@ -620,6 +620,40 @@ def verify_publication(policy: dict, receipt: dict, root: Path, unsigned: dict,
     return {"publication_receipt_consistent": True, "receipt_authenticated": False, **_disabled()}
 
 
+def verify_prepared_handoff(handoff: Path, handoff_sha256: str, root: Path) -> tuple[dict, dict]:
+    """Read the shared public handoff after positive native cleanup."""
+    context = _json(handoff, handoff_sha256)
+    _require(set(context) == {"schema", "policy", "unsigned", "readback", "result",
+                             "source_archive", "approval_sha256"}
+             and context["schema"] == "costflow.prepared_package_handoff.v1",
+             "Prepared packaging handoff differs")
+    loaded = {}
+    for name in ("policy", "unsigned", "readback", "result", "source_archive"):
+        item = context[name]
+        _require(isinstance(item, dict) and set(item) == {"path", "sha256"}
+                 and isinstance(item["path"], str) and Path(item["path"]).is_absolute(),
+                 "Explicit public packaging input required")
+        if name != "source_archive":
+            loaded[name] = _json(Path(item["path"]), item["sha256"])
+    policy, unsigned, readback, result = [loaded[name] for name in
+                                         ("policy", "unsigned", "readback", "result")]
+    check_policy(policy)
+    archive = Path(context["source_archive"]["path"])
+    _ordinary(archive)
+    _require(0 < archive.stat().st_size <= MAX_BYTES, "Source archive size differs")
+    _require(_hex(context["source_archive"]["sha256"])
+             and _same(unsigned["source_archive"], {
+                 "bytes": archive.stat().st_size,
+                 "sha256": context["source_archive"]["sha256"]})
+             and _sha256(archive) == context["source_archive"]["sha256"],
+             "Prepared packaging source archive differs")
+    verify_source_archive(policy, archive)
+    verify_publication(policy, readback, root, unsigned,
+                       context["unsigned"]["sha256"], result,
+                       context["approval_sha256"], context["readback"]["sha256"])
+    return context, loaded
+
+
 def verify_packaged_tree(receipt: dict, package: Path, layout: str,
                          additions: list[dict] | None = None) -> dict:
     """Read every packaged byte against the signed tree, never just the EXE.
@@ -642,11 +676,18 @@ def verify_packaged_tree(receipt: dict, package: Path, layout: str,
     content = package_content_digest(package)
     prefix = {"update": "", "portable": "current/", "full_nupkg": "lib/app/"}[layout]
     expected = {prefix + name: row for name, row in _declared_inventory(receipt["files"]).items()}
-    extra = _declared_inventory(additions) if additions else {}
+    extra = _declared_inventory(additions, generated=True) if additions else {}
     _require(all(PurePosixPath(name).suffix.lower() not in PRIVATE_SUFFIXES | {".exe", ".dll"}
                  for name in extra), "Private material or executable additions refused")
     _require(not any(name.casefold() in {key.casefold() for key in expected}
              for name in extra), "Generated metadata overlaps the signed payload")
+    if layout == "full_nupkg":
+        _require(all(not name.casefold().startswith(prefix) and (
+            name == "[Content_Types].xml" or name == "_rels/.rels"
+            or ("/" not in name and name.endswith(".nuspec"))
+            or (name.startswith("package/services/metadata/core-properties/")
+                and name.endswith(".psmdcp")))
+            for name in extra), "Only separately inventoried NuGet metadata allowed")
     expected.update(extra)
     if layout == "portable":
         _require(".portable" not in extra, "Portable marker must be empty")
@@ -663,6 +704,121 @@ def verify_packaged_tree(receipt: dict, package: Path, layout: str,
     _require(_sha256(package) == before, "Package changed during readback")
     return {"packaged_tree_matches": True, "layout": layout, "sha256": before,
             "content_digest": content, "receipt_authenticated": False, **_disabled()}
+
+
+def _bound_public_file(value: object) -> Path:
+    """Check strict descriptors before an existing controller resolves paths."""
+    _require(isinstance(value, dict) and {"path", "bytes", "sha256"} <= set(value)
+             and isinstance(value["path"], str) and Path(value["path"]).is_absolute()
+             and type(value["bytes"]) is int and 0 < value["bytes"] <= MAX_BYTES
+             and _hex(value["sha256"]), "Strict public file binding required")
+    path = Path(value["path"])
+    _ordinary(path)
+    _require(path.stat().st_size == value["bytes"] and _sha256(path) == value["sha256"],
+             "Bound public file changed")
+    return path
+
+
+def verify_assembled_release(handoff: Path, handoff_sha256: str, root: Path,
+                             signed_build: Path, signed_build_sha256: str,
+                             additions: list[dict], reconstructed: Path,
+                             updater: Path, updater_sha256: str) -> dict:
+    """Bind the existing seven-asset release to prepared bytes, read-only.
+
+    Reuses the feed/asset controllers; neither runs Velopack nor verifies native
+    wrapper trust or opaque installer contents. A copied target also matches a
+    reconstructed ZIP: matching content is never proof the patch ran.
+    """
+    try:
+        from scripts import release_226_tail as tail
+        from scripts.release_226_feed import release_versions
+    except ImportError:
+        import release_226_tail as tail
+        from release_226_feed import release_versions
+    from costflow.services.package_content import package_content_digest
+
+    context, loaded = verify_prepared_handoff(handoff, handoff_sha256, root)
+    policy, receipt = loaded["policy"], loaded["readback"]
+    version, previous = release_versions(policy["source"]["release_version"], "2.4.6")
+    build = _json(signed_build, signed_build_sha256)
+    _require(isinstance(build.get("assets"), list) and len(build["assets"]) == 7,
+             "Exactly seven release assets required")
+    bound_paths = [_bound_public_file(row) for row in build["assets"]]
+    _require(len({str(path.resolve()).casefold() for path in bound_paths}) == 7
+             and len({path.name.casefold() for path in bound_paths}) == 7,
+             "Release asset paths or names overlap")
+    previous_feed = _bound_public_file(build["previous_feed"])
+    binding = build["binding"]
+    _require(_same(binding, {
+        "commit": policy["source"]["commit"], "tree": policy["source"]["tree"],
+        "source_archive_path": context["source_archive"]["path"],
+        "source_archive_sha256": context["source_archive"]["sha256"]}),
+        "Assembly source archive/commit/tree differs")
+    _require(build["signer_thumbprint"] == SIGNER["thumbprint"], "Assembly signer differs")
+    gate = build["full_gate"]
+    _require(gate.get("status") == "passed", "Assembly requires passed Gate, no inferred waiver")
+    gate_path = Path(gate["path"])
+    _require(gate_path.is_absolute(), "Explicit public Gate path required")
+    _json(gate_path, gate["sha256"])
+    _, _, assets, asset_set = tail._validate_signed_build(
+        signed_build, release_version=version, previous_version=previous)
+    by_label = {row["label"]: row for row in assets}
+    _require(_hex(updater_sha256) and updater.name == "Update.exe"
+             and _sha256(updater) == updater_sha256, "Selected shipping updater differs")
+    _ordinary(reconstructed)
+    _require(0 < reconstructed.stat().st_size <= MAX_BYTES
+             and reconstructed.resolve() not in {path.resolve() for path in bound_paths}
+             and reconstructed.resolve() != updater.resolve(),
+             "Separate bounded reconstructed output required")
+    full = verify_packaged_tree(receipt, Path(by_label["full_nupkg"]["path"]), "full_nupkg", additions)
+    portable = verify_packaged_tree(receipt, Path(by_label["portable"]["path"]), "portable")
+    with zipfile.ZipFile(Path(by_label["full_nupkg"]["path"])) as archive:
+        baked = archive.read("lib/app/_internal/_baked_version.txt").decode().strip()
+        nuspecs = [row for row in archive.infolist()
+                   if "/" not in row.filename and row.filename.endswith(".nuspec")]
+        _require(len(nuspecs) == 1 and 0 < nuspecs[0].file_size <= MAX_JSON,
+                 "One bounded CostFlow NuGet identity required")
+        import xml.etree.ElementTree as ET
+        try:
+            metadata = ET.fromstring(archive.read(nuspecs[0])).find("{*}metadata")
+        except ET.ParseError:
+            raise PreparationError("NuGet identity XML differs") from None
+        _require(metadata is not None
+                 and [item.text for item in metadata.findall("{*}id")] == ["CostFlow"]
+                 and [item.text for item in metadata.findall("{*}version")] == [version],
+                 "NuGet identity/version differs from frozen source")
+    _require(baked == version, "Assembled baked version differs")
+    feed = _json(Path(by_label["feed"]["path"]), by_label["feed"]["sha256"])
+    _require(_same(feed["Assets"][0].get("ContentDigest"), full["content_digest"]),
+             "Release feed full content digest differs")
+    reconstructed_sha = _sha256(reconstructed)
+    _require(package_content_digest(reconstructed) == full["content_digest"]
+             and _sha256(reconstructed) == reconstructed_sha,
+             "Reconstructed delta all-member content differs")
+    # Fresh readback closes changes during verification, including non-ZIP
+    # wrappers and the native result/handoff. This never grants release authority.
+    verify_prepared_handoff(handoff, handoff_sha256, root)
+    _json(signed_build, signed_build_sha256)
+    for row in build["assets"]:
+        _bound_public_file(row)
+    _bound_public_file(build["previous_feed"])
+    _json(gate_path, gate["sha256"])
+    _require(_sha256(updater) == updater_sha256, "Updater changed during readback")
+    _require(_sha256(reconstructed) == reconstructed_sha,
+             "Reconstructed delta changed during readback")
+    return {"schema": "costflow.prepared_assembly_readback.v1", "assembly_bindings_match": True,
+            "source": policy["source"], "previous_version": previous, "asset_set_sha256": asset_set,
+            "handoff_sha256": handoff_sha256, "signed_build_sha256": signed_build_sha256,
+            "assets": assets, "previous_feed": {"path": str(previous_feed),
+                "sha256": build["previous_feed"]["sha256"], "bytes": build["previous_feed"]["bytes"]},
+            "full_nupkg": full, "portable": portable,
+            "delta_readback": {"baseline_sha256": by_label["baseline_full_nupkg"]["sha256"],
+                "delta_sha256": by_label["delta_nupkg"]["sha256"], "updater_sha256": updater_sha256,
+                "reconstructed_sha256": reconstructed_sha, "content_digest": full["content_digest"],
+                "all_members_match": True, "patch_execution_authenticated": False},
+            "wrapper_signatures_verified": False, "installer_payload_verified": False,
+            "tool_provenance_authenticated": False, "receipt_authenticated": False,
+            "native_install_upgrade_rollback_qualified": False, **_disabled()}
 
 
 NATIVE_REHEARSAL_OBJECTS = {
@@ -826,7 +982,7 @@ def _rejection_code(error: Exception) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, exit_on_error=False)
-    parser.add_argument("mode", choices=("input", "intake", "package", "readback", "approval", "prepare", "cms", "publication",
+    parser.add_argument("mode", choices=("input", "intake", "package", "assembly", "assembly-plan", "readback", "approval", "prepare", "cms", "publication",
                                         "native-rehearsal", "native-preflight"))
     parser.add_argument("--policy", type=Path)
     parser.add_argument("--policy-sha256")
@@ -839,6 +995,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--approval", type=Path)
     parser.add_argument("--approval-sha256")
     parser.add_argument("--context", type=Path)
+    parser.add_argument("--context-sha256")
     parser.add_argument("--run", type=Path)
     parser.add_argument("--artifact", type=Path)
     parser.add_argument("--build-evidence", type=Path)
@@ -850,6 +1007,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--layout", choices=("update", "portable", "full_nupkg"))
     parser.add_argument("--additions", type=Path)
     parser.add_argument("--additions-sha256")
+    parser.add_argument("--updater", type=Path)
+    parser.add_argument("--updater-sha256")
     parser.add_argument("--diagnostic-source-sha256", help="Fixed public source hashes for diagnostics only")
     try:
         args = parser.parse_args(argv)
@@ -896,6 +1055,22 @@ def main(argv: list[str] | None = None) -> int:
                 from cloud_windows_signature import _cms_payload
             _ordinary(args.artifact_root)
             print(base64.b64encode(_cms_payload(args.artifact_root)).decode("ascii"))
+            return 0
+        if args.mode in {"assembly", "assembly-plan"}:
+            _require(all(isinstance(value, Path) for value in (
+                args.context, args.manifest, args.additions, args.package, args.updater)),
+                "Explicit handoff, seven-asset manifest, metadata, reconstruction and updater required")
+            additions = _json(args.additions, args.additions_sha256)["files"]
+            result = verify_assembled_release(args.context, args.context_sha256, args.artifact_root,
+                args.manifest, args.manifest_sha256, additions, args.package,
+                args.updater, args.updater_sha256)
+            if args.mode == "assembly-plan":
+                try:
+                    from scripts.release_226_canary import plan_prepared_upgrade
+                except ImportError:
+                    from release_226_canary import plan_prepared_upgrade
+                result["native_fixture_plan"] = plan_prepared_upgrade(result)
+            print(json.dumps(result, sort_keys=True))
             return 0
         policy = _json(args.policy, args.policy_sha256)
         if args.mode == "prepare":

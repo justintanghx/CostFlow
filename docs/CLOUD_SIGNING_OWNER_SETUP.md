@@ -1,0 +1,78 @@
+# Owner proposal: CostFlow signing custody at zero added spend
+
+This is a reviewable proposal. No repository, permission, credential, key or trust
+change has been made. The team handles code, source hashes, public manifests and
+commands. The owner handles GitHub account settings and private values outside
+chat. Existing synthetic ownership qualification does not qualify the real key.
+
+## 1. Repository and disabled workflow setup — no private-key handoff
+
+After explicit approval, the owner uses GitHub's website to:
+
+1. Open Settings → Applications → Installed GitHub Apps → Codex → Configure.
+   Change **All repositories** to **Only select repositories**, retaining the
+   intended existing source repositories. Review authorized apps and other
+   writer/token access too. Keep the signing repository excluded. GitHub warns
+   that an app automatically gains access to repositories it creates, so the
+   owner creates this repository through the website, outside Codex.
+   [GitHub App access](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps).
+2. Create **private `justintanghx/CostFlow-Signing`**, owner only, no collaborators,
+   and verify its exclusion again. The team supplies the frozen, disabled
+   workflow and public approval files for owner upload/default-branch registration.
+   Public source preparation stays in `CostFlow`; `CostFlow-Signing` holds custody.
+3. Enter only the following **source-read** credential at this stage:
+
+   | Credential | Destination | Exact scope |
+   |---|---|---|
+   | `COSTFLOW_BUILD_READ_TOKEN` | Signing repository Actions secret | Expiring fine-grained token: **CostFlow only**, **Contents: read**, **Actions: read**; Metadata is implicit. No write/admin/workflow scope. |
+   | Automatic `GITHUB_TOKEN` | Signing workflow job | **Contents: read**, **Actions: read**, signing repository only. |
+
+   The source token is needed because the default workflow token is limited to
+   its own repository. It is used only for pinned source checkout and source
+   run/artifact reads, with checkout credentials not persisted. No production,
+   deployment or cloud credentials belong here.
+   [Workflow token scope](https://docs.github.com/en/actions/concepts/security/github_token).
+
+Leave execution disabled and leaf-key secrets absent. GitHub Free private
+repositories do not provide environment reviewer gates; isolation, owner-only
+manual dispatch, exact hashes and trusted workflow code are the proposed controls.
+The owner, GitHub and authorized workflow code remain in the custody boundary;
+this is not an HSM or a guarantee against private-key export.
+[Environment availability](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+
+## 2. Separate private handoff and bounded native qualification
+
+The owner first selects the **exact disposable Windows trust target**, including
+whether machine Root/TrustedPublisher installation is permitted. The existing
+leaf is issued by **CostFlow Internal CA**. A fresh runner needs approved public
+root trust; root installation alone may not satisfy online revocation. The signer
+must retain the strict native chain/revocation checks. Existing PFX encryption,
+internal leaf identity, password and usable private key are still unverified.
+
+The team then supplies one final approval packet binding source/version, unsigned
+artifact/run, tool hashes, trust scope, cleanup, output retention and a confirmed
+**$0** run cap. Only after approval does the owner:
+
+1. Use Windows certificate export UI to make a **fresh encrypted, leaf-only PFX**
+   for thumbprint `91BBE2E6D18AB05DBF80BC02DDE18C358D58E896`, to new path
+   `C:\CostFlowSigningCerts\code-signing-cloud-handoff-91BBE2E6.pfx`. Preserve
+   `code-signing.pfx` and the existing store key. No CA private key or certificate
+   regeneration is required. Stop if the selected leaf cannot be exported safely.
+2. Use the separately reviewed owner-local submission step to enter
+   `COSTFLOW_SIGNING_LEAF_PFX_B64` and `COSTFLOW_SIGNING_LEAF_PFX_PASSWORD` directly
+   into the isolated repository's Actions secrets. PFX Base64 is a secret too.
+   Never send either value, the PFX, or screenshots containing them to chat/Git.
+3. Approve the exact one-attempt native job only after the parent cost/scope check.
+   The team must qualify the real import/sign/timestamp/cleanup path, then signed
+   wrapper packaging and actual installation, upgrade and rollback. Repo-secret
+   removal after the approved batch is also an owner security action.
+
+The public root DER hash is
+`5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9`;
+leaf DER hash is
+`7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e`.
+Trust changes outside the approved disposable target, production deployment and
+release remain separate actions. No paid certificate or trust service is proposed,
+and internal-CA signatures do not establish public SmartScreen reputation.
+[Microsoft SmartScreen](https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/).
+[Technical evidence and preparation commands](CLOUD_SIGNING_HANDOFF.md).

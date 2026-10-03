@@ -148,37 +148,11 @@ def build_prepared_package(handoff: Path, handoff_sha256: str, dist_dir: str, ou
         from scripts import release_signing_preflight as signing
     except ModuleNotFoundError:
         import release_signing_preflight as signing
-    context = signing._json(handoff, handoff_sha256)
-    signing._require(set(context) == {"schema", "policy", "unsigned", "readback", "result",
-                                     "source_archive", "approval_sha256"}
-                     and context["schema"] == "costflow.prepared_package_handoff.v1",
-                     "Prepared packaging handoff differs")
-    loaded = {}
-    for name in ("policy", "unsigned", "readback", "result", "source_archive"):
-        item = context[name]
-        signing._require(isinstance(item, dict) and set(item) == {"path", "sha256"}
-                         and isinstance(item["path"], str) and Path(item["path"]).is_absolute(),
-                         "Explicit public packaging input required")
-        if name != "source_archive":
-            loaded[name] = signing._json(Path(item["path"]), item["sha256"])
-    policy, unsigned, readback, result = [loaded[name] for name in
-                                        ("policy", "unsigned", "readback", "result")]
-    archive = Path(context["source_archive"]["path"])
-    signing._ordinary(archive)
-    signing._require(0 < archive.stat().st_size <= signing.MAX_BYTES, "Source archive size differs")
-    signing._require(signing._hex(context["source_archive"]["sha256"])
-                     and signing._same(unsigned["source_archive"], {
-                         "bytes": archive.stat().st_size,
-                         "sha256": context["source_archive"]["sha256"]})
-                     and signing._sha256(archive) == context["source_archive"]["sha256"],
-                     "Prepared packaging source archive differs")
-    signing.verify_source_archive(policy, archive)
     root = Path(dist_dir)
+    context, loaded = signing.verify_prepared_handoff(handoff, handoff_sha256, root)
+    policy, readback = loaded["policy"], loaded["readback"]
     def check_signed():
-        signing.verify_publication(policy, readback, root, unsigned,
-                                   context["unsigned"]["sha256"], result,
-                                   context["approval_sha256"], context["readback"]["sha256"])
-    check_signed()
+        signing.verify_prepared_handoff(handoff, handoff_sha256, root)
     signing._require(all(row["path"] == "CostFlow.exe" or row["path"].startswith("_internal/")
                          for row in readback["files"]), "Code package would omit approved signed files")
     version = policy["source"]["release_version"]

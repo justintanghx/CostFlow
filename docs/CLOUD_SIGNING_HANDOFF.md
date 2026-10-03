@@ -8,8 +8,11 @@ and pre-native-qualification status below. Do not run those older owner snippets
 The task started at `7f5708ba9e7c5372083f36593ae9f047f0272492` and incorporated
 the integration owner's `d0ccad1afcb6fc6b5b0ef6c72a499d7f2fc4fe32`, tree
 `4ad3622179e61d775ba9bac4aa0cf6491643fe0e`, only into its own branch.
-Saved `e7a82530`, Python 3.13.7, input/lock bytes, main and Windows guard files
-are preserved. No repository skills were present; the repository contract and
+The continuation additionally merged only into this branch the reviewed
+`1acafab66b2bd0fc1d438899222ed3b780574a9f`, tree
+`ece8aa0e6bc0378a1779de3eb3bed82870efd13a`, preserving its encrypted-copy and
+resolved-output-alias fixes. Saved `e7a82530`, Python 3.13.7, input/lock bytes,
+main and Windows guard files are preserved. No repository skills were present; the repository contract and
 cloud/release instructions were inspected. The integration owner alone merges.
 
 The inherited native ownership source is
@@ -27,6 +30,9 @@ The checker has additional intake/package paths, so future implementation/source
 hashes must be measured again; never reuse the old four-file approval unchanged.
 
 ### The owner's minimal decisions and actions
+
+For the shorter owner proposal, use [CLOUD_SIGNING_OWNER_SETUP.md](CLOUD_SIGNING_OWNER_SETUP.md).
+It separates ordinary repository/disabled-workflow setup from private-key handoff.
 
 The team prepares all hashes, files and commands. The owner is not asked to
 design a workflow or send a password/key in chat. Read-only checks and ordinary
@@ -170,26 +176,88 @@ uses `--additions <PUBLIC_JSON> --additions-sha256 <OWNER_SHA256>`, with `files`
 holding the existing `{path, bytes, sha256}` descriptors. The team prepares these
 fields; the owner reviews a readable packet instead of writing JSON.
 
-**Remaining release boundaries:** code-update packaging and complete member
-readback are implemented offline. Existing `release.ps1 Build` still rebuilds and
-signs/packages together, and `DryRun` still signs. Do not use it with cloud keys
-to bypass prepared signing. Velopack Setup/Full Setup/delta assembly and wrapper
-signing must be adapted and rehearsed through the existing controllers, with
-trusted tool hashes, a real approved baseline, installer payload/source bindings,
-timestamp/native receipts, rollback and installed-image evidence. The new ZIP
-path is not a complete Setup release. Final BUSINESS/quality/signed-GUI/install/
-upgrade/rollback/release-tail gates remain mandatory. Version 2.4.6 is only a
-preparation candidate; changed source cannot overwrite or masquerade as its
-published assets. A new greater version and frozen final integration are still
-owner decisions. This task performs only local tests and normal preparation
-push; added cloud spend is zero and no free-cloud execution has been assumed.
+**Full assembly continuation:** the existing feed controller now accepts explicit
+local preparation versions, requires target > baseline and keeps historical
+promotion defaults at 2.4.5 → 2.4.6. Feed preparation preserves the exact prior
+rows, including hash letter case and unknown fields. The existing signed-build
+validator accepts explicit versions only for its local validator call; promotion,
+confirmation strings, historical canary and floor/finalize controllers stay frozen.
+No candidate/source version was changed: the actual source still says 2.4.6 and
+therefore cannot pass the new greater-than-2.4.6 assembly check unchanged.
 
-Final offline verification in the selected Linux environment passed **725 tests**,
+The existing `release_signing_preflight.py` now provides `assembly` and
+`assembly-plan`. Both reuse the prepared public handoff/positive-cleanup verifier
+and the existing seven-asset signed-build manifest. They check strict ordinary
+file/hash/size bindings, exact archive/commit/tree and asserted signer/Gate,
+content-addressed full/delta names, versioned Setup/portable/FullSetup names,
+unchanged feed history, full `ContentDigest`, every application member in both
+full nupkg and portable, explicit generated NuGet metadata, Nuspec identity/version
+and baked version. Executable or extra application additions are refused.
+They read a **separate actual reconstructed ZIP** against the target's shared
+all-member content digest, binding baseline, delta, selected Update.exe and output
+hashes. Recompression and member ordering may change ZIP SHA-256 without changing
+content. A copied target ZIP also matches: this proves readback consistency,
+**not patch execution**. Input/source/wrapper hashes are rechecked before success.
+The separate reconstruction hash is checked again after the final input rereads.
+No tools or candidate executables run, no network/store calls occur, and no files
+are written by these modes. The code-update packager reuses the same handoff
+checker and retains the integration owner's resolved-path alias rejection.
+
+Team-only readback command, after a separately approved assembler/native patch:
+
+```text
+python scripts/release_signing_preflight.py assembly --artifact-root <SIGNED_APPLICATION_TREE> --context <PREPARED_PUBLIC_HANDOFF_JSON> --context-sha256 <HANDOFF_SHA256> --manifest <EXISTING_SEVEN_ASSET_SIGNED_BUILD_JSON> --manifest-sha256 <BUILD_SHA256> --additions <GENERATED_NUGET_METADATA_JSON> --additions-sha256 <METADATA_SHA256> --package <SEPARATE_RECONSTRUCTED_FULL_NUPKG> --updater <SELECTED_Update.exe> --updater-sha256 <UPDATER_SHA256>
+```
+
+Generated metadata JSON has `files: [{path, bytes, sha256}, ...]`, measured from
+reviewed public packager inputs. Only top-level Nuspec, `[Content_Types].xml`,
+`_rels/.rels` and NuGet `.psmdcp` metadata outside `lib/app/` are allowed as additions.
+Do not inventory arbitrary newly discovered payload files as metadata to pass.
+Use `assembly-plan` with the same arguments for the disabled native fixture plan.
+It additionally requires the baseline full's real immutable 2.4.6 hash/size from
+`cloud_release_assets.py`. It selects actual retained Setup asset **598034903**
+(size 184105920, SHA-256
+`dce2316f36870ea002a5e7bd7c7b375ca763c6c2d08f88c91df766a58f58a001`)
+and full asset **598034912** (size 179636019, SHA-256
+`1666f93cd34c6aa7de09b2015dfc7625070e8f20791faa0d96bbfe4c65f9b814`),
+release **399073136**, source `095e488d85ac9c5540d8383992054922af42d2c0`.
+It cannot substitute for the unavailable original 2.4.5 Setup. The plan has seven
+required native cases: exact signer/trust/timestamps, fresh Setup, fresh FullSetup,
+shipping-GUI delta upgrade, verified full fallback, tampered rejection/no drift,
+and rollback of original code **and synthetic user state**. Restoring only a feed
+is insufficient. No staging, installer/trust execution or production state access
+is authorized by the plan. Production database downgrade compatibility stays open.
+
+**Remaining release boundaries:** this implements deterministic **assembly
+validation and fixture preparation**, not a running full-installer builder or
+native qualification. Existing `release.ps1 Build` still rebuilds and signs/packages
+together, and `DryRun` still signs. It cannot bypass prepared custody. Before a
+native full-assembly run, the team must freeze exact vpk/ISCC/SignTool bytes/help
+and archive-bound installer recipes, arrange wrapper signing through the reviewed
+custody path, and prove FullSetup actually embeds the selected signed Setup/public
+CA. Do not re-sign the application after its readback or allow generated executable
+members outside its approved inventory. Velopack's current CLI documents candidate
+checks and signing/exclusion options; it is not proof of the pinned historical
+0.0.1298 behavior. Review that exact tool on the approved runner before use.
+[Official vpk Windows CLI](https://docs.velopack.io/reference/cli/content/vpk-windows).
+The retained native patch contract is `Update.exe patch --old <BASELINE_FULL>
+--delta <TARGET_DELTA> --output <NEW_EXTERNAL_FULL>`; never replace it with a
+home-grown patch codec. Both native execution and wrapper signatures, opaque
+installer payload, tool provenance and installed upgrade/rollback qualification
+remain explicitly false in the readback. BUSINESS/quality/signed-GUI/install/
+upgrade/rollback/release-tail gates remain mandatory. A new greater version and
+frozen final integration remain owner decisions. Added cloud spend is zero; no
+free-cloud execution has been assumed.
+
+Final assembly-continuation verification in the selected Linux environment passed **938 tests**,
 with **32 explicit Windows/PowerShell skips**, no failures or deselections.
-The broader run includes retained intake/signing/cleanup predicates, current-source
-unsigned and packaging contracts, all-member ZIP counterexamples and release
-feed/tail/finalize/canary contracts. JUnit is
-`/tmp/costflow-signing-c-final.xml`. Ruff for touched Python/tests, Python syntax,
+The run includes retained intake/signing/cleanup predicates, current-source
+unsigned and packaging contracts, all-member ZIP and reconstructed-delta
+counterexamples, exact NuGet identity, disabled native fixture planning, release
+feed/tail/finalize/canary contracts and merged encrypted-copy/recovery coverage. JUnit is
+`/tmp/costflow-signing-c-assembly-final.xml`. The earlier initial handoff had
+725 passes/32 skips; the continuation includes explicit version/NuGet/delta
+readback and the integration owner's recovery regressions. Ruff for touched Python/tests, Python syntax,
 generated-doc consistency, all seven input/lock hashes and Git whitespace checks
 passed. No `costflow/` code changed, so generated symbols need no regeneration.
 PowerShell is unavailable in this selected environment; new workflow changes
