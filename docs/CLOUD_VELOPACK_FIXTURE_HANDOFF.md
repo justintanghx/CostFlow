@@ -1,12 +1,51 @@
 # One key-free native Velopack fixture — prepared, disabled
 
-Two separately approved first-ref attempts are archived below. The second reached
-one successful native pack, then failed payload readback. This checked-in
-preparation workflow remains disabled. The parent separately approved one v3
-first-ref run after the comprehensive diagnostics audit below; no automatic retry
-or other activation is authorized.
+Three separately approved first-ref attempts are archived below. **The third
+passed** both unsigned packs, every full/portable/embedded-Setup readback and the
+official native delta patch with final rereads. This checked-in preparation
+workflow remains disabled. The one v3 allocation is consumed; no retry or
+additional activation is authorized.
 This is synthetic packaging-mechanics preparation, with no CostFlow product build, signing key,
 certificate generation/import, trust change, installer execution, users or data.
+
+## Accepted v3 native mechanics outcome
+
+[Run 37128292232](https://github.com/justintanghx/CostFlow/actions/runs/37128292232),
+attempt **1**, completed successfully in **73 seconds**, with exactly one standard
+Windows job and one artifact. Activation commit
+`85e2d93e5c3de3a820b749ff91f7f2fa5782de37`, tree
+`fdbe68a7a5a50745d2076e8f4a1f6bda52ddafdb`, used frozen implementation
+`76a89550be4761b9cb5c75f0d3582420544f3b30`, tree
+`52ef89d4d15444a0c0997b7f9a182b9fa12740a8`.
+
+Two tiny compilations and two unsigned `vpk pack` calls exited zero. Both fixture
+versions passed strict NuSpec/RID/content-type/relationship checks, all **10 full
+members**, all **8 portable members**, and exact embedded Setup nupkg bytes.
+One official native `Update.exe patch` exited zero. Its separate reconstructed
+ZIP SHA-256 `917739aedf85965016bbdd85bc7cb1ce7c285c7b2e6d6b4ff13634958d4fea21`
+differs from target `bec2fee894276d25ce01d6fe12d2de375687c73f1ea843ab984f3461b28270e5`;
+both have the same every-member content digest
+`54925d1273995169e90f612a1d8eb2ae71c103525bc8069e38371256c1890c12`,
+**10 files / 6360478 unpacked bytes**. Final input/wrapper/source/tool/archive/
+delta/feed/reconstructed rereads passed. This is actual patch evidence; neither
+the target nor its source was copied as a stand-in. Native mechanics are qualified
+only for this frozen synthetic implementation, tool package and observed host.
+
+The sole public receipt is **10113 bytes**, SHA-256
+`6d6d1001d819e77286638db9f2173b23cae7f8538176faa7a2e2a6e6a437f211`.
+Private one-day artifact **11276370145** is **2881 bytes**, ZIP SHA-256
+`7bce9ce4347fd7ba72764c7821a17db60fa963904d5091d2dfda0f9821db6f83`;
+its API digest matched the acquired ZIP. Public outcome summary SHA-256 is
+`dcc67044fe2d710ca685617736740ce9960cf31367e4a71e7aa115a0e03b0e91`.
+All signing/key/trust, installer/fixture launch, product and release flags remain
+false. Real signatures, public trust/SmartScreen, Inno FullSetup extraction,
+installation, GUI upgrade/fallback and user-state rollback are not qualified.
+Do not merge any activation branch or delete/recreate its consumed ref.
+After recording this outcome, the separate disabled signing approval was extended
+to v3 for the owner's credential-custody attestation. Its final scoped offline gate
+passed **1073 tests / 32 native skips**, with Ruff, compile, generated-document and
+whitespace checks. This does not rerun or expand the native qualification above;
+future signing packets must measure fresh implementation/source hashes.
 
 ## Actual attempt and offline startup repair
 
@@ -147,7 +186,7 @@ qualify actual native mechanics; inspect the new terminal receipt first.
 
 | Boundary | Fixed scope |
 |---|---|
-| Activation | One parent-approved allocation after final diagnostics review/freeze: first non-force creation push to `cloud/velopack-fixture-activation-v3`; owner `justintanghx`; one run, attempt 1; no ref recreation/default-branch change |
+| Activation | Consumed one parent-approved first non-force creation push to `cloud/velopack-fixture-activation-v3`; owner `justintanghx`; run 37128292232, attempt 1; no retry/ref recreation/default-branch change |
 | Job | One standard `windows-2025`, **10-minute** timeout; workflow job remains literal `false` |
 | Spend | **$0 added**; parent authenticated current included quota/storage at 13:38 UTC; freeze that public cost evidence before activation; a JSON attestation alone cannot authenticate billing |
 | Native actions | Two unsigned `vpk pack` calls, two tiny fixture compilations, one official `Update.exe patch`; no install/apply/uninstall or fixture launch |
@@ -178,9 +217,9 @@ The [disabled workflow](../.github/workflows/cloud-velopack-fixture.yml) uses
 the retained new-branch activation pattern, pinned checkout/Python/upload actions,
 read-only repository permission and no secret references. Public approval
 [template](../scripts/cloud_velopack_fixture_approval.json) remains disabled with
-empty source/file pins and unapproved spend evidence. The parent fills and reviews
-these after the final source commit exists; this document grants no activation.
-The parent must also verify the activation ref has never been used. Event guards
+empty source/file pins and unapproved spend evidence. The parent filled and reviewed
+these only in the immutable v3 activation candidate; this document grants no activation.
+The v3 ref is consumed and must not be reused. Event guards
 cannot independently prevent an account owner from deleting/recreating a ref.
 
 ## What an actual passing run would establish

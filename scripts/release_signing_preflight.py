@@ -397,7 +397,7 @@ def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
     _require(set(approval) == {"schema", "enabled", "repository", "implementation", "source",
                               "policy_sha256", "unsigned_manifest_sha256", "build", "custody",
                               "signing", "qualification", "promotion_allowed"}
-             and approval["schema"] == "costflow.prepared_signing_approval.v2"
+             and approval["schema"] == "costflow.prepared_signing_approval.v3"
              and approval["enabled"] is True and approval["repository"] == SIGNING_REPOSITORY
              and approval["source"] == policy["source"] and approval["promotion_allowed"] is False,
              "Exact enabled owner execution approval required")
@@ -417,14 +417,26 @@ def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
     build = approval["build"]
     verify_build_provenance(manifest, build, run, artifact)
     custody = approval["custody"]
+    review = custody["access_review"]
+    expected_review = {
+        "owner_only": True, "codex_app_excluded": True,
+        "other_writer_app_token_access_reviewed": True,
+        "source_read_token_repository": REPOSITORY,
+        "source_read_token_permissions": {"contents": "read", "actions": "read"},
+    }
+    _require(isinstance(review, dict) and set(review) == set(expected_review) | {"credential_custody"}
+             and _same({key: review[key] for key in expected_review}, expected_review),
+             "Reviewed repository/client access required", "CUSTODY_ACCESS_REVIEW_REJECTED")
+    clients = review["credential_custody"]
+    _require(isinstance(clients, dict) and set(clients) == {"mode", "other_writers_absent", "owner_attestation_sha256"}
+             and _hex(clients["owner_attestation_sha256"]),
+             "Separate owner credential-custody attestation required", "CUSTODY_CLIENT_ATTESTATION_REQUIRED")
+    _require((clients["mode"] == "owner-trusted-clients" and clients["other_writers_absent"] is False)
+             or (clients["mode"] == "exclusive-owner-credentials" and clients["other_writers_absent"] is True),
+             "Reviewed grants do not establish absent writers", "CUSTODY_WRITER_ABSENCE_CONTRADICTED")
     _require(set(custody) == {"approved", "destination", "pfx_sha256", "pfx_bytes", "access_review"}
              and custody["approved"] is True
              and custody["destination"] == f"{SIGNING_REPOSITORY} repository Actions secrets"
-             and _same(custody["access_review"], {
-                 "owner_only": True, "codex_app_excluded": True,
-                 "other_writer_app_token_access_reviewed": True,
-                 "source_read_token_repository": REPOSITORY,
-                 "source_read_token_permissions": {"contents": "read", "actions": "read"}})
              and _hex(custody["pfx_sha256"]) and type(custody["pfx_bytes"]) is int
              and 0 < custody["pfx_bytes"] <= 36864, "Separate bounded custody approval required")
     signing = approval["signing"]

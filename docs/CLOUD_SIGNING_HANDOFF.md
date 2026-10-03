@@ -6,9 +6,12 @@
 This section supersedes the older primary-repository secret submission proposal
 and pre-native-qualification status below. Do not run those older owner snippets.
 The latest [synthetic Velopack fixture preparation](CLOUD_VELOPACK_FIXTURE_HANDOFF.md)
-is disabled. Separately approved run 37125855260 passed startup and one unsigned
-pack, then failed payload readback; the x64 metadata correction is offline only.
-Native mechanics remain unqualified. It carries no real-key, trust or product-release authority.
+is disabled. Separately approved [run 37128292232](https://github.com/justintanghx/CostFlow/actions/runs/37128292232)
+passed two unsigned packs, all-member full/portable/embedded-Setup readback and
+the official native delta patch, with final hash rereads. **Synthetic mechanics**
+are qualified only at source `76a89550be4761b9cb5c75f0d3582420544f3b30`, tree
+`52ef89d4d15444a0c0997b7f9a182b9fa12740a8`; this adds no real-key, trust or
+product-release authority. No retry or additional native run is authorized.
 The task started at `7f5708ba9e7c5372083f36593ae9f047f0272492` and incorporated
 the integration owner's `d0ccad1afcb6fc6b5b0ef6c72a499d7f2fc4fe32`, tree
 `4ad3622179e61d775ba9bac4aa0cf6491643fe0e`, only into its own branch.
@@ -51,14 +54,21 @@ packets in this signing workstream; promotion remains a later release decision.
    Signing; the earlier Codex All-repositories report is superseded. The parent's
    13:38 UTC owner-browser audit found Supabase installation **135227551** with
    **All repositories**, read code/metadata and read/write Actions/checks/PRs/
-   workflows. Signing therefore remains reachable by another workflow writer.
+   workflows. At that time, Signing remained reachable by another workflow writer.
    Explicit owner approval at 13:54:15 UTC was followed by parent owner-browser
    verification at **13:56 UTC**: Supabase now persists **Only select repositories**,
    exactly **CostFlow**, excluding Signing. Both visible installed apps therefore
    exclude Signing. This workstream made no app-setting change or destination
-   access. PAT/OAuth/token grants, deploy keys and collaborator access remain
-   unverified; `other_writer_app_token_access_reviewed` stays **false** until the
-   minimum review is complete. The derived local tree is not authoritative.
+   access. The parent's 14:01 UTC audit additionally found zero Signing
+   collaborators/deploy keys/repository-installed Apps; zero fine-grained PATs;
+   one expired, never-used classic repo PAT; and four ordinary OAuth clients
+   (GitHub CLI, Git Credential Manager, GitHub iOS, VS Code) with full private-repo/
+   workflow write grants. Their grants were inventoried; actual credential/device
+   custody remains unverified. No token values were read or normal clients revoked.
+   Approval v3 distinguishes reviewed access from absent writers and requires an
+   owner-selected public attestation for either explicitly retained trusted clients
+   or evidenced exclusive owner credentials. No attestation/authority is filled
+   here; normal clients need no blanket revocation. The derived local tree is not authoritative.
    The team did not access the excluded destination through Codex or its App.
    Account owners, GitHub and trusted workflow code retain access; this is not
    an HSM or proof of private-key non-exportability.
@@ -139,9 +149,10 @@ suppression. [Microsoft SmartScreen reputation behavior](https://learn.microsoft
   artifacts are rejected. The retained approval verifier uses the same provenance
   predicate. JSON/API readback consistency does not authenticate a fabricated
   receipt; independently acquired owner-selected hashes remain mandatory.
-- Approval schema v2 and the literally disabled prepared workflow now require
+- Approval schema v3 and the literally disabled prepared workflow now require
   **CostFlow-Signing** custody and explicit owner/app/token access attestations.
-  Primary CostFlow custody and old v1 records are rejected. Attestations are
+  It separates review from writer absence and requires explicit owner credential-
+  custody attestation; primary CostFlow custody and old v1/v2 records are rejected. Attestations are
   consistency checks, not a programmatic audit of GitHub access. The source-read
   token is used only for pinned implementation checkout and source API/artifact
   reads; the two real-key secret references remain confined to one signing step.
@@ -255,11 +266,12 @@ tool behavior. Repository CLI notes actually record 1.2.0; the earlier 0.0.1298
 fields were synthetic receipt fixtures. The separate
 [key-free native fixture packet](CLOUD_VELOPACK_FIXTURE_HANDOFF.md) now locks the
 official 1.2.0 archive/source and prepares two unsigned packs/one patch, still
-literal-disabled on a fresh v3 ref until another parent cost/scope review. The
-separately approved v2 attempt reached one successful pack, then failed payload
-readback; an explicit win-x64 metadata correction and specific safe readback codes
-passed 1022 scoped offline tests, with 32 native skips. No additional CI run is
-authorized or performed. Review actual receipts before claiming native mechanics.
+literal-disabled. The separately approved v3 run passed at frozen source
+`76a89550be4761b9cb5c75f0d3582420544f3b30`: explicit win-x64 metadata, two packs,
+every full/portable/Setup member and one actual delta patch with final rereads.
+Its pre-run diagnostics gate passed 1065 scoped offline tests, with 32 native skips.
+The consumed v3 ref is immutable evidence; no retry/additional CI run is authorized.
+Review exact source/receipt pins before transferring this limited qualification.
 Its shared Setup bundle reader is implemented;
 Inno FullSetup extraction and product signing/installation remain open.
 [Official vpk Windows CLI](https://docs.velopack.io/reference/cli/content/vpk-windows).

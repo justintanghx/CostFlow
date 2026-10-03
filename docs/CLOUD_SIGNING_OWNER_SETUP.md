@@ -8,16 +8,24 @@ manifest. Codex App was rechecked with only CostFlow selected; Signing is exclud
 Actions had zero runs; no secrets, tokens or collaborators were added. The parent
 owner-browser audit at **13:38 UTC** found **Supabase installation 135227551**
 with **All repositories**, read code/metadata and read/write Actions/checks/PRs/
-workflows. Signing therefore remains reachable by another workflow writer despite
-Codex exclusion. `other_writer_app_token_access_reviewed` remains **false**.
+workflows. At that time, Signing remained reachable by another workflow writer despite
+Codex exclusion; `other_writer_app_token_access_reviewed` was **false**.
 After explicit owner approval at **13:54:15 UTC**, the parent verified the
 persisted Supabase setting at **13:56 UTC**: **Only select repositories**, exactly
 **CostFlow**, excluding Signing. Both visible installed apps, Codex and Supabase,
 now exclude Signing. The parent performed that setting change through the owner
-browser; this workstream did not access Signing or change app settings. PATs,
-OAuth grants, deploy keys, collaborator access and other token access are not
-thereby verified; the broad custody attestation remains **false** until that
-minimum access review is complete. The locally derived tree
+browser; this workstream did not access Signing or change app settings.
+
+The parent's **14:01 UTC** owner-browser audit then found Signing with **zero
+collaborators, zero deploy keys and no repository-installed GitHub Apps**.
+The account had **zero fine-grained PATs** and one classic repo-scoped PAT,
+expired August 24 and marked Never used. OAuth grants for **GitHub CLI, Git
+Credential Manager, GitHub iOS and VS Code** include full private-repository
+control and workflow updates; VS Code was marked Never used. Supabase OAuth had
+email-read scope only. No token values or secrets were read and no normal clients
+were revoked. These public access facts were reviewed; credential/device custody
+for the four writer clients remains unverified. Review does not establish absent
+writers or exclusive owner credentials. The locally derived tree
 `a5aa14fac6c33df49e72800cef618ad8a3eddd7b` is not an authoritative GitHub tree.
 The team has not accessed the excluded destination through Codex or its App.
 
@@ -34,14 +42,29 @@ hashes, public manifests and commands. The owner handles account settings and
 private values outside chat. Existing synthetic ownership qualification does not
 qualify the real key. The remaining steps below are proposals, not current authority.
 
-## 1. Remaining access review and source-read credential — separate approval
+## 1. Credential-custody attestation and source-read credential — separate approval
 
 Repository creation, Codex selection and disabled-file upload are complete.
-Preserve those facts without repeating setup. Before any future custody approval,
-the known visible Supabase writer-access gap is closed. Before private custody,
-the owner still needs to verify PAT/OAuth/token grants, deploy keys and collaborator
-access. Do not infer that those are reviewed from the two visible app exclusions.
-The minimum proposed next credential is:
+Preserve those facts without repeating setup. The visible app gap and public
+grant inventory review are complete. Before any real-key handoff, the owner still
+needs to approve the **credential-custody boundary**. The team prepares a public
+attestation packet naming the reviewed grants/devices and exact scope, containing
+no credential values. The owner can explicitly retain their trusted normal clients
+(including GitHub iOS) if they attest their credential/device custody; removing an
+unused client such as VS Code is an optional, separately approved alternative.
+Do not demand blanket client revocation or claim the existing clients are trusted
+without that owner attestation.
+
+The current disabled approval uses **v3** and separates
+`other_writer_app_token_access_reviewed` from `credential_custody.mode`,
+`other_writers_absent` and an owner-selected public `owner_attestation_sha256`.
+`owner-trusted-clients` records writer absence **false**; an
+`exclusive-owner-credentials` claim requires absence **true** and its own evidence.
+Both routes need owner attestation. No mode or attestation has been selected now,
+all authority flags remain false, and older v2 approvals cannot bypass this check.
+The installed inert bootstrap stays frozen at its existing bytes/source; a future
+complete signing workflow and new approval require a new owner-reviewed upload.
+The minimum proposed next source-read credential is:
 
 - One **expiring fine-grained token**, restricted to **justintanghx/CostFlow only**,
   **Contents: read** and **Actions: read**; Metadata is implicit. No write,
