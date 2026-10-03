@@ -334,7 +334,7 @@ def validate_descendant_scan(value):
     base = {"view", "complete", "nodes", "depth", "sha256", "warning"}
     if (not isinstance(value, dict) or not base <= set(value) <= base | {"input_policy"}
             or ("input_policy" in value and value["input_policy"] != "no-global-input")
-            or value["view"] != "raw" or value["complete"] is not True or value["warning"] is not False
+            or value["view"] != "raw" or value["complete"] is not True or type(value["warning"]) is not bool
             or type(value["nodes"]) is not int or not 0 <= value["nodes"] <= 128
             or type(value["depth"]) is not int or not 0 <= value["depth"] <= 8
             or not isinstance(value["sha256"], str) or re.fullmatch(r"[0-9a-f]{64}", value["sha256"]) is None):
@@ -345,6 +345,8 @@ def clear_descendants(uia, *, operation_scope=None):
     try:
         validate_descendant_scan(uia.get("descendant_scan"))
     except PassivePredicateFailure:
+        return False
+    if uia["descendant_scan"]["warning"] is not False:
         return False
     if operation_scope in NO_GLOBAL_INPUT_SCOPES:
         body = uia.get("body", {})
@@ -416,13 +418,19 @@ def baseline_body_role(name, path, context):
     return None
 
 
-def structural_name_unknown(row, owner_pid, baseline_role):
-    """Only nonmodal bound Tab/Pane containers may lack text during a scoped scan."""
+def scoped_name_unknown(row, owner_pid, baseline_role):
+    """Missing Name is coverage only for classified nonWindow baseline controls.
+
+    This is operation applicability, never a claim that the provider conforms or
+    that unseen text is empty/benign. Positive text and action assertions remain
+    separate. No UI action is performed by this structural scanner.
+    """
+    from scripts.cloud_windows_uia_contracts import SCOPED_NAME_COVERAGE_TYPES
     if baseline_role not in {"performance", "desktop", "taskbar", "terminal"}:
         return False
     facts = descendant_rejection_facts(row["properties"] | {"property_errors": row["property_errors"]},
                                        owner_pid, operation_scope="read-only")
-    return (row["properties"].get("control_type_id") in {50018, 50033}
+    return (row["properties"].get("control_type_id") in SCOPED_NAME_COVERAGE_TYPES
             and canonical_unsupported_name(row["name"]) and row["geometry"].get("state") == "measured"
             and all(facts[k] for k in ("owner_valid", "owner_matches", "control_known", "nonmodal"))
             and not any(facts[k] for k in ("dialog_true", "modal_true", "window_control"))
@@ -500,17 +508,18 @@ def validate_private_body(uia, owner_pid, error):
             facts = descendant_rejection_facts(row["properties"] | {"property_errors": row["property_errors"]}, owner_pid,
                                                operation_scope="read-only")
             require(box["state"] == "measured"
-                    and (row["name"]["state"] == "measured" or structural_name_unknown(row, owner_pid, body.get("baseline_role")))
+                    and (row["name"]["state"] == "measured" or scoped_name_unknown(row, owner_pid, body.get("baseline_role")))
                     and all(facts[key] for key in ("owner_valid", "owner_matches", "control_known", "nonmodal"))
                     and not any(facts[key] for key in ("dialog_true", "modal_true", "window_control")))
     require(total <= 4096 + 512 and body["warning_text"] == warned)
     text_complete = all(row["name"]["state"] == "measured" for row in body["rows"])
     require(body.get("text_complete", True) == text_complete)
     if body["complete"]:
-        require(total <= 4096 and not warned and "error" not in body and "error" not in uia)
+        require(total <= 4096 and "error" not in body and "error" not in uia)
         validate_descendant_scan(uia.get("descendant_scan"))
         rows = [{**row["properties"], "depth": row["depth"]} for row in body["rows"]]
-        require(uia["descendant_scan"].get("input_policy") == "no-global-input"
+        require(uia["descendant_scan"]["warning"] == warned
+                and uia["descendant_scan"].get("input_policy") == "no-global-input"
                 and uia["descendant_scan"]["nodes"] == len(rows)
                 and uia["descendant_scan"]["depth"] == max((row["depth"] for row in rows), default=0)
                 and uia["descendant_scan"]["sha256"] == hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()).hexdigest())
@@ -545,11 +554,16 @@ def benign_performance_body(uia):
         50008: {"", "Visual Effects"}, 50018: {"", "Performance Options"},
         50026: {"", "Visual Effects"}, 50033: {"", "Visual Effects", "Performance Options"},
         50020: {"Select the settings you want to use for the appearance and performance of Windows on this computer."}}
+    from scripts.cloud_windows_uia_contracts import CONTROL_CONTRACTS
     labels = set()
     for row in rows:
         if row["name"].get("state") != "measured":
-            if structural_name_unknown(row, uia.get("pid"), body.get("baseline_role")):
-                continue  # No label evidence is contributed by an unknown structural Name.
+            kind = row["properties"]["control_type_id"]
+            if (kind in allowed and CONTROL_CONTRACTS.get(kind, {}).get("kind") == "container"
+                    and scoped_name_unknown(row, uia.get("pid"), body.get("baseline_role"))):
+                continue  # Container Name contributes no positive content/label proof.
+            # This profile is a text assertion, unlike ordinary baseline traversal.
+            # Unknown action/item/text labels do not qualify its finite positive content.
             return False
         kind, text = row["properties"]["control_type_id"], row["name"]["text"].replace("&", "").strip()
         if text not in allowed.get(kind, set()) or row["geometry"].get("state") != "measured":
@@ -931,7 +945,7 @@ def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline
                         result["body"]["warning_text"] = True
                     if name.get("state") != "measured":
                         result["body"]["text_complete"] = False
-                        if not structural_name_unknown(row, result.get("pid"), baseline_role):
+                        if not scoped_name_unknown(row, result.get("pid"), baseline_role):
                             raise PassivePredicateFailure("passive.body.name")
                     else:
                         text_units += name["utf16_units"]
@@ -939,9 +953,9 @@ def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline
                         raise PassivePredicateFailure("passive.body.limit")
                     if box.get("state") != "measured":
                         raise PassivePredicateFailure("passive.body.geometry")
-                    if name.get("state") == "measured" and warning_text(name["text"]):
-                        result["body"]["warning_text"] = True
-                        raise PassivePredicateFailure("passive.body.warning")
+                    # Finish this same bounded readonly body after measured warning text.
+                    # Complete characterization is needed to distinguish a notification from
+                    # a settings/consent dialog. Admission still rejects either warning flag.
                 result["descendant_scan"] = bounded_descendant_scan(element, result.get("pid"),
                     lambda node: navigation(node, 4), lambda node: navigation(node, 6), read_properties,
                     lambda node: native_call("passive.descendants.release", lambda: method(node, 2, ctypes.c_uint32)(node)),
@@ -952,6 +966,7 @@ def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline
                     details.update(state="complete", nodes=result["descendant_scan"]["nodes"])
                 if collect_body:
                     result["body"]["complete"] = True
+                    result["descendant_scan"]["warning"] = result["body"]["warning_text"]
             except Exception as exc:
                 walker_primary = exc if isinstance(exc, PassivePredicateFailure) else PassivePredicateFailure("passive.root_uia.unclassified", exc=exc)
                 if collect_body:

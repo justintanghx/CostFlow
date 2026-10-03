@@ -516,3 +516,45 @@ def test_unknown_structural_name_contributes_no_positive_performance_label(monke
     uia["body"].update(baseline_role="performance", text_complete=False)
     validate(s)
     assert not p.benign_performance_body(uia)
+
+
+
+@pytest.mark.parametrize("kind", [50000, 50002, 50007, 50013, 50019, 50020])
+def test_unknown_action_item_or_text_name_cannot_supply_positive_performance_assertions(monkeypatch, kind):
+    s = performance(monkeypatch)
+    uia = s["passive"]["windows"]["700"]["uia"]
+    unknown = body_row(kind, "unused")
+    unknown["name"] = unsupported_name()
+    install_body(uia, uia["body"]["rows"] + [unknown])
+    uia["body"].update(baseline_role="performance", text_complete=False)
+    validate(s)
+    assert p.clear_descendants(uia, operation_scope="silent-install")
+    assert not p.benign_performance_body(uia)
+    assert p.background_role(s, copy.deepcopy(s), s["windows"]["700"], operation_scope="silent-install") is None
+
+
+def test_complete_warning_body_and_scan_are_negative_evidence_not_passive_clearance(monkeypatch):
+    s = performance(monkeypatch)
+    uia = s["passive"]["windows"]["700"]["uia"]
+    warning = body_row(50020, "Synthetic temporary paging file notification")
+    install_body(uia, uia["body"]["rows"] + [warning])
+    uia["body"]["warning_text"] = uia["descendant_scan"]["warning"] = True
+    validate(s)
+    assert not p.clear_descendants(uia, operation_scope="silent-install")
+    assert not p.background_role(s, copy.deepcopy(s), s["windows"]["700"], operation_scope="silent-install")
+    uia["descendant_scan"]["warning"] = False
+    with pytest.raises(p.PassivePredicateFailure):
+        validate(s)
+
+
+def test_new_name_policy_cannot_promote_a_retained_partial_body_to_native_acceptance():
+    s = structural_baseline(kind=50008)
+    uia = s["passive"]["windows"]["200"]["uia"]
+    uia["body"]["complete"] = False
+    uia["body"]["error"] = uia["error"] = {
+        "kind": "NativeFailure", "hresult": "0x00000000", "predicate": "passive.body.name"
+    }
+    uia.pop("descendant_scan")
+    validate(s)
+    assert not p.clear_descendants(uia, operation_scope="silent-install")
+    assert p.background_role(s, copy.deepcopy(s), s["windows"]["200"], operation_scope="silent-install") is None

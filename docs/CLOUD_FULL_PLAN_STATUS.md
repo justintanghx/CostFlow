@@ -1321,10 +1321,10 @@ A canonical unsupported Name on a baseline Terminal Tab and taskbar Pane stopped
 the body scan; the exact OpenConsole owner lacked embedded trust (`0x800b0100`)
 and catalog trust was unmeasured. No performance dialog existed in that snapshot.
 
-The next operation rule is local preparation with CI held for review. Canonical
-unsupported Name is serialized as unknown with VT_UNKNOWN, CheckNotSupported true,
+The reviewed operation rule prepared after that failure serialized canonical
+unsupported Name as unknown with VT_UNKNOWN, CheckNotSupported true,
 and read/check/clear S_OK; it supplies no text or warning/benign proof. Only bound
-Tab/Pane descendants of finite exact baseline roles may continue inspection in an
+Tab/Pane descendants of finite exact baseline roles could continue inspection in an
 operation that prohibits global input. Structural completeness is distinct from
 text coverage; descendants, warnings, identity, geometry, security desktops,
 unknown interactive roots, modal/Window controls and limits retain their gates.
@@ -1343,6 +1343,33 @@ signature alone grants no role. Missing catalogs remain a blocking unknown.
 No new native run, publication, dispatch, signing, trust/input/settings change or
 release is authorized. Existing job/step/receipt caps remain 18 minutes,
 12 minutes and one day; full 086 rehearsal is unaffected and is not repeated.
+
+The approved operation-rule attempt [37125468438](https://github.com/justintanghx/CostFlow/actions/runs/37125468438)
+completed with failure on candidate `22e49b44501d0d33e055479c83285fb35e2f0f8f`.
+All 55 public provenance checks completed; Setup, DPAPI/profile access and product
+startup were not reached. Tab/Pane traversal progressed to unsupported List/Group
+Names. A distinct owned System Properties dialog contained an actual temporary
+paging-file resource/configuration notification and an observed OK button. Its
+Microsoft catalog/member verification passed; that proves owner identity, not the
+button's action or benign warning semantics. This notification is distinct from
+UAC/SmartScreen execution consent. The partial body does not establish all controls,
+IDOK or InvokePattern. No acknowledgment, settings change or retry was performed.
+
+The next local repair uses the complete sourced UIA operation matrix in
+`scripts/cloud_windows_uia_contracts.py`, rather than adding one control exception
+per run. Its 39 classified standard nonWindow types retain canonical unsupported
+Name as unknown under the exact trusted baseline/no-global-input structural gates;
+Custom requires independent classification and Window remains excluded. This does
+not declare Names optional or providers conformant. Content/product/action targets
+still need measured text; a Name may be a label or summary instead of contents,
+so getter coverage does not prove all displayed text or warning absence. Positive
+performance-profile action/item/text labels remain required. Actual WindowPattern,
+dialog/modal, owner/geometry, security desktop, unknown roots and limits retain
+independent gates. Warning text now finishes the same bounded read-only body for
+characterization, and both body and scan retain a warning flag that denies admission.
+No additional census or action is introduced. Any future one-shot acknowledgment
+requires fresh complete exact notification/button/owner proof, explicit parent
+scope approval and post-action reobservation; old hosted-runner IDs cannot be used.
 
 ## Existing Shanghai Lighthouse and connection path
 

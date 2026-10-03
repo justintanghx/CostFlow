@@ -190,7 +190,7 @@ class BodyCOM:
         result = p.root_uia(100, **defaults)
         assert self.events[-1] == ("uninitialize",)
         p.validate_private_body(result, 42, scalar_error)
-        assert p.clear_descendants(result, operation_scope="silent-install") == result["body"]["complete"]
+        assert p.clear_descendants(result, operation_scope="silent-install") == (result["body"]["complete"] and not result["body"]["warning_text"])
         return result
 
 
@@ -248,10 +248,9 @@ def test_private_body_failure_retains_hresult_and_closes_variant_nodes(monkeypat
     assert ("release", 1) in native.events and ("release", "walker") in native.events
 
 
-@pytest.mark.parametrize("mode,predicate", [("warning", "passive.body.warning"),
-                                            ("unknown_control", "passive.descendants.warning_or_unknown"),
+@pytest.mark.parametrize("mode,predicate", [("unknown_control", "passive.descendants.warning_or_unknown"),
                                             ("actual_modal", "passive.descendants.warning_or_unknown")])
-def test_actual_warning_unknown_control_or_modal_stop_partial_body(monkeypatch, mode, predicate):
+def test_unknown_control_or_modal_stops_partial_body(monkeypatch, mode, predicate):
     native = BodyCOM(monkeypatch, mode=mode)
     result = native.run()
     assert not result["body"]["complete"] and result["error"]["predicate"] == predicate
@@ -290,7 +289,7 @@ def test_node_depth_and_aggregate_text_bounds_release_every_acquired_child(monke
     assert sorted(released) == list(range(1, nodes + 1))
 
 
-def test_cleanup_exception_preserves_warning_first_cause_and_releases_remaining_objects(monkeypatch):
+def test_cleanup_failure_preserves_warning_evidence_and_releases_remaining_objects(monkeypatch):
     native = BodyCOM(monkeypatch, mode="warning")
     original = p.native_call
     pending = True
@@ -305,8 +304,8 @@ def test_cleanup_exception_preserves_warning_first_cause_and_releases_remaining_
 
     monkeypatch.setattr(p, "native_call", call)
     result = native.run()
-    assert result["error"]["predicate"] == "passive.body.warning"
-    assert result["error"]["cleanup"] == ["passive.descendants.release"]
+    assert result["error"]["predicate"] == "passive.descendants.release"
+    assert result["body"]["warning_text"] and not result["body"]["complete"]
     assert {("release", "walker"), ("release", 0), ("release", "automation"), ("uninitialize",)} <= set(native.events)
 
 
@@ -359,7 +358,8 @@ def test_parent_partial_validator_rejects_unbounded_or_forged_witness(monkeypatc
     if mutation == "unknown_reason":
         row["name"] = {"state": "not_read", "reason": "unrecognized_private_reason"}
     elif mutation == "raw_error":
-        result["body"]["error"]["exception"] = "private raw exception"
+        result["body"]["error"] = {"kind": "NativeFailure", "hresult": "0x00000000",
+                                   "predicate": "passive.body.warning", "exception": "private raw exception"}
     elif mutation == "false_warning":
         result["body"]["warning_text"] = False
     elif mutation == "extra_body":
@@ -430,8 +430,8 @@ def test_bound_structural_unsupported_name_keeps_unknown_and_visits_children(mon
     assert set(event[1] for event in native.events if event[0] == "release") == {0, 1, 2, 3, "walker", "automation"}
 
 
-@pytest.mark.parametrize("kind", [50000, 50007, 50020, 50032, 99999])
-def test_unsupported_name_on_nonstructural_controls_still_stops(monkeypatch, kind):
+@pytest.mark.parametrize("kind", [50025, 50032, 49999, 50041])
+def test_unclassified_or_window_unknown_name_still_stops(monkeypatch, kind):
     native = BodyCOM(monkeypatch, mode="structural_unknown", nodes=3, chain=True)
     native.structural_kind = kind
     result = native.run(baseline_role="terminal")
@@ -449,9 +449,10 @@ def test_warning_below_unknown_structural_container_still_stops(monkeypatch):
     native = BodyCOM(monkeypatch, mode="structural_unknown", nodes=3, chain=True)
     native.names[2].value = "warning"
     result = native.run(baseline_role="terminal")
-    assert not result["body"]["complete"] and result["body"]["warning_text"]
-    assert result["error"]["predicate"] == "passive.body.warning"
-    assert len(result["body"]["rows"]) == 2
+    assert result["body"]["complete"] and result["body"]["warning_text"]
+    assert result["descendant_scan"]["warning"] and "error" not in result
+    assert not p.clear_descendants(result, operation_scope="silent-install")
+    assert len(result["body"]["rows"]) == 3
 
 
 @pytest.mark.parametrize("kwargs", [{}, {"operation_scope": None}, {"private_owner_pid": 99}])
@@ -468,3 +469,45 @@ def test_unsupported_root_name_supplies_no_positive_performance_identity(monkeyp
     assert p.canonical_unsupported_name(result["private_name"])
     assert result["body"]["complete"]
     assert not p.benign_performance_body(result)
+
+
+
+@pytest.mark.parametrize("kind", sorted(set(range(50000, 50041)) - {50025, 50032}))
+@pytest.mark.parametrize("role", ["terminal", "taskbar", "desktop", "performance"])
+def test_entire_classified_nonwindow_matrix_preserves_name_unknown_and_scans_children(monkeypatch, kind, role):
+    native = BodyCOM(monkeypatch, mode="structural_unknown", nodes=3, chain=True)
+    native.structural_kind = kind
+    result = native.run(baseline_role=role)
+    assert result["body"]["complete"] and not result["body"]["text_complete"]
+    assert p.canonical_unsupported_name(result["body"]["rows"][0]["name"])
+    assert len(result["body"]["rows"]) == 3 and result["descendant_scan"]["depth"] == 3
+    assert "error" not in result and not result["body"]["warning_text"]
+
+
+def test_measured_warning_finishes_exact_body_but_never_admits_or_invokes(monkeypatch):
+    native = BodyCOM(monkeypatch, mode="warning", nodes=3)
+    result = native.run(baseline_role="performance")
+    assert result["body"]["complete"] and result["body"]["text_complete"]
+    assert result["body"]["warning_text"] and result["descendant_scan"]["warning"]
+    assert len(result["body"]["rows"]) == 3 and "error" not in result
+    assert not p.clear_descendants(result, operation_scope="silent-install")
+    assert not p.clear_descendants(result)
+    assert not p.benign_performance_body(result)
+    assert {event[1] for event in native.events if event[0] == "release"} == {0, 1, 2, 3, "walker", "automation"}
+
+
+def test_complete_warning_capture_never_masks_later_modal_descendant(monkeypatch):
+    native = BodyCOM(monkeypatch, mode="actual_modal", nodes=3)
+    native.names[1].value = "warning"
+    result = native.run(baseline_role="performance")
+    assert result["body"]["warning_text"] and not result["body"]["complete"]
+    assert result["error"]["predicate"] == "passive.descendants.warning_or_unknown"
+
+
+def test_optional_tooltip_window_pattern_is_observed_not_assumed_absent(monkeypatch):
+    native = BodyCOM(monkeypatch, mode="structural_window_pattern")
+    native.structural_kind = 50022
+    result = native.run(baseline_role="terminal")
+    assert result["body"]["rows"][0]["properties"]["window_pattern"] is True
+    assert not result["body"]["complete"]
+    assert result["error"]["predicate"] == "passive.body.name"
