@@ -11,7 +11,7 @@ concurrency:
 jobs:
   unsigned_product:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false && github.event.forced == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -29,9 +29,9 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
       QT_QPA_PLATFORM: offscreen
-      FROZEN_SOURCE_SHA: ''
-      FROZEN_SOURCE_TREE: ''
-      FROZEN_APPROVAL_SHA256: ''
+      FROZEN_SOURCE_SHA: '550d14fbfb4d90867b66c639fff75237c456020d'
+      FROZEN_SOURCE_TREE: '836b8ae9d03b987b198cbaef4976bde835dd3bcf'
+      FROZEN_APPROVAL_SHA256: 'af721fe8bea31aee83e0334ff7375344a862d0081055411ef86f35417f860bdd'
     steps:
       - name: Require reviewed source and allocation pins
         working-directory: ${{ github.workspace }}

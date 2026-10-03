@@ -1,13 +1,44 @@
 {
   "schema": "costflow.unsigned_product_approval.v1",
-  "enabled": false,
+  "enabled": true,
   "repository": "justintanghx/CostFlow",
   "owner": "justintanghx",
   "ref": "refs/heads/cloud/unsigned-product-activation-v5",
-  "source": {"commit": "", "tree": ""},
+  "source": {
+    "commit": "550d14fbfb4d90867b66c639fff75237c456020d",
+    "tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf"
+  },
   "version": "2.4.7-rc.1",
-  "files": {},
-  "limits": {},
-  "zero_spend_approved": false,
-  "billing_evidence_sha256": ""
+  "files": {
+    ".python-version": "3ce16e94590543a327d3e5ae412e663206e0ed1b46628ed3dd5ad29caa1ff5ac",
+    "CostFlow.spec": "4542c47d8e3f4769ed041a881cba596f99f43d07fae9566dd7083233c64d5c7d",
+    "costflow/__init__.py": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7",
+    "costflow/services/package_content.py": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a",
+    "requirements/cloud-locks.json": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+    "scripts/cloud_dev.py": "cbc74795eda3a8bb46f2e4bea6e42daf709a06ad2e13f321f39e69826d8b10ce",
+    "scripts/cloud_release_assets.py": "7c6961ef565d0970ae53d16c414252ef8f94551070b39b7824704739f258160a",
+    "scripts/cloud_unsigned_product.py": "64412c1b8e6815628b0f4884ba684ca4076f655e238ced6be84ff2777b86f15d",
+    "scripts/cloud_velopack_fixture.py": "aa18686cd7bc2a54bb8f3af2e7012cae8ab9dc15910ec78f04a57e0892800cf2",
+    "scripts/cloud_velopack_tool_lock.json": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
+    "scripts/release_226_feed.py": "8c1b8ee4d0d5bac7ad142ed400d721e7f2cbbc927b51ab1ba7886416e3bce0c1",
+    "scripts/release_signing_preflight.py": "10550f19d8024f5164f2dba7c4055f161b2cb8427cac6d38fac131e4de7ba2e7"
+  },
+  "limits": {
+    "job_minutes": 40,
+    "max_runs": 1,
+    "max_attempts": 1,
+    "pack_calls": 1,
+    "patch_calls": 0,
+    "payload_bytes": 1073741824,
+    "package_total_bytes": 805306368,
+    "source_archive_bytes": 134217728,
+    "transport_bytes": 249561088,
+    "upload_reserved_bytes": 251658240,
+    "failure_receipt_bytes": 131072,
+    "retention_days": 1,
+    "pack_timeout_seconds": 600,
+    "max_incremental_usd": 0
+  },
+  "zero_spend_approved": true,
+  "billing_evidence_sha256": "54cb1767a83bd802667f92c6d407b9fb508483dd11e94da0223fe9d4ef14c7c9"
 }
