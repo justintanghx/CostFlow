@@ -8,6 +8,10 @@ integration `1f566bdc519cc83c8baaf4dc5a617d3b9395ea47`, tree
 The conditional installer follows preparation commit
 `c685545c01f86e74b885876b95b505d301242aee`, tree
 `c205202402a53e81d459a7a5908f00ca42b86ac3`, and leaves report code unchanged.
+The current invocation proposal follows canonical preparation commit
+`77c25ac92919d160a3f6fbbf7afc12de33d7b06d`, tree
+`8595eb721e8d03696d70ff5e95fe526924611fda`; helper, installer, readers and locks
+remain unchanged.
 This is the single runbook for the connection, missing recovery facts and
 staged action-time approvals. The preserved
 `e7a82530ea6c2cbd1a886192da50636cb5bc23d9` checkout and locked Python 3.13.7
@@ -15,9 +19,20 @@ environment remain separate. Repository `AGENTS.md`, cloud development,
 server-reference and storage instructions were reviewed; this source has no
 `.agents/skills` directory and the workspace `.agents` directory is empty.
 
-**Connection preparation; host installation is owner-reported complete,
-persistent activation remains blocked.** This agent has
-not read, printed or used credentials, opened a Tencent service API,
+**Connection preparation; fixed command readback is verified, and the exact
+invocation grant awaits one owner decision.** Fresh Recovery task
+`01a1012d-4ad2-7008-a73f-5dae611d601c` successfully authenticated
+`DescribeCommands` at `2026-10-03T10:11:39Z`, RequestId
+`580e30c1-640a-497c-bed6-108510e06dd9`. The parent forwarded a sanitized
+success summary: exact 162-byte body/hash, name/type/root/cwd/50-second settings,
+`EnableParameter=false`, both default-parameter fields empty and both COS fields
+empty. This worker received that summary, not the raw API response, and made
+no authenticated request. The earlier CONNECT403/read-route blockers below
+belong to the earlier environment and are superseded by this fresh-task success.
+Keep the already-approved exact-command read grant for future drift checks;
+the owner did not approve automatic removal. No invocation has been accepted.
+
+This agent has not read, printed or used credentials, opened a Tencent service API,
 TAT/SSH/OS/DB connection, or performed helper installation,
 account/policy/permission, certificate trust, network change, backup transfer,
 CI, purchase or a production operation. The owner separately reports executing
@@ -98,8 +113,9 @@ is inert data, not a CAM installer, workflow, renderer or API request. It record
 `enabled=false`, `execution_supported=false`, $0 incremental spend and disabled
 host approval with owner-observed UID/GID 998/998. Owner UIN `100049796149`,
 numeric principal `100053394717` and CommandId `cmd-im4yg8hw` are bound from
-owner screenshots visually inspected by the parent; neither API bytes nor
-complete effective policies/settings are verified by those images. Its `disabled_policy`
+owner screenshots visually inspected by the parent. The fresh authenticated
+read summary above verifies command bytes/settings; neither screenshots nor
+that successful read prove complete effective policies. Its `disabled_policy`
 denies all TAT. Nothing attaches it to the existing read-only identity. Its
 separate proposed policy is for review only; filling placeholders does not
 activate or authorize anything. No command ID is invented.
@@ -112,32 +128,31 @@ exec /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after
 
 The historical creation candidate expected one fixed SHELL command, parameters
 disabled, Username `root`, cwd `/`, timeout 50 seconds and no COS output settings.
-Actual `EnableParameter` remains unverified; this is not a new creation instruction. Root is
+The fresh read confirms those settings; this is not a new creation instruction. Root is
 needed solely for the bounded metadata portion; no unrestricted sudo, shell,
 Docker-group/socket membership, SSH or DB access is granted to the developer.
 The developer cannot install, update or choose the helper or report identity.
 An owner-created command must be treated as immutable: owner administrators
 can technically modify it, so any byte/hash/prerequisite change requires a new
-review/ID and revocation of the old grant.
+review/ID and an owner-directed update of the old grant.
 
 The proposed addition to the existing `costflow-dot-ops` identity has exactly `tat:InvokeCommand` and
 `tat:DescribeInvocationTasks` against both the exact command resource and
 `qcs::lighthouse:ap-shanghai:uin/100049796149:instance/lhins-aj1j9uqu`.
-There is no wildcard allow. Explicit deny covers command creation/modification,
-RunCommand, deletion, invoker creation/modification/enabling and shell
-sessions; other APIs are not granted. The authorized operator must verify the resolved
+There is no wildcard allow. Explicit deny covers `CreateCommand`, `ModifyCommand`
+and `RunCommand`, following Tencent's fixed-command authorization example;
+deletion, invokers, sessions and other APIs receive no new allow. The operator reviews the resolved
 `costflow-dot-ops` principal's **total effective** policies and resource checks; an example policy
 alone does not prove exclusion of broader attached grants. Do not broaden
 resources if a scoped request fails. No account-wide TAT read policy is needed.
-Operator acceptance must test both-resource enforcement: allow only the exact
-command on the exact instance; deny another command on this instance, this
-command on another instance and mixed/bulk instance lists. For task readback,
-deny unrelated invocations, other commands' output on this instance and requests
-with omitted or drifted filters. If CAM exposes unrelated task output despite
-exact resources, omit the direct readback grant and keep retrieval in owner
-custody/approved mediation; filters alone are not an authorization boundary.
+Tencent's authorization examples support checking command and instance
+resources together. Exact filters and successful readback are client controls,
+not proof of account-wide isolation. Record any unverified effective-policy
+isolation explicitly; do not run other commands/instances or retrieve unrelated
+output to test denial. This does not require a new broker or unsafe production
+probe before the owner can approve the limited capability and its residuals.
 
-**ID scoping alone is insufficient.** InvokeCommand permits Username,
+**ID scoping limits content, not every request field.** InvokeCommand permits Username,
 WorkingDirectory, Timeout and output-COS overrides even with custom parameters
 disabled. No CAM condition restricting these fields was verified here. The
 future caller request should contain only the exact CommandId and one exact
@@ -146,28 +161,31 @@ Poll only that invocation with command/instance filters, a bounded deadline and
 `HideOutput=false`; decode bounded output and accept only the routine's closed
 JSON schema and exit status. Discard raw API/agent errors, command documents and
 output URLs; reject truncation/dropped bytes, uploads, duplicates and drift.
-No network client or usable credential for this path is added in preparation.
+No invocation client, credential or live call is added in this preparation.
 
-The authorized operator must establish a trusted TAT pre-exec boundary: neither changed
-Username/cwd nor user-writable shell profiles, `BASH_ENV`, `ENV`, `LD_*`, Python
-hooks, current-directory imports or descriptor handling may execute code before
-the fixed helper. `env -i` and in-Python checks run too late to repair pre-exec
-loader/shell hooks. Non-root launch must fail before Docker; root launch must
-use trusted startup. Shorter TAT timeout may safely terminate; a longer one must
-not defeat the independent hard bound. Uninterruptible kernel I/O has no
-userspace termination guarantee.
+The following assessment uses the unchanged helper and Tencent's public agent
+at revision `3c448fe41fa502d0d3294181d37018380235c6be`:
+[startup source](https://github.com/Tencent/tat-agent/blob/3c448fe41fa502d0d3294181d37018380235c6be/src/executor/unix.rs),
+[task/output source](https://github.com/Tencent/tat-agent/blob/3c448fe41fa502d0d3294181d37018380235c6be/src/executor/task.rs).
+This is explanatory source evidence, **not a match to the installed agent**.
 
-COS override happens in the TAT agent, outside this helper. Sanitized JSON does
-not prevent unwanted output copies, COS fees or repeated-invocation load. Do not
-grant raw TAT access until the operator verifies enforceable controls over
-startup, output upload, invocation rate/concurrency and $0 spend. If direct CAM
-cannot enforce them, keep the raw credential in owner custody and use an
-already-operated trusted mediation boundary that fixes/rejects request fields;
-its implementation and exact scope require separate review. A client that
-voluntarily omits fields is not such a boundary. No new paid broker/service is
-proposed or provisioned. If no suitable existing boundary is available, persistent
-TAT access remains blocked and the owner may perform a separately approved fixed
-capture. Minimal future logins is a goal, not a claim that access already works.
+| Field or residual | Actual consequence and concrete control |
+| --- | --- |
+| Username | Existing NSS account selection, not caller-supplied shell text. Nonroot starts fail the helper's root check before Docker. The agent first runs that account's existing shell profiles, so existing startup integrity is a host trust assumption; the helper cannot repair it. Approved calls inherit verified `root`. |
+| WorkingDirectory | The helper uses absolute executables/files, isolated Python and resets cwd to `/`; an override does not select helper code, data or imports. The public agent passes cwd through its process API, but earlier shell startup may use relative paths. Approved calls inherit `/`; no profile/agent alteration is authorized. |
+| Timeout | Smaller values can interrupt/lose the report. Larger values cannot extend the helper's 40-second deadline or the fixed 45-second timeout plus 2-second kill grace. Pre-helper profiles and later COS processing remain outside those inner limits; uninterruptible kernel I/O has no userspace kill guarantee. Approved calls inherit 50 seconds. |
+| COS output | The agent can create a local output log and attempt upload independently of the helper, using TAT temporary credentials or existing instance-role credentials. Actual upload authorization is unknown. It could copy sanitized output and any profile output, write storage and incur charges. Approved calls omit both COS fields, reject upload indicators, and add no bucket, role or upload permission. Resource scoping alone does not forbid a malicious override. |
+| Repeated invocation | Exact calls still consume CPU, Docker reads, agent task/log space and traffic. The approved interface is single-flight, on demand, at most one report/hour, with no automatic invocation retry or schedule. This is an operating limit, not a CAM rate constraint against a compromised raw credential. |
+| Command/admin drift and task reads | The developer gets no creation/edit/RunCommand authority. Owner admins can still alter a saved command. Compare the exact body/settings before every report and require matching command, instance, invocation, helper hash and closed output schema. Scoped reads may expose historical results of this same command/instance; do not claim per-invocation CAM isolation. |
+
+No documented CAM conditions for these override fields or rate were verified;
+do not invent condition keys. The proposed two-resource grant is a meaningful
+limited report capability, while startup trust, optional uploads and abusive
+frequency remain disclosed residuals. The owner can approve that practical
+tradeoff without purchasing infrastructure. Approved fixed calls use the free
+TAT service and add no paid service or COS copy; this is not a guarantee of zero
+cost after raw-credential compromise. Minimal future logins remains the goal;
+actual reusable execution still needs the exact grant and first accepted report.
 
 ## Production facts still needed, collected privately by the operator
 
@@ -678,28 +696,23 @@ new key or production call is included. Read back the actual created CommandId
 and decoded content/settings. The cloud browser's Tencent restriction remains
 in force; this preparation does not bypass it.
 
-The report is one limited capability of the intended PC-off operations connection.
-On-demand reporting and separately scoped backup/recovery/deployment remain
-the goal; collecting hourly reports does not complete it. A no-argument
-`costflow_host_report()` interface may use an existing trusted cloud tool.
-Its trusted execution
-boundary must keep raw TAT credentials inaccessible to the caller, fix the one
-command/instance request, reject all overrides, enforce an approved frequency
-and single-flight execution, and return only bounded, identity-bound sanitized
-JSON. Availability of such an already-operated boundary is not verified here;
-no daemon, paid broker, production CI runner or new service is proposed.
+The report is one limited capability of the intended PC-off operations
+connection. On-demand reporting and separately scoped backup/recovery/deployment
+remain the goal; hourly collection does not complete it. The next proposal is
+the direct exact-command/exact-instance capability in Step 3 below. A future
+no-argument `costflow_host_report()` client must construct only the reviewed
+request, keep credentials inside the owner's existing secure cloud channel,
+and return bounded sanitized JSON. It must not accept caller-selected fields.
+These controls reduce mistakes; they do not make a holder of the raw credential
+unable to call the underlying API with different allowed overrides.
 
-The latest [official CAM table](https://cloud.tencent.com/document/product/598/70026)
-supports command and instance resource scoping for InvokeCommand and
-DescribeInvocationTasks. It does not establish request-field or rate controls.
-The [InvokeCommand API](https://cloud.tencent.com/document/api/1340/52678)
-explicitly allows username/cwd/timeout and COS overrides. Consequently an exact
-CommandId policy plus a well-behaved client is not an accepted persistent
-boundary. Agent/shell startup, override/COS controls, exact task-output isolation
-and enforced rate/$0 behavior still need acceptance before any grant. Keep the
-direct task-output grant disabled if isolation cannot be proved. If no existing
-enforcing boundary can be verified, report that specific blocker instead of
-exposing an execution credential to a general shell or buying infrastructure.
+Tencent's [CAM resource table](https://cloud.tencent.com/document/product/598/70026)
+and [authorization examples](https://cloud.tencent.com/document/product/1340/56294)
+support the command-plus-instance pattern and fixed-command denies. The
+[InvokeCommand API](https://cloud.tencent.com/document/api/1340/52678) permits
+execution-user/cwd/timeout/COS overrides. The risk table above states their
+bounded effects and genuine residuals; absence of request-field CAM conditions
+is disclosed rather than treated as a requirement to build a new service.
 
 An optional **future alternative** is an owner-controlled native hourly
 TAT schedule with **result-read permission only** for `costflow-dot-ops`.
@@ -731,9 +744,8 @@ The completed command-saving handoff is the Library TXT
 body and settings for the existing Lighthouse console: Shanghai → 自动化助手 →
 命令列表 → 创建命令 → 确定. It stops at saving and returning the actual ID.
 The console receives readable text; Base64 is only the API representation.
-Prior context names account UIN `100049796149`, but no authoritative evidence
-for that number was located in the inspected repository/ops records. It remains
-a prior-context claim, not a filled policy identifier. Saving this command needs
+At that historical creation handoff, account UIN `100049796149` was
+only a prior-context claim. Later owner console evidence below now binds it. Saving this command needs
 no manually entered UIN; actual console/CAM account and principal evidence must
 be bound before a later grant. No credential values are sought to establish it.
 
@@ -746,10 +758,9 @@ rejected. After the owner's correction, the parent confirmed the complete
 expected one-line body across its left/right views. The latest edit-dialog
 image shows execution-record upload **off**. Its full visible dialog has no
 parameter control: do not ask the owner to find one. The body has no parameter
-placeholders, but actual `EnableParameter`, `DefaultParameters`,
-`DefaultParameterConfs` and COS API
-fields still need technical readback. These are screenshot observations, not
-API-byte verification or acceptance of an execution boundary. The parent
+placeholders. At that stage the parameter/default/COS API fields still needed
+readback; the fresh 2026-10-03T10:11:39Z read now confirms them. The images
+themselves are not API-byte verification or acceptance of an execution boundary. The parent
 instructed the owner to cancel inspection without further edits or execution.
 The template retains the exact Library evidence references under
 `saved_command_owner_screenshot_evidence`; no screenshot files or credentials
@@ -767,9 +778,9 @@ policies are `CostFlowDotOpsReadOnly` and `QcloudCollPasswordManageAccess`;
 preserve both. Their names do not verify policy documents or all direct/group/
 boundary effective permissions. No credential value is needed for this lookup.
 
-### Separate smallest permission proposal: command-settings read only
+### Completed command-settings read and retained scoped permission
 
-`next_permission_proposal.command_settings_read_only_policy` proposes exactly
+`next_permission_proposal.command_settings_read_only_policy` records the approved exact
 `tat:DescribeCommands` on
 `qcs::tat:ap-shanghai:uin/100049796149:command/cmd-im4yg8hw`.
 Tencent's [current CAM table](https://cloud.tencent.com/document/product/598/70026)
@@ -803,7 +814,10 @@ The owner approved exactly this single-command read addition at
 `Sentinel_33c78aac30fc81919c9707100ffae54d`, to the 09:06:04 request
 `Sentinel_81e77b4745f88191b44cd59eefcd1d3a`. This does not approve execution,
 new credentials or a network-setting change. **Do not create or associate the
-policy yet: the TAT read route is not ready.**
+policy again: the fresh task has successfully read the command.**
+The earlier hold was superseded; the owner did not authorize automatic removal.
+Keep this approved scoped permission for ongoing drift checks until the owner
+revokes it or approves a different scope. This task makes no grant mutation.
 
 The recovered existing route is [tencent_readonly.py](../scripts/tencent_readonly.py)
 and its [client contract](TENCENT_READONLY_CLIENT.md), originally
@@ -831,21 +845,13 @@ hash lock are byte-identical to this task's starting commit
 asserted identical to the earlier recovered `2410557bb` commit above.
 No callable Tencent/Vault connector is exposed here as an alternative.
 
-The separately requested unauthenticated HEAD check of `tat.tencentcloudapi.com`
-returned proxy **CONNECT 403**, endpoint status **000**, curl exit **56**.
-It did not reach Tencent, carry an action/authentication header or read a body.
-This is an environment egress restriction, not a Tencent IAM/API rejection.
-The additional owner decision at the time of that probe was to add only
-**`tat.tencentcloudapi.com`** to this saved cloud environment's additional
-allowed domains for normal verified HTTPS/443, retaining the existing
-Lighthouse allow. No ingress/firewall, SSH, proxy, certificate/trust bypass or
-credential change is needed or authorized. No setting was changed or bypass
-attempted by this worker. Hostname approval has since been received; actual
-saved-route confirmation is still awaited as recorded below. After that
-confirmation and the supported fixed read path, the already-approved policy
-can be associated and this exact command read.
-Until then hold association; alternatively choose a separately approved owner
-API Explorer read rather than adding unusable access.
+The earlier unauthenticated HEAD probe returned proxy CONNECT403, endpoint
+status000 and curl exit56, without reaching Tencent or using an action/header.
+Hostname approval later arrived at `2026-10-03T09:23:17Z`, reference
+`Sentinel_8795f586268481919cdcfc3c73a500b1`. The fresh Recovery task's successful
+authenticated read now supersedes that old route blocker. This worker changed
+no network/trust setting and made no live request. Do not ask the owner to
+repeat the hostname, identity lookup or command-read approvals.
 
 #### Fixed command-settings reader and optional runtime
 
@@ -944,83 +950,33 @@ helper/installer bytes and the reviewed TAT reader remain unchanged from
 `098283b459d1af6398f4c5c3a599226631bd789e`. No installed-file modification or
 live production/security acceptance follows from these synthetic checks.
 
-The parent reports hostname approval already received at
-2026-10-03 09:23:17 UTC, reference
-`Sentinel_8795f586268481919cdcfc3c73a500b1`. Do not request that approval again.
-The owner is editing Recovery's additional allowed domains; actual saved
-route readback is still awaited, and the approved command-read grant remains
-unassociated. Historical approval flags in the retained template are not a
-current permission decision; its execution/read-activation gates stay disabled
-until the parent records actual route and grant receipts. This worker makes
-no live call or network-setting change.
+### Current readback acceptance and next capability
 
-Only after both exact approval and that route confirmation, the small owner
-sequence is:
+Fresh task `01a1012d-4ad2-7008-a73f-5dae611d601c` authenticated
+`DescribeCommands` successfully at `2026-10-03T10:11:39Z`, RequestId
+`580e30c1-640a-497c-bed6-108510e06dd9`. The parent reports exact body hash
+`5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320`,
+name `costflow-host-report-v2`, SHELL, root, `/`, timeout50, parameters false,
+both defaults empty and both COS fields empty. TLS was enabled; redirects,
+retries and invocation were absent. These are forwarded authenticated-result
+facts, not this worker's own API receipt. No raw content/default values/URLs
+are archived. Retain the already-approved exact `DescribeCommands` grant;
+neither lack of negative tests nor completed readback authorizes its removal.
+The repository's read and execution activation flags stay disabled; they are
+not a representation of the fresh task's actual permission state.
 
-1. 「访问管理 → 策略 → 新建自定义策略 → 按策略语法创建」；若需要模板，选「空白模板」。
-2. 名称填 `CostFlowDotOpsFixedCommandReadOnly`，粘贴上面的 JSON 并保存。
-   同名策略已存在就停下，不覆盖。
-3. 在新策略行点「关联用户/用户组」，只选 `costflow-dot-ops`（用户 ID `100053394717`），确认。
-4. 保留 `CostFlowDotOpsReadOnly` 和 `QcloudCollPasswordManageAccess`，不选择其他用户或策略，不创建密钥。
-5. 返回显示新增策略与原有两条策略仍在的截图；不要去自动化助手点「执行」。
+The next owner decision is the exact two-action capability in Step 3. The
+command body/settings prerequisite is resolved. Existing host/agent startup
+trust, inability of CAM resource scoping to prevent COS/rate overrides, and
+unobserved total-effective-policy isolation are disclosed in the risk table;
+they are not a demand for another service, new credential or indefinite probes.
+No execution is authorized by the prior read approval or this successful read.
 
-Tencent's [syntax-creation guide](https://www.tencentcloud.com/document/product/598/58328)
-and [authorization guide](https://www.tencentcloud.com/document/product/598/10602)
-document creation and association from the policy list. This sequence creates and
-associates one new policy; it replaces or edits neither existing policy.
-
-The owner UIN and numeric principal are now bound to the screenshot and the
-exact minimal policy is prepared. Finalize the bounded readback plan and verify
-that the existing sealed cloud connection exposes
-this exact approved read without a new key or credential disclosure. If it does
-not, use one separately approved owner read in existing API Explorer instead of
-creating an unusable grant. Request only `cmd-im4yg8hw`; compare decoded body
-bytes internally and retain only pass/fail plus sanitized identity/settings.
-For both default-parameter fields retain only empty/nonempty status, never values.
-Do not log unexpected command bodies, output URLs or raw errors. Review effective
-policies and an approved safe authorization-check plan before the conditional
-grant; after it, check the exact command readback and scope through an existing
-authorization evaluator that does not retrieve other command content. If such
-scope checks are unavailable, record that limitation and remove the new grant
-after the bounded exact-command read; do not claim persistent isolation. Never
-broaden to `*` if the read fails. Remove only the new preparation grant after
-settings acceptance or on failed isolation. Keeping this read for future drift
-checks is a separate explicit retention decision.
-
-Historical wording reference for the already-approved read addition; do not
-ask the owner to repeat that approval:
-
-> 允许给现有 `costflow-dot-ops` 临时增加只查看这条已保存命令的权限，
-> 由我核对它的内容和设置，完成后撤回这项新增权限吗？
-> 这一步不能执行命令，也不会修改服务器、创建密钥或扩大现有服务器权限。
-
-The future execution proposal now names the actual command and target:
-`tat:InvokeCommand` and, only after output-isolation acceptance,
-`tat:DescribeInvocationTasks` on the exact command plus
-`qcs::lighthouse:ap-shanghai:uin/100049796149:instance/lhins-aj1j9uqu`.
-It remains disabled and **not ready to attach**. No documented TAT CAM condition
-was found for Username, cwd, timeout or agent-side COS overrides; inventing
-condition keys or treating the two IDs as an override barrier is unacceptable.
-The installed fixed helper bounds its own operation, but cannot enforce the
-agent's COS handling or pre-shell startup. Keep the remaining qualification
-small: exact command readback, trusted startup, enforceable override/COS and
-single-flight/rate/$0 controls, effective command-plus-instance isolation and
-isolated report output. Use an already-operated sealed mediator only if those
-properties can be verified. Until then, execution remains in owner custody;
-one owner-run fixed report requires separate action-time approval and does not
-establish persistent access. No schedule, new service or additional spend is
-part of this proposal. Backup/private transfer, isolated recovery and
-release-specific deployment retain the separate approvals below.
-
-The practical follow-up is a small set of operation-specific, no-argument
-commands around reviewed root-owned helpers. Reuse the report's fixed paths,
-cleared environment, UID/cwd checks, bounded execution and output safeguards;
-bind each helper to an exact approved manifest and refuse state/hash/window drift.
-Each fixed command may receive only exact command/instance authority, after
-actual both-resource/effective-policy tests and startup/COS override acceptance.
-This is an achievable qualification path, not a claim that general server work
-is impossible or that the current report already authorizes it. A helper guards
-its operation; it cannot by itself restrict agent-side COS or pre-shell behavior.
+Later operation-specific, no-argument commands can reuse the report's fixed
+paths, cleared environment, privilege drop and bounded output design, each
+bound to its own reviewed manifest and separately approved authority. The
+current command remains report-only; the helper cannot control agent startup
+or optional uploads.
 
 | Next operation | Bounded preparation and separate approval |
 |---|---|
@@ -1050,77 +1006,132 @@ cwd `/`, timeout 50, no COS/default parameters; exact body/hash above. Read back
 actual CommandId/content/settings. CreateCommand is owner operation-level
 resource `*`; never grant it to the developer, reuse an existing command or
 invent an ID. No TAT call, creation, invocation or grant is included in Step 2.
-Startup/overrides/COS/readback/rate/$0 acceptance still precede the conditional
-grant below; use only existing separately approved isolated resources for real
-rehearsal. Do not add a broker, test server or unsafe production hook/COS probe.
+The current command readback is accepted above; Step 3 discloses the
+remaining startup/COS/rate trust assumptions. Use only separately approved
+existing isolated resources for any additional real rehearsal. Do not add a broker, test server or unsafe production hook/COS probe.
 
-### Step 3 — conditional exact grant and CAM acceptance
+### Step 3 — one owner decision for exact report invocation and result read
 
-The operator resolves actual UIN, numeric `costflow-dot-ops` principal and
-CommandId `cmd-im4yg8hw` from the owner screenshot evidence and later API
-readback, computes the exact policy hash and
-attaches the pre-grant host/startup/override acceptance and bounded CAM check
-plan. Those values must replace placeholders **before**
-asking for this approval. The existing three Lighthouse actions are preserved;
-the proposed new allow actions are only:
+**Prepared, unapproved and disabled.** Add one policy named
+`CostFlowDotOpsFixedHostReport` to existing `costflow-dot-ops`, user ID
+`100053394717`, owner UIN `100049796149`, in Shanghai. Keep the existing three
+Lighthouse reads, both original policy associations and the approved
+`CostFlowDotOpsFixedCommandReadOnly` association. No new key, preset TAT policy,
+shell, SSH, database, schedule, command update or production deployment is part
+of this decision. The exact JSON is the template's
+`proposed_policy_for_owner_review_only`:
 
-- `tat:InvokeCommand`
-- `tat:DescribeInvocationTasks`
+```json
+{
+  "version": "2.0",
+  "statement": [
+    {
+      "effect": "allow",
+      "action": ["tat:InvokeCommand", "tat:DescribeInvocationTasks"],
+      "resource": [
+        "qcs::tat:ap-shanghai:uin/100049796149:command/cmd-im4yg8hw",
+        "qcs::lighthouse:ap-shanghai:uin/100049796149:instance/lhins-aj1j9uqu"
+      ]
+    },
+    {
+      "effect": "deny",
+      "action": ["tat:CreateCommand", "tat:ModifyCommand", "tat:RunCommand"],
+      "resource": ["*"]
+    }
+  ]
+}
+```
 
-Both are scoped to the exact resolved command
-`qcs::tat:ap-shanghai:uin/100049796149:command/cmd-im4yg8hw` and
-`qcs::lighthouse:ap-shanghai:uin/100049796149:instance/lhins-aj1j9uqu`.
-Apply the template's explicit denies for command creation/modification/RunCommand,
-deletion, invoker creation/modification/enabling and shell sessions. The
-Step 3 approval conditionally authorizes applying this fully resolved new policy,
-one fixed report/readback and the attached non-mutating CAM/readback checks in
-the same owner-confirmed window. Verify all effective policies and exact
-command-plus-instance isolation, then retain the new grant only if acceptance
-passes; otherwise remove only this new policy/grant, preserving the three reads. CAM action
-names/resources are technical content for operator review, not configuration
-questions for the owner. Do not silently add DescribeCommands, broad TAT reads,
-SSH, sudo, DB or backup access. If readback cannot be isolated, no direct
-DescribeInvocationTasks grant is offered until a separately reviewed exact
-retrieval boundary exists.
+The deny follows Tencent's documented fixed-command example. It adds no allow
+for deletion, invokers, sessions or other APIs. Review actual existing policy
+documents and associations if available, without changing them or retrieving
+unrelated content. An observed broad pre-existing grant must be reported, not
+silently removed or mistaken for authority from this proposal. If the exact
+scoped policy is rejected, stop; do not broaden resources/actions.
 
-Use `HideOutput=true` for readback-denial probes until the exact invocation is
-accepted; unexpected results are discarded and fail acceptance. Never retrieve
-or log unrelated task output. TAT InvokeCommand has no documented dry-run in
-the inspected API: do not probe an unapproved instance/command by executing it,
-or call CreateCommand/RunCommand to test a deny. Any negative execution test
-requires separately enumerated owner-approved benign test resources or a proven
-existing authorization-evaluation channel. If those are unavailable, record the
-unverified scope and do not retain/claim fully accepted persistent access. This
-is an operator validation blocker, not an owner request to invent test IDs.
+The approved request is exactly:
 
-Keep all InvokeCommand override defenses above: trusted pre-exec launcher,
-no arguments, fixed cwd/paths, scrubbed environment, privilege drop, independent
-timeouts, bounded/closed output, no COS copies and enforceable rate/concurrency
-and $0 spend. A client that merely omits overrides is insufficient. If no
-already-operated mediation/control boundary can enforce those properties,
-**do not offer the persistent grant as ready**. Continue only owner-run fixed
-reports under exact action-time approval; do not add a service to solve it here.
+```json
+{"CommandId":"cmd-im4yg8hw","InstanceIds":["lhins-aj1j9uqu"]}
+```
 
-Small approval wording, only when actual resource lines, pre-grant acceptance
-and safe CAM check/revocation plan are attached (placeholders are not actionable):
+There are no parameters, executable content or user/cwd/timeout/COS overrides.
+Verified saved settings therefore supply root, `/` and 50 seconds. Immediately
+before submitting, use the retained exact-command read to verify unchanged
+body/settings. Submit **once**, with no automatic invocation retry: a transport
+failure may occur after Tencent accepted the request. Do not resubmit blindly.
+No invocation/task ID is invented; use only the actual returned InvocationId.
 
-> Approve conditionally adding only `tat:InvokeCommand` and
-> `tat:DescribeInvocationTasks` to `costflow-dot-ops`, limited to this report
-> command and `lhins-aj1j9uqu`, then running one report and the attached safe
-> permission checks? We retain the grant only if they pass and remove the new
-> grant if they fail. This expands three metadata reads to persistent execution
-> of one root-started, privilege-dropping report for PC-off cloud development.
-> It excludes command editing, arbitrary commands, other servers, SSH, database
-> access and COS uploads. Accepted access remains until revoked.
+Result retrieval uses only `DescribeInvocationTasks`, with all three exact
+filters `command-id`, `instance-id`, `invocation-id`, each with one value;
+`Limit=1`, `Offset=0`, `HideOutput=false`. Do not combine Filters with
+InvocationTaskIds or add DescribeInvocations/DescribeInstances. A future client
+may poll at most 12 times over 90 seconds, with no request retries and a fixed
+process deadline. Zero tasks is pending; more than one or wrong identities is
+failure. This client bounds waiting, not remote cancellation. No CancelInvocation
+grant is requested. Preserve the actual InvocationId on an ambiguous timeout
+and arrange an exact follow-up under existing report authority instead of
+another invocation. Calls remain single-flight, on demand and at most one
+invocation/hour; no cron, TAT invoker or CI trigger is added.
 
-Record the owner confirmation against the exact policy/command/acceptance
-hashes and check plan immediately before the conditional grant. Owner secure handoff supplies the existing
-credential only to the approved custody/channel; this task never opens, prints,
-rotates, replaces or transfers it. If existing credential custody cannot enforce
-the accepted boundary, that is a separate concrete custody approval/blocker,
-not permission to create another key. Read back effective grants after an
-approved action. Report success only if those actual grants and a bounded report
-readback succeed. Revoke the exact new grant on drift; keep existing three reads.
+For the first report, acceptance requires all of the following:
+
+- Matching command, instance, returned invocation and one task identity, and
+  unchanged recorded command body/root/cwd/timeout/no parameters/no COS.
+- `TaskStatus=SUCCESS`, exit0, `Dropped=0`, no output URL/upload indicator or
+  COS error, and no unexpected records. Native public agent output has a
+  24KiB reporting ceiling; helper64KiB alone does not prove no truncation.
+- Strict bounded Base64/JSON decoding of one closed `costflow.read_only_host_inventory.v2`
+  report, expected instance, helper hash
+  `13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e`,
+  fresh timestamp and the ten fixed container names. Reject extra profile text,
+  unknown fields, raw errors and secret/business/backup data. Do not print raw
+  CommandDocument, provider ErrorInfo, output URL or rejected output.
+
+An accepted first report establishes this limited execution/readback path,
+not a full hostile-caller boundary, full effective-policy isolation, installed
+agent-source match, backup or recovery. Record those limits. Exact CAM resources
+support restricting command/instance; client filters do not promise that a
+raw credential cannot read historical results of this same report. Do not
+retrieve another command's output or execute another resource for denial tests:
+the inspected Invoke API has no dry-run. No negative live probes are required
+in this approval bundle.
+
+If the first report fails, stop automated reporting and keep the failure
+sanitized; do not widen permission, reinstall, retry invocation or silently
+revoke any existing grant. The owner can detach only the new report policy
+if a concrete scope/startup/upload/drift issue appears. Existing approved reads
+remain until owner-directed revocation. After a successful first report,
+retain this exact report policy for the same bounded on-demand use; no repeated
+manual add/remove or owner login is required for each routine report.
+
+One clear owner decision, with the JSON and risk table attached:
+
+> 批准给现有 `costflow-dot-ops` 增加上述两项权限，仅用于
+> `cmd-im4yg8hw` 在 `lhins-aj1j9uqu` 的固定只读报告，并先执行一次及读取结果；
+> 成功后保留这项权限，供云端按需使用（一次只运行一份、每小时最多一次）。
+> 保留已批准的命令读取权限和原有策略，不创建密钥、服务或 COS 副本。
+> 我接受上表说明的现有代理/启动脚本信任，以及 CAM 无法限制 COS 覆盖和
+> 恶意重复调用的剩余风险；这些风险并不等于获得任意命令或数据库权限。
+> 若首份报告失败，停止调用并报告，不自动扩大或撤销权限。
+
+After that exact approval, the simple owner CAM sequence is:
+
+1. 「访问管理 → 策略 → 新建自定义策略 → 按策略语法创建」；需要模板时选「空白模板」。
+2. 名称填 `CostFlowDotOpsFixedHostReport`，只粘贴上面的 JSON 并保存。
+   同名已存在时先只读比对，不覆盖、不新建重复策略。
+3. 点「关联用户/用户组」，只选择 `costflow-dot-ops`（ID `100053394717`），确认。
+4. 保留原有两条策略及 `CostFlowDotOpsFixedCommandReadOnly`，不选择其他用户/策略，
+   不创建密钥，也不在自动化助手手动点执行；返回新增关联的非敏感确认。
+
+Tencent's [syntax guide](https://www.tencentcloud.com/document/product/598/58328)
+and [association guide](https://www.tencentcloud.com/document/product/598/10602)
+document these UI steps. Credential access stays in the existing owner-entered
+Personal secure cloud channel; no key is copied to GitHub, chat or CI. This
+preparation neither requests nor changes the live grant and does not implement
+or run the future invocation client. After approval, its fixed adapter and
+closed result validator must be reviewed before the one actual report; no
+general-purpose TAT runner is needed.
 
 ### Separate upcoming owner decisions
 
@@ -1188,6 +1199,8 @@ also matches none of the nine checked-in push workflow filters at this source.
 The new `prep/server-ops-conditional-install-20261003` also matches none.
 The v3 repair branch `prep/server-ops-v3-20261003` also matches none at this source.
 The receipt/proposal branch `prep/server-ops-host-accepted-20261003` also matches none.
+The current `prep/server-ops-invocation-proposal-20261003` also matches none;
+only this runbook and disabled template change, with no workflow edits.
 Do not open a PR: existing PR CI would run. Recheck remote workflow triggers
 before publication; unknown external integrations are not claimed enumerated.
 Integration, Windows and fresh-cluster files remain owned by other workers.
@@ -1236,6 +1249,12 @@ or real security/recovery rehearsal is authorized by this preparation.
   inspected offline for DescribeCommands and Command response fields.
 - [DescribeInvocationTasks](https://cloud.tencent.com/document/api/1340/52680):
   invocation/command/instance filters, hidden-output default and task result.
+- [Tencent public agent startup](https://github.com/Tencent/tat-agent/blob/3c448fe41fa502d0d3294181d37018380235c6be/src/executor/unix.rs)
+  and [task/output handling](https://github.com/Tencent/tat-agent/blob/3c448fe41fa502d0d3294181d37018380235c6be/src/executor/task.rs):
+  pinned reference revision, profiles before fixed body, separate COS handling
+  and 24KiB native reporting ceiling; installed agent match is unverified.
+- [TAT COS instance-role configuration](https://cloud.tencent.com/document/product/1340/83718):
+  upload may depend on separate role permissions; none are added by this proposal.
 
 - [Linux memfd_create/sealing manual](https://man7.org/linux/man-pages/man2/memfd_create.2.html):
   anonymous memory, descriptor execution/inheritance and verified immutable seals.
