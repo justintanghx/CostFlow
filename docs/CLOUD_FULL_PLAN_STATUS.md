@@ -1440,6 +1440,20 @@ debt; the first guard failure is preserved. Raw pairs share the existing one-day
 private retention and are excluded from public failure summaries. This repair is
 synthetically tested preparation until a separately bound native run executes.
 
+The separately authorized [run 37145358756](https://github.com/justintanghx/CostFlow/actions/runs/37145358756)
+started silent Setup and retained the actual failed native comparison: six windows
+of the frozen application image disappeared; Setup exit was not recorded and no
+cold launch followed. This is a measured window-coverage failure, with window
+purpose/parentage unmeasured. The subsequent local repair makes no-input Setup
+waiting depend on its retained process identity, bounded deadline, exit and installed
+outputs. Unrelated desktop churn stays unqualified and untouched. Later GUI reads
+and WM_CLOSE require a source-bound, exact current target proof inside the existing
+15-second owned observer, plus a final native readback before closing that HWND.
+Root rejection facts and pre-cleanup exit observations are retained; exit zero alone
+does not qualify installation. No security prompt is confirmed or bypassed, and no
+warning-absence claim is made. Default strict and paging-acknowledgment contracts
+remain separate. This repair is local synthetic preparation, not a new native run.
+
 ## Existing Shanghai Lighthouse and connection path
 
 The user's console screenshot shows Shanghai zone 2, instance ID displayed as
