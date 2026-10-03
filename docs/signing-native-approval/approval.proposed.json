@@ -8,7 +8,7 @@
   "max_minutes": 15,
   "activation": {
     "event": "push",
-    "ref": "refs/heads/cloud/signing-native-ownership-activation",
+    "ref": "refs/heads/cloud/signing-native-ownership-activation-v2",
     "new_branch_only": true,
     "max_runs": 1,
     "max_attempts": 1,
@@ -16,13 +16,13 @@
     "main_change": false
   },
   "implementation": {
-    "commit": "9366e732fd4c822135fc6ffa47088924951b0e8b",
-    "tree": "bb6e0fafd67774e20a9172d73ec3e06e94c7539a"
+    "commit": "dabaa8ff87d1d456e8231cc9eda2c32b1123e698",
+    "tree": "72771dcfda0a0450f9509b6f2e4293159d4ce74f"
   },
   "files": {
     "scripts/Invoke-SigningNativeRehearsal.ps1": "0a5bd7b14afbf6fc3e69e735b8554a59ad7166f4df658895c381b837302560c3",
     "scripts/Invoke-PreparedSigning.ps1": "93217e8fcd63fab389a954cc8ebd0c1be4b3bf725a4482166ec82b7262f92fc0",
-    "scripts/release_signing_preflight.py": "43103cc25f6df5c3868672f929fec9eb2051c211be1184d2a4a0c64e710a4178",
+    "scripts/release_signing_preflight.py": "79e5660aebe946d5a0a482cc1180dba9fb3ad62fffc1b38d04aa5f0c6d54f569",
     "tests/prepared_signing_ownership.ps1": "707eff7e1f3e6629762135692b1698ebdd160bab357f797b3d6160dcb1413238"
   },
   "phases": {

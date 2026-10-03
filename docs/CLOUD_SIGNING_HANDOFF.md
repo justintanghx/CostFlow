@@ -574,25 +574,25 @@ Timestamp and warning handling follows [Microsoft SignTool](https://learn.micros
 新分支 push 模式；不修改 main/default，不需要 owner 手动 dispatch。
 [GitHub push 工作流无需合入默认分支](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push)。
 
-冻结测试源码：`9366e732fd4c822135fc6ffa47088924951b0e8b`，tree
+旧行动冻结测试源码：`9366e732fd4c822135fc6ffa47088924951b0e8b`，tree
 `bb6e0fafd67774e20a9172d73ec3e06e94c7539a`。普通准备分支
 `prep/signing-native-rehearsal` 的实际配置保留字面量 `false`；完整启用候选
 另存于普通 `prep/signing-native-activation-packet`，不满足允许执行的 ref。
 
 | 固定文件 | 字节 SHA-256 |
 | --- | --- |
-| [push 启用工作流](signing-native-approval/workflow.proposed.yml.txt) | `ea00cee8d6a538fec2b04dbd352a2d7c33d8a8c3affcfcb47f424675694b674c` |
-| [审批 JSON v2](signing-native-approval/approval.proposed.json) | `0bdc34d2cb8c232dcaeecbac621c10273a1448c2dd9b485f264fac99170f6749` |
-| [父任务核验的账单观察](signing-native-approval/billing-evidence.json) | `053ec15d234d205c313c5f941ac1142bca540ddecae8b0a1d1304ce1b200276e` |
+| [旧 push 工作流](https://github.com/justintanghx/CostFlow/blob/7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6/docs/signing-native-approval/workflow.proposed.yml.txt) | `ea00cee8d6a538fec2b04dbd352a2d7c33d8a8c3affcfcb47f424675694b674c` |
+| [旧审批 JSON v2](https://github.com/justintanghx/CostFlow/blob/7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6/docs/signing-native-approval/approval.proposed.json) | `0bdc34d2cb8c232dcaeecbac621c10273a1448c2dd9b485f264fac99170f6749` |
+| [父任务核验的账单观察](https://github.com/justintanghx/CostFlow/blob/7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6/docs/signing-native-approval/billing-evidence.json) | `053ec15d234d205c313c5f941ac1142bca540ddecae8b0a1d1304ce1b200276e` |
 
-唯一启用候选：
+旧行动绑定候选：
 [`7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6`](https://github.com/justintanghx/CostFlow/commit/7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6)，
 tree `e3fc32aa1ece34ca4185b97cb04084d169027d56`。该提交的实际工作流和审批
 文件与表内字节一致；HEAD 提交无 CI-skip 指令，实际 workflow 文件相对父提交
 有变化。这两项静态事实不足以证明 GitHub 实际新分支 push 的提交列表和文件
 差异满足触发条件。旧候选 `9af8c1a0` 已被本候选取代。
 
-**唯一行动时审批范围：**准许现有授权云端连接以 `justintanghx` 身份将下述
+**旧行动时审批范围（仅供审计，未产生运行）：**准许现有授权云端连接以 `justintanghx` 身份将下述
 完整候选提交一次 push 到全新 `refs/heads/cloud/signing-native-ownership-activation`，
 由这次 push 自动触发一个 `native_ownership_rehearsal` 作业；无需其他注册、
 dispatch、凭据或访问设置操作。若 ref 已存在先停止，不更新、不覆盖。
@@ -688,15 +688,48 @@ actor 条件位于 job if；依[官方条件语义](https://docs.github.com/en/a
 观察和修复准备不需要再次向 owner 要批准；本轮不改批准字节、不生成基于
 猜测的执行候选、不触发测试。取得事件证据后由父任务决定精确修复执行方案。
 
-The next bounded proposal starts from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
+**Branch-only 替代提案（尚未激活）：**旧 `7aeaa122` 从未产生原生 run/job/receipt；
+其历史原因仍未知。本提案采用已运行 Windows 方案的单父、精确 branch-only
+拓扑，消除 path-diff 依赖，不把缓解方案当成历史根因证明。
+新 ref 为 `refs/heads/cloud/signing-native-ownership-activation-v2`；旧批准 ref
+保持 `7aeaa122` 原样，绝不更新、删除或重建。
+
+冻结替代源码 `dabaa8ff87d1d456e8231cc9eda2c32b1123e698`，tree
+`72771dcfda0a0450f9509b6f2e4293159d4ce74f`。仅固定 ref 路由和 disabled
+工作流筛选改变；两个 PowerShell 原生/所有权脚本与 33-case 模拟脚本均与
+`9366e732` 字节相同，合成对象、清理、RSA 2048/一小时/My/Software KSP 范围未变。
+Python checker 只将两处精确 ref 换为 v2，不放宽任何其他门条件。
+
+| 替代提案文件 | SHA-256 |
+| --- | --- |
+| [Branch-only 工作流](signing-native-approval/workflow.proposed.yml.txt) | `e58b6945ba7d2626d309449b5f74aa133cad7cd158f31ceef9bf1002f9c44821` |
+| [绑定审批 JSON](signing-native-approval/approval.proposed.json) | `6d6ca34eb09c7dbaa9cf28104fe439383bdcbd4afe015b547c2bd5b50d4cb95d` |
+| [同一账单观察](signing-native-approval/billing-evidence.json) | `053ec15d234d205c313c5f941ac1142bca540ddecae8b0a1d1304ce1b200276e` |
+
+供父任务决定的唯一执行范围：将最终完整替代候选 SHA 一次普通 push 到上述
+全新 ref，触发同一标准 `windows-2025` 作业、15 分钟/$0 上限；仍要求
+created=true、deleted/forced=false、before 全零、owner actor/triggering actor、
+attempt 1、workflow SHA=事件 SHA=after、精确源码/tree/四文件/审批哈希。
+触发提交必须单父且不含 skip 指令；普通准备 refs 不匹配任何 push workflow。
+这是不可变执行提案，不构成执行批准；父任务决定之前不 push 新 activation ref。
+行动时仍核对 ref 不存在及 $0 额度/停付条件。没有 main/default 注册、dispatch、
+新增凭据、设置或对象范围。无 retry、ref 删除重建或额外原生运行；一次性 scope
+仍由外部约束，强杀/超时的清理限制和所有真实签名资格限制继续适用。
+
+离线替代检查：**526 passed、4 Windows-only skipped、1 已知基线断言 deselected**；
+JUnit `/tmp/costflow-signing-native-v2-final.xml`。Ruff、actionlint、PowerShell
+AST/C# 编译与 finally doubles 通过；这些不是原生密码学或清理资格证明。
+普通源码分支仍 literal-false/disabled，替代执行字节只放在不匹配的准备 ref。
+
+Native probe preparation started from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
 tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
 ownership C# is extracted by `Invoke-SigningNativeRehearsal.ps1`; the existing
 33-case fake suite remains separate. `cloud-signing-native-rehearsal.yml` adds
 one **disabled** initial-push job, `native_ownership_rehearsal`, on standard ephemeral
 GitHub-hosted `windows-2025`, capped at **15 minutes**. Approval JSON is disabled,
-all pins blank, no secrets, uploads or local-PC route. A future activation commit
-must bind the frozen probe commit/tree, four executable source SHA-256s, approval
-file SHA-256 and externally owner-approved activation commit before the initial push. Owner approval also requires
+all pins blank, no secrets, uploads or local-PC route. Each execution candidate
+binds the frozen probe commit/tree, four executable source SHA-256s, approval
+file SHA-256 and externally approved activation commit before the initial push. Execution also requires
 current $0 quota/hard-stop evidence; its hash reference is not authenticated by
 the offline checker. Preparation/merge alone authorizes no run.
 
