@@ -5,9 +5,9 @@ Prepared from `justintanghx/CostFlow` integration commit
 `6568c90afd373315abcfa48ede656534a3696234`. The streamlined follow-up is based on
 integration `1f566bdc519cc83c8baaf4dc5a617d3b9395ea47`, tree
 `c0ed7c05cb0852ad83c633a94ccddc0c31d02e39`; it leaves report code unchanged.
-The installation review follows preparation commit
-`fe0c3d4d422531411d9a74f778fa059d8a20b02e`, tree
-`1fc191c101b379c5c442bf8d9d53a8a1107d8463`, and also leaves report code unchanged.
+The conditional installer follows preparation commit
+`c685545c01f86e74b885876b95b505d301242aee`, tree
+`c205202402a53e81d459a7a5908f00ca42b86ac3`, and leaves report code unchanged.
 This is the single runbook for the connection, missing recovery facts and
 staged action-time approvals. The preserved
 `e7a82530ea6c2cbd1a886192da50636cb5bc23d9` checkout and locked Python 3.13.7
@@ -354,7 +354,7 @@ A successful bootstrap still leaves the installation, fixed command and grant
 unapproved. Additional facts in the discovery bundles require their own bounded
 read/capture authority; they are not swept into this compatibility check.
 
-### Step 2 — exact helper installation and fixed-command creation
+### Step 2 — one conditional host-only installation
 
 #### Owner-supplied bootstrap receipt and pins
 
@@ -385,128 +385,136 @@ sudo/socket access. Account IDs and CommandId remain null until approved
 creation and actual readback. The repo's host approval remains disabled even
 though its source/Python/Docker hashes can now be pinned.
 
-#### One remaining read-only prerequisite bundle
+#### Automatic prerequisites, not another manual preflight
 
-Do not repeat the completed bootstrap just to recover its hashes. The following
-facts were not in its JSON and remain unverified. Prepare **one** bounded,
-fixed-path/no-argument read-only check for the existing owner terminal, plus
-read-only checks in their existing Tencent administrator console. Approve the
-exact reviewed check bytes before running it; the table and null manifest fields
-are scope, not an executable payload or new authority. Return fixed booleans,
-hashes and byte counters only, not configuration contents, environment values,
-account password fields or raw exception/agent output.
+The completed bootstrap is enough to prepare one conditional installation.
+The owner need not repeat it or supply numeric IDs, paths or Linux diagnostics.
+The reviewed installer checks **all** remaining local prerequisites before its
+first account or installation-file change. A failed preflight returns one fixed
+`blocked` receipt and performs no such mutation. Uploading the nonsecret package
+is itself an explicitly approved temporary source-file write, outside preflight.
 
-| Check | Exact missing fact / stop condition |
+| Automatic check | Stop condition |
 | --- | --- |
-| Host selection and startup | Confirm the existing terminal belongs to the selected instance and has existing approved administrator authority. Verify trusted owner launcher before Python starts; the prior Python process cannot prove pre-exec loader/shell safety. Recheck the four known binary pins immediately before mutation and stop on drift. |
-| Installation parents | Existing `/usr/local`, `/etc` and their ancestors must be root-owned, nonsymlink and not group/world writable. `/usr/local/libexec` is either trusted existing or absent; only the absent case creates that explicit parent. Absence of leaf paths did not validate these ancestors. Recheck leaf/account-name absence; do not overwrite or repurpose collisions. |
-| OS and Python runtime | Trusted `/usr/lib/os-release` establishes Ubuntu 22.04 without publishing its contents. Under `-I -S -B`, allow only `/usr/lib/python310.zip`, `/usr/lib/python3.10`, `/usr/lib/python3.10/lib-dynload`; loaded report stdlib origins and ancestors must be trusted. Verify the same libraries the retained helper imports, not arbitrary user modules. These checks still do not prove earlier loader hooks safe. |
-| Install and rollback tools | Existing root-owned nonsymlink executable `/usr/sbin/groupadd`, `/usr/sbin/useradd`, `/usr/bin/install`, `/usr/bin/id`, `/usr/bin/rm`, `/usr/bin/rmdir`, `/usr/sbin/userdel`, `/usr/sbin/groupdel` and trusted ancestors, with actual hashes bound in the final operator payload. Missing tools stop; no package installation. Docker's executable bit was not reported and must also be checked. |
-| Existing disk space | Report available bytes on the existing `/usr/local` and `/etc` filesystems. Require at least 10 MiB each for this small source/config/account operation; do not allocate capacity or capture backup bytes. The helper itself is 21,788 bytes. |
-| Owner console and byte delivery | Read back the selected Shanghai instance/main account and existing administrator command-management channel. Confirm `costflow-host-report-v2` is unused, existing agent online, instance RUNNING and VPC. OrcaTerm is not evidence of any of those TAT prerequisites. Resolve an existing owner-controlled plaintext delivery method for the exact helper bytes; no unsupported automatic control, new credential/channel, remote download-and-run or new agent/network. |
+| Fixed entry | Linux, actual `/usr/bin/python3.10` 3.10.12, isolated/no-site/no-bytecode flags, real/effective UID/GID zero; sealed-memory entry only, no arguments. |
+| Source/runtime | Embedded report exact 21,788 bytes/hash; four bootstrap binary pins unchanged and executable; trusted root-owned nonsymlink ancestors. Ubuntu 22.04, fixed isolated stdlib paths and loaded module ownership. Existing `/etc/ld.so.preload` blocks pending separate loader review without reading it. |
+| Host/socket | systemd PID 1, same host network namespace, existing root-owned Docker socket 0660/GID 999 and trusted executable nologin. The instance label is expected binding; owner independently selects the correct terminal. |
+| Targets/resources | Trusted `/usr/local`, `/etc`, existing-or-absent `/usr/local/libexec`; target directories and conventional user/group absent; at least 10 MiB available on both existing target filesystems. No repair, overwrite, account reuse, packages or purchased capacity. |
+| Account tools | Trusted existing executable `/usr/sbin/groupadd`, `/usr/sbin/useradd`, `/usr/sbin/userdel`, `/usr/sbin/groupdel`; capture their actual hashes during preflight and recheck before each fixed invocation. File operations use Python stdlib, not install/rm or a shell. Missing tools stop. |
 
-Do not require the owner to select numeric IDs, paths or command settings.
-The operator collects this bundle, prepares its exact check/installation bytes
-and records pass/fail. A failed or unknown prerequisite blocks installation.
-Docker daemon 26, the exact ten-container set, actual privilege/capability drop,
-bounded report and timing remain checks of the **one approved owner-run report**
-after installation; there is no extra general Docker/DB discovery in this bundle.
-Full backup/recovery facts and later CAM acceptance remain their separate scopes.
+Checks after Python starts cannot prove earlier interpreter/loader/shell trust
+retroactively. This is an ordinary owner-admin operation through their existing
+trusted OrcaTerm channel, not a proven hostile-host or TAT security boundary.
+Existing owner root authority and correct selected instance remain owner-channel
+assumptions. No external TAT facts or extra console preflight block this host-only
+package. Command-name/account/agent/VPC and CAM checks belong to later work.
 
-Minimal read-only approval draft, after its exact payload has been reviewed:
+#### Exact upload package and bounded installation
 
-> 是否同意在同一台 `lhins-aj1j9uqu` 上做一次补充只读安装前检查，
-> 核对 Ubuntu/标准库、目标父目录、现有安装及回滚工具和可用空间，
-> 并在你已有的腾讯控制台只读确认账号、TAT 状态和固定命令名？
-> 只返回固定的检查结果和哈希；不写文件、不安装、不改权限、不读业务数据或密钥。
-> 任一项不通过就停止；不增加服务或登录凭据。
+The two handoff files are generated offline from this checkout:
 
-#### Exact installation manifest, still disabled
+- `costflow-host-inventory-install-candidate.py`: readable installer plus the
+  unchanged reporter embedded as a raw bytes literal. No compressed/base64 or
+  dynamic eval/exec source. Its installed helper remains the original hash.
+- `costflow-host-inventory-launch-candidate.txt`: one short terminal paste,
+  pinned to the exact package size/SHA-256. It never downloads source.
 
-`installation_review_manifest` in the existing template is the concrete review
-record. It is not an installer. Source is the unchanged 21,788-byte
-`scripts/ops_host_inventory.py` from `c9f48a492d61ebaaf699a1098cc3abe8e0d08d4a`,
-SHA-256 `13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e`.
-Only the separately approved owner can deliver/install those exact bytes.
+Use the owner's **existing OrcaTerm file upload**, saving the first file exactly
+at `/tmp/costflow-host-inventory-install-candidate.py` on the selected instance.
+The fixed temporary upload is nonsecret reviewed source, under 64 KiB. Do not
+paste the full package or run it directly. After exact action-time approval,
+paste the second file once in the same existing owner terminal. Its existing
+noninteractive sudo authority starts fixed isolated Python with a cleared
+environment/cwd `/`, an outer 120-second timeout and two-second kill grace.
+No new sudoers entry, login or credential is created.
 
-1. Refresh prerequisites/pins and confirm the action window. Use the existing
-   owner administrator channels only. If their actual availability or exact
-   source-delivery method is not confirmed, do not offer installation as ready.
-2. Create only new system group/user `costflow-report` with the fixed absolute
-   groupadd/useradd arguments in the manifest, nologin, `/nonexistent`, no home,
-   locked password, no supplementary groups/sudo/Docker access. OS allocation
-   supplies IDs; read back positive UID/GID below 65534, the expected name/shell/
-   home, and primary-group-only membership. The new GID must not be 999. New
-   account records are system writes explicitly included in this approval;
-   existing accounts are not modified.
-3. Create `/usr/local/libexec` only if absent; otherwise verify it without
-   changing it. Create `/usr/local/libexec/costflow` and
-   `/etc/costflow-host-inventory` root:root 0755, and the empty
-   `/etc/costflow-host-inventory/docker` root:root 0700. Do not change any existing
-   directory or socket permissions.
-4. Receive only the reviewed source at root:root 0600
-   `/usr/local/libexec/costflow/.host-inventory.py.pending`; verify its exact size
-   and hash before installing root:root 0755 `host-inventory.py`. This temporary
-   file holds nonsecret reviewed source, not a production data/backup copy. Source delivery
-   and its removal are explicit installation writes, excluded from the earlier
-   no-file-write bootstrap. No general uploaded executor or download-and-run.
-5. Render the existing closed approval schema with actual verified UID/GID,
-   pinned script/Python/Docker hashes, instance `lhins-aj1j9uqu` and
-   `metadata_sha256=null`. Use only root:root 0600
-   `/etc/costflow-host-inventory/.approval.json.pending` and `approval.json`;
-   record exact resolved bytes/hash before each final copy. Initially disabled;
-   enable only after all account/path/hash checks immediately before the one
-   approved owner-run report. Do not install recovery metadata or Docker config
-   credentials. Remove only the two matching pending files after readback.
-6. Run the exact fixed report once in the verified owner terminal. Retain only
-   its bounded closed JSON / fixed blocked code. This qualifies host/report
-   behavior, **not TAT startup or persistent access**. Any failed report blocks
-   command creation/activation; use the reviewed literal rollback or stop safely.
-7. After successful host acceptance and owner-account/name checks, use the
-   existing owner administrator console to create exactly one
-   `costflow-host-report-v2`, SHELL, `EnableParameter=false`, Username root,
-   WorkingDirectory `/`, Timeout 50, no default parameters or COS fields.
-   Content is the exact fixed 45-second command above (SHA-256
-   `5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320`,
-   UTF-8/no trailing newline). The API's required Base64 is transport encoding
-   of these reviewed bytes, not hidden executable code. Read back actual
-   CommandId, decoded content hash, settings and account/region; never invent
-   an ID or modify/reuse an existing command. CreateCommand is operation-level
-   resource `*` under existing **owner** authority, never a developer grant.
-   Creation does not invoke TAT. No TAT execution is included by implication.
+The launcher opens the fixed upload with no-follow/nonblocking/close-on-exec,
+requires a regular file of the exact approved size, reads bounded bytes once,
+closes it and verifies the approved SHA-256. It copies that snapshot to a memfd,
+verifies WRITE/GROW/SHRINK/SEAL seals, closes other descriptors above stderr and
+executes fixed isolated Python from the sealed descriptor. It never hashes then
+reopens mutable upload bytes. Seal failure returns `blocked`; no direct-file
+fallback and no protected disk staging before preflight.
 
-No step changes containers, database, application, backup jobs, TLS/certificate
-trust, firewall/network, existing credentials or the three current read grants.
-No paid service, package, CI runner/workflow or production staging stack.
+The repository `scripts/ops_host_inventory_install.py` has an empty payload and
+cannot install directly. Packaging replaces its single `REPORT_SOURCE = b""`
+literal with `rb` plus triple-single-quoted exact reporter bytes; assert the
+report has no triple-single quote, verify its bytes/hash and parse the resulting
+package as Python 3.10. The handoff package/launcher sizes and hashes are pinned
+in `installation_review_manifest.package_delivery`. Regeneration or any byte
+change requires review and fresh hashes before approval.
 
-Rollback is a literal reviewed list, also in the template: remove only the new
-read-back command with owner-only `tat:DeleteCommand` and that exact ID;
-hash/ownership-matched new pending/helper/approval files;
-then newly created directories while empty. Remove `/usr/local/libexec` only
-if created here. Remove only the newly allocated account/group after actual
-ID/membership/process/file-reference checks; never force deletion or remove a
-home recursively. Unknown references or ownership/hash drift stop cleanup rather
-than expand its scope. Do not remove existing accounts, resources or grants.
+The exact manifest uses only these actions after local checks pass:
 
-Chinese installation approval draft, **only after the prerequisite results,
-exact delivery/payload bytes, source/binary/tool pins and rollback are attached**:
+1. Create only new system group/user `costflow-report`; OS allocates actual IDs.
+   User settings: locked password marker `!`, nologin, home `/nonexistent`, no
+   home creation, `--no-log-init`, `CREATE_MAIL_SPOOL=no`. No supplementary groups,
+   Docker socket access or sudo. Verify positive IDs below 65534, distinct from
+   socket GID 999, primary-group-only membership and exact name/shell/home.
+   Normal OS account database/lock/backup-record writes are included; existing
+   identities and membership are not deliberately changed.
+2. Create `/usr/local/libexec` only if absent, plus root:root 0755
+   `/usr/local/libexec/costflow`, `/etc/costflow-host-inventory`; create empty
+   `/etc/costflow-host-inventory/docker` root:root 0700. Preserve existing parent
+   modes and socket permissions. No stack, container or daemon is installed.
+3. Exclusively create the fixed `.host-inventory.py.pending` as 0600, write
+   embedded bytes, fsync, set root:root 0755, then hard-link to the absent fixed
+   final helper and unlink that exact pending file. No overwrite of an existing
+   final path. Track each actual inode and hash, including partial written data.
+4. Exclusively write `.approval.json.pending` root:root 0600 with verified actual
+   UID/GID, source/Python/Docker pins, this instance and `metadata_sha256=null`.
+   Promote to absent `approval.json` with `enabled=false`. Recheck account/files
+   and pins. Immediately before the one report, write enabled pending JSON and
+   replace **only this installation's matching disabled approval inode/hash**.
+   Its trusted new parent permits only root writes; hostile concurrent root
+   mutation is outside the trusted-owner assumption.
+5. Run the existing exact 45-second report once, with its own private process
+   group, null stderr and at most 64 KiB stdout. Account tools each have five
+   seconds; installer alarm 90 seconds, outer 120 seconds. Cleanup kills only
+   each spawned command's private group, including its children. Accept only
+   the report's closed success schema/instance/helper hash. Output one sanitized
+   `installed_host_only` receipt with actual IDs, tool hashes and report.
+   `tat_created=false`, `grants_changed=false` always. Optional recovery metadata
+   is omitted. No Env, full inspect, logs, DB data, credentials or backup capture.
 
-> 是否批准在 `lhins-aj1j9uqu` 上新增专用的禁登录报告账号及上述固定文件，
-> 安装这份哈希已绑定的只读 helper，并由你在现有终端运行一次受限报告？
-> 报告通过后，仅在你已有的管理员控制台创建一个固定 TAT 命令，
-> 不授予 `costflow-dot-ops` 任何新权限，也不自动通过 TAT 执行。
-> 这是新增账号和文件的系统写入；不会修改应用、容器、数据库、备份或网络，
-> 不加入 Docker 组、不创建凭据或付费服务。只在确认的操作窗口内执行，
-> 失败按随附的精确回滚清单处理。
+On failure after mutation, guarded rollback removes only matching newly created
+literal files and empty directories and invokes fixed `userdel costflow-report`
+/ `groupdel costflow-report` only after the tracked actual IDs and memberships
+still match. No force, recursive deletion, home removal or system-wide scan.
+The OS account tools may refuse deletion for an in-use identity. Unknown tool
+completion, file/identity drift or cleanup failure yields `rollback_incomplete`;
+the owner stops and retains that receipt for a separately reviewed recovery.
+Timeout, SIGKILL, crash or uninterruptible I/O can leave partial state or no
+receipt. Cleanup is not guaranteed. The public `/tmp` upload is not deleted by
+the installer; it can remain until separately approved exact cleanup or normal
+host temporary-file lifecycle. Nothing in rollback changes TAT/grants.
 
-TAT launcher/override, output destination, readback isolation, rate/concurrency
-and $0 controls remain unverified. Rehearse adversarial cases only in existing
-isolated approved resources; do not inject hooks or unsafe COS destinations into
-production and do not silently add test resources or a service. Creating the
-fixed command or passing the owner-terminal report establishes none of those
-TAT properties. There is no temporary developer grant in Step 2. Any later
-owner-only TAT test needs its own exact action-time scope; the conditional grant
-and safe CAM acceptance are governed by Step 3.
+**One owner approval draft, after independent review of the pinned files:**
+
+> 是否批准只在 `lhins-aj1j9uqu` 上，通过你现有 OrcaTerm 上传这份固定哈希的
+> 小安装包，然后粘贴一次随附短命令？程序先自动检查全部本机前提，未通过就
+> 不新增账号或安装文件；通过后只新增禁登录报告账号及清单中的固定文件，
+> 运行一次受限报告，失败只清理本次可核验的新建内容。操作限本次确认的窗口，
+> 不修改应用、容器、数据库、备份或网络，不新增费用、凭据、sudo/Docker 权限，
+> 也不创建 TAT 命令或授予 `costflow-dot-ops` 新权限。
+
+Confirm a single owner ten-minute window and correct existing terminal. No
+additional manual host-discovery round is needed. Do not execute on the owner's
+behalf in this preparation task. Successful owner host acceptance would qualify
+that report on this host, not persistent access, backup or full recovery.
+
+### Later owner-console command creation, outside this package
+
+After successful host acceptance, separately confirm existing owner account,
+fixed name availability, online agent/instance/VPC and owner authorization to
+create one `costflow-host-report-v2`: SHELL, parameters false, Username root,
+cwd `/`, timeout 50, no COS/default parameters; exact body/hash above. Read back
+actual CommandId/content/settings. CreateCommand is owner operation-level
+resource `*`; never grant it to the developer, reuse an existing command or
+invent an ID. No TAT call, creation, invocation or grant is included in Step 2.
+Startup/overrides/COS/readback/rate/$0 acceptance still precede the conditional
+grant below; use only existing separately approved isolated resources for real
+rehearsal. Do not add a broker, test server or unsafe production hook/COS probe.
 
 ### Step 3 — conditional exact grant and CAM acceptance
 
@@ -638,6 +646,7 @@ independent review. At the inspected source, all push workflows restrict named
 branches (main/master or exact activation branches); the follow-up `prep/server-ops-handoff-20261003` matches none.
 The receipt/installation-review branch `prep/server-ops-install-review-20261003`
 also matches none of the nine checked-in push workflow filters at this source.
+The new `prep/server-ops-conditional-install-20261003` also matches none.
 Do not open a PR: existing PR CI would run. Recheck remote workflow triggers
 before publication; unknown external integrations are not claimed enumerated.
 Integration, Windows and fresh-cluster files remain owned by other workers.
@@ -647,7 +656,10 @@ identity change and production input. They cover isolated startup, root-owned
 fixed paths/hashes, disabled/unknown approvals, cleared env/cwd, command/output/
 time bounds, all-ID/group/capability drop, no child after drop, closed image/health
 output, metadata binding/age/unknown fields and no partial/secret errors. They
-also parse the candidate as Python 3.10 source. Local tests do not qualify the
+also parse the candidate as Python 3.10 source. Installer tests use synthetic
+NSS/process inputs and temporary files only, with no ownership or OS account
+changes; they cover before-mutation failure, no overwrite, partial-write
+tracking, ID/group exclusion, disabled-to-enabled approval and uncertain cleanup. Local tests do not qualify the
 actual Ubuntu interpreter, Docker templates, TAT launcher, CAM behavior,
 production backup, transfer, restore, Windows or full product gate. No full gate
 or real security/recovery rehearsal is authorized by this preparation.
@@ -677,3 +689,6 @@ or real security/recovery rehearsal is authorized by this preparation.
   agent/VPC/online prerequisites and execution-user/cwd/timeout/COS overrides.
 - [DescribeInvocationTasks](https://cloud.tencent.com/document/api/1340/52680):
   invocation/command/instance filters, hidden-output default and task result.
+
+- [Linux memfd_create/sealing manual](https://man7.org/linux/man-pages/man2/memfd_create.2.html):
+  anonymous memory, descriptor execution/inheritance and verified immutable seals.

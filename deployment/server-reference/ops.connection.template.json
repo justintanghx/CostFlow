@@ -4,8 +4,8 @@
   "execution_supported": false,
   "max_incremental_usd": 0,
   "source": {
-    "commit": "fe0c3d4d422531411d9a74f778fa059d8a20b02e",
-    "tree": "1fc191c101b379c5c442bf8d9d53a8a1107d8463"
+    "commit": "c685545c01f86e74b885876b95b505d301242aee",
+    "tree": "c205202402a53e81d459a7a5908f00ca42b86ac3"
   },
   "target": {
     "region": "ap-shanghai",
@@ -284,18 +284,12 @@
       "installation_and_rollback_tools_trusted_with_hashes": null,
       "usr_local_and_etc_filesystem_headroom_at_least_10_mib": null,
       "existing_owner_host_channel_and_selected_instance": null,
-      "existing_owner_console_account_and_command_name_available": null,
-      "tat_agent_online_instance_running_and_vpc": null,
       "owner_controlled_exact_helper_byte_delivery_method": null,
       "trusted_owner_launcher_before_interpreter_start": null
     },
     "fixed_tools_to_verify": [
       "/usr/sbin/groupadd",
       "/usr/sbin/useradd",
-      "/usr/bin/install",
-      "/usr/bin/id",
-      "/usr/bin/rm",
-      "/usr/bin/rmdir",
       "/usr/sbin/userdel",
       "/usr/sbin/groupdel"
     ],
@@ -320,6 +314,9 @@
         "/usr/sbin/nologin",
         "--password",
         "!",
+        "--no-log-init",
+        "-K",
+        "CREATE_MAIL_SPOOL=no",
         "costflow-report"
       ],
       "password_login": "explicit locked marker !; no usable password, key or credential supplied",
@@ -329,7 +326,7 @@
       "uid": null,
       "gid": null,
       "must_not_use_docker_socket_gid": 999,
-      "system_account_records": "only new costflow-report records in existing OS account databases; do not modify existing accounts"
+      "system_account_records": "normal OS account database, lock and backup-record writes for only the new identity; no deliberate existing identity/membership changes; no mail spool, log init or home"
     },
     "directories": [
       {
@@ -367,10 +364,10 @@
         "path": "/usr/local/libexec/costflow/.host-inventory.py.pending",
         "owner_uid": 0,
         "owner_gid": 0,
-        "mode": "0600",
+        "mode": "0600 initially, root:root 0755 before no-overwrite hard-link promotion",
         "bytes": 21788,
         "sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
-        "purpose": "temporary reviewed-source handoff only; remove exact file after final copy/hash readback"
+        "purpose": "embedded exact existing report; track inode/partial hash, exclusive create, fsync, hard-link only to absent final path, unlink pending"
       },
       {
         "path": "/usr/local/libexec/costflow/host-inventory.py",
@@ -385,7 +382,7 @@
         "owner_uid": 0,
         "owner_gid": 0,
         "mode": "0600",
-        "purpose": "temporary closed JSON with post-creation verified UID/GID; no secrets; exact resolved hash recorded before copy"
+        "purpose": "fixed closed JSON with actual verified IDs: initial disabled promotion, second enabled pending promoted only over our matching disabled inode/hash immediately before one report"
       },
       {
         "path": "/etc/costflow-host-inventory/approval.json",
@@ -400,7 +397,7 @@
     "recovery_metadata": "not installed; metadata_sha256=null",
     "first_report": {
       "count": 1,
-      "channel": "verified owner terminal only; no TAT execution is included unless separately verified and explicitly approved",
+      "channel": "existing owner OrcaTerm only after exact host-only approval; no TAT operation included",
       "body_reference": "command_candidate.Content",
       "maximum_command_seconds": 45,
       "kill_grace_seconds": 2,
@@ -408,7 +405,17 @@
       "child_seconds": 8,
       "maximum_stdout_bytes": 65536
     },
-    "fixed_command_creation": {
+    "rollback": [
+      "No TAT call, command or new grant exists in this host-only scope; preserve current three reads.",
+      "Remove only matching tracked root-owned inodes/hashes at the four literal pending/final paths, then only empty newly created directories. Never remove existing paths or /tmp upload.",
+      "Remove only tracked newly allocated user/group with actual IDs and expected memberships using userdel NAME/groupdel NAME, no force, recursive/home deletion or broad scan. Account tools may refuse in-use identities.",
+      "Unknown tool completion, drift, cleanup failure -> rollback_incomplete; crash/SIGKILL/uninterruptible I/O can leave partial state/no receipt, no guaranteed cleanup."
+    ],
+    "persistent_grant": "not requested; startup/override/COS/readback/rate/$0 acceptance remains a later conditional action",
+    "release_backup_and_signing_scope": "excluded; no services, packages, credentials, networking, database/container changes or production backup capture",
+    "prerequisite_method": "automatic at the START of this one conditionally approved installer, before any account/installation-path mutation; no extra manual host probe",
+    "tool_hash_binding": "capture existing trusted tools in preflight; recheck before fixed invocations; no guessed hashes or package installation",
+    "future_fixed_command_creation_excluded": {
       "name": "costflow-host-report-v2",
       "create_after": "successful approved installation and owner-run acceptance; confirmed owner account/name availability",
       "action": "tat:CreateCommand",
@@ -417,16 +424,32 @@
       "content_encoding": "API requires Base64 of exact reviewed UTF-8 bytes; this is transport encoding, not obscured executable code",
       "content_sha256": "5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320",
       "grant_to_costflow_dot_ops": false,
-      "command_id": null
+      "command_id": null,
+      "owner_approval": "separate later exact approval; excluded from this package"
     },
-    "rollback": [
-      "No new developer grant exists; preserve the three existing Lighthouse reads.",
-      "If created, remove only the read-back new fixed CommandId under separately approved rollback authority; never reuse/edit/delete an existing command.",
-      "Stop on ownership/hash/identity drift; remove only matching newly created pending/helper/approval files by their exact literal paths, no recursive deletion.",
-      "Remove only newly created directories while empty, including /usr/local/libexec only if created here.",
-      "Remove only the newly allocated costflow-report user/group after checking actual UID/GID, memberships, processes and file references; no forced or recursive account deletion."
-    ],
-    "persistent_grant": "not requested; startup/override/COS/readback/rate/$0 acceptance remains a later conditional action",
-    "release_backup_and_signing_scope": "excluded; no services, packages, credentials, networking, database/container changes or production backup capture"
+    "package_delivery": {
+      "enabled": false,
+      "execution_supported": false,
+      "owner_approval": "not_requested",
+      "method": "existing OrcaTerm file upload plus one short pinned terminal paste after exact action-time approval",
+      "upload_path": "/tmp/costflow-host-inventory-install-candidate.py",
+      "package_filename": "costflow-host-inventory-install-candidate.py",
+      "package_bytes": 39843,
+      "package_sha256": "6e8603886847ab5b6127a5e924f87f7656172c3d961b6c76ed453e43d8e70ad2",
+      "installer_repository_path": "scripts/ops_host_inventory_install.py",
+      "report_embedding": "existing exact reporter bytes as readable raw literal; repo installer has empty payload",
+      "launcher_filename": "costflow-host-inventory-launch-candidate.txt",
+      "launcher_bytes": 1588,
+      "launcher_sha256": "09b401062a1fd8deac5691377427c0b5931b169908c20c279d10c2dd32ee65ca",
+      "launcher_content": "/usr/bin/sudo -n -u root /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=2s 120s /usr/bin/python3.10 -I -S -B - 2>/dev/null <<'COSTFLOW_FIXED_INSTALL'\nimport os,sys\ntry:\n import stat,hashlib,fcntl\n if (os.getuid(),os.geteuid(),os.getgid(),os.getegid())!=(0,0,0,0): raise ValueError()\n os.environ.clear(); os.chdir('/')\n fd=os.open('/tmp/costflow-host-inventory-install-candidate.py',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)\n try:\n  st=os.fstat(fd)\n  if not stat.S_ISREG(st.st_mode) or st.st_size!=39843: raise ValueError()\n  data=b''\n  while len(data)<=39843:\n   chunk=os.read(fd,min(4096,39843+1-len(data)))\n   if not chunk: break\n   data+=chunk\n finally: os.close(fd)\n if len(data)!=39843 or hashlib.sha256(data).hexdigest()!='6e8603886847ab5b6127a5e924f87f7656172c3d961b6c76ed453e43d8e70ad2': raise ValueError()\n m=os.memfd_create('costflow-fixed-install',os.MFD_ALLOW_SEALING|os.MFD_CLOEXEC)\n p=0\n while p<len(data):\n  n=os.write(m,data[p:])\n  if n<=0: raise ValueError()\n  p+=n\n seals=fcntl.F_SEAL_WRITE|fcntl.F_SEAL_GROW|fcntl.F_SEAL_SHRINK|fcntl.F_SEAL_SEAL\n fcntl.fcntl(m,fcntl.F_ADD_SEALS,seals)\n if fcntl.fcntl(m,fcntl.F_GET_SEALS)&seals!=seals: raise ValueError()\n os.set_inheritable(m,True)\n os.closerange(3,m); os.closerange(m+1,1048576)\n os.execve('/usr/bin/python3.10',['/usr/bin/python3.10','-I','-S','-B','/proc/self/fd/'+str(m)],{'LANG':'C','LC_ALL':'C'})\nexcept BaseException:\n print('{\"schema\":\"costflow.ops_install_receipt.v1\",\"status\":\"blocked\",\"error\":\"upload_or_sealed_launch_failed\"}')\n sys.exit(1)\nCOSTFLOW_FIXED_INSTALL\n",
+      "sealed_memory_only": true,
+      "account_and_installed_file_mutations_before_preflight": false,
+      "package_upload_source_write": "explicitly included nonsecret temporary upload; not removed by installer",
+      "internal_seconds": 90,
+      "outer_seconds": 120,
+      "kill_grace_seconds": 2,
+      "maximum_stdout_bytes": 65536,
+      "network_or_tat_or_grant_actions": false
+    }
   }
 }
