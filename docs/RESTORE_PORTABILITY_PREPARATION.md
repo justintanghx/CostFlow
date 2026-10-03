@@ -922,3 +922,41 @@ execution authority. Even after a useful V2 result, selecting the exact existing
 private OneDrive folder, encryption-material custody, retention limit and an
 authorized provider readback remains separate work. No keys, storage, account,
 production dump, deployment, migration or CI activation is created by this V2.
+
+### V3 proposal after the owner's V2 stat-observation block
+
+The parent forwarded owner event `Sentinel_d5fd88ba7a60819194ccdfdabae2d9d9`
+at **13:07:03 UTC**: V2 delivery/inner probe were blocked by
+`backup_metadata.backup_artifact.group_or_other_writable`, observed UID/GID
+1000:1000, mode 0664, ordinary file, one link, allowed UIDs `[0,1000]`.
+The receipt did not identify the file key/directory. It reported root-private
+probe/directory removal and upload preservation, not independently rechecked
+by this workstream. That V2 approval is consumed. Do not change host permissions
+or retry V2; no new production operation follows from this receipt.
+
+The mistake is treating a stat-only artifact observation as a content-trust
+check. [V3's reviewed proposal](rehearsal/owner-backup-metadata-delivery-v3-20261003/README.md)
+uses explicit **partial-observation schemas**, with coverage always unknown.
+Strict runtime/home identity and script/config content-read checks remain.
+Each optional script/config/directory receives an explicit absent, unsafe unread,
+unavailable or observed record, retaining useful independent observations.
+Backup/sidecar leaves use repeated no-follow stats; neither body is opened.
+Writable/foreign-owner/nonregular/link/race flags cannot authorize content access.
+Nonregular sizes do not become dump-byte totals. Sidecar hash assertions are
+not read in V3 and stay unknown. Config credentials remain redacted and unused.
+Cron, system-cron/completion/extra-path exclusions remain unchanged.
+
+The existing package/resource/stdout caps stay fixed. Per-file oversize and
+local directory observation limits become visible incomplete optional records;
+global resource/deadline/output failures still block. When necessary, omit only
+artifact detail rows with explicit counts, while preserving all fixed sections
+and aggregate warnings. Matching stat pairs do not imply an atomic snapshot,
+backup completeness, credential validity, routing, transfer or recovery.
+
+[The new scope](ops_backup_metadata_owner_v3.scope.json) and
+[Chinese proposal/instructions](CostFlow-本机备份检查-V3-修订方案及一次性操作说明-20261003.txt)
+are for parent review first. V1/V2 byte evidence is frozen. No V3 server execution,
+permission change, Library save, transfer, deployment or CI activation is
+performed by this preparation. After proposal acceptance, exact Library delivery
+and fresh V3 owner approval are still required. Destination privacy, existing
+encryption custody/retention and real full-stack/data restore remain unqualified.

@@ -1,0 +1,53 @@
+CostFlow 本机备份元数据观察 V3：待审方案，一次批准、一次执行
+
+这是修订后的待审方案，尚未批准或执行。V1、V2 的执行批准已消耗，不能复用。
+V2 因一个 1000:1000/0664 备份文件停止；无需也不得为此改服务器权限。
+本方案先审查，再通过 Library 交付；只有获得这份 V3 的新批准后才能操作。
+批准范围：上传这一个非敏感程序，临时新建 root 私有检查文件和目录，观察一次并清理这两个新建路径。
+备份文件和校验文件只核对数字身份、类型、时间/大小，不打开正文，不执行、不传输。
+可写文件只标记为未可信的观察；替换、缺失、无法观察会明确标记，覆盖范围始终未知。
+三个已知脚本和一个固定 rclone 配置的正文读取仍需严格权限、无符号链接和长度检查。
+不安全或不可用的可选项只返回错误状态，正文不用于提取静态设置；不静默省略。
+rclone 只输出已选网盘名称/类型，凭证不输出、不使用；用户 cron 正文不读取。
+结果 partial_observation 只表示完成有限观察，不能证明备份完整、凭证有效、定时任务路由或生产恢复成功。
+输出较大时会明确计数省略部分文件详情，仍保留每个可选项目及汇总问题。
+不改服务器权限、账户、定时任务或现有报告命令，不运行备份/rclone，不访问网盘。
+
+1. 新批准后，在现有 OrcaTerm 私有连接中确认服务器 lhins-aj1j9uqu。
+   上传 costflow-backup-metadata-owner-v3-20261003.py 到 /tmp/，文件名不变。
+   同名文件已存在则停止，不覆盖、不改权限、不安装程序。
+2. 上传后十分钟内，在同一终端依次粘贴以下两段，包括末尾换行。
+   第一段后等待续行提示，再粘贴第二段；程序自动核对，无需计算哈希。
+3. 只执行一次，约一分钟内将完整结果发回当前私有 CostFlow 会话。
+   blocked、sudo 错误、校验失败或无结果都立即停止，不修权限、不重新粘贴或重跑。
+   任意下一次运行都需要新批准，不能复用此前或本次已消耗的批准。
+4. root 私有检查文件和目录正常结束会清理；上传文件保留，以免误删同名替换文件。
+   程序没有技术上的一次性锁，即使十分钟内还能运行，也禁止第二次执行。
+   收到结果后，可用现有文件界面删除你本次上传的这一个文件。
+   替换、断电或清理不完整时停止并报告，不批量清理。
+
+第一段：
+```sh
+sudo -n /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=3s 55s /usr/bin/python3.10 -I -S -B - <<'CF_LOCAL'
+import os,stat,hashlib,fcntl,json
+try:
+ f=os.open('/tmp/costflow-backup-metadata-owner-v3-20261003.py',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK);s=os.fstat(f);b=os.read(f,65537);t=os.fstat(f);os.close(f)
+ def ident(x):return [x.st_dev,x.st_ino,x.st_uid,x.st_gid,x.st_mode,x.st_nlink,x.st_size,x.st_mtime_ns,x.st_ctime_ns]
+ assert stat.S_ISREG(s.st_mode) and s.st_nlink==1 and not s.st_mode&18 and s.st_size==64448 and ident(s)==ident(t) and len(b)==64448 and hashlib.sha256(b).hexdigest()=='58c4a486accc65fa2b9af7f91780e342fe272437044119e0f8bdff88f9bbc48e'
+ ids=[]
+ for payload in (b,json.dumps(ident(s)).encode()):
+```
+
+第二段：
+```sh
+  d=os.memfd_create('cf-local',os.MFD_ALLOW_SEALING);assert os.write(d,payload)==len(payload);fcntl.fcntl(d,fcntl.F_ADD_SEALS,fcntl.F_SEAL_WRITE|fcntl.F_SEAL_GROW|fcntl.F_SEAL_SHRINK|fcntl.F_SEAL_SEAL);os.set_inheritable(d,True);ids.append('/proc/self/fd/'+str(d))
+ for k in os.listdir('/proc/self/fd'):
+  n=int(k)
+  if n>2 and '/proc/self/fd/'+k not in ids:
+   try:os.close(n)
+   except OSError:pass
+ os.execve('/usr/bin/python3.10',['/usr/bin/python3.10','-I','-S','-B',*ids],{'LANG':'C','LC_ALL':'C'})
+except Exception:
+ print(json.dumps({'status':'blocked','error':'upload_or_sealed_launch_invalid','diagnostic':{'stage':'launcher','path_category':'uploaded_source','observed':{'uid':s.st_uid,'gid':s.st_gid,'mode':format(stat.S_IMODE(s.st_mode),'04o')} if 's' in locals() else None}}));raise SystemExit(1)
+CF_LOCAL
+```

@@ -1,0 +1,196 @@
+{
+  "schema": "costflow.owner_backup_metadata_delivery.v3",
+  "execution_approved": false,
+  "server_operation_performed": false,
+  "target": {
+    "instance_id": "lhins-aj1j9uqu",
+    "channel": "existing owner OrcaTerm private console",
+    "binding": "owner selects the existing target connection; probe does not claim cloud identity observation",
+    "host_report_reference": "owner stat 2026-10-03 12:33:17 UTC and forwarded V2 blocked receipt 2026-10-03 13:07:03 UTC"
+  },
+  "approval_scope": [
+    "one fresh nonsecret V3 program upload after parent proposal review and fresh owner approval",
+    "one root-private ephemeral probe file and directory",
+    "one bounded partial-observation probe; backup/sidecar and user-cron leaves stat only; strict script/config content reads",
+    "cleanup only newly created root-private probe and directory; preserve owner upload"
+  ],
+  "approval_does_not_cover": [
+    "TAT or cloud API invocation",
+    "saved cmd-im4yg8hw changes or reuse",
+    "UID/GID 998 or grant changes",
+    "new accounts, keys, storage or paid resources",
+    "backup capture, rclone execution, remote authentication, transfer or retention deletion",
+    "database access, dump content reads, migration, deployment or rollback"
+  ],
+  "runtime": {
+    "executable": "/usr/bin/python3.10",
+    "version": "3.10.12",
+    "sha256": "45692c3da2492563eabf0a8f5dc18d20dc9c34ffe3a18202563e00bae684be91",
+    "pin_origin": "previous verified owner bootstrap/V3 host binary identity",
+    "flags": [
+      "-I",
+      "-S",
+      "-B"
+    ],
+    "environment": {
+      "LANG": "C",
+      "LC_ALL": "C"
+    },
+    "binary_pins": {
+      "/usr/bin/python3.10": "45692c3da2492563eabf0a8f5dc18d20dc9c34ffe3a18202563e00bae684be91",
+      "/usr/bin/env": "9b5a2c349d5f54684960e3282e56dadce404ce27bb136bd3b3f6bc18390d4d40",
+      "/usr/bin/timeout": "0618e1ae490fafc2fa57664dae2f6f7c11f469f97e7083406f823d9083d43361"
+    },
+    "fresh_binary_readback": "launcher verifies before staging"
+  },
+  "action_window": {
+    "start": "fresh upload in the approved retained OrcaTerm session",
+    "maximum_upload_age_seconds": 600,
+    "maximum_clock_skew_seconds": 30,
+    "attempts": 1,
+    "automatic_retries": 0,
+    "technical_one_shot_lock": false,
+    "approval_requirement": "fresh V3 owner approval after review; V1 and V2 approvals consumed; one launch and no retries",
+    "proposal_review_required_before_owner_prompt": true
+  },
+  "temporary_paths": [
+    {
+      "path": "/tmp/costflow-backup-metadata-owner-v3-20261003.py",
+      "creator": "owner fresh upload, absent before upload",
+      "retirement": "preserved_fresh_upload; owner may dispose only this fresh upload using existing file UI after receipt",
+      "technical_repeat_possible_within_freshness_window": true
+    },
+    {
+      "path": "/run/costflow-backup-metadata-1beb99571918d13d5e7f1c717c03f5e802857533eabe6f68596f53f1608d56ec/probe.py",
+      "creator": "this launcher only, O_EXCL",
+      "owner": "root",
+      "mode": "0400",
+      "retirement": "only if original created file and directory identities still match"
+    },
+    {
+      "path": "/run/costflow-backup-metadata-1beb99571918d13d5e7f1c717c03f5e802857533eabe6f68596f53f1608d56ec",
+      "creator": "this launcher only, mkdir requires absence",
+      "owner": "root",
+      "mode": "0700",
+      "retirement": "only if original created directory identity matches and directory is empty"
+    }
+  ],
+  "failure_policy": {
+    "collision": "stop, preserve all existing paths",
+    "changed_file": "stop, preserve changed files",
+    "unknown_execution_or_forced_power_loss": "no retry or broad cleanup; inspect exact owned paths later"
+  },
+  "resources": {
+    "host_minimum_mem_available_bytes": 402653184,
+    "run_minimum_free_bytes": 1048576,
+    "delivery_address_space_bytes": 134217728,
+    "probe_address_space_bytes": 134217728,
+    "maximum_combined_address_space_bytes": 268435456,
+    "delivery_cpu_seconds": 8,
+    "probe_cpu_seconds": 5,
+    "delivery_fd_limit": 48,
+    "probe_fd_limit": 32,
+    "core_bytes": 0,
+    "staged_file_limit_bytes": 65536,
+    "probe_output_bytes": 8192,
+    "delivery_output_bytes": 12288,
+    "outer_seconds": 55,
+    "outer_kill_grace_seconds": 3,
+    "probe_seconds": 40,
+    "probe_kill_grace_seconds": 3
+  },
+  "immutable_probe": {
+    "repository_path": "scripts/ops_backup_metadata_v3.py",
+    "bytes": 42429,
+    "sha256": "1beb99571918d13d5e7f1c717c03f5e802857533eabe6f68596f53f1608d56ec"
+  },
+  "program": {
+    "repository_path": "docs/rehearsal/owner-backup-metadata-delivery-v3-20261003/costflow-backup-metadata-owner-v3-20261003.py",
+    "bytes": 64448,
+    "sha256": "58c4a486accc65fa2b9af7f91780e342fe272437044119e0f8bdff88f9bbc48e"
+  },
+  "launcher": {
+    "repository_path": "docs/ops_backup_metadata_owner_v3.command.txt",
+    "bytes": 1570,
+    "sha256": "d59e28f2fc46f6ed73178359977540d4507974d028107f7629126fb2e5cb7047"
+  },
+  "instructions": {
+    "repository_path": "docs/CostFlow-\u672c\u673a\u5907\u4efd\u68c0\u67e5-V3-\u4fee\u8ba2\u65b9\u6848\u53ca\u4e00\u6b21\u6027\u64cd\u4f5c\u8bf4\u660e-20261003.txt",
+    "bytes": 4202,
+    "sha256": "f77bf1c5d0928a5eab7193a8d1007c55452ca84a682907db6085c656c7ba1d2e"
+  },
+  "console_chunks": [
+    {
+      "bytes": 750,
+      "sha256": "69a83cc05def61523171f740b22bff05b5e67b434b6e836c1d15623d5c585ff1"
+    },
+    {
+      "bytes": 820,
+      "sha256": "4ce9163561a2e1364722f0d08387db387dd3497ef92a376f4e2373bc1145dea3"
+    }
+  ],
+  "qualification": {
+    "native_cpython_31012_synthetic_tests": true,
+    "native_ubuntu_host_preflight_qualified": false,
+    "actual_console_or_production_execution": false,
+    "production_restore_or_offhost_destination_accepted": false,
+    "native_ubuntu2204_python31012_synthetic_fixtures": true
+  },
+  "technical_scope_ready_for_owner_approval": true,
+  "owner_handoff_ready": false,
+  "library_delivery": {
+    "state": "not_saved",
+    "files_created": 0,
+    "next_step": "parent reviews frozen V3 proposal first; then use existing working ordered Library route before fresh owner approval; do not restart workspace network-failed route"
+  },
+  "delivery_template": {
+    "repository_path": "scripts/ops_backup_metadata_delivery_v3.py",
+    "bytes": 20823,
+    "sha256": "4661432afac68086fb519d564dc5bf090640a97dd23ed1dc6ec3bfbfd2412b1c"
+  },
+  "known_path_scope": {
+    "scripts": [
+      "/opt/costflow/backup.sh",
+      "/opt/costflow/onedrive-upload.sh",
+      "/home/ubuntu/cf-backup.sh"
+    ],
+    "config": "/home/ubuntu/.config/rclone/rclone.conf",
+    "ubuntu_uid": 1000,
+    "cron_parent": {
+      "path": "/var/spool/cron/crontabs",
+      "uid": 0,
+      "gid": 112,
+      "mode": "1730"
+    },
+    "cron_leaf_content_read": false,
+    "declared_extra_paths_read": false,
+    "cron_job_routing_complete": false,
+    "backup_directories": [
+      "/opt/costflow/backups/hourly",
+      "/opt/costflow/backups/daily",
+      "/home/ubuntu/backups"
+    ],
+    "system_cron_content_read": false,
+    "owner_completion_content_read": false,
+    "cron_spool_leaf_files": [
+      "root",
+      "ubuntu"
+    ],
+    "backup_artifact_body_read": false,
+    "checksum_sidecar_content_read": false,
+    "unsafe_optional_section_policy": "return explicit unsafe/unavailable/absent observation; do not weaken content reader or ancestor trust",
+    "backup_leaf_trust": "untrusted_stat_only; flags for writable/foreign UID/nonregular/link/race states; all coverage unknown"
+  },
+  "partial_observation_contract": {
+    "inner_schema": "costflow.local_backup_metadata.v3",
+    "outer_schema": "costflow.local_backup_metadata_delivery.v3",
+    "completed_status": "partial_observation",
+    "coverage": "unknown",
+    "missing_optional_paths_recorded": true,
+    "unsafe_optional_paths_recorded": true,
+    "no_success_or_backup_acceptance_implied": true,
+    "resource_deadline_global_text_entry_output_caps_remain_mandatory": true,
+    "bounded_directory_limit_returns_incomplete_section": true,
+    "detail_rows_may_be_visibly_omitted_under_original_stdout_cap": true
+  }
+}

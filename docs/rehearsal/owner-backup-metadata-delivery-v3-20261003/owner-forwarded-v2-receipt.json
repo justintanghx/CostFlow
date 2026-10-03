@@ -1,0 +1,51 @@
+{
+  "schema": "costflow.owner_forwarded_v2_blocked_receipt.v1",
+  "forwarded_event_id": "Sentinel_d5fd88ba7a60819194ccdfdabae2d9d9",
+  "reported_at": "2026-10-03T13:07:03Z",
+  "provenance": "normalized from parent-forwarded owner result; no raw console transcript or signed cloud response independently obtained",
+  "owner_execution_approval_consumed": true,
+  "server_invoked_by_workstream": false,
+  "production_retry_authorized": false,
+  "normalized_receipt": {
+    "schema": "costflow.local_backup_metadata_delivery.v2",
+    "status": "blocked",
+    "error": "local_probe_blocked",
+    "diagnostic": {
+      "stage": "delivery",
+      "path_category": "fixed_delivery",
+      "reason": "local_probe_blocked",
+      "issue_id": "delivery.fixed_delivery.local_probe_blocked"
+    },
+    "probe_sha256": "4a0017879121959b2a3921b93d9ad702fe3bdb4a4a24cf8bc92cdcfa87ab4a68",
+    "probe": {
+      "schema": "costflow.local_backup_metadata.v2",
+      "status": "blocked",
+      "error": "unsafe_ownership_or_mode",
+      "diagnostic": {
+        "stage": "backup_metadata",
+        "path_category": "backup_artifact",
+        "reason": "group_or_other_writable",
+        "issue_id": "backup_metadata.backup_artifact.group_or_other_writable",
+        "observed": {
+          "uid": 1000,
+          "gid": 1000,
+          "mode": "0664",
+          "links": 1,
+          "type": "file"
+        },
+        "allowed_uids": [
+          0,
+          1000
+        ]
+      }
+    },
+    "cleanup": {
+      "probe": "removed_owned_file",
+      "directory": "removed_owned_directory",
+      "upload": "preserved_fresh_upload"
+    }
+  },
+  "actual_artifact_path_or_key_reported": false,
+  "metadata_or_backup_acceptance_obtained": false,
+  "cleanup_independently_reverified": false
+}
