@@ -1,0 +1,109 @@
+# One key-free native Velopack fixture — prepared, disabled
+
+Parent review is required before activation. No job has run. This is synthetic
+packaging-mechanics preparation, with no CostFlow product build, signing key,
+certificate generation/import, trust change, installer execution, users or data.
+
+## Exact proposed run
+
+| Boundary | Fixed scope |
+|---|---|
+| Activation | First non-force creation push to `cloud/velopack-fixture-activation-v1`; owner `justintanghx`; one run, attempt 1; no ref recreation/default-branch change |
+| Job | One standard `windows-2025`, **10-minute** timeout; workflow job remains literal `false` |
+| Spend | **$0 added**; parent must confirm current included quota/storage and freeze public cost evidence before activation; a JSON attestation alone cannot authenticate billing |
+| Native actions | Two unsigned `vpk pack` calls, two tiny fixture compilations, one official `Update.exe patch`; no install/apply/uninstall or fixture launch |
+| Fixture | `CostFlowPackagingFixture`, `Fixture.exe`, **0.0.1 → 0.0.2**, 2 MiB synthetic blob plus changed/added/removed files; app check explicitly skipped |
+| Tool acquisition | One anonymous HTTPS download from exact NuGet URL; no redirects; ≤128 MiB download, ≤64 MiB Windows/.NET 8 extraction; no global tool installation/cache/signing vendor extraction |
+| Scratch/output | New runner-temp directory; ≤128 MiB generated fixture output; 120-second command timeouts; failures retained on disposable runner |
+| Artifact | One fixed public `result.json`, ≤128 KiB, one-day retention; no binaries, tool archives, arbitrary logs or credentials |
+
+The repository's measured CLI notes record **1.2.0**. Earlier 0.0.1298 fields
+were synthetic receipt-fixture values, not evidence of the actual installed tool.
+The selected official NuGet package is **130524468 bytes**, SHA-256
+`c3a2d80cef556dcd0dbd27b3c0363c642d79842be6b6955de116d30bfe2f399f`,
+with source commit `f2edcbcafb81da5b3c884aaea330e225ad91d8b6` from its Nuspec.
+[Official package](https://www.nuget.org/packages/vpk/1.2.0).
+[Tool lock](../scripts/cloud_velopack_tool_lock.json) also pins the net8 DLL/config
+and vendor Setup/Update/stub/zstd bytes. The runner requires preinstalled .NET 8
+and the Windows Framework compiler, and records host/compiler/runtime identities;
+those hosted-image components are observed, not claimed to be hermetically pinned.
+Local archive/hash/member extraction passed; **no executable was launched locally**.
+The final scoped offline gate passed **976 tests**, with **32 Windows/PowerShell
+skips**; the new fixture contracts account for 37 passing cases. Ruff, compile,
+generated-document consistency and whitespace checks passed. These checks include
+the actual clean-source return shape and late source/tool/archive/reconstruction
+drift; all native command-control-flow fixtures are mocks. They do not replace a
+real Windows run or the full product/native gate.
+
+The [disabled workflow](../.github/workflows/cloud-velopack-fixture.yml) uses
+the retained new-branch activation pattern, pinned checkout/Python/upload actions,
+read-only repository permission and no secret references. Public approval
+[template](../scripts/cloud_velopack_fixture_approval.json) remains disabled with
+empty source/file pins and unapproved spend evidence. The parent fills and reviews
+these after the final source commit exists; this document grants no activation.
+The parent must also verify the activation ref has never been used. Event guards
+cannot independently prevent an account owner from deleting/recreating a ref.
+
+## What an actual passing run would establish
+
+The runner retains both wrapper versions before vpk's second pack overwrites its
+unversioned names. Shared validators compare every source/generated file in full
+and portable packages, NuGet ID/version and `sq.version`, exact feed size/SHA-1/
+SHA-256 rows, and exact embedded Setup nupkg bytes. Native patch output must match
+the target's all-member content digest. ZIP recompression may change archive hash.
+It rereads originals and reconstructed bytes at the end, preserving the parent's
+stale-success fix. Mock command-control-flow tests are explicitly offline evidence.
+
+Official v1.2.0 adds `Squirrel.exe`, an execution stub and `sq.version` to full
+payloads; portable moves updater/stub to root `Update.exe`/`Fixture.exe`. The
+shared `velopack_portable` layout now binds those moves instead of omitting the
+generated executables. Product use still requires their inclusion in an approved
+signed inventory; an observed generated file cannot become approved metadata.
+No private key is needed for this fixture. Existing vendor binaries may retain
+publisher signatures; this run performs no signing or trust verification.
+
+## Independent installer payload review
+
+Velopack Setup uses a 32-byte marker preceded by little-endian offset/length and
+appends the complete full nupkg. `verify_velopack_setup_bound` checks one marker,
+bounds and exact range hash against the selected full, before/after file identity,
+and permits a signature trailer. It never launches Setup. This parser follows
+the locked [SetupBundle source](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/vpk/Velopack.Packaging.Windows/SetupBundle.cs)
+and [native consumer](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/bins/src/setup.rs).
+It proves embedded byte identity; native signer/trust/installation remain separate.
+
+**Inno FullSetup is not covered by that header.** The actual recipe embeds three
+files: `CostFlow-Setup.exe`, `costflow_ca.cer`, `InstallCert.ps1`; it also contains
+CA installation, legacy uninstall, process-stop and ACL actions. Do not execute
+it merely to extract payloads. Reviewed staging hashes/ISCC success/wrapper hash
+alone do not prove the compressed embedded files. A later packet must freeze
+exact ISCC/recipe/wrapper bytes and qualify a compatible read-only extractor on
+a benign fixture; then read back exactly those three embedded files, bind the
+Setup to its full nupkg and the public CA DER to the approved root. Copying staged
+files or searching compressed bytes is insufficient. No unreviewed extractor or
+extra dependency is introduced here. Inno's documented Setup arguments do not
+provide an extraction-only switch that bypasses its installation behavior.
+[Official Setup command line](https://jrsoftware.org/ishelp/topic_setupcmdline.htm).
+
+Real product signing, internal-CA trust/revocation, timestamping, generated stub
+signing, FullSetup extraction/native behavior, installation, GUI update/fallback,
+user-state rollback and release qualification remain open. Native fixture receipts
+can qualify only `native_velopack_mechanics_verified`, never product release.
+
+## Short owner approval wording for the parent
+
+“Approve owner-only private **justintanghx/CostFlow-Signing** setup through GitHub's
+website. Change Codex from **All repositories** to **Only select repositories**,
+preserving intended source access and excluding Signing; review other writer
+apps/tokens too. Upload only the reviewed disabled workflow/public files and add
+an expiring source-read token restricted to **CostFlow**, **Contents: read** and
+**Actions: read**. This approval does not move a private key or start CI.”
+
+“Before a separate private-key handoff, choose the exact disposable Windows trust
+target/CA scope. Later approve the final hash-bound $0 native packet; the owner
+alone makes a fresh encrypted leaf-only export and enters the two leaf secrets
+directly in Signing, outside chat. Existing backups/store keys stay intact; no
+CA private key, paid certificate or public SmartScreen reputation is promised.”
+
+[Owner custody proposal](CLOUD_SIGNING_OWNER_SETUP.md) contains the precise UI path,
+secret names and trust boundary. No security/persistent-access action occurred.

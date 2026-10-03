@@ -43,6 +43,21 @@ def test_one_bounded_fixture_approval_is_not_cost_authentication_or_product_sign
     assert all(reply[key] is False for key in fixture.PUBLIC_FLAGS)
 
 
+def test_host_context_binds_identity_from_actual_clean_source_return_shape(authorization, tmp_path):
+    approval, expected, root = authorization
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps(expected["push"]))
+    names = {"repository": "GITHUB_REPOSITORY", "event": "GITHUB_EVENT_NAME", "actor": "GITHUB_ACTOR",
+             "triggering_actor": "GITHUB_TRIGGERING_ACTOR", "job": "GITHUB_JOB", "ref": "GITHUB_REF",
+             "workflow_sha": "GITHUB_WORKFLOW_SHA", "hosted": "RUNNER_ENVIRONMENT", "os": "RUNNER_OS"}
+    env = {name: expected[key] for key, name in names.items()}
+    env.update(GITHUB_EVENT_PATH=str(event), GITHUB_RUN_ATTEMPT="1", GITHUB_SHA=expected["activation_sha"])
+    source = {**approval["implementation"], "run_attempt": 1, "clean": True, "release_qualified": False}
+    actual = fixture.host_context(env, source)
+    assert actual == expected
+    assert fixture.verify_approval(approval, actual, root)["approval_consistent"] is True
+
+
 @pytest.mark.parametrize("change", ["disabled", "enabled_integer", "repeat", "minutes", "spend", "file",
     "created", "force", "before", "after", "attempt", "actor", "branch", "os", "workflow_sha"])
 def test_native_fixture_rejects_scope_replay_cost_and_source_drift(authorization, change):
@@ -150,6 +165,7 @@ def test_no_tool_key_or_vpk_signing_environment_is_read_or_forwarded():
     child = fixture.child_environment(env)
     assert not any(name in child for name in ("GITHUB_TOKEN", "COSTFLOW_SIGNING_LEAF_PFX_B64", "VPK_SIGN_PARAMS"))
     assert child["DOTNET_CLI_TELEMETRY_OPTOUT"] == "1"
+    assert child["DOTNET_GENERATE_ASPNET_CERTIFICATE"] == "false"
 
 
 def test_tool_lock_extracts_only_net8_and_locked_native_helpers(tmp_path):
@@ -189,8 +205,8 @@ def test_new_workflow_remains_disabled_exactly_bounded_and_key_free():
     assert approval["limits"] == fixture.LIMITS
 
 
-@pytest.mark.parametrize("mutate_reconstruction", [False, True])
-def test_fixture_control_flow_fakes_bind_outputs_and_reject_stale_success(tmp_path, monkeypatch, mutate_reconstruction):
+@pytest.mark.parametrize("late_mutation", ["none", "reconstruction", "source", "tool", "archive"])
+def test_fixture_control_flow_fakes_bind_outputs_and_reject_stale_success(tmp_path, monkeypatch, late_mutation):
     """All command results are mocked. This never constitutes native evidence."""
     import shutil
     source_root, runner_temp = tmp_path / "source", tmp_path / "runner"
@@ -202,7 +218,11 @@ def test_fixture_control_flow_fakes_bind_outputs_and_reject_stale_success(tmp_pa
         shutil.copyfile(ROOT / name, path)
     lock = json.loads((source_root / fixture.LOCK_NAME).read_text())
     vendor = b"SYNTHETIC MOCK UPDATER"
-    lock["members"]["vendor/update.exe"] = {"bytes": len(vendor), "sha256": digest(vendor)}
+    member_bytes = {name: b"SYNTHETIC MOCK MEMBER " + name.encode() for name in lock["members"]}
+    member_bytes["vendor/update.exe"] = vendor
+    lock["members"] = {name: {"bytes": len(raw), "sha256": digest(raw)} for name, raw in member_bytes.items()}
+    mock_archive = b"SYNTHETIC MOCK ARCHIVE"
+    lock["package"].update(bytes=len(mock_archive), sha256=digest(mock_archive))
     (source_root / fixture.LOCK_NAME).write_text(json.dumps(lock))
     approval = json.loads((ROOT / "scripts/cloud_velopack_fixture_approval.json").read_text())
     approval.update(enabled=True, implementation={"commit": "1" * 40, "tree": "2" * 40},
@@ -218,14 +238,21 @@ def test_fixture_control_flow_fakes_bind_outputs_and_reject_stale_success(tmp_pa
         "GITHUB_WORKFLOW_SHA": "4" * 40, "GITHUB_SHA": "4" * 40, "GITHUB_RUN_ATTEMPT": "1", "GITHUB_RUN_ID": "123",
         "RUNNER_ENVIRONMENT": "github-hosted", "RUNNER_OS": "Windows"}
     monkeypatch.setattr(fixture.sys, "platform", "win32")
-    monkeypatch.setattr(fixture.cloud_dev, "check_source", lambda *a: approval["implementation"])
-    monkeypatch.setattr(fixture, "download_tool", lambda p, _: p.write_bytes(b"SYNTHETIC MOCK ARCHIVE"))
+    source_checks = 0
+    def check_source(*args):
+        nonlocal source_checks
+        source_checks += 1
+        if late_mutation == "source" and source_checks == 2:
+            raise RuntimeError("Synthetic late source drift")
+        return {**approval["implementation"], "run_attempt": 1, "clean": True, "release_qualified": False}
+    monkeypatch.setattr(fixture.cloud_dev, "check_source", check_source)
+    monkeypatch.setattr(fixture, "download_tool", lambda p, _: p.write_bytes(mock_archive))
     def extract(_, destination, __):
-        (destination / "vendor").mkdir(parents=True)
-        (destination / "vendor/update.exe").write_bytes(vendor)
-        entry = destination / "vpk.dll"
-        entry.write_bytes(b"SYNTHETIC MOCK TOOL")
-        return entry
+        for name, raw in member_bytes.items():
+            path = destination / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(raw)
+        return destination / "tools/net8.0/any/vpk.dll"
     monkeypatch.setattr(fixture, "extract_locked_tool", extract)
     monkeypatch.setattr(fixture.shutil, "which", lambda _: str(source_root / "dotnet.exe"))
     (source_root / "dotnet.exe").write_bytes(b"SYNTHETIC MOCK HOST")
@@ -288,13 +315,15 @@ def test_fixture_control_flow_fakes_bind_outputs_and_reject_stale_success(tmp_pa
         nonlocal count
         result = original_validate(*args)
         count += 1
-        if mutate_reconstruction and count == 4:
-            (runner_temp / "costflow-velopack-fixture/reconstructed.nupkg").write_bytes(b"changed after final inputs")
+        if count == 4 and late_mutation in {"reconstruction", "tool", "archive"}:
+            relative = {"reconstruction": "reconstructed.nupkg", "tool": "tools/vendor/update.exe",
+                        "archive": "vpk.1.2.0.nupkg"}[late_mutation]
+            (runner_temp / "costflow-velopack-fixture" / relative).write_bytes(b"changed after final inputs")
         return result
     monkeypatch.setattr(fixture, "validate_fixture_assets", validate)
     result = fixture.run_fixture(approval, "6" * 64, lock, source_root, env)
-    assert result["succeeded"] is (not mutate_reconstruction)
-    assert result["native_velopack_mechanics_verified"] is (not mutate_reconstruction)
+    assert result["succeeded"] is (late_mutation == "none")
+    assert result["native_velopack_mechanics_verified"] is (late_mutation == "none")
     assert calls.count("patch") == 1 and calls.count("pack-0.0.1") == calls.count("pack-0.0.2") == 1
     assert all(result[key] is False for key in fixture.PUBLIC_FLAGS)
     receipt = json.loads((runner_temp / "costflow-velopack-fixture/public/result.json").read_text())

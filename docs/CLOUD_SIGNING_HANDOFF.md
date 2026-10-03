@@ -5,6 +5,8 @@
 **Preparation is complete on an isolated task branch; real signing is blocked.**
 This section supersedes the older primary-repository secret submission proposal
 and pre-native-qualification status below. Do not run those older owner snippets.
+The latest [synthetic Velopack fixture proposal](CLOUD_VELOPACK_FIXTURE_HANDOFF.md)
+is prepared and disabled; it carries no real-key, trust or product-release authority.
 The task started at `7f5708ba9e7c5372083f36593ae9f047f0272492` and incorporated
 the integration owner's `d0ccad1afcb6fc6b5b0ef6c72a499d7f2fc4fe32`, tree
 `4ad3622179e61d775ba9bac4aa0cf6491643fe0e`, only into its own branch.
@@ -238,7 +240,13 @@ custody path, and prove FullSetup actually embeds the selected signed Setup/publ
 CA. Do not re-sign the application after its readback or allow generated executable
 members outside its approved inventory. Velopack's current CLI documents candidate
 checks and signing/exclusion options; it is not proof of the pinned historical
-0.0.1298 behavior. Review that exact tool on the approved runner before use.
+tool behavior. Repository CLI notes actually record 1.2.0; the earlier 0.0.1298
+fields were synthetic receipt fixtures. The separate
+[key-free native fixture packet](CLOUD_VELOPACK_FIXTURE_HANDOFF.md) now locks the
+official 1.2.0 archive/source and prepares two unsigned packs/one patch, still
+literal-disabled until parent cost/scope review. Review actual run receipts before
+claiming native mechanics. Its shared Setup bundle reader is implemented;
+Inno FullSetup extraction and product signing/installation remain open.
 [Official vpk Windows CLI](https://docs.velopack.io/reference/cli/content/vpk-windows).
 The retained native patch contract is `Update.exe patch --old <BASELINE_FULL>
 --delta <TARGET_DELTA> --output <NEW_EXTERNAL_FULL>`; never replace it with a

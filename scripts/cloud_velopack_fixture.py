@@ -153,7 +153,7 @@ def child_environment(environ) -> dict:
              "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)")
     child = {name: environ[name] for name in names if name in environ}
     child.update(DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE="1",
-                 DOTNET_NOLOGO="1", PYTHONDONTWRITEBYTECODE="1")
+                 DOTNET_GENERATE_ASPNET_CERTIFICATE="false", DOTNET_NOLOGO="1", PYTHONDONTWRITEBYTECODE="1")
     return child
 
 
@@ -203,7 +203,8 @@ def host_context(environ, implementation: dict) -> dict:
              "triggering_actor": "GITHUB_TRIGGERING_ACTOR", "job": "GITHUB_JOB", "ref": "GITHUB_REF",
              "workflow_sha": "GITHUB_WORKFLOW_SHA", "hosted": "RUNNER_ENVIRONMENT", "os": "RUNNER_OS"}
     return {**{key: environ[name] for key, name in names.items()}, "attempt": int(environ["GITHUB_RUN_ATTEMPT"]),
-            "activation_sha": environ["GITHUB_SHA"], "implementation": implementation,
+            "activation_sha": environ["GITHUB_SHA"],
+            "implementation": {key: implementation[key] for key in ("commit", "tree")},
             "push": {key: event.get(key) for key in ("created", "deleted", "forced", "before", "after")}}
 
 
@@ -314,6 +315,11 @@ def run_fixture(approval: dict, approval_sha256: str, lock: dict, root: Path, en
                 release / f"{PACKAGE_ID}-{version}-full.nupkg", version_paths[(version, "portable")],
                 version_paths[(version, "setup")], version, lock["members"]["vendor/update.exe"]["sha256"])
             signing._require(reread == result["cases"][version], "Fixture inputs or outputs changed during final readback")
+        final_source = cloud_dev.check_source(environ["FROZEN_PROBE_SHA"], environ["FROZEN_PROBE_TREE"], "1")
+        verify_approval(approval, host_context(environ, final_source), root)
+        for name, row in lock["members"].items():
+            signing._bound_public_file({"path": str(work / "tools" / name), **row})
+        signing._require(signing._sha256(package) == lock["package"]["sha256"], "Tool archive changed during native fixture")
         signing._require(signing._sha256(reconstructed) == result["delta"]["reconstructed_sha256"]
             and package_content_digest(reconstructed) == content
             and signing._sha256(delta) == result["delta"]["delta_sha256"]
@@ -323,7 +329,7 @@ def run_fixture(approval: dict, approval_sha256: str, lock: dict, root: Path, en
                             and not path.is_relative_to(work / "tools") and path != package) <= LIMITS["generated_bytes"],
                          "Generated fixture byte cap exceeded")
         result.update(succeeded=True, stage="complete", native_velopack_mechanics_verified=True)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired, zipfile.BadZipFile):
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.TimeoutExpired, zipfile.BadZipFile):
         result["failure_code"] = "FIXTURE_STAGE_FAILED"
     finally:
         raw = json.dumps(result, sort_keys=True, indent=2).encode()
@@ -351,7 +357,7 @@ def main(argv=None) -> int:
         result = run_fixture(approval, args.approval_sha256, lock, ROOT, os.environ)
         print(json.dumps({"stage": result["stage"], "succeeded": result["succeeded"], **PUBLIC_FLAGS}))
         return 0 if result["succeeded"] else 2
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
         print(json.dumps({"failure_code": "FIXTURE_PREFLIGHT_FAILED", **PUBLIC_FLAGS}))
         return 2
 
