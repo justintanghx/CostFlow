@@ -1,0 +1,54 @@
+{
+  "schema": "costflow.parent_billing_observation.v1",
+  "observed_at_utc": "2026-10-03T05:40:05Z",
+  "source": "Parent authenticated GitHub billing UI; this worker did not authenticate UI",
+  "account": "justintanghx",
+  "plan": "Free",
+  "included_minutes_used": 280.7,
+  "included_minutes_total": 2000,
+  "included_minutes_remaining": 1719.3,
+  "storage_gb_displayed_used": 0,
+  "storage_gb_included": 0.5,
+  "consumed_usd": 1.68,
+  "discount_usd": 1.68,
+  "billable_usd": 0,
+  "account_actions_budget_usd": 0,
+  "actions_stop_usage": true,
+  "action_time_recheck_required": true,
+  "execution_approved": false,
+  "native_job_minutes_limit": 15,
+  "windows_included_minutes_reservation": 30,
+  "known_completed_post_observation_minutes": 24,
+  "additional_observation_lag_reservation": 30,
+  "known_remaining_after_reservations": 1635.3,
+  "execution_authority": "Pending fresh exact owner approval; v3 one-attempt approval was consumed and cannot authorize v4",
+  "observation_limits": "Historical parent UI observation only; repository run history excludes other repositories and cannot authenticate current billing or storage",
+  "known_post_observation_jobs": [
+    {
+      "run_id": 37100655872,
+      "job_seconds": 83,
+      "windows_included_minutes_reserved": 4
+    },
+    {
+      "run_id": 37102119525,
+      "job_seconds": 83,
+      "windows_included_minutes_reserved": 4
+    },
+    {
+      "run_id": 37103132331,
+      "job_seconds": 125,
+      "windows_included_minutes_reserved": 6
+    },
+    {
+      "run_id": 37104447066,
+      "job_seconds": 91,
+      "windows_included_minutes_reserved": 4
+    },
+    {
+      "run_id": 37106509100,
+      "job_seconds": 137,
+      "windows_included_minutes_reserved": 6
+    }
+  ],
+  "repository_run_history_read_no_later_than_utc": "2026-10-03T07:41:45Z"
+}

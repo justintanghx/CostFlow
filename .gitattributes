@@ -6,3 +6,9 @@
 /requirements/cloud-build.in text eol=lf
 /requirements/cloud-dev.lock text eol=lf
 /requirements/cloud-build.lock text eol=lf
+# Signing approval/source checks compare raw bytes, including on Windows.
+/scripts/cloud_signing_native_approval.json text eol=lf
+/scripts/Invoke-SigningNativeRehearsal.ps1 text eol=lf
+/scripts/Invoke-PreparedSigning.ps1 text eol=lf
+/scripts/release_signing_preflight.py text eol=lf
+/tests/prepared_signing_ownership.ps1 text eol=lf
