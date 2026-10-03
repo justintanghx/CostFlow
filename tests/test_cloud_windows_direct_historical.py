@@ -586,7 +586,8 @@ def test_direct_observer_parent_and_worker_use_same_explicit_mode(monkeypatch, w
 
     monkeypatch.setattr(d, "native_window_observation", native)
     value = d.execute_window_observer(DIRECT_SOURCE, direct_baseline=True)
-    assert "failure" not in value and calls == [{"direct_baseline": True}] * 2
+    assert "failure" not in value and len(calls) == 2
+    assert all(call["direct_baseline"] is True and isinstance(call["failure_context"], dict) for call in calls)
     command = tuple(str(i) for i in range(13))
 
     def cmd(_source, **kwargs):

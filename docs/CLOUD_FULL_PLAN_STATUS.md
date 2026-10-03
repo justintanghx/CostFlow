@@ -1432,6 +1432,13 @@ each capture; descendant text/node/layout/focus telemetry can vary while raw fac
 and unknown coverage stay intact. Native root geometry, process/window ownership,
 unknown/owned/product roots, performance/action bodies and security barriers remain
 strict. No retry or new Windows execution is implied by this preparation.
+The direct observer also retains one source-bound private failure-evidence peer:
+actual inner/outer samples, explicitly labelled prior captures and bounded concrete
+field differences. It adds no native reads and never substitutes for admission.
+Compression, decoding or existing output-cap failures remain secondary evidence
+debt; the first guard failure is preserved. Raw pairs share the existing one-day
+private retention and are excluded from public failure summaries. This repair is
+synthetically tested preparation until a separately bound native run executes.
 
 ## Existing Shanghai Lighthouse and connection path
 

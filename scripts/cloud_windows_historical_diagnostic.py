@@ -31,6 +31,7 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,6 +51,9 @@ ROOT_SHA256 = "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
 ROOT_SHA1 = "87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4"
 CONFIRM = "RUN ONE HISTORICAL COSTFLOW WINDOWS INFRASTRUCTURE DIAGNOSTIC"
 MAX_RECEIPT = 1024 * 1024
+FAILURE_PAIR_SCHEMA = "costflow.historical_guard_failure_pair.v1"
+FAILURE_PAIR_WIRE_CAP = 192 * 1024
+FAILURE_PAIR_SCOPES = {"native-passive", "observer-snapshots", "parent-observation"}
 FIXTURE_PATH = "tests/fixtures/cloud_windows_historical_246/inputs.zip"
 CANONICAL_SHA256 = "d27346f7dcaa1f47aca5088212176098134093df56bfe0be2e3c78fbca092711"
 PROOF_SHA256 = "2104a5719387af3935d61529c7b1e8c0021ed25717d769daa7cf5e40edd144e0"
@@ -694,7 +698,7 @@ UIA_OPERATIONS = {"ui.inspect", "ui.get_value", "ui.get_property"}
 
 
 class HistoricalChildFailure(RuntimeError):
-    def __init__(self, code: str, receipt: dict):
+    def __init__(self, code: str, receipt: dict, *, failure_observation=None):
         if code not in CHILD_CODES:
             raise ValueError("Fixed child diagnostic code required")
         clean = {}
@@ -731,6 +735,7 @@ class HistoricalChildFailure(RuntimeError):
         if "check_states" in receipt and valid_check_states(receipt["check_states"]):
             clean["check_states"] = receipt["check_states"]
         self.receipt = {"diagnostic_code": code, "child_process": clean}
+        self.failure_observation = failure_observation
         super().__init__(code)
 
 
@@ -750,11 +755,12 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
                 "stdout_bytes": 0, "stderr_bytes": 0}
     if role == "observation":
         metadata["output_measured"] = False
+    failure_observation = None
 
     def blocked(code):
         if role == "observation" and not metadata["output_measured"]:
             measure_observer_output(metadata, outgoing, errors)
-        raise HistoricalChildFailure(code, dict(metadata)) from None
+        raise HistoricalChildFailure(code, dict(metadata), failure_observation=failure_observation) from None
 
     if role == "uia":
         if len(args) < 3 or args[:2] != ("winapp", "ui") or "ui." + args[2].replace("-", "_") not in UIA_OPERATIONS:
@@ -842,7 +848,7 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
             blocked("child.uia_failed")
     if metadata["exit_code"]:
         failure = value.get("failure") if isinstance(value, dict) else None
-        if (role == "observation" and isinstance(value, dict) and set(value) == {"schema", "failure"}
+        if (role == "observation" and isinstance(value, dict) and {"schema", "failure"} <= set(value) <= {"schema", "failure", "failure_observation"}
                 and value["schema"] == WINDOW_OBSERVATION_SCHEMA and isinstance(failure, dict)
                 and {"stage", "infrastructure_code", "exception_kind", "os_error"} <= set(failure)
                 and set(failure) <= {"stage", "infrastructure_code", "exception_kind", "os_error", "observer_primitive", "observer_cleanup_primitive", "check_states", "name_scan"}
@@ -855,6 +861,12 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
                 and isinstance(failure["infrastructure_code"], str) and failure["infrastructure_code"] in INFRA_CODES
                 and isinstance(failure["exception_kind"], str) and failure["exception_kind"] in PROBE_EXCEPTION_KINDS
                 and (failure["os_error"] is None or type(failure["os_error"]) is int and 0 <= failure["os_error"] < 2 ** 32)):
+            if "failure_observation" in value:
+                try:
+                    decode_failure_observation(value["failure_observation"], source)
+                    failure_observation = value["failure_observation"]
+                except (ValueError, TypeError, KeyError, RecursionError, zlib.error):
+                    failure_observation = {"schema": FAILURE_PAIR_SCHEMA, "source": source, "evidence_debt": "invalid-transport"}
             metadata.update(observer_stage=failure["stage"], infrastructure_code=failure["infrastructure_code"],
                             exception_kind=failure["exception_kind"], os_error=failure["os_error"])
             for key in ("observer_primitive", "observer_cleanup_primitive", "check_states", "name_scan"):
@@ -1164,6 +1176,7 @@ class InfrastructureFailure(RuntimeError):
             self.receipt.update(exc.receipt)
         if isinstance(exc, ObserverPrimitiveFailure):
             self.receipt.update(exc.receipt)
+        self.failure_observation = getattr(exc, "failure_observation", None)
         if isinstance(exc, passive.PassivePredicateFailure):
             self.receipt.update(ObserverPrimitiveFailure(exc.code, exc.original).receipt)
             if exc.cleanup:
@@ -1589,9 +1602,11 @@ def passive_stability_predicate(left, right):
     return "snapshot.stable.metadata.shape"
 
 
-def require_stable(checks, code, left, right, group, *, mapping=False, **conditions):
+def require_stable(checks, code, left, right, group, *, mapping=False, failure_context=None, **conditions):
     predicate = (passive_stability_predicate(left, right) if group == "passive" else
                  map_stability_predicate(left, right, group) if mapping else stability_predicate(left, right, group)) if left != right else None
+    if predicate and failure_context is not None:
+        capture_comparison(failure_context, left, right, group)
     infrastructure_check(checks, code, lambda: observer_require(predicate, False) if predicate else None,
                          identity_stable=left == right, **conditions)
 
@@ -1611,10 +1626,163 @@ def safe_check_states(checks):
     return value if valid_check_states(value) else {}
 
 
+def stability_differences(left, right):
+    """Bounded private paths and pair-side presence; missing never means null."""
+    rows, visited = [], 0
+    def scalar(value):
+        return value if value is None or type(value) in (bool, int, float, str) else {"kind": type(value).__name__, "members": len(value)}
+    def walk(a, b, path, present_a=True, present_b=True):
+        nonlocal visited
+        visited += 1
+        if len(rows) >= 16 or visited > 32768 or len(path) > 24:
+            return
+        if present_a == present_b and a == b:
+            return
+        if present_a and present_b and type(a) is type(b) and isinstance(a, dict):
+            for key in sorted(set(a) | set(b)):
+                walk(a.get(key), b.get(key), [*path, key], key in a, key in b)
+            return
+        if present_a and present_b and type(a) is type(b) and isinstance(a, list):
+            for index in range(max(len(a), len(b))):
+                walk(a[index] if index < len(a) else None, b[index] if index < len(b) else None,
+                     [*path, index], index < len(a), index < len(b))
+            return
+        rows.append({"path": path, "left_present": present_a, "right_present": present_b,
+                     "left": scalar(a), "right": scalar(b)})
+    walk(left, right, [])
+    return rows
+
+
+def capture_comparison(context, left, right, group):
+    comparison = {"group": group, "left": left, "right": right, "differences": [], "difference_state": "capture-failed"}
+    context["comparison"] = comparison
+    try:
+        comparison.update(differences=stability_differences(left, right), difference_state="complete")
+    except Exception:
+        pass  # Secondary evidence debt must not replace the actual guard failure.
+
+
+def pack_failure_observation(context):
+    """One private, lossless transport copy within the existing observer cap."""
+    source, scope, stage = context["source"], context["scope"], context["stage"]
+    samples, prior = context.get("samples", []), context.get("prior_snapshots", [])
+    comparison = context.get("comparison")
+    debt = "none"
+    data = {"source": source, "scope": scope, "stage": stage, "samples": samples,
+            "prior_snapshots": prior, "comparison": comparison}
+    def encode(value):
+        raw = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        compressed = zlib.compress(raw)
+        packet = {"schema": FAILURE_PAIR_SCHEMA, "source": source, "scope": scope, "stage": stage,
+            "actual_samples": len(samples), "prior_snapshots_count": len(prior),
+            "coverage": "full" if debt == "none" else "limited", "evidence_debt": debt,
+            "encoding": "zlib-base64", "raw_bytes": len(raw), "raw_sha256": hashlib.sha256(raw).hexdigest(),
+            "compressed_bytes": len(compressed), "payload": base64.b64encode(compressed).decode("ascii")}
+        return raw, packet
+    try:
+        raw, packet = encode(data)
+        if len(raw) > MAX_RECEIPT:
+            debt = "raw-cap"
+        elif len(json.dumps(packet).encode()) > FAILURE_PAIR_WIRE_CAP:
+            debt = "wire-cap"
+        else:
+            return packet
+    except Exception:
+        debt = "encoding-failed"
+    # No gate success is inferred from reduced evidence. Keep the first failure,
+    # counts and concrete differences even if full samples exceed existing caps.
+    data.update(samples=[], prior_snapshots=[], comparison=None if comparison is None else {
+        "group": comparison["group"], "left": None, "right": None, "differences": comparison["differences"],
+        **({"difference_state": comparison["difference_state"]} if "difference_state" in comparison else {})})
+    try:
+        raw, packet = encode(data)
+    except (ValueError, TypeError, RecursionError):
+        data["comparison"] = None
+        raw, packet = encode(data)
+    if len(raw) > MAX_RECEIPT or len(json.dumps(packet).encode()) > FAILURE_PAIR_WIRE_CAP:
+        data["comparison"] = None
+        raw, packet = encode(data)
+    return packet
+
+
+def decode_failure_observation(packet, source):
+    """Evidence validation only; never an observation/admission substitute."""
+    if type(packet) is dict and packet.get("schema") == FAILURE_PAIR_SCHEMA and packet.get("source") == source:
+        if set(packet) == {"schema", "source", "evidence_debt"} and packet["evidence_debt"] == "capture-error":
+            return None
+        if (set(packet) == {"schema", "source", "evidence_debt", "actual_samples"}
+                and packet["evidence_debt"] == "receipt-cap" and type(packet["actual_samples"]) is int
+                and 0 <= packet["actual_samples"] <= 2):
+            return None
+    fields = {"schema", "source", "scope", "stage", "actual_samples", "prior_snapshots_count", "coverage",
+              "evidence_debt", "encoding", "raw_bytes", "raw_sha256", "compressed_bytes", "payload"}
+    if (type(packet) is not dict or set(packet) != fields or packet["schema"] != FAILURE_PAIR_SCHEMA
+            or packet["source"] != source or packet["scope"] not in FAILURE_PAIR_SCOPES
+            or packet["stage"] not in OBSERVER_STAGES or packet["encoding"] != "zlib-base64"
+            or type(packet["actual_samples"]) is not int or not 0 <= packet["actual_samples"] <= 2
+            or type(packet["prior_snapshots_count"]) is not int or not 0 <= packet["prior_snapshots_count"] <= 2
+            or packet["coverage"] not in {"full", "limited"}
+            or packet["evidence_debt"] not in {"none", "raw-cap", "wire-cap", "encoding-failed"}
+            or (packet["coverage"] == "full") != (packet["evidence_debt"] == "none")
+            or type(packet["raw_bytes"]) is not int or not 0 < packet["raw_bytes"] <= MAX_RECEIPT
+            or type(packet["compressed_bytes"]) is not int or not 0 < packet["compressed_bytes"] <= FAILURE_PAIR_WIRE_CAP
+            or not isinstance(packet["raw_sha256"], str) or re.fullmatch(r"[0-9a-f]{64}", packet["raw_sha256"]) is None
+            or not isinstance(packet["payload"], str) or len(packet["payload"]) > FAILURE_PAIR_WIRE_CAP
+            or len(json.dumps(packet).encode()) > FAILURE_PAIR_WIRE_CAP):
+        raise ValueError("Invalid private failure observation envelope")
+    compressed = base64.b64decode(packet["payload"], validate=True)
+    if len(compressed) != packet["compressed_bytes"]:
+        raise ValueError("Private failure observation compressed size mismatch")
+    decoder = zlib.decompressobj()
+    raw = decoder.decompress(compressed, MAX_RECEIPT + 1)
+    if (len(raw) != packet["raw_bytes"] or len(raw) > MAX_RECEIPT or not decoder.eof
+            or decoder.unused_data or decoder.unconsumed_tail or hashlib.sha256(raw).hexdigest() != packet["raw_sha256"]):
+        raise ValueError("Private failure observation stream binding mismatch")
+    data = json.loads(raw)
+    if (type(data) is not dict or set(data) != {"source", "scope", "stage", "samples", "prior_snapshots", "comparison"}
+            or data["source"] != source or data["scope"] != packet["scope"] or data["stage"] != packet["stage"]
+            or type(data["samples"]) is not list or not all(type(s) is dict for s in data["samples"])
+            or type(data["prior_snapshots"]) is not list or not all(type(s) is dict for s in data["prior_snapshots"])
+            or (len(data["samples"]) != packet["actual_samples"] or len(data["prior_snapshots"]) != packet["prior_snapshots_count"])
+                and packet["coverage"] == "full"
+            or packet["coverage"] == "limited" and (data["samples"] or data["prior_snapshots"])):
+        raise ValueError("Invalid private captured sample counts")
+    comparison = data["comparison"]
+    if comparison is not None and (type(comparison) is not dict or not {"group", "left", "right", "differences"} <= set(comparison) <= {"group", "left", "right", "differences", "difference_state"}
+            or "difference_state" in comparison and comparison["difference_state"] not in {"complete", "capture-failed"}
+            or comparison["group"] not in {*STABILITY_FIELDS, "passive"} or type(comparison["differences"]) is not list
+            or len(comparison["differences"]) > 16 or any(type(row) is not dict or set(row) !=
+                {"path", "left_present", "right_present", "left", "right"}
+                or type(row["path"]) is not list or len(row["path"]) > 24
+                or any(type(part) not in {str, int} for part in row["path"])
+                or type(row["left_present"]) is not bool or type(row["right_present"]) is not bool
+                for row in comparison["differences"])):
+        raise ValueError("Invalid private comparison differences")
+    return data
+
+
+def attach_failure_observation(result, context):
+    """Keep one private peer without growing the existing final receipt cap."""
+    try:
+        packet = context.get("encoded") or pack_failure_observation(context)
+    except Exception:
+        packet = {"schema": FAILURE_PAIR_SCHEMA, "source": context.get("source"), "evidence_debt": "capture-error"}
+    result["failure_observation"] = packet
+    if len((json.dumps(result, sort_keys=True) + "\n").encode()) > MAX_RECEIPT:
+        result["failure_observation"] = {"schema": FAILURE_PAIR_SCHEMA, "source": context.get("source"), "evidence_debt": "receipt-cap",
+                                         "actual_samples": len(context.get("samples", []))}
+        if len((json.dumps(result, sort_keys=True) + "\n").encode()) > MAX_RECEIPT:
+            # Only when even the fixed debt marker cannot fit. The existing base
+            # receipt still determines its own cap outcome; primary failure stays.
+            del result["failure_observation"]
+
+
 def execute_window_observer(source: dict, *, selfcheck: bool = False, direct_baseline: bool = False) -> dict:
     if type(direct_baseline) is not bool or selfcheck and direct_baseline:
         raise ValueError("Separate read-only worker modes required")
     stage, checks, deadline = "runtime", {}, time.monotonic() + 12
+    context = {"source": source, "scope": "observer-snapshots", "stage": stage, "samples": [],
+               "prior_snapshots": [], "comparison": None} if direct_baseline else None
     try:
         observer_call("snapshot.runtime.python", cloud_dev.check_python)
         observer_call("snapshot.runtime.locks", cloud_dev.check_locks)
@@ -1626,16 +1794,24 @@ def execute_window_observer(source: dict, *, selfcheck: bool = False, direct_bas
             observation_budget(deadline)
             return {"schema": OBSERVER_SELFCHECK_SCHEMA, "source": source, "passed": True}
         stage = "snapshot-first"
-        observe = (lambda: native_window_observation(checks, deadline, direct_baseline=True)) if direct_baseline else (lambda: native_window_observation(checks, deadline))
+        if context is not None:
+            context["stage"] = stage
+        observe = (lambda: native_window_observation(checks, deadline, direct_baseline=True, failure_context=context)) if direct_baseline else (lambda: native_window_observation(checks, deadline))
         first = observe()
+        if context is not None:
+            context.update(scope="observer-snapshots", samples=[first], prior_snapshots=[])
         stage = "snapshot-second"
+        if context is not None:
+            context.update(stage=stage, prior_snapshots=[first])
         second = observe()
+        if context is not None:
+            context.update(scope="observer-snapshots", samples=[first, second], prior_snapshots=[], comparison=None)
         stage = "source-after"
         observer_call("snapshot.source.after", lambda: selfcheck_source(source))
         observation_budget(deadline)
         stage = "validation"
         value = {"schema": WINDOW_OBSERVATION_SCHEMA, "source": source, "snapshots": [first, second]}
-        validate_window_observation(value, source, direct_baseline=True) if direct_baseline else validate_window_observation(value, source)
+        validate_window_observation(value, source, direct_baseline=True, failure_context=context) if direct_baseline else validate_window_observation(value, source)
         return value
     except Exception as exc:
         code = exc.receipt["infrastructure_code"] if isinstance(exc, InfrastructureFailure) else "guard.observe"
@@ -1647,7 +1823,11 @@ def execute_window_observer(source: dict, *, selfcheck: bool = False, direct_bas
             if key in failed:
                 failure[key] = failed[key]
         failure["check_states"] = safe_check_states(checks)
-        return {"schema": WINDOW_OBSERVATION_SCHEMA, "failure": failure}
+        result = {"schema": WINDOW_OBSERVATION_SCHEMA, "failure": failure}
+        if context is not None:
+            context["stage"] = stage
+            attach_failure_observation(result, context)
+        return result
 
 
 def selfcheck_source(source: dict):
@@ -2581,10 +2761,14 @@ def operation_snapshot(snapshot, *, direct_baseline=False):
     return result
 
 
-def native_window_observation(checks: dict, deadline: float, *, direct_baseline=False) -> dict:
+def native_window_observation(checks: dict, deadline: float, *, direct_baseline=False, failure_context=None) -> dict:
     """Read top-level owners and bounded bound OS baseline UIA bodies; never send input."""
     if type(direct_baseline) is not bool:
         raise ValueError("Explicit direct baseline mode required")
+    if failure_context is not None:
+        if not direct_baseline or type(failure_context) is not dict:
+            raise ValueError("Direct private failure context required")
+        failure_context.update(scope="native-passive", samples=[], comparison=None)
     from ctypes import wintypes
 
     import psutil
@@ -2722,21 +2906,27 @@ def native_window_observation(checks: dict, deadline: float, *, direct_baseline=
                         catalogs[key] = {"trust": None, "evidence": exc.evidence, "error": exc.code, "cleanup": list(exc.cleanup)}
             return {"context": native, "windows": metadata, "signers": signers, "catalogs": catalogs}
 
+        def frame(evidence):
+            return {"session_id": context["session_id"], "desktop": "WinSta0/Default", "active": True,
+                "windows": {str(hwnd): row for hwnd, row in before.items()}, "processes": processes,
+                "security": security, "passive": evidence}
         passive_before = infrastructure_check(checks, "guard.passive", passive_snapshot)
+        if failure_context is not None:
+            failure_context["samples"] = [frame(passive_before)]
         after = infrastructure_check(checks, "guard.window_identity", windows)
-        require_stable(checks, "guard.window_identity", before, after, "window", mapping=True)
+        require_stable(checks, "guard.window_identity", before, after, "window", mapping=True, failure_context=failure_context)
         passive_after = infrastructure_check(checks, "guard.passive", passive_snapshot)
+        if failure_context is not None:
+            failure_context.update(samples=[frame(passive_before), frame(passive_after)])
+            capture_comparison(failure_context, passive_before, passive_after, "passive")
         def projection(evidence):
             if not direct_baseline:
                 return passive_operation_projection(evidence)
-            frame = {"session_id": context["session_id"], "desktop": "WinSta0/Default", "active": True,
-                "windows": {str(hwnd): row for hwnd, row in before.items()}, "processes": processes,
-                "security": security, "passive": evidence}
-            return direct_baseline_projection(frame)
-        require_stable(checks, "guard.passive", projection(passive_before), projection(passive_after), "passive")
+            return direct_baseline_projection(frame(evidence))
+        require_stable(checks, "guard.passive", projection(passive_before), projection(passive_after), "passive", failure_context=failure_context)
         for pid, process in processes.items():
             readback = observed_process(int(pid), deadline)
-            require_stable(checks, "guard.identity", process, readback, "process")
+            require_stable(checks, "guard.identity", process, readback, "process", failure_context=failure_context)
         default_desktop(checks)
         after_context = desktop_context(api)
         require_infrastructure(checks, "guard.session", context == after_context and local_session_active(context["session_id"]) is True,
@@ -2761,7 +2951,7 @@ def diagnostic_condition(code, action):
     return observer_call(code, action)
 
 
-def validate_window_observation(value: dict, source: dict, *, direct_baseline=False) -> dict:
+def validate_window_observation(value: dict, source: dict, *, direct_baseline=False, failure_context=None) -> dict:
     """Exact shapes prevent missing/denied data becoming an empty safe desktop."""
     if type(direct_baseline) is not bool:
         raise ValueError("Explicit direct baseline mode required")
@@ -2892,6 +3082,8 @@ def validate_window_observation(value: dict, source: dict, *, direct_baseline=Fa
     right = operation_snapshot(value["snapshots"][1], direct_baseline=direct_baseline)
     if left != right:
         predicate = stability_predicate(left, right, "snapshot")
+        if failure_context is not None:
+            capture_comparison(failure_context, left, right, "snapshot")
         raise InfrastructureFailure("guard.snapshot", {"snapshot_stable": False}, ObserverPrimitiveFailure(predicate))
     result = dict(value["snapshots"][0])
     if "non_target_inventory" in result:
@@ -2899,13 +3091,28 @@ def validate_window_observation(value: dict, source: dict, *, direct_baseline=Fa
     return result
 
 
-def observe_windows(checks: dict, source: dict, *, direct_baseline=False) -> dict:
+def observe_windows(checks: dict, source: dict, *, direct_baseline=False, failure_context=None) -> dict:
     if type(direct_baseline) is not bool:
         raise ValueError("Explicit direct baseline mode required")
-    value = infrastructure_check(checks, "guard.observe", lambda: run_json(
-        *(observation_command(source, direct_baseline=True) if direct_baseline else observation_command(source)), role="observation", timeout=15))
+    if failure_context is not None:
+        previous = failure_context.get("samples", [])
+        failure_context.pop("encoded", None)
+        failure_context.update(source=source, scope="parent-observation", stage="runtime",
+                               samples=[], prior_snapshots=previous if type(previous) is list and len(previous) <= 2 else [], comparison=None)
+    try:
+        value = infrastructure_check(checks, "guard.observe", lambda: run_json(
+            *(observation_command(source, direct_baseline=True) if direct_baseline else observation_command(source)), role="observation", timeout=15))
+    except InfrastructureFailure as exc:
+        if failure_context is not None and exc.failure_observation is not None:
+            failure_context["encoded"] = exc.failure_observation
+        raise
     runtime = value.pop("observer_runtime")
-    observed = infrastructure_check(checks, "guard.observe", lambda: validate_window_observation(value, source, direct_baseline=True) if direct_baseline else validate_window_observation(value, source))
+    if failure_context is not None:
+        failure_context.pop("encoded", None)
+        samples = value.get("snapshots", [])
+        failure_context.update(source=source, scope="parent-observation", stage="validation", samples=samples,
+                               prior_snapshots=[], comparison=None)
+    observed = infrastructure_check(checks, "guard.observe", lambda: validate_window_observation(value, source, direct_baseline=True, failure_context=failure_context) if direct_baseline else validate_window_observation(value, source))
     checks["guard.observe"]["child_process"] = runtime
     return observed
 
@@ -2990,17 +3197,17 @@ def bind_owned_process(psutil, process, path, proof, parent_pid, parent_binding,
 
 
 def guard_window_scope(current: dict, baseline: dict, scope: str, tracked: dict, image: Path,
-                       image_sha256: str, checks: dict, *, allow_preexisting_paging_notice=False) -> set[int]:
+                       image_sha256: str, checks: dict, *, allow_preexisting_paging_notice=False, failure_context=None) -> set[int]:
     require_infrastructure(checks, "guard.scope", scope in WINDOW_SCOPES, scope_valid=scope in WINDOW_SCOPES)
     require_stable(checks, "guard.baseline", {k: current[k] for k in ("session_id", "desktop", "active")},
-                   {k: baseline[k] for k in ("session_id", "desktop", "active")}, "snapshot")
+                   {k: baseline[k] for k in ("session_id", "desktop", "active")}, "snapshot", failure_context=failure_context)
     for pid, before in baseline["processes"].items():
         if not any(w["pid"] == before["pid"] for w in baseline["windows"].values()):
             continue
-        require_stable(checks, "guard.baseline", before, current["processes"].get(pid), "process", pid=before["pid"])
+        require_stable(checks, "guard.baseline", before, current["processes"].get(pid), "process", pid=before["pid"], failure_context=failure_context)
     for hwnd, before in baseline["windows"].items():
         now = current["windows"].get(hwnd)
-        require_stable(checks, "guard.baseline", before, now, "window", hwnd=before["hwnd"])
+        require_stable(checks, "guard.baseline", before, now, "window", hwnd=before["hwnd"], failure_context=failure_context)
     security_pids = {pid for pids in current["security"].values() for pid in pids}
     counts = {role.removesuffix(".exe") + "_count": len(pids) for role, pids in current["security"].items()}
     visible_security = any(w["visible"] and w["pid"] in security_pids for w in current["windows"].values())
@@ -3302,6 +3509,8 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
         result["background_input_policy"] = {"paging": "read-only telemetry", "paging_Invokes": 0,
             "global_input": False, "partial_OS_body_coverage": "retained unknown; finite root applicability only"}
     checks = result["infrastructure_checks"]
+    failure_context = {"source": source, "scope": "parent-observation", "stage": "runtime", "samples": [],
+                       "prior_snapshots": [], "comparison": None} if allow_preexisting_paging_notice else None
 
     def call(code, action, **observed):
         return infrastructure_check(checks, code, action, **observed)
@@ -3411,7 +3620,7 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
         require("guard.session", caller.get("session_query_succeeded") is True and all(caller.get(k) is True for k in
                 ("station_available", "station_is_winsta0", "thread_desktop_available", "thread_desktop_is_default")), **caller)
         call("guard.children", refresh_children, tracked_count=len(tracked))
-        current = call("guard.windows", lambda: observe_windows(checks, source, direct_baseline=True)
+        current = call("guard.windows", lambda: observe_windows(checks, source, direct_baseline=True, failure_context=failure_context)
                        if allow_preexisting_paging_notice else observe_windows(checks, source))
         result["window_observation"] = current
         if forbid_paging_configuration:
@@ -3420,7 +3629,8 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
                 session_id=current["session_id"])
         product_windows = guard_window_scope(current, baseline_windows, window_scope, tracked, exe.resolve(),
                                              context["proof"]["files"]["image"]["sha256"], checks,
-                                             allow_preexisting_paging_notice=allow_preexisting_paging_notice)
+                                             allow_preexisting_paging_notice=allow_preexisting_paging_notice,
+                                             failure_context=failure_context)
         if server is not None:
             loopback_health(server, checks)
         guard_owned_window_kinds(current, product_windows, proved_login_windows, checks)
@@ -3550,7 +3760,7 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
             return result
         step = "desktop_preparation"
         default_desktop(checks)
-        baseline_windows = call("baseline.capture", lambda: observe_windows(checks, source, direct_baseline=True)
+        baseline_windows = call("baseline.capture", lambda: observe_windows(checks, source, direct_baseline=True, failure_context=failure_context)
                                 if allow_preexisting_paging_notice else observe_windows(checks, source))
         result["baseline_window_observation"] = baseline_windows
         guard()
@@ -3707,6 +3917,8 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
             result["source_verified_after"] = False
             if result["failure"] is None:
                 result["failure"] = {"step": "source_readback", "type": type(exc).__name__, **exc.receipt}
+        if result["failure"] is not None and failure_context is not None:
+            attach_failure_observation(result, failure_context)
         encoded = (json.dumps(result, sort_keys=True) + "\n").encode()
         if len(encoded) > MAX_RECEIPT:
             raise RuntimeError("Historical diagnostic receipt exceeds 1MiB")
