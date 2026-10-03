@@ -11,7 +11,7 @@ concurrency:
 jobs:
   root_rehearsal:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false && github.event.forced == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -25,9 +25,9 @@ jobs:
         shell: pwsh
         working-directory: trust-code
     env:
-      FROZEN_IMPLEMENTATION_SHA: ''
-      FROZEN_IMPLEMENTATION_TREE: ''
-      FROZEN_APPROVAL_SHA256: ''
+      FROZEN_IMPLEMENTATION_SHA: 'e74676ddf40731c4b8ffb722ff33807d7ffbbf9c'
+      FROZEN_IMPLEMENTATION_TREE: '2aaa25cc193f46558f1fd872e065121dc219bd3c'
+      FROZEN_APPROVAL_SHA256: '29d59a1bb80d07f718af4aa5d2f94ca563131c1496130c0f29ca7feb0bebc357'
       APPROVED_WORKFLOW_SHA: ${{ github.sha }}
     steps:
       - name: Require reviewed public scope and resource allocation
