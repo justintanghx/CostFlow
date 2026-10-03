@@ -86,11 +86,11 @@ The candidate now binds only exact hash-verified public defaults read-only into
 that tmpfs and gives its private writable directory to the image's UID105/GID106.
 No installed production config or key is copied. The
 [disabled standard-runner proposal](rehearsal/same-host-recovery-ci-proposal-20261003/README.md)
-qualifies the actual image, bounded decode, restored source oracle and killed
-controller cleanup with synthetic data. It has not run; these changes therefore
-remain unqualified for the actual vendor runtime or production archive.
+is designed to qualify the actual image, bounded decode, restored source oracle
+and killed controller cleanup with synthetic data. The native attempts below
+qualify source startup only; target restore and the production archive remain open.
 
-The single [native attempt](rehearsal/same-host-native-attempt-20261003/README.md)
+The first [native attempt](rehearsal/same-host-native-attempt-20261003/README.md)
 subsequently qualified the actual pinned vendor source startup, 37 synthetic
 rows and isolation, then stopped before bounded decode confirmation. Target
 restore and controller-loss qualification remain open. The
@@ -99,6 +99,14 @@ retains bounded synthetic stage/tool/exit/exception/errno and safe allowlisted
 stderr evidence, plus private precheck/helper summaries. Default production
 stderr suppression and all resource, identity and restore assertions remain.
 No second native run is authorized or executed by that preparation.
+
+The parent then approved one exact-source
+[diagnostic attempt](rehearsal/same-host-native-diagnostic-attempt-20261003/README.md).
+Its real pg_dump and zstd compression completed, but the retained daily parent
+walk rejected the runner's existing `/opt` mode0777 before source selection.
+This failure is precisely located; the full parent-chain guard remains intact.
+Owned container absence passed. Bounded decode, target restore and controller
+loss remain unqualified. No permission repair or automatic rerun followed.
 
 The [decode budget](same_host_decode_budget.template.json) is independently
 admitted before decompression. It requires a fresh SHA-bound successful daily
@@ -132,5 +140,6 @@ decision files, and real local subprocess output/time limits. Fake Docker tests
 map their synthetic UID namespace to root while preserving real file modes,
 links, inodes and timestamps; they do not qualify native root or PostgreSQL.
 The original restore, deployment gate and coverage tests also remain applicable.
-No production data, migration, deployment, rollback, transfer or CI execution
-has taken place in this workstream.
+No production data, migration, deployment, rollback or transfer has taken place
+in this workstream. The two explicitly approved synthetic CI attempts are bound
+by the immutable evidence above.
