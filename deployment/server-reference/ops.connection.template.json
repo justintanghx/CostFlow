@@ -4,8 +4,8 @@
   "execution_supported": false,
   "max_incremental_usd": 0,
   "source": {
-    "commit": "324f25df41f46482e283422ad397f5f3d6676bf5",
-    "tree": "5e01fb33a9f120ac5000cee6172c262bcd8cfe16"
+    "commit": "bccb5247aa864db6a22c4395b381501f2ae8c412",
+    "tree": "b698105b06edcd19bd73aab3b0a5b18e69e07902"
   },
   "target": {
     "region": "ap-shanghai",
@@ -144,7 +144,7 @@
       "host_receipt_reference": "owner_supplied_v3_install_receipt_summary"
     },
     "restricted_persistent_grant": {
-      "approval": "owner_approved_exact_grant_first_report_and_bounded_ongoing_use_2026-10-03T10:29:48Z; association_owner_reported_2026-10-03T10:32:30Z; no_live_report_acceptance",
+      "approval": "owner_approved_exact_grant_first_report_and_bounded_ongoing_use_2026-10-03T10:29:48Z; association_owner_reported_2026-10-03T10:32:30Z; first_report_accepted_parent_forwarded_summary_observed_at_2026-10-03T11:03:29Z",
       "principal_name": "costflow-dot-ops",
       "existing_three_lighthouse_actions": "preserve",
       "new_actions": [
@@ -665,10 +665,10 @@
       "bounded_exact_task_readback_only; reject_truncation_extra_text_unknown_fields_and_raw_errors"
     ],
     "direct_CAM_status": "practical_exact_two_resource_report_capability_for_owner_review; no_verified_request_field_or_rate_conditions; residual_risks_disclosed",
-    "DescribeInvocationTasks_direct_grant_status": "owner_approved_and_association_owner_reported; exact_command_and_instance_resources; live_acceptance_pending; same_report_historical_result_access_possible; no_claim_of_per_invocation_CAM_isolation",
-    "owner_account_UIN_principal_CommandId_and_exact_policy_hash": "bound_UIN100049796149_principal100053394717_CommandIdcmd-im4yg8hw; policy_owner_approved_and_association_reported; effective_isolation_and_first_report_acceptance_unverified",
+    "DescribeInvocationTasks_direct_grant_status": "owner_approved_and_association_owner_reported; first_exact_report_accepted_by_designated_fresh_executor; same_report_historical_result_access_possible; no_claim_of_per_invocation_CAM_isolation",
+    "owner_account_UIN_principal_CommandId_and_exact_policy_hash": "bound_UIN100049796149_principal100053394717_CommandIdcmd-im4yg8hw; first_report_acceptance_parent_forwarded; total_effective_policy_isolation_remains_unverified",
     "next_approval_scope": "none_for_exact_report_grant_first_acceptance_and_bounded_ongoing_use_already_approved; preserve_existing_DescribeCommands; other_operations_remain_separate",
-    "after_creation": "owner_approval_and_association_reported; finish_adapter_review_and_handoff_to_designated_fresh_Recovery_worker_before_first_call; no_call_by_this_worker",
+    "after_creation": "first_report_accepted_in_designated_fresh_executor; retain_bounded_on_demand_use_there_until_successor_state_continuity_confirmed; published_source_disabled; no_call_by_this_worker",
     "verified_official_sources": [
       "https://cloud.tencent.com/document/product/1340/56294",
       "https://cloud.tencent.com/document/product/598/70026",
@@ -740,7 +740,7 @@
       "fixed_state_directory": "/workspace/.costflow-ops",
       "state_files": ["host-report.lock", "host-report.state.json"],
       "state_scope": "only_designated_saved_environment_and_same_persistent_directory; not_global_CAM_or_cross_environment_rate_limit",
-      "state_continuity": "designated_fresh_worker_must_confirm_persistent_path_and_no_prior_unrecorded_dispatch; never_recreate_clean_state_each_turn",
+      "state_continuity": "first_attempt_record_preserved_in_designated_fresh_executor; successors_use_that_worker_until_latest_ledger_and_single_executor_handoff_are_confirmed; never_recreate_clean_state_or_seed_from_Git_receipt",
       "ambiguous_dispatch": "durably_reserved_before_send; no_new_submission_even_after_hour_until_exact_terminal_readback_or_authoritative_owner_resolution",
       "pending_known_id": "next_explicit_live_entry_may_only_pre_read_and_poll_same_recorded_invocation; never_resubmit",
       "terminal_failure": "closed_failure_and_blocked_ledger; stop_calls_no_auto_clear_or_reset",
@@ -757,7 +757,50 @@
       "association_policy_name": "CostFlowDotOpsFixedHostReport",
       "association_owner_confirmation_utc": "2026-10-03T10:32:30Z",
       "association_owner_message_id": "Sentinel_369045608e3881919c30e7fe4e35d82c",
-      "first_report_performed_or_accepted": false
+      "first_report_performed_or_accepted": true
+    },
+    "first_report_acceptance_archive": {
+      "provenance": "parent_forwarded_designated_fresh_worker_sanitized_acceptance_summary; raw_response_and_full_report_not_received_by_this_archival_worker",
+      "execution_task_id": "01a1012d-4ad2-7008-a73f-5dae611d601c",
+      "command_id": "cmd-im4yg8hw",
+      "instance_id": "lhins-aj1j9uqu",
+      "invoke_count": 1,
+      "submitted_at_utc": "2026-10-03T11:03:25Z",
+      "report_observed_at_utc": "2026-10-03T11:03:29Z",
+      "invocation_id": "inv-t9eu1wgpw8",
+      "task_id": "invt-t9eu1wgpw9",
+      "invoke_request_id": "707c49e0-a92c-4c24-aee5-6e2695ae5207",
+      "task_status": "SUCCESS",
+      "exit_code": 0,
+      "dropped": 0,
+      "closed_report_schema": "costflow.read_only_host_inventory.v2",
+      "command_body_and_settings_verified": true,
+      "command_body_sha256": "5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320",
+      "helper_sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
+      "fixed_containers_count": 10,
+      "running_containers_count": 10,
+      "application_health_qualified": false,
+      "TLS_on": true,
+      "upload_indicator_present": false,
+      "recovery_metadata": {"status": "not_supplied", "coverage_verified": false},
+      "next_explicit_invocation_not_before_utc": "2026-10-03T12:03:25Z",
+      "next_time_is_schedule_or_authority": false,
+      "guard_ledger_authoritative_for_current_eligibility": true,
+      "secrets_business_records_or_raw_output_archived": false
+    },
+    "executor_state_handoff": {
+      "current_executor_task_id": "01a1012d-4ad2-7008-a73f-5dae611d601c",
+      "current_executor_state_directory": "/workspace/.costflow-ops",
+      "state_preservation": "parent_forwarded_fresh_worker_confirmation; not_this_archival_workers_local_directory",
+      "successor_continuity_established": false,
+      "until_handoff": "parent_coordinates_successor_requests_with_current_fresh_worker; no_new_executor_activation_or_duplicate_connectivity_invocation",
+      "same_executor": "verify_original_private_directory_lock_latest_ledger_identity_and_status_under_same_lock; no_reset_or_reinitialization",
+      "migration": "designate_one_successor_quiesce_and_disable_old_executor_transfer_exact_latest_ledger_via_approved_private_channel_verify_readback_ownership_durability_and_clock_then_enable_successor; review_any_executor_binding_change",
+      "cross_machine_lock_enforcement": false,
+      "ledger_copy_to_Git_CI_or_seed_from_archive_allowed": false,
+      "state_or_identity_uncertainty": "stop_submissions_preserve_current_executor_and_use_exact_approved_readback_or_authoritative_resolution; no_retry_reset_or_guessed_ID",
+      "handoff_or_state_change_performed_by_this_worker": false,
+      "runbook_reference": "docs/READ_ONLY_HOST_INVENTORY.md#executor-persistence-and-successor-handoff"
     },
     "public_agent_reference": {
       "repository": "https://github.com/Tencent/tat-agent",
@@ -950,10 +993,10 @@
       "network_approval_received": true,
       "historical_probe_only_superseded_by_fresh_task_success": true
     },
-    "supported_route_preparation_still_needed": "none_for_completed_command_readback; owner_report_approval_and_association_forwarded; reviewed_adapter_and_designated_fresh_task_live_acceptance_pending",
+    "supported_route_preparation_still_needed": "exact_read_and_first_report_accepted_in_designated_fresh_executor; successor_state_continuity_pending; published_source_disabled",
     "owner_UI_sequence_zh_after_exact_approval_and_route_confirmation": [
       "历史命令读取策略步骤已经完成；保留已批准的读取权限，不重复创建或自动撤销。",
-      "报告权限已获批准且关联由所有者确认；只待已审查固定程序交给指定的新 Recovery 任务进行首次验收，不重复授权。"
+      "报告权限及关联已有确认，指定新 Recovery 任务已完成首份验收；后续按需读取继续使用原执行环境，确认状态连续性之前不启用新的执行环境，不重复授权。"
     ],
     "smallest_new_permission": "tat:DescribeCommands_only_for_cmd-im4yg8hw; separately_approved_preparation_read_not_execution_access",
     "command_settings_read_only_policy": {
@@ -993,7 +1036,7 @@
     "readback_handling": "request_only_actual_command; retain_only_exact_body_comparison_and_sanitized_setting_status; default_parameter_fields_empty_or_nonempty_status_only_never_values; discard_unexpected_command_body_errors_or_output_URLs; no_unrelated_command_listing",
     "read_only_grant_post_acceptance": "successful_exact_command_readback_forwarded; effective_policy_exclusivity_not_proven; no_automatic_mutation",
     "read_only_preparation_retention": "retain_existing_owner_approved_scoped_DescribeCommands_for_future_drift_checks_until_owner_revokes_or_scope_changes; no_repeated_add_remove",
-    "later_execution_policy_reference": "proposed_policy_for_owner_review_only; exact_two_actions_command_and_instance; owner_approved_association_reported; source_disabled_first_live_acceptance_pending",
+    "later_execution_policy_reference": "proposed_policy_for_owner_review_only; exact_two_actions_command_and_instance; owner_approved_association_reported_first_report_accepted; source_disabled_successor_continuity_pending",
     "later_execution_allow_actions": [
       "tat:InvokeCommand",
       "tat:DescribeInvocationTasks"
@@ -1005,7 +1048,7 @@
       "raw_credential_override_and_rate_abuse_not_prevented_by_CAM_ID_scope"
     ],
     "direct_InvokeCommand_condition_status": "no_documented_TAT_CAM_request_field_condition_found; do_not_invent_Username_cwd_timeout_COS_keys_or_claim_ID_scope_prevents_overrides",
-    "execution_activation": "owner_approved_exact_grant_first_report_and_disclosed_residuals_2026-10-03T10:29:48Z; association_owner_reported_10:32:30Z; source_gate_disabled_until_designated_fresh_task_handoff; no_live_action_by_this_worker",
+    "execution_activation": "first_report_accepted_by_designated_fresh_task_with_observed_at_2026-10-03T11:03:29Z; published_source_gate_disabled; retain_current_executor_until_successor_continuity_confirmed; no_live_action_by_this_worker",
     "owner_run_report_fallback": "optional_only; direct_practical_report_capability_is_preferred; no_new_service_or_key",
     "backup_restore_deployment_authority": "excluded; separately_scoped_operations_in_existing_runbook",
     "verified_official_sources": [

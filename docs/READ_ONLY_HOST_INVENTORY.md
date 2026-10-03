@@ -12,6 +12,10 @@ The invocation adapter follows reviewed proposal commit
 `324f25df41f46482e283422ad397f5f3d6676bf5`, tree
 `5e01fb33a9f120ac5000cee6172c262bcd8cfe16`; helper, installer, existing readers
 and locks remain unchanged.
+The sanitized first-report archive follows adapter commit
+`bccb5247aa864db6a22c4395b381501f2ae8c412`, tree
+`b698105b06edcd19bd73aab3b0a5b18e69e07902`; it changes only this runbook and
+disabled template metadata.
 This is the single runbook for the connection, missing recovery facts and
 staged action-time approvals. The preserved
 `e7a82530ea6c2cbd1a886192da50636cb5bc23d9` checkout and locked Python 3.13.7
@@ -19,16 +23,18 @@ environment remain separate. Repository `AGENTS.md`, cloud development,
 server-reference and storage instructions were reviewed; this source has no
 `.agents/skills` directory and the workspace `.agents` directory is empty.
 
-**Connection preparation; the owner has approved the exact report grant and
-reports its association. First TAT report acceptance is still pending.**
+**The first fixed TAT report is accepted in the designated fresh Recovery
+executor. Published activation remains disabled; successor state continuity
+is not yet established.**
 Approval was forwarded at `2026-10-03T10:29:48Z`, reply
 `Sentinel_e3a31a06673881918e5d1871c4e7e170`, to request
 `Sentinel_2036075d792c81918e84c64c83a17c2f`. The owner confirmed
 `CostFlowDotOpsFixedHostReport` creation/association at `2026-10-03T10:32:30Z`,
 `Sentinel_369045608e3881919c30e7fe4e35d82c`. These are parent-forwarded text
-confirmations, not this worker's policy mutation/API receipt. The source adapter
-stays disabled until reviewed and handed to the designated fresh Recovery task;
-no live report is run in this preparation environment. Fresh Recovery task
+confirmations, not this worker's policy mutation/API receipt. Published source
+activation stays disabled; the designated fresh Recovery task completed the
+reviewed local activation and first report below. No live report is run in this
+preparation environment. Fresh Recovery task
 `01a1012d-4ad2-7008-a73f-5dae611d601c` successfully authenticated
 `DescribeCommands` at `2026-10-03T10:11:39Z`, RequestId
 `580e30c1-640a-497c-bed6-108510e06dd9`. The parent forwarded a sanitized
@@ -38,7 +44,11 @@ empty. This worker received that summary, not the raw API response, and made
 no authenticated request. The earlier CONNECT403/read-route blockers below
 belong to the earlier environment and are superseded by this fresh-task success.
 Keep the already-approved exact-command read grant for future drift checks;
-the owner did not approve automatic removal. No invocation has been accepted.
+the owner did not approve automatic removal. The same fresh task subsequently
+submitted exactly one invocation at `2026-10-03T11:03:25Z`; its accepted report
+has observation time `2026-10-03T11:03:29Z`. The sanitized receipt and executor
+continuity requirements are archived below. This preparation worker did not
+invoke it; validation-completion and forwarding times were not supplied.
 
 This agent has not read, printed or used credentials, opened a Tencent service API,
 TAT/SSH/OS/DB connection, or performed helper installation,
@@ -194,7 +204,9 @@ frequency remain disclosed residuals. The owner can approve that practical
 tradeoff without purchasing infrastructure. Approved fixed calls use the free
 TAT service and add no paid service or COS copy; this is not a guarantee of zero
 cost after raw-credential compromise. Minimal future logins remains the goal;
-actual reusable execution still needs the reviewed adapter and first accepted report.
+the reviewed adapter and first accepted report below establish this limited
+path in the designated executor. Successor execution still needs confirmed
+guard-state continuity; backup and recovery remain unqualified.
 
 ## Production facts still needed, collected privately by the operator
 
@@ -1142,10 +1154,82 @@ and [association guide](https://www.tencentcloud.com/document/product/598/10602)
 document these UI steps. Credential access stays in the existing owner-entered
 Personal secure cloud channel; no key is copied to GitHub, chat or CI. This
 preparation does not change the live grant or run a report. The fixed adapter
-and closed result validator below must be reviewed before the actual report;
-no general-purpose TAT runner is needed.
+and closed result validator below were reviewed before the designated fresh
+worker's accepted first report; no general-purpose TAT runner is needed.
 
 ### Fixed adapter and designated live handoff
+
+#### First-report acceptance archive
+
+The parent forwarded the fresh worker's sanitized acceptance summary; this
+worker did not receive or inspect the raw provider response or full host report.
+The receipt contains approved operational bindings only, with no credentials,
+environment values, business records, dumps or backup bytes.
+
+| Receipt field | Accepted value |
+| --- | --- |
+| Executor task | `01a1012d-4ad2-7008-a73f-5dae611d601c` |
+| Exact command / instance | `cmd-im4yg8hw` / `lhins-aj1j9uqu` |
+| Invoke count and time | Exactly one; `2026-10-03T11:03:25Z` |
+| Invocation / task | `inv-t9eu1wgpw8` / `invt-t9eu1wgpw9` |
+| Invoke RequestId | `707c49e0-a92c-4c24-aee5-6e2695ae5207` |
+| Report observation time | `2026-10-03T11:03:29Z`; validation-completion and forwarding times were not supplied |
+| Acceptance | `SUCCESS`, exit0, `Dropped=0`, one closed JSON report, exact body/settings and helper SHA, no upload indicator; TLS on |
+| Container observation | All ten fixed containers running; this summary does not qualify application health |
+| Recovery metadata | `not_supplied`; backup coverage remains unverified |
+| Earliest next explicit invocation | `2026-10-03T12:03:25Z`, subject to the current authoritative ledger and all other checks; this is not a schedule |
+
+The accepted body SHA remains
+`5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320`;
+helper SHA remains
+`13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e`.
+The fresh executor preserves `/workspace/.costflow-ops`. There is no second
+invocation, automatic retry, schedule, grant mutation or recovery qualification
+in this archival change. Keep the existing approved report and command-read
+grants for the same bounded on-demand use; no repeat owner login is needed.
+
+#### Executor persistence and successor handoff
+
+The hourly limit and nonconcurrent execution are approved operating limits.
+The implementation enforces them only for processes sharing the designated
+executor's lock and ledger. CAM does not impose a distributed hourly limit, and
+another environment with a new directory could initialize a fresh ledger.
+Therefore a new task or AI must never activate a new executor merely because
+the source, credential or acceptance receipt is available.
+
+Until continuity is established, route every successor report request through
+the existing fresh worker above, coordinated by the parent. Keep successor
+activation disabled and do not run a duplicate report as a connectivity check.
+For a new task in the same saved executor, the designated worker must verify
+the original private state directory, permanent lock and durable ledger still
+exist with their required ownership/modes, and read the latest actual attempt
+state while holding the same lock. Confirm actual IDs, submission time and
+terminal/blocked status before any call. This archived receipt is evidence,
+never a replacement ledger or a reason to clear a pending/blocked attempt.
+
+Moving execution to a different saved environment requires a coordinated
+handoff before activation: designate one successor, stop old-executor
+submissions and confirm no live caller, preserve the exact latest ledger
+through an approved private state-transfer channel, and verify its readback,
+ownership, file safety, durability and clock continuity at the successor. The
+old executor must remain disabled before the successor begins using its local
+lock. Advisory lock files do not coordinate two machines. No state transfer,
+lock replacement or executor-binding change is performed by this archive;
+the current adapter still pins the designated task identity. Any successor
+binding/source change must be reviewed before use.
+
+Never delete/recreate the state directory, initialize a clean successor ledger,
+seed it from Git timestamps/IDs, copy activated configuration, or treat the
+hour's expiry as permission to resolve an ambiguous submission. Keep the live
+ledger outside Git and CI artifacts; a repository copy would fork and stale
+the operating state. If continuity, quiescence or latest-attempt identity is
+unconfirmed, stop submissions and retain the existing executor. Resolve an
+unresolved attempt through the approved exact readback or authoritative
+owner/provider evidence, with no automatic reset or invocation retry. This
+handoff procedure records operating obligations, not universal distributed
+enforcement or a full hostile-caller security boundary.
+
+#### Retained adapter contract
 
 [tencent_tat_report.py](../scripts/tencent_tat_report.py) is a separate fixed
 client reusing the unchanged settings reader's pinned SDK, existing-CA checks,
@@ -1191,9 +1275,11 @@ their values. Valid unhealthy/stopped container states remain observations,
 not application-health acceptance. Current recovery metadata is exactly
 `not_supplied`/coveragefalse; publishing metadata remains separately approved.
 
-The parent designates **only fresh Recovery task
-`01a1012d-4ad2-7008-a73f-5dae611d601c`** for the first live report. This old
-preparation environment never executes it. Give that worker the published
+The parent designated **only fresh Recovery task
+`01a1012d-4ad2-7008-a73f-5dae611d601c`** for the now-accepted first live report.
+It remains the executor for bounded on-demand use until the continuity handoff
+above is established. This old preparation environment never executes it.
+For subsequent authorized use, give the designated worker the published
 canonical adapter SHA/tree and review/check results; it must fetch/verify that
 immutable source, preserve Python3.13.7 and the locked app environment, and use
 the existing separately hash-locked optional SDK runtime. No new secret,
@@ -1299,6 +1385,8 @@ The reviewed `prep/server-ops-invocation-proposal-20261003` also matches none;
 that proposal changed only this runbook and disabled template, with no workflow edits.
 The adapter branch `prep/server-ops-fixed-report-client-20261003` also matches
 none; it adds only the fixed adapter/tests and updates this runbook/inert template.
+The acceptance branch `prep/server-ops-report-acceptance-20261003` changes only
+this runbook and inert template metadata and also matches none.
 Do not open a PR: existing PR CI would run. Recheck remote workflow triggers
 before publication; unknown external integrations are not claimed enumerated.
 Integration, Windows and fresh-cluster files remain owned by other workers.
