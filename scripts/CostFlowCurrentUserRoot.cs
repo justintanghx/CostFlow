@@ -112,6 +112,11 @@ public sealed class WindowsCurrentUserRoot : IRootApi {
         Console.WriteLine("Public root stage: delete captured context begin");
         bool ok=CertDeleteCertificateFromStore(context); error=ok ? 0 : Marshal.GetLastWin32Error(); Console.WriteLine("Public root stage: delete captured context returned"); return ok;
     }
-    public bool Close() { if(store==IntPtr.Zero) return true; IntPtr captured=store; store=IntPtr.Zero; return CertCloseStore(captured,2); }
+    public bool Close() {
+        if(store==IntPtr.Zero) return true;
+        Console.WriteLine("Public root stage: close store begin");
+        IntPtr captured=store; store=IntPtr.Zero; bool ok=CertCloseStore(captured,2);
+        Console.WriteLine("Public root stage: close store returned"); return ok;
+    }
 }
 }

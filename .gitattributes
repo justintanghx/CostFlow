@@ -36,6 +36,7 @@
 # Public trust adapter pins preserve exact Windows checkout bytes.
 /scripts/CostFlowCurrentUserRoot.cs text eol=lf
 /scripts/Invoke-CostFlowCurrentUserRoot.ps1 text eol=lf
+/scripts/Invoke-BoundedPublicRootRehearsal.ps1 text eol=lf
 /scripts/cloud_signing_trust.py text eol=lf
 /scripts/cloud_signed_transport.py text eol=lf
 /scripts/public/*.cer -text

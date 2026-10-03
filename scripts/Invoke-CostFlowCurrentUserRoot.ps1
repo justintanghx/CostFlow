@@ -36,12 +36,13 @@ function Write-PublicRootReceipt {
     $raw = [Text.Encoding]::UTF8.GetBytes(($receipt | ConvertTo-Json -Depth 8 -Compress))
     $output.Position = 0; $output.SetLength(0); $output.Write($raw,0,$raw.Length); $output.Flush($true)
 }
+[Console]::WriteLine('Public root stage: preflight begin')
 try {
     if ($ApprovalSha256 -cnotmatch '^[0-9a-f]{64}$' -or (Hash-PublicFile $Approval) -cne $ApprovalSha256) { throw 'Approval hash differs' }
     $approved = Get-Content -LiteralPath $Approval -Raw | ConvertFrom-Json
     $signing = $Mode -eq 'Sign'
     $repository = $(if ($signing) {'justintanghx/CostFlow-Signing'} else {'justintanghx/CostFlow'})
-    $ref = $(if ($signing) {'refs/heads/cloud/signing-owner-activation'} else {'refs/heads/cloud/signing-root-rehearsal-activation-v1'})
+    $ref = $(if ($signing) {'refs/heads/cloud/signing-owner-activation'} else {'refs/heads/cloud/signing-root-rehearsal-activation-v2'})
     $eventName = $(if ($signing) {'workflow_dispatch'} else {'push'})
     $job = $(if ($signing) {'sign'} else {'root_rehearsal'})
     if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne $repository -or
@@ -104,9 +105,10 @@ try {
     if ($actualParent -cne $expectedParent -or [IO.Path]::GetFileName($ResultPath) -cne $expectedName) { throw 'Exact public result child required' }
     $output = [IO.File]::Open($ResultPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     Write-PublicRootReceipt
-    Write-Host 'Public root stage: compile adapter begin'
+    [Console]::WriteLine('Public root stage: preflight complete')
+    [Console]::WriteLine('Public root stage: compile adapter begin')
     Add-Type -LiteralPath (Join-Path $PSScriptRoot 'CostFlowCurrentUserRoot.cs')
-    Write-Host 'Public root stage: compile adapter complete'
+    [Console]::WriteLine('Public root stage: compile adapter complete')
     $native = [CostFlow.SigningTrust.WindowsCurrentUserRoot]::new()
     $owner = [CostFlow.SigningTrust.OwnedRoot]::new($native,[CostFlow.SigningTrust.RootRow]::FromDer($rootBytes),$rootBytes)
     $owner.Acquire()
