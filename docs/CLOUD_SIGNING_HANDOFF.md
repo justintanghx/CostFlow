@@ -585,6 +585,12 @@ Timestamp and warning handling follows [Microsoft SignTool](https://learn.micros
 | [审批 JSON v2](signing-native-approval/approval.proposed.json) | `0bdc34d2cb8c232dcaeecbac621c10273a1448c2dd9b485f264fac99170f6749` |
 | [父任务核验的账单观察](signing-native-approval/billing-evidence.json) | `053ec15d234d205c313c5f941ac1142bca540ddecae8b0a1d1304ce1b200276e` |
 
+唯一启用候选：
+[`7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6`](https://github.com/justintanghx/CostFlow/commit/7aeaa1221d682c63b941dd3fe41f9d5af76ac3b6)，
+tree `e3fc32aa1ece34ca4185b97cb04084d169027d56`。该提交的实际工作流和审批
+文件与表内字节一致；HEAD 提交无 CI-skip 指令，实际 workflow 文件相对父提交
+有变化，满足新分支路径筛选。旧候选 `9af8c1a0` 已被本候选取代。
+
 **唯一行动时审批范围：**准许现有授权云端连接以 `justintanghx` 身份将下述
 完整候选提交一次 push 到全新 `refs/heads/cloud/signing-native-ownership-activation`，
 由这次 push 自动触发一个 `native_ownership_rehearsal` 作业；无需其他注册、
@@ -593,7 +599,7 @@ dispatch、凭据或访问设置操作。若 ref 已存在先停止，不更新�
 `before=0000000000000000000000000000000000000000`、owner actor/triggering actor、
 attempt 1、事件 after=workflow SHA=触发 SHA。这个事件 SHA 只是执行一致性，
 不能自行证明审批；真正的批准在 push 之前绑定完整候选提交及本节精确范围。
-候选完整 SHA/tree 在最终交接中固定，批准后不得另改字节或换提交。
+候选完整 SHA/tree 已固定如上，批准后不得另改字节或换提交。
 
 运行上限为一次标准临时 GitHub-hosted `windows-2025` 作业、**15 分钟**；
 先运行现有 33 项模拟测试，再分开验证进程内句柄和持久化测试对象。
@@ -607,9 +613,11 @@ Microsoft Software Key Storage Provider、已有 CurrentUser/My，同时最多�
 | `CostFlowPrepared-Native-Collision-7f5708ba` | `CN=CostFlow Native Collision TEST ONLY` |
 
 已有名称、主题或计划证书则停止，绝不删除原有对象。只用成功创建时保留的
-句柄清理，核验删除返回值、对象消失及原有 My 公开证书集合未改变；私钥 blob
-只在内存，正常退出清零。创建、删除、回读或停止不确定即不通过。仅证明可
-确认终止的 PowerShell Stop 路径；强杀、超时或 runner 消失不能证明清理。
+句柄清理，核验删除返回值、对象消失及原有 My 公开证书集合未改变；导出的
+PKCS#8 blob 只在内存，正常退出清零。命名键由 Windows KSP 临时持久化，
+属于上述精确审批对象；不另写 PFX/原始私钥文件。创建、删除、回读或停止
+不确定即不通过。仅证明可确认终止的 PowerShell Stop 路径；强杀、超时或
+runner 消失不能证明清理。
 停止未确认时不并发释放共享输入或删键，结果明确标记清理未验证。后续更新、
 force push 和 rerun 被门条件拒绝；删除再创建 ref 可能再次产生创建事件，
 所以本审批严格禁止删除/重建该 ref，不能把这些门条件称为不可绕过的一次性
