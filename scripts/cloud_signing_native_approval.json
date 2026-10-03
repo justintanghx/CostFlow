@@ -1,11 +1,16 @@
 {
-  "schema": "costflow.native_signing_rehearsal_approval.v1",
+  "schema": "costflow.native_signing_rehearsal_approval.v2",
   "enabled": false,
   "repository": "justintanghx/CostFlow",
   "owner": "justintanghx",
   "job": "native_ownership_rehearsal",
   "runner": "windows-2025",
   "max_minutes": 15,
+  "activation": {
+    "event": "push", "ref": "refs/heads/cloud/signing-native-ownership-activation",
+    "new_branch_only": true, "max_runs": 1, "max_attempts": 1,
+    "allow_ref_recreation": false, "main_change": false
+  },
   "implementation": {"commit": "", "tree": ""},
   "files": {
     "scripts/Invoke-SigningNativeRehearsal.ps1": "",

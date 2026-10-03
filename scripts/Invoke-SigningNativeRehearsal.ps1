@@ -22,9 +22,16 @@ if (-not $writer) { throw 'Production public JSON writer missing' }
 if (-not $IsWindows -or $PSVersionTable.PSVersion.Major -lt 7 -or
     $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
     $env:RUNNER_OS -cne 'Windows') { throw 'Approved standard hosted Windows required' }
-foreach ($pin in @($env:FROZEN_PROBE_SHA, $env:FROZEN_PROBE_TREE, $env:APPROVED_WORKFLOW_SHA)) {
+foreach ($pin in @($env:FROZEN_PROBE_SHA, $env:FROZEN_PROBE_TREE, $env:ACTIVATION_SHA)) {
     if ($pin -cnotmatch '^[0-9a-f]{40}$') { throw 'Immutable rehearsal pins required' }
 }
+if ($env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_SHA -cne $env:ACTIVATION_SHA -or
+    $env:GITHUB_WORKFLOW_SHA -cne $env:ACTIVATION_SHA) { throw 'Initial activation push required' }
+try {
+    $event = [IO.File]::ReadAllText($env:GITHUB_EVENT_PATH) | ConvertFrom-Json -AsHashtable
+    $push = @{ created = $event.created; deleted = $event.deleted; forced = $event.forced
+               before = $event.before; after = $event.after }
+} catch { throw 'Push event context unavailable' }
 $head = (& git -C $root rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Source identity unavailable' }
 $tree = (& git -C $root rev-parse 'HEAD^{tree}').Trim()
@@ -36,7 +43,7 @@ $context = @{
     repository = $env:GITHUB_REPOSITORY; event = $env:GITHUB_EVENT_NAME
     actor = $env:GITHUB_ACTOR; triggering_actor = $env:GITHUB_TRIGGERING_ACTOR
     attempt = [int]$env:GITHUB_RUN_ATTEMPT; job = $env:GITHUB_JOB; ref = $env:GITHUB_REF
-    workflow_sha = $env:GITHUB_WORKFLOW_SHA; approved_workflow_sha = $env:APPROVED_WORKFLOW_SHA
+    workflow_sha = $env:GITHUB_WORKFLOW_SHA; activation_sha = $env:ACTIVATION_SHA; push = $push
     hosted = $env:RUNNER_ENVIRONMENT; os = $env:RUNNER_OS
     implementation = @{ commit = $head; tree = $tree }
 }
