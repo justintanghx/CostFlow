@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import subprocess
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -317,3 +318,43 @@ def test_policy_pins_match_exact_integration_git_objects():
     assert "false && github.repository" in workflow and "  workflow_dispatch:" in workflow
     approval = json.loads((ROOT / "scripts/cloud_signing_approval.json").read_text())
     assert approval["enabled"] is False and approval["custody"]["approved"] is False
+
+
+@pytest.mark.parametrize("name", ["_internal/PyQt6/Qt6/qml/QtQuick/Controls/designer/images/button-icon@2x.png", "_internal/PyQt6/Qt6/qml/QtQuick/Dialogs/quickimpl/qml/+Fusion/ColorDialog.qml", "_internal/public/资源 (1) [shared]@2x+.png"])
+def test_real_qt_resources_keep_exact_names_and_full_transport_readback(tmp_path, name):
+    from scripts import cloud_unsigned_product as product
+
+    payload = tmp_path / "payload"
+    resource = payload / name
+    resource.parent.mkdir(parents=True)
+    resource.write_bytes(b"synthetic contents at an actual locked Qt filename")
+    source = tmp_path / "source.zip"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("public.txt", "synthetic source")
+    rows = gate.inventory_rows(payload)
+    transport = tmp_path / "transport.zip"
+    product.make_transport(transport, payload, source, {"experiment.json": b"{}"}, rows)
+    with zipfile.ZipFile(transport) as archive:
+        assert archive.read("payload/" + name) == resource.read_bytes()
+
+
+@pytest.mark.parametrize("name,reason", [("C:/private/place", "absolute_drive_stream_or_separator"), ("../private/place", "empty_or_traversal_component"), ("dir/file:stream", "absolute_drive_stream_or_separator"), ("dir/NUL .txt", "windows_device_name"), ("dir/name. ", "trailing_dot_or_space"), ("dir/name?@2x.png", "windows_reserved_character"), ("dir/name\n.png", "windows_reserved_character")])
+def test_public_inventory_diagnostic_keeps_windows_rejections_and_hides_host_paths(name, reason):
+    from scripts import cloud_unsigned_product as product
+
+    with pytest.raises(gate.PreparationError) as caught:
+        gate._declared_inventory([{"path": name, "bytes": 1, "sha256": "a" * 64}])
+    result = product.failure_result(caught.value)
+    assert result["inventory_diagnostic"]["reason"] == reason
+    if "private/place" in name or ":" in name or "\n" in name:
+        assert result["inventory_diagnostic"]["relative_path"] is None
+        assert name not in json.dumps(result)
+    else:
+        assert result["inventory_diagnostic"]["relative_path"] == name
+    assert result["passed"] is False and not any(result[key] for key in product.FALSE_FLAGS)
+
+
+@pytest.mark.parametrize("name", ["dir/COM¹.txt", "dir/LPT³.dll", "dir/file|name", 'dir/file"name', "dir/<name>", "dir/file*.dll", "dir/file\x00name"])
+def test_windows_forbidden_characters_and_superscript_devices_remain_blocked(name):
+    with pytest.raises(gate.PreparationError):
+        gate._declared_inventory([{"path": name, "bytes": 1, "sha256": "a" * 64}])

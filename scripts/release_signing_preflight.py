@@ -35,7 +35,7 @@ PRIVATE_SUFFIXES = {".pfx", ".p12", ".key", ".pem"}
 
 
 class PreparationError(ValueError):
-    """Fixed messages only; input paths and payloads never enter diagnostics."""
+    """Fixed messages; inventory errors may attach bounded public relative metadata."""
 
     def __init__(self, message: str, code: str = "PREPARATION_REJECTED") -> None:
         super().__init__(message)
@@ -161,6 +161,46 @@ def check_policy(policy: dict) -> None:
         "rollback_manifest_sha256": "", "approval_sha256": ""}), "Promotion must remain disabled")
 
 
+def _inventory_path_reason(name: object, *, generated: bool = False) -> str | None:
+    if not isinstance(name, str) or not name or len(name) > 240:
+        return "name_type_or_length"
+    if PurePosixPath(name).is_absolute() or ":" in name or "\\" in name:
+        return "absolute_drive_stream_or_separator"
+    parts = name.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        return "empty_or_traversal_component"
+    if any(part.endswith((".", " ")) for part in parts):
+        return "trailing_dot_or_space"
+    # Check Windows legality rather than an ASCII filename whitelist. Qt @2x
+    # icons, +Fusion selectors, brackets and Unicode names stay byte-bound.
+    if any(char in '<>"|?*' or ord(char) < 32 or ord(char) == 127
+           or 0xD800 <= ord(char) <= 0xDFFF for char in name):
+        return "windows_reserved_character"
+    if any(part.split(".")[0].rstrip(" ").upper() in {
+            "CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
+            *(f"LPT{i}" for i in range(1, 10)), "COM¹", "COM²", "COM³",
+            "LPT¹", "LPT²", "LPT³"} for part in parts):
+        return "windows_device_name"
+    return None
+
+
+def _inventory_path_error(name: object, reason: str) -> PreparationError:
+    device = reason == "windows_device_name"
+    error = PreparationError("Windows device path refused" if device else "Unsafe inventory path",
+                             "INVENTORY_DEVICE_PATH_REJECTED" if device else "INVENTORY_PATH_REJECTED")
+    diagnostic = {"reason": reason, "relative_path": None}
+    if isinstance(name, str) and len(name) <= 240:
+        diagnostic["path_sha256"] = hashlib.sha256(name.encode("utf-8", errors="surrogatepass")).hexdigest()
+        # Never print an absolute/drive/traversal/control-bearing input. Actual
+        # packer names are relative public application resources, not host paths.
+        if (name and name.isascii() and all(32 <= ord(char) <= 126 for char in name)
+                and not PurePosixPath(name).is_absolute() and ":" not in name and "\\" not in name
+                and all(part not in {"", ".", ".."} for part in name.split("/"))):
+            diagnostic["relative_path"] = name
+    error.public_inventory_diagnostic = diagnostic
+    return error
+
+
 def _declared_inventory(rows: object, *, generated: bool = False) -> dict[str, dict]:
     _require(isinstance(rows, list) and 0 < len(rows) <= MAX_FILES, "Bounded inventory required", "INVENTORY_COUNT_REJECTED")
     declared = {}
@@ -170,16 +210,9 @@ def _declared_inventory(rows: object, *, generated: bool = False) -> dict[str, d
         _require(isinstance(row, dict) and set(row) == {"path", "bytes", "sha256"},
                  "Inventory descriptor differs", "INVENTORY_DESCRIPTOR_REJECTED")
         name = row["path"]
-        _require(isinstance(name, str) and len(name) <= 240
-                 and re.fullmatch(r"[A-Za-z0-9_./ \[\]-]+" if generated else r"[A-Za-z0-9_./ -]+", name) is not None
-                 and all(part not in {"", ".", ".."} for part in name.split("/"))
-                 and not PurePosixPath(name).is_absolute()
-                 and all(not part.endswith((".", " ")) for part in name.split("/")),
-                 "Unsafe inventory path", "INVENTORY_PATH_REJECTED")
-        _require(all(part.split(".")[0].upper() not in {
-            "CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
-            *(f"LPT{i}" for i in range(1, 10))} for part in name.split("/")),
-            "Windows device path refused", "INVENTORY_DEVICE_PATH_REJECTED")
+        reason = _inventory_path_reason(name, generated=generated)
+        if reason is not None:
+            raise _inventory_path_error(name, reason)
         _require(name.casefold() not in folded, "Case-insensitive inventory overlap", "INVENTORY_PATH_COLLISION")
         folded.add(name.casefold())
         _require(type(row["bytes"]) is int and row["bytes"] > 0,

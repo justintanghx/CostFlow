@@ -176,3 +176,34 @@ freeze the transport hash before nested byte reads, then reread the complete
 extracted Inno output and original Setup/CA/script after the last nested checks.
 The owner-intake/root preparation is on a separate branch and is not part of
 this key-free experiment. The parent allocation is [recorded here](unsigned-product-approval/allocation-20261003.json).
+
+## Next bounded packaging candidate — v2, disabled
+
+The first real job [37141101369](https://github.com/justintanghx/CostFlow/actions/runs/37141101369)
+built the frozen application and passed its self-test, then failed the inventory
+check before vpk download/pack. The expired disposable runner directory cannot
+be recovered from the only retained artifact: a 595-byte failure receipt which
+omitted the offending name. Do not claim its exact first failing path is known.
+
+The shared validator incorrectly equated Windows filename legality with an
+ASCII whitelist. Locked Qt data supplies concrete valid counterexamples such
+as @2x icons and +Fusion selectors; they fail the old predicate locally. The
+actual Windows log only confirms QtCore/QtGui/QtWidgets hooks, so the local QML
+counterexample is not claimed as its exact failing member. The repair follows
+[Windows naming rules](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file):
+keep complete, exact names and bytes; reject absolute/drive/ADS/backslash paths,
+traversal, trailing dots/spaces, reserved characters/control bytes, devices
+including superscript-digit devices, case collisions, links and private files.
+The existing 240-character, file-count and byte caps are preserved. Package
+readback still catches file/directory overlaps and verifies every member.
+
+Future failures carry a fixed reason and a bounded relative public resource name
+when safe; host/drive/traversal/control-bearing names are withheld. No full host
+path, tool exception or private material enters the failure receipt. No required
+resource is removed or renamed to make packaging pass.
+
+The source workflow/approval remains disabled. The next reviewed activation ref
+would be `refs/heads/cloud/unsigned-product-activation-v2`, one fresh standard
+Windows job, 40 minutes, no retry, all artifacts combined ≤240 MiB and one-day
+retention. The earlier allocation and v1 run are consumed historical evidence;
+this v2 freeze requires the parent's exact single-run review before activation.
