@@ -1,0 +1,102 @@
+{
+  "schema": "costflow.rclone_official_release_hash_comparison.v1",
+  "checked_at": "2026-10-03T15:07:40.194509+00:00",
+  "trust_basis": "Official rclone GitHub release assets and tagged source obtained over normal HTTPS; no proxy/IP/transport bypass or retry. Manifest asset digest independently compared to official release asset page, archive compared to manifest, executable member compared to forwarded owner hash/size.",
+  "release_url": "https://github.com/rclone/rclone/releases/tag/v1.74.3",
+  "release_asset_page": "https://github.com/rclone/rclone/releases/expanded_assets/v1.74.3",
+  "manifest": {
+    "url": "https://github.com/rclone/rclone/releases/download/v1.74.3/SHA256SUMS",
+    "network_control_bypass": false,
+    "retries": 0,
+    "status": "fetched",
+    "bytes": 4795,
+    "sha256": "cd5aaa6d77f53d7831f96a8f6f862a83b0bc7d210374ecfdbf67e415d1c49896",
+    "expected_release_asset_sha256": "cd5aaa6d77f53d7831f96a8f6f862a83b0bc7d210374ecfdbf67e415d1c49896",
+    "published_manifest_digest_matches": true
+  },
+  "archive_and_executable": {
+    "url": "https://github.com/rclone/rclone/releases/download/v1.74.3/rclone-v1.74.3-linux-amd64.zip",
+    "expected_archive_sha256": "dbee7ccd7a5d617e4ed4cd4555c16669b511abfe8d31164f61be35ac9e999bd2",
+    "network_control_bypass": false,
+    "retries": 0,
+    "executed_downloaded_binary": false,
+    "status": "verified_archive_and_member",
+    "archive_bytes": 29254672,
+    "archive_sha256": "dbee7ccd7a5d617e4ed4cd4555c16669b511abfe8d31164f61be35ac9e999bd2",
+    "member": "rclone-v1.74.3-linux-amd64/rclone",
+    "member_bytes": 78778530,
+    "member_sha256": "9700aa1273ac73d6d0833c43ba63fe830516422cb131960b8c1a24ced789cba0",
+    "owner_reported_member_bytes": 78778530,
+    "owner_reported_member_sha256": "9700aa1273ac73d6d0833c43ba63fe830516422cb131960b8c1a24ced789cba0",
+    "matches_owner_reported_executable": true
+  },
+  "manifest_is_pgp_clear_signed": true,
+  "manifest_signature_hash_algorithm": "SHA1",
+  "manifest_signature_independently_verified": false,
+  "release_tag_signature_independently_verified": false,
+  "installed_binary_independently_fetched": false,
+  "no_binary_signature_qualification_claimed": true,
+  "binary_execution_note": "Hash comparison itself did not execute the downloaded member; subsequent network-disabled local-fixture tests executed that exact public official binary.",
+  "versioned_source_files": [
+    {
+      "path": "fs/operations/lsjson.go",
+      "url": "https://raw.githubusercontent.com/rclone/rclone/v1.74.3/fs/operations/lsjson.go",
+      "bytes": 9778,
+      "sha256": "698ba601957cd10a3e701c454acc00cafcd3b70cfe53324ec9fed514aa216569",
+      "status": "fetched"
+    },
+    {
+      "path": "cmd/cmd.go",
+      "url": "https://raw.githubusercontent.com/rclone/rclone/v1.74.3/cmd/cmd.go",
+      "bytes": 15868,
+      "sha256": "b559a7b0a1360cc2a6ed72f157501e34772723bbc5a1cfcc25fcf26ae960a3f9",
+      "status": "fetched"
+    },
+    {
+      "path": "cmd/lsjson/lsjson.go",
+      "url": "https://raw.githubusercontent.com/rclone/rclone/v1.74.3/cmd/lsjson/lsjson.go",
+      "bytes": 7401,
+      "sha256": "78ef4c46ec7a7b3a3358c9ca305a65fb3d59a5ebd98a8f2d2416cebbe60ce973",
+      "status": "fetched"
+    },
+    {
+      "path": "backend/onedrive/onedrive.go",
+      "url": "https://raw.githubusercontent.com/rclone/rclone/v1.74.3/backend/onedrive/onedrive.go",
+      "bytes": 97898,
+      "sha256": "8696ed63b66a4da9e9a3a3ba085a74746b740aadab57932617b223b8c92ce725",
+      "status": "fetched"
+    },
+    {
+      "path": "lib/oauthutil/oauthutil.go",
+      "url": "https://raw.githubusercontent.com/rclone/rclone/v1.74.3/lib/oauthutil/oauthutil.go",
+      "bytes": 32535,
+      "sha256": "db2d22191323bce607345fb5efd39acdaa2495c9faff401ec922c7691904a95d",
+      "status": "fetched"
+    },
+    {
+      "path": "fs/config/configfile/configfile.go",
+      "url": "https://raw.githubusercontent.com/rclone/rclone/v1.74.3/fs/config/configfile/configfile.go",
+      "bytes": 7656,
+      "sha256": "45d5aa647da982bb7435631926bbba09c1e7021571dc5fb5d5da7c9d9989a66f",
+      "status": "fetched"
+    },
+    {
+      "path": "fs/config/config.go",
+      "url": "https://raw.githubusercontent.com/rclone/rclone/v1.74.3/fs/config/config.go",
+      "bytes": 24453,
+      "sha256": "88027898eb5796fc11fd110223aeaaa8eaebaa1fcdf3c09aa9083eb0d4c720d8",
+      "status": "fetched"
+    }
+  ],
+  "behavior_review": {
+    "missing_region": "OneDrive option default is global. Runner accepts absent region or explicit global only; null forwarded enum is not silently treated as a proven absence.",
+    "configured_drive": "NewFs requires configured drive_id/drive_type and builds Graph /v1.0/drives/<existing-id>; no config wizard or /me/drive discovery is invoked.",
+    "bootstrap": "NewFs reads drive root item if root_folder_id absent and resolves requested path ancestors without creating them. Personal shared-item paths can resolve another drive; privacy/single-drive claims remain unknown.",
+    "exact_stat": "--stat --files-only returns null for directory/missing objects instead of root/parent child-list fallback; verified with actual v1.74.3 local fixtures.",
+    "auth": "Existing token may refresh up to five tries per TokenSource. Background renewal can read root item. No new grant/login/consent/scopes allowed.",
+    "save": "v1.74.3 saves via private rclone.conf<random> plus rclone.conf.old<random>, copies original group where possible, preserves mode, renames and removes successful temporary files. Interrupted save can retain private old config. LowLevelRetries+1 means up to two Save attempts when low-level-retries=1. Save errors can be logged without nonzero CLI exit; runner treats any stderr as failure.",
+    "save_proof": "Safe current config and no error output do not independently verify token persistence or absence of auth temporary files. No wrapper token rollback/config repair/temp cleanup."
+  },
+  "full_sources_archive_binary_retained_only_in_private_workspace": true,
+  "retention": "ordinary private inputs/test image expire after7days; task worktree within24h after archival; no broad cleanup authorized"
+}

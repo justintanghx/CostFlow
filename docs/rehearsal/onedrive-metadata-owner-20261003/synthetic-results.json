@@ -1,0 +1,55 @@
+{
+  "passed": 7,
+  "checks": [
+    {
+      "case": "exact owner paste and artifact; synthetic drive mismatch blocks before network",
+      "passed": true
+    },
+    {
+      "case": "exact owner paste rejects changed uploaded bytes",
+      "passed": true
+    },
+    {
+      "case": "exact owner paste rejects writable upload",
+      "passed": true
+    },
+    {
+      "case": "official v1.74.3 three local-backend metadata operations and sanitized result",
+      "passed": true,
+      "peak_child_rss_bytes": 62124032
+    },
+    {
+      "case": "official v1.74.3 exact directory --stat --files-only returns unknown",
+      "passed": true
+    },
+    {
+      "case": "official v1.74.3 exact missing --stat --files-only returns unknown",
+      "passed": true
+    },
+    {
+      "case": "isolated Python3.10 root entry with real rclone and synthetic local destinations; production limits active",
+      "passed": true,
+      "peak_child_rss_bytes": 61984768
+    }
+  ],
+  "cli_local_operations": [
+    {
+      "operation": "about",
+      "exit": 0,
+      "peak_rss_bytes": 61464576
+    },
+    {
+      "operation": "lsjson",
+      "exit": 0,
+      "peak_rss_bytes": 61923328
+    },
+    {
+      "operation": "lsjson",
+      "exit": 0,
+      "peak_rss_bytes": 62124032
+    }
+  ],
+  "account_or_production_calls": false,
+  "network": "none",
+  "owner_upload_preserved": true
+}

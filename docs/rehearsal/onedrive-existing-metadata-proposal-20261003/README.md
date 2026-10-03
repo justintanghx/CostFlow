@@ -1,5 +1,13 @@
 # Existing OneDrive metadata proposal, 2026-10-03
 
+**Superseded:** the [v1.74.3 bound packet](../onedrive-metadata-owner-20261003/README.md)
+now includes both owner local observations, an official executable checksum
+comparison, one small sanitized runner and one owner approval/705-byte paste.
+The v1.60.1/null-identity preparation below and its scope are historical. In
+particular, v1.74.3 uses randomized config backup names rather than fixed `.old`.
+Do not request another local prerequisite cycle or use this old proposal as
+current execution authority.
+
 This is a concrete review scope, **not an execution-ready launcher or an approval
 request to run now**. No server or remote-account call has been made. The
 [local identity packet](../onedrive-local-identity-owner-20261003/README.md) is now

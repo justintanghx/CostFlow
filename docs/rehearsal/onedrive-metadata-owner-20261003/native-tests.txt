@@ -1,0 +1,21 @@
+test_binding_and_custom_routing_fail_before_account_access (test_ops_onedrive_metadata.MetadataTests) ... ok
+test_capture_failure_is_generic_and_stops (test_ops_onedrive_metadata.MetadataTests) ... ok
+test_different_drive_after_call_stops_the_chain (test_ops_onedrive_metadata.MetadataTests) ... ok
+test_directory_wrong_name_and_bad_dates_cannot_be_observed (test_ops_onedrive_metadata.MetadataTests) ... ok
+test_duplicate_binding_or_defaults_are_not_inherited (test_ops_onedrive_metadata.MetadataTests) ... ok
+test_exact_object_discards_ids_urls_and_credentials (test_ops_onedrive_metadata.MetadataTests) ... ok
+test_missing_region_uses_official_default_without_token_decode (test_ops_onedrive_metadata.MetadataTests) ... ok
+test_nonzero_and_save_error_stop_without_second_request (test_ops_onedrive_metadata.MetadataTests) ... ok
+test_normal_token_rewrite_is_observed_without_export_or_rollback (test_ops_onedrive_metadata.MetadataTests) ... ok
+test_null_is_unknown_not_fallback_search (test_ops_onedrive_metadata.MetadataTests) ... ok
+test_only_three_fixed_sequential_argv_shapes (test_ops_onedrive_metadata.MetadataTests) ... ok
+test_owned_capture_bounds_time_output_and_discards_raw_stderr (test_ops_onedrive_metadata.MetadataTests) ... ok
+test_private_file_reader_blocks_symlink_and_mode (test_ops_onedrive_metadata.MetadataTests) ... ok
+test_python310_rfc3339_nanos_are_validated_and_preserved (test_ops_onedrive_metadata.MetadataTests) ... ok
+test_quota_only_returns_allowlisted_numbers (test_ops_onedrive_metadata.MetadataTests) ... ok
+test_unisolated_entry_never_launches (test_ops_onedrive_metadata.MetadataTests) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.159s
+
+OK

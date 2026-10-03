@@ -1,0 +1,22 @@
+本次只需一次明确批准、上传一个小文件、粘贴一个完整命令。无需再做本地前置检查。
+
+待父线程完成审阅后，建议批准文字：
+我同意在已选 lhins-aj1j9uqu 的现有私人 OrcaTerm 连接中，单次执行本包的 OneDrive 备份元数据检查。只读取已有 OneDrive 的配额，以及 CostFlowBackups/hourly/costflow-20261003-210001.dump.zst 和 CostFlowBackups/daily/costflow-20261003.dump.zst 两个精确文件的大小与时间。允许客户端为解析这两个路径读取必要的已有驱动器根项及路径祖先元数据，不列出子项；允许已有登录凭据必要的刷新/格式规范化，并在原配置目录私有保存、替换及正常清理本次认证临时文件。不建立新 OAuth 授权、账户或权限；不下载备份内容、上传数据、删除备份、共享、递归扫描或部署。不重试或替换其他键。有效期为本次批准的这一次执行，不能作为后续执行授权。
+
+程序绑定：15760 bytes; SHA256 38efb21d589b62c4bca3a3bf7f1191fb011441a09749d52b1794fa1bf4b0759d
+
+操作员上传唯一无凭据文件 costflow-onedrive-metadata-owner-20261003.py 到 /tmp/costflow-onedrive-metadata-owner-20261003.py。保留上传文件，不需要改权限、安装程序或新建启动器目录。现有普通只读上传权限即可；如果上传被配置为组/其他人可写、符号链接或多硬链接，启动会阻止，不能自行改权限或重试。执行命令会先核对上传字节和哈希，再在内存中执行；程序本身不写暂存文件。
+
+以下是一个完整粘贴（705 ASCII bytes），不是分段 heredoc：
+
+sudo -n /usr/bin/env -i /usr/bin/timeout -k 3s 120s /usr/bin/python3.10 -I -S -B -c 'import os,stat,hashlib
+try:
+ f=os.open("/tmp/costflow-onedrive-metadata-owner-20261003.py",os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK);s=os.fstat(f)
+ assert stat.S_ISREG(s.st_mode) and s.st_uid in (0,1000) and not s.st_mode&0o022 and s.st_nlink==1 and s.st_size==15760
+ b=os.read(f,32769);os.close(f)
+ assert len(b)==15760 and hashlib.sha256(b).hexdigest()=="38efb21d589b62c4bca3a3bf7f1191fb011441a09749d52b1794fa1bf4b0759d"
+ exec(compile(b,"approved-onedrive-metadata","exec"),{"__name__":"__main__"})
+except Exception:
+ print('"'"'{"status":"blocked","error":"upload_or_launch_binding_failed"}'"'"');raise SystemExit(1)'
+
+只返回小型脱敏 JSON。非零退出、超时、绑定不符、认证/保存错误均结束本次授权；不要重跑、修配置、回滚令牌或盲删认证临时文件。上传文件不由此命令删除。返回结果只证明观察到的配额/两个键，不证明备份完整、目标私有、保留合规或生产恢复成功。

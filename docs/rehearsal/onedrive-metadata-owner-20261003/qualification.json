@@ -1,0 +1,133 @@
+{
+  "schema": "costflow.existing_onedrive_metadata_owner_qualification.v2",
+  "prepared_parent_commit": "2b090b78feacf8bab0a0fec856326008676cfcb1",
+  "checked_at": "2026-10-03T15:13:30.880829+00:00",
+  "files": [
+    {
+      "path": "scripts/ops_onedrive_metadata.py",
+      "bytes": 12754,
+      "sha256": "5930dafa013ba0fe207a097011e0162e50e78816fd31ca5306a188ec5d930d37"
+    },
+    {
+      "path": "tests/test_ops_onedrive_metadata.py",
+      "bytes": 11034,
+      "sha256": "c799b5f23db336ff0c54771dc6e1848d2ed7564017cdd10c71add3df7a929cd0"
+    },
+    {
+      "path": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+      "bytes": 78327,
+      "sha256": "29df3636b95638e0ed345644c7458ce3c722715c140d3e9b0d7f030d1da10b15"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-existing-metadata-proposal-20261003/README.md",
+      "bytes": 11731,
+      "sha256": "cd51992433de34f08b308cd7ab03aa5a485c550d9bf703cae9f4e69b1c443702"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-existing-metadata-proposal-20261003/scope.json",
+      "bytes": 9848,
+      "sha256": "92a224b8b1582de2dd71cd599d0b36804ef9cc44ede42137b93aed9101747c6d"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-metadata-owner-20261003/README.md",
+      "bytes": 7803,
+      "sha256": "480aa3d59f8e8fcbfb878bb34c0bb5c4cdf15673b01e471075732634bc90900f"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-metadata-owner-20261003/costflow-onedrive-metadata-owner-20261003.py",
+      "bytes": 15760,
+      "sha256": "38efb21d589b62c4bca3a3bf7f1191fb011441a09749d52b1794fa1bf4b0759d"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-metadata-owner-20261003/focused-tests.xml",
+      "bytes": 4784,
+      "sha256": "ae45c8960128595fe5aaec2bbc6c977a7d67bc485cac8a379240bba8c5c0f2ca"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-metadata-owner-20261003/native-tests.txt",
+      "bytes": 1731,
+      "sha256": "a1c1096a7d5baba6f68502ac0c11af78030c2d1e0793f4bad9c51b34fb44145d"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-metadata-owner-20261003/owner-instructions.zh-CN.txt",
+      "bytes": 2714,
+      "sha256": "b7b18e65b3b8851f4050884c6607b1dde55eed0ad8dc6978a36aad3c75cfb659"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-metadata-owner-20261003/owner-local-receipt.json",
+      "bytes": 1795,
+      "sha256": "e109aebbfea903901805642bc633109cad7609a16151d242738bf46bdd0a931f"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-metadata-owner-20261003/owner.command.txt",
+      "bytes": 705,
+      "sha256": "e0b6ebed8afa2561a3f4014aeeef7f15941aeed2847762e97227e580df86a754"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-metadata-owner-20261003/scope.json",
+      "bytes": 7442,
+      "sha256": "982995f7cbed6b00eb7ffe8e2c6b666eb01907a0a45df578b0a59a94f9ee52e2"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-metadata-owner-20261003/source-review.json",
+      "bytes": 6141,
+      "sha256": "f21775906b539f8523c935e644f458e92719011630a8357208d0c586bad1da31"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-metadata-owner-20261003/synthetic-results.json",
+      "bytes": 1366,
+      "sha256": "39e8b1c3696c2a8862f53ed0d17cf9d7ecae653efc813c5d0177b5d91e6836a3"
+    }
+  ],
+  "checks": {
+    "project_tests_passed": 31,
+    "project_subtests_passed": 29,
+    "native_python310_tests_passed": 16,
+    "native_packaged_official_binary_checks_passed": 7,
+    "ruff": "passed",
+    "bash_syntax": "passed",
+    "shared_functions_reused_unchanged": [
+      "IdentityError",
+      "identity",
+      "stop",
+      "child_memory",
+      "capture_owned"
+    ],
+    "original_frozen_artifacts_unchanged": 18,
+    "local_fallback_bindings_unchanged": 6,
+    "short_local_commands_unchanged": 2,
+    "owner_text_embeds_exact_single_paste": true,
+    "source_and_packaged_functions_inspected": true,
+    "full_product_or_cluster_rerun": false,
+    "local_links_checked": 50
+  },
+  "native_environment": {
+    "os": "Ubuntu22.04",
+    "python": "3.10.12",
+    "image_sha256": "9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+    "network": "none",
+    "read_only_rootfs": true,
+    "memory_bytes": 268435456,
+    "cpus": 1,
+    "pids": 64,
+    "tmpfs": "/tmp16MiB,/home1MiB",
+    "maximum_measured_child_peak_rss_bytes": 62124032,
+    "fixtures_note": "Official hash-matched binary exercised local synthetic quota/file/dir/missing operations. Owner artifact entry ran with production limits while only drive hash/CLI destinations were remapped inside offline test namespace. Exact unmodified launch also blocked a wrong synthetic drive before networking."
+  },
+  "publisher_hash_match": true,
+  "publisher_signature_independently_verified": false,
+  "owner_observations_independently_obtained": false,
+  "operations": {
+    "production_server_or_onedrive_account_calls": false,
+    "production_credentials_read_or_used": false,
+    "new_keys_grants_spend_storage": false,
+    "production_mutation_deployment_or_ci_activation": false,
+    "integration_refs_modified": false
+  },
+  "remaining": [
+    "parent review and one explicit owner approval for the exact bound remote scope, including auth maintenance",
+    "real provider response/auth-save behavior unqualified",
+    "privacy/retention/encrypted-transfer/full production restore remain separate gates"
+  ],
+  "retirement": "ordinary private downloaded sources/archive/extracted public binary/test image and fixtures expire after7days; task worktree within24h after archival; no broad cleanup authorized"
+}

@@ -1,6 +1,6 @@
 {
   "schema": "costflow.existing_onedrive_metadata_proposal.v1",
-  "state": "prepared_for_parent_review_not_execution_ready",
+  "state": "historical_v1601_proposal_superseded",
   "execution_approved": false,
   "auth_maintenance_approved": false,
   "remote_account_calls_performed": false,
@@ -222,5 +222,6 @@
     "prior_v3_approval_reusable": false
   },
   "revision": "practical readiness after parent instruction; supersedes c913b9de draft memory/diagnostic gates",
-  "local_identity_packet": "docs/rehearsal/onedrive-local-identity-owner-20261003/scope.json"
+  "local_identity_packet": "docs/rehearsal/onedrive-local-identity-owner-20261003/scope.json",
+  "superseded_by": "docs/rehearsal/onedrive-metadata-owner-20261003/scope.json"
 }

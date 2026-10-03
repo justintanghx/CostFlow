@@ -1,0 +1,44 @@
+{
+  "schema": "costflow.owner_local_onedrive_observation.v1",
+  "provenance": "parent-forwarded owner observations; no independent console/cloud transcript obtained by this workstream",
+  "intended_instance_id": "lhins-aj1j9uqu",
+  "cloud_identity_observed": false,
+  "binary": {
+    "event_id": "Sentinel_2cd6740fc1348191bc1a2f0e146957bb",
+    "observed_at": "2026-10-03T14:53:38Z",
+    "path": "/usr/local/bin/rclone",
+    "stat_tuple": "0:0:755:1:78778530:1781537756:1781537756:1424",
+    "stat_fields": [
+      "uid",
+      "gid",
+      "octal_mode",
+      "links",
+      "bytes",
+      "mtime_epoch_seconds",
+      "ctime_epoch_seconds",
+      "inode"
+    ],
+    "sha256": "9700aa1273ac73d6d0833c43ba63fe830516422cb131960b8c1a24ced789cba0",
+    "version": "rclone v1.74.3",
+    "stat_unchanged": true,
+    "atomic_hash_version_binding_established": false,
+    "child_exit_zero_certified_by_version_pipeline": false
+  },
+  "selected_config": {
+    "event_id": "Sentinel_a78e55b8849881918b5cbf2ab1d89981",
+    "observed_at": "2026-10-03T14:54:57Z",
+    "path": "/home/ubuntu/.config/rclone/rclone.conf",
+    "alias": "onedrive",
+    "type": "onedrive",
+    "drive_type": "personal",
+    "region": null,
+    "drive_id_sha256": "f794fb50c3e0ede394954bdb34a5e3b4d5f3e4264e7b91dc5894e64d800c3a7a",
+    "region_null_does_not_distinguish_absent_from_unrecognized_value": true,
+    "overrides_inventoried": false,
+    "credentials_returned_or_authenticated": false
+  },
+  "workstream_server_or_account_calls": false,
+  "remote_execution_approval_granted": false,
+  "local_paste_approvals_consumed": true,
+  "interpretation": "Useful local bindings only. The new approved remote runner internally verifies binding/safe config and documented absent-region default; no new local prerequisite cycle."
+}

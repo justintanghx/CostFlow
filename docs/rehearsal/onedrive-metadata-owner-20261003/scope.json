@@ -1,0 +1,191 @@
+{
+  "schema": "costflow.existing_onedrive_metadata_owner_scope.v2",
+  "prepared_at": "2026-10-03T15:07:40.194509+00:00",
+  "ready_for_parent_review": true,
+  "execution_approved": false,
+  "remote_account_or_server_calls_performed": false,
+  "one_owner_launch_no_retry": true,
+  "one_attempt_policy_not_technical_one_shot": true,
+  "files": [
+    {
+      "path": "docs/rehearsal/onedrive-metadata-owner-20261003/costflow-onedrive-metadata-owner-20261003.py",
+      "bytes": 15760,
+      "sha256": "38efb21d589b62c4bca3a3bf7f1191fb011441a09749d52b1794fa1bf4b0759d"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-metadata-owner-20261003/owner.command.txt",
+      "bytes": 705,
+      "sha256": "e0b6ebed8afa2561a3f4014aeeef7f15941aeed2847762e97227e580df86a754"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-metadata-owner-20261003/owner-instructions.zh-CN.txt",
+      "bytes": 2714,
+      "sha256": "b7b18e65b3b8851f4050884c6607b1dde55eed0ad8dc6978a36aad3c75cfb659"
+    }
+  ],
+  "owner_observations": "owner-local-receipt.json",
+  "official_trust_evidence": "source-review.json",
+  "target": {
+    "instance_id": "lhins-aj1j9uqu",
+    "cloud_identity_observed": false,
+    "channel": "existing owner-selected private OrcaTerm console",
+    "binary": "/usr/local/bin/rclone",
+    "binary_sha256": "9700aa1273ac73d6d0833c43ba63fe830516422cb131960b8c1a24ced789cba0",
+    "version": "1.74.3",
+    "config": "/home/ubuntu/.config/rclone/rclone.conf",
+    "alias": "onedrive",
+    "drive_type": "personal",
+    "drive_id_sha256": "f794fb50c3e0ede394954bdb34a5e3b4d5f3e4264e7b91dc5894e64d800c3a7a",
+    "reported_region": null,
+    "effective_region_if_absent": "global",
+    "route": "onedrive:CostFlowBackups",
+    "other_prefix_or_account_fallback": false
+  },
+  "read_operations": [
+    {
+      "argv": [
+        "about",
+        "onedrive:CostFlowBackups",
+        "--json"
+      ]
+    },
+    {
+      "argv": [
+        "lsjson",
+        "onedrive:CostFlowBackups/hourly/costflow-20261003-210001.dump.zst",
+        "--stat",
+        "--files-only",
+        "--no-mimetype"
+      ]
+    },
+    {
+      "argv": [
+        "lsjson",
+        "onedrive:CostFlowBackups/daily/costflow-20261003.dump.zst",
+        "--stat",
+        "--files-only",
+        "--no-mimetype"
+      ]
+    }
+  ],
+  "common_argv": [
+    "--config",
+    "/home/ubuntu/.config/rclone/rclone.conf",
+    "--ask-password=false",
+    "--log-level",
+    "ERROR",
+    "--stats",
+    "0",
+    "--retries",
+    "1",
+    "--low-level-retries",
+    "1",
+    "--contimeout",
+    "8s",
+    "--timeout",
+    "15s"
+  ],
+  "provider_initialization_scope": "Existing configured drive root item, exact path ancestors/two objects, quota; Personal shared-item resolution can involve referenced drive metadata. No account discovery or child listing. Three processes are not three HTTP requests.",
+  "existing_auth_maintenance": {
+    "approval_required": true,
+    "stored_grant_only": true,
+    "ordinary_refresh_or_old_token_format_normalization": true,
+    "oauth_refresh_tries_per_source_maximum": 5,
+    "save_attempts_per_save_maximum": 2,
+    "private_auth_file_operations": [
+      "create rclone.conf<random> and rclone.conf.old<random> in existing config directory",
+      "preserve private original mode/group where possible",
+      "rename config paths and remove successful own auth temporary files"
+    ],
+    "backup_object_deletion": false,
+    "new_oauth_grant_login_consent_scopes_account": false,
+    "secret_export": false,
+    "raw_token_json_decoded_by_wrapper": false,
+    "wrapper_reads_bounded_credential_bearing_ini": true,
+    "token_persistence_independently_verified": false,
+    "interrupted_or_failed_save": "stop; current auth-file safety reported; temp state not inventoried; no repair/token rollback/cleanup"
+  },
+  "internal_preflight_no_another_local_owner_cycle": {
+    "binary": "root-owned nofollow ordinary ELF single-link <= observed exact bytes; exact public release SHA256; same hashed fd executes",
+    "config": "root-owned single-link nofollow ordinary 0600 <=64KiB; selected drive hash/type/region checked before and after calls",
+    "safe_config_groups": [
+      0,
+      1000
+    ],
+    "trusted_directory_owners": [
+      0,
+      1000
+    ],
+    "known_owner_writable_config_parent": "Existing Ubuntu-owned directory trust retained; rclone opens its config pathname normally, so this is not an atomic namespace lock.",
+    "allowed_selected_options": [
+      "type",
+      "drive_id",
+      "drive_type",
+      "region",
+      "token",
+      "client_id",
+      "client_secret"
+    ],
+    "unrecognized_nonempty_options_or_region_or_default_config": "blocked before networking; no guessed override or request for owner technical values",
+    "aggregate_host_resource_read": "/proc/meminfo, max8KiB; return only MemAvailable bytes/null; no new memory floor"
+  },
+  "limits": {
+    "one_inflight_rclone": true,
+    "invocations_maximum": 3,
+    "overall_seconds": 120,
+    "inner_seconds": 110,
+    "per_child_seconds": 30,
+    "kill_grace_seconds": 3,
+    "parent_budget_bytes": 33554432,
+    "child_rss_watch_bytes": 234881024,
+    "combined_budget_bytes": 268435456,
+    "rss_enforcement": "polling child RSS/HWM every50ms and parent peak before/after calls; not a kernel hard cap",
+    "capture_bytes_per_child": 262144,
+    "capture_bytes_maximum_total": 786432,
+    "sanitized_output_bytes": 8192,
+    "cpu_seconds": 90,
+    "file_descriptors": 64,
+    "core_bytes": 0,
+    "no_go_address_space_cap_or_new_free_memory_floor": true,
+    "wire_byte_cap": false,
+    "no_parallel_manual_backup_restore_or_transfer_launch": true
+  },
+  "delivery": {
+    "nonsecret_upload_path": "/tmp/costflow-onedrive-metadata-owner-20261003.py",
+    "single_complete_paste_bytes": 705,
+    "private_staging_framework_added": false,
+    "permission_changes_installation_cgroup_unit": false,
+    "uploaded_file_deleted": false,
+    "uploaded_file_retirement": "owner-selected later cleanup; no automatic deletion or reuse approval"
+  },
+  "safe_output_fields": [
+    "observation time/schema/status",
+    "fixed route/version/executable hash",
+    "selected drive binding hash/type/effective region",
+    "quota total/used/free/trashed numeric bytes or null",
+    "two fixed keys: observed/not_observed,size,validated RFC3339 mtime preserving ns",
+    "fixed error code",
+    "config_changed boolean/current auth-file safety/temp state unknown/token persistence false",
+    "peak child RSS",
+    "coverage/private status unknown; transfer false",
+    "aggregate MemAvailable bytes/null at observation time"
+  ],
+  "does_not_authorize": [
+    "saved report TAT or UID/GID998 expansion",
+    "other accounts or /me/drive discovery",
+    "root/sibling/children listing or recursive inventory",
+    "content read/download/hash",
+    "upload/sync/copy/move/delete backup",
+    "sharing/permissions reads or changes",
+    "new keys/accounts/grants/resources/spend",
+    "manual host permission/config repair",
+    "database/Docker/deployment/migration/rollback/CI mutation"
+  ],
+  "remaining_after_observation": [
+    "privacy and retention acceptance",
+    "bounded complete backup coverage/oracle",
+    "encrypted offhost transfer acceptance",
+    "real production-data/full10-container restore qualification"
+  ],
+  "supersedes": "earlier v1.60.1 proposal local-identity-null gates and fixed .old save semantics; previous frozen packets/receipts preserved"
+}

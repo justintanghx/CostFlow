@@ -1068,3 +1068,38 @@ download is recorded honestly, without retry or authenticity claims. Later
 remote metadata access must separately explain provider initialization and
 existing-token/config maintenance; it still excludes upload/deletion/sharing/
 new login or permissions. Real recovery and destination acceptance remain open.
+
+
+### 2026-10-03 owner local observations and v1.74.3 metadata packet
+
+Owner-forwarded events `Sentinel_2cd6740fc1348191bc1a2f0e146957bb` (14:53:38 UTC)
+and `Sentinel_a78e55b8849881918b5cbf2ab1d89981` (14:54:57 UTC) establish reported
+local rclone v1.74.3 path/hash/stat and the selected OneDrive Personal drive hash.
+The null reported region remains ambiguous; the runner checks the documented
+absent-region global default internally. No independent host/cloud identity or
+remote-account result is claimed. Both local paste approvals are consumed.
+
+The [bound metadata packet](rehearsal/onedrive-metadata-owner-20261003/README.md)
+archives those observations and compares the exact owner executable hash/size
+with the executable in the official ZIP, whose digest matches official published
+release checksums over normal HTTPS. PGP/tag signatures were not independently
+verified. Seven official v1.74.3 source files are hash-bound. This supersedes the
+prior v1.60.1/null-identity proposal without changing any frozen V1/V2/V3 packet,
+short local pastes or larger local identity fallback.
+
+The next owner action is one explicit approval covering quota/two exact keys,
+necessary root-item/path bootstrap and existing-token refresh/normalization with
+private config replacement/normal auth-temp cleanup. One 15,760-byte noncredential
+upload and one complete 705-byte hash-checking paste run a bounded sanitized
+observer, reusing five existing process/identity helpers; no local prerequisite
+cycle, new backup/Graph framework, scope/grant, permission repair, staging
+directory or CI activation. v1.74.3 config backups use randomized `.old` names;
+Save can attempt twice at low-level-retries=1 and fail only through stderr.
+Any stderr/nonzero/binding/resource failure stops further calls. The wrapper
+never repairs config, rolls back rotated tokens or blindly cleans auth files.
+
+31 project tests/29 subtests,16 native Python3.10 tests and7 isolated packaged/
+official-binary local-fixture checks passed; nanosecond timestamp validation was
+fixed for Python3.10. No account/server call or full product/cluster rerun.
+Quota, private destination/retention, encrypted transfer and real production-data/
+full10-container recovery remain unqualified until their separate terminals.
