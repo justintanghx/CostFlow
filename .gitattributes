@@ -21,3 +21,7 @@
 /scripts/release_226_feed.py text eol=lf
 /costflow/services/package_content.py text eol=lf
 /scripts/fixtures/VelopackPackagingFixture.cs text eol=lf
+/scripts/cloud_unsigned_product.py text eol=lf
+/scripts/cloud_unsigned_product_approval.json text eol=lf
+/costflow/__init__.py text eol=lf
+/CostFlow.spec text eol=lf

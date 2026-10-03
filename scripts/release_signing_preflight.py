@@ -137,7 +137,7 @@ def check_policy(policy: dict) -> None:
     _require(_hex(source["commit"], 40) and _hex(source["tree"], 40)
              and _hex(source["lock_manifest_sha256"]) and source["python"] == "3.13.7"
              and isinstance(source["release_version"], str)
-             and re.fullmatch(r"\d+\.\d+\.\d+", source["release_version"]) is not None,
+             and re.fullmatch(r"\d+\.\d+\.\d+(?:-rc\.[1-9][0-9]*)?", source["release_version"]) is not None,
              "Immutable source/version/Python/lock pins required")
     recipes = policy["recipe_sha256"]
     _require(isinstance(recipes, dict) and set(recipes) == {"CostFlow.spec", "scripts/cloud_dev.py"}

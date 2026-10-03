@@ -496,16 +496,16 @@ def child_environment(environ) -> dict:
 
 
 def command(args: list[str], cwd: Path, env: dict, logs: Path, label: str,
-            diagnostics: dict | None = None) -> str:
+            diagnostics: dict | None = None, *, timeout_seconds: int = 120) -> str:
     log = logs / (label + ".txt")
     with log.open("xb") as stream:
         try:
             completed = subprocess.run(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=stream,
-                stderr=subprocess.STDOUT, timeout=LIMITS["command_timeout_seconds"], check=False)
+                stderr=subprocess.STDOUT, timeout=timeout_seconds, check=False)
         except subprocess.TimeoutExpired:
             if diagnostics is not None:
                 diagnostics.setdefault("commands", {})[label] = {"exit_code": None, "timed_out": True,
-                    "timeout_seconds": LIMITS["command_timeout_seconds"]}
+                    "timeout_seconds": timeout_seconds}
             raise
     if diagnostics is not None:
         diagnostics.setdefault("commands", {})[label] = {"exit_code": completed.returncode,
@@ -516,7 +516,9 @@ def command(args: list[str], cwd: Path, env: dict, logs: Path, label: str,
 
 
 def validate_fixture_assets(payload: Path, full: Path, portable: Path, setup: Path, version: str,
-                            update_sha256: str, diagnostics: dict | None = None) -> dict:
+                            update_sha256: str, diagnostics: dict | None = None, *,
+                            package_id: str = PACKAGE_ID, main_exe: str = MAIN_EXE) -> dict:
+    """Shared locked-vpk readback; the original synthetic caller keeps its defaults."""
     observation = {"version": version, "check": "full-archive"}
     if diagnostics is not None:
         diagnostics["readback"] = observation
@@ -524,17 +526,18 @@ def validate_fixture_assets(payload: Path, full: Path, portable: Path, setup: Pa
     observation["check"] = "payload-inventory"
     fixture = signing.inventory_rows(payload)
     expected = {row["path"]: row for row in fixture}
-    generated = {"Squirrel.exe", "Fixture_ExecutionStub.exe", "sq.version"}
+    stub = Path(main_exe).stem + "_ExecutionStub.exe"
+    generated = {"Squirrel.exe", stub, "sq.version"}
     with zipfile.ZipFile(full) as archive:
         observation["check"] = "full-member-coverage"
         names = {row.filename for row in archive.infolist() if not row.is_dir()}
-        metadata = {PACKAGE_ID + ".nuspec", "[Content_Types].xml", "_rels/.rels"}
+        metadata = {package_id + ".nuspec", "[Content_Types].xml", "_rels/.rels"}
         signing._require(names == {"lib/app/" + name for name in set(expected) | generated} | metadata,
                          "Fixture full package coverage differs", "FIXTURE_FULL_COVERAGE_REJECTED")
         observation["check"] = "nuspec-size"
-        signing._require(archive.getinfo(PACKAGE_ID + ".nuspec").file_size <= 65536,
+        signing._require(archive.getinfo(package_id + ".nuspec").file_size <= 65536,
                          "Bounded fixture NuSpec required", "FIXTURE_PACKAGE_NUSPEC_SIZE_REJECTED")
-        nuspec = archive.read(PACKAGE_ID + ".nuspec")
+        nuspec = archive.read(package_id + ".nuspec")
         observation["nuspec_sha256"] = hashlib.sha256(nuspec).hexdigest()
         observation["check"] = "nuspec-xml"
         try:
@@ -543,12 +546,12 @@ def validate_fixture_assets(payload: Path, full: Path, portable: Path, setup: Pa
             raise signing.PreparationError("Fixture NuSpec XML invalid", "FIXTURE_PACKAGE_NUSPEC_XML_REJECTED") from None
         signing._require(node is not None, "Fixture metadata required", "FIXTURE_PACKAGE_METADATA_MISSING")
         for field, expected_value, code in (
-            ("id", PACKAGE_ID, "FIXTURE_PACKAGE_ID_REJECTED"),
+            ("id", package_id, "FIXTURE_PACKAGE_ID_REJECTED"),
             ("version", version, "FIXTURE_PACKAGE_VERSION_REJECTED"),
             ("os", "win", "FIXTURE_PACKAGE_OS_REJECTED"),
             ("rid", "win-x64", "FIXTURE_PACKAGE_RID_REJECTED"),
             ("machineArchitecture", "x64", "FIXTURE_PACKAGE_ARCH_REJECTED"),
-            ("mainExe", MAIN_EXE, "FIXTURE_PACKAGE_MAIN_REJECTED"),
+            ("mainExe", main_exe, "FIXTURE_PACKAGE_MAIN_REJECTED"),
         ):
             observation["check"] = "nuspec-" + field
             signing._require(node.findtext("{*}" + field) == expected_value, "Fixture NuGet identity differs", code)
@@ -597,7 +600,7 @@ def validate_fixture_assets(payload: Path, full: Path, portable: Path, setup: Pa
                 links = list(xml)
                 signing._require(len(links) == 1 and links[0].tag == ns + "Relationship" and not list(links[0])
                     and links[0].attrib == {"Type": "http://schemas.microsoft.com/packaging/2010/07/manifest",
-                        "Target": "/" + PACKAGE_ID + ".nuspec", "Id": "R1"},
+                        "Target": "/" + package_id + ".nuspec", "Id": "R1"},
                     "Manifest relationship differs", "FIXTURE_RELATIONSHIPS_MANIFEST_REJECTED")
         additions = [{"path": name, "bytes": archive.getinfo(name).file_size,
                       "sha256": hashlib.sha256(archive.read(name)).hexdigest()} for name in sorted(metadata)]
@@ -605,12 +608,12 @@ def validate_fixture_assets(payload: Path, full: Path, portable: Path, setup: Pa
     observation["check"] = "full-tree"
     full_result = signing.verify_packaged_tree(receipt, full, "full_nupkg", additions, diagnostics=observation)
     observation["check"] = "portable-tree"
-    portable_result = signing.verify_packaged_tree(receipt, portable, "velopack_portable", main_exe=MAIN_EXE,
+    portable_result = signing.verify_packaged_tree(receipt, portable, "velopack_portable", main_exe=main_exe,
                                                    diagnostics=observation)
     observation["check"] = "setup-bundle"
     setup_result = signing.verify_velopack_setup_bound(setup, full)
     observation["check"] = "complete"
-    return {"fixture_files": fixture, "generated_stub_sha256": expected["Fixture_ExecutionStub.exe"]["sha256"],
+    return {"fixture_files": fixture, "generated_stub_sha256": expected[stub]["sha256"],
             "generated_stub_signing_qualified": False, "full": full_result, "portable": portable_result, "setup": setup_result}
 
 

@@ -1,0 +1,13 @@
+{
+  "schema": "costflow.unsigned_product_approval.v1",
+  "enabled": false,
+  "repository": "justintanghx/CostFlow",
+  "owner": "justintanghx",
+  "ref": "refs/heads/cloud/unsigned-product-activation-v1",
+  "source": {"commit": "", "tree": ""},
+  "version": "2.4.7-rc.1",
+  "files": {},
+  "limits": {},
+  "zero_spend_approved": false,
+  "billing_evidence_sha256": ""
+}
