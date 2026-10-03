@@ -1,0 +1,12 @@
+test_approved_source_and_owner_packet_unchanged (native_python310_permission_tests.PermissionDiagnosisTests) ... ok
+test_collector_accepts_ordinary_ubuntu_uid_when_in_derived_allowlist (native_python310_permission_tests.PermissionDiagnosisTests) ... ok
+test_common_modes_and_non_ubuntu_service_uid_share_the_opaque_error (native_python310_permission_tests.PermissionDiagnosisTests) ... ok
+test_native_stat_outputs_only_fixture_metadata_and_never_leaf_symlink_target (native_python310_permission_tests.PermissionDiagnosisTests) ... ok
+test_one_short_fixed_metadata_command_has_no_content_or_mutation_options (native_python310_permission_tests.PermissionDiagnosisTests) ... ok
+test_root_only_runtime_reader_rejects_ubuntu_but_collector_reader_accepts (native_python310_permission_tests.PermissionDiagnosisTests) ... ok
+test_ubuntu_spool_layout_blocks_even_without_cron_files (native_python310_permission_tests.PermissionDiagnosisTests) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.004s
+
+OK

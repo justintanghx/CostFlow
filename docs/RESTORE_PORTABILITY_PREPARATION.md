@@ -772,9 +772,85 @@ saved e7a82530 checkout and original report helper are unchanged.
 [Packet, native output and qualification](rehearsal/owner-backup-metadata-delivery-20261003/README.md)
 record the exact tested identities and delivery status.
 
-The scope is ready for owner approval, with no unresolved runtime hash/window
-fields. Both Library saves are currently blocked by a connection failure before
-any create. Do not claim Library IDs, ask the owner to solve the runtime or
-execute the server while finishing this delivery. Complete the same ordered
-Library batch through the required Library workflow when that connection works,
-then present the two files and this single approval scope.
+At the original packet's publication, its scope had no unresolved runtime
+hash/window fields, while both Library saves were blocked by a connection
+failure before any create. Its frozen scope records that preparation state.
+Parent subsequently completed the identical ordered Library batch and obtained
+the one owner approval; the actual outcome is recorded below. Those later
+events do not turn the original synthetic qualification into production
+metadata/restore acceptance or authorize another execution.
+
+### Actual owner receipt: permission block, cleanup completed
+
+The earlier packet/delivery status is its immutable preparation snapshot.
+Parent subsequently saved its identical bytes to Library and the owner approved
+the single operation at **2026-10-03 12:08:49 UTC**. At **12:13:36 UTC**, parent
+forwarded the actual owner-console receipt: outer `local_probe_blocked`, inner
+`unsafe_ownership_or_mode`. The receipt reports the fresh upload, created probe
+file and created directory all removed. No backup configuration result was
+obtained; the generic error does not identify the failed path or how far the
+collector progressed. This is an executed, blocked metadata operation, not a
+restore/destination qualification. [Normalized receipt and diagnosis evidence](
+rehearsal/backup-metadata-permission-block-20261003/README.md) preserve that
+distinction and the parent-reported Library identities.
+
+The approved probe/package/launcher/instructions/scope remain unchanged at
+commit `6237554cadef421de1b5d3cf4134439f21e55fec`. No chmod, ownership change,
+production retry, new helper installation or report-command/grant change has
+been performed by this workstream. The owner approval was for one attempt;
+a later diagnostic is a separate proposed action, not a retry authorized by
+that receipt.
+
+The source uses a root-only reader for interpreter/stdlib/ephemeral-entry
+preflight, then a collector reader allowing `{0, UID owning /home/ubuntu}`.
+An ordinary ubuntu-owned mode-0750 directory, mode-0755 script or private
+mode-0600 file is accepted when that UID was derived. There is no blanket
+root-only application-file assumption. Conversely, if `/home/ubuntu` itself is
+root-owned, that derivation supplies no nonzero ubuntu UID: another UID's files
+will be rejected. GID/group names are never used by this policy.
+
+Every ancestor is checked. General files/directories reject group/world write
+bits (`mode & 0022`); private rclone/config metadata leaves reject all
+group/world access (`mode & 0077`). These distinct causes share the same error:
+
+| Category in execution order | Possible rejected metadata |
+| --- | --- |
+| Runtime/ephemeral preflight | Non-root interpreter/stdlib/source ancestor, or group/world-writable ancestor; much of this was already checked by the successful outer delivery preflight. |
+| Script discovery before source reads | `/opt/costflow`, `/opt/supabase`, `/home/ubuntu`, selected depth-two project/scripts/admin_service/config directories or the three script basenames; mode 0775/0777 or a UID outside the derived allowlist. |
+| Cron | `/etc/cron.d` and matching entries; `/var/spool/cron/crontabs` ancestors plus root/ubuntu spool files. Mode 1730 is rejected on the spool directory before the optional leaf is tested. |
+| rclone configuration | Known/declaration-bounded config ancestors, or `rclone.conf` mode 0644/0640 or a disallowed owner UID. No config hash/content is returned. |
+| Backup metadata | Known/declared backup directory ancestors and matching final files/sidecars, including artifacts owned by a service UID such as 999 rather than root/derived ubuntu. |
+| Optional owner completion record | Existing `recovery-metadata.json` with group/world access or owner outside the allowlist, for example UID 998. |
+
+**Confirmed compatibility defect, actual first failing path still unknown:**
+the [official Ubuntu cron 3.0pl1-137ubuntu3 source package](
+https://archive.ubuntu.com/ubuntu/pool/main/c/cron/cron_3.0pl1-137ubuntu3.debian.tar.xz)
+sets the spool directory to root:crontab and **1730** in `debian/cron.postinst`.
+The original general-ancestor rule rejects its intentional group-write bit.
+An actual synthetic directory with that mode reproduces the same error even
+when no cron leaf files or matching scripts exist. Ubuntu's normal cron layout
+therefore cannot pass this part of the current collector. Earlier synthetic
+fixtures used private 0700 directories, so they did not cover this platform
+layout. This finding does not prove that cron was the first rejected path on
+the owner's host. Preserve system permissions while diagnosing it.
+
+The minimal next proposed action is the
+[874-byte fixed stat command](ops_backup_permission_diagnostic.command.txt):
+one paste in the existing owner private console, no upload or staging. It
+executes only existing coreutils `stat` on **34 fixed known paths**, with a
+cleared C environment and ten-second timeout/two-second kill grace. Return
+requested path, numeric UID/GID, numeric mode and type only. No regular target
+file contents, source/config tokens, dumps, directory enumeration, account-name
+lookup, rclone, backup jobs or mutations are involved. Missing optional paths
+produce their normal fixed-path errors and stat exit 1; that is useful diagnostic
+information, not acceptance or a reason to retry the full probe.
+
+Stat reports a leaf symlink without printing its target. It may resolve an
+intermediate directory symlink, so these observations cannot establish the
+original descriptor-relative no-follow trust contract. The command also does
+not discover the nested project paths or declared extra config/backup paths.
+If a first-path distinction remains necessary after these fixed observations,
+prepare a separately reviewed, fixed-path metadata check for that exact path;
+do not expand this command into a recursive scan or read content through a
+failed trust boundary. A future corrected collector needs fresh reviewed bytes
+and execution approval; this diagnostic is not that correction or permission.

@@ -1,0 +1,111 @@
+{
+  "schema": "costflow.backup_metadata_permission_diagnosis.v1",
+  "original_packet_commit": "6237554cadef421de1b5d3cf4134439f21e55fec",
+  "original_packet_tree": "0392e5a109875c1c73154654cab02bee8cf47efc",
+  "original_approved_artifacts_unchanged": true,
+  "files": [
+    {
+      "path": "tests/test_ops_backup_permission_diagnosis.py",
+      "bytes": 7940,
+      "sha256": "232e3763ae5fb4c0d5b990321aafee4c42f7a02b0540f51ae886f1b627fce806"
+    },
+    {
+      "path": "docs/ops_backup_permission_diagnostic.command.txt",
+      "bytes": 874,
+      "sha256": "e14ace869bfcacd48399d748a0416ef576bf4ad7f5fe45f8f4298b5c9924a19c"
+    },
+    {
+      "path": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+      "bytes": 61218,
+      "sha256": "238c04960251bdfefef12e5dcdbe8de8f603bdaff2f0708fe47c95bc671e5b7c"
+    },
+    {
+      "path": "docs/rehearsal/backup-metadata-permission-block-20261003/README.md",
+      "bytes": 4631,
+      "sha256": "da786e1d1853976ef6f275d6fb03efe38d77799638a9cab97d189c07722d786c"
+    },
+    {
+      "path": "docs/rehearsal/backup-metadata-permission-block-20261003/focused-tests.xml",
+      "bytes": 1498,
+      "sha256": "378e9730c6993abf61a4cc43f6846136879fd64d3f881b3c241b1174372594e4"
+    },
+    {
+      "path": "docs/rehearsal/backup-metadata-permission-block-20261003/native-python310-tests.log",
+      "bytes": 1039,
+      "sha256": "24be8b708ba7892f62bc3639dfab2f178e20c7e945471307e69d3aad6163ee12"
+    },
+    {
+      "path": "docs/rehearsal/backup-metadata-permission-block-20261003/owner-forwarded-receipt.json",
+      "bytes": 1496,
+      "sha256": "edf93b2715384061b50dd3aafb2712e88275f6be620181938bcbaa08bd2ec2fa"
+    }
+  ],
+  "ubuntu_reference": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/c/cron/cron_3.0pl1-137ubuntu3.debian.tar.xz",
+    "bytes": 110732,
+    "sha256": "5a5cf45c44d0a07e762cacf5acb45717fd39bcb7c305e718f07aaceb4d95f468",
+    "dsc_sha256": "c9695040f98443808e3fe6ed23eff9e417fa4cd39b21fc51f737c7468c3f023f",
+    "descriptor_sha256_size_match": true,
+    "gpg_signature_verified": false,
+    "member": "debian/cron.postinst",
+    "source_lines": [
+      24,
+      25
+    ],
+    "default": "root:crontab 1730",
+    "host_installed_version_observed": false
+  },
+  "tests": {
+    "project_python": "3.13.7",
+    "test_functions": 7,
+    "subtests": 15,
+    "junit_cases": 22,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "seconds": 0.202,
+    "native_cpython": "3.10.12",
+    "native_tests": 7,
+    "native_passed": true,
+    "native_stat_version": "9.7"
+  },
+  "checks": {
+    "ruff_py310": "passed",
+    "format": "passed",
+    "bash_syntax": "passed",
+    "documentation_consistency": "passed",
+    "git_diff_check": "passed"
+  },
+  "findings": {
+    "ordinary_ubuntu_uid_accepted_when_derived": true,
+    "root_owned_home_adds_no_nonzero_ubuntu_uid": true,
+    "normal_cron_1730_ancestor_rejection_reproduced": true,
+    "fails_without_cron_leaf_or_matching_scripts": true,
+    "actual_first_failed_host_path_known": false,
+    "generic_error_has_no_path_or_stage": true
+  },
+  "proposal": {
+    "command_bytes": 874,
+    "command_sha256": "e14ace869bfcacd48399d748a0416ef576bf4ad7f5fe45f8f4298b5c9924a19c",
+    "fixed_paths": 34,
+    "pastes": 1,
+    "timeout_seconds": 10,
+    "kill_grace_seconds": 2,
+    "target_file_contents_read": false,
+    "paths_created_or_deleted": 0,
+    "new_helper_or_launcher_framework": false,
+    "leaf_symlink_target_printed": false,
+    "intermediate_symlink_may_be_resolved": true,
+    "no_follow_content_trust_established": false,
+    "future_action_executed_or_approved": false
+  },
+  "operations": {
+    "server_invoked_by_workstream": false,
+    "production_retry_or_chmod_chown": false,
+    "source_guard_relaxed": false,
+    "new_grants_keys_accounts_storage": false,
+    "ci_activated": false,
+    "parent_reported_probe_block_and_cleanup_recorded": true,
+    "independent_host_cleanup_restat_performed": false
+  }
+}
