@@ -1,0 +1,29 @@
+{
+  "schema": "costflow.native_age_synthetic_archive.v1",
+  "tested_source_baseline": "1acafab66b2bd0fc1d438899222ed3b780574a9f",
+  "tested_working_file": "tests/test_backup_native_encryption.py",
+  "tested_working_file_sha256": "f0f5a4378b160704f689d3c6e32d9e1cd4714cfa7823138bd21c083a075307d0",
+  "source_binding_note": "The newly added working test file was executed before commit; its exact bytes are hash-bound. No whole-tree frozen-source qualification is claimed.",
+  "python_version": "Python 3.13.7",
+  "files": [
+    {
+      "path": "records/tool.json",
+      "bytes": 767,
+      "sha256": "c8a32e2111ad42cbb21b1c656abe9c0b6ec5b200041d28402664cf2ee75144ec"
+    },
+    {
+      "path": "records/qualified-result.json",
+      "bytes": 3986,
+      "sha256": "48109c9519cf287876b269c289a91321a479c1986c3f944a6b951daab7d0c499"
+    },
+    {
+      "path": "records/qualified-tests.xml",
+      "bytes": 5651,
+      "sha256": "ca0761b14fbf3f92be859e7efbd73ba6d56a34e45bfaad34dacf23e11f38fa2d"
+    }
+  ],
+  "only_sanitized_synthetic_records": true,
+  "raw_fixture_ciphertext_or_credentials_archived": false,
+  "remote_provider_qualified": false,
+  "production_restore_qualified": false
+}
