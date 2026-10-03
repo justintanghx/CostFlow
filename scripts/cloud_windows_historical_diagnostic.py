@@ -31,7 +31,7 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -738,8 +738,9 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
         source = {"commit": args[-3], "tree": args[-1]} if len(args) == 13 else {}
         if (timeout != 15 or set(source) != {"commit", "tree"}
                 or any(re.fullmatch(r"[0-9a-f]{40}", x) is None for x in source.values())
-                or tuple(args) != (observation_command(source, selfcheck=True)
-                                     if args[8] == "--observer-selfcheck-worker" else observation_command(source))):
+                or tuple(args) != (observation_command(source, selfcheck=True) if args[8] == "--observer-selfcheck-worker"
+                    else observation_command(source, targeted=True) if args[8] == "--targeted-windows-worker"
+                    else observation_command(source))):
             raise ValueError("Fixed direct source-bound read-only observation worker required")
     metadata = {"role": role, "timeout_seconds": timeout, "timed_out": False, "exit_code": None,
                 "stdout_bytes": 0, "stderr_bytes": 0}
@@ -881,7 +882,8 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
             if (set(value) != {"schema", "source", "passed"} or value["schema"] != OBSERVER_SELFCHECK_SCHEMA
                     or value["passed"] is not True or value["source"] != source):
                 blocked("child.json_invalid")
-        elif set(value) != {"schema", "source", "snapshots"}:
+        elif set(value) != ({"schema", "source", "capture"} if args[8] == "--targeted-windows-worker"
+                           else {"schema", "source", "snapshots"}):
             metadata["observer_primitive"] = "snapshot.json.envelope"
             blocked("child.json_invalid")
         value["observer_runtime"] = dict(metadata)
@@ -1341,6 +1343,7 @@ def visible_windows(checks: dict | None = None) -> dict[int, int]:
 
 
 WINDOW_OBSERVATION_SCHEMA = "costflow.historical_window_observation.v1"
+TARGETED_OBSERVATION_SCHEMA = "costflow.targeted_windows_observation.v1"
 WINDOW_SCOPES = {"silent-install", "login-visibility"}
 OBSERVER_STAGES = {"runtime", "source-before", "snapshot-first", "snapshot-second", "source-after", "validation"}
 OBSERVER_BOOTSTRAP = (
@@ -1386,7 +1389,9 @@ def local_image_path(raw: str) -> Path:
     return path
 
 
-def observation_command(source: dict, *, selfcheck: bool = False) -> tuple[str, ...]:
+def observation_command(source: dict, *, selfcheck: bool = False, targeted: bool = False) -> tuple[str, ...]:
+    if selfcheck and targeted:
+        raise ValueError("Separate read-only worker modes required")
     base = observer_call("command.base", lambda: local_image_path(sys._base_executable))
     site = observer_call("command.site", lambda: local_image_path(sysconfig.get_path("purelib")))
     observer_require("command.venv", sys.prefix != sys.base_prefix)
@@ -1397,7 +1402,7 @@ def observation_command(source: dict, *, selfcheck: bool = False) -> tuple[str, 
     observer_require("command.image_binding", base_image == controller_image)
     # Direct base worker, never the Windows venv redirector. -S prevents .pth execution.
     return (str(base), "-I", "-S", "-B", "-c", OBSERVER_BOOTSTRAP, str(site), str(Path(__file__).resolve()),
-            "--observer-selfcheck-worker" if selfcheck else "--observe-windows",
+            "--observer-selfcheck-worker" if selfcheck else "--targeted-windows-worker" if targeted else "--observe-windows",
             "--source-commit", source["commit"], "--source-tree", source["tree"])
 
 
@@ -1673,6 +1678,536 @@ def observer_launch_selfcheck(source: dict, output: str) -> dict:
         if len(encoded) > MAX_RECEIPT:
             raise RuntimeError("Observer selfcheck receipt exceeds 1MiB")
         (destination / "receipt.json").write_bytes(encoded)
+    return result
+
+
+TARGET_CLASSES = {"performance": "#32770", "desktop": "Progman", "taskbar": "Shell_TrayWnd",
+                  "terminal": "CASCADIA_HOSTING_WINDOW_CLASS"}
+
+
+def targeted_role(name, path, context):
+    """Selection only; a filename never grants trust or a passive-role exemption."""
+    from pathlib import PureWindowsPath
+    image = PureWindowsPath(path)
+    windows = PureWindowsPath(context["windows_directory"])
+    if name == "#32770" and image == windows / "System32" / "SystemPropertiesPerformance.exe":
+        return "performance"
+    if image == windows / "Explorer.EXE":
+        return {"Progman": "desktop", "Shell_TrayWnd": "taskbar"}.get(name)
+    if (name == "CASCADIA_HOSTING_WINDOW_CLASS" and image.name.casefold() == "windowsterminal.exe"
+            and image.parent.parent == PureWindowsPath(context["program_files"]) / "WindowsApps"
+            and re.fullmatch(r"Microsoft\.WindowsTerminal_\d+\.\d+\.\d+\.\d+_x64__8wekyb3d8bbwe",
+                             image.parent.name, re.IGNORECASE)):
+        return "terminal"
+    return None
+
+
+def targeted_error(exc):
+    if isinstance(exc, HistoricalChildFailure):
+        return dict(exc.receipt)
+    if isinstance(exc, passive.PassivePredicateFailure):
+        return passive.failure(exc)
+    failure = exc.receipt if isinstance(exc, InfrastructureFailure) else InfrastructureFailure(
+        "guard.observe", {}, exc if isinstance(exc, ObserverPrimitiveFailure) else
+        ObserverPrimitiveFailure("snapshot.unclassified", exc)).receipt
+    return public_failure_summary(failure)
+
+
+def targeted_parent(pid, child, deadline):
+    """One immediate parent only, with fresh child/parent identity readbacks."""
+    import psutil
+    result = {"state": "unavailable", "depth": 1}
+    try:
+        parent_pid = observer_call("worker.parent_read", lambda: psutil.Process(pid).ppid())
+        result["pid"] = parent_pid
+        if not parent_pid:
+            result["reason"] = "no_parent"
+            return result
+        before = observed_process(parent_pid, deadline)
+        result["process"] = before
+        try:
+            result["signer"] = passive.microsoft_trust(before["path"])
+        except Exception as exc:
+            result["signer"] = {"error": targeted_error(exc)}
+        child_after = observed_process(pid, deadline)
+        parent_after = observed_process(parent_pid, deadline)
+        parent_readback = observer_call("worker.parent_read", lambda: psutil.Process(pid).ppid())
+        result.update(child_readback=child_after, parent_readback=parent_after, parent_pid_readback=parent_readback)
+        stable = (child_after == child and before == parent_after and before["created"] <= child["created"]
+                  and parent_readback == parent_pid)
+        result.update(state="measured" if stable else "changed", stable=stable)
+    except Exception as exc:
+        result["error"] = targeted_error(exc)
+    return result
+
+
+def targeted_native_capture(capture, checks, deadline):
+    """Enumerate only to select four finite roots; no process inventory or arbitrary captions."""
+    from ctypes import wintypes
+
+    import psutil
+
+    default_desktop(checks)
+    context = desktop_context()
+    observer_require("snapshot.context.session", context.get("session_query_succeeded") is True
+                     and local_session_active(context["session_id"]) is True)
+    native = passive.native_context()
+    capture["context"] = native
+    capture["session_id"] = context["session_id"]
+    api = ctypes.WinDLL("user32", use_last_error=True)
+    api.OpenInputDesktop.argtypes, api.OpenInputDesktop.restype = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE
+    api.CloseDesktop.argtypes, api.CloseDesktop.restype = [wintypes.HANDLE], wintypes.BOOL
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    api.EnumDesktopWindows.argtypes, api.EnumDesktopWindows.restype = [wintypes.HANDLE, callback_type, wintypes.LPARAM], wintypes.BOOL
+    api.IsWindow.argtypes, api.IsWindow.restype = [wintypes.HWND], wintypes.BOOL
+    api.IsWindowVisible.argtypes, api.IsWindowVisible.restype = [wintypes.HWND], wintypes.BOOL
+    api.GetWindowThreadProcessId.argtypes, api.GetWindowThreadProcessId.restype = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)], wintypes.DWORD
+    api.GetClassNameW.argtypes, api.GetClassNameW.restype = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int], ctypes.c_int
+    api.GetWindow.argtypes, api.GetWindow.restype = [wintypes.HWND, wintypes.UINT], wintypes.HWND
+    api.GetWindowTextLengthW.argtypes, api.GetWindowTextLengthW.restype = [wintypes.HWND], ctypes.c_int
+    api.GetWindowTextW.argtypes, api.GetWindowTextW.restype = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int], ctypes.c_int
+    handle = observer_call("snapshot.desktop.open", lambda: api.OpenInputDesktop(0, False, 1))
+    observer_require("snapshot.desktop.open", bool(handle))
+    primary = None
+    def binding(hwnd):
+        observation_budget(deadline)
+        observer_require("snapshot.window.alive", bool(api.IsWindow(hwnd)))
+        pid, name = wintypes.DWORD(), ctypes.create_unicode_buffer(256)
+        tid = int(api.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)))
+        n = api.GetClassNameW(hwnd, name, len(name))
+        observer_require("snapshot.window.class", 0 < n < 255)
+        observer_require("snapshot.window.pid", bool(pid.value and tid))
+        ctypes.set_last_error(0)
+        owner = int(api.GetWindow(hwnd, 4) or 0)
+        observer_require("snapshot.window.owner", bool(owner) or win32_error() == 0)
+        return {"hwnd": int(hwnd), "tid": tid, "pid": int(pid.value), "owner_hwnd": owner,
+                "visible": bool(api.IsWindowVisible(hwnd)), "class_sha256": hashlib.sha256(name.value.encode()).hexdigest(),
+                "class_name": name.value}
+    def select():
+        groups, failures, total, relevant = {role: [] for role in TARGET_CLASSES}, [], 0, 0
+        @callback_type
+        def collect(hwnd, _):
+            nonlocal total, relevant
+            try:
+                total += 1
+                observation_budget(deadline)
+                observer_require("snapshot.window.count", total <= 256)
+                name = ctypes.create_unicode_buffer(256)
+                count = api.GetClassNameW(hwnd, name, len(name))
+                observer_require("snapshot.window.class", 0 < count < 255)
+                if name.value not in TARGET_CLASSES.values() or not api.IsWindowVisible(hwnd):
+                    return True
+                relevant += 1
+                observer_require("snapshot.window.count", relevant <= 16)
+                row = binding(hwnd)
+                image = str(local_image_path(psutil.Process(row["pid"]).exe()))
+                role = targeted_role(row["class_name"], image, native)
+                if role is not None:
+                    row["selection_path"] = image
+                    groups[role].append(row)
+                return True
+            except Exception as exc:
+                failures.append(exc)
+                return False
+        complete = api.EnumDesktopWindows(handle, collect, 0)
+        if failures:
+            raise failures[0]
+        observer_require("snapshot.window.enumerate", bool(complete))
+        return groups
+    def title(hwnd):
+        ctypes.set_last_error(0)
+        length = api.GetWindowTextLengthW(hwnd)
+        if length < 0 or win32_error():
+            raise passive.PassivePredicateFailure("passive.private_title.read")
+        if length > 512:
+            raise passive.PassivePredicateFailure("passive.private_title.size")
+        text = ctypes.create_unicode_buffer(513)
+        ctypes.set_last_error(0)
+        copied = api.GetWindowTextW(hwnd, text, len(text))
+        if win32_error():
+            raise passive.PassivePredicateFailure("passive.private_title.read")
+        if copied != length or api.GetWindowTextLengthW(hwnd) != length:
+            raise passive.PassivePredicateFailure("passive.private_title.changed")
+        return {"state": "measured", **passive.bounded_private_text(text.value)}
+    try:
+        selected = select()
+        capture["selection_counts"] = {role: len(rows) for role, rows in selected.items()}
+        if len(selected["performance"]) != 1:
+            capture.update(target_state="not_reproduced", collection_complete=False)
+            return
+        capture["target_state"] = "captured"
+        signers = {}
+        for role, rows in selected.items():
+            observation_budget(deadline)
+            if len(rows) != 1:
+                capture["roots"][role] = {"state": "not_reproduced", "matches": len(rows)}
+                continue
+            row = rows[0]
+            item = capture["roots"][role] = {"state": "incomplete", "binding": row}
+            try:
+                proof = observed_process(row["pid"], deadline)
+                item["process"] = proof
+                observer_require("snapshot.window.identity_changed", proof["path"] == row["selection_path"]
+                                 and proof["session_id"] == capture["session_id"])
+                if row["pid"] not in signers:
+                    try:
+                        signers[row["pid"]] = passive.microsoft_trust(proof["path"])
+                    except Exception as exc:
+                        signers[row["pid"]] = {"error": targeted_error(exc)}
+                item["signer"] = signers[row["pid"]]
+                def require_bound(row=row, proof=proof):
+                    current = binding(row["hwnd"])
+                    current["selection_path"] = row["selection_path"]
+                    observer_require("snapshot.window.identity_changed", current == row)
+                    observer_require("snapshot.window.identity_changed", observed_process(row["pid"], deadline) == proof)
+                    current = binding(row["hwnd"])
+                    current["selection_path"] = row["selection_path"]
+                    observer_require("snapshot.window.identity_changed", current == row)
+                    return True
+                if role == "performance":
+                    try:
+                        item["parent"] = targeted_parent(row["pid"], proof, deadline)
+                    except Exception as exc:
+                        item["parent"] = {"state": "unavailable", "error": targeted_error(exc)}
+                    try:
+                        require_bound()
+                        item["private_title"] = title(row["hwnd"])
+                    except Exception as exc:
+                        item["private_title"] = {"state": "unavailable", "error": targeted_error(exc)}
+                require_bound()
+                item["metadata"] = passive.native_window(row["hwnd"], deadline=deadline, private_diagnostic=True,
+                    private_root_text=role == "performance", private_owner_pid=row["pid"], private_binding_check=require_bound)
+                after = binding(row["hwnd"])
+                after["selection_path"] = row["selection_path"]
+                item["identity_stable"] = after == row and observed_process(row["pid"], deadline) == proof
+                if role == "performance" and item["private_title"].get("state") == "measured":
+                    require_bound()
+                    item["title_stable"] = title(row["hwnd"]) == item["private_title"]
+                item["state"] = "captured" if item["identity_stable"] and item.get("title_stable") is not False else "changed"
+            except Exception as exc:
+                item["error"] = targeted_error(exc)
+        after = select()
+        capture["selection_readback_counts"] = {role: len(rows) for role, rows in after.items()}
+        capture["selection_stable"] = after == selected
+        default_desktop(checks)
+        capture["desktop_stable"] = context == desktop_context() and native == passive.native_context()
+        capture["collection_complete"] = (capture["selection_stable"] and capture["desktop_stable"]
+            and all(item.get("state") == "captured" for item in capture["roots"].values())
+            and set(capture["roots"]) == set(TARGET_CLASSES))
+    except Exception as exc:
+        primary = exc
+        capture["failure"] = targeted_error(exc)
+    finally:
+        try:
+            infrastructure_check(checks, "desktop.close", lambda: observer_require("snapshot.desktop.close", bool(api.CloseDesktop(handle))))
+            capture["desktop_closed"] = True
+        except Exception as exc:
+            capture["desktop_closed"] = False
+            capture["collection_complete"] = False
+            if primary is None:
+                capture["failure"] = targeted_error(exc)
+            else:
+                capture["cleanup_failure"] = targeted_error(exc)
+
+
+def execute_targeted_observer(source):
+    capture = {"collection_complete": False, "target_state": "incomplete", "roots": {},
+               "product_assets_accessed": False, "product_executed": False, "profile_accessed": False,
+               "trust_store_changed": False, "private_key_used": False, "guard_qualified": False}
+    checks, deadline = {}, time.monotonic() + 12
+    try:
+        cloud_dev.check_python()
+        cloud_dev.check_locks()
+        selfcheck_source(source)
+        capture["source_before"] = True
+        targeted_native_capture(capture, checks, deadline)
+    except Exception as exc:
+        capture["failure"] = targeted_error(exc)
+    finally:
+        try:
+            selfcheck_source(source)
+            observation_budget(deadline)
+            capture["source_after"] = True
+        except Exception as exc:
+            capture["collection_complete"] = False
+            capture["source_after"] = False
+            if "failure" not in capture:
+                capture["failure"] = targeted_error(exc)
+        capture["infrastructure_checks"] = safe_check_states(checks)
+    return {"schema": TARGETED_OBSERVATION_SCHEMA, "source": source, "capture": capture}
+
+
+def validate_targeted_observation(value, source):
+    """Reject oversized/foreign output before the private parent receipt accepts it."""
+    observer_require("snapshot.json.envelope", isinstance(value, dict)
+                     and set(value) == {"schema", "source", "capture"}
+                     and value["schema"] == TARGETED_OBSERVATION_SCHEMA and value["source"] == source)
+    capture = value["capture"]
+    observer_require("snapshot.json.envelope", isinstance(capture, dict) and isinstance(capture.get("roots"), dict)
+                     and set(capture) <= {"collection_complete", "target_state", "roots", "context", "session_id",
+                         "selection_counts", "selection_readback_counts", "selection_stable", "desktop_stable",
+                         "desktop_closed", "failure", "cleanup_failure", "source_before", "source_after",
+                         "infrastructure_checks", "product_assets_accessed", "product_executed", "profile_accessed",
+                         "trust_store_changed", "private_key_used", "guard_qualified"}
+                     and set(capture["roots"]) <= set(TARGET_CLASSES)
+                     and type(capture.get("collection_complete")) is bool
+                     and capture.get("target_state") in {"incomplete", "captured", "not_reproduced"})
+    for key in ("product_assets_accessed", "product_executed", "profile_accessed", "trust_store_changed", "private_key_used", "guard_qualified"):
+        observer_require("snapshot.json.envelope", capture.get(key) is False)
+    def require(condition):
+        observer_require("snapshot.json.envelope", condition)
+    def integer(value, low=0, high=2**64):
+        return type(value) is int and low <= value < high
+    def error(value):
+        require(isinstance(value, dict))
+        if "kind" in value:
+            require({"kind", "hresult"} <= set(value) <= {"kind", "hresult", "predicate", "cleanup"}
+                    and value["kind"] == "NativeFailure" and isinstance(value["hresult"], str)
+                    and re.fullmatch(r"0x[0-9a-f]{8}", value["hresult"]) is not None
+                    and ("predicate" not in value or value["predicate"] in passive.PREDICATES)
+                    and ("cleanup" not in value or isinstance(value["cleanup"], list)
+                         and 0 < len(value["cleanup"]) <= 16
+                         and all(code in passive.PREDICATES for code in value["cleanup"])))
+        elif "child_process" in value:
+            require(set(value) == {"diagnostic_code", "child_process"}
+                    and value["diagnostic_code"] in CHILD_CODES and isinstance(value["child_process"], dict))
+            require(HistoricalChildFailure(value["diagnostic_code"], value["child_process"]).receipt == value)
+        else:
+            require(bool(value) and public_failure_summary(value) == value)
+    def process(value):
+        require(isinstance(value, dict) and set(value) == {"pid", "created", "path", "sha256", "session_id"}
+                and integer(value["pid"], 1, 2**32) and integer(value["session_id"], 0, 2**32)
+                and type(value["created"]) in (int, float) and math.isfinite(value["created"]) and value["created"] > 0
+                and isinstance(value["path"], str) and 0 < len(value["path"]) <= 1024
+                and PureWindowsPath(value["path"]).is_absolute() and all(ord(c) >= 32 for c in value["path"])
+                and isinstance(value["sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", value["sha256"]) is not None)
+    def text(value, *, name):
+        require(isinstance(value, dict) and value.get("state") in {"measured", "unavailable", "not_read"})
+        numeric = {"variant_tag", "read_hresult", "check_hresult", "check_bool", "clear_hresult", "bstr_units"}
+        allowed = {"state", "error", "reason", "text", "utf16_units", "utf8_bytes"} | (numeric if name else set())
+        require(set(value) <= allowed)
+        if value["state"] == "measured":
+            expected = passive.bounded_private_text(value.get("text"))
+            require(all(type(value.get(k)) is type(v) and value.get(k) == v for k, v in expected.items()))
+            if name:
+                require(numeric <= set(value) and value["variant_tag"] == 8 and value["check_bool"] == 0
+                        and value["bstr_units"] == value["utf16_units"]
+                        and all(integer(value[k], 0, 2**31) for k in ("read_hresult", "check_hresult", "clear_hresult")))
+            require("error" not in value and "reason" not in value)
+        else:
+            require(not {"text", "utf16_units", "utf8_bytes"} & set(value))
+            if value["state"] == "not_read":
+                require(value.get("reason") in {"unbound_root", "changed_binding", "foreign_or_unknown_owner"}
+                        and not numeric & set(value))
+            else:
+                require("error" in value)
+        if "error" in value:
+            error(value["error"])
+        for key in numeric & set(value):
+            low, high = (0, 2**16) if key == "variant_tag" else (0, 2**32) if key == "bstr_units" else (-(2**31), 2**31)
+            require(value[key] is None or integer(value[key], low, high))
+    if "context" in capture:
+        passive.validate_evidence({"context": capture["context"], "windows": {}, "signers": {}}, {}, {})
+    if "session_id" in capture:
+        require(integer(capture["session_id"], 0, 2**32))
+    for key in ("source_before", "source_after", "selection_stable", "desktop_stable", "desktop_closed"):
+        if key in capture:
+            require(type(capture[key]) is bool)
+    for key in ("selection_counts", "selection_readback_counts"):
+        if key in capture:
+            require(isinstance(capture[key], dict) and set(capture[key]) == set(TARGET_CLASSES)
+                    and all(integer(v, 0, 17) for v in capture[key].values()) and sum(capture[key].values()) <= 16)
+    for key in ("failure", "cleanup_failure"):
+        if key in capture:
+            error(capture[key])
+    if "infrastructure_checks" in capture:
+        require(valid_check_states(capture["infrastructure_checks"]))
+    fact_keys = {"variant_tag", "read_hresult", "check_hresult", "check_bool", "not_supported", "type_matches",
+                 "bool_valid", "typed_value", "clear_hresult", "semantic"}
+    def facts(rows):
+        require(isinstance(rows, dict) and set(rows) == set(passive.PROPERTIES))
+        for key, row in rows.items():
+            require(isinstance(row, dict) and set(row) == fact_keys)
+            require(row["variant_tag"] is None or integer(row["variant_tag"], 0, 2**16))
+            for field in ("read_hresult", "check_hresult", "check_bool", "clear_hresult"):
+                require(row[field] is None or integer(row[field], -(2**31), 2**31))
+            require(type(row["type_matches"]) is bool)
+            for field in ("not_supported", "bool_valid"):
+                require(row[field] is None or type(row[field]) is bool)
+            kind = passive.PROPERTIES[key][1]
+            require(row["typed_value"] is None or (integer(row["typed_value"], -(2**31), 2**31) if kind is int
+                                                       else type(row["typed_value"]) is bool))
+            require(key not in {"pid", "native_hwnd"} or row["typed_value"] is None)
+            require(row["semantic"] in {"unread", "wrong-type", "check-failed", "unsupported", "typed", "read-failed"})
+    for role, item in capture["roots"].items():
+        observer_require("snapshot.json.envelope", isinstance(item, dict)
+            and set(item) <= {"state", "matches", "binding", "process", "signer", "parent", "private_title",
+                             "metadata", "identity_stable", "title_stable", "error"}
+            and item.get("state") in {"captured", "incomplete", "changed", "not_reproduced"})
+        if "binding" not in item:
+            observer_require("snapshot.json.envelope", item["state"] == "not_reproduced")
+            continue
+        for key in ("identity_stable", "title_stable"):
+            if key in item:
+                require(type(item[key]) is bool)
+        if "error" in item:
+            error(item["error"])
+        if "process" in item:
+            process(item["process"])
+        if "private_title" in item:
+            text(item["private_title"], name=False)
+        if "parent" in item:
+            parent = item["parent"]
+            require(isinstance(parent, dict) and set(parent) <= {"state", "depth", "pid", "reason", "process", "signer",
+                    "child_readback", "parent_readback", "parent_pid_readback", "stable", "error"}
+                    and parent.get("state") in {"unavailable", "measured", "changed"})
+            if "depth" in parent:
+                require(type(parent["depth"]) is int and parent["depth"] == 1)
+            for key in ("pid", "parent_pid_readback"):
+                if key in parent:
+                    require(integer(parent[key], 0, 2**32))
+            for key in ("process", "child_readback", "parent_readback"):
+                if key in parent:
+                    process(parent[key])
+            if "error" in parent:
+                error(parent["error"])
+            if "reason" in parent:
+                require(parent["reason"] == "no_parent")
+            if "stable" in parent:
+                require(type(parent["stable"]) is bool)
+            if "signer" in parent:
+                require("process" in parent and "context" in capture)
+                passive.validate_evidence({"context": capture["context"], "windows": {},
+                    "signers": {str(parent["process"]["pid"]): parent["signer"]}}, {},
+                    {str(parent["process"]["pid"]): parent["process"]})
+            if parent["state"] in {"measured", "changed"}:
+                require({"depth", "pid", "process", "signer", "child_readback", "parent_readback", "parent_pid_readback", "stable"} <= set(parent))
+                stable = (parent["child_readback"] == item["process"] and parent["process"] == parent["parent_readback"]
+                          and parent["process"]["created"] <= item["process"]["created"]
+                          and parent["pid"] == parent["parent_pid_readback"] == parent["process"]["pid"])
+                require(parent["stable"] == stable and (parent["state"] == "measured") == stable)
+        binding = item["binding"]
+        require(isinstance(binding, dict))
+        observer_require("snapshot.json.envelope", set(binding) == {"hwnd", "pid", "tid", "owner_hwnd", "visible",
+                         "class_sha256", "class_name", "selection_path"}
+                         and binding["class_name"] == TARGET_CLASSES[role]
+                         and binding["class_sha256"] == hashlib.sha256(binding["class_name"].encode()).hexdigest())
+        require(all(integer(binding[k], 1, 2**32) for k in ("pid", "tid"))
+                and integer(binding["hwnd"], 1) and integer(binding["owner_hwnd"]) and binding["visible"] is True
+                and isinstance(binding["selection_path"], str) and 0 < len(binding["selection_path"]) <= 1024)
+        if item["state"] == "captured":
+            require(item.get("identity_stable") is True and item.get("title_stable") is not False
+                    and {"process", "signer", "metadata"} <= set(item))
+        if role != "performance":
+            observer_require("snapshot.json.envelope", "private_title" not in item and "parent" not in item)
+        if "metadata" in item:
+            metadata = dict(item["metadata"])
+            if "uia" in metadata:
+                uia = dict(metadata["uia"])
+                if "variant_facts" in uia:
+                    facts(uia.pop("variant_facts"))
+                if "private_name" in uia:
+                    observer_require("snapshot.json.envelope", role == "performance")
+                    text(uia.pop("private_name"), name=True)
+                if "descendant_witness" in uia:
+                    witness = uia.pop("descendant_witness")
+                    observer_require("snapshot.json.envelope", role != "performance" and isinstance(witness, dict)
+                        and set(witness) <= {"state", "nodes", "depth", "accepted_nodes", "conditions", "properties",
+                                             "property_errors", "variant_facts", "private_name", "error"}
+                        and witness.get("state") in {"complete", "rejected", "unavailable"})
+                    if witness["state"] == "rejected":
+                        observer_require("snapshot.json.envelope", set(witness["properties"]) == set(passive.PROPERTIES))
+                        facts(witness["variant_facts"])
+                        require(integer(witness.get("depth"), 1, 9) and integer(witness.get("accepted_nodes"), 0, 128))
+                        child = witness["properties"]
+                        require(all(child[k] is None or type(child[k]) is kind for k, (_, kind) in passive.PROPERTIES.items()))
+                        errors = witness.get("property_errors")
+                        require(isinstance(errors, dict) and set(errors) <= set(passive.PROPERTIES)
+                                and all(child[k] is None for k in errors))
+                        for entry in errors.values():
+                            error(entry)
+                        require(witness.get("conditions") == passive.descendant_rejection_facts(
+                            {**child, "property_errors": errors}, uia.get("pid"))
+                            and all(type(v) is bool for v in witness["conditions"].values()))
+                    if "private_name" in witness:
+                        require(witness["state"] == "rejected")
+                        text(witness["private_name"], name=True)
+                    if "error" in witness:
+                        error(witness["error"])
+                    if witness["state"] == "complete":
+                        require(set(witness) == {"state", "nodes"} and integer(witness["nodes"], 0, 129))
+                    if witness["state"] == "unavailable":
+                        require(set(witness) == {"state", "error"})
+                metadata["uia"] = uia
+            owner_process = item["process"]
+            observer_require("snapshot.json.envelope", targeted_role(binding["class_name"], owner_process["path"], capture["context"]) == role
+                             and owner_process["pid"] == binding["pid"])
+            passive.validate_evidence({"context": capture["context"], "windows": {str(binding["hwnd"]): metadata},
+                                      "signers": {str(owner_process["pid"]): item["signer"]}},
+                                     {str(binding["hwnd"]): binding}, {str(owner_process["pid"]): owner_process})
+    if capture["collection_complete"]:
+        require(capture["target_state"] == "captured" and set(capture["roots"]) == set(TARGET_CLASSES)
+                and all(item["state"] == "captured" and item.get("identity_stable") is True for item in capture["roots"].values())
+                and all(capture.get(k) is True for k in ("source_before", "source_after", "selection_stable", "desktop_stable", "desktop_closed"))
+                and capture.get("selection_counts") == capture.get("selection_readback_counts") == dict.fromkeys(TARGET_CLASSES, 1)
+                and capture.get("infrastructure_checks", {}).get("desktop.close", {}).get("state") == "complete"
+                and "failure" not in capture and "cleanup_failure" not in capture)
+    # There are exactly two approved text kinds, each with both bounds and explicit success/failure.
+    def walk(node):
+        if isinstance(node, dict):
+            if "text" in node:
+                text = passive.bounded_private_text(node["text"])
+                observer_require("snapshot.json.envelope", node.get("state") == "measured"
+                                 and all(node.get(k) == v for k, v in text.items()))
+            for key, item in node.items():
+                observer_require("snapshot.json.envelope", isinstance(key, str) and len(key) <= 128)
+                walk(item)
+        elif isinstance(node, list):
+            observer_require("snapshot.json.envelope", len(node) <= 128)
+            for item in node:
+                walk(item)
+        elif isinstance(node, str):
+            observer_require("snapshot.json.envelope", len(node) <= 2048)
+        else:
+            observer_require("snapshot.json.envelope", node is None or type(node) in (bool, int)
+                             or type(node) is float and math.isfinite(node))
+    walk(capture)
+    observer_require("snapshot.json.envelope", len(json.dumps(value).encode()) <= 256 * 1024)
+    return capture
+
+
+def targeted_window_diagnostic(source, output):
+    cloud_dev.check_python()
+    cloud_dev.check_locks()
+    selfcheck_source(source)
+    destination = cloud_dev.fresh_output(output)
+    result = {"schema": "costflow.targeted_windows_diagnostic.v1", "source": source,
+              "collection_complete": False, "failure": None, "release_qualified": False,
+              "product_assets_accessed": False, "product_executed": False, "profile_accessed": False,
+              "trust_store_changed": False, "private_key_used": False, "guard_qualified": False}
+    try:
+        value = run_json(*observation_command(source, targeted=True), role="observation", timeout=15)
+        runtime = value.pop("observer_runtime")
+        result["capture"] = validate_targeted_observation(value, source)
+        result["observer_runtime"] = runtime
+        result["collection_complete"] = result["capture"]["collection_complete"]
+    except Exception as exc:
+        result["failure"] = targeted_error(exc)
+    finally:
+        try:
+            selfcheck_source(source)
+            result["source_after"] = True
+        except Exception as exc:
+            result["source_after"] = False
+            result["collection_complete"] = False
+            if result["failure"] is None:
+                result["failure"] = targeted_error(exc)
+        encoded = (json.dumps(result, sort_keys=True) + "\n").encode()
+        if len(encoded) > MAX_RECEIPT:
+            raise RuntimeError("Targeted receipt exceeds private cap")
+        receipt = destination / "receipt.json"
+        receipt.write_bytes(encoded)
+        receipt.chmod(0o600)
     return result
 
 
@@ -3127,8 +3662,28 @@ def main() -> int:
     parser.add_argument("--observe-windows", action="store_true")
     parser.add_argument("--observer-launch-selfcheck", action="store_true")
     parser.add_argument("--window-snapshot-diagnostic", action="store_true")
+    parser.add_argument("--targeted-windows-diagnostic", action="store_true")
+    parser.add_argument("--targeted-windows-worker", action="store_true")
     parser.add_argument("--observer-selfcheck-worker", action="store_true")
     args = parser.parse_args()
+    if args.targeted_windows_diagnostic or args.targeted_windows_worker:
+        worker = args.targeted_windows_worker
+        allowed = {"targeted_windows_worker" if worker else "targeted_windows_diagnostic", "source_commit", "source_tree"}
+        if not worker:
+            allowed.add("output")
+        if (any(value for name, value in vars(args).items() if name not in allowed)
+                or not worker and not args.output or os.name != "nt"
+                or os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_OS") != "Windows"
+                or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"):
+            parser.error("Targeted read-only Windows capture is separate from assets/profile/product execution")
+        source = {"commit": args.source_commit, "tree": args.source_tree}
+        if worker:
+            print(json.dumps(execute_targeted_observer(source)))  # Only the private owned pipe receives this.
+            return 0
+        value = targeted_window_diagnostic(source, args.output)
+        print(json.dumps({"collection_complete": value["collection_complete"], "product_executed": False,
+                          "release_qualified": False}))
+        return 0 if value["collection_complete"] else 1
     if args.window_snapshot_diagnostic:
         allowed = {"window_snapshot_diagnostic", "source_commit", "source_tree", "output"}
         if (any(value for name, value in vars(args).items() if name not in allowed)

@@ -1,6 +1,7 @@
 """Bounded native root metadata and exact preexisting infrastructure roles.
 
-No captions, values, input, focus changes or OS policy changes.
+Ordinary guards read no captions or values; no mode sends input or changes focus/policy.
+The private targeted diagnostic alone reads bounded UIA Name for bound roots/rejected children.
 Interactive baseline roots receive a bounded read-only raw-view warning scan.
 All native calls run inside the existing hard-timeout owned observer.
 """
@@ -298,6 +299,8 @@ PREDICATES.update({"passive.role.operation", "passive.descendants.walker", "pass
                    "passive.descendants.release", "passive.descendants.budget", "passive.descendants.limit",
                    "passive.descendants.warning_or_unknown", "passive.descendants.schema"})
 PREDICATES.update(f"passive.uia.{key}.{suffix}" for key in PROPERTIES for suffix in ("check", "unsupported"))
+PREDICATES.update(f"passive.private_name.{suffix}" for suffix in ("read", "check", "type", "size", "clear", "encoding", "binding"))
+PREDICATES.update(f"passive.private_title.{suffix}" for suffix in ("read", "size", "changed"))
 
 
 def canonical_unknown(uia, key):
@@ -337,7 +340,31 @@ def clear_descendants(uia):
     return True
 
 
-def bounded_descendant_scan(root, owner_pid, first, sibling, read, release, budget):
+def bounded_private_text(text):
+    """Private diagnostic strings are bounded before serialization; never truncate silently."""
+    if not isinstance(text, str):
+        raise PassivePredicateFailure("passive.private_name.type")
+    try:
+        units, size = len(text.encode("utf-16-le")) // 2, len(text.encode("utf-8"))
+    except UnicodeError as exc:
+        raise PassivePredicateFailure("passive.private_name.encoding", exc=exc) from None
+    if units > 512 or size > 2048:
+        raise PassivePredicateFailure("passive.private_name.size")
+    return {"text": text, "utf16_units": units, "utf8_bytes": size}
+
+
+def descendant_rejection_facts(value, owner_pid):
+    """Every disjunct of the unchanged fail-closed child contract, without captions."""
+    return {"owner_valid": type(owner_pid) is int and owner_pid > 0,
+            "owner_matches": value.get("pid") == owner_pid,
+            "control_known": type(value.get("control_type_id")) is int and 50000 <= value["control_type_id"] <= 50040,
+            "nonmodal": root_nonmodal(value, allow_unsupported=True),
+            "dialog_true": value.get("is_dialog") is True, "modal_true": value.get("is_modal") is True,
+            "window_control": value.get("control_type_id") == 50032,
+            "focus_clear": value.get("keyboard_focus") is False}
+
+
+def bounded_descendant_scan(root, owner_pid, first, sibling, read, release, budget, *, diagnostics=None, rejected_name=None):
     """Borrow root; own/release each returned COM element, including failed traversal."""
     rows, depth_seen = [], 0
     def present(node):
@@ -354,11 +381,17 @@ def bounded_descendant_scan(root, owner_pid, first, sibling, read, release, budg
                 if not budget() or len(rows) >= 128 or depth > 8:
                     raise PassivePredicateFailure("passive.descendants.limit")
                 value = read(node)
-                if (type(owner_pid) is not int or owner_pid <= 0 or value.get("pid") != owner_pid
-                        or type(value.get("control_type_id")) is not int or not 50000 <= value["control_type_id"] <= 50040
-                        or not root_nonmodal(value, allow_unsupported=True)
-                        or value.get("is_dialog") is True or value.get("is_modal") is True
-                        or value.get("control_type_id") == 50032 or value.get("keyboard_focus") is not False):
+                facts = descendant_rejection_facts(value, owner_pid)
+                if (not facts["owner_valid"] or not facts["owner_matches"] or not facts["control_known"]
+                        or not facts["nonmodal"] or facts["dialog_true"] or facts["modal_true"]
+                        or facts["window_control"] or not facts["focus_clear"]):
+                    if diagnostics is not None:
+                        diagnostics.update(state="rejected", depth=depth, accepted_nodes=len(rows),
+                            conditions=facts, properties={key: value.get(key) for key in PROPERTIES},
+                            property_errors=value.get("property_errors", {}), variant_facts=value.get("variant_facts", {}))
+                        if rejected_name is not None:
+                            diagnostics["private_name"] = (rejected_name(node) if facts["owner_matches"] else
+                                                           {"state": "not_read", "reason": "foreign_or_unknown_owner"})
                     raise PassivePredicateFailure("passive.descendants.warning_or_unknown")
                 rows.append({key: value.get(key) for key in PROPERTIES} | {"depth": depth})
                 depth_seen = max(depth_seen, depth)
@@ -385,13 +418,15 @@ def bounded_descendant_scan(root, owner_pid, first, sibling, read, release, budg
 
 
 @diagnostic_stage("passive.root_uia.unclassified")
-def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline=None):
-    """Only the fixed numeric/boolean root properties, with defaults disabled."""
+def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline=None,
+             private_diagnostic=False, private_root_text=False, private_owner_pid=None, private_binding_check=None):
+    """Fixed typed properties; private target mode adds bounded Name getters only."""
+    diagnostic_details = diagnostic_details or private_diagnostic
     class Record(ctypes.Structure):
         _fields_ = [("record", ctypes.c_void_p), ("info", ctypes.c_void_p)]
 
     class Data(ctypes.Union):
-        _fields_ = [("number", ctypes.c_int32), ("boolean", ctypes.c_int16), ("record", Record), ("wide", ctypes.c_int64), ("real", ctypes.c_double)]
+        _fields_ = [("number", ctypes.c_int32), ("boolean", ctypes.c_int16), ("record", Record), ("wide", ctypes.c_int64), ("real", ctypes.c_double), ("bstr", ctypes.c_void_p)]
 
     class Variant(ctypes.Structure):
         _fields_ = [("vt", ctypes.c_uint16), ("reserved", ctypes.c_uint16 * 3), ("data", Data)]
@@ -432,6 +467,8 @@ def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline
     ole.CoCreateInstance.restype = ctypes.c_int32
     auto.VariantClear.argtypes = [ctypes.POINTER(Variant)]
     auto.VariantClear.restype = ctypes.c_int32
+    if private_diagnostic:
+        auto.SysStringLen.argtypes, auto.SysStringLen.restype = [ctypes.c_void_p], ctypes.c_uint32
     automation, element = ctypes.c_void_p(), ctypes.c_void_p()
     result = {"root_only": True, **{k: None for k in PROPERTIES}, "property_errors": {}}
     if diagnostic_details:
@@ -503,6 +540,51 @@ def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline
                     result["property_errors"][key] = failure(property_failure)
         return result
 
+    def private_name(element):
+        # Name only: never UIA Value/Text patterns. BSTR length is measured before dereference.
+        value, primary = Variant(), None
+        answer = {"state": "unavailable", "variant_tag": None, "read_hresult": None,
+                  "check_hresult": None, "check_bool": None, "clear_hresult": None, "bstr_units": None}
+        def remember(action, key):
+            hr = action()
+            answer[key] = hr
+            return hr
+        try:
+            checked("passive.private_name.read", lambda: remember(lambda: method(element, 11, ctypes.c_int32,
+                ctypes.c_int32, ctypes.c_int32, ctypes.POINTER(Variant))(element, 30005, 1, ctypes.byref(value)), "read_hresult"))
+            answer["variant_tag"] = int(value.vt)
+            supported = ctypes.c_int32()
+            def name_supported():
+                hr = method(automation, 53, ctypes.c_int32, BorrowedVariant, ctypes.POINTER(ctypes.c_int32))(
+                    automation, BorrowedVariant.from_buffer_copy(value), ctypes.byref(supported))
+                answer["check_bool"] = int(supported.value)
+                return hr
+            checked("passive.private_name.check", lambda: remember(name_supported, "check_hresult"))
+            if supported.value or value.vt != 8:
+                raise PassivePredicateFailure("passive.private_name.type")
+            units = native_call("passive.private_name.size", lambda: auto.SysStringLen(value.data.bstr))
+            answer["bstr_units"] = units
+            if type(units) is not int or not 0 <= units <= 512:
+                raise PassivePredicateFailure("passive.private_name.size")
+            text = ctypes.wstring_at(value.data.bstr, units) if units else ""
+            answer.update(bounded_private_text(text), state="measured")
+        except Exception as exc:
+            primary = exc if isinstance(exc, PassivePredicateFailure) else PassivePredicateFailure("passive.private_name.encoding", exc=exc)
+        finally:
+            answer["variant_tag"] = int(value.vt) if answer["variant_tag"] is None else answer["variant_tag"]
+            try:
+                checked("passive.private_name.clear", lambda: remember(lambda: auto.VariantClear(ctypes.byref(value)), "clear_hresult"))
+            except PassivePredicateFailure as exc:
+                if primary is None:
+                    primary = exc
+                else:
+                    primary.cleanup.append(exc.code)
+            if primary is not None:
+                for key in ("text", "utf16_units", "utf8_bytes"):
+                    answer.pop(key, None)
+                answer.update(state="unavailable", error=failure(primary))
+        return answer
+
     initialized, primary = False, None
     try:
         checked("passive.uia.initialize", lambda: ole.CoInitializeEx(None, 2))
@@ -518,6 +600,22 @@ def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline
         if diagnostic_condition('passive.root_uia.uia_root_unavailable.01', lambda: (not element.value)):
             raise PassivePredicateFailure('passive.root_uia.uia_root_unavailable.01', 'UIA root unavailable')
         result = read_properties(element)
+        private_root_bound = (type(private_owner_pid) is int and result.get("pid") == private_owner_pid
+                              and result.get("native_hwnd") == hwnd)
+        def bound_name(node):
+            if not private_root_bound:
+                return {"state": "not_read", "reason": "unbound_root"}
+            try:
+                if private_binding_check is not None and private_binding_check() is not True:
+                    raise PassivePredicateFailure("passive.private_name.binding")
+            except Exception as exc:
+                return {"state": "not_read", "reason": "changed_binding",
+                        "error": failure(PassivePredicateFailure("passive.private_name.binding", exc=exc))}
+            return private_name(node)
+        if private_root_text:
+            if not private_diagnostic:
+                raise PassivePredicateFailure("passive.private_name.type")
+            result["private_name"] = bound_name(element)
         if scan_descendants:
             walker = ctypes.c_void_p()
             walker_primary = None
@@ -536,12 +634,21 @@ def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline
                         if output.value:
                             cleanup_failure(exc, "passive.descendants.release", lambda: method(output, 2, ctypes.c_uint32)(output))
                         raise
+                details = {} if private_diagnostic else None
+                if details is not None:
+                    result["descendant_witness"] = details
                 result["descendant_scan"] = bounded_descendant_scan(element, result.get("pid"),
                     lambda node: navigation(node, 4), lambda node: navigation(node, 6), read_properties,
                     lambda node: native_call("passive.descendants.release", lambda: method(node, 2, ctypes.c_uint32)(node)),
-                    lambda: deadline is not None and time.monotonic() < deadline)
+                    lambda: deadline is not None and time.monotonic() < deadline,
+                    diagnostics=details, rejected_name=bound_name if private_diagnostic else None)
+                if details is not None:
+                    details.update(state="complete", nodes=result["descendant_scan"]["nodes"])
             except Exception as exc:
                 walker_primary = exc if isinstance(exc, PassivePredicateFailure) else PassivePredicateFailure("passive.root_uia.unclassified", exc=exc)
+                if private_diagnostic and "descendant_witness" in result:
+                    result["descendant_witness"].setdefault("state", "unavailable")
+                    result["descendant_witness"]["error"] = failure(walker_primary)
                 raise walker_primary from None
             finally:
                 if walker.value:
@@ -775,7 +882,7 @@ def native_context():
 
 
 @diagnostic_stage("passive.native_window.unclassified")
-def native_window(hwnd, *, deadline=None):
+def native_window(hwnd, *, deadline=None, private_diagnostic=False, private_root_text=False, private_owner_pid=None, private_binding_check=None):
     api = ctypes.WinDLL("user32", use_last_error=True, winmode=0x800)
     api.GetClassNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int32]
     api.GetClassNameW.restype = ctypes.c_int32
@@ -797,8 +904,11 @@ def native_window(hwnd, *, deadline=None):
     result.update(measured_geometry)
     try:
         interactive = result["class"] in {"Progman", "Shell_TrayWnd", "CASCADIA_HOSTING_WINDOW_CLASS"}
-        result["uia"] = root_uia(hwnd, diagnostic_details=True, scan_descendants=interactive, deadline=deadline)
-        result["uia"].pop("variant_facts", None)
+        result["uia"] = root_uia(hwnd, diagnostic_details=True, scan_descendants=interactive, deadline=deadline,
+                                private_diagnostic=private_diagnostic, private_root_text=private_root_text,
+                                private_owner_pid=private_owner_pid, private_binding_check=private_binding_check)
+        if not private_diagnostic:
+            result["uia"].pop("variant_facts", None)
     except (OSError, RuntimeError, AttributeError) as exc:
         result["uia"] = {"root_only": True, "property_errors": {},
                          **{k: None for k in PROPERTIES}, "error": failure(exc)}

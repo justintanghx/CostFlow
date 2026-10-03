@@ -1289,6 +1289,29 @@ property witness, so it cannot certify the dialog's purpose or exact subtree
 failure. This offline correction grants no retry or broader diagnostic authority;
 any next native plan requires independent review and fresh parent authorization.
 
+The subsequent local targeted diagnostic preparation implements an exclusive
+read-only entry path before asset/profile/apply handling. It selects a unique
+fresh performance-dialog root by exact raw class and native System32 owner path,
+then binds its actual HWND/PID/birth/image hash/session; filename matching does
+not confer trust. Missing or ambiguous targets stop without substitute text or
+a general census. Three existing interactive baseline roots retain every typed
+property/HRESULT/VARIANT/CheckNotSupported/cleanup witness for their first rejected
+descendant. Private Title/UIA Name fields have 512 UTF-16-unit and 2048 UTF-8-byte
+caps; unbound/foreign owners receive no text reads. Exact window/process binding
+is rechecked immediately before Title and each selected UIA Name read, with
+post-read checks retained. The parent rejects malformed nested witnesses and
+complete claims without all four stable roots, source/selection/desktop proofs
+and desktop-close completion. Owned-worker failures retain their sanitized
+launch/timeout/output/reap facts privately. Owner and one immediate
+parent receive cache-only public-signer/identity readbacks. This neither dismisses
+dialogs nor changes performance settings, input, focus, trust or guard acceptance.
+The disabled source-bound workflow caps the job at five minutes, capture at one
+minute, and the sole private receipt at one day. It downloads no product assets,
+does not set up WinAppCli, and cannot enter DPAPI/install/UI execution. No next CI
+is authorized by this preparation. Inspected pinned official provisioning source
+contains no explicit performance-dialog invocation; that is not attribution of
+the actual VM's dialog purpose.
+
 ## Existing Shanghai Lighthouse and connection path
 
 The user's console screenshot shows Shanghai zone 2, instance ID displayed as

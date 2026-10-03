@@ -1,0 +1,65 @@
+name: Disabled targeted read-only Windows diagnostic
+on:
+  push:
+    branches: [cloud/windows-targeted-guard-activation-20261003]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    if: >-
+      false && github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.ref == 'refs/heads/cloud/windows-targeted-guard-activation-20261003' &&
+      github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: source
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PIP_NO_CACHE_DIR: '1'
+      FROZEN_SOURCE_SHA: ''
+      FROZEN_SOURCE_TREE: ''
+    steps:
+      - name: Reject missing immutable source
+        working-directory: ${{ github.workspace }}
+        shell: pwsh
+        run: |
+          foreach ($value in @($env:FROZEN_SOURCE_SHA, $env:FROZEN_SOURCE_TREE)) {
+            if ($value -cnotmatch '^[0-9a-f]{40}$') { throw 'Reviewed source required' }
+          }
+          if ($env:GITHUB_RUN_ATTEMPT -ne '1') { throw 'One attempt only' }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_SOURCE_SHA }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version-file: source/.python-version
+      - name: Verify source then use existing dependency locks
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          python scripts/cloud_dev.py verify-source --expected-commit "$env:FROZEN_SOURCE_SHA" --expected-tree "$env:FROZEN_SOURCE_TREE" --attempt "$env:GITHUB_RUN_ATTEMPT"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/cloud_dev.py setup --venv "$env:RUNNER_TEMP/costflow-targeted-venv"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: One targeted private read-only capture
+        timeout-minutes: 1
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP/costflow-targeted-venv/Scripts/python.exe" scripts/cloud_windows_historical_diagnostic.py --targeted-windows-diagnostic --source-commit "$env:FROZEN_SOURCE_SHA" --source-tree "$env:FROZEN_SOURCE_TREE" --output "$env:RUNNER_TEMP/costflow-targeted-evidence"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: targeted-windows-diagnostic-${{ github.run_id }}-attempt1
+          path: ${{ runner.temp }}/costflow-targeted-evidence/receipt.json
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
