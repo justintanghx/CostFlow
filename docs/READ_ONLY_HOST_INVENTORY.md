@@ -94,8 +94,10 @@ Samples are sequential, not an atomic snapshot.
 [ops.connection.template.json](../deployment/server-reference/ops.connection.template.json)
 is inert data, not a CAM installer, workflow, renderer or API request. It records
 `enabled=false`, `execution_supported=false`, $0 incremental spend, unresolved
-owner UIN/principal/CommandId and disabled host approval with owner-observed
-UID/GID 998/998. Its `disabled_policy`
+owner UIN/numeric principal and disabled host approval with owner-observed
+UID/GID 998/998. The actual CommandId `cmd-im4yg8hw` is bound from owner
+screenshots visually inspected by the parent; neither API bytes nor complete
+settings are verified by those images. Its `disabled_policy`
 denies all TAT. Nothing attaches it to the existing read-only identity. Its
 separate proposed policy is for review only; filling placeholders does not
 activate or authorize anything. No command ID is invented.
@@ -651,11 +653,12 @@ installation does not qualify deployment, backup, transfer or isolated restore.
 This successful installer must not be rerun: its retained account/path collision
 checks would block the now-existing installation. Both earlier failed packages
 and the accepted v3 artifacts remain unchanged. Disabled repository candidates
-now bind the observed 998/998 while preserving unresolved owner UIN, numeric
-principal and CommandId. The actual host's approval state is not replaced by
+now bind the observed 998/998 while preserving unresolved owner UIN and numeric
+principal. Subsequent owner screenshot evidence binds CommandId `cmd-im4yg8hw`
+below. The actual host's approval state is not replaced by
 the disabled repository template.
 
-The next bounded proposal is **save one command only**, through the owner's
+The historical bounded proposal was **save one command only**, through the owner's
 existing administrator Tencent console/API Explorer, after fresh exact approval.
 It needs no additional OrcaTerm installation. Use command name
 `costflow-host-report-v2`, SHELL, parameters false, root, cwd `/`, timeout 50,
@@ -717,9 +720,9 @@ and fresh exact approval. Reject truncated output (`Dropped != 0`), uploads,
 wrong identities and stale/failed reports; never accept hourly output as fresh
 release/deployment evidence. If resource-isolated reads cannot be verified,
 do not attach that read grant. No native invoker or grant is created here.
-The immediate creation-only approval below **does not include** this alternative.
+The historical creation-only approval below **does not include** this alternative.
 
-The next owner handoff is the Library TXT
+The completed command-saving handoff is the Library TXT
 `costflow-tat-save-command-only-20261003.txt`. It provides the decoded readable
 body and settings for the existing Lighthouse console: Shanghai → 自动化助手 →
 命令列表 → 创建命令 → 确定. It stops at saving and returning the actual ID.
@@ -729,6 +732,98 @@ for that number was located in the inspected repository/ops records. It remains
 a prior-context claim, not a filled policy identifier. Saving this command needs
 no manually entered UIN; actual console/CAM account and principal evidence must
 be bound before a later grant. No credential values are sought to establish it.
+
+### Saved command evidence and the next small owner step
+
+The owner saved `cmd-im4yg8hw`, named `costflow-host-report-v2`. The parent
+visually inspected screenshots showing SHELL, root, cwd `/` and timeout 50
+seconds. The first saved body contained a real newline after `45s` and was
+rejected. After the owner's correction, the parent confirmed the complete
+expected one-line body across its left/right views. The latest edit-dialog
+image shows execution-record upload **off**. Its full visible dialog has no
+parameter control: do not ask the owner to find one. The body has no parameter
+placeholders, but actual `EnableParameter`, `DefaultParameters`,
+`DefaultParameterConfs` and COS API
+fields still need technical readback. These are screenshot observations, not
+API-byte verification or acceptance of an execution boundary. The parent
+instructed the owner to cancel inspection without further edits or execution.
+The template retains the exact Library evidence references under
+`saved_command_owner_screenshot_evidence`; no screenshot files or credentials
+are copied into Git.
+
+The next owner-facing step is read-only and uses their current login:
+
+> 取消命令查看窗口。打开 [访问管理控制台](https://console.cloud.tencent.com/cam)，
+> 进入「用户 → 用户列表」，点 `costflow-dot-ops` 的名称。
+> 只截页面上方的用户名和用户 ID；不要点「授权」或「访问密钥」。
+
+Bind the numeric existing principal from that evidence, rather than treating
+the display name as its ID. If the screen also identifies the owning account,
+reuse it; otherwise the only additional owner lookup is right-top avatar →
+账号信息 → **账号 ID**, which is the owner UIN, not APPID. Ask only for that
+number/label, not phone, email or keys. `100049796149` remains historical and
+unverified until authoritative account evidence confirms it. Tencent's
+[CAM overview](https://www.tencentcloud.com/document/product/598/17848) identifies
+User List → User Details, and its [account information guide](https://cloud.tencent.com/document/product/378/11245)
+distinguishes account ID/UIN from APPID. The operator must also inspect the
+existing principal's direct/group/boundary effective policies before a grant;
+the owner is not asked to write or interpret a policy.
+
+### Separate smallest permission proposal: command-settings read only
+
+`next_permission_proposal.command_settings_read_only_policy` proposes exactly
+`tat:DescribeCommands` on
+`qcs::tat:ap-shanghai:uin/<OWNER_UIN>:command/cmd-im4yg8hw`.
+Tencent's [current CAM table](https://cloud.tencent.com/document/product/598/70026)
+documents that resource-level read. This is a separately approved preparation
+permission, **not** an addition hidden inside the later two-action execution
+proposal, and it does not make the operations connection complete. The inert
+template explicitly denies invocation, arbitrary execution, command changes,
+invoker creation/edit/enabling and shell sessions. Existing three Lighthouse
+reads stay intact; no account-wide TAT read or preset full/read-only policy is
+proposed.
+
+Resolve the owner UIN, numeric principal, exact policy and readback plan before
+requesting permission. Verify that the existing sealed cloud connection exposes
+this exact approved read without a new key or credential disclosure. If it does
+not, use one separately approved owner read in existing API Explorer instead of
+creating an unusable grant. Request only `cmd-im4yg8hw`; compare decoded body
+bytes internally and retain only pass/fail plus sanitized identity/settings.
+For both default-parameter fields retain only empty/nonempty status, never values.
+Do not log unexpected command bodies, output URLs or raw errors. Review effective
+policies and an approved safe authorization-check plan before the conditional
+grant; after it, check the exact command readback and scope through an existing
+authorization evaluator that does not retrieve other command content. If such
+scope checks are unavailable, record that limitation and remove the new grant
+after the bounded exact-command read; do not claim persistent isolation. Never
+broaden to `*` if the read fails. Remove only the new preparation grant after
+settings acceptance or on failed isolation. Keeping this read for future drift
+checks is a separate explicit retention decision.
+
+Once those values and the exact bounded read plan are attached, a small owner
+approval can be phrased:
+
+> 允许给现有 `costflow-dot-ops` 临时增加只查看这条已保存命令的权限，
+> 由我核对它的内容和设置，完成后撤回这项新增权限吗？
+> 这一步不能执行命令，也不会修改服务器、创建密钥或扩大现有服务器权限。
+
+The future execution proposal now names the actual command and target:
+`tat:InvokeCommand` and, only after output-isolation acceptance,
+`tat:DescribeInvocationTasks` on the exact command plus
+`qcs::lighthouse:ap-shanghai:uin/<OWNER_UIN>:instance/lhins-aj1j9uqu`.
+It remains disabled and **not ready to attach**. No documented TAT CAM condition
+was found for Username, cwd, timeout or agent-side COS overrides; inventing
+condition keys or treating the two IDs as an override barrier is unacceptable.
+The installed fixed helper bounds its own operation, but cannot enforce the
+agent's COS handling or pre-shell startup. Keep the remaining qualification
+small: exact command readback, trusted startup, enforceable override/COS and
+single-flight/rate/$0 controls, effective command-plus-instance isolation and
+isolated report output. Use an already-operated sealed mediator only if those
+properties can be verified. Until then, execution remains in owner custody;
+one owner-run fixed report requires separate action-time approval and does not
+establish persistent access. No schedule, new service or additional spend is
+part of this proposal. Backup/private transfer, isolated recovery and
+release-specific deployment retain the separate approvals below.
 
 The practical follow-up is a small set of operation-specific, no-argument
 commands around reviewed root-owned helpers. Reuse the report's fixed paths,
@@ -750,7 +845,8 @@ These helpers, any grants and the production operations are later work requiring
 exact approval. No arbitrary shell, general sudo/Docker membership or blanket
 execution grant is proposed. Optional scheduled reports do not replace this path.
 
-Creation-only approval draft, not an execution request in this preparation:
+Historical creation-only approval draft; the owner has now saved and corrected
+`cmd-im4yg8hw`. Do not repeat creation or modification from this draft:
 
 > Approve saving one new `costflow-host-report-v2` command in Shanghai with the
 > exact reviewed body/hash and settings above, using my existing administrator
@@ -758,7 +854,7 @@ Creation-only approval draft, not an execution request in this preparation:
 > only; invocation, agent changes, policy attachment, credential handoff and
 > persistent access require their own later exact approval.
 
-### Later owner-console command creation, outside this package
+### Historical owner-console command creation, outside this package
 
 After successful host acceptance, separately confirm existing owner account,
 fixed name availability, online agent/instance/VPC and owner authorization to
@@ -774,7 +870,8 @@ rehearsal. Do not add a broker, test server or unsafe production hook/COS probe.
 ### Step 3 — conditional exact grant and CAM acceptance
 
 The operator resolves actual UIN, numeric `costflow-dot-ops` principal and
-CommandId from the administrator readback, computes the exact policy hash and
+CommandId `cmd-im4yg8hw` from the owner screenshot evidence and later API
+readback, computes the exact policy hash and
 attaches the pre-grant host/startup/override acceptance and bounded CAM check
 plan. Those values must replace placeholders **before**
 asking for this approval. The existing three Lighthouse actions are preserved;
@@ -784,10 +881,10 @@ the proposed new allow actions are only:
 - `tat:DescribeInvocationTasks`
 
 Both are scoped to the exact resolved command
-`qcs::tat:ap-shanghai:uin/<READ_BACK_UIN>:command/<READ_BACK_COMMAND_ID>` and
+`qcs::tat:ap-shanghai:uin/<READ_BACK_UIN>:command/cmd-im4yg8hw` and
 `qcs::lighthouse:ap-shanghai:uin/<READ_BACK_UIN>:instance/lhins-aj1j9uqu`.
 Apply the template's explicit denies for command creation/modification/RunCommand,
-delete/clone, invoker creation/modification/enabling and shell sessions. The
+deletion, invoker creation/modification/enabling and shell sessions. The
 Step 3 approval conditionally authorizes applying this fully resolved new policy,
 one fixed report/readback and the attached non-mutating CAM/readback checks in
 the same owner-confirmed window. Verify all effective policies and exact

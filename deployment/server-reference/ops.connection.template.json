@@ -11,7 +11,7 @@
     "region": "ap-shanghai",
     "instance_id": "lhins-aj1j9uqu",
     "owner_uin": null,
-    "command_id": null,
+    "command_id": "cmd-im4yg8hw",
     "principal_id": null,
     "principal_name": "costflow-dot-ops"
   },
@@ -52,7 +52,7 @@
           "tat:DescribeInvocationTasks"
         ],
         "resource": [
-          "qcs::tat:ap-shanghai:uin/<OWNER_UIN>:command/<OWNER_CREATED_COMMAND_ID>",
+          "qcs::tat:ap-shanghai:uin/<OWNER_UIN>:command/cmd-im4yg8hw",
           "qcs::lighthouse:ap-shanghai:uin/<OWNER_UIN>:instance/lhins-aj1j9uqu"
         ]
       },
@@ -64,7 +64,6 @@
           "tat:RunCommand",
           "tat:DeleteCommand",
           "tat:DeleteCommands",
-          "tat:CloneCommands",
           "tat:CreateInvoker",
           "tat:ModifyInvoker",
           "tat:EnableInvoker",
@@ -139,7 +138,7 @@
       "receipt_reference": "owner_supplied_bootstrap_receipt"
     },
     "fixed_install_and_create": {
-      "approval": "host_only_v3_approval_completed; command_creation_not_requested",
+      "approval": "host_only_v3_completed; owner_saved_and_corrected_command_observed_in_screenshots; no_API_byte_verification",
       "operator_channel": "existing owner manual OrcaTerm for host; separately verified existing Tencent administrator console/API Explorer for CreateCommand; both require exact action-time approval",
       "script_sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
       "command_content_sha256": "5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320",
@@ -172,7 +171,7 @@
   "operator_readback": {
     "owner_uin": null,
     "principal_id": null,
-    "command_id": null,
+    "command_id": "cmd-im4yg8hw",
     "report_uid": 998,
     "report_gid": 998,
     "python_sha256": "45692c3da2492563eabf0a8f5dc18d20dc9c34ffe3a18202563e00bae684be91",
@@ -594,7 +593,7 @@
   "next_fixed_command_creation_proposal": {
     "enabled": false,
     "execution_supported": false,
-    "owner_approval": "not_requested",
+    "owner_approval": "historical_creation_proposal; owner_saved_and_corrected_command_observed_in_screenshots; no_execution_or_grant",
     "host_receipt_reference": "owner_supplied_v3_install_receipt_summary",
     "instance_id": "lhins-aj1j9uqu",
     "region": "ap-shanghai",
@@ -632,7 +631,7 @@
       "existing_TAT_agent_online_and_target_VPC; no_agent_install_or_update",
       "actual_new_CommandId_and_decoded_content_hash_and_settings"
     ],
-    "new_command_id": null,
+    "new_command_id": "cmd-im4yg8hw",
     "existing_credentials_or_permissions_changed": false,
     "subsequent_invoke_or_grant_requires_separate_exact_approval": true,
     "create_input_sha256": "854f7ec6c8108ebe769c61b4d4a57f534062a945da474bb9b2180ba129b551b3",
@@ -647,7 +646,7 @@
     "preferred_existing_boundary": "already-operated trusted cloud tool/mediator keeping the raw TAT credential inaccessible to the caller; availability not verified",
     "new_daemon_broker_service_runner_or_spend_proposed": false,
     "invoke_input_after_owner_CommandId_readback": {
-      "CommandId": null,
+      "CommandId": "cmd-im4yg8hw",
       "InstanceIds": [
         "lhins-aj1j9uqu"
       ]
@@ -672,8 +671,8 @@
     ],
     "direct_CAM_status": "not_ready: inspected official CAM resource table does not establish request-field/COS/rate or pre-exec startup restrictions",
     "DescribeInvocationTasks_direct_grant_status": "disabled_until_exact_task_resource_authorization_is_verified; request filters alone are insufficient",
-    "owner_account_UIN_principal_CommandId_and_exact_policy_hash": "unresolved; do not invent",
-    "next_approval_scope": "saved_command_creation_only; no production invocation, policy attachment, credential handoff or persistent access",
+    "owner_account_UIN_principal_CommandId_and_exact_policy_hash": "CommandId_screenshot_observed_cmd-im4yg8hw; UIN_numeric_principal_and_policy_hash_unresolved",
+    "next_approval_scope": "read_only_identity_inspection_then_separate_exact_DescribeCommands_preparation_grant_if_needed; no_execution_grant_or_invocation",
     "after_creation": "resolve controls and exact policy first; if no verified existing enforcing boundary is available, report blocker rather than hand raw execution credentials to a general shell",
     "verified_official_sources": [
       "https://cloud.tencent.com/document/product/1340/56294",
@@ -696,7 +695,7 @@
     "owner_only_CreateInvoker_input_shape": {
       "Name": "costflow-host-report-hourly",
       "Type": "SCHEDULE",
-      "CommandId": null,
+      "CommandId": "cmd-im4yg8hw",
       "InstanceIds": [
         "lhins-aj1j9uqu"
       ],
@@ -723,7 +722,7 @@
             "tat:DescribeInvocationTasks"
           ],
           "resource": [
-            "qcs::tat:ap-shanghai:uin/<OWNER_UIN>:command/<OWNER_CREATED_COMMAND_ID>",
+            "qcs::tat:ap-shanghai:uin/<OWNER_UIN>:command/cmd-im4yg8hw",
             "qcs::lighthouse:ap-shanghai:uin/<OWNER_UIN>:instance/lhins-aj1j9uqu"
           ]
         },
@@ -736,7 +735,6 @@
             "tat:ModifyCommand",
             "tat:DeleteCommand",
             "tat:DeleteCommands",
-            "tat:CloneCommands",
             "tat:CreateInvoker",
             "tat:ModifyInvoker",
             "tat:EnableInvoker",
@@ -773,6 +771,108 @@
       "effective policies deny Invoke/Run/command or invoker edits and shell sessions; retain existing three Lighthouse reads"
     ],
     "conditional_activation_approval_scope": "separate later approval: create exact resolved hourly invoker (production schedule enabled), first scheduled report, conditional exact task-read grant and safe read-only permission checks; owner disables/removes only new schedule/grant if acceptance fails; no helper or command editing"
+  },
+  "saved_command_owner_screenshot_evidence": {
+    "provenance": "parent_visually_inspected_owner_screenshots; not_independently_inspected_by_this_worker; not_API_verified",
+    "first_owner_screenshots_received_utc": "2026-10-03T08:40:46Z",
+    "command_id": "cmd-im4yg8hw",
+    "command_name": "costflow-host-report-v2",
+    "command_type": "SHELL",
+    "username": "root",
+    "working_directory": "/",
+    "timeout_seconds": 50,
+    "initial_body": "rejected_real_newline_between_timeout_45s_and_python_target; owner_corrected_it",
+    "corrected_body": "parent_visually_confirmed_expected_single_line_across_left_and_right_views",
+    "expected_body_reference": "command_candidate.Content",
+    "api_decoded_content_hash_verified": false,
+    "execution_record_upload_toggle": "visually_OFF",
+    "parameter_control": "absent_in_full_visible_edit_dialog; do_not_ask_owner_to_find_it",
+    "actual_EnableParameter": null,
+    "actual_DefaultParameters": null,
+    "actual_DefaultParameterConfs": null,
+    "actual_OutputCOSBucketUrl": null,
+    "actual_OutputCOSKeyPrefix": null,
+    "body_has_parameter_placeholders": false,
+    "initial_screenshot_library_ids": [
+      "libfile_8d8749600f1481919fa99b56746a6686",
+      "libfile_9b34dd2a7c1081919db6394944b06c75"
+    ],
+    "corrected_body_screenshot_library_ids": [
+      "libfile_bb0fdeb94e6881919f6a650a978b7ebc",
+      "libfile_678b71a449948191b76f352216ae958e"
+    ],
+    "lower_settings_screenshot_library_id": "libfile_5ffc1fd726e0819188baeb8cdd4ea9e1",
+    "owner_inspection_exit": "parent_instructed_Cancel; no_further_edits_or_execution",
+    "invocation_or_grants_performed_by_this_worker": false
+  },
+  "next_permission_proposal": {
+    "enabled": false,
+    "execution_supported": false,
+    "owner_approval": "not_requested",
+    "principal_name": "costflow-dot-ops",
+    "principal_numeric_id": null,
+    "owner_uin": null,
+    "command_id": "cmd-im4yg8hw",
+    "instance_id": "lhins-aj1j9uqu",
+    "immediate_owner_step_zh": "取消命令查看窗口。打开访问管理控制台，进入 用户 → 用户列表，点 costflow-dot-ops 的名称；只截页面上方的用户名和用户 ID。不要点授权或访问密钥。",
+    "owner_uin_followup_zh": "如果该页没有主账号 ID，再点右上角头像 → 账号信息，只提供账号 ID（不是 APPID）；无需提供手机、邮箱或密钥。",
+    "identity_acceptance": "bind_authoritative_owner_account_ID_UIN_and_numeric_existing_principal_to_console_evidence; preserve_existing_three_Lighthouse_reads; inspect_total_effective_direct_group_boundary_policies_before_any_new_grant",
+    "smallest_new_permission": "tat:DescribeCommands_only_for_cmd-im4yg8hw; separately_approved_preparation_read_not_execution_access",
+    "command_settings_read_only_policy": {
+      "version": "2.0",
+      "statement": [
+        {
+          "effect": "allow",
+          "action": ["tat:DescribeCommands"],
+          "resource": ["qcs::tat:ap-shanghai:uin/<OWNER_UIN>:command/cmd-im4yg8hw"]
+        },
+        {
+          "effect": "deny",
+          "action": [
+            "tat:InvokeCommand", "tat:RunCommand", "tat:CreateCommand",
+            "tat:ModifyCommand", "tat:DeleteCommand", "tat:DeleteCommands",
+            "tat:CreateInvoker", "tat:ModifyInvoker", "tat:EnableInvoker",
+            "tat:StartSession", "tat:StartSessionWithMFA"
+          ],
+          "resource": ["*"]
+        }
+      ]
+    },
+    "read_only_grant_prerequisites": [
+      "owner_UIN_numeric_principal_and_exact_policy_hash_resolved_before_approval",
+      "existing_sealed_cloud_connection_supports_the_exact_approved_TAT_read_without_new_key_or_exposing_credentials; otherwise_owner_existing_API_Explorer_read_is_the_alternative",
+      "owner_approves_conditional_read_only_grant_bounded_command_setting_readback_and_safe_isolation_check_plan; no_mutation_or_execution_probe",
+      "pre_grant_effective_policy_review_and_safe_existing_authorization_evaluator_plan; do_not_test_other_commands_by_retrieving_their_content_or_broaden_to_star_or_TAT_preset_policy"
+    ],
+    "readback_fields_only": [
+      "CommandId", "CommandName", "CommandType", "Content",
+      "EnableParameter", "DefaultParameters", "DefaultParameterConfs", "Username", "WorkingDirectory",
+      "Timeout", "OutputCOSBucketUrl", "OutputCOSKeyPrefix"
+    ],
+    "readback_handling": "request_only_actual_command; retain_only_exact_body_comparison_and_sanitized_setting_status; default_parameter_fields_empty_or_nonempty_status_only_never_values; discard_unexpected_command_body_errors_or_output_URLs; no_unrelated_command_listing",
+    "read_only_grant_post_acceptance": "after_conditional_grant_verify_exact_command_readback_and_scope_via_approved_non_content_authorization_channel; if_broader_scope_not_provable_record_unverified_remove_new_grant_after_bounded_read_and_never_claim_persistent_isolation",
+    "read_only_preparation_retention": "remove_only_new_preparation_grant_after_settings_acceptance_or_on_scope_failure; later_ongoing_DescribeCommands_requires_explicit_owner_approval",
+    "later_execution_policy_reference": "proposed_policy_for_owner_review_only; exact_CommandId_bound_but_OWNER_UIN_unresolved; not_ready_to_attach",
+    "later_execution_allow_actions": ["tat:InvokeCommand", "tat:DescribeInvocationTasks"],
+    "unverified_controls": [
+      "EnableParameter_and_exact_API_command_bytes",
+      "trusted_agent_and_pre_shell_startup",
+      "enforceable_Username_WorkingDirectory_Timeout_and_agent_side_COS_override_controls",
+      "single_flight_invocation_rate_and_zero_added_spend",
+      "both_command_and_instance_effective_authorization_and_unrelated_task_output_isolation"
+    ],
+    "direct_InvokeCommand_condition_status": "no_documented_TAT_CAM_request_field_condition_found; do_not_invent_Username_cwd_timeout_COS_keys_or_claim_ID_scope_prevents_overrides",
+    "execution_activation": "separate_later_exact_approval_only_after_controls_acceptance; existing_trusted_sealed_mediator_or_owner_custody; no_raw_persistent_InvokeCommand_grant_on_ID_scope_alone",
+    "owner_run_report_fallback": "separate_exact_owner_approval_for_one_fixed_report_if_automated_controls_unavailable; not_persistent_connection_completion",
+    "backup_restore_deployment_authority": "excluded; separately_scoped_operations_in_existing_runbook",
+    "verified_official_sources": [
+      "https://cloud.tencent.com/document/product/598/70026",
+      "https://cloud.tencent.com/document/product/1340/56294",
+      "https://cloud.tencent.com/document/api/1340/52678",
+      "https://www.tencentcloud.com/document/product/598/17848",
+      "https://www.tencentcloud.com/document/product/598/10602",
+      "https://cloud.tencent.com/document/product/378/11245"
+    ]
   },
   "owner_identifier_evidence": {
     "prior_context_owner_uin": "100049796149",
