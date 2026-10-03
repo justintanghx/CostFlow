@@ -706,7 +706,15 @@ Python checker 只将两处精确 ref 换为 v2，不放宽任何其他门条件
 | [绑定审批 JSON](signing-native-approval/approval.proposed.json) | `6d6ca34eb09c7dbaa9cf28104fe439383bdcbd4afe015b547c2bd5b50d4cb95d` |
 | [同一账单观察](signing-native-approval/billing-evidence.json) | `053ec15d234d205c313c5f941ac1142bca540ddecae8b0a1d1304ce1b200276e` |
 
-供父任务决定的唯一执行范围：将最终完整替代候选 SHA 一次普通 push 到上述
+唯一替代候选：
+[`bab9aaa98798739f12e3ec4f689032d766a9421f`](https://github.com/justintanghx/CostFlow/commit/bab9aaa98798739f12e3ec4f689032d766a9421f)，
+tree `b81690467ec666eb6c08f299d069816a8cbddf75`，普通分支
+`prep/signing-native-activation-v2`。该触发提交只有父提交
+`8f6b23309c9bf183c0612ebf8f45ccf967934593`，HEAD 无 skip 指令；实际 workflow/
+approval 与表内字节一致。其祖先仍包含历史 skip 提交，不能宣称整个实际
+push 列表已验证无 skip，也不保证此次拓扑缓解一定触发；历史原因未知。
+
+供父任务决定的唯一执行范围：将上述完整替代候选 SHA 一次普通 push 到上述
 全新 ref，触发同一标准 `windows-2025` 作业、15 分钟/$0 上限；仍要求
 created=true、deleted/forced=false、before 全零、owner actor/triggering actor、
 attempt 1、workflow SHA=事件 SHA=after、精确源码/tree/四文件/审批哈希。
@@ -720,6 +728,11 @@ attempt 1、workflow SHA=事件 SHA=after、精确源码/tree/四文件/审批�
 JUnit `/tmp/costflow-signing-native-v2-final.xml`。Ruff、actionlint、PowerShell
 AST/C# 编译与 finally doubles 通过；这些不是原生密码学或清理资格证明。
 普通源码分支仍 literal-false/disabled，替代执行字节只放在不匹配的准备 ref。
+所有十项 push 工作流均不匹配三个 signing 准备 refs；新 v2 activation ref
+只匹配 native rehearsal，其他九项均不匹配。旧批准 ref 仍为 `7aeaa122`，
+新 v2 activation ref 尚不存在。pure checker 接受一致的 v2 合成上下文，
+拒绝旧 activation/准备 refs，且全部 execution/signing/promotion/native 资格
+标志保持 false。未触发 CI、原生密码学或任何额外 key/certificate 操作。
 
 Native probe preparation started from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
 tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
