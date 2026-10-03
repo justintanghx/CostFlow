@@ -1,7 +1,7 @@
-name: Disabled Windows diagnostic shape census
+name: Disabled Windows census native details
 on:
   push:
-    branches: [cloud/windows-diagnostic-census-activation-20261003]
+    branches: [cloud/windows-census-native-details-activation-20261003]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
-      github.ref == 'refs/heads/cloud/windows-diagnostic-census-activation-20261003' &&
+      github.ref == 'refs/heads/cloud/windows-census-native-details-activation-20261003' &&
       github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 5

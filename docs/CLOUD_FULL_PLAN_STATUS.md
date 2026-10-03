@@ -1189,8 +1189,16 @@ field anomalies continue; enumeration, rows attempted, fields measured, readback
 stability, caps and anomalies are separate facts. The collector is terminal and
 reaped before the controller owns sequential, identity-revalidated root-only UIA
 probes. Numeric target associations are temporary private files, removed before
-artifact upload. The sole private receipt expires after one day. No raw names,
-classes, paths, commandlines, PIDs, HWNDs or reversible text hashes are retained.
+artifact upload. The sole private receipt expires after one day. The reviewed
+v2 preparation retains targeted empty-name/churn process PID, parent PID,
+Toolhelp executable basename, creation FILETIME and independent Win32/native
+image-query outcomes in this private receipt. Full paths, commandlines,
+environment, credentials, captions and raw HWNDs are excluded. Executable
+basenames are bounded; unavailable or excluded values remain unknown.
+Toolhelp labels are explicitly unbound to the later process handle; measured
+creation timestamps and their comparisons do not qualify an identity. Native
+query and cleanup failures retain separate sanitized outcomes and independent
+fields continue.
 
 The [pinned psutil Windows backend](https://github.com/giampaolo/psutil/blob/release-7.2.2/psutil/_pswindows.py) can return an empty process-name string when
 its native executable lookup returns empty. [GetClassNameW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclassnamew) returns Unicode text;
@@ -1207,6 +1215,19 @@ Local synthetic tests and independent review precede freezing the candidate.
 This preparation grants no push or Actions activation: the parent must confirm
 one exact candidate and current included minute/storage headroom before a single
 bounded run. No qualified restore rehearsal or 086 run is repeated.
+
+The completed v1 census (run 37106509100, attempt 1, 137 seconds) established
+complete bounded collection, but unknown UIA property types and one unidentified
+ordinary empty process name still blocked fields/stability acceptance. The v2
+candidate records actual VARIANT tags, read/check/clear HRESULTs and canonical
+[`CheckNotSupported`](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomation-checknotsupported)
+results before clearing each owning VARIANT. The borrowed by-value ABI copy owns
+no references. Unsupported, invalid or failed modal/offscreen reads stay unknown.
+At most two additional process enumerations retain transition identities and
+reconciliation counts; the initial instability is never replaced by a later
+stable result. This is a prepared diagnostic follow-up, not real v2 execution or
+Windows product/install/signing acceptance. Its fresh activation branch is
+`cloud/windows-census-native-details-activation-20261003`.
 
 ## Existing Shanghai Lighthouse and connection path
 

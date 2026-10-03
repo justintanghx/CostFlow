@@ -1,6 +1,7 @@
 """Synthetic census continuation, boundaries, privacy and lifecycle contracts."""
 
 import copy
+import ctypes
 import json
 from types import SimpleNamespace
 
@@ -10,6 +11,17 @@ import pytest
 from scripts import cloud_windows_diagnostic_census as c
 
 SOURCE = {"commit": "a" * 40, "tree": "b" * 40}
+
+
+def native_identity(pid):
+    return {**c.empty_native_identity(pid), "pid": pid, "ppid": 4, "basename": "Secure System",
+            "snapshot": c.native_result(True, 18), "snapshot_close": c.native_result(True, None),
+            "open": c.native_result(True, None), "close": c.native_result(True, None),
+            "creation_before": 123, "creation_after": 123,
+            "times_before": c.native_result(True, None), "times_after": c.native_result(True, None),
+            "queries": {key: {**c.image_query_result(), "success": True, "copied_count": 42,
+                             "path_kind": "drive-absolute", "basename": "python.exe"}
+                        for key in c.IMAGE_QUERIES}}
 
 
 class Backend:
@@ -796,3 +808,260 @@ def test_controller_contains_no_native_observation_and_uses_owned_child_gate(mon
     c.enrich_uia(report, plan, SOURCE, 24, now=lambda: 0)
     assert calls == [(101, (42, 43), 1), (102, (42, 43), 1)]
     assert report["strict_acceptance_qualified"] is False
+
+
+class IdentityBackend(Backend):
+    def process_snapshot(self, budget):
+        assert budget()
+        self.events.append(("snapshot",))
+
+    def process_identity(self, pid):
+        self.events.append(("identity", pid))
+        return native_identity(pid)
+
+
+@pytest.mark.parametrize("sets", [([42], [43], [43]), ([42], [43], [44], [45])])
+def test_churn_identities_and_bounded_reconciliation_never_erase_initial_failure(sets):
+    ps, _ = processes()
+    reads = iter(sets)
+    ps.pids = lambda: next(reads)
+    backend = IdentityBackend()
+    report = census(ps, backend).run()
+    c.validate_safe(report)
+    c.validate_census(report)
+    assert report["coverage"]["process_set_stable"] is False
+    assert report["coverage"]["process_added"] == report["coverage"]["process_removed"] == 1
+    assert report["coverage"]["process_after"]["valid_count"] == 1
+    assert report["private_processes"][0]["reason"] == "added"
+    assert report["private_processes"][0]["first"]["pid"] == 43
+    assert report["private_processes"][1]["reason"] == "removed"
+    assert report["private_processes"][1]["first"]["pid"] == 42
+    assert report["private_processes"][1]["first"]["ppid"] == 4
+    assert len(report["reconciliation"]) == len(sets) - 1 <= c.RECONCILE_RETRIES + 1
+    assert report["reconciliation"][-1]["set_stable"] is (len(sets) == 3)
+    assert report["strict_acceptance_qualified"] is False
+    if len(sets) == 4:
+        assert report["anomaly_counts"]["process.reconciliation.incomplete"] == 1
+
+
+def test_empty_name_identity_stays_unknown_with_actual_os_metadata():
+    ps, _ = processes(modify=lambda pid, phase, field: "" if pid == 42 and field == "name" else NotImplemented)
+    backend = IdentityBackend()
+    report = census(ps, backend).run()
+    assert report["anomaly_counts"]["process.name.shape"] == 2
+    item = report["private_processes"][0]
+    assert item["reason"] == "empty-name" and item["attempt"] == 0
+    assert item["first"]["pid"] == item["readback"]["pid"] == 42
+    assert item["first"]["basename"] == "Secure System"
+    assert report["processes"][2]["warning_role"] == "none"
+    c.validate_safe(report)
+    c.validate_census(report)
+
+
+@pytest.mark.parametrize("bad", ["C:\\secret\\python.exe", "token", "python.exe\0token", "..\\python.exe", "credentials@example.com", "x" * 400 + ".exe"])
+def test_private_basename_permission_is_exact_and_never_an_arbitrary_text_escape(bad):
+    report = census(backend=IdentityBackend()).run()
+    item = {"reason": "added", "attempt": 1, "first": native_identity(43), "readback": native_identity(43), "creation_matches": True}
+    report["private_processes"] = [item]
+    item["first"]["basename"] = bad
+    with pytest.raises(ValueError):
+        c.validate_safe(report)
+    with pytest.raises(ValueError):
+        c.validate_census(report)
+    with pytest.raises(ValueError):
+        c.validate_safe({"name": "python.exe"})
+
+
+def test_private_identity_cap_explicitly_preserves_partial_counts(monkeypatch):
+    monkeypatch.setattr(c, "IDENTITY_LIMIT", 1)
+    ps, _ = processes()
+    sets = iter([[42], [43], [43]])
+    ps.pids = lambda: next(sets)
+    report = census(ps, IdentityBackend()).run()
+    assert len(report["private_processes"]) == 1
+    assert "process.identity.limit" in report["caps_hit"]
+    assert report["coverage"]["all_rows_attempted"] is False
+    assert report["coverage"]["process_added"] == report["coverage"]["process_removed"] == 1
+
+
+@pytest.mark.parametrize("failure", [None, "OpenProcess", "QueryFullProcessImageNameW", "K32GetProcessImageFileNameW", "GetProcessTimes", "CloseHandle",
+    "raise-OpenProcess", "raise-QueryFullProcessImageNameW", "raise-K32GetProcessImageFileNameW", "raise-GetProcessTimes", "raise-CloseHandle", "query-and-close-exceptions"])
+def test_native_process_image_queries_contract_and_handle_ownership(monkeypatch, failure):
+    backend = object.__new__(c.NativeBackend)
+    backend.kernel = object()
+    backend.snapshot_rows = {42: (4, "Secure System")}
+    backend.snapshot_result = c.native_result(True, 18)
+    backend.snapshot_close = c.native_result(True, None)
+    calls, last_error = [], [0]
+    monkeypatch.setattr(c.ctypes, "get_last_error", lambda: last_error[0], raising=False)
+
+    def invoke(_dll, name, result, args, *values):
+        calls.append(name)
+        if failure == "raise-" + name or failure == "query-and-close-exceptions" and name in {"K32GetProcessImageFileNameW", "CloseHandle"}:
+            raise OSError(5, "synthetic-sensitive-error-must-not-persist")
+        last_error[0] = 5 if name == failure else 0
+        if name == "OpenProcess":
+            assert args == [ctypes.c_uint32, ctypes.c_int32, ctypes.c_uint32]
+            assert values == (0x1000, False, 42)
+            return 0 if failure == name else 99
+        if name == "CloseHandle":
+            assert values == (99,) and result is ctypes.c_int32
+            return int(failure != name)
+        if name == "GetProcessTimes":
+            assert ctypes.sizeof(values[1]._obj) == 8
+            values[1]._obj.low, values[1]._obj.high = 123, 1
+            return int(failure != name)
+        if name == "QueryFullProcessImageNameW":
+            assert result is ctypes.c_int32 and values[1] in (0, 1)
+            assert values[3]._obj.value == c.IMAGE_CAPACITY
+            text = "C:\\Windows\\python.exe" if values[1] == 0 else "\\Device\\HarddiskVolume1\\Windows\\python.exe"
+            values[2].value = text
+            values[3]._obj.value = len(text)
+            return int(failure != name)
+        assert name == "K32GetProcessImageFileNameW" and result is ctypes.c_uint32
+        assert values[2] == c.IMAGE_CAPACITY
+        values[1].value = "\\Device\\HarddiskVolume1\\Windows\\python.exe"
+        return 0 if failure == name else len(values[1].value)
+
+    backend.invoke = invoke
+    facts = backend.process_identity(42)
+    c.validate_private_processes([{"reason": "empty-name", "attempt": 0, "first": facts, "readback": facts,
+                                  "creation_matches": None if failure in {"OpenProcess", "GetProcessTimes", "raise-OpenProcess", "raise-GetProcessTimes"} else True}], [])
+    assert facts["pid"] == 42 and facts["ppid"] == 4
+    if failure in {"OpenProcess", "raise-OpenProcess"}:
+        assert calls == ["OpenProcess"] and facts["open"]["win_error"] == 5
+        assert all(item["success"] is None for item in facts["queries"].values())
+    else:
+        assert calls[0] == "OpenProcess" and calls[-1] == "CloseHandle"
+        assert calls.count("CloseHandle") == 1 and calls.count("GetProcessTimes") == 2
+        assert calls.count("QueryFullProcessImageNameW") == 2
+        assert calls.count("K32GetProcessImageFileNameW") == 1
+        for key, item in facts["queries"].items():
+            method = "K32GetProcessImageFileNameW" if key == "device-image" else "QueryFullProcessImageNameW"
+            expected_failure = failure in {method, "raise-" + method} or failure == "query-and-close-exceptions" and key == "device-image"
+            exception = failure == "raise-" + method or failure == "query-and-close-exceptions" and key == "device-image"
+            assert item["success"] is (None if exception else not expected_failure)
+            assert item["win_error"] == (5 if expected_failure else None)
+            if not expected_failure:
+                assert item["basename"] == "python.exe"
+        if failure not in {"GetProcessTimes", "raise-GetProcessTimes"}:
+            assert facts["creation_before"] == facts["creation_after"] == (1 << 32) + 123
+        if failure == "query-and-close-exceptions":
+            assert facts["queries"]["device-image"]["error_kind"] == facts["close"]["error_kind"] == "OSError"
+            assert facts["queries"]["win32-image"]["success"] is True
+    assert "synthetic-sensitive" not in json.dumps(facts)
+
+
+@pytest.mark.parametrize("failure", [None, "snapshot", "next", "close", "raise-snapshot", "raise-next", "raise-close", "next-and-close-exceptions"])
+def test_toolhelp_layout_complete_flag_last_error_and_owned_close(monkeypatch, failure):
+    backend = object.__new__(c.NativeBackend)
+    backend.kernel = object()
+    calls, last_error = [], [0]
+    monkeypatch.setattr(c.ctypes, "get_last_error", lambda: last_error[0], raising=False)
+
+    def invoke(_dll, name, result, args, *values):
+        calls.append(name)
+        operation = {"CreateToolhelp32Snapshot": "snapshot", "Process32NextW": "next", "CloseHandle": "close"}.get(name)
+        if failure == "raise-" + str(operation) or failure == "next-and-close-exceptions" and operation in {"next", "close"}:
+            raise OSError(5, "synthetic-sensitive-error-must-not-persist")
+        if name == "CreateToolhelp32Snapshot":
+            assert values == (2, 0) and result is ctypes.c_void_p
+            last_error[0] = 5
+            return ctypes.c_void_p(-1).value if failure == "snapshot" else 99
+        if name == "CloseHandle":
+            assert values == (99,)
+            last_error[0] = 6
+            return int(failure != "close")
+        entry = values[1]._obj
+        assert entry.size == ctypes.sizeof(entry) == (568 if ctypes.sizeof(ctypes.c_void_p) == 8 else 556)
+        assert type(entry).name.offset == (44 if ctypes.sizeof(ctypes.c_void_p) == 8 else 36)
+        if name == "Process32NextW":
+            last_error[0] = 5 if failure == "next" else 18
+            return 0
+        entry.pid, entry.ppid = 42, 4
+        text = "Secure System".encode("utf-16-le")
+        ctypes.memmove(ctypes.addressof(entry) + type(entry).name.offset, text, len(text))
+        return 1
+
+    backend.invoke = invoke
+    backend.process_snapshot(lambda: True)
+    assert backend.snapshot_result["success"] is (None if failure in {"raise-snapshot", "raise-next", "next-and-close-exceptions"} else failure not in {"snapshot", "next"})
+    assert calls.count("CloseHandle") == (0 if failure in {"snapshot", "raise-snapshot"} else 1)
+    if failure not in {"snapshot", "raise-snapshot"}:
+        assert backend.snapshot_rows == {42: (4, "Secure System")}
+        assert backend.snapshot_close["success"] is (None if failure in {"raise-close", "next-and-close-exceptions"} else failure != "close")
+    if failure == "next-and-close-exceptions":
+        assert backend.snapshot_result["error_kind"] == backend.snapshot_close["error_kind"] == "OSError"
+
+
+@pytest.mark.parametrize("field", ["is_modal", "offscreen", "window_pattern"])
+def test_unsupported_variants_stay_explicit_unknown_in_census(field):
+    facts = {"variant_tag": 13, "read_hresult": 0, "check_hresult": 0, "check_bool": 1,
+             "not_supported": True, "type_matches": False, "bool_valid": None,
+             "typed_value": None, "clear_hresult": 0, "semantic": "unsupported"}
+    value = {key: 42 if key == "pid" else 101 if key == "native_hwnd" else 50033 if kind is int else False
+             for key, (_, kind) in c.passive.PROPERTIES.items()}
+    value[field] = None
+    value["property_errors"] = {field: {"predicate": f"passive.uia.{field}.unsupported"}}
+    value["variant_facts"] = {field: facts}
+    projected = c.project_uia(value, 101, 42)
+    c.validate_safe(projected)
+    c.validate_uia(projected)
+    assert projected["properties"][field] == {"state": "error", "anomaly_codes": [f"passive.uia.{field}.unsupported"]}
+    assert projected["variant_facts"][field]["typed_value"] is None
+    assert projected["variant_facts"][field]["not_supported"] is True
+
+
+@pytest.mark.parametrize("fault", ["snapshot", "identity"])
+def test_unexpected_backend_exception_retains_error_and_continues_other_rows(fault):
+    backend = IdentityBackend()
+    if fault == "snapshot":
+        backend.process_snapshot = lambda _: (_ for _ in ()).throw(RuntimeError("sensitive"))
+    else:
+        backend.process_identity = lambda _: (_ for _ in ()).throw(RuntimeError("sensitive"))
+    ps, events = processes(modify=lambda pid, phase, field: "" if pid == 42 and field == "name" else NotImplemented)
+    report = census(ps, backend).run()
+    c.validate_safe(report)
+    c.validate_census(report)
+    assert len(report["processes"]) == 3 and len(report["windows"]) == 2
+    assert (42, 2, "alive") in events
+    assert "process.identity.unavailable" in report["anomaly_counts"]
+    assert "sensitive" not in json.dumps(report)
+    if fault == "snapshot":
+        assert report["snapshot_reads"][0]["state"] == "error"
+    else:
+        assert report["private_processes"][0]["first"]["identity_error"]["error_kind"] == "RuntimeError"
+
+
+@pytest.mark.parametrize("case", ["changed", "zero", "capacity"])
+def test_measured_creation_facts_and_unbound_snapshot_labels_are_not_identity_acceptance(case):
+    backend = IdentityBackend()
+    calls = []
+
+    def identity(pid):
+        item = native_identity(pid)
+        if case == "zero":
+            item["creation_before"] = item["creation_after"] = 0
+        if case == "changed" and pid in calls:
+            item["creation_before"] = item["creation_after"] = 456
+        if case == "capacity":
+            item["queries"]["win32-image"]["copied_count"] = c.IMAGE_CAPACITY
+        calls.append(pid)
+        return item
+
+    backend.process_identity = identity
+    ps, _ = processes(modify=lambda pid, phase, field: "" if pid == 42 and field == "name" else NotImplemented)
+    report = census(ps, backend).run()
+    item = report["private_processes"][0]
+    assert item["first"]["snapshot_handle_bound"] is False
+    assert item["creation_matches"] is (case != "changed")
+    if case == "changed":
+        assert report["coverage"]["readbacks_stable"] is False
+        assert "process.identity.changed" in report["anomaly_counts"]
+    if case == "zero":
+        assert item["first"]["creation_before"] == 0
+    if case == "capacity":
+        assert report["coverage"]["all_requested_fields_measured"] is False
+    assert report["strict_acceptance_qualified"] is False
+    c.validate_safe(report)
+    c.validate_census(report)

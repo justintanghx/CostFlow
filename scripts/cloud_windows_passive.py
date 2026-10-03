@@ -20,6 +20,8 @@ PROPERTIES = {"control_type_id": (30003, int), "native_hwnd": (30020, int),
 
 # Fixed source predicates; neither exception messages nor native strings are serialized.
 PREDICATES = {
+    'passive.root_uia.variant_abi',
+    'passive.uia.check_method',
     'passive.geometry.DwmGetWindowAttribute',
     'passive.geometry.EnumDisplayMonitors',
     'passive.geometry.GetAwarenessFromDpiAwarenessContext',
@@ -289,17 +291,33 @@ def failure(exc):
     return result
 
 
+PREDICATES.update(f"passive.uia.{key}.{suffix}" for key in PROPERTIES for suffix in ("check", "unsupported"))
+
+
 @diagnostic_stage("passive.root_uia.unclassified")
-def root_uia(hwnd):
+def root_uia(hwnd, *, diagnostic_details=False):
     """Only the fixed numeric/boolean root properties, with defaults disabled."""
     class Record(ctypes.Structure):
         _fields_ = [("record", ctypes.c_void_p), ("info", ctypes.c_void_p)]
 
     class Data(ctypes.Union):
-        _fields_ = [("number", ctypes.c_int32), ("boolean", ctypes.c_int16), ("record", Record)]
+        _fields_ = [("number", ctypes.c_int32), ("boolean", ctypes.c_int16), ("record", Record), ("wide", ctypes.c_int64), ("real", ctypes.c_double)]
 
     class Variant(ctypes.Structure):
         _fields_ = [("vt", ctypes.c_uint16), ("reserved", ctypes.c_uint16 * 3), ("data", Data)]
+
+    class BorrowedVariant(ctypes.Structure):
+        # ctypes does not support unions by value. This flat ABI-equivalent
+        # structure borrows the live bytes; only the original VARIANT owns them.
+        _fields_ = [("vt", ctypes.c_uint16), ("reserved", ctypes.c_uint16 * 3),
+                    ("payload", ctypes.c_uint64 * (2 if ctypes.sizeof(ctypes.c_void_p) == 8 else 1))]
+
+    if (ctypes.sizeof(BorrowedVariant) != ctypes.sizeof(Variant)
+            or ctypes.alignment(BorrowedVariant) != 8 or BorrowedVariant.payload.offset != 8):
+        raise PassivePredicateFailure("passive.root_uia.variant_abi")
+    if (ctypes.sizeof(Variant) != (24 if ctypes.sizeof(ctypes.c_void_p) == 8 else 16)
+            or ctypes.alignment(Variant) != 8 or Variant.vt.offset != 0 or Variant.data.offset != 8):
+        raise PassivePredicateFailure("passive.root_uia.variant_abi")
 
     def method(pointer, slot, result, *args):
         table = ctypes.cast(pointer, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
@@ -326,6 +344,8 @@ def root_uia(hwnd):
     auto.VariantClear.restype = ctypes.c_int32
     automation, element = ctypes.c_void_p(), ctypes.c_void_p()
     result = {"root_only": True, **{k: None for k in PROPERTIES}, "property_errors": {}}
+    if diagnostic_details:
+        result["variant_facts"] = {}
     initialized, primary = False, None
     try:
         checked("passive.uia.initialize", lambda: ole.CoInitializeEx(None, 2))
@@ -341,21 +361,58 @@ def root_uia(hwnd):
         if diagnostic_condition('passive.root_uia.uia_root_unavailable.01', lambda: (not element.value)):
             raise PassivePredicateFailure('passive.root_uia.uia_root_unavailable.01', 'UIA root unavailable')
         read = native_call("passive.uia.method_read", lambda: method(element, 11, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.POINTER(Variant)))
+        check_supported = (native_call("passive.uia.check_method", lambda: method(automation, 53, ctypes.c_int32,
+                            BorrowedVariant, ctypes.POINTER(ctypes.c_int32))) if diagnostic_details else None)
         for key, (identifier, kind) in PROPERTIES.items():
             value = Variant()
+            facts = {"variant_tag": None, "read_hresult": None, "check_hresult": None, "check_bool": None,
+                     "not_supported": None, "type_matches": False, "bool_valid": None, "typed_value": None,
+                     "clear_hresult": None, "semantic": "unread"}
+            if diagnostic_details:
+                result["variant_facts"][key] = facts
+            def remember(action, field, facts=facts):
+                hr = action()
+                facts[field] = hr if type(hr) is int and -(2**31) <= hr < 2**31 else None
+                return hr
             property_failure = None
             try:
-                checked(f"passive.uia.{key}.read", lambda identifier=identifier, value=value: read(element, identifier, 1, ctypes.byref(value)))
+                checked(f"passive.uia.{key}.read", lambda identifier=identifier, value=value: remember(
+                    lambda: read(element, identifier, 1, ctypes.byref(value)), "read_hresult"))
+                facts.update(variant_tag=int(value.vt), type_matches=value.vt == (3 if kind is int else 11),
+                             bool_valid=value.data.boolean in (0, -1) if kind is bool and value.vt == 11 else None,
+                             semantic="wrong-type")
+                if check_supported is not None:
+                    supported = ctypes.c_int32()
+                    facts["semantic"] = "check-failed"
+                    borrowed = BorrowedVariant.from_buffer_copy(value)
+                    def check_result(borrowed=borrowed, supported=supported, facts=facts):
+                        hr = check_supported(automation, borrowed, ctypes.byref(supported))
+                        facts["check_bool"] = int(supported.value)
+                        return hr
+                    checked(f"passive.uia.{key}.check", lambda: remember(check_result, "check_hresult"))
+                    facts["not_supported"] = bool(supported.value)
+                    if facts["not_supported"]:
+                        facts["semantic"] = "unsupported"
+                        raise PassivePredicateFailure(f"passive.uia.{key}.unsupported")
+                    facts["semantic"] = "wrong-type"
                 if diagnostic_condition(f"passive.uia.{key}.variant_type", lambda kind=kind, value=value: (value.vt != (3 if kind is int else 11))):
                     raise PassivePredicateFailure(f"passive.uia.{key}.variant_type", 'Unsupported root property')
                 if diagnostic_condition(f"passive.uia.{key}.variant_bool", lambda kind=kind, value=value: (kind is bool and value.data.boolean not in (0, -1))):
                     raise PassivePredicateFailure(f"passive.uia.{key}.variant_bool", 'Typed VARIANT_BOOL required')
                 result[key] = int(value.data.number) if kind is int else bool(value.data.boolean)
+                facts["typed_value"] = result[key] if key not in {"pid", "native_hwnd"} else None
+                facts["semantic"] = "typed"
             except PassivePredicateFailure as exc:
                 property_failure = exc
+                if facts["read_hresult"] is None or facts["read_hresult"] < 0:
+                    facts["semantic"] = "read-failed"
             finally:
+                # Capture the tag before VariantClear can reset/free its union.
+                if facts["variant_tag"] is None:
+                    facts["variant_tag"] = int(value.vt)
                 try:
-                    checked(f"passive.uia.{key}.clear", lambda value=value: auto.VariantClear(ctypes.byref(value)))
+                    checked(f"passive.uia.{key}.clear", lambda value=value: remember(
+                        lambda: auto.VariantClear(ctypes.byref(value)), "clear_hresult"))
                 except PassivePredicateFailure as exc:
                     if property_failure is None:
                         property_failure = exc

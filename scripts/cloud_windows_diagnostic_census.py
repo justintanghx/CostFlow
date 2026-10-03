@@ -1,8 +1,8 @@
 """Bounded read-only shape census; its results can never qualify acceptance.
 
 ALL is scoped to the returned PID set and top-level input-Default HWND set.
-No text, paths, commandlines, numeric PID/HWND identities or reversible text
-fingerprints are retained. Anomalies do not stop independent observations.
+Only targeted private process identities and executable basenames are retained;
+no full paths, commandlines, captions or profiles. Anomalies remain blocking.
 """
 
 from __future__ import annotations
@@ -27,10 +27,20 @@ if str(ROOT) not in sys.path:
 from scripts import cloud_windows_historical_diagnostic as strict  # noqa: E402
 from scripts import cloud_windows_passive as passive  # noqa: E402
 
-SCHEMA = "costflow.windows_diagnostic_census.v1"
+SCHEMA = "costflow.windows_diagnostic_census.v2"
 MAX_PROCESSES, MAX_WINDOWS, MAX_BYTES, TEXT_SCAN = 1024, 256, 1048576, 65536
 WORKER_SECONDS, INTERNAL_SECONDS, UIA_SECONDS = 90, 24, 3
 COLLECTOR_SECONDS = 45
+IDENTITY_LIMIT, RECONCILE_RETRIES, IMAGE_CAPACITY = 64, 2, 1024
+IMAGE_QUERIES = {"win32-image", "native-image", "device-image"}
+PSEUDO_BASENAMES = {
+    "System",
+    "System Idle Process",
+    "Secure System",
+    "Secure System Process",
+    "Registry",
+    "MemCompression",
+}
 PROCESS_FIELDS = ("name", "image", "birth", "status", "alive")
 WINDOW_FIELDS = ("alive", "visible", "thread_process", "class", "owner", "parent", "root_owner")
 CONTEXT_FIELDS = (
@@ -112,6 +122,10 @@ CODES = {
     "uia.output",
     "uia.unavailable",
     "geometry.unavailable",
+    "process.identity.limit",
+    "process.identity.unavailable",
+    "process.identity.changed",
+    "process.reconciliation.incomplete",
 }
 CODES.update(
     f"process.{phase}.{field}"
@@ -166,6 +180,60 @@ def python_type(value):
         return "str-subclass"
     name = type(value).__name__
     return name if name in KINDS else "other"
+
+
+def executable_basename(value):
+    # Only a bounded OS executable basename crosses the private diagnostic
+    # boundary. Never a full path, arbitrary name, caption or reversible digest.
+    return (
+        value
+        if type(value) is str
+        and (
+            value in PSEUDO_BASENAMES
+            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._()-]{0,249}\.exe", value, re.IGNORECASE)
+        )
+        else None
+    )
+
+
+def native_result(success, error, error_kind=None):
+    return {"success": success, "win_error": error, "error_kind": error_kind}
+
+
+def native_exception(exc):
+    shape = error_shape(exc)
+    return native_result(None, shape["os_error"], shape["error_kind"])
+
+
+def image_query_result():
+    return {
+        "success": None,
+        "win_error": None,
+        "error_kind": None,
+        "copied_count": None,
+        "capacity": IMAGE_CAPACITY,
+        "path_kind": "unknown",
+        "basename": None,
+    }
+
+
+def empty_native_identity(pid):
+    return {
+        "pid": pid,
+        "ppid": None,
+        "basename": None,
+        "snapshot_handle_bound": False,
+        "identity_error": None,
+        "snapshot": native_result(None, None),
+        "snapshot_close": native_result(None, None),
+        "open": native_result(None, None),
+        "close": native_result(None, None),
+        "creation_before": None,
+        "creation_after": None,
+        "times_before": native_result(None, None),
+        "times_after": native_result(None, None),
+        "queries": {key: image_query_result() for key in IMAGE_QUERIES},
+    }
 
 
 def text_shape(value):
@@ -333,6 +401,7 @@ class Census:
         self.pid_slots, self.hwnd_slots = {}, {}
         self.raw_processes, self.raw_windows = {}, {}
         self.raw_context = {}
+        self.native_identities = {}
         self.report = {
             "schema": SCHEMA,
             "source": source,
@@ -356,6 +425,8 @@ class Census:
             "context": {},
             "processes": [],
             "windows": [],
+            "private_processes": [],
+            "reconciliation": [],
             "anomaly_counts": {},
             "caps_hit": [],
             "coverage": {},
@@ -555,8 +626,115 @@ class Census:
             self.report["processes"].append(row)
             attempted += 1
             self.raw_processes[pid] = first
+            # Cache initial OS identity before a later disappearing PID becomes
+            # unqueryable. Only targeted/changed identities cross the checkpoint.
+            if hasattr(self.backend, "process_identity") and self.budget():
+                self.native_identities[pid] = self.identity(pid)
+                if category(pid) == "ordinary" and (
+                    first.get("name") == "" or second.get("name") == ""
+                ):
+                    self.retain_identity(pid, "empty-name", 0)
             self.report["coverage"]["process_rows_attempted"] = attempted
             self.save("processes")
+
+    def snapshot(self):
+        _, record = self.read(
+            "process.identity.unavailable",
+            lambda: self.backend.process_snapshot(self.budget),
+            lambda _: {"available": True},
+        )
+        self.report.setdefault("snapshot_reads", []).append(record)
+
+    def identity(self, pid):
+        value, record = self.read(
+            "process.identity.unavailable",
+            lambda: self.backend.process_identity(pid),
+            lambda _: {"available": True},
+        )
+        if record["state"] != "measured":
+            value = empty_native_identity(pid)
+            value["identity_error"] = (
+                {key: item for key, item in record.items() if key != "state"}
+                if record["state"] == "error"
+                else error_shape(RuntimeError())
+            )
+        return value
+
+    def retain_identity(self, pid, reason, attempt):
+        if len(self.report["private_processes"]) >= IDENTITY_LIMIT:
+            if "process.identity.limit" not in self.report["caps_hit"]:
+                self.report["caps_hit"].append("process.identity.limit")
+                self.note("process.identity.limit")
+            return
+        if not self.budget():
+            return
+        first = self.native_identities.get(pid)
+        if first is None:
+            first = self.identity(pid)
+            self.native_identities[pid] = first
+        readback = self.identity(pid)
+        comparable = all(
+            type(item[field]) is int
+            for item in (first, readback)
+            for field in ("creation_before", "creation_after")
+        )
+        matches = (
+            (
+                first["creation_before"]
+                == first["creation_after"]
+                == readback["creation_before"]
+                == readback["creation_after"]
+            )
+            if comparable
+            else None
+        )
+        if matches is not True:
+            self.note(
+                "process.identity.changed" if matches is False else "process.identity.unavailable"
+            )
+        self.report["private_processes"].append(
+            {
+                "reason": reason,
+                "attempt": attempt,
+                "first": first,
+                "readback": readback,
+                "creation_matches": matches,
+            }
+        )
+
+    def reconcile(self, before, after, eligible):
+        # Diagnostic reconciliation never replaces the initial stability failure.
+        if not hasattr(self.backend, "process_identity"):
+            return
+        for attempt in range(1, RECONCILE_RETRIES + 2):
+            if not self.budget():
+                self.note("process.reconciliation.incomplete")
+                break
+            self.snapshot()
+            added, removed = sorted(set(after) - set(before)), sorted(set(before) - set(after))
+            self.report["reconciliation"].append(
+                {
+                    "attempt": attempt,
+                    "added": len(added),
+                    "removed": len(removed),
+                    "set_stable": eligible and not added and not removed,
+                }
+            )
+            for reason, pids in (("added", added), ("removed", removed)):
+                for pid in pids:
+                    self.retain_identity(pid, reason, attempt)
+            if eligible and not added and not removed:
+                break
+            if attempt == RECONCILE_RETRIES + 1:
+                self.note("process.reconciliation.incomplete")
+                break
+            before = after
+            # Preserve the original coverage enumeration; retries have their own
+            # explicit counts and invalid/error status.
+            prior = self.report["coverage"]["process_after"]
+            after, next_valid = self.enumeration("process", self.psutil.pids, readback=True)
+            eligible = eligible and next_valid
+            self.report["coverage"]["process_after"] = prior
 
     def window_sample(self, hwnd, phase):
         raw, sample = {}, {}
@@ -698,6 +876,8 @@ class Census:
             self.note("window.backend")
             hwnds, windows_ok = [], False
         pids, pids_ok = self.enumeration("process", self.psutil.pids)
+        if hasattr(self.backend, "process_snapshot"):
+            self.snapshot()
         self.process_rows(pids)
         if self.backend is not None:
             self.window_rows(hwnds)
@@ -721,7 +901,29 @@ class Census:
             )
             if not stable:
                 self.note(kind + ".enumeration.changed")
+        self.reconcile(pids, after_pids, pids_ok and after_pids_ok)
         rows = [*self.report["processes"], *self.report["windows"]]
+        identities_measured = all(
+            phase["ppid"] is not None
+            and phase["basename"] is not None
+            and phase["open"]["success"] is True
+            and phase["close"]["success"] is True
+            and phase["snapshot"]["success"] is True
+            and phase["snapshot_close"]["success"] is True
+            and phase["times_before"]["success"] is True
+            and phase["times_after"]["success"] is True
+            and all(
+                query["success"] is True
+                and query["path_kind"] != "unknown"
+                and type(query["copied_count"]) is int
+                and 0 <= query["copied_count"] < query["capacity"]
+                for query in phase["queries"].values()
+            )
+            for row in self.report["private_processes"]
+            for phase in (row["first"], row["readback"])
+        )
+        if not identities_measured:
+            self.note("process.identity.unavailable")
         measured = all(
             row.get(phase) and all(field["state"] == "measured" for field in row[phase].values())
             for row in rows
@@ -742,6 +944,7 @@ class Census:
             and after_pids_ok
             and after_windows_ok
             and measured
+            and identities_measured
             and set(self.report["context"]) == set(CONTEXT_FIELDS)
             and all(v["state"] == "measured" for v in self.report["context"].values())
             and all(
@@ -753,6 +956,7 @@ class Census:
                 for row in self.report["windows"]
             ),
             readbacks_stable=all_rows
+            and all(row["creation_matches"] is True for row in self.report["private_processes"])
             and after_pids_ok
             and after_windows_ok
             and all(
@@ -945,6 +1149,7 @@ def uia_shape(value):
         "context",
         "identity",
         "backend_closed",
+        "variant_facts",
     }:
         raise ValueError("Fixed UIA census envelope required")
     validate_safe(value)
@@ -979,6 +1184,7 @@ class NativeBackend:
         self.desktop_handle = None
         self.input_default = False
         self.window_limit_hit = False
+        self.snapshot_rows, self.snapshot_result = {}, native_result(None, None)
 
     @staticmethod
     def invoke(dll, name, result, arguments, *values):
@@ -986,6 +1192,178 @@ class NativeBackend:
         method.restype, method.argtypes = result, arguments
         ctypes.set_last_error(0)
         return method(*values)
+
+    def process_snapshot(self, budget):
+        # PROCESSENTRY32W uses 32-bit DWORD/LONG and pointer-sized heap ID.
+        u32, ptr = ctypes.c_uint32, ctypes.c_void_p
+
+        class Entry(ctypes.Structure):
+            _fields_ = [
+                ("size", u32),
+                ("usage", u32),
+                ("pid", u32),
+                ("heap", ctypes.c_size_t),
+                ("module", u32),
+                ("threads", u32),
+                ("ppid", u32),
+                ("priority", ctypes.c_int32),
+                ("flags", u32),
+                ("name", ctypes.c_uint16 * 260),
+            ]
+
+        rows, result = {}, native_result(False, None)
+        self.snapshot_close = native_result(None, None)
+        try:
+            handle = self.invoke(self.kernel, "CreateToolhelp32Snapshot", ptr, [u32, u32], 2, 0)
+        except Exception as exc:
+            self.snapshot_rows, self.snapshot_result = {}, native_exception(exc)
+            return
+        if handle == ctypes.c_void_p(-1).value or not handle:
+            self.snapshot_rows = rows
+            self.snapshot_result = native_result(False, ctypes.get_last_error())
+            return
+        try:
+            entry = Entry()
+            entry.size = ctypes.sizeof(Entry)
+            for index in range(MAX_PROCESSES + 1):
+                if not budget():
+                    break
+                success = self.invoke(
+                    self.kernel,
+                    "Process32FirstW" if index == 0 else "Process32NextW",
+                    ctypes.c_int32,
+                    [ptr, ctypes.POINTER(Entry)],
+                    handle,
+                    ctypes.byref(entry),
+                )
+                error = ctypes.get_last_error() if not success else None
+                if not success:
+                    result = native_result(error == 18, error)  # ERROR_NO_MORE_FILES
+                    break
+                if index == MAX_PROCESSES:
+                    break  # Explicit partial snapshot, never silently call it complete.
+                raw = (
+                    bytes(entry.name).decode("utf-16-le", errors="surrogatepass").split("\0", 1)[0]
+                )
+                rows[int(entry.pid)] = (int(entry.ppid), executable_basename(raw))
+        except Exception as exc:
+            result = native_exception(exc)
+        finally:
+            try:
+                success = self.invoke(self.kernel, "CloseHandle", ctypes.c_int32, [ptr], handle)
+                close = native_result(
+                    bool(success), ctypes.get_last_error() if not success else None
+                )
+            except Exception as exc:
+                close = native_exception(exc)
+            self.snapshot_rows, self.snapshot_result = rows, result
+            self.snapshot_close = close
+
+    def process_identity(self, pid):
+        u32, ptr = ctypes.c_uint32, ctypes.c_void_p
+
+        class FileTime(ctypes.Structure):
+            _fields_ = [("low", u32), ("high", u32)]
+
+        ppid, basename = self.snapshot_rows.get(pid, (None, None))
+        result = empty_native_identity(pid)
+        result.update(
+            ppid=ppid,
+            basename=basename,
+            snapshot=self.snapshot_result.copy(),
+            snapshot_close=getattr(self, "snapshot_close", native_result(None, None)).copy(),
+        )
+        try:
+            handle = self.invoke(
+                self.kernel, "OpenProcess", ptr, [u32, ctypes.c_int32, u32], 0x1000, False, pid
+            )
+        except Exception as exc:
+            result["open"] = native_exception(exc)
+            return result
+        result["open"] = native_result(
+            bool(handle), ctypes.get_last_error() if not handle else None
+        )
+        if not handle:
+            return result
+
+        def read_times(phase):
+            creation, exit_time, kernel, user = FileTime(), FileTime(), FileTime(), FileTime()
+            success = self.invoke(
+                self.kernel,
+                "GetProcessTimes",
+                ctypes.c_int32,
+                [ptr] + [ctypes.POINTER(FileTime)] * 4,
+                handle,
+                ctypes.byref(creation),
+                ctypes.byref(exit_time),
+                ctypes.byref(kernel),
+                ctypes.byref(user),
+            )
+            result["times_" + phase] = native_result(
+                bool(success), ctypes.get_last_error() if not success else None
+            )
+            if success:
+                result["creation_" + phase] = (int(creation.high) << 32) | int(creation.low)
+
+        def times(phase):
+            try:
+                read_times(phase)
+            except Exception as exc:
+                result["times_" + phase] = native_exception(exc)
+
+        def image_query(key):
+            buffer, count = ctypes.create_unicode_buffer(IMAGE_CAPACITY), u32(IMAGE_CAPACITY)
+            if key == "device-image":
+                copied = self.invoke(
+                    self.kernel,
+                    "K32GetProcessImageFileNameW",
+                    u32,
+                    [ptr, ctypes.c_wchar_p, u32],
+                    handle,
+                    buffer,
+                    IMAGE_CAPACITY,
+                )
+                success, length = bool(copied), int(copied)
+            else:
+                copied = self.invoke(
+                    self.kernel,
+                    "QueryFullProcessImageNameW",
+                    ctypes.c_int32,
+                    [ptr, u32, ctypes.c_wchar_p, ctypes.POINTER(u32)],
+                    handle,
+                    int(key == "native-image"),
+                    buffer,
+                    ctypes.byref(count),
+                )
+                success, length = bool(copied), int(count.value)
+            error = ctypes.get_last_error() if not success else None
+            query = image_query_result()
+            query.update(success=success, win_error=error, copied_count=length)
+            if success and 0 <= length < IMAGE_CAPACITY:
+                text = buffer[:length]
+                query.update(
+                    path_kind=image_shape(text)["path_kind"],
+                    basename=executable_basename(ntpath.basename(text)),
+                )
+            return query
+
+        try:
+            times("before")
+            for key in sorted(IMAGE_QUERIES):
+                try:
+                    result["queries"][key] = image_query(key)
+                except Exception as exc:
+                    result["queries"][key].update(native_exception(exc))
+            times("after")
+        finally:
+            try:
+                success = self.invoke(self.kernel, "CloseHandle", ctypes.c_int32, [ptr], handle)
+                result["close"] = native_result(
+                    bool(success), ctypes.get_last_error() if not success else None
+                )
+            except Exception as exc:
+                result["close"] = native_exception(exc)
+        return result
 
     def user_object_name(self, handle):
         from ctypes import wintypes as w
@@ -1250,6 +1628,7 @@ def run_uia(source, hwnd, deadline, expected_owner, expected_session):
             "properties": {key: missing("budget.deadline") for key in passive.PROPERTIES},
             "anomaly_codes": ["budget.deadline"],
             "lifecycle": {},
+            "variant_facts": {},
             "context": {},
             "identity": {},
             "backend_closed": False,
@@ -1285,6 +1664,7 @@ def run_uia(source, hwnd, deadline, expected_owner, expected_session):
             "context",
             "identity",
             "backend_closed",
+            "variant_facts",
         }:
             raise ValueError("Fixed UIA envelope required")
     except (ValueError, TypeError):
@@ -1292,6 +1672,7 @@ def run_uia(source, hwnd, deadline, expected_owner, expected_session):
             "properties": {key: missing("uia.output") for key in passive.PROPERTIES},
             "anomaly_codes": [],
             "lifecycle": {},
+            "variant_facts": {},
             "context": {},
             "identity": {},
             "backend_closed": False,
@@ -1335,6 +1716,7 @@ def project_uia(value, hwnd, owner_pid=None):
         "context": {},
         "identity": {},
         "backend_closed": False,
+        "variant_facts": value.get("variant_facts", {}),
     }
 
 
@@ -1352,7 +1734,47 @@ SAFE_KEYS.update({"foreground_null", "monitor_count", "monitor_invalid_count", "
 SAFE_KEYS.update(PROCESS_FIELDS)
 SAFE_KEYS.update(WINDOW_FIELDS)
 SAFE_KEYS.update(passive.PROPERTIES)
+SAFE_KEYS.update(
+    {
+        "variant_facts",
+        "variant_tag",
+        "read_hresult",
+        "check_hresult",
+        "check_bool",
+        "not_supported",
+        "type_matches",
+        "bool_valid",
+        "typed_value",
+        "clear_hresult",
+        "semantic",
+    }
+)
 SAFE_KEYS.update(LIFECYCLE_KEYS)
+SAFE_KEYS.update(
+    {
+        "private_processes",
+        "reconciliation",
+        "attempt",
+        "added",
+        "removed",
+        "set_stable",
+        "ppid",
+        "basename",
+        "snapshot",
+        "snapshot_close",
+        "open",
+        "close",
+        "success",
+        "win_error",
+        "creation_before",
+        "creation_after",
+        "times_before",
+        "times_after",
+        "queries",
+    }
+)
+SAFE_KEYS.update(IMAGE_QUERIES)
+SAFE_KEYS.update({"snapshot_reads", "snapshot_handle_bound", "identity_error", "creation_matches"})
 SAFE_KEYS.update(CODES)
 SAFE_VALUES = (
     set(CODES)
@@ -1387,6 +1809,14 @@ SAFE_VALUES.update(
         "root-relative",
         "relative-or-pseudo",
         "wrong-type",
+        "typed",
+        "unsupported",
+        "unread",
+        "read-failed",
+        "check-failed",
+        "empty-name",
+        "added",
+        "removed",
     }
 )
 
@@ -1401,6 +1831,14 @@ def validate_safe(value, path=(), depth=0):
             value in SAFE_VALUES
             or path in {("source", "commit"), ("source", "tree")}
             and re.fullmatch(r"[0-9a-f]{40}", value)
+            or path
+            in {("private_processes", phase, "basename") for phase in ("first", "readback")}
+            | {
+                ("private_processes", phase, "queries", query, "basename")
+                for phase in ("first", "readback")
+                for query in IMAGE_QUERIES
+            }
+            and executable_basename(value) == value
         ):
             return
     elif isinstance(value, dict) and len(value) <= len(SAFE_KEYS):
@@ -1649,8 +2087,52 @@ def validate_lifecycle(value):
 
 def validate_uia(value):
     exact(
-        value, {"properties", "anomaly_codes", "lifecycle", "context", "identity", "backend_closed"}
+        value,
+        {
+            "properties",
+            "anomaly_codes",
+            "lifecycle",
+            "context",
+            "identity",
+            "backend_closed",
+            "variant_facts",
+        },
     )
+    if not isinstance(value["variant_facts"], dict) or set(value["variant_facts"]) - set(
+        passive.PROPERTIES
+    ):
+        raise ValueError("Exact private VARIANT facts required")
+    for property_name, facts in value["variant_facts"].items():
+        exact(
+            facts,
+            {
+                "variant_tag",
+                "read_hresult",
+                "check_hresult",
+                "check_bool",
+                "not_supported",
+                "type_matches",
+                "bool_valid",
+                "typed_value",
+                "clear_hresult",
+                "semantic",
+            },
+        )
+        integer(facts["variant_tag"], high=65536, nullable=True)
+        for key in ("read_hresult", "check_hresult", "check_bool", "clear_hresult"):
+            integer(facts[key], -(2**31), 2**31, nullable=True)
+        boolean(facts["not_supported"], nullable=True)
+        boolean(facts["type_matches"])
+        boolean(facts["bool_valid"], nullable=True)
+        if property_name in {"pid", "native_hwnd"}:
+            if facts["typed_value"] is not None:
+                raise ValueError("No raw UIA identity values required")
+        elif facts["typed_value"] is not None and type(facts["typed_value"]) is not bool:
+            integer(facts["typed_value"], -(2**31), 2**31)
+        enum(
+            facts["semantic"],
+            {"unread", "read-failed", "check-failed", "typed", "unsupported", "wrong-type"},
+        )
     exact(value["properties"], passive.PROPERTIES)
     for key, (_, kind) in passive.PROPERTIES.items():
         record = value["properties"][key]
@@ -1691,6 +2173,120 @@ def validate_uia(value):
     validate_lifecycle(value["lifecycle"])
 
 
+def validate_private_processes(rows, reconciliation):
+    def status(value):
+        exact(value, {"success", "win_error", "error_kind"})
+        boolean(value["success"], nullable=True)
+        integer(value["win_error"], -(2**31), 2**32, nullable=True)
+        if value["error_kind"] is not None:
+            enum(value["error_kind"], ERROR_KINDS)
+
+    def basename(value):
+        if value is not None and executable_basename(value) != value:
+            raise ValueError("Bounded executable basename required")
+
+    if not isinstance(rows, list) or len(rows) > IDENTITY_LIMIT:
+        raise ValueError("Bounded private process identities required")
+    for row in rows:
+        exact(row, {"reason", "attempt", "first", "readback", "creation_matches"})
+        boolean(row["creation_matches"], nullable=True)
+        enum(row["reason"], {"empty-name", "added", "removed"})
+        integer(row["attempt"], high=RECONCILE_RETRIES + 2)
+        for phase in ("first", "readback"):
+            item = row[phase]
+            exact(
+                item,
+                {
+                    "pid",
+                    "ppid",
+                    "basename",
+                    "snapshot",
+                    "snapshot_close",
+                    "open",
+                    "close",
+                    "creation_before",
+                    "creation_after",
+                    "times_before",
+                    "times_after",
+                    "queries",
+                    "snapshot_handle_bound",
+                    "identity_error",
+                },
+            )
+            integer(item["pid"], high=2**32)
+            integer(item["ppid"], high=2**32, nullable=True)
+            basename(item["basename"])
+            if item["snapshot_handle_bound"] is not False:
+                raise ValueError("Toolhelp labels remain unbound to later process handle")
+            if item["identity_error"] is not None:
+                validate_error(item["identity_error"])
+            for field in (
+                "snapshot",
+                "snapshot_close",
+                "open",
+                "close",
+                "times_before",
+                "times_after",
+            ):
+                status(item[field])
+            for field in ("creation_before", "creation_after"):
+                integer(item[field], high=2**64, nullable=True)
+            exact(item["queries"], IMAGE_QUERIES)
+            for query in item["queries"].values():
+                exact(
+                    query,
+                    {
+                        "success",
+                        "win_error",
+                        "error_kind",
+                        "copied_count",
+                        "capacity",
+                        "path_kind",
+                        "basename",
+                    },
+                )
+                status({field: query[field] for field in ("success", "win_error", "error_kind")})
+                integer(query["copied_count"], high=2**32, nullable=True)
+                if type(query["capacity"]) is not int or query["capacity"] != IMAGE_CAPACITY:
+                    raise ValueError("Exact image query cap required")
+                enum(
+                    query["path_kind"],
+                    {
+                        "unknown",
+                        "empty",
+                        "extended",
+                        "unc",
+                        "nt-device",
+                        "drive-absolute",
+                        "root-relative",
+                        "relative-or-pseudo",
+                        "wrong-type",
+                    },
+                )
+                basename(query["basename"])
+        if row["first"]["pid"] != row["readback"]["pid"]:
+            raise ValueError("Exact target PID association required")
+        times = [
+            row[phase][field]
+            for phase in ("first", "readback")
+            for field in ("creation_before", "creation_after")
+        ]
+        expected_match = len(set(times)) == 1 if all(type(item) is int for item in times) else None
+        if row["creation_matches"] is not expected_match:
+            raise ValueError("Exact observed creation-time comparison required")
+    if not isinstance(reconciliation, list) or len(reconciliation) > RECONCILE_RETRIES + 1:
+        raise ValueError("Bounded reconciliation required")
+    for attempt, item in enumerate(reconciliation, 1):
+        exact(item, {"attempt", "added", "removed", "set_stable"})
+        if type(item["attempt"]) is not int or item["attempt"] != attempt:
+            raise ValueError("Sequential reconciliation attempts required")
+        integer(item["added"])
+        integer(item["removed"])
+        boolean(item["set_stable"])
+        if item["set_stable"] and (item["added"] or item["removed"]):
+            raise ValueError("Unchanged reconciliation sets required")
+
+
 def validate_census(value):
     required = {
         "schema",
@@ -1707,6 +2303,8 @@ def validate_census(value):
         "context",
         "processes",
         "windows",
+        "private_processes",
+        "reconciliation",
         "anomaly_counts",
         "caps_hit",
         "coverage",
@@ -1722,6 +2320,7 @@ def validate_census(value):
         "controller_backend_closed",
         "source_verified_after",
         "collection_complete",
+        "snapshot_reads",
     }
     if (
         not isinstance(value, dict)
@@ -1772,6 +2371,12 @@ def validate_census(value):
     }
     if value["caps"] != expected or any(type(item) is not int for item in value["caps"].values()):
         raise ValueError("Exact resource caps required")
+    validate_private_processes(value["private_processes"], value["reconciliation"])
+    snapshots = value.get("snapshot_reads", [])
+    if not isinstance(snapshots, list) or len(snapshots) > RECONCILE_RETRIES + 2:
+        raise ValueError("Bounded snapshot outcomes required")
+    for snapshot in snapshots:
+        validate_record(snapshot, "construct")
     enum(
         value["stage"],
         {"initial", "processes", "windows", "geometry", "uia", "collected", "finished"},
@@ -2182,7 +2787,15 @@ def uia_probe(
             engine.note("uia.identity.changed")
             reason = reason or "uia.identity.changed"
         if reason is None and engine.budget():
-            value = project_uia((root_reader or passive.root_uia)(hwnd), hwnd, expected_owner[0])
+            value = project_uia(
+                (
+                    root_reader(hwnd)
+                    if root_reader
+                    else passive.root_uia(hwnd, diagnostic_details=True)
+                ),
+                hwnd,
+                expected_owner[0],
+            )
         else:
             reason = reason or "budget.deadline"
     except Exception as exc:

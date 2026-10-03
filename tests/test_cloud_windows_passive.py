@@ -10,6 +10,86 @@ from scripts import cloud_windows_historical_diagnostic as d
 from scripts import cloud_windows_passive as p
 
 
+@pytest.mark.parametrize("mode", ["typed", "unsupported", "wrong-tag", "invalid-bool", "read-failed", "check-failed", "clear-failed", "s-false", "init-failed"])
+def test_diagnostic_variant_facts_survive_cleanup_and_canonical_check(monkeypatch, mode):
+    held, events = [], []
+
+    class Borrowed(ctypes.Structure):
+        _fields_ = [("vt", ctypes.c_uint16), ("reserved", ctypes.c_uint16 * 3),
+                    ("payload", ctypes.c_uint64 * (2 if ctypes.sizeof(ctypes.c_void_p) == 8 else 1))]
+
+    def table(functions):
+        array = (ctypes.c_void_p * 54)()
+        for slot, function in functions.items():
+            array[slot] = ctypes.cast(function, ctypes.c_void_p)
+        pointer = ctypes.pointer(ctypes.cast(array, ctypes.POINTER(ctypes.c_void_p)))
+        held.extend([array, pointer, *functions.values()])
+        return ctypes.cast(pointer, ctypes.c_void_p).value
+
+    release = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(lambda _: events.append("release") or 0)
+
+    def read(_element, identifier, ignore_default, pointer):
+        assert ignore_default == 1
+        events.append("read")
+        ctypes.memset(pointer, 0, ctypes.sizeof(Borrowed))
+        numeric = identifier in (30003, 30020, 30002)
+        special = identifier == 30174
+        tag = 13 if special and mode == "unsupported" else 8 if special and mode == "wrong-tag" else 3 if numeric else 11
+        ctypes.c_uint16.from_address(pointer).value = tag
+        if numeric:
+            ctypes.c_int32.from_address(pointer + 8).value = {30003: 50033, 30020: 100, 30002: 42}[identifier]
+        elif tag == 11:
+            ctypes.c_int16.from_address(pointer + 8).value = 1 if special and mode == "invalid-bool" else 0
+        return -2147467259 if special and mode == "read-failed" else 0
+
+    def check(_automation, borrowed, output):
+        assert ctypes.sizeof(borrowed) == 24 and ctypes.alignment(borrowed) == 8
+        assert not isinstance(borrowed, ctypes._Pointer)
+        events.append("check")
+        output.contents.value = 1 if borrowed.vt == 13 else 0
+        return -2147467259 if mode == "check-failed" else 0
+
+    read_callback = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.c_int32, ctypes.c_int32, ctypes.c_void_p)(read)
+    element = table({2: release, 11: read_callback})
+    from_handle = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p))(lambda _a, _b, output: setattr(output.contents, "value", element) or 0)
+    check_callback = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, Borrowed, ctypes.POINTER(ctypes.c_int32))(check)
+    automation = table({2: release, 6: from_handle, 53: check_callback})
+
+    def clear(pointer):
+        events.append("clear")
+        ctypes.memset(pointer, 0, ctypes.sizeof(Borrowed))
+        return -2147467259 if mode == "clear-failed" else 0
+
+    ole = SimpleNamespace(CoInitializeEx=Function(lambda *_: -2147467259 if mode == "init-failed" else 1 if mode == "s-false" else 0),
+        CoUninitialize=Function(lambda: events.append("uninitialize")),
+        CoCreateInstance=Function(lambda _a, _b, _c, _d, output: setattr(output._obj, "value", automation) or 0))
+    auto = SimpleNamespace(VariantClear=Function(clear))
+    monkeypatch.setattr(p.ctypes, "WinDLL", lambda name, **kw: auto if name == "oleaut32" else ole, raising=False)
+    monkeypatch.setattr(p.ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE, raising=False)
+    result = p.root_uia(100, diagnostic_details=True)
+    if mode == "init-failed":
+        assert result["variant_facts"] == {} and events == []
+        assert result["error"]["predicate"] == "passive.uia.initialize"
+        return
+    facts = result["variant_facts"]["is_dialog"]
+    assert facts["variant_tag"] == (13 if mode == "unsupported" else 8 if mode == "wrong-tag" else 11)
+    assert facts["read_hresult"] == (-2147467259 if mode == "read-failed" else 0)
+    assert facts["clear_hresult"] == (-2147467259 if mode == "clear-failed" else 0)
+    assert facts["semantic"] == {"unsupported": "unsupported", "wrong-tag": "wrong-type", "invalid-bool": "wrong-type",
+        "read-failed": "read-failed", "check-failed": "check-failed"}.get(mode, "typed")
+    if mode == "unsupported":
+        assert facts["check_hresult"] == 0 and facts["check_bool"] == 1 and facts["not_supported"] is True
+    if mode == "check-failed":
+        assert facts["check_hresult"] == -2147467259 and facts["not_supported"] is None
+    if mode == "invalid-bool":
+        assert facts["bool_valid"] is False and facts["typed_value"] is None
+    assert p.no_dialog(result) is (mode in {"typed", "s-false"})
+    assert events.count("clear") == len(p.PROPERTIES)
+    assert events[-3:] == ["release", "release", "uninitialize"]
+    assert result["variant_facts"]["pid"]["typed_value"] is None
+
+
 def fixture():
     s = {"session_id": 2, "active": True, "desktop": "WinSta0/Default", "windows": {},
          "processes": {}, "security": {name: [] for name in d.SECURITY_PROCESSES},
