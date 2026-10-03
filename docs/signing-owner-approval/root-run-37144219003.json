@@ -1,0 +1,55 @@
+{
+  "schema": "costflow.public_root_native_outcome.v1",
+  "run": {
+    "id": 37144219003,
+    "attempt": 1,
+    "event": "push",
+    "actor": "justintanghx",
+    "head_sha": "42d9aacf28d7b577e9f6aba4e233dc94c07c0991",
+    "head_tree": "1a8310937ac52d7715f8cc87e2d8e642aff3ab04",
+    "created_at": "2026-10-03T18:26:51Z",
+    "updated_at": "2026-10-03T18:37:22Z",
+    "status": "completed",
+    "conclusion": "cancelled"
+  },
+  "job": {
+    "id": 111264738823,
+    "conclusion": "cancelled",
+    "timeout_minutes": 10
+  },
+  "implementation": {
+    "commit": "503584270e822fd54aa05a593501240dae44da21",
+    "tree": "ed25c24aaa16785df0cd8306b4c3420c7bd3bd0f"
+  },
+  "approval_sha256": "56ade4a77231c9381c7ecb42657705ad7a0a0f4947f3d527f97091fa061f848f",
+  "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+  "artifact": {
+    "id": 11280988864,
+    "bytes": 170,
+    "sha256": "29f931d13b8e6eb599068d79aad02164a722eeb22ea5eaad1a953424ff6bb158",
+    "expires_at": "2026-10-04T18:37:12Z",
+    "members": [
+      {
+        "name": "costflow-root-rehearsal.json",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  "job_log": {
+    "bytes": 39980,
+    "sha256": "783fa9fa1a594d5ce6d97cb3ead4816bd171b6fb61176255ed38c996de03555c"
+  },
+  "terminal": "job-timeout-empty-receipt",
+  "exact_blocking_native_call": "unobserved",
+  "public_root_created": "unknown",
+  "public_root_cleanup_confirmed": false,
+  "native_root_qualified": false,
+  "private_material_used": false,
+  "private_key_use_qualified": false,
+  "release_qualified": false,
+  "promotion_allowed": false,
+  "automatic_retry": false,
+  "scope": "disposable hosted CurrentUser/Root only; no LocalMachine or user machine mutation",
+  "warning_bypass_added": false
+}

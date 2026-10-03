@@ -83,8 +83,10 @@ public sealed class WindowsCurrentUserRoot : IRootApi {
     [DllImport("crypt32.dll",SetLastError=true)] static extern bool CertCloseStore(IntPtr store,uint flags);
     public WindowsCurrentUserRoot() {
         // CERT_STORE_PROV_SYSTEM_W, CURRENT_USER, OPEN_EXISTING. No machine store.
+        Console.WriteLine("Public root stage: open CurrentUser Root begin");
         store=CertOpenStore((IntPtr)10,0,IntPtr.Zero,0x00010000|0x00004000,"Root");
         if(store==IntPtr.Zero) throw new InvalidOperationException();
+        Console.WriteLine("Public root stage: open CurrentUser Root complete");
     }
     public byte[] ContextDer(IntPtr context) {
         var info=(CertContext)Marshal.PtrToStructure(context,typeof(CertContext));
@@ -92,20 +94,23 @@ public sealed class WindowsCurrentUserRoot : IRootApi {
         var bytes=new byte[info.Length]; Marshal.Copy(info.Encoded,bytes,0,bytes.Length); return bytes;
     }
     public RootRow[] Snapshot() {
+        Console.WriteLine("Public root stage: snapshot begin");
         if(store==IntPtr.Zero) throw new InvalidOperationException(); var rows=new List<RootRow>(); IntPtr context=IntPtr.Zero;
         try { while(true) {
             context=CertEnumCertificatesInStore(store,context); // frees the previous enumeration context
             if(context==IntPtr.Zero) { if(Marshal.GetLastWin32Error()!=unchecked((int)0x80092004)) throw new InvalidOperationException(); break; }
             if(rows.Count>=10000) throw new InvalidOperationException(); rows.Add(RootRow.FromDer(ContextDer(context)));
         } } finally { if(context!=IntPtr.Zero) CertFreeCertificateContext(context); }
-        return rows.ToArray();
+        Console.WriteLine("Public root stage: snapshot complete"); return rows.ToArray();
     }
     public bool AddNew(byte[] der,out IntPtr context,out int error) {
+        Console.WriteLine("Public root stage: add exact public root begin");
         bool ok=CertAddEncodedCertificateToStore(store,1,der,(uint)der.Length,1,out context); // X509 ASN1, ADD_NEW
-        error=ok ? 0 : Marshal.GetLastWin32Error(); return ok;
+        error=ok ? 0 : Marshal.GetLastWin32Error(); Console.WriteLine("Public root stage: add exact public root returned"); return ok;
     }
     public bool DeleteOwnedContext(IntPtr context,out int error) {
-        bool ok=CertDeleteCertificateFromStore(context); error=ok ? 0 : Marshal.GetLastWin32Error(); return ok;
+        Console.WriteLine("Public root stage: delete captured context begin");
+        bool ok=CertDeleteCertificateFromStore(context); error=ok ? 0 : Marshal.GetLastWin32Error(); Console.WriteLine("Public root stage: delete captured context returned"); return ok;
     }
     public bool Close() { if(store==IntPtr.Zero) return true; IntPtr captured=store; store=IntPtr.Zero; return CertCloseStore(captured,2); }
 }

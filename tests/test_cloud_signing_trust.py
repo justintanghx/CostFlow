@@ -140,6 +140,29 @@ def test_owner_file_size_receipt_never_contains_pfx_or_password():
     assert "PFX_B64" not in result and "PASSWORD" not in result
 
 
+def test_actual_initial_receipt_is_persisted_and_cannot_qualify_cleanup(tmp_path):
+    path = str(ROOT / "scripts/Invoke-CostFlowCurrentUserRoot.ps1").replace("'", "''")
+    output = str(tmp_path / "negative.json").replace("'", "''")
+    script = f"$ErrorActionPreference='Stop';$ast=[Management.Automation.Language.Parser]::ParseFile('{path}',[ref]$null,[ref]$null);$function=$ast.Find({{param($node)$node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Write-PublicRootReceipt'}},$true);. ([scriptblock]::Create($function.Extent.Text));$owner=$null;$passed=$false;$coreExit=-1;$ApprovalSha256=('a'*64);$rootHash='{trust.ROOT_SHA256}';$Mode='Rehearse';$output=[IO.File]::Open('{output}',[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None);try{{Write-PublicRootReceipt}}finally{{$output.Dispose()}};Get-Content -Raw '{output}'"
+    result = run_pwsh(script, tmp_path)
+    assert result["passed"] is result["mutation_known"] is result["cleanup_confirmed"] is False
+    assert result["native_codes"]["add"] is None and result["core_exit_code"] == -1
+    with pytest.raises(gate.PreparationError):
+        trust.check_root_receipt(result, "a" * 64, mode="Rehearse")
+
+
+def test_empty_root_readback_is_rejected_before_artifact_upload(tmp_path):
+    import yaml
+
+    workflow = yaml.safe_load((ROOT / ".github/workflows/cloud-signing-root-rehearsal.yml").read_text())
+    block = next(row["run"] for row in workflow["jobs"]["root_rehearsal"]["steps"] if row.get("id") == "result")
+    (tmp_path / "costflow-root-rehearsal.json").write_bytes(b"")
+    path = str(tmp_path).replace("'", "''")
+    script = f"$ErrorActionPreference='Stop';$env:RUNNER_TEMP='{path}';$env:GITHUB_OUTPUT='{path}/public-output';$rejected=$false;try{{\n{block}\n}}catch{{$rejected=$true}};@{{rejected=$rejected;ready_written=(Test-Path -LiteralPath $env:GITHUB_OUTPUT)}}|ConvertTo-Json -Compress"
+    result = run_pwsh(script, tmp_path)
+    assert result == {"rejected": True, "ready_written": False}
+
+
 @pytest.mark.parametrize("workflow_name", ["cloud-signing-prepared.yml", "cloud-signing-root-rehearsal.yml"])
 def test_trusted_workflow_shell_blocks_parse_before_native_allocation(tmp_path, workflow_name):
     import re

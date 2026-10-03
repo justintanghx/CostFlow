@@ -20,6 +20,22 @@ $env:COSTFLOW_SIGNING_LEAF_PFX_B64 = $null
 $env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD = $null
 $apiToken = $env:GITHUB_TOKEN; $env:GITHUB_TOKEN = $null
 function Hash-PublicFile([string]$Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+function Write-PublicRootReceipt {
+    # Persist a negative receipt before the first native store call. Cancellation
+    # cannot turn a zero-byte placeholder into apparent readback evidence.
+    $confirmed = $null -ne $owner -and $owner.CleanupConfirmed
+    $receipt = @{schema='costflow.current_user_root_result.v1'; passed=($passed -and $confirmed);
+        approval_sha256=$ApprovalSha256; root_sha256=$rootHash; scope='CurrentUser/Root'; mode=$Mode;
+        preexisting=($null -ne $owner -and $owner.Preexisting); created=($null -ne $owner -and $owner.Created);
+        mutation_known=($null -ne $owner -and $owner.MutationKnown); introduced_absent=($null -ne $owner -and $owner.IntroducedAbsent);
+        baseline_preserved=($null -ne $owner -and $owner.BaselinePreserved); store_closed=($null -ne $owner -and $owner.Closed);
+        cleanup_confirmed=$confirmed; native_codes=@{add=$(if($owner){$owner.AddSucceeded}else{$null});
+            add_error=$(if($owner){$owner.AddError}else{$null}); delete=($null -ne $owner -and $owner.DeleteSucceeded);
+            delete_error=$(if($owner){$owner.DeleteError}else{$null})}; core_exit_code=$coreExit;
+        abrupt_termination_proved=$false; release_qualified=$false; promotion_allowed=$false}
+    $raw = [Text.Encoding]::UTF8.GetBytes(($receipt | ConvertTo-Json -Depth 8 -Compress))
+    $output.Position = 0; $output.SetLength(0); $output.Write($raw,0,$raw.Length); $output.Flush($true)
+}
 try {
     if ($ApprovalSha256 -cnotmatch '^[0-9a-f]{64}$' -or (Hash-PublicFile $Approval) -cne $ApprovalSha256) { throw 'Approval hash differs' }
     $approved = Get-Content -LiteralPath $Approval -Raw | ConvertFrom-Json
@@ -87,7 +103,10 @@ try {
     $expectedName = $(if ($signing) {'costflow-root-result.json'} else {'costflow-root-rehearsal.json'})
     if ($actualParent -cne $expectedParent -or [IO.Path]::GetFileName($ResultPath) -cne $expectedName) { throw 'Exact public result child required' }
     $output = [IO.File]::Open($ResultPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    Write-PublicRootReceipt
+    Write-Host 'Public root stage: compile adapter begin'
     Add-Type -LiteralPath (Join-Path $PSScriptRoot 'CostFlowCurrentUserRoot.cs')
+    Write-Host 'Public root stage: compile adapter complete'
     $native = [CostFlow.SigningTrust.WindowsCurrentUserRoot]::new()
     $owner = [CostFlow.SigningTrust.OwnedRoot]::new($native,[CostFlow.SigningTrust.RootRow]::FromDer($rootBytes),$rootBytes)
     $owner.Acquire()
@@ -112,17 +131,7 @@ finally {
     elseif ($null -ne $native) { [void]$native.Close() }
     if ($null -ne $root) { $root.Dispose() }
     if ($null -ne $output) {
-        $confirmed = $null -ne $owner -and $owner.CleanupConfirmed
-        $receipt = @{schema='costflow.current_user_root_result.v1'; passed=($passed -and $confirmed);
-            approval_sha256=$ApprovalSha256; root_sha256=$rootHash; scope='CurrentUser/Root'; mode=$Mode;
-            preexisting=($null -ne $owner -and $owner.Preexisting); created=($null -ne $owner -and $owner.Created);
-            mutation_known=($null -ne $owner -and $owner.MutationKnown); introduced_absent=($null -ne $owner -and $owner.IntroducedAbsent);
-            baseline_preserved=($null -ne $owner -and $owner.BaselinePreserved); store_closed=($null -ne $owner -and $owner.Closed);
-            cleanup_confirmed=$confirmed; native_codes=@{add=$(if($owner){$owner.AddSucceeded}else{$null});
-                add_error=$(if($owner){$owner.AddError}else{$null}); delete=($null -ne $owner -and $owner.DeleteSucceeded);
-                delete_error=$(if($owner){$owner.DeleteError}else{$null})}; core_exit_code=$coreExit;
-            abrupt_termination_proved=$false; release_qualified=$false; promotion_allowed=$false}
-        try { $raw = [Text.Encoding]::UTF8.GetBytes(($receipt | ConvertTo-Json -Depth 8 -Compress)); $output.Write($raw,0,$raw.Length) }
+        try { Write-PublicRootReceipt }
         finally { $output.Dispose() }
     }
 }

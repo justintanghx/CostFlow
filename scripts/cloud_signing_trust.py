@@ -53,6 +53,13 @@ def check_trust_cleanup(approval: dict, approval_sha256: str, result: dict) -> d
     check_trust_policy(trust)
     gate._require(isinstance(trust, dict) and approval["enabled"] is True,
                   "Explicit temporary-root approval required", "TRUST_APPROVAL_REQUIRED")
+    check_root_receipt(result, approval_sha256, mode="Sign")
+    return {"temporary_root_cleanup_consistent": True, "receipt_authenticated": False, **gate._disabled()}
+
+
+def check_root_receipt(result: dict, approval_sha256: str, *, mode: str) -> None:
+    """One shared exact result contract for native rehearsal and signing cleanup."""
+    gate._require(mode in {"Rehearse", "Sign"}, "Exact native root mode required")
     fields = {"schema", "passed", "approval_sha256", "root_sha256", "scope", "mode", "preexisting",
               "created", "mutation_known", "introduced_absent", "baseline_preserved", "store_closed",
               "cleanup_confirmed", "native_codes", "core_exit_code", "abrupt_termination_proved",
@@ -60,7 +67,7 @@ def check_trust_cleanup(approval: dict, approval_sha256: str, result: dict) -> d
     gate._require(set(result) == fields and result["schema"] == "costflow.current_user_root_result.v1"
                   and result["passed"] is True and result["approval_sha256"] == approval_sha256
                   and gate._hex(approval_sha256) and result["root_sha256"] == ROOT_SHA256
-                  and result["scope"] == "CurrentUser/Root" and result["mode"] == "Sign"
+                  and result["scope"] == "CurrentUser/Root" and result["mode"] == mode
                   and type(result["core_exit_code"]) is int and result["core_exit_code"] == 0
                   and all(result[name] is True for name in ("mutation_known", "introduced_absent", "baseline_preserved", "store_closed", "cleanup_confirmed"))
                   and all(result[name] is False for name in ("abrupt_termination_proved", "release_qualified", "promotion_allowed")),
@@ -71,7 +78,6 @@ def check_trust_cleanup(approval: dict, approval_sha256: str, result: dict) -> d
         "add": True, "add_error": 0, "delete": True, "delete_error": 0}
     gate._require((existing or introduced) and gate._same(result["native_codes"], expected),
                   "Only confirmed owned additions authorize deletion", "TRUST_OWNERSHIP_REJECTED")
-    return {"temporary_root_cleanup_consistent": True, "receipt_authenticated": False, **gate._disabled()}
 
 
 def main() -> int:

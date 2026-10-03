@@ -1,5 +1,42 @@
 # CostFlow cloud signing preparation — zero added spend
 
+## Latest staged outcome — October 3
+
+The unsigned path repair is independently frozen and pushed at
+`2967853e935f756e971ab48d87d6432f37b1ac30`, tree
+`ac780c776f367207f0eaf645ade37ad868f2ed70`, branch
+`cloud/unsigned-product-inventory-frozen-c-20261003`. It replaces the ASCII
+filename whitelist with Windows legality checks and bounded relative failure
+diagnostics. Its 1,154 passed / 36 skipped preparation gate does not qualify
+packaging. The fresh `cloud/unsigned-product-activation-v2` ref remains absent;
+only the parent can approve that single capped run. It does not depend on signer
+readiness. The actual first failing filename in run 37141101369 was not retained.
+
+The separately approved public-only Root [run 37144219003](https://github.com/justintanghx/CostFlow/actions/runs/37144219003)
+timed out at its ten-minute cap. Its exact downloaded ZIP contains one zero-byte
+receipt, so Root introduction and cleanup are unobserved and unqualified. The
+[immutable outcome](signing-owner-approval/root-run-37144219003.json) records the
+source, activation, artifact and log hashes. No retry was made. The adapter now
+persists a negative receipt before native calls, emits fixed public stage markers,
+and refuses empty readback. These repairs have only offline evidence; they do
+not establish the cause of the native block or bypass Windows trust warnings.
+
+The parent accepted the explicit internal test publisher policy described in
+[CLOUD_SIGNING_INTERNAL_TEST_REVIEW.md](CLOUD_SIGNING_INTERNAL_TEST_REVIEW.md).
+The shared signer implements publisher `NoCheck` per call, records revocation
+as not checked/unqualified, and retains exact certificate/PE/CMS checks and
+online TSA validation. System settings, public release and SmartScreen claims
+remain disabled. This supersedes the earlier strict-publisher-only statement below.
+
+The owner-local public launch producer and default-Check publisher are implemented
+at `scripts/build_owner_signing_launch.py` and
+`scripts/owner/Publish-CostFlowSigningLaunch.ps1`. They reuse existing intake,
+five original qualification reports, custody and cleanup checks. A sealable
+launch requires successful exact-source native Root evidence; the failed run
+cannot satisfy it. No launch bundle has been sealed, no Signing files have been
+published by the team, and no signing dispatch has occurred. Publisher refinement
+is paused while the unsigned product pack remains the critical path.
+
 ## Current boundary — October 3 owner storage complete
 
 The owner reported successful `StoreDisabled` at 17:24:17 UTC, message
