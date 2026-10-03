@@ -1,4 +1,4 @@
-name: Synthetic native signing ownership rehearsal (disabled)
+name: Synthetic native signing ownership rehearsal (proposed activation)
 'on':
   push:
     branches: [cloud/signing-native-ownership-activation-v4]
@@ -9,10 +9,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   native_ownership_rehearsal:
-    # No runner allocation or native action while literally false. Filling pins
-    # or merging this file grants no execution or persistent-object approval.
+    # Frozen proposal only. Fresh exact owner approval is external.
+    # Ordinary prep publication does not create the native activation ref.
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false && github.event.forced == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -29,9 +29,9 @@ jobs:
     env:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
-      FROZEN_PROBE_SHA: ''
-      FROZEN_PROBE_TREE: ''
-      FROZEN_APPROVAL_SHA256: ''
+      FROZEN_PROBE_SHA: '0c155cba62b6c969de62f313dcca9dd62fbe34ae'
+      FROZEN_PROBE_TREE: 'f65e41c3e2acc4897a1dbed8ae49612c50ba3819'
+      FROZEN_APPROVAL_SHA256: 'c281428165c4e246559eebf799ab061719715f99302cff23959cb1a6ce1c9ac2'
       # Owner approval binds the immutable commit BEFORE this one ref is pushed.
       # This event SHA is a consistency value, not independent approval evidence.
       ACTIVATION_SHA: ${{ github.sha }}
