@@ -1,8 +1,11 @@
 {
   "schema": "costflow.current_user_root_rehearsal_approval.v1",
-  "enabled": false,
+  "enabled": true,
   "repository": "justintanghx/CostFlow",
-  "implementation": {"commit": "", "tree": ""},
+  "implementation": {
+    "commit": "503584270e822fd54aa05a593501240dae44da21",
+    "tree": "ed25c24aaa16785df0cd8306b4c3420c7bd3bd0f"
+  },
   "trust": {
     "mode": "disposable-current-user-root-v1",
     "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
@@ -15,5 +18,8 @@
     "remove_only_new_exact_context": true,
     "strict_online_revocation": true
   },
-  "zero_spend": {"approved": false, "evidence_sha256": ""}
+  "zero_spend": {
+    "approved": true,
+    "evidence_sha256": "28f1f347276c10cdfb5aff4c640fe7d4acc5ba95198e7968c4b84f63e8171198"
+  }
 }
