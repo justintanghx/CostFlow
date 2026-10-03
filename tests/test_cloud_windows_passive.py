@@ -10,7 +10,7 @@ from scripts import cloud_windows_historical_diagnostic as d
 from scripts import cloud_windows_passive as p
 
 
-@pytest.mark.parametrize("mode", ["typed", "unsupported", "wrong-tag", "invalid-bool", "read-failed", "check-failed", "clear-failed", "s-false", "init-failed"])
+@pytest.mark.parametrize("mode", ["typed", "unsupported", "wrong-tag", "invalid-bool", "read-failed", "check-failed", "clear-failed", "s-false", "init-failed", "scan"])
 def test_diagnostic_variant_facts_survive_cleanup_and_canonical_check(monkeypatch, mode):
     held, events = [], []
 
@@ -54,7 +54,18 @@ def test_diagnostic_variant_facts_survive_cleanup_and_canonical_check(monkeypatc
     from_handle = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p,
         ctypes.POINTER(ctypes.c_void_p))(lambda _a, _b, output: setattr(output.contents, "value", element) or 0)
     check_callback = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, Borrowed, ctypes.POINTER(ctypes.c_int32))(check)
-    automation = table({2: release, 6: from_handle, 53: check_callback})
+    child = table({2: release, 11: read_callback})
+    def first(_walker, parent, output):
+        output.contents.value = child if parent == element else None
+        return 0
+    first_callback = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p))(first)
+    sibling_callback = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p))(lambda _w, _n, output: setattr(output.contents, "value", None) or 0)
+    walker = table({2: release, 4: first_callback, 6: sibling_callback})
+    get_walker = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(
+        lambda _a, output: setattr(output.contents, "value", walker) or 0)
+    automation = table({2: release, 6: from_handle, 16: get_walker, 53: check_callback})
 
     def clear(pointer):
         events.append("clear")
@@ -67,7 +78,7 @@ def test_diagnostic_variant_facts_survive_cleanup_and_canonical_check(monkeypatc
     auto = SimpleNamespace(VariantClear=Function(clear))
     monkeypatch.setattr(p.ctypes, "WinDLL", lambda name, **kw: auto if name == "oleaut32" else ole, raising=False)
     monkeypatch.setattr(p.ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE, raising=False)
-    result = p.root_uia(100, diagnostic_details=True)
+    result = p.root_uia(100, diagnostic_details=True, scan_descendants=mode == "scan", deadline=float("inf"))
     if mode == "init-failed":
         assert result["variant_facts"] == {} and events == []
         assert result["error"]["predicate"] == "passive.uia.initialize"
@@ -84,8 +95,11 @@ def test_diagnostic_variant_facts_survive_cleanup_and_canonical_check(monkeypatc
         assert facts["check_hresult"] == -2147467259 and facts["not_supported"] is None
     if mode == "invalid-bool":
         assert facts["bool_valid"] is False and facts["typed_value"] is None
-    assert p.no_dialog(result) is (mode in {"typed", "s-false"})
-    assert events.count("clear") == len(p.PROPERTIES)
+    assert p.no_dialog(result) is (mode in {"typed", "s-false", "scan"})
+    if mode == "scan":
+        p.validate_descendant_scan(result["descendant_scan"])
+        assert result["descendant_scan"]["nodes"] == 1 and events.count("release") == 4
+    assert events.count("clear") == len(p.PROPERTIES) * (2 if mode == "scan" else 1)
     assert events[-3:] == ["release", "release", "uninitialize"]
     assert result["variant_facts"]["pid"]["typed_value"] is None
 
@@ -112,18 +126,28 @@ def fixture():
         uia.update(control_type_id=50032 if hwnd == 400 else 50033, native_hwnd=hwnd, pid=pid,
                    enabled=True, offscreen=hwnd == 300, is_dialog=False, window_pattern=False,
                    is_modal=None, keyboard_focus=False)
-        if hwnd == 500:
-            uia = {"root_only": True, "property_errors": {}, **{key: None for key in p.PROPERTIES},
-                   "error": {"kind": "NativeFailure", "hresult": "0x80004005"}}
+        uia["property_errors"]["is_modal"] = {"kind": "NativeFailure", "hresult": "0x00000000",
+            "predicate": "passive.uia.is_modal.unsupported"}
+        if hwnd == 400:
+            uia.update(window_pattern=True, is_modal=False)
+            uia["property_errors"] = {}
+        if hwnd in (100, 200, 400):
+            uia["descendant_scan"] = {"view": "raw", "complete": True, "nodes": 0, "depth": 0,
+                                      "sha256": "e" * 64, "warning": False}
         s["passive"]["windows"][str(hwnd)] = {"class": name, "parent_hwnd": 400 if hwnd == 500 else 0,
             "root_owner_hwnd": 400 if hwnd == 500 else hwnd, "rect": [0, 0, 0, 0] if hwnd in (300, 350, 500) else [0, 0, 100, 100],
-            "cloaked": 0, "dpi_awareness": 0, "geometry_errors": {}, "screen_intersects": hwnd not in (300, 350, 500),
+            "cloaked": 1 if hwnd in (300, 350) else 0, "dpi_awareness": 0, "geometry_errors": {}, "screen_intersects": hwnd not in (300, 350, 500),
             "foreground": hwnd == 400, "uia": uia}
+    for hwnd in (310, 320, 330, 340):
+        s["windows"][str(hwnd)] = {**s["windows"]["300"], "hwnd": hwnd, "tid": hwnd + 1}
+        s["passive"]["windows"][str(hwnd)] = copy.deepcopy(s["passive"]["windows"]["300"])
+        s["passive"]["windows"][str(hwnd)]["root_owner_hwnd"] = hwnd
+        s["passive"]["windows"][str(hwnd)]["uia"]["native_hwnd"] = hwnd
     return s
 
 
 @pytest.mark.parametrize("hwnd,role", [(100, "desktop"), (200, "taskbar"), (300, "passive-explorer-helper"),
-    (350, "passive-explorer-helper"), (400, "preexisting-runner-terminal"), (500, "verified-message-only-pseudoconsole")])
+    (350, "passive-explorer-helper"), (400, "preexisting-runner-terminal"), (500, "preexisting-empty-pseudoconsole")])
 def test_exact_preexisting_native_roles_without_process_wide_permission(hwnd, role):
     s = fixture()
     p.validate_evidence(s["passive"], s["windows"], s["processes"])
@@ -185,13 +209,16 @@ def test_explorer_helper_needs_native_nonpresentation_and_passive_safety(hwnd, c
         m["foreground"] = True
     else:
         m["uia"]["offscreen"] = None
-    expected = "passive-explorer-helper" if hwnd == 350 and change == "unknown-offscreen" else None
+        m["uia"]["property_errors"]["offscreen"] = {"kind": "NativeFailure", "hresult": "0x00000000",
+            "predicate": "passive.uia.offscreen.unsupported"}
+    expected = "passive-explorer-helper" if change == "unknown-offscreen" or hwnd == 350 and change == "onscreen" else None
     assert p.background_role(s, s, s["windows"][str(hwnd)]) == expected
 
 
 @pytest.mark.parametrize("change", ["console-witness", "package", "root", "present", "dialog", "uia-owner"])
-def test_pseudoconsole_unsupported_uia_exception_is_only_native_message_origin(change):
-    s = fixture()
+def test_pseudoconsole_changes_never_inherit_exact_baseline_permission(change):
+    before = fixture()
+    s = copy.deepcopy(before)
     m = s["passive"]["windows"]["500"]
     if change == "console-witness":
         s["passive"]["context"]["console_hwnd"] = 0
@@ -206,7 +233,7 @@ def test_pseudoconsole_unsupported_uia_exception_is_only_native_message_origin(c
     else:
         m["uia"] = copy.deepcopy(s["passive"]["windows"]["400"]["uia"])
         m["uia"].update(native_hwnd=500, pid=30, is_dialog=True)
-    assert p.background_role(s, s, s["windows"]["500"]) is None
+    assert p.background_role(s, before, s["windows"]["500"]) is None
 
 
 def test_dpi_virtualization_does_not_authorize_off_monitor_exception():
@@ -232,6 +259,8 @@ def test_both_guard_paths_skip_exact_background_and_inspect_only_owned_product(t
                                    "sha256": "c" * 64, "session_id": 2}
     current["windows"]["600"] = {"hwnd": 600, "tid": 601, "pid": 40, "visible": True,
         "owner_hwnd": 0, "class_sha256": "d" * 64}
+    current["passive"]["windows"]["600"] = {"uia": {"root_only": True, "property_errors": {},
+        "pid": 40, "native_hwnd": 600, "is_dialog": False, "window_pattern": True, "is_modal": False}}
     selected = d.guard_window_scope(current, baseline, "login-visibility", {40: (140.0, image)}, image, "c" * 64, {})
     seen = []
     monkeypatch.setattr(d, "window_kind", lambda hwnd, checks: seen.append(hwnd) or "login-candidate")
@@ -423,7 +452,7 @@ def test_early_uia_failure_preserves_schema_valid_unknown_and_geometry(monkeypat
     measured = {k: v for k, v in fixture()["passive"]["windows"]["100"].items()
                 if k not in {"class", "parent_hwnd", "root_owner_hwnd", "uia"}}
     monkeypatch.setattr(p, "geometry", lambda _: measured)
-    monkeypatch.setattr(p, "root_uia", lambda _: (_ for _ in ()).throw(OSError("synthetic-sensitive")))
+    monkeypatch.setattr(p, "root_uia", lambda _, **kw: (_ for _ in ()).throw(OSError("synthetic-sensitive")))
     s = fixture()
     s["passive"]["windows"]["100"] = p.native_window(100)
     p.validate_evidence(s["passive"], s["windows"], s["processes"])
@@ -562,7 +591,7 @@ def test_native_context_null_shell_and_console_are_readable_ineligible_witnesses
     s["passive"]["context"] = context
     p.validate_evidence(s["passive"], s["windows"], s["processes"])
     assert p.background_role(s, s, s["windows"]["100"]) is None
-    assert p.background_role(s, s, s["windows"]["500"]) is None
+    assert p.background_role(s, s, s["windows"]["500"]) == "preexisting-empty-pseudoconsole"
 
 
 def test_native_parent_root_zero_remain_telemetry_without_terminal_root_permission(monkeypatch):
@@ -573,7 +602,7 @@ def test_native_parent_root_zero_remain_telemetry_without_terminal_root_permissi
     existing = s["passive"]["windows"]["400"]
     monkeypatch.setattr(p, "geometry", lambda hwnd: {key: value for key, value in existing.items()
         if key in {"rect", "cloaked", "dpi_awareness", "screen_intersects", "foreground", "geometry_errors"}})
-    monkeypatch.setattr(p, "root_uia", lambda hwnd: existing["uia"])
+    monkeypatch.setattr(p, "root_uia", lambda hwnd, **kw: existing["uia"])
     metadata = p.native_window(400)
     assert metadata["parent_hwnd"] == metadata["root_owner_hwnd"] == 0
     s["passive"]["windows"]["400"] = metadata
@@ -608,3 +637,121 @@ def test_empty_rectangle_and_foreground_null_are_valid_geometry_without_prompt_p
     s["passive"]["windows"]["350"]["uia"]["is_dialog"] = True
     p.validate_evidence(s["passive"], s["windows"], s["processes"])
     assert p.background_role(s, s, s["windows"]["350"]) is None
+
+
+@pytest.mark.parametrize("hwnd", [100, 200, 300, 350, 500])
+@pytest.mark.parametrize("fault", ["canonical", "wrong-tag", "read-failed", "clear-failed", "missing"])
+def test_unknown_modality_is_role_scoped_and_requires_canonical_evidence(hwnd, fault):
+    s = fixture()
+    uia = s["passive"]["windows"][str(hwnd)]["uia"]
+    uia.update(window_pattern=None, is_modal=None)
+    uia["property_errors"] = {key: {"kind": "NativeFailure", "hresult": "0x00000000",
+        "predicate": f"passive.uia.{key}.unsupported"} for key in ("window_pattern", "is_modal")}
+    if fault == "wrong-tag":
+        uia["property_errors"]["window_pattern"]["predicate"] = "passive.uia.window_pattern.variant_type"
+    elif fault == "read-failed":
+        uia["property_errors"]["window_pattern"]["hresult"] = "0x80004005"
+    elif fault == "clear-failed":
+        uia["property_errors"]["window_pattern"]["cleanup"] = ["passive.uia.window_pattern.clear"]
+    elif fault == "missing":
+        uia["property_errors"] = {}
+    role = p.background_role(s, s, s["windows"][str(hwnd)])
+    assert (role is not None) is (fault == "canonical")
+    assert uia["window_pattern"] is None and uia["is_modal"] is None
+    assert not p.root_nonmodal(uia)  # Owned product scope never gets this exception.
+
+
+def child_uia(**changes):
+    value = {"root_only": True, "property_errors": {}, **{key: False for key in p.PROPERTIES}}
+    value.update(pid=10, native_hwnd=0, control_type_id=50033)
+    value.update(changes)
+    return value
+
+
+@pytest.mark.parametrize("fault", [None, "dialog", "modal", "unknown", "owner", "window", "focus", "read", "budget", "nodes", "depth", "navigation", "release", "release-debt"])
+def test_bounded_descendant_scan_stops_warning_unknown_and_caps_and_releases(fault):
+    tree = {0: [1, 2], 1: [], 2: []}
+    if fault == "nodes":
+        tree[0] = list(range(1, 130))
+    if fault == "depth":
+        tree = {n: [n + 1] for n in range(10)}
+    acquired, released = [], []
+    def first(parent):
+        if fault == "navigation" and parent == 1:
+            raise p.PassivePredicateFailure("passive.descendants.navigate")
+        value = tree.get(parent, [None])[0] if tree.get(parent) else None
+        if value is not None:
+            acquired.append(value)
+        return value
+    def sibling(node):
+        for nodes in tree.values():
+            if node in nodes:
+                at = nodes.index(node)
+                value = nodes[at + 1] if at + 1 < len(nodes) else None
+                if value is not None:
+                    acquired.append(value)
+                return value
+    def read(node):
+        value = child_uia()
+        if node == 1:
+            if fault in {"dialog", "modal", "focus"}:
+                value[{"dialog": "is_dialog", "modal": "is_modal", "focus": "keyboard_focus"}[fault]] = True
+            elif fault == "unknown":
+                value["is_modal"] = None
+            elif fault == "owner":
+                value["pid"] = 99
+            elif fault == "window":
+                value["control_type_id"] = 50032
+            elif fault in {"read", "release-debt"}:
+                raise p.PassivePredicateFailure("passive.uia.is_dialog.read")
+        return value
+    def release(node):
+        released.append(node)
+        if fault in {"release", "release-debt"}:
+            raise p.PassivePredicateFailure("passive.descendants.release")
+    if fault is None:
+        result = p.bounded_descendant_scan(0, 10, first, sibling, read, release, lambda: True)
+        p.validate_descendant_scan(result)
+        assert result["nodes"] == 2 and result["depth"] == 1
+    else:
+        with pytest.raises(p.PassivePredicateFailure) as caught:
+            p.bounded_descendant_scan(0, 10, first, sibling, read, release, lambda: fault != "budget")
+        if fault == "release-debt":
+            assert caught.value.code == "passive.uia.is_dialog.read"
+            assert caught.value.cleanup == ["passive.descendants.release"]
+    assert sorted(acquired) == sorted(released)
+
+
+@pytest.mark.parametrize("hwnd", [100, 200, 400])
+@pytest.mark.parametrize("fault", ["missing", "incomplete", "warning", "count", "digest", "extra"])
+def test_interactive_baseline_never_bypasses_descendant_warning_scan(hwnd, fault):
+    s = fixture()
+    scan = s["passive"]["windows"][str(hwnd)]["uia"]["descendant_scan"]
+    if fault == "missing":
+        del s["passive"]["windows"][str(hwnd)]["uia"]["descendant_scan"]
+    else:
+        field, value = {"incomplete": ("complete", False), "warning": ("warning", True), "count": ("nodes", 129),
+                        "digest": ("sha256", "unknown"), "extra": ("caption", "private")}[fault]
+        scan[field] = value
+    assert p.background_role(s, s, s["windows"][str(hwnd)]) is None
+
+
+@pytest.mark.parametrize("count", [4, 5, 6])
+def test_dummy_dwm_permission_is_limited_to_five_bound_cloaked_empty_roots(count):
+    s = fixture()
+    for key in [str(hwnd) for hwnd in (310, 320, 330, 340)][:5 - count if count < 5 else 0]:
+        del s["windows"][key]
+        del s["passive"]["windows"][key]
+    if count == 6:
+        s["windows"]["360"] = {**s["windows"]["300"], "hwnd": 360}
+        s["passive"]["windows"]["360"] = copy.deepcopy(s["passive"]["windows"]["300"])
+    assert (p.background_role(s, s, s["windows"]["300"]) is not None) is (count == 5)
+
+
+@pytest.mark.parametrize("control", [None, True, -1, 0, 49999, 50041])
+def test_descendant_unknown_control_type_never_proves_non_window_role(control):
+    released = []
+    with pytest.raises(p.PassivePredicateFailure) as caught:
+        p.bounded_descendant_scan(0, 10, lambda parent: 1 if parent == 0 else None, lambda node: None,
+            lambda node: child_uia(control_type_id=control), released.append, lambda: True)
+    assert caught.value.code == "passive.descendants.warning_or_unknown" and released == [1]

@@ -159,6 +159,8 @@ def test_normal_installer_ui_is_outside_silent_scope_and_login_owner_is_exact(
 ):
     s = snapshot(tmp_path, name=name, visible=True, hwnd=True)
     s["processes"]["10"]["sha256"] = sha
+    s["passive"] = {"windows": {"20": {"uia": {"root_only": True, "property_errors": {},
+        "pid": 10, "native_hwnd": 20, "is_dialog": False, "window_pattern": True, "is_modal": False}}}}
 
     def action():
         d.guard_window_scope(
@@ -439,8 +441,8 @@ def native(tmp_path, monkeypatch):
     monkeypatch.setattr(d.passive, "native_context", lambda: {
         "shell_hwnd": 0, "console_hwnd": 0, "windows_directory": "C:\\Windows", "program_files": "C:\\Program Files"})
     monkeypatch.setattr(d.time, "monotonic", lambda: 0)
-    monkeypatch.setattr(psutil, "pids", lambda: [10] if state.mode == "name-denied" else [])
-    monkeypatch.setattr(psutil, "Process", lambda pid: SimpleNamespace(create_time=lambda: 100.0, name=lambda: None))
+    monkeypatch.setattr(psutil, "pids", lambda: [10])
+    monkeypatch.setattr(psutil, "Process", lambda pid: SimpleNamespace(create_time=lambda: 100.0, name=lambda: None if state.mode == "name-denied" else "fake.exe"))
 
     def process(pid, deadline):
         if state.mode == "process-denied":
@@ -1247,3 +1249,154 @@ def test_actual_pinned_windows_fallback_body_drives_complete_census(monkeypatch)
     assert result["smartscreen.exe"] == [42]
     assert events == [("times", 0), ("fallback", 0), ("times", 0), ("fallback", 0),
                       ("times", 4), ("fallback", 4), ("times", 4), ("fallback", 4), ("times", 42), ("times", 42)]
+
+
+def test_non_target_inventory_churn_and_unbound_name_remain_unqualified(monkeypatch):
+    import psutil
+    calls = iter([[10, 11, 12, 13], [10, 11, 13]])
+    backend = SimpleNamespace(pids=lambda: next(calls), NoSuchProcess=psutil.NoSuchProcess,
+        AccessDenied=psutil.AccessDenied, Process=lambda pid: SimpleNamespace(name=lambda: {11: "", 12: "svchost.exe", 13: "smartscreen.exe"}[pid]))
+    monkeypatch.setattr(d.time, "monotonic", lambda: 0)
+    value = d.non_target_inventory(backend, {10}, 10)
+    d.validate_non_target_inventory(value)
+    assert value["unqualified"] == 3 and value["unreadable_name"] == 1 and value["removed"] == 1
+    assert value["named_security_counts"]["smartscreen.exe"] == 1
+    assert value["warning_absence_qualified"] is False
+
+
+def test_owner_scoped_scan_does_not_reinterpret_global_census(monkeypatch):
+    monkeypatch.setattr(d.time, "monotonic", lambda: 0)
+    backend = SimpleNamespace(pids=lambda: (_ for _ in ()).throw(AssertionError("global scan forbidden")),
+        Process=lambda pid: SimpleNamespace(create_time=lambda: 100.0, name=lambda: "explorer.exe"))
+    assert d.security_process_names(backend, 10, owner_pids={10}) == {role: [] for role in d.SECURITY_PROCESSES}
+
+
+@pytest.mark.parametrize("fault", [None, "birth", "path", "parent", "parent-birth", "parent-path", "hash", "reused", "readback-parent"])
+def test_owned_identity_binding_has_fresh_lineage_hash_and_readback(tmp_path, monkeypatch, fault):
+    path, parent_path = tmp_path / "Setup.exe", tmp_path / "python.exe"
+    state = {"after": False}
+    def process(pid):
+        parent = pid == 1
+        birth = 10.0 if parent else -1 if fault == "birth" else 20.0
+        if parent and fault == "parent-birth":
+            birth += 1
+        if not parent and state["after"] and fault == "reused":
+            birth += 1
+        image = parent_path if parent else path
+        if (parent and fault == "parent-path") or (not parent and fault == "path"):
+            image = tmp_path / "foreign.exe"
+        ppid = 99 if fault == "parent" or state["after"] and fault == "readback-parent" else 1
+        return SimpleNamespace(pid=pid, create_time=lambda: birth, exe=lambda: str(image), ppid=lambda: ppid)
+    def bound(*args):
+        state["after"] = True
+        if fault == "hash":
+            raise RuntimeError("synthetic hash mismatch")
+    monkeypatch.setattr(d.signatures, "_bound_file", bound)
+    backend = SimpleNamespace(Process=process)
+    def action():
+        return d.bind_owned_process(backend, process(2), path, {"bytes": 1, "sha256": "a" * 64}, 1, (10.0, parent_path), {})
+    if fault:
+        with pytest.raises(d.InfrastructureFailure):
+            action()
+    else:
+        assert action() == (20.0, path)
+
+
+@pytest.mark.parametrize("fault", [None, "open", "pid", "times", "zero", "image", "capacity", "launcher", "readback", "close-debt"])
+def test_native_owned_handle_matches_popen_anchor_and_closes_failed_acquisition(tmp_path, monkeypatch, fault):
+    path = tmp_path / "Setup.exe"
+    path.write_bytes(b"synthetic")
+    closed, reads = [], {1: 0, 2: 0}
+    def times(handle, created, *_):
+        reads[handle] += 1
+        created._obj.low = 0 if fault == "zero" else 101 if handle == 2 and fault == "launcher" or reads[handle] > 1 and fault == "readback" else 100
+        created._obj.high = 0
+        return fault != "times"
+    def image(handle, flags, text, count):
+        assert flags == 0 and count._obj.value == 1024
+        text.value = str(path)
+        count._obj.value = 1024 if fault == "capacity" else len(str(path))
+        return fault != "image"
+    api = SimpleNamespace(OpenProcess=Function(lambda access, inherit, pid: 0 if fault == "open" else 1),
+        CloseHandle=Function(lambda handle: closed.append(handle) or fault != "close-debt"),
+        GetProcessId=Function(lambda handle: 8 if fault in {"pid", "close-debt"} else 7),
+        GetProcessTimes=Function(times), QueryFullProcessImageNameW=Function(image))
+    monkeypatch.setattr(d.ctypes, "WinDLL", lambda *args, **kwargs: api, raising=False)
+    if fault:
+        with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+            d.hold_owned_handle(7, path, SimpleNamespace(_handle=2))
+        assert closed == ([] if fault == "open" else [1])
+        if fault == "close-debt":
+            assert caught.value.code == "owned.handle.binding"
+            assert caught.value.receipt["observer_cleanup_primitive"] == "owned.handle.close"
+    else:
+        binding = d.hold_owned_handle(7, path, SimpleNamespace(_handle=2))
+        assert binding["identity"] == {"pid": 7, "creation": 100, "path": path}
+        assert closed == []
+        d.close_owned_handle(binding)
+        assert closed == [1]
+    assert api.OpenProcess.restype is ctypes.c_void_p
+    if fault != "open":
+        assert api.GetProcessTimes.argtypes[0] is ctypes.c_void_p
+
+
+def test_only_non_target_inventory_variation_is_telemetry_and_both_reads_survive(tmp_path):
+    value = payload(snapshot(tmp_path, name=None))
+    first = {"scope": "no-enumerated-default-root-non-target", "observed": 2, "unqualified": 2,
+        "unreadable_name": 1, "added": 0, "removed": 1, "named_security_counts": {role: 0 for role in d.SECURITY_PROCESSES},
+        "warning_absence_qualified": False}
+    second = {**first, "observed": 1, "unqualified": 1, "removed": 0}
+    value["snapshots"][0]["non_target_inventory"] = first
+    value["snapshots"][1]["non_target_inventory"] = second
+    result = d.validate_window_observation(value, SOURCE)
+    assert result["non_target_inventory"] == first and result["non_target_inventory_readback"] == second
+    d.guard_window_scope(result, result, "silent-install", {}, tmp_path / "CostFlow.exe", "a" * 64, {})
+    value["snapshots"][1]["active"] = False
+    with pytest.raises(d.ObserverPrimitiveFailure):
+        d.validate_window_observation(value, SOURCE)
+
+
+@pytest.mark.parametrize("fault", ["scope", "qualified", "extra", "bool", "unreadable", "missing-readback"])
+def test_inventory_telemetry_has_closed_unqualified_bounded_schema(tmp_path, fault):
+    value = payload(snapshot(tmp_path, name=None))
+    inventory = {"scope": "no-enumerated-default-root-non-target", "observed": 1, "unqualified": 1,
+        "unreadable_name": 0, "added": 0, "removed": 0, "named_security_counts": {role: 0 for role in d.SECURITY_PROCESSES},
+        "warning_absence_qualified": False}
+    if fault == "scope":
+        inventory["scope"] = "zero-hwnd-non-target"
+    elif fault == "qualified":
+        inventory["warning_absence_qualified"] = True
+    elif fault == "extra":
+        inventory["image"] = "unqualified-private"
+    elif fault == "bool":
+        inventory["observed"] = True
+    elif fault == "unreadable":
+        inventory["unreadable_name"] = 2
+    value["snapshots"][0]["non_target_inventory"] = inventory
+    if fault != "missing-readback":
+        value["snapshots"][1]["non_target_inventory"] = dict(inventory)
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.validate_window_observation(value, SOURCE)
+    assert caught.value.code == "snapshot.inventory.schema"
+
+
+@pytest.mark.parametrize("fault", ["disappeared", "denied", "unexpected"])
+def test_non_target_name_failures_are_unqualified_or_fixed_diagnostic(monkeypatch, fault):
+    import psutil
+    def name():
+        if fault == "disappeared":
+            raise psutil.NoSuchProcess(2)
+        if fault == "denied":
+            raise psutil.AccessDenied(2)
+        raise RuntimeError("synthetic-private-message")
+    backend = SimpleNamespace(pids=lambda: [1, 2], Process=lambda pid: SimpleNamespace(name=name),
+        NoSuchProcess=psutil.NoSuchProcess, AccessDenied=psutil.AccessDenied)
+    monkeypatch.setattr(d.time, "monotonic", lambda: 0)
+    if fault == "unexpected":
+        with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+            d.non_target_inventory(backend, {1}, 10)
+        assert caught.value.code == "snapshot.inventory.name"
+        assert "synthetic-private-message" not in json.dumps(caught.value.receipt)
+    else:
+        value = d.non_target_inventory(backend, {1}, 10)
+        assert value["unqualified"] == value["unreadable_name"] == 1

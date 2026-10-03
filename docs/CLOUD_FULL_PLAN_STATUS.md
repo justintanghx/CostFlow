@@ -1225,9 +1225,53 @@ results before clearing each owning VARIANT. The borrowed by-value ABI copy owns
 no references. Unsupported, invalid or failed modal/offscreen reads stay unknown.
 At most two additional process enumerations retain transition identities and
 reconciliation counts; the initial instability is never replaced by a later
-stable result. This is a prepared diagnostic follow-up, not real v2 execution or
-Windows product/install/signing acceptance. Its fresh activation branch is
-`cloud/windows-census-native-details-activation-20261003`.
+stable result. The v2 census subsequently executed once as run 37109976829, attempt 1 (125 seconds).
+Its bounded collection completed; field/stability acceptance remained false.
+Canonical unsupported modal/window-pattern values stayed unknown, and private
+empty-name/churn details identified the global scan's unrelated observations.
+It supplied no Windows product/install/signing acceptance. No census is repeated
+for the operation-scoped historical diagnostic preparation below.
+
+## Operation-scoped historical Windows diagnostic preparation
+
+The offline completeness correction now carries private field and snapshot-close
+failures through UIA enrichment. It can also promote a healthy pre-UIA incomplete
+receipt only after the actual UIA measurements complete. Collection completeness,
+field measurement and identity stability remain separate predicates.
+
+The revised historical guard binds each allowed per-job baseline HWND to its
+class, owning process birth/path/hash/session, cached Microsoft signer proof and
+measured geometry. Its finite roles are Progman, Shell_TrayWnd, exactly five
+cloaked empty DummyDWM listeners, cloaked Edge UI helper, an empty nonpresent
+PseudoConsole root and a proved nonmodal Windows Terminal root. Canonical UIA
+Not Supported remains unknown and is inapplicable only under the exact non-window
+role proof. Product WindowPattern/modal/dialog proof remains strict. Baseline
+interactive roots also receive a read-only RawView descendant warning scan,
+bounded to 128 nodes, depth 8 and the existing owned observer deadline. Unknown
+providers, warnings, caps, failed reads/cleanup and changed relevant identities
+stop. No names, captions, values or input are read or sent by that scan.
+
+No-enumerated-input-Default-root process inventory is unqualified telemetry;
+churn and unavailable names there do not approve an image or prove warning
+absence. Every actual enumerated window owner remains strict. Setup/product/
+updater ownership adds retained query-only native handles, exact launcher-handle
+PID/creation/path binding, parent birth/path, exact file hash and fresh readbacks.
+Unclassified owned descendants stop; cleanup operates only on proved owned
+identities and records retained-handle closure debt.
+
+The disabled historical workflow's prepared unique activation branch is
+`cloud/windows-operation-guard-activation-20261003`. It reuses only the pinned
+public 2.4.6 Setup/full-package identities and byte-preserved public proof from
+existing prepared inputs; no package, profile, key or trust-store operation is
+performed during preparation. A separate source-bound fixture and eight exact
+workflow pins are reviewed locally before the parent considers any activation.
+The existing windows-2025 / 18-minute job / 12-minute applied-step caps, one fresh
+push trigger, one attempt and sole one-day private receipt are retained. This
+preparation grants no publication or CI authorization. Fresh included-minute/
+storage/zero-overage evidence and exact parent approval are still required.
+Actual historical install/UI, current product, signed release, 2.4.5 baseline,
+upgrade, BUSINESS and consumer SmartScreen qualification remain unexecuted or
+unqualified by this change. `nativeTrust=false` is no release qualification.
 
 ## Existing Shanghai Lighthouse and connection path
 

@@ -3,7 +3,6 @@
 import ctypes
 import hashlib
 import json
-import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -251,6 +250,8 @@ def driver(tmp_path, monkeypatch):
         hash_reads=0,
         source_reads=0,
         close_snapshots=0,
+        phase=None,
+        cleanup_started=False,
     )
 
     class Process:
@@ -268,17 +269,20 @@ def driver(tmp_path, monkeypatch):
                 "create_time": 1000.0 + self.pid,
             }
 
+        def ppid(self):
+            return self.parent
+
         def exe(self):
             return str(self.path)
 
         def create_time(self):
             self.reads += 1
-            if state.mode == "cleanup.identity" and self.pid >= 200 and state.hash_reads >= 5:
+            if state.mode == "cleanup.identity" and self.pid >= 200 and state.cleanup_started:
                 return 99999.0
             if (
-                state.mode in {"guard.process", "process.parent"}
+                state.mode == "process.parent"
                 and self.pid >= 200
-                and self.reads > 1
+                and state.child_generation == 99
             ):
                 return 1001.0 + self.pid
             if state.mode == "baseline.capture" and self.pid == 1:
@@ -313,7 +317,7 @@ def driver(tmp_path, monkeypatch):
             self.returncode = None
 
         def poll(self):
-            if state.mode == "cleanup.poll" and self.pid >= 200 and state.hash_reads >= 5:
+            if state.mode == "cleanup.poll" and self.pid >= 200 and state.phase == "cleanup.poll":
                 raise OSError(5, "SECRET")
             if self.pid == 100:
                 if state.mode == "setup.poll":
@@ -372,6 +376,8 @@ def driver(tmp_path, monkeypatch):
                 "app.unique_login",
             }:
                 generation = state.child_generation
+                if state.mode == "process.parent":
+                    state.child_generation = 99
                 parent = state.active if generation == 0 else 500 + generation - 1
                 pid = 500 + generation
                 child = Process(pid, image, parent)
@@ -531,10 +537,7 @@ def driver(tmp_path, monkeypatch):
             raise RuntimeError("SECRET-hash")
         if path == image:
             state.hash_reads += 1
-            fail_at = {"app.hash_before": 2, "process.child_hash": 3, "app.hash_after": 3}.get(
-                state.mode
-            )
-            if state.hash_reads == fail_at:
+            if state.mode in {"app.hash_before", "process.child_hash", "app.hash_after"} and state.phase == state.mode:
                 raise RuntimeError("SECRET-hash")
 
     def desktop(checks):
@@ -547,7 +550,7 @@ def driver(tmp_path, monkeypatch):
         "os",
         SimpleNamespace(
             name="nt",
-            getpid=os.getpid,
+            getpid=lambda: 1,
             environ={
                 "APPDATA": str(appdata),
                 "GITHUB_ACTIONS": "true",
@@ -556,7 +559,23 @@ def driver(tmp_path, monkeypatch):
             },
         ),
     )
+    original_check = d.infrastructure_check
+    def phased_check(checks, code, action, **conditions):
+        previous = state.phase
+        state.phase = code
+        if code == "cleanup.poll":
+            state.cleanup_started = True
+        try:
+            return original_check(checks, code, action, **conditions)
+        finally:
+            state.phase = previous
+    monkeypatch.setattr(d, "infrastructure_check", phased_check)
     monkeypatch.setattr(d, "python_ownership", lambda: {})
+    monkeypatch.setattr(d, "hold_owned_handle", lambda pid, path, launcher: {"api": None, "handle": pid,
+        "identity": {"pid": pid, "path": path, "creation": 1000 + pid}})
+    monkeypatch.setattr(d, "read_owned_handle", lambda api, handle: {"pid": handle,
+        "path": state.processes[handle].path, "creation": 1000 + handle})
+    monkeypatch.setattr(d, "close_owned_handle", lambda binding: None)
 
     def source_read(**_):
         state.source_reads += 1
@@ -582,6 +601,10 @@ def driver(tmp_path, monkeypatch):
             p = state.processes.get(pid)
             processes[str(pid)] = {"pid": pid, "created": p.create_time() if p else 1000.0 + pid,
                 "path": str(p.path if p else tmp_path / "unknown.exe"), "sha256": "a" * 64, "session_id": 2}
+        if state.mode == "guard.process":
+            for pid, value in processes.items():
+                if int(pid) >= 200:
+                    value["created"] += 1
         security = {role: [] for role in d.SECURITY_PROCESSES}
         if state.mode in {"guard.security", "background_security"}:
             security["smartscreen.exe"] = [999]
@@ -593,7 +616,10 @@ def driver(tmp_path, monkeypatch):
         if state.mode == "baseline_shell_prompt":
             rows["10"]["visible"] = True
         return {"session_id": 2, "desktop": "WinSta0/Default", "active": True,
-                "windows": rows, "processes": processes, "security": security}
+                "windows": rows, "processes": processes, "security": security,
+                "passive": {"windows": {key: {"uia": {"root_only": True, "property_errors": {},
+                    "pid": w["pid"], "native_hwnd": w["hwnd"], "window_pattern": True,
+                    "is_modal": False, "is_dialog": False}} for key, w in rows.items() if w["visible"]}}}
 
     monkeypatch.setattr(d, "observe_windows", observation)
     monkeypatch.setattr(d, "window_kind", lambda *_, **__: "login-candidate")
@@ -1013,7 +1039,7 @@ def test_launch_identity_and_witness_birth_faults_are_not_generic(driver, monkey
 
                 def read():
                     value = birth()
-                    if process.reads == 3:
+                    if driver.phase == "app.birth":
                         raise psutil.AccessDenied(process.pid)
                     return value
 

@@ -1,11 +1,14 @@
 """Bounded native root metadata and exact preexisting infrastructure roles.
 
-No captions, values, tree walking, input, focus changes or OS policy changes.
+No captions, values, input, focus changes or OS policy changes.
+Interactive baseline roots receive a bounded read-only raw-view warning scan.
 All native calls run inside the existing hard-timeout owned observer.
 """
 import ctypes
 import hashlib
+import json
 import re
+import time
 import uuid
 from pathlib import PureWindowsPath
 
@@ -291,11 +294,98 @@ def failure(exc):
     return result
 
 
+PREDICATES.update({"passive.role.operation", "passive.descendants.walker", "passive.descendants.navigate",
+                   "passive.descendants.release", "passive.descendants.budget", "passive.descendants.limit",
+                   "passive.descendants.warning_or_unknown", "passive.descendants.schema"})
 PREDICATES.update(f"passive.uia.{key}.{suffix}" for key in PROPERTIES for suffix in ("check", "unsupported"))
 
 
+def canonical_unknown(uia, key):
+    error = uia.get("property_errors", {}).get(key, {})
+    return (uia.get(key) is None and error.get("predicate") == f"passive.uia.{key}.unsupported"
+            and not error.get("cleanup") and error.get("hresult") == "0x00000000")
+
+
+def root_nonmodal(uia, *, allow_unsupported=False):
+    if "error" in uia or uia.get("is_dialog") is not False:
+        return False
+    permitted = ({key for key in ("window_pattern", "is_modal", "offscreen") if canonical_unknown(uia, key)}
+                 if allow_unsupported else set())
+    if set(uia.get("property_errors", {})) - permitted:
+        return False
+    pattern, modal = uia.get("window_pattern"), uia.get("is_modal")
+    if pattern is True:
+        return modal is False
+    return (pattern is False or allow_unsupported and canonical_unknown(uia, "window_pattern")) and (
+            modal is False or allow_unsupported and canonical_unknown(uia, "is_modal"))
+
+
+def validate_descendant_scan(value):
+    if (not isinstance(value, dict) or set(value) != {"view", "complete", "nodes", "depth", "sha256", "warning"}
+            or value["view"] != "raw" or value["complete"] is not True or value["warning"] is not False
+            or type(value["nodes"]) is not int or not 0 <= value["nodes"] <= 128
+            or type(value["depth"]) is not int or not 0 <= value["depth"] <= 8
+            or not isinstance(value["sha256"], str) or re.fullmatch(r"[0-9a-f]{64}", value["sha256"]) is None):
+        raise PassivePredicateFailure("passive.descendants.schema")
+
+
+def clear_descendants(uia):
+    try:
+        validate_descendant_scan(uia.get("descendant_scan"))
+    except PassivePredicateFailure:
+        return False
+    return True
+
+
+def bounded_descendant_scan(root, owner_pid, first, sibling, read, release, budget):
+    """Borrow root; own/release each returned COM element, including failed traversal."""
+    rows, depth_seen = [], 0
+    def present(node):
+        return bool(getattr(node, "value", node))
+    def visit(parent, depth):
+        nonlocal depth_seen
+        if not budget():
+            raise PassivePredicateFailure("passive.descendants.budget")
+        node = first(parent)
+        while present(node):
+            primary = None
+            next_node = None
+            try:
+                if not budget() or len(rows) >= 128 or depth > 8:
+                    raise PassivePredicateFailure("passive.descendants.limit")
+                value = read(node)
+                if (type(owner_pid) is not int or owner_pid <= 0 or value.get("pid") != owner_pid
+                        or type(value.get("control_type_id")) is not int or not 50000 <= value["control_type_id"] <= 50040
+                        or not root_nonmodal(value, allow_unsupported=True)
+                        or value.get("is_dialog") is True or value.get("is_modal") is True
+                        or value.get("control_type_id") == 50032 or value.get("keyboard_focus") is not False):
+                    raise PassivePredicateFailure("passive.descendants.warning_or_unknown")
+                rows.append({key: value.get(key) for key in PROPERTIES} | {"depth": depth})
+                depth_seen = max(depth_seen, depth)
+                visit(node, depth + 1)
+                next_node = sibling(node)
+            except BaseException as exc:
+                primary = exc
+                raise
+            finally:
+                try:
+                    native_call("passive.descendants.release", lambda node=node: release(node))
+                except PassivePredicateFailure as exc:
+                    if primary is None:
+                        if present(next_node):
+                            cleanup_failure(exc, "passive.descendants.release", lambda next_node=next_node: release(next_node))
+                        raise
+                    if isinstance(primary, PassivePredicateFailure):
+                        primary.cleanup.append(exc.code)
+            node = next_node
+    visit(root, 1)
+    return {"view": "raw", "complete": True, "nodes": len(rows), "depth": depth_seen,
+            "sha256": hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+            "warning": False}
+
+
 @diagnostic_stage("passive.root_uia.unclassified")
-def root_uia(hwnd, *, diagnostic_details=False):
+def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline=None):
     """Only the fixed numeric/boolean root properties, with defaults disabled."""
     class Record(ctypes.Structure):
         _fields_ = [("record", ctypes.c_void_p), ("info", ctypes.c_void_p)]
@@ -346,20 +436,10 @@ def root_uia(hwnd, *, diagnostic_details=False):
     result = {"root_only": True, **{k: None for k in PROPERTIES}, "property_errors": {}}
     if diagnostic_details:
         result["variant_facts"] = {}
-    initialized, primary = False, None
-    try:
-        checked("passive.uia.initialize", lambda: ole.CoInitializeEx(None, 2))
-        initialized = True
-        def guid(value):
-            return (ctypes.c_ubyte * 16).from_buffer_copy(uuid.UUID(value).bytes_le)
-        clsid, iid = guid("ff48dba4-60ef-4201-aa87-54103eef594e"), guid("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee")
-        checked("passive.uia.create", lambda: ole.CoCreateInstance(ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(automation)))
-        if diagnostic_condition('passive.root_uia.uia_automation_unavailable.01', lambda: (not automation.value)):
-            raise PassivePredicateFailure('passive.root_uia.uia_automation_unavailable.01', 'UIA automation unavailable')
-        checked("passive.uia.from_handle", lambda: method(automation, 6, ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(
-            automation, hwnd, ctypes.byref(element)))
-        if diagnostic_condition('passive.root_uia.uia_root_unavailable.01', lambda: (not element.value)):
-            raise PassivePredicateFailure('passive.root_uia.uia_root_unavailable.01', 'UIA root unavailable')
+    def read_properties(element):
+        result = {"root_only": True, **{k: None for k in PROPERTIES}, "property_errors": {}}
+        if diagnostic_details:
+            result["variant_facts"] = {}
         read = native_call("passive.uia.method_read", lambda: method(element, 11, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.POINTER(Variant)))
         check_supported = (native_call("passive.uia.check_method", lambda: method(automation, 53, ctypes.c_int32,
                             BorrowedVariant, ctypes.POINTER(ctypes.c_int32))) if diagnostic_details else None)
@@ -421,6 +501,51 @@ def root_uia(hwnd, *, diagnostic_details=False):
                 if property_failure is not None:
                     result[key] = None
                     result["property_errors"][key] = failure(property_failure)
+        return result
+
+    initialized, primary = False, None
+    try:
+        checked("passive.uia.initialize", lambda: ole.CoInitializeEx(None, 2))
+        initialized = True
+        def guid(value):
+            return (ctypes.c_ubyte * 16).from_buffer_copy(uuid.UUID(value).bytes_le)
+        clsid, iid = guid("ff48dba4-60ef-4201-aa87-54103eef594e"), guid("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee")
+        checked("passive.uia.create", lambda: ole.CoCreateInstance(ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(automation)))
+        if diagnostic_condition('passive.root_uia.uia_automation_unavailable.01', lambda: (not automation.value)):
+            raise PassivePredicateFailure('passive.root_uia.uia_automation_unavailable.01', 'UIA automation unavailable')
+        checked("passive.uia.from_handle", lambda: method(automation, 6, ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(
+            automation, hwnd, ctypes.byref(element)))
+        if diagnostic_condition('passive.root_uia.uia_root_unavailable.01', lambda: (not element.value)):
+            raise PassivePredicateFailure('passive.root_uia.uia_root_unavailable.01', 'UIA root unavailable')
+        result = read_properties(element)
+        if scan_descendants:
+            walker = ctypes.c_void_p()
+            walker_primary = None
+            try:
+                checked("passive.descendants.walker", lambda: method(automation, 16, ctypes.c_int32,
+                    ctypes.POINTER(ctypes.c_void_p))(automation, ctypes.byref(walker)))
+                if not walker.value:
+                    raise PassivePredicateFailure("passive.descendants.walker")
+                def navigation(pointer, slot):
+                    output = ctypes.c_void_p()
+                    try:
+                        checked("passive.descendants.navigate", lambda: method(walker, slot, ctypes.c_int32,
+                            ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(walker, pointer, ctypes.byref(output)))
+                        return output
+                    except PassivePredicateFailure as exc:
+                        if output.value:
+                            cleanup_failure(exc, "passive.descendants.release", lambda: method(output, 2, ctypes.c_uint32)(output))
+                        raise
+                result["descendant_scan"] = bounded_descendant_scan(element, result.get("pid"),
+                    lambda node: navigation(node, 4), lambda node: navigation(node, 6), read_properties,
+                    lambda node: native_call("passive.descendants.release", lambda: method(node, 2, ctypes.c_uint32)(node)),
+                    lambda: deadline is not None and time.monotonic() < deadline)
+            except Exception as exc:
+                walker_primary = exc if isinstance(exc, PassivePredicateFailure) else PassivePredicateFailure("passive.root_uia.unclassified", exc=exc)
+                raise walker_primary from None
+            finally:
+                if walker.value:
+                    cleanup_failure(walker_primary, "passive.descendants.release", lambda: method(walker, 2, ctypes.c_uint32)(walker))
     except Exception as exc:
         primary = exc if isinstance(exc, PassivePredicateFailure) else PassivePredicateFailure("passive.root_uia.unclassified", exc=exc)
     finally:
@@ -650,7 +775,7 @@ def native_context():
 
 
 @diagnostic_stage("passive.native_window.unclassified")
-def native_window(hwnd):
+def native_window(hwnd, *, deadline=None):
     api = ctypes.WinDLL("user32", use_last_error=True, winmode=0x800)
     api.GetClassNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int32]
     api.GetClassNameW.restype = ctypes.c_int32
@@ -671,7 +796,9 @@ def native_window(hwnd):
         return result
     result.update(measured_geometry)
     try:
-        result["uia"] = root_uia(hwnd)
+        interactive = result["class"] in {"Progman", "Shell_TrayWnd", "CASCADIA_HOSTING_WINDOW_CLASS"}
+        result["uia"] = root_uia(hwnd, diagnostic_details=True, scan_descendants=interactive, deadline=deadline)
+        result["uia"].pop("variant_facts", None)
     except (OSError, RuntimeError, AttributeError) as exc:
         result["uia"] = {"root_only": True, "property_errors": {},
                          **{k: None for k in PROPERTIES}, "error": failure(exc)}
@@ -759,7 +886,7 @@ def validate_evidence(evidence, windows, processes):
             raise PassivePredicateFailure('passive.validate.uia.01', 'Fixed root passive UIA required')
         if diagnostic_condition('passive.validate.uia.02', lambda uia=uia: (not {"root_only", "property_errors", *PROPERTIES} <= set(uia))):
             raise PassivePredicateFailure('passive.validate.uia.02', 'Fixed root passive UIA required')
-        if diagnostic_condition('passive.validate.uia.03', lambda uia=uia: (set(uia) - {"root_only", "property_errors", "error", *PROPERTIES})):
+        if diagnostic_condition('passive.validate.uia.03', lambda uia=uia: (set(uia) - {"root_only", "property_errors", "error", "descendant_scan", *PROPERTIES})):
             raise PassivePredicateFailure('passive.validate.uia.03', 'Fixed root passive UIA required')
         if diagnostic_condition('passive.validate.uia.04', lambda uia=uia: (uia["root_only"] is not True)):
             raise PassivePredicateFailure('passive.validate.uia.04', 'Fixed root passive UIA required')
@@ -775,6 +902,8 @@ def validate_evidence(evidence, windows, processes):
             raise PassivePredicateFailure('passive.validate.uia.09', 'Fixed root passive UIA required')
         if diagnostic_condition('passive.validate.uia.10', lambda uia=uia: (any(uia[k] is not None for k in uia["property_errors"]))):
             raise PassivePredicateFailure('passive.validate.uia.10', 'Fixed root passive UIA required')
+        if "descendant_scan" in uia:
+            validate_descendant_scan(uia["descendant_scan"])
     for value in signers.values():
         if not isinstance(value, dict):
             raise PassivePredicateFailure("passive.signer.mapping", "Fixed native signer error required")
@@ -859,64 +988,45 @@ def background_role(current, baseline, window, diagnostics=None):
     same_shell_owner = (shell and shell["pid"] == window["pid"]
                         and evidence["windows"].get(str(shell["hwnd"]), {}).get("class") == "Progman")
     root_binding = (uia.get("native_hwnd") == window["hwnd"] and uia.get("pid") == window["pid"])
-    if (role_condition('passive.role.contract05.p01', lambda: (explorer), diagnostics, reject=False)
-            and role_condition('passive.role.contract05.p02', lambda: (same_shell_owner), diagnostics, reject=False)
-            and role_condition('passive.role.contract05.p03', lambda: (root_binding), diagnostics, reject=False)
-            and role_condition('passive.role.contract05.p04', lambda: (no_dialog(uia)), diagnostics, reject=False)
-            and role_condition('passive.role.contract05.p05', lambda: (uia.get("control_type_id") == 50033), diagnostics, reject=False)):
-        if (role_condition('passive.role.contract08.p01', lambda: (name == "Progman"), diagnostics, reject=False)
-                and role_condition('passive.role.contract08.p02', lambda: (window["hwnd"] == context["shell_hwnd"]), diagnostics, reject=False)):
+    if metadata.get("geometry_errors") or any(metadata.get(k) is None for k in
+            ("rect", "cloaked", "dpi_awareness", "screen_intersects")):
+        return None
+    if not metadata.get("root_owner_hwnd"):
+        return None
+    # Unknown applies only when CheckNotSupported established it, without cleanup/read failure.
+    safe_root = (root_binding and uia.get("control_type_id") in {50032, 50033}
+                 and root_nonmodal(uia, allow_unsupported=True) and uia.get("keyboard_focus") is False)
+    if explorer and same_shell_owner and safe_root and uia.get("control_type_id") == 50033:
+        if name == "Progman" and window["hwnd"] == context["shell_hwnd"] and clear_descendants(uia):
             return "desktop"
-        if (role_condition('passive.role.contract09.p01', lambda: (name == "Shell_TrayWnd"), diagnostics, reject=False)
-                and role_condition('passive.role.contract09.p02', lambda: (sum(w.get("class") == name for w in evidence["windows"].values()) == 1), diagnostics, reject=False)):
+        if name == "Shell_TrayWnd" and sum(w.get("class") == name for w in evidence["windows"].values()) == 1 and clear_descendants(uia):
             return "taskbar"
-        if (role_condition('passive.role.contract10.p01', lambda: (name in {"DummyDWMListenerWindow", "EdgeUiInputTopWndClass"}), diagnostics, reject=False)
-                and role_condition('passive.role.contract10.p02', lambda: (nonpresent(metadata)), diagnostics, reject=False)
-                and role_condition('passive.role.contract10.p03', lambda: (metadata["foreground"] is False), diagnostics, reject=False)
-                and role_condition('passive.role.contract10.p04', lambda: (uia.get("keyboard_focus") is False), diagnostics, reject=False)
-                and role_condition('passive.role.contract10.p05', lambda: (uia.get("control_type_id") == 50033), diagnostics, reject=False)
-                and role_condition('passive.role.contract10.p06', lambda: (name != "DummyDWMListenerWindow" or uia.get("offscreen") is True), diagnostics, reject=False)):
+        empty = metadata["rect"][0] == metadata["rect"][2] or metadata["rect"][1] == metadata["rect"][3]
+        if (name in {"DummyDWMListenerWindow", "EdgeUiInputTopWndClass"}
+                and metadata["foreground"] is False and uia.get("keyboard_focus") is False
+                and metadata["cloaked"] == 1
+                and (name != "DummyDWMListenerWindow" or empty and metadata["screen_intersects"] is False)
+                and sum(w.get("class") == "DummyDWMListenerWindow" for w in evidence["windows"].values()) == 5):
             return "passive-explorer-helper"
     package = path.parent.name
     expected_root = PureWindowsPath(context["program_files"]) / "WindowsApps"
     package_ok = (path.parent.parent == expected_root and re.fullmatch(
         r"Microsoft\.WindowsTerminal_\d+\.\d+\.\d+\.\d+_x64__8wekyb3d8bbwe", package, re.IGNORECASE) is not None)
-    if (role_condition('passive.role.contract06.p01', lambda: (package_ok), diagnostics, reject=False)
-            and role_condition('passive.role.contract06.p02', lambda: (path.name.casefold() == "windowsterminal.exe"), diagnostics, reject=False)
-            and role_condition('passive.role.contract06.p03', lambda: (name == "CASCADIA_HOSTING_WINDOW_CLASS"), diagnostics, reject=False)
-            and role_condition('passive.role.contract06.p04', lambda: (root_binding), diagnostics, reject=False)
-            and role_condition('passive.role.contract06.p05', lambda: (no_dialog(uia)), diagnostics, reject=False)
-            and role_condition('passive.role.contract06.p06', lambda: (uia.get("control_type_id") == 50032), diagnostics, reject=False)
-            and role_condition('passive.role.contract06.p07', lambda: (window["owner_hwnd"] == 0), diagnostics, reject=False)
-            and role_condition('passive.role.contract06.p08', lambda: (metadata["root_owner_hwnd"] == window["hwnd"]), diagnostics, reject=False)):
+    if (package_ok and path.name.casefold() == "windowsterminal.exe"
+            and name == "CASCADIA_HOSTING_WINDOW_CLASS" and safe_root
+            and uia.get("control_type_id") == 50032 and uia.get("window_pattern") is True
+            and uia.get("is_modal") is False and window["owner_hwnd"] == 0
+            and metadata["root_owner_hwnd"] == window["hwnd"] and clear_descendants(uia)):
         return "preexisting-runner-terminal"
-    if (role_condition('passive.role.contract07.p01', lambda: (package_ok), diagnostics, reject=False)
-            and role_condition('passive.role.contract07.p02', lambda: (path.name.casefold() == "openconsole.exe"), diagnostics, reject=False)
-            and role_condition('passive.role.contract07.p03', lambda: (name == "PseudoConsoleWindow"), diagnostics, reject=False)
-            and role_condition('passive.role.contract07.p04', lambda: (window["hwnd"] == context["console_hwnd"]), diagnostics, reject=False)
-            and role_condition('passive.role.contract07.p05', lambda: (nonpresent(metadata)), diagnostics, reject=False)):
-        root = current["windows"].get(str(metadata["root_owner_hwnd"]))
-        if (role_condition('passive.role.contract11.p01', lambda: (root), diagnostics, reject=False)
-                and role_condition('passive.role.contract11.p02', lambda: (root["hwnd"] != window["hwnd"]), diagnostics, reject=False)
-                and role_condition('passive.role.contract11.p03', lambda: (window["owner_hwnd"] == root["hwnd"]), diagnostics, reject=False)):
-            parent = current["processes"].get(str(root["pid"]))
-            if (role_condition('passive.role.contract12.p01', lambda: (parent), diagnostics, reject=False)
-                    and role_condition('passive.role.contract12.p02', lambda: (PureWindowsPath(parent["path"]).parent == path.parent), diagnostics, reject=False)
-                    and role_condition('passive.role.contract12.p03', lambda: (background_role(current, baseline, root) == "preexisting-runner-terminal"), diagnostics, reject=False)
-                    and role_condition('passive.role.contract12.p04', lambda: (metadata["foreground"] is False), diagnostics, reject=False)
-                    and role_condition('passive.role.contract12.p05', lambda: (all(uia.get(k) is not True for k in ("is_dialog", "is_modal", "keyboard_focus"))), diagnostics, reject=False)
-                    and role_condition('passive.role.contract12.p06', lambda: (all(uia.get(k) is None or uia[k] == expected for k, expected in
-                            (("native_hwnd", window["hwnd"]), ("pid", window["pid"])))), diagnostics, reject=False) and role_condition('passive.role.contract12.p07', lambda: ("error" in uia or uia.get("native_hwnd") is None or root_binding and no_dialog(uia)), diagnostics, reject=False)):
-                return "verified-message-only-pseudoconsole"
+    empty = metadata["rect"][0] == metadata["rect"][2] or metadata["rect"][1] == metadata["rect"][3]
+    if (package_ok and path.name.casefold() == "openconsole.exe" and name == "PseudoConsoleWindow"
+            and empty and metadata["screen_intersects"] is False and metadata["foreground"] is False
+            and safe_root and uia.get("keyboard_focus") is False):
+        # This binds one measured nonpresent HWND; it makes no message-only/console association claim.
+        return "preexisting-empty-pseudoconsole"
     if diagnostics is not None:
-        relevant = (("contract05", "contract08") if name == "Progman" else
-                    ("contract05", "contract09") if name == "Shell_TrayWnd" else
-                    ("contract05", "contract10") if name in {"DummyDWMListenerWindow", "EdgeUiInputTopWndClass"} else
-                    ("contract06",) if name == "CASCADIA_HOSTING_WINDOW_CLASS" else
-                    ("contract07", "contract11", "contract12") if name == "PseudoConsoleWindow" else ())
-        first = diagnostics.get("first_by_contract", {})
-        for contract in relevant:
-            if "passive.role." + contract in first:
-                diagnostics["predicate"] = first["passive.role." + contract]
-                break
+        predicate = ("passive.role.contract10.p03" if name in {"DummyDWMListenerWindow", "EdgeUiInputTopWndClass"} and metadata["foreground"] is not False else
+                     "passive.role.contract10.p04" if name in {"DummyDWMListenerWindow", "EdgeUiInputTopWndClass"} and uia.get("keyboard_focus") is not False else
+                     "passive.role.contract05.p05" if explorer and uia.get("control_type_id") != 50033 else "passive.role.operation")
+        diagnostics["predicate"] = predicate
     return None

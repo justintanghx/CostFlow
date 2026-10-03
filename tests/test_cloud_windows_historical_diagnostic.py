@@ -344,7 +344,7 @@ def test_new_lane_is_disabled_and_existing_release_gate_unchanged():
     assert "timeout-minutes: 18" in workflow and "timeout-minutes: 12" in workflow
     assert "retention-days: 1" in workflow
     assert "workflow_dispatch" not in workflow and "compression-level: 0" in workflow
-    assert "cloud/windows-historical-stamp-activation-20261003" in workflow
+    assert "cloud/windows-operation-guard-activation-20261003" in workflow
     assert "github.event.created == true" in workflow and "github.run_attempt == 1" in workflow
     assert "paths:" not in workflow
     assert "path: source" in workflow and "path: public-fixture" in workflow

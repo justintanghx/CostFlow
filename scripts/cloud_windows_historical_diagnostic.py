@@ -1526,11 +1526,14 @@ STABILITY_FIELDS = {
     "context": ("shell_hwnd", "console_hwnd", "windows_directory", "program_files"),
     "metadata": ("class", "root_owner_hwnd", "parent_hwnd", "rect", "cloaked", "dpi_awareness",
                  "screen_intersects", "foreground", "geometry_errors", "uia", "error"),
-    "uia": (*passive.PROPERTIES, "root_only", "property_errors", "error"),
+    "uia": (*passive.PROPERTIES, "root_only", "property_errors", "descendant_scan", "error"),
     "signer": ("trusted", "microsoft_leaf", "leaf_sha256", "state_closed", "policy", "status", "error"),
     "snapshot": ("session_id", "desktop", "active", "windows", "processes", "security", "passive"),
     "security": tuple(sorted(SECURITY_PROCESSES)),
 }
+OBSERVER_PRIMITIVES.update({"snapshot.inventory.schema", "snapshot.inventory.name"})
+OBSERVER_PRIMITIVES.update(f"owned.handle.{suffix}" for suffix in
+                           ("api", "pid", "times", "image", "open", "close", "binding", "launcher"))
 OBSERVER_PRIMITIVES.update(f"snapshot.stable.{group}.{field}" for group, fields in STABILITY_FIELDS.items()
                            for field in (*fields, "coverage", "shape"))
 
@@ -1886,12 +1889,12 @@ def scan_birth(value, category, facts, *, readback=False):
     return (category, "system-placeholder-zero") if kind == "finite-zero" else (category, value)
 
 
-def security_process_names(psutil, deadline):
+def security_process_names(psutil, deadline, *, owner_pids=None):
     security = {role: [] for role in sorted(SECURITY_PROCESSES)}
     facts = {"pid_category": "enumeration", "birth_value": "unread", "readback_value": "unread",
              "name_valid": None, "readback_name_matches": None, "placeholder_name_matches": None}
     try:
-        pids = observer_call("snapshot.names.enumerate", psutil.pids)
+        pids = (observer_call("snapshot.names.enumerate", psutil.pids) if owner_pids is None else sorted(owner_pids))
         observer_require("snapshot.names.shape", isinstance(pids, list))
         seen = set()
         for pid in pids:
@@ -1934,7 +1937,7 @@ def security_process_names(psutil, deadline):
                 security[name.casefold()].append(pid)
         facts = {"pid_category": "enumeration", "birth_value": "unread", "readback_value": "unread",
                  "name_valid": None, "readback_name_matches": None, "placeholder_name_matches": None}
-        after_pids = observer_call("snapshot.names.enumerate", psutil.pids)
+        after_pids = (observer_call("snapshot.names.enumerate", psutil.pids) if owner_pids is None else sorted(owner_pids))
         observer_require("snapshot.names.enumeration_stable", isinstance(after_pids, list)
                          and all(type(pid) is int and 0 <= pid < 2**32 for pid in after_pids)
                          and len(after_pids) == len(seen) and set(after_pids) == seen)
@@ -1942,6 +1945,57 @@ def security_process_names(psutil, deadline):
     except ObserverPrimitiveFailure as exc:
         exc.receipt["name_scan"] = facts
         raise
+
+
+def non_target_inventory(psutil, owner_pids, deadline):
+    """Aggregate zero-HWND observations, never approve their image or warning absence."""
+    before = observer_call("snapshot.names.enumerate", psutil.pids)
+    observer_require("snapshot.names.shape", isinstance(before, list) and len(before) <= 512)
+    observer_require("snapshot.names.pid", all(type(pid) is int and 0 <= pid < 2**32 for pid in before))
+    observer_require("snapshot.names.duplicate", len(before) == len(set(before)))
+    observer_require("snapshot.names.enumeration_stable", set(owner_pids) <= set(before))
+    names, unreadable = {role: 0 for role in sorted(SECURITY_PROCESSES)}, 0
+    for pid in set(before) - set(owner_pids):
+        observation_budget(deadline)
+        try:
+            name = psutil.Process(pid).name()
+            if not isinstance(name, str) or not 0 < len(name) <= 256:
+                unreadable += 1
+            elif name.casefold() in names:
+                names[name.casefold()] += 1
+        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+            unreadable += 1
+        except Exception as exc:
+            raise ObserverPrimitiveFailure("snapshot.inventory.name", exc) from None
+    after = observer_call("snapshot.names.enumerate", psutil.pids)
+    observer_require("snapshot.names.shape", isinstance(after, list) and len(after) <= 512)
+    observer_require("snapshot.names.pid", all(type(pid) is int and 0 <= pid < 2**32 for pid in after))
+    observer_require("snapshot.names.duplicate", len(after) == len(set(after)))
+    observer_require("snapshot.names.enumeration_stable", set(owner_pids) <= set(after))
+    return {"scope": "no-enumerated-default-root-non-target", "observed": len(set(before) - set(owner_pids)),
+            "unqualified": len(set(before) - set(owner_pids)), "unreadable_name": unreadable,
+            "added": len(set(after) - set(before)), "removed": len(set(before) - set(after)),
+            "named_security_counts": names, "warning_absence_qualified": False}
+
+
+def validate_non_target_inventory(value):
+    fields = {"scope", "observed", "unqualified", "unreadable_name", "added", "removed",
+              "named_security_counts", "warning_absence_qualified"}
+    valid = (isinstance(value, dict) and set(value) == fields and value["scope"] == "no-enumerated-default-root-non-target"
+             and value["warning_absence_qualified"] is False
+             and all(type(value[k]) is int and 0 <= value[k] <= 512 for k in
+                     ("observed", "unqualified", "unreadable_name", "added", "removed"))
+             and value["unqualified"] == value["observed"] and value["unreadable_name"] <= value["observed"]
+             and isinstance(value["named_security_counts"], dict)
+             and set(value["named_security_counts"]) == SECURITY_PROCESSES
+             and all(type(v) is int and 0 <= v <= value["observed"] for v in value["named_security_counts"].values())
+             and sum(value["named_security_counts"].values()) <= value["observed"])
+    observer_require("snapshot.inventory.schema", valid)
+
+
+def operation_snapshot(snapshot):
+    # All actual desktop HWNDs/owners remain strict. Only unrelated inventory is telemetry.
+    return {key: value for key, value in snapshot.items() if key != "non_target_inventory"}
 
 
 def native_window_observation(checks: dict, deadline: float) -> dict:
@@ -2031,7 +2085,7 @@ def native_window_observation(checks: dict, deadline: float) -> dict:
             return rows
 
         before = infrastructure_check(checks, "guard.window_identity", windows)
-        security = infrastructure_check(checks, "guard.scan", lambda: security_process_names(psutil, deadline))
+        security = infrastructure_check(checks, "guard.scan", lambda: security_process_names(psutil, deadline, owner_pids={r["pid"] for r in before.values()}))
         for pids in security.values():
             pids.sort()
         require_infrastructure(checks, "guard.scan", sum(map(len, security.values())) <= 16,
@@ -2049,7 +2103,7 @@ def native_window_observation(checks: dict, deadline: float) -> dict:
                 observation_budget(deadline)
                 if not row["visible"]:
                     continue
-                metadata[str(hwnd)] = passive.native_window(hwnd)
+                metadata[str(hwnd)] = passive.native_window(hwnd, deadline=deadline)
                 if metadata[str(hwnd)]["class"] in passive.CLASSES:
                     key = str(row["pid"])
                     if key not in signers:
@@ -2067,13 +2121,15 @@ def native_window_observation(checks: dict, deadline: float) -> dict:
         for pid, process in processes.items():
             readback = observed_process(int(pid), deadline)
             require_stable(checks, "guard.identity", process, readback, "process")
+        inventory = infrastructure_check(checks, "guard.scan", lambda: non_target_inventory(psutil, pids, deadline))
         default_desktop(checks)
         after_context = desktop_context(api)
         require_infrastructure(checks, "guard.session", context == after_context and local_session_active(context["session_id"]) is True,
                                session_id=context["session_id"], identity_stable=context == after_context)
         return {"session_id": context["session_id"], "desktop": "WinSta0/Default", "active": True,
                 "windows": {str(hwnd): row for hwnd, row in sorted(before.items())}, "processes": processes,
-                "security": security, "passive": passive_before}
+                "security": security, "passive": passive_before,
+                "non_target_inventory": inventory}
     except Exception as exc:
         primary = exc
         raise
@@ -2116,7 +2172,7 @@ def validate_window_observation(value: dict, source: dict) -> dict:
             raise ObserverPrimitiveFailure('snapshot.validate.snapshot.01', 'Bounded readable active desktop required')
         if diagnostic_condition('snapshot.validate.snapshot.02', lambda s=s: (not {"session_id", "desktop", "active", "windows", "processes", "security"} <= set(s))):
             raise ObserverPrimitiveFailure('snapshot.validate.snapshot.02', 'Bounded readable active desktop required')
-        if diagnostic_condition('snapshot.validate.snapshot.03', lambda s=s: (set(s) - {"session_id", "desktop", "active", "windows", "processes", "security", "passive"})):
+        if diagnostic_condition('snapshot.validate.snapshot.03', lambda s=s: (set(s) - {"session_id", "desktop", "active", "windows", "processes", "security", "passive", "non_target_inventory"})):
             raise ObserverPrimitiveFailure('snapshot.validate.snapshot.03', 'Bounded readable active desktop required')
         if diagnostic_condition('snapshot.validate.snapshot.04', lambda s=s: (not number(s["session_id"], positive=True))):
             raise ObserverPrimitiveFailure('snapshot.validate.snapshot.04', 'Bounded readable active desktop required')
@@ -2211,12 +2267,18 @@ def validate_window_observation(value: dict, source: dict) -> dict:
             raise ObserverPrimitiveFailure('snapshot.validate.coverage.01', 'Exact bounded process coverage required')
         if diagnostic_condition('snapshot.validate.coverage.02', lambda s=s, used=used: (used != set(s["processes"]))):
             raise ObserverPrimitiveFailure('snapshot.validate.coverage.02', 'Exact bounded process coverage required')
+        if "non_target_inventory" in s:
+            validate_non_target_inventory(s["non_target_inventory"])
         if "passive" in s:
             passive.validate_evidence(s["passive"], s["windows"], s["processes"])
-    if value["snapshots"][0] != value["snapshots"][1]:
-        predicate = stability_predicate(value["snapshots"][0], value["snapshots"][1], "snapshot")
+    observer_require("snapshot.inventory.schema", ("non_target_inventory" in value["snapshots"][0]) == ("non_target_inventory" in value["snapshots"][1]))
+    if operation_snapshot(value["snapshots"][0]) != operation_snapshot(value["snapshots"][1]):
+        predicate = stability_predicate(operation_snapshot(value["snapshots"][0]), operation_snapshot(value["snapshots"][1]), "snapshot")
         raise InfrastructureFailure("guard.snapshot", {"snapshot_stable": False}, ObserverPrimitiveFailure(predicate))
-    return value["snapshots"][0]
+    result = dict(value["snapshots"][0])
+    if "non_target_inventory" in result:
+        result["non_target_inventory_readback"] = value["snapshots"][1]["non_target_inventory"]
+    return result
 
 
 def observe_windows(checks: dict, source: dict) -> dict:
@@ -2228,12 +2290,93 @@ def observe_windows(checks: dict, source: dict) -> dict:
     return observed
 
 
+def read_owned_handle(api, handle):
+    class FileTime(ctypes.Structure):
+        _fields_ = [("low", ctypes.c_uint32), ("high", ctypes.c_uint32)]
+    api.GetProcessId.argtypes, api.GetProcessId.restype = [ctypes.c_void_p], ctypes.c_uint32
+    api.GetProcessTimes.argtypes = [ctypes.c_void_p] + [ctypes.POINTER(FileTime)] * 4
+    api.GetProcessTimes.restype = ctypes.c_int32
+    api.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_uint32)]
+    api.QueryFullProcessImageNameW.restype = ctypes.c_int32
+    pid = observer_call("owned.handle.pid", lambda: api.GetProcessId(handle))
+    observer_require("owned.handle.pid", type(pid) is int and 0 < pid < 2**32)
+    times = [FileTime() for _ in range(4)]
+    observer_require("owned.handle.times", bool(observer_call("owned.handle.times", lambda:
+        api.GetProcessTimes(handle, *(ctypes.byref(value) for value in times)))))
+    creation = (int(times[0].high) << 32) | int(times[0].low)
+    observer_require("owned.handle.times", creation > 0)
+    text, count = ctypes.create_unicode_buffer(1024), ctypes.c_uint32(1024)
+    observer_require("owned.handle.image", bool(observer_call("owned.handle.image", lambda:
+        api.QueryFullProcessImageNameW(handle, 0, text, ctypes.byref(count)))) and 0 < count.value < 1024)
+    image = observer_call("owned.handle.image", lambda: local_image_path(text.value).resolve(strict=True))
+    return {"pid": pid, "creation": creation, "path": image}
+
+
+def close_owned_handle(binding):
+    observer_require("owned.handle.close", bool(observer_call("owned.handle.close", lambda:
+        binding["api"].CloseHandle(binding["handle"]))))
+
+
+def hold_owned_handle(pid, path, launcher=None):
+    api = observer_call("owned.handle.api", lambda: ctypes.WinDLL("kernel32", use_last_error=True, winmode=0x800))
+    api.OpenProcess.argtypes, api.OpenProcess.restype = [ctypes.c_uint32, ctypes.c_int32, ctypes.c_uint32], ctypes.c_void_p
+    api.CloseHandle.argtypes, api.CloseHandle.restype = [ctypes.c_void_p], ctypes.c_int32
+    handle = observer_call("owned.handle.open", lambda: api.OpenProcess(0x1000, False, pid))
+    observer_require("owned.handle.open", bool(handle))
+    binding = {"api": api, "handle": handle}
+    primary = None
+    try:
+        identity = read_owned_handle(api, handle)
+        observer_require("owned.handle.binding", identity["pid"] == pid and identity["path"] == path)
+        if launcher is not None:
+            borrowed = observer_call("owned.handle.launcher", lambda: int(launcher._handle))
+            observer_require("owned.handle.launcher", 0 < borrowed < 2**64)
+            observer_require("owned.handle.binding", read_owned_handle(api, borrowed) == identity)
+        observer_require("owned.handle.binding", read_owned_handle(api, handle) == identity)
+        binding["identity"] = identity
+        return binding
+    except Exception as exc:
+        primary = exc
+        raise
+    finally:
+        if primary is not None:
+            try:
+                close_owned_handle(binding)
+            except ObserverPrimitiveFailure as exc:
+                record_observer_cleanup(primary, exc.code)
+
+
+def bind_owned_process(psutil, process, path, proof, parent_pid, parent_binding, checks):
+    """Fresh child/parent readbacks surround an exact file proof; never trust a PID alone."""
+    before = psutil.Process(process.pid)
+    birth, actual_path, actual_parent = before.create_time(), Path(before.exe()).resolve(), before.ppid()
+    valid_birth = type(birth) in (int, float) and math.isfinite(birth) and birth > 0
+    require_infrastructure(checks, "process.track", valid_birth and actual_path == path and actual_parent == parent_pid,
+                           pid=process.pid, same_image=actual_path == path, same_birth=valid_birth)
+    parent = psutil.Process(parent_pid)
+    parent_before = (parent.create_time(), Path(parent.exe()).resolve())
+    parent_birth_valid = type(parent_before[0]) in (int, float) and math.isfinite(parent_before[0]) and parent_before[0] > 0
+    require_infrastructure(checks, "process.parent", parent_birth_valid and parent_before == parent_binding,
+                           pid=parent_pid, same_birth=parent_before[0] == parent_binding[0],
+                           same_image=parent_before[1] == parent_binding[1])
+    require_infrastructure(checks, "process.child_birth", birth >= parent_before[0],
+                           pid=process.pid, birth_order_valid=birth >= parent_before[0])
+    infrastructure_check(checks, "process.child_hash", lambda: signatures._bound_file(path, proof["bytes"], proof["sha256"]))
+    after, parent_after = psutil.Process(process.pid), psutil.Process(parent_pid)
+    same = (after.create_time() == birth and Path(after.exe()).resolve() == path and after.ppid() == parent_pid
+            and (parent_after.create_time(), Path(parent_after.exe()).resolve()) == parent_before)
+    require_infrastructure(checks, "process.track", same, pid=process.pid, identity_stable=same)
+    return birth, path
+
+
 def guard_window_scope(current: dict, baseline: dict, scope: str, tracked: dict, image: Path,
                        image_sha256: str, checks: dict) -> set[int]:
     require_infrastructure(checks, "guard.scope", scope in WINDOW_SCOPES, scope_valid=scope in WINDOW_SCOPES)
     require_stable(checks, "guard.baseline", {k: current[k] for k in ("session_id", "desktop", "active")},
                    {k: baseline[k] for k in ("session_id", "desktop", "active")}, "snapshot")
     for pid, before in baseline["processes"].items():
+        if not any(w["pid"] == before["pid"] for w in baseline["windows"].values()):
+            continue
         require_stable(checks, "guard.baseline", before, current["processes"].get(pid), "process", pid=before["pid"])
     for hwnd, before in baseline["windows"].items():
         now = current["windows"].get(hwnd)
@@ -2264,7 +2407,7 @@ def guard_window_scope(current: dict, baseline: dict, scope: str, tracked: dict,
         require_infrastructure(checks, "guard.image_only", Path(p["path"]) == image and p["sha256"] == image_sha256,
                                same_image=Path(p["path"]) == image, hwnd=w["hwnd"], pid=pid)
         uia = current.get("passive", {}).get("windows", {}).get(str(w["hwnd"]), {}).get("uia", {})
-        no_prompt = uia.get("is_dialog") is not True and uia.get("is_modal") is not True
+        no_prompt = passive.root_nonmodal(uia) and uia.get("pid") == pid and uia.get("native_hwnd") == w["hwnd"]
         require_infrastructure(checks, "guard.passive", no_prompt, hwnd=w["hwnd"], pid=pid)
         product_windows.add(w["hwnd"])
     return product_windows
@@ -2513,7 +2656,7 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
               "provenance_checks": {}, "infrastructure_checks": {},
               "packaged_code_executed": False, "profile_accessed": False,
               "window_guard_policy": "stable-input-desktop; exact-preexisting-passive-roles; unknown-or-changed-block",
-              "startup_attempts": [], "UI_scope": "silent-install-and-login-visibility-only",
+              "startup_attempts": [], "owned_process_bindings": [], "UI_scope": "silent-install-and-login-visibility-only",
               "interactive_flow_qualified": False}
     checks = result["infrastructure_checks"]
 
@@ -2528,6 +2671,8 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
 
     launched = []
     tracked = {}
+    tracked_proofs = {}
+    owned_handles = {}
     proved_login_windows = {}
     server = None
     step = "public_provenance"
@@ -2536,22 +2681,70 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
     challenge = uuid.uuid4().hex
     window_scope = "silent-install"
 
-    def track(process):
+    def track(process, parent_pid=None):
         path = Path(process.exe()).resolve()
-        require("process.track", path == files["setup"] or root in path.parents,
-                pid=process.pid, same_image=path == files["setup"] or root in path.parents)
-        tracked[process.pid] = (process.create_time(), path)
+        paths = {files["setup"].resolve(): "setup", exe.resolve(): "image", (install / "Update.exe").resolve(): "updater"}
+        require("process.track", path in paths, pid=process.pid, same_image=path in paths)
+        if parent_pid is None:
+            parent_pid = os.getpid()
+            parent = psutil.Process(parent_pid)
+            parent_binding = (parent.create_time(), Path(parent.exe()).resolve())
+        else:
+            require("process.parent", parent_pid in tracked, pid=parent_pid, owner_tracked=parent_pid in tracked)
+            parent_binding = tracked[parent_pid]
+        proof = context["proof"]["files"][paths[path]]
+        launcher = next((child for child in launched if child.pid == process.pid), None)
+        require("app.distinct_cold" if launcher is not None and paths[path] == "image" else "process.track",
+                process.pid not in owned_handles, pid=process.pid, identity_stable=process.pid not in owned_handles)
+        require("process.ancestry", len(tracked) < 32, tracked_count=len(tracked), ancestry_depth=8)
+        binding = call("process.track", lambda: hold_owned_handle(process.pid, path, launcher))
+        try:
+            tracked[process.pid] = bind_owned_process(psutil, process, path, proof, parent_pid, parent_binding, checks)
+            tracked_proofs[process.pid] = proof
+            owned_handles[process.pid] = binding
+            result["owned_process_bindings"].append({"pid": process.pid, "created": tracked[process.pid][0],
+                "native_creation_filetime": binding["identity"]["creation"], "path": str(path),
+                "sha256": proof["sha256"], "bytes": proof["bytes"], "parent_pid": parent_pid,
+                "parent_created": parent_binding[0], "parent_path": str(parent_binding[1]),
+                "native_handle_bound": True, "launcher_handle_bound": launcher is not None,
+                "handle_closed": False})
+        except Exception as primary:
+            try:
+                call("process.track", lambda: close_owned_handle(binding))
+            except InfrastructureFailure as cleanup:
+                record_observer_cleanup(primary, cleanup.receipt.get("observer_primitive", "owned.handle.close"))
+            raise
 
     def refresh_children():
-        # Discover the exact-image PyInstaller bootloader/UI child by lineage.
+        # Silent owned processes still require exact birth/path/hash identity.
+        for pid, (created, path) in tuple(tracked.items()):
+            try:
+                binding = owned_handles[pid]
+                call("process.track", lambda binding=binding: observer_require("owned.handle.binding",
+                    read_owned_handle(binding["api"], binding["handle"]) == binding["identity"]))
+                process = psutil.Process(pid)
+                same = process.create_time() == created and Path(process.exe()).resolve() == path
+                require("process.track", same, pid=pid, identity_stable=same)
+                proof = tracked_proofs[pid]
+                call("process.child_hash", lambda path=path, proof=proof: signatures._bound_file(path, proof["bytes"], proof["sha256"]))
+                fresh = psutil.Process(pid)
+                require("process.track", fresh.create_time() == created and Path(fresh.exe()).resolve() == path,
+                        pid=pid, identity_stable=fresh.create_time() == created)
+            except psutil.NoSuchProcess:
+                continue
+        # Discover only exact proved descendants; unclassified owned children stop.
         for _ in range(8):
             added = False
+            inventory_count = 0
             for process in psutil.process_iter(["pid", "ppid", "exe", "create_time"]):
-                if process.pid in tracked or process.info["ppid"] not in tracked or not process.info["exe"]:
+                inventory_count += 1
+                require("process.ancestry", inventory_count <= 512, tracked_count=len(tracked), ancestry_depth=8)
+                if process.pid in tracked or process.info["ppid"] not in tracked:
                     continue
+                require("process.track", isinstance(process.info["exe"], str) and bool(process.info["exe"]), pid=process.pid, same_image=False)
                 path = Path(process.info["exe"]).resolve()
-                if path not in {exe.resolve(), (install / "Update.exe").resolve()}:
-                    continue
+                require("process.track", path in {exe.resolve(), (install / "Update.exe").resolve()},
+                        pid=process.pid, same_image=path in {exe.resolve(), (install / "Update.exe").resolve()})
                 parent_created, _ = tracked[process.info["ppid"]]
                 parent = psutil.Process(process.info["ppid"])
                 same_birth = parent.create_time() == parent_created
@@ -2563,7 +2756,7 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
                 role = "image" if path == exe.resolve() else "updater"
                 call("process.child_hash", lambda path=path, role=role: signatures._bound_file(
                     path, context["proof"]["files"][role]["bytes"], context["proof"]["files"][role]["sha256"]))
-                track(process)
+                track(process, parent_pid=process.info["ppid"])
                 added = True
             if not added:
                 return
@@ -2826,6 +3019,11 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
                 process = psutil.Process(pid)
                 same_birth, same_image = process.create_time() == created, Path(process.exe()).resolve() == path
                 require("cleanup.identity", same_birth and same_image, pid=pid, same_birth=same_birth, same_image=same_image)
+                proof = tracked_proofs[pid]
+                call("process.child_hash", lambda path=path, proof=proof: signatures._bound_file(path, proof["bytes"], proof["sha256"]))
+                fresh = psutil.Process(pid)
+                require("cleanup.identity", fresh.create_time() == created and Path(fresh.exe()).resolve() == path,
+                        pid=pid, same_birth=fresh.create_time() == created, same_image=Path(fresh.exe()).resolve() == path)
                 result["passed"] = False
                 result["forced_cleanup"] = True
                 if result["failure"] is None:
@@ -2842,6 +3040,17 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
                 checks["cleanup.identity"] = {"state": "failed", **failure.receipt}
                 if result["failure"] is None:
                     result["failure"] = {"step": "cleanup_access", "type": type(exc).__name__, **failure.receipt}
+        for binding in owned_handles.values():
+            try:
+                call("cleanup.identity", lambda binding=binding: close_owned_handle(binding))
+                for row in result["owned_process_bindings"]:
+                    if row["pid"] == binding["identity"]["pid"]:
+                        row["handle_closed"] = True
+            except InfrastructureFailure as exc:
+                result["cleanup_complete"] = False
+                result["passed"] = False
+                if result["failure"] is None:
+                    result["failure"] = {"step": "owned_handle_close", "type": type(exc).__name__, **exc.receipt}
         try:
             call("source.after", lambda: cloud_dev.check_source(**source))
         except InfrastructureFailure as exc:
