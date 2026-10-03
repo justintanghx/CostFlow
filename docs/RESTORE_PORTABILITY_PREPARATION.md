@@ -702,3 +702,79 @@ format, documentation consistency and the inert rebuild-reference check passed.
 are archived separately from the earlier native-age and destination-draft work.
 The existing host reporter SHA256 remains
 `13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e`.
+
+### Owner-console delivery with fixed runtime and one approval
+
+The original probe above remains byte-for-byte unchanged. The later delivery
+packet replaces the earlier staging/interpreter-null draft for the proposed
+**single local metadata operation**; the old scope and its evidence remain
+historical, unchanged. The owner does not need to find a Python hash, choose a
+temporary path, install software or create any permission.
+
+- [Nonsecret upload program](rehearsal/owner-backup-metadata-delivery-20261003/costflow-backup-metadata-owner-20261003.py)
+  embeds the exact 30,254-byte probe in a plain bytes literal. The reviewed
+  delivery code compiles that hash-verified literal to reuse its filesystem
+  reader; it does not fetch or evaluate external source. The repository delivery
+  template has an empty payload and its direct entry is blocked.
+- [Short Chinese owner instructions](CostFlow-本机备份检查-一次性操作说明-20261003.txt)
+  require one upload and two pastes in the existing retained **OrcaTerm private
+  console**. Their 747/625-byte chunks concatenate exactly to the
+  [1,372-byte fixed launcher](ops_backup_metadata_owner.command.txt). The owner
+  uploads the program under its fixed name to `/tmp`, without overwriting an
+  existing object, then pastes both chunks in the same terminal within ten
+  minutes. No hash calculation, API execution or fixed reporter command is used.
+- [Closed approval scope](ops_backup_metadata_owner.scope.json) binds source,
+  package, launcher, instructions, literal cleanup paths, resource limits,
+  freshness policy and all runtime hashes. Existing host Python 3.10.12 SHA256
+  `45692c3da2492563eabf0a8f5dc18d20dc9c34ffe3a18202563e00bae684be91`
+  comes from the previously verified owner bootstrap/V3 identity. The launcher
+  checks that identity and the existing env/timeout pins before staging.
+
+The console launcher opens the upload once with no-follow/nonblocking flags,
+checks exact size, checksum and stable identity, and seals both that snapshot and
+its numeric file identity in separate Linux memory descriptors. Isolated Python
+executes the sealed snapshot. The upload is not reopened as executable source.
+Root/Ubuntu 22.04, trusted standard-library files, no loader preload, host/systemd
+namespace, at least 384 MiB MemAvailable and 1 MiB free `/run` are checked before
+staging. Instance selection remains bound to the owner's existing trusted
+console connection; the probe does not attest a Tencent instance identity.
+
+One action-time approval covers uploading this one fresh nonsecret file,
+creating the root-owned mode-0700 `/run/costflow-backup-metadata-<probe SHA256>`
+directory and mode-0400 `probe.py`, running the existing fixed metadata body
+**once**, and retiring only those two newly created paths plus the exact fresh
+upload. Consuming the upload before execution prevents a concurrent stale
+snapshot from running again after the temporary lock disappears. Existing
+paths, replacement files and unexpected directory contents are preserved;
+retirement checks original identities, uses unlink/rmdir only and never recurses.
+Cleanup failure is visible. An interruption without a terminal receipt requires
+later inspection of the exact paths, without an automatic retry or broad cleanup.
+There is no permanent installation, new account/key/storage/grant, TAT action,
+UID/GID 998 change or reuse of `cmd-im4yg8hw`.
+
+Delivery and child each have a 128 MiB address-space limit (256 MiB combined
+maximum); CPU limits are 8/5 seconds, descriptor limits 48/32, core dumps zero.
+The 64 KiB delivery file-size ceiling permits only its bounded source staging;
+probe output remains 8 KiB and combined stdout 12 KiB. The outer deadline is
+55 seconds plus three-second kill grace, the child 40 plus three seconds. No
+database/backup job, network account access or production load is part of this
+operation.
+
+Native compatibility is now tested on an isolated build from the official
+[CPython v3.10.12 tag](https://github.com/python/cpython/tree/v3.10.12), pinned to
+commit `b4e48a444ea02921ce4b701fe165e6cfd4cf5845`. **29 native Python 3.10 tests**
+pass, including real sealed-memory snapshots, bounded child capture, actual
+kernel resource limits, synthetic source staging/retirement and the unchanged
+collector. **79 project-Python focused tests** pass. This proves the tested
+engine/standard-library paths; it does not qualify actual Ubuntu host preflight,
+OrcaTerm execution, production restore or OneDrive. The retained Python 3.13.7,
+saved e7a82530 checkout and original report helper are unchanged.
+[Packet, native output and qualification](rehearsal/owner-backup-metadata-delivery-20261003/README.md)
+record the exact tested identities and delivery status.
+
+The scope is ready for owner approval, with no unresolved runtime hash/window
+fields. Both Library saves are currently blocked by a connection failure before
+any create. Do not claim Library IDs, ask the owner to solve the runtime or
+execute the server while finishing this delivery. Complete the same ordered
+Library batch through the required Library workflow when that connection works,
+then present the two files and this single approval scope.

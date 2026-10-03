@@ -1,0 +1,34 @@
+test_actual_launcher_snapshot_and_seals_without_host_entry (native_python310_tests.DeliveryTests) ... ok
+test_actual_sealed_descriptors_cannot_change (native_python310_tests.DeliveryTests) ... ok
+test_bad_template_is_rejected (native_python310_tests.DeliveryTests) ... ok
+test_binary_symlink_is_rejected (native_python310_tests.DeliveryTests) ... ok
+test_blocked_child_fixed_receipt_is_retained (native_python310_tests.DeliveryTests) ... ok
+test_changed_upload_stops_and_is_preserved (native_python310_tests.DeliveryTests) ... ok
+test_concurrent_stale_snapshot_cannot_run_again (native_python310_tests.DeliveryTests) ... ok
+test_delivery_limits_allow_only_bounded_source_staging (native_python310_tests.DeliveryTests) ... ok
+test_driver_main_single_synthetic_child_and_cleanup (native_python310_tests.DeliveryTests) ... ok
+test_empty_repository_payload_is_inert (native_python310_tests.DeliveryTests) ... ok
+test_existing_directory_is_preserved (native_python310_tests.DeliveryTests) ... ok
+test_existing_symlink_is_preserved (native_python310_tests.DeliveryTests) ... ok
+test_invalid_child_json_is_not_returned (native_python310_tests.DeliveryTests) ... ok
+test_launcher_is_bounded_and_source_bound (native_python310_tests.DeliveryTests) ... ok
+test_owner_packet_exact_bindings_and_no_unresolved_technical_fields (native_python310_tests.DeliveryTests) ... ok
+test_package_preserves_exact_source_bytes (native_python310_tests.DeliveryTests) ... ok
+test_packaging_rejects_modified_probe (native_python310_tests.DeliveryTests) ... ok
+test_partial_source_write_is_cleaned (native_python310_tests.DeliveryTests) ... ok
+test_real_bounded_binary_hash (native_python310_tests.DeliveryTests) ... ok
+test_real_child_output_overflow_is_stopped (native_python310_tests.DeliveryTests) ... ok
+test_real_child_receipt_is_captured_once (native_python310_tests.DeliveryTests) ... ok
+test_real_child_stderr_is_not_exposed (native_python310_tests.DeliveryTests) ... ok
+test_replaced_directory_is_never_removed (native_python310_tests.DeliveryTests) ... ok
+test_replaced_probe_is_never_removed (native_python310_tests.DeliveryTests) ... ok
+test_repository_entry_blocks_before_actions (native_python310_tests.DeliveryTests) ... ok
+test_stage_and_retire_only_exact_owned_paths (native_python310_tests.DeliveryTests) ... ok
+test_synthetic_core_under_actual_kernel_limits (native_python310_tests.DeliveryTests) ... ok
+test_unexpected_directory_contents_are_never_removed (native_python310_tests.DeliveryTests) ... ok
+test_upload_symlink_stops_and_is_preserved (native_python310_tests.DeliveryTests) ... ok
+
+----------------------------------------------------------------------
+Ran 29 tests in 0.204s
+
+OK
