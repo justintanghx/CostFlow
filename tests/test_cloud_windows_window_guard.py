@@ -435,6 +435,8 @@ def native(tmp_path, monkeypatch):
         d, "desktop_context", lambda _: {**context, "station_is_winsta0": state.mode != "station"}
     )
     monkeypatch.setattr(d, "local_session_active", lambda _: state.mode != "disconnected")
+    monkeypatch.setattr(d.passive, "native_context", lambda: {
+        "shell_hwnd": 0, "console_hwnd": 0, "windows_directory": "C:\\Windows", "program_files": "C:\\Program Files"})
     monkeypatch.setattr(d.time, "monotonic", lambda: 0)
     monkeypatch.setattr(
         psutil,

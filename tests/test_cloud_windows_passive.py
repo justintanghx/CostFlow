@@ -1,0 +1,341 @@
+"""Synthetic passive infrastructure contracts; no desktop data or native qualification."""
+import copy
+import ctypes
+import hashlib
+from types import SimpleNamespace
+
+import pytest
+
+from scripts import cloud_windows_historical_diagnostic as d
+from scripts import cloud_windows_passive as p
+
+
+def fixture():
+    s = {"session_id": 2, "active": True, "desktop": "WinSta0/Default", "windows": {},
+         "processes": {}, "security": {name: [] for name in d.SECURITY_PROCESSES},
+         "passive": {"context": {"shell_hwnd": 100, "console_hwnd": 500,
+                                 "windows_directory": "C:\\Windows", "program_files": "C:\\Program Files"},
+                     "windows": {}, "signers": {}}}
+    folder = "C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal_1.2.3.0_x64__8wekyb3d8bbwe"
+    for pid, path in ((10, "C:\\Windows\\Explorer.EXE"), (20, folder + "\\WindowsTerminal.exe"),
+                      (30, folder + "\\OpenConsole.exe")):
+        s["processes"][str(pid)] = {"pid": pid, "created": 100.0 + pid, "path": path,
+                                   "sha256": "a" * 64, "session_id": 2}
+        s["passive"]["signers"][str(pid)] = {"trusted": True, "microsoft_leaf": True,
+            "leaf_sha256": "b" * 64, "state_closed": True, "policy": "cache-only-no-revocation", "status": "0x00000000"}
+    for hwnd, pid, name in ((100, 10, "Progman"), (200, 10, "Shell_TrayWnd"),
+                            (300, 10, "DummyDWMListenerWindow"), (350, 10, "EdgeUiInputTopWndClass"),
+                            (400, 20, "CASCADIA_HOSTING_WINDOW_CLASS"), (500, 30, "PseudoConsoleWindow")):
+        s["windows"][str(hwnd)] = {"hwnd": hwnd, "tid": hwnd + 1, "pid": pid, "visible": True,
+            "owner_hwnd": 400 if hwnd == 500 else 0, "class_sha256": hashlib.sha256(name.encode()).hexdigest()}
+        uia = {"root_only": True, "property_errors": {}, **{key: None for key in p.PROPERTIES}}
+        uia.update(control_type_id=50032 if hwnd == 400 else 50033, native_hwnd=hwnd, pid=pid,
+                   enabled=True, offscreen=hwnd == 300, is_dialog=False, window_pattern=False,
+                   is_modal=None, keyboard_focus=False)
+        if hwnd == 500:
+            uia = {"root_only": True, "property_errors": {}, **{key: None for key in p.PROPERTIES},
+                   "error": {"kind": "NativeFailure", "hresult": "0x80004005"}}
+        s["passive"]["windows"][str(hwnd)] = {"class": name, "parent_hwnd": 400 if hwnd == 500 else 0,
+            "root_owner_hwnd": 400 if hwnd == 500 else hwnd, "rect": [0, 0, 0, 0] if hwnd in (300, 350, 500) else [0, 0, 100, 100],
+            "cloaked": 0, "dpi_awareness": 0, "geometry_errors": {}, "screen_intersects": hwnd not in (300, 350, 500),
+            "foreground": hwnd == 400, "uia": uia}
+    return s
+
+
+@pytest.mark.parametrize("hwnd,role", [(100, "desktop"), (200, "taskbar"), (300, "passive-explorer-helper"),
+    (350, "passive-explorer-helper"), (400, "preexisting-runner-terminal"), (500, "verified-message-only-pseudoconsole")])
+def test_exact_preexisting_native_roles_without_process_wide_permission(hwnd, role):
+    s = fixture()
+    p.validate_evidence(s["passive"], s["windows"], s["processes"])
+    assert p.background_role(s, s, s["windows"][str(hwnd)]) == role
+
+
+@pytest.mark.parametrize("hwnd", [100, 200, 300, 350, 400, 500])
+@pytest.mark.parametrize("change", ["new", "birth", "path", "hash", "session", "class", "tid", "owner", "trust", "leaf"])
+def test_unknown_new_or_reused_identity_never_inherits_baseline_permission(hwnd, change):
+    before = fixture()
+    now = copy.deepcopy(before)
+    key = str(hwnd)
+    process = now["processes"][str(now["windows"][key]["pid"])]
+    if change == "new":
+        del before["windows"][key]
+    elif change in {"birth", "path", "hash", "session"}:
+        field = {"birth": "created", "hash": "sha256", "session": "session_id"}.get(change, change)
+        process[field] = process[field] + 1 if isinstance(process[field], (int, float)) else process[field] + "x"
+    elif change == "class":
+        now["passive"]["windows"][key]["class"] = "other"
+    elif change in {"tid", "owner"}:
+        now["windows"][key]["tid" if change == "tid" else "owner_hwnd"] += 1
+    else:
+        now["passive"]["signers"][str(process["pid"])]["trusted" if change == "trust" else "leaf_sha256"] = False
+    assert p.background_role(now, before, now["windows"][key]) is None
+
+
+@pytest.mark.parametrize("hwnd", [100, 200, 300, 350, 400])
+@pytest.mark.parametrize("change", ["dialog", "modal", "contradictory-modal", "unknown-dialog", "unknown-pattern", "uia-owner"])
+def test_real_dialog_modal_or_unknown_safety_remains_blocked(hwnd, change):
+    before = fixture()
+    now = copy.deepcopy(before)
+    uia = now["passive"]["windows"][str(hwnd)]["uia"]
+    if change == "dialog":
+        uia["is_dialog"] = True
+    elif change == "modal":
+        uia.update(window_pattern=True, is_modal=True)
+    elif change == "contradictory-modal":
+        uia["is_modal"] = True
+    elif change == "unknown-dialog":
+        uia["is_dialog"] = None
+    elif change == "unknown-pattern":
+        uia["window_pattern"] = None
+    else:
+        uia["pid"] += 1
+    assert p.background_role(now, before, now["windows"][str(hwnd)]) is None
+
+
+@pytest.mark.parametrize("hwnd", [300, 350])
+@pytest.mark.parametrize("change", ["onscreen", "focused", "foreground", "unknown-offscreen"])
+def test_explorer_helper_needs_native_nonpresentation_and_passive_safety(hwnd, change):
+    s = fixture()
+    m = s["passive"]["windows"][str(hwnd)]
+    if change == "onscreen":
+        m.update(rect=[0, 0, 100, 100], screen_intersects=True)
+    elif change == "focused":
+        m["uia"]["keyboard_focus"] = True
+    elif change == "foreground":
+        m["foreground"] = True
+    else:
+        m["uia"]["offscreen"] = None
+    expected = "passive-explorer-helper" if hwnd == 350 and change == "unknown-offscreen" else None
+    assert p.background_role(s, s, s["windows"][str(hwnd)]) == expected
+
+
+@pytest.mark.parametrize("change", ["console-witness", "package", "root", "present", "dialog", "uia-owner"])
+def test_pseudoconsole_unsupported_uia_exception_is_only_native_message_origin(change):
+    s = fixture()
+    m = s["passive"]["windows"]["500"]
+    if change == "console-witness":
+        s["passive"]["context"]["console_hwnd"] = 0
+    elif change == "package":
+        s["processes"]["30"]["path"] = s["processes"]["30"]["path"].replace("1.2.3.0", "1.2.4.0")
+    elif change == "root":
+        m["root_owner_hwnd"] = 100
+    elif change == "present":
+        m.update(rect=[0, 0, 100, 100], screen_intersects=True)
+    elif change == "uia-owner":
+        m["uia"]["pid"] = 99
+    else:
+        m["uia"] = copy.deepcopy(s["passive"]["windows"]["400"]["uia"])
+        m["uia"].update(native_hwnd=500, pid=30, is_dialog=True)
+    assert p.background_role(s, s, s["windows"]["500"]) is None
+
+
+def test_dpi_virtualization_does_not_authorize_off_monitor_exception():
+    metadata = {"rect": [10, 10, 20, 20], "screen_intersects": False, "cloaked": 0, "dpi_awareness": 0}
+    assert not p.nonpresent(metadata)
+    metadata["dpi_awareness"] = 2
+    assert p.nonpresent(metadata)
+
+
+@pytest.mark.parametrize("field", ["title", "value", "password", "children", "raw_command"])
+def test_passive_receipt_cannot_add_unbounded_sensitive_fields(field):
+    s = fixture()
+    s["passive"]["windows"]["350"]["uia"][field] = "synthetic-sensitive"
+    with pytest.raises(RuntimeError, match="Fixed root"):
+        p.validate_evidence(s["passive"], s["windows"], s["processes"])
+
+
+def test_both_guard_paths_skip_exact_background_and_inspect_only_owned_product(tmp_path, monkeypatch):
+    baseline = fixture()
+    current = copy.deepcopy(baseline)
+    image = tmp_path / "CostFlow.exe"
+    current["processes"]["40"] = {"pid": 40, "created": 140.0, "path": str(image),
+                                   "sha256": "c" * 64, "session_id": 2}
+    current["windows"]["600"] = {"hwnd": 600, "tid": 601, "pid": 40, "visible": True,
+        "owner_hwnd": 0, "class_sha256": "d" * 64}
+    selected = d.guard_window_scope(current, baseline, "login-visibility", {40: (140.0, image)}, image, "c" * 64, {})
+    seen = []
+    monkeypatch.setattr(d, "window_kind", lambda hwnd, checks: seen.append(hwnd) or "login-candidate")
+    d.guard_owned_window_kinds(current, selected, {40: 600}, {})
+    assert selected == {600} and seen == [600]
+    assert d.guard_window_scope(baseline, baseline, "silent-install", {}, image, "c" * 64, {}) == set()
+
+
+def test_visible_security_window_cannot_inherit_infrastructure_exception(tmp_path):
+    s = fixture()
+    s["security"]["smartscreen.exe"] = [10]
+    with pytest.raises(d.InfrastructureFailure, match="guard.security"):
+        d.guard_window_scope(s, s, "silent-install", {}, tmp_path / "CostFlow.exe", "c" * 64, {})
+
+
+@pytest.mark.parametrize("flag", ["is_dialog", "is_modal"])
+def test_observed_product_prompt_still_blocks_after_exact_image_ownership(tmp_path, flag):
+    before = fixture()
+    now = copy.deepcopy(before)
+    image = tmp_path / "CostFlow.exe"
+    now["processes"]["40"] = {"pid": 40, "created": 140.0, "path": str(image),
+                               "sha256": "c" * 64, "session_id": 2}
+    now["windows"]["600"] = {"hwnd": 600, "tid": 601, "pid": 40, "visible": True,
+                             "owner_hwnd": 0, "class_sha256": "d" * 64}
+    now["passive"]["windows"]["600"] = {"uia": {flag: True}}
+    with pytest.raises(d.InfrastructureFailure, match="guard.passive"):
+        d.guard_window_scope(now, before, "login-visibility", {40: (140.0, image)}, image, "c" * 64, {})
+
+
+class Function:
+    def __init__(self, callback):
+        self.callback = callback
+
+    def __call__(self, *args):
+        return self.callback(*args)
+
+
+@pytest.mark.parametrize("mode", ["normal", "cloaking-unavailable", "rectangle-unavailable", "partial-monitor", "dpi-unknown"])
+def test_native_geometry_retains_unknowns_and_bounded_negative_monitor_coordinates(monkeypatch, mode):
+    def rectangle(_hwnd, output):
+        r = output._obj
+        r.left, r.top, r.right, r.bottom = -150, -10, -100, 10
+        return mode != "rectangle-unavailable"
+
+    def cloak(_hwnd, identifier, output, size):
+        assert identifier == 14 and size == 4
+        output._obj.value = 0
+        return -2147024809 if mode == "cloaking-unavailable" else 0
+
+    def monitors(_dc, _clip, callback, data):
+        rect_type = callback._argtypes_[2]._type_
+        bounds = rect_type(-200, -100, 0, 100)
+        callback(None, None, ctypes.pointer(bounds), data)
+        return mode != "partial-monitor"
+
+    api = SimpleNamespace(GetWindowRect=Function(rectangle), GetForegroundWindow=Function(lambda: 100),
+        GetThreadDpiAwarenessContext=Function(lambda: 9),
+        GetAwarenessFromDpiAwarenessContext=Function(lambda _: -1 if mode == "dpi-unknown" else 0),
+        EnumDisplayMonitors=Function(monitors))
+    dwm = SimpleNamespace(DwmGetWindowAttribute=Function(cloak))
+    monkeypatch.setattr(p.ctypes, "WinDLL", lambda name, **kw: dwm if name == "dwmapi" else api, raising=False)
+    monkeypatch.setattr(p.ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE, raising=False)
+    result = p.geometry(100)
+    assert result["foreground"] is True
+    assert result["screen_intersects"] is (None if mode in {"rectangle-unavailable", "partial-monitor"} else True)
+    assert result["cloaked"] is (None if mode == "cloaking-unavailable" else 0)
+    assert result["dpi_awareness"] is (None if mode == "dpi-unknown" else 0)
+    s = fixture()
+    s["passive"]["windows"]["100"].update(result)
+    p.validate_evidence(s["passive"], s["windows"], s["processes"])
+
+
+@pytest.mark.parametrize("mode", ["normal", "non-microsoft", "leaf-unavailable", "untrusted"])
+def test_actual_provider_leaf_is_read_before_state_close_and_only_signer_zero(monkeypatch, mode):
+    events, held = [], []
+
+    def verify(_hwnd, _guid, pointer):
+        data = pointer._obj
+        assert data.ui == 2 and data.flags == 0x1010
+        if data.action == 1:
+            events.append("verify")
+            data.state = 123
+            return 1 if mode == "untrusted" else 0
+        events.append("close")
+        return 0
+
+    def signer(provider, index, counter, counter_index):
+        assert provider == 456 and index == counter == counter_index == 0
+        return 789
+
+    def certificate(_signer, index):
+        events.append("leaf")
+        assert index == 0
+        if mode == "leaf-unavailable":
+            return None
+        provider_type = win.WTHelperGetProvCertFromChain.restype._type_
+        cert_type = dict(provider_type._fields_)["cert"]._type_
+        encoded = ctypes.create_string_buffer(b"synthetic-public-certificate")
+        cert = cert_type(1, ctypes.cast(encoded, ctypes.c_void_p), len(encoded) - 1, None, None)
+        provider = provider_type()
+        provider.size, provider.cert = ctypes.sizeof(provider_type), ctypes.pointer(cert)
+        held.extend([encoded, cert, provider])
+        return ctypes.pointer(provider)
+
+    def name(_cert, kind, flags, oid, text, limit):
+        events.append("organization")
+        assert kind == 3 and flags == 0 and ctypes.string_at(oid) == b"2.5.4.10" and limit == 256
+        text.value = "Other Organization" if mode == "non-microsoft" else "Microsoft Corporation"
+        return len(text.value) + 1
+
+    win = SimpleNamespace(WinVerifyTrust=Function(verify), WTHelperProvDataFromStateData=Function(lambda _: 456),
+        WTHelperGetProvSignerFromChain=Function(signer), WTHelperGetProvCertFromChain=Function(certificate))
+    crypto = SimpleNamespace(CertGetNameStringW=Function(name))
+    monkeypatch.setattr(p.ctypes, "WinDLL", lambda name, **kw: crypto if name == "crypt32.dll" else win, raising=False)
+    if mode == "leaf-unavailable":
+        with pytest.raises(RuntimeError, match="leaf unavailable"):
+            p.microsoft_trust("C:\\Windows\\synthetic.exe")
+    else:
+        result = p.microsoft_trust("C:\\Windows\\synthetic.exe")
+        assert result["microsoft_leaf"] is (mode == "normal")
+        assert result["state_closed"] is True
+    assert events[0] == "verify" and events[-1] == "close"
+    if mode in {"normal", "non-microsoft"}:
+        assert events == ["verify", "leaf", "organization", "close"]
+
+
+@pytest.mark.parametrize("mode", ["normal", "unsupported-dialog", "invalid-bool", "read-error"])
+def test_root_com_never_defaults_unsupported_properties_or_reads_values(monkeypatch, mode):
+    held, events = [], []
+
+    def table(functions):
+        array = (ctypes.c_void_p * 12)()
+        for slot, function in functions.items():
+            array[slot] = ctypes.cast(function, ctypes.c_void_p)
+        pointer = ctypes.pointer(ctypes.cast(array, ctypes.POINTER(ctypes.c_void_p)))
+        held.extend([array, pointer, *functions.values()])
+        return ctypes.cast(pointer, ctypes.c_void_p).value
+
+    release = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)(lambda _: events.append("release") or 0)
+
+    def property_read(_element, identifier, ignore_default, variant):
+        assert ignore_default == 1 and identifier in {item[0] for item in p.PROPERTIES.values()}
+        events.append(identifier)
+        ctypes.memset(variant, 0, 24)
+        if mode == "read-error" and identifier == 30174:
+            return -2147467259
+        if mode == "unsupported-dialog" and identifier == 30174:
+            return 0  # VT_EMPTY, never the default false.
+        numeric = identifier in (30003, 30020, 30002)
+        ctypes.c_uint16.from_address(variant).value = 3 if numeric else 11
+        if numeric:
+            ctypes.c_int32.from_address(variant + 8).value = {30003: 50033, 30020: 100, 30002: 10}[identifier]
+        else:
+            ctypes.c_int16.from_address(variant + 8).value = 1 if mode == "invalid-bool" and identifier == 30174 else 0
+        return 0
+
+    read = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.c_int32, ctypes.c_int32, ctypes.c_void_p)(property_read)
+    element = table({2: release, 11: read})
+    from_handle = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p))(lambda _a, hwnd, output: setattr(output.contents, "value", element) or 0)
+    automation = table({2: release, 6: from_handle})
+    ole = SimpleNamespace(CoInitializeEx=Function(lambda _a, _b: 0),
+        CoUninitialize=Function(lambda: events.append("uninitialize")),
+        CoCreateInstance=Function(lambda _a, _b, _c, _d, output: setattr(output._obj, "value", automation) or 0))
+    auto = SimpleNamespace(VariantClear=Function(lambda _v: 0))
+    monkeypatch.setattr(p.ctypes, "WinDLL", lambda name, **kw: auto if name == "oleaut32" else ole, raising=False)
+    monkeypatch.setattr(p.ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE, raising=False)
+    result = p.root_uia(100)
+    assert result["is_dialog"] is (False if mode == "normal" else None)
+    assert p.no_dialog(result) is (mode == "normal")
+    assert events.count("release") == 2 and events[-1] == "uninitialize"
+
+
+def test_early_uia_failure_preserves_schema_valid_unknown_and_geometry(monkeypatch):
+    api = SimpleNamespace(GetClassNameW=Function(lambda _h, text, _n: setattr(text, "value", "Progman") or 7),
+        GetAncestor=Function(lambda _h, _f: 100), GetParent=Function(lambda _h: 0))
+    monkeypatch.setattr(p.ctypes, "WinDLL", lambda *a, **kw: api, raising=False)
+    measured = {k: v for k, v in fixture()["passive"]["windows"]["100"].items()
+                if k not in {"class", "parent_hwnd", "root_owner_hwnd", "uia"}}
+    monkeypatch.setattr(p, "geometry", lambda _: measured)
+    monkeypatch.setattr(p, "root_uia", lambda _: (_ for _ in ()).throw(OSError("synthetic-sensitive")))
+    s = fixture()
+    s["passive"]["windows"]["100"] = p.native_window(100)
+    p.validate_evidence(s["passive"], s["windows"], s["processes"])
+    assert s["passive"]["windows"]["100"]["rect"] == measured["rect"]
+    assert not p.no_dialog(s["passive"]["windows"]["100"]["uia"])
+    assert "synthetic-sensitive" not in str(s["passive"]["windows"]["100"])

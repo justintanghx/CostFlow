@@ -1,5 +1,37 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
+## Combined passive precheck and historical installation proposal — 2026-10-03
+
+The completed [read-only hosted inventory](https://github.com/justintanghx/CostFlow/actions/runs/37089008756)
+establishes native collection only, not installation or release acceptance. Its
+detailed ephemeral VM evidence stays outside Git history. WS_VISIBLE alone is
+not proof of displayed UI and the previously blocked baseline is not an OS
+installation prohibition.
+
+The new disabled proposal performs a bounded passive precheck before synthetic
+DPAPI and Setup in the same historical job, then continues only if every visible
+baseline HWND has a reviewed exact role. Both guard paths use the same decision;
+only tracked exact-image CostFlow HWNDs reach the product window-kind check.
+Current-run HWND/TID, PID/birth/session/path/hash, verified native Microsoft leaf,
+input desktop and passive root metadata are revalidated. Rules cover the actual
+desktop/taskbar, nonpresent passive Explorer helpers and a stable existing runner
+terminal. The documented message-only pseudoconsole exception needs its exact
+console witness, same-package OpenConsole/Terminal owner and native geometry;
+it does not turn general UIA failures into safe windows. Unknown or changed
+baseline windows, real dialogs, security-associated windows and secure desktops
+remain blocking.
+
+Native rectangles, monitor intersection, read-only DWM cloaking and fixed root
+UIA dialog/modal/focus booleans have bounded, typed unknown/error states. No
+captions, values, tree walking, mouse/keyboard input, DPI-setting changes,
+screenshots or trust/security changes are added. Supplementary native facts have
+not run; an unresolved input layer still stops before Setup. The existing
+15-second owned observer timeout (12-second internal budget, five-second reap),
+18-minute job and 12-minute applied step are retained. Only the bounded receipt
+may be uploaded to the private Actions artifact for one day under owner approval;
+no detailed VM metadata is committed. Frozen pin review and fresh budget evidence
+remain required before any activation.
+
 ## Read-only Windows baseline inventory preparation — 2026-10-03
 
 Historical installation activation `ed1c7afc` is held. Source `9aa6522f` has two

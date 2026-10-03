@@ -38,6 +38,7 @@ if str(ROOT) not in sys.path:
 
 from scripts import cloud_dev, cloud_release_assets  # noqa: E402
 from scripts import cloud_windows_acceptance as acceptance  # noqa: E402
+from scripts import cloud_windows_passive as passive  # noqa: E402
 from scripts import cloud_windows_signature as signatures  # noqa: E402
 
 SCHEMA = "costflow.historical_windows_diagnostic.v1"
@@ -873,7 +874,7 @@ INFRA_CODES = {
     "uia.tree_windows", "uia.tree_depth", "uia.tree_element", "uia.tree_hwnd", "uia.selector", "uia.unique",
     "setup.poll", "app.close_status", "cleanup.leftover", "controller.ownership", "app.birth",
     "guard.observe", "guard.session", "guard.identity", "guard.window_identity", "guard.snapshot", "guard.scope",
-    "guard.budget", "guard.image_only",
+    "guard.budget", "guard.image_only", "guard.passive",
 }
 INFRA_FIELDS = {
     "condition", "win32_error", "needed_bytes", "buffer_bytes", "name_query_succeeded", "name_is_default",
@@ -1374,14 +1375,39 @@ def native_window_observation(checks: dict, deadline: float) -> dict:
                      for pid in sorted(pids)}
         for role, pids in security.items():
             require_infrastructure(checks, "guard.identity", all(Path(processes[str(pid)]["path"]).name.casefold() == role for pid in pids))
+        def passive_snapshot():
+            context = passive.native_context()
+            metadata, signers = {}, {}
+            for hwnd, row in before.items():
+                observation_budget(deadline)
+                if not row["visible"]:
+                    continue
+                metadata[str(hwnd)] = passive.native_window(hwnd)
+                if metadata[str(hwnd)]["class"] in passive.CLASSES:
+                    key = str(row["pid"])
+                    if key not in signers:
+                        try:
+                            signers[key] = passive.microsoft_trust(processes[key]["path"])
+                        except (OSError, RuntimeError, AttributeError) as exc:
+                            signers[key] = {"error": passive.failure(exc)}
+            return {"context": context, "windows": metadata, "signers": signers}
+
+        passive_before = infrastructure_check(checks, "guard.passive", passive_snapshot)
         after = infrastructure_check(checks, "guard.window_identity", windows)
         require_infrastructure(checks, "guard.window_identity", before == after, identity_stable=before == after)
+        passive_after = infrastructure_check(checks, "guard.passive", passive_snapshot)
+        require_infrastructure(checks, "guard.passive", passive_before == passive_after,
+                               identity_stable=passive_before == passive_after)
+        for pid, process in processes.items():
+            same = observed_process(int(pid), deadline) == process
+            require_infrastructure(checks, "guard.identity", same, identity_stable=same)
         default_desktop(checks)
         after_context = desktop_context(api)
         require_infrastructure(checks, "guard.session", context == after_context and local_session_active(context["session_id"]) is True,
                                session_id=context["session_id"], identity_stable=context == after_context)
         return {"session_id": context["session_id"], "desktop": "WinSta0/Default", "active": True,
-                "windows": {str(hwnd): row for hwnd, row in sorted(before.items())}, "processes": processes, "security": security}
+                "windows": {str(hwnd): row for hwnd, row in sorted(before.items())}, "processes": processes,
+                "security": security, "passive": passive_before}
     finally:
         closed = bool(api.CloseDesktop(handle))
         require_infrastructure(checks, "desktop.close", closed, handle_available=True)
@@ -1400,7 +1426,8 @@ def validate_window_observation(value: dict, source: dict) -> dict:
             or not isinstance(value["snapshots"], list) or len(value["snapshots"]) != 2):
         raise RuntimeError("Complete source-bound observation required")
     for s in value["snapshots"]:
-        if (not isinstance(s, dict) or set(s) != {"session_id", "desktop", "active", "windows", "processes", "security"}
+        if (not isinstance(s, dict) or not {"session_id", "desktop", "active", "windows", "processes", "security"} <= set(s)
+                or set(s) - {"session_id", "desktop", "active", "windows", "processes", "security", "passive"}
                 or not number(s["session_id"], positive=True) or s["desktop"] != "WinSta0/Default" or s["active"] is not True
                 or not isinstance(s["windows"], dict) or len(s["windows"]) > 256
                 or not isinstance(s["processes"], dict) or len(s["processes"]) > 32
@@ -1435,6 +1462,8 @@ def validate_window_observation(value: dict, source: dict) -> dict:
                 used.add(str(pid))
         if len(seen) > 16 or used != set(s["processes"]):
             raise RuntimeError("Exact bounded process coverage required")
+        if "passive" in s:
+            passive.validate_evidence(s["passive"], s["windows"], s["processes"])
     if value["snapshots"][0] != value["snapshots"][1]:
         raise InfrastructureFailure("guard.snapshot", {"snapshot_stable": False})
     return value["snapshots"][0]
@@ -1450,7 +1479,7 @@ def observe_windows(checks: dict, source: dict) -> dict:
 
 
 def guard_window_scope(current: dict, baseline: dict, scope: str, tracked: dict, image: Path,
-                       image_sha256: str, checks: dict) -> None:
+                       image_sha256: str, checks: dict) -> set[int]:
     require_infrastructure(checks, "guard.scope", scope in WINDOW_SCOPES, scope_valid=scope in WINDOW_SCOPES)
     same_desktop = all(current[k] == baseline[k] for k in ("session_id", "desktop", "active"))
     require_infrastructure(checks, "guard.baseline", same_desktop, identity_stable=same_desktop)
@@ -1466,8 +1495,11 @@ def guard_window_scope(current: dict, baseline: dict, scope: str, tracked: dict,
     visible_security = any(w["visible"] and w["pid"] in security_pids for w in current["windows"].values())
     require_infrastructure(checks, "guard.security", not visible_security, visible=visible_security,
                            security_count=sum(counts.values()), **counts)
+    product_windows = set()
     for w in current["windows"].values():
         if not w["visible"]:
+            continue
+        if passive.background_role(current, baseline, w) is not None:
             continue
         pid = w["pid"]
         require_infrastructure(checks, "guard.new_owner", pid in tracked, owner_tracked=pid in tracked,
@@ -1481,6 +1513,21 @@ def guard_window_scope(current: dict, baseline: dict, scope: str, tracked: dict,
                                visible=True, hwnd=w["hwnd"])
         require_infrastructure(checks, "guard.image_only", Path(p["path"]) == image and p["sha256"] == image_sha256,
                                same_image=Path(p["path"]) == image, hwnd=w["hwnd"], pid=pid)
+        uia = current.get("passive", {}).get("windows", {}).get(str(w["hwnd"]), {}).get("uia", {})
+        no_prompt = uia.get("is_dialog") is not True and uia.get("is_modal") is not True
+        require_infrastructure(checks, "guard.passive", no_prompt, hwnd=w["hwnd"], pid=pid)
+        product_windows.add(w["hwnd"])
+    return product_windows
+
+
+def guard_owned_window_kinds(current, product_windows, proved_login_windows, checks):
+    """Only HWNDs proved to belong to the exact tracked CostFlow image."""
+    for w in current["windows"].values():
+        if w["hwnd"] in product_windows:
+            kind = window_kind(w["hwnd"], checks)
+            same_hwnd = w["pid"] not in proved_login_windows or w["hwnd"] == proved_login_windows[w["pid"]]
+            require_infrastructure(checks, "guard.login_hwnd", kind != "login-candidate" or same_hwnd,
+                                   expected_hwnd=same_hwnd, hwnd=w["hwnd"])
 
 
 def window_kind(hwnd: int, checks: dict | None = None) -> str:
@@ -1715,7 +1762,7 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
               "diagnostic_mode": "public-provenance-only" if provenance_only else "historical-infrastructure",
               "provenance_checks": {}, "infrastructure_checks": {},
               "packaged_code_executed": False, "profile_accessed": False,
-              "window_guard_policy": "stable-input-desktop; unknown-visible-baseline-and-new-block",
+              "window_guard_policy": "stable-input-desktop; exact-preexisting-passive-roles; unknown-or-changed-block",
               "startup_attempts": [], "UI_scope": "silent-install-and-login-visibility-only",
               "interactive_flow_qualified": False}
     checks = result["infrastructure_checks"]
@@ -1782,16 +1829,11 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
         result["window_observation"] = current
         require("guard.session", current["session_id"] == local_process_session(os.getpid()),
                 session_id=current["session_id"])
-        guard_window_scope(current, baseline_windows, window_scope, tracked, exe.resolve(),
-                           context["proof"]["files"]["image"]["sha256"], checks)
+        product_windows = guard_window_scope(current, baseline_windows, window_scope, tracked, exe.resolve(),
+                                             context["proof"]["files"]["image"]["sha256"], checks)
         if server is not None:
             loopback_health(server, checks)
-        for w in current["windows"].values():
-            if w["visible"]:
-                kind = window_kind(w["hwnd"], checks)
-                same_hwnd = w["pid"] not in proved_login_windows or w["hwnd"] == proved_login_windows[w["pid"]]
-                require("guard.login_hwnd", kind != "login-candidate" or same_hwnd,
-                        expected_hwnd=same_hwnd, hwnd=w["hwnd"])
+        guard_owned_window_kinds(current, product_windows, proved_login_windows, checks)
 
     def start_owned(argv, cwd, code):
         witness = {"method": "subprocess.Popen", "shell": False, "argv": argv, "cwd": str(cwd),
@@ -1916,6 +1958,15 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
         if provenance_only:
             result["passed"] = True
             return result
+        step = "desktop_preparation"
+        default_desktop(checks)
+        baseline_windows = call("baseline.capture", lambda: observe_windows(checks, source))
+        result["baseline_window_observation"] = baseline_windows
+        guard()
+        result["steps"]["passive_baseline_precheck"] = {"passed": True, "before_setup": True,
+            "visible_windows": sum(w["visible"] for w in baseline_windows["windows"].values()),
+            "roles": sorted(passive.background_role(baseline_windows, baseline_windows, w)
+                            for w in baseline_windows["windows"].values() if w["visible"])}
         step = "dpapi_cold_persistence"
         result["profile_accessed"] = True
         result["steps"][step] = {"writer": None, "reader": None}
@@ -1927,11 +1978,6 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
                 writer["cache_canonical_hash"] == reader["cache_canonical_hash"], writer_pid=writer["pid"],
                 reader_pid=reader["pid"], hash_matches=writer["cache_canonical_hash"] == reader["cache_canonical_hash"])
         result["steps"][step] = {"writer": writer, "reader": reader}
-        step = "desktop_preparation"
-        default_desktop(checks)
-        baseline_windows = call("baseline.capture", lambda: observe_windows(checks, source))
-        result["baseline_window_observation"] = baseline_windows
-        guard()
         step = "loopback_preparation"
         payloads = call("loopback.payload", lambda: loopback_payloads(files["full"],
                                         context["freeze"]["assets"]["full"]["sha256"]))
