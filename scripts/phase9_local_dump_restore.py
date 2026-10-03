@@ -666,6 +666,7 @@ def _create_container(
     cpus: int = DEFAULT_CPUS,
     network_none: bool = False,
     pgdata_tmpfs_mib: int = 0,
+    diagnostic_startup_argv: list[str] | None = None,
 ) -> str:
     if network_none and (type(pgdata_tmpfs_mib) is not int or not 128 <= pgdata_tmpfs_mib <= 512):
         raise RestoreFailure("diagnostic_tmpfs_budget_invalid")
@@ -735,6 +736,10 @@ def _create_container(
                 "--tmpfs", "/run:rw,nosuid,nodev,size=16m",
                 "--tmpfs", "/etc/postgresql-custom:rw,nosuid,nodev,size=16m",
             ]
+            if diagnostic_startup_argv is None:
+                raise RestoreFailure("diagnostic_intrinsic_expiry_required")
+            command[-1:-1] = ["--entrypoint", "/usr/bin/timeout"]
+            command.extend(diagnostic_startup_argv)
         else:
             command[-1:-1] = ["--publish", "127.0.0.1::5432"]
         completed = _run(runner, command, timeout=timeout)
@@ -1678,14 +1683,14 @@ def _diagnostic_budget(budget: dict, precheck: dict, *, now: datetime) -> dict:
             "pgdata_tmpfs_mib", "production_memory_reserve_bytes", "helper_memory_reserve_bytes",
             "production_root_reserve_bytes", "additional_root_peak_bytes", "swap_free_floor_bytes",
             "docker_root_dir", "timeout_seconds", "isolated_image_startup_qualification_reference",
-            "controller_loss_cleanup_qualification_reference"}
+            "controller_loss_cleanup_qualification_reference", "image_startup_sha256"}
     if set(budget) != keys or budget["schema"] != "costflow.same_host_diagnostic_budget.v1":
         raise RestoreFailure("diagnostic_budget_rejected")
     for key in ("accepted_decision_reference", "decoded_source_binding_reference",
                 "isolated_image_startup_qualification_reference", "controller_loss_cleanup_qualification_reference"):
         if type(budget[key]) is not str or not 1 <= len(budget[key]) <= 256:
             raise RestoreFailure("diagnostic_budget_not_accepted")
-    for key in ("precheck_sha256", "source_dump_sha256", "decoded_dump_sha256"):
+    for key in ("precheck_sha256", "source_dump_sha256", "decoded_dump_sha256", "image_startup_sha256"):
         if type(budget[key]) is not str or re.fullmatch(r"[0-9a-f]{64}", budget[key]) is None:
             raise RestoreFailure("diagnostic_budget_rejected")
     if (budget["instance_id"] != "lhins-aj1j9uqu"
@@ -1710,16 +1715,27 @@ def _diagnostic_budget(budget: dict, precheck: dict, *, now: datetime) -> dict:
     try:
         observed = datetime.fromisoformat(precheck["observed_at"].replace("Z", "+00:00"))
         age = (now - observed).total_seconds()
-        selected = precheck["local_backup_check"]["selected_daily"]
-        if (precheck["schema"] != "costflow.same_host_restore_resource_observation.v1"
-                or precheck["status"] != "resource_observation" or precheck["restore_admitted"] is not False
+        if precheck["schema"] == "costflow.backup_daily_diagnostic.v1":
+            host = precheck["host_resources"]
+            daily = precheck["daily"]
+            if (daily["status"] != "diagnostic_observation"
+                    or daily["path_binding"] != "full_parent_directory_and_allowlisted_names_revalidated"
+                    or daily["restore_admitted"] is not False
+                    or daily["selected"]["name"] not in (daily["today_name"], daily["previous_name"])):
+                raise ValueError
+            selected = daily["selected"]
+        else:
+            host = precheck
+            selected = precheck["local_backup_check"]["selected_daily"]
+        if (host["schema"] != "costflow.same_host_restore_resource_observation.v1"
+                or host["status"] != "resource_observation" or precheck["restore_admitted"] is not False
                 or not -60 <= age <= 300 or selected["status"] != "hash_observation"
                 or selected["stat_unchanged"] is not True
                 or selected["sha256"] != budget["source_dump_sha256"]):
             raise ValueError
-        root_free = precheck["root"]["available_bytes"]
-        available = precheck["memory_bytes"]["MemAvailable"]
-        swap_free = precheck["memory_bytes"]["SwapFree"]
+        root_free = host["root"]["available_bytes"]
+        available = host["memory_bytes"]["MemAvailable"]
+        swap_free = host["memory_bytes"]["SwapFree"]
         if any(type(v) is not int or not 0 <= v <= 2**60 for v in (root_free, available, swap_free)):
             raise ValueError
     except (KeyError, TypeError, ValueError, AttributeError):
@@ -1761,6 +1777,9 @@ def _verify_diagnostic_isolation(*, runner, container_id, dump_path, budget, tim
                 or host.get("VolumesFrom") or host.get("PortBindings")
                 or any(value is not None for value in (item["NetworkSettings"].get("Ports") or {}).values())
                 or host.get("Tmpfs") != expected_tmpfs
+                or item["Config"]["Entrypoint"] != ["/usr/bin/timeout"]
+                or item["Config"]["Cmd"][:3] != ["--signal=TERM", "--kill-after=5s", f"{budget['timeout_seconds']}s"]
+                or _diagnostic_startup_digest(item["Config"]["Cmd"][3:]) != budget["image_startup_sha256"]
                 or item["Config"]["Env"].count("PGDATA=/var/lib/postgresql/data") != 1):
             raise ValueError
         binds = [m for m in mounts if m["Type"] == "bind"]
@@ -1771,6 +1790,300 @@ def _verify_diagnostic_isolation(*, runner, container_id, dump_path, budget, tim
             raise ValueError
     except (KeyError, ValueError, TypeError, AttributeError):
         raise RestoreFailure("diagnostic_isolation_mismatch") from None
+
+
+def _diagnostic_startup_digest(argv):
+    if (type(argv) is not list or not 1 <= len(argv) <= 32
+            or any(type(arg) is not str or not 1 <= len(arg) <= 512 or not arg.isascii()
+                   or any(character in arg for character in "\x00\r\n") for arg in argv)):
+        raise RestoreFailure("diagnostic_image_startup_unverified")
+    return hashlib.sha256(json.dumps(argv, separators=(",", ":")).encode("ascii")).hexdigest()
+
+
+def _diagnostic_startup(*, runner, budget):
+    result = _run(runner, ["docker", "image", "inspect", "--format", "{{json .Config}}", budget["image"]], timeout=10)
+    try:
+        config = json.loads(result.stdout or "")
+        entrypoint, command = config["Entrypoint"], config["Cmd"]
+        if result.returncode != 0 or any(value is not None and type(value) is not list for value in (entrypoint, command)):
+            raise ValueError
+        argv = (entrypoint or []) + (command or [])
+        if _diagnostic_startup_digest(argv) != budget["image_startup_sha256"]:
+            raise ValueError
+    except (KeyError, ValueError, TypeError, AttributeError):
+        raise RestoreFailure("diagnostic_image_startup_unverified") from None
+    # This image-local timer remains PID1 after the host controller disappears.
+    # The accepted startup qualification must prove this exact image contains
+    # GNU timeout and can start with its pinned original argv under these caps.
+    return ["--signal=TERM", "--kill-after=5s", f"{budget['timeout_seconds']}s", *argv]
+
+
+def _bounded_decode(source_fd, output_fd, *, binary_fd, maximum_bytes, timeout, check_capacity):
+    """Stream one already bound source FD to a new private file with hard caps."""
+    import resource
+
+    def limits():
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (maximum_bytes, maximum_bytes))
+        resource.setrlimit(resource.RLIMIT_AS, (256 * 1024**2, 256 * 1024**2))
+        resource.setrlimit(resource.RLIMIT_CPU, (timeout, timeout))
+        os.nice(10)
+
+    os.lseek(source_fd, 0, os.SEEK_SET)
+    finish = time.monotonic() + timeout
+    process = subprocess.Popen([f"/proc/self/fd/{binary_fd}", "--decompress", "--stdout", "--quiet",
+                                "--memory=128MiB"], stdin=source_fd, stdout=output_fd,
+                               stderr=subprocess.DEVNULL, pass_fds=(binary_fd,), preexec_fn=limits,
+                               env={"LANG": "C", "LC_ALL": "C"}, start_new_session=True)
+    try:
+        while process.poll() is None:
+            check_capacity()
+            if time.monotonic() >= finish:
+                raise RestoreFailure("diagnostic_decode_timeout")
+            time.sleep(0.1)
+        check_capacity()
+        if process.returncode != 0:
+            raise RestoreFailure("diagnostic_decode_failed_or_limit")
+        os.fsync(output_fd)
+        size = os.fstat(output_fd).st_size
+        if not 0 < size <= maximum_bytes:
+            raise RestoreFailure("diagnostic_decoded_size_rejected")
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=5)
+
+
+def _decode_budget(budget, precheck, *, now):
+    keys = {"schema", "instance_id", "accepted_decision_reference", "precheck_sha256", "source_dump_name",
+            "source_dump_sha256", "source_bytes", "decoder_sha256", "maximum_decoded_bytes",
+            "timeout_seconds", "production_memory_reserve_bytes", "helper_memory_reserve_bytes",
+            "production_root_reserve_bytes", "additional_root_peak_bytes", "swap_free_floor_bytes"}
+    try:
+        if (set(budget) != keys or budget["schema"] != "costflow.same_host_decode_budget.v1"
+                or budget["instance_id"] != "lhins-aj1j9uqu"
+                or type(budget["accepted_decision_reference"]) is not str
+                or not 1 <= len(budget["accepted_decision_reference"]) <= 256):
+            raise ValueError
+        for key in ("precheck_sha256", "source_dump_sha256", "decoder_sha256"):
+            if type(budget[key]) is not str or re.fullmatch("[0-9a-f]{64}", budget[key]) is None:
+                raise ValueError
+        for key in keys - {"schema", "instance_id", "accepted_decision_reference", "precheck_sha256",
+                           "source_dump_name", "source_dump_sha256", "decoder_sha256"}:
+            if type(budget[key]) is not int or not 0 <= budget[key] <= 2**60:
+                raise ValueError
+        if (not 0 < budget["maximum_decoded_bytes"] <= 4 * 1024**3
+                or not 0 < budget["source_bytes"] <= 256 * 1024**2
+                or not 1 <= budget["timeout_seconds"] <= 180
+                or budget["helper_memory_reserve_bytes"] < 128 * 1024**2
+                or min(budget["production_memory_reserve_bytes"], budget["production_root_reserve_bytes"]) <= 0
+                or budget["additional_root_peak_bytes"] < budget["maximum_decoded_bytes"] + 4 * 1024**2):
+            raise ValueError
+        captured = datetime.fromisoformat(precheck["observed_at"].replace("Z", "+00:00"))
+        if not -60 <= (now - captured).total_seconds() <= 300:
+            raise ValueError
+        from scripts.ops_backup_daily_diagnostics import allowed_names
+
+        daily, host = precheck["daily"], precheck["host_resources"]
+        selected = daily["selected"]
+        if (precheck["schema"] != "costflow.backup_daily_diagnostic.v1" or precheck["restore_admitted"] is not False
+                or daily["status"] != "diagnostic_observation" or daily["restore_admitted"] is not False
+                or daily["path_binding"] != "full_parent_directory_and_allowlisted_names_revalidated"
+                or budget["source_dump_name"] not in allowed_names(captured)[:2]
+                or selected["name"] != budget["source_dump_name"] or selected["sha256"] != budget["source_dump_sha256"]
+                or selected["bytes"] != budget["source_bytes"] or selected["stat_unchanged"] is not True
+                or selected["format"] != "zstd_magic" or selected["status"] != "hash_observation"
+                or host["schema"] != "costflow.same_host_restore_resource_observation.v1"
+                or host["status"] != "resource_observation"):
+            raise ValueError
+        memory_required = 256 * 1024**2 + budget["helper_memory_reserve_bytes"] + budget["production_memory_reserve_bytes"]
+        disk_required = budget["additional_root_peak_bytes"] + budget["production_root_reserve_bytes"]
+        memory, disk, swap = host["memory_bytes"]["MemAvailable"], host["root"]["available_bytes"], host["memory_bytes"]["SwapFree"]
+        if (any(type(value) is not int or not 0 <= value <= 2**60 for value in (memory, disk, swap))
+                or memory < memory_required or disk < disk_required or swap < budget["swap_free_floor_bytes"]):
+            raise ValueError
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise RestoreFailure("diagnostic_decode_budget_or_precheck_rejected") from None
+    return {"memory_required_bytes": memory_required, "root_required_bytes": disk_required,
+            "decoder_address_space_limit_bytes": 256 * 1024**2, "decoder_window_limit_bytes": 128 * 1024**2,
+            "maximum_decoded_bytes": budget["maximum_decoded_bytes"], "deployment_floors_used_as_restore_gate": False}
+
+
+def _decode_main(argv, *, stdout):
+    from scripts import ops_backup_daily_diagnostics as daily
+    from scripts.ops_same_host_restore_preflight import bounded_file
+
+    parser = argparse.ArgumentParser(description="Bounded private zstd decode; no DB or transfer")
+    parser.add_argument("--budget-json", type=Path, required=True)
+    parser.add_argument("--expected-budget-sha256", required=True)
+    parser.add_argument("--precheck-json", type=Path, required=True)
+    parser.add_argument("--json-out", type=Path, required=True)
+    parser.add_argument("--apply", action="store_true")
+    args = parser.parse_args(argv)
+    record = {"schema": "costflow.same_host_decode_result.v1", "status": "blocked", "mode": "apply" if args.apply else "plan",
+              "production_backup_changed": False, "container_or_database_created": False, "offhost_transfer_performed": False,
+              "restore_admitted": False, "archive_readability_qualified": False, "cleanup": "not_needed"}
+    output_fd = source_fd = directory_fd = binary_fd = decoded_fd = lock_fd = attempt_fd = None
+    decoded_path = None
+    output = args.json_out.absolute()
+    success = False
+    try:
+        if (output.resolve().is_relative_to(ROOT) or output.parent.resolve() != output.parent
+                or output.parent.stat().st_uid != os.geteuid() or stat.S_IMODE(output.parent.stat().st_mode) != 0o700):
+            raise RestoreFailure("diagnostic_private_new_output_required")
+        output_fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        budget = _diagnostic_record(args.budget_json, args.expected_budget_sha256)
+        precheck = _diagnostic_record(args.precheck_json, budget.get("precheck_sha256"))
+        record["resource_admission"] = _decode_budget(budget, precheck, now=datetime.now(UTC))
+        record["budget_sha256"] = args.expected_budget_sha256
+        record["status"] = "planned"
+        if args.apply:
+            import fcntl
+
+            if (os.getuid() != 0 or os.geteuid() != 0 or output.parent != DIAGNOSTIC_STATE
+                    or any(path.absolute().parent != DIAGNOSTIC_STATE for path in (args.budget_json, args.precheck_json))):
+                raise RestoreFailure("diagnostic_private_root_decode_route_required")
+            lock_fd = os.open(DIAGNOSTIC_STATE / "same-host-restore.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            lock_info = os.fstat(lock_fd)
+            if (not stat.S_ISREG(lock_info.st_mode) or lock_info.st_uid != 0 or lock_info.st_mode & 0o077 or lock_info.st_nlink != 1):
+                raise RestoreFailure("diagnostic_lock_rejected")
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            deadline = time.monotonic() + budget["timeout_seconds"]
+
+            def capacity(initial=False):
+                memory, disk, swap = _diagnostic_capacity()
+                memory_floor = record["resource_admission"]["memory_required_bytes"] if initial else budget["production_memory_reserve_bytes"] + budget["helper_memory_reserve_bytes"]
+                disk_floor = record["resource_admission"]["root_required_bytes"] if initial else budget["production_root_reserve_bytes"]
+                if time.monotonic() >= deadline or memory < memory_floor or disk < disk_floor or swap < budget["swap_free_floor_bytes"]:
+                    raise RestoreFailure("diagnostic_decode_deadline_or_reserve_breached")
+
+            capacity(initial=True)
+            decoder, _, _ = bounded_file("/usr/bin/zstd", limit=16 * 1024**2)
+            if decoder["sha256"] != budget["decoder_sha256"]:
+                raise RestoreFailure("diagnostic_decoder_identity_mismatch")
+            binary_fd = os.open("/usr/bin/zstd", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            binary_before = os.fstat(binary_fd)
+            if (not stat.S_ISREG(binary_before.st_mode) or binary_before.st_uid != 0 or binary_before.st_mode & 0o022
+                    or binary_before.st_nlink != 1 or not binary_before.st_mode & 0o111
+                    or not 0 < binary_before.st_size <= 16 * 1024**2):
+                raise RestoreFailure("diagnostic_decoder_identity_mismatch")
+            with os.fdopen(os.dup(binary_fd), "rb") as binary:
+                binary_digest, binary_bytes = hashlib.sha256(), 0
+                for block in iter(lambda: binary.read(65536), b""):
+                    capacity()
+                    binary_bytes += len(block)
+                    if binary_bytes > binary_before.st_size:
+                        raise RestoreFailure("diagnostic_decoder_identity_mismatch")
+                    binary_digest.update(block)
+                if (binary_bytes != binary_before.st_size or binary_digest.hexdigest() != budget["decoder_sha256"]
+                        or _diagnostic_file_identity(os.fstat(binary_fd)) != _diagnostic_file_identity(binary_before)):
+                    raise RestoreFailure("diagnostic_decoder_identity_mismatch")
+            directory_fd, parents = daily.open_directory()
+            directory_before = os.fstat(directory_fd)
+            captured = datetime.fromisoformat(precheck["observed_at"].replace("Z", "+00:00"))
+            today, previous, allowed = daily.allowed_names(captured)
+            snapshot = daily.names_snapshot(directory_fd, allowed)
+            source_name = budget["source_dump_name"]
+            if (any(snapshot[name + suffix]["status"] == "present" for name in (today, previous)
+                    for suffix in (".partial", ".tmp"))
+                    or source_name == previous and snapshot[today]["status"] != "absent"):
+                raise RestoreFailure("diagnostic_decode_selection_changed")
+            source_info = daily.leaf_stat(directory_fd, source_name)
+            if daily.leaf_predicates(source_info, datetime.now(UTC)) or source_info.st_size != budget["source_bytes"]:
+                raise RestoreFailure("diagnostic_decode_source_rejected")
+            source_fd = os.open(source_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOATIME, dir_fd=directory_fd)
+            if _diagnostic_file_identity(os.fstat(source_fd)) != _diagnostic_file_identity(source_info):
+                raise RestoreFailure("diagnostic_decode_source_changed_before_open")
+
+            def source_hash():
+                os.lseek(source_fd, 0, os.SEEK_SET)
+                digest, count = hashlib.sha256(), 0
+                while True:
+                    capacity()
+                    block = os.read(source_fd, 65536)
+                    if not block:
+                        break
+                    count += len(block)
+                    if count > budget["source_bytes"]:
+                        raise RestoreFailure("diagnostic_decode_source_changed")
+                    digest.update(block)
+                if (count != budget["source_bytes"] or digest.hexdigest() != budget["source_dump_sha256"]
+                        or _diagnostic_file_identity(os.fstat(source_fd)) != _diagnostic_file_identity(source_info)):
+                    raise RestoreFailure("diagnostic_decode_source_changed")
+                daily.recheck_directory(parents, directory_before, snapshot)
+
+            source_hash()
+            attempt_fd = os.open(DIAGNOSTIC_STATE / f"decode-attempt-{args.expected_budget_sha256}.json",
+                                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            os.write(attempt_fd, b'{"state":"reserved_before_decode"}\n')
+            os.fsync(attempt_fd)
+            state_fd = os.open(DIAGNOSTIC_STATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fsync(state_fd)
+            finally:
+                os.close(state_fd)
+            decoded_path = DIAGNOSTIC_STATE / f"decoded-{args.expected_budget_sha256}.dump"
+            decoded_fd = os.open(decoded_path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            _bounded_decode(source_fd, decoded_fd, binary_fd=binary_fd, maximum_bytes=budget["maximum_decoded_bytes"],
+                            timeout=budget["timeout_seconds"], check_capacity=capacity)
+            source_hash()
+            if (_diagnostic_file_identity(os.fstat(binary_fd)) != _diagnostic_file_identity(binary_before)
+                    or _diagnostic_file_identity(os.stat("/usr/bin/zstd", follow_symlinks=False)) != _diagnostic_file_identity(binary_before)):
+                raise RestoreFailure("diagnostic_decoder_identity_changed")
+            os.lseek(decoded_fd, 0, os.SEEK_SET)
+            decoded_before = os.fstat(decoded_fd)
+            if os.read(decoded_fd, 5) != b"PGDMP":
+                raise RestoreFailure("diagnostic_decoded_format_rejected")
+            os.lseek(decoded_fd, 0, os.SEEK_SET)
+            digest, decoded_count = hashlib.sha256(), 0
+            while True:
+                capacity()
+                block = os.read(decoded_fd, 65536)
+                if not block:
+                    break
+                decoded_count += len(block)
+                if decoded_count > decoded_before.st_size:
+                    raise RestoreFailure("diagnostic_decoded_file_changed")
+                digest.update(block)
+            decoded_info = os.fstat(decoded_fd)
+            if (not stat.S_ISREG(decoded_info.st_mode) or decoded_info.st_uid != 0 or decoded_info.st_mode & 0o077
+                    or decoded_info.st_nlink != 1 or decoded_count != decoded_before.st_size
+                    or _diagnostic_file_identity(decoded_info) != _diagnostic_file_identity(decoded_before)
+                    or _diagnostic_file_identity(decoded_info) != _diagnostic_file_identity(os.stat(decoded_path, follow_symlinks=False))):
+                raise RestoreFailure("diagnostic_decoded_file_changed")
+            record.update(status="decoded_source_bound", source_sha256=budget["source_dump_sha256"],
+                          decoded_sha256=digest.hexdigest(), decoded_bytes=decoded_info.st_size,
+                          decoded_basename=decoded_path.name, decoder_sha256=budget["decoder_sha256"])
+            success = True
+    except (RestoreFailure, daily.Rejected, OSError, ValueError, TypeError, AttributeError, KeyError) as error:
+        record.update(status="blocked", error_code=error.error_code if isinstance(error, RestoreFailure) else "diagnostic_decode_local_operation_rejected")
+    except (KeyboardInterrupt, SystemExit):
+        record.update(status="blocked", error_code="diagnostic_decode_interrupted")
+    finally:
+        if decoded_fd is not None and not success:
+            try:
+                if _diagnostic_file_identity(os.fstat(decoded_fd)) != _diagnostic_file_identity(os.stat(decoded_path, follow_symlinks=False)):
+                    raise ValueError
+                decoded_path.unlink()
+                record["cleanup"] = "owned_partial_removed"
+            except (OSError, ValueError):
+                record.update(status="blocked", cleanup="unverified_partial_retained")
+        if attempt_fd is not None:
+            try:
+                os.write(attempt_fd, (json.dumps({"state": "terminal", "status": record["status"], "cleanup": record["cleanup"]}) + "\n").encode("ascii"))
+                os.fsync(attempt_fd)
+            except OSError:
+                record.update(status="blocked", error_code="diagnostic_decode_terminal_not_persisted")
+        for fd in (attempt_fd, decoded_fd, source_fd, binary_fd, directory_fd, lock_fd):
+            if fd is not None:
+                os.close(fd)
+        raw = (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+        if output_fd is not None:
+            os.write(output_fd, raw)
+            os.fsync(output_fd)
+            os.close(output_fd)
+        stdout.write(raw.decode("ascii"))
+    return 0 if record["status"] in ("planned", "decoded_source_bound") else 2
 
 
 def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, environ, stdout):
@@ -1896,6 +2209,7 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                     raise ValueError
             except (ValueError, TypeError):
                 raise RestoreFailure("diagnostic_image_volume_unverified") from None
+            startup = _diagnostic_startup(runner=guarded, budget=budget)
             password = (secret_factory or _default_secret)()
             if not password or any(c in password for c in "\n\r"):
                 raise RestoreFailure("generated_secret_invalid")
@@ -1921,12 +2235,16 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                 runner=guarded, dump_path=dump_path, dump_sha256=budget["decoded_dump_sha256"], image=budget["image"],
                 container_name=name, run_id=run_id, password=password, timeout=10,
                 memory_mib=budget["memory_mib"], cpus=1, network_none=True, pgdata_tmpfs_mib=budget["pgdata_tmpfs_mib"],
+                diagnostic_startup_argv=startup,
             )
             _verify_container_identity(runner=guarded, container_id=container_id, container_name=name,
                                        image_id=image_id, run_id=run_id, dump_sha256=budget["decoded_dump_sha256"], timeout=10)
             identity_verified = True
             _verify_resource_limits(runner=guarded, container_id=container_id, memory_mib=budget["memory_mib"], cpus=1, timeout=10, log_none=True)
             _verify_diagnostic_isolation(runner=guarded, container_id=container_id, dump_path=dump_path, budget=budget, timeout=10)
+            evidence["intrinsic_container_expiry"] = {"timeout_seconds": budget["timeout_seconds"],
+                "term_then_kill_grace_seconds": 5, "startup_sha256": budget["image_startup_sha256"],
+                "controller_loss_stopped_metadata_cleanup_still_required": True}
             _wait_ready(runner=guarded, container_id=container_id, database=ADMIN_DATABASE, timeout=10, sleeper=sleeper or time.sleep, log_none=True)
             _verify_restore_role(runner=guarded, container_id=container_id, database=ADMIN_DATABASE, timeout=10)
             _create_restore_database(runner=guarded, container_id=container_id, database=DEFAULT_RESTORE_DATABASE, timeout=10)
@@ -2060,6 +2378,8 @@ def main(
     stdout: TextIO | None = None,
 ) -> int:
     arguments = sys.argv[1:] if argv is None else argv
+    if arguments and arguments[0] == "--same-host-decode":
+        return _decode_main(arguments[1:], stdout=stdout or sys.stdout)
     if arguments and arguments[0] == "--same-host-diagnostic":
         return _diagnostic_main(arguments[1:], runner=runner, run_id_factory=run_id_factory,
                                 secret_factory=secret_factory, sleeper=sleeper, environ=environ,

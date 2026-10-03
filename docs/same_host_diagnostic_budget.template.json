@@ -9,6 +9,7 @@
   "decoded_source_binding_reference": null,
   "image": null,
   "image_id": null,
+  "image_startup_sha256": null,
   "memory_mib": null,
   "pgdata_tmpfs_mib": null,
   "production_memory_reserve_bytes": null,

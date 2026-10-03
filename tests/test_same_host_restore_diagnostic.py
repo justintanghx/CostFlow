@@ -15,6 +15,7 @@ from scripts import phase9_local_dump_restore as mod
 MIB = 1024**2
 IMAGE = "supabase/postgres@sha256:" + "1" * 64
 IMAGE_ID = "sha256:" + "a" * 64
+STARTUP = ["docker-entrypoint.sh", "postgres"]
 CID = "b" * 64
 RUN_ID = "20261003t000000z-synthetic"
 
@@ -44,6 +45,7 @@ def inputs(tmp_path, monkeypatch):
         "source_dump_sha256":"e"*64,"decoded_dump_sha256":hashlib.sha256(dump.read_bytes()).hexdigest(),
         "decoded_bytes":dump.stat().st_size,"decoded_source_binding_reference":"synthetic-decode-proof",
         "image":IMAGE,"image_id":IMAGE_ID,"memory_mib":512,"pgdata_tmpfs_mib":128,
+        "image_startup_sha256":mod._diagnostic_startup_digest(STARTUP),
         "production_memory_reserve_bytes":512*MIB,"helper_memory_reserve_bytes":128*MIB,
         "production_root_reserve_bytes":512*MIB,"additional_root_peak_bytes":dump.stat().st_size+4*MIB,
         "swap_free_floor_bytes":204800,"docker_root_dir":"/var/lib/docker","timeout_seconds":60,
@@ -87,7 +89,8 @@ class Docker:
         if argv[1] == "info":
             stdout = "/var/lib/docker\n"
         elif argv[1:3] == ["image","inspect"]:
-            stdout = IMAGE_ID if argv[4] == "{{.Id}}" else json.dumps([IMAGE]) if argv[4] == "{{json .RepoDigests}}" else "null"
+            stdout = (IMAGE_ID if argv[4] == "{{.Id}}" else json.dumps([IMAGE]) if argv[4] == "{{json .RepoDigests}}"
+                      else json.dumps({"Entrypoint":[STARTUP[0]],"Cmd":STARTUP[1:]}) if argv[4] == "{{json .Config}}" else "null")
         elif argv[1] == "run":
             self.created = True
             if self.failure == "create_timeout":
@@ -106,7 +109,8 @@ class Docker:
                 if self.failure == "network":
                     host["NetworkMode"] = "bridge"
                 stdout = json.dumps({"HostConfig":host,"Mounts":[{"Type":"bind","Source":str(self.inputs['dump']),
-                    "Destination":"/restore/input.dump","RW":False}],"Config":{"Env":["PGDATA=/var/lib/postgresql/data"]},
+                    "Destination":"/restore/input.dump","RW":False}],"Config":{"Env":["PGDATA=/var/lib/postgresql/data"],
+                    "Entrypoint":["/usr/bin/timeout"],"Cmd":["--signal=TERM","--kill-after=5s","60s",*STARTUP]},
                     "NetworkSettings":{"Ports":{"5432/tcp":None}}})
             else:
                 stdout = f"{512*MIB}|{512*MIB}|1000000000|256|none"
@@ -150,6 +154,8 @@ def test_synthetic_success_closed_budget_network_none_no_logs_preserve_acl_and_o
     assert creation[creation.index('--network')+1] == 'none' and '--publish' not in creation
     assert creation[creation.index('--log-driver')+1] == 'none' and '--log-opt' not in creation
     assert '--read-only' in creation and '--pull' in creation and creation[creation.index('--pull')+1] == 'never'
+    assert creation[creation.index('--entrypoint')+1] == '/usr/bin/timeout'
+    assert creation[-5:] == ['--signal=TERM','--kill-after=5s','60s',*STARTUP]
     restore = next(c for c in docker.calls if 'pg_restore' in c)
     assert '--no-owner' not in restore and '--no-acl' not in restore
     assert not any(c[1] in ('logs','port','pull') for c in docker.calls)
@@ -227,3 +233,18 @@ def test_actual_local_subprocess_output_limit_and_timeout_are_bounded(tmp_path):
         mod._diagnostic_run(['/usr/bin/python3','-c','import os; os.write(1,b"x"*100000)'],**kwargs)
     with pytest.raises(mod.RestoreFailure,match='timed_out'):
         mod._diagnostic_run(['/usr/bin/python3','-c','import time; time.sleep(3)'],**kwargs)
+
+
+@pytest.mark.parametrize('argv', [[], ['postgres\nPRIVATE'], ['/entrypoint', None], ['x' * 513], ['x'] * 33])
+def test_intrinsic_expiry_startup_rejects_unbounded_or_nonliteral_image_argv(argv):
+    with pytest.raises(mod.RestoreFailure, match='startup_unverified'):
+        mod._diagnostic_startup_digest(argv)
+
+
+def test_image_startup_digest_mismatch_blocks_before_create(inputs):
+    inputs['budget']['image_startup_sha256'] = '0' * 64
+    inputs['budget_sha'] = private_json(inputs['budget_path'], inputs['budget'])
+    docker = Docker(inputs)
+    code, record = run(inputs, docker)
+    assert code == 2 and record['error_code'] == 'diagnostic_image_startup_unverified'
+    assert docker.created is False

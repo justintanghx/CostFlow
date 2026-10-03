@@ -13,8 +13,9 @@ precheck, independently verified private decoded PGDMP file and compressed-sourc
 binding, current cached immutable image/ID, an accepted complete peak budget,
 isolated image-startup qualification, and controller-loss cleanup qualification.
 References are operator attestations, not proof manufactured by this script.
-The decoder and controller-loss supervisor are not implemented or qualified by
-this candidate. The existing vendor image could not be acquired here after its
+This candidate now implements a separately admitted `--same-host-decode` stage
+and an intrinsic image-local expiration wrapper. Their synthetic qualification
+does not qualify the vendor PostgreSQL startup or its real archive. The existing vendor image could not be acquired here after its
 one public pull failed backing-store capacity; no retry/prune followed.
 
 The candidate reuses the existing image, creation, role, database, pg_restore
@@ -43,9 +44,33 @@ flock and fsynced, exclusive per-budget reservation prevent simultaneous/repeate
 trials with the same budget. Any unknown creation result is read back only by
 this run's exact name/image/run/hash; only verified owned IDs may be removed.
 Cleanup runs after deadline/reserve failures and rechecks identity. Unknown or
-failed cleanup remains visibly blocked. Loss of the controlling process still
-needs a separately qualified existing supervision/cleanup contract before
-production admission; a label or finally block is insufficient.
+failed cleanup remains visibly blocked. Loss of the controlling process is
+bounded by the image's existing `/usr/bin/timeout`: it sends TERM at the accepted
+deadline and KILL after 5 seconds. The original image Entrypoint+Cmd is read from
+the pinned cached image, bounded, SHA-bound to the accepted budget and checked
+again in effective container config. No operator-supplied startup command is
+appended. Native Ubuntu evidence shows the detached container stops after its
+creation client exits even when the synthetic child ignores TERM. The exact
+vendor image must still qualify that binary, original startup and mounts under
+the caps. Stopped metadata and the private decoded file still require exact owned
+cleanup after controller loss; its qualification reference remains mandatory.
+No label or finally block is treated as sufficient proof.
+
+The [decode budget](same_host_decode_budget.template.json) is independently
+admitted before decompression. It requires a fresh SHA-bound successful daily
+diagnostic, exact source basename/hash/bytes, measured existing `/usr/bin/zstd`
+identity, an accepted maximum decoded size through 4 GiB, timeout through 180 seconds,
+and positive production memory/root reserves plus a measured swap floor. New disk
+peak includes the full decoded upper bound plus 4 MiB. No compressed-to-decoded
+multiplier is guessed. This stage creates no database/container. The child streams
+from a held source FD to one new 0600 file in the fixed private state directory,
+with 256 MiB address-space,128 MiB decoder-window,CPU/time and hard file-size limits.
+Capacity and complete source FD/path/selection identities are checked before,
+during and after decode. The shared lock excludes simultaneous decode/restore;
+an exclusive fsynced per-budget reservation forbids replay. Errors emit constant
+codes, suppress zstd stderr and remove only the verified new partial. A successful
+result binds compressed/decoded hashes and bytes, checks the PGDMP prefix and stays
+private. It does not prove pg_restore readability or coverage.
 
 Future installation is limited to the reviewed existing helpers and stdlib
 dependencies in a root-owned helper package, plus a root-private

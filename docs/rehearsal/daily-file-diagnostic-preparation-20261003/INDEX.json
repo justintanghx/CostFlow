@@ -1,0 +1,103 @@
+{
+  "schema": "costflow.preparation_evidence_index.v1",
+  "base_commit": "29cbc365a0358571e61b1a93775e03c5886bde10",
+  "branch": "prep/cloud-recovery-zero-spend-20261003",
+  "prepared_not_invoked": true,
+  "files": [
+    {
+      "path": "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+      "bytes": 6516,
+      "sha256": "f6a75e9c774c35b68bcb811c5e49f4626732580ee6a2ddd4690a47c46f32c31e"
+    },
+    {
+      "path": "docs/rehearsal/daily-file-diagnostic-preparation-20261003/README.md",
+      "bytes": 5516,
+      "sha256": "c5b32374d6ce012be512403cf50e980bea2b0a93711adb2c4ad0ab86c462f5ab"
+    },
+    {
+      "path": "docs/rehearsal/daily-file-diagnostic-preparation-20261003/daily-diagnostic.command.txt",
+      "bytes": 20497,
+      "sha256": "76849a4fe0258864f7c1212287f05782b9bf22b3b15cdb2179910cc68073fc5a"
+    },
+    {
+      "path": "docs/rehearsal/daily-file-diagnostic-preparation-20261003/daily-diagnostic.create-command-input.json",
+      "bytes": 27713,
+      "sha256": "525aa4b252ee3bdc34a4400f7ba9d5e00e57ed9a7ec5363976d447c804069047"
+    },
+    {
+      "path": "docs/rehearsal/daily-file-diagnostic-preparation-20261003/daily-diagnostic.standalone.py",
+      "bytes": 20323,
+      "sha256": "0df2519d02b9ee7c0072174ad2b9617d29c4058e31734c780715c93596a26a53"
+    },
+    {
+      "path": "docs/rehearsal/daily-file-diagnostic-preparation-20261003/focused-tests.xml",
+      "bytes": 54122,
+      "sha256": "bcbb42dd65a3ccf742d47951d8742979ac36ed97cf47184c98e8e9be196df879"
+    },
+    {
+      "path": "docs/rehearsal/daily-file-diagnostic-preparation-20261003/native-execution.json",
+      "bytes": 1421,
+      "sha256": "10fd293f9a59260e9008417715504ba517d44efccc43b6907ca7621adf05ea29"
+    },
+    {
+      "path": "docs/rehearsal/daily-file-diagnostic-preparation-20261003/native-intrinsic-expiry.json",
+      "bytes": 625,
+      "sha256": "6a04c302e67114f8daaecc243d9451e12cdc9746e06da5dfa7b7b9391f2df725"
+    },
+    {
+      "path": "docs/rehearsal/daily-file-diagnostic-preparation-20261003/native-restore-import.json",
+      "bytes": 90,
+      "sha256": "97d50d7a5d0e090922d0756c9e51bef55c9fe23a74dc6cba3c05184f41b84ad5"
+    },
+    {
+      "path": "docs/rehearsal/daily-file-diagnostic-preparation-20261003/observations-analysis.md",
+      "bytes": 8349,
+      "sha256": "6a8956dbe123674d22f146c602b21208440e8cfb31750c0e48823978eccd12e5"
+    },
+    {
+      "path": "docs/rehearsal/daily-file-diagnostic-preparation-20261003/qualification.json",
+      "bytes": 1850,
+      "sha256": "22cafff61363f6bb353962f1c946f1781e4291e45db818d29fd00e2dd2b2f5da"
+    },
+    {
+      "path": "docs/same_host_decode_budget.template.json",
+      "bytes": 517,
+      "sha256": "2474ae738c4b14fb4b3c646d87c9900568620ad64c2dba1da44a068a5fce6015"
+    },
+    {
+      "path": "docs/same_host_diagnostic_budget.template.json",
+      "bytes": 786,
+      "sha256": "61022d19dbaf8a6142c707eebb42f63d17495ba3c7308bdc9a47edcb052b59e5"
+    },
+    {
+      "path": "scripts/ops_backup_daily_diagnostics.py",
+      "bytes": 17045,
+      "sha256": "309b3420c3e4fd013ae8c15f97eccc62be038aecef2a03b7973c516a3bfb816d"
+    },
+    {
+      "path": "scripts/phase9_local_dump_restore.py",
+      "bytes": 117322,
+      "sha256": "a264f792e88b98c23c6cbcdf5c639eb96c97f021b8123f9df673ce56adcb9d09"
+    },
+    {
+      "path": "tests/native_backup_daily_fs.py",
+      "bytes": 4431,
+      "sha256": "82065959f5a8e3e700b501a33dd12f0bec681082451d40e0f0a2d377708cff7b"
+    },
+    {
+      "path": "tests/test_ops_backup_daily_diagnostics.py",
+      "bytes": 9736,
+      "sha256": "288af9679a570c23817d40dc29b33f20b8fbe63309e59840cb3af4e15ec55bc7"
+    },
+    {
+      "path": "tests/test_same_host_decode_diagnostic.py",
+      "bytes": 8876,
+      "sha256": "fb033f66c5286a07d76383ca52baf4707841fa87ef9a7ec99d616b019462246a"
+    },
+    {
+      "path": "tests/test_same_host_restore_diagnostic.py",
+      "bytes": 13203,
+      "sha256": "74cc213c3a8f995b09715651d00121e7159fb34e0b5b11d04391dbac8565b3f4"
+    }
+  ]
+}
