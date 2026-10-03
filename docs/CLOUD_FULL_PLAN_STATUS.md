@@ -1371,6 +1371,25 @@ No additional census or action is introduced. Any future one-shot acknowledgment
 requires fresh complete exact notification/button/owner proof, explicit parent
 scope approval and post-action reobservation; old hosted-runner IDs cannot be used.
 
+The owner approved exactly one OK acknowledgment of this verified paging-resource
+notice on the ephemeral GitHub VM. `scripts/cloud_windows_paging_ack.py` prepares
+that separate opt-in action worker; its UI/API/identity model does not claim proof
+of closed-source callback internals. The exact current notice, complete sole-button
+body, native Button/IDOK, enabled/on-screen child, typed Invoke and element identity,
+process birth/image/member-catalog and owned-window chain must all agree freshly.
+Canonical unsupported nonapplicable patterns remain unknown. The existing owned
+base-Python worker boundary has a 35-second launch / 30-second internal cap; an
+exclusive durable per-run intent consumes the scope before Invoke. No timeout or
+uncertain response retries. The ordinary guard remains unchanged by default; this
+profile adds a persistent `guard.paging_configuration` stop on any visible window
+of the exact SystemPropertiesPerformance image, including a later new process.
+OK may open a configuration page; no such page or other warning is acknowledged or
+modified. A single wrapper receipt retains action/ledger/worker evidence and the
+unchanged historical receipt. All release/native product-trust assertions remain
+independent. Source preparation and synthetic review do not authorize a native run:
+parent confirmation of the frozen candidate and current included-budget headroom
+is still required before publication/activation. No new native action occurred.
+
 ## Existing Shanghai Lighthouse and connection path
 
 The user's console screenshot shows Shanghai zone 2, instance ID displayed as

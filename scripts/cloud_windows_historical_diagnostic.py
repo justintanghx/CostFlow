@@ -473,6 +473,8 @@ def environment() -> dict:
     allowed = {"path", "systemroot", "windir", "pathext", "temp", "tmp", "userprofile",
                "appdata", "localappdata", "comspec", "programfiles", "programfiles(x86)",
                "programw6432", "github_actions", "runner_os", "github_run_attempt"}
+    # Nonsecret immutable action scope/host fields for the separate paging worker.
+    allowed |= {"github_sha", "github_run_id", "runner_environment", "runner_temp"}
     result = {k: v for k, v in os.environ.items() if k.casefold() in allowed}
     result.update(PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1", WINAPP_CLI_UPDATE_CHECK="0")
     return result
@@ -1107,6 +1109,7 @@ INFRA_CODES = {
     "desktop.api", "desktop.open", "desktop.name", "desktop.close", "windows.api", "windows.enumerate",
     "windows.owner", "windows.count", "window.api", "window.class", "window.kind", "baseline.capture",
     "guard.security", "guard.baseline", "guard.new_owner", "guard.process", "guard.setup_window", "guard.login_hwnd",
+    "guard.paging_configuration",
     "process.track", "process.parent", "process.child_birth", "process.child_hash", "process.ancestry",
     "setup.hash", "setup.start", "setup.identity", "setup.timeout", "setup.exit", "install.image", "install.updater",
     "install.version", "install.auto_scan", "app.before_launch", "app.hash_before", "app.start", "app.identity",
@@ -3196,8 +3199,23 @@ def stop_loopback(server, checks: dict | None = None):
     return dict(server._costflow_requests)
 
 
-def execute(context: dict, output: str, confirmation: str, *, provenance_only: bool = False) -> dict:
-    if (type(provenance_only) is not bool or confirmation != CONFIRM or os.name != "nt"
+def guard_post_paging_configuration(current: dict, checks: dict) -> None:
+    """After authorized notice handling, never admit a settings page as baseline.
+
+    This finite image restriction persists through every ordinary guard, including
+    a new process that opens a page after initial post-action observations. It
+    performs no additional census, close, settings change or acknowledgment.
+    """
+    member = PureWindowsPath(r"C:\Windows\System32\SystemPropertiesPerformance.exe")
+    clear = not any(w["visible"] and PureWindowsPath(current["processes"][str(w["pid"])]["path"]) == member
+                    for w in current["windows"].values())
+    require_infrastructure(checks, "guard.paging_configuration", clear)
+
+
+def execute(context: dict, output: str, confirmation: str, *, provenance_only: bool = False,
+            forbid_paging_configuration: bool = False) -> dict:
+    if (type(provenance_only) is not bool or type(forbid_paging_configuration) is not bool
+            or confirmation != CONFIRM or os.name != "nt"
             or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_OS") != "Windows" or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
             or os.environ.get("QT_QPA_PLATFORM", "").casefold() in {"offscreen", "minimal"}):
@@ -3225,6 +3243,8 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
               "window_guard_policy": "stable-input-desktop; exact-preexisting-passive-roles; unknown-or-changed-block",
               "startup_attempts": [], "owned_process_bindings": [], "UI_scope": "silent-install-and-login-visibility-only",
               "interactive_flow_qualified": False}
+    if forbid_paging_configuration:
+        result["window_guard_policy"] += "; post-paging-acknowledgment configuration image always blocks"
     checks = result["infrastructure_checks"]
 
     def call(code, action, **observed):
@@ -3337,6 +3357,8 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
         call("guard.children", refresh_children, tracked_count=len(tracked))
         current = call("guard.windows", lambda: observe_windows(checks, source))
         result["window_observation"] = current
+        if forbid_paging_configuration:
+            guard_post_paging_configuration(current, checks)
         require("guard.session", current["session_id"] == local_process_session(os.getpid()),
                 session_id=current["session_id"])
         product_windows = guard_window_scope(current, baseline_windows, window_scope, tracked, exe.resolve(),
