@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import sysconfig
@@ -484,6 +485,65 @@ PROBE_EXCEPTION_KINDS = {"RuntimeError", "OSError", "ValueError", "ImportError",
                          "PermissionError", "FileNotFoundError", "ReadCacheProtectionError", "LookupError", "NoSuchProcess", "AccessDenied", "ZombieProcess", "TimeoutExpired", "TimeoutError", "other"}
 CHILD_CODES = {"child.start_failed", "child.timeout", "child.output_limit", "child.exit", "child.json_invalid",
                "child.probe_failed", "child.uia_failed", "child.observation_failed"}
+OBSERVER_PRIMITIVES = {
+    "path.literal", "path.absolute", "path.drive", "path.api", "path.volume", "path.attributes",
+    "path.readable", "path.reparse", "path.symlink",
+    "command.base", "command.site", "command.venv", "command.site_directory", "command.overrides",
+    "command.base_image", "command.controller_image", "command.image_binding",
+    "overrides.api", "overrides.dll", "overrides.dll_path", "overrides.config", "overrides.enumerate",
+    "process.inspect", "process.birth_read", "process.path_read", "process.birth", "process.path_length",
+    "process.session", "process.identity_readback", "process.identity_changed", "process.budget",
+    "image.open", "image.stat_before", "image.path_stat_before", "image.size", "image.stable_before",
+    "image.read", "image.stat_after", "image.path_stat_after", "image.stable_after",
+    "worker.start", "worker.ready_poll", "worker.ready_read", "worker.ready_nonce", "worker.ready_budget",
+    "worker.ack", "worker.argv_path", "worker.identity_initial", "worker.dependencies", "worker.ready_shape",
+    "output.measure", "barrier.create", "barrier.cleanup",
+    "process.dependencies", "worker.poll", "worker.early_exit", "worker.inspect", "worker.argv_read",
+    "worker.image_path", "worker.expected_image", "worker.image_hash", "worker.parent_read",
+    "worker.parent", "worker.argv_length", "worker.argv_executable", "worker.argv_arguments",
+    "worker.identity_reread", "worker.identity_match", "worker.controller", "worker.wait",
+    "worker.cleanup_poll", "worker.kill", "worker.reap", "worker.unclassified",
+}
+
+
+class ObserverPrimitiveFailure(RuntimeError):
+    """Only fixed primitive identifiers cross the diagnostic boundary."""
+    def __init__(self, code: str, exc: Exception | None = None):
+        if code not in OBSERVER_PRIMITIVES:
+            raise ValueError("Fixed observer primitive required")
+        self.code = code
+        self.kind = type(exc).__name__ if exc is not None else "RuntimeError"
+        self.os_error = (getattr(exc, "winerror", None) or getattr(exc, "errno", None)) if exc else None
+        self.receipt = {"observer_primitive": code,
+                        "exception_kind": self.kind if self.kind in PROBE_EXCEPTION_KINDS else "other",
+                        "os_error": self.os_error if type(self.os_error) is int and 0 <= self.os_error < 2 ** 32 else None}
+        super().__init__(code)
+
+
+def observer_call(code: str, action):
+    try:
+        return action()
+    except ObserverPrimitiveFailure:
+        raise
+    except Exception as exc:
+        raise ObserverPrimitiveFailure(code, exc) from None
+
+
+def observer_require(code: str, condition: bool) -> None:
+    if not condition:
+        raise ObserverPrimitiveFailure(code)
+
+
+def measure_observer_output(metadata, outgoing, errors):
+    if metadata.get("output_measured") or "output_measurement_primitive" in metadata:
+        return
+    try:
+        sizes = observer_call("output.measure", lambda: (
+            os.fstat(outgoing.fileno()).st_size, os.fstat(errors.fileno()).st_size))
+        metadata.update(stdout_bytes=sizes[0], stderr_bytes=sizes[1], output_measured=True)
+    except ObserverPrimitiveFailure:
+        metadata.update(stdout_bytes=None, stderr_bytes=None, output_measured=False,
+                        output_measurement_primitive="output.measure")
 
 UIA_ERROR_CODES = {"missing_app", "missing_selector", "element_not_found", "stale_element", "invalid_arguments",
                    "internal_error", "zero_size_element", "foreground_not_target", "focus_not_acquired",
@@ -506,7 +566,7 @@ class HistoricalChildFailure(RuntimeError):
                     or (key == "timed_out" and type(value) is bool)
                     or (key == "timeout_seconds" and type(value) is int and 1 <= value <= 120)
                     or (key == "exit_code" and (value is None or type(value) is int and -(2 ** 31) <= value < 2 ** 32))
-                    or (key in {"stdout_bytes", "stderr_bytes"} and type(value) is int and 0 <= value < 2 ** 63)
+                    or (key in {"stdout_bytes", "stderr_bytes"} and (value is None or type(value) is int and 0 <= value < 2 ** 63))
                     or (key == "probe_phase" and isinstance(value, str) and value in PROBE_PHASES)
                     or (key == "exception_kind" and isinstance(value, str) and value in PROBE_EXCEPTION_KINDS)
                     or (key == "os_error" and (value is None or type(value) is int and 0 <= value < 2 ** 32))):
@@ -520,6 +580,12 @@ class HistoricalChildFailure(RuntimeError):
                     or (key == "infrastructure_code" and value in INFRA_CODES)
                     or (key == "worker_image_sha256" and isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value))):
                 clean[key] = value
+            if ((key in {"observer_primitive", "observer_cleanup_primitive", "output_measurement_primitive",
+                         "barrier_cleanup_primitive"} and isinstance(value, str) and value in OBSERVER_PRIMITIVES)
+                    or (key in {"output_measured", "worker_ready", "image_same", "hash_same", "parent_same", "argv0_path_same",
+                                "argv_tail_same", "birth_stable", "argv_executable_path_equal",
+                                "argv_executable_literal_equal", "argv_arguments_equal"} and type(value) is bool)):
+                clean[key] = value
         self.receipt = {"diagnostic_code": code, "child_process": clean}
         super().__init__(code)
 
@@ -531,12 +597,17 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
         source = {"commit": args[-3], "tree": args[-1]} if len(args) == 13 else {}
         if (timeout != 15 or set(source) != {"commit", "tree"}
                 or any(re.fullmatch(r"[0-9a-f]{40}", x) is None for x in source.values())
-                or tuple(args) != observation_command(source)):
+                or tuple(args) != (observation_command(source, selfcheck=True)
+                                     if args[8] == "--observer-selfcheck-worker" else observation_command(source))):
             raise ValueError("Fixed direct source-bound read-only observation worker required")
     metadata = {"role": role, "timeout_seconds": timeout, "timed_out": False, "exit_code": None,
                 "stdout_bytes": 0, "stderr_bytes": 0}
+    if role == "observation":
+        metadata["output_measured"] = False
 
     def blocked(code):
+        if role == "observation" and not metadata["output_measured"]:
+            measure_observer_output(metadata, outgoing, errors)
         raise HistoricalChildFailure(code, dict(metadata)) from None
 
     if role == "uia":
@@ -569,11 +640,22 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
         except Exception as exc:
             if role != "observation":
                 raise
-            kind = type(exc).__name__
-            metadata.update(observer_stage="runtime", exception_kind=kind if kind in PROBE_EXCEPTION_KINDS else "other")
+            kind = exc.kind if isinstance(exc, ObserverPrimitiveFailure) else type(exc).__name__
+            metadata.update(observer_stage="runtime", exception_kind=kind if kind in PROBE_EXCEPTION_KINDS else "other",
+                            observer_primitive=exc.code if isinstance(exc, ObserverPrimitiveFailure) else "worker.unclassified")
+            if isinstance(exc, ObserverPrimitiveFailure):
+                number = exc.os_error
+                metadata["os_error"] = number if type(number) is int and 0 <= number < 2 ** 32 else None
             blocked("child.start_failed")
-        metadata["stdout_bytes"] = os.fstat(outgoing.fileno()).st_size
-        metadata["stderr_bytes"] = os.fstat(errors.fileno()).st_size
+        if role == "observation":
+            measure_observer_output(metadata, outgoing, errors)
+            if not metadata["output_measured"]:
+                if not metadata["timed_out"]:
+                    metadata["observer_primitive"] = "output.measure"
+                blocked("child.timeout" if metadata["timed_out"] else "child.start_failed")
+        else:
+            metadata["stdout_bytes"] = os.fstat(outgoing.fileno()).st_size
+            metadata["stderr_bytes"] = os.fstat(errors.fileno()).st_size
         outgoing.seek(0)
         raw = outgoing.read(256 * 1024 + 1)
         if role == "uia" and metadata["stderr_bytes"] <= 4096:
@@ -614,13 +696,18 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
         failure = value.get("failure") if isinstance(value, dict) else None
         if (role == "observation" and isinstance(value, dict) and set(value) == {"schema", "failure"}
                 and value["schema"] == WINDOW_OBSERVATION_SCHEMA and isinstance(failure, dict)
-                and set(failure) == {"stage", "infrastructure_code", "exception_kind", "os_error"}
+                and {"stage", "infrastructure_code", "exception_kind", "os_error"} <= set(failure)
+                and set(failure) <= {"stage", "infrastructure_code", "exception_kind", "os_error", "observer_primitive"}
+                and ("observer_primitive" not in failure or isinstance(failure["observer_primitive"], str)
+                     and failure["observer_primitive"] in OBSERVER_PRIMITIVES)
                 and isinstance(failure["stage"], str) and failure["stage"] in OBSERVER_STAGES
                 and isinstance(failure["infrastructure_code"], str) and failure["infrastructure_code"] in INFRA_CODES
                 and isinstance(failure["exception_kind"], str) and failure["exception_kind"] in PROBE_EXCEPTION_KINDS
                 and (failure["os_error"] is None or type(failure["os_error"]) is int and 0 <= failure["os_error"] < 2 ** 32)):
             metadata.update(observer_stage=failure["stage"], infrastructure_code=failure["infrastructure_code"],
                             exception_kind=failure["exception_kind"], os_error=failure["os_error"])
+            if "observer_primitive" in failure:
+                metadata["observer_primitive"] = failure["observer_primitive"]
             blocked("child.observation_failed")
         if (role == "probe" and isinstance(value, dict) and set(value) == {"schema", "passed", "failure"}
                 and value["schema"] == PROBE_SCHEMA and value["passed"] is False
@@ -638,7 +725,12 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
     if role == "probe" and not valid_probe_receipt(value):
         blocked("child.json_invalid")
     if role == "observation":
-        if set(value) != {"schema", "source", "snapshots"}:
+        selfcheck = args[8] == "--observer-selfcheck-worker"
+        if selfcheck:
+            if (set(value) != {"schema", "source", "passed"} or value["schema"] != OBSERVER_SELFCHECK_SCHEMA
+                    or value["passed"] is not True or value["source"] != source):
+                blocked("child.json_invalid")
+        elif set(value) != {"schema", "source", "snapshots"}:
             blocked("child.json_invalid")
         value["observer_runtime"] = dict(metadata)
     return value
@@ -911,6 +1003,8 @@ class InfrastructureFailure(RuntimeError):
                         "os_error": number if type(number) is int and 0 <= number < 2 ** 32 else None}
         if isinstance(exc, HistoricalChildFailure):
             self.receipt.update(exc.receipt)
+        if isinstance(exc, ObserverPrimitiveFailure):
+            self.receipt.update(exc.receipt)
         super().__init__(code)
 
 
@@ -1075,117 +1169,195 @@ def visible_windows(checks: dict | None = None) -> dict[int, int]:
 WINDOW_OBSERVATION_SCHEMA = "costflow.historical_window_observation.v1"
 WINDOW_SCOPES = {"silent-install", "login-visibility"}
 OBSERVER_STAGES = {"runtime", "source-before", "snapshot-first", "snapshot-second", "source-after", "validation"}
-OBSERVER_BOOTSTRAP = ("import runpy,sys;sys.path.append(sys.argv.pop(1));sys.argv.pop(0);"
-                      "runpy.run_path(sys.argv[0],run_name='__main__')")
+OBSERVER_BOOTSTRAP = (
+    "import runpy,sys,os,time,stat;from pathlib import Path\n"
+    "r=Path(os.environ.pop('COSTFLOW_OBSERVER_READY'));a=Path(os.environ.pop('COSTFLOW_OBSERVER_ACK'))\n"
+    "n=os.environ.pop('COSTFLOW_OBSERVER_NONCE');t=r.with_suffix('.writing');t.write_text(n,encoding='ascii');"
+    "os.replace(t,r);d=time.monotonic()+12\n"
+    "while not a.exists():\n"
+    " if time.monotonic()>=d: raise RuntimeError('observer.ack_timeout')\n"
+    " time.sleep(.01)\n"
+    "with a.open('rb') as f:\n"
+    " s=os.fstat(f.fileno())\n"
+    " if not stat.S_ISREG(s.st_mode) or s.st_size!=len(n) or f.read(33)!=n.encode('ascii'):"
+    " raise RuntimeError('observer.ack_nonce')\n"
+    "sys.path.append(sys.argv.pop(1));sys.argv.pop(0);runpy.run_path(sys.argv[0],run_name='__main__')"
+)
+OBSERVER_SELFCHECK_SCHEMA = "costflow.windows_observer_launch_selfcheck.v1"
 
 
 def local_image_path(raw: str) -> Path:
     """Reject remote/device/reparse paths before resolution or image reads."""
-    if (not isinstance(raw, str) or not 0 < len(raw) <= 1024 or raw.startswith(("\\\\", "//"))
-            or "\x00" in raw or ".." in re.split(r"[\\/]", raw)):
-        raise RuntimeError("Literal local image path required")
+    observer_require("path.literal", isinstance(raw, str) and 0 < len(raw) <= 1024
+                     and not raw.startswith(("\\\\", "//")) and "\x00" not in raw
+                     and ".." not in re.split(r"[\\/]", raw))
     path = Path(raw)
-    if not path.is_absolute():
-        raise RuntimeError("Absolute local image path required")
+    observer_require("path.absolute", path.is_absolute())
     if sys.platform == "win32":
         from ctypes import wintypes
-        if re.match(r"^[A-Za-z]:[\\/]", raw) is None:
-            raise RuntimeError("Local fixed drive image required")
-        api = ctypes.WinDLL("kernel32", use_last_error=True)
+        observer_require("path.drive", re.match(r"^[A-Za-z]:[\\/]", raw) is not None)
+        api = observer_call("path.api", lambda: ctypes.WinDLL("kernel32", use_last_error=True))
         api.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
         api.GetDriveTypeW.restype = wintypes.UINT
         api.GetFileAttributesW.argtypes = [wintypes.LPCWSTR]
         api.GetFileAttributesW.restype = wintypes.DWORD
-        if api.GetDriveTypeW(path.anchor) != 3:  # DRIVE_FIXED; no mapped/network drive.
-            raise RuntimeError("Fixed local volume required")
+        observer_require("path.volume", observer_call("path.volume", lambda: api.GetDriveTypeW(path.anchor)) == 3)
         for component in (*reversed(path.parents), path):
-            attrs = api.GetFileAttributesW(str(component))
-            if attrs == 0xffffffff or attrs & 0x400:  # INVALID / FILE_ATTRIBUTE_REPARSE_POINT.
-                raise RuntimeError("Readable nonreparse local path required")
+            attrs = observer_call("path.attributes", lambda component=component: api.GetFileAttributesW(str(component)))
+            observer_require("path.readable", attrs != 0xffffffff)
+            observer_require("path.reparse", not attrs & 0x400)
     else:
-        if any(p.is_symlink() for p in (*reversed(path.parents), path)):
-            raise RuntimeError("Non-symlink local image required")
+        observer_require("path.symlink", not observer_call("path.symlink", lambda:
+                         any(p.is_symlink() for p in (*reversed(path.parents), path))))
     return path
 
 
-def observation_command(source: dict) -> tuple[str, ...]:
-    base = local_image_path(sys._base_executable)
-    site = local_image_path(sysconfig.get_path("purelib"))
-    if sys.prefix == sys.base_prefix or not site.is_dir() or observer_path_overrides(base):
-        raise RuntimeError("Existing venv packages and direct base worker required")
-    if python_image(str(base)) != python_process(os.getpid())["image"]:
-        raise RuntimeError("Base worker must match verified live controller image")
-    # -I ignores PYTHONDONTWRITEBYTECODE, hence explicit -B. No .pth execution,
-    # user-site/PYTHONPATH, venv redirector, prefix spoofing or package install.
+def observation_command(source: dict, *, selfcheck: bool = False) -> tuple[str, ...]:
+    base = observer_call("command.base", lambda: local_image_path(sys._base_executable))
+    site = observer_call("command.site", lambda: local_image_path(sysconfig.get_path("purelib")))
+    observer_require("command.venv", sys.prefix != sys.base_prefix)
+    observer_require("command.site_directory", observer_call("command.site_directory", site.is_dir))
+    observer_require("command.overrides", not observer_path_overrides(base))
+    base_image = observer_call("command.base_image", lambda: python_image(str(base)))
+    controller_image = observer_call("command.controller_image", lambda: python_process(os.getpid())["image"])
+    observer_require("command.image_binding", base_image == controller_image)
+    # Direct base worker, never the Windows venv redirector. -S prevents .pth execution.
     return (str(base), "-I", "-S", "-B", "-c", OBSERVER_BOOTSTRAP, str(site), str(Path(__file__).resolve()),
-            "--observe-windows", "--source-commit", source["commit"], "--source-tree", source["tree"])
+            "--observer-selfcheck-worker" if selfcheck else "--observe-windows",
+            "--source-commit", source["commit"], "--source-tree", source["tree"])
 
 
 def observer_path_overrides(base: Path) -> bool:
-    # CPython3.13.7 getpath.py checks both cfg locations and executable/DLL ._pth.
     configs = {base.parent / "pyvenv.cfg", base.parent.parent / "pyvenv.cfg"}
     directories = {base.parent}
     if sys.platform == "win32":
         from ctypes import wintypes
-        api = ctypes.WinDLL("kernel32", use_last_error=True)
+        api = observer_call("overrides.api", lambda: ctypes.WinDLL("kernel32", use_last_error=True))
         api.GetModuleFileNameW.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD]
         api.GetModuleFileNameW.restype = wintypes.DWORD
         handle = getattr(sys, "dllhandle", None)
         buffer = ctypes.create_unicode_buffer(1024)
-        n = api.GetModuleFileNameW(handle, buffer, len(buffer)) if handle else 0
-        if not 0 < n < len(buffer) - 1:
-            raise RuntimeError("Actual Python runtime DLL path required")
+        n = observer_call("overrides.dll", lambda: api.GetModuleFileNameW(handle, buffer, len(buffer))) if handle else 0
+        observer_require("overrides.dll_path", 0 < n < len(buffer) - 1)
         directories.add(local_image_path(buffer.value).parent)
     for config in configs:
         try:
-            config.lstat()
-        except FileNotFoundError:
-            continue
+            observer_call("overrides.config", config.lstat)
+        except ObserverPrimitiveFailure as exc:
+            if exc.kind == "FileNotFoundError":
+                continue
+            raise
         return True
-    # Reject every adjacent ._pth, including actual executable/library candidates;
-    # unreadable directory enumeration fails closed instead of proving absence.
-    return any(p.name.casefold().endswith("._pth") for directory in directories for p in directory.iterdir())
+    return observer_call("overrides.enumerate", lambda:
+                         any(p.name.casefold().endswith("._pth") for directory in directories for p in directory.iterdir()))
 
 
 def observation_process(args, metadata: dict, outgoing, errors) -> None:
-    """The exact direct worker is the Popen handle we kill and reap on timeout."""
-    import psutil
-
+    """Keep the proven owned-Popen lifecycle; verify the exact direct Python worker."""
     deadline = time.monotonic() + metadata["timeout_seconds"]
-    child = subprocess.Popen(args, cwd=ROOT, env=environment(), shell=False, stdin=subprocess.DEVNULL,
-                             stdout=outgoing, stderr=errors)
-    metadata.update(worker_pid=child.pid, direct_worker=False, worker_reaped=False, worker_terminated=False)
+    barrier = observer_call("barrier.create", lambda: tempfile.TemporaryDirectory(prefix="costflow-observer-barrier-"))
+    primary = None
     try:
-        proof = observed_process(child.pid, deadline)
-        process = psutil.Process(child.pid)
-        command = process.cmdline()
-        if (Path(proof["path"]) != Path(args[0]) or proof["sha256"] != python_image(args[0])["sha256"]
-                or process.ppid() != os.getpid() or command != list(args)
-                or observed_process(child.pid, deadline) != proof):
-            raise RuntimeError("Exact direct worker identity required")
-        controller = python_process(os.getpid())
+        ready, ack = Path(barrier.name) / "ready", Path(barrier.name) / "ack"
+        nonce = uuid.uuid4().hex
+        env = {**environment(), "COSTFLOW_OBSERVER_READY": str(ready),
+               "COSTFLOW_OBSERVER_ACK": str(ack), "COSTFLOW_OBSERVER_NONCE": nonce}
+        child = observer_call("worker.start", lambda: subprocess.Popen(
+            args, cwd=ROOT, env=env, shell=False, stdin=subprocess.DEVNULL, stdout=outgoing, stderr=errors))
+        _verify_observation_process(child, args, metadata, deadline, ready, ack, nonce)
+    except Exception as exc:
+        primary = exc
+        raise
+    finally:
+        try:
+            observer_call("barrier.cleanup", barrier.cleanup)
+        except ObserverPrimitiveFailure as exc:
+            metadata["barrier_cleanup_primitive"] = exc.code
+            if primary is None and not metadata["timed_out"]:
+                raise
+
+
+def _verify_observation_process(child, args, metadata, deadline, ready, ack, nonce):
+    metadata.update(worker_pid=child.pid, direct_worker=False, worker_reaped=False, worker_terminated=False)
+    primary = None
+    try:
+        psutil = observer_call("worker.dependencies", lambda: __import__("psutil"))
+        # Ready is only a scheduling barrier; the exact owned handle still needs every identity check.
+        while not observer_call("worker.ready_poll", ready.exists):
+            observer_require("worker.early_exit", observer_call("worker.poll", child.poll) is None)
+            observer_require("worker.ready_budget", time.monotonic() < deadline)
+            time.sleep(min(.01, max(0, deadline - time.monotonic())))
+        raw = observer_call("worker.ready_read", lambda: ready.open("rb"))
+        with raw:
+            shape = observer_call("worker.ready_shape", lambda: os.fstat(raw.fileno()))
+            observer_require("worker.ready_shape", stat.S_ISREG(shape.st_mode) and shape.st_size == len(nonce))
+            observed_nonce = observer_call("worker.ready_read", lambda: raw.read(33))
+        observer_require("worker.ready_nonce", observed_nonce == nonce.encode("ascii"))
+        metadata["worker_ready"] = True
+        observer_require("worker.early_exit", observer_call("worker.poll", child.poll) is None)
+        proof = observer_call("worker.identity_initial", lambda: observed_process(child.pid, deadline))
+        process = observer_call("worker.inspect", lambda: psutil.Process(child.pid))
+        command = observer_call("worker.argv_read", process.cmdline)
+        metadata["image_same"] = Path(proof["path"]) == Path(args[0])
+        observer_require("worker.image_path", metadata["image_same"])
+        expected = observer_call("worker.expected_image", lambda: python_image(args[0]))
+        metadata["hash_same"] = proof["sha256"] == expected["sha256"]
+        observer_require("worker.image_hash", metadata["hash_same"])
+        metadata["parent_same"] = observer_call("worker.parent_read", process.ppid) == os.getpid()
+        observer_require("worker.parent", metadata["parent_same"])
+        verify_observer_argv(command, args, metadata)
+        readback = observer_call("worker.identity_reread", lambda: observed_process(child.pid, deadline))
+        metadata["birth_stable"] = readback["created"] == proof["created"]
+        observer_require("worker.identity_match", readback == proof)
+        controller = observer_call("worker.controller", lambda: python_process(os.getpid()))
         metadata.update(direct_worker=True, worker_image_sha256=proof["sha256"], worker_created=proof["created"],
                         worker_image_path=proof["path"], controller_pid=controller["pid"], controller_created=controller["created"])
+        def acknowledge():
+            temporary = ack.with_suffix(".writing")
+            temporary.write_text(nonce, encoding="ascii")
+            os.replace(temporary, ack)
+        observer_call("worker.ack", acknowledge)
         try:
             metadata["exit_code"] = child.wait(timeout=max(0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             metadata["timed_out"] = True
+        except Exception as exc:
+            raise ObserverPrimitiveFailure("worker.wait", exc) from None
+    except Exception as exc:
+        primary = exc
+        raise
     finally:
-        # Popen owns this exact child handle. Never walk/name-match/kill other processes.
-        if child.poll() is None:
-            child.kill()
-            metadata["worker_terminated"] = True
-        metadata["exit_code"] = child.wait(timeout=5)
-        metadata["worker_reaped"] = True
+        # As in the proven inventory launcher, only this Popen-owned handle is killed/reaped.
+        cleanup = None
+        try:
+            if observer_call("worker.cleanup_poll", child.poll) is None:
+                observer_call("worker.kill", child.kill)
+                metadata["worker_terminated"] = True
+        except ObserverPrimitiveFailure as exc:
+            cleanup = exc
+        try:
+            metadata["exit_code"] = observer_call("worker.reap", lambda: child.wait(timeout=5))
+            metadata["worker_reaped"] = True
+        except ObserverPrimitiveFailure as exc:
+            cleanup = cleanup or exc
+        if cleanup is not None:
+            metadata["observer_cleanup_primitive"] = cleanup.code
+            if primary is None and not metadata["timed_out"]:
+                raise cleanup
 
 
-def execute_window_observer(source: dict) -> dict:
+def execute_window_observer(source: dict, *, selfcheck: bool = False) -> dict:
     stage, checks, deadline = "runtime", {}, time.monotonic() + 12
     try:
         cloud_dev.check_python()
         cloud_dev.check_locks()
         stage = "source-before"
-        cloud_dev.check_source(**source)
+        selfcheck_source(source) if selfcheck else cloud_dev.check_source(**source)
+        if selfcheck:
+            stage = "source-after"
+            selfcheck_source(source)
+            observation_budget(deadline)
+            return {"schema": OBSERVER_SELFCHECK_SCHEMA, "source": source, "passed": True}
         stage = "snapshot-first"
         first = native_window_observation(checks, deadline)
         stage = "snapshot-second"
@@ -1200,8 +1372,52 @@ def execute_window_observer(source: dict) -> dict:
     except Exception as exc:
         code = exc.receipt["infrastructure_code"] if isinstance(exc, InfrastructureFailure) else "guard.observe"
         failed = exc.receipt if isinstance(exc, InfrastructureFailure) else InfrastructureFailure(code, {}, exc).receipt
-        return {"schema": WINDOW_OBSERVATION_SCHEMA, "failure": {"stage": stage,
-                "infrastructure_code": code, "exception_kind": failed["exception_kind"], "os_error": failed["os_error"]}}
+        failure = {"stage": stage, "infrastructure_code": code,
+                   "exception_kind": failed["exception_kind"], "os_error": failed["os_error"]}
+        if "observer_primitive" in failed:
+            failure["observer_primitive"] = failed["observer_primitive"]
+        return {"schema": WINDOW_OBSERVATION_SCHEMA, "failure": failure}
+
+
+def selfcheck_source(source: dict):
+    previous = cloud_dev.GIT_PREFLIGHT_TIMEOUT
+    try:
+        cloud_dev.GIT_PREFLIGHT_TIMEOUT = min(previous, 3)
+        return cloud_dev.check_source(**source)
+    finally:
+        cloud_dev.GIT_PREFLIGHT_TIMEOUT = previous
+
+
+def observer_launch_selfcheck(source: dict, output: str) -> dict:
+    """Exercise the exact launch only, before any historical assets or product prerequisites."""
+    cloud_dev.check_python()
+    cloud_dev.check_locks()
+    selfcheck_source(source)
+    destination = cloud_dev.fresh_output(output)
+    checks = {}
+    result = {"schema": OBSERVER_SELFCHECK_SCHEMA, "source": source, "passed": False, "failure": None,
+              "infrastructure_checks": checks, "window_observation_executed": False,
+              "product_assets_accessed": False, "product_executed": False, "profile_accessed": False,
+              "trust_store_changed": False, "private_key_used": False, "release_qualified": False,
+              "caps": {"source_command_seconds": 3, "worker_parent_seconds": 15, "owned_reap_seconds": 5}}
+    try:
+        value = infrastructure_check(checks, "guard.observe", lambda: run_json(
+            *observation_command(source, selfcheck=True), role="observation", timeout=15))
+        result["observer_runtime"] = value["observer_runtime"]
+        result["passed"] = True
+    except InfrastructureFailure as exc:
+        result["failure"] = exc.receipt
+    finally:
+        try:
+            infrastructure_check(checks, "source.after", lambda: selfcheck_source(source))
+        except InfrastructureFailure as exc:
+            result["passed"] = False
+            result["failure"] = result["failure"] or exc.receipt
+        encoded = (json.dumps(result, sort_keys=True) + "\n").encode()
+        if len(encoded) > MAX_RECEIPT:
+            raise RuntimeError("Observer selfcheck receipt exceeds 1MiB")
+        (destination / "receipt.json").write_bytes(encoded)
+    return result
 
 
 def local_process_session(pid: int) -> int:
@@ -1243,34 +1459,52 @@ def observation_budget(deadline: float) -> None:
 
 
 def observed_process(pid: int, deadline: float) -> dict:
-    """Fresh psutil objects avoid cached create_time hiding PID reuse."""
-    import psutil
+    """Fresh objects and stable file stamps reject PID reuse and image replacement."""
+    psutil = observer_call("process.dependencies", lambda: __import__("psutil"))
 
     def identity():
-        observation_budget(deadline)
-        process = psutil.Process(pid)
-        created, image = process.create_time(), local_image_path(process.exe())
-        if not math.isfinite(created) or created <= 0 or len(str(image)) > 1024:
-            raise RuntimeError("Bounded process identity required")
-        return created, image, local_process_session(pid)
+        observer_call("process.budget", lambda: observation_budget(deadline))
+        process = observer_call("process.inspect", lambda: psutil.Process(pid))
+        created = observer_call("process.birth_read", process.create_time)
+        image = local_image_path(observer_call("process.path_read", process.exe))
+        observer_require("process.birth", math.isfinite(created) and created > 0)
+        observer_require("process.path_length", len(str(image)) <= 1024)
+        return created, image, observer_call("process.session", lambda: local_process_session(pid))
 
     before = identity()
     image = before[1]
     def stamp(s):
         return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
-    with image.open("rb") as stream:
-        start = os.fstat(stream.fileno())
-        if not 0 < start.st_size <= 256 * 1024 * 1024 or stamp(start) != stamp(image.stat()):
-            raise RuntimeError("Bounded stable process image required")
+    with observer_call("image.open", lambda: image.open("rb")) as stream:
+        start = observer_call("image.stat_before", lambda: os.fstat(stream.fileno()))
+        observer_require("image.size", 0 < start.st_size <= 256 * 1024 * 1024)
+        observer_require("image.stable_before", stamp(start) == stamp(observer_call("image.path_stat_before", image.stat)))
         sha = hashlib.sha256()
-        while chunk := stream.read(1024 * 1024):
-            observation_budget(deadline)
+        while chunk := observer_call("image.read", lambda: stream.read(1024 * 1024)):
+            observer_call("process.budget", lambda: observation_budget(deadline))
             sha.update(chunk)
-        if stamp(start) != stamp(os.fstat(stream.fileno())) or stamp(start) != stamp(image.stat()):
-            raise RuntimeError("Process image changed")
-    if identity() != before:
-        raise RuntimeError("Process identity changed")
+        end = observer_call("image.stat_after", lambda: os.fstat(stream.fileno()))
+        path_end = observer_call("image.path_stat_after", image.stat)
+        observer_require("image.stable_after", stamp(start) == stamp(end) == stamp(path_end))
+    after = observer_call("process.identity_readback", identity)
+    observer_require("process.identity_changed", after == before)
     return {"pid": pid, "created": before[0], "path": str(image), "sha256": sha.hexdigest(), "session_id": before[2]}
+
+
+def verify_observer_argv(command, args, metadata):
+    observer_require("worker.argv_length", len(command) == len(args))
+    metadata.update(argv_executable_literal_equal=command[0] == args[0])
+    def equal_path(actual, expected):
+        if sys.platform != "win32":
+            return actual == expected
+        # Same strict local/nonreparse filesystem method as the existing DPAPI path checks.
+        return (local_image_path(actual).resolve(strict=True) == local_image_path(expected).resolve(strict=True))
+    metadata["argv0_path_same"] = observer_call("worker.argv_path", lambda: equal_path(command[0], args[0]))
+    observer_require("worker.argv_executable", metadata["argv0_path_same"])
+    paths = {6, 7} if len(args) == 13 else set()
+    metadata["argv_tail_same"] = all(observer_call("worker.argv_path", lambda i=i: equal_path(command[i], args[i]))
+                                     if i in paths else command[i] == args[i] for i in range(1, len(args)))
+    observer_require("worker.argv_arguments", metadata["argv_tail_same"])
 
 
 def native_window_observation(checks: dict, deadline: float) -> dict:
@@ -2128,13 +2362,36 @@ def main() -> int:
     parser.add_argument("--ownership", type=Path)
     parser.add_argument("--ownership-sha256")
     parser.add_argument("--observe-windows", action="store_true")
+    parser.add_argument("--observer-launch-selfcheck", action="store_true")
+    parser.add_argument("--observer-selfcheck-worker", action="store_true")
     args = parser.parse_args()
-    if args.observe_windows:
+    if args.observer_launch_selfcheck:
+        allowed = {"observer_launch_selfcheck", "source_commit", "source_tree", "output"}
+        if (any(value for name, value in vars(args).items() if name not in allowed)
+                or not args.output or os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
+                or os.environ.get("RUNNER_OS") != "Windows" or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"):
+            parser.error("One hosted Windows launch selfcheck is separate from product execution")
+        source = {"commit": args.source_commit, "tree": args.source_tree}
+        value = observer_launch_selfcheck(source, args.output)
+        failure = value["failure"] or {}
+        child = failure.get("child_process", {})
+        safe = {key: failure[key] for key in ("infrastructure_code", "diagnostic_code", "observer_primitive") if key in failure}
+        safe.update({key: child[key] for key in ("observer_stage", "observer_primitive", "timed_out",
+                    "worker_reaped", "output_measured", "output_measurement_primitive", "observer_cleanup_primitive",
+                    "barrier_cleanup_primitive") if key in child})
+        print(json.dumps({"passed": value["passed"], "failure": safe or None, "release_qualified": False}))
+        return 0 if value["passed"] else 1
+    if args.observe_windows or args.observer_selfcheck_worker:
+        if args.observer_selfcheck_worker:
+            allowed = {"observer_selfcheck_worker", "source_commit", "source_tree"}
+            if any(value for name, value in vars(args).items() if name not in allowed):
+                parser.error("Fixed selfcheck worker accepts only its source identity")
         if (args.apply or args.probe or args.freeze or args.acquired or args.repository_fixture or args.data
-                or args.output or args.provenance_only or args.confirm or args.ownership or os.name != "nt"):
+                or args.output or args.provenance_only or args.confirm or args.ownership or os.name != "nt"
+                or args.observe_windows and args.observer_selfcheck_worker):
             parser.error("Source-bound read-only Windows observation is separate from execution")
         source = {"commit": args.source_commit, "tree": args.source_tree}
-        value = execute_window_observer(source)
+        value = execute_window_observer(source, selfcheck=True) if args.observer_selfcheck_worker else execute_window_observer(source)
         print(json.dumps(value))
         return 1 if "failure" in value else 0
     if args.provenance_only and (not args.apply or args.probe or args.repository_fixture is not None):

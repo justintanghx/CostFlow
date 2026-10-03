@@ -1,5 +1,28 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
+## Observer launch diagnosis after the combined run — 2026-10-03
+
+[Run 37091983096](https://github.com/justintanghx/CostFlow/actions/runs/37091983096)
+failed at baseline observer launch, before DPAPI, Setup or product execution.
+The receipt identifies a parent-side identity verification failure but does not
+identify its inner predicate. It provides no passive window qualification.
+Detailed receipts remain private and outside Git; no retry has been issued.
+
+The offline preparation now labels each worker/path/image/parent/argument/readback
+primitive. One atomic nonce ready/ack barrier precedes verification; it grants no
+identity authority and mismatches are never retried. Only Windows filesystem
+arguments normalize; bootstrap, flags and source identities stay exact. The
+existing directly owned base-Python handle remains the sole termination target.
+
+The disabled `cloud-windows-observer-launch-selfcheck.yml` exercises this same
+launcher with only locked build tools and the locked psutil wheel. It downloads
+no product assets and invokes no provenance, DPAPI, window collection or install
+prerequisite. Its launch step is capped at one minute, the worker at 15 seconds,
+and exact-owned reap at five seconds; selfcheck Git commands use three-second
+timeouts. Native execution, exact activation pins, independent final review,
+fresh budget evidence and specific parent authorization remain outstanding.
+This launch selfcheck must pass before another historical workflow is proposed.
+
 ## Combined passive precheck and historical installation proposal — 2026-10-03
 
 The completed [read-only hosted inventory](https://github.com/justintanghx/CostFlow/actions/runs/37089008756)

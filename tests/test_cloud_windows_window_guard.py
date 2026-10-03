@@ -609,7 +609,9 @@ def test_actual_direct_synthetic_observer_timeout_kills_and_reaps_worker(tmp_pat
     import psutil
 
     base = str(d.Path(d.sys._base_executable).resolve())
-    args = (base, "-I", "-S", "-B", "-c", "import time;time.sleep(10)")
+    script = tmp_path / "synthetic-sleeper.py"
+    script.write_text("import time;time.sleep(10)\n")
+    args = (base, "-I", "-S", "-B", "-c", d.OBSERVER_BOOTSTRAP, str(tmp_path), str(script))
     monkeypatch.setattr(d, "local_process_session", lambda _: 2)
     metadata = {"timeout_seconds": 0.2, "timed_out": False}
     with tempfile.TemporaryFile() as outgoing, tempfile.TemporaryFile() as errors:
@@ -736,8 +738,13 @@ def test_isolated_direct_bootstrap_appends_only_site_without_pth_or_bytecode(tmp
         "import collector_fake,json,sys; print(json.dumps({'value':collector_fake.VALUE,'site':sys.path[-1],'readonly':sys.dont_write_bytecode,'prefix':sys.prefix}))\n"
     )
     base = str(d.Path(d.sys._base_executable).resolve())
+    ready, ack = tmp_path / "ready", tmp_path / "ack"
+    ack.write_text("synthetic-nonce")
+    env = {**d.os.environ, "COSTFLOW_OBSERVER_READY": str(ready), "COSTFLOW_OBSERVER_ACK": str(ack),
+           "COSTFLOW_OBSERVER_NONCE": "synthetic-nonce"}
     result = subprocess.run(
         [base, "-I", "-S", "-B", "-c", d.OBSERVER_BOOTSTRAP, str(site), str(script)],
+        env=env,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         timeout=5,

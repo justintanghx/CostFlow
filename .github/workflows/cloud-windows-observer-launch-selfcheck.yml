@@ -1,0 +1,80 @@
+name: Disabled Windows observer launch selfcheck
+on:
+  push:
+    branches: [cloud/windows-observer-launch-activation-20261003]
+permissions:
+  contents: read
+jobs:
+  observer:
+    if: >-
+      false && github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.ref == 'refs/heads/cloud/windows-observer-launch-activation-20261003' &&
+      github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: source
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PIP_NO_CACHE_DIR: '1'
+      FROZEN_SOURCE_SHA: ''
+      FROZEN_SOURCE_TREE: ''
+    steps:
+      - name: Require exact reviewed source
+        working-directory: ${{ github.workspace }}
+        run: |
+          if ($env:FROZEN_SOURCE_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:FROZEN_SOURCE_TREE -cnotmatch '^[0-9a-f]{40}$' -or $env:GITHUB_RUN_ATTEMPT -ne '1') { throw 'Exact one-attempt source required' }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_SOURCE_SHA }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version-file: source/.python-version
+      - name: Verify source and derive the single observer dependency
+        run: |
+          $prepare = @'
+          import os,re
+          from pathlib import Path
+          from scripts import cloud_dev
+          cloud_dev.check_python()
+          cloud_dev.check_locks()
+          cloud_dev.check_source(commit=os.environ['FROZEN_SOURCE_SHA'],tree=os.environ['FROZEN_SOURCE_TREE'])
+          blocks=re.findall(r'(?m)^psutil==[^\n]*(?:\n[ \t]+[^\n]*)*',cloud_dev.LOCK.read_text())
+          if len(blocks)!=1: raise RuntimeError('One locked psutil requirement required')
+          destination=Path(os.environ['RUNNER_TEMP'])/'costflow-observer-psutil.lock'
+          with destination.open('x',encoding='utf-8') as output: output.write(blocks[0]+'\n')
+          '@
+          $prepare | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Minimal locked observer environment
+        timeout-minutes: 2
+        run: |
+          python -m venv "$env:RUNNER_TEMP/costflow-observer-venv"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/costflow-observer-venv/Scripts/python.exe" -m pip install --require-hashes --only-binary=:all: -r requirements/cloud-build.lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/costflow-observer-venv/Scripts/python.exe" -m pip install --no-deps --require-hashes --only-binary=:all: -r "$env:RUNNER_TEMP/costflow-observer-psutil.lock"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/costflow-observer-venv/Scripts/python.exe" -m pip check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exact observer launch before all product acquisition
+        timeout-minutes: 1
+        run: |
+          & "$env:RUNNER_TEMP/costflow-observer-venv/Scripts/python.exe" scripts/cloud_windows_historical_diagnostic.py --observer-launch-selfcheck --source-commit "$env:FROZEN_SOURCE_SHA" --source-tree "$env:FROZEN_SOURCE_TREE" --output "$env:RUNNER_TEMP/costflow-observer-selfcheck"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: windows-observer-selfcheck-${{ github.run_id }}-attempt1
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: ${{ runner.temp }}/costflow-observer-selfcheck/receipt.json
