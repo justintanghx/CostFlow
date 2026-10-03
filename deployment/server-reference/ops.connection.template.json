@@ -4,15 +4,16 @@
   "execution_supported": false,
   "max_incremental_usd": 0,
   "source": {
-    "commit": "d9098f39bfea8bb916124c33cff1c2b5cf06080a",
-    "tree": "6568c90afd373315abcfa48ede656534a3696234"
+    "commit": "1f566bdc519cc83c8baaf4dc5a617d3b9395ea47",
+    "tree": "c0ed7c05cb0852ad83c633a94ccddc0c31d02e39"
   },
   "target": {
     "region": "ap-shanghai",
     "instance_id": "lhins-aj1j9uqu",
     "owner_uin": null,
     "command_id": null,
-    "principal_id": null
+    "principal_id": null,
+    "principal_name": "costflow-dot-ops"
   },
   "command_candidate": {
     "CommandType": "SHELL",
@@ -24,12 +25,21 @@
     "OutputCOSKeyPrefix": null,
     "Content": "exec /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=2s 45s /usr/bin/python3.10 -I -S -B /usr/local/libexec/costflow/host-inventory.py",
     "startup_boundary_verified": false,
-    "output_override_and_zero_spend_controls_verified": false
+    "output_override_and_zero_spend_controls_verified": false,
+    "CommandName": "costflow-host-report-v2"
   },
   "disabled_policy": {
     "version": "2.0",
     "statement": [
-      {"effect": "deny", "action": ["tat:*"], "resource": ["*"]}
+      {
+        "effect": "deny",
+        "action": [
+          "tat:*"
+        ],
+        "resource": [
+          "*"
+        ]
+      }
     ]
   },
   "proposed_policy_for_owner_review_only": {
@@ -37,7 +47,10 @@
     "statement": [
       {
         "effect": "allow",
-        "action": ["tat:InvokeCommand", "tat:DescribeInvocationTasks"],
+        "action": [
+          "tat:InvokeCommand",
+          "tat:DescribeInvocationTasks"
+        ],
         "resource": [
           "qcs::tat:ap-shanghai:uin/<OWNER_UIN>:command/<OWNER_CREATED_COMMAND_ID>",
           "qcs::lighthouse:ap-shanghai:uin/<OWNER_UIN>:instance/lhins-aj1j9uqu"
@@ -46,12 +59,21 @@
       {
         "effect": "deny",
         "action": [
-          "tat:CreateCommand", "tat:ModifyCommand", "tat:RunCommand",
-          "tat:DeleteCommand", "tat:DeleteCommands", "tat:CloneCommands",
-          "tat:CreateInvoker", "tat:ModifyInvoker", "tat:EnableInvoker",
-          "tat:StartSession", "tat:StartSessionWithMFA"
+          "tat:CreateCommand",
+          "tat:ModifyCommand",
+          "tat:RunCommand",
+          "tat:DeleteCommand",
+          "tat:DeleteCommands",
+          "tat:CloneCommands",
+          "tat:CreateInvoker",
+          "tat:ModifyInvoker",
+          "tat:EnableInvoker",
+          "tat:StartSession",
+          "tat:StartSessionWithMFA"
         ],
-        "resource": ["*"]
+        "resource": [
+          "*"
+        ]
       }
     ]
   },
@@ -79,17 +101,94 @@
       "configuration": "unknown",
       "decryption_material": "unknown"
     },
-    "backups": {"hourly": null, "daily_secondary": null}
+    "backups": {
+      "hourly": null,
+      "daily_secondary": null
+    }
   },
-  "owner_decisions": {
-    "installation_approval_sha256": null,
-    "restricted_grant_approval_sha256": null,
-    "private_recovery_destination_reference": null,
-    "isolated_recovery_target_reference": null,
-    "capture_window_start_utc": null,
-    "capture_window_end_utc": null,
-    "transfer_byte_limit": null,
-    "retention_and_exact_cleanup_reference": null,
-    "credential_secure_handoff_reference": null
+  "host_identity_candidate": {
+    "name": "costflow-report",
+    "group": "costflow-report",
+    "system_account": true,
+    "uid_gid_selection": "OS system allocation, then operator readback; never an owner question",
+    "home": "/nonexistent",
+    "create_home": false,
+    "shell": "/usr/sbin/nologin",
+    "supplementary_groups": [],
+    "password_login": false,
+    "docker_or_sudo_access": false,
+    "existing_name_collision": "stop; no reuse or account modification without exact review"
+  },
+  "activation_stages": {
+    "read_only_bootstrap": {
+      "approval": "not_requested",
+      "channel": "existing owner administrator Lighthouse console / API Explorer session only",
+      "delegated_identity": null,
+      "instance_ids": [
+        "lhins-aj1j9uqu"
+      ],
+      "action": "tat:RunCommand",
+      "SaveCommand": false,
+      "EnableParameter": false,
+      "Username": "root",
+      "WorkingDirectory": "/",
+      "Timeout": 30,
+      "output_cos": false,
+      "content_reference": "docs/READ_ONLY_HOST_INVENTORY.md#minimal-read-only-bootstrap",
+      "max_executions": 1,
+      "delegated_cam_changes": false,
+      "content_sha256": "6449deb71c741abbeb94af51e607c2e9fc71ffaa674867c5a446b165c526e2b5",
+      "content_encoding": "UTF-8, no trailing newline"
+    },
+    "fixed_install_and_create": {
+      "approval": "not_requested",
+      "operator_channel": "same separately authorized owner administrator session",
+      "script_sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
+      "command_content_sha256": "5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320",
+      "command_content_encoding": "UTF-8, no trailing newline",
+      "command_create_action": "tat:CreateCommand",
+      "command_create_resource": "*",
+      "grant_create_to_costflow_dot_ops": false,
+      "delegated_cam_changes": false,
+      "optional_recovery_metadata": "omitted; separate later capture approval"
+    },
+    "restricted_persistent_grant": {
+      "approval": "not_requested",
+      "principal_name": "costflow-dot-ops",
+      "existing_three_lighthouse_actions": "preserve",
+      "new_actions": [
+        "tat:InvokeCommand",
+        "tat:DescribeInvocationTasks"
+      ],
+      "policy_reference": "proposed_policy_for_owner_review_only",
+      "requires_exact_readback_before_request": true,
+      "requires_override_and_output_controls": true,
+      "credential_entry": "owner secure handoff only; no credential action in this preparation",
+      "requires_pre_grant_host_and_override_acceptance": true,
+      "cam_acceptance": "after exact conditional grant and approval; one fixed report plus only enumerated non-mutating permission probes",
+      "retention": "retain only on accepted effective-policy/scope/readback result; otherwise remove only new grant",
+      "unsafe_negative_execution_probes": "excluded; require separately approved benign resources or an existing authorization-evaluation channel"
+    }
+  },
+  "operator_readback": {
+    "owner_uin": null,
+    "principal_id": null,
+    "command_id": null,
+    "report_uid": null,
+    "report_gid": null,
+    "python_sha256": null,
+    "docker_sha256": null,
+    "launcher_trust_and_override_review_reference": null,
+    "exact_policy_sha256": null,
+    "acceptance_reference": null
+  },
+  "separate_upcoming_owner_decisions": {
+    "private_backup_destination_and_transfer": "later exact destination / bytes / window / private channel / isolated restore approval; not included",
+    "signing_secret_custody": "later exact existing signing identity / authorized cloud signer / secure handoff approval; not included"
+  },
+  "prepared_report_source": {
+    "commit": "c9f48a492d61ebaaf699a1098cc3abe8e0d08d4a",
+    "tree": "1f38a22b7decfcedfd97863546884838ad1d7668",
+    "implementation_changed": false
   }
 }

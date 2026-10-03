@@ -2,8 +2,11 @@
 
 Prepared from `justintanghx/CostFlow` integration commit
 `d9098f39bfea8bb916124c33cff1c2b5cf06080a`, tree
-`6568c90afd373315abcfa48ede656534a3696234`. This is the single runbook for the
-connection, missing recovery facts and owner approval bundle. The preserved
+`6568c90afd373315abcfa48ede656534a3696234`. The streamlined follow-up is based on
+integration `1f566bdc519cc83c8baaf4dc5a617d3b9395ea47`, tree
+`c0ed7c05cb0852ad83c633a94ccddc0c31d02e39`; it leaves report code unchanged.
+This is the single runbook for the connection, missing recovery facts and
+staged action-time approvals. The preserved
 `e7a82530ea6c2cbd1a886192da50636cb5bc23d9` checkout and locked Python 3.13.7
 environment remain separate. Repository `AGENTS.md`, cloud development,
 server-reference and storage instructions were reviewed; this source has no
@@ -41,7 +44,7 @@ Reuse these retained boundaries:
 The proposed routine returns one bounded JSON report. A fixed privileged portion
 reads only the selected Docker metadata and optional owner-published metadata
 file. It then clears supplementary groups, sets all real/effective/saved GID and
-UID to the owner-confirmed nonlogin identity, checks IDs/groups and zero
+UID to the operator-read-back nonlogin identity, checks IDs/groups and zero
 `CapInh`, `CapPrm`, `CapEff`, `CapAmb`, and performs no further subprocesses.
 Host reads, Docker-output parsing and report serialization follow the drop.
 The capability bounding set is not asserted zero; no executable is launched
@@ -74,7 +77,7 @@ metadata and coverage status. Output always says `owner_asserted_unverified`,
 (over ten minutes), backup age and the existing recommended 2-hour/26-hour bounds
 are visible. Valid or fresh metadata does not prove completion, readback, PITR,
 coverage or migration acceptance. The report's instance ID is an approved
-expected binding; the host identity must be independently established by owner.
+expected binding; the authorized operator must independently establish host identity.
 Samples are sequential, not an atomic snapshot.
 
 ## Disabled template and exact authority design
@@ -93,7 +96,7 @@ The candidate command bytes are:
 exec /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=2s 45s /usr/bin/python3.10 -I -S -B /usr/local/libexec/costflow/host-inventory.py
 ```
 
-An owner would create a new fixed SHELL command, parameters disabled,
+After approval the operator would create one fixed SHELL command, parameters disabled,
 Username `root`, cwd `/`, timeout 50 seconds, no COS output settings. Root is
 needed solely for the bounded metadata portion; no unrestricted sudo, shell,
 Docker-group/socket membership, SSH or DB access is granted to the developer.
@@ -102,16 +105,16 @@ An owner-created command must be treated as immutable: owner administrators
 can technically modify it, so any byte/hash/prerequisite change requires a new
 review/ID and revocation of the old grant.
 
-The proposed CAM allowlist has exactly `tat:InvokeCommand` and
+The proposed addition to the existing `costflow-dot-ops` identity has exactly `tat:InvokeCommand` and
 `tat:DescribeInvocationTasks` against both the exact command resource and
 `qcs::lighthouse:ap-shanghai:uin/<OWNER_UIN>:instance/lhins-aj1j9uqu`.
 There is no wildcard allow. Explicit deny covers command creation/modification,
 RunCommand, deletion/cloning, invoker creation/modification/enabling and shell
-sessions; other APIs are not granted. The owner must verify the dedicated
-principal's **total effective** policies and resource checks; an example policy
+sessions; other APIs are not granted. The authorized operator must verify the resolved
+`costflow-dot-ops` principal's **total effective** policies and resource checks; an example policy
 alone does not prove exclusion of broader attached grants. Do not broaden
 resources if a scoped request fails. No account-wide TAT read policy is needed.
-Owner acceptance must test both-resource enforcement: allow only the exact
+Operator acceptance must test both-resource enforcement: allow only the exact
 command on the exact instance; deny another command on this instance, this
 command on another instance and mixed/bulk instance lists. For task readback,
 deny unrelated invocations, other commands' output on this instance and requests
@@ -130,7 +133,7 @@ JSON schema and exit status. Discard raw API/agent errors, command documents and
 output URLs; reject truncation/dropped bytes, uploads, duplicates and drift.
 No network client or usable credential for this path is added in preparation.
 
-The owner must establish a trusted TAT pre-exec boundary: neither changed
+The authorized operator must establish a trusted TAT pre-exec boundary: neither changed
 Username/cwd nor user-writable shell profiles, `BASH_ENV`, `ENV`, `LD_*`, Python
 hooks, current-directory imports or descriptor handling may execute code before
 the fixed helper. `env -i` and in-Python checks run too late to repair pre-exec
@@ -141,7 +144,7 @@ userspace termination guarantee.
 
 COS override happens in the TAT agent, outside this helper. Sanitized JSON does
 not prevent unwanted output copies, COS fees or repeated-invocation load. Do not
-grant raw TAT credentials until the owner verifies enforceable controls over
+grant raw TAT access until the operator verifies enforceable controls over
 startup, output upload, invocation rate/concurrency and $0 spend. If direct CAM
 cannot enforce them, keep the raw credential in owner custody and use an
 already-operated trusted mediation boundary that fixes/rejects request fields;
@@ -151,7 +154,7 @@ proposed or provisioned. If no suitable existing boundary is available, persiste
 TAT access remains blocked and the owner may perform a separately approved fixed
 capture. Minimal future logins is a goal, not a claim that access already works.
 
-## Production facts still needed, obtained privately by the owner
+## Production facts still needed, collected privately by the operator
 
 Use the existing server-reference discovery bundles; do not turn its 152
 parameters into 152 manual questions. The three Lighthouse read APIs cannot
@@ -174,60 +177,304 @@ No free-text path, provider backup ID, credential, DB record or log is accepted.
 Use null metadata hash to omit this file entirely; the shape-only template with
 null timestamps/hashes is deliberately invalid as a captured production record.
 
-## One owner approval bundle (draft, no execution authority)
+## Staged action-time approvals (drafts, not requests to execute now)
 
-The owner supplies one privately reviewed record containing these decisions:
+The owner approves purpose and authority. The operator resolves IDs, hashes,
+account allocation, command settings, compatibility and failure diagnosis. Nulls
+in the inert template are pending technical readback, not a form for the owner.
+The target identity is **`costflow-dot-ops`**, not an unspecified new principal.
+Its current three Lighthouse metadata actions remain intact. No new identity,
+key, service, workflow, agent installation or network setting is assumed.
 
-1. **Installation and launcher:** authorize the named operator, exact instance,
-   reviewed source commit/tree, script SHA-256 and capture window. Confirm TAT
-   agent/VPC/startup behavior using existing owner access. Approve installation
-   of the exact script at `/usr/local/libexec/costflow/host-inventory.py`, root-owned
-   regular paths/ancestors with no symlinks or group/world write, and a dedicated
-   nonlogin report account's actual UID/GID (positive and below 65534), with no
-   Docker/sudo/socket access, writable startup paths or shared service identity.
-   Bind root-owned `/etc/costflow-host-inventory/approval.json` to exact script,
-   `/usr/bin/python3.10` and `/usr/bin/docker` hashes, instance and UID/GID.
-   Independently approve root-controlled env/timeout/launcher/stdlib bytes.
-   Existing binaries only; missing/changed prerequisites block. Approve an empty
-   root-owned exactly 0700 Docker config at the fixed path, and verify the actual
-   root-owned exactly 0660 `/run/docker.sock` and trusted ancestors. Approve only
-   the optional bounded metadata file and its exact hash, if available.
-2. **Exact restricted grant:** after startup/override/drop/socket/output tests,
-   approve actual owner UIN, dedicated principal, newly created immutable
-   CommandId/content hash and the exact two-action/two-resource grant above.
-   Verify no broader effective policies and enforce no COS copies, bounded
-   invocation rate/concurrency and zero incremental spend. Select and review any
-   existing required mediation boundary; keep grant disabled if unavailable.
-   Keep the old three-read identity unchanged. Credential entry, rotation and
-   revocation belong to owner secure handoff, never chat/Git/CI or shell arguments.
-3. **Private recovery destination and target:** name the existing private
-   destination, authorized reader/operator, encryption/decryption custody,
-   available quota, approved transfer-byte limit, $0 traffic headroom, retention
-   and exact cleanup record. No new storage/services. Separately identify a
-   nonproduction isolated cloud recovery host/target with proven capacity and
-   bounded private ingress/egress; production and the preserved checkout are
-   excluded. Saved cloud capacity/approval is not assumed merely from its presence.
-   If no approved existing capacity/quota exists, stop rather than buy it.
-4. **Capture window and stop rules:** give start/end UTC, consistent snapshot or
-   application write-quiescence method and any separately approved downtime,
-   exact DB/global/files/config scope and artifacts, current/rollback identities,
-   private source/destination checksum/readback procedure and RPO/RTO criteria.
-   Stop on identity/hash/scope drift, quota/traffic/resource pressure, incomplete
-   copy, secret-output risk, changed launch semantics or failed restore/readback.
-   Bootstrap rollback means owner revokes the grant/new command and removes only
-   exact installed files/account entries after ownership/reference readback;
-   it does not authorize touching production services, containers or data.
+### Defaults already selected
 
-Credential values and backup content remain in owner-controlled secure storage.
-Actual transfer must use a separately approved private channel outside Git,
-GitHub Actions logs/artifacts/caches, reports and public/shared Sites. Do not route
-backup bytes through TAT output/COS overrides. Verify destination bytes privately
-before marking source/destination readback; transfer completion is not a restore.
-The routine itself cannot create a backup, transfer or change backup retention.
+- OS identity: system user/group `costflow-report`, OS-allocated system UID/GID,
+  password login disabled, `/usr/sbin/nologin`, home `/nonexistent`, no home
+  creation, no supplementary groups, Docker group, socket or sudo access. The
+  operator reads back actual positive IDs below 65534 after creation and binds
+  them in the host approval. No manual numeric allocation. Existing name/group
+  collisions stop; never repurpose an account or overwrite its configuration.
+- Report installation: existing fixed paths above; root-owned helper 0755,
+  approval 0600, directories 0755 except the empty Docker config 0700. No new
+  binary/packages. Socket permissions are checked, not changed. The optional
+  recovery metadata file stays omitted (`metadata_sha256=null`) for this first
+  connection; backup capture is a later decision.
+- Fixed TAT command: `costflow-host-report-v2`, SHELL, root for the bounded
+  metadata portion followed by the implemented drop, cwd `/`, parameters off,
+  timeout 50 seconds, the exact env/timeout/Python body above, COS output omitted.
+  These are operator settings, not owner choices. The body hash is computed over
+  UTF-8 bytes with no trailing newline. Source helper SHA-256 is
+  `13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e`.
+- Action window: propose the next owner-confirmed ten-minute console session;
+  stamp its actual UTC start/end in the operator record. No automatic later run
+  or indefinite bootstrap authority. Stop on failed prerequisites, identity or
+  hash drift, unexpected existing paths, output risk or added spend.
+
+### Step 1 — one read-only compatibility check, no delegated grant
+
+Read-only console metadata resolves the main-account UIN, the actual numeric
+principal behind `costflow-dot-ops`, region/instance binding, current effective
+policies and existing TAT agent/VPC status. These are facts to discover, not
+owner decisions, and they cannot be fetched with an assumed extra API action on
+the current three-action key. Do not open Vault or read credential values.
+
+The single minimal OS bootstrap below checks existing executable hashes and
+path ownership, Docker socket permissions, host namespace/PID 1, fixed-install
+path collisions and availability of the conventional account/group names. It neither installs anything nor reads
+containers, databases, dumps, environment values, credentials or configuration
+contents. These facts establish whether the existing candidate fits; they do
+not prove TAT startup/override safety. Missing prerequisites are an operator
+stop report, not instructions for the owner to diagnose Linux.
+
+Supported channel: **the owner's existing administrator session in Tencent
+Lighthouse console / API Explorer**, targeted only at `lhins-aj1j9uqu` in
+`ap-shanghai`. Confirm the already-online TAT agent and VPC first. In that owner
+session use one `tat:RunCommand`, `SaveCommand=false`, `EnableParameter=false`,
+Username root, WorkingDirectory `/`, Timeout 30, no COS settings, and the exact
+bootstrap content below; read back only its own sanitized result. This uses
+existing administrator authority and a temporary execution record, not a
+persistent command or new grant. **Never grant RunCommand to `costflow-dot-ops`.**
+The current key cannot perform this bootstrap. No API/console channel is
+connected or usable by this task merely because it is documented. If the owner
+cannot establish that existing session/online agent, stop and report the channel
+blocker; do not silently switch to SSH, WebShell, install an agent or change VPC.
+
+Small approval wording, shown immediately before the action:
+
+> Approve one read-only compatibility check on your existing Shanghai production
+> server `lhins-aj1j9uqu`, through your administrator console session? It runs
+> once for at most 30 seconds and reports versions, executable hashes and
+> permission checks. It does not install anything, change access, read business
+> data or expose secrets. `costflow-dot-ops` keeps its current permissions.
+
+### Minimal read-only bootstrap
+
+This is a reviewable command body for the separately approved owner session,
+not a repository executor or a command run by this task. No parameter is accepted.
+The operator binds its exact text/hash when requesting Step 1 approval.
+Bootstrap body SHA-256 (UTF-8, no trailing newline):
+`6449deb71c741abbeb94af51e607c2e9fc71ffaa674867c5a446b165c526e2b5`.
+
+```sh
+exec /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=2s 20s /usr/bin/python3.10 -I -S -B - 2>/dev/null <<'PY'
+import os
+import sys
+os.environ.clear()
+os.chdir('/')
+import grp
+import hashlib
+import json
+import pwd
+import stat
+from pathlib import Path
+
+def trusted(path, kind):
+    for item in (path, *path.parents):
+        info = item.lstat()
+        leaf = item == path
+        if info.st_uid != 0 or stat.S_ISLNK(info.st_mode):
+            return False
+        if leaf and kind == 'socket':
+            return stat.S_ISSOCK(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o660 and all(
+                trusted(parent, 'directory') for parent in path.parents)
+        if info.st_mode & 0o022 or not (stat.S_ISDIR(info.st_mode) if not leaf or kind == 'directory' else stat.S_ISREG(info.st_mode)):
+            return False
+    return True
+
+try:
+    if os.getuid() != 0 or os.geteuid() != 0:
+        raise RuntimeError()
+    binaries = {}
+    for name in ('python3.10', 'docker', 'env', 'timeout'):
+        path = Path('/usr/bin') / name
+        safe = trusted(path, 'file')
+        digest = None
+        if safe and path.stat().st_size <= 134217728:
+            with path.open('rb') as handle:
+                hashed = hashlib.sha256()
+                for chunk in iter(lambda: handle.read(1048576), b''):
+                    hashed.update(chunk)
+            digest = hashed.hexdigest()
+        binaries[name] = {'trusted': safe, 'sha256': digest}
+    try:
+        pwd.getpwnam('costflow-report')
+        account_available = False
+    except KeyError:
+        account_available = True
+    try:
+        grp.getgrnam('costflow-report')
+        group_available = False
+    except KeyError:
+        group_available = True
+    install_paths = {}
+    for name in ('/usr/local/libexec/costflow', '/usr/local/libexec/costflow/host-inventory.py', '/etc/costflow-host-inventory'):
+        try:
+            Path(name).lstat()
+            install_paths[name] = 'present_requires_review'
+        except FileNotFoundError:
+            install_paths[name] = 'absent'
+    socket = Path('/run/docker.sock')
+    info = socket.lstat()
+    print(json.dumps({
+        'schema': 'costflow.ops_bootstrap_readback.v1', 'status': 'observed',
+        'python_version': list(sys.version_info[:3]), 'binaries': binaries,
+        'install_paths': install_paths,
+        'socket_trusted': trusted(socket, 'socket'), 'socket_gid': info.st_gid,
+        'nonlogin_shell_trusted': trusted(Path('/usr/sbin/nologin'), 'file'),
+        'account_name_available': account_available, 'group_name_available': group_available,
+        'systemd_pid1': Path('/proc/1/comm').read_text().strip() == 'systemd',
+        'host_network_namespace': os.stat('/proc/self/ns/net').st_ino == os.stat('/proc/1/ns/net').st_ino
+    }, separators=(',', ':')))
+except Exception:
+    print('{"schema":"costflow.ops_bootstrap_readback.v1","status":"blocked"}')
+    raise SystemExit(1)
+PY
+```
+
+Fixed code emits only version integers, SHA-256 values, booleans/numeric group
+ID and fixed-path collision enums; no raw account/password fields, OS configuration, exception text or stderr.
+It writes no files, uses isolated no-bytecode Python and has a separate timeout.
+The owning console must itself have trusted startup and sanitized diagnostics;
+`env -i` does not repair pre-exec hooks. If trusted interpreter/path prerequisites
+cannot be established through that existing channel, do not run it as root.
+A successful bootstrap still leaves the installation, fixed command and grant
+unapproved. Additional facts in the discovery bundles require their own bounded
+read/capture authority; they are not swept into this compatibility check.
+
+### Step 2 — exact helper installation and fixed-command creation
+
+The operator uses Step 1 readback to prepare the exact installation manifest,
+resolved owner/channel binding, source bytes/hashes, existing-path checks and a
+readable rollback list. Standard system-account allocation supplies IDs; readback
+binds them, so the owner need not choose UID/GID. If a conventional name collides,
+return a concrete reviewed alternative rather than ask the owner for a number.
+
+In the same separately authorized administrator channel, propose only the fixed
+helper, protected approval/config paths and the nonlogin account/group above.
+Do not alter production containers, data, backup jobs, socket permissions or
+existing accounts. Approval binds existing Python/Docker hashes; absent or
+changed binaries block. Inspect/verify trusted launcher/stdlib startup first.
+Then create exactly one fixed command with `tat:CreateCommand` under the owner's
+administrator authority. CreateCommand uses resource `*` because the command ID
+does not exist yet; **that creation permission is never added to
+`costflow-dot-ops`**. Read back the actual returned CommandId, name/content hash,
+parameter flag, execution fields and target account/region. Never invent an ID.
+Do not grant invocation to the developer at this step.
+
+Run the fixed report through owner authority only after the installation checks.
+The operator handles explicit-drop, output/size/time/socket and startup/override
+validation. Review the proposed policy and existing effective policies here;
+actual `costflow-dot-ops` CAM acceptance waits for the approved Step 3 grant.
+There is no implicit temporary test grant in Step 2. Use existing isolated cloud
+resources for any adversarial rehearsal; do not inject startup hooks or unsafe
+COS destinations into production. No new services or production staging stack.
+If safety or zero-spend controls cannot be demonstrated without new scope, stop.
+Prepare a concrete acceptance record or failure, not an owner troubleshooting
+assignment. Rollback is only the reviewed grant/command/file/account list; never
+remove referenced pre-existing paths/accounts or production resources.
+
+Small approval wording, after the concrete installation record is available:
+
+> Approve installing this reviewed read-only reporter and creating one fixed TAT
+> command on `lhins-aj1j9uqu`? The operator will create the protected
+> `costflow-report` nonlogin account, allocate its IDs automatically, install the
+> hash-bound helper and verify its bounded output. It changes no application,
+> database, firewall or backup service and adds no permissions to
+> `costflow-dot-ops` yet. The exact files, command bytes and rollback list are
+> attached; no new paid service or credential is included.
+
+### Step 3 — conditional exact grant and CAM acceptance
+
+The operator resolves actual UIN, numeric `costflow-dot-ops` principal and
+CommandId from the administrator readback, computes the exact policy hash and
+attaches the pre-grant host/startup/override acceptance and bounded CAM check
+plan. Those values must replace placeholders **before**
+asking for this approval. The existing three Lighthouse actions are preserved;
+the proposed new allow actions are only:
+
+- `tat:InvokeCommand`
+- `tat:DescribeInvocationTasks`
+
+Both are scoped to the exact resolved command
+`qcs::tat:ap-shanghai:uin/<READ_BACK_UIN>:command/<READ_BACK_COMMAND_ID>` and
+`qcs::lighthouse:ap-shanghai:uin/<READ_BACK_UIN>:instance/lhins-aj1j9uqu`.
+Apply the template's explicit denies for command creation/modification/RunCommand,
+delete/clone, invoker creation/modification/enabling and shell sessions. The
+Step 3 approval conditionally authorizes applying this fully resolved new policy,
+one fixed report/readback and the attached non-mutating CAM/readback checks in
+the same owner-confirmed window. Verify all effective policies and exact
+command-plus-instance isolation, then retain the new grant only if acceptance
+passes; otherwise remove only this new policy/grant, preserving the three reads. CAM action
+names/resources are technical content for operator review, not configuration
+questions for the owner. Do not silently add DescribeCommands, broad TAT reads,
+SSH, sudo, DB or backup access. If readback cannot be isolated, no direct
+DescribeInvocationTasks grant is offered until a separately reviewed exact
+retrieval boundary exists.
+
+Use `HideOutput=true` for readback-denial probes until the exact invocation is
+accepted; unexpected results are discarded and fail acceptance. Never retrieve
+or log unrelated task output. TAT InvokeCommand has no documented dry-run in
+the inspected API: do not probe an unapproved instance/command by executing it,
+or call CreateCommand/RunCommand to test a deny. Any negative execution test
+requires separately enumerated owner-approved benign test resources or a proven
+existing authorization-evaluation channel. If those are unavailable, record the
+unverified scope and do not retain/claim fully accepted persistent access. This
+is an operator validation blocker, not an owner request to invent test IDs.
+
+Keep all InvokeCommand override defenses above: trusted pre-exec launcher,
+no arguments, fixed cwd/paths, scrubbed environment, privilege drop, independent
+timeouts, bounded/closed output, no COS copies and enforceable rate/concurrency
+and $0 spend. A client that merely omits overrides is insufficient. If no
+already-operated mediation/control boundary can enforce those properties,
+**do not offer the persistent grant as ready**. Continue only owner-run fixed
+reports under exact action-time approval; do not add a service to solve it here.
+
+Small approval wording, only when actual resource lines, pre-grant acceptance
+and safe CAM check/revocation plan are attached (placeholders are not actionable):
+
+> Approve conditionally adding only `tat:InvokeCommand` and
+> `tat:DescribeInvocationTasks` to `costflow-dot-ops`, limited to this report
+> command and `lhins-aj1j9uqu`, then running one report and the attached safe
+> permission checks? We retain the grant only if they pass and remove the new
+> grant if they fail. This expands three metadata reads to persistent execution
+> of one root-started, privilege-dropping report for PC-off cloud development.
+> It excludes command editing, arbitrary commands, other servers, SSH, database
+> access and COS uploads. Accepted access remains until revoked.
+
+Record the owner confirmation against the exact policy/command/acceptance
+hashes and check plan immediately before the conditional grant. Owner secure handoff supplies the existing
+credential only to the approved custody/channel; this task never opens, prints,
+rotates, replaces or transfers it. If existing credential custody cannot enforce
+the accepted boundary, that is a separate concrete custody approval/blocker,
+not permission to create another key. Read back effective grants after an
+approved action. Report success only if those actual grants and a bounded report
+readback succeed. Revoke the exact new grant on drift; keep existing three reads.
+
+### Separate upcoming owner decisions
+
+1. **Private backup destination and transfer:** later propose one concrete
+   existing private recovery destination and isolated nonproduction target,
+   measured quota/traffic headroom, exact artifacts/bytes, capture window,
+   encryption custody and retention/cleanup. The owner chooses whether those
+   private data may be copied there. No dump/file/credential capture or transfer
+   is included in Steps 1–3. Use the existing backup and restore code; no new
+   storage or services. Actual bytes never enter Git/CI logs/artifacts or TAT
+   output/COS overrides. Private source/destination checksum readback precedes
+   restore acceptance.
+2. **Signing-secret custody:** later propose the existing signing identity,
+   exact authorized cloud signer/job and secure handoff/custody method for a
+   specific release. The owner decides whether to authorize that use. Existing
+   public certificate/signer fingerprints and tool compatibility are discoverable
+   facts; private key/PFX/password entry is owner secure handoff, not a setup
+   question or a permission implied by this server connection. No key export,
+   certificate trust import, signing execution or replacement credential here.
+
+Production deployment/cutover is another release-specific approval. Neither
+upcoming decision is a prerequisite form field for the initial read-only check.
 
 ## Isolated recovery using the retained code
 
-After the bundle is concretely completed and separately approved, obtain the
+After the separate private recovery request is concrete and approved, obtain the
 existing private backup with exact hash/source/time/scope and reviewed image
 provenance. Follow [restore portability preparation](RESTORE_PORTABILITY_PREPARATION.md)
 and [storage lifecycle](STORAGE_LIFECYCLE_RUNBOOK.md), keeping owners/ACLs and
@@ -261,9 +508,9 @@ created. Existing production must not become a self-hosted CI runner. If a
 future GitHub execution path is requested, freeze its source, scope and $0
 budget and review it separately; this preparation does not start it.
 
-Only an ordinary `prep/server-ops-approval-20261003` branch may be published after
+Only an ordinary preparation branch may be published after
 independent review. At the inspected source, all push workflows restrict named
-branches (main/master or exact activation branches); this branch matches none.
+branches (main/master or exact activation branches); the follow-up `prep/server-ops-handoff-20261003` matches none.
 Do not open a PR: existing PR CI would run. Recheck remote workflow triggers
 before publication; unknown external integrations are not claimed enumerated.
 Integration, Windows and fresh-cluster files remain owned by other workers.
@@ -280,6 +527,11 @@ or real security/recovery rehearsal is authorized by this preparation.
 
 ## Verified official references (2026-10-03)
 
+- [Owner-console TAT quick start](https://cloud.tencent.com/document/product/1340/50821):
+  existing administrator console execution channel; actual agent/VPC status still needs readback.
+- [RunCommand](https://cloud.tencent.com/document/api/1340/52676):
+  supports Lighthouse, no-save temporary execution and fixed execution/output settings;
+  no such action is granted to the existing three-action identity here.
 - [Tencent TAT pricing](https://cloud.tencent.com/document/product/1340/50825):
   TAT functionality is free; an existing online instance is required. This does
   not promise that traffic, COS, GitHub or recovery capacity is free.
