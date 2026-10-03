@@ -773,7 +773,7 @@ Python 标准输出被 `$validation` 捕获，日志没有留下底层拒绝条�
 私钥托管和签名/晋级仍未取得。下一步须先由父任务处理此失败并明确授权精确
 修复或追加运行；不得由这份回读自动推导 retry 权限。
 
-**仅预检修复与下一提案（未激活）：**父任务随后授权离线修复及准备一个至多
+**仅预检修复与提案（已执行一次，只获预检资格）：**父任务随后授权离线修复及准备一个至多
 5 分钟的 Windows 预检候选。为五项校验绑定的公开文件增加精确 `text eol=lf`
 属性，不归一化校验输入、不接受其他哈希；两个本地 Git checkout 模式
 `core.autocrlf=false/true` 均保持五项原始字节一致。这修复已复现的换行缺陷，
@@ -807,10 +807,10 @@ environment 功能或设置修改。只新增一个公开临时 context JSON，�
 同一已知基线断言 deselected**，JUnit `/tmp/costflow-native-preflight-final.xml`。
 独立五套定向回归 **397 passed**；Ruff、actionlint、PowerShell parser/C#
 compiler-only、生成文档一致性、Git 原始字节及锁文件检查通过。生产 helper、
-33-case 文件及原生 C# 内容未变，未调用原生方法或触发 CI。源码、提案和候选
+33-case 文件及原生 C# 内容未变；准备阶段未调用原生方法或触发 CI。源码、提案和候选
 冻结 pins 由后续表格记录；普通分支发布不授予激活。实际 Windows 预检必须
 父任务批准精确候选后、重新核对新 ref 不存在及 $0 额度/停付条件，再仅执行
-一次；本轮不激活、不重试或改动两个既有 activation refs。
+一次；准备轮次不激活、不重试或改动两个既有 activation refs。实际执行结果见下。
 
 冻结预检源码 `c8d82c6c6be2326a3dbb10b42b69ed0c63583fd3`，tree
 `487cb5408fec9216defbe238e9cfd86b9444e8a9`；补充 `-B` 后同一原生/预检
@@ -822,14 +822,14 @@ compiler-only、生成文档一致性、Git 原始字节及锁文件检查通过
 | [预检审批](signing-native-approval/preflight.approval.proposed.json) | `71322fbbb4b16b95c5fb1a554ffd5a0ad7250732aa726ea6bb41a5e6f79a9777` |
 | [父任务账单观察](signing-native-approval/preflight.billing-evidence.json) | `e93c0310e6f3c70e448da3316bee041a0b2ee6928bb9ac1dc1ddc47d600a8417` |
 
-唯一待批准的预检候选
+父任务精确批准并执行的唯一预检候选
 `539e686a8955bdafbd37881fb5fd5caf7337396e`，tree
 `b590806343416ffa9ad13170ae834e2974a14956`，普通分支
 `prep/signing-native-preflight-packet`。单父
 `48887c5ff9b16fe30ce8c927ba96d6cdfe0ee295`；仅替换实际 native workflow 为
 上述 Python-only 工作流，并放置独立 preflight schema 的审批 JSON，两项字节
 与提案相同。四项源码哈希绑定上述冻结 Git blobs，工作流诊断哈希与审批一致。
-已有两个 activation refs 保留原 SHA，新 preflight activation ref 检查为不存在。
+已有两个 activation refs 保留原 SHA，新 preflight activation ref 行动前检查为不存在。
 十项 push 工作流均不匹配四个 signing 准备 refs，只有该 workflow 匹配新的
 preflight activation ref。source 分支中的实际 native 配置仍禁用。
 
@@ -841,6 +841,36 @@ preflight activation ref。source 分支中的实际 native 配置仍禁用。
 不授权 native rehearsal、rerun、dispatch、ref 重建或更新已有 ref。历史 skip
 祖先仍存在，HEAD 单父且无 skip；不保证事件一定触发，若无运行或预检失败
 先报告实际证据。预检成功也不授予随后原生执行、真实密钥托管或发布资格。
+
+**预检行动回读（2026-10-03）：**父任务明确授权精确 `539e686a` 一次纯
+Python 预检，不含 native/mock/object 操作且不得重试。行动前核对新 ref
+不存在、不可变 tree/两项运行文件哈希及仅预检范围。父任务 `05:40:05Z`
+$0 billable/$0 Stop usage 观察后，仅查到两项已结束的 83 秒 Windows
+诊断作业；保守预留其 8 个额度分钟、此预检上限 10 分钟及此前原生预检
+观察滞后的额外 30 分钟，已知余量 1671.3；未遇已知额度/停付漂移。
+本 worker 未认证账单 UI，也未核验执行后的账户实收账单。
+
+`06:27:42Z` 至 `06:27:43Z` 完成一次普通非 force push，新 ref 指向精确
+`539e686a8955bdafbd37881fb5fd5caf7337396e`。仅一个
+[run 37103132331](https://github.com/justintanghx/CostFlow/actions/runs/37103132331)，
+owner actor/triggering actor、push、attempt 1；唯一作业 `111146425195`
+**success**，`06:27:49Z` 至 `06:29:54Z`，**125 秒 < 5 分钟**。
+两个固定 checkout、CPython 3.13.7、公开元数据及纯 Python 预检均成功。
+实际 predicate `reason_code=OK`、`validation_stage=complete`、
+`native_preflight_approval_consistent=true`。五项公开文件期望/实际 SHA-256
+全部相同且均 LF；两个 checkout 记录实际 `core.autocrlf=true`、`eol=unset-or-other`。
+这证明本次 Windows checkout 的严格字节绑定通过，不证明旧失败 run 的设置
+或字节；此前 CRLF 根因仍未确认。
+
+`native_rehearsal_approval_consistent`、native verification、execution、signing、
+promotion、release qualification 及诊断/费用的内部认证标志均 **false**。
+实际工作流与 steps 不含 native/helper/mock/`Add-Type`/key/certificate/signing
+操作；没有构造测试密钥/证书对象或生成原生清理回执，也没有上传 artifact。只获纯
+预检资格；真实私钥托管、原生所有权/清理、CA 信任、时间戳、签名、安装、
+SmartScreen 和发布仍未获资格，不自动授权下一原生运行。
+独立终态复核通过；未 retry、dispatch、更新或重建 ref，两个旧 activation refs
+仍分别为 `7aeaa122` 与 `bab9aaa9`。本地行动及脱敏 predicate 证据：
+`/tmp/costflow-native-preflight-activation-20261003/activation.json`、`result.json`。
 
 Native probe preparation started from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
 tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
