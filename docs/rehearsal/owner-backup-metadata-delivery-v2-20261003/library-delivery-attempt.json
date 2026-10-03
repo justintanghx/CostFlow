@@ -1,0 +1,24 @@
+{
+  "schema": "costflow.v2_library_handoff_attempt.v1",
+  "helper_workflow": "unchanged Library ordered multi-file upload helper",
+  "artifacts": [
+    {
+      "repository_path": "docs/rehearsal/owner-backup-metadata-delivery-v2-20261003/costflow-backup-metadata-owner-v2-20261003.py",
+      "bytes": 57191,
+      "sha256": "691d41e66b487f2adcd689e6bde9086637a143094393af1df8c530ffbe6c23e2"
+    },
+    {
+      "repository_path": "docs/CostFlow-\u672c\u673a\u5907\u4efd\u68c0\u67e5-V2-\u4e00\u6b21\u6027\u64cd\u4f5c\u8bf4\u660e-20261003.txt",
+      "bytes": 3606,
+      "sha256": "f2909ab145c03b982b5b4a63eea274d1913a05ea590715db76de76d40f72e889"
+    }
+  ],
+  "exit_code": 1,
+  "sanitized_error": "library upload failed: hosted apps tools/list request failed: network",
+  "failure_before_file_create": true,
+  "files_created": 0,
+  "returned_library_file_ids": [],
+  "direct_fallback_or_batch_restart_attempted": false,
+  "owner_handoff_ready": false,
+  "parent_working_route_reported": true
+}

@@ -854,3 +854,71 @@ prepare a separately reviewed, fixed-path metadata check for that exact path;
 do not expand this command into a recursive scan or read content through a
 failed trust boundary. A future corrected collector needs fresh reviewed bytes
 and execution approval; this diagnostic is not that correction or permission.
+
+### V2 after the owner's 12:33:17 UTC permissions report
+
+The owner-forwarded stat event `Sentinel_c37bef178d58819198417bbccd0b794e`
+reports `/var/spool/cron/crontabs` as numeric **0:112, mode 1730**, root's leaf
+as 0:112/0600 and ubuntu's as 1000:112/0600. The private rclone file is
+0:1000/0600 beneath ubuntu-owned ordinary directories; that file's GID is not
+an unsafe-access condition because its group permissions are zero. These are
+forwarded observations from a separate owner action, not a server invocation or
+independent no-follow verification by this workstream. The prior V1 receipt
+remains blocked, and its one execution approval remains consumed.
+
+The new [V2 collector](../scripts/ops_backup_metadata_v2.py) retains the ordinary
+reader's rejection of group/world-write paths. A separate **fixed stat-only**
+branch opens the cron directory through root-owned, nonwritable no-follow
+ancestors, requires exactly root UID 0, GID 112 and mode 1730, then stats only
+`root` and `ubuntu` leaves. Those must be single-link ordinary files with their
+observed UID, GID 112 and mode 0600. It never opens either crontab's contents.
+A changed identity, symlink, unexpected owner/group/mode or absent spool appears
+as optional metadata drift/absence. That cannot suppress useful core static
+metadata; a deadline still stops the operation. No production chmod/chown,
+blanket group-write exception or NSS name resolution is involved.
+
+Content scope is the three observed scripts, the one observed private rclone
+configuration, and bounded checksum sidecars within the three observed backup
+directories. It does not discover nested home/project directories or follow
+script-declared extra paths. It reads neither system-cron content nor an optional
+owner completion record. `matching_system_cron=[]`, the unread flags and
+`cron_job_routing_complete=false` make this incomplete routing evidence explicit.
+A result of `metadata_only` does not accept a backup, configuration credential,
+effective route, remote destination, full hash or production restore.
+
+Permission failures now include fixed stage/path-category/reason codes and
+numeric observed UID/GID/mode/link/type data. They omit arbitrary path input,
+exception text, configuration values, credentials, dump contents and unrelated
+remote names. No-follow I/O failures retain their stage/category too. A blocked
+child's diagnostic survives the delivery wrapper.
+
+The [versioned owner packet](ops_backup_metadata_owner_v2.scope.json) binds
+new source, package, launcher and [Chinese instructions](CostFlow-本机备份检查-V2-一次性操作说明-20261003.txt).
+The original six V1 artifacts stay byte-identical to commit `6237554c`.
+The V2 launcher remains two console chunks, **750 and 820 bytes**, beneath the
+observed 900-byte paste limit, with the original host binary pins and resource
+caps. It removes only its root-private staging source/directory. It preserves
+the uploaded program: a stat/unlink pair cannot guarantee deleting the same
+inode when its owner can replace the pathname between those calls. Accordingly,
+**one execution is an approval constraint, not a technical one-shot lock**.
+The instructions require one launch, no retry and fresh approval for any later
+execution; the owner may dispose of their own fresh upload through the existing
+file UI after the receipt.
+
+[Focused evidence](rehearsal/owner-backup-metadata-delivery-v2-20261003/README.md)
+qualifies the synthetic collector, permission diagnostics, sealed launcher,
+bounded child capture, staging cleanup and preservation race regression using
+project Python 3.13.7 and native Ubuntu 22.04 Python 3.10.12. The Ubuntu fixture
+uses the actual 0/1000/112 numeric identities in a network-disabled, read-only
+container with a private 16 MiB synthetic tmpfs, 256 MiB memory and one CPU.
+That container is in this execution workspace; it is not an additional stack on
+the Tencent server. Its Python package revision differs from the pinned host
+binary, so this is not live host preflight qualification.
+
+Next, save the exact V2 program and instructions in Library, then obtain a fresh
+owner approval bound to these hashes before any server execution. Do not reuse
+V1's approval, TAT command, UID/GID 998 report access or earlier diagnostics as
+execution authority. Even after a useful V2 result, selecting the exact existing
+private OneDrive folder, encryption-material custody, retention limit and an
+authorized provider readback remains separate work. No keys, storage, account,
+production dump, deployment, migration or CI activation is created by this V2.

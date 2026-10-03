@@ -1,0 +1,48 @@
+CostFlow 本机备份元数据检查 V2：一次批准、一次执行
+
+本次尚未执行。V1 的批准已用完；只有明确批准这份 V2 后再操作。
+批准范围：上传这一个非敏感程序，临时新建 root 私有检查文件和目录，检查一次并清理这两个新建路径。
+只读取已确认的三个备份脚本、固定 rclone 配置和备份目录的小型元数据。
+rclone 只返回已选网盘名称/类型，凭证不输出、不使用；备份正文和业务数据不读取。
+用户 cron 目录只核对 root:112/1730 和两个已知文件的数字身份，不读取 crontab 正文。
+所以 metadata_only 也不能证明定时任务路由、备份完整性或生产恢复成功。
+不改服务器权限、账户、定时任务或现有报告命令，不运行备份/rclone，不访问网盘。
+
+1. 在现有 OrcaTerm 私有连接中确认服务器 lhins-aj1j9uqu。
+   上传 costflow-backup-metadata-owner-v2-20261003.py 到 /tmp/，文件名不变。
+   同名文件已存在则停止，不覆盖，不改权限，不安装程序。
+2. 上传后十分钟内，在同一终端依次粘贴以下两段，包括各自末尾换行。
+   第一段后等待续行提示，再粘贴第二段。自动核对程序，无需计算哈希。
+3. 只执行这一次，约一分钟内将完整结果发回当前私有 CostFlow 会话。
+   blocked、sudo 错误、校验失败或无结果都立即停止，不修权限、不重新粘贴或重跑。
+   任意新一次运行都需要新批准，不能复用 V1 或本次已消耗的批准。
+4. root 私有检查文件和目录正常结束会清理；上传文件会保留。
+   这是为了避免检查后删除时误删同名替换文件；程序没有技术上的一次性锁。
+   即使十分钟内还能运行，也禁止第二次执行。收到结果后，可用文件界面删除你本次上传的这一个文件。
+   文件被替换、断电或清理不完整时，停止并报告，不批量清理。
+
+第一段：
+```sh
+sudo -n /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=3s 55s /usr/bin/python3.10 -I -S -B - <<'CF_LOCAL'
+import os,stat,hashlib,fcntl,json
+try:
+ f=os.open('/tmp/costflow-backup-metadata-owner-v2-20261003.py',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK);s=os.fstat(f);b=os.read(f,65537);t=os.fstat(f);os.close(f)
+ def ident(x):return [x.st_dev,x.st_ino,x.st_uid,x.st_gid,x.st_mode,x.st_nlink,x.st_size,x.st_mtime_ns,x.st_ctime_ns]
+ assert stat.S_ISREG(s.st_mode) and s.st_nlink==1 and not s.st_mode&18 and s.st_size==57191 and ident(s)==ident(t) and len(b)==57191 and hashlib.sha256(b).hexdigest()=='691d41e66b487f2adcd689e6bde9086637a143094393af1df8c530ffbe6c23e2'
+ ids=[]
+ for payload in (b,json.dumps(ident(s)).encode()):
+```
+
+第二段：
+```sh
+  d=os.memfd_create('cf-local',os.MFD_ALLOW_SEALING);assert os.write(d,payload)==len(payload);fcntl.fcntl(d,fcntl.F_ADD_SEALS,fcntl.F_SEAL_WRITE|fcntl.F_SEAL_GROW|fcntl.F_SEAL_SHRINK|fcntl.F_SEAL_SEAL);os.set_inheritable(d,True);ids.append('/proc/self/fd/'+str(d))
+ for k in os.listdir('/proc/self/fd'):
+  n=int(k)
+  if n>2 and '/proc/self/fd/'+k not in ids:
+   try:os.close(n)
+   except OSError:pass
+ os.execve('/usr/bin/python3.10',['/usr/bin/python3.10','-I','-S','-B',*ids],{'LANG':'C','LC_ALL':'C'})
+except Exception:
+ print(json.dumps({'status':'blocked','error':'upload_or_sealed_launch_invalid','diagnostic':{'stage':'launcher','path_category':'uploaded_source','observed':{'uid':s.st_uid,'gid':s.st_gid,'mode':format(stat.S_IMODE(s.st_mode),'04o')} if 's' in locals() else None}}));raise SystemExit(1)
+CF_LOCAL
+```
