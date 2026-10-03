@@ -1,0 +1,95 @@
+{
+  "schema": "costflow.windows_baseline_inventory_source_review.v1",
+  "review_date_utc": "2026-10-03",
+  "reviewer": "independent read-only subagent /root/windows_unsigned_review",
+  "verdict": "clear_for_source_preparation_only",
+  "concrete_source_blockers": [],
+  "base_commit": "9aa6522f5681c2969ba8c0c4a934e84019bd3879",
+  "files_independently_hash_verified": [
+    {
+      "path": "/workspace/CostFlow-windows-release-path-20261002/scripts/cloud_windows_baseline_inventory.py",
+      "bytes": 15620,
+      "sha256": "5fb74aa319090bbcf7bed5b68ed930316eb199bf2cb2a33e80979a671b583d4a"
+    },
+    {
+      "path": "/workspace/CostFlow-windows-release-path-20261002/scripts/cloud_windows_baseline_inventory.ps1",
+      "bytes": 17407,
+      "sha256": "a0aab6465b4ce56c2c80d8f9f32d71d772fc84fca7edc408ad76f99a7ccdb654"
+    },
+    {
+      "path": "/workspace/CostFlow-windows-release-path-20261002/tests/test_cloud_windows_baseline_inventory.py",
+      "bytes": 4262,
+      "sha256": "21ee1497ac8585cb6ee7b2a238ecba670eabb6e28603db0fb9f87824ac4f9a07"
+    },
+    {
+      "path": "/workspace/CostFlow-windows-release-path-20261002/.github/workflows/cloud-windows-baseline-inventory.yml",
+      "bytes": 2251,
+      "sha256": "fecb75985c161cae36cc45625e4570cd5b773b436399d093cfbdb1e1496abeb5"
+    },
+    {
+      "path": "/workspace/CostFlow-windows-release-path-20261002/docs/qualification/windows-baseline-inventory-focused-20261003.xml",
+      "bytes": 2282,
+      "sha256": "bda49e6745f4121c1ddd1441b301533d1de49ec0386bf3961bc4cae6faff5abd"
+    }
+  ],
+  "validation_report_sha256": "474ca832160bb511dffe7ab877a7d45445b7dda33bf7133b464e7488d5678766",
+  "offline_evidence": {
+    "counts_independently_read_from_junit": {
+      "tests": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "junit_suite_seconds": 0.513,
+    "durable_junit_byte_identical_to_external": true,
+    "tests_run_by_reviewer": false,
+    "ruff_and_diff_check": "parent-reported passed"
+  },
+  "review_scope": [
+    "Python controller and exact direct PowerShell worker boundary",
+    "PowerShell7 in-process Add-Type source, Win32/WTS/COM declarations, cleanup and checkpoint flow",
+    "bounded sanitized nested receipt validation",
+    "disabled dedicated inventory workflow and focused offline contracts"
+  ],
+  "reviewed_controls": [
+    "Existing native ProgramFiles/PowerShell/7/pwsh.exe, fixed no-profile/noninteractive command, no ExecutionPolicy bypass; direct Popen PID/path/hash binding and executable pre/post hash.",
+    "Child environment omits credentials; PowerShell startup telemetry and update checking disabled before launch.",
+    "Hard 30-second direct-worker wait, only owned process handle killed, five-second reap wait; regular output files and accepted receipt/output cap 262144 bytes.",
+    "Input desktop owned handle and WTS buffer cleanup; fresh current input-desktop read before UIA and at identity readback; borrowed station/thread handles retained.",
+    "Complete native top-level enumeration including hidden windows bounded at 128, unique owners at 32; process creation/session/local path/hash and second snapshot retained.",
+    "Per-image hash streaming cap 256 MiB with length and timestamps checked; fixed-drive/reparse/UNC rejection.",
+    "Root-only UIA fixed structural whitelist uses GetCurrentPropertyValueEx(ignoreDefaultValue=true); unsupported values/errors stay unknown; no Name, Value, Text, HelpText, AutomationId, descendants, focus, click or invocation.",
+    "Cached-only WinVerifyTrust with state close and embedded public leaf fingerprint; Microsoft subject is only a candidate, catalog-only signatures uninspected. No certificate/private-key/store/security/MOTW changes.",
+    "Checkpoint precedes Add-Type and UIA; sanitized fixed stage plus exception-kind/HRESULT; no raw stderr/error text uploaded.",
+    "Dedicated literal-false workflow has blank source pins, one windows-2025 job capped five minutes, capture step two minutes, contents-read only, pinned actions, sole receipt upload retained one day.",
+    "No product/public asset acquisition, DPAPI, profile access, installer/product launch, auth/business activity or safe-window classification."
+  ],
+  "qualification": {
+    "native_compilation_executed": false,
+    "native_windows_api_behavior_validated": false,
+    "inventory_run_executed": false,
+    "safe_window_classification_authorized": false,
+    "release_qualified": false,
+    "activation_authorized_by_this_review": false
+  },
+  "limits": [
+    "Offline contracts and static declarations do not establish actual PowerShell7/C# compilation, COM ABI/provider availability or native cleanup behavior on windows-2025.",
+    "A complete collection is an observation, not permission to execute a product. Unknown UIA/signature results and security process counts do not establish benignity or an active security dialog.",
+    "Embedded signer subject candidate is not Microsoft publisher qualification; catalog-only evidence remains unknown, and cached-only trust does not establish fresh revocation status.",
+    "Snapshots are point-in-time; transient windows and identity ABA remain observational limitations. Security counts lack individual background-process/window association.",
+    "Temporary output disk growth is bounded by worker lifetime rather than a streaming disk quota; accepted/read/uploaded contents remain capped.",
+    "No historical guard, native Valid acceptance gate, signature helper, trust store or security protection is relaxed by this separate inventory."
+  ],
+  "remaining_inputs": [
+    "Freeze exact source commit/tree and independently review the workflow-only activation candidate.",
+    "Parent must separately authorize any native inventory activation and confirm current zero-incremental-cost budget and one-attempt scope."
+  ],
+  "review_actions": {
+    "repository_files_edited": false,
+    "tests_rerun": false,
+    "native_execution": false,
+    "actions_dispatch_or_push": false,
+    "asset_downloads": false,
+    "external_review_json_only": true
+  }
+}

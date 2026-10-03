@@ -1,5 +1,32 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
+## Read-only Windows baseline inventory preparation — 2026-10-03
+
+Historical installation activation `ed1c7afc` is held. Source `9aa6522f` has two
+practical blockers: every visible baseline HWND needs a tracked product owner
+before Setup starts, and a later enumeration applies the Tk/CostFlow window-kind
+contract to all visible windows. These rules do not establish ordinary Windows
+desktop eligibility and must not be presented as completed native acceptance.
+
+A separate inventory source uses a **five-minute Windows job / 30-second owned
+observer**, with no product assets, installation, DPAPI, product launch, login,
+signing or security/trust changes. It checkpoints bounded HWND/class/owner,
+PID/birth/session/local image/hash and cached native signature facts, then reads
+only five numeric/boolean root UIA properties. Field values, captions, UI actions
+and screenshots are excluded. Embedded Microsoft signer metadata is a candidate
+identity fact; catalog-only signer identity, unsupported UIA and incomplete
+observations stay unknown. No window is classified safe by this inventory.
+
+The [14 focused contracts](qualification/windows-baseline-inventory-focused-20261003.xml)
+cover receipt privacy, incomplete/unsupported metadata, real synthetic owned
+timeout/reaping and stderr exclusion; Ruff/diff checks passed. Windows PowerShell,
+C# compilation and native APIs have not run. The
+[source review](qualification/windows-baseline-inventory-source-review-20261003.json)
+binds the preparation bytes. Parent review of frozen activation pins and fresh
+billing evidence remains required. Actual inventory must precede a narrow,
+evidence-backed correction in both enumeration paths; security prompts, secure
+desktops and genuinely unknown windows must continue to block installation.
+
 ## Historical window guard correction — 2026-10-03
 
 An independently reviewed design corrects only the historical diagnostic's
