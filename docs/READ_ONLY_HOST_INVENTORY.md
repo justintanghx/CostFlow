@@ -835,13 +835,15 @@ The separately requested unauthenticated HEAD check of `tat.tencentcloudapi.com`
 returned proxy **CONNECT 403**, endpoint status **000**, curl exit **56**.
 It did not reach Tencent, carry an action/authentication header or read a body.
 This is an environment egress restriction, not a Tencent IAM/API rejection.
-The exact additional owner decision is to add only
+The additional owner decision at the time of that probe was to add only
 **`tat.tencentcloudapi.com`** to this saved cloud environment's additional
 allowed domains for normal verified HTTPS/443, retaining the existing
 Lighthouse allow. No ingress/firewall, SSH, proxy, certificate/trust bypass or
 credential change is needed or authorized. No setting was changed or bypass
-attempted. After separate hostname approval and a supported fixed read path,
-the already-approved policy can be associated and this exact command read.
+attempted by this worker. Hostname approval has since been received; actual
+saved-route confirmation is still awaited as recorded below. After that
+confirmation and the supported fixed read path, the already-approved policy
+can be associated and this exact command read.
 Until then hold association; alternatively choose a separately approved owner
 API Explorer read rather than adding unusable access.
 
@@ -930,14 +932,27 @@ live authentication or production-equivalent security acceptance. No
 credential values, authenticated Tencent request, grant, network change,
 server operation or CI trigger was performed by this worker.
 
-The retained installer suite separately passes 88 tests. The unchanged host
-report suite stops after 14 passes on its `approved_preflight` fixture:
-its global `Path.stat` replacement lacks Python3.13's `follow_symlinks`
-argument and causes pytest's reporting to abort. Its template assertion also
-still expects the formerly unresolved command/owner IDs to be null. These
-are inherited report-fixture qualification issues; the accepted helper,
-installer and their test files are preserved. This preparation does not
-claim a complete helper rerun or the full product/security gate.
+The later isolated fixture correction passes all **176 retained host-report
+and installer tests** on locked Python3.13.7, with independent reproduction.
+The `approved_preflight` fixture now mocks only the fixed Docker configuration
+directory and delegates unrelated `Path.stat`/`iterdir` calls, including the
+Python3.13 `follow_symlinks` argument. Its template check asserts the exact
+saved command, owner, principal, instance and region instead of historical
+unresolved null IDs. Disabled-policy and host-rejection assertions remain.
+This resolves test-fixture debt, not a production/helper bug: accepted V3
+helper/installer bytes and the reviewed TAT reader remain unchanged from
+`098283b459d1af6398f4c5c3a599226631bd789e`. No installed-file modification or
+live production/security acceptance follows from these synthetic checks.
+
+The parent reports hostname approval already received at
+2026-10-03 09:23:17 UTC, reference
+`Sentinel_8795f586268481919cdcfc3c73a500b1`. Do not request that approval again.
+The owner is editing Recovery's additional allowed domains; actual saved
+route readback is still awaited, and the approved command-read grant remains
+unassociated. Historical approval flags in the retained template are not a
+current permission decision; its execution/read-activation gates stay disabled
+until the parent records actual route and grant receipts. This worker makes
+no live call or network-setting change.
 
 Only after both exact approval and that route confirmation, the small owner
 sequence is:
