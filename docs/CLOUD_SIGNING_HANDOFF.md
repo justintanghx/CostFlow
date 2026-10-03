@@ -1,72 +1,72 @@
 # CostFlow cloud signing preparation — zero added spend
 
-## Latest staged outcome and disabled diagnostic repair — October 3
+## Current outcomes and disabled targeted Root confirmation — October 3
 
-The unsigned producer compatibility candidate is independently frozen at
-`550d14fbfb4d90867b66c639fff75237c456020d`, tree
-`836b8ae9d03b987b198cbaef4976bde835dd3bcf`, branch
-`cloud/unsigned-product-rels-compat-c-20261003`. Actual v4 pack exit 0 was
-followed by one duplicate-rels metadata failure. The exact XML, real locked
-NuGet/Velopack reader audit and narrowly bounded compatibility are described in
-[CLOUD_UNSIGNED_PRODUCT_HANDOFF.md](CLOUD_UNSIGNED_PRODUCT_HANDOFF.md).
-Activation-v5 remains disabled and is independent of this Root candidate.
+Real current-source unsigned Pack [run 37156911118](https://github.com/justintanghx/CostFlow/actions/runs/37156911118)
+**succeeded**, attempt 1, from source `550d14fbfb4d90867b66c639fff75237c456020d`,
+tree `836b8ae9d03b987b198cbaef4976bde835dd3bcf`. The actual product build,
+self-test, single pack and full/portable/embedded-Setup readback all passed.
+The outcome archive is commit `3f102b26d97ac23fbdf8ff3cad87992dcfa14495`, tree
+`61b98edd644820d2f91eb2c7e6f6e449d0263df9`. Its
+[Pack record](https://github.com/justintanghx/CostFlow/blob/3f102b26d97ac23fbdf8ff3cad87992dcfa14495/docs/unsigned-product-approval/run-37156911118.json)
+binds artifact `11285802911`, 196,646,150 bytes, SHA-256
+`05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0`.
+The runner reopened all 3113 members of the inner transport. Independent
+workspace byte readback is pending: the 32 MiB download limit and proxy/Library
+transfer failure prevented retrieval here. The transport contains source,
+unsigned payload and public provenance; generated installer/package bytes were
+only ephemeral on the runner. Current RC installer testing therefore needs a
+separately allocated packaging step retaining its required assets. This artifact
+remains unsigned, not signing-intake eligible and not product/release qualified.
 
-Public-only Root [run 37153018661](https://github.com/justintanghx/CostFlow/actions/runs/37153018661)
-used source `c8533b71024fead81db6b89f479d61ff75dd235e`, tree
-`f59e6a187cfe3648c97cd255b1f1377f5a92c184`. The native public Root add
-blocked at its 60-second stage deadline. The independent observer successfully
-read the Default input desktop and observed a visible #32770 dialog belonging
-to importer PID 7736 and native TID 4768, same SID/session 2/WinSta0/Default.
-It exported no exact CA candidate or PNG. The
-[immutable outcome](https://github.com/justintanghx/CostFlow/blob/be6669c02f437590fb30d874e9c1d349949f7bbe/docs/signing-owner-approval/run-37153018661.json)
-records the 4651-byte artifact. This supports a modal UI hypothesis; exact CA
-text, add return/error, store mutation and cleanup remain unqualified. No PNG
-does not prove no popup or inaccessible desktop.
+Public-only Root [run 37156983831](https://github.com/justintanghx/CostFlow/actions/runs/37156983831)
+used source `d792a0b809a335ed752a85193f3061f176f91aa8`, tree
+`f590bd73a2cd814f5ba6d1b451d0ae63cd28b6db`. Its independently reopened artifact,
+safe control text and PNG now **prove the exact public CA security confirmation**:
+importer PID 6140, native TID 9120, same SID/session 2, WinSta0/Default,
+dialog class #32770, public **CostFlow Internal CA**, displayed SHA-1
+`87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4`. The public DER SHA-256 remains
+`5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9`.
+The [Root outcome](https://github.com/justintanghx/CostFlow/blob/3f102b26d97ac23fbdf8ff3cad87992dcfa14495/docs/signing-owner-approval/run-37156983831.json)
+records four positively checked artifact members. The add timed out without
+consent; native add return/error, mutation and cleanup remain unknown. Displayed
+full subject and SHA-256 were absent and are truthfully recorded as unmatched.
 
-Two source defects are now repaired without attributing the actual dialog to
-either: the old literal `CostFlowInternalCA` differed from the bound DER's
-**CostFlow Internal CA**, and uppercased observed text was compared ordinally
-with lowercase SHA-256. The observer now derives CN, full subject, issuer and
-SHA-1/SHA-256 directly from the exact public DER, then normalizes both expected
-and observed fingerprints. Its
-[offline audit](signing-owner-approval/root-ui-diagnostics-audit-20261003.json)
-records the exact identities, privacy boundaries and retained checks.
+The next **offline-only** candidate reuses that observer and the existing
+exact-context certificate owner. Its disabled packet adds one narrowly scoped
+confirmation approval, and proposes fresh ref
+`cloud/signing-root-rehearsal-activation-v5`. The parent has accepted that a
+single targeted Yes for this same public-CA operation fits the user's existing
+disposable-runner CurrentUser approval. The candidate still requires source and
+current $0 allocation review before any CI activation; no fresh run, trust
+operation or consent was performed during preparation.
 
-Safe text observation is independent of certificate matching. Only an importer
-#32770 window at `add exact public root begin` is considered. PID, native TID,
-SID and session predicates must all pass before reading child-control text.
-Each considered window retains these predicates and explicit failure reasons.
-The observer inspects bounded control classes/styles first; **any writable or
-password Edit/RichEdit blocks all dialog text and screenshots before the first
-WM_GETTEXT**. An incomplete control enumeration also blocks all text. It reads
-only Static, Button and proven read-only nonpassword Edit/RichEdit controls,
-with 50 ms reads, at most 16 text controls and 2048 UTF-8 bytes per dialog.
-Unknown controls retain structure and suppress screenshots; their text is never
-requested. Read errors, character/text/enumeration caps, CN/full-subject and
-both fingerprint predicates remain visible even when matching fails. No title,
-unrelated window text, credential values, process stdout or environment dump is
-exported.
+For each operation, the confirmer independently rereads the public DER, current
+control protocol and current dialog. Exact fingerprint/CN, importer PID/native
+TID, process start time, SID/session, WinSta0/Default, #32770, complete safe
+Static/Button controls and the exact operation question must all match. There
+must be exactly one matching native dialog and one Yes/No pair. The final native
+check requires visible enabled push buttons, IDs 6/7 and the exact parent dialog.
+A persisted reservation and native consumed-operation set permit at most one
+200 ms BM_CLICK to that Yes control. Timeout, changed identity, duplicate controls
+or unknown UI stop without a retry. Message completion is separate from the
+native API return and exact baseline/cleanup readback. Windows protection stays
+in place; no global keyboard/mouse/Enter, focus or desktop manipulation is added.
+[Microsoft BM_CLICK behavior](https://learn.microsoft.com/en-us/windows/win32/controls/bm-click)
+can fail for an inactive dialog, so native success is still unqualified.
 
-At most two bounded window observations are updated as the UI populates. If a
-window closes or becomes unreadable, previously captured safe text retains its
-original timestamp while the latest failed predicates/reasons remain separate.
-Preserved older text is not current interaction approval. Scope and text are
-persisted **before** optional image capture. A dialog-only PNG still requires
-exact DER identity/fingerprint, proved importer scope and complete safe controls.
-Captured image metadata retains its window, timestamp and matching proof; later
-samples cannot reattribute an existing image to a different window.
-
-The fresh activation-v4 proposal remains literally disabled. Scope is unchanged:
-one standard Windows job/attempt, ten-minute job limit, 60-second stage cap,
-180-second native-child cap, 220-second independent observer deadline, one-day
-retention, and one diagnostic ZIP capped at 128 KiB. Observation JSON remains
-capped at 32 KiB; allowed public receipt/supervisor/PNG members and ZIP/hash
-readback remain unchanged. This repair starts no CI and sends no consent/input.
-The crypt32 Root call, ownership implementation, named-key signing helper and
-Windows guard files are unchanged. No desktop switch, privilege/ACL/global
-policy change, alternate store, UNPROTECTED flag, certificate/key/secret
-operation, or public trust/SmartScreen qualification is introduced. The parent
-reviews immutable source and current cost/scope before any fresh run.
+Deletion is a separate operation. The exact importer emits a typed public
+ownership marker only after the existing owner has verified a newly captured
+context's DER. Preexisting certificates cause no add, delete or confirmation.
+A removal dialog must independently display this CA and SHA-1 with the explicit
+delete question and pass every fresh binding again. An unfamiliar deletion UI,
+including one without the fingerprint, receives no input and leaves cleanup
+unqualified. The crypt32 calls, owned-context implementation and signing/Windows
+guard files remain byte-identical. Public receipt/supervisor/observation/PNG
+allowlists and 128 KiB total diagnostics cap remain unchanged; observation schema
+v3 records whether a targeted message was attempted and each bounded decision.
+No real key, PFX, secret, signing, production change, public trust or SmartScreen
+reputation is qualified by this proposal.
 
 The parent accepted the explicit internal test publisher policy described in
 [CLOUD_SIGNING_INTERNAL_TEST_REVIEW.md](CLOUD_SIGNING_INTERNAL_TEST_REVIEW.md).

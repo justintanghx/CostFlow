@@ -42,7 +42,7 @@ try {
     $approved = Get-Content -LiteralPath $Approval -Raw | ConvertFrom-Json
     $signing = $Mode -eq 'Sign'
     $repository = $(if ($signing) {'justintanghx/CostFlow-Signing'} else {'justintanghx/CostFlow'})
-    $ref = $(if ($signing) {'refs/heads/cloud/signing-owner-activation'} else {'refs/heads/cloud/signing-root-rehearsal-activation-v4'})
+    $ref = $(if ($signing) {'refs/heads/cloud/signing-owner-activation'} else {'refs/heads/cloud/signing-root-rehearsal-activation-v5'})
     $eventName = $(if ($signing) {'workflow_dispatch'} else {'push'})
     $job = $(if ($signing) {'sign'} else {'root_rehearsal'})
     if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne $repository -or
@@ -138,7 +138,16 @@ try {
 finally {
     $env:COSTFLOW_SIGNING_LEAF_PFX_B64 = $null; $env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD = $null
     $encoded = $null; $password = $null; $apiToken = $null; $headers = $null
-    if ($null -ne $owner) { $owner.Cleanup() }
+    if ($null -ne $owner) {
+        if($Mode -ceq 'Rehearse') {
+            # This ownership proof is emitted only by the exact trusted importer,
+            # after Acquire has verified the returned captured context DER.
+            $ownedCleanup=$owner.Created -and -not $owner.Preexisting -and $owner.MutationKnown -and
+                $owner.AddSucceeded -eq $true -and $owner.AddError -eq 0
+            [Console]::WriteLine('Public root owned cleanup: '+(@{owned=$ownedCleanup;root_sha256=$rootHash}|ConvertTo-Json -Compress))
+        }
+        $owner.Cleanup()
+    }
     elseif ($null -ne $native) { [void]$native.Close() }
     if ($null -ne $root) { $root.Dispose() }
     if ($null -ne $output) {

@@ -2,7 +2,8 @@
    total child time 180 seconds; the one hosted job remains capped at ten minutes.
    Timeout stops this owned process, preserves a negative receipt and blocks
    qualification. It cannot prove store cleanup after abrupt termination.
-   No warning/consent automation, key operation, alternate trust store or retry. #>
+   Only separately hash-approved exact public-CA targeted consent is allowed.
+   No key operation, alternate trust store, global input or retry. #>
 [CmdletBinding()]
 param([string]$Approval,[string]$ApprovalSha256,[string]$PublicRoot,[string]$ResultPath)
 $ErrorActionPreference='Stop'
@@ -20,20 +21,33 @@ function Read-PublicRootContext([string]$Raw,[int]$ImporterPid) {
     }
     return $value
 }
-function Write-PublicRootControl([string]$Directory,[int]$ImporterPid,[uint32]$NativeTid,[string]$Stage,[bool]$Stop=$false,$Context=$null) {
-    $raw=@{importer_pid=$ImporterPid;native_thread_id=$NativeTid;stage=$Stage;stop=$Stop;reported_context=$Context}|ConvertTo-Json -Depth 4 -Compress
+function Read-PublicRootOwnedCleanup([string]$Raw) {
+    if($Raw.Length -gt 256){throw 'PUBLIC_OWNED_CLEANUP_CAP'}
+    $value=$Raw|ConvertFrom-Json
+    if((@($value.PSObject.Properties.Name|Sort-Object) -join ',') -cne 'owned,root_sha256' -or
+        $value.owned -isnot [bool] -or $value.root_sha256 -cne '5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9'){throw 'PUBLIC_OWNED_CLEANUP_REJECTED'}
+    return $value.owned
+}
+function Write-PublicRootControl([string]$Directory,[int]$ImporterPid,[uint32]$NativeTid,[string]$Stage,[bool]$Stop=$false,$Context=$null,
+    [long]$StartedTicks=0,[bool]$OwnedCleanup=$false) {
+    $raw=@{importer_pid=$ImporterPid;native_thread_id=$NativeTid;stage=$Stage;stop=$Stop;reported_context=$Context;
+        importer_started_ticks=$StartedTicks;owned_cleanup=$OwnedCleanup}|ConvertTo-Json -Depth 4 -Compress
     $next=Join-Path $Directory 'control.next';[IO.File]::WriteAllText($next,$raw)
     [IO.File]::Move($next,(Join-Path $Directory 'control.json'),$true)
 }
-function Wait-PublicRootChild([Diagnostics.Process]$Child,[int]$StageSeconds=60,[int]$TotalSeconds=180,[string]$DiagnosticDirectory='') {
+function Wait-PublicRootChild([Diagnostics.Process]$Child,[int]$StageSeconds=60,[int]$TotalSeconds=180,[string]$DiagnosticDirectory='',
+    [Diagnostics.Process]$Observer=$null) {
     $clock=[Diagnostics.Stopwatch]::StartNew();$stageAt=0L;$updates=0;$stage='child startup'
     $allowed=@('preflight begin','preflight complete','compile adapter begin','compile adapter complete',
         'open CurrentUser Root begin','open CurrentUser Root complete','snapshot begin','snapshot complete',
         'add exact public root begin','add exact public root returned','delete captured context begin',
         'delete captured context returned','close store begin','close store returned')
     $line=$Child.StandardOutput.ReadLineAsync();$stderr=$Child.StandardError.ReadToEndAsync()
-    $timedOut=$false;$nativeTid=0;$nativeContext=$null
+    $timedOut=$false;$nativeTid=0;$nativeContext=$null;$ownedCleanup=$false;$ownershipSeen=$false
+    $startedTicks=0L
+    if($DiagnosticDirectory){$startedTicks=$Child.StartTime.ToUniversalTime().Ticks}
     while($true) {
+        if($Observer -and $Observer.HasExited){throw 'PUBLIC_CONFIRMATION_OBSERVER_STOPPED'}
         if ($clock.ElapsedMilliseconds -ge $TotalSeconds*1000 -or
             $clock.ElapsedMilliseconds-$stageAt -ge $StageSeconds*1000) {
             $timedOut=$true;break
@@ -46,12 +60,17 @@ function Wait-PublicRootChild([Diagnostics.Process]$Child,[int]$StageSeconds=60,
                     if ($next -cnotin $allowed -or $updates -ge 32) {throw 'PUBLIC_STAGE_PROTOCOL_REJECTED'}
                     $stage=$next;$stageAt=$clock.ElapsedMilliseconds;$updates++
                     [Console]::WriteLine('Public root observed stage: '+$stage)
-                    if($DiagnosticDirectory){Write-PublicRootControl $DiagnosticDirectory $Child.Id $nativeTid $stage -Context $nativeContext}
+                    if($DiagnosticDirectory){Write-PublicRootControl $DiagnosticDirectory $Child.Id $nativeTid $stage -Context $nativeContext -StartedTicks $startedTicks -OwnedCleanup $ownedCleanup}
                 } elseif($raw.StartsWith('Public root native context: ',[StringComparison]::Ordinal)) {
                     $context=$raw.Substring('Public root native context: '.Length)
                     $nativeContext=Read-PublicRootContext $context $Child.Id
                     $nativeTid=[uint32]$nativeContext.tid
-                    if($DiagnosticDirectory){Write-PublicRootControl $DiagnosticDirectory $Child.Id $nativeTid $stage -Context $nativeContext}
+                    if($DiagnosticDirectory){Write-PublicRootControl $DiagnosticDirectory $Child.Id $nativeTid $stage -Context $nativeContext -StartedTicks $startedTicks -OwnedCleanup $ownedCleanup}
+                } elseif($raw.StartsWith('Public root owned cleanup: ',[StringComparison]::Ordinal)) {
+                    if($ownershipSeen -or $stage -cnotin @('snapshot complete','add exact public root returned')){throw 'PUBLIC_OWNED_CLEANUP_STAGE_REJECTED'}
+                    $ownedCleanup=Read-PublicRootOwnedCleanup $raw.Substring('Public root owned cleanup: '.Length)
+                    $ownershipSeen=$true
+                    if($DiagnosticDirectory){Write-PublicRootControl $DiagnosticDirectory $Child.Id $nativeTid $stage -Context $nativeContext -StartedTicks $startedTicks -OwnedCleanup $ownedCleanup}
                 }
                 $line=$Child.StandardOutput.ReadLineAsync()
                 continue
@@ -67,7 +86,7 @@ function Wait-PublicRootChild([Diagnostics.Process]$Child,[int]$StageSeconds=60,
     if (-not $Child.WaitForExit(5000)) {throw 'PUBLIC_CHILD_TERMINATION_UNCONFIRMED'}
     [void]$stderr.GetAwaiter().GetResult()
     return @{timed_out=$timedOut;exit_code=$Child.ExitCode;stage=$stage;native_tid=$nativeTid;
-        child_pid=$Child.Id;reported_context=$nativeContext;elapsed_ms=$clock.ElapsedMilliseconds;stage_updates=$updates;
+        child_pid=$Child.Id;importer_started_ticks=$startedTicks;owned_cleanup=$ownedCleanup;reported_context=$nativeContext;elapsed_ms=$clock.ElapsedMilliseconds;stage_updates=$updates;
         kill_issued=$timedOut;termination_confirmed=$true;stage_seconds=$StageSeconds;total_seconds=$TotalSeconds}
 }
 function Write-UnqualifiedRootResult([int]$ObservedExit=-1) {
@@ -140,12 +159,14 @@ $child=$null;$observer=$null;$started=$false;$observerStarted=$false;$observerOu
 $ownedResultPath=$false;$ownedDiagnosticDirectory=$false;$passed=$false;$result=$null;$diagnosticDirectory=$null
 $supervisor=@{schema='costflow.public_root_supervisor_result.v1';observer_ready=$false;observer_stopped=$false;
     importer=$null;wrapper_exit_code=2;consent_sent=$false;cleanup_qualified=$false;release_qualified=$false}
+. (Join-Path $PSScriptRoot 'PublicRootConfirmation.ps1')
 try {
     if ($env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
         $env:GITHUB_JOB -cne 'root_rehearsal' -or $ApprovalSha256 -cnotmatch '^[0-9a-f]{64}$') {throw 'PUBLIC_HOSTED_REHEARSAL_ONLY'}
     foreach($name in @('COSTFLOW_SIGNING_LEAF_PFX_B64','COSTFLOW_SIGNING_LEAF_PFX_PASSWORD')) {
         if (Test-Path "env:$name") {throw 'PUBLIC_ONLY_CHILD_REQUIRED'}
     }
+    [void](Read-PublicRootConfirmationApproval $Approval $ApprovalSha256)
     $expected=[IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'costflow-root-rehearsal.json'))
     if ([IO.Path]::GetFullPath($ResultPath) -cne $expected -or (Test-Path -LiteralPath $ResultPath)) {throw 'FRESH_EXACT_RESULT_CHILD_REQUIRED'}
     $ownedResultPath=$true
@@ -157,7 +178,8 @@ try {
     $observeStart=[Diagnostics.ProcessStartInfo]::new();$observeStart.FileName=Join-Path $PSHOME 'pwsh.exe';$observeStart.UseShellExecute=$false
     $observeStart.RedirectStandardInput=$true;$observeStart.RedirectStandardOutput=$true;$observeStart.RedirectStandardError=$true
     [void]$observeStart.Environment.Remove('GITHUB_TOKEN')
-    foreach($argument in @('-NoLogo','-NoProfile','-NonInteractive','-File',(Join-Path $PSScriptRoot 'Observe-PublicRootDialog.ps1'),'-PublicRoot',$PublicRoot,'-Directory',$diagnosticDirectory)){$observeStart.ArgumentList.Add($argument)}
+    foreach($argument in @('-NoLogo','-NoProfile','-NonInteractive','-File',(Join-Path $PSScriptRoot 'Observe-PublicRootDialog.ps1'),'-PublicRoot',$PublicRoot,'-Directory',$diagnosticDirectory,
+        '-Approval',$Approval,'-ApprovalSha256',$ApprovalSha256)){$observeStart.ArgumentList.Add($argument)}
     $observer=[Diagnostics.Process]::new();$observer.StartInfo=$observeStart
     if(-not $observer.Start()){throw 'PUBLIC_OBSERVER_START_FAILED'}
     $observerStarted=$true
@@ -178,7 +200,7 @@ try {
     $started=$true
     $child.StandardInput.Close()
     Write-PublicRootControl $diagnosticDirectory $child.Id 0 'child startup'
-    $result=Wait-PublicRootChild $child -DiagnosticDirectory $diagnosticDirectory
+    $result=Wait-PublicRootChild $child -DiagnosticDirectory $diagnosticDirectory -Observer $observer
     $supervisor.importer=$result
     if ($result.timed_out -or $result.exit_code -ne 0) {throw 'PUBLIC_CHILD_NOT_QUALIFIED'}
     $receipt=Get-Content -LiteralPath $ResultPath -Raw|ConvertFrom-Json
@@ -186,7 +208,6 @@ try {
         $receipt.approval_sha256 -cne $ApprovalSha256 -or $receipt.cleanup_confirmed -ne $true -or
         $receipt.mode -cne 'Rehearse') {throw 'PUBLIC_CHILD_RESULT_UNQUALIFIED'}
     $passed=$true
-    $supervisor.wrapper_exit_code=0;$supervisor.cleanup_qualified=$true
 } catch {
     [Console]::WriteLine('Public root rehearsal failed; native cleanup remains unqualified')
 } finally {
@@ -207,6 +228,19 @@ try {
             }
         } catch {$supervisor.observer_stop_failed=$true} finally {$observer.Dispose()}
     }
+    if($ownedDiagnosticDirectory) {
+        try {
+            $observationPath=Join-Path $diagnosticDirectory 'observation.json';$item=Get-Item -LiteralPath $observationPath
+            if($item.Length -gt 32768 -or $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'PUBLIC_CONFIRMATION_RECEIPT_TYPE'}
+            $observation=Get-Content -LiteralPath $observationPath -Raw|ConvertFrom-Json
+            if($observation.schema -cne 'costflow.public_root_ui_observation.v3' -or $observation.consent_sent -isnot [bool]){throw 'PUBLIC_CONFIRMATION_RECEIPT_REQUIRED'}
+            $supervisor.consent_sent=$observation.consent_sent
+            $supervisor.confirmation_count=@($observation.confirmations).Count
+            if($observation.confirmation_blocked -ne $false -or $observation.PSObject.Properties.Name -contains 'observer_failed' -or
+                -not $supervisor.observer_stopped -or $supervisor.observer_exit_code -ne 0){throw 'PUBLIC_CONFIRMATION_STOPPED_UNQUALIFIED'}
+        } catch {$passed=$false;$supervisor.confirmation_readback_failed=$true}
+    }
+    if($passed){$supervisor.wrapper_exit_code=0;$supervisor.cleanup_qualified=$true}
     if (-not $passed -and $ownedResultPath) {
         $supervisor.native_receipt_before_override=Read-PublicRootPartialReceipt
         Write-UnqualifiedRootResult $(if($supervisor.ContainsKey('actual_importer_exit_code')){$supervisor.actual_importer_exit_code}else{-1})

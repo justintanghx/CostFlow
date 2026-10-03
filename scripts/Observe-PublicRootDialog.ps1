@@ -1,7 +1,7 @@
-<# Independent bounded observer; only public CA dialogs on the accessible
-   desktop. No consent/input, desktop switching, ACL, policy, key or store call. #>
+<# Bounded public CA observation and separately hash-approved targeted consent.
+   No global input, desktop switching, ACL, policy, key or store call. #>
 [CmdletBinding()]
-param([string]$PublicRoot,[string]$Directory)
+param([string]$PublicRoot,[string]$Directory,[string]$Approval,[string]$ApprovalSha256)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 function Get-PublicRootIdentity([byte[]]$Raw) {
@@ -29,12 +29,12 @@ function Get-PublicRootDialogMatch([string[]]$Texts,[hashtable]$Identity) {
         exact_public_ca=$cn -and ($sha1 -or $sha256);reasons=$reasons}
 }
 function Get-PublicRootObservationScope([hashtable]$Window,[uint32]$ImporterPid,[uint32]$NativeTid,
-    [string]$CandidateSid,[string]$ObserverSid,[int]$CandidateSession,[int]$ObserverSession,[string]$Stage) {
+    [string]$CandidateSid,[string]$ObserverSid,[int]$CandidateSession,[int]$ObserverSession,[string]$Stage,[bool]$OwnedCleanup=$false) {
     $predicates=@{window_class=$Window.class -ceq '#32770';importer_pid=$Window.pid -eq $ImporterPid;
         native_tid=$NativeTid -gt 0 -and $Window.tid -eq $NativeTid;
         sid=[bool]$CandidateSid -and $CandidateSid -ceq $ObserverSid;
         session=$CandidateSession -ge 0 -and $CandidateSession -eq $ObserverSession;
-        public_add_stage=$Stage -ceq 'add exact public root begin'}
+        public_operation_stage=$Stage -ceq 'add exact public root begin' -or ($Stage -ceq 'delete captured context begin' -and $OwnedCleanup)}
     $reasons=@($predicates.Keys|Sort-Object|Where-Object {-not $predicates[$_]}|ForEach-Object {$_+'_not_proved'})
     return @{allowed=$reasons.Count -eq 0;predicates=$predicates;reasons=$reasons}
 }
@@ -78,8 +78,8 @@ function Read-PublicRootDialogControls([IntPtr]$Window) {
         screenshot_safe=$reasons.Count -eq 0;reasons=$reasons}
 }
 function New-PublicRootDialogObservation([IntPtr]$Handle,[hashtable]$Window,[uint32]$ImporterPid,[uint32]$NativeTid,
-    [string]$CandidateSid,[string]$ObserverSid,[int]$CandidateSession,[int]$ObserverSession,[string]$Stage,[hashtable]$Identity) {
-    $scope=Get-PublicRootObservationScope $Window $ImporterPid $NativeTid $CandidateSid $ObserverSid $CandidateSession $ObserverSession $Stage
+    [string]$CandidateSid,[string]$ObserverSid,[int]$CandidateSession,[int]$ObserverSession,[string]$Stage,[hashtable]$Identity,[bool]$OwnedCleanup=$false) {
+    $scope=Get-PublicRootObservationScope $Window $ImporterPid $NativeTid $CandidateSid $ObserverSid $CandidateSession $ObserverSession $Stage $OwnedCleanup
     $detail=@{structure=@();controls=@();text_bytes=0;text_cap_reached=$false;text_read_allowed=$false;screenshot_safe=$false;reasons=@('observation_scope_not_proved')}
     if($scope.allowed){$detail=Read-PublicRootDialogControls $Handle}
     $match=Get-PublicRootDialogMatch @($detail.controls|Where-Object {$_.read_succeeded}|ForEach-Object {$_.text}) $Identity
@@ -132,25 +132,27 @@ function Save-PublicDialogImage([IntPtr]$Window,[string]$Stage) {
     finally {if($dc -ne [IntPtr]::Zero -and $graphics){$graphics.ReleaseHdc($dc)};if($graphics){$graphics.Dispose()};if($bitmap){$bitmap.Dispose()};if($stream){$stream.Dispose()}}
 }
 $state=$null
+. (Join-Path $PSScriptRoot 'PublicRootConfirmation.ps1')
 try {
     if($env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_JOB -cne 'root_rehearsal'){throw 'PUBLIC_OBSERVER_HOST_REQUIRED'}
     if([IO.Path]::GetFullPath($Directory) -cne [IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'costflow-root-diagnostics'))){throw 'PUBLIC_OBSERVER_DIRECTORY_REQUIRED'}
+    [void](Read-PublicRootConfirmationApproval $Approval $ApprovalSha256)
     $raw=[IO.File]::ReadAllBytes($PublicRoot)
     $publicIdentity=Get-PublicRootIdentity $raw;$rootHash=$publicIdentity.sha256.ToLowerInvariant()
-    Add-Type -Path (Join-Path $PSScriptRoot 'CostFlowPublicRootObserver.cs')
+    Add-Type -Path @((Join-Path $PSScriptRoot 'CostFlowPublicRootObserver.cs'),(Join-Path $PSScriptRoot 'CostFlowPublicRootConfirmation.cs'))
     Add-Type -AssemblyName System.Drawing
     $identity=[Security.Principal.WindowsIdentity]::GetCurrent();$sid=$identity.User.Value;$identity.Dispose()
     $session=[Diagnostics.Process]::GetCurrentProcess().SessionId;$inputError=0
-    $state=@{schema='costflow.public_root_ui_observation.v2';readonly=$true;root_sha256=$rootHash;public_identity=$publicIdentity;
+    $state=@{schema='costflow.public_root_ui_observation.v3';readonly=$false;root_sha256=$rootHash;public_identity=$publicIdentity;
         observer=@{pid=$PID;tid=[CostFlow.PublicRootObservation.Native]::GetCurrentThreadId();sid=$sid;session=$session;
             window_station=[CostFlow.PublicRootObservation.Native]::WindowStation();
             thread_desktop=[CostFlow.PublicRootObservation.Native]::ThreadDesktop([CostFlow.PublicRootObservation.Native]::GetCurrentThreadId());
             input_desktop=[CostFlow.PublicRootObservation.Native]::InputDesktop([ref]$inputError);input_desktop_error=$inputError};
         latest=$null;importer_reported_context=$null;candidates=@();images=@();completed=$false;empty_observation_proves_no_dialog=$false;consent_sent=$false;
-        cleanup_qualified=$false;release_qualified=$false}
+        confirmations=@();confirmation_blocked=$false;cleanup_qualified=$false;release_qualified=$false}
     Write-Observation $state
     [IO.File]::WriteAllText((Join-Path $Directory 'observer-ready.txt'),'ready')
-    $clock=[Diagnostics.Stopwatch]::StartNew();$seen=@{};$sample=0
+    $clock=[Diagnostics.Stopwatch]::StartNew();$seen=@{};$sample=0;$confirmationLedger=@{}
     while($clock.Elapsed.TotalSeconds -lt 220) {
         $control=$null
         try{$control=[IO.File]::ReadAllText((Join-Path $Directory 'control.json'))|ConvertFrom-Json}catch{}
@@ -174,10 +176,10 @@ try {
                 $row=@{hwnd=$window.ToInt64();pid=$windowPid;tid=[CostFlow.PublicRootObservation.Native]::ThreadId($window);class=$class;owner=$owner.ToInt64()}
                 if($windows.Count -lt 16){$windows+=,$row}
                 if($class -cne '#32770' -or $windowPid -ne $targetPid -or
-                    $stage -cne 'add exact public root begin' -or $dialogReads -ge 4){continue};$dialogReads++
+                    $stage -cnotin @('add exact public root begin','delete captured context begin') -or $dialogReads -ge 4){continue};$dialogReads++
                 $candidateSid=[CostFlow.PublicRootObservation.Native]::ProcessSid($windowPid);$candidateSession=-1
                 try{$p=[Diagnostics.Process]::GetProcessById($windowPid);$candidateSession=$p.SessionId;$p.Dispose()}catch{}
-                $candidate=New-PublicRootDialogObservation $window $row $targetPid ([uint32]$control.native_thread_id) $candidateSid $sid $candidateSession $session $stage $publicIdentity
+                $candidate=New-PublicRootDialogObservation $window $row $targetPid ([uint32]$control.native_thread_id) $candidateSid $sid $candidateSession $session $stage $publicIdentity ([bool]$control.owned_cleanup)
                 $key=$window.ToInt64().ToString()
                 if($seen.ContainsKey($key)){$candidate=Merge-PublicRootObservation $state.candidates[$seen[$key]] $candidate;$state.candidates[$seen[$key]]=$candidate}
                 elseif($state.candidates.Count -lt 2){$candidate=Merge-PublicRootObservation $null $candidate;$seen[$key]=$state.candidates.Count;$state.candidates+=,$candidate}
@@ -190,6 +192,7 @@ try {
                             observation_scope=$candidate.observation_scope;public_ca_match=$candidate.public_ca_match;image=$candidate.screenshot}
                     }
                 }
+                Invoke-PublicRootTargetedConfirmation $window (Join-Path $Directory 'control.json') $sid $session $publicIdentity $raw $state $confirmationLedger
             }
             $tid=[uint32]$control.native_thread_id
             $state.latest=@{at=[DateTime]::UtcNow.ToString('o');stage=$stage;sample=$sample;importer=@{pid=$targetPid;tid=$tid;sid=$targetSid;session=$targetSession;
@@ -200,3 +203,4 @@ try {
     }
 } catch {if($state){$state.observer_failed=$true}}
 finally {if($state){Write-Observation $state}}
+if($state -and $state.ContainsKey('observer_failed')){exit 2}

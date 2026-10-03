@@ -15,5 +15,15 @@
     "remove_only_new_exact_context": true,
     "strict_online_revocation": true
   },
-  "zero_spend": {"approved": false, "evidence_sha256": ""}
+  "zero_spend": {"approved": false, "evidence_sha256": ""},
+  "confirmation": {
+    "mode": "single-targeted-public-ca-yes-v1",
+    "approved": false,
+    "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+    "root_sha1": "87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4",
+    "max_add_attempts": 1,
+    "max_owned_delete_attempts": 1,
+    "unknown_dialogs_stop": true,
+    "preserve_windows_protection": true
+  }
 }

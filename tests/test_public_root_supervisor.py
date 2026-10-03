@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -89,3 +90,21 @@ def test_supervisor_ast_and_frozen_public_scope(tmp_path):
     )
     assert "$ownedResultPath=$true" in text and "if (-not $passed -and $ownedResultPath)" in text
     assert "LocalMachine" not in text
+
+
+@pytest.mark.parametrize('owned', [False, True])
+def test_actual_supervisor_forwards_start_identity_and_typed_owned_context_proof(tmp_path, owned):
+    child = tmp_path / 'owned_child.py'
+    marker = json.dumps({'owned': owned, 'root_sha256': '5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9'})
+    child.write_text("import time\ntime.sleep(.2)\nprint('Public root stage: snapshot complete',flush=True)\n"
+        + f"print('Public root owned cleanup: {marker}',flush=True)\n"
+        + ("print('Public root stage: delete captured context begin',flush=True)\n" if owned else '')
+        + "print('Public root stage: close store returned',flush=True)\ntime.sleep(.2)\n")
+    script = "$ErrorActionPreference='Stop';" + functions('Wait-PublicRootChild', 'Read-PublicRootOwnedCleanup', 'Write-PublicRootControl')
+    script += f"$start=[Diagnostics.ProcessStartInfo]::new();$start.FileName='{sys.executable}';$start.ArgumentList.Add('{child}');$start.UseShellExecute=$false;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true;$p=[Diagnostics.Process]::new();$p.StartInfo=$start;[void]$p.Start();$console=[Console]::Out;$captured=[IO.StringWriter]::new();[Console]::SetOut($captured);try{{$r=Wait-PublicRootChild $p -DiagnosticDirectory '{tmp_path}'}}finally{{[Console]::SetOut($console);if(-not $p.HasExited){{$p.Kill($true);[void]$p.WaitForExit(5000)}};$p.Dispose()}};@{{result=$r;control=(Get-Content -Raw '{tmp_path / 'control.json'}'|ConvertFrom-Json);stages=$captured.ToString()}}|ConvertTo-Json -Depth 5 -Compress"
+    actual = run_pwsh(script, tmp_path)
+    assert actual['result']['owned_cleanup'] is owned
+    assert actual['control']['owned_cleanup'] is owned
+    assert actual['control']['importer_started_ticks'] == actual['result']['importer_started_ticks'] > 0
+    assert actual['control']['importer_pid'] == actual['result']['child_pid']
+    assert ('delete captured context begin' in actual['stages']) is owned

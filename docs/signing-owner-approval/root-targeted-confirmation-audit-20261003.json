@@ -1,0 +1,172 @@
+{
+  "schema": "costflow.public_root_targeted_confirmation_candidate.v1",
+  "base": {
+    "commit": "d792a0b809a335ed752a85193f3061f176f91aa8",
+    "tree": "f590bd73a2cd814f5ba6d1b451d0ae63cd28b6db"
+  },
+  "authoritative_outcomes": {
+    "commit": "3f102b26d97ac23fbdf8ff3cad87992dcfa14495",
+    "tree": "61b98edd644820d2f91eb2c7e6f6e449d0263df9",
+    "pack_run": 37156911118,
+    "root_run": 37156983831,
+    "exact_root_dialog_text_and_png_positively_reopened": true,
+    "prior_root_cleanup_qualified": false
+  },
+  "authority": {
+    "existing_user_scope": "Exact reviewed public CostFlow CA introduction to CurrentUser/Root on one disposable hosted Windows machine, native verification and removal of only this new owned context",
+    "parent_scope_decision": "Targeted single Yes on the exact same native confirmation is within the existing public-CA operation; preserve Windows protection",
+    "new_ci_approved": false,
+    "real_key_or_secret_operation_approved": false
+  },
+  "changes": {
+    "reuse_existing_observer_and_owned_context_helper": true,
+    "approval_sha256_checked_before_observer_start": true,
+    "exact_public_der_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+    "displayed_sha1": "87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4",
+    "common_name": "CostFlow Internal CA",
+    "fresh_rechecks": [
+      "control protocol unchanged",
+      "public DER",
+      "live importer PID and process start time",
+      "native TID",
+      "known matching SID and session",
+      "WinSta0/Default",
+      "#32770 and unique visible native dialog",
+      "complete Static/Button controls only",
+      "displayed exact CA and SHA1",
+      "operation-specific exact question",
+      "unique Yes/No pair",
+      "native control IDs 6/7, pushbutton styles, parent dialog, visible/enabled controls"
+    ],
+    "targeted_message": "One BM_CLICK to the uniquely validated Yes HWND with zero parameters; 200 ms bounded SendMessageTimeoutW",
+    "reservation_persisted_before_call": true,
+    "native_consumed_operation_set": true,
+    "max_add_attempts": 1,
+    "max_owned_delete_attempts": 1,
+    "no_retry_after_uncertainty": true,
+    "deletion_requires_independent_typed_new_owned_context_proof": true,
+    "preexisting_root_add_delete_consent_calls": 0,
+    "unknown_or_fingerprintless_delete_dialog": "No input; observer stops, supervisor terminates owned child, cleanup remains unqualified",
+    "observer_schema": "costflow.public_root_ui_observation.v3",
+    "supervisor_reads_actual_attempt_state": true
+  },
+  "bounds": {
+    "fresh_proposed_ref": "refs/heads/cloud/signing-root-rehearsal-activation-v5",
+    "enabled": false,
+    "standard_windows_jobs": 1,
+    "max_runs": 1,
+    "max_attempts": 1,
+    "job_minutes": 10,
+    "stage_seconds": 60,
+    "child_seconds": 180,
+    "observer_seconds": 220,
+    "artifact_bytes": 131072,
+    "observation_json_bytes": 32768,
+    "png_bytes_each": 32768,
+    "retention_days": 1,
+    "max_incremental_usd": 0
+  },
+  "limits_of_evidence": [
+    "Offline tests simulate UI APIs and compile actual native helpers; real button control IDs/style and bounded targeted message are not Windows-qualified yet",
+    "An inactive dialog can reject BM_CLICK; no focus/activation workaround is included",
+    "Unknown removal UI without the reviewed public fingerprint is deliberately not consented",
+    "Window APIs do not provide an atomic read-and-click transaction; fresh protocol and native bindings are rechecked directly before the single scoped message",
+    "This candidate applies to the public Rehearse path; private signing activation still needs its own reviewed execution integration and custody packet",
+    "Pack v5 unsigned payload transport is not signing-intake eligible and does not retain ephemeral generated installer/package bytes"
+  ],
+  "unchanged_critical_files": [
+    {
+      "path": "scripts/CostFlowCurrentUserRoot.cs",
+      "sha256": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/CostFlowPublicRootObserver.cs",
+      "sha256": "aa2f6547253a2c77e0497b4fe18818302fc7c3a434e2221810ccd1ab5bc10f2b",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/Invoke-PreparedSigning.ps1",
+      "sha256": "234eac604d5b4f6d5250d6c07cfa4d453fedd8a5e020add70d46f01e73fcbab8",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/Invoke-SigningNativeRehearsal.ps1",
+      "sha256": "97eafd649737db24f3abeb0b3ff27a9d646f845980cef176d364dcb5d17407b5",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "tests/prepared_signing_ownership.ps1",
+      "sha256": "e1d5d60e11be7e0568d3f1d164869b33beba5a029d5c4c76bcff061e4156cd86",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_guard.py",
+      "absent_from_base_and_candidate": true
+    },
+    {
+      "path": "scripts/cloud_windows_acceptance.py",
+      "sha256": "77c2bfabc92628d4158bc03f359116791dd3713c14babb7c681b83c7406ac9fc",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_signature.py",
+      "sha256": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_inputs.py",
+      "sha256": "8aee2e4d6108e6df01acc4dd24e8b5e6c115ca1ab0d5d373435f2a7180b8639b",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_recovery.py",
+      "absent_from_base_and_candidate": true
+    }
+  ],
+  "prohibited_actions_performed": false,
+  "qualification": {
+    "native_targeted_consent": false,
+    "temporary_root_cleanup": false,
+    "real_signing": false,
+    "public_smartscreen_reputation": false,
+    "release": false,
+    "production_changed": false
+  },
+  "primary_api_sources": [
+    "https://learn.microsoft.com/en-us/windows/win32/controls/bm-click",
+    "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendmessagetimeoutw",
+    "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getdlgctrlid",
+    "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getancestor"
+  ],
+  "offline_validation": {
+    "retained_gate_files": [
+      "tests/test_cloud_signed_transport.py",
+      "tests/test_cloud_signing_trust.py",
+      "tests/test_owner_signing_handoff.py",
+      "tests/test_owner_signing_launch.py",
+      "tests/test_prepared_signing.py",
+      "tests/test_public_root_observer.py",
+      "tests/test_public_root_supervisor.py",
+      "tests/test_release_signing_preflight.py",
+      "tests/test_signing_cleanup_ownership.py",
+      "tests/test_signing_native_rehearsal.py",
+      "tests/test_public_root_confirmation.py"
+    ],
+    "passed": 657,
+    "skipped": 0,
+    "failed": 0,
+    "errors": 0,
+    "junit_sha256": "7d93c6570ce06dd229fc059a5152dcb374f6af5523f6d8c70c35f6e2318d6e11",
+    "ruff_passed": true,
+    "four_powershell_scripts_and_three_workflow_blocks_parsed": true,
+    "both_actual_native_observer_and_confirmation_helpers_compiled": true,
+    "windows_ui_or_certificate_store_calls_performed": false
+  },
+  "saved_runtime": {
+    "commit": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+    "tree": "936007bd3197e0a53a49f9a8c580b6f67262cc17",
+    "clean": true
+  },
+  "remote_main_readback": "1178b2ccca247d526ae3dd564d209f341b588ab3"
+}

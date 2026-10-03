@@ -49,9 +49,9 @@ def test_observer_and_all_workflow_blocks_parse_and_native_compiles_without_call
               for step in workflow['jobs']['root_rehearsal']['steps'] if 'run' in step]
     source = tmp_path / 'blocks.json'
     source.write_text(json.dumps(blocks))
-    script = f"$ErrorActionPreference='Stop';$count=0;foreach($path in @('{OBSERVER}','{ROOT / 'scripts/Invoke-BoundedPublicRootRehearsal.ps1'}','{ROOT / 'scripts/Invoke-CostFlowCurrentUserRoot.ps1'}')){{$t=$null;$e=$null;[void][Management.Automation.Language.Parser]::ParseFile($path,[ref]$t,[ref]$e);if(@($e).Count){{throw 'PARSE_FAILED'}};$count++}};foreach($block in (Get-Content -Raw '{source}'|ConvertFrom-Json)){{$t=$null;$e=$null;[void][Management.Automation.Language.Parser]::ParseInput($block,[ref]$t,[ref]$e);if(@($e).Count){{throw 'BLOCK_PARSE_FAILED'}};$count++}};Add-Type -Path '{NATIVE}';@{{parsed=$count;native_compiled=$true}}|ConvertTo-Json -Compress"
-    assert run_pwsh(script, tmp_path) == {'parsed': 6, 'native_compiled': True}
-    assert workflow['on']['push']['branches'] == ['cloud/signing-root-rehearsal-activation-v4']
+    script = f"$ErrorActionPreference='Stop';$count=0;foreach($path in @('{OBSERVER}','{ROOT / 'scripts/Invoke-BoundedPublicRootRehearsal.ps1'}','{ROOT / 'scripts/Invoke-CostFlowCurrentUserRoot.ps1'}','{ROOT / 'scripts/PublicRootConfirmation.ps1'}')){{$t=$null;$e=$null;[void][Management.Automation.Language.Parser]::ParseFile($path,[ref]$t,[ref]$e);if(@($e).Count){{throw 'PARSE_FAILED'}};$count++}};foreach($block in (Get-Content -Raw '{source}'|ConvertFrom-Json)){{$t=$null;$e=$null;[void][Management.Automation.Language.Parser]::ParseInput($block,[ref]$t,[ref]$e);if(@($e).Count){{throw 'BLOCK_PARSE_FAILED'}};$count++}};Add-Type -Path @('{NATIVE}','{ROOT / 'scripts/CostFlowPublicRootConfirmation.cs'}');@{{parsed=$count;native_compiled=$true}}|ConvertTo-Json -Compress"
+    assert run_pwsh(script, tmp_path) == {'parsed': 7, 'native_compiled': True}
+    assert workflow['on']['push']['branches'] == ['cloud/signing-root-rehearsal-activation-v5']
     job = workflow['jobs']['root_rehearsal']
     assert job['if'].startswith('false &&') and job['timeout-minutes'] == 10
     assert all(value == '' for key, value in job['env'].items() if key.startswith('FROZEN_'))
@@ -194,7 +194,7 @@ def test_failed_matching_is_persisted_before_any_screenshot_and_repeated_samples
     assert 'if(-not (Test-ExactPublicRootDialog' not in text
     assert '$state.candidates[$seen[$key]]=$candidate' in text
     assert text.index('Write-Observation $state # Persist scope') < text.index('if($candidate.screenshot.eligible)')
-    assert '$windowPid -ne $targetPid' in text and "$stage -cne 'add exact public root begin'" in text
+    assert '$windowPid -ne $targetPid' in text and "$stage -cnotin @('add exact public root begin','delete captured context begin')" in text
     assert 'title=' not in text  # Only reviewed child-control text is requested.
 
 
