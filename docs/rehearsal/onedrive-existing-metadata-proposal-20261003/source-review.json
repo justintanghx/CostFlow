@@ -1,0 +1,66 @@
+{
+  "schema": "costflow.onedrive_metadata_proposal_source_review.v1",
+  "checked_at": "2026-10-03T13:47:17Z",
+  "source_binding": "versioned official public source over HTTPS; no release signature verification; not actual server binary binding",
+  "files": [
+    {
+      "topic": "stat_json",
+      "url": "https://raw.githubusercontent.com/rclone/rclone/v1.60.1/fs/operations/lsjson.go",
+      "source_version": "upstream v1.60.1",
+      "bytes": 9496,
+      "sha256": "405827b37e2fff01f63f459707c69100ee4d51815f9c9eb6830b16995a8d8b06",
+      "expected_semantic_markers_found": true
+    },
+    {
+      "topic": "cli_resolver",
+      "url": "https://raw.githubusercontent.com/rclone/rclone/v1.60.1/cmd/cmd.go",
+      "source_version": "upstream v1.60.1",
+      "bytes": 16386,
+      "sha256": "2cbc0b70c1c454b0f0f5a19d1e1ae94c904911fda9254cc860c01778d08e630c",
+      "expected_semantic_markers_found": true
+    },
+    {
+      "topic": "lsjson_cli",
+      "url": "https://raw.githubusercontent.com/rclone/rclone/v1.60.1/cmd/lsjson/lsjson.go",
+      "source_version": "upstream v1.60.1",
+      "bytes": 6445,
+      "sha256": "d888f0f9b55cd7e961259f7b1ca6282cc049f8f3de0e59c191f048cfb227d67b",
+      "expected_semantic_markers_found": true
+    },
+    {
+      "topic": "onedrive_backend",
+      "url": "https://raw.githubusercontent.com/rclone/rclone/v1.60.1/backend/onedrive/onedrive.go",
+      "source_version": "upstream v1.60.1",
+      "bytes": 80249,
+      "sha256": "69577a0b92e3da8ee7e934daf3466cbbcf43b7a5d45749089364086779b4b120",
+      "expected_semantic_markers_found": true
+    },
+    {
+      "topic": "oauth_refresh",
+      "url": "https://raw.githubusercontent.com/rclone/rclone/v1.60.1/lib/oauthutil/oauthutil.go",
+      "source_version": "upstream v1.60.1",
+      "bytes": 24689,
+      "sha256": "9405212abaebbcf681da23791aeba892e66df27a166d1da0d0bc8bf398d8c94b",
+      "expected_semantic_markers_found": true
+    },
+    {
+      "topic": "config_storage",
+      "url": "https://raw.githubusercontent.com/rclone/rclone/v1.60.1/fs/config/configfile/configfile.go",
+      "source_version": "upstream v1.60.1",
+      "bytes": 6538,
+      "sha256": "5fe818b96169f0112cb5785eec3bca7dd3fe384513a492601bcad97d5026b931",
+      "expected_semantic_markers_found": true
+    },
+    {
+      "topic": "config_save",
+      "url": "https://raw.githubusercontent.com/rclone/rclone/v1.60.1/fs/config/config.go",
+      "source_version": "upstream v1.60.1",
+      "bytes": 22643,
+      "sha256": "8cb69ecffcef70ef3bbecec529c44eee2804d71d72c9ac920baf345c9509d8e7",
+      "expected_semantic_markers_found": true
+    }
+  ],
+  "remote_account_or_server_calls": false,
+  "source_files_retained_only_in_private_workspace": true,
+  "retirement": "ordinary private preparation inputs expire after 7 days; no broad cleanup authorized"
+}

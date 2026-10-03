@@ -1,0 +1,248 @@
+{
+  "schema": "costflow.owner_forwarded_backup_permission_stat.v1",
+  "forwarded_event_id": "Sentinel_c37bef178d58819198417bbccd0b794e",
+  "reported_at": "2026-10-03T12:33:17Z",
+  "provenance": "normalized from parent-forwarded owner result; no raw console transcript or signed cloud response obtained by this workstream",
+  "server_invoked_by_workstream": false,
+  "independent_no_follow_verification": false,
+  "reported": [
+    {
+      "path": "/",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/opt",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/opt/costflow",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/opt/supabase",
+      "uid": null,
+      "gid": null,
+      "mode": null,
+      "type": "absent"
+    },
+    {
+      "path": "/home",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/home/ubuntu",
+      "uid": 1000,
+      "gid": 1000,
+      "mode": "0750",
+      "type": "directory"
+    },
+    {
+      "path": "/etc",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/etc/cron.d",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/var",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/var/spool",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/var/spool/cron",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/var/spool/cron/crontabs",
+      "uid": 0,
+      "gid": 112,
+      "mode": "1730",
+      "type": "directory"
+    },
+    {
+      "path": "/root",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0700",
+      "type": "directory"
+    },
+    {
+      "path": "/root/.config",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/root/.config/rclone",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/root/.config/rclone/rclone.conf",
+      "uid": null,
+      "gid": null,
+      "mode": null,
+      "type": "absent"
+    },
+    {
+      "path": "/home/ubuntu/.config",
+      "uid": 1000,
+      "gid": 1000,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/home/ubuntu/.config/rclone",
+      "uid": 1000,
+      "gid": 1000,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/home/ubuntu/.config/rclone/rclone.conf",
+      "uid": 0,
+      "gid": 1000,
+      "mode": "0600",
+      "type": "file"
+    },
+    {
+      "path": "/etc/costflow-host-inventory",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/etc/costflow-host-inventory/recovery-metadata.json",
+      "uid": null,
+      "gid": null,
+      "mode": null,
+      "type": "absent"
+    },
+    {
+      "path": "/opt/costflow/backups",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/opt/costflow/backups/hourly",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/opt/costflow/backups/daily",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/opt/supabase/backups",
+      "uid": null,
+      "gid": null,
+      "mode": null,
+      "type": "absent"
+    },
+    {
+      "path": "/opt/supabase/backups/hourly",
+      "uid": null,
+      "gid": null,
+      "mode": null,
+      "type": "absent"
+    },
+    {
+      "path": "/opt/supabase/backups/daily",
+      "uid": null,
+      "gid": null,
+      "mode": null,
+      "type": "absent"
+    },
+    {
+      "path": "/home/ubuntu/backups",
+      "uid": 1000,
+      "gid": 1000,
+      "mode": "0755",
+      "type": "directory"
+    },
+    {
+      "path": "/var/spool/cron/crontabs/root",
+      "uid": 0,
+      "gid": 112,
+      "mode": "0600",
+      "type": "file"
+    },
+    {
+      "path": "/var/spool/cron/crontabs/ubuntu",
+      "uid": 1000,
+      "gid": 112,
+      "mode": "0600",
+      "type": "file"
+    },
+    {
+      "path": "/opt/costflow/backup.sh",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0755",
+      "type": "file"
+    },
+    {
+      "path": "/opt/costflow/onedrive-upload.sh",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0755",
+      "type": "file"
+    },
+    {
+      "path": "/opt/supabase/backup.sh",
+      "uid": null,
+      "gid": null,
+      "mode": null,
+      "type": "absent"
+    },
+    {
+      "path": "/home/ubuntu/cf-backup.sh",
+      "uid": 1000,
+      "gid": 1000,
+      "mode": "0755",
+      "type": "file"
+    }
+  ]
+}

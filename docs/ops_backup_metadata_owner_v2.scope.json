@@ -1,0 +1,185 @@
+{
+  "schema": "costflow.owner_backup_metadata_delivery.v2",
+  "execution_approved": false,
+  "server_operation_performed": false,
+  "target": {
+    "instance_id": "lhins-aj1j9uqu",
+    "channel": "existing owner OrcaTerm private console",
+    "binding": "owner selects the existing target connection; probe does not claim cloud identity observation",
+    "host_report_reference": "owner stat 2026-10-03 12:33:17 UTC; owner-forwarded event Sentinel_c37bef178d58819198417bbccd0b794e"
+  },
+  "approval_scope": [
+    "one fresh nonsecret V2 program upload",
+    "one root-private ephemeral probe file and directory",
+    "one fixed local metadata probe; user cron spool stat only",
+    "cleanup only the newly created root-private probe and directory; preserve owner upload"
+  ],
+  "approval_does_not_cover": [
+    "TAT or cloud API invocation",
+    "saved cmd-im4yg8hw changes or reuse",
+    "UID/GID 998 or grant changes",
+    "new accounts, keys, storage or paid resources",
+    "backup capture, rclone execution, remote authentication, transfer or retention deletion",
+    "database access, dump content reads, migration, deployment or rollback"
+  ],
+  "runtime": {
+    "executable": "/usr/bin/python3.10",
+    "version": "3.10.12",
+    "sha256": "45692c3da2492563eabf0a8f5dc18d20dc9c34ffe3a18202563e00bae684be91",
+    "pin_origin": "previous verified owner bootstrap/V3 host binary identity",
+    "flags": [
+      "-I",
+      "-S",
+      "-B"
+    ],
+    "environment": {
+      "LANG": "C",
+      "LC_ALL": "C"
+    },
+    "binary_pins": {
+      "/usr/bin/python3.10": "45692c3da2492563eabf0a8f5dc18d20dc9c34ffe3a18202563e00bae684be91",
+      "/usr/bin/env": "9b5a2c349d5f54684960e3282e56dadce404ce27bb136bd3b3f6bc18390d4d40",
+      "/usr/bin/timeout": "0618e1ae490fafc2fa57664dae2f6f7c11f469f97e7083406f823d9083d43361"
+    },
+    "fresh_binary_readback": "launcher verifies before staging"
+  },
+  "action_window": {
+    "start": "fresh upload in the approved retained OrcaTerm session",
+    "maximum_upload_age_seconds": 600,
+    "maximum_clock_skew_seconds": 30,
+    "attempts": 1,
+    "automatic_retries": 0,
+    "technical_one_shot_lock": false,
+    "approval_requirement": "fresh V2 owner approval; V1 approval consumed; one launch and no retries"
+  },
+  "temporary_paths": [
+    {
+      "path": "/tmp/costflow-backup-metadata-owner-v2-20261003.py",
+      "creator": "owner fresh upload, absent before upload",
+      "retirement": "preserved_fresh_upload; owner may dispose only this fresh upload using existing file UI after receipt",
+      "technical_repeat_possible_within_freshness_window": true
+    },
+    {
+      "path": "/run/costflow-backup-metadata-4a0017879121959b2a3921b93d9ad702fe3bdb4a4a24cf8bc92cdcfa87ab4a68/probe.py",
+      "creator": "this launcher only, O_EXCL",
+      "owner": "root",
+      "mode": "0400",
+      "retirement": "only if original created file and directory identities still match"
+    },
+    {
+      "path": "/run/costflow-backup-metadata-4a0017879121959b2a3921b93d9ad702fe3bdb4a4a24cf8bc92cdcfa87ab4a68",
+      "creator": "this launcher only, mkdir requires absence",
+      "owner": "root",
+      "mode": "0700",
+      "retirement": "only if original created directory identity matches and directory is empty"
+    }
+  ],
+  "failure_policy": {
+    "collision": "stop, preserve all existing paths",
+    "changed_file": "stop, preserve changed files",
+    "unknown_execution_or_forced_power_loss": "no retry or broad cleanup; inspect exact owned paths later"
+  },
+  "resources": {
+    "host_minimum_mem_available_bytes": 402653184,
+    "run_minimum_free_bytes": 1048576,
+    "delivery_address_space_bytes": 134217728,
+    "probe_address_space_bytes": 134217728,
+    "maximum_combined_address_space_bytes": 268435456,
+    "delivery_cpu_seconds": 8,
+    "probe_cpu_seconds": 5,
+    "delivery_fd_limit": 48,
+    "probe_fd_limit": 32,
+    "core_bytes": 0,
+    "staged_file_limit_bytes": 65536,
+    "probe_output_bytes": 8192,
+    "delivery_output_bytes": 12288,
+    "outer_seconds": 55,
+    "outer_kill_grace_seconds": 3,
+    "probe_seconds": 40,
+    "probe_kill_grace_seconds": 3
+  },
+  "immutable_probe": {
+    "repository_path": "scripts/ops_backup_metadata_v2.py",
+    "bytes": 35388,
+    "sha256": "4a0017879121959b2a3921b93d9ad702fe3bdb4a4a24cf8bc92cdcfa87ab4a68"
+  },
+  "program": {
+    "repository_path": "docs/rehearsal/owner-backup-metadata-delivery-v2-20261003/costflow-backup-metadata-owner-v2-20261003.py",
+    "bytes": 57191,
+    "sha256": "691d41e66b487f2adcd689e6bde9086637a143094393af1df8c530ffbe6c23e2"
+  },
+  "launcher": {
+    "repository_path": "docs/ops_backup_metadata_owner_v2.command.txt",
+    "bytes": 1570,
+    "sha256": "7f5b46ed85262e116e2b33437b3dca42e486e0ba658866f4fa0c1ad7698afd47"
+  },
+  "instructions": {
+    "repository_path": "docs/CostFlow-\u672c\u673a\u5907\u4efd\u68c0\u67e5-V2-\u4e00\u6b21\u6027\u64cd\u4f5c\u8bf4\u660e-20261003.txt",
+    "bytes": 3606,
+    "sha256": "f2909ab145c03b982b5b4a63eea274d1913a05ea590715db76de76d40f72e889"
+  },
+  "console_chunks": [
+    {
+      "bytes": 750,
+      "sha256": "0491548066f04682ff91b5bc71cd5c0f4574007a1d296dcb9f9fa3863e8b8094"
+    },
+    {
+      "bytes": 820,
+      "sha256": "4ce9163561a2e1364722f0d08387db387dd3497ef92a376f4e2373bc1145dea3"
+    }
+  ],
+  "qualification": {
+    "native_cpython_31012_synthetic_tests": true,
+    "native_ubuntu_host_preflight_qualified": false,
+    "actual_console_or_production_execution": false,
+    "production_restore_or_offhost_destination_accepted": false,
+    "native_ubuntu2204_python31012_synthetic_fixtures": true
+  },
+  "technical_scope_ready_for_owner_approval": true,
+  "owner_handoff_ready": false,
+  "library_delivery": {
+    "state": "not_saved",
+    "files_created": 0,
+    "next_step": "save exact ordered V2 program and instructions through Library before owner approval; parent has working Library route",
+    "attempted_from_this_workspace": true,
+    "attempt_exit_code": 1,
+    "failure_stage": "hosted apps tools/list",
+    "failure_category": "network",
+    "failure_before_any_file_create": true,
+    "blocker": "workspace Library helper connection discovery failed before upload preparation or creation; parent has separate working Library route"
+  },
+  "delivery_template": {
+    "repository_path": "scripts/ops_backup_metadata_delivery_v2.py",
+    "bytes": 20752,
+    "sha256": "609e6b34e106c0e8bcc79b125ec2dd9f160a503930f5c8a0631e4fb5c557057d"
+  },
+  "known_path_scope": {
+    "scripts": [
+      "/opt/costflow/backup.sh",
+      "/opt/costflow/onedrive-upload.sh",
+      "/home/ubuntu/cf-backup.sh"
+    ],
+    "config": "/home/ubuntu/.config/rclone/rclone.conf",
+    "ubuntu_uid": 1000,
+    "cron_parent": {
+      "path": "/var/spool/cron/crontabs",
+      "uid": 0,
+      "gid": 112,
+      "mode": "1730"
+    },
+    "cron_leaf_content_read": false,
+    "declared_extra_paths_read": false,
+    "cron_job_routing_complete": false,
+    "backup_directories": [
+      "/opt/costflow/backups/hourly",
+      "/opt/costflow/backups/daily",
+      "/home/ubuntu/backups"
+    ],
+    "system_cron_content_read": false,
+    "owner_completion_content_read": false,
+    "cron_spool_leaf_files": [
+      "root",
+      "ubuntu"
+    ]
+  }
+}

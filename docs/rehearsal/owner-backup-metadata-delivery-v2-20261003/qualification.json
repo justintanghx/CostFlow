@@ -1,0 +1,157 @@
+{
+  "schema": "costflow.owner_backup_metadata_v2_preparation.v1",
+  "source_parent_commit": "49bf0dad88bafbb48dbe088852a72ad6f8d3ba97",
+  "original_v1_commit": "6237554cadef421de1b5d3cf4134439f21e55fec",
+  "original_v1_artifacts_unchanged": true,
+  "files": [
+    {
+      "path": "scripts/ops_backup_metadata_v2.py",
+      "bytes": 35388,
+      "sha256": "4a0017879121959b2a3921b93d9ad702fe3bdb4a4a24cf8bc92cdcfa87ab4a68"
+    },
+    {
+      "path": "scripts/ops_backup_metadata_delivery_v2.py",
+      "bytes": 20752,
+      "sha256": "609e6b34e106c0e8bcc79b125ec2dd9f160a503930f5c8a0631e4fb5c557057d"
+    },
+    {
+      "path": "tests/test_ops_backup_metadata_v2.py",
+      "bytes": 20792,
+      "sha256": "41463dd1a9bd5221c3a71dc69c84ee438e1317d7096bbfa0d8d26d02ae4ecce6"
+    },
+    {
+      "path": "tests/test_ops_backup_metadata_delivery_v2.py",
+      "bytes": 24317,
+      "sha256": "d13664eb2939b761e172c361827608bc43486dd50ac3997b62991aed9c40c5f0"
+    },
+    {
+      "path": "docs/ops_backup_metadata_owner_v2.scope.json",
+      "bytes": 7202,
+      "sha256": "9f15341440766d2e59b54114e19f7dda519c1b373d4eb15161c037d68240b688"
+    },
+    {
+      "path": "docs/ops_backup_metadata_owner_v2.command.txt",
+      "bytes": 1570,
+      "sha256": "7f5b46ed85262e116e2b33437b3dca42e486e0ba658866f4fa0c1ad7698afd47"
+    },
+    {
+      "path": "docs/CostFlow-\u672c\u673a\u5907\u4efd\u68c0\u67e5-V2-\u4e00\u6b21\u6027\u64cd\u4f5c\u8bf4\u660e-20261003.txt",
+      "bytes": 3606,
+      "sha256": "f2909ab145c03b982b5b4a63eea274d1913a05ea590715db76de76d40f72e889"
+    },
+    {
+      "path": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+      "bytes": 65809,
+      "sha256": "9d28021a1189a7e53216f433971efff45b7fb6e4332a88a2868e1453d47055f3"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-v2-20261003/README.md",
+      "bytes": 7281,
+      "sha256": "2254527133838c124f748f95aa262f33a775d8853b26658c3da2fe6ccda18946"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-v2-20261003/costflow-backup-metadata-owner-v2-20261003.py",
+      "bytes": 57191,
+      "sha256": "691d41e66b487f2adcd689e6bde9086637a143094393af1df8c530ffbe6c23e2"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-v2-20261003/focused-tests.xml",
+      "bytes": 11307,
+      "sha256": "f7c7f245c80f8d3418339849e08e7940c1670baed727aa197af543f7082b9e1b"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-v2-20261003/native-ubuntu310-tests.log",
+      "bytes": 5815,
+      "sha256": "c1a25bbb4d25b39e866808f0196e996d2e03b682d3d1de4d81f32d8912a523b7"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-v2-20261003/owner-forwarded-stat.json",
+      "bytes": 4911,
+      "sha256": "520ee9dd85b25f7d8d7ae939e8b0f573df2b2831cdb348449a0cc7fb06da94b8"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-v2-20261003/ubuntu-test-environment.json",
+      "bytes": 6067,
+      "sha256": "4fca88a3373afa6144b51b031c046ba98213e9613996a5e0ca8fe05ff2557e35"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-v2-20261003/independent-review.json",
+      "bytes": 2566,
+      "sha256": "aaab4742b6093836d320bc1d00ca582a5f64659e0b32d002c0a80e7accf7712a"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-v2-20261003/library-delivery-attempt.json",
+      "bytes": 993,
+      "sha256": "e4e847557fc3fd65515cb379609dbfde7a549fcd933a04487e0b482f5ed55a66"
+    }
+  ],
+  "tests": {
+    "project_python": "3.13.7",
+    "passed_methods": 67,
+    "skipped_real_uid_gid_methods": 3,
+    "successful_subtests": 31,
+    "junit_cases": 101,
+    "failures": 0,
+    "errors": 0,
+    "seconds": 0.861,
+    "native_ubuntu_os": "22.04",
+    "native_python": "3.10.12",
+    "native_passed_methods": 63,
+    "native_skips": 0,
+    "native_uid_gid_fixtures": [
+      0,
+      1000,
+      112
+    ]
+  },
+  "checks": {
+    "ruff_py310": "passed",
+    "format": "passed",
+    "immutable_embedded_source": "passed",
+    "owner_scope_file_hashes": "passed",
+    "console_chunks": [
+      750,
+      820
+    ],
+    "bash_syntax": "passed",
+    "documentation_consistency": "passed",
+    "git_diff_check": "passed"
+  },
+  "operations": {
+    "production_server_invoked": false,
+    "production_retry": false,
+    "host_permission_changes": false,
+    "new_keys_accounts_storage_spend": false,
+    "remote_authenticated_access": false,
+    "ci_activated": false,
+    "integration_refs_modified": false,
+    "main_merged": false,
+    "execution_approved": false,
+    "previous_approval_consumed": true
+  },
+  "qualification": {
+    "synthetic_metadata_and_delivery": true,
+    "native_live_host_preflight": false,
+    "real_production_data_restore": false,
+    "ten_container_stack_restore": false,
+    "actual_private_offhost_destination": false,
+    "effective_cron_route": false
+  },
+  "upload_preservation": {
+    "cleanup_result": "preserved_fresh_upload",
+    "technical_one_shot_lock": false,
+    "repeat_possible_within_seconds": 600,
+    "policy": "one owner-approved launch; no retries; fresh approval for later execution"
+  },
+  "pending": [
+    "exact V2 two-file Library handoff",
+    "fresh owner approval",
+    "owner-only one-console execution and bounded receipt",
+    "existing destination/folder/privacy/encryption custody/retention decisions",
+    "real full-stack/data restore qualification"
+  ],
+  "independent_review": {
+    "status": "passed",
+    "evidence_path": "docs/rehearsal/owner-backup-metadata-delivery-v2-20261003/independent-review.json"
+  }
+}

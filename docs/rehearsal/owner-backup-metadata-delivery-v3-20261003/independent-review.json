@@ -1,0 +1,61 @@
+{
+  "schema": "costflow.independent_metadata_v3_review.v1",
+  "reviewer": "/root/metadata_v2_independent_review",
+  "status": "passed",
+  "remaining_code_or_security_blockers": [],
+  "reviewed_frozen_artifacts": {
+    "immutable_probe": {
+      "repository_path": "scripts/ops_backup_metadata_v3.py",
+      "bytes": 42429,
+      "sha256": "1beb99571918d13d5e7f1c717c03f5e802857533eabe6f68596f53f1608d56ec"
+    },
+    "delivery_template": {
+      "repository_path": "scripts/ops_backup_metadata_delivery_v3.py",
+      "bytes": 20823,
+      "sha256": "4661432afac68086fb519d564dc5bf090640a97dd23ed1dc6ec3bfbfd2412b1c"
+    },
+    "program": {
+      "repository_path": "docs/rehearsal/owner-backup-metadata-delivery-v3-20261003/costflow-backup-metadata-owner-v3-20261003.py",
+      "bytes": 64448,
+      "sha256": "58c4a486accc65fa2b9af7f91780e342fe272437044119e0f8bdff88f9bbc48e"
+    },
+    "launcher": {
+      "repository_path": "docs/ops_backup_metadata_owner_v3.command.txt",
+      "bytes": 1570,
+      "sha256": "d59e28f2fc46f6ed73178359977540d4507974d028107f7629126fb2e5cb7047"
+    },
+    "instructions": {
+      "repository_path": "docs/CostFlow-\u672c\u673a\u5907\u4efd\u68c0\u67e5-V3-\u4fee\u8ba2\u65b9\u6848\u53ca\u4e00\u6b21\u6027\u64cd\u4f5c\u8bf4\u660e-20261003.txt",
+      "bytes": 4202,
+      "sha256": "f77bf1c5d0928a5eab7193a8d1007c55452ca84a682907db6085c656c7ba1d2e"
+    }
+  },
+  "scope_bindings_matched": true,
+  "embedded_source_exact": true,
+  "console_chunks_join_exactly": true,
+  "caps_unchanged": true,
+  "v2_artifacts_unchanged": true,
+  "independent_native_python": "3.10.12",
+  "independent_relevant_native_tests": 4,
+  "independent_tests_passed": 4,
+  "evidence_readback": {
+    "project_passed": 59,
+    "project_skips": 1,
+    "project_successful_subtests": 11,
+    "native_ubuntu_passed_methods": 60,
+    "native_ubuntu_skips": 0
+  },
+  "resolved_findings": [
+    "post-read identity comparison binds content metadata and discards replacements",
+    "second-stat OS error is unavailable with explicit flag and aggregate warning",
+    "0664 leaf stat observations do not authorize content reads",
+    "nonregular leaf sizes are excluded from regular-byte totals",
+    "optional unsafe/unavailable/missing records remain explicit",
+    "partial-observation schemas, coverage unknown and mandatory caps remain explicit"
+  ],
+  "provenance": "reviewer final report from collaboration; no production invocation",
+  "parent_proposal_review_pending": true,
+  "library_handoff_pending": true,
+  "execution_approved": false,
+  "production_qualified": false
+}

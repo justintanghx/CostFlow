@@ -1,0 +1,66 @@
+test_actual_v2_0664_failure_is_now_untrusted_observation (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_all_warning_sections_fit_original_output_cap_with_visible_omission (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_artifact_disappearance_between_stats_is_visible (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_artifact_replacement_between_stats_is_flagged (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_backup_ancestor_symlink_is_reported_without_following (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_bad_encoding_and_oversize_are_optional_not_global_failure (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_content_reader_still_rejects_0664 (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_deadline_and_global_text_or_entry_budget_are_fatal (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_directory_and_fifo_artifacts_are_metadata_only (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_directory_local_cap_is_visible_and_other_sections_survive (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_foreign_owner_artifact_is_observed_without_trust (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_hardlink_flags_do_not_veto_observation (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_main_returns_partial_observation_without_false_success (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_missing_optional_paths_are_explicit_records (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_no_dump_sidecar_or_cron_leaf_open_or_body_read (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_original_v2_executable_bytes_are_immutable (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_private_config_symlink_is_unread_and_visible (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_script_content_identity_replacement_is_not_returned (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_second_stat_failure_is_not_success_or_silent (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_sidecar_modes_encoding_symlinks_only_stat_observed (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_symlink_artifact_is_not_followed_or_counted_as_dump_bytes (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_system_cron_completion_and_declared_extra_paths_stay_unread (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_timestamp_failure_is_a_visible_stat_flag (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_unsafe_backup_directory_is_reported_without_descent (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_unsafe_config_body_is_never_read_and_other_sections_survive (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_unsafe_script_is_unread_and_not_used_for_aliases (native_ubuntu_v3_tests.MetadataV3Tests) ... ok
+test_actual_launcher_snapshot_and_seals_without_host_entry (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_actual_sealed_descriptors_cannot_change (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_bad_template_is_rejected (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_binary_symlink_is_rejected (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_blocked_child_actionable_diagnostic_is_retained (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_blocked_child_fixed_receipt_is_retained (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_changed_upload_stops_and_is_preserved (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_concurrent_replacement_after_stat_is_preserved (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_delivery_limits_allow_only_bounded_source_staging (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_driver_main_single_synthetic_child_and_cleanup (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_embedded_probe_permission_error_survives_delivery_receipt (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_empty_repository_payload_is_inert (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_existing_directory_is_preserved (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_existing_symlink_is_preserved (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_invalid_child_json_is_not_returned (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_launcher_invalid_mode_reports_safe_stage_and_observed_identity (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_launcher_is_bounded_and_source_bound (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_owner_packet_exact_bindings_and_no_unresolved_technical_fields (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_ownership_diagnostics_include_only_numeric_identity (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_package_preserves_exact_source_bytes (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_packaging_rejects_modified_probe (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_partial_source_write_is_cleaned (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_preserved_upload_is_not_a_technical_one_shot_lock (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_real_bounded_binary_hash (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_real_child_output_overflow_is_stopped (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_real_child_receipt_is_captured_once (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_real_child_stderr_is_not_exposed (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_replaced_directory_is_never_removed (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_replaced_probe_is_never_removed (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_repository_entry_blocks_before_actions (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_stage_and_retire_only_exact_owned_paths (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_synthetic_core_under_actual_kernel_limits (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_unexpected_directory_contents_are_never_removed (native_ubuntu_v3_tests.DeliveryTests) ... ok
+test_upload_symlink_stops_and_is_preserved (native_ubuntu_v3_tests.DeliveryTests) ... ok
+
+----------------------------------------------------------------------
+Ran 60 tests in 0.251s
+
+OK
+3.10.12
