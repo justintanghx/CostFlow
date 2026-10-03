@@ -568,6 +568,49 @@ Timestamp and warning handling follows [Microsoft SignTool](https://learn.micros
 
 ## Local validation and handoff
 
+### 待审批包：仅合成原生资格测试，未启用
+
+冻结测试源码：`005cd9854ba60a2eabb271c9827b0c85f5002e0e`，tree
+`82e5da4a791f1041935fb6a6272a10504d9cc51a`。以下是普通文档附件，
+未安装到 `.github/workflows` 或真实审批路径；真实配置保持禁用。
+
+| 冻结提案附件 | 文件字节 SHA-256 |
+| --- | --- |
+| [拟启用工作流](signing-native-approval/workflow.proposed.yml.txt) | `2aec82732cf67cc978dc01735c199ce0ceacb613378f915683f03fb62a6c4240` |
+| [拟审批 JSON](signing-native-approval/approval.proposed.json) | `e10526f4abb86494c6da9b162fdd8a3ef6936f58d53f0045af6f74da6b12b5c6` |
+
+**拟授权范围：**仅一次标准 GitHub 托管的临时 `windows-2025` 作业
+`native_ownership_rehearsal`，最长 **15 分钟**；先运行现有 33 项模拟测试，
+再测试进程内句柄和指定的持久化测试对象。生成一个无名称的临时 RSA 2048
+密钥，并自签两个有效期一小时的合成测试叶证书。仅使用 Microsoft Software
+Key Storage Provider、CurrentUser/My；同时最多两个命名密钥、两个 My 叶证书。
+
+| 临时命名密钥 | 临时叶证书主题 |
+| --- | --- |
+| `CostFlowPrepared-Native-Owned-7f5708ba` | `CN=CostFlow Native Owned TEST ONLY` |
+| `CostFlowPrepared-Native-Collision-7f5708ba` | `CN=CostFlow Native Collision TEST ONLY` |
+
+名称、主题或计划证书已存在则停止，绝不删除已有对象。只通过成功创建时
+保留的句柄清理，并核验删除返回值、对象消失及原有 My 公开证书集合未改变。
+私钥 blob 只在内存中；正常退出时清零。创建、删除、回读或停止状态不确定
+即不通过。仅验证可确认终止的 PowerShell Stop；进程被强杀、作业超时或
+runner 突然消失不能证明清理。停止未确认时不并发清零、释放共享输入或删键，
+记录清理未验证。结果不能作为真实签名私钥托管、CA 信任、时间戳、安装、
+SmartScreen 或发布晋级的资格证明。本范围不含真实私钥、机器键、Root/
+TrustedPublisher、私钥文件、产品签名、凭据或持久访问变更。
+
+**零新增费用门槛及缺项：**上限是 **$0**。目前没有本次 Windows 分钟、
+账户共享余量及超额停付的最新证据，不能声称额度已获验证。因此拟工作流
+仍有字面量 `false`，拟 JSON 的 `zero_spend.approved=false`、证据哈希为空，
+现有离线校验器必定拒绝原生执行。JSON 中 `enabled` 和三阶段的 `true`
+仅表示拟提交审阅的授权范围，并不代表已经批准。尚缺：①当前 $0 容量与
+停付证据及其真实哈希；②对上述精确源码、作业、对象和清理限制的执行批准；
+③补证据后重新冻结的 JSON/工作流文件哈希，以及未来启用提交的完整 SHA、
+默认分支手动工作流注册和指定启用分支操作的逐项批准。此包没有创建启用
+分支、注册或触发 CI。任何补值或启用位变化都会产生新字节，需重新审阅哈希；
+不能直接把本次提案哈希当作已批准的可执行配置。真实私钥交接、Secrets、
+专用签名仓库和应用排除是后续独立审批，本次合成资格测试不需要它们。
+
 The next bounded proposal starts from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
 tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
 ownership C# is extracted by `Invoke-SigningNativeRehearsal.ps1`; the existing

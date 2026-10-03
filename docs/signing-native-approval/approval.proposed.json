@@ -1,0 +1,45 @@
+{
+  "schema": "costflow.native_signing_rehearsal_approval.v1",
+  "enabled": true,
+  "repository": "justintanghx/CostFlow",
+  "owner": "justintanghx",
+  "job": "native_ownership_rehearsal",
+  "runner": "windows-2025",
+  "max_minutes": 15,
+  "implementation": {
+    "commit": "005cd9854ba60a2eabb271c9827b0c85f5002e0e",
+    "tree": "82e5da4a791f1041935fb6a6272a10504d9cc51a"
+  },
+  "files": {
+    "scripts/Invoke-SigningNativeRehearsal.ps1": "587b0867dbb8c3be66abb6889c4224b6c13eef82679cc04b564c781f348e3575",
+    "scripts/Invoke-PreparedSigning.ps1": "93217e8fcd63fab389a954cc8ebd0c1be4b3bf725a4482166ec82b7262f92fc0",
+    "scripts/release_signing_preflight.py": "000f5b765bd7c0570f7f1142458d87b1326ccf6b4aa04d95cc6d8d10078543da",
+    "tests/prepared_signing_ownership.ps1": "707eff7e1f3e6629762135692b1698ebdd160bab357f797b3d6160dcb1413238"
+  },
+  "phases": {
+    "control_flow": true,
+    "process_local": true,
+    "persisted": true
+  },
+  "objects": {
+    "provider": "Microsoft Software Key Storage Provider",
+    "store": "CurrentUser/My",
+    "containers": [
+      "CostFlowPrepared-Native-Owned-7f5708ba",
+      "CostFlowPrepared-Native-Collision-7f5708ba"
+    ],
+    "leaves": [
+      "CN=CostFlow Native Owned TEST ONLY",
+      "CN=CostFlow Native Collision TEST ONLY"
+    ],
+    "rsa_bits": 2048,
+    "validity_hours": 1,
+    "max_simultaneous_named_keys": 2,
+    "max_simultaneous_my_leaves": 2,
+    "cleanup": "successful-creation-handles-only; no lookup deletion; uncertainty rejects"
+  },
+  "zero_spend": {
+    "approved": false,
+    "evidence_sha256": ""
+  }
+}
