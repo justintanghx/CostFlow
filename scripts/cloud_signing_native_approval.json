@@ -1,34 +1,54 @@
 {
-  "schema": "costflow.native_signing_rehearsal_approval.v2",
-  "enabled": false,
+  "schema": "costflow.native_signing_preflight_approval.v1",
+  "enabled": true,
   "repository": "justintanghx/CostFlow",
   "owner": "justintanghx",
-  "job": "native_ownership_rehearsal",
+  "job": "native_approval_preflight",
   "runner": "windows-2025",
-  "max_minutes": 15,
+  "max_minutes": 5,
   "activation": {
-    "event": "push", "ref": "refs/heads/cloud/signing-native-ownership-activation-v2",
-    "new_branch_only": true, "max_runs": 1, "max_attempts": 1,
-    "allow_ref_recreation": false, "main_change": false
+    "event": "push",
+    "ref": "refs/heads/cloud/signing-native-preflight-activation",
+    "new_branch_only": true,
+    "max_runs": 1,
+    "max_attempts": 1,
+    "allow_ref_recreation": false,
+    "main_change": false
   },
-  "implementation": {"commit": "", "tree": ""},
+  "implementation": {
+    "commit": "c8d82c6c6be2326a3dbb10b42b69ed0c63583fd3",
+    "tree": "487cb5408fec9216defbe238e9cfd86b9444e8a9"
+  },
   "files": {
-    "scripts/Invoke-SigningNativeRehearsal.ps1": "",
-    "scripts/Invoke-PreparedSigning.ps1": "",
-    "scripts/release_signing_preflight.py": "",
-    "tests/prepared_signing_ownership.ps1": ""
+    "scripts/Invoke-PreparedSigning.ps1": "93217e8fcd63fab389a954cc8ebd0c1be4b3bf725a4482166ec82b7262f92fc0",
+    "scripts/Invoke-SigningNativeRehearsal.ps1": "a52f432b71a837886055e3293043d9722af1b2131f6c47debfeef513e1c1376a",
+    "scripts/release_signing_preflight.py": "fe85115749b1d834735d27cb13ccd6d92f47a5c5f4c7fda312aefa73e1a0dd9c",
+    "tests/prepared_signing_ownership.ps1": "707eff7e1f3e6629762135692b1698ebdd160bab357f797b3d6160dcb1413238"
   },
-  "phases": {"control_flow": false, "process_local": false, "persisted": false},
+  "phases": {
+    "control_flow": false,
+    "process_local": false,
+    "persisted": false
+  },
   "objects": {
     "provider": "Microsoft Software Key Storage Provider",
     "store": "CurrentUser/My",
-    "containers": ["CostFlowPrepared-Native-Owned-7f5708ba", "CostFlowPrepared-Native-Collision-7f5708ba"],
-    "leaves": ["CN=CostFlow Native Owned TEST ONLY", "CN=CostFlow Native Collision TEST ONLY"],
+    "containers": [
+      "CostFlowPrepared-Native-Owned-7f5708ba",
+      "CostFlowPrepared-Native-Collision-7f5708ba"
+    ],
+    "leaves": [
+      "CN=CostFlow Native Owned TEST ONLY",
+      "CN=CostFlow Native Collision TEST ONLY"
+    ],
     "rsa_bits": 2048,
     "validity_hours": 1,
     "max_simultaneous_named_keys": 2,
     "max_simultaneous_my_leaves": 2,
     "cleanup": "successful-creation-handles-only; no lookup deletion; uncertainty rejects"
   },
-  "zero_spend": {"approved": false, "evidence_sha256": ""}
+  "zero_spend": {
+    "approved": true,
+    "evidence_sha256": "e93c0310e6f3c70e448da3316bee041a0b2ee6928bb9ac1dc1ddc47d600a8417"
+  }
 }
