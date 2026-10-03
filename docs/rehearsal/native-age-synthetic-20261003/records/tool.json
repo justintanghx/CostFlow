@@ -1,0 +1,18 @@
+{
+  "schema": "costflow.native_age_tool.v1",
+  "official_release": "https://github.com/FiloSottile/age/releases/tag/v1.3.2",
+  "asset_url": "https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz",
+  "archive_sha256": "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10",
+  "archive_bytes": 19405817,
+  "archive_checksum_source": "GitHub official FiloSottile/age release asset digest readback",
+  "binary_sha256": "eb7dd1b518f0a307c99cd97782623c5321da049154b04acd2d98d21aa7bc9b2c",
+  "binary_bytes": 6977014,
+  "version": "v1.3.2",
+  "extracted_members": [
+    "age/age"
+  ],
+  "keygen_plugins_extracted": false,
+  "checksum_verified": true,
+  "maintainer_signature_verified": false,
+  "production_data_used": false
+}

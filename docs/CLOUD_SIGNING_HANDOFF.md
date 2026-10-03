@@ -198,6 +198,7 @@ all-member content digest, binding baseline, delta, selected Update.exe and outp
 hashes. Recompression and member ordering may change ZIP SHA-256 without changing
 content. A copied target ZIP also matches: this proves readback consistency,
 **not patch execution**. Input/source/wrapper hashes are rechecked before success.
+The separate reconstruction hash is checked again after the final input rereads.
 No tools or candidate executables run, no network/store calls occur, and no files
 are written by these modes. The code-update packager reuses the same handoff
 checker and retains the integration owner's resolved-path alias rejection.

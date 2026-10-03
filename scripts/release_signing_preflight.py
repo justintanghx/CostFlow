@@ -854,6 +854,8 @@ def verify_assembled_release(handoff: Path, handoff_sha256: str, root: Path,
     _bound_public_file(build["previous_feed"])
     _json(gate_path, gate["sha256"])
     _require(_sha256(updater) == updater_sha256, "Updater changed during readback")
+    _require(_sha256(reconstructed) == reconstructed_sha,
+             "Reconstructed delta changed during readback")
     return {"schema": "costflow.prepared_assembly_readback.v1", "assembly_bindings_match": True,
             "source": policy["source"], "previous_version": previous, "asset_set_sha256": asset_set,
             "handoff_sha256": handoff_sha256, "signed_build_sha256": signed_build_sha256,

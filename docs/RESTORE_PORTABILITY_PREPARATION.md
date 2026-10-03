@@ -218,9 +218,10 @@ Use an already-controlled native X25519 age recipient and separately recoverable
 decryption identity. [age's recipient-file interface](https://github.com/FiloSottile/age/blob/main/doc/age.1)
 performs noninteractive public-key encryption; the wrapper rejects plugin
 recipients and inherited `RCLONE_*` routing overrides. Existing `age`, rclone
-and GNU timeout must be available. `age` is absent in this executor, so
-cryptographic execution itself remains unqualified; tests use a synthetic
-encryption command, with no usable key.
+and GNU timeout must be available. The initial preparation had no installed
+`age` and used a synthetic encryption command, with no usable key. The bounded
+native passphrase follow-up below subsequently qualified an isolated official
+binary; the production recipient/key-custody route remains unqualified.
 
 The bundle must be hash-bound, nonempty and at most1GiB. Existing output directory
 must have mode0700 and rclone config0400/0600. The output filesystem must have
@@ -328,3 +329,66 @@ uncertain rollback keeps ingress closed and retains both states for the owner.
    separately approve current deploy plus its maintenance-window rollback.
    No deployment, production mutation, CI activation, main merge or paid resource
    is authorized or claimed by this preparation.
+
+### Native synthetic encryption follow-up
+
+Starting from reviewed integration `1acafab6` (including skipped-transfer rejection
+and signed-input parent-alias protection), an owner-authorized local follow-up
+ran official age v1.3.2 against a 240,000-byte nonbusiness fixture. The official
+[Linux/amd64 release](https://github.com/FiloSottile/age/releases/tag/v1.3.2)
+archive SHA256 is `cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10`;
+the independently hashed extracted binary is
+`eb7dd1b518f0a307c99cd97782623c5321da049154b04acd2d98d21aa7bc9b2c`.
+Only `age/age` was extracted into a private task workspace; no system install,
+keygen, plugin, provider credential or persistent-access creation occurred.
+Checksum verification against the official HTTPS release is recorded; a
+maintainer-signature verification is not claimed.
+
+The test-only passphrase was generated in memory and supplied through a private
+controlling PTY with echo disabled before input. It never entered argv, env,
+files or logs. Native encryption/decryption and transferred-ciphertext recovery
+matched the source SHA256. Corrupted ciphertext, wrong/missing passphrase and
+missing identity-file paths returned failure. Last-chunk corruption left
+196,608 bytes of partial plaintext: decrypt into a private new partial path and
+require **exit 0 plus complete expected plaintext SHA256** before any restore or
+publication. File existence or an initial readable chunk cannot attest success.
+Preserve failed partials for literal reviewed cleanup; do not accept them.
+
+The already-operated local rclone 1.60.1-DEV backend copied/read back the native
+ciphertext, rejected an existing destination and a real permission-denied copy,
+and detected tampered readback. Matching/different destinations appearing after
+the simulated missing-path stat both produced actual local rclone exit 9, preserved
+their bytes and emitted no success receipt. Only that stat/write interleaving
+was simulated; the local copy/skip operation itself was native. These tests
+preserve `--error-on-no-transfer` and do not prove a provider's atomic creation.
+
+The transfer test uses a clearly labelled adapter to supply the already native-
+encrypted ciphertext of the **same** source bytes to the retained wrapper. This
+qualifies passphrase crypto and local transfer as separate layers; it does not
+claim production X25519 recipient encryption/custody or remote end-to-end recovery.
+The [original sanitized receipts and hash index](rehearsal/native-age-synthetic-20261003/README.md)
+contain no passphrase, raw plaintext/ciphertext, binary or private configuration.
+
+Reproduce only in an authorized isolated Linux workspace with the verified
+binary, existing rclone and the unchanged locked Python 3.13.7 environment:
+
+```bash
+COSTFLOW_TEST_AGE_BINARY="$VERIFIED_PRIVATE_AGE_BINARY" python -m pytest -q \
+  tests/test_backup_native_encryption.py tests/test_backup_encrypted_transfer.py \
+  tests/test_prepared_signing.py::test_prepared_package_rejects_parent_alias_output_inside_signed_input \
+  -o junit_family=xunit1 --junitxml="$NEW_SYNTHETIC_JUNIT_PATH"
+```
+
+The native case is opt-in and reports an explicit skip when no verified binary
+is supplied; it cannot silently claim native encryption qualification. The
+executed selected set passed 22 tests with no skips. No full gate, CI or production
+command was run.
+
+The next owner decision is one concrete **existing private** destination/prefix,
+an exclusive writer across all clients, existing separately recoverable recipient/
+decryption custody, and measured available byte/traffic/retention quota. The
+OneDrive configuration, authentication route and provider behavior are still
+unverified. If exclusivity cannot be established, select an existing destination
+with independently proven conditional create; do not replace that proof with
+local tests. Provider atomic create, real recovery, production custody and full
+installer qualification remain open, with no new retention or deletion scope.

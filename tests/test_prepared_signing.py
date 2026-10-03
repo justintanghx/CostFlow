@@ -923,3 +923,21 @@ def test_shared_handoff_validates_policy_before_selecting_archive_members(packag
     monkeypatch.setattr(gate, "verify_source_archive", lambda *a: pytest.fail("unapproved source selection"))
     with pytest.raises(gate.PreparationError, match="recipe pins"):
         gate.verify_prepared_handoff(handoff, sha(handoff), payload)
+
+
+def test_assembly_rejects_reconstruction_mutation_during_final_readback(assembled_release, monkeypatch):
+    original = gate.verify_prepared_handoff
+    calls = 0
+
+    def mutate_after_content_check(*args, **kwargs):
+        nonlocal calls
+        result = original(*args, **kwargs)
+        calls += 1
+        if calls == 2:
+            with assembled_release["reconstructed"].open("ab") as stream:
+                stream.write(b"changed after reconstructed content verification")
+        return result
+
+    monkeypatch.setattr(gate, "verify_prepared_handoff", mutate_after_content_check)
+    with pytest.raises(gate.PreparationError, match="Reconstructed delta changed"):
+        assembly_call(assembled_release)
