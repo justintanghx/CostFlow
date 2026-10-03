@@ -1,7 +1,7 @@
-name: Disabled Windows preinstall snapshot diagnostic
+name: Disabled Windows diagnostic shape census
 on:
   push:
-    branches: [cloud/windows-snapshot-sentinel-activation-20261003]
+    branches: [cloud/windows-diagnostic-census-activation-20261003]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
-      github.ref == 'refs/heads/cloud/windows-snapshot-sentinel-activation-20261003' &&
+      github.ref == 'refs/heads/cloud/windows-diagnostic-census-activation-20261003' &&
       github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 5
@@ -65,16 +65,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/costflow-observer-venv/Scripts/python.exe" -m pip check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Exact preinstall snapshot before all product acquisition
-        timeout-minutes: 1
+      - name: Read-only process and input-Default window shape census
+        timeout-minutes: 2
         run: |
-          & "$env:RUNNER_TEMP/costflow-observer-venv/Scripts/python.exe" scripts/cloud_windows_historical_diagnostic.py --window-snapshot-diagnostic --source-commit "$env:FROZEN_SOURCE_SHA" --source-tree "$env:FROZEN_SOURCE_TREE" --output "$env:RUNNER_TEMP/costflow-window-snapshot"
+          & "$env:RUNNER_TEMP/costflow-observer-venv/Scripts/python.exe" scripts/cloud_windows_diagnostic_census.py --capture --source-commit "$env:FROZEN_SOURCE_SHA" --source-tree "$env:FROZEN_SOURCE_TREE" --output "$env:RUNNER_TEMP/costflow-diagnostic-census"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
-          name: windows-window-snapshot-${{ github.run_id }}-attempt1
+          name: windows-diagnostic-census-${{ github.run_id }}-attempt1
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-          path: ${{ runner.temp }}/costflow-window-snapshot/receipt.json
+          path: ${{ runner.temp }}/costflow-diagnostic-census/receipt.json

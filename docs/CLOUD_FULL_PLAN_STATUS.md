@@ -1175,6 +1175,39 @@ gates pending. Complete cloud-chain setup under **USD 0 incremental monetary
 spend** before any performance or broad A/B/C run; this compatibility work grants
 no execution, signing, trust-store, resource or publication authority.
 
+### Read-only Windows diagnostic census preparation (2026-10-03)
+
+The previous one-shot snapshot run `37102119525` failed at
+`snapshot-first / guard.scan / snapshot.names.type`; the returned name's
+actual type, length and contents were not measured. Do not classify this as
+an empty-name or benign-OS case, and do not repeat that snapshot run.
+
+A separate disabled census candidate now records bounded shape facts for every
+returned process and every returned top-level input-Default desktop window,
+within 1,024-process, 256-window, 1 MiB and 90-second controller bounds. Independent
+field anomalies continue; enumeration, rows attempted, fields measured, readback
+stability, caps and anomalies are separate facts. The collector is terminal and
+reaped before the controller owns sequential, identity-revalidated root-only UIA
+probes. Numeric target associations are temporary private files, removed before
+artifact upload. The sole private receipt expires after one day. No raw names,
+classes, paths, commandlines, PIDs, HWNDs or reversible text hashes are retained.
+
+The [pinned psutil Windows backend](https://github.com/giampaolo/psutil/blob/release-7.2.2/psutil/_pswindows.py) can return an empty process-name string when
+its native executable lookup returns empty. [GetClassNameW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclassnamew) returns Unicode text;
+its positive character count is the API success condition. Existing process-name
+length and class-count restrictions remain strict acceptance policies; asset
+filename ASCII grammar is not an OS process/class-name grammar. The census
+records those policy comparisons without changing or satisfying them. All
+acceptance/release flags are immutable false. It does not hash or qualify owner
+images, verify signers, access profiles, run the product, install anything,
+change trust, or use signing keys. Child/message-only/secure-desktop windows and
+transient objects between reads are outside the stated enumeration scope.
+
+Local synthetic tests and independent review precede freezing the candidate.
+This preparation grants no push or Actions activation: the parent must confirm
+one exact candidate and current included minute/storage headroom before a single
+bounded run. No qualified restore rehearsal or 086 run is repeated.
+
 ## Existing Shanghai Lighthouse and connection path
 
 The user's console screenshot shows Shanghai zone 2, instance ID displayed as
