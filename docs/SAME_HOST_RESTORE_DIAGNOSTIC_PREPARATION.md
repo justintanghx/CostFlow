@@ -87,13 +87,14 @@ that tmpfs and gives its private writable directory to the image's UID105/GID106
 No installed production config or key is copied. The
 [disabled standard-runner proposal](rehearsal/same-host-recovery-ci-proposal-20261003/README.md)
 is designed to qualify the actual image, bounded decode, restored source oracle
-and killed controller cleanup with synthetic data. The native attempts below
-qualify source startup only; target restore and the production archive remain open.
+and killed controller cleanup with synthetic data. The first two native attempts
+below qualify source startup only; the third qualifies the synthetic target
+restore and controller-loss path. The production archive remains open.
 
 The first [native attempt](rehearsal/same-host-native-attempt-20261003/README.md)
 subsequently qualified the actual pinned vendor source startup, 37 synthetic
-rows and isolation, then stopped before bounded decode confirmation. Target
-restore and controller-loss qualification remain open. The
+rows and isolation, then stopped before bounded decode confirmation. That attempt
+did not qualify target restore or controller loss. The
 [disabled diagnostic repair](rehearsal/same-host-native-diagnostics-repair-20261003/README.md)
 retains bounded synthetic stage/tool/exit/exception/errno and safe allowlisted
 stderr evidence, plus private precheck/helper summaries. Default production
@@ -105,15 +106,23 @@ The parent then approved one exact-source
 Its real pg_dump and zstd compression completed, but the retained daily parent
 walk rejected the runner's existing `/opt` mode0777 before source selection.
 This failure is precisely located; the full parent-chain guard remains intact.
-Owned container absence passed. Bounded decode, target restore and controller
-loss remain unqualified. No permission repair or automatic rerun followed.
+Owned container absence passed. That attempt did not qualify bounded decode,
+target restore or controller loss. No permission repair or automatic rerun followed.
 
 The [synthetic path repair](rehearsal/same-host-synthetic-path-repair-20261003/README.md)
 measures safe existing `/srv` or `/var/lib` ancestors and binds a new per-run0700
 fixture directory only within the test process and its real retained controller.
 Production fixed paths and guards remain unchanged. Root path/selection checks
-and local real zstd decoding pass separately; the next native workflow remains
-disabled, and vendor target restore/controller-loss qualification is still open.
+and local real zstd decoding passed separately in its frozen preparation.
+
+The parent-approved [native path attempt](rehearsal/same-host-native-path-attempt-20261003/README.md)
+then passed real bounded decode, target PostgreSQL150008 restore with37 rows,
+exact source/target content-owner-ACL-RLS-policy-sequence-extension oracle,
+controller SIGKILL/intrinsic non-OOM expiry, retained loss cleanup and final
+exact-owned absence. Its actual root-owned0755 `/srv` ancestor and new0700
+fixture directories were bound to the root filesystem. Production fixed paths,
+archive coverage, ten-container recovery and rollout remain unqualified.
+The one-attempt activation is consumed; preparation defaults remain disabled.
 
 The [decode budget](same_host_decode_budget.template.json) is independently
 admitted before decompression. It requires a fresh SHA-bound successful daily
@@ -148,5 +157,5 @@ map their synthetic UID namespace to root while preserving real file modes,
 links, inodes and timestamps; they do not qualify native root or PostgreSQL.
 The original restore, deployment gate and coverage tests also remain applicable.
 No production data, migration, deployment, rollback or transfer has taken place
-in this workstream. The two explicitly approved synthetic CI attempts are bound
+in this workstream. The three explicitly approved synthetic CI attempts are bound
 by the immutable evidence above.
