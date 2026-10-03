@@ -1,4 +1,4 @@
-name: Disabled operation-scoped guard and historical installation
+name: One operation-scoped historical Windows diagnostic
 on:
   push:
     branches: [cloud/windows-operation-guard-activation-20261003]
@@ -7,7 +7,7 @@ permissions:
 jobs:
   historical:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      true && github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -22,14 +22,14 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
-      FROZEN_SOURCE_SHA: ''
-      FROZEN_SOURCE_TREE: ''
-      FROZEN_MANIFEST_SHA256: ''
-      FROZEN_ACQUISITION_SHA256: ''
-      FROZEN_FIXTURE_SHA: ''
-      FROZEN_FIXTURE_TREE: ''
-      FROZEN_FIXTURE_BLOB: ''
-      FROZEN_FIXTURE_SHA256: ''
+      FROZEN_SOURCE_SHA: 'f7035dc252089147043128e0d79180226f5b1041'
+      FROZEN_SOURCE_TREE: 'f10697994b53a88804e60e9608cbe0be40e4c9de'
+      FROZEN_MANIFEST_SHA256: 'f408bf6623928597c50ac6dfed165f0710636631b3d609c9268ef446f8a9fe62'
+      FROZEN_ACQUISITION_SHA256: '628485c035ce91b8382bc3d2c64c6bf66216970938f7f3e6b05d9e7602d187f3'
+      FROZEN_FIXTURE_SHA: 'f6b7c5857ec89eb9e6ea40a366a75377fe1ce7e5'
+      FROZEN_FIXTURE_TREE: 'cfe7ee966acf536bdf1c9aca74d8bfb50bd2cc1d'
+      FROZEN_FIXTURE_BLOB: '15fc7594668d168a25ebb2560dc6c34176ce0621'
+      FROZEN_FIXTURE_SHA256: '3524d6c6f2348dc56e6d30250ee235bf23b552099ed7a91240a6a66648273ecb'
     steps:
       - name: Reject missing immutable inputs
         shell: pwsh
