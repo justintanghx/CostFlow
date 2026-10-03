@@ -7,7 +7,7 @@ permissions:
 jobs:
   historical:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -22,14 +22,14 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
-      FROZEN_SOURCE_SHA: ''
-      FROZEN_SOURCE_TREE: ''
-      FROZEN_MANIFEST_SHA256: ''
-      FROZEN_ACQUISITION_SHA256: ''
-      FROZEN_FIXTURE_SHA: ''
-      FROZEN_FIXTURE_TREE: ''
-      FROZEN_FIXTURE_BLOB: ''
-      FROZEN_FIXTURE_SHA256: ''
+      FROZEN_SOURCE_SHA: '00286a84507186fac24cb68d606169ac5c611334'
+      FROZEN_SOURCE_TREE: 'f769a8d2468508bd66526963e0fece1e512aba08'
+      FROZEN_MANIFEST_SHA256: 'd469c1f6c7f2553b640aba86d7b553d1a20d6769773bf4469e9bd218887a3278'
+      FROZEN_ACQUISITION_SHA256: '0edce3a8bc75ddb29d553c62b0dd46ff5860ac631bcae2c5b4332eb53b95d68c'
+      FROZEN_FIXTURE_SHA: '16c01e583db491a24c5b3b13fb59ed5997a9a245'
+      FROZEN_FIXTURE_TREE: '444e99fe9114f65608c8cc2ba0baebdc261cca1a'
+      FROZEN_FIXTURE_BLOB: '32d57669f51ce9ce1bd86a2162d263660782745d'
+      FROZEN_FIXTURE_SHA256: '97af03854419cb426a9ffc46695ed4286163e67c62b374be0f990ad51629a69d'
     steps:
       - name: Reject missing immutable inputs
         shell: pwsh
