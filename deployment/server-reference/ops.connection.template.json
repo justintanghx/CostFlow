@@ -1,0 +1,95 @@
+{
+  "schema": "costflow.ops_connection_preparation.v1",
+  "enabled": false,
+  "execution_supported": false,
+  "max_incremental_usd": 0,
+  "source": {
+    "commit": "d9098f39bfea8bb916124c33cff1c2b5cf06080a",
+    "tree": "6568c90afd373315abcfa48ede656534a3696234"
+  },
+  "target": {
+    "region": "ap-shanghai",
+    "instance_id": "lhins-aj1j9uqu",
+    "owner_uin": null,
+    "command_id": null,
+    "principal_id": null
+  },
+  "command_candidate": {
+    "CommandType": "SHELL",
+    "EnableParameter": false,
+    "Username": "root",
+    "WorkingDirectory": "/",
+    "Timeout": 50,
+    "OutputCOSBucketUrl": null,
+    "OutputCOSKeyPrefix": null,
+    "Content": "exec /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=2s 45s /usr/bin/python3.10 -I -S -B /usr/local/libexec/costflow/host-inventory.py",
+    "startup_boundary_verified": false,
+    "output_override_and_zero_spend_controls_verified": false
+  },
+  "disabled_policy": {
+    "version": "2.0",
+    "statement": [
+      {"effect": "deny", "action": ["tat:*"], "resource": ["*"]}
+    ]
+  },
+  "proposed_policy_for_owner_review_only": {
+    "version": "2.0",
+    "statement": [
+      {
+        "effect": "allow",
+        "action": ["tat:InvokeCommand", "tat:DescribeInvocationTasks"],
+        "resource": [
+          "qcs::tat:ap-shanghai:uin/<OWNER_UIN>:command/<OWNER_CREATED_COMMAND_ID>",
+          "qcs::lighthouse:ap-shanghai:uin/<OWNER_UIN>:instance/lhins-aj1j9uqu"
+        ]
+      },
+      {
+        "effect": "deny",
+        "action": [
+          "tat:CreateCommand", "tat:ModifyCommand", "tat:RunCommand",
+          "tat:DeleteCommand", "tat:DeleteCommands", "tat:CloneCommands",
+          "tat:CreateInvoker", "tat:ModifyInvoker", "tat:EnableInvoker",
+          "tat:StartSession", "tat:StartSessionWithMFA"
+        ],
+        "resource": ["*"]
+      }
+    ]
+  },
+  "host_approval_candidate": {
+    "schema": "costflow.host_inventory_owner_approval.v2",
+    "enabled": false,
+    "instance_id": "lhins-aj1j9uqu",
+    "script_sha256": null,
+    "python_sha256": null,
+    "docker_sha256": null,
+    "report_uid": null,
+    "report_gid": null,
+    "metadata_sha256": null
+  },
+  "recovery_metadata_shape_only": {
+    "schema": "costflow.recovery_metadata.v1",
+    "instance_id": "lhins-aj1j9uqu",
+    "captured_at": null,
+    "source_fingerprint_sha256": null,
+    "migration_ledger_sha256": null,
+    "coverage": {
+      "all_databases": "unknown",
+      "global_roles": "unknown",
+      "attachments": "unknown",
+      "configuration": "unknown",
+      "decryption_material": "unknown"
+    },
+    "backups": {"hourly": null, "daily_secondary": null}
+  },
+  "owner_decisions": {
+    "installation_approval_sha256": null,
+    "restricted_grant_approval_sha256": null,
+    "private_recovery_destination_reference": null,
+    "isolated_recovery_target_reference": null,
+    "capture_window_start_utc": null,
+    "capture_window_end_utc": null,
+    "transfer_byte_limit": null,
+    "retention_and_exact_cleanup_reference": null,
+    "credential_secure_handoff_reference": null
+  }
+}

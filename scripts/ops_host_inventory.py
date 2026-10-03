@@ -9,7 +9,8 @@ This repository copy deliberately cannot run as the installed privileged tool.
 import sys
 
 ENTRY = "/usr/local/libexec/costflow/host-inventory.py"
-SCHEMA = "costflow.read_only_host_inventory.v1"
+SCHEMA = "costflow.read_only_host_inventory.v2"
+INSTANCE = "lhins-aj1j9uqu"
 
 
 def _interpreter_error():
@@ -63,7 +64,6 @@ if __name__ == "__main__":
 
 # Deliberately import after the direct-execution bootstrap above.
 import hashlib  # noqa: E402
-import ipaddress  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
 import selectors  # noqa: E402
@@ -71,10 +71,12 @@ import signal  # noqa: E402
 import stat  # noqa: E402
 import subprocess  # noqa: E402
 import time  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 SCRIPT = Path(ENTRY)
 APPROVAL = Path("/etc/costflow-host-inventory/approval.json")
+METADATA = Path("/etc/costflow-host-inventory/recovery-metadata.json")
 CONFIG = Path("/etc/costflow-host-inventory/docker")
 PYTHON = Path("/usr/bin/python3.10")
 DOCKER = Path("/usr/bin/docker")
@@ -96,13 +98,11 @@ MAX_OUTPUT_BYTES = 65536
 COMMAND_TIMEOUT = 8.0
 TOTAL_TIMEOUT = 40.0
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
-IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,511}\Z")
+IMAGE = re.compile(r"sha256:[0-9a-f]{64}\Z")
 INSPECT = (
-    '{"name":{{json .Name}},"image":{{json .Config.Image}},'
-    '"status":{{json .State.Status}},"ports":{{json .NetworkSettings.Ports}},'
-    '"mounts":[{{range $i,$m := .Mounts}}{{if $i}},{{end}}'
-    '{"type":{{json $m.Type}},"source":{{json $m.Source}},'
-    '"target":{{json $m.Destination}},"rw":{{json $m.RW}}}{{end}}]}'
+    '{"name":{{json .Name}},"image_id":{{json .Image}},'
+    '"status":{{json .State.Status}},'
+    '"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}"none"{{end}}}'
 )
 BASE = (str(DOCKER), "--config", str(CONFIG), "--host", "unix:///run/docker.sock")
 COMMANDS = {
@@ -197,7 +197,7 @@ def _keys(value, expected: set[str]) -> dict:
     return value
 
 
-def preflight() -> str:
+def preflight() -> dict:
     """Validate fixed ownership/runtime/config requirements before any command."""
     error = _entry_error()
     if error:
@@ -239,11 +239,21 @@ def preflight() -> str:
         os.stat("/proc/self/ns/net").st_ino != os.stat("/proc/1/ns/net").st_ino
     ):
         _fail("host_namespace_required")
-    approval = _keys(
-        _json(_read(APPROVAL, 4096)), {"schema", "script_sha256", "python_sha256", "docker_sha256"}
-    )
-    if approval["schema"] != "costflow.host_inventory_owner_approval.v1":
+    approval = _keys(_json(_read(APPROVAL, 4096)), {
+        "schema", "enabled", "instance_id", "script_sha256", "python_sha256", "docker_sha256",
+        "report_uid", "report_gid", "metadata_sha256",
+    })
+    if (approval["schema"] != "costflow.host_inventory_owner_approval.v2"
+            or approval["enabled"] is not True or approval["instance_id"] != INSTANCE):
         _fail("owner_approval_required")
+    for field in ("report_uid", "report_gid"):
+        if type(approval[field]) is not int or not 0 < approval[field] < 65534:
+            _fail("unprivileged_identity_required")
+    if approval["metadata_sha256"] is not None and (
+        not isinstance(approval["metadata_sha256"], str)
+        or HEX64.fullmatch(approval["metadata_sha256"]) is None
+    ):
+        _fail("owner_hash_mismatch")
     for label, path in (("script", SCRIPT), ("python", PYTHON), ("docker", DOCKER)):
         expected = approval[label + "_sha256"]
         if (
@@ -252,12 +262,103 @@ def preflight() -> str:
             or _hash(path) != expected
         ):
             _fail("owner_hash_mismatch")
-    return approval["script_sha256"]
+    return approval
+
+
+def _metadata_bytes(approval: dict) -> str | None:
+    """Only an owner-published, hash-bound metadata file; never a DB or dump."""
+    if approval["metadata_sha256"] is None:
+        return None
+    _trusted(METADATA)
+    raw = _read(METADATA, 8192)
+    if hashlib.sha256(raw.encode("utf-8")).hexdigest() != approval["metadata_sha256"]:
+        _fail("owner_hash_mismatch")
+    return raw
+
+
+def _drop_privileges(approval: dict) -> None:
+    """End the privileged portion before host reads, parsing and serialization."""
+    uid, gid = approval["report_uid"], approval["report_gid"]
+    os.setgroups([])
+    os.setresgid(gid, gid, gid)
+    os.setresuid(uid, uid, uid)
+    if os.getresuid() != (uid, uid, uid) or os.getresgid() != (gid, gid, gid) or os.getgroups():
+        _fail("privilege_drop_failed")
+    capabilities = {}
+    for line in _read(Path("/proc/self/status"), 8192).splitlines():
+        key, _, value = line.partition(":")
+        if key in {"CapInh", "CapPrm", "CapEff", "CapAmb"}:
+            if key in capabilities or re.fullmatch(r"\s*[0-9a-fA-F]{16}", value) is None:
+                _fail("privilege_drop_failed")
+            capabilities[key] = int(value, 16)
+    if set(capabilities) != {"CapInh", "CapPrm", "CapEff", "CapAmb"} or any(capabilities.values()):
+        _fail("privilege_drop_failed")
+
+
+def _timestamp(value) -> datetime:
+    if not isinstance(value, str) or re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value) is None:
+        _fail("invalid_metadata")
+    try:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)  # noqa: UP017 -- host Python 3.10
+    except ValueError:
+        _fail("invalid_metadata")
+
+
+def _metadata(raw: str | None) -> dict:
+    """Closed types/enums/hashes only. Assertions never become observed coverage."""
+    if raw is None:
+        return {"status": "not_supplied", "coverage_verified": False}
+    record = _keys(_json(raw), {
+        "schema", "instance_id", "captured_at", "source_fingerprint_sha256",
+        "migration_ledger_sha256", "coverage", "backups",
+    })
+    if record["schema"] != "costflow.recovery_metadata.v1" or record["instance_id"] != INSTANCE:
+        _fail("invalid_metadata")
+    now = datetime.now(timezone.utc)  # noqa: UP017 -- host Python 3.10
+    captured = _timestamp(record["captured_at"])
+    age = int((now - captured).total_seconds())
+    if age < -60:
+        _fail("invalid_metadata")
+    for field in ("source_fingerprint_sha256", "migration_ledger_sha256"):
+        if not isinstance(record[field], str) or HEX64.fullmatch(record[field]) is None:
+            _fail("invalid_metadata")
+    coverage = _keys(record["coverage"], {
+        "all_databases", "global_roles", "attachments", "configuration", "decryption_material",
+    })
+    if any(not isinstance(value, str) or value not in {"owner_asserted_covered", "excluded", "unknown"}
+           for value in coverage.values()):
+        _fail("invalid_metadata")
+    backups = _keys(record["backups"], {"hourly", "daily_secondary"})
+    for kind, value in backups.items():
+        if value is None:
+            continue
+        item = _keys(value, {
+            "completed_at", "artifact_sha256", "bytes", "complete", "readback_verified",
+            "source_fingerprint_sha256",
+        })
+        completed = _timestamp(item["completed_at"])
+        if completed > captured or type(item["bytes"]) is not int or not 0 < item["bytes"] <= 2**50:
+            _fail("invalid_metadata")
+        if any(type(item[field]) is not bool for field in ("complete", "readback_verified")):
+            _fail("invalid_metadata")
+        if (not isinstance(item["artifact_sha256"], str)
+                or HEX64.fullmatch(item["artifact_sha256"]) is None
+                or item["source_fingerprint_sha256"] != record["source_fingerprint_sha256"]):
+            _fail("invalid_metadata")
+        backup_age = max(0, int((now - completed).total_seconds()))
+        item["age_seconds"] = backup_age
+        item["within_recommended_age"] = backup_age <= (7200 if kind == "hourly" else 93600)
+    return {
+        "status": "owner_asserted_unverified", "coverage_verified": False,
+        "capture_age_seconds": max(0, age), "capture_stale": age > 600, **record,
+    }
 
 
 def _run_fixed(key: str, deadline: float) -> str:
     if key not in COMMANDS:
         _fail("command_not_allowed")
+    if os.geteuid() != 0:
+        _fail("privileged_read_required")
     expires = min(deadline, time.monotonic() + COMMAND_TIMEOUT)
     if expires <= time.monotonic():
         _fail("time_limit")
@@ -357,69 +458,6 @@ def _memory_bytes(text: str) -> int:
     return int(_number(match[1]) * units[match[2]])
 
 
-def _mounts(values) -> list:
-    if not isinstance(values, list) or len(values) > 32:
-        _fail("invalid_mounts")
-    result = []
-    for value in values:
-        row = _keys(value, {"type", "source", "target", "rw"})
-        if row["type"] not in {"bind", "volume", "tmpfs"} or type(row["rw"]) is not bool:
-            _fail("invalid_mounts")
-        for key in ("source", "target"):
-            path = row[key]
-            if (
-                not isinstance(path, str)
-                or len(path) > 2048
-                or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in path)
-            ):
-                _fail("invalid_mounts")
-            if not path.startswith("/") and not (
-                key == "source" and row["type"] == "tmpfs" and path == ""
-            ):
-                _fail("invalid_mounts")
-        result.append(row)
-    return result
-
-
-def _ports(values) -> list:
-    if values is None:
-        return []
-    if not isinstance(values, dict) or len(values) > 128:
-        _fail("invalid_ports")
-    result = []
-    for port, bindings in values.items():
-        if not isinstance(port, str):
-            _fail("invalid_ports")
-        match = re.fullmatch(r"(\d{1,5})/(tcp|udp|sctp)", port)
-        if match is None or not 0 < int(match[1]) <= 65535:
-            _fail("invalid_ports")
-        if bindings is None:
-            continue
-        if not isinstance(bindings, list) or len(bindings) > 8:
-            _fail("invalid_ports")
-        for item in bindings:
-            row = _keys(item, {"HostIp", "HostPort"})
-            if (
-                not isinstance(row["HostIp"], str)
-                or not isinstance(row["HostPort"], str)
-                or re.fullmatch(r"\d{1,5}", row["HostPort"]) is None
-            ):
-                _fail("invalid_ports")
-            address = str(ipaddress.ip_address(row["HostIp"]))
-            host_port = int(row["HostPort"])
-            if not 0 < host_port <= 65535:
-                _fail("invalid_ports")
-            result.append(
-                {
-                    "protocol": match[2],
-                    "container_port": int(match[1]),
-                    "host_address": address,
-                    "host_port": host_port,
-                }
-            )
-    return result
-
-
 def _cpu() -> tuple[list[int], int]:
     lines = _read(Path("/proc/stat")).splitlines()
     counters = [int(item) for item in lines[0].split()[1:9]]
@@ -446,21 +484,6 @@ def _host() -> dict:
     if set(memory) != wanted:
         _fail("invalid_host_memory")
     disk = os.statvfs("/")
-    listening = set()
-    for protocol in ("tcp", "tcp6", "udp", "udp6"):
-        for line in _read(Path("/proc/net") / protocol).splitlines()[1:]:
-            columns = line.split()
-            if len(columns) < 4:
-                _fail("invalid_listening_ports")
-            if columns[3] != ("0A" if protocol.startswith("tcp") else "07"):
-                continue
-            raw, port = columns[1].split(":")
-            encoded = bytes.fromhex(raw)
-            encoded = b"".join(encoded[i : i + 4][::-1] for i in range(0, len(encoded), 4))
-            address = str(ipaddress.ip_address(encoded))
-            listening.add((protocol, address, int(port, 16)))
-            if len(listening) > 128:
-                _fail("listening_port_limit")
     return {
         "uptime_seconds": _number(_read(Path("/proc/uptime"), 256).split()[0]),
         "memory_bytes": memory,
@@ -471,22 +494,23 @@ def _host() -> dict:
         "cpu_count": cpu_count,
         "cpu_sample_seconds": 1,
         "cpu_percent": round(100 * (sum(delta) - delta[3] - delta[4]) / sum(delta), 3),
-        "listening_ports": [
-            {"protocol": p, "address": a, "port": n} for p, a, n in sorted(listening)
-        ],
     }
 
 
 def collect() -> dict:
     deadline = time.monotonic() + TOTAL_TIMEOUT
-    script_sha256 = preflight()
-    version = _keys(_json(_run_fixed("version", deadline)), {"client", "server"})
+    approval = preflight()
+    metadata_raw = _metadata_bytes(approval)
+    # This is the entire privileged metadata portion. No children after drop.
+    raw = {key: _run_fixed(key, deadline) for key in ("version", "names", "inspect", "stats")}
+    _drop_privileges(approval)
+    version = _keys(_json(raw["version"]), {"client", "server"})
     if any(
         not isinstance(v, str) or re.fullmatch(r"26\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?", v) is None
         for v in version.values()
     ):
         _fail("docker_26_required")
-    names = _rows(_run_fixed("names", deadline))
+    names = _rows(raw["names"])
     if (
         len(names) != 10
         or any(not isinstance(n, str) for n in names)
@@ -494,13 +518,13 @@ def collect() -> dict:
     ):
         _fail("unexpected_container")
     inspect = _container_rows(
-        _run_fixed("inspect", deadline), {"name", "image", "status", "ports", "mounts"}
+        raw["inspect"], {"name", "image_id", "status", "health"}
     )
-    stats = _container_rows(_run_fixed("stats", deadline), {"name", "cpu", "memory"})
+    stats = _container_rows(raw["stats"], {"name", "cpu", "memory"})
     containers = []
     for name in CONTAINERS:
         row, sample = inspect[name], stats[name]
-        if not isinstance(row["image"], str) or IMAGE.fullmatch(row["image"]) is None:
+        if not isinstance(row["image_id"], str) or IMAGE.fullmatch(row["image_id"]) is None:
             _fail("invalid_image")
         if row["status"] not in {
             "created",
@@ -512,6 +536,8 @@ def collect() -> dict:
             "dead",
         }:
             _fail("invalid_status")
+        if row["health"] not in {"none", "starting", "healthy", "unhealthy"}:
+            _fail("invalid_health")
         if (
             not isinstance(sample["cpu"], str)
             or not sample["cpu"].endswith("%")
@@ -524,23 +550,26 @@ def collect() -> dict:
         containers.append(
             {
                 "name": name,
-                "image": row["image"],
+                "image_id": row["image_id"],
                 "status": row["status"],
-                "ports": _ports(row["ports"]),
-                "mounts": _mounts(row["mounts"]),
+                "health": row["health"],
                 "cpu_percent": _number(sample["cpu"][:-1], 10000),
                 "memory_bytes": {"used": _memory_bytes(parts[0]), "limit": _memory_bytes(parts[1])},
             }
         )
     host = _host()
+    metadata = _metadata(metadata_raw)
     if time.monotonic() > deadline:
         _fail("time_limit")
     return {
         "schema": SCHEMA,
         "status": "observed",
-        "routine_sha256": script_sha256,
+        "routine_sha256": approval["script_sha256"],
+        "instance_id": INSTANCE,
+        "observed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),  # noqa: UP017 -- host Python 3.10
         "host": host,
         "containers": containers,
+        "recovery_metadata": metadata,
     }
 
 
