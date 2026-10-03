@@ -2,7 +2,9 @@
 
 Two separately approved first-ref attempts are archived below. The second reached
 one successful native pack, then failed payload readback. This checked-in
-preparation workflow remains disabled; no additional run or retry is authorized.
+preparation workflow remains disabled. The parent separately approved one v3
+first-ref run after the comprehensive diagnostics audit below; no automatic retry
+or other activation is authorized.
 This is synthetic packaging-mechanics preparation, with no CostFlow product build, signing key,
 certificate generation/import, trust change, installer execution, users or data.
 
@@ -103,13 +105,51 @@ same-length dependency tampering and fixed package/Setup failure codes. Ruff,
 compile, generated-document consistency and whitespace checks passed. Native
 command control flow remains mocked; this does not qualify Windows mechanics.
 
+### Comprehensive diagnostics review before v3
+
+The parent authenticated fresh billing at **13:38 UTC**: **339/2000** included
+minutes used, **1661 minutes** headroom, **0/0.5 GB** storage, **$0 billable** and
+**$0 Actions budget with Stop enabled**. One separately reviewed unsigned v3
+first-ref run is approved after freezing source and verifying ref absence, with
+the same 10-minute Windows job, two packs, one patch and byte/artifact caps.
+This preparation branch remains disabled; only the reviewed activation candidate
+may consume that allocation. No real signing/key/trust/product authority is added.
+
+Every reachable fixture, inventory, packaged-tree, Setup and feed predicate now
+has an explicit fixed code accepted by the receipt's closed whitelist. Shared ZIP
+safety errors preserve their own path/link/collision/encryption/count/size codes.
+NuSpec identity fields, content-type XML/root/descriptors/extensions/values,
+manifest relationship XML/root/target, inventory sizes/hashes, packaged member
+sizes/hashes, every Setup offset/length/bounds/hash branch, feed size/SHA-1/SHA-256,
+source binding and final reconstructed/delta/feed/tool hashes are distinguished.
+The receipt retains a fixed readback checkpoint/version, numeric member index,
+lengths and hashes; it never emits arbitrary member names, XML values, exception
+text, URLs, tool output or environment values. Unexpected exception categories
+remain fixed and separate from known predicate codes. An AST audit fails if a
+reachable retained assertion loses its explicit code or whitelist binding.
+
+The reviewed final offline gate passed **1065 tests**, with **32 native skips**,
+including **83 fixture cases** and **43 diagnostics cases**. Ruff, compile,
+generated-document and whitespace checks passed. Seven exact public source files
+from locked Velopack commit `f2edcbcafb81da5b3c884aaea330e225ad91d8b6`
+were freshly acquired read-only; their manifest SHA-256 is
+`870e0debe9fbf07195522564ef86bc899d7109ef728946cf4296ee34253b15f3`.
+Review confirms explicit RID before inner metadata, full/portable mappings,
+content types/relationship generation, Setup offset/length/header layout, feed
+enumeration of only nupkgs and `Update.exe patch --old --delta --output` dispatch.
+Native patch uses disposable temporary files, independent of installation/apply.
+No executable was launched locally. This source review and mocked gate do not
+qualify actual native mechanics; inspect the new terminal receipt first.
+[Locked feed generation](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/vpk/Velopack.Packaging/ReleaseEntryHelper.cs),
+[locked patch command](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/bins/src/update.rs).
+
 ## Exact proposed run
 
 | Boundary | Fixed scope |
 |---|---|
-| Activation | Pending a new parent review: first non-force creation push to `cloud/velopack-fixture-activation-v3`; owner `justintanghx`; one run, attempt 1; no ref recreation/default-branch change |
+| Activation | One parent-approved allocation after final diagnostics review/freeze: first non-force creation push to `cloud/velopack-fixture-activation-v3`; owner `justintanghx`; one run, attempt 1; no ref recreation/default-branch change |
 | Job | One standard `windows-2025`, **10-minute** timeout; workflow job remains literal `false` |
-| Spend | **$0 added**; parent must confirm current included quota/storage and freeze public cost evidence before activation; a JSON attestation alone cannot authenticate billing |
+| Spend | **$0 added**; parent authenticated current included quota/storage at 13:38 UTC; freeze that public cost evidence before activation; a JSON attestation alone cannot authenticate billing |
 | Native actions | Two unsigned `vpk pack` calls, two tiny fixture compilations, one official `Update.exe patch`; no install/apply/uninstall or fixture launch |
 | Fixture | `CostFlowPackagingFixture`, `Fixture.exe`, **win-x64**, **0.0.1 → 0.0.2**, 2 MiB synthetic blob plus changed/added/removed files; app check explicitly skipped |
 | Tool acquisition | One anonymous HTTPS download from exact NuGet URL; no redirects; ≤128 MiB download, ≤64 MiB Windows/.NET 8 extraction; no global tool installation/cache/signing vendor extraction |

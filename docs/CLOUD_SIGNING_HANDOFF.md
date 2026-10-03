@@ -48,8 +48,17 @@ packets in this signing workstream; promotion remains a later release decision.
    `6896550fc696b6c18fe79f9dafa8c51c4a973396`: private, owner-only, five exact
    disabled bootstrap files, zero Actions runs, no secrets/tokens/collaborators.
    Codex App was rechecked as selected-repositories **CostFlow only**, excluding
-   Signing; the earlier All-repositories report is superseded. Other writer-app/
-   token access remains unverified. The derived local tree is not authoritative.
+   Signing; the earlier Codex All-repositories report is superseded. The parent's
+   13:38 UTC owner-browser audit found Supabase installation **135227551** with
+   **All repositories**, read code/metadata and read/write Actions/checks/PRs/
+   workflows. Signing therefore remains reachable by another workflow writer.
+   Explicit owner approval at 13:54:15 UTC was followed by parent owner-browser
+   verification at **13:56 UTC**: Supabase now persists **Only select repositories**,
+   exactly **CostFlow**, excluding Signing. Both visible installed apps therefore
+   exclude Signing. This workstream made no app-setting change or destination
+   access. PAT/OAuth/token grants, deploy keys and collaborator access remain
+   unverified; `other_writer_app_token_access_reviewed` stays **false** until the
+   minimum review is complete. The derived local tree is not authoritative.
    The team did not access the excluded destination through Codex or its App.
    Account owners, GitHub and trusted workflow code retain access; this is not
    an HSM or proof of private-key non-exportability.

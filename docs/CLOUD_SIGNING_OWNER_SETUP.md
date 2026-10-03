@@ -5,8 +5,19 @@ the parent: private owner-only `justintanghx/CostFlow-Signing`, commit
 `6896550fc696b6c18fe79f9dafa8c51c4a973396`. All five public bootstrap files were
 downloaded through the owner's session and matched the approved byte/SHA-256
 manifest. Codex App was rechecked with only CostFlow selected; Signing is excluded.
-Actions had zero runs; no secrets, tokens or collaborators were added. Other
-writer-app/token access remains **unverified**. The locally derived tree
+Actions had zero runs; no secrets, tokens or collaborators were added. The parent
+owner-browser audit at **13:38 UTC** found **Supabase installation 135227551**
+with **All repositories**, read code/metadata and read/write Actions/checks/PRs/
+workflows. Signing therefore remains reachable by another workflow writer despite
+Codex exclusion. `other_writer_app_token_access_reviewed` remains **false**.
+After explicit owner approval at **13:54:15 UTC**, the parent verified the
+persisted Supabase setting at **13:56 UTC**: **Only select repositories**, exactly
+**CostFlow**, excluding Signing. Both visible installed apps, Codex and Supabase,
+now exclude Signing. The parent performed that setting change through the owner
+browser; this workstream did not access Signing or change app settings. PATs,
+OAuth grants, deploy keys, collaborator access and other token access are not
+thereby verified; the broad custody attestation remains **false** until that
+minimum access review is complete. The locally derived tree
 `a5aa14fac6c33df49e72800cef618ad8a3eddd7b` is not an authoritative GitHub tree.
 The team has not accessed the excluded destination through Codex or its App.
 
@@ -18,7 +29,7 @@ Its manual workflow is literal-disabled, has empty permissions and no signing
 commands or secret references; its only step refuses execution. Both JSON
 authority flags remain false. Bootstrap registration does not approve signing.
 
-No credential, key or trust change has been made. The team handles code, source
+No credential, key or trust change has been made by this workstream. The team handles code, source
 hashes, public manifests and commands. The owner handles account settings and
 private values outside chat. Existing synthetic ownership qualification does not
 qualify the real key. The remaining steps below are proposals, not current authority.
@@ -27,7 +38,9 @@ qualify the real key. The remaining steps below are proposals, not current autho
 
 Repository creation, Codex selection and disabled-file upload are complete.
 Preserve those facts without repeating setup. Before any future custody approval,
-the owner still needs to review other writer apps and existing token access.
+the known visible Supabase writer-access gap is closed. Before private custody,
+the owner still needs to verify PAT/OAuth/token grants, deploy keys and collaborator
+access. Do not infer that those are reviewed from the two visible app exclusions.
 The minimum proposed next credential is:
 
 - One **expiring fine-grained token**, restricted to **justintanghx/CostFlow only**,

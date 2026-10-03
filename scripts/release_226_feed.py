@@ -22,6 +22,14 @@ _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _SEMVER = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)\Z")
 
 
+class FeedReadbackError(ValueError):
+    """Preserve a fixed readback predicate code for sanitized callers."""
+
+    def __init__(self, message: str, code: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 def _digest(path: Path, algorithm: str) -> str:
     hasher = hashlib.new(algorithm)
     with path.open("rb") as handle:
@@ -34,26 +42,28 @@ def _load_feed(path: Path, *, label: str, preserve_rows: bool = False,
                package_id: str = "CostFlow") -> list[dict[str, Any]]:
     resolved = Path(path).resolve()
     if not resolved.is_file():
-        raise ValueError(f"{label} is missing")
+        raise FeedReadbackError(f"{label} is missing", "FEED_FILE_MISSING")
     try:
         payload = json.loads(resolved.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise ValueError(f"{label} is unreadable") from exc
+        raise FeedReadbackError(f"{label} is unreadable", "FEED_FILE_UNREADABLE") from exc
     rows = payload.get("Assets") if isinstance(payload, Mapping) else None
     if not isinstance(rows, list) or not rows:
-        raise ValueError(f"{label} has no assets")
+        raise FeedReadbackError(f"{label} has no assets", "FEED_ASSETS_REQUIRED")
     normalized = [_validate_asset(row, label=f"{label} Assets[{index}]", package_id=package_id)
                   for index, row in enumerate(rows)]
     names = [row["FileName"] for row in normalized]
     identities = [(row["Version"], row["Type"]) for row in normalized]
-    if len(names) != len(set(names)) or len(identities) != len(set(identities)):
-        raise ValueError(f"{label} contains duplicate assets")
+    if len(names) != len(set(names)):
+        raise FeedReadbackError(f"{label} contains duplicate assets", "FEED_DUPLICATE_NAMES")
+    if len(identities) != len(set(identities)):
+        raise FeedReadbackError(f"{label} contains duplicate assets", "FEED_DUPLICATE_IDENTITIES")
     return [dict(row) for row in rows] if preserve_rows else normalized
 
 
 def _validate_asset(value: object, *, label: str, package_id: str = "CostFlow") -> dict[str, Any]:
     if not isinstance(value, Mapping):
-        raise ValueError(f"{label} must be an object")
+        raise FeedReadbackError(f"{label} must be an object", "FEED_ASSET_OBJECT_REQUIRED")
     row = dict(value)
     name = str(row.get("FileName") or "")
     version = str(row.get("Version") or "")
@@ -61,18 +71,17 @@ def _validate_asset(value: object, *, label: str, package_id: str = "CostFlow") 
     sha1 = str(row.get("SHA1") or "")
     sha256 = str(row.get("SHA256") or "")
     size = row.get("Size")
-    if (
-        row.get("PackageId") != package_id
-        or _SEMVER.fullmatch(version) is None
-        or package_type not in {"Full", "Delta"}
-        or _SAFE_NAME.fullmatch(name) is None
-        or Path(name).name != name
-        or _HEX40.fullmatch(sha1) is None
-        or _HEX64.fullmatch(sha256) is None
-        or type(size) is not int
-        or size <= 0
+    for condition, code in (
+        (row.get("PackageId") == package_id, "FEED_PACKAGE_ID_REJECTED"),
+        (_SEMVER.fullmatch(version) is not None, "FEED_VERSION_REJECTED"),
+        (package_type in {"Full", "Delta"}, "FEED_TYPE_REJECTED"),
+        (_SAFE_NAME.fullmatch(name) is not None and Path(name).name == name, "FEED_NAME_REJECTED"),
+        (_HEX40.fullmatch(sha1) is not None, "FEED_SHA1_FORMAT_REJECTED"),
+        (_HEX64.fullmatch(sha256) is not None, "FEED_SHA256_FORMAT_REJECTED"),
+        (type(size) is int and size > 0, "FEED_SIZE_REJECTED"),
     ):
-        raise ValueError(f"{label} is invalid")
+        if not condition:
+            raise FeedReadbackError(f"{label} is invalid", code)
     return {
         **row,
         "FileName": name,
@@ -104,7 +113,7 @@ def release_versions(release_version: str | None = None,
 def _local_identity(path: Path) -> dict[str, Any]:
     resolved = Path(path).resolve()
     if not resolved.is_file() or resolved.stat().st_size <= 0:
-        raise ValueError(f"release package is missing: {resolved}")
+        raise FeedReadbackError(f"release package is missing: {resolved}", "FEED_LOCAL_FILE_REJECTED")
     return {
         "path": resolved,
         "Size": resolved.stat().st_size,
@@ -123,12 +132,14 @@ def _require_matching_row(
 ) -> dict[str, Any]:
     matches = [row for row in rows if row["Version"] == version and row["Type"] == package_type]
     if len(matches) != 1:
-        raise ValueError(f"feed must contain one {version} {package_type} asset")
+        raise FeedReadbackError(f"feed must contain one {version} {package_type} asset", "FEED_MATCH_COUNT_REJECTED")
     row = matches[0]
     if expected_name is not None and row["FileName"] != expected_name:
-        raise ValueError(f"generated {package_type} package name mismatch")
-    if any(row[field] != local[field] for field in ("Size", "SHA1", "SHA256")):
-        raise ValueError(f"{version} {package_type} package bytes do not match the feed")
+        raise FeedReadbackError(f"generated {package_type} package name mismatch", "FEED_MATCH_NAME_REJECTED")
+    for field, code in (("Size", "FEED_MATCH_SIZE_REJECTED"), ("SHA1", "FEED_MATCH_SHA1_REJECTED"),
+                        ("SHA256", "FEED_MATCH_SHA256_REJECTED")):
+        if row[field] != local[field]:
+            raise FeedReadbackError(f"{version} {package_type} package bytes do not match the feed", code)
     return row
 
 

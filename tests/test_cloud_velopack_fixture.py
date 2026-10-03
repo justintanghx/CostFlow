@@ -18,6 +18,18 @@ def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+CONTENT_TYPES = (b'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    b'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    b'<Default Extension="nuspec" ContentType="application/octet"/>'
+    b'<Default Extension="exe" ContentType="application/octet"/>'
+    b'<Default Extension="txt" ContentType="application/octet"/>'
+    b'<Default Extension="bin" ContentType="application/octet"/>'
+    b'<Default Extension="version" ContentType="application/octet"/></Types>')
+RELATIONSHIPS = (b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    b'<Relationship Type="http://schemas.microsoft.com/packaging/2010/07/manifest" '
+    b'Target="/CostFlowPackagingFixture.nuspec" Id="R1"/></Relationships>')
+
+
 @pytest.fixture
 def authorization(tmp_path):
     approval = json.loads((ROOT / "scripts/cloud_velopack_fixture_approval.json").read_text())
@@ -100,7 +112,7 @@ def packaged_fixture(tmp_path):
     generated = {"Squirrel.exe": b"synthetic locked updater", "Fixture_ExecutionStub.exe": b"synthetic generated stub",
                  "sq.version": nuspec}
     full_files = {"lib/app/" + name: raw for name, raw in {**source_files, **generated}.items()}
-    full_files.update({"CostFlowPackagingFixture.nuspec": nuspec, "[Content_Types].xml": b"<Types/>", "_rels/.rels": b"<Relationships/>"})
+    full_files.update({"CostFlowPackagingFixture.nuspec": nuspec, "[Content_Types].xml": CONTENT_TYPES, "_rels/.rels": RELATIONSHIPS})
     full, portable, setup = tmp_path / "full.nupkg", tmp_path / "portable.zip", tmp_path / "setup.exe"
     with zipfile.ZipFile(full, "w") as archive:
         for name, raw in full_files.items():
@@ -128,10 +140,10 @@ def test_actual_vpk_portable_map_binds_all_generated_and_input_members(packaged_
 
 @pytest.mark.parametrize("change,code", [
     ("pre_inference_sq_version", "FIXTURE_PACKAGE_NUSPEC_BYTES_DIFFER"),
-    ("rid", "FIXTURE_PACKAGE_NUSPEC_IDENTITY_REJECTED"),
-    ("arch", "FIXTURE_PACKAGE_NUSPEC_IDENTITY_REJECTED"),
-    ("os", "FIXTURE_PACKAGE_NUSPEC_IDENTITY_REJECTED"),
-    ("main", "FIXTURE_PACKAGE_NUSPEC_IDENTITY_REJECTED"),
+    ("rid", "FIXTURE_PACKAGE_RID_REJECTED"),
+    ("arch", "FIXTURE_PACKAGE_ARCH_REJECTED"),
+    ("os", "FIXTURE_PACKAGE_OS_REJECTED"),
+    ("main", "FIXTURE_PACKAGE_MAIN_REJECTED"),
     ("xml", "FIXTURE_PACKAGE_NUSPEC_XML_REJECTED"),
     ("extra", "FIXTURE_FULL_COVERAGE_REJECTED"),
     ("updater", "FIXTURE_UPDATER_BYTES_DIFFER"),
@@ -196,8 +208,8 @@ def test_setup_embedded_byte_proof_rejects_wrong_or_ambiguous_bundle(packaged_fi
     with pytest.raises(signing.PreparationError) as error:
         signing.verify_velopack_setup_bound(setup, full)
     assert fixture.failure_code(error.value) == {"package": "VELOPACK_SETUP_BYTES_DIFFER",
-        "negative": "VELOPACK_SETUP_RANGE_REJECTED", "length": "VELOPACK_SETUP_RANGE_REJECTED",
-        "outside": "VELOPACK_SETUP_RANGE_REJECTED", "duplicate": "VELOPACK_SETUP_HEADER_REJECTED",
+        "negative": "VELOPACK_SETUP_OFFSET_REJECTED", "length": "VELOPACK_SETUP_LENGTH_REJECTED",
+        "outside": "VELOPACK_SETUP_BOUNDS_REJECTED", "duplicate": "VELOPACK_SETUP_HEADER_REJECTED",
         "missing": "VELOPACK_SETUP_HEADER_REJECTED"}[change]
 
 
@@ -375,7 +387,7 @@ def test_host_observation_refuses_links_directories_and_private_file_suffixes(tm
 
 @pytest.mark.parametrize("kind,code", [("dns", "FIXTURE_DNS_FAILED"),
     ("tls", "FIXTURE_TLS_CERTIFICATE_REJECTED"), ("timeout", "FIXTURE_TIMEOUT"),
-    ("unknown_code", "FIXTURE_PREDICATE_REJECTED")])
+    ("unknown_code", "FIXTURE_UNCLASSIFIED_CODE")])
 def test_failure_categories_never_include_exception_values(kind, code):
     private = "PRIVATE_URL_TOKEN_PATH_SENTINEL"
     error = {"dns": fixture.urllib.error.URLError(fixture.socket.gaierror(private)),
@@ -481,7 +493,7 @@ def test_fixture_control_flow_fakes_bind_outputs_and_reject_stale_success(tmp_pa
         nonlocal source_checks
         source_checks += 1
         if late_mutation == "source" and source_checks == 2:
-            raise RuntimeError("Synthetic late source drift")
+            raise fixture.cloud_dev.SourceBindingError("Synthetic late source drift", "SOURCE_COMMIT_TREE_DIFFER")
         return {**approval["implementation"], "run_attempt": 1, "clean": True, "release_qualified": False}
     monkeypatch.setattr(fixture.cloud_dev, "check_source", check_source)
     def download(p, lock, diagnostics):
@@ -536,7 +548,7 @@ def test_fixture_control_flow_fakes_bind_outputs_and_reject_stale_success(tmp_pa
             with zipfile.ZipFile(full, "w") as archive:
                 for name, raw in {**source, **generated}.items():
                     archive.writestr("lib/app/" + name, raw)
-                for name, raw in {fixture.PACKAGE_ID + ".nuspec": nuspec, "[Content_Types].xml": b"<Types/>", "_rels/.rels": b"<Relationships/>"}.items():
+                for name, raw in {fixture.PACKAGE_ID + ".nuspec": nuspec, "[Content_Types].xml": CONTENT_TYPES, "_rels/.rels": RELATIONSHIPS}.items():
                     archive.writestr(name, raw)
             portable = release / f"{fixture.PACKAGE_ID}-win-Portable.zip"
             with zipfile.ZipFile(portable, "w") as archive:
@@ -591,6 +603,11 @@ def test_fixture_control_flow_fakes_bind_outputs_and_reject_stale_success(tmp_pa
     if late_mutation in startup_codes:
         assert (result["stage"], result["failure_code"]) == startup_codes[late_mutation]
         assert result["completed_pack_calls"] == 0 and result["patch_invoked"] is False
+    late_codes = {"reconstruction": "FIXTURE_FINAL_RECONSTRUCTED_HASH_DIFFER",
+        "source": "SOURCE_COMMIT_TREE_DIFFER", "tool": "PUBLIC_FILE_LENGTH_DIFFER",
+        "archive": "FIXTURE_FINAL_TOOL_ARCHIVE_HASH_DIFFER"}
+    if late_mutation in late_codes:
+        assert result["failure_code"] == late_codes[late_mutation]
     assert "PRIVATE_" not in json.dumps(result)
     assert all(result[key] is False for key in fixture.PUBLIC_FLAGS)
     receipt = json.loads((runner_temp / "costflow-velopack-fixture/public/result.json").read_text())

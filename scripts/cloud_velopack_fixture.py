@@ -32,7 +32,10 @@ except ImportError:
     import cloud_release_assets
     import release_226_feed as feed
     import release_signing_preflight as signing
-from costflow.services.package_content import package_content_digest  # noqa: E402
+from costflow.services.package_content import (  # noqa: E402
+    PackageContentError,
+    package_content_digest,
+)
 
 LOCK_NAME = "scripts/cloud_velopack_tool_lock.json"
 FILES = {"scripts/cloud_velopack_fixture.py", LOCK_NAME, "scripts/cloud_dev.py",
@@ -57,36 +60,212 @@ PUBLIC_FLAGS = {**signing._disabled(), "signing_performed": False, "trust_store_
                 "product_release_qualified": False, "real_signing_qualified": False,
                 "inno_full_setup_qualified": False}
 FAILURE_CODES = {
-    "FILE_LINK_REFUSED", "FILE_HARDLINK_REFUSED", "FILE_NOT_REGULAR",
-    "JSON_HASH_FORMAT", "JSON_SIZE_LIMIT", "JSON_SHA256_MISMATCH", "JSON_OBJECT_REQUIRED",
-    "FIXTURE_LOCK_SCHEMA_REJECTED", "FIXTURE_LOCK_PACKAGE_REJECTED", "FIXTURE_LOCK_MEMBERS_REJECTED",
-    "FIXTURE_LOCK_MEMBER_PIN_REJECTED", "FIXTURE_LOCK_DRIFT", "FIXTURE_HOST_CONTEXT_REJECTED",
-    "FIXTURE_OUTPUT_PATH_REJECTED", "FIXTURE_HOST_PATH_REJECTED", "FIXTURE_HOST_FILE_REJECTED",
-    "FIXTURE_HOST_CHANGED", "FIXTURE_TOOL_LAYOUT_MISSING", "FIXTURE_NUSPEC_SIZE_REJECTED",
-    "FIXTURE_TOOL_VERSION_REJECTED", "FIXTURE_TOOL_SOURCE_REJECTED", "FIXTURE_TOOL_RUNTIME_REJECTED",
-    "FIXTURE_TOOL_DEPENDENCIES_REJECTED", "FIXTURE_EXTRACTION_MEMBER_CAP", "FIXTURE_EXTRACTION_TOTAL_CAP",
-    "FIXTURE_DEPENDENCIES_SIZE_REJECTED", "FIXTURE_DOWNLOAD_CONTENT_LENGTH_REJECTED",
-    "FIXTURE_NUSPEC_XML_REJECTED", "FIXTURE_RUNTIME_JSON_REJECTED", "FIXTURE_DEPENDENCIES_JSON_REJECTED",
-    "FIXTURE_ARCHIVE_LENGTH_REJECTED", "FIXTURE_ARCHIVE_HASH_REJECTED",
-    "FIXTURE_EXTRACTED_MEMBER_LENGTH_REJECTED", "FIXTURE_EXTRACTED_MEMBER_HASH_REJECTED",
-    "FIXTURE_DOWNLOAD_HTTP_STATUS", "FIXTURE_DOWNLOAD_URL_REJECTED", "FIXTURE_DOWNLOAD_DEADLINE",
-    "FIXTURE_DOWNLOAD_BYTE_CAP", "FIXTURE_DOWNLOAD_LENGTH_REJECTED", "FIXTURE_DOWNLOAD_HASH_REJECTED",
-    "FIXTURE_COMMAND_LOG_CAP", "FIXTURE_COMMAND_EXIT_REJECTED", "FIXTURE_DOTNET_NOT_FOUND",
-    "FIXTURE_NET8_RUNTIME_MISSING", "FIXTURE_VPK_COMMAND_CONTRACT_REJECTED",
-    "FIXTURE_INPUT_MUTATED", "FIXTURE_FULL_COVERAGE_REJECTED", "FIXTURE_PACKAGE_NUSPEC_SIZE_REJECTED",
-    "FIXTURE_PACKAGE_NUSPEC_XML_REJECTED", "FIXTURE_PACKAGE_NUSPEC_IDENTITY_REJECTED",
-    "FIXTURE_PACKAGE_NUSPEC_BYTES_DIFFER", "FIXTURE_UPDATER_BYTES_DIFFER",
-    "PACKAGED_TREE_PATH_COVERAGE", "PACKAGED_MEMBER_LENGTH", "PACKAGED_MEMBER_BYTES",
-    "PACKAGE_CHANGED_DURING_READBACK",
-    "VELOPACK_SETUP_INPUT_REJECTED", "VELOPACK_SETUP_HEADER_REJECTED", "VELOPACK_SETUP_RANGE_REJECTED",
-    "VELOPACK_SETUP_BYTES_DIFFER", "VELOPACK_SETUP_CHANGED_DURING_READBACK",
+    'FEED_ASSETS_REQUIRED',
+    'FEED_ASSET_OBJECT_REQUIRED',
+    'FEED_DUPLICATE_IDENTITIES',
+    'FEED_DUPLICATE_NAMES',
+    'FEED_FILE_MISSING',
+    'FEED_FILE_UNREADABLE',
+    'FEED_LOCAL_FILE_REJECTED',
+    'FEED_MATCH_COUNT_REJECTED',
+    'FEED_MATCH_NAME_REJECTED',
+    'FEED_MATCH_SHA1_REJECTED',
+    'FEED_MATCH_SHA256_REJECTED',
+    'FEED_MATCH_SIZE_REJECTED',
+    'FEED_NAME_REJECTED',
+    'FEED_PACKAGE_ID_REJECTED',
+    'FEED_SHA1_FORMAT_REJECTED',
+    'FEED_SHA256_FORMAT_REJECTED',
+    'FEED_SIZE_REJECTED',
+    'FEED_TYPE_REJECTED',
+    'FEED_VERSION_REJECTED',
+    'FILE_ACCESS_DENIED',
+    'FILE_HARDLINK_REFUSED',
+    'FILE_IO_ERROR',
+    'FILE_LINK_REFUSED',
+    'FILE_MISSING',
+    'FILE_NOT_REGULAR',
+    'FIXTURE_ACTIVATION_REJECTED',
+    'FIXTURE_APPROVAL_FIELDS_REJECTED',
+    'FIXTURE_APPROVAL_FILES_REJECTED',
+    'FIXTURE_APPROVAL_SOURCE_REJECTED',
+    'FIXTURE_APPROVAL_SPEND_REJECTED',
+    'FIXTURE_APPROVAL_VALUE_REJECTED',
+    'FIXTURE_ARCHIVE_HASH_REJECTED',
+    'FIXTURE_ARCHIVE_LENGTH_REJECTED',
+    'FIXTURE_COMMAND_EXIT_REJECTED',
+    'FIXTURE_COMMAND_LOG_CAP',
+    'FIXTURE_CONTENT_TYPES_COVERAGE_REJECTED',
+    'FIXTURE_CONTENT_TYPES_DESCRIPTOR_REJECTED',
+    'FIXTURE_CONTENT_TYPES_ROOT_REJECTED',
+    'FIXTURE_CONTENT_TYPES_VALUE_REJECTED',
+    'FIXTURE_CONTENT_TYPES_XML_REJECTED',
+    'FIXTURE_CONTEXT_FIELDS_REJECTED',
+    'FIXTURE_CONTEXT_VALUE_REJECTED',
+    'FIXTURE_DEPENDENCIES_JSON_REJECTED',
+    'FIXTURE_DEPENDENCIES_SIZE_REJECTED',
+    'FIXTURE_DNS_FAILED',
+    'FIXTURE_DOTNET_NOT_FOUND',
+    'FIXTURE_DOWNLOAD_BYTE_CAP',
+    'FIXTURE_DOWNLOAD_CONTENT_LENGTH_REJECTED',
+    'FIXTURE_DOWNLOAD_DEADLINE',
+    'FIXTURE_DOWNLOAD_HASH_REJECTED',
+    'FIXTURE_DOWNLOAD_HTTP_STATUS',
+    'FIXTURE_DOWNLOAD_LENGTH_REJECTED',
+    'FIXTURE_DOWNLOAD_URL_REJECTED',
+    'FIXTURE_ENCODING_INVALID',
+    'FIXTURE_EXTRACTED_MEMBER_HASH_REJECTED',
+    'FIXTURE_EXTRACTED_MEMBER_LENGTH_REJECTED',
+    'FIXTURE_EXTRACTION_MEMBER_CAP',
+    'FIXTURE_EXTRACTION_TOTAL_CAP',
+    'FIXTURE_FEED_BYTES_CAP',
+    'FIXTURE_FEED_COVERAGE_REJECTED',
+    'FIXTURE_FILE_ACCESS_DENIED',
+    'FIXTURE_FILE_MISSING',
+    'FIXTURE_FINAL_CASE_DIFFER',
+    'FIXTURE_FINAL_DELTA_HASH_DIFFER',
+    'FIXTURE_FINAL_FEED_HASH_DIFFER',
+    'FIXTURE_FINAL_RECONSTRUCTED_CONTENT_DIFFER',
+    'FIXTURE_FINAL_RECONSTRUCTED_HASH_DIFFER',
+    'FIXTURE_FINAL_TOOL_ARCHIVE_HASH_DIFFER',
+    'FIXTURE_FULL_COVERAGE_REJECTED',
+    'FIXTURE_GENERATED_BYTES_CAP',
+    'FIXTURE_HOST_CHANGED',
+    'FIXTURE_HOST_CONTEXT_REJECTED',
+    'FIXTURE_HOST_FILE_REJECTED',
+    'FIXTURE_HOST_PATH_REJECTED',
+    'FIXTURE_INPUT_MUTATED',
+    'FIXTURE_IO_FAILED',
+    'FIXTURE_JSON_INVALID',
+    'FIXTURE_LOCK_DRIFT',
+    'FIXTURE_LOCK_MEMBERS_REJECTED',
+    'FIXTURE_LOCK_MEMBER_PIN_REJECTED',
+    'FIXTURE_LOCK_PACKAGE_REJECTED',
+    'FIXTURE_LOCK_SCHEMA_REJECTED',
+    'FIXTURE_METADATA_BYTES_CAP',
+    'FIXTURE_NET8_RUNTIME_MISSING',
+    'FIXTURE_NETWORK_FAILED',
+    'FIXTURE_NUSPEC_SIZE_REJECTED',
+    'FIXTURE_NUSPEC_XML_REJECTED',
+    'FIXTURE_OUTPUT_EXISTS',
+    'FIXTURE_OUTPUT_PATH_REJECTED',
+    'FIXTURE_PACKAGE_ARCH_REJECTED',
+    'FIXTURE_PACKAGE_ID_REJECTED',
+    'FIXTURE_PACKAGE_MAIN_REJECTED',
+    'FIXTURE_PACKAGE_METADATA_MISSING',
+    'FIXTURE_PACKAGE_NUSPEC_BYTES_DIFFER',
+    'FIXTURE_PACKAGE_NUSPEC_IDENTITY_REJECTED',
+    'FIXTURE_PACKAGE_NUSPEC_SIZE_REJECTED',
+    'FIXTURE_PACKAGE_NUSPEC_XML_REJECTED',
+    'FIXTURE_PACKAGE_OS_REJECTED',
+    'FIXTURE_PACKAGE_RID_REJECTED',
+    'FIXTURE_PACKAGE_VERSION_REJECTED',
+    'FIXTURE_RECEIPT_BYTES_CAP',
+    'FIXTURE_RECONSTRUCTED_CONTENT_DIFFER',
+    'FIXTURE_RECONSTRUCTED_OUTPUT_EXISTS',
+    'FIXTURE_RELATIONSHIPS_MANIFEST_REJECTED',
+    'FIXTURE_RELATIONSHIPS_ROOT_REJECTED',
+    'FIXTURE_RELATIONSHIPS_XML_REJECTED',
+    'FIXTURE_RUNTIME_JSON_REJECTED',
+    'FIXTURE_RUN_ID_REJECTED',
+    'FIXTURE_SOURCE_HASH_REJECTED',
+    'FIXTURE_TIMEOUT',
+    'FIXTURE_TLS_CERTIFICATE_REJECTED',
+    'FIXTURE_TLS_FAILED',
+    'FIXTURE_TOOL_DEPENDENCIES_REJECTED',
+    'FIXTURE_TOOL_LAYOUT_MISSING',
+    'FIXTURE_TOOL_RUNTIME_REJECTED',
+    'FIXTURE_TOOL_SOURCE_REJECTED',
+    'FIXTURE_TOOL_VERSION_REJECTED',
+    'FIXTURE_UNCLASSIFIED_CODE',
+    'FIXTURE_UNEXPECTED_EXCEPTION',
+    'FIXTURE_UNEXPECTED_KEY',
+    'FIXTURE_UNEXPECTED_RUNTIME',
+    'FIXTURE_UNEXPECTED_TYPE',
+    'FIXTURE_UNEXPECTED_VALUE',
+    'FIXTURE_UPDATER_BYTES_DIFFER',
+    'FIXTURE_VPK_COMMAND_CONTRACT_REJECTED',
+    'FIXTURE_WRAPPER_COPY_HASH_DIFFER',
+    'FIXTURE_ZIP_INVALID',
+    'INVENTORY_BYTES_CAP',
+    'INVENTORY_COUNT_CAP',
+    'INVENTORY_COUNT_REJECTED',
+    'INVENTORY_DESCRIPTOR_REJECTED',
+    'INVENTORY_DEVICE_PATH_REJECTED',
+    'INVENTORY_FILE_HASH_DIFFER',
+    'INVENTORY_FILE_LENGTH_DIFFER',
+    'INVENTORY_FILE_MISSING',
+    'INVENTORY_FILE_UNAPPROVED',
+    'INVENTORY_HASH_REJECTED',
+    'INVENTORY_LINK_REJECTED',
+    'INVENTORY_PATH_COLLISION',
+    'INVENTORY_PATH_REJECTED',
+    'INVENTORY_ROOT_REJECTED',
+    'INVENTORY_SIZE_REJECTED',
+    'JSON_DEPTH_LIMIT',
+    'JSON_DUPLICATE_FIELD',
+    'JSON_ENCODING',
+    'JSON_HASH_FORMAT',
+    'JSON_NONFINITE_NUMBER',
+    'JSON_OBJECT_REQUIRED',
+    'JSON_SHA256_MISMATCH',
+    'JSON_SIZE_LIMIT',
+    'JSON_SYNTAX',
+    'PACKAGED_ADDITION_OVERLAP',
+    'PACKAGED_ADDITION_PRIVATE_OR_EXECUTABLE',
+    'PACKAGED_BYTES_CAP',
+    'PACKAGED_GENERATED_PAYLOAD_MISSING',
+    'PACKAGED_LAYOUT_REJECTED',
+    'PACKAGED_MAIN_EXE_REJECTED',
+    'PACKAGED_MEMBER_BYTES',
+    'PACKAGED_MEMBER_LENGTH',
+    'PACKAGED_METADATA_PATH_REJECTED',
+    'PACKAGED_PORTABLE_MARKER_REJECTED',
+    'PACKAGED_RECEIPT_REJECTED',
+    'PACKAGED_TREE_PATH_COVERAGE',
+    'PACKAGE_CHANGED_DURING_READBACK',
+    'PACKAGE_ENTRY_SPECIAL',
+    'PACKAGE_FILE_DIRECTORY_COLLISION',
+    'PACKAGE_MEMBER_COUNT_CAP',
+    'PACKAGE_MEMBER_ENCRYPTED',
+    'PACKAGE_MEMBER_INCOMPLETE',
+    'PACKAGE_MEMBER_SIZE_CHANGED',
+    'PACKAGE_PATH_COLLISION',
+    'PACKAGE_PATH_NORMALIZED',
+    'PACKAGE_PATH_UNSAFE',
+    'PACKAGE_UNPACKED_BYTES_CAP',
+    'PRIVATE_MATERIAL_REFUSED',
+    'PUBLIC_CA_BYTES_CAP',
+    'PUBLIC_CA_CONTENT_REJECTED',
+    'PUBLIC_CA_DECODE_REJECTED',
+    'PUBLIC_FILE_DESCRIPTOR_REJECTED',
+    'PUBLIC_FILE_HASH_DIFFER',
+    'PUBLIC_FILE_LENGTH_DIFFER',
+    'PUBLIC_FILE_READ',
+    'PUBLIC_FILE_SIZE_LIMIT',
+    'PUBLIC_FILE_UNAVAILABLE',
+    'SOURCE_ATTEMPT_REJECTED',
+    'SOURCE_COMMIT_TREE_DIFFER',
+    'SOURCE_DIRTY_REJECTED',
+    'SOURCE_PIN_FORMAT_REJECTED',
+    'VELOPACK_SETUP_BOUNDS_REJECTED',
+    'VELOPACK_SETUP_BYTES_DIFFER',
+    'VELOPACK_SETUP_CHANGED_DURING_READBACK',
+    'VELOPACK_SETUP_HASH_CHANGED',
+    'VELOPACK_SETUP_HEADER_REJECTED',
+    'VELOPACK_SETUP_INPUT_REJECTED',
+    'VELOPACK_SETUP_LENGTH_REJECTED',
+    'VELOPACK_SETUP_OFFSET_REJECTED',
+    'VELOPACK_SETUP_PACKAGE_HASH_CHANGED',
+    'VELOPACK_SETUP_PE_HEADER_REJECTED',
+    'VELOPACK_SETUP_RANGE_REJECTED',
 }
 
 
 def failure_code(error: Exception) -> str:
     """Fixed categories only; never serialize exception messages or URLs."""
-    if isinstance(error, signing.PreparationError):
-        return error.code if error.code in FAILURE_CODES else "FIXTURE_PREDICATE_REJECTED"
+    if isinstance(error, (signing.PreparationError, PackageContentError, feed.FeedReadbackError, cloud_dev.SourceBindingError)):
+        return error.code if error.code in FAILURE_CODES else "FIXTURE_UNCLASSIFIED_CODE"
     reason = error.reason if isinstance(error, urllib.error.URLError) else error
     if isinstance(reason, ssl.SSLCertVerificationError):
         return "FIXTURE_TLS_CERTIFICATE_REJECTED"
@@ -104,11 +283,17 @@ def failure_code(error: Exception) -> str:
         return "FIXTURE_FILE_ACCESS_DENIED"
     if isinstance(reason, zipfile.BadZipFile):
         return "FIXTURE_ZIP_INVALID"
+    if isinstance(reason, json.JSONDecodeError):
+        return "FIXTURE_JSON_INVALID"
+    if isinstance(reason, UnicodeError):
+        return "FIXTURE_ENCODING_INVALID"
     if isinstance(error, urllib.error.URLError):
         return "FIXTURE_NETWORK_FAILED"
     if isinstance(reason, OSError):
         return "FIXTURE_IO_FAILED"
-    return "FIXTURE_PREDICATE_REJECTED"
+    return {KeyError: "FIXTURE_UNEXPECTED_KEY", TypeError: "FIXTURE_UNEXPECTED_TYPE",
+            ValueError: "FIXTURE_UNEXPECTED_VALUE", RuntimeError: "FIXTURE_UNEXPECTED_RUNTIME"}.get(
+                type(reason), "FIXTURE_UNEXPECTED_EXCEPTION")
 
 
 def failure_numbers(error: Exception) -> dict:
@@ -142,33 +327,33 @@ def host_identity(path: Path) -> dict:
 
 def verify_approval(approval: dict, context: dict, root: Path) -> dict:
     signing._require(set(approval) == {"schema", "enabled", "repository", "owner", "job", "runner",
-        "implementation", "files", "activation", "limits", "fixture", "zero_spend"}, "Fixture approval fields differ")
+        "implementation", "files", "activation", "limits", "fixture", "zero_spend"}, "Fixture approval fields differ", "FIXTURE_APPROVAL_FIELDS_REJECTED")
     for name, expected in {"schema": "costflow.velopack_fixture_approval.v1", "enabled": True,
         "repository": signing.REPOSITORY, "owner": "justintanghx", "job": "velopack_fixture",
         "runner": "windows-2025", "activation": ACTIVATION, "limits": LIMITS,
         "fixture": {"package_id": PACKAGE_ID, "main_exe": MAIN_EXE, "versions": list(VERSIONS),
                     "runtime": "win-x64", "unsigned": True, "skip_app_check": True, "install": False}}.items():
-        signing._require(signing._same(approval[name], expected), "Exact bounded fixture approval required")
+        signing._require(signing._same(approval[name], expected), "Exact bounded fixture approval required", "FIXTURE_APPROVAL_VALUE_REJECTED")
     implementation = approval["implementation"]
     signing._require(isinstance(implementation, dict) and set(implementation) == {"commit", "tree"}
-        and all(signing._hex(value, 40) for value in implementation.values()), "Frozen fixture source required")
+        and all(signing._hex(value, 40) for value in implementation.values()), "Frozen fixture source required", "FIXTURE_APPROVAL_SOURCE_REJECTED")
     spend = approval["zero_spend"]
     signing._require(isinstance(spend, dict) and set(spend) == {"approved", "evidence_sha256"}
-        and spend["approved"] is True and signing._hex(spend["evidence_sha256"]), "Parent-confirmed zero-spend evidence required")
+        and spend["approved"] is True and signing._hex(spend["evidence_sha256"]), "Parent-confirmed zero-spend evidence required", "FIXTURE_APPROVAL_SPEND_REJECTED")
     signing._require(set(context) == {"repository", "event", "actor", "triggering_actor", "attempt",
-        "job", "ref", "workflow_sha", "activation_sha", "push", "hosted", "os", "implementation"}, "Fixture context differs")
+        "job", "ref", "workflow_sha", "activation_sha", "push", "hosted", "os", "implementation"}, "Fixture context differs", "FIXTURE_CONTEXT_FIELDS_REJECTED")
     for name, expected in {"repository": signing.REPOSITORY, "event": "push", "actor": "justintanghx",
         "triggering_actor": "justintanghx", "attempt": 1, "job": "velopack_fixture", "ref": ACTIVATION["ref"],
         "hosted": "github-hosted", "os": "Windows", "implementation": implementation}.items():
-        signing._require(signing._same(context[name], expected), "Owner first hosted Windows push required")
+        signing._require(signing._same(context[name], expected), "Owner first hosted Windows push required", "FIXTURE_CONTEXT_VALUE_REJECTED")
     activation = context["activation_sha"]
     signing._require(signing._hex(activation, 40) and context["workflow_sha"] == activation
         and signing._same(context["push"], {"created": True, "deleted": False, "forced": False,
-                                          "before": "0" * 40, "after": activation}), "Fresh non-force activation required")
+                                          "before": "0" * 40, "after": activation}), "Fresh non-force activation required", "FIXTURE_ACTIVATION_REJECTED")
     signing._require(isinstance(approval["files"], dict) and set(approval["files"]) == FILES,
-                     "Complete fixture implementation file set required")
+                     "Complete fixture implementation file set required", "FIXTURE_APPROVAL_FILES_REJECTED")
     for name, digest in approval["files"].items():
-        signing._require(signing._hex(digest) and signing._sha256(root / name) == digest, "Fixture source bytes differ")
+        signing._require(signing._hex(digest) and signing._sha256(root / name) == digest, "Fixture source bytes differ", "FIXTURE_SOURCE_HASH_REJECTED")
     return {"approval_consistent": True, "external_spend_evidence_authenticated": False, **PUBLIC_FLAGS}
 
 
@@ -330,42 +515,101 @@ def command(args: list[str], cwd: Path, env: dict, logs: Path, label: str,
     return log.read_text(encoding="utf-8", errors="replace")
 
 
-def validate_fixture_assets(payload: Path, full: Path, portable: Path, setup: Path, version: str, update_sha256: str) -> dict:
+def validate_fixture_assets(payload: Path, full: Path, portable: Path, setup: Path, version: str,
+                            update_sha256: str, diagnostics: dict | None = None) -> dict:
+    observation = {"version": version, "check": "full-archive"}
+    if diagnostics is not None:
+        diagnostics["readback"] = observation
     package_content_digest(full)
+    observation["check"] = "payload-inventory"
     fixture = signing.inventory_rows(payload)
     expected = {row["path"]: row for row in fixture}
     generated = {"Squirrel.exe", "Fixture_ExecutionStub.exe", "sq.version"}
     with zipfile.ZipFile(full) as archive:
+        observation["check"] = "full-member-coverage"
         names = {row.filename for row in archive.infolist() if not row.is_dir()}
         metadata = {PACKAGE_ID + ".nuspec", "[Content_Types].xml", "_rels/.rels"}
         signing._require(names == {"lib/app/" + name for name in set(expected) | generated} | metadata,
                          "Fixture full package coverage differs", "FIXTURE_FULL_COVERAGE_REJECTED")
+        observation["check"] = "nuspec-size"
         signing._require(archive.getinfo(PACKAGE_ID + ".nuspec").file_size <= 65536,
                          "Bounded fixture NuSpec required", "FIXTURE_PACKAGE_NUSPEC_SIZE_REJECTED")
         nuspec = archive.read(PACKAGE_ID + ".nuspec")
+        observation["nuspec_sha256"] = hashlib.sha256(nuspec).hexdigest()
+        observation["check"] = "nuspec-xml"
         try:
             node = ET.fromstring(nuspec).find("{*}metadata")
         except ET.ParseError:
             raise signing.PreparationError("Fixture NuSpec XML invalid", "FIXTURE_PACKAGE_NUSPEC_XML_REJECTED") from None
-        signing._require(node is not None and node.findtext("{*}id") == PACKAGE_ID
-                         and node.findtext("{*}version") == version
-                         and node.findtext("{*}os") == "win" and node.findtext("{*}rid") == "win-x64"
-                         and node.findtext("{*}machineArchitecture") == "x64"
-                         and node.findtext("{*}mainExe") == MAIN_EXE,
-                         "Fixture NuGet identity differs", "FIXTURE_PACKAGE_NUSPEC_IDENTITY_REJECTED")
-        signing._require(archive.read("lib/app/sq.version") == nuspec, "Fixture NuSpec bytes differ",
+        signing._require(node is not None, "Fixture metadata required", "FIXTURE_PACKAGE_METADATA_MISSING")
+        for field, expected_value, code in (
+            ("id", PACKAGE_ID, "FIXTURE_PACKAGE_ID_REJECTED"),
+            ("version", version, "FIXTURE_PACKAGE_VERSION_REJECTED"),
+            ("os", "win", "FIXTURE_PACKAGE_OS_REJECTED"),
+            ("rid", "win-x64", "FIXTURE_PACKAGE_RID_REJECTED"),
+            ("machineArchitecture", "x64", "FIXTURE_PACKAGE_ARCH_REJECTED"),
+            ("mainExe", MAIN_EXE, "FIXTURE_PACKAGE_MAIN_REJECTED"),
+        ):
+            observation["check"] = "nuspec-" + field
+            signing._require(node.findtext("{*}" + field) == expected_value, "Fixture NuGet identity differs", code)
+        observation["check"] = "inner-outer-nuspec"
+        inner = archive.read("lib/app/sq.version")
+        observation["sq_version_sha256"] = hashlib.sha256(inner).hexdigest()
+        signing._require(inner == nuspec, "Fixture NuSpec bytes differ",
                          "FIXTURE_PACKAGE_NUSPEC_BYTES_DIFFER")
         for name in generated:
+            observation["check"] = "generated-member"
             raw = archive.read("lib/app/" + name)
             expected[name] = {"path": name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+        observation["check"] = "locked-updater"
         signing._require(expected["Squirrel.exe"]["sha256"] == update_sha256,
                          "Fixture updater differs from locked vendor bytes", "FIXTURE_UPDATER_BYTES_DIFFER")
+        observation["check"] = "metadata-inventory"
+        for name, code in (("[Content_Types].xml", "FIXTURE_CONTENT_TYPES_XML_REJECTED"),
+                           ("_rels/.rels", "FIXTURE_RELATIONSHIPS_XML_REJECTED")):
+            signing._require(archive.getinfo(name).file_size <= 65536,
+                             "Bounded package metadata required", "FIXTURE_METADATA_BYTES_CAP")
+            observation["check"] = "content-types" if name.startswith("[") else "relationships"
+            try:
+                xml = ET.fromstring(archive.read(name))
+            except ET.ParseError:
+                raise signing.PreparationError("Fixture metadata XML invalid", code) from None
+            if name.startswith("["):
+                ns = "{http://schemas.openxmlformats.org/package/2006/content-types}"
+                signing._require(xml.tag == ns + "Types" and not xml.attrib,
+                                 "Content types root differs", "FIXTURE_CONTENT_TYPES_ROOT_REJECTED")
+                defaults = list(xml)
+                signing._require(all(row.tag == ns + "Default" and set(row.attrib) == {"Extension", "ContentType"}
+                    and not list(row) for row in defaults), "Content type descriptors differ", "FIXTURE_CONTENT_TYPES_DESCRIPTOR_REJECTED")
+                extensions = [row.get("Extension") for row in defaults]
+                required_extensions = {Path(item).suffix.removeprefix(".").lower() for item in names - metadata
+                                       if Path(item).suffix} | {"nuspec", "rels"}
+                signing._require(len(extensions) == len(set(extensions)) and set(extensions) == required_extensions,
+                                 "Content type extensions differ", "FIXTURE_CONTENT_TYPES_COVERAGE_REJECTED")
+                signing._require(all(row.get("ContentType") == (
+                    "application/vnd.openxmlformats-package.relationships+xml" if row.get("Extension") == "rels"
+                    else "application/octet") for row in defaults),
+                    "Content type values differ", "FIXTURE_CONTENT_TYPES_VALUE_REJECTED")
+            else:
+                ns = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+                signing._require(xml.tag == ns + "Relationships" and not xml.attrib,
+                                 "Relationships root differs", "FIXTURE_RELATIONSHIPS_ROOT_REJECTED")
+                links = list(xml)
+                signing._require(len(links) == 1 and links[0].tag == ns + "Relationship" and not list(links[0])
+                    and links[0].attrib == {"Type": "http://schemas.microsoft.com/packaging/2010/07/manifest",
+                        "Target": "/" + PACKAGE_ID + ".nuspec", "Id": "R1"},
+                    "Manifest relationship differs", "FIXTURE_RELATIONSHIPS_MANIFEST_REJECTED")
         additions = [{"path": name, "bytes": archive.getinfo(name).file_size,
                       "sha256": hashlib.sha256(archive.read(name)).hexdigest()} for name in sorted(metadata)]
     receipt = {"files": list(expected.values())}
-    full_result = signing.verify_packaged_tree(receipt, full, "full_nupkg", additions)
-    portable_result = signing.verify_packaged_tree(receipt, portable, "velopack_portable", main_exe=MAIN_EXE)
+    observation["check"] = "full-tree"
+    full_result = signing.verify_packaged_tree(receipt, full, "full_nupkg", additions, diagnostics=observation)
+    observation["check"] = "portable-tree"
+    portable_result = signing.verify_packaged_tree(receipt, portable, "velopack_portable", main_exe=MAIN_EXE,
+                                                   diagnostics=observation)
+    observation["check"] = "setup-bundle"
     setup_result = signing.verify_velopack_setup_bound(setup, full)
+    observation["check"] = "complete"
     return {"fixture_files": fixture, "generated_stub_sha256": expected["Fixture_ExecutionStub.exe"]["sha256"],
             "generated_stub_signing_qualified": False, "full": full_result, "portable": portable_result, "setup": setup_result}
 
@@ -405,7 +649,7 @@ def run_fixture(approval: dict, approval_sha256: str, lock: dict, root: Path, en
     result["run"] = {"id": environ["GITHUB_RUN_ID"], "attempt": int(environ["GITHUB_RUN_ATTEMPT"]),
                      "activation_sha": environ["GITHUB_SHA"], "workflow_sha": environ["GITHUB_WORKFLOW_SHA"]}
     signing._require(isinstance(result["run"]["id"], str) and result["run"]["id"].isdigit()
-                     and int(result["run"]["id"]) > 0, "Public hosted run identity required")
+                     and int(result["run"]["id"]) > 0, "Public hosted run identity required", "FIXTURE_RUN_ID_REJECTED")
     try:
         package = work / "vpk.1.2.0.nupkg"
         diagnostics = result["diagnostics"]
@@ -472,14 +716,14 @@ def run_fixture(approval: dict, approval_sha256: str, lock: dict, root: Path, en
             portable = release / f"{PACKAGE_ID}-win-Portable.zip"
             setup = release / f"{PACKAGE_ID}-win-Setup.exe"
             result["cases"][version] = validate_fixture_assets(payload, full, portable, setup, version,
-                                                              lock["members"]["vendor/update.exe"]["sha256"])
+                                                              lock["members"]["vendor/update.exe"]["sha256"], diagnostics)
             # vpk overwrites its unversioned wrapper names on the next pack.
             # Retain exact first outputs in this owned scratch, never rebuild.
             for label, path in (("portable", portable), ("setup", setup)):
                 saved = work / (version + "-" + path.name)
                 with saved.open("xb") as target, path.open("rb") as source:
                     shutil.copyfileobj(source, target)
-                signing._require(signing._sha256(saved) == signing._sha256(path), "Fixture wrapper copy differs")
+                signing._require(signing._sha256(saved) == signing._sha256(path), "Fixture wrapper copy differs", "FIXTURE_WRAPPER_COPY_HASH_DIFFER")
                 version_paths[(version, label)] = saved
         result["stage"] = "patch"
         baseline = release / f"{PACKAGE_ID}-{VERSIONS[0]}-full.nupkg"
@@ -487,21 +731,25 @@ def run_fixture(approval: dict, approval_sha256: str, lock: dict, root: Path, en
         delta = release / f"{PACKAGE_ID}-{VERSIONS[1]}-delta.nupkg"
         reconstructed = work / "reconstructed.nupkg"
         signing._ordinary(delta)
+        feed_path = release / "releases.win.json"
+        signing._ordinary(feed_path)
+        signing._require(0 < feed_path.stat().st_size <= signing.MAX_JSON,
+                         "Bounded fixture feed required", "FIXTURE_FEED_BYTES_CAP")
         rows = feed._load_feed(release / "releases.win.json", label="synthetic generated feed", package_id=PACKAGE_ID)
         for version, kind, path in ((VERSIONS[0], "Full", baseline), (VERSIONS[1], "Full", full),
                                     (VERSIONS[1], "Delta", delta)):
             feed._require_matching_row(rows, version=version, package_type=kind, local=feed._local_identity(path),
                                        expected_name=path.name)
-        signing._require(len(rows) == 3, "Synthetic generated feed asset coverage differs")
+        signing._require(len(rows) == 3, "Synthetic generated feed asset coverage differs", "FIXTURE_FEED_COVERAGE_REJECTED")
         result["feed_sha256"] = signing._sha256(release / "releases.win.json")
-        signing._require(not reconstructed.exists(), "New native reconstructed output required")
+        signing._require(not reconstructed.exists(), "New native reconstructed output required", "FIXTURE_RECONSTRUCTED_OUTPUT_EXISTS")
         result["patch_invoked"] = True
         result["patch_exit_code"] = None
         command([str(work / "tools/vendor/update.exe"), "patch", "--old", str(baseline),
                  "--delta", str(delta), "--output", str(reconstructed)], work, env, logs, "patch", diagnostics)
         result["patch_exit_code"] = 0
         content = package_content_digest(reconstructed)
-        signing._require(content == package_content_digest(full), "Native reconstructed payload differs")
+        signing._require(content == package_content_digest(full), "Native reconstructed payload differs", "FIXTURE_RECONSTRUCTED_CONTENT_DIFFER")
         result["delta"] = {"baseline_sha256": signing._sha256(baseline), "delta_sha256": signing._sha256(delta),
                            "target_sha256": signing._sha256(full), "reconstructed_sha256": signing._sha256(reconstructed),
                            "all_member_content": content, "all_members_match": True}
@@ -509,31 +757,37 @@ def run_fixture(approval: dict, approval_sha256: str, lock: dict, root: Path, en
         for version in VERSIONS:
             reread = validate_fixture_assets(work / ("payload-" + version),
                 release / f"{PACKAGE_ID}-{version}-full.nupkg", version_paths[(version, "portable")],
-                version_paths[(version, "setup")], version, lock["members"]["vendor/update.exe"]["sha256"])
-            signing._require(reread == result["cases"][version], "Fixture inputs or outputs changed during final readback")
+                version_paths[(version, "setup")], version, lock["members"]["vendor/update.exe"]["sha256"], diagnostics)
+            for component in ("fixture_files", "generated_stub_sha256", "generated_stub_signing_qualified", "full", "portable", "setup"):
+                diagnostics["readback"]["case_component"] = component
+                signing._require(reread[component] == result["cases"][version][component],
+                                 "Fixture inputs or outputs changed during final readback", "FIXTURE_FINAL_CASE_DIFFER")
         result["stage"] = "final-source-readback"
         final_source = cloud_dev.check_source(environ["FROZEN_PROBE_SHA"], environ["FROZEN_PROBE_TREE"], "1")
         verify_approval(approval, host_context(environ, final_source), root)
         result["stage"] = "final-tool-readback"
         for name, row in lock["members"].items():
             signing._bound_public_file({"path": str(work / "tools" / name), **row})
-        signing._require(signing._sha256(package) == lock["package"]["sha256"], "Tool archive changed during native fixture")
+        signing._require(signing._sha256(package) == lock["package"]["sha256"], "Tool archive changed during native fixture", "FIXTURE_FINAL_TOOL_ARCHIVE_HASH_DIFFER")
         result["stage"] = "final-delta-readback"
-        signing._require(signing._sha256(reconstructed) == result["delta"]["reconstructed_sha256"]
-            and package_content_digest(reconstructed) == content
-            and signing._sha256(delta) == result["delta"]["delta_sha256"]
-            and signing._sha256(release / "releases.win.json") == result["feed_sha256"],
-            "Patch outputs/feed changed during final input rereads")
+        signing._require(signing._sha256(reconstructed) == result["delta"]["reconstructed_sha256"],
+            "Reconstructed output hash changed", "FIXTURE_FINAL_RECONSTRUCTED_HASH_DIFFER")
+        signing._require(package_content_digest(reconstructed) == content,
+            "Reconstructed output content changed", "FIXTURE_FINAL_RECONSTRUCTED_CONTENT_DIFFER")
+        signing._require(signing._sha256(delta) == result["delta"]["delta_sha256"],
+            "Delta hash changed", "FIXTURE_FINAL_DELTA_HASH_DIFFER")
+        signing._require(signing._sha256(release / "releases.win.json") == result["feed_sha256"],
+            "Feed hash changed", "FIXTURE_FINAL_FEED_HASH_DIFFER")
         signing._require(sum(path.stat().st_size for path in work.rglob("*") if path.is_file()
                             and not path.is_relative_to(work / "tools") and path != package) <= LIMITS["generated_bytes"],
-                         "Generated fixture byte cap exceeded")
+                         "Generated fixture byte cap exceeded", "FIXTURE_GENERATED_BYTES_CAP")
         result.update(succeeded=True, stage="complete", native_velopack_mechanics_verified=True)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.TimeoutExpired, zipfile.BadZipFile) as error:
         result["failure_code"] = failure_code(error)
         result["failure_numbers"] = failure_numbers(error)
     finally:
         raw = json.dumps(result, sort_keys=True, indent=2).encode()
-        signing._require(len(raw) <= LIMITS["artifact_bytes"], "Public fixture receipt byte cap exceeded")
+        signing._require(len(raw) <= LIMITS["artifact_bytes"], "Public fixture receipt byte cap exceeded", "FIXTURE_RECEIPT_BYTES_CAP")
         with (public / "result.json").open("xb") as stream:
             stream.write(raw)
     return result
