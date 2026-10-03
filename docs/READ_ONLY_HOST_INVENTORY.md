@@ -15,14 +15,16 @@ environment remain separate. Repository `AGENTS.md`, cloud development,
 server-reference and storage instructions were reviewed; this source has no
 `.agents/skills` directory and the workspace `.agents` directory is empty.
 
-**Preparation only; installation and activation are blocked.** This agent has
+**Connection preparation; host installation is owner-reported complete,
+persistent activation remains blocked.** This agent has
 not read, printed or used credentials, opened a Tencent service API,
 TAT/SSH/OS/DB connection, or performed helper installation,
 account/policy/permission, certificate trust, network change, backup transfer,
 CI, purchase or a production operation. The owner separately reports executing
-the reviewed read-only bootstrap in their existing OrcaTerm session; its
-nonsecret receipt is recorded below. That execution authorizes no installation
-or later invocation. The existing Personal Vault
+the reviewed bootstrap and one specifically approved v3 host installation in
+their existing OrcaTerm session. The sanitized forwarded success summary below
+qualifies only that owner-reported host installation and report; it authorizes
+no later invocation or grant. The existing Personal Vault
 `costflow-dot-ops` authority remains exactly `DescribeDockerContainers`,
 `DescribeFirewallRules`, `DescribeInstancesTrafficPackages`; it grants no TAT,
 SSH, operating-system or database authority. Historical approval is not new
@@ -92,7 +94,8 @@ Samples are sequential, not an atomic snapshot.
 [ops.connection.template.json](../deployment/server-reference/ops.connection.template.json)
 is inert data, not a CAM installer, workflow, renderer or API request. It records
 `enabled=false`, `execution_supported=false`, $0 incremental spend, unresolved
-owner UIN/principal/CommandId and disabled host approval. Its `disabled_policy`
+owner UIN/principal/CommandId and disabled host approval with owner-observed
+UID/GID 998/998. Its `disabled_policy`
 denies all TAT. Nothing attaches it to the existing read-only identity. Its
 separate proposed policy is for review only; filling placeholders does not
 activate or authorize anything. No command ID is invented.
@@ -381,8 +384,9 @@ the socket trusted, nologin trusted, account/group names available, and systemd
 PID 1 / host network namespace checks true. **Socket GID 999 is not report_gid
 or permission to join the Docker group.** The new report group must have its own
 OS-allocated GID, different from the socket GID; no supplementary groups or
-sudo/socket access. Account IDs and CommandId remain null until approved
-creation and actual readback. The repo's host approval remains disabled even
+sudo/socket access. At this bootstrap stage account IDs and CommandId were
+unresolved; the later v3 receipt supplies account IDs 998/998, while CommandId
+remains unresolved. The repo's host approval remains disabled even
 though its source/Python/Docker hashes can now be pinned.
 
 #### Automatic prerequisites, not another manual preflight
@@ -615,6 +619,111 @@ system-user no-spool option and all retained argv, and verify current user-only,
 group-only or both collisions stop before installation or cleanup. They do not
 execute account tools or qualify real-host behavior.
 
+#### Owner-reported v3 host acceptance and next fixed-command proposal
+
+Owner approval at 05:30:05 UTC (`Sentinel_f0a7bedf70a88191b12a95904caabd4d`,
+request `Sentinel_d1e091c8fcd48191a819b73fb74b4332`) covered one exact v3 attempt.
+At 05:39:17 UTC the parent forwarded the sanitized success summary from
+`Sentinel_50dc9b53cff4819180a680dd5fe50416`; the report was observed at
+05:38:28Z on 2026-10-03. It matches the frozen installation source
+`effdf7362a82e4a7b1b22d1198abf0f786cd42be`, tree
+`5309b55b32a0714b65af4030b14cc65b519400ba`: `installed_host_only`, target
+`lhins-aj1j9uqu`, report UID/GID **998/998**, helper/routine SHA-256
+`13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e`, and an
+`observed` report with schema `costflow.read_only_host_inventory.v2`.
+Both TAT-created and grants-changed flags are false. No identity/result mismatch
+is apparent in the supplied fields. The agent received a summary, not the full
+receipt, tool-hash map or ten individual container records, and has no receipt
+byte hash or independently authenticated host session. The existing JSON
+template archives exactly those forwarded metadata with this provenance; no
+missing records or raw receipt are reconstructed.
+
+All ten known containers were reported running; auth, Kong, REST, pooler and DB
+healthy. The one-second sample reports host CPU 36.591% across four CPUs and DB
+CPU 100.72%; a container can consume more than one core-equivalent, and these
+samples do not establish sustained load. Available memory was 1,774,362,624 bytes;
+swap free was only **204,800 bytes (200 KiB)**. Root available space was
+13,866,549,248 bytes (12.9 GiB), below the retained 15 GiB deployment floor.
+No cleanup, tuning or capacity change follows from these observations.
+Recovery metadata remains `not_supplied` and coverage unverified. The host
+installation does not qualify deployment, backup, transfer or isolated restore.
+
+This successful installer must not be rerun: its retained account/path collision
+checks would block the now-existing installation. Both earlier failed packages
+and the accepted v3 artifacts remain unchanged. Disabled repository candidates
+now bind the observed 998/998 while preserving unresolved owner UIN, numeric
+principal and CommandId. The actual host's approval state is not replaced by
+the disabled repository template.
+
+The next bounded proposal is **save one command only**, through the owner's
+existing administrator Tencent console/API Explorer, after fresh exact approval.
+It needs no additional OrcaTerm installation. Use command name
+`costflow-host-report-v2`, SHELL, parameters false, root, cwd `/`, timeout 50,
+and the already-reviewed fixed body. Its decoded UTF-8 content without trailing
+newline remains SHA-256
+`5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320`.
+`next_fixed_command_creation_proposal.create_input` contains the exact normal
+API Base64 encoding and omits default parameters, COS output and tags. Saving
+does not invoke it or bind it to an instance; later invocation and CAM resources
+must enforce the exact target separately. Stop on a name collision, wrong account/host binding or
+missing prerequisites; no command reuse/edit, agent installation/update, grant,
+new key or production call is included. Read back the actual created CommandId
+and decoded content/settings. The cloud browser's Tencent restriction remains
+in force; this preparation does not bypass it.
+
+The intended PC-off interface is one existing trusted cloud tool,
+`costflow_host_report()`, with no caller parameters. Its trusted execution
+boundary must keep raw TAT credentials inaccessible to the caller, fix the one
+command/instance request, reject all overrides, enforce an approved frequency
+and single-flight execution, and return only bounded, identity-bound sanitized
+JSON. Availability of such an already-operated boundary is not verified here;
+no daemon, paid broker, production CI runner or new service is proposed.
+
+The latest [official CAM table](https://cloud.tencent.com/document/product/598/70026)
+supports command and instance resource scoping for InvokeCommand and
+DescribeInvocationTasks. It does not establish request-field or rate controls.
+The [InvokeCommand API](https://cloud.tencent.com/document/api/1340/52678)
+explicitly allows username/cwd/timeout and COS overrides. Consequently an exact
+CommandId policy plus a well-behaved client is not an accepted persistent
+boundary. Agent/shell startup, override/COS controls, exact task-output isolation
+and enforced rate/$0 behavior still need acceptance before any grant. Keep the
+direct task-output grant disabled if isolation cannot be proved. If no existing
+enforcing boundary can be verified, report that specific blocker instead of
+exposing an execution credential to a general shell or buying infrastructure.
+
+A narrower preferred **future alternative** is an owner-controlled native hourly
+TAT schedule with **result-read permission only** for `costflow-dot-ops`.
+[CreateInvoker](https://cloud.tencent.com/document/api/1340/61762) documents
+SCHEDULE execution on Lighthouse. The disabled
+`future_native_scheduled_read_only_route` fixes one actual saved command and
+`lhins-aj1j9uqu`, root, hourly `0 * * * *`, no parameters or COS. Tencent's
+[ScheduleSettings](https://cloud.tencent.com/document/api/1340/52687) parses
+cron in Beijing time; this cadence is hourly in UTC too. This is a proposal,
+not an authorized schedule. CreateInvoker has no documented initially-disabled
+input: its creation must be approved as enabling recurring production execution.
+
+Its separate proposed CAM addition allows only `tat:DescribeInvocationTasks`
+on the exact command and instance; it explicitly denies InvokeCommand, RunCommand,
+command/invoker edits and shell sessions. The caller cannot select execution
+overrides or trigger extra runs because it receives no execution authority.
+The owner retains schedule/command control. This offers hourly snapshots rather
+than on-demand freshness, and avoids a new daemon, broker or paid service.
+Existing-agent startup, scheduling/overlap/log retention/$0 behavior, exact task
+resource isolation and a first scheduled accepted result still require review
+and fresh exact approval. Reject truncated output (`Dropped != 0`), uploads,
+wrong identities and stale/failed reports; never accept hourly output as fresh
+release/deployment evidence. If resource-isolated reads cannot be verified,
+do not attach that read grant. No native invoker or grant is created here.
+The immediate creation-only approval below **does not include** this alternative.
+
+Creation-only approval draft, not an execution request in this preparation:
+
+> Approve saving one new `costflow-host-report-v2` command in Shanghai with the
+> exact reviewed body/hash and settings above, using my existing administrator
+> console, then reading back its actual ID and settings? This saves the command
+> only; invocation, agent changes, policy attachment, credential handoff and
+> persistent access require their own later exact approval.
+
 ### Later owner-console command creation, outside this package
 
 After successful host acceptance, separately confirm existing owner account,
@@ -760,6 +869,7 @@ The receipt/installation-review branch `prep/server-ops-install-review-20261003`
 also matches none of the nine checked-in push workflow filters at this source.
 The new `prep/server-ops-conditional-install-20261003` also matches none.
 The v3 repair branch `prep/server-ops-v3-20261003` also matches none at this source.
+The receipt/proposal branch `prep/server-ops-host-accepted-20261003` also matches none.
 Do not open a PR: existing PR CI would run. Recheck remote workflow triggers
 before publication; unknown external integrations are not claimed enumerated.
 Integration, Windows and fresh-cluster files remain owned by other workers.
