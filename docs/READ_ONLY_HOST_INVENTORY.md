@@ -5,6 +5,9 @@ Prepared from `justintanghx/CostFlow` integration commit
 `6568c90afd373315abcfa48ede656534a3696234`. The streamlined follow-up is based on
 integration `1f566bdc519cc83c8baaf4dc5a617d3b9395ea47`, tree
 `c0ed7c05cb0852ad83c633a94ccddc0c31d02e39`; it leaves report code unchanged.
+The installation review follows preparation commit
+`fe0c3d4d422531411d9a74f778fa059d8a20b02e`, tree
+`1fc191c101b379c5c442bf8d9d53a8a1107d8463`, and also leaves report code unchanged.
 This is the single runbook for the connection, missing recovery facts and
 staged action-time approvals. The preserved
 `e7a82530ea6c2cbd1a886192da50636cb5bc23d9` checkout and locked Python 3.13.7
@@ -12,10 +15,14 @@ environment remain separate. Repository `AGENTS.md`, cloud development,
 server-reference and storage instructions were reviewed; this source has no
 `.agents/skills` directory and the workspace `.agents` directory is empty.
 
-**Preparation only; activation is blocked.** No credentials were read, printed
-or used. No Tencent service API, TAT/SSH/OS/DB connection, helper installation,
+**Preparation only; installation and activation are blocked.** This agent has
+not read, printed or used credentials, opened a Tencent service API,
+TAT/SSH/OS/DB connection, or performed helper installation,
 account/policy/permission, certificate trust, network change, backup transfer,
-CI, purchase or production operation was performed. The existing Personal Vault
+CI, purchase or a production operation. The owner separately reports executing
+the reviewed read-only bootstrap in their existing OrcaTerm session; its
+nonsecret receipt is recorded below. That execution authorizes no installation
+or later invocation. The existing Personal Vault
 `costflow-dot-ops` authority remains exactly `DescribeDockerContainers`,
 `DescribeFirewallRules`, `DescribeInstancesTrafficPackages`; it grants no TAT,
 SSH, operating-system or database authority. Historical approval is not new
@@ -226,8 +233,13 @@ contents. These facts establish whether the existing candidate fits; they do
 not prove TAT startup/override safety. Missing prerequisites are an operator
 stop report, not instructions for the owner to diagnose Linux.
 
-Supported channel: **the owner's existing administrator session in Tencent
-Lighthouse console / API Explorer**, targeted only at `lhins-aj1j9uqu` in
+The completed, owner-reported channel was their existing **OrcaTerm interactive
+terminal**, using the reviewed noninteractive-sudo wrapper and two pastes in
+one session. This agent did not control it. No TAT execution or new delegated
+grant is asserted.
+
+Original, unexecuted TAT channel proposal: **the owner's existing administrator
+session in Tencent Lighthouse console / API Explorer**, targeted only at `lhins-aj1j9uqu` in
 `ap-shanghai`. Confirm the already-online TAT agent and VPC first. In that owner
 session use one `tat:RunCommand`, `SaveCommand=false`, `EnableParameter=false`,
 Username root, WorkingDirectory `/`, Timeout 30, no COS settings, and the exact
@@ -239,7 +251,8 @@ connected or usable by this task merely because it is documented. If the owner
 cannot establish that existing session/online agent, stop and report the channel
 blocker; do not silently switch to SSH, WebShell, install an agent or change VPC.
 
-Small approval wording, shown immediately before the action:
+Original TAT approval wording, retained as an unexecuted proposal; it is not
+another request to repeat the completed manual bootstrap:
 
 > Approve one read-only compatibility check on your existing Shanghai production
 > server `lhins-aj1j9uqu`, through your administrator console session? It runs
@@ -343,45 +356,157 @@ read/capture authority; they are not swept into this compatibility check.
 
 ### Step 2 — exact helper installation and fixed-command creation
 
-The operator uses Step 1 readback to prepare the exact installation manifest,
-resolved owner/channel binding, source bytes/hashes, existing-path checks and a
-readable rollback list. Standard system-account allocation supplies IDs; readback
-binds them, so the owner need not choose UID/GID. If a conventional name collides,
-return a concrete reviewed alternative rather than ask the owner for a number.
+#### Owner-supplied bootstrap receipt and pins
 
-In the same separately authorized administrator channel, propose only the fixed
-helper, protected approval/config paths and the nonlogin account/group above.
-Do not alter production containers, data, backup jobs, socket permissions or
-existing accounts. Approval binds existing Python/Docker hashes; absent or
-changed binaries block. Inspect/verify trusted launcher/stdlib startup first.
-Then create exactly one fixed command with `tat:CreateCommand` under the owner's
-administrator authority. CreateCommand uses resource `*` because the command ID
-does not exist yet; **that creation permission is never added to
-`costflow-dot-ops`**. Read back the actual returned CommandId, name/content hash,
-parameter flag, execution fields and target account/region. Never invent an ID.
-Do not grant invocation to the developer at this step.
+The template retains the exact sanitized JSON supplied in
+`messageSentinel_9215e7143c8c8191b9f32c315f4ae6f4`, bound to the owner's reported
+`lhins-aj1j9uqu` / `ap-shanghai` terminal selection. This is **owner-supplied
+readback, not independently authenticated remote proof**. Execution UTC was not
+in the bootstrap; it stays null. The approved body SHA-256 is
+`6449deb71c741abbeb94af51e607c2e9fc71ffaa674867c5a446b165c526e2b5`;
+the complete noninteractive-sudo 30-second wrapper SHA-256 is
+`8ea139c6ceb7d756413e970b03d15c63ebc8d01b81a83d984278cafbd575f6f0`.
+The owner used two pastes of 1568 and 1567 bytes in the same interactive session.
+The receipt does not assert that TAT RunCommand was used.
 
-Run the fixed report through owner authority only after the installation checks.
-The operator handles explicit-drop, output/size/time/socket and startup/override
-validation. Review the proposed policy and existing effective policies here;
-actual `costflow-dot-ops` CAM acceptance waits for the approved Step 3 grant.
-There is no implicit temporary test grant in Step 2. Use existing isolated cloud
-resources for any adversarial rehearsal; do not inject startup hooks or unsafe
-COS destinations into production. No new services or production staging stack.
-If safety or zero-spend controls cannot be demonstrated without new scope, stop.
-Prepare a concrete acceptance record or failure, not an owner troubleshooting
-assignment. Rollback is only the reviewed grant/command/file/account list; never
-remove referenced pre-existing paths/accounts or production resources.
+| Existing executable | Owner-supplied SHA-256 |
+| --- | --- |
+| `/usr/bin/python3.10` (reported 3.10.12) | `45692c3da2492563eabf0a8f5dc18d20dc9c34ffe3a18202563e00bae684be91` |
+| `/usr/bin/docker` | `847c97fffe421bc650ddc375068c86fb00841439869a24f8b515e1265a903b76` |
+| `/usr/bin/env` | `9b5a2c349d5f54684960e3282e56dadce404ce27bb136bd3b3f6bc18390d4d40` |
+| `/usr/bin/timeout` | `0618e1ae490fafc2fa57664dae2f6f7c11f469f97e7083406f823d9083d43361` |
 
-Small approval wording, after the concrete installation record is available:
+The owner reports all four trusted, the three fixed installation paths absent,
+the socket trusted, nologin trusted, account/group names available, and systemd
+PID 1 / host network namespace checks true. **Socket GID 999 is not report_gid
+or permission to join the Docker group.** The new report group must have its own
+OS-allocated GID, different from the socket GID; no supplementary groups or
+sudo/socket access. Account IDs and CommandId remain null until approved
+creation and actual readback. The repo's host approval remains disabled even
+though its source/Python/Docker hashes can now be pinned.
 
-> Approve installing this reviewed read-only reporter and creating one fixed TAT
-> command on `lhins-aj1j9uqu`? The operator will create the protected
-> `costflow-report` nonlogin account, allocate its IDs automatically, install the
-> hash-bound helper and verify its bounded output. It changes no application,
-> database, firewall or backup service and adds no permissions to
-> `costflow-dot-ops` yet. The exact files, command bytes and rollback list are
-> attached; no new paid service or credential is included.
+#### One remaining read-only prerequisite bundle
+
+Do not repeat the completed bootstrap just to recover its hashes. The following
+facts were not in its JSON and remain unverified. Prepare **one** bounded,
+fixed-path/no-argument read-only check for the existing owner terminal, plus
+read-only checks in their existing Tencent administrator console. Approve the
+exact reviewed check bytes before running it; the table and null manifest fields
+are scope, not an executable payload or new authority. Return fixed booleans,
+hashes and byte counters only, not configuration contents, environment values,
+account password fields or raw exception/agent output.
+
+| Check | Exact missing fact / stop condition |
+| --- | --- |
+| Host selection and startup | Confirm the existing terminal belongs to the selected instance and has existing approved administrator authority. Verify trusted owner launcher before Python starts; the prior Python process cannot prove pre-exec loader/shell safety. Recheck the four known binary pins immediately before mutation and stop on drift. |
+| Installation parents | Existing `/usr/local`, `/etc` and their ancestors must be root-owned, nonsymlink and not group/world writable. `/usr/local/libexec` is either trusted existing or absent; only the absent case creates that explicit parent. Absence of leaf paths did not validate these ancestors. Recheck leaf/account-name absence; do not overwrite or repurpose collisions. |
+| OS and Python runtime | Trusted `/usr/lib/os-release` establishes Ubuntu 22.04 without publishing its contents. Under `-I -S -B`, allow only `/usr/lib/python310.zip`, `/usr/lib/python3.10`, `/usr/lib/python3.10/lib-dynload`; loaded report stdlib origins and ancestors must be trusted. Verify the same libraries the retained helper imports, not arbitrary user modules. These checks still do not prove earlier loader hooks safe. |
+| Install and rollback tools | Existing root-owned nonsymlink executable `/usr/sbin/groupadd`, `/usr/sbin/useradd`, `/usr/bin/install`, `/usr/bin/id`, `/usr/bin/rm`, `/usr/bin/rmdir`, `/usr/sbin/userdel`, `/usr/sbin/groupdel` and trusted ancestors, with actual hashes bound in the final operator payload. Missing tools stop; no package installation. Docker's executable bit was not reported and must also be checked. |
+| Existing disk space | Report available bytes on the existing `/usr/local` and `/etc` filesystems. Require at least 10 MiB each for this small source/config/account operation; do not allocate capacity or capture backup bytes. The helper itself is 21,788 bytes. |
+| Owner console and byte delivery | Read back the selected Shanghai instance/main account and existing administrator command-management channel. Confirm `costflow-host-report-v2` is unused, existing agent online, instance RUNNING and VPC. OrcaTerm is not evidence of any of those TAT prerequisites. Resolve an existing owner-controlled plaintext delivery method for the exact helper bytes; no unsupported automatic control, new credential/channel, remote download-and-run or new agent/network. |
+
+Do not require the owner to select numeric IDs, paths or command settings.
+The operator collects this bundle, prepares its exact check/installation bytes
+and records pass/fail. A failed or unknown prerequisite blocks installation.
+Docker daemon 26, the exact ten-container set, actual privilege/capability drop,
+bounded report and timing remain checks of the **one approved owner-run report**
+after installation; there is no extra general Docker/DB discovery in this bundle.
+Full backup/recovery facts and later CAM acceptance remain their separate scopes.
+
+Minimal read-only approval draft, after its exact payload has been reviewed:
+
+> 是否同意在同一台 `lhins-aj1j9uqu` 上做一次补充只读安装前检查，
+> 核对 Ubuntu/标准库、目标父目录、现有安装及回滚工具和可用空间，
+> 并在你已有的腾讯控制台只读确认账号、TAT 状态和固定命令名？
+> 只返回固定的检查结果和哈希；不写文件、不安装、不改权限、不读业务数据或密钥。
+> 任一项不通过就停止；不增加服务或登录凭据。
+
+#### Exact installation manifest, still disabled
+
+`installation_review_manifest` in the existing template is the concrete review
+record. It is not an installer. Source is the unchanged 21,788-byte
+`scripts/ops_host_inventory.py` from `c9f48a492d61ebaaf699a1098cc3abe8e0d08d4a`,
+SHA-256 `13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e`.
+Only the separately approved owner can deliver/install those exact bytes.
+
+1. Refresh prerequisites/pins and confirm the action window. Use the existing
+   owner administrator channels only. If their actual availability or exact
+   source-delivery method is not confirmed, do not offer installation as ready.
+2. Create only new system group/user `costflow-report` with the fixed absolute
+   groupadd/useradd arguments in the manifest, nologin, `/nonexistent`, no home,
+   locked password, no supplementary groups/sudo/Docker access. OS allocation
+   supplies IDs; read back positive UID/GID below 65534, the expected name/shell/
+   home, and primary-group-only membership. The new GID must not be 999. New
+   account records are system writes explicitly included in this approval;
+   existing accounts are not modified.
+3. Create `/usr/local/libexec` only if absent; otherwise verify it without
+   changing it. Create `/usr/local/libexec/costflow` and
+   `/etc/costflow-host-inventory` root:root 0755, and the empty
+   `/etc/costflow-host-inventory/docker` root:root 0700. Do not change any existing
+   directory or socket permissions.
+4. Receive only the reviewed source at root:root 0600
+   `/usr/local/libexec/costflow/.host-inventory.py.pending`; verify its exact size
+   and hash before installing root:root 0755 `host-inventory.py`. This temporary
+   file holds nonsecret reviewed source, not a production data/backup copy. Source delivery
+   and its removal are explicit installation writes, excluded from the earlier
+   no-file-write bootstrap. No general uploaded executor or download-and-run.
+5. Render the existing closed approval schema with actual verified UID/GID,
+   pinned script/Python/Docker hashes, instance `lhins-aj1j9uqu` and
+   `metadata_sha256=null`. Use only root:root 0600
+   `/etc/costflow-host-inventory/.approval.json.pending` and `approval.json`;
+   record exact resolved bytes/hash before each final copy. Initially disabled;
+   enable only after all account/path/hash checks immediately before the one
+   approved owner-run report. Do not install recovery metadata or Docker config
+   credentials. Remove only the two matching pending files after readback.
+6. Run the exact fixed report once in the verified owner terminal. Retain only
+   its bounded closed JSON / fixed blocked code. This qualifies host/report
+   behavior, **not TAT startup or persistent access**. Any failed report blocks
+   command creation/activation; use the reviewed literal rollback or stop safely.
+7. After successful host acceptance and owner-account/name checks, use the
+   existing owner administrator console to create exactly one
+   `costflow-host-report-v2`, SHELL, `EnableParameter=false`, Username root,
+   WorkingDirectory `/`, Timeout 50, no default parameters or COS fields.
+   Content is the exact fixed 45-second command above (SHA-256
+   `5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320`,
+   UTF-8/no trailing newline). The API's required Base64 is transport encoding
+   of these reviewed bytes, not hidden executable code. Read back actual
+   CommandId, decoded content hash, settings and account/region; never invent
+   an ID or modify/reuse an existing command. CreateCommand is operation-level
+   resource `*` under existing **owner** authority, never a developer grant.
+   Creation does not invoke TAT. No TAT execution is included by implication.
+
+No step changes containers, database, application, backup jobs, TLS/certificate
+trust, firewall/network, existing credentials or the three current read grants.
+No paid service, package, CI runner/workflow or production staging stack.
+
+Rollback is a literal reviewed list, also in the template: remove only the new
+read-back command with owner-only `tat:DeleteCommand` and that exact ID;
+hash/ownership-matched new pending/helper/approval files;
+then newly created directories while empty. Remove `/usr/local/libexec` only
+if created here. Remove only the newly allocated account/group after actual
+ID/membership/process/file-reference checks; never force deletion or remove a
+home recursively. Unknown references or ownership/hash drift stop cleanup rather
+than expand its scope. Do not remove existing accounts, resources or grants.
+
+Chinese installation approval draft, **only after the prerequisite results,
+exact delivery/payload bytes, source/binary/tool pins and rollback are attached**:
+
+> 是否批准在 `lhins-aj1j9uqu` 上新增专用的禁登录报告账号及上述固定文件，
+> 安装这份哈希已绑定的只读 helper，并由你在现有终端运行一次受限报告？
+> 报告通过后，仅在你已有的管理员控制台创建一个固定 TAT 命令，
+> 不授予 `costflow-dot-ops` 任何新权限，也不自动通过 TAT 执行。
+> 这是新增账号和文件的系统写入；不会修改应用、容器、数据库、备份或网络，
+> 不加入 Docker 组、不创建凭据或付费服务。只在确认的操作窗口内执行，
+> 失败按随附的精确回滚清单处理。
+
+TAT launcher/override, output destination, readback isolation, rate/concurrency
+and $0 controls remain unverified. Rehearse adversarial cases only in existing
+isolated approved resources; do not inject hooks or unsafe COS destinations into
+production and do not silently add test resources or a service. Creating the
+fixed command or passing the owner-terminal report establishes none of those
+TAT properties. There is no temporary developer grant in Step 2. Any later
+owner-only TAT test needs its own exact action-time scope; the conditional grant
+and safe CAM acceptance are governed by Step 3.
 
 ### Step 3 — conditional exact grant and CAM acceptance
 
@@ -511,6 +636,8 @@ budget and review it separately; this preparation does not start it.
 Only an ordinary preparation branch may be published after
 independent review. At the inspected source, all push workflows restrict named
 branches (main/master or exact activation branches); the follow-up `prep/server-ops-handoff-20261003` matches none.
+The receipt/installation-review branch `prep/server-ops-install-review-20261003`
+also matches none of the nine checked-in push workflow filters at this source.
 Do not open a PR: existing PR CI would run. Recheck remote workflow triggers
 before publication; unknown external integrations are not claimed enumerated.
 Integration, Windows and fresh-cluster files remain owned by other workers.
@@ -532,6 +659,12 @@ or real security/recovery rehearsal is authorized by this preparation.
 - [RunCommand](https://cloud.tencent.com/document/api/1340/52676):
   supports Lighthouse, no-save temporary execution and fixed execution/output settings;
   no such action is granted to the existing three-action identity here.
+- [CreateCommand](https://cloud.tencent.com/document/api/1340/52684): fixed
+  SHELL/parameter/user/cwd/timeout/output settings, Base64 transport of Content
+  and actual returned CommandId; creating a command does not execute it.
+- [DeleteCommand](https://cloud.tencent.com/document/api/1340/52683): exact-ID
+  owner rollback only; an executing/associated command can refuse deletion,
+  which does not authorize broad cleanup or new execution controls.
 - [Tencent TAT pricing](https://cloud.tencent.com/document/product/1340/50825):
   TAT functionality is free; an existing online instance is required. This does
   not promise that traffic, COS, GitHub or recovery capacity is free.

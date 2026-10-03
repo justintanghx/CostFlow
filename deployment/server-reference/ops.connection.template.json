@@ -4,8 +4,8 @@
   "execution_supported": false,
   "max_incremental_usd": 0,
   "source": {
-    "commit": "1f566bdc519cc83c8baaf4dc5a617d3b9395ea47",
-    "tree": "c0ed7c05cb0852ad83c633a94ccddc0c31d02e39"
+    "commit": "fe0c3d4d422531411d9a74f778fa059d8a20b02e",
+    "tree": "1fc191c101b379c5c442bf8d9d53a8a1107d8463"
   },
   "target": {
     "region": "ap-shanghai",
@@ -81,9 +81,9 @@
     "schema": "costflow.host_inventory_owner_approval.v2",
     "enabled": false,
     "instance_id": "lhins-aj1j9uqu",
-    "script_sha256": null,
-    "python_sha256": null,
-    "docker_sha256": null,
+    "script_sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
+    "python_sha256": "45692c3da2492563eabf0a8f5dc18d20dc9c34ffe3a18202563e00bae684be91",
+    "docker_sha256": "847c97fffe421bc650ddc375068c86fb00841439869a24f8b515e1265a903b76",
     "report_uid": null,
     "report_gid": null,
     "metadata_sha256": null
@@ -121,28 +121,23 @@
   },
   "activation_stages": {
     "read_only_bootstrap": {
-      "approval": "not_requested",
-      "channel": "existing owner administrator Lighthouse console / API Explorer session only",
+      "approval": "owner_reported_completed_for_this_exact_body_only",
+      "channel": "owner existing manual OrcaTerm terminal; no command execution grant or TAT use asserted",
       "delegated_identity": null,
       "instance_ids": [
         "lhins-aj1j9uqu"
       ],
-      "action": "tat:RunCommand",
-      "SaveCommand": false,
-      "EnableParameter": false,
-      "Username": "root",
-      "WorkingDirectory": "/",
-      "Timeout": 30,
-      "output_cos": false,
       "content_reference": "docs/READ_ONLY_HOST_INVENTORY.md#minimal-read-only-bootstrap",
-      "max_executions": 1,
       "delegated_cam_changes": false,
       "content_sha256": "6449deb71c741abbeb94af51e607c2e9fc71ffaa674867c5a446b165c526e2b5",
-      "content_encoding": "UTF-8, no trailing newline"
+      "content_encoding": "UTF-8, no trailing newline",
+      "executed_by_this_agent": false,
+      "actual_channel": "owner manual OrcaTerm terminal; no TAT RunCommand execution is asserted",
+      "receipt_reference": "owner_supplied_bootstrap_receipt"
     },
     "fixed_install_and_create": {
       "approval": "not_requested",
-      "operator_channel": "same separately authorized owner administrator session",
+      "operator_channel": "existing owner manual OrcaTerm for host; separately verified existing Tencent administrator console/API Explorer for CreateCommand; both require exact action-time approval",
       "script_sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
       "command_content_sha256": "5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320",
       "command_content_encoding": "UTF-8, no trailing newline",
@@ -176,8 +171,8 @@
     "command_id": null,
     "report_uid": null,
     "report_gid": null,
-    "python_sha256": null,
-    "docker_sha256": null,
+    "python_sha256": "45692c3da2492563eabf0a8f5dc18d20dc9c34ffe3a18202563e00bae684be91",
+    "docker_sha256": "847c97fffe421bc650ddc375068c86fb00841439869a24f8b515e1265a903b76",
     "launcher_trust_and_override_review_reference": null,
     "exact_policy_sha256": null,
     "acceptance_reference": null
@@ -190,5 +185,248 @@
     "commit": "c9f48a492d61ebaaf699a1098cc3abe8e0d08d4a",
     "tree": "1f38a22b7decfcedfd97863546884838ad1d7668",
     "implementation_changed": false
+  },
+  "owner_supplied_bootstrap_receipt": {
+    "provenance": "owner_supplied_manual_OrcaTerm_readback_not_independently_authenticated",
+    "source_message_id": "messageSentinel_9215e7143c8c8191b9f32c315f4ae6f4",
+    "instance_id": "lhins-aj1j9uqu",
+    "region": "ap-shanghai",
+    "execution_utc": null,
+    "bootstrap_body_sha256": "6449deb71c741abbeb94af51e607c2e9fc71ffaa674867c5a446b165c526e2b5",
+    "wrapped_command_sha256": "8ea139c6ceb7d756413e970b03d15c63ebc8d01b81a83d984278cafbd575f6f0",
+    "two_paste_bytes": [
+      1568,
+      1567
+    ],
+    "readback": {
+      "schema": "costflow.ops_bootstrap_readback.v1",
+      "status": "observed",
+      "python_version": [
+        3,
+        10,
+        12
+      ],
+      "binaries": {
+        "python3.10": {
+          "trusted": true,
+          "sha256": "45692c3da2492563eabf0a8f5dc18d20dc9c34ffe3a18202563e00bae684be91"
+        },
+        "docker": {
+          "trusted": true,
+          "sha256": "847c97fffe421bc650ddc375068c86fb00841439869a24f8b515e1265a903b76"
+        },
+        "env": {
+          "trusted": true,
+          "sha256": "9b5a2c349d5f54684960e3282e56dadce404ce27bb136bd3b3f6bc18390d4d40"
+        },
+        "timeout": {
+          "trusted": true,
+          "sha256": "0618e1ae490fafc2fa57664dae2f6f7c11f469f97e7083406f823d9083d43361"
+        }
+      },
+      "install_paths": {
+        "/usr/local/libexec/costflow": "absent",
+        "/usr/local/libexec/costflow/host-inventory.py": "absent",
+        "/etc/costflow-host-inventory": "absent"
+      },
+      "socket_trusted": true,
+      "socket_gid": 999,
+      "nonlogin_shell_trusted": true,
+      "account_name_available": true,
+      "group_name_available": true,
+      "systemd_pid1": true,
+      "host_network_namespace": true
+    },
+    "unknowns": "execution timestamp, remote authentication, TAT agent/VPC/owner API channel and startup boundary are not inferred from this receipt"
+  },
+  "installation_review_manifest": {
+    "enabled": false,
+    "execution_supported": false,
+    "owner_installation_approval": "not_requested",
+    "instance_id": "lhins-aj1j9uqu",
+    "region": "ap-shanghai",
+    "host_channel": "existing owner OrcaTerm session only after action-time approval; no agent control is connected",
+    "command_channel": "existing owner administrator Tencent console/API Explorer; availability/account readback still required",
+    "helper_source": {
+      "commit": "c9f48a492d61ebaaf699a1098cc3abe8e0d08d4a",
+      "path": "scripts/ops_host_inventory.py",
+      "bytes": 21788,
+      "sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e"
+    },
+    "launcher_binary_pins": {
+      "python3.10": {
+        "path": "/usr/bin/python3.10",
+        "sha256": "45692c3da2492563eabf0a8f5dc18d20dc9c34ffe3a18202563e00bae684be91",
+        "provenance": "owner_supplied_bootstrap_receipt"
+      },
+      "docker": {
+        "path": "/usr/bin/docker",
+        "sha256": "847c97fffe421bc650ddc375068c86fb00841439869a24f8b515e1265a903b76",
+        "provenance": "owner_supplied_bootstrap_receipt"
+      },
+      "env": {
+        "path": "/usr/bin/env",
+        "sha256": "9b5a2c349d5f54684960e3282e56dadce404ce27bb136bd3b3f6bc18390d4d40",
+        "provenance": "owner_supplied_bootstrap_receipt"
+      },
+      "timeout": {
+        "path": "/usr/bin/timeout",
+        "sha256": "0618e1ae490fafc2fa57664dae2f6f7c11f469f97e7083406f823d9083d43361",
+        "provenance": "owner_supplied_bootstrap_receipt"
+      }
+    },
+    "required_preinstall_readback": {
+      "existing_install_ancestors_root_owned_non_symlink_non_writable": null,
+      "usr_local_libexec_status_trusted_existing_or_absent": null,
+      "ubuntu_2204_and_trusted_usr_lib_os_release": null,
+      "isolated_python_path_and_loaded_stdlib_ownership": null,
+      "docker_executable": null,
+      "installation_and_rollback_tools_trusted_with_hashes": null,
+      "usr_local_and_etc_filesystem_headroom_at_least_10_mib": null,
+      "existing_owner_host_channel_and_selected_instance": null,
+      "existing_owner_console_account_and_command_name_available": null,
+      "tat_agent_online_instance_running_and_vpc": null,
+      "owner_controlled_exact_helper_byte_delivery_method": null,
+      "trusted_owner_launcher_before_interpreter_start": null
+    },
+    "fixed_tools_to_verify": [
+      "/usr/sbin/groupadd",
+      "/usr/sbin/useradd",
+      "/usr/bin/install",
+      "/usr/bin/id",
+      "/usr/bin/rm",
+      "/usr/bin/rmdir",
+      "/usr/sbin/userdel",
+      "/usr/sbin/groupdel"
+    ],
+    "new_account": {
+      "name": "costflow-report",
+      "group": "costflow-report",
+      "allocation": "OS system allocation and numeric readback; no supplied IDs",
+      "groupadd_argv": [
+        "/usr/sbin/groupadd",
+        "--system",
+        "costflow-report"
+      ],
+      "useradd_argv": [
+        "/usr/sbin/useradd",
+        "--system",
+        "--gid",
+        "costflow-report",
+        "--no-create-home",
+        "--home-dir",
+        "/nonexistent",
+        "--shell",
+        "/usr/sbin/nologin",
+        "--password",
+        "!",
+        "costflow-report"
+      ],
+      "password_login": "explicit locked marker !; no usable password, key or credential supplied",
+      "supplementary_groups": [],
+      "sudo": false,
+      "docker_socket_access": false,
+      "uid": null,
+      "gid": null,
+      "must_not_use_docker_socket_gid": 999,
+      "system_account_records": "only new costflow-report records in existing OS account databases; do not modify existing accounts"
+    },
+    "directories": [
+      {
+        "path": "/usr/local/libexec",
+        "owner_uid": 0,
+        "owner_gid": 0,
+        "mode": "0755",
+        "create": "only if absent; otherwise verify without changing",
+        "remove_on_rollback": "only if created here and still empty"
+      },
+      {
+        "path": "/usr/local/libexec/costflow",
+        "owner_uid": 0,
+        "owner_gid": 0,
+        "mode": "0755",
+        "create": "must remain absent before approved creation"
+      },
+      {
+        "path": "/etc/costflow-host-inventory",
+        "owner_uid": 0,
+        "owner_gid": 0,
+        "mode": "0755",
+        "create": "must remain absent before approved creation"
+      },
+      {
+        "path": "/etc/costflow-host-inventory/docker",
+        "owner_uid": 0,
+        "owner_gid": 0,
+        "mode": "0700",
+        "contents": "empty; never install Docker credentials"
+      }
+    ],
+    "files": [
+      {
+        "path": "/usr/local/libexec/costflow/.host-inventory.py.pending",
+        "owner_uid": 0,
+        "owner_gid": 0,
+        "mode": "0600",
+        "bytes": 21788,
+        "sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
+        "purpose": "temporary reviewed-source handoff only; remove exact file after final copy/hash readback"
+      },
+      {
+        "path": "/usr/local/libexec/costflow/host-inventory.py",
+        "owner_uid": 0,
+        "owner_gid": 0,
+        "mode": "0755",
+        "bytes": 21788,
+        "sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e"
+      },
+      {
+        "path": "/etc/costflow-host-inventory/.approval.json.pending",
+        "owner_uid": 0,
+        "owner_gid": 0,
+        "mode": "0600",
+        "purpose": "temporary closed JSON with post-creation verified UID/GID; no secrets; exact resolved hash recorded before copy"
+      },
+      {
+        "path": "/etc/costflow-host-inventory/approval.json",
+        "owner_uid": 0,
+        "owner_gid": 0,
+        "mode": "0600",
+        "shape_reference": "host_approval_candidate",
+        "initial_enabled": false,
+        "enable": "only after approved account/file checks, binding actual IDs immediately before the one owner-run acceptance report"
+      }
+    ],
+    "recovery_metadata": "not installed; metadata_sha256=null",
+    "first_report": {
+      "count": 1,
+      "channel": "verified owner terminal only; no TAT execution is included unless separately verified and explicitly approved",
+      "body_reference": "command_candidate.Content",
+      "maximum_command_seconds": 45,
+      "kill_grace_seconds": 2,
+      "helper_internal_seconds": 40,
+      "child_seconds": 8,
+      "maximum_stdout_bytes": 65536
+    },
+    "fixed_command_creation": {
+      "name": "costflow-host-report-v2",
+      "create_after": "successful approved installation and owner-run acceptance; confirmed owner account/name availability",
+      "action": "tat:CreateCommand",
+      "resource": "* under existing owner administrator only",
+      "command_reference": "command_candidate",
+      "content_encoding": "API requires Base64 of exact reviewed UTF-8 bytes; this is transport encoding, not obscured executable code",
+      "content_sha256": "5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320",
+      "grant_to_costflow_dot_ops": false,
+      "command_id": null
+    },
+    "rollback": [
+      "No new developer grant exists; preserve the three existing Lighthouse reads.",
+      "If created, remove only the read-back new fixed CommandId under separately approved rollback authority; never reuse/edit/delete an existing command.",
+      "Stop on ownership/hash/identity drift; remove only matching newly created pending/helper/approval files by their exact literal paths, no recursive deletion.",
+      "Remove only newly created directories while empty, including /usr/local/libexec only if created here.",
+      "Remove only the newly allocated costflow-report user/group after checking actual UID/GID, memberships, processes and file references; no forced or recursive account deletion."
+    ],
+    "persistent_grant": "not requested; startup/override/COS/readback/rate/$0 acceptance remains a later conditional action",
+    "release_backup_and_signing_scope": "excluded; no services, packages, credentials, networking, database/container changes or production backup capture"
   }
 }
