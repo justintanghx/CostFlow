@@ -1,4 +1,5 @@
-name: Synthetic native signing ownership rehearsal (disabled)
+# PROPOSAL TEXT ONLY. Not installed. Exact owner action-time approval is pending.
+name: Synthetic native signing ownership rehearsal (owner activation)
 'on':
   workflow_dispatch:
     inputs:
@@ -13,10 +14,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   native_ownership_rehearsal:
-    # No runner allocation or native action while literally false. Filling pins
-    # or merging this file grants no execution or persistent-object approval.
+    # Frozen proposal: install byte-for-byte only after owner action-time approval.
+    # Standard hosted job, first attempt only; no automatic or untrusted trigger.
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' &&
       github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
       github.ref == 'refs/heads/cloud/signing-native-ownership-activation' &&
@@ -30,9 +31,9 @@ jobs:
     env:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
-      FROZEN_PROBE_SHA: ''
-      FROZEN_PROBE_TREE: ''
-      FROZEN_APPROVAL_SHA256: ''
+      FROZEN_PROBE_SHA: 005cd9854ba60a2eabb271c9827b0c85f5002e0e
+      FROZEN_PROBE_TREE: 82e5da4a791f1041935fb6a6272a10504d9cc51a
+      FROZEN_APPROVAL_SHA256: 2bb9908d05204f1af3b66682f0737441ff2c630ace05317b9681533d736d6f17
       APPROVED_WORKFLOW_SHA: ${{ inputs.approved_workflow_sha }}
     steps:
       - name: Reject missing allocation approval
