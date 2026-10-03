@@ -494,7 +494,7 @@ OBSERVER_PRIMITIVES = {
     "process.inspect", "process.birth_read", "process.path_read", "process.birth", "process.path_length",
     "process.session", "process.identity_readback", "process.identity_changed", "process.budget",
     "image.open", "image.stat_before", "image.path_stat_before", "image.size", "image.stable_before",
-    "image.read", "image.stat_after", "image.path_stat_after", "image.stable_after",
+    "image.read", "image.stat_after", "image.path_stat_after", "image.stable_after", "image.stamp_runtime",
     "worker.start", "worker.ready_poll", "worker.ready_read", "worker.ready_nonce", "worker.ready_budget",
     "worker.ack", "worker.argv_path", "worker.identity_initial", "worker.dependencies", "worker.ready_shape",
     "output.measure", "barrier.create", "barrier.cleanup",
@@ -504,6 +504,12 @@ OBSERVER_PRIMITIVES = {
     "worker.identity_reread", "worker.identity_match", "worker.controller", "worker.wait",
     "worker.cleanup_poll", "worker.kill", "worker.reap", "worker.unclassified",
 }
+
+OBSERVER_PRIMITIVES.update(
+    f"{stage}.{field}"
+    for stage in ("image.stable_before", "image.handle_stable", "image.stable_after")
+    for field in ("dev", "ino", "size", "mtime", "ctime", "birthtime")
+)
 
 
 class ObserverPrimitiveFailure(RuntimeError):
@@ -1458,6 +1464,37 @@ def observation_budget(deadline: float) -> None:
         raise InfrastructureFailure("guard.budget", {"timed_out": True, "timeout_seconds": 12})
 
 
+def require_image_stamp(left, right, stage: str, *, same_handle: bool = False) -> None:
+    """Compare like semantics; Windows path ctime is birth, handle ctime is change.
+
+    Pinned CPython 3.13.7 path stat overwrites ctime with birthtime, whereas
+    fstat retains ChangeTime. Cross-API comparison binds birthtime; the original
+    handle's ChangeTime must still be stable across hashing. No field is omitted
+    on missing/malformed data, and only fixed field identifiers escape.
+    """
+    windows = sys.platform == "win32"
+    if windows:
+        observer_require("image.stamp_runtime", sys.implementation.name == "cpython"
+                         and sys.version_info[:3] == (3, 13, 7))
+    fields = [("dev", "st_dev"), ("ino", "st_ino"), ("size", "st_size"), ("mtime", "st_mtime_ns")]
+    if windows:
+        fields.append(("birthtime", "st_birthtime_ns"))
+    if same_handle or not windows:
+        fields.append(("ctime", "st_ctime_ns"))
+    for field, attribute in fields:
+        code = f"{stage}.{field}"
+        a = observer_call(code, lambda attribute=attribute: getattr(left, attribute))
+        b = observer_call(code, lambda attribute=attribute: getattr(right, attribute))
+        observer_require(code, type(a) is int and type(b) is int and a == b)
+    if windows and not same_handle:
+        code = f"{stage}.ctime"
+        change = observer_call(code, lambda: left.st_ctime_ns)
+        creation = observer_call(code, lambda: right.st_ctime_ns)
+        # Fail closed if this runtime's path stat no longer has the pinned semantics.
+        observer_require(code, type(change) is int and type(creation) is int
+                         and creation == right.st_birthtime_ns)
+
+
 def observed_process(pid: int, deadline: float) -> dict:
     """Fresh objects and stable file stamps reject PID reuse and image replacement."""
     psutil = observer_call("process.dependencies", lambda: __import__("psutil"))
@@ -1473,19 +1510,20 @@ def observed_process(pid: int, deadline: float) -> dict:
 
     before = identity()
     image = before[1]
-    def stamp(s):
-        return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
     with observer_call("image.open", lambda: image.open("rb")) as stream:
         start = observer_call("image.stat_before", lambda: os.fstat(stream.fileno()))
-        observer_require("image.size", 0 < start.st_size <= 256 * 1024 * 1024)
-        observer_require("image.stable_before", stamp(start) == stamp(observer_call("image.path_stat_before", image.stat)))
+        size = observer_call("image.stable_before.size", lambda: start.st_size)
+        observer_require("image.stable_before.size", type(size) is int)
+        observer_require("image.size", 0 < size <= 256 * 1024 * 1024)
+        require_image_stamp(start, observer_call("image.path_stat_before", image.stat), "image.stable_before")
         sha = hashlib.sha256()
         while chunk := observer_call("image.read", lambda: stream.read(1024 * 1024)):
             observer_call("process.budget", lambda: observation_budget(deadline))
             sha.update(chunk)
         end = observer_call("image.stat_after", lambda: os.fstat(stream.fileno()))
         path_end = observer_call("image.path_stat_after", image.stat)
-        observer_require("image.stable_after", stamp(start) == stamp(end) == stamp(path_end))
+        require_image_stamp(start, end, "image.handle_stable", same_handle=True)
+        require_image_stamp(end, path_end, "image.stable_after")
     after = observer_call("process.identity_readback", identity)
     observer_require("process.identity_changed", after == before)
     return {"pid": pid, "created": before[0], "path": str(image), "sha256": sha.hexdigest(), "session_id": before[2]}

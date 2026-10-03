@@ -1,27 +1,34 @@
 # Full cloud qualification — local preparation, 2026-10-01
 
-## Observer launch diagnosis after the combined run — 2026-10-03
+## Observer file-stamp repair after native selfcheck — 2026-10-03
 
-[Run 37091983096](https://github.com/justintanghx/CostFlow/actions/runs/37091983096)
-failed at baseline observer launch, before DPAPI, Setup or product execution.
-The receipt identifies a parent-side identity verification failure but does not
-identify its inner predicate. It provides no passive window qualification.
-Detailed receipts remain private and outside Git; no retry has been issued.
+[Observer-only run 37094688009](https://github.com/justintanghx/CostFlow/actions/runs/37094688009)
+reached the nonce ready barrier, then failed at `image.stable_before` before image
+hashing and direct-worker verification. Output sizes were actually measured as
+zero; owned cleanup and source readback completed. The receipt did not identify
+the differing stamp field. No window, DPAPI, Setup or product acceptance ran.
 
-The offline preparation now labels each worker/path/image/parent/argument/readback
-primitive. One atomic nonce ready/ack barrier precedes verification; it grants no
-identity authority and mismatches are never retried. Only Windows filesystem
-arguments normalize; bootstrap, flags and source identities stay exact. The
-existing directly owned base-Python handle remains the sole termination target.
+Pinned CPython 3.13.7 [Windows path stat](https://github.com/python/cpython/blob/v3.13.7/Modules/posixmodule.c#L2063-L2072)
+copies birthtime into ctime, while [fstat](https://github.com/python/cpython/blob/v3.13.7/Python/fileutils.c#L1143-L1191)
+retains ChangeTime. The former five-field cross-API tuple therefore compares
+unlike time semantics. This source defect is confirmed; the actual failing field
+in the native run remains unmeasured. The repair compares device/inode, size,
+mtime and birthtime across handle/path snapshots, preserves ChangeTime and all
+other fields on the same handle across hashing, and checks pinned path-ctime
+semantics. Missing/malformed fields, unsupported Windows runtimes and every
+mismatch fail closed with fixed per-field codes; no values enter the diagnostic.
+Linux retains its original ctime comparison. PID/birth/path/session, hash, PPID,
+arguments and fresh identity readback remain required without mismatch retries.
 
-The disabled `cloud-windows-observer-launch-selfcheck.yml` exercises this same
-launcher with only locked build tools and the locked psutil wheel. It downloads
-no product assets and invokes no provenance, DPAPI, window collection or install
-prerequisite. Its launch step is capped at one minute, the worker at 15 seconds,
-and exact-owned reap at five seconds; selfcheck Git commands use three-second
-timeouts. Native execution, exact activation pins, independent final review,
-fresh budget evidence and specific parent authorization remain outstanding.
-This launch selfcheck must pass before another historical workflow is proposed.
+The disabled `cloud-windows-observer-launch-selfcheck.yml` now names a fresh
+stamp-qualification branch. It retains the smallest observer-only scope: locked
+build tools and psutil, no product assets, provenance, DPAPI, window collection
+or installation. The job is capped at five minutes, launch step at one minute,
+worker at 15 seconds and owned reap at five seconds. Only the bounded private
+receipt has one-day retention. Focused offline validation and independent source
+review qualify preparation only. A new native run needs reviewed exact source
+and activation pins, fresh budget evidence and specific parent authorization;
+none is automatically triggered by preparation publication.
 
 ## Combined passive precheck and historical installation proposal — 2026-10-03
 

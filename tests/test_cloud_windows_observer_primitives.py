@@ -323,3 +323,115 @@ def test_selfcheck_stdout_omits_ephemeral_process_metadata(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "SECRET" not in out and "123456" not in out
     assert json.loads(out)["failure"]["observer_primitive"] == "worker.parent"
+
+
+STAMP_FIELDS = {"dev": "st_dev", "ino": "st_ino", "size": "st_size", "mtime": "st_mtime_ns",
+                "ctime": "st_ctime_ns", "birthtime": "st_birthtime_ns"}
+STAMP_STAGES = ("image.stable_before", "image.handle_stable", "image.stable_after")
+
+
+def windows_stamp(*, path=False):
+    # Stable files may have distinct creation and change times on pinned Windows.
+    return SimpleNamespace(st_dev=1, st_ino=123, st_size=14, st_mtime_ns=300,
+                           st_ctime_ns=200 if path else 400, st_birthtime_ns=200)
+
+
+@pytest.fixture
+def stamped_process(tmp_path, monkeypatch):
+    import psutil
+
+    image = tmp_path / "synthetic-image"
+    image.write_bytes(b"synthetic-only")
+    snapshots = [windows_stamp(), windows_stamp(path=True), windows_stamp(), windows_stamp(path=True)]
+    handles, paths = iter((snapshots[0], snapshots[2])), iter((snapshots[1], snapshots[3]))
+    wrapper = SimpleNamespace(open=image.open, stat=lambda: next(paths))
+    monkeypatch.setattr(d.sys, "platform", "win32")
+    monkeypatch.setattr(d, "local_image_path", lambda _: wrapper)
+    monkeypatch.setattr(d.os, "fstat", lambda _: next(handles))
+    monkeypatch.setattr(d, "local_process_session", lambda _: 2)
+    monkeypatch.setattr(psutil, "Process", lambda _: SimpleNamespace(create_time=lambda: 100.0, exe=lambda: str(image)))
+    return snapshots
+
+
+def test_windows_process_accepts_stable_distinct_birth_and_change_times(stamped_process):
+    result = d.observed_process(123, time.monotonic() + 1)
+    assert result["sha256"] == d.hashlib.sha256(b"synthetic-only").hexdigest()
+    assert result["created"] == 100.0 and result["session_id"] == 2
+
+
+@pytest.mark.parametrize("stage", STAMP_STAGES)
+@pytest.mark.parametrize("field", STAMP_FIELDS)
+def test_windows_each_before_handle_after_field_mutation_rejected(stamped_process, stage, field):
+    snapshot = stamped_process[{"image.stable_before": 1, "image.handle_stable": 2, "image.stable_after": 3}[stage]]
+    attribute = STAMP_FIELDS[field]
+    setattr(snapshot, attribute, getattr(snapshot, attribute) + 1)
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.observed_process(123, time.monotonic() + 1)
+    assert caught.value.code == f"{stage}.{field}"
+    assert set(caught.value.receipt) <= {"observer_primitive", "exception_kind", "os_error"}
+    assert "123" not in json.dumps(caught.value.receipt)
+
+
+@pytest.mark.parametrize("stage", STAMP_STAGES)
+@pytest.mark.parametrize("field", STAMP_FIELDS)
+@pytest.mark.parametrize("malformed", ["missing", "bool", "text"])
+def test_windows_each_stamp_field_missing_or_malformed_fails_closed(monkeypatch, stage, field, malformed):
+    monkeypatch.setattr(d.sys, "platform", "win32")
+    left, right = windows_stamp(), windows_stamp(path=stage != "image.handle_stable")
+    attribute = STAMP_FIELDS[field]
+    if malformed == "missing":
+        delattr(right, attribute)
+    else:
+        setattr(right, attribute, True if malformed == "bool" else "SECRET-field-value")
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.require_image_stamp(left, right, stage, same_handle=stage == "image.handle_stable")
+    assert caught.value.code == f"{stage}.{field}" and "SECRET" not in json.dumps(caught.value.receipt)
+
+
+@pytest.mark.parametrize("malformed", [None, True, "SECRET-change"])
+def test_windows_handle_change_time_is_required_before_hashing(monkeypatch, malformed):
+    monkeypatch.setattr(d.sys, "platform", "win32")
+    left, right = windows_stamp(), windows_stamp(path=True)
+    left.st_ctime_ns = malformed
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.require_image_stamp(left, right, "image.stable_before")
+    assert caught.value.code == "image.stable_before.ctime"
+    assert "SECRET" not in json.dumps(caught.value.receipt)
+
+
+@pytest.mark.parametrize("mode", ["version", "implementation"])
+def test_windows_stamp_semantics_require_exact_pinned_runtime(monkeypatch, mode):
+    monkeypatch.setattr(d.sys, "platform", "win32")
+    if mode == "version":
+        monkeypatch.setattr(d.sys, "version_info", (3, 13, 8))
+    else:
+        monkeypatch.setattr(d.sys, "implementation", SimpleNamespace(name="other"))
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.require_image_stamp(windows_stamp(), windows_stamp(path=True), "image.stable_before")
+    assert caught.value.code == "image.stamp_runtime"
+
+
+def test_non_windows_cross_api_still_compares_change_time(monkeypatch):
+    monkeypatch.setattr(d.sys, "platform", "linux")
+    left, right = windows_stamp(), windows_stamp(path=True)
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.require_image_stamp(left, right, "image.stable_before")
+    assert caught.value.code == "image.stable_before.ctime"
+    right.st_ctime_ns = left.st_ctime_ns
+    del left.st_birthtime_ns, right.st_birthtime_ns
+    d.require_image_stamp(left, right, "image.stable_before")
+
+
+@pytest.mark.parametrize("field", STAMP_FIELDS)
+@pytest.mark.parametrize("malformed", ["missing", "bool", "text"])
+def test_initial_handle_fields_fail_with_exact_code_before_hash(stamped_process, field, malformed):
+    initial = stamped_process[0]
+    attribute = STAMP_FIELDS[field]
+    if malformed == "missing":
+        delattr(initial, attribute)
+    else:
+        setattr(initial, attribute, True if malformed == "bool" else "SECRET-initial-field")
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.observed_process(123, time.monotonic() + 1)
+    assert caught.value.code == f"image.stable_before.{field}"
+    assert "SECRET" not in json.dumps(caught.value.receipt)
