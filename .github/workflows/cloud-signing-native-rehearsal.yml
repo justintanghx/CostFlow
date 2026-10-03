@@ -1,8 +1,7 @@
 name: Synthetic native signing ownership rehearsal (disabled)
 'on':
   push:
-    branches: [cloud/signing-native-ownership-activation]
-    paths: [.github/workflows/cloud-signing-native-rehearsal.yml]
+    branches: [cloud/signing-native-ownership-activation-v2]
 permissions:
   contents: read
 concurrency:
@@ -19,7 +18,7 @@ jobs:
       github.event.before == '0000000000000000000000000000000000000000' &&
       github.actor == 'justintanghx' &&
       github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
-      github.ref == 'refs/heads/cloud/signing-native-ownership-activation' &&
+      github.ref == 'refs/heads/cloud/signing-native-ownership-activation-v2' &&
       github.workflow_sha == github.sha && github.event.after == github.sha
     runs-on: windows-2025
     timeout-minutes: 15

@@ -563,7 +563,7 @@ NATIVE_REHEARSAL_FILES = {
     "scripts/release_signing_preflight.py", "tests/prepared_signing_ownership.ps1",
 }
 NATIVE_REHEARSAL_ACTIVATION = {
-    "event": "push", "ref": "refs/heads/cloud/signing-native-ownership-activation",
+    "event": "push", "ref": "refs/heads/cloud/signing-native-ownership-activation-v2",
     "new_branch_only": True, "max_runs": 1, "max_attempts": 1,
     "allow_ref_recreation": False, "main_change": False,
 }
@@ -586,7 +586,7 @@ def verify_native_rehearsal(approval: dict, context: dict, root: Path) -> dict:
              and type(context["attempt"]) is int and context["attempt"] == 1
              and context["job"] == approval["job"] and context["hosted"] == "github-hosted"
              and context["os"] == "Windows"
-             and context["ref"] == "refs/heads/cloud/signing-native-ownership-activation"
+             and context["ref"] == "refs/heads/cloud/signing-native-ownership-activation-v2"
              and _hex(context["workflow_sha"], 40)
              and context["workflow_sha"] == context["activation_sha"],
              "Exact owner/hosted Windows native rehearsal context required")

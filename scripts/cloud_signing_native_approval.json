@@ -7,7 +7,7 @@
   "runner": "windows-2025",
   "max_minutes": 15,
   "activation": {
-    "event": "push", "ref": "refs/heads/cloud/signing-native-ownership-activation",
+    "event": "push", "ref": "refs/heads/cloud/signing-native-ownership-activation-v2",
     "new_branch_only": true, "max_runs": 1, "max_attempts": 1,
     "allow_ref_recreation": false, "main_change": false
   },
