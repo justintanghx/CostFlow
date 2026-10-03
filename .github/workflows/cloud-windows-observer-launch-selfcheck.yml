@@ -7,7 +7,7 @@ permissions:
 jobs:
   observer:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -23,8 +23,8 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
-      FROZEN_SOURCE_SHA: ''
-      FROZEN_SOURCE_TREE: ''
+      FROZEN_SOURCE_SHA: '044dbc492414a51e16c2ea3ba066f6efa4f9200b'
+      FROZEN_SOURCE_TREE: '8eaf2c42fbc0cf955b6a133201f6063a13febbfe'
     steps:
       - name: Require exact reviewed source
         working-directory: ${{ github.workspace }}
