@@ -571,14 +571,23 @@ Timestamp and warning handling follows [Microsoft SignTool](https://learn.micros
 ### 待审批包：仅合成原生资格测试，未启用
 
 冻结测试源码：`005cd9854ba60a2eabb271c9827b0c85f5002e0e`，tree
-`82e5da4a791f1041935fb6a6272a10504d9cc51a`。以下是普通文档附件，
-未安装到 `.github/workflows` 或真实审批路径；真实配置保持禁用。
+`82e5da4a791f1041935fb6a6272a10504d9cc51a`。以下普通文档附件保存于
+`prep/signing-native-rehearsal`，该分支的实际配置保持禁用；另一个普通
+准备分支仅保存同字节的完整启用候选，不是获准执行的 ref。
 
 | 冻结提案附件 | 文件字节 SHA-256 |
 | --- | --- |
 | [拟启用工作流](signing-native-approval/workflow.proposed.yml.txt) | `000c3eeec947c9726a5c44f47bd9b99a94c892fd6c2437cc813ec32e3b908fd0` |
 | [拟审批 JSON](signing-native-approval/approval.proposed.json) | `2bb9908d05204f1af3b66682f0737441ff2c630ace05317b9681533d736d6f17` |
 | [父任务核验的账单观察记录](signing-native-approval/billing-evidence.json) | `053ec15d234d205c313c5f941ac1142bca540ddecae8b0a1d1304ce1b200276e` |
+| [仅注册用的禁用工作流](https://github.com/justintanghx/CostFlow/blob/005cd9854ba60a2eabb271c9827b0c85f5002e0e/.github/workflows/cloud-signing-native-rehearsal.yml) | `7b024e6656be9448df036600418a3877dd4ad41b10d9fff9b2c22537410b418c` |
+
+精确启用候选提交：
+[`9af8c1a0dad19d72788fd81b5b22f6b2e0235c0c`](https://github.com/justintanghx/CostFlow/commit/9af8c1a0dad19d72788fd81b5b22f6b2e0235c0c)，
+tree `f255b49fffbe3ca94a98c5c6931c6c2f7f3693fc`，普通准备分支
+`prep/signing-native-activation-packet`。该提交的实际工作流/审批路径与上表
+附件逐字节一致；工作流唯一允许的 ref 是 `cloud/signing-native-ownership-activation`，
+因此准备分支不满足分配 runner 的条件。没有创建这个允许执行的 ref。
 
 **拟授权范围：**仅一次标准 GitHub 托管的临时 `windows-2025` 作业
 `native_ownership_rehearsal`，最长 **15 分钟**；先运行现有 33 项模拟测试，
@@ -613,15 +622,18 @@ TrustedPublisher、私钥文件、产品签名、凭据或持久访问变更。
 
 **一次性行动审批范围：**批准上表精确字节和下述完整候选提交仅用于上述
 合成作业；在批准前只保存于普通准备分支。批准后，将候选提交绑定到唯一
-`cloud/signing-native-ownership-activation` ref，以候选完整 SHA 作为
+`cloud/signing-native-ownership-activation` ref（若已存在先停止，不强制覆盖），以候选完整 SHA 作为
 `approved_workflow_sha`，由 `justintanghx` 手动 dispatch 一次、attempt 1。
-若默认分支尚未注册手动工作流，只注册现有禁用版本，提交须含 `[skip ci]`，
-不触发其他 CI；集成方负责该操作的权限与精确提交回读。无需新 secrets、
+若默认分支尚未注册手动工作流，只注册上表精确禁用文件，提交须含 `[skip ci]`，
+不更改其他文件或触发其他 CI；集成方负责该操作的权限与精确提交回读。无需新 secrets、
 凭据、仓库、app 权限或收费服务。完整候选字节已准备，无需再补费用字段或
 改启用位；真正的 ref/注册/dispatch 操作仍待 owner 行动时批准。任何字节、
 候选 SHA、运行次数、环境或费用条件变化须重新审阅；不自动重试或放宽范围。
 此包尚未创建激活 ref、注册或触发 CI。真实私钥交接、Secrets、专用签名仓库
 和 app 排除属于后续独立托管范围，本次合成资格测试不需要它们。
+最终包已独立核验：原始账单字节、两个候选文件和四个测试源码哈希一致，
+候选普通分支 ref 在分配 runner 前被拒绝。纯读审批一致性通过仍明确返回
+执行、原生验证、签名和发布资格为 false；本轮没有运行原生密码学或 CI。
 
 The next bounded proposal starts from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
 tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
