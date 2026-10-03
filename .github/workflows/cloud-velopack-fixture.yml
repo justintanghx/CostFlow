@@ -1,4 +1,4 @@
-name: Synthetic unsigned Velopack mechanics (disabled)
+name: Synthetic unsigned Velopack mechanics (one approved run)
 'on':
   push:
     branches: [cloud/velopack-fixture-activation-v2]
@@ -9,10 +9,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   velopack_fixture:
-    # Parent reviews quota/scope and immutable pins before the one new-ref push.
-    # Literal false allocates no runner; never change the default branch here.
+    # Parent approved one capped synthetic run and frozen quota/source evidence.
+    # First new-ref push only; no automatic retry or default-branch change.
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false && github.event.forced == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -28,9 +28,9 @@ jobs:
     env:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
-      FROZEN_PROBE_SHA: ''
-      FROZEN_PROBE_TREE: ''
-      FROZEN_APPROVAL_SHA256: ''
+      FROZEN_PROBE_SHA: '4e3ea6302bf1183aa9511a1f1685e95ae2e372bc'
+      FROZEN_PROBE_TREE: '7a1a67989f7f19ea3dc48e7da5cb0cc152daefc9'
+      FROZEN_APPROVAL_SHA256: '5d10eb860a21e81222f65460a3c9c9c0c305bc2cff7861f8eda5a96f1b52efce'
     steps:
       - name: Reject missing approved allocation pins
         working-directory: ${{ github.workspace }}

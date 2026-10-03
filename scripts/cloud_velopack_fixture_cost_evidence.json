@@ -1,0 +1,35 @@
+{
+  "approved_scope": {
+    "artifact_bytes": 131072,
+    "artifact_files": 1,
+    "artifact_retention_days": 1,
+    "attempt": 1,
+    "automatic_retry": false,
+    "generated_bytes": 134217728,
+    "keys_certificates_trust_or_real_product": false,
+    "max_added_usd": 0,
+    "native_patch_calls": 1,
+    "runner": "windows-2025",
+    "runs": 1,
+    "timeout_minutes": 10,
+    "tool_download_bytes": 134217728,
+    "tool_extracted_bytes": 67108864,
+    "unsigned_synthetic_pack_calls": 2
+  },
+  "authorization_recorded_utc": "2026-10-03T13:14:59Z",
+  "authorization_source_thread": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b",
+  "billing": {
+    "billable_usd": 0,
+    "budget_usd": 0,
+    "included_allowance_minutes": 2000,
+    "included_usage_minutes": 325.7,
+    "known_historical_parallel_run_minutes": 18,
+    "stop_usage_when_budget_exhausted": true,
+    "storage_included_gb": 0.5,
+    "storage_used_gb": 0
+  },
+  "billing_authenticated_by_parent_utc": "2026-10-03T12:29:00Z",
+  "billing_not_independently_authenticated_by_runner": true,
+  "parent_confirms_ample_included_capacity": true,
+  "schema": "costflow.velopack_fixture_cost_evidence.v1"
+}
