@@ -1404,6 +1404,21 @@ evidence persistence fails. Ordinary OS baseline readability is distinct from
 targeted interaction risk; this unidentified rejection is not reclassified as
 benign. No new warning permission, admission exception or retry is introduced.
 
+The next exact run [37137346703](https://github.com/justintanghx/CostFlow/actions/runs/37137346703)
+retained two complete native snapshots and stopped before Invoke at `select_before`
+with `paging.body`. GetParent returned the popup's same-process hidden owner, and
+the raw UIA tree included standard TitleBar/Close chrome; zero-parent and exactly
+three rows were incorrect matcher assumptions. Offline replay also identified
+canonical unsupported Terminal Name and offscreen taskbar Name/geometry coverage.
+The consolidated preparation uses the existing `Setup --silent --installto` and
+direct hash-bound application launch without paging input. A default-off historical
+option observes only the exact preexisting catalog/body/owner-bound notice.
+Finite trusted non-target OS roots retain partial text/geometry coverage as unknown
+telemetry under no-global-input scope; no missing subtree is completed or declared
+warning-free. Target/owned-process controls, secure desktop, UAC/SmartScreen,
+actual measured warnings and unexpected interactive roots remain blocking.
+This is local source/offline preparation; no further native run is implied.
+
 ## Existing Shanghai Lighthouse and connection path
 
 The user's console screenshot shows Shanghai zone 2, instance ID displayed as

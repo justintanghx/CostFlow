@@ -430,7 +430,7 @@ def test_bound_structural_unsupported_name_keeps_unknown_and_visits_children(mon
     assert set(event[1] for event in native.events if event[0] == "release") == {0, 1, 2, 3, "walker", "automation"}
 
 
-@pytest.mark.parametrize("kind", [50025, 50032, 49999, 50041])
+@pytest.mark.parametrize("kind", [50032, 49999, 50041])
 def test_unclassified_or_window_unknown_name_still_stops(monkeypatch, kind):
     native = BodyCOM(monkeypatch, mode="structural_unknown", nodes=3, chain=True)
     native.structural_kind = kind

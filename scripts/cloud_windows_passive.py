@@ -430,11 +430,64 @@ def scoped_name_unknown(row, owner_pid, baseline_role):
         return False
     facts = descendant_rejection_facts(row["properties"] | {"property_errors": row["property_errors"]},
                                        owner_pid, operation_scope="read-only")
-    return (row["properties"].get("control_type_id") in SCOPED_NAME_COVERAGE_TYPES
-            and canonical_unsupported_name(row["name"]) and row["geometry"].get("state") == "measured"
+    kind = row["properties"].get("control_type_id")
+    return ((kind in SCOPED_NAME_COVERAGE_TYPES or kind == 50025 and baseline_role == "terminal")
+            and canonical_unsupported_name(row["name"])
+            and (row["geometry"].get("state") == "measured" or scoped_geometry_unknown(row, owner_pid, baseline_role))
             and all(facts[k] for k in ("owner_valid", "owner_matches", "control_known", "nonmodal"))
             and not any(facts[k] for k in ("dialog_true", "modal_true", "window_control"))
             and row["properties"].get("window_pattern") is not True)
+
+
+def scoped_geometry_unknown(row, owner_pid, baseline_role):
+    """NotSupported geometry is coverage only for an offscreen OS baseline leaf."""
+    if baseline_role not in {"desktop", "taskbar", "terminal"}:
+        return False
+    box = row["geometry"]
+    fields = {"state", "variant_tag", "read_hresult", "check_hresult", "check_bool", "clear_hresult", "error"}
+    facts = descendant_rejection_facts(row["properties"] | {"property_errors": row["property_errors"]},
+                                       owner_pid, operation_scope="read-only")
+    return (type(box) is dict and set(box) == fields and box["state"] == "unavailable"
+            and type(box["variant_tag"]) is int and box["variant_tag"] == 13
+            and type(box["check_bool"]) is int and box["check_bool"] == 1
+            and all(type(box[k]) is int and box[k] == 0 for k in ("read_hresult", "check_hresult", "clear_hresult"))
+            and box["error"] == {"kind": "NativeFailure", "hresult": "0x00000000", "predicate": "passive.body.geometry.type"}
+            and row["properties"].get("offscreen") is True
+            and row["properties"].get("window_pattern") is not True
+            and all(facts[k] for k in ("owner_valid", "owner_matches", "control_known", "nonmodal"))
+            and not any(facts[k] for k in ("dialog_true", "modal_true", "window_control")))
+
+
+def partial_baseline_coverage(uia, owner_pid, baseline_role):
+    """Classify canonical nonapplicability, never complete an uncaptured suffix.
+
+    Called only after finite root identity/trust checks for no-global-input work.
+    Original partial body/errors remain telemetry; visible top-level roots and
+    secure desktop are checked independently. No claim of unseen warning absence.
+    """
+    if baseline_role not in {"desktop", "taskbar", "terminal"}:
+        return False
+    body = uia.get("body", {})
+    rows, error = body.get("rows"), body.get("error")
+    if (body.get("complete") is not False or body.get("baseline_role") != baseline_role
+            or body.get("warning_text") is not False or type(rows) is not list or not rows
+            or uia.get("descendant_scan", {}).get("warning") is True
+            or error not in [{"kind": "NativeFailure", "hresult": "0x00000000", "predicate": code}
+                             for code in ("passive.body.name", "passive.body.geometry")]
+            or uia.get("error") != error):
+        return False
+    for row in rows:
+        facts = descendant_rejection_facts(row["properties"] | {"property_errors": row["property_errors"]},
+                                           owner_pid, operation_scope="read-only")
+        if (not all(facts[k] for k in ("owner_valid", "owner_matches", "control_known", "nonmodal"))
+                or any(facts[k] for k in ("dialog_true", "modal_true", "window_control"))
+                or not (row["name"].get("state") == "measured" and not warning_text(row["name"]["text"])
+                        or scoped_name_unknown(row, owner_pid, baseline_role))
+                or not (row["geometry"].get("state") == "measured" or scoped_geometry_unknown(row, owner_pid, baseline_role))):
+            return False
+    last = rows[-1]
+    return (scoped_name_unknown(last, owner_pid, baseline_role) if error["predicate"] == "passive.body.name"
+            else scoped_geometry_unknown(last, owner_pid, baseline_role))
 
 
 def validate_private_body(uia, owner_pid, error):
@@ -469,7 +522,7 @@ def validate_private_body(uia, owner_pid, error):
     if "private_name" in uia:
         name(uia["private_name"])
     body = uia["body"]
-    require(type(body) is dict and set(body) - {"baseline_role", "text_complete"} in ({"schema", "complete", "input_policy", "warning_text", "rows"},
+    require(type(body) is dict and set(body) - {"baseline_role", "text_complete", "geometry_complete"} in ({"schema", "complete", "input_policy", "warning_text", "rows"},
             {"schema", "complete", "input_policy", "warning_text", "rows", "error"})
             and body["schema"] == "costflow.private_uia_body.v1" and body["input_policy"] == "no-global-input"
             and type(body["complete"]) is bool and type(body["warning_text"]) is bool
@@ -477,6 +530,7 @@ def validate_private_body(uia, owner_pid, error):
             and ("error" not in body or error(body["error"])))
     require("baseline_role" not in body or body["baseline_role"] in {"performance", "desktop", "taskbar", "terminal"})
     require("text_complete" not in body or type(body["text_complete"]) is bool)
+    require("geometry_complete" not in body or type(body["geometry_complete"]) is bool)
     total, warned = 0, False
     for row in body["rows"]:
         require(type(row) is dict and set(row) == {"depth", "properties", "property_errors", "name", "geometry"}
@@ -507,13 +561,15 @@ def validate_private_body(uia, owner_pid, error):
         if body["complete"]:
             facts = descendant_rejection_facts(row["properties"] | {"property_errors": row["property_errors"]}, owner_pid,
                                                operation_scope="read-only")
-            require(box["state"] == "measured"
+            require((box["state"] == "measured" or scoped_geometry_unknown(row, owner_pid, body.get("baseline_role")))
                     and (row["name"]["state"] == "measured" or scoped_name_unknown(row, owner_pid, body.get("baseline_role")))
                     and all(facts[key] for key in ("owner_valid", "owner_matches", "control_known", "nonmodal"))
                     and not any(facts[key] for key in ("dialog_true", "modal_true", "window_control")))
     require(total <= 4096 + 512 and body["warning_text"] == warned)
     text_complete = all(row["name"]["state"] == "measured" for row in body["rows"])
     require(body.get("text_complete", True) == text_complete)
+    require(body.get("geometry_complete", all(row["geometry"]["state"] == "measured" for row in body["rows"]))
+            == all(row["geometry"]["state"] == "measured" for row in body["rows"]))
     if body["complete"]:
         require(total <= 4096 and "error" not in body and "error" not in uia)
         validate_descendant_scan(uia.get("descendant_scan"))
@@ -906,7 +962,8 @@ def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline
         if scan_descendants:
             if collect_body:
                 result["body"] = {"schema": "costflow.private_uia_body.v1", "complete": False,
-                                  "input_policy": "no-global-input", "warning_text": False, "rows": [], "text_complete": True}
+                                  "input_policy": "no-global-input", "warning_text": False, "rows": [], "text_complete": True,
+                                  "geometry_complete": True}
                 if baseline_role is not None:
                     if baseline_role not in {"performance", "desktop", "taskbar", "terminal"} or operation_scope not in NO_GLOBAL_INPUT_SCOPES:
                         raise PassivePredicateFailure("passive.body.binding")
@@ -941,6 +998,8 @@ def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline
                     row = {"depth": depth, "properties": {key: value.get(key) for key in PROPERTIES},
                            "property_errors": value.get("property_errors", {}), "name": name, "geometry": box}
                     result["body"]["rows"].append(row)
+                    if box.get("state") != "measured":
+                        result["body"]["geometry_complete"] = False
                     if name.get("state") == "measured" and warning_text(name["text"]):
                         result["body"]["warning_text"] = True
                     if name.get("state") != "measured":
@@ -951,7 +1010,7 @@ def root_uia(hwnd, *, diagnostic_details=False, scan_descendants=False, deadline
                         text_units += name["utf16_units"]
                     if text_units > 4096:
                         raise PassivePredicateFailure("passive.body.limit")
-                    if box.get("state") != "measured":
+                    if box.get("state") != "measured" and not scoped_geometry_unknown(row, result.get("pid"), baseline_role):
                         raise PassivePredicateFailure("passive.body.geometry")
                     # Finish this same bounded readonly body after measured warning text.
                     # Complete characterization is needed to distinguish a notification from
@@ -1417,7 +1476,8 @@ def role_condition(code, action, diagnostics, *, reject):
     return value
 
 
-def background_role(current, baseline, window, diagnostics=None, *, operation_scope=None):
+def background_role(current, baseline, window, diagnostics=None, *, operation_scope=None,
+                    allow_preexisting_paging_notice=False):
     """Recognize this exact preexisting HWND, never all windows of its process."""
     evidence = current.get("passive", {})
     old = baseline.get("passive", {})
@@ -1471,6 +1531,15 @@ def background_role(current, baseline, window, diagnostics=None, *, operation_sc
     if not metadata.get("root_owner_hwnd"):
         return None
     performance = path == PureWindowsPath(context["windows_directory"]) / "System32" / "SystemPropertiesPerformance.exe"
+    if (allow_preexisting_paging_notice is True and operation_scope in {"silent-install", "login-visibility"}
+            and performance and name == "#32770"):
+        from scripts import cloud_windows_paging_ack as paging
+        try:
+            target = paging.notice_target(current)
+        except (paging.PagingFailure, paging.catalog.CatalogFailure, PassivePredicateFailure, KeyError, ValueError, TypeError):
+            target = None
+        if target is not None and target["window"] == window:
+            return "preexisting-paging-notice-read-only"
     if (performance and name == "#32770" and operation_scope in NO_GLOBAL_INPUT_SCOPES
             and root_binding and uia.get("control_type_id") == 50032 and uia.get("is_dialog") is True
             and uia.get("window_pattern") is True and uia.get("is_modal") is False
@@ -1479,14 +1548,20 @@ def background_role(current, baseline, window, diagnostics=None, *, operation_sc
             and benign_performance_body(uia) and clear_descendants(uia, operation_scope=operation_scope)):
         return "preexisting-performance-options"
     # Unknown applies only when CheckNotSupported established it, without cleanup/read failure.
+    baseline_role = baseline_body_role(name, process["path"], context)
+    partial_coverage = (operation_scope in NO_GLOBAL_INPUT_SCOPES
+                        and partial_baseline_coverage(uia, process["pid"], baseline_role))
+    # Exclude only the proven inapplicable body error from root-property logic;
+    # the captured error, completeFalse and unknown text/geometry are unchanged.
+    root_properties = {k: v for k, v in uia.items() if k != "error"} if partial_coverage else uia
     safe_root = (root_binding and uia.get("control_type_id") in {50032, 50033}
-                 and root_nonmodal(uia, allow_unsupported=True, allow_nonwindow_unknown=operation_scope in NO_GLOBAL_INPUT_SCOPES)
+                 and root_nonmodal(root_properties, allow_unsupported=True, allow_nonwindow_unknown=operation_scope in NO_GLOBAL_INPUT_SCOPES)
                  and (type(uia.get("keyboard_focus")) is bool if operation_scope in NO_GLOBAL_INPUT_SCOPES
                       else uia.get("keyboard_focus") is False))
     if explorer and same_shell_owner and safe_root and uia.get("control_type_id") == 50033:
-        if name == "Progman" and window["hwnd"] == context["shell_hwnd"] and clear_descendants(uia, operation_scope=operation_scope):
+        if name == "Progman" and window["hwnd"] == context["shell_hwnd"] and (partial_coverage or clear_descendants(uia, operation_scope=operation_scope)):
             return "desktop"
-        if name == "Shell_TrayWnd" and sum(w.get("class") == name for w in evidence["windows"].values()) == 1 and clear_descendants(uia, operation_scope=operation_scope):
+        if name == "Shell_TrayWnd" and sum(w.get("class") == name for w in evidence["windows"].values()) == 1 and (partial_coverage or clear_descendants(uia, operation_scope=operation_scope)):
             return "taskbar"
         empty = metadata["rect"][0] == metadata["rect"][2] or metadata["rect"][1] == metadata["rect"][3]
         if (name in {"DummyDWMListenerWindow", "EdgeUiInputTopWndClass"}
@@ -1503,7 +1578,7 @@ def background_role(current, baseline, window, diagnostics=None, *, operation_sc
             and name == "CASCADIA_HOSTING_WINDOW_CLASS" and safe_root
             and uia.get("control_type_id") == 50032 and uia.get("window_pattern") is True
             and uia.get("is_modal") is False and window["owner_hwnd"] == 0
-            and metadata["root_owner_hwnd"] == window["hwnd"] and clear_descendants(uia, operation_scope=operation_scope)):
+            and metadata["root_owner_hwnd"] == window["hwnd"] and (partial_coverage or clear_descendants(uia, operation_scope=operation_scope))):
         return "preexisting-runner-terminal"
     empty = metadata["rect"][0] == metadata["rect"][2] or metadata["rect"][1] == metadata["rect"][3]
     if (package_ok and path.name.casefold() == "openconsole.exe" and name == "PseudoConsoleWindow"

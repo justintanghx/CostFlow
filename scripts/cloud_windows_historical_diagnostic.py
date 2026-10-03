@@ -2940,7 +2940,7 @@ def bind_owned_process(psutil, process, path, proof, parent_pid, parent_binding,
 
 
 def guard_window_scope(current: dict, baseline: dict, scope: str, tracked: dict, image: Path,
-                       image_sha256: str, checks: dict) -> set[int]:
+                       image_sha256: str, checks: dict, *, allow_preexisting_paging_notice=False) -> set[int]:
     require_infrastructure(checks, "guard.scope", scope in WINDOW_SCOPES, scope_valid=scope in WINDOW_SCOPES)
     require_stable(checks, "guard.baseline", {k: current[k] for k in ("session_id", "desktop", "active")},
                    {k: baseline[k] for k in ("session_id", "desktop", "active")}, "snapshot")
@@ -2961,7 +2961,8 @@ def guard_window_scope(current: dict, baseline: dict, scope: str, tracked: dict,
         if not w["visible"]:
             continue
         classification = {}
-        if passive.background_role(current, baseline, w, classification, operation_scope=scope) is not None:
+        if passive.background_role(current, baseline, w, classification, operation_scope=scope,
+                                   allow_preexisting_paging_notice=allow_preexisting_paging_notice) is not None:
             continue
         pid = w["pid"]
         infrastructure_check(checks, "guard.new_owner", lambda classification=classification, pid=pid: observer_require(
@@ -3213,8 +3214,9 @@ def guard_post_paging_configuration(current: dict, checks: dict) -> None:
 
 
 def execute(context: dict, output: str, confirmation: str, *, provenance_only: bool = False,
-            forbid_paging_configuration: bool = False) -> dict:
+            forbid_paging_configuration: bool = False, allow_preexisting_paging_notice: bool = False) -> dict:
     if (type(provenance_only) is not bool or type(forbid_paging_configuration) is not bool
+            or type(allow_preexisting_paging_notice) is not bool
             or confirmation != CONFIRM or os.name != "nt"
             or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_OS") != "Windows" or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
@@ -3245,6 +3247,10 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
               "interactive_flow_qualified": False}
     if forbid_paging_configuration:
         result["window_guard_policy"] += "; post-paging-acknowledgment configuration image always blocks"
+    if allow_preexisting_paging_notice:
+        result["window_guard_policy"] += "; exact preexisting paging notice observed without input"
+        result["background_input_policy"] = {"paging": "read-only telemetry", "paging_Invokes": 0,
+            "global_input": False, "partial_OS_body_coverage": "retained unknown; finite root applicability only"}
     checks = result["infrastructure_checks"]
 
     def call(code, action, **observed):
@@ -3362,7 +3368,8 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
         require("guard.session", current["session_id"] == local_process_session(os.getpid()),
                 session_id=current["session_id"])
         product_windows = guard_window_scope(current, baseline_windows, window_scope, tracked, exe.resolve(),
-                                             context["proof"]["files"]["image"]["sha256"], checks)
+                                             context["proof"]["files"]["image"]["sha256"], checks,
+                                             allow_preexisting_paging_notice=allow_preexisting_paging_notice)
         if server is not None:
             loopback_health(server, checks)
         guard_owned_window_kinds(current, product_windows, proved_login_windows, checks)
@@ -3497,7 +3504,8 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
         guard()
         result["steps"]["passive_baseline_precheck"] = {"passed": True, "before_setup": True,
             "visible_windows": sum(w["visible"] for w in baseline_windows["windows"].values()),
-            "roles": sorted(passive.background_role(baseline_windows, baseline_windows, w, operation_scope="silent-install")
+            "roles": sorted(passive.background_role(baseline_windows, baseline_windows, w, operation_scope="silent-install",
+                            allow_preexisting_paging_notice=allow_preexisting_paging_notice)
                             for w in baseline_windows["windows"].values() if w["visible"])}
         step = "dpapi_cold_persistence"
         result["profile_accessed"] = True
@@ -3700,6 +3708,7 @@ def main() -> int:
     parser.add_argument("--output")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--provenance-only", action="store_true")
+    parser.add_argument("--observe-preexisting-paging-notice", action="store_true")
     parser.add_argument("--repository-fixture", type=Path)
     parser.add_argument("--fixture-commit")
     parser.add_argument("--fixture-tree")
@@ -3720,6 +3729,11 @@ def main() -> int:
     parser.add_argument("--targeted-windows-worker", action="store_true")
     parser.add_argument("--observer-selfcheck-worker", action="store_true")
     args = parser.parse_args()
+    if args.observe_preexisting_paging_notice and (not args.apply or args.provenance_only
+            or args.probe or args.repository_fixture or args.observe_windows
+            or args.targeted_windows_diagnostic or args.targeted_windows_worker
+            or args.window_snapshot_diagnostic or args.observer_launch_selfcheck or args.observer_selfcheck_worker):
+        parser.error("Read-only paging baseline is separate from probes and requires applied historical mode")
     if args.targeted_windows_diagnostic or args.targeted_windows_worker:
         worker = args.targeted_windows_worker
         allowed = {"targeted_windows_worker" if worker else "targeted_windows_diagnostic", "source_commit", "source_tree"}
@@ -3799,7 +3813,8 @@ def main() -> int:
         return 0
     if not args.output:
         parser.error("Fresh diagnostic output required")
-    result = execute(context, args.output, args.confirm, provenance_only=args.provenance_only)
+    result = execute(context, args.output, args.confirm, provenance_only=args.provenance_only,
+                     allow_preexisting_paging_notice=args.observe_preexisting_paging_notice)
     print(json.dumps({"passed": result["passed"], "diagnostic_mode": result["diagnostic_mode"],
                       "failure": public_failure_summary(result["failure"]), "current_candidate_qualified": False}))
     return 0 if result["passed"] else 1

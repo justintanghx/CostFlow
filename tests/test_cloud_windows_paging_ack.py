@@ -51,6 +51,7 @@ def notice(monkeypatch):
         "visible": False,
     }
     snapshot["passive"]["windows"]["700"]["root_owner_hwnd"] = 800
+    snapshot["passive"]["windows"]["700"]["parent_hwnd"] = 800
     return snapshot
 
 

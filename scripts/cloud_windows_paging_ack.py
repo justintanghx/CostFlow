@@ -247,7 +247,7 @@ def ordinary_roots(snapshot, excluded_pid=None):
                 raise failure
 
 
-def select_notice(snapshot):
+def notice_target(snapshot):
     """Complete current UI witnesses; no old PID/HWND or warning exemption admitted."""
     security_clear(snapshot)
     passive.validate_evidence(snapshot["passive"], snapshot["windows"], snapshot["processes"])
@@ -257,7 +257,6 @@ def select_notice(snapshot):
         if w["visible"] and same_path(snapshot["processes"][str(w["pid"])]["path"], MEMBER)
     ]
     if not candidates:
-        ordinary_roots(snapshot)
         return None
     require(len(candidates) == 1, "paging.owner")
     window = candidates[0]
@@ -271,7 +270,8 @@ def select_notice(snapshot):
     metadata = snapshot["passive"]["windows"][str(window["hwnd"])]
     require(
         metadata["class"] == "#32770"
-        and metadata["parent_hwnd"] == 0
+        and window["owner_hwnd"] != 0
+        and metadata["parent_hwnd"] == window["owner_hwnd"]
         and metadata["cloaked"] == 0
         and metadata["screen_intersects"] is True
         and not metadata["geometry_errors"],
@@ -294,25 +294,25 @@ def select_notice(snapshot):
     )
     measured_name(uia.get("private_name"), TITLE)
     rows = body["rows"]
-    # Expected standard notification: one decorative image, exact text, sole OK.
-    # Extra, unsupported text/action identity, editable or ambiguous controls stop.
-    # Nonapplicable Window/Modal properties may stay canonical unknown; they do
-    # not become False and do not supply the native IDOK/typed Invoke proof.
-    require(
-        len(rows) == 3
-        and sorted(r["properties"]["control_type_id"] for r in rows) == [50000, 50006, 50020],
-        "paging.body",
-    )
-    button = None
+    # Match semantic content and finite nonclient chrome, including raw-view
+    # TitleBar/Close and empty Group/Pane wrappers. Never dispatch chrome.
+    button, text_count, image_count, title_count, close_count = None, 0, 0, 0, 0
+    ancestors = []
     for row in rows:
         props = row["properties"]
         kind = props["control_type_id"]
+        depth = row["depth"]
+        require(1 <= depth <= 8 and depth <= len(ancestors) + 1, "paging.body")
+        ancestors = ancestors[: depth - 1]
+        parent_kind = ancestors[-1] if ancestors else None
+        chrome = kind == 50037 or kind == 50000 and parent_kind == 50037
+        container = kind in {50026, 50033}
         require(
-            row["depth"] == 1
-            and row["geometry"]["state"] == "measured"
+            row["geometry"]["state"] == "measured"
             and props["pid"] == process["pid"]
-            and props["enabled"] is True
-            and props["offscreen"] is False
+            and type(props["enabled"]) is bool
+            and type(props["offscreen"]) is bool
+            and (chrome or container or props["enabled"] is True and props["offscreen"] is False)
             and passive.root_nonmodal(
                 props | {"property_errors": row["property_errors"]},
                 allow_unsupported=True,
@@ -325,10 +325,33 @@ def select_notice(snapshot):
             ),
             "paging.body",
         )
-        measured_name(row["name"], {50000: "OK", 50006: "", 50020: NOTICE}[kind])
-        if kind == 50000:
+        if chrome:
+            measured_name(row["name"], "" if kind == 50037 else "Close")
+            title_count += kind == 50037
+            close_count += kind == 50000
+            require(title_count <= 1 and close_count <= 1, "paging.body")
+        elif container:
+            measured_name(row["name"], "")
+        elif kind == 50000:
+            measured_name(row["name"], "OK")
+            require(button is None, "paging.button")
             require(type(props["native_hwnd"]) is int and props["native_hwnd"] > 0, "paging.button")
             button = copy.deepcopy(row)
+        elif kind == 50020:
+            measured_name(row["name"], NOTICE)
+            text_count += 1
+        elif kind == 50006:
+            measured_name(row["name"], "")
+            image_count += 1
+        else:
+            raise PagingFailure("paging.body")
+        if kind in {50000, 50020} and not chrome:
+            require(all(row["geometry"]["rect"][i] > 0 for i in (2, 3)), "paging.body")
+        if ancestors:
+            require(parent_kind in {50026, 50033, 50037}, "paging.body")
+            require(parent_kind != 50037 or kind == 50000 and chrome, "paging.body")
+        ancestors.append(kind)
+    require(button is not None and text_count == 1 and image_count <= 1, "paging.body")
     chain, owner, seen = [], window["owner_hwnd"], {window["hwnd"]}
     require(owner != 0 and metadata["root_owner_hwnd"] != window["hwnd"], "paging.owner")
     while owner:
@@ -360,7 +383,6 @@ def select_notice(snapshot):
         ),
         "paging.catalog",
     )
-    ordinary_roots(snapshot, process["pid"])
     return {
         "window": copy.deepcopy(window),
         "process": copy.deepcopy(process),
@@ -373,6 +395,12 @@ def select_notice(snapshot):
             str(w["hwnd"]): w["pid"] for w in snapshot["windows"].values() if w["visible"]
         },
     }
+
+
+def select_notice(snapshot):
+    target = notice_target(snapshot)
+    ordinary_roots(snapshot, target["process"]["pid"] if target else None)
+    return target
 
 
 def consume_attempt(path, intent):
@@ -1118,7 +1146,9 @@ class NativeBackend:
             )
         hwnd = target["button"]["properties"]["native_hwnd"]
         require(
-            int(api.GetAncestor(target["window"]["hwnd"], 3) or 0)
+            int(api.GetAncestor(target["window"]["hwnd"], 2) or 0) == target["window"]["hwnd"]
+            and int(api.GetParent(target["window"]["hwnd"]) or 0) == target["window"]["owner_hwnd"]
+            and int(api.GetAncestor(target["window"]["hwnd"], 3) or 0)
             == target["metadata"]["root_owner_hwnd"],
             "paging.owner",
         )
