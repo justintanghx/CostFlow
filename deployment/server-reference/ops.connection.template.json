@@ -672,7 +672,7 @@
     "direct_CAM_status": "not_ready: inspected official CAM resource table does not establish request-field/COS/rate or pre-exec startup restrictions",
     "DescribeInvocationTasks_direct_grant_status": "disabled_until_exact_task_resource_authorization_is_verified; request filters alone are insufficient",
     "owner_account_UIN_principal_CommandId_and_exact_policy_hash": "owner_screenshot_observed_UIN100049796149_principal100053394717_CommandIdcmd-im4yg8hw; execution_policy_approval_and_acceptance_unresolved",
-    "next_approval_scope": "parent_requested_ONLY_exact_DescribeCommands_preparation_addition; await_owner_reply_and_callable_sealed_route_before_association; no_execution_grant_or_invocation",
+    "next_approval_scope": "ONLY_exact_DescribeCommands_addition_owner_approved_2026-10-03T09:11:09Z; await_separate_TAT_hostname_approval_and_supported_fixed_read_route_before_association; no_execution_grant_or_invocation",
     "after_creation": "resolve controls and exact policy first; if no verified existing enforcing boundary is available, report blocker rather than hand raw execution credentials to a general shell",
     "verified_official_sources": [
       "https://cloud.tencent.com/document/product/1340/56294",
@@ -808,7 +808,15 @@
   "next_permission_proposal": {
     "enabled": false,
     "execution_supported": false,
-    "owner_approval": "parent_requested_ONLY_DescribeCommands_addition; exact_reply_not_received_by_this_worker; not_applied",
+    "owner_approval": "owner_APPROVED_ONLY_DescribeCommands_addition_at_2026-10-03T09:11:09Z; not_applied; network_domain_and_live_route_not_approved_or_ready",
+    "owner_approval_evidence": {
+      "request_message_id": "Sentinel_81e77b4745f88191b44cd59eefcd1d3a",
+      "request_utc": "2026-10-03T09:06:04Z",
+      "approval_message_id": "Sentinel_33c78aac30fc81919c9707100ffae54d",
+      "approval_utc": "2026-10-03T09:11:09Z",
+      "reply": "批准",
+      "scope": "add_ONLY_tat:DescribeCommands_for_cmd-im4yg8hw_to_existing_costflow-dot-ops; no_execution_or_server_mutation"
+    },
     "principal_name": "costflow-dot-ops",
     "principal_numeric_id": "100053394717",
     "owner_uin": "100049796149",
@@ -822,8 +830,43 @@
     "preserve_existing_policy_names": ["CostFlowDotOpsReadOnly", "QcloudCollPasswordManageAccess"],
     "ready_to_paste_syntax_only": true,
     "association_ready": false,
-    "sealed_API_route_status": "not_verified: no_Tencent_Personal_Vault_or_generic_sealed_API_tool_in_this_delegated_context; parent_existing_route_requires_nonsecret_capability_confirmation_before_association",
-    "route_validation_performed": "read_only_tool_metadata_and_existing_repository_route_inspection; no_credential_read_or_Tencent_API_call",
+    "sealed_API_route_status": "documented_Personal_env_TC3_channel_recovered_and_keys_present; existing_client_Lighthouse_only_rejects_DescribeCommands; current_optional_SDK_missing_and_TAT_hostname_blocked; association_not_ready",
+    "route_validation_performed": "code_and_package_metadata; environment_key_names_presence_only; offline_ActionRejected_check; authorized_unauthenticated_HEAD_network_probe; no_secret_values_or_Tencent_API_action",
+    "existing_route_source": {
+      "branch": "cloud/tencent-readonly-client-20261002",
+      "commit": "2410557bb27cd8c830d3c649872dc1201875e7a0",
+      "tree": "0cc0dfbf5a5512edca964a37d7bcbdb36846b849",
+      "client": "scripts/tencent_readonly.py",
+      "contract": "docs/TENCENT_READONLY_CLIENT.md",
+      "optional_hash_lock": "requirements/tencent-readonly-sdk.txt",
+      "credential_channel": "owner_entered_Personal_environment_existing_TENCENTCLOUD_SECRET_ID_and_TENCENTCLOUD_SECRET_KEY; standard_provider_TC3_auth_only; not_GitHub_secrets"
+    },
+    "runtime_preparation_evidence": {
+      "TENCENTCLOUD_SECRET_ID_present": true,
+      "TENCENTCLOUD_SECRET_KEY_present": true,
+      "credential_values_read_printed_or_used_by_this_worker": false,
+      "current_client_DescribeCommands_offline_result": "ActionRejected",
+      "current_client_endpoint": "lighthouse.tencentcloudapi.com",
+      "locked_python_version": "3.13.7",
+      "Tencent_SDK_common_lighthouse_tat_in_locked_environment": "not_installed",
+      "Tencent_SDK_in_other_inspected_runtimes": "not_installed",
+      "callable_Tencent_Vault_connector_in_this_context": false,
+      "new_keys_or_GitHub_secret_transfer_needed": false
+    },
+    "TAT_network_preflight": {
+      "hostname": "tat.tencentcloudapi.com",
+      "transport": "HTTPS_TCP443_TLS_verification_enabled_no_redirects; endpoint_handshake_not_reached",
+      "tls_handshake_completed": false,
+      "probe": "unauthenticated_HEAD; no_Tencent_action_or_authorization_headers; no_response_body",
+      "curl_exit_code": 56,
+      "proxy_CONNECT_status": 403,
+      "endpoint_HTTP_status": "000",
+      "reached_Tencent_API": false,
+      "settings_changed": false,
+      "exact_additional_owner_decision": "saved_cloud_environment_additional_allowed_domain_tat.tencentcloudapi.com; preserve_lighthouse_existing_allow; no_firewall_SSH_proxy_or_trust_change",
+      "network_approval_received": false
+    },
+    "supported_route_preparation_still_needed": "fixed_DescribeCommands_only_adapter_reusing_reviewed_TC3_auth_TLS_redirect_and_log_guards; existing_Personal_env_channel_only; approved_optional_runtime_outside_locked_app_venv; never_general_API_caller_or_Lighthouse_scope_widening",
     "owner_UI_sequence_zh_after_exact_approval_and_route_confirmation": [
       "访问管理 → 策略 → 新建自定义策略 → 按策略语法创建（需要模板时选空白模板）。",
       "名称填 CostFlowDotOpsFixedCommandReadOnly，只粘贴这一条读取权限的 JSON 并保存；同名已存在就停下，不覆盖。",

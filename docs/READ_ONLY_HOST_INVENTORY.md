@@ -798,16 +798,51 @@ The exact copy-and-paste policy is:
 }
 ```
 
-The parent has requested the owner's exact approval for only this addition.
-No approval reply is recorded by this worker. **Do not create or associate the
-policy yet.** Tool-metadata inspection in this delegated context exposes no
-Tencent, Personal Vault or generic sealed API route, and the inspected existing
-repository has no callable bridge. This is a route verification blocker here,
-not proof that the parent thread lacks its previously used connection. Before
-association the parent/operator must confirm that the existing sealed route
-supports the exact `tat:DescribeCommands` read without opening credential
-values, creating a new key or broadening the action. Otherwise use one
-separately approved owner API Explorer read instead of granting unusable access.
+The owner approved exactly this single-command read addition at
+2026-10-03 09:11:09 UTC, reply `批准` in
+`Sentinel_33c78aac30fc81919c9707100ffae54d`, to the 09:06:04 request
+`Sentinel_81e77b4745f88191b44cd59eefcd1d3a`. This does not approve execution,
+new credentials or a network-setting change. **Do not create or associate the
+policy yet: the TAT read route is not ready.**
+
+The recovered existing route is [tencent_readonly.py](../scripts/tencent_readonly.py)
+and its [client contract](TENCENT_READONLY_CLIENT.md), originally
+`cloud/tencent-readonly-client-20261002` commit
+`2410557bb27cd8c830d3c649872dc1201875e7a0`, tree
+`0cc0dfbf5a5512edca964a37d7bcbdb36846b849`. Current client bytes match that
+source exactly. It uses the owner's existing Personal environment keys
+`TENCENTCLOUD_SECRET_ID` and `TENCENTCLOUD_SECRET_KEY` for normal TC3 provider
+authentication; both key names are present in this saved environment. Presence
+checks did not read values and do not prove current credentials valid. This is
+the recovered credential channel, not GitHub secrets or a missing new account.
+No new key or credential transfer is needed.
+
+The current client pins `lighthouse.tencentcloudapi.com` and its three original
+reads. An offline check of `payload_for("DescribeCommands")` returned
+`ActionRejected`, with no SDK import, credential access or network request.
+Its recovered SDK path also requires the optional common/Lighthouse 3.1.177
+distributions, absent from the locked Python 3.13.7 and other inspected runtimes.
+The existing [optional hash lock](../requirements/tencent-readonly-sdk.txt)
+and isolated-runtime setup remain reusable; the locked app environment is not
+changed. No SDK installation is performed in this preparation. A fixed TAT
+read adapter must preserve standard signing, verified existing CA, redirects
+off, bounded requests and discarded signed/raw diagnostics; it must not turn
+the Lighthouse client into an arbitrary action/endpoint caller. No callable
+Tencent/Vault connector is exposed here as an alternative.
+
+The separately requested unauthenticated HEAD check of `tat.tencentcloudapi.com`
+returned proxy **CONNECT 403**, endpoint status **000**, curl exit **56**.
+It did not reach Tencent, carry an action/authentication header or read a body.
+This is an environment egress restriction, not a Tencent IAM/API rejection.
+The exact additional owner decision is to add only
+**`tat.tencentcloudapi.com`** to this saved cloud environment's additional
+allowed domains for normal verified HTTPS/443, retaining the existing
+Lighthouse allow. No ingress/firewall, SSH, proxy, certificate/trust bypass or
+credential change is needed or authorized. No setting was changed or bypass
+attempted. After separate hostname approval and a supported fixed read path,
+the already-approved policy can be associated and this exact command read.
+Until then hold association; alternatively choose a separately approved owner
+API Explorer read rather than adding unusable access.
 
 Only after both exact approval and that route confirmation, the small owner
 sequence is:
@@ -842,8 +877,8 @@ broaden to `*` if the read fails. Remove only the new preparation grant after
 settings acceptance or on failed isolation. Keeping this read for future drift
 checks is a separate explicit retention decision.
 
-Once those values and the exact bounded read plan are attached, a small owner
-approval can be phrased:
+Historical wording reference for the already-approved read addition; do not
+ask the owner to repeat that approval:
 
 > 允许给现有 `costflow-dot-ops` 临时增加只查看这条已保存命令的权限，
 > 由我核对它的内容和设置，完成后撤回这项新增权限吗？
