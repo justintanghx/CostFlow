@@ -478,9 +478,15 @@ exact record hash and owner dispatch can authorize the new phase.
    zero, native Authenticode and pinned publisher/root must pass, and .NET
    RFC3161 token verification binds SHA256 timestamp to the exact signer
    signature, TSA certificate/chain and UTC time. The existing PE CMS parser is
-   reused. Full-tree readback preserves non-target bytes. Finally removes only
-   the newly added leaf and exactly named key container, checks their absence,
-   clears owned buffers and releases secret references. A failed or unknown
+   reused. Full-tree readback preserves non-target bytes. An owner allocated
+   before mutation records ownership only after a successful native return with
+   a nonzero creation handle. Key import has no overwrite flag; certificate add
+   uses `CERT_STORE_ADD_NEW`, so an intervening same-identity collision fails.
+   Finally deletes only the retained CNG handle and returned added store context;
+   it never reopens by key name or removes by thumbprint. Managed borrowed key
+   views are disposed before deletion. Name/thumbprint absence checks can block
+   publication but never authorize another deletion. It clears owned buffers
+   and releases secret references. A failed or unknown
    cleanup blocks upload. Provider-backed key storage is private material even
    though no PFX/PKCS8 file is written by the script. Memory clearing is not proof
    of erasure; abrupt cancellation/runner destruction cannot guarantee finally.
@@ -488,7 +494,15 @@ exact record hash and owner dispatch can authorize the new phase.
    `result.json` may be uploaded (one-day retention), after repeated hash/readback
    and cleanup consistency checks. Failures leave a fixed stage/cleanup record
    for review; missing receipt means unverified. No native stderr/key names/raw
-   logs or broad directory are uploaded.
+   logs or broad directory are uploaded. Output-directory creation must return
+   native success for a new directory; JSON writes use atomic `CreateNew` and
+   never overwrite an existing file. Cleanup deletes no output files/directories,
+   including incomplete output. The version-2 result additionally requires
+   positive key/store creation, verified leaf/provider/container association,
+   successful exact-handle deletions and known mutation outcomes before upload.
+   Version-1 results are rejected. Unknown partial native failure deliberately
+   leaves uncertain state for owner investigation rather than guessing ownership;
+   no success, retry deletion or publication follows from it.
 
 Implementation checkout is pinned separately from the activation workflow.
 The first checkout retrieves only the approval file at `github.workflow_sha`;
@@ -506,7 +520,7 @@ activation approval, is required; a preparation-branch push alone cannot make
 it runnable. [GitHub manual workflow requirements](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
 
 **Native pre-activation blockers:** Windows provider import/no-overwrite/export
-policy and exact-container cleanup; partial import/store errors, timestamp
+policy and exact-handle cleanup/managed borrowing; partial import/store errors, timestamp
 fallback, injected cleanup errors and actual cancellation; PE byte binding,
 timestamp-imprint/TSA trust and log exposure; actual frozen artifact/qualification
 acquisition and $0 quota/storage proof. Stock native trust was false
@@ -570,3 +584,30 @@ Only the ordinary preparation branch may be published, after checking current
 push filters. Do not create a PR (it triggers CI), move main/integration, create a
 tag/release or dispatch a workflow. Preserve worktree evidence; archive/retire the
 task worktree after the handoff is accepted under the existing lifecycle contract.
+
+The cleanup-ownership repair starts from integration commit
+`8c296aa699e68384e45be5f5a99565cf4d70fe4e`, tree
+`b1a4141c4af525e80518a174f305d9cee585b6ec`, following its status finding at
+`docs/CLOUD_FULL_PLAN_STATUS.md:1196`. Offline tests compile and execute the
+production C# owner against injected fake APIs. They cover collision/error
+outputs, uncertain partial mutation, export-policy/finalize failure, store-add
+failure, identity/readback failure, deletion errors, repeated cleanup, abrupt
+termination without cleanup, actual PowerShell pipeline Stop after import/add,
+and existing-file preservation. No native API, private material, certificate or
+signing tool is invoked by these tests. Independent focused validation passed
+**267 tests**, including **33 ownership/file cases**. Broader offline validation
+passed **443 tests**, with the same four Windows-only skips and the known
+pre-existing quality-lane assertion deselection above; JUnit is
+`/tmp/costflow-signing-cleanup-final.xml` (ordinary seven-day evidence).
+Ruff, Python syntax, PowerShell AST/C# compilation, generated-doc consistency,
+all seven locked input hashes and saved-checkout cleanliness passed. The native pre-activation blocker remains
+until the owner separately authorizes and accepts Windows rehearsal on the exact
+repaired implementation; Linux fake-API checks cannot qualify real CNG/store
+behavior, secure custody or trust. Both workflow gates and all approval/policy
+activation flags remain disabled. Integration/status owners must use the final
+repair commit/tree and validation readback, not the earlier implementation SHA.
+The API contracts are documented by Microsoft:
+[no-overwrite key import](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptimportkey),
+[key-handle deletion](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptdeletekey),
+[new-only certificate add](https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certaddcertificatecontexttostore),
+and [consuming certificate-context deletion](https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certdeletecertificatefromstore).

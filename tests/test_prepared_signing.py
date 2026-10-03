@@ -199,11 +199,13 @@ def test_current_source_business_and_full_gate_evidence_bound(bundle, change):
 
 
 def native_result(policy):
-    return {"schema": "costflow.prepared_signing_result.v1", "stage": "complete", "succeeded": True,
+    return {"schema": "costflow.prepared_signing_result.v2", "stage": "complete", "succeeded": True,
         "source": policy["source"], "approval_sha256": "f" * 64, "unsigned_manifest_sha256": "e" * 64,
         "readback_sha256": "d" * 64, "release_qualified": False, "promotion_allowed": False,
         "attempts": [{"path": "CostFlow.exe", "endpoint": policy["timestamp"]["servers"][0], "exit_code": 0}],
         "cleanup": {"certificate_absent": True, "key_container_absent": True, "script_private_blob_file_created": False,
+            "mutation_outcome_known": True, "key_creation_confirmed": True, "certificate_creation_confirmed": True,
+            "ownership_identity_verified": True, "key_handle_delete_succeeded": True, "certificate_context_delete_succeeded": True,
             "buffer_clear_attempted": True, "secret_references_released": True, "abrupt_termination_proved": False}}
 
 
@@ -226,6 +228,8 @@ def test_synthetic_complete_cleanup_is_consistent_but_never_release_qualificatio
 
 
 @pytest.mark.parametrize("field", ["certificate_absent", "key_container_absent", "buffer_clear_attempted",
+                                   "mutation_outcome_known", "key_creation_confirmed", "certificate_creation_confirmed",
+                                   "ownership_identity_verified", "key_handle_delete_succeeded", "certificate_context_delete_succeeded",
                                    "secret_references_released", "script_private_blob_file_created", "abrupt_termination_proved"])
 def test_cleanup_failure_or_unjustified_erasure_claim_blocks_publication(publication, field):
     publication[5]["cleanup"][field] = not publication[5]["cleanup"][field]
@@ -234,6 +238,7 @@ def test_cleanup_failure_or_unjustified_erasure_claim_blocks_publication(publica
 
 
 @pytest.mark.parametrize("field,value", [("stage", "transient-import"), ("succeeded", False),
+    ("schema", "costflow.prepared_signing_result.v1"),
     ("approval_sha256", "a" * 64), ("readback_sha256", "b" * 64), ("source", {}),
     ("promotion_allowed", True), ("release_qualified", True), ("attempts", [])])
 def test_error_and_wrong_receipt_binding_blocks_publication(publication, field, value):
@@ -394,7 +399,12 @@ def test_signprepared_exits_before_legacy_build_or_upload():
     assert "EphemeralKeySet" in helper and "PersistKeySet" not in helper
     assert helper.index('COSTFLOW_SIGNING_LEAF_PFX_PASSWORD = $null') < helper.index('function Check-Python')
     assert "'/p'" not in helper and "'/f'" not in helper and "Import-PfxCertificate" not in helper
-    assert "$cleanupKey.Delete()" in helper and "CngKey]::Exists($keyName, $keyProvider)" in helper
-    assert helper.index('$keyOwned = $true; $keyAbsent = $false') < helper.index('[CostFlowNamedKey]::Import($pkcs8, $keyName)')
+    assert "CngKey]::Open($keyName" not in helper and "$store.Remove(" not in helper and "$store.Add(" not in helper
+    assert helper.index('$ownership = [CostFlowSigningOwnership]::new()') < helper.index('$ownership.Import($pkcs8, $keyName)')
+    assert "$ownedKey = $ownership.BorrowKey()" in helper and "$ownership.CleanupKey()" in helper
+    assert "$ownership.AddCertificate($store.StoreHandle, $leaf.Handle)" in helper
+    assert helper.index('$disposable.Dispose()') < helper.index('$ownership.CleanupKey()')
+    assert "Remove-Item" not in helper and "File]::Delete" not in helper and "Directory]::Delete" not in helper
+    assert helper.index('[CostFlowSigningNative]::CreateDirectoryExclusive($output)') < helper.index('$outputOwned = $true')
     assert helper.index("Exact target bytes changed before signing") < helper.index("$code = Invoke-SignTool @('sign'")
     assert "VerifySignatureForSignerInfo" in helper and "'/all', '/tw'" in helper

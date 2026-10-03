@@ -1194,13 +1194,18 @@ owner's approval of the exact identity, action and recovery path when performed.
   key availability, chain trust or signed candidate acceptance. Unknown trust
   remains unverified; secure handoff does not itself close the Windows gate.
   Independent integration review of disabled implementation `e57eab2a` found
-  an additional **preactivation blocker**: its key/store ownership flags are set
-  before the native import/add succeeds, while cleanup removes by key name or
-  certificate identity. A same-name/same-thumbprint collision in that interval
-  could remove material not created by the task. The signing worker must repair
-  and qualify ownership on collision, partial import and store-add failure before
-  activation; reserved intent and a GUID do not prove successful owned mutation.
-  This ordinary disabled merge authorizes no native test, key or store action.
+  cleanup ownership on collision/partial failure was a preactivation blocker.
+  Repair `77bbf747a884e62f7dcad253aee34e60789375be`, tree
+  `e1fda7bc4f06206cedd501cdab9b0061ae18bd1d`, is **repaired offline; native
+  qualification remains open**. Cleanup retains successful creation handles
+  rather than reacquiring deletion authority by name/thumbprint; uncertain native
+  outcomes preserve unowned material and block publication. Version-2 receipts
+  require positive creation, verified identity, deletion success and absence.
+  The worker reports 267 focused tests including 33 fake-API ownership/file cases;
+  those checks do not qualify Windows CNG/store behavior, actual cancellation or
+  trust. Exact repaired-implementation native rehearsal and custody/execution
+  approvals remain required. This ordinary disabled merge authorizes no native
+  test, key, store, credential or signing action.
 - **Restricted-ops worker prepares; production owner approves each connection:**
   prepare the fixed-command TAT route against the exact approved account,
   Shanghai region and live instance identity. First establish availability and

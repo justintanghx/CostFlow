@@ -15,8 +15,9 @@ $checker = Join-Path $PSScriptRoot 'release_signing_preflight.py'
 $stage = 'authorization'
 $success = $false
 $store = $null; $leaf = $null; $rsa = $null; $collection = $null; $ownedKey = $null
-$keyName = $null; $keyProvider = $null; $keyOwned = $false; $storeOwned = $false
-$keyAbsent = $true; $storeAbsent = $true; $privateBytes = $null; $password = $null
+$keyName = $null; $keyProvider = $null; $ownership = $null
+$keyAbsent = $false; $storeAbsent = $false; $identityVerified = $false
+$privateBytes = $null; $password = $null
 $outputOwned = $false
 $attempts = @()
 $readbackHash = ''
@@ -120,14 +121,116 @@ function Read-Signature([string]$Path, [string]$Relative) {
             authority_certificate_sha256=(Hash-Bytes $authority.RawData); utc=$at.UtcDateTime.ToString('o')}}
 }
 
-# Import the EXISTING key into one explicitly named user container. No key
-# generation, no PFX persistence, no native overwrite flag. This tiny wrapper is
-# trusted implementation code, compiled before any private material is decoded.
+# Retain successful creation handles in an owner allocated BEFORE mutation.
+# Names/thumbprints are readback predicates, never deletion authority. Unknown
+# native outcomes fail closed; do not attempt lookup-based recovery/deletion.
+# The injected API is for offline tests of this exact state machine only. The
+# runner constructs the fixed Windows implementation, never an input-selected API.
 $namedKeyCode = @'
 using System;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-public static class CostFlowNamedKey {
+public interface ICostFlowSigningNative {
+    int Import(byte[] input, string name, out IntPtr key);
+    int SetNoExport(IntPtr key);
+    int FinalizeKey(IntPtr key);
+    int DeleteKey(IntPtr key);
+    int FreeKey(IntPtr key);
+    bool AddCertificate(IntPtr store, IntPtr leaf, out IntPtr added, out int error);
+    bool DeleteCertificate(IntPtr added);
+}
+public sealed class CostFlowSigningOwnership {
+    // SafeNCryptKeyHandle's parent constructor borrows; its ReleaseHandle only
+    // releases the parent reference. This parent never frees/deletes the raw key.
+    sealed class BorrowedLifetime : SafeHandle {
+        public BorrowedLifetime(IntPtr value) : base(IntPtr.Zero, true) { SetHandle(value); }
+        public override bool IsInvalid { get { return handle == IntPtr.Zero; } }
+        protected override bool ReleaseHandle() { return true; }
+    }
+    readonly ICostFlowSigningNative native;
+    IntPtr key, certificate;
+    bool importAttempted, addAttempted, keyCleanupAttempted, certificateCleanupAttempted;
+    public bool KeyCreated { get; private set; }
+    public bool CertificateCreated { get; private set; }
+    public bool MutationOutcomeKnown { get; private set; } = true;
+    public bool KeyDeleteSucceeded { get; private set; }
+    public bool CertificateDeleteSucceeded { get; private set; }
+    public IntPtr CertificateContext { get { return certificate; } }
+    public CostFlowSigningOwnership() : this(new CostFlowSigningNative()) { }
+    public CostFlowSigningOwnership(ICostFlowSigningNative native) {
+        this.native = native ?? throw new ArgumentNullException(nameof(native));
+    }
+    public void Import(byte[] input, string name) {
+        if (importAttempted || keyCleanupAttempted) throw new InvalidOperationException("Import is one-shot");
+        importAttempted = true;
+        IntPtr created = IntPtr.Zero;
+        int status;
+        try { status = native.Import(input, name, out created); }
+        catch { MutationOutcomeKnown = false; throw; }
+        if (status != 0 || created == IntPtr.Zero) {
+            // Only the documented no-overwrite collision with NO returned
+            // handle proves no mutation. Never delete/free an error output.
+            MutationOutcomeKnown = status == unchecked((int)0x8009000f) && created == IntPtr.Zero; // NTE_EXISTS
+            throw new InvalidOperationException("Owned CNG import rejected");
+        }
+        key = created; KeyCreated = true; // positive ownership before further calls
+        if (native.SetNoExport(key) != 0 || native.FinalizeKey(key) != 0)
+            throw new InvalidOperationException("Owned CNG finalization rejected");
+    }
+    public CngKey BorrowKey() {
+        if (!KeyCreated || key == IntPtr.Zero || keyCleanupAttempted)
+            throw new InvalidOperationException("No owned key handle");
+        // Borrow without transferring native ownership; all managed wrappers
+        // must be disposed before CleanupKey deletes the retained raw handle.
+        using (var lifetime = new BorrowedLifetime(key))
+        using (var borrowed = new SafeNCryptKeyHandle(key, lifetime))
+            return CngKey.Open(borrowed, CngKeyHandleOpenOptions.None);
+    }
+    public void AddCertificate(IntPtr store, IntPtr leaf) {
+        if (!KeyCreated || key == IntPtr.Zero || addAttempted || certificateCleanupAttempted)
+            throw new InvalidOperationException("Store add requires owned key and is one-shot");
+        addAttempted = true;
+        IntPtr added = IntPtr.Zero;
+        int error;
+        bool success;
+        try { success = native.AddCertificate(store, leaf, out added, out error); }
+        catch { MutationOutcomeKnown = false; throw; }
+        if (!success || added == IntPtr.Zero) {
+            // A propagated property-copy error can leave uncertain store state.
+            // No positive add => no context deletion, including a nonzero output.
+            MutationOutcomeKnown = !success && error == unchecked((int)0x80092005)
+                && added == IntPtr.Zero; // CRYPT_E_EXISTS with CERT_STORE_ADD_NEW
+            throw new InvalidOperationException("Owned certificate add rejected");
+        }
+        certificate = added; CertificateCreated = true;
+    }
+    public void CleanupCertificate() {
+        if (certificateCleanupAttempted) return;
+        certificateCleanupAttempted = true;
+        if (certificate == IntPtr.Zero) return;
+        IntPtr owned = certificate; certificate = IntPtr.Zero;
+        // CertDelete consumes its context even on FALSE. Never retry/free it.
+        try { CertificateDeleteSucceeded = native.DeleteCertificate(owned); }
+        catch { CertificateDeleteSucceeded = false; }
+    }
+    public void CleanupKey() {
+        if (keyCleanupAttempted) return;
+        keyCleanupAttempted = true;
+        if (key == IntPtr.Zero) return;
+        IntPtr owned = key; key = IntPtr.Zero;
+        try {
+            KeyDeleteSucceeded = native.DeleteKey(owned) == 0;
+            if (!KeyDeleteSucceeded) native.FreeKey(owned); // release handle, NOT proof of deletion
+        } catch {
+            // An exceptional delete has an unknown consumption outcome. Never
+            // retry/free a possibly consumed handle, or claim deletion succeeded.
+            KeyDeleteSucceeded = false;
+        }
+    }
+}
+public sealed class CostFlowSigningNative : ICostFlowSigningNative {
     [StructLayout(LayoutKind.Sequential)] struct Buffer { public int size, type; public IntPtr value; }
     [StructLayout(LayoutKind.Sequential)] struct Descriptor { public int version, count; public IntPtr buffers; }
     [DllImport("ncrypt.dll", CharSet=CharSet.Unicode)] static extern int NCryptOpenStorageProvider(out IntPtr provider, string name, int flags);
@@ -136,31 +239,45 @@ public static class CostFlowNamedKey {
     [DllImport("ncrypt.dll")] static extern int NCryptFinalizeKey(IntPtr key, int flags);
     [DllImport("ncrypt.dll")] static extern int NCryptDeleteKey(IntPtr key, int flags);
     [DllImport("ncrypt.dll")] static extern int NCryptFreeObject(IntPtr handle);
-    static void Check(int status) { if (status != 0) throw new InvalidOperationException("Owned CNG import rejected"); }
-    public static void Import(byte[] pkcs8, string name) {
-        IntPtr provider=IntPtr.Zero, key=IntPtr.Zero, text=IntPtr.Zero, list=IntPtr.Zero;
-        bool complete=false;
+    [DllImport("crypt32.dll", SetLastError=true)] [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool CertAddCertificateContextToStore(IntPtr store, IntPtr leaf, int disposition, out IntPtr added);
+    [DllImport("crypt32.dll", SetLastError=true)] [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool CertDeleteCertificateFromStore(IntPtr certificate);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)] [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool CreateDirectoryW(string path, IntPtr security);
+    public static void CreateDirectoryExclusive(string path) {
+        // Native TRUE means a new directory was created. No reuse/overwrite.
+        if (!CreateDirectoryW(path, IntPtr.Zero)) throw new InvalidOperationException("Fresh directory required");
+    }
+    public int Import(byte[] pkcs8, string name, out IntPtr key) {
+        IntPtr provider=IntPtr.Zero, text=IntPtr.Zero, list=IntPtr.Zero;
+        key=IntPtr.Zero;
         try {
-            Check(NCryptOpenStorageProvider(out provider, "Microsoft Software Key Storage Provider", 0));
+            int status=NCryptOpenStorageProvider(out provider, "Microsoft Software Key Storage Provider", 0);
+            if (status != 0) return status;
             text=Marshal.StringToHGlobalUni(name);
             var buffer=new Buffer { size=(name.Length+1)*2, type=45, value=text }; // NCRYPTBUFFER_PKCS_KEY_NAME
             list=Marshal.AllocHGlobal(Marshal.SizeOf<Buffer>());
             Marshal.StructureToPtr(buffer, list, false);
             var descriptor=new Descriptor { version=0, count=1, buffers=list };
             // SILENT | DO_NOT_FINALIZE; intentionally NO OVERWRITE_KEY_FLAG.
-            Check(NCryptImportKey(provider, IntPtr.Zero, "PKCS8_PRIVATEKEY", ref descriptor, out key, pkcs8, pkcs8.Length, 0x40 | 0x400));
-            Check(NCryptSetProperty(key, "Export Policy", BitConverter.GetBytes(0), 4, 0));
-            Check(NCryptFinalizeKey(key, 0x40)); complete=true;
+            return NCryptImportKey(provider, IntPtr.Zero, "PKCS8_PRIVATEKEY", ref descriptor, out key, pkcs8, pkcs8.Length, 0x40 | 0x400);
         } finally {
-            if (key != IntPtr.Zero) {
-                if (!complete) { if (NCryptDeleteKey(key, 0x40) == 0) key=IntPtr.Zero; }
-                if (key != IntPtr.Zero) NCryptFreeObject(key);
-            }
             if (provider != IntPtr.Zero) NCryptFreeObject(provider);
             if (list != IntPtr.Zero) Marshal.FreeHGlobal(list);
             if (text != IntPtr.Zero) Marshal.FreeHGlobal(text);
         }
     }
+    public int SetNoExport(IntPtr key) { return NCryptSetProperty(key, "Export Policy", BitConverter.GetBytes(0), 4, 0); }
+    public int FinalizeKey(IntPtr key) { return NCryptFinalizeKey(key, 0x40); }
+    public int DeleteKey(IntPtr key) { return NCryptDeleteKey(key, 0x40); }
+    public int FreeKey(IntPtr key) { return NCryptFreeObject(key); }
+    public bool AddCertificate(IntPtr store, IntPtr leaf, out IntPtr added, out int error) {
+        bool success=CertAddCertificateContextToStore(store, leaf, 1, out added); // CERT_STORE_ADD_NEW, never REPLACE/USE_EXISTING
+        error=success ? 0 : Marshal.GetLastWin32Error();
+        return success;
+    }
+    public bool DeleteCertificate(IntPtr added) { return CertDeleteCertificateFromStore(added); }
 }
 '@
 
@@ -173,6 +290,8 @@ try {
     $policy = Get-Content -LiteralPath $policyPath -Raw | ConvertFrom-Json
     $approved = Get-Content -LiteralPath $Approval -Raw | ConvertFrom-Json
     if ($approved.enabled -ne $true -or $Version -cne $policy.source.release_version) { throw 'Disabled or wrong-version approval' }
+    Add-Type -TypeDefinition $namedKeyCode
+    $ownership = [CostFlowSigningOwnership]::new()
     $input = [IO.Path]::GetFullPath($InputRoot)
     $output = [IO.Path]::GetFullPath($OutputRoot)
     # Only literal runner-owned child, never an existing or arbitrary cleanup root.
@@ -184,7 +303,7 @@ try {
         approved_workflow_sha=$env:APPROVED_WORKFLOW_SHA; ref=$env:GITHUB_REF;
         implementation=@{commit=((& git -C $repo rev-parse HEAD).Trim()); tree=((& git -C $repo rev-parse 'HEAD^{tree}').Trim())}}
     if ($LASTEXITCODE -ne 0 -or @(& git -C $repo status --porcelain).Count -ne 0) { throw 'Clean implementation required' }
-    [void](New-Item -ItemType Directory -Path $output); $outputOwned = $true
+    [CostFlowSigningNative]::CreateDirectoryExclusive($output); $outputOwned = $true
     Write-NewJson (Join-Path $output 'context.json') $context
     $base = @('--policy', $policyPath, '--policy-sha256', $PolicySha256,
         '--manifest', (Join-Path $input 'unsigned.json'), '--manifest-sha256', $env:FROZEN_UNSIGNED_MANIFEST_SHA256,
@@ -195,7 +314,6 @@ try {
         '--run', (Join-Path $env:RUNNER_TEMP 'costflow-signing-api/run.json'),
         '--artifact', (Join-Path $env:RUNNER_TEMP 'costflow-signing-api/artifact.json'))))
     if ((Hash-File $approved.signing.signtool_path) -cne $approved.signing.signtool_sha256) { throw 'Native tool hash differs' }
-    Add-Type -TypeDefinition $namedKeyCode
     Add-Type -AssemblyName System.Security.Cryptography.Pkcs
     if (-not ([Security.Cryptography.Pkcs.Rfc3161TimestampToken].GetMethods().Name -contains 'VerifySignatureForSignerInfo')) {
         throw 'Required native timestamp API unavailable'
@@ -249,13 +367,12 @@ try {
     if ([Security.Cryptography.CngKey]::Exists($keyName, $keyProvider)) { throw 'Existing key container refused' }
     $pkcs8 = $rsa.ExportPkcs8PrivateKey() # RAM only; separate transient-key approval.
     if ($pkcs8.Length -gt 16384) { throw 'Private blob size limit exceeded' }
-    $keyOwned = $true; $keyAbsent = $false # exact new name owned before mutation
-    [CostFlowNamedKey]::Import($pkcs8, $keyName)
+    $ownership.Import($pkcs8, $keyName)
     [Array]::Clear($pkcs8, 0, $pkcs8.Length); $pkcs8 = $null
-    $ownedKey = [Security.Cryptography.CngKey]::Open($keyName, $keyProvider)
+    $ownedKey = $ownership.BorrowKey()
     if ($ownedKey.IsEphemeral -or $ownedKey.IsMachineKey -or $ownedKey.KeyName -cne $keyName -or
         $ownedKey.Provider.Provider -cne $keyProvider.Provider -or
-        $ownedKey.ExportPolicy -ne [Security.Cryptography.CngExportPolicies]::None) {
+        $ownedKey.ExportPolicy -ne [Security.Cryptography.CngExportPolicies]::None -or -not $ownedKey.UniqueName) {
         throw 'Owned user CNG identity or export policy differs'
     }
     $rsa.Dispose(); $rsa = [Security.Cryptography.RSACng]::new($ownedKey)
@@ -264,8 +381,22 @@ try {
     finally { $publicLeaf.Dispose() }
     Check-Leaf $leaf
     [Array]::Clear($privateBytes, 0, $privateBytes.Length); $privateBytes = $null; $password = $null
-    $storeOwned = $true; $storeAbsent = $false
-    $store.Add($leaf)
+    $ownership.AddCertificate($store.StoreHandle, $leaf.Handle)
+    # Read back the exact returned store context, including the named provider
+    # association. No thumbprint lookup is used to acquire ownership.
+    $storedLeaf = [Security.Cryptography.X509Certificates.X509Certificate2]::new($ownership.CertificateContext)
+    $storedRsa = $null
+    try {
+        Check-Leaf $storedLeaf
+        $storedRsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($storedLeaf)
+        if ($storedRsa -isnot [Security.Cryptography.RSACng] -or $storedRsa.Key.UniqueName -cne $ownedKey.UniqueName -or
+            $storedRsa.Key.KeyName -cne $keyName -or $storedRsa.Key.IsMachineKey -or
+            $storedRsa.Key.Provider.Provider -cne $keyProvider.Provider -or
+            $storedRsa.Key.ExportPolicy -ne [Security.Cryptography.CngExportPolicies]::None) {
+            throw 'Added certificate/key association differs'
+        }
+        $identityVerified = $true
+    } finally { if ($storedRsa) { $storedRsa.Dispose() }; $storedLeaf.Dispose() }
     $stage = 'signing'
     $signatures = @()
     foreach ($target in $manifest.sign_targets) {
@@ -301,38 +432,51 @@ try {
     # Fixed stage only. Never echo native errors, PFX, key names or password.
     $success = $false
 } finally {
-    if ($storeOwned) {
-        try { $store.Remove($leaf); $storeAbsent = $store.Certificates.Find('FindByThumbprint', $policy.signer.thumbprint, $false).Count -eq 0 }
-        catch { $storeAbsent = $false }
+    # Separate cleanup steps cannot prevent later steps when a dispose/readback
+    # fails. Only successful creation handles authorize deletion. No file/directory
+    # deletion occurs, including incomplete output; all writes use CreateNew/copy
+    # no-overwrite except resetting the already copied public signing target.
+    if ($ownership) { $ownership.CleanupCertificate() }
+    foreach ($disposable in @($rsa, $leaf, $ownedKey)) {
+        if ($disposable) { try { $disposable.Dispose() } catch { $success = $false } }
     }
-    if ($keyOwned) {
+    if ($ownership) {
+        $ownership.CleanupKey()
         try {
-            if ([Security.Cryptography.CngKey]::Exists($keyName, $keyProvider)) {
-                $cleanupKey = [Security.Cryptography.CngKey]::Open($keyName, $keyProvider)
-                try { $cleanupKey.Delete() } finally { $cleanupKey.Dispose() }
+            if ($ownership.KeyDeleteSucceeded) { $keyAbsent = -not [Security.Cryptography.CngKey]::Exists($keyName, $keyProvider) }
+        } catch { $keyAbsent = $false }
+        try {
+            if ($ownership.CertificateDeleteSucceeded) {
+                $storeAbsent = $store.Certificates.Find('FindByThumbprint', $policy.signer.thumbprint, $false).Count -eq 0
             }
-            $keyAbsent = -not [Security.Cryptography.CngKey]::Exists($keyName, $keyProvider)
-        }
-        catch { $keyAbsent = $false }
+        } catch { $storeAbsent = $false }
     }
     if ($privateBytes) { [Array]::Clear($privateBytes, 0, $privateBytes.Length) }
     if ($pkcs8) { [Array]::Clear($pkcs8, 0, $pkcs8.Length) }
-    if ($rsa) { $rsa.Dispose() }; if ($leaf) { $leaf.Dispose() }; if ($store) { $store.Dispose() }
-    if ($collection) { foreach ($item in $collection) { $item.Dispose() } }
-    if ($ownedKey) { $ownedKey.Dispose() }
+    if ($store) { try { $store.Dispose() } catch { $success = $false } }
+    if ($collection) { foreach ($item in $collection) { try { $item.Dispose() } catch { $success = $false } } }
     $encoded = $null; $password = $null; $privateBytes = $null; $pkcs8 = $null
+    $cleanupConfirmed = ($ownership -and $ownership.MutationOutcomeKnown -and $ownership.KeyCreated -and
+        $ownership.CertificateCreated -and $ownership.KeyDeleteSucceeded -and $ownership.CertificateDeleteSucceeded -and
+        $identityVerified -and $keyAbsent -and $storeAbsent)
     if ($outputOwned) {
-        $receipt = @{schema='costflow.prepared_signing_result.v1'; stage=$stage;
-            succeeded=($success -and $keyAbsent -and $storeAbsent); release_qualified=$false; promotion_allowed=$false;
+        $receipt = @{schema='costflow.prepared_signing_result.v2'; stage=$stage;
+            succeeded=($success -and $cleanupConfirmed); release_qualified=$false; promotion_allowed=$false;
             source=$policy.source; approval_sha256=$ApprovalSha256; unsigned_manifest_sha256=$env:FROZEN_UNSIGNED_MANIFEST_SHA256;
             readback_sha256=$readbackHash; attempts=$attempts;
             cleanup=@{certificate_absent=$storeAbsent; key_container_absent=$keyAbsent;
+                mutation_outcome_known=($ownership -and $ownership.MutationOutcomeKnown);
+                key_creation_confirmed=($ownership -and $ownership.KeyCreated);
+                certificate_creation_confirmed=($ownership -and $ownership.CertificateCreated);
+                key_handle_delete_succeeded=($ownership -and $ownership.KeyDeleteSucceeded);
+                certificate_context_delete_succeeded=($ownership -and $ownership.CertificateDeleteSucceeded);
+                ownership_identity_verified=$identityVerified;
                 script_private_blob_file_created=$false; buffer_clear_attempted=$true; secret_references_released=$true;
                 abrupt_termination_proved=$false}}
         Write-NewJson (Join-Path $output 'result.json') $receipt
     }
 }
-if (-not $success -or -not $keyAbsent -or -not $storeAbsent) {
+if (-not $success -or -not $cleanupConfirmed) {
     Write-Host 'Prepared signing failed or cleanup unverified; publication blocked'
     exit 2
 }

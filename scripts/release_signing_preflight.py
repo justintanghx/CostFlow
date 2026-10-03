@@ -518,7 +518,7 @@ def verify_publication(policy: dict, receipt: dict, root: Path, unsigned: dict,
     _require(set(result) == {"schema", "stage", "succeeded", "source", "approval_sha256",
                             "unsigned_manifest_sha256", "readback_sha256", "attempts", "cleanup",
                             "release_qualified", "promotion_allowed"}
-             and result["schema"] == "costflow.prepared_signing_result.v1"
+             and result["schema"] == "costflow.prepared_signing_result.v2"
              and result["stage"] == "complete" and result["succeeded"] is True
              and result["source"] == policy["source"] and _hex(approval_sha256)
              and result["approval_sha256"] == approval_sha256
@@ -527,6 +527,9 @@ def verify_publication(policy: dict, receipt: dict, root: Path, unsigned: dict,
              and result["release_qualified"] is False and result["promotion_allowed"] is False,
              "Successful hash-bound native result required")
     _require(_same(result["cleanup"], {"certificate_absent": True, "key_container_absent": True,
+             "mutation_outcome_known": True, "key_creation_confirmed": True,
+             "certificate_creation_confirmed": True, "ownership_identity_verified": True,
+             "key_handle_delete_succeeded": True, "certificate_context_delete_succeeded": True,
              "script_private_blob_file_created": False, "buffer_clear_attempted": True,
              "secret_references_released": True, "abrupt_termination_proved": False}),
              "Owned certificate/key cleanup unverified")
