@@ -636,7 +636,7 @@ TrustedPublisher、私钥文件、产品签名、安装、CA 信任、SmartScree
 离线验证 **524 passed，4 Windows-only skipped，1 已知基线断言 deselected**，
 JUnit `/tmp/costflow-signing-native-push-final.xml`；包含 114 项新分支授权、
 既有所有权/清理检查。Ruff、Python、PowerShell AST/C# 编译与文档一致性通过。
-原生 C#、七个锁文件和保存的 e7a82530 未改变。以上为准备阶段离线证据，
+原生 C#、七项锁清单输入和保存的 e7a82530 未改变。以上为准备阶段离线证据，
 不证明原生资格；普通准备分支的实际运行配置仍禁用，行动结果见下。
 
 **2026-10-03 行动回读：**owner 于 `04:59:09Z` 批准上述唯一方案后，云端于
@@ -733,6 +733,8 @@ AST/C# 编译与 finally doubles 通过；这些不是原生密码学或清理�
 新 v2 activation ref 尚不存在。pure checker 接受一致的 v2 合成上下文，
 拒绝旧 activation/准备 refs，且全部 execution/signing/promotion/native 资格
 标志保持 false。未触发 CI、原生密码学或任何额外 key/certificate 操作。
+最终独立复核通过，独立五套 focused 检查 **350 passed**；单父拓扑、提案
+字节、精确 source/hash 门条件、三个准备 refs 排除及旧 ref 保留均已核对。
 
 Native probe preparation started from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
 tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
