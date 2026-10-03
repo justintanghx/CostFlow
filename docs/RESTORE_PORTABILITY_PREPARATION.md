@@ -773,8 +773,8 @@ saved e7a82530 checkout and original report helper are unchanged.
 [Packet, native output and qualification](rehearsal/owner-backup-metadata-delivery-20261003/README.md)
 record the exact tested identities and delivery status.
 
-The scope is ready for owner approval, with no unresolved runtime hash/window
-fields. The original scope and qualification archive retain the preparation
+At packet preparation, the technical scope was ready for owner approval, with
+no unresolved runtime hash/window fields. The original scope and qualification archive retain the preparation
 worker's earlier Library connection failure and `owner_handoff_ready=false`;
 those fields describe that historical attempt.
 
@@ -783,7 +783,20 @@ The parent subsequently reports saving the unchanged 49,035-byte program
 and unchanged instructions to Library, and requesting the exact one-time owner
 upload, staging, local check and owned-temporary cleanup approval. This is a
 forwarded delivery update; Library IDs and independent readback were not supplied
-to the integration task, so none are inferred. Execution approval and the actual
-host operation remain pending. Do not repeat the save, staging or probe from
-the archived failure status, activate the repository tools, broaden the fixed
-report command, or infer production backup/recovery acceptance.
+to the integration task, so none are inferred.
+
+The parent subsequently forwarded owner approval at `2026-10-03T12:08:49Z`
+and the actual attempt at `2026-10-03T12:13:36Z`, source
+`Sentinel_1d8796d5edb081919c9db805fc8c11c5`. The receipt reported
+`status=blocked`, `error=local_probe_blocked`, with the unchanged probe SHA256
+`c3b1b483334fbad2d8e0c07050240f1b444c3483d5b8ca34f254d66b6f9e61d9`
+and inner `error=unsafe_ownership_or_mode`. Cleanup of all three owned temporary
+paths was confirmed. No backup metadata was obtained. This is forwarded status,
+not an independently observed host operation or a reconstructed raw receipt.
+
+The one-time approval attempt is **consumed**, rather than pending. The
+designated recovery worker is diagnosing the exact failed check; do not repeat
+server execution, staging or cleanup, change the frozen packet/probe bytes,
+activate repository tools or broaden the fixed report command from this receipt.
+Production backup/recovery acceptance remains unqualified. Any later attempt
+requires a reviewed exact diagnosis and new action-time authority.
