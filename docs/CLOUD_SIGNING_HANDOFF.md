@@ -897,6 +897,24 @@ Stop；不证明 abrupt kill、真实私钥托管、产品签名、CA 信任、�
 SmartScreen 或发布资格。后续真实签名、持久凭据、任何安全配置改变仍需
 精确行动时批准。若独立比较发现范围实质变化，应停止交由父任务审查。
 
+冻结 v3 启动源码为 `74befff977517d478a7050a38e8502ec64fb788a`，tree
+`ddbf5fa2cfcd0459680d20f2bfe57ad1947c7704`。执行候选只替换两项 runtime
+文件为以下已冻结提案；四个 executable source pins 指向这份 disabled 源码，
+其中 checker 唯一后续变化是精确 ref `v2` → `v3`，不改验收条件。
+
+| v3 公开提案 | SHA-256 |
+| --- | --- |
+| [workflow](signing-native-approval/native-v3.workflow.proposed.yml.txt) | `b808bd2bbe1968d9d0d1bc42e628de50fb8d89f50c7a4af3be8d552dd96530af` |
+| [approval](signing-native-approval/native-v3.approval.proposed.json) | `d021fb1199941e2db4e6fda659591def6f10b609f2dfbc29dba9346503d8abcc` |
+| [父任务费用观察及保守预留](signing-native-approval/native-v3.billing-evidence.json) | `195fd979defe9f1c0b13958a57a9fbb7c1cf3351e49cd37e0c11114e48cf114c` |
+
+额度记录沿用父任务 `05:40:05Z` 认证观察：1719.3 剩余额度分钟、billable
+$0、Actions budget $0、Stop usage Yes。已知随后两项 83 秒诊断和 125 秒
+纯预检共保守计入 14 分钟；为此项 15 分钟 Windows 作业预留 30 分钟，
+再为观察滞后额外留 30 分钟，已知余量 1645.3。记录不代替行动前查询；
+本 worker 未认证账单 UI，不能声称自行核验当前/事后账户账单。没有付费
+服务、存储 artifact/cache、环境 reviewer/secrets、设置或真实凭据改变。
+
 Native probe preparation started from integration `7f5708ba9e7c5372083f36593ae9f047f0272492`,
 tree `ce813c4d76e6f1023913b7bbc4cb1d90c396601c`. The unchanged production
 ownership C# is extracted by `Invoke-SigningNativeRehearsal.ps1`; the existing
