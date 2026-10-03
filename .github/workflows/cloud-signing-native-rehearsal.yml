@@ -1,12 +1,9 @@
-# PROPOSAL TEXT ONLY. Not installed. Exact owner action-time approval is pending.
-name: Synthetic native signing ownership rehearsal (owner activation)
+# FROZEN PUSH ACTIVATION PROPOSAL. Owner action-time approval is external to this file.
+name: Synthetic native signing ownership rehearsal (one initial push)
 'on':
-  workflow_dispatch:
-    inputs:
-      approved_workflow_sha:
-        description: Separately owner-approved full activation workflow commit
-        type: string
-        required: true
+  push:
+    branches: [cloud/signing-native-ownership-activation]
+    paths: [.github/workflows/cloud-signing-native-rehearsal.yml]
 permissions:
   contents: read
 concurrency:
@@ -14,14 +11,17 @@ concurrency:
   cancel-in-progress: false
 jobs:
   native_ownership_rehearsal:
-    # Frozen proposal: install byte-for-byte only after owner action-time approval.
-    # Standard hosted job, first attempt only; no automatic or untrusted trigger.
+    # Install only on the one approved new activation ref, after owner approval.
+    # No default-branch change, manual dispatch, update, force push or rerun.
     if: >-
       github.repository == 'justintanghx/CostFlow' &&
-      github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.actor == 'justintanghx' &&
       github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
       github.ref == 'refs/heads/cloud/signing-native-ownership-activation' &&
-      github.workflow_sha == inputs.approved_workflow_sha
+      github.workflow_sha == github.sha && github.event.after == github.sha
     runs-on: windows-2025
     timeout-minutes: 15
     defaults:
@@ -31,20 +31,22 @@ jobs:
     env:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
-      FROZEN_PROBE_SHA: 005cd9854ba60a2eabb271c9827b0c85f5002e0e
-      FROZEN_PROBE_TREE: 82e5da4a791f1041935fb6a6272a10504d9cc51a
-      FROZEN_APPROVAL_SHA256: 2bb9908d05204f1af3b66682f0737441ff2c630ace05317b9681533d736d6f17
-      APPROVED_WORKFLOW_SHA: ${{ inputs.approved_workflow_sha }}
+      FROZEN_PROBE_SHA: 9366e732fd4c822135fc6ffa47088924951b0e8b
+      FROZEN_PROBE_TREE: bb6e0fafd67774e20a9172d73ec3e06e94c7539a
+      FROZEN_APPROVAL_SHA256: 0bdc34d2cb8c232dcaeecbac621c10273a1448c2dd9b485f264fac99170f6749
+      # Owner approval binds the immutable commit BEFORE this one ref is pushed.
+      # This event SHA is a consistency value, not independent approval evidence.
+      ACTIVATION_SHA: ${{ github.sha }}
     steps:
       - name: Reject missing allocation approval
         working-directory: ${{ github.workspace }}
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($value in @($env:FROZEN_PROBE_SHA, $env:FROZEN_PROBE_TREE, $env:APPROVED_WORKFLOW_SHA)) {
+          foreach ($value in @($env:FROZEN_PROBE_SHA, $env:FROZEN_PROBE_TREE, $env:ACTIVATION_SHA)) {
             if ($value -cnotmatch '^[0-9a-f]{40}$') { throw 'Frozen native rehearsal unavailable' }
           }
           if ($env:FROZEN_APPROVAL_SHA256 -cnotmatch '^[0-9a-f]{64}$' -or
-              $env:GITHUB_WORKFLOW_SHA -cne $env:APPROVED_WORKFLOW_SHA -or
+              $env:GITHUB_WORKFLOW_SHA -cne $env:ACTIVATION_SHA -or
               $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') {
             throw 'Owner-approved standard hosted Windows allocation required'
           }

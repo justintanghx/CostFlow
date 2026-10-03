@@ -562,28 +562,41 @@ NATIVE_REHEARSAL_FILES = {
     "scripts/Invoke-SigningNativeRehearsal.ps1", "scripts/Invoke-PreparedSigning.ps1",
     "scripts/release_signing_preflight.py", "tests/prepared_signing_ownership.ps1",
 }
+NATIVE_REHEARSAL_ACTIVATION = {
+    "event": "push", "ref": "refs/heads/cloud/signing-native-ownership-activation",
+    "new_branch_only": True, "max_runs": 1, "max_attempts": 1,
+    "allow_ref_recreation": False, "main_change": False,
+}
 
 
 def verify_native_rehearsal(approval: dict, context: dict, root: Path) -> dict:
     """Read-only authorization consistency; never allocate/import a native object."""
     _require(set(approval) == {"schema", "enabled", "repository", "owner", "job", "runner",
-                              "max_minutes", "implementation", "files", "phases", "objects", "zero_spend"}
-             and approval["schema"] == "costflow.native_signing_rehearsal_approval.v1"
+                              "max_minutes", "implementation", "files", "phases", "objects", "zero_spend",
+                              "activation"}
+             and approval["schema"] == "costflow.native_signing_rehearsal_approval.v2"
              and approval["enabled"] is True and approval["repository"] == REPOSITORY
              and approval["owner"] == "justintanghx" and approval["job"] == "native_ownership_rehearsal"
              and approval["runner"] == "windows-2025" and type(approval["max_minutes"]) is int
              and approval["max_minutes"] == 15, "Disabled or broader native rehearsal refused")
     _require(set(context) == {"repository", "event", "actor", "triggering_actor", "attempt", "job",
-                              "ref", "workflow_sha", "approved_workflow_sha", "hosted", "os", "implementation"}
-             and context["repository"] == REPOSITORY and context["event"] == "workflow_dispatch"
+                              "ref", "workflow_sha", "activation_sha", "push", "hosted", "os", "implementation"}
+             and context["repository"] == REPOSITORY and context["event"] == "push"
              and context["actor"] == context["triggering_actor"] == "justintanghx"
              and type(context["attempt"]) is int and context["attempt"] == 1
              and context["job"] == approval["job"] and context["hosted"] == "github-hosted"
              and context["os"] == "Windows"
              and context["ref"] == "refs/heads/cloud/signing-native-ownership-activation"
              and _hex(context["workflow_sha"], 40)
-             and context["workflow_sha"] == context["approved_workflow_sha"],
+             and context["workflow_sha"] == context["activation_sha"],
              "Exact owner/hosted Windows native rehearsal context required")
+    _require(_same(approval["activation"], NATIVE_REHEARSAL_ACTIVATION),
+             "One new activation ref without main changes required")
+    push = context["push"]
+    _require(isinstance(push, dict) and set(push) == {"created", "deleted", "forced", "before", "after"}
+             and push["created"] is True and push["deleted"] is False and push["forced"] is False
+             and push["before"] == "0" * 40 and push["after"] == context["activation_sha"],
+             "Only initial non-force activation push accepted")
     implementation = approval["implementation"]
     _require(set(implementation) == {"commit", "tree"}
              and all(_hex(value, 40) for value in implementation.values())

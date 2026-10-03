@@ -30,10 +30,11 @@ def bound_approval(tmp_path):
         path.write_bytes(b"OFFLINE public source fixture: " + name.encode())
         approval["files"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
     context = {
-        "repository": signing.REPOSITORY, "event": "workflow_dispatch", "actor": "justintanghx",
+        "repository": signing.REPOSITORY, "event": "push", "actor": "justintanghx",
         "triggering_actor": "justintanghx", "attempt": 1, "job": "native_ownership_rehearsal",
         "ref": "refs/heads/cloud/signing-native-ownership-activation", "workflow_sha": "4" * 40,
-        "approved_workflow_sha": "4" * 40, "hosted": "github-hosted", "os": "Windows",
+        "activation_sha": "4" * 40, "hosted": "github-hosted", "os": "Windows",
+        "push": {"created": True, "deleted": False, "forced": False, "before": "0" * 40, "after": "4" * 40},
         "implementation": copy.deepcopy(approval["implementation"]),
     }
     return approval, context, tmp_path
@@ -66,15 +67,48 @@ def test_approval_requires_exact_bounded_action(bound_approval, name, value):
 
 
 @pytest.mark.parametrize(("name", "value"), [
-    ("repository", "attacker/CostFlow"), ("event", "pull_request"), ("event", "push"),
+    ("repository", "attacker/CostFlow"), ("event", "pull_request"), ("event", "workflow_dispatch"),
     ("actor", "someone"), ("triggering_actor", "someone"), ("attempt", 2), ("attempt", True),
     ("job", "other"), ("ref", "refs/heads/main"), ("workflow_sha", "5" * 40),
-    ("approved_workflow_sha", "5" * 40), ("workflow_sha", ""), ("hosted", "self-hosted"),
+    ("activation_sha", "5" * 40), ("workflow_sha", ""), ("hosted", "self-hosted"),
     ("os", "Linux"), ("implementation", {"commit": "5" * 40, "tree": "2" * 40}),
 ])
 def test_context_rejects_local_untrusted_rerun_or_unapproved_code(bound_approval, name, value):
     approval, context, root = bound_approval
     context[name] = value
+    with pytest.raises(signing.PreparationError):
+        signing.verify_native_rehearsal(approval, context, root)
+
+
+@pytest.mark.parametrize(("name", "value"), [
+    ("created", False), ("created", 1), ("deleted", True), ("deleted", 0),
+    ("forced", True), ("forced", 0), ("before", "1" * 40), ("before", ""),
+    ("after", "5" * 40), ("after", ""),
+])
+def test_activation_accepts_only_first_nonforce_branch_push(bound_approval, name, value):
+    approval, context, root = bound_approval
+    context["push"][name] = value
+    with pytest.raises(signing.PreparationError):
+        signing.verify_native_rehearsal(approval, context, root)
+
+
+@pytest.mark.parametrize(("name", "value"), [
+    ("event", "workflow_dispatch"), ("ref", "refs/heads/main"), ("new_branch_only", False),
+    ("max_runs", 2), ("max_runs", True), ("max_attempts", 2),
+    ("allow_ref_recreation", True), ("main_change", True),
+])
+def test_owner_scope_forbids_main_changes_repeat_runs_and_ref_recreation(bound_approval, name, value):
+    approval, context, root = bound_approval
+    approval["activation"][name] = value
+    with pytest.raises(signing.PreparationError):
+        signing.verify_native_rehearsal(approval, context, root)
+
+
+@pytest.mark.parametrize("ref", ["refs/heads/prep/signing-native-rehearsal",
+                                "refs/heads/prep/signing-native-activation-packet", "refs/tags/test"])
+def test_ordinary_prep_refs_and_tags_never_authorize_native_mutation(bound_approval, ref):
+    approval, context, root = bound_approval
+    context["ref"] = ref
     with pytest.raises(signing.PreparationError):
         signing.verify_native_rehearsal(approval, context, root)
 
@@ -142,15 +176,22 @@ def test_duplicate_and_malformed_approval_fail_closed(bound_approval, capsys):
         assert json.loads(capsys.readouterr().out)["native_verification_performed"] is False
 
 
-def test_workflow_is_one_disabled_manual_standard_hosted_job():
+def test_workflow_is_one_disabled_initial_push_standard_hosted_job():
     path = ROOT / ".github/workflows/cloud-signing-native-rehearsal.yml"
     source = path.read_text()
     workflow = yaml.safe_load(source)
-    assert set(workflow["on"]) == {"workflow_dispatch"}
+    assert workflow["on"] == {"push": {"branches": ["cloud/signing-native-ownership-activation"],
+                                      "paths": [".github/workflows/cloud-signing-native-rehearsal.yml"]}}
+    assert "workflow_dispatch" not in source and "inputs." not in source
     assert workflow["permissions"] == {"contents": "read"}
     assert set(workflow["jobs"]) == {"native_ownership_rehearsal"}
     job = workflow["jobs"]["native_ownership_rehearsal"]
     assert job["if"].startswith("false &&")
+    for guard in ("github.event.created == true", "github.event.deleted == false",
+                  "github.event.forced == false", "github.run_attempt == 1",
+                  "github.workflow_sha == github.sha", "github.event.after == github.sha",
+                  "github.event.before == '" + "0" * 40 + "'"):
+        assert guard in job["if"]
     assert job["runs-on"] == "windows-2025" and job["timeout-minutes"] == 15
     assert all(job["env"][name] == "" for name in (
         "FROZEN_PROBE_SHA", "FROZEN_PROBE_TREE", "FROZEN_APPROVAL_SHA256"))
@@ -173,6 +214,8 @@ def test_probe_preserves_phase_ownership_and_never_signs_an_artifact():
     assert source.index("if ($ValidateOnly)") < source.index("Add-Type -TypeDefinition")
     assert "--artifact-root $root" in source and "--root $root" not in source
     assert "HEAD^{tree}" in source and "status --porcelain --untracked-files=all" in source
+    assert "$env:GITHUB_EVENT_PATH" in source and "push = $push" in source
+    assert "APPROVED_WORKFLOW_SHA" not in source
     assert "OpenExistingOnly" in source and "PublicSnapshot($store, $true)" in source
     assert "CertSaveStore" not in source and "signtool" not in source.lower()
     assert "LocalMachine" not in source and "TrustedPublisher" not in source
