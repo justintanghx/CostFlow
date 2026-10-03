@@ -3478,7 +3478,7 @@ def test_release_build_is_no_cache_and_uses_frozen_source_archive() -> None:
     assert 'ap.add_argument(\n        "--staging-dir"' in full_setup
     assert 'dist_full = os.path.join(staging_root, "dist_full")' in full_setup
     assert "shutil.copy2(installer_iss, staged_installer_iss)" in full_setup
-    assert 'verify_cmd = [signtool, "verify", "/pa", "/all", setup_exe]' in full_setup
+    assert 'verify_cmd = [signtool, "verify", "/pa", "/all", "/tw", setup_exe]' in full_setup
     assert "verify_result.returncode != 0" in full_setup
     assert '["powershell", "-NoProfile", "-Command", ps]' not in full_setup
     assert "[switch]$ControlledFullSetupVerifyRecovery" in text

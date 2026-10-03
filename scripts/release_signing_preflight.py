@@ -238,9 +238,8 @@ def verify_input(policy: dict, manifest: dict, root: Path, archive: Path) -> dic
             "build_provenance_authenticated": False, **_disabled()}
 
 
-def prepare_input(policy: dict, build: dict, root: Path, archive: Path,
-                  evidence: Path, targets: list[str]) -> dict:
-    """Expand the existing cloud_dev unsigned receipt; print only, never build/sign."""
+def verify_source_archive(policy: dict, archive: Path) -> None:
+    """Inspect pinned Git source data without extracting or executing it."""
     check_policy(policy)
     _ordinary(archive)
     _require(0 < archive.stat().st_size <= MAX_BYTES, "Frozen archive size limit exceeded")
@@ -264,6 +263,12 @@ def prepare_input(policy: dict, build: dict, root: Path, archive: Path,
                                "requirements/cloud-locks.json": policy["source"]["lock_manifest_sha256"]}.items():
             _require(hashlib.sha256(source_bytes(name)).hexdigest() == expected,
                      "Archived recipe or lock manifest differs")
+
+
+def prepare_input(policy: dict, build: dict, root: Path, archive: Path,
+                  evidence: Path, targets: list[str]) -> dict:
+    """Expand the existing cloud_dev unsigned receipt; print only, never build/sign."""
+    verify_source_archive(policy, archive)
     for name in ("identity.json", "unsigned-build.json", "self-test.txt"):
         path = evidence / name
         _ordinary(path)
@@ -312,6 +317,53 @@ def inventory_rows(root: Path) -> list[dict]:
     return rows
 
 
+def verify_build_provenance(manifest: dict, build: dict, run: dict, artifact: dict) -> None:
+    """Compare independently acquired GitHub metadata; cannot authenticate JSON."""
+    _require(set(build) == {"run_id", "artifact_id", "workflow_commit", "workflow_path"}
+             and build["run_id"] == manifest["build"]["run_id"]
+             and build["workflow_commit"] == manifest["build"]["workflow_commit"]
+             and build["workflow_path"] == ".github/workflows/cloud-foundation.yml"
+             and isinstance(build["artifact_id"], str)
+             and re.fullmatch(r"[1-9][0-9]{0,19}", build["artifact_id"]) is not None,
+             "Approved existing unsigned build artifact required")
+    _require(type(run["id"]) is int and str(run["id"]) == build["run_id"]
+             and type(run["run_attempt"]) is int and run["run_attempt"] == 1
+             and run["event"] == "workflow_dispatch" and run["status"] == "completed"
+             and run["conclusion"] == "success" and run["head_sha"] == build["workflow_commit"]
+             and run["path"] == build["workflow_path"]
+             and run["actor"]["login"] == run["triggering_actor"]["login"] == "justintanghx"
+             and run["repository"]["full_name"] == run["head_repository"]["full_name"] == REPOSITORY
+             and type(artifact["id"]) is int and str(artifact["id"]) == build["artifact_id"]
+             and artifact["expired"] is False
+             and artifact["name"] == f"costflow-prepared-unsigned-{build['run_id']}-attempt1"
+             and type(artifact["workflow_run"]["id"]) is int
+             and artifact["workflow_run"]["id"] == run["id"]
+             and artifact["workflow_run"]["head_sha"] == run["head_sha"]
+             and type(artifact["size_in_bytes"]) is int and 0 < artifact["size_in_bytes"] <= MAX_BYTES,
+             "GitHub unsigned run/artifact provenance differs")
+
+
+def verify_intake(policy: dict, manifest: dict, root: Path, build: dict,
+                  run: dict, artifact: dict) -> dict:
+    """Accept only the existing builder's exact public transport layout."""
+    _require(root.is_dir() and not any(path.is_symlink() or path.is_junction()
+             for path in (root, *root.parents)), "Ordinary intake directory required")
+    _require({path.name for path in root.iterdir()} == {
+        "unsigned.json", "source.zip", "payload", "evidence"}, "Unsigned bundle layout differs")
+    evidence = root / "evidence"
+    _require(evidence.is_dir() and not evidence.is_symlink() and not evidence.is_junction()
+             and {path.name for path in evidence.iterdir()} == {
+                 "BUSINESS.json", "candidate.json", "full_gate.json", "pytest_summary.json",
+                 "touched_source_ruff.json"}, "Qualification transport layout differs")
+    for path in evidence.iterdir():
+        _ordinary(path)
+        _require(0 < path.stat().st_size <= MAX_JSON, "Qualification transport size differs")
+    verify_input(policy, manifest, root / "payload", root / "source.zip")
+    verify_source_archive(policy, root / "source.zip")
+    verify_build_provenance(manifest, build, run, artifact)
+    return {"intake_consistent": True, "build_provenance_authenticated": False, **_disabled()}
+
+
 def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
                     context: dict, run: dict, artifact: dict) -> dict:
     """Owner hash-selected approval plus GitHub API readbacks; no implied gate pass."""
@@ -337,24 +389,7 @@ def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
              and context["ref"] == "refs/heads/cloud/signing-owner-activation",
              "Owner-only immutable manual signing context required")
     build = approval["build"]
-    _require(set(build) == {"run_id", "artifact_id", "workflow_commit", "workflow_path"}
-             and build["run_id"] == manifest["build"]["run_id"]
-             and build["workflow_commit"] == manifest["build"]["workflow_commit"]
-             and build["workflow_path"] == ".github/workflows/cloud-foundation.yml"
-             and isinstance(build["artifact_id"], str)
-             and re.fullmatch(r"[1-9][0-9]{0,19}", build["artifact_id"]) is not None,
-             "Approved existing unsigned build artifact required")
-    _require(str(run["id"]) == build["run_id"] and run["run_attempt"] == 1
-             and run["event"] == "workflow_dispatch" and run["status"] == "completed"
-             and run["conclusion"] == "success" and run["head_sha"] == build["workflow_commit"]
-             and run["path"] == build["workflow_path"]
-             and run["actor"]["login"] == run["triggering_actor"]["login"] == "justintanghx"
-             and run["repository"]["full_name"] == run["head_repository"]["full_name"] == REPOSITORY
-             and str(artifact["id"]) == build["artifact_id"] and artifact["expired"] is False
-             and artifact["workflow_run"]["id"] == run["id"]
-             and artifact["workflow_run"]["head_sha"] == run["head_sha"]
-             and type(artifact["size_in_bytes"]) is int and 0 < artifact["size_in_bytes"] <= MAX_BYTES,
-             "GitHub unsigned run/artifact provenance differs")
+    verify_build_provenance(manifest, build, run, artifact)
     custody = approval["custody"]
     _require(set(custody) == {"approved", "destination", "pfx_sha256", "pfx_bytes"}
              and custody["approved"] is True
@@ -550,9 +585,52 @@ def verify_publication(policy: dict, receipt: dict, root: Path, unsigned: dict,
     return {"publication_receipt_consistent": True, "receipt_authenticated": False, **_disabled()}
 
 
+def verify_packaged_tree(receipt: dict, package: Path, layout: str,
+                         additions: list[dict] | None = None) -> dict:
+    """Read every packaged byte against the signed tree, never just the EXE.
+
+    Generated package metadata must be separately inventoried. This does not
+    verify installer signatures, delta reconstruction, installation or release.
+    """
+    try:
+        from costflow.services.package_content import package_content_digest
+    except ModuleNotFoundError:
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from costflow.services.package_content import package_content_digest
+    _require(layout in {"update", "portable", "full_nupkg"}, "Explicit package layout required")
+    _ordinary(package)
+    _require(0 < package.stat().st_size <= MAX_BYTES, "Package byte limit exceeded")
+    before = _sha256(package)
+    # Retained shared validation rejects ZIP aliases, links, encryption, Windows
+    # device names, collisions and excessive unpacked sizes before member reads.
+    content = package_content_digest(package)
+    prefix = {"update": "", "portable": "current/", "full_nupkg": "lib/app/"}[layout]
+    expected = {prefix + name: row for name, row in _declared_inventory(receipt["files"]).items()}
+    extra = _declared_inventory(additions) if additions else {}
+    _require(not any(name.casefold() in {key.casefold() for key in expected}
+             for name in extra), "Generated metadata overlaps the signed payload")
+    expected.update(extra)
+    if layout == "portable":
+        _require(".portable" not in extra, "Portable marker must be empty")
+        expected[".portable"] = {"bytes": 0, "sha256": hashlib.sha256(b"").hexdigest()}
+    with zipfile.ZipFile(package) as archive:
+        files = [info for info in archive.infolist() if not info.is_dir()]
+        _require({info.filename for info in files} == set(expected), "Packaged tree path coverage differs")
+        for info in files:
+            row = expected[info.filename]
+            _require(info.file_size == row["bytes"], "Packaged member length differs")
+            with archive.open(info) as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            _require(digest == row["sha256"], "Packaged member bytes differ")
+    _require(_sha256(package) == before, "Package changed during readback")
+    return {"packaged_tree_matches": True, "layout": layout, "sha256": before,
+            "content_digest": content, "receipt_authenticated": False, **_disabled()}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("input", "readback", "approval", "prepare", "cms", "publication"))
+    parser.add_argument("mode", choices=("input", "intake", "readback", "approval", "prepare", "cms", "publication", "package"))
     parser.add_argument("--policy", type=Path)
     parser.add_argument("--policy-sha256")
     parser.add_argument("--manifest", type=Path)
@@ -570,6 +648,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--build-metadata", type=Path)
     parser.add_argument("--target", action="append")
     parser.add_argument("--result", type=Path)
+    parser.add_argument("--build-selection", type=Path)
+    parser.add_argument("--package", type=Path)
+    parser.add_argument("--layout", choices=("update", "portable", "full_nupkg"))
+    parser.add_argument("--additions", type=Path)
+    parser.add_argument("--additions-sha256")
     args = parser.parse_args(argv)
     try:
         if args.mode == "cms":
@@ -593,6 +676,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.mode == "input":
             _require(args.source_archive is not None, "Explicit frozen source archive required")
             result = verify_input(policy, manifest, args.artifact_root, args.source_archive)
+        elif args.mode == "intake":
+            _require(args.manifest == args.artifact_root / "unsigned.json", "Exact intake manifest required")
+            build, run, artifact = [_json(path, _sha256(path))
+                                   for path in (args.build_selection, args.run, args.artifact)]
+            result = verify_intake(policy, manifest, args.artifact_root, build, run, artifact)
         elif args.mode == "approval":
             approval = _json(args.approval, args.approval_sha256)
             _require(approval["policy_sha256"] == args.policy_sha256
@@ -609,6 +697,11 @@ def main(argv: list[str] | None = None) -> int:
                 result = verify_publication(policy, manifest, args.artifact_root, unsigned,
                     args.unsigned_manifest_sha256 or "", native_result,
                     args.approval_sha256 or "", args.manifest_sha256 or "")
+            elif args.mode == "package":
+                verify_readback(policy, manifest, args.artifact_root, unsigned,
+                                args.unsigned_manifest_sha256 or "")
+                additions = _json(args.additions, args.additions_sha256)["files"] if args.additions else None
+                result = verify_packaged_tree(manifest, args.package, args.layout, additions)
             else:
                 result = verify_readback(policy, manifest, args.artifact_root, unsigned,
                                          args.unsigned_manifest_sha256 or "")
