@@ -1,0 +1,176 @@
+{
+  "schema": "costflow.onedrive_metadata_proposal_offline_checks.v1",
+  "checked_at": "2026-10-03T13:46:41Z",
+  "workspace_rclone_only": {
+    "version": "rclone v1.60.1-DEV",
+    "executable": "/usr/bin/rclone",
+    "sha256": "20df3d5eac5d4e187ce638e4216354e7fa6778c3c51f0caf48c48acca9686354",
+    "bytes": 56880208,
+    "server_identity_observation": false
+  },
+  "forwarded_receipt_probe_hash_and_counts": "passed",
+  "scope_fixed_three_calls_known_keys_and_files_only": "passed",
+  "synthetic_cli_shape_checks": [
+    {
+      "case": "known_hourly_object_metadata",
+      "passed": true,
+      "exit": 0,
+      "result": "exact synthetic file metadata; no hash requested"
+    },
+    {
+      "case": "known_daily_object_metadata",
+      "passed": true,
+      "exit": 0,
+      "result": "exact synthetic file metadata; no hash requested"
+    },
+    {
+      "case": "directory_replaced_file",
+      "passed": true,
+      "exit": 0,
+      "result": "null, never a successful file observation or child listing"
+    },
+    {
+      "case": "missing_exact_file",
+      "passed": true,
+      "exit": 0,
+      "result": "null, never a successful file observation or child listing"
+    }
+  ],
+  "address_space_negative_check": {
+    "command": "workspace rclone version with 128 MiB RLIMIT_AS, config /dev/null",
+    "exit": 2,
+    "go_startup_succeeded": false,
+    "conclusion": "do not treat a Python address-space limit as a qualified Go/rclone resident-memory envelope",
+    "raw_runtime_stderr_retained": false
+  },
+  "frozen_v1_v2_v3_six_artifacts_each": [
+    {
+      "path": "scripts/ops_backup_metadata.py",
+      "baseline_commit": "6237554cadef421de1b5d3cf4134439f21e55fec",
+      "sha256": "c3b1b483334fbad2d8e0c07050240f1b444c3483d5b8ca34f254d66b6f9e61d9",
+      "bytes": 30254
+    },
+    {
+      "path": "scripts/ops_backup_metadata_delivery.py",
+      "baseline_commit": "6237554cadef421de1b5d3cf4134439f21e55fec",
+      "sha256": "0a494e590c0c1b518bc34686a26cd84f384bf3738438903714f8d4a4e830e85c",
+      "bytes": 17892
+    },
+    {
+      "path": "docs/ops_backup_metadata_owner.scope.json",
+      "baseline_commit": "6237554cadef421de1b5d3cf4134439f21e55fec",
+      "sha256": "08d66e04e3647160e38064063e4bb168eba66afab3ea7e0e16797d14c7986fd1",
+      "bytes": 5510
+    },
+    {
+      "path": "docs/CostFlow-\u672c\u673a\u5907\u4efd\u68c0\u67e5-\u4e00\u6b21\u6027\u64cd\u4f5c\u8bf4\u660e-20261003.txt",
+      "baseline_commit": "6237554cadef421de1b5d3cf4134439f21e55fec",
+      "sha256": "7135dc8ed68cf34d1c83d90367af07f11078e5dbbe6a8fc2bff2ec378180c82d",
+      "bytes": 3021
+    },
+    {
+      "path": "docs/ops_backup_metadata_owner.command.txt",
+      "baseline_commit": "6237554cadef421de1b5d3cf4134439f21e55fec",
+      "sha256": "63777288b771376aaeecd3e53857250addd5ea23996684c6585eff533c472595",
+      "bytes": 1372
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-20261003/costflow-backup-metadata-owner-20261003.py",
+      "baseline_commit": "6237554cadef421de1b5d3cf4134439f21e55fec",
+      "sha256": "1cf0f689d2c6be28f5474883f8c05f16181c33b664cc9fa6c13de002abda5339",
+      "bytes": 49035
+    },
+    {
+      "path": "scripts/ops_backup_metadata_v2.py",
+      "baseline_commit": "06f54d93d9b2b90775b5b93cf9cb2d7d755bd001",
+      "sha256": "4a0017879121959b2a3921b93d9ad702fe3bdb4a4a24cf8bc92cdcfa87ab4a68",
+      "bytes": 35388
+    },
+    {
+      "path": "scripts/ops_backup_metadata_delivery_v2.py",
+      "baseline_commit": "06f54d93d9b2b90775b5b93cf9cb2d7d755bd001",
+      "sha256": "609e6b34e106c0e8bcc79b125ec2dd9f160a503930f5c8a0631e4fb5c557057d",
+      "bytes": 20752
+    },
+    {
+      "path": "docs/ops_backup_metadata_owner_v2.scope.json",
+      "baseline_commit": "06f54d93d9b2b90775b5b93cf9cb2d7d755bd001",
+      "sha256": "9f15341440766d2e59b54114e19f7dda519c1b373d4eb15161c037d68240b688",
+      "bytes": 7202
+    },
+    {
+      "path": "docs/CostFlow-\u672c\u673a\u5907\u4efd\u68c0\u67e5-V2-\u4e00\u6b21\u6027\u64cd\u4f5c\u8bf4\u660e-20261003.txt",
+      "baseline_commit": "06f54d93d9b2b90775b5b93cf9cb2d7d755bd001",
+      "sha256": "f2909ab145c03b982b5b4a63eea274d1913a05ea590715db76de76d40f72e889",
+      "bytes": 3606
+    },
+    {
+      "path": "docs/ops_backup_metadata_owner_v2.command.txt",
+      "baseline_commit": "06f54d93d9b2b90775b5b93cf9cb2d7d755bd001",
+      "sha256": "7f5b46ed85262e116e2b33437b3dca42e486e0ba658866f4fa0c1ad7698afd47",
+      "bytes": 1570
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-v2-20261003/costflow-backup-metadata-owner-v2-20261003.py",
+      "baseline_commit": "06f54d93d9b2b90775b5b93cf9cb2d7d755bd001",
+      "sha256": "691d41e66b487f2adcd689e6bde9086637a143094393af1df8c530ffbe6c23e2",
+      "bytes": 57191
+    },
+    {
+      "path": "scripts/ops_backup_metadata_v3.py",
+      "baseline_commit": "9bff9acbd7f72ecd2319ddaaf7612fbe744312a2",
+      "sha256": "1beb99571918d13d5e7f1c717c03f5e802857533eabe6f68596f53f1608d56ec",
+      "bytes": 42429
+    },
+    {
+      "path": "scripts/ops_backup_metadata_delivery_v3.py",
+      "baseline_commit": "9bff9acbd7f72ecd2319ddaaf7612fbe744312a2",
+      "sha256": "4661432afac68086fb519d564dc5bf090640a97dd23ed1dc6ec3bfbfd2412b1c",
+      "bytes": 20823
+    },
+    {
+      "path": "docs/ops_backup_metadata_owner_v3.scope.json",
+      "baseline_commit": "9bff9acbd7f72ecd2319ddaaf7612fbe744312a2",
+      "sha256": "daa2c83480136938ac333ffab56b762ae6cf9f8a029e720a174c08a6520e01b5",
+      "bytes": 8064
+    },
+    {
+      "path": "docs/CostFlow-\u672c\u673a\u5907\u4efd\u68c0\u67e5-V3-\u4fee\u8ba2\u65b9\u6848\u53ca\u4e00\u6b21\u6027\u64cd\u4f5c\u8bf4\u660e-20261003.txt",
+      "baseline_commit": "9bff9acbd7f72ecd2319ddaaf7612fbe744312a2",
+      "sha256": "f77bf1c5d0928a5eab7193a8d1007c55452ca84a682907db6085c656c7ba1d2e",
+      "bytes": 4202
+    },
+    {
+      "path": "docs/ops_backup_metadata_owner_v3.command.txt",
+      "baseline_commit": "9bff9acbd7f72ecd2319ddaaf7612fbe744312a2",
+      "sha256": "d59e28f2fc46f6ed73178359977540d4507974d028107f7629126fb2e5cb7047",
+      "bytes": 1570
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-v3-20261003/costflow-backup-metadata-owner-v3-20261003.py",
+      "baseline_commit": "9bff9acbd7f72ecd2319ddaaf7612fbe744312a2",
+      "sha256": "58c4a486accc65fa2b9af7f91780e342fe272437044119e0f8bdff88f9bbc48e",
+      "bytes": 64448
+    }
+  ],
+  "checks_passed": true,
+  "qualifies": [
+    "local synthetic file/directory/missing-file CLI behavior for workspace rclone only",
+    "frozen artifact bytes and V3 reported probe hash binding",
+    "proposal static scope and known-key bindings"
+  ],
+  "does_not_qualify": [
+    "actual server rclone or resource boundary",
+    "OneDrive access or quota/object metadata",
+    "stored credential validity or token refresh/save",
+    "privacy/retention/transfer/provider atomic create",
+    "production backup contents or restore"
+  ],
+  "operations": {
+    "server_invoked": false,
+    "remote_account_calls": false,
+    "production_credentials_read_or_used": false,
+    "new_keys_grants_storage_spend": false,
+    "full_test_suite_rerun": false
+  }
+}

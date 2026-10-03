@@ -960,3 +960,53 @@ permission change, Library save, transfer, deployment or CI activation is
 performed by this preparation. After proposal acceptance, exact Library delivery
 and fresh V3 owner approval are still required. Destination privacy, existing
 encryption custody/retention and real full-stack/data restore remain unqualified.
+
+### Owner-forwarded V3 result and existing OneDrive metadata proposal
+
+The parent forwarded owner event `Sentinel_6752a60c89b88191bb1a48f990db5565`,
+observed **13:33:13 UTC** on 2026-10-03 and received at **13:34 UTC**.
+[Sanitized result and provenance](rehearsal/owner-backup-metadata-v3-result-20261003/README.md)
+bind its reported probe SHA256 to the frozen V3 source at `9bff9acb`.
+The no-error, untruncated `partial_observation` supplies three installed script
+hashes, declared `onedrive:CostFlowBackups`/config routing, selected config type
+and permissions, user-cron stat permissions, and four local artifact size/mtime
+observations. The home artifact is mode 0664/untrusted. Sidecars were absent;
+no dump/sidecar contents, hash, completion, remote account, effective job routing,
+privacy or restore was verified. Bounded config bytes were read and credential
+fields discarded; no token was decoded, used for authentication or returned.
+Cleanup is owner-reported, not independently checked here. The one V3 approval
+is consumed. The earlier V3 proposal remains frozen preparation evidence, not
+the current execution history; this result grants no new operation.
+
+The new [existing OneDrive metadata review scope](rehearsal/onedrive-existing-metadata-proposal-20261003/README.md)
+selects that exact declared route and two known keys. It supersedes the earlier
+generic directory `lsjson --stat` command suggestion **for this next proposal**:
+upstream v1.60.1 can enumerate a directory or its parent, so use exact keys with
+`--stat --files-only --no-mimetype`, plus quota. This performs no root/sibling/
+children listing or content request. Client root-item/path bootstrap metadata
+must be explicitly within the final approval; a strict zero-root-item-metadata
+scope cannot use this rclone shape. The installed rclone path/hash/version,
+existing drive/region/override binding and enforceable memory boundary remain
+unknown. Those need a separately approved local identity step before any fresh
+remote packet/approval; workspace rclone is not a production identity.
+
+The revised proposal permits **existing authentication maintenance only after
+explicit new approval**, correcting the prior blanket no-renewal draft for this
+separately reviewed action. Ordinary refresh can use an existing stored grant,
+rewrite the existing config and create/remove auth temp/`.old` files; it never
+authorizes new login, consent, account, scope, credential export or backup-object
+deletion. Source review also found that config-save failure can be logged while
+the metadata call exits zero, and OAuth has its own bounded internal retry loop.
+The future packet must sanitize and surface these failures, enforce its reviewed
+envelope and stop without rerun, credential rollback or repair. No OneDrive
+account call, new runnable remote packet, server invocation, grant expansion,
+transfer, deletion, deployment or restore has occurred in this workstream.
+
+[Focused offline evidence](rehearsal/onedrive-existing-metadata-proposal-20261003/offline-checks.json)
+records four successful local synthetic CLI-shape checks, 18 byte-identical
+frozen artifacts, and a negative Go startup check under the old 128 MiB
+address-space cap. Do not treat that cap as a qualified rclone resident-memory
+limit. Official upstream source inputs have a [hash manifest](rehearsal/onedrive-existing-metadata-proposal-20261003/source-review.json).
+No product code changed or broad/full cluster rerun was performed. Remote
+quota/object metadata, privacy, encryption custody, retention, transfer and real
+production-data/ten-container restore remain separate unresolved gates.
