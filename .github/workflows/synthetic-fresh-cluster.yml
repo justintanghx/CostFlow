@@ -1,0 +1,100 @@
+name: Fresh synthetic cluster qualification (activation disabled)
+on:
+  push:
+    branches: [cloud/synthetic-fresh-cluster-qualify-20261002]
+    paths: [.github/workflows/synthetic-fresh-cluster.yml]
+permissions:
+  contents: read
+concurrency:
+  group: synthetic-fresh-cluster-one-qualification
+  cancel-in-progress: false
+jobs:
+  linux:
+    if: >-
+      false && github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.ref == 'refs/heads/cloud/synthetic-fresh-cluster-qualify-20261002' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PIP_NO_CACHE_DIR: '1'
+      FROZEN_SOURCE_SHA: ''
+      FROZEN_SOURCE_TREE: ''
+      FROZEN_MANIFEST_SHA256: ''
+      REVIEWED_PLAN: ''
+      REVIEWED_ZERO_USD_STOP_USAGE: ''
+      MAX_INCREMENTAL_USD: '0'
+      BUDGET_REVIEW_UTC: ''
+      FREE_MINUTES_REMAINING: '0'
+      FREE_STORAGE_MIB_REMAINING: '0'
+    steps:
+      - name: Require parent-reviewed frozen inputs and fresh zero-cost allowance
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import datetime, os, re, time
+          e = os.environ
+          assert all(re.fullmatch(r'[0-9a-f]{40}', e[k]) for k in ('FROZEN_SOURCE_SHA', 'FROZEN_SOURCE_TREE'))
+          assert re.fullmatch(r'[0-9a-f]{64}', e['FROZEN_MANIFEST_SHA256'])
+          assert e['GITHUB_ACTIONS'] == 'true' and e['GITHUB_REPOSITORY'] == 'justintanghx/CostFlow'
+          assert e['GITHUB_REF'] == 'refs/heads/cloud/synthetic-fresh-cluster-qualify-20261002'
+          assert e['GITHUB_RUN_ATTEMPT'] == '1' and e['MAX_INCREMENTAL_USD'] == '0'
+          assert e['REVIEWED_PLAN'] == 'GitHubFree' and e['REVIEWED_ZERO_USD_STOP_USAGE'] == 'true'
+          reviewed = datetime.datetime.fromisoformat(e['BUDGET_REVIEW_UTC'].replace('Z', '+00:00'))
+          assert reviewed.tzinfo is not None
+          assert 0 <= (datetime.datetime.now(datetime.timezone.utc) - reviewed).total_seconds() <= 3600
+          assert int(e['FREE_MINUTES_REMAINING']) >= 60 and int(e['FREE_STORAGE_MIB_REMAINING']) >= 2
+          with open(e['GITHUB_ENV'], 'a') as out:
+              out.write('CF_FRESH_ABSOLUTE_DEADLINE=' + str(time.monotonic() + 26 * 60) + '\n')
+          PY
+      - name: Check out frozen source only
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_SOURCE_SHA }}
+          persist-credentials: false
+          set-safe-directory: false
+          fetch-depth: 0
+      - name: Canonical Python without dependency cache
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version-file: .python-version
+      - name: Verify clean source and locked setup
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          python -B scripts/cloud_dev.py verify-source --expected-commit "$FROZEN_SOURCE_SHA" --expected-tree "$FROZEN_SOURCE_TREE" --attempt 1
+          python - <<'PY'
+          import hashlib, os
+          from pathlib import Path
+          assert hashlib.sha256(Path('docs/rehearsal/container-auth-qualified-20261002/full-manifest.json').read_bytes()).hexdigest() == os.environ['FROZEN_MANIFEST_SHA256']
+          PY
+          python -B scripts/cloud_dev.py setup --venv "$RUNNER_TEMP/fresh-cluster-venv"
+          "$RUNNER_TEMP/fresh-cluster-venv/bin/python" -B scripts/cloud_dev.py doctor --venv "$RUNNER_TEMP/fresh-cluster-venv"
+      - name: Read full memory hierarchy, acquire exact images once and qualify fresh cluster
+        timeout-minutes: 17
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/fresh-cluster-venv/bin/python" -B scripts/fresh_cluster_ci.py --source-commit "$FROZEN_SOURCE_SHA" --source-tree "$FROZEN_SOURCE_TREE" --absolute-deadline "$CF_FRESH_ABSOLUTE_DEADLINE" --output "$RUNNER_TEMP/fresh-cluster-receipt"
+      - name: Validate explicit small text receipt
+        id: receipt
+        if: always()
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/fresh-cluster-venv/bin/python" -B scripts/fresh_cluster_ci.py --validate-only --output "$RUNNER_TEMP/fresh-cluster-receipt"
+      - name: Preserve bounded text evidence for one day
+        if: always() && steps.receipt.outcome == 'success'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: synthetic-fresh-cluster-text-receipt
+          retention-days: 1
+          compression-level: 9
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/fresh-cluster-receipt/ci-receipt.json
+            ${{ runner.temp }}/fresh-cluster-receipt/manifest.json
+            ${{ runner.temp }}/fresh-cluster-receipt/runtime/result.json
+            ${{ runner.temp }}/fresh-cluster-receipt/runtime/owned-resources.json
