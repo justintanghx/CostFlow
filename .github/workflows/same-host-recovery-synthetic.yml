@@ -1,4 +1,4 @@
-name: Bounded Supabase fixture-path qualification (activation disabled)
+name: Bounded Supabase fixture-path qualification (single authorized activation)
 on:
   push:
     branches: [cloud/same-host-recovery-path-qualify-20261003]
@@ -11,7 +11,7 @@ concurrency:
 jobs:
   linux:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -21,8 +21,8 @@ jobs:
     timeout-minutes: 25
     env:
       PYTHONDONTWRITEBYTECODE: '1'
-      FROZEN_SOURCE_SHA: ''
-      FROZEN_SOURCE_TREE: ''
+      FROZEN_SOURCE_SHA: '900b738bbbf5b6d82a6e36a118c9b94ca3b59739'
+      FROZEN_SOURCE_TREE: '323d04356f4164050a25a61c1525974a0f913097'
       MAX_INCREMENTAL_USD: '0'
       REVIEWED_PLAN: GitHubFree
       REVIEWED_ZERO_USD_STOP_USAGE: 'true'
