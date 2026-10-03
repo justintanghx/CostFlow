@@ -1045,3 +1045,26 @@ provider and replace auth config/temp/`.old` files. A new approval must explain
 that limited network/auth maintenance; no new login, consent, permissions,
 upload, backup deletion or sharing follows. Privacy/transfer/real restore gates
 remain separate. This preparation executes neither the server nor an account.
+
+### Preferred low-burden local identity check
+
+The parent requested eliminating another 63 KiB upload/launcher ceremony for
+this purely local prerequisite. [Two independent complete pastes](rehearsal/onedrive-short-local-check-20261003/README.md),
+**880 and 895 ASCII bytes**, now provide fixed binary/stat/SHA256/local-version
+and selected-config enum/drive-binding-hash observations. They use cleared
+environment and timeouts; require safe fixed executable and private root:1000/
+0600 config boundaries; never stage files, change permissions, call an account
+or output tokens/raw config. Config traversal uses no-follow directory/leaf
+descriptors and a bounded read. This diagnostic does not claim atomic identity
+or effective scheduled PATH. The larger packet remains byte-identical as a
+fallback for a specific need; it is no longer the preferred owner prerequisite.
+
+Parent review and a fresh local-only approval cover one use of each command,
+through the existing private owner console. There is no Library/helper upload
+or staged-source cleanup in this route. No server/account invocation has occurred
+here. Eleven exact-command synthetic cases passed on native Ubuntu/Python 3.10.12
+with the existing checksum-matched Debian rclone. The blocked official-release
+download is recorded honestly, without retry or authenticity claims. Later
+remote metadata access must separately explain provider initialization and
+existing-token/config maintenance; it still excludes upload/deletion/sharing/
+new login or permissions. Real recovery and destination acceptance remain open.

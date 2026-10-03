@@ -1,0 +1,16 @@
+sudo -n /usr/bin/env -i /usr/bin/timeout -k 2s 8s /usr/bin/python3.10 -I -S -B - <<'CF'
+import os,json,hashlib,configparser as C
+try:
+ d=os.open("/home/ubuntu",196608)
+ for n in(".config","rclone"):d=os.open(n,196608,dir_fd=d)
+ f=os.open("rclone.conf",133120,dir_fd=d);s=os.fstat(f)
+ assert(s.st_uid,s.st_gid,s.st_mode,s.st_nlink)==(0,1000,0o100600,1) and s.st_size<65537
+ b=os.read(f,65537);t=os.fstat(f);os.close(f)
+ u=lambda x:x[:7]+x[8:]
+ assert len(b)<65537 and u(s)==u(t)
+ c=C.RawConfigParser();c.read_string(b.decode());v=c._sections["onedrive"]
+ o={k:v.get(k) if v.get(k) in a else None for k,a in zip(("type","drive_type","region"),(("onedrive",),("personal","business","documentLibrary"),("global","us","cn","de")))};i=v.get("drive_id")
+ o["drive_id_sha256"]=hashlib.sha256(i.encode()).hexdigest() if i else None
+ print(json.dumps(o))
+except Exception:print('{"status":"blocked"}')
+CF

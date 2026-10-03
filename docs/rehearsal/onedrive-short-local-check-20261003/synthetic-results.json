@@ -1,0 +1,67 @@
+{
+  "passed": 11,
+  "checks": [
+    {
+      "case": "exact binary command / existing Debian rclone",
+      "passed": true,
+      "output": "binary=/usr/bin/rclone stat=0:0:755:1:56880208:1791037753:1791037870:1709193\n20df3d5eac5d4e187ce638e4216354e7fa6778c3c51f0caf48c48acca9686354  /usr/bin/rclone\nversion=rclone v1.60.1-DEV\nstat_unchanged=yes\n"
+    },
+    {
+      "case": "exact config command / valid selected fixture and unrelated section",
+      "passed": true,
+      "output": {
+        "type": "onedrive",
+        "drive_type": "personal",
+        "region": "global",
+        "drive_id_sha256": "e1a3a9dd57b39a0225beb4965cac67651d66a707008a29d60b183dcfee9d256e"
+      }
+    },
+    {
+      "case": "nonprivate mode",
+      "passed": true,
+      "result": "fixed blocked JSON; no raw error/config"
+    },
+    {
+      "case": "unexpected config group",
+      "passed": true,
+      "result": "fixed blocked JSON; no raw error/config"
+    },
+    {
+      "case": "oversized config",
+      "passed": true,
+      "result": "fixed blocked JSON; no raw error/config"
+    },
+    {
+      "case": "malformed secret-bearing config",
+      "passed": true,
+      "result": "fixed blocked JSON; no raw error/config"
+    },
+    {
+      "case": "duplicate selected alias",
+      "passed": true,
+      "result": "fixed blocked JSON; no raw error/config"
+    },
+    {
+      "case": "absent selected alias",
+      "passed": true,
+      "result": "fixed blocked JSON; no raw error/config"
+    },
+    {
+      "case": "symlink config",
+      "passed": true,
+      "result": "fixed blocked JSON"
+    },
+    {
+      "case": "unsafe executable mode",
+      "passed": true,
+      "result": "stat only, no version"
+    },
+    {
+      "case": "symlink first candidate",
+      "passed": true,
+      "result": "first candidate stat only; no lower fallback"
+    }
+  ],
+  "account_calls": false,
+  "production_calls": false
+}

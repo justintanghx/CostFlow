@@ -1,0 +1,52 @@
+CostFlow 已有 OneDrive：两个短的本机检查命令（待审核/单独同意）
+
+不再上传63KB程序。下面是两个完整、独立的命令，每个都小于900字符。
+在原来已选好的 lhins-aj1j9uqu 私密终端中，第一条返回后再执行第二条。
+不拼接两条命令，不需要新文件、改权限、安装工具或新建授权。
+
+须先由父线程审核准确命令，再单独征得你的同意，上一轮 V3 的同意不沿用。
+建议同意文字：“同意在原有私密终端各执行一次这两个准确的本机只读命令，
+核对已有 rclone 的路径/属性/哈希/版本，以及已有 OneDrive 配置的非秘密
+类型/区域/绑定哈希。不访问微软账号、不刷新令牌、不改配置或权限，不
+读取备份正文，不传输、删除、分享或新增授权。异常即停止，不重试。”
+
+第一条最长12秒加2秒停止宽限；第二条最长8秒加2秒宽限。只返回列明的
+非秘密元数据。令牌和配置正文不会输出；网盘 ID 只返回 SHA256 摘要。
+第二条读取的是严格0600配置中的有限字节，不会登录或解析 OAuth 令牌 JSON。
+
+把结果只交给父线程/操作人员的私密通道。缺字段、超时、unsafe/blocked/
+unavailable 或 stat_unchanged=no 都停止，不自行改权限或重新登录。
+结果不是账号有效/文件夹私密/备份完整/恢复成功证明。后续 OneDrive 查询
+另行审核同意，需说明已有授权的网络定位/续期及可能的认证配置维护。
+
+第一条：核对已有 rclone（完整命令，独立执行）
+```sh
+sudo -n /usr/bin/env -i LC_ALL=C /usr/bin/timeout -k 2s 12s /bin/sh -c 'p=/usr/local/bin/rclone; [ -e "$p" ] || [ -L "$p" ] || p=/usr/bin/rclone
+s=$(/usr/bin/stat -c '"'"'%u:%g:%a:%h:%s:%Y:%Z:%i'"'"' "$p" 2>/dev/null) || { echo status=absent; exit 1; }
+echo "binary=$p stat=$s"
+IFS=:; set -- $s
+[ -f "$p" ] && [ ! -L "$p" ] && [ -x "$p" ] && [ "$1" = 0 ] && [ "$4" = 1 ] && [ "$5" -le 268435456 ] && [ $((0$3&022)) = 0 ] || { echo status=unsafe; exit 1; }
+/usr/bin/sha256sum "$p" 2>/dev/null || { echo sha256=unavailable; exit 1; }
+"$p" --config /dev/null version </dev/null 2>/dev/null | /usr/bin/awk '"'"'NR==1{if($0~/^rclone v[0-9][0-9A-Za-z.+_-]*$/&&length($0)<100){print "version="$0;v=1}exit}END{if(!v)print "version=unavailable"}'"'"'
+[ "$s" = "$(/usr/bin/stat -c '"'"'%u:%g:%a:%h:%s:%Y:%Z:%i'"'"' "$p" 2>/dev/null)" ] && echo stat_unchanged=yes || echo stat_unchanged=no'
+```
+
+第二条：只返回所选配置的类型/区域/绑定摘要（完整命令，独立执行）
+```sh
+sudo -n /usr/bin/env -i /usr/bin/timeout -k 2s 8s /usr/bin/python3.10 -I -S -B - <<'CF'
+import os,json,hashlib,configparser as C
+try:
+ d=os.open("/home/ubuntu",196608)
+ for n in(".config","rclone"):d=os.open(n,196608,dir_fd=d)
+ f=os.open("rclone.conf",133120,dir_fd=d);s=os.fstat(f)
+ assert(s.st_uid,s.st_gid,s.st_mode,s.st_nlink)==(0,1000,0o100600,1) and s.st_size<65537
+ b=os.read(f,65537);t=os.fstat(f);os.close(f)
+ u=lambda x:x[:7]+x[8:]
+ assert len(b)<65537 and u(s)==u(t)
+ c=C.RawConfigParser();c.read_string(b.decode());v=c._sections["onedrive"]
+ o={k:v.get(k) if v.get(k) in a else None for k,a in zip(("type","drive_type","region"),(("onedrive",),("personal","business","documentLibrary"),("global","us","cn","de")))};i=v.get("drive_id")
+ o["drive_id_sha256"]=hashlib.sha256(i.encode()).hexdigest() if i else None
+ print(json.dumps(o))
+except Exception:print('{"status":"blocked"}')
+CF
+```

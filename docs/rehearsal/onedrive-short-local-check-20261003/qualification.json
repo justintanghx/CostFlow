@@ -1,0 +1,102 @@
+{
+  "schema": "costflow.short_onedrive_local_pair_qualification.v1",
+  "source_parent_commit": "29c953f43b84db6eb0791107d5fe1fef9049d53e",
+  "checked_at": "2026-10-03T14:40:45Z",
+  "files": [
+    {
+      "path": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+      "bytes": 76055,
+      "sha256": "4c64e3dad6e98285d305237c54c77ed70cbcb78b45d1f86806e8fecda9751f59"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-short-local-check-20261003/README.md",
+      "bytes": 5289,
+      "sha256": "a4a8258112908c00258163b632f23e9f9c58a78fe497b4a6c10e35839480fb26"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-short-local-check-20261003/binary.command.txt",
+      "bytes": 880,
+      "sha256": "9451b34a4677b8ea66823831e8adaaeda48699f3e316e05cdfc80eb57dde8c0c"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-short-local-check-20261003/config.command.txt",
+      "bytes": 895,
+      "sha256": "fcb78b9c83ff7272f7be05a3b7d49611f14190c48d0d53aa57f7f5b2a95f3bf1"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-short-local-check-20261003/owner-instructions.zh-CN.txt",
+      "bytes": 3494,
+      "sha256": "7d33f1f8423dce140f82e32ebeeb6afe6ed175cb26e4a1d5d161a4df8ae51767"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-short-local-check-20261003/scope.json",
+      "bytes": 4156,
+      "sha256": "1a50f58ccc82e68596f29bcd9cbb7b5cac30df77dccfa3ccaaa6f5e77f640f2f"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-short-local-check-20261003/synthetic-results.json",
+      "bytes": 1902,
+      "sha256": "c7815dc41929f3fc1891f96b26402b62c957687ea5bb701e0a7da451d3dc74da"
+    }
+  ],
+  "checks": {
+    "exact_command_bytes": [
+      880,
+      895
+    ],
+    "one_complete_independent_paste_each": true,
+    "owner_text_embeds_exact_commands": true,
+    "bash_syntax": "passed",
+    "local_links_checked": 35,
+    "frozen_v1_v2_v3_artifacts_unchanged": 18,
+    "fallback_packet_six_bindings_unchanged": 6,
+    "full_suite_or_cluster_rerun": false
+  },
+  "tests": {
+    "exact_command_cases_passed": 11,
+    "os": "Ubuntu22.04",
+    "python": "3.10.12",
+    "container_image": "sha256:4292a4659d2a2f4727a87965f471a91eee916d2613db6cf32b7cb4fb0868e069",
+    "base_image": "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+    "network": "none",
+    "rootfs": "read-only",
+    "memory_bytes": 268435456,
+    "cpus": 1,
+    "synthetic_tmpfs": "/tmp16MiB,/home1MiB,/usr/local/bin1MiB",
+    "rclone": {
+      "distribution_package": "Debian1.60.1+dfsg-4",
+      "version_stdout": "rclone v1.60.1-DEV",
+      "binary_md5": "c76f00b09f29109934c094669d332778",
+      "installed_package_md5_match": true,
+      "whole_package_signature_or_integrity_claim": false,
+      "binary_sha256": "20df3d5eac5d4e187ce638e4216354e7fa6778c3c51f0caf48c48acca9686354",
+      "upstream_release_tested": false,
+      "server_version_observed": false
+    }
+  },
+  "public_upstream_download_attempt": {
+    "url": "https://downloads.rclone.org/v1.60.1/SHA256SUMS",
+    "result": "proxy tunnel403 before contents fetched",
+    "retry_or_bypass": false,
+    "official_source_docs_checked": "https://rclone.org/commands/rclone_version/",
+    "effect": "continued with existing checksum-matched distribution binary; no upstream-release authenticity claim"
+  },
+  "operations": {
+    "production_server_or_onedrive_account_called": false,
+    "production_credentials_read_or_used": false,
+    "new_spend_grants_keys_storage": false,
+    "production_permission_config_or_security_changes": false,
+    "new_launcher_or_staged_production_file": false,
+    "integration_refs_modified": false,
+    "ci_activated": false,
+    "library_upload_attempted": false
+  },
+  "remaining": [
+    "parent review/fresh local-only approval for one execution of each short paste",
+    "actual server binary/version and selected config metadata remain unobserved",
+    "fresh separate OneDrive metadata/provider-initialization/existing-auth-maintenance approval",
+    "privacy/retention/encrypted-transfer/real full-stack restore remain separate gates"
+  ],
+  "historical_evidence_note": "Earlier document bindings are historical at their preparation commits; source/program/launcher/scope fallback bytes remain unchanged. This preferred short route changes no old packet.",
+  "retirement": "ordinary private fixture/build inputs expire after7days; task worktree within24h after archival; no broad cleanup"
+}

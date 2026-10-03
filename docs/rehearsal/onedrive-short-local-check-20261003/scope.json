@@ -1,0 +1,112 @@
+{
+  "schema": "costflow.onedrive_short_local_pair.v1",
+  "execution_approved": false,
+  "server_operation_performed": false,
+  "preferred_over_upload_packet": true,
+  "fallback_packet_commit": "29c953f43b84db6eb0791107d5fe1fef9049d53e",
+  "target": {
+    "intended_instance_id": "lhins-aj1j9uqu",
+    "channel": "existing owner-selected private OrcaTerm console",
+    "cloud_identity_observed": false
+  },
+  "approval": "fresh parent review and owner approval for one execution of each complete command; no retries",
+  "commands": [
+    {
+      "path": "docs/rehearsal/onedrive-short-local-check-20261003/binary.command.txt",
+      "bytes": 880,
+      "sha256": "9451b34a4677b8ea66823831e8adaaeda48699f3e316e05cdfc80eb57dde8c0c"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-short-local-check-20261003/config.command.txt",
+      "bytes": 895,
+      "sha256": "fcb78b9c83ff7272f7be05a3b7d49611f14190c48d0d53aa57f7f5b2a95f3bf1"
+    }
+  ],
+  "instructions": {
+    "path": "docs/rehearsal/onedrive-short-local-check-20261003/owner-instructions.zh-CN.txt",
+    "bytes": 3494,
+    "sha256": "7d33f1f8423dce140f82e32ebeeb6afe6ed175cb26e4a1d5d161a4df8ae51767"
+  },
+  "staged_files_upload_or_new_launcher": false,
+  "permission_or_config_or_unit_changes": false,
+  "network_account_or_auth_calls": false,
+  "binary_scope": {
+    "candidate_order": [
+      "/usr/local/bin/rclone",
+      "/usr/bin/rclone"
+    ],
+    "first_present_only": true,
+    "unsafe_first_candidate_blocks_lower_fallback": true,
+    "require": "root-owned regular executable; no leaf symlink/group/world write; one link; <=256MiB",
+    "mode": "--config /dev/null version only, closed stdin; no --check",
+    "output": [
+      "fixed binary path",
+      "numeric UID/GID/octal-mode/links/bytes/mtime-seconds/ctime-seconds/inode tuple",
+      "SHA256 line for same fixed path",
+      "strict first-line version under100characters or unavailable",
+      "repeated coarse stat matched yes/no",
+      "fixed absent/unsafe/hash-unavailable codes"
+    ],
+    "maximum_seconds": 12,
+    "kill_grace_seconds": 2,
+    "atomic_hash_version_binding_claimed": false,
+    "version_pipeline_exit_zero_claimed": false
+  },
+  "config_scope": {
+    "fixed_path": "/home/ubuntu/.config/rclone/rclone.conf",
+    "selected_alias": "onedrive",
+    "directory_traversal": "nofollow descriptor chain from known /home/ubuntu; root /home ancestor remains existing trust",
+    "leaf": "nofollow/nonblocking ordinary single-link root:1000/0600 file <=64KiB",
+    "descriptor_stats_before_after": true,
+    "namespace_snapshot_lock": false,
+    "tokens_or_private_ids_returned": false,
+    "credential_bearing_bytes_locally_read": true,
+    "oauth_token_json_decoded_or_used": false,
+    "output_fields": {
+      "type": [
+        "onedrive",
+        null
+      ],
+      "drive_type": [
+        "personal",
+        "business",
+        "documentLibrary",
+        null
+      ],
+      "region": [
+        "global",
+        "us",
+        "cn",
+        "de",
+        null
+      ],
+      "drive_id_sha256": "64hex or null",
+      "failure": "only status=blocked"
+    },
+    "root_folder_or_endpoint_override_inventory": false,
+    "maximum_seconds": 8,
+    "kill_grace_seconds": 2
+  },
+  "limits": {
+    "command_bytes": [
+      880,
+      895
+    ],
+    "maximum_paste_bytes_each": 900,
+    "environment_cleared": true,
+    "go_address_space_cap_added": false,
+    "new_memory_floor_or_cgroup_unit": false,
+    "stdout": "fixed-path numeric/hash/strict-version fields and small allowlisted JSON; no raw stderr/config/version detail"
+  },
+  "does_not_authorize": [
+    "saved report TAT cmd-im4yg8hw or UID/GID998 expansion",
+    "account/provider calls or auth refresh",
+    "config/permission/grant changes",
+    "production data/dump/cron/DB access",
+    "upload/delete/share/new login or scopes",
+    "deployment/migration/rollback/CI activation"
+  ],
+  "next_remote_action": "separate actual-version/config-bound review and fresh approval including lightweight provider initialization and existing token/config maintenance",
+  "private_output_required": true,
+  "observations_accept_backup_or_destination": false
+}

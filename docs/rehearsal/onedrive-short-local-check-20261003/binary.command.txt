@@ -1,0 +1,8 @@
+sudo -n /usr/bin/env -i LC_ALL=C /usr/bin/timeout -k 2s 12s /bin/sh -c 'p=/usr/local/bin/rclone; [ -e "$p" ] || [ -L "$p" ] || p=/usr/bin/rclone
+s=$(/usr/bin/stat -c '"'"'%u:%g:%a:%h:%s:%Y:%Z:%i'"'"' "$p" 2>/dev/null) || { echo status=absent; exit 1; }
+echo "binary=$p stat=$s"
+IFS=:; set -- $s
+[ -f "$p" ] && [ ! -L "$p" ] && [ -x "$p" ] && [ "$1" = 0 ] && [ "$4" = 1 ] && [ "$5" -le 268435456 ] && [ $((0$3&022)) = 0 ] || { echo status=unsafe; exit 1; }
+/usr/bin/sha256sum "$p" 2>/dev/null || { echo sha256=unavailable; exit 1; }
+"$p" --config /dev/null version </dev/null 2>/dev/null | /usr/bin/awk '"'"'NR==1{if($0~/^rclone v[0-9][0-9A-Za-z.+_-]*$/&&length($0)<100){print "version="$0;v=1}exit}END{if(!v)print "version=unavailable"}'"'"'
+[ "$s" = "$(/usr/bin/stat -c '"'"'%u:%g:%a:%h:%s:%Y:%Z:%i'"'"' "$p" 2>/dev/null)" ] && echo stat_unchanged=yes || echo stat_unchanged=no'
