@@ -10,9 +10,9 @@
   "target": {
     "region": "ap-shanghai",
     "instance_id": "lhins-aj1j9uqu",
-    "owner_uin": null,
+    "owner_uin": "100049796149",
     "command_id": "cmd-im4yg8hw",
-    "principal_id": null,
+    "principal_id": "100053394717",
     "principal_name": "costflow-dot-ops"
   },
   "command_candidate": {
@@ -52,8 +52,8 @@
           "tat:DescribeInvocationTasks"
         ],
         "resource": [
-          "qcs::tat:ap-shanghai:uin/<OWNER_UIN>:command/cmd-im4yg8hw",
-          "qcs::lighthouse:ap-shanghai:uin/<OWNER_UIN>:instance/lhins-aj1j9uqu"
+          "qcs::tat:ap-shanghai:uin/100049796149:command/cmd-im4yg8hw",
+          "qcs::lighthouse:ap-shanghai:uin/100049796149:instance/lhins-aj1j9uqu"
         ]
       },
       {
@@ -169,8 +169,8 @@
     }
   },
   "operator_readback": {
-    "owner_uin": null,
-    "principal_id": null,
+    "owner_uin": "100049796149",
+    "principal_id": "100053394717",
     "command_id": "cmd-im4yg8hw",
     "report_uid": 998,
     "report_gid": 998,
@@ -671,8 +671,8 @@
     ],
     "direct_CAM_status": "not_ready: inspected official CAM resource table does not establish request-field/COS/rate or pre-exec startup restrictions",
     "DescribeInvocationTasks_direct_grant_status": "disabled_until_exact_task_resource_authorization_is_verified; request filters alone are insufficient",
-    "owner_account_UIN_principal_CommandId_and_exact_policy_hash": "CommandId_screenshot_observed_cmd-im4yg8hw; UIN_numeric_principal_and_policy_hash_unresolved",
-    "next_approval_scope": "read_only_identity_inspection_then_separate_exact_DescribeCommands_preparation_grant_if_needed; no_execution_grant_or_invocation",
+    "owner_account_UIN_principal_CommandId_and_exact_policy_hash": "owner_screenshot_observed_UIN100049796149_principal100053394717_CommandIdcmd-im4yg8hw; execution_policy_approval_and_acceptance_unresolved",
+    "next_approval_scope": "parent_requested_ONLY_exact_DescribeCommands_preparation_addition; await_owner_reply_and_callable_sealed_route_before_association; no_execution_grant_or_invocation",
     "after_creation": "resolve controls and exact policy first; if no verified existing enforcing boundary is available, report blocker rather than hand raw execution credentials to a general shell",
     "verified_official_sources": [
       "https://cloud.tencent.com/document/product/1340/56294",
@@ -722,8 +722,8 @@
             "tat:DescribeInvocationTasks"
           ],
           "resource": [
-            "qcs::tat:ap-shanghai:uin/<OWNER_UIN>:command/cmd-im4yg8hw",
-            "qcs::lighthouse:ap-shanghai:uin/<OWNER_UIN>:instance/lhins-aj1j9uqu"
+            "qcs::tat:ap-shanghai:uin/100049796149:command/cmd-im4yg8hw",
+            "qcs::lighthouse:ap-shanghai:uin/100049796149:instance/lhins-aj1j9uqu"
           ]
         },
         {
@@ -808,33 +808,41 @@
   "next_permission_proposal": {
     "enabled": false,
     "execution_supported": false,
-    "owner_approval": "not_requested",
+    "owner_approval": "parent_requested_ONLY_DescribeCommands_addition; exact_reply_not_received_by_this_worker; not_applied",
     "principal_name": "costflow-dot-ops",
-    "principal_numeric_id": null,
-    "owner_uin": null,
+    "principal_numeric_id": "100053394717",
+    "owner_uin": "100049796149",
     "command_id": "cmd-im4yg8hw",
     "instance_id": "lhins-aj1j9uqu",
-    "immediate_owner_step_zh": "取消命令查看窗口。打开访问管理控制台，进入 用户 → 用户列表，点 costflow-dot-ops 的名称；只截页面上方的用户名和用户 ID。不要点授权或访问密钥。",
-    "owner_uin_followup_zh": "如果该页没有主账号 ID，再点右上角头像 → 账号信息，只提供账号 ID（不是 APPID）；无需提供手机、邮箱或密钥。",
-    "identity_acceptance": "bind_authoritative_owner_account_ID_UIN_and_numeric_existing_principal_to_console_evidence; preserve_existing_three_Lighthouse_reads; inspect_total_effective_direct_group_boundary_policies_before_any_new_grant",
+    "identity_lookup": "completed_from_owner_CAM_user_detail_screenshot; no_further_owner_ID_lookup_needed",
+    "identity_acceptance": "owner_UIN_and_numeric_existing_principal_bound_to_parent_visually_inspected_console_evidence; preserve_both_visible_existing_policies; total_effective_policy_documents_direct_group_boundary_unverified",
+    "policy_name": "CostFlowDotOpsFixedCommandReadOnly",
+    "policy_canonical_sha256": "8aa5188bfdd338d3ee570c67aa31e006a8391e4805c96a54a5d41443725637e9",
+    "policy_hash_encoding": "UTF-8 json.dumps(policy, sort_keys=True, separators=(comma, colon)); no trailing newline",
+    "preserve_existing_policy_names": ["CostFlowDotOpsReadOnly", "QcloudCollPasswordManageAccess"],
+    "ready_to_paste_syntax_only": true,
+    "association_ready": false,
+    "sealed_API_route_status": "not_verified: no_Tencent_Personal_Vault_or_generic_sealed_API_tool_in_this_delegated_context; parent_existing_route_requires_nonsecret_capability_confirmation_before_association",
+    "route_validation_performed": "read_only_tool_metadata_and_existing_repository_route_inspection; no_credential_read_or_Tencent_API_call",
+    "owner_UI_sequence_zh_after_exact_approval_and_route_confirmation": [
+      "访问管理 → 策略 → 新建自定义策略 → 按策略语法创建（需要模板时选空白模板）。",
+      "名称填 CostFlowDotOpsFixedCommandReadOnly，只粘贴这一条读取权限的 JSON 并保存；同名已存在就停下，不覆盖。",
+      "在新策略行点关联用户/用户组，只选 costflow-dot-ops（用户 ID100053394717），确认。",
+      "保留 CostFlowDotOpsReadOnly 和 QcloudCollPasswordManageAccess；不要创建密钥，不勾其他策略或用户。",
+      "返回显示新增策略与原有两条策略仍在的截图；不要去自动化助手点执行。"
+    ],
     "smallest_new_permission": "tat:DescribeCommands_only_for_cmd-im4yg8hw; separately_approved_preparation_read_not_execution_access",
     "command_settings_read_only_policy": {
       "version": "2.0",
       "statement": [
         {
           "effect": "allow",
-          "action": ["tat:DescribeCommands"],
-          "resource": ["qcs::tat:ap-shanghai:uin/<OWNER_UIN>:command/cmd-im4yg8hw"]
-        },
-        {
-          "effect": "deny",
           "action": [
-            "tat:InvokeCommand", "tat:RunCommand", "tat:CreateCommand",
-            "tat:ModifyCommand", "tat:DeleteCommand", "tat:DeleteCommands",
-            "tat:CreateInvoker", "tat:ModifyInvoker", "tat:EnableInvoker",
-            "tat:StartSession", "tat:StartSessionWithMFA"
+            "tat:DescribeCommands"
           ],
-          "resource": ["*"]
+          "resource": [
+            "qcs::tat:ap-shanghai:uin/100049796149:command/cmd-im4yg8hw"
+          ]
         }
       ]
     },
@@ -852,7 +860,7 @@
     "readback_handling": "request_only_actual_command; retain_only_exact_body_comparison_and_sanitized_setting_status; default_parameter_fields_empty_or_nonempty_status_only_never_values; discard_unexpected_command_body_errors_or_output_URLs; no_unrelated_command_listing",
     "read_only_grant_post_acceptance": "after_conditional_grant_verify_exact_command_readback_and_scope_via_approved_non_content_authorization_channel; if_broader_scope_not_provable_record_unverified_remove_new_grant_after_bounded_read_and_never_claim_persistent_isolation",
     "read_only_preparation_retention": "remove_only_new_preparation_grant_after_settings_acceptance_or_on_scope_failure; later_ongoing_DescribeCommands_requires_explicit_owner_approval",
-    "later_execution_policy_reference": "proposed_policy_for_owner_review_only; exact_CommandId_bound_but_OWNER_UIN_unresolved; not_ready_to_attach",
+    "later_execution_policy_reference": "proposed_policy_for_owner_review_only; exact_owner_UIN_CommandId_instance_bound; not_ready_to_attach_and_not_in_THIS_read_only_approval",
     "later_execution_allow_actions": ["tat:InvokeCommand", "tat:DescribeInvocationTasks"],
     "unverified_controls": [
       "EnableParameter_and_exact_API_command_bytes",
@@ -871,16 +879,23 @@
       "https://cloud.tencent.com/document/api/1340/52678",
       "https://www.tencentcloud.com/document/product/598/17848",
       "https://www.tencentcloud.com/document/product/598/10602",
+      "https://www.tencentcloud.com/document/product/598/58328",
       "https://cloud.tencent.com/document/product/378/11245"
     ]
   },
   "owner_identifier_evidence": {
     "prior_context_owner_uin": "100049796149",
-    "status": "prior_context_claim_not_verified_in_inspected_repository_ops_records",
-    "authoritative_console_or_CAM_readback_reference": null,
-    "policy_owner_uin_still_unresolved": true,
+    "status": "parent_visually_verified_owner_CAM_user_detail_and_quick_login_URL; not_API_authenticated_by_this_worker",
+    "authoritative_console_or_CAM_readback_reference": "libfile_104d4e6d93a4819198a587b8171f1dc7",
+    "screenshot_received_utc": "2026-10-03T09:05:29Z",
+    "owner_uin": "100049796149",
+    "owner_uin_evidence": "visible_quick_login_URL_path_/login/subAccount/100049796149_for_username_costflow-dot-ops",
+    "policy_owner_uin_still_unresolved": false,
     "existing_principal_name": "costflow-dot-ops",
-    "numeric_principal_id": null,
+    "numeric_principal_id": "100053394717",
+    "access_type_observed": "programmatic",
+    "visible_existing_policy_names": ["CostFlowDotOpsReadOnly", "QcloudCollPasswordManageAccess"],
+    "existing_policy_documents_and_total_effective_permissions_verified": false,
     "credential_values_needed": false
   }
 }

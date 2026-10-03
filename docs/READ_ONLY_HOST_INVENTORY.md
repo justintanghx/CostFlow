@@ -24,11 +24,13 @@ CI, purchase or a production operation. The owner separately reports executing
 the reviewed bootstrap and one specifically approved v3 host installation in
 their existing OrcaTerm session. The sanitized forwarded success summary below
 qualifies only that owner-reported host installation and report; it authorizes
-no later invocation or grant. The existing Personal Vault
-`costflow-dot-ops` authority remains exactly `DescribeDockerContainers`,
+no later invocation or grant. This worker's authorized scope for the existing
+Personal Vault `costflow-dot-ops` credential remains `DescribeDockerContainers`,
 `DescribeFirewallRules`, `DescribeInstancesTrafficPackages`; it grants no TAT,
 SSH, operating-system or database authority. Historical approval is not new
-bootstrap authority. Production deployment needs a separate release approval.
+bootstrap authority. Later screenshots show two existing CAM policy names;
+their names alone do not prove total effective permissions or expand this
+worker's authority. Production deployment needs a separate release approval.
 
 ## Existing paths and the proposed connection
 
@@ -93,11 +95,11 @@ Samples are sequential, not an atomic snapshot.
 
 [ops.connection.template.json](../deployment/server-reference/ops.connection.template.json)
 is inert data, not a CAM installer, workflow, renderer or API request. It records
-`enabled=false`, `execution_supported=false`, $0 incremental spend, unresolved
-owner UIN/numeric principal and disabled host approval with owner-observed
-UID/GID 998/998. The actual CommandId `cmd-im4yg8hw` is bound from owner
-screenshots visually inspected by the parent; neither API bytes nor complete
-settings are verified by those images. Its `disabled_policy`
+`enabled=false`, `execution_supported=false`, $0 incremental spend and disabled
+host approval with owner-observed UID/GID 998/998. Owner UIN `100049796149`,
+numeric principal `100053394717` and CommandId `cmd-im4yg8hw` are bound from
+owner screenshots visually inspected by the parent; neither API bytes nor
+complete effective policies/settings are verified by those images. Its `disabled_policy`
 denies all TAT. Nothing attaches it to the existing read-only identity. Its
 separate proposed policy is for review only; filling placeholders does not
 activate or authorize anything. No command ID is invented.
@@ -108,8 +110,9 @@ The candidate command bytes are:
 exec /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=2s 45s /usr/bin/python3.10 -I -S -B /usr/local/libexec/costflow/host-inventory.py
 ```
 
-After approval the operator would create one fixed SHELL command, parameters disabled,
-Username `root`, cwd `/`, timeout 50 seconds, no COS output settings. Root is
+The historical creation candidate expected one fixed SHELL command, parameters
+disabled, Username `root`, cwd `/`, timeout 50 seconds and no COS output settings.
+Actual `EnableParameter` remains unverified; this is not a new creation instruction. Root is
 needed solely for the bounded metadata portion; no unrestricted sudo, shell,
 Docker-group/socket membership, SSH or DB access is granted to the developer.
 The developer cannot install, update or choose the helper or report identity.
@@ -119,9 +122,9 @@ review/ID and revocation of the old grant.
 
 The proposed addition to the existing `costflow-dot-ops` identity has exactly `tat:InvokeCommand` and
 `tat:DescribeInvocationTasks` against both the exact command resource and
-`qcs::lighthouse:ap-shanghai:uin/<OWNER_UIN>:instance/lhins-aj1j9uqu`.
+`qcs::lighthouse:ap-shanghai:uin/100049796149:instance/lhins-aj1j9uqu`.
 There is no wildcard allow. Explicit deny covers command creation/modification,
-RunCommand, deletion/cloning, invoker creation/modification/enabling and shell
+RunCommand, deletion, invoker creation/modification/enabling and shell
 sessions; other APIs are not granted. The authorized operator must verify the resolved
 `costflow-dot-ops` principal's **total effective** policies and resource checks; an example policy
 alone does not prove exclusion of broader attached grants. Do not broaden
@@ -653,15 +656,16 @@ installation does not qualify deployment, backup, transfer or isolated restore.
 This successful installer must not be rerun: its retained account/path collision
 checks would block the now-existing installation. Both earlier failed packages
 and the accepted v3 artifacts remain unchanged. Disabled repository candidates
-now bind the observed 998/998 while preserving unresolved owner UIN and numeric
-principal. Subsequent owner screenshot evidence binds CommandId `cmd-im4yg8hw`
-below. The actual host's approval state is not replaced by
+bind the observed 998/998; subsequent owner screenshots below also bind owner
+UIN `100049796149`, principal `100053394717` and CommandId `cmd-im4yg8hw`.
+The actual host's approval state is not replaced by
 the disabled repository template.
 
 The historical bounded proposal was **save one command only**, through the owner's
 existing administrator Tencent console/API Explorer, after fresh exact approval.
 It needs no additional OrcaTerm installation. Use command name
-`costflow-host-report-v2`, SHELL, parameters false, root, cwd `/`, timeout 50,
+`costflow-host-report-v2`, SHELL, parameters false as a candidate expectation,
+root, cwd `/`, timeout 50,
 and the already-reviewed fixed body. Its decoded UTF-8 content without trailing
 newline remains SHA-256
 `5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320`.
@@ -751,40 +755,78 @@ The template retains the exact Library evidence references under
 `saved_command_owner_screenshot_evidence`; no screenshot files or credentials
 are copied into Git.
 
-The next owner-facing step is read-only and uses their current login:
-
-> 取消命令查看窗口。打开 [访问管理控制台](https://console.cloud.tencent.com/cam)，
-> 进入「用户 → 用户列表」，点 `costflow-dot-ops` 的名称。
-> 只截页面上方的用户名和用户 ID；不要点「授权」或「访问密钥」。
-
-Bind the numeric existing principal from that evidence, rather than treating
-the display name as its ID. If the screen also identifies the owning account,
-reuse it; otherwise the only additional owner lookup is right-top avatar →
-账号信息 → **账号 ID**, which is the owner UIN, not APPID. Ask only for that
-number/label, not phone, email or keys. `100049796149` remains historical and
-unverified until authoritative account evidence confirms it. Tencent's
-[CAM overview](https://www.tencentcloud.com/document/product/598/17848) identifies
-User List → User Details, and its [account information guide](https://cloud.tencent.com/document/product/378/11245)
-distinguishes account ID/UIN from APPID. The operator must also inspect the
-existing principal's direct/group/boundary effective policies before a grant;
-the owner is not asked to write or interpret a policy.
+The identity lookup is complete; do not ask the owner for another account
+screen. At 2026-10-03 09:05:29 UTC the parent received and visually inspected
+Library screenshot `libfile_104d4e6d93a4819198a587b8171f1dc7`. It shows username
+`costflow-dot-ops`, numeric subaccount ID `100053394717` and programmatic access.
+Its quick-login URL contains `/login/subAccount/100049796149` for that username,
+binding owner UIN `100049796149` from visible console evidence rather than
+reusing the earlier unverified number. This worker did not independently inspect
+the image or authenticate those fields through an API. The visible existing
+policies are `CostFlowDotOpsReadOnly` and `QcloudCollPasswordManageAccess`;
+preserve both. Their names do not verify policy documents or all direct/group/
+boundary effective permissions. No credential value is needed for this lookup.
 
 ### Separate smallest permission proposal: command-settings read only
 
 `next_permission_proposal.command_settings_read_only_policy` proposes exactly
 `tat:DescribeCommands` on
-`qcs::tat:ap-shanghai:uin/<OWNER_UIN>:command/cmd-im4yg8hw`.
+`qcs::tat:ap-shanghai:uin/100049796149:command/cmd-im4yg8hw`.
 Tencent's [current CAM table](https://cloud.tencent.com/document/product/598/70026)
 documents that resource-level read. This is a separately approved preparation
 permission, **not** an addition hidden inside the later two-action execution
-proposal, and it does not make the operations connection complete. The inert
-template explicitly denies invocation, arbitrary execution, command changes,
-invoker creation/edit/enabling and shell sessions. Existing three Lighthouse
-reads stay intact; no account-wide TAT read or preset full/read-only policy is
-proposed.
+proposal, and it does not make the operations connection complete. The new
+policy has only this single allow; it adds no invocation or other action and
+no wildcard resource. It does not add denies that could override either
+existing policy. The repository's separate `disabled_policy` and future
+execution policies are never pasted or attached as this read-only addition.
+Both existing policies remain; no account-wide TAT read or preset full/read-only
+policy is proposed.
 
-Resolve the owner UIN, numeric principal, exact policy and readback plan before
-requesting permission. Verify that the existing sealed cloud connection exposes
+The exact copy-and-paste policy is:
+
+```json
+{
+  "version": "2.0",
+  "statement": [
+    {
+      "effect": "allow",
+      "action": ["tat:DescribeCommands"],
+      "resource": ["qcs::tat:ap-shanghai:uin/100049796149:command/cmd-im4yg8hw"]
+    }
+  ]
+}
+```
+
+The parent has requested the owner's exact approval for only this addition.
+No approval reply is recorded by this worker. **Do not create or associate the
+policy yet.** Tool-metadata inspection in this delegated context exposes no
+Tencent, Personal Vault or generic sealed API route, and the inspected existing
+repository has no callable bridge. This is a route verification blocker here,
+not proof that the parent thread lacks its previously used connection. Before
+association the parent/operator must confirm that the existing sealed route
+supports the exact `tat:DescribeCommands` read without opening credential
+values, creating a new key or broadening the action. Otherwise use one
+separately approved owner API Explorer read instead of granting unusable access.
+
+Only after both exact approval and that route confirmation, the small owner
+sequence is:
+
+1. 「访问管理 → 策略 → 新建自定义策略 → 按策略语法创建」；若需要模板，选「空白模板」。
+2. 名称填 `CostFlowDotOpsFixedCommandReadOnly`，粘贴上面的 JSON 并保存。
+   同名策略已存在就停下，不覆盖。
+3. 在新策略行点「关联用户/用户组」，只选 `costflow-dot-ops`（用户 ID `100053394717`），确认。
+4. 保留 `CostFlowDotOpsReadOnly` 和 `QcloudCollPasswordManageAccess`，不选择其他用户或策略，不创建密钥。
+5. 返回显示新增策略与原有两条策略仍在的截图；不要去自动化助手点「执行」。
+
+Tencent's [syntax-creation guide](https://www.tencentcloud.com/document/product/598/58328)
+and [authorization guide](https://www.tencentcloud.com/document/product/598/10602)
+document creation and association from the policy list. This sequence creates and
+associates one new policy; it replaces or edits neither existing policy.
+
+The owner UIN and numeric principal are now bound to the screenshot and the
+exact minimal policy is prepared. Finalize the bounded readback plan and verify
+that the existing sealed cloud connection exposes
 this exact approved read without a new key or credential disclosure. If it does
 not, use one separately approved owner read in existing API Explorer instead of
 creating an unusable grant. Request only `cmd-im4yg8hw`; compare decoded body
@@ -810,7 +852,7 @@ approval can be phrased:
 The future execution proposal now names the actual command and target:
 `tat:InvokeCommand` and, only after output-isolation acceptance,
 `tat:DescribeInvocationTasks` on the exact command plus
-`qcs::lighthouse:ap-shanghai:uin/<OWNER_UIN>:instance/lhins-aj1j9uqu`.
+`qcs::lighthouse:ap-shanghai:uin/100049796149:instance/lhins-aj1j9uqu`.
 It remains disabled and **not ready to attach**. No documented TAT CAM condition
 was found for Username, cwd, timeout or agent-side COS overrides; inventing
 condition keys or treating the two IDs as an override barrier is unacceptable.
@@ -856,9 +898,9 @@ Historical creation-only approval draft; the owner has now saved and corrected
 
 ### Historical owner-console command creation, outside this package
 
-After successful host acceptance, separately confirm existing owner account,
-fixed name availability, online agent/instance/VPC and owner authorization to
-create one `costflow-host-report-v2`: SHELL, parameters false, Username root,
+The historical creation step required successful host acceptance, existing owner
+account, fixed name availability, online agent/instance/VPC and owner authorization
+to create `costflow-host-report-v2`: SHELL, parameters false as a candidate expectation, Username root,
 cwd `/`, timeout 50, no COS/default parameters; exact body/hash above. Read back
 actual CommandId/content/settings. CreateCommand is owner operation-level
 resource `*`; never grant it to the developer, reuse an existing command or
@@ -881,8 +923,8 @@ the proposed new allow actions are only:
 - `tat:DescribeInvocationTasks`
 
 Both are scoped to the exact resolved command
-`qcs::tat:ap-shanghai:uin/<READ_BACK_UIN>:command/cmd-im4yg8hw` and
-`qcs::lighthouse:ap-shanghai:uin/<READ_BACK_UIN>:instance/lhins-aj1j9uqu`.
+`qcs::tat:ap-shanghai:uin/100049796149:command/cmd-im4yg8hw` and
+`qcs::lighthouse:ap-shanghai:uin/100049796149:instance/lhins-aj1j9uqu`.
 Apply the template's explicit denies for command creation/modification/RunCommand,
 deletion, invoker creation/modification/enabling and shell sessions. The
 Step 3 approval conditionally authorizes applying this fully resolved new policy,
