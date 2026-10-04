@@ -108,11 +108,23 @@ jobs:
           $ErrorActionPreference='Stop'
           $files=@(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/costflow-fixed-download" -File)
           if($files.Count -ne 1 -or @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/costflow-fixed-download").Count -ne 1){throw 'One raw artifact required'}
-          & ../intake-code/scripts/Measure-CostFlowSigningSdk.ps1 -Output "$env:RUNNER_TEMP/costflow-signing-api/sdk.json"
+          & pwsh -NoLogo -NoProfile -NonInteractive -File ../intake-code/scripts/Measure-CostFlowSigningSdk.ps1 -Output "$env:RUNNER_TEMP/costflow-signing-api/sdk.json"
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           $raw=& python scripts/cloud_fixed_signing_runtime.py prepare --outer $files[0].FullName
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           $receipt=$raw|ConvertFrom-Json
+          if($receipt.input_consistent -ne $true){throw 'Preparation did not complete'}
+          foreach($binding in @(
+            @{path="$env:RUNNER_TEMP/costflow-fixed-api/request-policy.json";sha=$receipt.policy_sha256},
+            @{path="$env:RUNNER_TEMP/costflow-fixed-api/approval.json";sha=$receipt.approval_sha256},
+            @{path="$env:RUNNER_TEMP/costflow-prepared-input/internal-input.json";sha=$receipt.unsigned_manifest_sha256}
+          )){
+            if($binding.sha -cnotmatch '^[0-9a-f]{64}$' -or -not (Test-Path -LiteralPath $binding.path -PathType Leaf) -or
+              (Get-FileHash -LiteralPath $binding.path -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.sha){throw 'Preparation output binding unavailable'}
+          }
+          foreach($path in @('costflow-fixed-api/context.json','costflow-signing-api/context.json','costflow-prepared-input/normalized-input.json')){
+            if(-not (Test-Path -LiteralPath (Join-Path $env:RUNNER_TEMP $path) -PathType Leaf)){throw 'Preparation handoff unavailable'}
+          }
           "FROZEN_UNSIGNED_MANIFEST_SHA256=$($receipt.unsigned_manifest_sha256)" >> $env:GITHUB_ENV
           "FROZEN_POLICY_SHA256=$($receipt.policy_sha256)" >> $env:GITHUB_ENV
           "FROZEN_APPROVAL_SHA256=$($receipt.approval_sha256)" >> $env:GITHUB_ENV
@@ -166,21 +178,35 @@ jobs:
         if: always()
         working-directory: ${{ github.workspace }}
         run: |
+          function Save-PublicDiagnosticFailure([string]$Code) {
+            if($Code -cnotin @('TRUSTED_DIAGNOSTIC_SOURCE_UNAVAILABLE','TRUSTED_DIAGNOSTIC_RUNTIME_UNAVAILABLE','PUBLIC_DIAGNOSTIC_PROCESS_FAILED')){throw 'Fixed diagnostic code required'}
+            $root=Get-Item -LiteralPath $env:RUNNER_TEMP -ErrorAction Stop
+            while($null -ne $root){if($root.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Runner link refused'};$root=$root.Parent}
+            $value=@{schema='costflow.signing_failure_evidence_unavailable.v1';reject_code=$Code;promotion_allowed=$false;release_qualified=$false;automatic_retry=$false}
+            $bytes=[Text.Encoding]::UTF8.GetBytes(($value|ConvertTo-Json -Compress))
+            if($bytes.Length -gt 8192){throw 'Public diagnostic cap exceeded'}
+            $path=Join-Path $env:RUNNER_TEMP 'costflow-signing-diagnostic-failure.json'
+            $stream=[IO.File]::Open($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+            try{$stream.Write($bytes)}finally{$stream.Dispose()}
+            'ready=true' >> $env:GITHUB_OUTPUT
+            Write-Host ([Text.Encoding]::UTF8.GetString($bytes))
+          }
           $diagnosticScript = Join-Path $env:GITHUB_WORKSPACE 'entry-code/scripts/fixed_signing_runtime/cloud_signing_diagnostics.py'
           if (-not (Test-Path -LiteralPath $diagnosticScript)) {
-            Write-Host '{"schema":"costflow.signing_failure_evidence_unavailable.v1","reject_code":"TRUSTED_DIAGNOSTIC_SOURCE_UNAVAILABLE","promotion_allowed":false}'
+            Save-PublicDiagnosticFailure 'TRUSTED_DIAGNOSTIC_SOURCE_UNAVAILABLE'
             exit 2
           }
-          $diagnosticPython = Get-Command python -CommandType Application -ErrorAction SilentlyContinue
+          $diagnosticPython = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $diagnosticPython) {
-            Write-Host '{"schema":"costflow.signing_failure_evidence_unavailable.v1","reject_code":"TRUSTED_DIAGNOSTIC_RUNTIME_UNAVAILABLE","promotion_allowed":false}'
+            Save-PublicDiagnosticFailure 'TRUSTED_DIAGNOSTIC_RUNTIME_UNAVAILABLE'
             exit 2
           }
           try {
             & $diagnosticPython.Source $diagnosticScript --runner-temp "$env:RUNNER_TEMP"
+            if($LASTEXITCODE -ne 0){Save-PublicDiagnosticFailure 'PUBLIC_DIAGNOSTIC_PROCESS_FAILED';exit 2}
             exit $LASTEXITCODE
           } catch {
-            Write-Host '{"schema":"costflow.signing_failure_evidence_unavailable.v1","reject_code":"PUBLIC_DIAGNOSTIC_PROCESS_FAILED","promotion_allowed":false}'
+            Save-PublicDiagnosticFailure 'PUBLIC_DIAGNOSTIC_PROCESS_FAILED'
             exit 2
           }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -190,4 +216,7 @@ jobs:
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-          path: ${{ runner.temp }}/costflow-signing-diagnostic.zip
+          path: |
+            ${{ runner.temp }}/costflow-signing-diagnostic.zip
+            ${{ runner.temp }}/costflow-fixed-request-rejection.json
+            ${{ runner.temp }}/costflow-signing-diagnostic-failure.json

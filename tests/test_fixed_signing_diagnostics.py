@@ -233,7 +233,11 @@ def test_fixed_cleanup_count_and_workflow_always_safe_source_scope(tmp_path):
     assert "cloud_signing_diagnostics.py" in safe["run"] and "Get-Content" not in safe["run"]
     upload = steps[-1]
     assert upload["if"] == "always() && steps.diagnostics.outputs.ready == 'true' && (failure() || cancelled())"
-    assert upload["with"]["path"] == "${{ runner.temp }}/costflow-signing-diagnostic.zip"
+    assert upload["with"]["path"].splitlines() == [
+        "${{ runner.temp }}/costflow-signing-diagnostic.zip",
+        "${{ runner.temp }}/costflow-fixed-request-rejection.json",
+        "${{ runner.temp }}/costflow-signing-diagnostic-failure.json",
+    ]
     assert upload["with"]["retention-days"] == 1 and upload["with"]["compression-level"] == 0
 
 
@@ -251,9 +255,14 @@ def test_actual_always_step_emits_fixed_failure_without_checkout_directory(tmp_p
     env.update(GITHUB_WORKSPACE=str(tmp_path), RUNNER_TEMP=str(tmp_path), GITHUB_OUTPUT=str(tmp_path / "outputs"))
     result = subprocess.run([pwsh, "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(script)],
                             env=env, cwd=tmp_path, capture_output=True, text=True, timeout=30, check=False)
-    assert result.returncode == 2 and not (tmp_path / "outputs").exists()
+    assert result.returncode == 2 and (tmp_path / "outputs").read_text().strip() == "ready=true"
+    retained = tmp_path / "costflow-signing-diagnostic-failure.json"
+    assert 0 < retained.stat().st_size <= 8192
+    assert json.loads(retained.read_bytes()) == json.loads(result.stdout)
+    assert json.loads(retained.read_bytes())["release_qualified"] is False
     assert json.loads(result.stdout) == {"schema": "costflow.signing_failure_evidence_unavailable.v1",
-        "reject_code": "TRUSTED_DIAGNOSTIC_SOURCE_UNAVAILABLE", "promotion_allowed": False}
+        "reject_code": "TRUSTED_DIAGNOSTIC_SOURCE_UNAVAILABLE", "promotion_allowed": False,
+        "release_qualified": False, "automatic_retry": False}
     assert result.stderr == "" and not (tmp_path / "signing-code").exists()
 
 

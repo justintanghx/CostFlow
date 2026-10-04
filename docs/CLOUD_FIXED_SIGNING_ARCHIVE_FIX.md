@@ -1,5 +1,12 @@
 # Fixed signing compressed result correction (review pending)
 
+The subsequent installed v2 run exposed SDK/preparation and diagnostic command
+handoff failures, plus a remaining raw-byte publication cap. This historical
+archive/route proposal is superseded by the
+[complete serial workflow correction](CLOUD_FIXED_SIGNING_WORKFLOW_SERIAL_FIX.md).
+Its saved patch/manifest/authority-only evidence remain unchanged and must not
+be treated as end-to-end or native acceptance. Existing immutable v2 is preserved.
+
 Local stopped before dispatch: the installed v1 template applied the 240 MiB
 upload budget to uncompressed staging. The original payload has **3106 files,
 421692477 bytes** (402.16 MiB), so it could not pass that check. Windows runs remain

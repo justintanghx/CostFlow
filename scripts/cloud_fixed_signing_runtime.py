@@ -974,8 +974,8 @@ def main(argv=None) -> int:
                         "FIXED_SUPERVISOR_CLEANUP",
                     )
                     require(
-                        sum(r["bytes"] for r in manifest["files"]) <= 251658240 - 1048576,
-                        "FIXED_SIGNED_UPLOAD_CAP",
+                        sum(r["bytes"] for r in manifest["files"]) <= fixed.LIMITS["unpacked_bytes"],
+                        "FIXED_SIGNED_UNPACKED_CAP",
                     )
         print(json.dumps(result, allow_nan=False))
         return 0
