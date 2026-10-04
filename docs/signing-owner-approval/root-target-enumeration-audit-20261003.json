@@ -45,16 +45,34 @@
     "unknown_visible_bound_window": "Reject before text or input",
     "second_visible_bound_dialog": "Reject before text or input",
     "failure_modes": [
-      "native false return, including ambiguous no-windows result",
+      "native false return with nonzero native error or any callback",
       "200 ms elapsed enumeration deadline",
       "callback/enumerator exception",
       "PID/TID identity drift",
       "live process identity drift",
-      "final HWND change"
+      "final HWND change",
+      "pending or incomplete enumeration during initial/final confirmation",
+      "existing observer deadline reached without completed control protocol"
     ],
     "global_top_level_window_enumeration_used": false,
     "global_32_window_cap_used": false,
-    "global_keyboard_mouse_focus_or_policy_api_added": false
+    "global_keyboard_mouse_focus_or_policy_api_added": false,
+    "discovery_pending": {
+      "criteria": [
+        "native false return",
+        "zero callbacks",
+        "zero native error",
+        "valid live importer identity before and after enumeration"
+      ],
+      "complete": false,
+      "text_reads": 0,
+      "input_messages": 0,
+      "operation_reservations": 0,
+      "control_state_reread_each_existing_poll": true,
+      "existing_deadlines_preserved": true,
+      "historical_dialog_absence_proved": false,
+      "native_failure_without_distinguishing_error": "May remain pending only until existing deadlines; never consent authority"
+    }
   },
   "unchanged_bounds": {
     "fresh_proposed_ref": "refs/heads/cloud/signing-root-rehearsal-activation-v6",
@@ -108,7 +126,6 @@
       "SID drift",
       "session drift",
       "start-time drift",
-      "empty-thread false return",
       "final HWND change",
       "final second dialog",
       "final native failure",
@@ -120,7 +137,24 @@
     "positive_expected": "One targeted fake BM_CLICK and complete enumeration in discovery/initial/final checks",
     "negative_expected": "Zero targeted messages; initial rejects read no dialog text; final rejects reserve no native attempt",
     "unrelated_window_metadata_or_text_reads": 0,
-    "real_windows_ui_or_store_calls": false
+    "real_windows_ui_or_store_calls": false,
+    "pending_case": "Empty-thread zero-callback/error native false return remains incomplete and receives no consent",
+    "actual_observer_loop": {
+      "entry": "Production while/deadline/catch/finally AST; actual discovery, controls, reservation and native confirmation helpers; only sleep/elapsed clock simulated",
+      "cases": [
+        "no windows then correct unique dialog",
+        "no windows until unchanged observer deadline",
+        "owned deletion without dialog then native stage completion",
+        "successful click then dialog disappearance and native stage advance",
+        "pending then multiple dialogs",
+        "real native enumeration failure",
+        "PID drift",
+        "multiple candidates immediately",
+        "pending during native initial confirmation after reservation",
+        "pending during native final confirmation after reservation"
+      ],
+      "expected": "Only the complete/fresh unique-dialog case sends one fake scoped message; pending samples read no text or input; deadline/errors remain unqualified; reserved operations never retry"
+    }
   },
   "unchanged_critical_files": [
     {
@@ -174,7 +208,7 @@
   ],
   "limits_of_evidence": [
     "Linux native API shim validates the real call path but does not qualify Windows behavior",
-    "A false EnumThreadWindows result before a dialog appears deliberately stops without consent; no absence or mutation inference",
+    "A zero-callback, zero-native-error false return with valid live importer binding may remain discovery-pending only within existing deadlines; it is not complete or absence/mutation proof. Final confirmation always rejects it.",
     "Read/check/message APIs are not atomic; bindings are checked again immediately before the existing single bounded message",
     "Native add return, exact owned cleanup and baseline readback still require a separately reviewed fresh run",
     "No key/PFX/secret operation, real signing, public trust, SmartScreen reputation, release or production qualification"
@@ -189,8 +223,7 @@
   },
   "primary_api_source": "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumthreadwindows",
   "offline_validation": {
-    "focused_existing_suite_passed": 110,
-    "new_focused_checks_passed": 22,
+    "focused_latest_checks_passed": 32,
     "retained_gate_files": [
       "tests/test_cloud_signed_transport.py",
       "tests/test_cloud_signing_trust.py",
@@ -204,16 +237,16 @@
       "tests/test_signing_native_rehearsal.py",
       "tests/test_public_root_confirmation.py"
     ],
-    "passed": 679,
+    "passed": 689,
     "failed": 0,
     "errors": 0,
     "skipped": 0,
-    "junit_sha256": "7a5d9091b5b17b04a94a44a6a81deba30fdef958121c9aa5c55f86f13e7ff047",
+    "junit_sha256": "299830152a6f56729059743cf2e15b5e2ad68a5d1bafbedd549750487ae8e0c7",
     "ruff_passed": true,
     "four_powershell_scripts_and_three_workflow_blocks_parsed": true,
     "both_actual_native_helpers_compiled": true,
     "native_user32_abi_regression_cases": 21,
-    "observer_shared_entry_static_guard": true,
+    "actual_observer_loop_regression_cases": 10,
     "real_windows_ui_or_store_calls_performed": false
   },
   "saved_runtime": {
@@ -221,5 +254,13 @@
     "tree": "936007bd3197e0a53a49f9a8c580b6f67262cc17",
     "clean": true
   },
-  "remote_main_readback": "1178b2ccca247d526ae3dd564d209f341b588ab3"
+  "remote_main_readback": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+  "supersedes_disabled_revision": {
+    "commit": "e1a722c74fdb934443f29ee0f7306958e99da76f",
+    "tree": "9e77e1d7e06a32b94292bfc569544d489caa2f8f",
+    "review_sha256": "d8a787a67c7a8b34477de104e571e441f93b3bcd1b0d398a4c15262136be7af7",
+    "activated": false,
+    "reason": "Independent parent review found stage-begin can precede dialog creation; no-window startup and normal completion gaps must be pending only during discovery"
+  },
+  "revision_date": "2026-10-04"
 }

@@ -171,11 +171,11 @@ try {
             $windows=@();$dialogReads=0;$targetWindows=@();$targetEnumeration=$null
             if($stage -cin @('add exact public root begin','delete captured context begin') -and $control.native_thread_id -gt 0) {
                 $found=Get-PublicRootTargetWindows $control $sid $session
-                $targetEnumeration=@{complete=$found.Complete;reason=$found.Reason;error=$found.Error;
+                $targetEnumeration=@{complete=$found.Complete;pending=$found.Pending;reason=$found.Reason;error=$found.Error;
                     scoped_windows_scanned=$found.Scanned;visible_dialogs=$found.Windows.Count}
-                # A complete empty snapshot is an instant observation, not proof
-                # that no dialog ever existed. Ambiguity/failure gets no text/input.
-                if(-not $found.Complete){$state.target_enumeration_failure=$targetEnumeration;Write-Observation $state;throw 'PUBLIC_TARGET_ENUMERATION_NOT_PROVED'}
+                # Pending waits within this same clock and the supervisor's
+                # existing stage deadline; it never reads text or reserves input.
+                if(-not $found.Complete -and -not $found.Pending){$state.target_enumeration_failure=$targetEnumeration;Write-Observation $state;throw 'PUBLIC_TARGET_ENUMERATION_NOT_PROVED'}
                 $targetWindows=@($found.Windows)
             }
             foreach($window in $targetWindows) {
@@ -210,6 +210,7 @@ try {
         }
         Start-Sleep -Milliseconds 1000
     }
+    if(-not $state.completed){$state.observation_deadline_reached=$true;throw 'PUBLIC_OBSERVATION_DEADLINE'}
 } catch {if($state){$state.observer_failed=$true}}
 finally {if($state){Write-Observation $state}}
 if($state -and $state.ContainsKey('observer_failed')){exit 2}

@@ -229,7 +229,9 @@ int MockVisits(void) {return visits;}
 int EnumThreadWindows(uint32_t tid,visit_fn visit,intptr_t parameter) {
     calls++;
     if(tid!=456 || mode==15) {errno=5;return 0;}
-    if(mode==21) {errno=0;return 0;}
+    if(mode==21 || mode==27 || ((mode==22 || mode==23) && calls<=2) ||
+        (mode==24 && calls==2) || (mode==25 && calls>=3) ||
+        (mode==26 && clicks>0)) {errno=0;return 0;}
     if(mode==9 || (mode==20 && calls>=3)) usleep(250000);
     int target=mode==2 ? 33 : mode==10 && calls>=3 ? 119 : 120;
     for(int global=1;global<=120;global++) {
@@ -238,7 +240,7 @@ int EnumThreadWindows(uint32_t tid,visit_fn visit,intptr_t parameter) {
         visits++;
         if(!visit(global,parameter)) return 0;
     }
-    if(mode==3 || (mode==11 && calls>=3)) {
+    if(mode==3 || (mode==11 && calls>=3) || (mode==23 && calls>=3)) {
         visits++;
         if(!visit(121,parameter)) return 0;
     }
@@ -274,7 +276,7 @@ public static class MockUser32 {
 namespace CostFlow.PublicRootObservation {
 public static class Native {
     public static uint Pid;public static int Mode,Reads,MetadataReads,UnrelatedReads,SidReads;
-    public sealed class TextRead {public string Value;public bool Success;public bool CharacterCapReached;}
+    public sealed class TextRead {public string Value;public bool Success;public bool CharacterCapReached;public int Error;}
     static int Target {get {return Mode==2 ? 33 : Mode==10 &&
         CostFlow.PublicRootConfirmation.MockUser32.MockEnumCalls()>=3 ? 119 : 120;}}
     static bool Bound(IntPtr hwnd) {
@@ -298,6 +300,9 @@ public static class Native {
     public static string ProcessSid(uint pid) {SidReads++;return Mode==12 && SidReads>1 ? "S-1-5-99" : "S-1-5-21";}
     public static string WindowStation() {return "WinSta0";}
     public static string ThreadDesktop(uint tid) {return "Default";}
+    public static IntPtr Owner(IntPtr hwnd) {return IntPtr.Zero;}
+    public static bool ReadOnlyEdit(IntPtr hwnd) {return false;}
+    public static bool PasswordEdit(IntPtr hwnd) {return false;}
     public static IntPtr[] Windows(IntPtr hwnd) {
         if(hwnd==IntPtr.Zero)throw new Exception("global enumeration forbidden");
         return new[] {(IntPtr)1001,(IntPtr)1002,(IntPtr)1003,(IntPtr)1004};
@@ -336,7 +341,7 @@ def native_thread_shim(tmp_path_factory):
     (14, 'fresh_importer_binding_not_proved'), (15, 'target_window_enumeration_failed'),
     (16, 'target_window_enumeration_failed'), (17, 'target_window_identity_changed'),
     (18, 'target_window_enumeration_exception'), (19, 'unexpected_target_window'),
-    (20, 'target_window_enumeration_timeout'), (21, 'target_window_enumeration_failed'),
+    (20, 'target_window_enumeration_timeout'), (21, 'target_window_pending'),
 ])
 def test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration(
         tmp_path, native_thread_shim, mode, reason):
@@ -355,6 +360,7 @@ def test_actual_discovery_and_native_confirmation_scope_complete_thread_enumerat
     script += "@{found=$found;result=$result;enumerations=[CostFlow.PublicRootConfirmation.MockUser32]::MockEnumCalls();visits=[CostFlow.PublicRootConfirmation.MockUser32]::MockVisits();clicks=[CostFlow.PublicRootConfirmation.MockUser32]::MockClickCalls();text_reads=[CostFlow.PublicRootObservation.Native]::Reads;unrelated_metadata_reads=[CostFlow.PublicRootObservation.Native]::UnrelatedReads;windows=@($found.Windows|ForEach-Object {$_.ToInt64()})}|ConvertTo-Json -Depth 5 -Compress"
     actual = run_pwsh(script, tmp_path)
     assert actual['unrelated_metadata_reads'] == 0
+    assert actual['found']['Pending'] is (mode == 21)
     if not reason:
         assert actual['found']['Complete'] and actual['found']['Scanned'] == 1
         assert actual['windows'] == [33 if mode == 2 else 120]
@@ -380,5 +386,76 @@ def test_observer_discovery_uses_same_target_thread_enumerator_before_any_dialog
     code = (ROOT / 'scripts/Observe-PublicRootDialog.ps1').read_text()
     assert 'Native]::Windows([IntPtr]::Zero)' not in code
     assert '$found=Get-PublicRootTargetWindows $control $sid $session' in code
-    assert code.index('if(-not $found.Complete)') < code.index('foreach($window in $targetWindows)')
+    assert code.index('if(-not $found.Complete -and -not $found.Pending)') < code.index('foreach($window in $targetWindows)')
     assert '$targetWindows=@($found.Windows)' in code
+
+
+@pytest.mark.parametrize('mode', [22, 21, 27, 26, 23, 15, 7, 3, 24, 25])
+def test_actual_observation_loop_waits_only_before_reservation_within_same_deadline(
+        tmp_path, native_thread_shim, mode):
+    metadata = tmp_path / 'metadata.cs'
+    metadata.write_text(THREAD_ENUM_METADATA)
+    control_path = tmp_path / 'control.json'
+    observer = ROOT / 'scripts/Observe-PublicRootDialog.ps1'
+    script = f"$ErrorActionPreference='Stop';Set-StrictMode -Version Latest;Add-Type -Path @('{metadata}','{NATIVE}');" + helpers()
+    script += observer_function('Get-PublicRootIdentity', 'Get-PublicRootDialogMatch',
+        'Get-PublicRootObservationScope', 'Read-PublicRootDialogControls',
+        'New-PublicRootDialogObservation', 'Merge-PublicRootObservation', 'Write-Observation')
+    script += f"[CostFlow.PublicRootConfirmation.MockUser32]::Load('{native_thread_shim}');[CostFlow.PublicRootConfirmation.MockUser32]::MockSetCase({mode});[CostFlow.PublicRootObservation.Native]::Mode={mode};[CostFlow.PublicRootObservation.Native]::Pid=$PID;"
+    script += f"$Directory='{tmp_path}';$raw=[IO.File]::ReadAllBytes('{ROOT / 'scripts/public/costflow_ca.cer'}');$publicIdentity=Get-PublicRootIdentity $raw;$p=[Diagnostics.Process]::GetCurrentProcess();$sid='S-1-5-21';$session=$p.SessionId;"
+    stage = 'delete captured context begin' if mode == 27 else 'add exact public root begin'
+    script += f"$testControl=@{{importer_pid=$PID;native_thread_id=456;importer_started_ticks=$p.StartTime.ToUniversalTime().Ticks;stage='{stage}';owned_cleanup=$true;reported_context=$null;stop=$false}};$controlPath='{control_path}';"
+    script += "$testControl|ConvertTo-Json -Compress|Set-Content -LiteralPath $controlPath;$state=@{latest=$null;candidates=@();images=@();confirmations=@();consent_sent=$false;confirmation_blocked=$false;completed=$false;cleanup_qualified=$false;empty_observation_proves_no_dialog=$false};"
+    # Run the production while/deadline/catch/finally AST. Only elapsed time and
+    # sleep are simulated; enumeration, observation, reservation and consent are
+    # the actual helpers. This avoids adding timing/test switches to production.
+    script += "$clock=[pscustomobject]@{Elapsed=[pscustomobject]@{TotalSeconds=0}};$seen=@{};$sample=0;$confirmationLedger=@{};$sleeps=0;$loopHistory=@();"
+    script += "function Save-PublicDialogImage {return @{captured=$false;reason='offline_no_png'}};"
+    script += f"$case={mode};function Start-Sleep([int]$Milliseconds){{if($Milliseconds -ne 1000){{throw 'UNCHANGED_POLL_REQUIRED'}};$script:sleeps++;$e=$state.latest.target_enumeration;$script:loopHistory+=,@{{stage=$state.latest.stage;enumeration=$e;text_reads=[CostFlow.PublicRootObservation.Native]::Reads;clicks=[CostFlow.PublicRootConfirmation.MockUser32]::MockClickCalls();confirmations=$state.confirmations.Count}};$clock.Elapsed.TotalSeconds+=50;"
+    script += "if($case -eq 22 -and [CostFlow.PublicRootConfirmation.MockUser32]::MockClickCalls() -gt 0){$testControl.stop=$true};"
+    script += "if($case -eq 27){if($script:sleeps -eq 2){$testControl.stage='delete captured context returned'};if($script:sleeps -eq 3){$testControl.stop=$true}};"
+    script += "if($case -eq 26){if($script:sleeps -eq 2){$testControl.stage='add exact public root returned'};if($script:sleeps -eq 3){$testControl.stop=$true}};"
+    script += "$testControl|ConvertTo-Json -Compress|Set-Content -LiteralPath $controlPath};"
+    script += f"$a=[Management.Automation.Language.Parser]::ParseFile('{observer}',[ref]$null,[ref]$null);$outer=@($a.EndBlock.Statements|Where-Object {{$_ -is [Management.Automation.Language.TryStatementAst]}})[0];$loop=@($outer.Body.Statements|Where-Object {{$_ -is [Management.Automation.Language.WhileStatementAst]}})[0];$deadline=$outer.Body.Statements[-1];"
+    script += "$entry='try{'+$loop.Extent.Text+[Environment]::NewLine+$deadline.Extent.Text+'}catch'+$outer.CatchClauses[0].Body.Extent.Text+'finally'+$outer.Finally.Extent.Text;. ([scriptblock]::Create($entry));"
+    script += "@{state=$state;ledger=$confirmationLedger;history=$loopHistory;elapsed=$clock.Elapsed.TotalSeconds;enumerations=[CostFlow.PublicRootConfirmation.MockUser32]::MockEnumCalls();clicks=[CostFlow.PublicRootConfirmation.MockUser32]::MockClickCalls();text_reads=[CostFlow.PublicRootObservation.Native]::Reads;unrelated_reads=[CostFlow.PublicRootObservation.Native]::UnrelatedReads;persisted=(Get-Content -Raw (Join-Path $Directory 'observation.json')|ConvertFrom-Json)}|ConvertTo-Json -Depth 12 -Compress"
+    actual = run_pwsh(script, tmp_path)
+    assert actual['unrelated_reads'] == 0
+    assert actual['persisted']['cleanup_qualified'] is False
+    assert actual['persisted']['empty_observation_proves_no_dialog'] is False
+    history, state = actual['history'], actual['state']
+    if mode in (22, 26, 27):
+        assert state['completed'] and 'observer_failed' not in state
+        assert actual['elapsed'] < 220
+        if mode == 22:
+            assert all(row['enumeration']['pending'] and not row['enumeration']['complete']
+                       and row['text_reads'] == row['clicks'] == 0 for row in history[:2])
+            assert history[2]['enumeration']['complete'] and actual['enumerations'] == 5
+        elif mode == 26:
+            assert history[0]['enumeration']['complete'] and history[0]['clicks'] == 1
+            assert history[1]['enumeration']['pending'] and not history[1]['enumeration']['complete']
+            assert history[1]['text_reads'] == history[0]['text_reads']
+            assert history[2]['stage'] == 'add exact public root returned' and actual['enumerations'] == 4
+        else:
+            assert all(row['enumeration']['pending'] and row['text_reads'] == 0 for row in history[:2])
+            assert history[2]['stage'] == 'delete captured context returned'
+            assert actual['enumerations'] == 2 and actual['clicks'] == actual['text_reads'] == 0
+        assert actual['clicks'] == (0 if mode == 27 else 1)
+        assert len(state['confirmations']) == (0 if mode == 27 else 1)
+    else:
+        assert state['observer_failed'] and not state['completed']
+        if mode == 21:
+            assert state['observation_deadline_reached'] and actual['elapsed'] >= 220
+            assert len(history) == actual['enumerations'] == 5
+            assert all(row['enumeration']['pending'] and not row['enumeration']['complete'] for row in history)
+        elif mode in (24, 25):
+            assert actual['enumerations'] == (2 if mode == 24 else 3)
+            assert actual['ledger'] == {'add': True} and len(state['confirmations']) == 1
+            assert state['confirmations'][0]['attempt_reserved']
+            assert not state['confirmations'][0]['message_attempted']
+            assert state['confirmation_blocked'] and not history
+        else:
+            assert 'target_enumeration_failure' in state
+        assert actual['clicks'] == 0
+        if mode not in (24, 25):
+            assert actual['text_reads'] == 0 and actual['ledger'] == {}

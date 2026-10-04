@@ -24,7 +24,7 @@ public static class Consent {
         public uint Pid,Tid; public bool Visible; public string Class;
     }
     public sealed class WindowSet {
-        public bool Complete; public int Error,Scanned; public string Reason;
+        public bool Complete,Pending; public int Error,Scanned; public string Reason;
         public IntPtr[] Windows=new IntPtr[0];
     }
     // The production callback path is shared by discovery and both consent
@@ -76,6 +76,12 @@ public static class Consent {
             });
             found.Error=error;
             if(!BoundImporter(process,pid,tid,sid,session,started)) return failed;
+            // EnumThreadWindows also returns false when no windows exist.
+            // Only a zero-callback, zero-error result may wait for the dialog;
+            // it is never complete, never consent authority, never absence proof.
+            if(found.Reason=="target_window_enumeration_failed" && found.Scanned==0 && error==0) {
+                found.Pending=true;found.Reason="target_window_pending";
+            }
             return found;
         }} catch {return failed;}
     }

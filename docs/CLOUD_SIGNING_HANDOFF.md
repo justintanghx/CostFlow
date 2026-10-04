@@ -52,12 +52,20 @@ every callback still verifies importer PID/TID. Unrelated desktop windows cannot
 truncate the target search. The complete target enumeration must contain exactly
 one visible #32770 dialog with the selected HWND. A second candidate, unknown
 visible target window, PID/TID or live-process drift, 200 ms deadline, callback
-exception or native false return rejects consent. Microsoft documents that a
-false return can also mean no thread windows; this ambiguous result stops
-without input and cannot prove historical dialog absence.
+exception or native false return rejects consent. In discovery only, a false
+return with zero callbacks, zero native error and valid live importer binding
+is pending: the observer records it, reads no text, reserves no operation and
+rereads control state on its next existing poll. It uses the same 220-second
+observer clock and existing 60-second supervisor stage deadline. This covers
+dialog creation after stage-begin, removal without a dialog, and a dialog
+disappearing after consent while the native control stage advances. Any observed
+error, callback/identity drift or ambiguity still stops. Initial/final consent
+checks require complete unique enumeration; pending after reservation refuses
+without retry. Microsoft documents that a false return can mean no thread
+windows, so pending cannot prove historical dialog absence.
 [EnumThreadWindows contract](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumthreadwindows)
-is the primary API reference. Empty successful observations also cannot prove
-that no dialog existed earlier.
+is the primary API reference. Reaching the observer deadline without a completed
+control protocol records observer failure; it never supplies cleanup proof.
 
 The parent has accepted that a single targeted Yes for this same public-CA
 operation fits the user's existing disposable-runner CurrentUser approval.
