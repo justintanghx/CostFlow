@@ -1,0 +1,275 @@
+{
+  "schema": "costflow.public_root_native_outcome.v6-r2",
+  "run": {
+    "id": 37165794918,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37165794918",
+    "attempt": 1,
+    "event": "push",
+    "head_branch": "cloud/signing-root-rehearsal-activation-v6",
+    "head_sha": "afece30d6eab3c4153e1f40300ebc6b3cfaffac7",
+    "actor": "justintanghx",
+    "triggering_actor": "justintanghx",
+    "status": "completed",
+    "conclusion": "failure",
+    "created_at": "2026-10-04T00:43:01Z",
+    "updated_at": "2026-10-04T00:43:42Z",
+    "jobs": 1,
+    "job_id": 111328292434,
+    "runner_labels": [
+      "windows-2025"
+    ]
+  },
+  "implementation": {
+    "commit": "18bab4779660cbaf111620960ad99cd7bdc33a13",
+    "tree": "de8e3169c5649c48a00aecbf114baaae62836189"
+  },
+  "activation": {
+    "commit": "afece30d6eab3c4153e1f40300ebc6b3cfaffac7",
+    "tree": "ddefe80744b9f433cb3fccd7ae5b27856bbd1aaa"
+  },
+  "proposal_sha256": "11455efe18c87835374235253122b601c74a2f7588e8b157f74dab4a2ccb2516",
+  "enabled_approval_sha256": "967562234ebb95bc1dec9268240e6d52fa1597b3167629b7109a1c3b3be07e2a",
+  "allocation_sha256": "410e8d0a33d286e5f5e26e731ed1f29ff630f46c585182be2096739fe19eaa29",
+  "workflow_sha256": "1a2bb16ac56e3197baebaa0fd322c2a84cbbf9526071f374142b572787a53cf7",
+  "resource_scope": {
+    "max_jobs": 1,
+    "max_attempts": 1,
+    "job_minutes": 10,
+    "artifact_bytes_cap": 131072,
+    "artifact_retention_days": 1,
+    "max_incremental_usd": 0,
+    "parent_zero_budget_stop_usage_guard_accepted": true,
+    "full_run_elapsed_seconds": 41.0,
+    "conservative_weighted_minutes_estimate": 2,
+    "parent_known_remaining_before_estimate": 1483.7,
+    "known_scope_remaining_after_estimate": 1481.7,
+    "estimates_are_billing_readback": false,
+    "other_repository_or_unobserved_account_usage_excluded": true
+  },
+  "artifact": {
+    "id": 11288653980,
+    "name": "costflow-public-root-result",
+    "bytes": 44173,
+    "sha256": "32b278924188aa965ff594a3367612ef60721eac61c2b6a9cc6ccca0b5331a9f",
+    "created_at": "2026-10-04T00:43:37Z",
+    "expires_at": "2026-10-05T00:43:36Z",
+    "readback": {
+      "outer": {
+        "bytes": 44173,
+        "sha256": "32b278924188aa965ff594a3367612ef60721eac61c2b6a9cc6ccca0b5331a9f"
+      },
+      "inner": {
+        "bytes": 44035,
+        "sha256": "99d058f1530da33943a83c02b51d2c42535fc6df538633576f012318d51f97c0"
+      },
+      "members": [
+        {
+          "name": "costflow-root-rehearsal.json",
+          "bytes": 620,
+          "sha256": "1f851801e870f0b789c837e250a7db6c3b4a93c0bf9dd2a79850e96b19258ee8"
+        },
+        {
+          "name": "dialog-add.png",
+          "bytes": 18249,
+          "sha256": "398daf76041bf379ea203cfb0fb9b087ddc44ffcc7ca3952eb36cf0a20ffa663"
+        },
+        {
+          "name": "dialog-delete.png",
+          "bytes": 13577,
+          "sha256": "d0bcca6a01a5eea0d4311616453ac4595488cb7b7fc4afa5e2ec023ede9ec121"
+        },
+        {
+          "name": "observation.json",
+          "bytes": 10351,
+          "sha256": "6e01228ac0b146e793077fefce3ef20a665f1f8e16a9fed034129cf77185a213"
+        },
+        {
+          "name": "supervisor.json",
+          "bytes": 656,
+          "sha256": "9cd314ce9cf4b5bdfe5d406926e620ef70aa8939320439662a53f8b07c080c19"
+        }
+      ],
+      "all_outer_inner_crc_and_hashes_reopened": true
+    }
+  },
+  "stage_lines": [
+    "2026-10-04T00:43:30.3657380Z Public root observed stage: preflight begin",
+    "2026-10-04T00:43:33.0983261Z Public root observed stage: preflight complete",
+    "2026-10-04T00:43:33.1032468Z Public root observed stage: compile adapter begin",
+    "2026-10-04T00:43:33.1276020Z Public root observed stage: compile adapter complete",
+    "2026-10-04T00:43:33.1300195Z Public root observed stage: open CurrentUser Root begin",
+    "2026-10-04T00:43:33.1307471Z Public root observed stage: open CurrentUser Root complete",
+    "2026-10-04T00:43:33.1308561Z Public root observed stage: snapshot begin",
+    "2026-10-04T00:43:33.1308917Z Public root observed stage: snapshot complete",
+    "2026-10-04T00:43:33.1309370Z Public root observed stage: add exact public root begin",
+    "2026-10-04T00:43:34.4463273Z Public root observed stage: add exact public root returned",
+    "2026-10-04T00:43:34.5101621Z Public root observed stage: snapshot begin",
+    "2026-10-04T00:43:34.5688872Z Public root observed stage: snapshot complete",
+    "2026-10-04T00:43:34.5746694Z Public root observed stage: delete captured context begin",
+    "2026-10-04T00:43:35.5425674Z Public root rehearsal failed; native cleanup remains unqualified",
+    "2026-10-04T00:43:36.8832182Z SHA256 digest of uploaded artifact zip is 32b278924188aa965ff594a3367612ef60721eac61c2b6a9cc6ccca0b5331a9f"
+  ],
+  "public_identity": {
+    "sha256": "5D4E6BA6D3BB0AC2A39E270874F3EA6A9AFA3239C05CB9D706583B0CBD44E5A9",
+    "common_name": "CostFlow Internal CA",
+    "subject": "CN=CostFlow Internal CA, O=CostFlow, C=CN",
+    "issuer": "CN=CostFlow Internal CA, O=CostFlow, C=CN",
+    "sha1": "87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4"
+  },
+  "native_add": {
+    "targeted_message_completed": true,
+    "attempt_reserved": true,
+    "message_attempted": true,
+    "native_message_error": 0,
+    "native_message_reason": "targeted_message_completed",
+    "all_18_fresh_decision_predicates_passed": true,
+    "bound_window": {
+      "tid": 7432,
+      "pid": 4824,
+      "class": "#32770",
+      "hwnd": 196780
+    },
+    "importer_started_ticks": 639266714099746077,
+    "native_add_returned_stage_observed": true,
+    "new_exact_owned_context_proof_positive": true,
+    "add_succeeded_and_error_zero_proof": "Inferred from the bound importer typed owned marker, accepted by the supervisor and required by the fresh delete decision. The pinned importer emits owned=true only for Created, non-Preexisting, MutationKnown, AddSucceeded=true, AddError=0; owner Acquire has already verified captured context DER.",
+    "positive_marker_code_source": {
+      "path": "scripts/Invoke-CostFlowCurrentUserRoot.ps1",
+      "commit": "18bab4779660cbaf111620960ad99cd7bdc33a13",
+      "guard_lines": [
+        145,
+        146
+      ]
+    },
+    "final_receipt_positive": false
+  },
+  "native_owned_delete": {
+    "stage_begin_observed": true,
+    "owned_context_marker_positive": true,
+    "bound_window": {
+      "tid": 7432,
+      "pid": 4824,
+      "class": "#32770",
+      "hwnd": 262316
+    },
+    "safe_public_text_and_png_reopened": true,
+    "displayed_exact_ca": true,
+    "displayed_sha1_matches": true,
+    "actual_question": "Do you want to DELETE the following certificate from the Root Store?",
+    "expected_question_in_source": "Do you want to delete this certificate?",
+    "fresh_decision_predicates": {
+      "safe_controls": true,
+      "user": true,
+      "fresh_scope": true,
+      "process_start": true,
+      "desktop": true,
+      "operation": true,
+      "public_der": true,
+      "live_importer": true,
+      "current_stage": true,
+      "owned_delete": true,
+      "pid": true,
+      "unique_yes_no": true,
+      "displayed_sha1": true,
+      "session": true,
+      "tid": true,
+      "strict_control_classes": true,
+      "exact_ca": true,
+      "exact_operation_question": false
+    },
+    "decision_allowed": false,
+    "only_failed_predicate": "exact_operation_question_not_proved",
+    "attempt_reserved": false,
+    "message_attempted": false,
+    "message_completed": false,
+    "native_reason": "not_sent",
+    "native_delete_return_observed": false,
+    "native_delete_result_known": false
+  },
+  "terminal_readback": {
+    "supervisor_stopped_owned_importer": true,
+    "supervisor_stopped_observer": true,
+    "observer_exit_code": 2,
+    "actual_importer_exit_code": -1,
+    "wrapper_exit_code": 2,
+    "workflow_reported_exit_code": 1,
+    "native_receipt_before_override": {
+      "passed": false,
+      "core_exit_code": -1,
+      "store_closed": false,
+      "baseline_preserved": false,
+      "introduced_absent": false,
+      "mutation_known": false,
+      "preexisting": false,
+      "cleanup_confirmed": false,
+      "created": false,
+      "native_codes": {
+        "add": null,
+        "delete": false,
+        "delete_error": null,
+        "add_error": null
+      }
+    },
+    "negative_receipt": {
+      "baseline_preserved": false,
+      "promotion_allowed": false,
+      "abrupt_termination_proved": false,
+      "passed": false,
+      "approval_sha256": "967562234ebb95bc1dec9268240e6d52fa1597b3167629b7109a1c3b3be07e2a",
+      "preexisting": false,
+      "schema": "costflow.current_user_root_result.v1",
+      "mutation_known": false,
+      "scope": "CurrentUser/Root",
+      "store_closed": false,
+      "created": false,
+      "introduced_absent": false,
+      "mode": "Rehearse",
+      "cleanup_confirmed": false,
+      "release_qualified": false,
+      "core_exit_code": -1,
+      "native_codes": {
+        "add": null,
+        "delete": false,
+        "delete_error": null,
+        "add_error": null
+      },
+      "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+    },
+    "negative_receipt_rejected_by_existing_validator": true,
+    "negative_receipt_is_placeholder_not_absence_proof": true,
+    "mutation_was_positively_owned_before_cleanup": true,
+    "final_store_state_known": false,
+    "delete_completed_known": false,
+    "introduced_absence_proved": false,
+    "baseline_preservation_proved": false,
+    "store_close_proved": false,
+    "cleanup_qualified": false
+  },
+  "limits_of_evidence": [
+    "The exact public CA Add and new context ownership are positively shown; receipt native_codes are a negative placeholder after owned child termination, not a complete final native result",
+    "A real same-CA/SHA1 Root Store deletion warning was safely read but rejected before reservation/input because the exact question differs",
+    "Native deletion completion, Root baseline and exact cleanup remain unknown; runner disposal cannot substitute for their readback",
+    "No real key, PFX, secret, signing, public trust reputation, release or production operation was performed"
+  ],
+  "qualification": {
+    "bound_thread_enumeration_and_add_targeted_confirmation": true,
+    "new_exact_public_root_introduction": true,
+    "owned_root_delete": false,
+    "temporary_root_cleanup": false,
+    "root_baseline_preserved": false,
+    "full_root_rehearsal": false,
+    "real_signing": false,
+    "public_smartscreen_reputation": false,
+    "release": false,
+    "production_changed": false
+  },
+  "next_narrow_fix_for_review": "Accept only the exact observed same-CA owned Root Store delete question, retaining every existing identity, DER/SHA1, unique-target, control, ownership and one-attempt guard. This outcome does not authorize another run.",
+  "consumed": {
+    "v6_activation_ref_consumed": true,
+    "v6_run_consumed": true,
+    "v6_retry_allowed": false,
+    "v5_rerun_allowed": false,
+    "new_ci_approved": false
+  },
+  "source_files_changed_by_outcome": false
+}
