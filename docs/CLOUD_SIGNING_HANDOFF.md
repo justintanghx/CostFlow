@@ -1,6 +1,73 @@
 # CostFlow cloud signing preparation — zero added spend
 
-## Current disabled v4 repair — exact SDK meaning and inspectable ZIP rejections
+## Current native v4 consumer — SDK passes, empty-resource contract differs
+
+Parent-approved [run 37174955746](https://github.com/justintanghx/CostFlow/actions/runs/37174955746),
+attempt 1, completed with failure. The one ordinary `windows-2025` job ran
+**93 seconds**, within the 10-minute/20-weighted-minute, 128-KiB/one-day, $0
+allocation. The independent pre-push check proved that activation
+`888879e6ad601cb4876522d4aee13cef4e3ef44c`, tree
+`a5bb3f61e582819e4ecf93a0b334b93a5ec47c55`, changed only workflow and approval
+from approved implementation `b9cab06babfe84045f62088e906396289e923e1b`, tree
+`c7677597922635d12f638745b5dbcd063ce566a2`, and proposal SHA
+`2aa9d27c9d940692df3ad7cbd96aa2b4b714ac03e6f537f30fc9fa1e71ffd103`.
+Fresh-ref absence and zero runs were checked immediately before the single push;
+the completed history contains exactly one run. The v1/v2/v3/v4 allocations are
+consumed and cannot be rerun. No new CI follows from this outcome.
+
+Source/approval/provenance and the official raw download passed. The original
+outer SHA `05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0`
+and extracted transport byte/hash gate passed before its header rejection.
+Input then rejected `archive / INSPECTION_ZIP_EMPTY_MEMBER`, exit 1. Its
+retained facts identify **transport / payload, index 987, size 0**, creator 0,
+`external_attr=0x81b60000`, mode `0x81b6`, type `0x8000` / ordinary file,
+DEFLATED compression 8, DOS attributes and flags `0x0000`. Its name SHA is
+`bb507fe2894ed7a8a91adb92060e4a5bb54a85c2db1d1ab747f2f9710b8760f3`;
+the bounded basename is null. The exact filename, original declared empty hash,
+full inventory and owned application PE have not been validated by this consumer.
+This outcome makes no corruption or qualifying-intake claim.
+
+The frozen [inventory comparison](signing-owner-approval/run-37174955746.inventory-contract.json)
+corrects the earlier nonempty-producer inference: actual producer `550d14fb…`
+uses shared-file SHA `10550f19d8024f5164f2dba7c4055f161b2cb8427cac6d38fac131e4de7ba2e7`.
+It allows nonnegative resource sizes, requires the exact empty SHA for a zero-byte
+resource, and refuses empty `.exe/.dll/.pyd/.sys`. Consumer `b9cab06…` instead
+uses older shared-file SHA `6330b3a3dc04251e6f8318d6761a2d1d45d73db0a69ee452a0d084e14981a777`,
+which requires every inventory file to be nonempty; its separate transport gate
+does too. Independent execution of both immutable helper ASTs confirmed this
+difference with 16 public-only cases. The prior review inspected the writer but
+missed its frozen shared dependency. The observed v4 predicate concerns size;
+it is not a demonstrated DOS/creator incompatibility. A later offline repair
+must reconcile both consumer gates with the existing producer contract while
+preserving empty-native rejection, empty SHA, source/paths/types/CRC/hash/PE
+checks. This does not establish that the particular rejected member meets that
+contract; its original inventory still needs inspection.
+
+SDK measurement passed **`SDK_ALL_CHECKS_PASSED`** independently. The real tool
+is 543,144 bytes, x64, Valid Authenticode, one actual DER Microsoft organization
+and the code-signing EKU. Before/after SHA remains
+`e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3`.
+The raw FileVersion `4.00 (WinBuild.160101.0800)` and ProductVersion
+`10.0.26100.8249` now pass their separate checks. Its public certificate identity
+matches v3; image is `win25-vs2026 / 20260925.250.1`, cleanup diagnostic null.
+No SDK was executed, and this observation qualifies no owner key or signature.
+
+The collector and upload passed. Artifact `11292389651` is **3,756 bytes**, SHA
+`bf7c6e631a0b62cef6af47e59fbfa7dec760ee7edb49406dc542ca7ec514e8da`,
+expiring `2026-10-05T03:46:34Z`; its sole public JSON is **3,588 bytes**, SHA
+`60ec6b609d3a54e17fc1022aa1de8bbe871c89b1c7befadee785455f1a6ec870`.
+Independent download/CRC/SHA, public API, remote activation bytes, native stdout,
+DER identity and ZIP-fact readbacks all agree. The [immutable outcome](signing-owner-approval/run-37174955746.json)
+and [original bundle](signing-owner-approval/run-37174955746.receipt.json) preserve
+both results and the lossless decoded log. Overall readiness and all
+signing/product/release qualifications remain false. Conservative project
+rounding is 4 weighted minutes; this is not a provider billing assertion.
+No large workspace download, application/private-key/Signing-repository/trust
+operation or retry occurred. Main, saved runtime, guards and old outcomes remain
+unchanged. Any changed source requires a new exact-source and remaining-budget
+approval before another native run; no new owner secret entry is needed here.
+
+## Prior disabled v4 repair — exact SDK meaning and inspectable ZIP rejections
 
 The [v4 frozen proposal](signing-owner-approval/v5-input-consumer-frozen-v4-20261004.json)
 contains an offline repair. Its workflow is literally disabled, approval is

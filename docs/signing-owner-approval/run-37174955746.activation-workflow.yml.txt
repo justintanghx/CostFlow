@@ -1,0 +1,371 @@
+name: Existing v5 signing input inspection (disabled)
+'on':
+  push:
+    branches: [cloud/signing-input-inspection-activation-v4]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: costflow-signing-input-inspection-once
+  cancel-in-progress: false
+jobs:
+  input_inspection:
+    if: >-
+      true && github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true && github.event.deleted == false &&
+      github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000' &&
+      github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/cloud/signing-input-inspection-activation-v4' &&
+      github.workflow_sha == github.sha && github.event.after == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: inspection-code
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      FROZEN_IMPLEMENTATION_SHA: 'b9cab06babfe84045f62088e906396289e923e1b'
+      FROZEN_IMPLEMENTATION_TREE: 'c7677597922635d12f638745b5dbcd063ce566a2'
+      FROZEN_APPROVAL_SHA256: '30d2551982948c9b5bffbad8162ff6481df649a6d4a8d9a83d3a85c193f8505d'
+    steps:
+      - name: Reject missing immutable pins before checkout or download
+        id: pins
+        working-directory: ${{ github.workspace }}
+        run: |
+          try {
+          if($env:FROZEN_IMPLEMENTATION_SHA -cnotmatch '^[0-9a-f]{40}$' -or
+              $env:FROZEN_IMPLEMENTATION_TREE -cnotmatch '^[0-9a-f]{40}$' -or
+              $env:FROZEN_APPROVAL_SHA256 -cnotmatch '^[0-9a-f]{64}$') {throw 'INSPECTION_IMMUTABLE_PINS_REQUIRED'}
+          } catch {
+            $failure=@{stage='pins';predicate='INSPECTION_IMMUTABLE_PINS_REQUIRED';exception_type=$_.Exception.GetType().FullName;hresult=[int]$_.Exception.HResult;exit_code=1}
+            $raw=$failure|ConvertTo-Json -Compress
+            Write-Output $raw
+            try {[IO.File]::WriteAllText((Join-Path $env:RUNNER_TEMP 'costflow-pin-failure.json'),$raw)} catch {Write-Output (@{stage='pins-diagnostic-write';predicate='PIN_DIAGNOSTIC_WRITE_FAILED';exception_type=$_.Exception.GetType().FullName;hresult=[int]$_.Exception.HResult;exit_code=1}|ConvertTo-Json -Compress)}
+            exit 1
+          }
+      - id: authorization
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: authorization
+          persist-credentials: false
+          sparse-checkout: |
+            .gitattributes
+            scripts/cloud_signing_input_inspection_approval.json
+          sparse-checkout-cone-mode: false
+      - id: implementation
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_IMPLEMENTATION_SHA }}
+          path: inspection-code
+          persist-credentials: false
+      - id: python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13.7'
+      - name: Read exact producer, source, artifact and one consumer run
+        id: api
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          try {
+            $stage='api-directory'
+            $api=Join-Path $env:RUNNER_TEMP 'costflow-input-api'
+            [void](New-Item -ItemType Directory -Path $api -ErrorAction Stop)
+            $headers=@{Authorization=('Bearer '+$env:GH_TOKEN);Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
+            $paths=@{run='actions/runs/37156911118';artifact='actions/artifacts/11285802911';
+              source='git/commits/550d14fbfb4d90867b66c639fff75237c456020d';
+              history='actions/runs?branch=cloud%2Fsigning-input-inspection-activation-v4&per_page=2'}
+            foreach($name in $paths.Keys) {
+              $stage='api-'+$name
+              $value=Invoke-RestMethod -Uri ('https://api.github.com/repos/justintanghx/CostFlow/'+$paths[$name]) -Headers $headers -TimeoutSec 30 -MaximumRedirection 0
+              [IO.File]::WriteAllText((Join-Path $api ($name+'.json')),($value|ConvertTo-Json -Depth 40),[Text.UTF8Encoding]::new($false))
+            }
+          } catch {
+            $failure=@{stage=$stage;predicate='INSPECTION_PROVENANCE_UNAVAILABLE';exception_type=$_.Exception.GetType().FullName;hresult=[int]$_.Exception.HResult;exit_code=1}
+            $raw=$failure|ConvertTo-Json -Compress
+            Write-Output $raw
+            try {[IO.File]::WriteAllText((Join-Path $env:RUNNER_TEMP 'costflow-api-failure.json'),$raw)} catch {Write-Output (@{stage='api-diagnostic-write';predicate='API_DIAGNOSTIC_WRITE_FAILED';exception_type=$_.Exception.GetType().FullName;hresult=[int]$_.Exception.HResult;exit_code=1}|ConvertTo-Json -Compress)}
+            exit 1
+          }
+      - name: Verify approved one-run allocation before downloading the original bytes
+        id: preflight
+        run: |
+          python scripts/cloud_signing_input_inspection.py preflight `
+            --approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_input_inspection_approval.json" `
+            --approval-sha256 $env:FROZEN_APPROVAL_SHA256 --api-root "$env:RUNNER_TEMP/costflow-input-api" `
+            --receipt "$env:RUNNER_TEMP/costflow-preflight-result.json"
+          exit $LASTEXITCODE
+      - id: download
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          repository: justintanghx/CostFlow
+          run-id: '37156911118'
+          artifact-ids: '11285802911'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/costflow-input-raw
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Read original manifest and PE independently of SDK
+        id: input
+        if: always() && steps.preflight.outcome == 'success' && steps.download.outcome == 'success'
+        run: |
+          $ErrorActionPreference='Stop'
+          try {
+          $files=@(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/costflow-input-raw" -File)
+          # Zero or multiple files are passed as a nonexistent fixed path and rejected by Python with a receipt.
+          $outer=Join-Path $env:RUNNER_TEMP 'costflow-one-raw-archive-required'
+          if($files.Count -eq 1 -and @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/costflow-input-raw").Count -eq 1) {$outer=$files[0].FullName}
+          python scripts/cloud_signing_input_inspection.py inspect `
+            --approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_input_inspection_approval.json" `
+            --approval-sha256 $env:FROZEN_APPROVAL_SHA256 --api-root "$env:RUNNER_TEMP/costflow-input-api" `
+            --outer $outer --scratch "$env:RUNNER_TEMP/costflow-input-inspected" `
+            --receipt "$env:RUNNER_TEMP/costflow-input-result.json"
+          exit $LASTEXITCODE
+          } catch {
+            $failure=@{schema='costflow.internal_test_input_inspection.v1';passed=$false;internal_input_inspection_ready=$false;failure_code='INSPECTION_ARCHIVE_ENUMERATION_FAILED';
+              diagnostic=@{stage='input-bootstrap';predicate='INSPECTION_ARCHIVE_ENUMERATION_FAILED';exception_type=$_.Exception.GetType().FullName;hresult=[int]$_.Exception.HResult;exit_code=1};
+              product_acceptance_qualified=$false;release_qualified=$false;signing_qualified=$false;timestamp_qualified=$false;
+              cleanup_qualified=$false;promotion_allowed=$false;key_operations_performed=$false;input_application_executed=$false;trust_store_changed=$false}
+            $raw=$failure|ConvertTo-Json -Depth 8 -Compress;Write-Output $raw
+            try {[IO.File]::WriteAllText((Join-Path $env:RUNNER_TEMP 'costflow-input-result.json.failure.json'),$raw)}
+            catch {Write-Output (@{stage='input-bootstrap-write';predicate='INSPECTION_BOOTSTRAP_RECEIPT_WRITE_FAILED';exception_type=$_.Exception.GetType().FullName;hresult=[int]$_.Exception.HResult;exit_code=1}|ConvertTo-Json -Compress)}
+            exit 1
+          }
+      - name: Independently observe fixed Microsoft SDK and retain rejection facts
+        id: sdk
+        if: always() && steps.preflight.outcome == 'success'
+        run: |
+          ./scripts/Measure-CostFlowSigningSdk.ps1 -Output "$env:RUNNER_TEMP/costflow-input-sdk.json"
+          exit $LASTEXITCODE
+      - name: Combine independent results without widening any input gate
+        id: combine
+        if: always() && steps.implementation.outcome == 'success' && steps.python.outcome == 'success'
+        env:
+          STEP_CONTEXT: ${{ toJSON(steps) }}
+        run: |
+          $ErrorActionPreference='Stop'
+          try {
+          $steps=$env:STEP_CONTEXT|ConvertFrom-Json -AsHashtable
+          $outcomes=@{}
+          foreach($name in @('pins','authorization','implementation','python','api','preflight','download','input','sdk')) {
+            $outcomes[$name]=$(if($steps.ContainsKey($name)){$steps[$name].outcome}else{'skipped'})
+          }
+          [IO.File]::WriteAllText((Join-Path $env:RUNNER_TEMP 'costflow-step-outcomes.json'),($outcomes|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
+          $output=@(python scripts/cloud_signing_input_inspection.py combine `
+            --approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_input_inspection_approval.json" `
+            --approval-sha256 $env:FROZEN_APPROVAL_SHA256 --api-root "$env:RUNNER_TEMP/costflow-input-api" `
+            --input-receipt "$env:RUNNER_TEMP/costflow-input-result.json" --sdk "$env:RUNNER_TEMP/costflow-input-sdk.json" `
+            --outcomes "$env:RUNNER_TEMP/costflow-step-outcomes.json" --receipt "$env:RUNNER_TEMP/costflow-input-receipt.json")
+          $code=$LASTEXITCODE;$seals=@()
+          foreach($line in $output) {
+            Write-Output $line
+            if($line -cmatch '^\{"combined_receipt_sha256":"([0-9a-f]{64})"\}$') {$seals+=$Matches[1]}
+          }
+          # Carry Python's original byte expectation; never seal arbitrary later file contents.
+          if($seals.Count -eq 1) {"receipt_sha256=$($seals[0])" >> $env:GITHUB_OUTPUT}
+          exit $code
+          } catch {
+            $failure=@{stage='combine-bootstrap';predicate='INSPECTION_COMBINE_BOOTSTRAP_FAILED';exception_type=$_.Exception.GetType().FullName;hresult=[int]$_.Exception.HResult;exit_code=1}
+            $raw=$failure|ConvertTo-Json -Compress;Write-Output $raw
+            try {[IO.File]::WriteAllText((Join-Path $env:RUNNER_TEMP 'costflow-combine-failure.json'),$raw)}
+            catch {Write-Output (@{stage='combine-bootstrap-write';predicate='INSPECTION_BOOTSTRAP_RECEIPT_WRITE_FAILED';exception_type=$_.Exception.GetType().FullName;hresult=[int]$_.Exception.HResult;exit_code=1}|ConvertTo-Json -Compress)}
+            exit 1
+          }
+      - name: Always retain a bounded public result, even before Python or checkout
+        if: always()
+        id: receipt
+        working-directory: ${{ github.workspace }}
+        env:
+          STEP_CONTEXT: ${{ toJSON(steps) }}
+        run: |
+          $ErrorActionPreference='Stop'
+          # A collector can run without checkout or Python. It exports only the bounded public schemas.
+          $allowed=@('schema','passed','internal_input_inspection_ready','implementation','approval_sha256','input','sdk','step_outcomes','diagnostics',
+            'product_acceptance_qualified','release_qualified','signing_qualified','timestamp_qualified','cleanup_qualified','promotion_allowed','key_operations_performed','input_application_executed','trust_store_changed',
+            'scope','consumer','producer','artifact','source','source_archive','internal_manifest_sha256','payload_inventory_sha256','payload_files','payload_bytes','sign_targets','original_evidence','api_record_sha256','diagnostic','failure_code','receipt_write_diagnostic',
+            'tool','cleanup_diagnostic','stage','predicate','exception_type','hresult','exit_code','os_error_code','subprocess_exit_code','commit','tree','run_id','workflow_sha','run_attempt','event','workflow_commit','workflow_path','branch','id','name','bytes','sha256','transport','members','release_version','path','pe','machine','optional_header','certificate_table_absent',
+            'sha256_before','sha256_after','status','signature_type','subject','issuer','thumbprint','certificate_sha256','code_signing_eku','file_version','product_version','image_os','image_version','subject_der_hex','organization','organization_count',
+            'run','history','pins','authorization','python','api','preflight','download','combine','lock_manifest_sha256',
+            'zip_rejection','archive_kind','member_category','safe_basename','member_name_sha256','member_index','create_system','external_attr_hex','mode_hex','type_hex','derived_type','dos_attributes_hex','file_size','compression_method','flag_bits_hex')
+          function Test-PublicTree($Value,[int]$Depth=0) {
+            if($Depth -gt 12) {return $false}
+            if($null -eq $Value -or $Value -is [bool] -or $Value -is [int] -or $Value -is [long]) {return $true}
+            if($Value -is [string]) {return $Value.Length -le 4096}
+            if($Value -is [System.Collections.IDictionary]) {
+              foreach($key in $Value.Keys) {if($key -notin $allowed -or -not (Test-PublicTree $Value[$key] ($Depth+1))) {return $false}}
+              return $true
+            }
+            if($Value -is [System.Collections.IList] -and $Value.Count -le 32) {
+              foreach($item in $Value) {if(-not (Test-PublicTree $item ($Depth+1))) {return $false}}
+              return $true
+            }
+            return $false
+          }
+          function Read-PublicStage([string]$Name,[string]$Schema,[string]$Outcome) {
+            try {
+              $path=Join-Path $env:RUNNER_TEMP $Name
+              if(Test-Path -LiteralPath ($path+'.failure.json')) {$path=$path+'.failure.json'}
+              $file=Get-Item -LiteralPath $path
+              if($file.PSIsContainer -or $file.Length -le 0 -or $file.Length -gt 32768 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {throw 'STAGE_RECEIPT_FILE_REJECTED'}
+              $record=[IO.File]::ReadAllText($path)|ConvertFrom-Json -AsHashtable
+              if($record.schema -cne $Schema -or $record.passed -isnot [bool] -or -not (Test-PublicTree $record)) {throw 'STAGE_RECEIPT_SCHEMA_REJECTED'}
+              foreach($key in @('diagnostic','cleanup_diagnostic','receipt_write_diagnostic')) {
+                $diagnostic=$record[$key]
+                if($null -ne $diagnostic -and ($diagnostic -isnot [System.Collections.IDictionary] -or
+                   @($diagnostic.Keys|Where-Object {$_ -notin @('stage','predicate','exception_type','hresult','exit_code','os_error_code','subprocess_exit_code')}).Count -ne 0 -or
+                   $diagnostic.stage -cnotmatch '^[a-z0-9-]{1,64}$' -or $diagnostic.predicate -cnotmatch '^[A-Z0-9_]{1,80}$' -or
+                   ($null -ne $diagnostic.exception_type -and $diagnostic.exception_type -cnotmatch '^[A-Za-z0-9_.+]{1,256}$') -or
+                   @(@('hresult','exit_code','os_error_code','subprocess_exit_code')|Where-Object {$null -ne $diagnostic[$_] -and (($diagnostic[$_] -isnot [int] -and $diagnostic[$_] -isnot [long]) -or $diagnostic[$_] -lt -2147483648 -or $diagnostic[$_] -gt 2147483647)}).Count -ne 0)) {throw 'STAGE_DIAGNOSTIC_REJECTED'}
+              }
+              if($record.passed -and ($record.consumer.run_id -cne $env:GITHUB_RUN_ID -or $record.consumer.workflow_sha -cne $env:GITHUB_WORKFLOW_SHA -or
+                 $record.implementation.commit -cne $env:FROZEN_IMPLEMENTATION_SHA -or $record.implementation.tree -cne $env:FROZEN_IMPLEMENTATION_TREE)) {throw 'STAGE_RECEIPT_IDENTITY_REJECTED'}
+              if($Schema -ceq 'costflow.internal_test_input_inspection.v1' -and -not $record.passed -and
+                 ($record.failure_code -isnot [string] -or $record.failure_code -cnotmatch '^[A-Z0-9_]{1,80}$' -or
+                  $record.failure_code -cne $record.diagnostic.predicate)) {throw 'STAGE_FAILURE_CODE_REJECTED'}
+              if($record.ContainsKey('zip_rejection')) {
+                $facts=$record.zip_rejection
+                $fields=@('archive_kind','member_category','safe_basename','member_name_sha256','member_index','create_system','external_attr_hex','mode_hex','type_hex','derived_type','dos_attributes_hex','file_size','compression_method','flag_bits_hex','predicate')
+                if($Schema -cne 'costflow.internal_test_input_inspection.v1' -or $record.passed -or
+                   $facts -isnot [System.Collections.IDictionary] -or $facts.Count -ne $fields.Count -or
+                   @($facts.Keys|Where-Object {$_ -cnotin $fields}).Count -ne 0 -or
+                   $facts.archive_kind -cnotin @('outer','transport','source','unspecified') -or
+                   $facts.member_category -cnotin @('none','other','transport','source','payload','evidence','metadata') -or
+                   $facts.predicate -cne $record.failure_code -or
+                   ($null -ne $facts.safe_basename -and $facts.safe_basename -cnotin @('unsigned-product.zip','source.zip','CostFlow.exe','experiment.json','policy.json','identity.json','unsigned-build.json','self-test.txt','[Content_Types].xml','_baked_version.txt','cacert.pem')) -or
+                   ($null -ne $facts.member_name_sha256 -and $facts.member_name_sha256 -cnotmatch '\A[0-9a-f]{64}\z')) {throw 'STAGE_ZIP_DIAGNOSTIC_REJECTED'}
+                $caps=@{member_index=10000;create_system=255;file_size=[long]::MaxValue;compression_method=65535}
+                foreach($key in $caps.Keys) {
+                  $number=$facts[$key]
+                  if($null -ne $number -and (($number -isnot [int] -and $number -isnot [long]) -or $number -lt 0 -or $number -gt $caps[$key])) {throw 'STAGE_ZIP_DIAGNOSTIC_REJECTED'}
+                }
+                foreach($key in @('external_attr_hex','mode_hex','type_hex','dos_attributes_hex','flag_bits_hex')) {
+                  $width=$(if($key -ceq 'external_attr_hex'){8}else{4})
+                  if($null -ne $facts[$key] -and ($facts[$key] -isnot [string] -or $facts[$key] -cnotmatch ('\A0x[0-9a-f]{'+$width+'}\z'))) {throw 'STAGE_ZIP_DIAGNOSTIC_REJECTED'}
+                }
+                if($null -eq $facts.create_system) {
+                  if($facts.member_category -cne 'none' -or @($fields|Where-Object {$_ -cnotin @('archive_kind','member_category','predicate') -and $null -ne $facts[$_]}).Count -ne 0) {throw 'STAGE_ZIP_DIAGNOSTIC_REJECTED'}
+                } else {
+                  if($facts.member_category -ceq 'none' -or $null -eq $facts.member_name_sha256 -or
+                     @(@('external_attr_hex','mode_hex','type_hex','derived_type','dos_attributes_hex','compression_method','flag_bits_hex')|Where-Object {$null -eq $facts[$_]}).Count -ne 0) {throw 'STAGE_ZIP_DIAGNOSTIC_REJECTED'}
+                  $attr=[Convert]::ToUInt32($facts.external_attr_hex.Substring(2),16)
+                  $mode=$attr -shr 16;$type=$mode -band 0xf000
+                  $types=@{0='unspecified';32768='regular';16384='directory';40960='symlink';4096='fifo';8192='char_device';24576='block_device';49152='socket'}
+                  $derived=$(if($types.ContainsKey([int]$type)){$types[[int]$type]}else{'unknown'})
+                  if($facts.mode_hex -cne ('0x{0:x4}' -f $mode) -or $facts.type_hex -cne ('0x{0:x4}' -f $type) -or
+                     $facts.dos_attributes_hex -cne ('0x{0:x4}' -f ($attr -band 0xffff)) -or $facts.derived_type -cne $derived) {throw 'STAGE_ZIP_DIAGNOSTIC_REJECTED'}
+                }
+              }
+              if($Outcome -cne 'success') {$record.passed=$false}
+              if($record.ContainsKey('internal_input_inspection_ready')) {$record.internal_input_inspection_ready=$false}
+              $flags=@('key_operations_performed','input_application_executed','trust_store_changed')
+              if($Schema -ceq 'costflow.internal_test_input_inspection.v1') {$flags+=@('product_acceptance_qualified','release_qualified','signing_qualified','timestamp_qualified','cleanup_qualified','promotion_allowed')}
+              foreach($flag in $flags) {if($record[$flag] -isnot [bool] -or $record[$flag]) {throw 'STAGE_RECEIPT_SCOPE_REJECTED'}}
+              return $record
+            } catch {
+              return @{passed=$false;diagnostic=@{stage='stage-result-read';predicate='STAGE_RECEIPT_UNAVAILABLE_OR_REJECTED';exception_type=$_.Exception.GetType().FullName;hresult=[int]$_.Exception.HResult;exit_code=1}}
+            }
+          }
+          $result=$null;$collectorFailure=$null;$outcomes=@{}
+          try {
+            $steps=$env:STEP_CONTEXT|ConvertFrom-Json -AsHashtable
+            foreach($name in @('pins','authorization','implementation','python','api','preflight','download','input','sdk','combine')) {
+              $outcomes[$name]=$(if($steps.ContainsKey($name) -and $steps[$name].outcome -in @('success','failure','skipped','cancelled')){$steps[$name].outcome}else{'skipped'})
+            }
+            $path=Join-Path $env:RUNNER_TEMP 'costflow-input-receipt.json'
+            if(Test-Path -LiteralPath $path -PathType Leaf) {
+              $file=Get-Item -LiteralPath $path
+              if($file.Length -le 0 -or $file.Length -gt 65536 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {throw 'PUBLIC_RESULT_FILE_REJECTED'}
+              $raw=[IO.File]::ReadAllBytes($path)
+              $measured=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($raw)).ToLowerInvariant()
+              if($steps.combine.outputs.receipt_sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+                 $measured -cne $steps.combine.outputs.receipt_sha256) {throw 'PUBLIC_RESULT_TRUSTED_HASH_REQUIRED'}
+              $candidate=[Text.Encoding]::UTF8.GetString($raw)|ConvertFrom-Json -AsHashtable
+              if((Test-PublicTree $candidate) -and $candidate.schema -ceq 'costflow.input_consumer_result.v1' -and $candidate.passed -is [bool] -and
+                 $candidate.internal_input_inspection_ready -is [bool] -and $candidate.internal_input_inspection_ready -ceq $candidate.passed -and
+                 @(@('product_acceptance_qualified','release_qualified','signing_qualified','timestamp_qualified','cleanup_qualified','promotion_allowed','key_operations_performed','input_application_executed','trust_store_changed')|Where-Object {$candidate[$_] -isnot [bool] -or $candidate[$_]}).Count -eq 0 -and
+                 (-not $candidate.passed -or ($outcomes.combine -ceq 'success' -and
+                   @($outcomes.Values|Where-Object {$_ -cne 'success'}).Count -eq 0 -and
+                   $candidate.implementation.commit -ceq $env:FROZEN_IMPLEMENTATION_SHA -and $candidate.implementation.tree -ceq $env:FROZEN_IMPLEMENTATION_TREE -and
+                   $candidate.approval_sha256 -ceq $env:FROZEN_APPROVAL_SHA256 -and
+                   $candidate.input.passed -is [bool] -and $candidate.input.passed -and $candidate.sdk.passed -is [bool] -and $candidate.sdk.passed -and
+                   $candidate.input.consumer.run_id -ceq $env:GITHUB_RUN_ID -and $candidate.sdk.consumer.run_id -ceq $env:GITHUB_RUN_ID -and
+                   $candidate.input.consumer.workflow_sha -ceq $env:GITHUB_WORKFLOW_SHA -and $candidate.sdk.consumer.workflow_sha -ceq $env:GITHUB_WORKFLOW_SHA -and
+                   $candidate.input.implementation.commit -ceq $env:FROZEN_IMPLEMENTATION_SHA -and $candidate.sdk.implementation.commit -ceq $env:FROZEN_IMPLEMENTATION_SHA -and
+                   $candidate.input.implementation.tree -ceq $env:FROZEN_IMPLEMENTATION_TREE -and $candidate.sdk.implementation.tree -ceq $env:FROZEN_IMPLEMENTATION_TREE -and
+                   $candidate.input.approval_sha256 -ceq $env:FROZEN_APPROVAL_SHA256)) -and
+                 @($candidate.Keys|Where-Object {$_ -notin @('schema','passed','internal_input_inspection_ready','implementation','approval_sha256','input','sdk','step_outcomes','product_acceptance_qualified','release_qualified','signing_qualified','timestamp_qualified','cleanup_qualified','promotion_allowed','key_operations_performed','input_application_executed','trust_store_changed')}).Count -eq 0) {
+                $result=$candidate
+              }
+            }
+          } catch {
+            $collectorFailure=@{stage='always-collector';predicate='PUBLIC_RESULT_READ_REJECTED';exception_type=$_.Exception.GetType().FullName;hresult=[int]$_.Exception.HResult;exit_code=1}
+          }
+          if($null -eq $result) {
+            $diagnostics=@()
+            $diagnosticFiles=@('costflow-pin-failure.json','costflow-api-failure.json','costflow-preflight-result.json','costflow-preflight-result.json.failure.json','costflow-combine-failure.json','costflow-input-receipt.json','costflow-input-receipt.json.failure.json')
+            foreach($name in $diagnosticFiles) {
+              try {
+                $path=Join-Path $env:RUNNER_TEMP $name
+                if(Test-Path -LiteralPath $path -PathType Leaf) {
+                  $file=Get-Item -LiteralPath $path
+                  if($file.Length -le 8192 -and -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    $value=[IO.File]::ReadAllText($path)|ConvertFrom-Json -AsHashtable
+                    if($value.ContainsKey('diagnostic')) {$value=$value.diagnostic}
+                    if($value.stage -cmatch '^[a-z0-9-]{1,64}$' -and $value.predicate -cmatch '^[A-Z0-9_]{1,80}$' -and
+                       $value.exception_type -cmatch '^[A-Za-z0-9_.+]{1,256}$') {
+                      $diagnostics+=@{stage=$value.stage;predicate=$value.predicate;exception_type=$value.exception_type;
+                        hresult=$(if(($value.hresult -is [int] -or $value.hresult -is [long]) -and $value.hresult -ge -2147483648 -and $value.hresult -le 2147483647){$value.hresult}else{$null});exit_code=1}
+                    }
+                  }
+                }
+              } catch {$diagnostics+=@{stage='diagnostic-read';predicate='PUBLIC_DIAGNOSTIC_READ_FAILED';exception_type=$_.Exception.GetType().FullName;hresult=[int]$_.Exception.HResult;exit_code=1}}
+            }
+            if($null -ne $collectorFailure) {$diagnostics+=$collectorFailure}
+            $result=@{schema='costflow.input_consumer_result.v1';passed=$false;internal_input_inspection_ready=$false;
+              input=(Read-PublicStage 'costflow-input-result.json' 'costflow.internal_test_input_inspection.v1' $outcomes.input);
+              sdk=(Read-PublicStage 'costflow-input-sdk.json' 'costflow.signing_sdk_receipt.v1' $outcomes.sdk);step_outcomes=$outcomes;diagnostics=$diagnostics;
+              product_acceptance_qualified=$false;release_qualified=$false;signing_qualified=$false;timestamp_qualified=$false;
+              cleanup_qualified=$false;promotion_allowed=$false;key_operations_performed=$false;input_application_executed=$false;trust_store_changed=$false}
+          }
+          $raw=($result|ConvertTo-Json -Depth 30 -Compress)+[Environment]::NewLine
+          $bytes=[Text.UTF8Encoding]::new($false).GetBytes($raw)
+          $target=Join-Path $env:RUNNER_TEMP 'costflow-public-upload.json'
+          try {
+          if($bytes.Length -gt 65536) {throw 'PUBLIC_BUNDLE_CAP_REFUSED'}
+          $stream=[IO.File]::Open($target,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+          try {$stream.Write($bytes,0,$bytes.Length)} finally {$stream.Dispose()}
+          } catch {
+            $failure=@{schema='costflow.input_consumer_result.v1';passed=$false;internal_input_inspection_ready=$false;
+              diagnostic=@{stage='always-receipt-write';predicate='PUBLIC_UPLOAD_RECEIPT_WRITE_FAILED';exception_type=$_.Exception.GetType().FullName;hresult=[int]$_.Exception.HResult;exit_code=1};
+              product_acceptance_qualified=$false;release_qualified=$false;signing_qualified=$false;timestamp_qualified=$false;
+              cleanup_qualified=$false;promotion_allowed=$false;key_operations_performed=$false;input_application_executed=$false;trust_store_changed=$false}
+            $raw=$failure|ConvertTo-Json -Depth 8 -Compress
+            Write-Output $raw
+            $target=Join-Path $env:RUNNER_TEMP 'costflow-public-upload-failure.json'
+            try {
+              $stream=[IO.File]::Open($target,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+              try {$bytes=[Text.UTF8Encoding]::new($false).GetBytes($raw);$stream.Write($bytes,0,$bytes.Length)} finally {$stream.Dispose()}
+            } catch {
+              Write-Output (@{stage='always-receipt-fallback';predicate='PUBLIC_UPLOAD_FALLBACK_WRITE_FAILED';exception_type=$_.Exception.GetType().FullName;hresult=[int]$_.Exception.HResult;exit_code=1}|ConvertTo-Json -Compress)
+              exit 1
+            }
+          }
+          try {
+            "path=$target" >> $env:GITHUB_OUTPUT
+            'ready=true' >> $env:GITHUB_OUTPUT
+          } catch {
+            Write-Output (@{stage='always-step-output';predicate='PUBLIC_UPLOAD_PATH_OUTPUT_FAILED';exception_type=$_.Exception.GetType().FullName;hresult=[int]$_.Exception.HResult;exit_code=1}|ConvertTo-Json -Compress)
+            exit 1
+          }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always() && steps.receipt.outputs.ready == 'true'
+        with:
+          name: costflow-input-inspection-receipt
+          path: ${{ steps.receipt.outputs.path }}
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error

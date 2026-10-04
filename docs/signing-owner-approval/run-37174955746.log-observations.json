@@ -1,0 +1,70 @@
+{
+  "schema": "costflow.input_consumer_native_log_observations.v1",
+  "run_id": 37174955746,
+  "job_id": 111355552695,
+  "runner_image": {
+    "name": "windows-2025-vs2026",
+    "version": "20260925.250.1"
+  },
+  "original_outer_artifact_sha256": "05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0",
+  "original_transport_sha256": "e643ffd2e8b28aca4632747c220923f38075ba79d3da58495dad3eb15d47adf2",
+  "input_diagnostic": {
+    "exception_type": "scripts.release_signing_preflight.PreparationError",
+    "exit_code": 1,
+    "hresult": null,
+    "os_error_code": null,
+    "predicate": "INSPECTION_ZIP_EMPTY_MEMBER",
+    "stage": "archive",
+    "subprocess_exit_code": null
+  },
+  "zip_rejection": {
+    "archive_kind": "transport",
+    "compression_method": 8,
+    "create_system": 0,
+    "derived_type": "regular",
+    "dos_attributes_hex": "0x0000",
+    "external_attr_hex": "0x81b60000",
+    "file_size": 0,
+    "flag_bits_hex": "0x0000",
+    "member_category": "payload",
+    "member_index": 987,
+    "member_name_sha256": "bb507fe2894ed7a8a91adb92060e4a5bb54a85c2db1d1ab747f2f9710b8760f3",
+    "mode_hex": "0x81b6",
+    "predicate": "INSPECTION_ZIP_EMPTY_MEMBER",
+    "safe_basename": null,
+    "type_hex": "0x8000"
+  },
+  "sdk_diagnostic": {
+    "exception_type": null,
+    "exit_code": 0,
+    "hresult": null,
+    "predicate": "SDK_ALL_CHECKS_PASSED",
+    "stage": "complete"
+  },
+  "sdk_public_identity": {
+    "bytes": 543144,
+    "certificate_sha256": "d557f0a8b156bcfa8197ba58a72cce491cdb7584eeaaf7d513cdad2f337a6086",
+    "code_signing_eku": true,
+    "file_version": "4.00 (WinBuild.160101.0800)",
+    "image_os": "win25-vs2026",
+    "image_version": "20260925.250.1",
+    "issuer": "CN=Microsoft Windows Code Signing PCA 2024, O=Microsoft Corporation, C=US",
+    "machine": "x64",
+    "organization": "Microsoft Corporation",
+    "organization_count": 1,
+    "path": "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe",
+    "product_version": "10.0.26100.8249",
+    "schema": "costflow.signing_sdk_observation.v1",
+    "sha256_after": "e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3",
+    "sha256_before": "e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3",
+    "signature_type": "Authenticode",
+    "status": "Valid",
+    "subject": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "subject_der_hex": "3074310b3009060355040613025553311330110603550408130a57617368696e67746f6e3110300e060355040713075265646d6f6e64311e301c060355040a13154d6963726f736f667420436f72706f726174696f6e311e301c060355040313154d6963726f736f667420436f72706f726174696f6e",
+    "thumbprint": "6ACE61BAE3F09F4DD2697806D73E022CBFE70EB4"
+  },
+  "original_combined_receipt_expected_sha256": "9be54a04fce0ee1ae710de7ebd5945fd57f466b5e14b84df0cd12ada77c6cfe9",
+  "stage_objects_match_artifact_and_native_stdout": true,
+  "log_bytes": 99180,
+  "log_sha256": "3d7bfe6089a4963f49ecacc61c66774f640b359ba7deb0ba06714a94a62b8047"
+}
