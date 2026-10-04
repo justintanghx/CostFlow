@@ -1,0 +1,340 @@
+{
+  "schema": "costflow.signing_input_inspection_frozen_proposal.v1",
+  "status": "disabled-source-frozen-parent-source-and-cost-review-pending",
+  "execution_started": false,
+  "implementation": {
+    "commit": "d32fc2f3047186a798e19dd55917cd991d84b211",
+    "tree": "5fab76fd24a9e5c7946c7515a20f1f27735dfb8a"
+  },
+  "disabled_approval": {
+    "schema": "costflow.signing_input_inspection_approval.v1",
+    "enabled": false,
+    "repository": "justintanghx/CostFlow",
+    "owner": "justintanghx",
+    "implementation": {
+      "commit": "d32fc2f3047186a798e19dd55917cd991d84b211",
+      "tree": "5fab76fd24a9e5c7946c7515a20f1f27735dfb8a"
+    },
+    "files": {
+      ".github/workflows/cloud-signing-input-inspection.yml": "3c379a89acaec2a2e77d76e9e453de1906fcc7b56fef1bc5afe92b57de02ef88",
+      "costflow/__init__.py": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7",
+      "costflow/services/package_content.py": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a",
+      "scripts/Measure-CostFlowSigningSdk.ps1": "381efbe9512ddcb153fe67a7064eeff1a6ca886bfc6db2f9cf44fbd960147a6c",
+      "scripts/cloud_signing_input_inspection.py": "5b7e4ce002d54bdad4615476dfa62b39ce5fdeb99382b5211f90bdb08afd5547",
+      "scripts/cloud_signing_policy.json": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75",
+      "scripts/release_signing_preflight.py": "1af6559729d68eb2031891ab32085a9d3dde3bd3880a6883bed74188bac96304"
+    },
+    "activation": {
+      "ref": "refs/heads/cloud/signing-input-inspection-activation-v5",
+      "workflow_path": ".github/workflows/cloud-signing-input-inspection.yml"
+    },
+    "limits": {
+      "job_minutes": 10,
+      "max_weighted_minutes": 20,
+      "max_runs": 1,
+      "max_attempts": 1,
+      "payload_bytes": 1073741824,
+      "source_archive_bytes": 134217728,
+      "metadata_bytes": 1048576,
+      "experiment_bytes": 4194304,
+      "receipt_bytes": 65536,
+      "upload_bytes": 131072,
+      "retention_days": 1,
+      "max_incremental_usd": 0
+    },
+    "input": {
+      "source": {
+        "commit": "550d14fbfb4d90867b66c639fff75237c456020d",
+        "tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf"
+      },
+      "producer": {
+        "run_id": 37156911118,
+        "run_attempt": 1,
+        "event": "push",
+        "workflow_commit": "09d0102fc618858f22056721b1a2ae3ac2055b41",
+        "workflow_path": ".github/workflows/cloud-unsigned-product.yml",
+        "branch": "cloud/unsigned-product-activation-v5"
+      },
+      "artifact": {
+        "id": 11285802911,
+        "name": "costflow-unsigned-product",
+        "bytes": 196646150,
+        "sha256": "05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0"
+      },
+      "transport": {
+        "bytes": 196645996,
+        "sha256": "e643ffd2e8b28aca4632747c220923f38075ba79d3da58495dad3eb15d47adf2",
+        "members": 3113
+      },
+      "sign_targets": [
+        "CostFlow.exe"
+      ]
+    },
+    "zero_spend": {
+      "approved": false,
+      "evidence_sha256": ""
+    }
+  },
+  "disabled_approval_sha256": "86e552e6f6ae07a30df8adc37a75755a96b62a1bd441d1fce0ea9ddfe12d9486",
+  "activation_scope": {
+    "repository": "justintanghx/CostFlow",
+    "ref": "refs/heads/cloud/signing-input-inspection-activation-v5",
+    "workflow_path": ".github/workflows/cloud-signing-input-inspection.yml",
+    "only_activation_files": [
+      ".github/workflows/cloud-signing-input-inspection.yml",
+      "scripts/cloud_signing_input_inspection_approval.json"
+    ],
+    "new_ref_only": true,
+    "max_runs": 1,
+    "max_attempts": 1,
+    "rerun_allowed": false,
+    "workflow_literal_disabled": true,
+    "three_implementation_pins_blank": true,
+    "approval_disabled": true,
+    "new_ci_not_authorized_by_current_request": true
+  },
+  "budget": {
+    "requested_max_weighted_minutes": 20,
+    "max_standard_windows_job_minutes": 10,
+    "max_incremental_usd": 0,
+    "stop_usage_unchanged": true,
+    "parent_exact_source_and_remaining_budget_review_pending": true,
+    "prior_consumed_run_allocations_are_not_new_execution_authority": true
+  },
+  "artifact": {
+    "id": 11285802911,
+    "name": "costflow-unsigned-product",
+    "bytes": 196646150,
+    "sha256": "05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0",
+    "transport": {
+      "bytes": 196645996,
+      "sha256": "e643ffd2e8b28aca4632747c220923f38075ba79d3da58495dad3eb15d47adf2",
+      "members": 3113
+    },
+    "expires_at": "2026-10-04T22:06:48Z",
+    "large_workspace_download_performed_in_this_repair": false,
+    "current_availability_must_be_read_back_before_any_authorized_execution": true
+  },
+  "repair": {
+    "source_proven_inventory_helpers_exactly_ported": true,
+    "nonnegative_integer_bytes_required": true,
+    "empty_resources_require_empty_sha256": true,
+    "empty_native_suffixes_rejected": [
+      ".exe",
+      ".dll",
+      ".pyd",
+      ".sys"
+    ],
+    "positive_sign_target_bytes_required": true,
+    "original_resource_path_max_characters": 240,
+    "explicit_transport_prefix": "payload/",
+    "max_prefixed_resource_path_characters": 248,
+    "shared_layout_readback_uses_original_relative_rows": true,
+    "experiment_only_source_proven_max_bytes": 4194304,
+    "other_metadata_max_bytes": 1048576,
+    "actual_producer_empty_xml_rejected_upstream": true,
+    "zip_rejection_fields": [
+      "archive_kind",
+      "compression_method",
+      "create_system",
+      "derived_type",
+      "dos_attributes_hex",
+      "external_attr_hex",
+      "file_size",
+      "flag_bits_hex",
+      "member_category",
+      "member_index",
+      "member_name_sha256",
+      "member_relative_path",
+      "mode_hex",
+      "predicate",
+      "safe_basename",
+      "type_hex"
+    ],
+    "safe_public_member_relative_path_is_exported": true,
+    "path_hash_category_basename_agreement_and_unicode_scalar_length_required_by_both_readers": true,
+    "unsafe_normalized_private_unavailable_paths_are_null": true,
+    "hidden_dot_private_basenames_refused": true,
+    "packaged_member_length_hash_failure_uses_actual_readback_member": true,
+    "source_identity_recipe_hashes_crc_pe_path_type_attrs_coverage_and_caps_preserved": true,
+    "unrelated_current_trust_and_readback_extensions_preserved": true,
+    "sdk_observer_unchanged": true,
+    "input_and_sdk_results_independent": true,
+    "trusted_original_combiner_byte_seal_preserved": true,
+    "messages_stacks_credentials_or_environment_dumps_exported": false
+  },
+  "dependency_alignment": {
+    "audit_file": "v5-input-consumer-dependency-alignment-20261004.json",
+    "audit_sha256": "614b41f65538ab0eb9079da38e0a2a0eafb6593547d8fc719781e2eaf74128c8",
+    "shared_closure_definitions": 20,
+    "all_functions_ast_equal_except_explicit_transport_layout_mapping": true,
+    "all_shared_global_constants_equal": true,
+    "package_content_and_cloud_dev_full_bytes_equal": true,
+    "actual_frozen_producer_shared_namespace_used_in_writer_regressions": true,
+    "computed_frozen_producer_policy_equals_current_policy": true
+  },
+  "historical_sdk_success": {
+    "archive_file": "run-37174955746.sdk-observation.json",
+    "archive_sha256": "f31fad84e1bfb4b5e7a2127d0b13487dda17848721a6e3698d59b504635604f9",
+    "run_id": 37174955746,
+    "job_id": 111355552695,
+    "run_attempt": 1,
+    "sdk_passed": true,
+    "input_passed": false,
+    "observer_sha256": "381efbe9512ddcb153fe67a7064eeff1a6ca886bfc6db2f9cf44fbd960147a6c",
+    "tool_sha256": "e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3",
+    "file_version": "4.00 (WinBuild.160101.0800)",
+    "product_version": "10.0.26100.8249",
+    "signer_thumbprint": "6ACE61BAE3F09F4DD2697806D73E022CBFE70EB4",
+    "public_certificate_sha256": "d557f0a8b156bcfa8197ba58a72cce491cdb7584eeaaf7d513cdad2f337a6086",
+    "current_run_or_owner_key_qualification": false
+  },
+  "offline_validation": {
+    "tests": 439,
+    "consumer_tests": 307,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "intentional_duplicate_zip_warnings": 2,
+    "junit_sha256": "07af7478d40c6b93d7be0182051b3c629474dec9ccb42a4b638e6ad27327e99a",
+    "ruff": "passed",
+    "compile": "passed",
+    "powershell_sources_parsed": 8,
+    "core_sha256": {
+      ".github/workflows/cloud-signing-input-inspection.yml": "3c379a89acaec2a2e77d76e9e453de1906fcc7b56fef1bc5afe92b57de02ef88",
+      "scripts/cloud_signing_input_inspection.py": "5b7e4ce002d54bdad4615476dfa62b39ce5fdeb99382b5211f90bdb08afd5547",
+      "scripts/release_signing_preflight.py": "1af6559729d68eb2031891ab32085a9d3dde3bd3880a6883bed74188bac96304",
+      "scripts/Measure-CostFlowSigningSdk.ps1": "381efbe9512ddcb153fe67a7064eeff1a6ca886bfc6db2f9cf44fbd960147a6c"
+    },
+    "fault_matrix": [
+      "empty resources and exact empty SHA",
+      "empty native/negative/bool/float sizes",
+      "actual frozen shared gate plus writer creator0/3 with zero/Unicode/240 resources",
+      "relative path232/233/240 accepted241 rejected by header and full readback",
+      "double inventory experiment exceeds1MiB but fits4MiB",
+      "both Python/PowerShell safe path preservation and field/path/hash injection refusal",
+      "hidden private basename and normalized/unsafe path redaction",
+      "all retained original provenance/source/CRC/PE/types/caps/allocation/collector/seal gates"
+    ],
+    "independent_read_only_review": {
+      "blocking_findings_remaining": 0,
+      "focused_test_batches": [
+        81,
+        14
+      ],
+      "batches_may_overlap": true,
+      "additional_hidden_private_both_reader_probes": 3,
+      "additional_actual_unicode_hash_length_failure_location_probes": 2,
+      "current_core_hashes_and_two_new_evidence_origins_verified": true,
+      "final_retained_full_suite_run_by_implementation_owner": true
+    }
+  },
+  "checkout_verification": {
+    "audit_file": "v5-input-consumer-checkout-v5-20261004.json",
+    "audit_sha256": "9587d1afc651f30413fef798fb82cda7a8db016444859d842e4afd557947e18f",
+    "actual_git_checkout_count": 4,
+    "full_and_sparse_core_autocrlf_false_true": true,
+    "all_four_observed_approval_hashes_equal": true,
+    "full_checkout_seven_source_hashes_equal": true,
+    "native_windows_execution_performed": false
+  },
+  "execution_environment_health": {
+    "notice_time": "2026-10-04 03:42 UTC",
+    "post_notice_local_git_status_at": "2026-10-04 03:43 UTC",
+    "post_notice_local_git_status_exit_code": 0,
+    "local_status_head_tree_python_commands_at": "2026-10-04 03:54:23 UTC",
+    "local_status_head_tree_python_commands_exit_code": 0,
+    "workspace_clean_at_check": true,
+    "checked_head": "2d4fb0e181bd8ab12d9b206a2d17b911bd06611d",
+    "checked_tree": "7bd11606dd5b764ce12aface944dcf51556323d3",
+    "python": "3.13.7",
+    "method": "Successful local environment exec_command results; GitHub run monitoring is separate evidence.",
+    "environment_recreated": false
+  },
+  "native_qualification": {
+    "current_repaired_native_input_passed": false,
+    "original_v4_rejected_member_name_or_empty_sha_known": false,
+    "original_inner_v5_manifest_fully_inspected": false,
+    "v5_consumer_native_execution_performed": false,
+    "real_signing": false,
+    "product_acceptance": false,
+    "release": false
+  },
+  "output": {
+    "receipt_max_bytes": 65536,
+    "upload_reserved_bytes": 131072,
+    "retention_days": 1,
+    "large_payload_upload_allowed": false,
+    "full_manifest_uploaded": false,
+    "always_collector_requires_neither_checkout_nor_python": true,
+    "delivery_limitations": [
+      "pre-job failure",
+      "lost runner",
+      "hard timeout/cancellation",
+      "filesystem/output-channel unavailable",
+      "artifact service failure"
+    ]
+  },
+  "prior_consumed_runs": [
+    {
+      "run_id": 37170653250,
+      "run_attempt": 1,
+      "rerun_allowed": false,
+      "immutable_outcome_file": "run-37170653250.json",
+      "immutable_outcome_sha256": "cda80e8e1a23fe3dda3dd2ca0b34189e2c08b01932492d4d483fa1f8ea94ac5e"
+    },
+    {
+      "run_id": 37171335180,
+      "run_attempt": 1,
+      "rerun_allowed": false,
+      "immutable_outcome_file": "run-37171335180.json",
+      "immutable_outcome_sha256": "c3a428c969be1b2eb7ed98e3bdda844e09dfcf2da1ca56ea3b191ff7cf0f9d87"
+    },
+    {
+      "run_id": 37173361915,
+      "run_attempt": 1,
+      "rerun_allowed": false,
+      "immutable_outcome_file": "run-37173361915.json",
+      "immutable_outcome_sha256": "113b2b64927d6e80c6d4e57757e5fe1c60cbdbb4808d206e82ee1fa6c9816240"
+    },
+    {
+      "run_id": 37174955746,
+      "run_attempt": 1,
+      "rerun_allowed": false,
+      "immutable_outcome_file": "run-37174955746.json",
+      "immutable_outcome_sha256": "eea4c5e867185f94df1521a1db8bab09add8bb27eb53361771ecfce5f26f1e03"
+    }
+  ],
+  "preserved": {
+    "original_owner_evidence_and_old_outcomes_unchanged": true,
+    "original_key_signer_and_windows_guard_files_unchanged": true,
+    "main_commit": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+    "saved_runtime_commit": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+    "saved_runtime_tree": "936007bd3197e0a53a49f9a8c580b6f67262cc17",
+    "saved_runtime_clean": true,
+    "signing_repository_access": false,
+    "private_key_secret_values_accessed": false,
+    "repositories_permissions_security_or_trust_changed": false,
+    "new_credentials_created": false
+  },
+  "owner_decisions": {
+    "no_new_secret_entry_required_for_this_consumer": true,
+    "new_ci_requires_parent_exact_source_and_remaining_zero_spend_budget_approval": true,
+    "internal_ca_persistent_trust_requires_separately_approved_explicit_target": true,
+    "earlier_disposable_currentuser_root_experiment_does_not_authorize_owner_localmachine_or_trustedpublisher": true,
+    "public_smartscreen_reputation_promised": false
+  },
+  "fresh_ref_preflight": {
+    "checked_at": "2026-10-04 04:07:54 UTC",
+    "repository": "justintanghx/CostFlow",
+    "ref": "refs/heads/cloud/signing-input-inspection-activation-v5",
+    "git_ref_exists": false,
+    "git_ref_api_status": 404,
+    "workflow_run_total_count": 0,
+    "main_commit": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+    "operation": "read-only public GitHub API",
+    "activation_or_dispatch_performed": false,
+    "must_be_rechecked_immediately_before_any_future_approved_activation_push": true
+  },
+  "next_step": "Parent reviews this exact source/tree and proposal SHA with remaining $0 allocation. Current request authorizes no CI. Only a separately approved new ref may inspect the unchanged still-available original artifact; consumed v1-v4 runs cannot be rerun. Current native input/custody/signing remain unqualified."
+}
