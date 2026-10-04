@@ -1,6 +1,72 @@
 # CostFlow cloud signing preparation — zero added spend
 
-## Current no-key v2 inspection — source bytes pass, SDK observation fails
+## Current disabled v3 consumer repair — independent checks and public failure receipts
+
+The next [frozen proposal](signing-owner-approval/v5-input-consumer-frozen-v3-20261004.json)
+contains an offline repair only. The workflow stays literally disabled with empty
+implementation/approval pins. Its new ref is
+`refs/heads/cloud/signing-input-inspection-activation-v3`; v1 run `37170653250`
+and v2 run `37171335180` remain consumed and cannot be rerun. No v3 activation,
+SDK execution, application execution, key access, trust change or CI dispatch is
+authorized or performed by this repair.
+
+The original archive check now runs before and independently of SDK measurement.
+Each writes a bounded result: the input result retains the original manifest,
+payload inventory and unsigned x64 PE checks; the SDK result retains the observed
+fixed tool path, byte count, before/after hashes, signature status/type, public
+signer identity and available version/image facts, including partial facts when
+a later check rejects. A combined result can become internally ready only when
+both results pass, their current run/workflow/implementation identities match,
+and every required step succeeds. Python emits the SHA-256 of its exact verified
+combined bytes; the upload collector must match that original expectation and
+cannot create a new positive seal from a later file. The existing source, artifact, ZIP, manifest,
+PE, allocation, key-exclusion and qualification gates remain enforced. Every
+product/release/signing/timestamp/promotion qualification remains false.
+
+Every consumer catch emits a fixed public stage and predicate, exception type,
+and available HRESULT, OS error or process exit code. Exception messages, stacks,
+credentials and environment dumps are excluded. Receipt-write failures emit the
+primary cause before a secondary typed diagnostic, use a separate exclusive
+fallback file, and never overwrite a retained success or failure. The workflow
+collects one bounded public bundle in an `always()` step that can run without
+checkout or Python, and attempts its upload independently of previous step
+failures. It retains separate input/SDK objects inside that one bundle; SDK
+failure cannot erase a completed input inspection. Missing, malformed, oversized,
+linked or stale receipts and successful files from failed steps cannot produce
+ready status. Limits remain 64 KiB JSON, 128 KiB upload reservation, one-day
+retention, one standard Windows job of at most 10 minutes/20 weighted minutes,
+one new-ref attempt, and $0 additional spend. The parent must review this exact
+source and allocation before any execution.
+
+Static review found a real publisher-check weakness: matching the displayed
+subject string can mistake `O=Microsoft Corporation` inside a quoted common name
+for the organization. PowerShell and Python now read the actual bounded DER
+subject and require exactly one organization OID `2.5.4.10` equal to
+`Microsoft Corporation`. Public-only synthetic probes cover zero/one/two item and
+signature returns, normal and WinBuild-suffixed versions, path/cardinality,
+reparse/size/read-lock/hash/signature/vendor/EKU/PE/version failures, bootstrap
+failures, stale/damaged receipt readback, and single/double writer failure. Those
+probes exercise the production scripts and exact collector block, with explicit
+OS/Authenticode doubles; they do not qualify native Windows behavior. No array,
+path or version defect has been demonstrated as the cause of v2. Its actual SDK
+failure predicate and tool fingerprint are still unobserved.
+
+The upload guarantee is limited by GitHub infrastructure: a lost runner,
+pre-job failure, hard job timeout/cancellation, unusable filesystem/step-output
+channel, or artifact-service failure can prevent delivery. A surviving process
+still prints typed diagnostics for writer/output failures, and independent API/log
+readback remains necessary if no artifact arrives. No report can honestly promise
+an artifact after the runner or upload service becomes unavailable.
+
+The actual internal CA still needs an explicitly approved trust target before
+real signing/verification. Only the separately approved disposable test-runner
+CurrentUser Root experiment has native evidence; it does not authorize owner
+machine trust, LocalMachine trust or TrustedPublisher changes. This repair does
+not require another owner secret entry and cannot establish public SmartScreen
+reputation. Real key custody, real signing/timestamping, packaging and release
+remain separate unqualified steps.
+
+## Prior no-key v2 inspection — source bytes pass, SDK observation fails
 
 Parent-approved [v2 run 37171335180](https://github.com/justintanghx/CostFlow/actions/runs/37171335180)
 failed, attempt 1, at `Measure preinstalled Microsoft SDK without executing any

@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 from costflow.services.package_content import _safe_member  # noqa: E402
 from scripts import release_signing_preflight as gate  # noqa: E402
 
-REF = "refs/heads/cloud/signing-input-inspection-activation-v2"
+REF = "refs/heads/cloud/signing-input-inspection-activation-v3"
 WORKFLOW = ".github/workflows/cloud-signing-input-inspection.yml"
 SOURCE = {"commit": "550d14fbfb4d90867b66c639fff75237c456020d",
           "tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf"}
@@ -284,16 +284,60 @@ def inspect_archive(outer, scratch, policy):
     return manifest, {**main, "pe": pe}
 
 
+def sdk_organization(der_hex):
+    """Decode only the bounded public DN's organization RDN; display text is not identity."""
+    require(isinstance(der_hex, str) and 0 < len(der_hex) <= 4096
+            and len(der_hex) % 2 == 0 and re.fullmatch("[0-9a-f]+", der_hex), "SDK_SUBJECT_DER_REQUIRED")
+    raw = bytes.fromhex(der_hex)
+
+    def item(data, at):
+        require(at + 2 <= len(data), "SDK_SUBJECT_DER_TRUNCATED")
+        tag, length = data[at:at + 2]
+        start = at + 2
+        if length & 128:
+            count = length & 127
+            require(1 <= count <= 2 and start + count <= len(data)
+                    and data[start] != 0, "SDK_SUBJECT_DER_LENGTH")
+            length = int.from_bytes(data[start:start + count], "big")
+            require(length >= 128, "SDK_SUBJECT_DER_LENGTH")
+            start += count
+        require(start + length <= len(data), "SDK_SUBJECT_DER_TRUNCATED")
+        return tag, data[start:start + length], start + length
+
+    tag, name, end = item(raw, 0)
+    require(tag == 0x30 and end == len(raw), "SDK_SUBJECT_DER_NAME")
+    organizations = []
+    at = 0
+    while at < len(name):
+        tag, rdn, at = item(name, at)
+        require(tag == 0x31 and rdn, "SDK_SUBJECT_DER_RDN")
+        cursor = 0
+        while cursor < len(rdn):
+            tag, attribute, cursor = item(rdn, cursor)
+            require(tag == 0x30, "SDK_SUBJECT_DER_ATTRIBUTE")
+            tag, oid, offset = item(attribute, 0)
+            require(tag == 6, "SDK_SUBJECT_DER_OID")
+            tag, value, finish = item(attribute, offset)
+            require(finish == len(attribute), "SDK_SUBJECT_DER_ATTRIBUTE")
+            if oid == b"\x55\x04\x0a":
+                require(tag in {12, 19, 20, 30}, "SDK_SUBJECT_DER_STRING")
+                organizations.append(value.decode({12: "utf-8", 19: "ascii", 20: "latin1", 30: "utf-16-be"}[tag]))
+    require(organizations == ["Microsoft Corporation"], "SDK_MICROSOFT_ORGANIZATION_REQUIRED")
+    return organizations[0]
+
+
 def verify_sdk(value):
     fields = {"schema", "path", "bytes", "sha256_before", "sha256_after", "status", "signature_type",
               "subject", "issuer", "thumbprint", "certificate_sha256", "code_signing_eku",
-              "file_version", "product_version", "machine", "image_os", "image_version"}
+              "file_version", "product_version", "machine", "image_os", "image_version",
+              "subject_der_hex", "organization", "organization_count"}
     require(set(value) == fields and value["schema"] == "costflow.signing_sdk_observation.v1"
             and value["path"] == SDK_PATH and type(value["bytes"]) is int and 0 < value["bytes"] <= 16777216
             and gate._hex(value["sha256_before"]) and value["sha256_before"] == value["sha256_after"]
             and value["status"] == "Valid" and value["signature_type"] in {"Authenticode", "Catalog"}
             and isinstance(value["subject"], str)
-            and re.search(r"(?:^|, )O=Microsoft Corporation(?:,|$)", value["subject"]) is not None
+            and value["organization"] == sdk_organization(value["subject_der_hex"])
+            and type(value["organization_count"]) is int and value["organization_count"] == 1
             and value["code_signing_eku"] is True
             and gate._hex(value["certificate_sha256"]) and value["machine"] == "x64"
             and isinstance(value["thumbprint"], str) and re.fullmatch(r"[0-9A-F]{40}", value["thumbprint"])
@@ -313,57 +357,234 @@ def write_receipt(path, value):
     require(gate._sha256(path) == digest(raw), "INSPECTION_RECEIPT_CHANGED")
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["packet", "preflight", "inspect"])
-    parser.add_argument("--approval", type=Path)
-    parser.add_argument("--approval-sha256")
-    parser.add_argument("--api-root", type=Path)
-    parser.add_argument("--outer", type=Path)
-    parser.add_argument("--scratch", type=Path)
-    parser.add_argument("--sdk", type=Path)
-    parser.add_argument("--receipt", type=Path)
-    args = parser.parse_args(argv)
+def diagnostic(stage, error=None, predicate=None):
+    code = predicate or (gate._rejection_code(error) if error else "INSPECTION_STAGE_PASSED")
+    if not isinstance(code, str) or not re.fullmatch(r"[A-Z0-9_]{1,80}", code):
+        code = "INSPECTION_UNEXPECTED_EXCEPTION"
+    name = type(error).__module__ + "." + type(error).__qualname__ if error else None
+    if name and not re.fullmatch(r"[A-Za-z0-9_.]{1,256}", name):
+        name = "UnknownException"
+    def integer(value):
+        return value if type(value) is int and -(2 ** 31) <= value < 2 ** 31 else None
+    return {"stage": stage, "predicate": code, "exception_type": name,
+            "hresult": integer(getattr(error, "hresult", None)),
+            "os_error_code": integer(getattr(error, "winerror", getattr(error, "errno", None))),
+            "subprocess_exit_code": integer(getattr(error, "returncode", None)), "exit_code": 1 if error else 0}
+
+
+def failed_result(stage, error):
+    return {"schema": "costflow.internal_test_input_inspection.v1", "passed": False,
+            "internal_input_inspection_ready": False, "failure_code": diagnostic(stage, error)["predicate"],
+            "diagnostic": diagnostic(stage, error), **FALSE}
+
+
+def read_stage_receipt(path, kind, approval, context):
+    """Reject arbitrary fields and stale identities before anything reaches the small bundle."""
     try:
+        alternate = path.with_name(path.name + ".failure.json")
+        if alternate.exists():
+            path = alternate
+        gate._ordinary(path)
+        require(0 < path.stat().st_size <= 32768, "INSPECTION_STAGE_RECEIPT_CAP")
+        value = gate._json(path, gate._sha256(path))
+        if kind == "input":
+            allowed = {"schema", "passed", "internal_input_inspection_ready", "scope", "approval_sha256",
+                       "implementation", "consumer", "producer", "artifact", "source", "source_archive",
+                       "internal_manifest_sha256", "payload_inventory_sha256", "payload_files", "payload_bytes",
+                       "sign_targets", "original_evidence", "api_record_sha256", "diagnostic", "failure_code",
+                       "receipt_write_diagnostic", *FALSE}
+            require(set(value) <= allowed and value.get("schema") == "costflow.internal_test_input_inspection.v1"
+                    and type(value.get("passed")) is bool
+                    and value.get("internal_input_inspection_ready") is False
+                    and all(value.get(k) is False for k in FALSE), "INSPECTION_INPUT_RECEIPT_FIELDS")
+            if not value["passed"]:
+                require(set(value) <= {"schema", "passed", "internal_input_inspection_ready", "failure_code",
+                                      "diagnostic", "receipt_write_diagnostic", *FALSE},
+                        "INSPECTION_INPUT_FAILURE_FIELDS")
+        else:
+            require(set(value) <= {"schema", "passed", "tool", "diagnostic", "cleanup_diagnostic",
+                    "receipt_write_diagnostic", "consumer", "implementation", "key_operations_performed",
+                    "input_application_executed", "trust_store_changed"}
+                    and value.get("schema") == "costflow.signing_sdk_receipt.v1"
+                    and type(value.get("passed")) is bool
+                    and all(value.get(k) is False for k in
+                            ("key_operations_performed", "input_application_executed", "trust_store_changed")),
+                    "INSPECTION_SDK_RECEIPT_FIELDS")
+            tool = value.get("tool")
+            allowed_tool = {"schema", "path", "bytes", "sha256_before", "sha256_after", "status", "signature_type",
+                            "subject", "issuer", "thumbprint", "certificate_sha256", "code_signing_eku", "file_version",
+                            "product_version", "machine", "image_os", "image_version", "subject_der_hex",
+                            "organization", "organization_count"}
+            require(isinstance(tool, dict) and set(tool) <= allowed_tool and tool.get("path") == SDK_PATH,
+                    "INSPECTION_SDK_PUBLIC_FIELDS")
+            require(all(item is None or type(item) in {int, bool} or
+                        (isinstance(item, str) and len(item) <= (4096 if key == "subject_der_hex" else 512))
+                        for key, item in tool.items()), "INSPECTION_SDK_PUBLIC_FIELDS")
+        for key in ("diagnostic", "cleanup_diagnostic", "receipt_write_diagnostic"):
+            record = value.get(key)
+            if record is not None:
+                require(isinstance(record, dict) and set(record) <= {"stage", "predicate", "exception_type",
+                        "hresult", "exit_code", "os_error_code", "subprocess_exit_code"}
+                        and re.fullmatch(r"[a-z0-9-]{1,64}", record.get("stage", ""))
+                        and re.fullmatch(r"[A-Z0-9_]{1,80}", record.get("predicate", ""))
+                        and (record.get("exception_type") is None or
+                             re.fullmatch(r"[A-Za-z0-9_.+]{1,256}", record["exception_type"]))
+                        and all(record.get(k) is None or type(record[k]) is int for k in
+                                ("hresult", "exit_code", "os_error_code", "subprocess_exit_code")),
+                        "INSPECTION_DIAGNOSTIC_FIELDS")
+        if kind == "input" and not value["passed"]:
+            require(isinstance(value.get("failure_code"), str)
+                    and re.fullmatch(r"[A-Z0-9_]{1,80}", value["failure_code"])
+                    and value["failure_code"] == value.get("diagnostic", {}).get("predicate"),
+                    "INSPECTION_FAILURE_CODE_REJECTED")
+        if value["passed"]:
+            require(gate._same(value.get("implementation"), approval["implementation"]) and gate._same(value.get("consumer"), {
+                "run_id": context["GITHUB_RUN_ID"], "workflow_sha": context["GITHUB_WORKFLOW_SHA"]}),
+                "INSPECTION_STAGE_RECEIPT_IDENTITY")
+            if kind == "sdk":
+                verify_sdk(value["tool"])
+            else:
+                require(value.get("approval_sha256") == context["FROZEN_APPROVAL_SHA256"]
+                        and gate._same(value.get("producer"), PRODUCER)
+                        and gate._same(value.get("artifact"), {**ARTIFACT, "transport": TRANSPORT})
+                        and gate._same(value.get("source"), gate._json(ROOT / "scripts/cloud_signing_policy.json",
+                                       approval["files"]["scripts/cloud_signing_policy.json"])["source"])
+                        and gate._hex(value.get("internal_manifest_sha256"))
+                        and gate._hex(value.get("payload_inventory_sha256")), "INSPECTION_INPUT_RECEIPT_IDENTITY")
+                require(value.get("scope") == "existing-v5-internal-test-only"
+                        and type(value.get("payload_files")) is int
+                        and value["payload_files"] == TRANSPORT["members"] - len(METADATA) - 1
+                        and type(value.get("payload_bytes")) is int and 0 < value["payload_bytes"] <= LIMITS["payload_bytes"],
+                        "INSPECTION_INPUT_RECEIPT_COUNTS")
+                targets = value.get("sign_targets")
+                require(isinstance(targets, list) and len(targets) == 1 and set(targets[0]) == {"path", "bytes", "sha256", "pe"}
+                        and targets[0]["path"] == "CostFlow.exe" and type(targets[0]["bytes"]) is int
+                        and targets[0]["bytes"] > 0 and gate._hex(targets[0]["sha256"])
+                        and gate._same(targets[0]["pe"], {"machine": "x64", "optional_header": "PE32+", "certificate_table_absent": True}),
+                        "INSPECTION_INPUT_RECEIPT_PE")
+                original = value.get("original_evidence")
+                require(isinstance(original, list) and len(original) == 3
+                        and {row.get("path") for row in original} == {"evidence/identity.json", "evidence/unsigned-build.json", "evidence/self-test.txt"}
+                        and all(set(row) == {"path", "bytes", "sha256"} and type(row["bytes"]) is int
+                                and 0 < row["bytes"] <= LIMITS["metadata_bytes"] and gate._hex(row["sha256"]) for row in original),
+                        "INSPECTION_INPUT_RECEIPT_EVIDENCE")
+                source_archive = value.get("source_archive")
+                require(isinstance(source_archive, dict) and set(source_archive) == {"bytes", "sha256"}
+                        and type(source_archive["bytes"]) is int and 0 < source_archive["bytes"] <= LIMITS["source_archive_bytes"]
+                        and gate._hex(source_archive["sha256"]), "INSPECTION_INPUT_RECEIPT_SOURCE")
+                snapshots = value.get("api_record_sha256")
+                require(isinstance(snapshots, dict) and set(snapshots) == {"run", "artifact", "source", "history"}
+                        and all(gate._hex(h) for h in snapshots.values()), "INSPECTION_INPUT_RECEIPT_API")
+        return value
+    except Exception as error:
+        return failed_result(kind + "-result-read", error)
+
+
+def combine_receipts(args, approval, context):
+    outcomes = gate._json(args.outcomes, gate._sha256(args.outcomes))
+    require(set(outcomes) == {"pins", "authorization", "implementation", "python", "api", "preflight",
+                             "download", "input", "sdk"}
+            and all(v in {"success", "failure", "skipped", "cancelled"} for v in outcomes.values()),
+            "INSPECTION_STEP_OUTCOMES_REQUIRED")
+    input_result = read_stage_receipt(args.input_receipt, "input", approval, context)
+    sdk_result = read_stage_receipt(args.sdk, "sdk", approval, context)
+    ready = (input_result["passed"] is True and sdk_result["passed"] is True
+             and all(v == "success" for v in outcomes.values()))
+    return {"schema": "costflow.input_consumer_result.v1", "passed": ready,
+            "internal_input_inspection_ready": ready, "implementation": approval["implementation"],
+            "approval_sha256": context["FROZEN_APPROVAL_SHA256"], "input": input_result, "sdk": sdk_result,
+            "step_outcomes": outcomes, **FALSE}
+
+
+def main(argv=None):
+    class PublicParser(argparse.ArgumentParser):
+        def error(self, message):
+            require(False, "INSPECTION_ARGUMENTS_REJECTED")
+
+    args = argparse.Namespace(receipt=None)
+    stage = "arguments"
+    try:
+        parser = PublicParser(description=__doc__)
+        parser.add_argument("mode", choices=["packet", "preflight", "inspect", "combine"])
+        parser.add_argument("--approval", type=Path)
+        parser.add_argument("--approval-sha256")
+        parser.add_argument("--api-root", type=Path)
+        parser.add_argument("--outer", type=Path)
+        parser.add_argument("--scratch", type=Path)
+        parser.add_argument("--sdk", type=Path)
+        parser.add_argument("--receipt", type=Path)
+        parser.add_argument("--input-receipt", type=Path)
+        parser.add_argument("--outcomes", type=Path)
+        args = parser.parse_args(argv)
         if args.mode == "packet":
+            stage = "packet"
             print(json.dumps(packet(), indent=2))
             return 0
+        stage = "approval"
         approval = gate._json(args.approval, args.approval_sha256)
+        stage = "api-records"
         records = {name: gate._json(args.api_root / (name + ".json"), gate._sha256(args.api_root / (name + ".json")))
                    for name in ("run", "artifact", "source", "history")}
+        stage = "allocation"
         verify_allocation(approval, os.environ, records["history"])
+        stage = "provenance"
         verify_provenance(records["run"], records["artifact"], records["source"])
+        stage = "private-env"
+        require(not any(name in os.environ for name in ("COSTFLOW_SIGNING_LEAF_PFX_B64", "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD")),
+                "INSPECTION_PRIVATE_ENV_REFUSED")
         if args.mode == "preflight":
             print('{"preflight_passed":true,"signing_allowed":false}')
             return 0
-        require(not any(name in os.environ for name in ("COSTFLOW_SIGNING_LEAF_PFX_B64", "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD")),
-                "INSPECTION_PRIVATE_ENV_REFUSED")
+        if args.mode == "combine":
+            stage = "combine"
+            result = combine_receipts(args, approval, os.environ)
+            stage = "combined-receipt"
+            write_receipt(args.receipt, result)
+            print(json.dumps({"combined_receipt_sha256": digest(encoded(result))}, separators=(",", ":")))
+            return 0 if result["passed"] else 1
+        stage = "policy"
         policy_path = ROOT / "scripts/cloud_signing_policy.json"
         policy = gate._json(policy_path, approval["files"]["scripts/cloud_signing_policy.json"])
+        stage = "archive"
         manifest, target = inspect_archive(args.outer, args.scratch, policy)
-        sdk = verify_sdk(gate._json(args.sdk, gate._sha256(args.sdk)))
         manifest_raw = encoded(manifest)
-        (args.scratch / "internal-input.json").write_bytes(manifest_raw)
+        stage = "manifest-write"
+        with (args.scratch / "internal-input.json").open("xb") as output:
+            output.write(manifest_raw)
         receipt = {"schema": "costflow.internal_test_input_inspection.v1", "passed": True,
-                   "internal_input_inspection_ready": True, "scope": manifest["scope"],
+                   "internal_input_inspection_ready": False, "scope": manifest["scope"],
                    "approval_sha256": args.approval_sha256, "implementation": approval["implementation"],
                    "consumer": {"run_id": os.environ["GITHUB_RUN_ID"], "workflow_sha": os.environ["GITHUB_WORKFLOW_SHA"]},
                    "producer": PRODUCER, "artifact": manifest["artifact"], "source": manifest["source"],
                    "source_archive": manifest["source_archive"], "internal_manifest_sha256": digest(manifest_raw),
                    "payload_inventory_sha256": digest(encoded(manifest["files"])), "payload_files": len(manifest["files"]),
                    "payload_bytes": sum(r["bytes"] for r in manifest["files"]), "sign_targets": [target],
-                   "original_evidence": manifest["original_evidence"], "sdk": sdk,
-                   "api_record_sha256": {k: gate._sha256(args.api_root / (k + ".json")) for k in records}, **FALSE}
+                   "original_evidence": manifest["original_evidence"],
+                   "api_record_sha256": {k: gate._sha256(args.api_root / (k + ".json")) for k in records},
+                   "diagnostic": diagnostic("complete", predicate="INSPECTION_INPUT_PASSED"), **FALSE}
+        stage = "input-receipt"
         write_receipt(args.receipt, receipt)
         print('{"input_inspection_passed":true,"signing_allowed":false}')
         return 0
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError,
-            zipfile.BadZipFile, EOFError, struct.error) as error:
-        result = {"schema": "costflow.internal_test_input_inspection.v1", "passed": False,
-                  "internal_input_inspection_ready": False, "failure_code": gate._rejection_code(error), **FALSE}
-        if args.receipt and not args.receipt.exists():
-            write_receipt(args.receipt, result)
+    except Exception as error:
+        result = failed_result(stage, error)
+        # Print a fixed public record first: a failing receipt writer must not hide the cause.
         print(encoded(result).decode().strip())
+        if args.receipt:
+            try:
+                path = args.receipt
+                if path.exists():
+                    path = path.with_name(path.name + ".failure.json")
+                write_receipt(path, result)
+            except Exception as write_error:
+                result["receipt_write_diagnostic"] = diagnostic("receipt-write", write_error,
+                                                                 "INSPECTION_RECEIPT_WRITE_FAILED")
+                print(encoded(result).decode().strip())
+                try:
+                    write_receipt(args.receipt.with_name(args.receipt.name + ".failure.json"), result)
+                except Exception as fallback_error:
+                    print(encoded({"diagnostic": diagnostic("receipt-fallback", fallback_error,
+                                                           "INSPECTION_FALLBACK_WRITE_FAILED"), **FALSE}).decode().strip())
         return 1
 
 

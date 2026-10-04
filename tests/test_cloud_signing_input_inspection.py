@@ -1,10 +1,12 @@
 """Synthetic archived inputs only: never fetch, execute, sign or import a key."""
+import argparse
 import copy
 import json
 import os
 import struct
 import subprocess
 import zipfile
+from pathlib import Path
 
 import pytest
 import yaml
@@ -264,12 +266,18 @@ def test_repeated_or_widened_inspection_allocation_is_rejected(allocation, case)
 
 
 def sdk():
+    text = b"Microsoft Corporation"
+    attribute = b"\x06\x03\x55\x04\x0a" + bytes([12, len(text)]) + text
+    sequence = bytes([48, len(attribute)]) + attribute
+    rdn = bytes([49, len(sequence)]) + sequence
+    der = bytes([48, len(rdn)]) + rdn
     return {"schema": "costflow.signing_sdk_observation.v1", "path": consumer.SDK_PATH, "bytes": 10,
             "sha256_before": "a" * 64, "sha256_after": "a" * 64, "status": "Valid", "signature_type": "Catalog",
             "subject": "CN=Microsoft Windows, O=Microsoft Corporation, C=US", "issuer": "public synthetic issuer",
             "thumbprint": "A" * 40, "certificate_sha256": "b" * 64, "code_signing_eku": True,
             "file_version": "10.0.26100.1", "product_version": "10.0.26100.1", "machine": "x64",
-            "image_os": "win25", "image_version": "synthetic-observation"}
+            "image_os": "win25", "image_version": "synthetic-observation", "subject_der_hex": der.hex(),
+            "organization": "Microsoft Corporation", "organization_count": 1}
 
 
 def test_sdk_observation_preserves_catalog_type_without_claiming_execution():
@@ -280,7 +288,7 @@ def test_sdk_observation_preserves_catalog_type_without_claiming_execution():
 def test_sdk_vendor_hash_and_version_drift_is_rejected(case):
     value = sdk()
     key, change = {"hash": ("sha256_after", "c" * 64), "status": ("status", "NotTrusted"),
-                   "publisher": ("subject", "CN=untrusted"), "suffix_publisher": ("subject", "O=Microsoft Corporation-Untrusted"),
+                   "publisher": ("subject_der_hex", "3000"), "suffix_publisher": ("organization", "Microsoft Corporation-Untrusted"),
                    "eku": ("code_signing_eku", False), "path": ("path", "other.exe"),
                    "version": ("file_version", "other"), "machine": ("machine", "x86"),
                    "signature": ("signature_type", "None"), "extra": ("key", "forbidden")}[case]
@@ -312,7 +320,13 @@ def test_workflow_is_inert_and_official_download_hard_fails_raw_hash():
     assert set(authorization["with"]["sparse-checkout"].splitlines()) == {
         ".gitattributes", "scripts/cloud_signing_input_inspection_approval.json"}
     preflight = next(s["run"] for s in job["steps"] if " preflight " in s.get("run", ""))
-    assert '--receipt "$env:RUNNER_TEMP/costflow-input-receipt.json"' in preflight
+    assert '--receipt "$env:RUNNER_TEMP/costflow-preflight-result.json"' in preflight
+    input_step = next(s for s in job["steps"] if s.get("id") == "input")
+    sdk_step = next(s for s in job["steps"] if s.get("id") == "sdk")
+    assert "always()" in input_step["if"] and "sdk" not in input_step["if"]
+    assert "always()" in sdk_step["if"] and "input" not in sdk_step["if"]
+    assert "--sdk" not in input_step["run"]
+    assert next(s for s in job["steps"] if s.get("id") == "receipt")["if"] == "always()"
     text = json.dumps(value)
     assert "secrets." not in text and "build-unsigned" not in text and "release.ps1" not in text
 
@@ -373,8 +387,11 @@ def test_sdk_script_parses_and_refuses_non_windows_before_any_observation(tmp_pa
         pytest.fail("Retained PowerShell parser required for SDK inspection verification")
     result = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", str(consumer.ROOT / "scripts/Measure-CostFlowSigningSdk.ps1"),
                              "-Output", str(tmp_path / "sdk.json")], text=True, capture_output=True, timeout=20)
-    assert result.returncode != 0 and "SDK_OBSERVATION_REJECTED_NO_KEY_OPERATIONS" in result.stderr
-    assert not (tmp_path / "sdk.json").exists()
+    assert result.returncode == 1
+    value = json.loads((tmp_path / "sdk.json").read_bytes())
+    assert value["passed"] is False and value["diagnostic"]["predicate"] == "SDK_HOSTED_WINDOWS_REQUIRED"
+    assert value["diagnostic"]["exception_type"] and type(value["diagnostic"]["hresult"]) is int
+    assert value["tool"] == {"path": consumer.SDK_PATH}
 
 
 def test_receipt_is_bounded_and_cannot_overwrite(tmp_path):
@@ -410,10 +427,543 @@ def test_actual_cli_emits_small_receipt_without_qualifying_signing(archive, allo
                           "--sdk", str(sdk_path), "--receipt", str(receipt)])
     assert code == int(failure)
     value = json.loads(receipt.read_bytes())
-    assert value["passed"] is (not failure) and value["internal_input_inspection_ready"] is (not failure)
+    assert value["passed"] is (not failure) and value["internal_input_inspection_ready"] is False
     assert not any(value[k] for k in consumer.FALSE)
     assert receipt.stat().st_size < 65536
     if not failure:
         raw = (archive[1] / "internal-input.json").read_bytes()
         assert value["internal_manifest_sha256"] == consumer.digest(raw)
         assert value["sign_targets"][0]["path"] == "CostFlow.exe"
+
+
+PRIVATE_MARKER = 'synthetic-private-value-never-export-this'
+STEPS = ('pins', 'authorization', 'implementation', 'python', 'api', 'preflight', 'download', 'input', 'sdk')
+
+
+def run_ps(tmp_path, code, extra_env=None):
+    """Run retained production PowerShell blocks against explicit public-only doubles."""
+    pwsh = os.environ.get('COSTFLOW_TEST_PWSH')
+    assert pwsh, 'Retained PowerShell runtime is required'
+    script = tmp_path / 'fixture-harness.ps1'
+    script.write_text(code)
+    env = dict(os.environ, **(extra_env or {}))
+    return subprocess.run([pwsh, '-NoProfile', '-NonInteractive', '-File', str(script)],
+                          cwd=tmp_path, env=env, text=True, capture_output=True, timeout=20)
+
+
+@pytest.fixture
+def prepared(archive, allocation, tmp_path, monkeypatch):
+    approval, context, history, _ = allocation
+    for key, value in context.items():
+        monkeypatch.setenv(key, value)
+    api = tmp_path / 'api'
+    api.mkdir()
+    for name, value in zip(('run', 'artifact', 'source', 'history'), (*metadata(), history), strict=True):
+        (api / (name + '.json')).write_bytes(consumer.encoded(value))
+    path = tmp_path / 'approved.json'
+    path.write_bytes(consumer.encoded(approval))
+    context['FROZEN_APPROVAL_SHA256'] = gate._sha256(path)
+    monkeypatch.setenv('FROZEN_APPROVAL_SHA256', context['FROZEN_APPROVAL_SHA256'])
+    args = ['--approval', str(path), '--approval-sha256', gate._sha256(path), '--api-root', str(api)]
+    return approval, context, args
+
+
+def inspect_cli(archive, prepared, tmp_path):
+    path = tmp_path / 'costflow-input-result.json'
+    code = consumer.main(['inspect', *prepared[2], '--outer', str(archive[0]), '--scratch', str(archive[1]), '--receipt', str(path)])
+    return code, path
+
+
+def sdk_receipt(prepared, passed=True):
+    return {'schema': 'costflow.signing_sdk_receipt.v1', 'passed': passed, 'tool': sdk(),
+            'consumer': {'run_id': prepared[1]['GITHUB_RUN_ID'], 'workflow_sha': prepared[1]['GITHUB_WORKFLOW_SHA']},
+            'implementation': prepared[0]['implementation'], 'diagnostic': consumer.diagnostic(
+                'complete' if passed else 'authenticode', None if passed else OSError(5, PRIVATE_MARKER),
+                'SDK_ALL_CHECKS_PASSED' if passed else 'SDK_VALID_SIGNATURE_REQUIRED'),
+            'cleanup_diagnostic': None, 'key_operations_performed': False,
+            'input_application_executed': False, 'trust_store_changed': False}
+
+
+@pytest.mark.parametrize('input_ok,sdk_ok,step_ok', [(True, True, True), (True, False, True),
+                                                   (False, True, True), (False, False, True), (True, True, False)])
+def test_actual_inspect_combine_independent_results(archive, prepared, tmp_path, monkeypatch, input_ok, sdk_ok, step_ok):
+    if not input_ok:
+        monkeypatch.setattr(consumer, 'inspect_archive', lambda *a: (_ for _ in ()).throw(OSError(5, PRIVATE_MARKER)))
+    code, input_path = inspect_cli(archive, prepared, tmp_path)
+    assert code == int(not input_ok)
+    sdk_path = tmp_path / 'costflow-input-sdk.json'
+    sdk_path.write_bytes(consumer.encoded(sdk_receipt(prepared, sdk_ok)))
+    outcomes = {s: 'success' for s in STEPS}
+    if not input_ok:
+        outcomes['input'] = 'failure'
+    if not sdk_ok or not step_ok:
+        outcomes['sdk'] = 'failure'
+    outcomes_path = tmp_path / 'outcomes.json'
+    outcomes_path.write_bytes(consumer.encoded(outcomes))
+    combined = tmp_path / 'costflow-input-receipt.json'
+    result_code = consumer.main(['combine', *prepared[2], '--input-receipt', str(input_path), '--sdk', str(sdk_path),
+                                '--outcomes', str(outcomes_path), '--receipt', str(combined)])
+    value = json.loads(combined.read_bytes())
+    ready = input_ok and sdk_ok and step_ok
+    assert result_code == int(not ready) and value['passed'] is ready and value['internal_input_inspection_ready'] is ready, value
+    assert value['input']['passed'] is input_ok and value['sdk']['passed'] is sdk_ok
+    if input_ok:
+        assert value['input']['sign_targets'][0]['pe']['certificate_table_absent'] is True
+        assert gate._hex(value['input']['internal_manifest_sha256'])
+    assert PRIVATE_MARKER not in combined.read_text()
+    assert not any(value[k] for k in consumer.FALSE)
+
+
+@pytest.mark.parametrize('stage', ['approval', 'api-records', 'allocation', 'provenance', 'archive', 'manifest-write', 'input-receipt'])
+def test_actual_cli_failure_stage_diagnostics_survive_writer_failure(archive, prepared, tmp_path, monkeypatch, capsys, stage):
+    def fail(*a, **k):
+        raise OSError(5, PRIVATE_MARKER)
+    if stage in {'approval', 'api-records'}:
+        original = gate._json
+        read_count = 0
+        def read(*a, **k):
+            nonlocal read_count
+            read_count += 1
+            if read_count == (1 if stage == 'approval' else 2):
+                fail()
+            return original(*a, **k)
+        monkeypatch.setattr(gate, '_json', read)
+    elif stage in {'allocation', 'provenance', 'archive'}:
+        monkeypatch.setattr(consumer, {'allocation': 'verify_allocation', 'provenance': 'verify_provenance',
+                                     'archive': 'inspect_archive'}[stage], fail)
+    elif stage == 'manifest-write':
+        original = consumer.inspect_archive
+        def inspect(*a):
+            result = original(*a)
+            (archive[1] / 'internal-input.json').write_text('exclusive output collision')
+            return result
+        monkeypatch.setattr(consumer, 'inspect_archive', inspect)
+    original_writer = consumer.write_receipt
+    count = 0
+    def writer(*a):
+        nonlocal count
+        count += 1
+        if stage == 'input-receipt' or count == 1:
+            fail()
+        return original_writer(*a)
+    monkeypatch.setattr(consumer, 'write_receipt', writer)
+    code, _ = inspect_cli(archive, prepared, tmp_path)
+    assert code == 1
+    output = capsys.readouterr().out
+    assert PRIVATE_MARKER not in output
+    rows = [json.loads(line) for line in output.splitlines()]
+    assert rows[0]['diagnostic']['stage'] == stage
+    assert rows[0]['diagnostic']['exception_type'] in {'builtins.OSError', 'builtins.FileExistsError'}
+    assert rows[0]['diagnostic']['os_error_code'] in {5, 17}
+    assert rows[1]['receipt_write_diagnostic']['predicate'] == 'INSPECTION_RECEIPT_WRITE_FAILED'
+    if stage == 'input-receipt':
+        assert rows[-1]['diagnostic']['predicate'] == 'INSPECTION_FALLBACK_WRITE_FAILED'
+    else:
+        value = json.loads((tmp_path / 'costflow-input-result.json.failure.json').read_bytes())
+        assert value['passed'] is False and value['diagnostic']['stage'] == stage
+
+
+def test_cli_bad_arguments_do_not_print_argument_or_environment_values(capsys, monkeypatch):
+    monkeypatch.setenv('UNRELATED_SECRET_FIXTURE', PRIVATE_MARKER)
+    assert consumer.main(['inspect', '--unexpected', PRIVATE_MARKER]) == 1
+    output = capsys.readouterr()
+    assert PRIVATE_MARKER not in output.out + output.err
+    assert json.loads(output.out)['diagnostic']['stage'] == 'arguments'
+
+
+@pytest.mark.parametrize('kind', ['input', 'sdk'])
+@pytest.mark.parametrize('damage', ['missing', 'truncated', 'oversize', 'symlink', 'stale', 'message', 'scope', 'numeric_passed'])
+def test_stage_readback_rejects_damage_without_exporting_messages(archive, prepared, tmp_path, kind, damage):
+    _, path = inspect_cli(archive, prepared, tmp_path)
+    if kind == 'sdk':
+        path = tmp_path / 'costflow-input-sdk.json'
+        path.write_bytes(consumer.encoded(sdk_receipt(prepared)))
+    value = json.loads(path.read_bytes())
+    if damage == 'missing':
+        path.unlink()
+    elif damage == 'truncated':
+        path.write_text('{')
+    elif damage == 'oversize':
+        path.write_text(' ' * 32769)
+    elif damage == 'symlink':
+        target = path.with_name('ordinary-' + path.name)
+        path.rename(target)
+        path.symlink_to(target)
+    else:
+        if damage == 'stale':
+            value['consumer']['run_id'] = 'other-run'
+        elif damage == 'message':
+            value['diagnostic']['message'] = PRIVATE_MARKER
+        elif damage == 'scope':
+            value['key_operations_performed'] = True
+        else:
+            value['passed'] = 1
+        path.write_bytes(consumer.encoded(value))
+    result = consumer.read_stage_receipt(path, kind, prepared[0], prepared[1])
+    assert result['passed'] is False and result['diagnostic']['stage'] == kind + '-result-read'
+    assert PRIVATE_MARKER not in json.dumps(result)
+
+
+def synthetic_sdk(tmp_path, case):
+    """Only replace the OS predicate in a fixture copy; production observation code is exercised unchanged.
+
+    No Windows SDK, executable launch, cert/key generation, trust mutation or network.
+    Public certificate/Authenticode objects are deliberately synthetic doubles.
+    """
+    production = (consumer.ROOT / 'scripts/Measure-CostFlowSigningSdk.ps1').read_text()
+    assert production.count('$IsWindows') == 1
+    (tmp_path / 'fixture-sdk.ps1').write_text(production.replace('$IsWindows', '$SyntheticWindows'))
+    binary = tmp_path / consumer.SDK_PATH
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(unsigned_pe() if case != 'pe' else b'X' * 512)
+    if case == 'lock':
+        binary.unlink()
+    code = r'''
+$SyntheticWindows=$true;$script:hashes=0
+function Get-Item([string]$LiteralPath) {
+ if($LiteralPath -ceq $env:SDK_FIXTURE_PATH) {
+  if($env:SDK_FIXTURE_CASE -ceq 'path') {throw $env:SDK_PRIVATE_MARKER}
+  $item=[pscustomobject]@{Parent=$null;Attributes=[IO.FileAttributes]::Normal;Length=512;PSIsContainer=$false;
+    VersionInfo=[pscustomobject]@{FileVersion='10.0.26100.1 (WinBuild.160101.0800)';ProductVersion='10.0.26100.1'}}
+  if($env:SDK_FIXTURE_CASE -ceq 'link') {$item.Attributes=[IO.FileAttributes]::ReparsePoint}
+  if($env:SDK_FIXTURE_CASE -ceq 'bytes') {$item.Length=16777217}
+  if($env:SDK_FIXTURE_CASE -ceq 'version') {$item.VersionInfo.FileVersion='other'}
+  if($env:SDK_FIXTURE_CASE -ceq 'path-zero') {return}
+  $item
+  if($env:SDK_FIXTURE_CASE -ceq 'path-two') {$item}
+ } else {Microsoft.PowerShell.Management\Get-Item -LiteralPath $LiteralPath}
+}
+function Get-FileHash([string]$LiteralPath,[string]$Algorithm) {
+ $script:hashes++
+ if($env:SDK_FIXTURE_CASE -ceq 'hash-before') {throw $env:SDK_PRIVATE_MARKER}
+ if($env:SDK_FIXTURE_CASE -ceq 'hash-after' -and $script:hashes -eq 2) {return @{Hash=('F'*64)}}
+ @{Hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($LiteralPath)))}
+}
+function Get-AuthenticodeSignature([string]$LiteralPath) {
+ if($env:SDK_FIXTURE_CASE -ceq 'auth-throw') {throw $env:SDK_PRIVATE_MARKER}
+ if($env:SDK_FIXTURE_CASE -ceq 'auth-zero') {return}
+ $subject='CN=Windows, O=Microsoft Corporation, C=US'
+ if($env:SDK_FIXTURE_CASE -ceq 'organization') {$subject='CN="Other, O=Microsoft Corporation, Else", O=Untrusted Corporation, C=US'}
+ if($env:SDK_FIXTURE_CASE -ceq 'missing-organization') {$subject='CN=Microsoft Corporation, C=US'}
+ if($env:SDK_FIXTURE_CASE -ceq 'duplicate-organization') {$subject='O=Microsoft Corporation, O=Microsoft Corporation, C=US'}
+ $oids=[Security.Cryptography.OidCollection]::new()
+ if($env:SDK_FIXTURE_CASE -cne 'eku') {[void]$oids.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.3'))}
+ $certificate=[pscustomobject]@{Subject=$subject;Issuer='synthetic public issuer';Thumbprint=('A'*40);
+ RawData=[Text.Encoding]::UTF8.GetBytes('public-synthetic-certificate-datum');
+ SubjectName=[Security.Cryptography.X509Certificates.X500DistinguishedName]::new($subject);
+ Extensions=@([Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($oids,$false))}
+ $value=[pscustomobject]@{Status='Valid';SignatureType='Catalog';SignerCertificate=$certificate}
+ if($env:SDK_FIXTURE_CASE -ceq 'status') {$value.Status='NotTrusted'}
+ if($env:SDK_FIXTURE_CASE -ceq 'signature-type') {$value.SignatureType='None'}
+ if($env:SDK_FIXTURE_CASE -ceq 'no-signer') {$value.SignerCertificate=$null}
+ $value
+ if($env:SDK_FIXTURE_CASE -ceq 'auth-two') {$value}
+}
+& ./fixture-sdk.ps1 -Output $env:SDK_FIXTURE_OUTPUT
+exit $LASTEXITCODE
+'''
+    output = tmp_path / 'sdk.json'
+    if case in {'write', 'fallback-write'}:
+        output.write_text('do not overwrite')
+    if case == 'fallback-write':
+        output.with_name(output.name + '.failure.json').write_text('do not overwrite either')
+    env = {'SDK_FIXTURE_CASE': case, 'SDK_FIXTURE_PATH': consumer.SDK_PATH, 'SDK_FIXTURE_OUTPUT': str(output),
+           'SDK_PRIVATE_MARKER': PRIVATE_MARKER, 'RUNNER_ENVIRONMENT': 'github-hosted', 'RUNNER_OS': 'Windows',
+           'ImageOS': 'win25', 'ImageVersion': 'synthetic', 'GITHUB_RUN_ID': '123', 'GITHUB_WORKFLOW_SHA': 'c' * 40,
+           'FROZEN_IMPLEMENTATION_SHA': 'a' * 40, 'FROZEN_IMPLEMENTATION_TREE': 'b' * 40}
+    if case == 'public-cap':
+        env['ImageVersion'] = 'x' * 513
+    result = run_ps(tmp_path, code, env)
+    target = output.with_name(output.name + '.failure.json') if case == 'write' else output
+    return result, target
+
+
+@pytest.mark.parametrize('case,predicate', [
+    ('positive', 'SDK_ALL_CHECKS_PASSED'), ('path', 'SDK_PATH_AND_CARDINALITY_REQUIRED'),
+    ('path-zero', 'SDK_PATH_AND_CARDINALITY_REQUIRED'), ('path-two', 'SDK_PATH_AND_CARDINALITY_REQUIRED'),
+    ('link', 'SDK_LINK_REFUSED'), ('bytes', 'SDK_BYTES_CAP'), ('lock', 'SDK_READ_LOCK_REQUIRED'),
+    ('hash-before', 'SDK_HASH_BEFORE_REQUIRED'), ('auth-throw', 'SDK_SIGNATURE_CARDINALITY_REQUIRED'),
+    ('auth-zero', 'SDK_SIGNATURE_CARDINALITY_REQUIRED'), ('auth-two', 'SDK_SIGNATURE_CARDINALITY_REQUIRED'),
+    ('status', 'SDK_VALID_SIGNATURE_REQUIRED'), ('signature-type', 'SDK_SIGNATURE_TYPE_REQUIRED'),
+    ('no-signer', 'SDK_SIGNER_REQUIRED'), ('organization', 'SDK_MICROSOFT_ORGANIZATION_REQUIRED'),
+    ('missing-organization', 'SDK_MICROSOFT_ORGANIZATION_REQUIRED'), ('duplicate-organization', 'SDK_MICROSOFT_ORGANIZATION_REQUIRED'),
+    ('eku', 'SDK_CODE_SIGNING_PURPOSE_REQUIRED'), ('pe', 'SDK_PE_DOS'), ('hash-after', 'SDK_CHANGED_DURING_OBSERVATION'),
+    ('version', 'SDK_VERSION_REQUIRED'), ('public-cap', 'SDK_PUBLIC_IDENTITY_CAP'), ('write', 'SDK_RECEIPT_WRITE_FAILED')])
+def test_production_sdk_observer_synthetic_fault_injection(tmp_path, case, predicate):
+    result, path = synthetic_sdk(tmp_path, case)
+    assert result.returncode == int(case != 'positive'), result.stderr
+    assert PRIVATE_MARKER not in result.stdout + result.stderr
+    value = json.loads(path.read_bytes())
+    key = 'receipt_write_diagnostic' if case == 'write' else 'diagnostic'
+    assert value[key]['predicate'] == predicate, value
+    assert value['passed'] is (case == 'positive')
+    assert not any(value[k] for k in ('key_operations_performed', 'input_application_executed', 'trust_store_changed'))
+    assert path.stat().st_size <= 16384
+    if case == 'positive':
+        consumer.verify_sdk(value['tool'])
+        assert value['tool']['signature_type'] == 'Catalog'
+    else:
+        assert value[key]['exception_type'] and type(value[key]['hresult']) is int
+    if case in {'organization', 'status', 'hash-after'}:
+        assert gate._hex(value['tool']['certificate_sha256'])
+        assert value['tool']['thumbprint'] == 'A' * 40
+
+
+def test_sdk_double_write_failure_still_emits_typed_public_cause(tmp_path):
+    result, _ = synthetic_sdk(tmp_path, 'fallback-write')
+    assert result.returncode == 1 and PRIVATE_MARKER not in result.stdout + result.stderr
+    rows = [json.loads(s) for s in result.stdout.splitlines() if s.strip()]
+    assert rows[0]['predicate'] == 'SDK_FALLBACK_RECEIPT_WRITE_FAILED'
+    assert rows[0]['exception_type'] and type(rows[0]['hresult']) is int
+    assert rows[-1]['receipt_write_diagnostic']['predicate'] == 'SDK_RECEIPT_WRITE_FAILED'
+
+
+def collector(tmp_path, prepared, outcomes, changes=None, approved_hash=None):
+    """Execute the exact always block even when implementation checkout/Python failed."""
+    workflow = yaml.safe_load((consumer.ROOT / consumer.WORKFLOW).read_text())
+    script = next(s['run'] for s in workflow['jobs']['input_inspection']['steps'] if s.get('id') == 'receipt')
+    output = tmp_path / 'github-output.txt'
+    env = {**prepared[1], 'RUNNER_TEMP': str(tmp_path), 'GITHUB_OUTPUT': str(output),
+           'STEP_CONTEXT': json.dumps({s: {'outcome': value, 'outputs': ({'receipt_sha256': approved_hash} if s == 'combine' and approved_hash else {})} for s, value in outcomes.items()})}
+    result = run_ps(tmp_path, script, dict(env, **(changes or {})))
+    paths = dict(line.split('=', 1) for line in output.read_text().splitlines()) if output.exists() else {}
+    target = paths.get('path')
+    value = json.loads(Path(target).read_bytes()) if target else None
+    if value:
+        assert Path(target).stat().st_size <= 65536
+        assert not any(value[k] for k in consumer.FALSE)
+        assert PRIVATE_MARKER not in json.dumps(value)
+    assert PRIVATE_MARKER not in result.stdout + result.stderr
+    return result, value, paths
+
+
+@pytest.mark.parametrize('failed', [*STEPS, 'combine'])
+def test_exact_always_collector_covers_every_early_step_failure_without_python(prepared, tmp_path, failed):
+    outcomes = {s: 'skipped' for s in (*STEPS, 'combine')}
+    outcomes[failed] = 'failure'
+    result, value, paths = collector(tmp_path, prepared, outcomes)
+    assert result.returncode == 0, result.stderr
+    assert paths['ready'] == 'true' and value['passed'] is False and value['internal_input_inspection_ready'] is False
+    assert value['step_outcomes'][failed] == 'failure'
+    assert value['input']['passed'] is False and value['sdk']['passed'] is False
+
+
+@pytest.mark.parametrize('damage', ['absent', 'truncated', 'oversize', 'symlink', 'message', 'sdk-failed', 'combine-failed', 'ready-number', 'scope-number', 'stale-input', 'stale-sdk', 'stage-number', 'target-collision'])
+def test_exact_always_collector_retains_original_result_and_blocks_false_success(archive, prepared, tmp_path, damage):
+    assert inspect_cli(archive, prepared, tmp_path)[0] == 0
+    sdk_path = tmp_path / 'costflow-input-sdk.json'
+    sdk_path.write_bytes(consumer.encoded(sdk_receipt(prepared, damage != 'sdk-failed')))
+    outcomes = {s: 'success' for s in (*STEPS, 'combine')}
+    if damage in {'sdk-failed', 'combine-failed'}:
+        outcomes[damage.removesuffix('-failed')] = 'failure'
+    combined = tmp_path / 'costflow-input-receipt.json'
+    args = argparse.Namespace(input_receipt=tmp_path / 'costflow-input-result.json', sdk=sdk_path,
+                                         outcomes=tmp_path / 'outcomes.json')
+    args.outcomes.write_bytes(consumer.encoded({s: outcomes[s] for s in STEPS}))
+    value = consumer.combine_receipts(args, prepared[0], prepared[1])
+    if damage == 'message':
+        value['sdk']['diagnostic']['message'] = PRIVATE_MARKER
+    elif damage == 'ready-number':
+        value['internal_input_inspection_ready'] = 1
+    elif damage == 'scope-number':
+        value['key_operations_performed'] = 0
+    elif damage in {'stale-input', 'stale-sdk'}:
+        value[damage.removeprefix('stale-')]['consumer']['run_id'] = 'old-run'
+    elif damage == 'stage-number':
+        value['sdk']['passed'] = 1
+    elif damage == 'combine-failed':
+        value['passed'] = value['internal_input_inspection_ready'] = True
+    if damage != 'absent':
+        combined.write_bytes(consumer.encoded(value))
+    if damage == 'truncated':
+        combined.write_text('{')
+    elif damage == 'oversize':
+        combined.write_text(' ' * 65537)
+    elif damage == 'symlink':
+        target = tmp_path / 'fixture-combined.json'
+        combined.rename(target)
+        combined.symlink_to(target)
+    elif damage == 'target-collision':
+        (tmp_path / 'costflow-public-upload.json').write_text('do not overwrite')
+    result, bundle, paths = collector(tmp_path, prepared, outcomes)
+    assert result.returncode == 0, result.stderr
+    assert paths['ready'] == 'true' and bundle['passed'] is False and bundle['internal_input_inspection_ready'] is False
+    if damage == 'target-collision':
+        assert paths['path'].endswith('costflow-public-upload-failure.json')
+        assert bundle['diagnostic']['predicate'] == 'PUBLIC_UPLOAD_RECEIPT_WRITE_FAILED'
+    else:
+        assert bundle['input']['passed'] is True and bundle['input']['sign_targets'][0]['pe']['certificate_table_absent'] is True
+
+
+def test_exact_always_collector_can_upload_only_a_valid_positive_bundle(archive, prepared, tmp_path):
+    assert inspect_cli(archive, prepared, tmp_path)[0] == 0
+    sdk_path = tmp_path / 'costflow-input-sdk.json'
+    sdk_path.write_bytes(consumer.encoded(sdk_receipt(prepared)))
+    outcomes = {s: 'success' for s in (*STEPS, 'combine')}
+    args = argparse.Namespace(input_receipt=tmp_path / 'costflow-input-result.json', sdk=sdk_path,
+                                         outcomes=tmp_path / 'outcomes.json')
+    args.outcomes.write_bytes(consumer.encoded({s: outcomes[s] for s in STEPS}))
+    expected = consumer.encoded(consumer.combine_receipts(args, prepared[0], prepared[1]))
+    (tmp_path / 'costflow-input-receipt.json').write_bytes(expected)
+    result, bundle, paths = collector(tmp_path, prepared, outcomes, approved_hash=consumer.digest(expected))
+    assert result.returncode == 0, result.stderr
+    assert paths['ready'] == 'true' and bundle['passed'] is True and bundle['internal_input_inspection_ready'] is True
+
+
+def test_exact_always_collector_reports_both_write_failures_without_messages(prepared, tmp_path):
+    for name in ('costflow-public-upload.json', 'costflow-public-upload-failure.json'):
+        (tmp_path / name).write_text('preserve existing output')
+    result, value, paths = collector(tmp_path, prepared, {s: 'failure' for s in (*STEPS, 'combine')})
+    assert result.returncode == 1 and not paths and value is None
+    rows = [json.loads(s) for s in result.stdout.splitlines() if s.strip()]
+    assert rows[0]['diagnostic']['predicate'] == 'PUBLIC_UPLOAD_RECEIPT_WRITE_FAILED'
+    assert rows[1]['predicate'] == 'PUBLIC_UPLOAD_FALLBACK_WRITE_FAILED'
+
+
+@pytest.mark.parametrize('id', ['pins', 'api'])
+def test_exact_bootstrap_catch_keeps_typed_failure_and_never_credential_message(prepared, tmp_path, id):
+    workflow = yaml.safe_load((consumer.ROOT / consumer.WORKFLOW).read_text())
+    code = next(s['run'] for s in workflow['jobs']['input_inspection']['steps'] if s.get('id') == id)
+    if id == 'api':
+        code = 'function Invoke-RestMethod {throw $env:FIXTURE_PRIVATE}\n' + code
+    env = {**prepared[1], 'RUNNER_TEMP': str(tmp_path), 'GH_TOKEN': PRIVATE_MARKER, 'FIXTURE_PRIVATE': PRIVATE_MARKER}
+    if id == 'pins':
+        env['FROZEN_IMPLEMENTATION_SHA'] = ''
+    result = run_ps(tmp_path, code, env)
+    assert result.returncode == 1 and PRIVATE_MARKER not in result.stdout + result.stderr
+    name = 'pin' if id == 'pins' else id
+    value = json.loads((tmp_path / ('costflow-' + name + '-failure.json')).read_bytes())
+    assert value['exception_type'] and type(value['hresult']) is int
+    assert value['stage'] == 'pins' if id == 'pins' else value['stage'].startswith('api-')
+    result, bundle, _ = collector(tmp_path, prepared, {s: 'failure' for s in (*STEPS, 'combine')})
+    assert result.returncode == 0 and bundle['diagnostics'][0]['hresult'] == value['hresult']
+
+
+@pytest.mark.parametrize('id', ['pins', 'api', 'input', 'combine'])
+def test_all_workflow_bootstrap_catches_keep_diagnostics_when_their_writer_fails(prepared, tmp_path, id):
+    workflow = yaml.safe_load((consumer.ROOT / consumer.WORKFLOW).read_text())
+    code = next(s['run'] for s in workflow['jobs']['input_inspection']['steps'] if s.get('id') == id)
+    names = {'pins': 'costflow-pin-failure.json', 'api': 'costflow-api-failure.json',
+             'input': 'costflow-input-result.json.failure.json', 'combine': 'costflow-combine-failure.json'}
+    # A directory collision injects WriteAllText failure without mocking the production writer.
+    (tmp_path / names[id]).mkdir()
+    env = {**prepared[1], 'RUNNER_TEMP': str(tmp_path), 'GH_TOKEN': PRIVATE_MARKER, 'FIXTURE_PRIVATE': PRIVATE_MARKER,
+           'STEP_CONTEXT': '{'}
+    if id == 'pins':
+        env['FROZEN_IMPLEMENTATION_SHA'] = ''
+    elif id == 'api':
+        code = 'function Invoke-RestMethod {throw $env:FIXTURE_PRIVATE}\n' + code
+    result = run_ps(tmp_path, code, env)
+    assert result.returncode == 1 and PRIVATE_MARKER not in result.stdout + result.stderr
+    rows = [json.loads(s) for s in result.stdout.splitlines() if s.strip()]
+    first = rows[0].get('diagnostic', rows[0])
+    assert first['exception_type'] and type(first['hresult']) is int
+    assert rows[1]['predicate'] in {'PIN_DIAGNOSTIC_WRITE_FAILED', 'API_DIAGNOSTIC_WRITE_FAILED', 'INSPECTION_BOOTSTRAP_RECEIPT_WRITE_FAILED'}
+    assert rows[1]['exception_type'] and type(rows[1]['hresult']) is int
+
+
+@pytest.mark.parametrize('name', ['costflow-preflight-result.json', 'costflow-combine-failure.json', 'costflow-input-receipt.json.failure.json'])
+def test_exact_always_collector_includes_original_preflight_and_combination_diagnostic(prepared, tmp_path, name):
+    failure = consumer.failed_result('approval', gate.PreparationError(PRIVATE_MARKER, 'JSON_SHA256_MISMATCH'))
+    (tmp_path / name).write_bytes(consumer.encoded(failure['diagnostic'] if name.endswith('-failure.json') else failure))
+    result, value, _ = collector(tmp_path, prepared, {s: 'failure' for s in (*STEPS, 'combine')})
+    assert result.returncode == 0, result.stderr
+    assert any(d['predicate'] == 'JSON_SHA256_MISMATCH' and d['stage'] == 'approval' for d in value['diagnostics'])
+
+
+def test_collector_invalid_step_context_and_output_file_failure_are_public(prepared, tmp_path):
+    result, value, _ = collector(tmp_path, prepared, {}, {'STEP_CONTEXT': '{'})
+    assert result.returncode == 0 and value['passed'] is False
+    assert value['diagnostics'][0]['stage'] == 'always-collector'
+    (tmp_path / 'costflow-public-upload.json').unlink()
+    output = tmp_path / 'unwritable-output'
+    output.mkdir()
+    result, _, _ = collector(tmp_path, prepared, {}, {'GITHUB_OUTPUT': str(output)})
+    assert result.returncode == 1 and 'PUBLIC_UPLOAD_PATH_OUTPUT_FAILED' in result.stdout
+
+
+@pytest.mark.parametrize('case', ['absent', 'duplicate', 'quoted-cn', 'trailing', 'wrong-tag', 'malformed'])
+def test_subject_der_rejects_non_organization_display_spoof(case):
+    def tlv(tag, value):
+        return bytes([tag, len(value)]) + value
+    def rdn(oid, value):
+        return tlv(49, tlv(48, tlv(6, oid) + tlv(12, value)))
+    microsoft = rdn(b'\x55\x04\x0a', b'Microsoft Corporation')
+    der = {'absent': tlv(48, rdn(b'\x55\x04\x03', b'Microsoft Corporation')),
+           'duplicate': tlv(48, microsoft + microsoft),
+           'quoted-cn': tlv(48, rdn(b'\x55\x04\x03', b'Other, O=Microsoft Corporation, Else') + rdn(b'\x55\x04\x0a', b'Untrusted Corporation')),
+           'trailing': tlv(48, microsoft) + b'\x00', 'wrong-tag': tlv(49, microsoft),
+           'malformed': b'\x30\x82\xff\xff'}[case]
+    with pytest.raises(gate.PreparationError):
+        consumer.sdk_organization(der.hex())
+
+
+@pytest.mark.parametrize('damage', ['minimal', 'nested-scope', 'changed-after-combine'])
+def test_collector_requires_the_trusted_combiner_original_bytes(archive, prepared, tmp_path, damage):
+    assert inspect_cli(archive, prepared, tmp_path)[0] == 0
+    sdk_path = tmp_path / 'costflow-input-sdk.json'
+    sdk_path.write_bytes(consumer.encoded(sdk_receipt(prepared)))
+    outcomes = {s: 'success' for s in (*STEPS, 'combine')}
+    args = argparse.Namespace(input_receipt=tmp_path / 'costflow-input-result.json', sdk=sdk_path, outcomes=tmp_path / 'outcomes.json')
+    args.outcomes.write_bytes(consumer.encoded({s: outcomes[s] for s in STEPS}))
+    value = consumer.combine_receipts(args, prepared[0], prepared[1])
+    expected_hash = consumer.digest(consumer.encoded(value))
+    if damage == 'minimal':
+        for kind in ('input', 'sdk'):
+            value[kind] = {k: v for k, v in value[kind].items() if k in {'passed', 'implementation', 'consumer', 'approval_sha256'}}
+    elif damage == 'nested-scope':
+        value['sdk']['key_operations_performed'] = True
+    else:
+        value['sdk']['tool']['sha256_before'] = 'f' * 64
+    (tmp_path / 'costflow-input-receipt.json').write_bytes(consumer.encoded(value))
+    result, bundle, _ = collector(tmp_path, prepared, outcomes, approved_hash=expected_hash)
+    assert result.returncode == 0 and bundle['passed'] is False and bundle['internal_input_inspection_ready'] is False
+    assert bundle['sdk']['key_operations_performed'] is False
+
+
+@pytest.mark.parametrize('value', [PRIVATE_MARKER, 'CODE_WITH_BAD_PREDICATE'])
+def test_negative_input_failure_code_is_fixed_and_matches_predicate_in_both_readbacks(prepared, tmp_path, value):
+    negative = consumer.failed_result('archive', OSError(5, PRIVATE_MARKER))
+    negative['failure_code'] = value
+    path = tmp_path / 'costflow-input-result.json'
+    path.write_bytes(consumer.encoded(negative))
+    observed = consumer.read_stage_receipt(path, 'input', prepared[0], prepared[1])
+    assert observed['passed'] is False and observed['diagnostic']['predicate'] == 'INSPECTION_FAILURE_CODE_REJECTED'
+    assert PRIVATE_MARKER not in json.dumps(observed)
+    result, bundle, _ = collector(tmp_path, prepared, {s: 'failure' for s in (*STEPS, 'combine')})
+    assert result.returncode == 0 and bundle['input']['passed'] is False
+    assert 'failure_code' not in bundle['input']
+
+
+def test_actual_python_combine_emits_only_its_original_verified_byte_hash(archive, prepared, tmp_path, capsys):
+    assert inspect_cli(archive, prepared, tmp_path)[0] == 0
+    capsys.readouterr()
+    sdk_path = tmp_path / 'costflow-input-sdk.json'
+    sdk_path.write_bytes(consumer.encoded(sdk_receipt(prepared)))
+    outcomes = tmp_path / 'outcomes.json'
+    outcomes.write_bytes(consumer.encoded({s: 'success' for s in STEPS}))
+    path = tmp_path / 'costflow-input-receipt.json'
+    assert consumer.main(['combine', *prepared[2], '--input-receipt', str(tmp_path / 'costflow-input-result.json'),
+                          '--sdk', str(sdk_path), '--outcomes', str(outcomes), '--receipt', str(path)]) == 0
+    seal = json.loads(capsys.readouterr().out)
+    assert seal == {'combined_receipt_sha256': gate._sha256(path)}
+
+
+def test_exact_combine_step_publishes_python_expectation_and_never_reseals_a_later_file(prepared, tmp_path):
+    workflow = yaml.safe_load((consumer.ROOT / consumer.WORKFLOW).read_text())
+    code = next(s['run'] for s in workflow['jobs']['input_inspection']['steps'] if s.get('id') == 'combine')
+    # Deliberately different later file contents: shell must carry the producer's expected digest.
+    original = b'public-original-verified-combined-result'
+    harness = '''function python {
+      [IO.File]::WriteAllText((Join-Path $env:RUNNER_TEMP 'costflow-input-receipt.json'),'public-later-corrupt-file')
+      $global:LASTEXITCODE=0
+      Write-Output ('{"combined_receipt_sha256":"'+$env:EXPECTED_COMBINED_HASH+'"}')
+    }
+    ''' + code
+    output = tmp_path / 'step-output.txt'
+    result = run_ps(tmp_path, harness, {**prepared[1], 'RUNNER_TEMP': str(tmp_path), 'GITHUB_OUTPUT': str(output),
+                    'EXPECTED_COMBINED_HASH': consumer.digest(original),
+                    'STEP_CONTEXT': json.dumps({s: {'outcome': 'success'} for s in STEPS})})
+    assert result.returncode == 0, result.stderr
+    assert output.read_text().strip() == 'receipt_sha256=' + consumer.digest(original)
+    assert consumer.digest(original) != gate._sha256(tmp_path / 'costflow-input-receipt.json')
