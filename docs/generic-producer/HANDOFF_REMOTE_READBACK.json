@@ -1,0 +1,419 @@
+{
+  "schema": "costflow.generic_handoff_remote_readback.v1",
+  "checked_utc": "2026-10-04 23:38:14 UTC",
+  "repository": "justintanghx/CostFlow",
+  "raw_file_byte_sha256_readbacks": [
+    {
+      "group": "future_controls",
+      "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "path": "costflow/__init__.py",
+      "sha256": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7",
+      "git_blob": "20ffe5ac9eaeea670bf0ab8d263752b246911bff",
+      "mode": "100644",
+      "bytes": 237,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "future_controls",
+      "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "path": "costflow/services/__init__.py",
+      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+      "git_blob": "8b137891791fe96927ad78e64b0aad7bded08bdc",
+      "mode": "100644",
+      "bytes": 1,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "future_controls",
+      "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "path": "costflow/services/package_content.py",
+      "sha256": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a",
+      "git_blob": "4d4df37f62cb97e28777ef3824a65cb6d8195f82",
+      "mode": "100644",
+      "bytes": 6311,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "future_controls",
+      "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "path": "scripts/cloud_dev.py",
+      "sha256": "cbc74795eda3a8bb46f2e4bea6e42daf709a06ad2e13f321f39e69826d8b10ce",
+      "git_blob": "60676f6a6874ddf471911973942815718f71a1fc",
+      "mode": "100644",
+      "bytes": 25629,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "future_controls",
+      "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "path": "scripts/cloud_release_assets.py",
+      "sha256": "029ad0fc698b610a0540afce88659658d081f27813ecd3f2dea82555bd9ee074",
+      "git_blob": "4c9f25c39959531ee615762ba9b5f823a74beae1",
+      "mode": "100644",
+      "bytes": 33780,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "future_controls",
+      "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "path": "scripts/cloud_signing_policy.json",
+      "sha256": "a6cb3d16e8b2d0aacc4640842d68ed35d58c29802b69df7f95c9cbee7018d84b",
+      "git_blob": "3d781c13f87a549776e78d417d9850e3f4ce6a5f",
+      "mode": "100644",
+      "bytes": 1750,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "future_controls",
+      "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "path": "scripts/cloud_unsigned_product.py",
+      "sha256": "ffd6b853c9a3d69e1c7381f0651e36eae688264bb541e0809d72bcac078565ab",
+      "git_blob": "560b18edcf00990d9c899d27d8a70fc6fb43bff5",
+      "mode": "100644",
+      "bytes": 20531,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "future_controls",
+      "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "path": "scripts/cloud_velopack_fixture.py",
+      "sha256": "aa18686cd7bc2a54bb8f3af2e7012cae8ab9dc15910ec78f04a57e0892800cf2",
+      "git_blob": "f95588b233f902333d92caebe5c952ef3911a40c",
+      "mode": "100644",
+      "bytes": 53255,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "future_controls",
+      "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "path": "scripts/cloud_velopack_tool_lock.json",
+      "sha256": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
+      "git_blob": "6ed59987e90e542bc642e1f6c555f5ad5f6e5eed",
+      "mode": "100644",
+      "bytes": 1389,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "future_controls",
+      "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "path": "scripts/fixed_signing_runtime/release_signing_preflight.py",
+      "sha256": "390e6c78c3a8f02f9a6ecd30c585421038229849d7dab6073e548e851ab33b43",
+      "git_blob": "315e70d34449341c0425e0889add5a88f6875ea5",
+      "mode": "100644",
+      "bytes": 85311,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "future_controls",
+      "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "path": "scripts/fixed_signing_runtime/source_contract.py",
+      "sha256": "4312f9701281d4969dc1ad35daa07f1314bd5d6681fd44ea983577f105f66ba1",
+      "git_blob": "a7f4c550a9da28f8322879228276cc194ca6e4ae",
+      "mode": "100644",
+      "bytes": 21195,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "future_controls",
+      "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "path": "scripts/generic_producer/__init__.py",
+      "sha256": "f32d815c6c906abaa4a3e1e48f14c6c41f9f1c6995961a4b666e4f1a3e541740",
+      "git_blob": "4a66a7bfc584f5f7eb9e54fcbf96ad5cf605524d",
+      "mode": "100644",
+      "bytes": 74,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "future_controls",
+      "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "path": "scripts/generic_producer/producer.py",
+      "sha256": "28611d794f71532f1e12279cca0907a895d35349efe35352cb1a744364555aaf",
+      "git_blob": "8eb7ccb37589b37776e89eb7937789758f5ce5f8",
+      "mode": "100644",
+      "bytes": 47273,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "future_controls",
+      "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "path": "scripts/release_226_feed.py",
+      "sha256": "8c1b8ee4d0d5bac7ad142ed400d721e7f2cbbc927b51ab1ba7886416e3bce0c1",
+      "git_blob": "16ca8722f27d54fd607ae8adf39cf63d846b297c",
+      "mode": "100644",
+      "bytes": 12004,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "future_controls",
+      "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "path": "scripts/release_signing_preflight.py",
+      "sha256": "10550f19d8024f5164f2dba7c4055f161b2cb8427cac6d38fac131e4de7ba2e7",
+      "git_blob": "b1792e9e56d9780d1eeda99bcbc38f166c6f6854",
+      "mode": "100644",
+      "bytes": 81332,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "future_overlays",
+      "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "path": ".github/workflows/cloud-unsigned-generic.yml",
+      "sha256": "7a0254051916adc01458fb686dae3ca7f6d02df235e9cd5d69ef9d372c956a16",
+      "git_blob": "a6a3189755dc4c258fb30a535c7ebef84ec67e80",
+      "mode": "100644",
+      "bytes": 7314,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "future_overlays",
+      "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "path": "scripts/generic_producer/policy.json",
+      "sha256": "87fa06bc8ae5232f0bdcd234f6da5c1463d98d2a6e3e77b4dd5a2aa673bcfb60",
+      "git_blob": "640c5a64f0c9c461805223218c09f50dc0a74644",
+      "mode": "100644",
+      "bytes": 2820,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "historical_recovered",
+      "commit": "4100ed969bd00b59d5f8d3408226103486334bc4",
+      "path": ".github/workflows/cloud-unsigned-generic.yml",
+      "sha256": "8fbd005775f5b9eb54c97e45da5f1ee1f39d8d1c807683abfea7a110ef31504c",
+      "git_blob": "ec4f93634de56a91773a9ec9e6beef30b4e5c31a",
+      "mode": "100644",
+      "bytes": 6139,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "historical_recovered",
+      "commit": "4100ed969bd00b59d5f8d3408226103486334bc4",
+      "path": "scripts/generic_producer/policy.json",
+      "sha256": "19d5d166f8d24a3668b8eb7250d2c28c43b6a1fdfa0035b44ce2b15355bdb03b",
+      "git_blob": "8bd39333aba837f0f02cf1092bfe1a9275adc33f",
+      "mode": "100644",
+      "bytes": 2796,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "historical_recovered",
+      "commit": "4100ed969bd00b59d5f8d3408226103486334bc4",
+      "path": "scripts/generic_producer/producer.py",
+      "sha256": "560d3f2f90465b6aa8bbc76fa62a1f24b05a30d516b528c6502a6627f0f4bca7",
+      "git_blob": "65ba61f76a865ce75a643c1aa39e14e816c1fedd",
+      "mode": "100644",
+      "bytes": 40726,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "historical_recovered",
+      "commit": "4100ed969bd00b59d5f8d3408226103486334bc4",
+      "path": "scripts/fixed_signing_runtime/release_signing_preflight.py",
+      "sha256": "a741624b7541d80094f15cd4d509d585e79a608c555fc10ecbb700192ff5a1b9",
+      "git_blob": "1b39f59c82a897353d9640674c09fe903b18735d",
+      "mode": "100644",
+      "bytes": 85243,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "bounded_product",
+      "commit": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
+      "path": ".github/workflows/ci.yml",
+      "git_blob": "4e1589b290ecdea6368f37f9da3177c2d065b338",
+      "sha256": "0e627c5138851fe4c526d5736f3d411e75ea3a5b16a376828cc65e5cdead8f26",
+      "bytes": 8510,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "bounded_product",
+      "commit": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
+      "path": "scripts/ci_postgres_partition.py",
+      "git_blob": "558b914a953644d513e138bcc57fb277b91f1f81",
+      "sha256": "58cbdb427fce313401bf204d0fafe9d9e2ee15e973e623e4ceb966174834ff3d",
+      "bytes": 11681,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "bounded_product",
+      "commit": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
+      "path": "tests/test_ci_postgres_partition.py",
+      "git_blob": "be0612ec41f992bb5fd91c1a2d4336f716768495",
+      "sha256": "758402f46ddb0d1a48450144ef6df68363388ce42a54cbed16c7639ed8eaf670",
+      "bytes": 9620,
+      "API_bytes_verified": true,
+      "API_sha256_verified": true
+    },
+    {
+      "group": "bounded_product",
+      "commit": "48cf9d3f3347b99dac976fbfd0a19cf259b1af56",
+      "path": ".github/workflows/ci.yml",
+      "git_blob": "4e1589b290ecdea6368f37f9da3177c2d065b338",
+      "sha256": "0e627c5138851fe4c526d5736f3d411e75ea3a5b16a376828cc65e5cdead8f26",
+      "bytes": 8510,
+      "API_bytes_sha256_verified": true
+    },
+    {
+      "group": "bounded_product",
+      "commit": "48cf9d3f3347b99dac976fbfd0a19cf259b1af56",
+      "path": "scripts/ci_postgres_partition.py",
+      "git_blob": "558b914a953644d513e138bcc57fb277b91f1f81",
+      "sha256": "58cbdb427fce313401bf204d0fafe9d9e2ee15e973e623e4ceb966174834ff3d",
+      "bytes": 11681,
+      "API_bytes_sha256_verified": true
+    },
+    {
+      "group": "bounded_product",
+      "commit": "48cf9d3f3347b99dac976fbfd0a19cf259b1af56",
+      "path": "tests/test_ci_postgres_partition.py",
+      "git_blob": "be0612ec41f992bb5fd91c1a2d4336f716768495",
+      "sha256": "758402f46ddb0d1a48450144ef6df68363388ce42a54cbed16c7639ed8eaf670",
+      "bytes": 9620,
+      "API_bytes_sha256_verified": true
+    },
+    {
+      "path": ".github/workflows/cloud-unsigned-generic.yml",
+      "commit": "6248854894e2eb5ba3492dec7ce8755bd210c738",
+      "bytes": 7301,
+      "sha256": "12fb33b98cb62373d6c2a33a6fcdd8900b73094377336df44c07da39eb516f43",
+      "API_bytes_sha256_verified": true
+    },
+    {
+      "path": "scripts/generic_producer/policy.json",
+      "commit": "6248854894e2eb5ba3492dec7ce8755bd210c738",
+      "bytes": 2825,
+      "sha256": "8fb8657978588aff416c8274193519d87588a3f6ddebdb4455218f72c5e023ef",
+      "API_bytes_sha256_verified": true
+    }
+  ],
+  "Git_commit_tree_parent_readbacks": [
+    {
+      "sha": "265565a535fe238078058cdd2c83ac6fcf4e19d4",
+      "tree": "75d923d2a7b48a73df35b9dc458e9d6223db65c1",
+      "parents": [
+        "c133830ca82cbf96c65db3b52fe07262eb0ed6b5"
+      ],
+      "API_commit_tree_parents_verified": true
+    },
+    {
+      "sha": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "tree": "775e58f8611bd3ca4da903eb73d761226c191e50",
+      "parents": [
+        "265565a535fe238078058cdd2c83ac6fcf4e19d4"
+      ],
+      "API_commit_tree_parents_verified": true
+    },
+    {
+      "sha": "4100ed969bd00b59d5f8d3408226103486334bc4",
+      "tree": "60e482f2a1f25ae4a90b5b8c2a442148706e9dd4",
+      "parents": [
+        "e6d38a192997983b1e231e453b0b4e44cd9568cb"
+      ],
+      "API_commit_tree_parents_verified": true
+    },
+    {
+      "sha": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
+      "tree": "7ecd52fe11e7ad269f037af39d24b4d2265e3917",
+      "parents": [
+        "550d14fbfb4d90867b66c639fff75237c456020d"
+      ],
+      "API_commit_tree_parents_verified": true
+    },
+    {
+      "sha": "6248854894e2eb5ba3492dec7ce8755bd210c738",
+      "tree": "cbb050c3b229ed44a8287f9a08a560ce44ed9ad6",
+      "parents": [
+        "265565a535fe238078058cdd2c83ac6fcf4e19d4",
+        "4100ed969bd00b59d5f8d3408226103486334bc4",
+        "0bb4555127f4db8ab82198854c7610a0b2261a2f"
+      ],
+      "API_commit_tree_parents_verified": true
+    },
+    {
+      "sha": "48cf9d3f3347b99dac976fbfd0a19cf259b1af56",
+      "tree": "7ecd52fe11e7ad269f037af39d24b4d2265e3917",
+      "parents": [
+        "01603c0a92341e596736fe3ab098c18b7fe70ec8"
+      ],
+      "API_commit_tree_parents_verified": true,
+      "head_commit_has_no_ci_skip_directive": true
+    }
+  ],
+  "runs": [
+    {
+      "sha": "265565a535fe238078058cdd2c83ac6fcf4e19d4",
+      "total_count": 0
+    },
+    {
+      "sha": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+      "total_count": 0
+    },
+    {
+      "sha": "4100ed969bd00b59d5f8d3408226103486334bc4",
+      "total_count": 0
+    },
+    {
+      "sha": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
+      "total_count": 0
+    },
+    {
+      "sha": "6248854894e2eb5ba3492dec7ce8755bd210c738",
+      "total_count": 0
+    },
+    {
+      "sha": "48cf9d3f3347b99dac976fbfd0a19cf259b1af56",
+      "total_count": 0
+    }
+  ],
+  "latest_published_refs": [
+    {
+      "ref": "refs/heads/cloud/preparation/bounded-ci-c-20261004",
+      "sha": "48cf9d3f3347b99dac976fbfd0a19cf259b1af56"
+    },
+    {
+      "ref": "refs/heads/cloud/generic-producer-handoff-c-20261004",
+      "sha": "6248854894e2eb5ba3492dec7ce8755bd210c738"
+    }
+  ],
+  "main_unchanged": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+  "entry_absence_404": [
+    {
+      "url": "https://api.github.com/repos/justintanghx/CostFlow/git/ref/tags/costflow-unsigned-generic-v1",
+      "absent404": true
+    },
+    {
+      "url": "https://api.github.com/repos/justintanghx/CostFlow/contents/.github/workflows/cloud-unsigned-generic.yml?ref=main",
+      "absent404": true
+    }
+  ],
+  "encoded_branch_resource_failure_resolved_by_exact_git_ref_reads": true,
+  "all_15_new_producer_controls_remote_readable": true,
+  "historical_4100_source_now_remote_readable": true,
+  "preparation_branch_policy_workflow_disabled_API_readback": true,
+  "actual_CI_unsigned_signing_runs_started": false,
+  "keys_certificates_secrets_read_exported_imported_transmitted": false,
+  "latest_documentation_carrier_will_only_update_review_records": true,
+  "billing_allowances_still_unknown": true,
+  "zero_added_spend_execution_not_qualified": true,
+  "repository_settings_App_permissions_security_Signing_main_PR_release_production_changes": false
+}

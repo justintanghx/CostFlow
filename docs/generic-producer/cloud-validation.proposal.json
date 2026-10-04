@@ -8,7 +8,7 @@
   "activation_commit": null,
   "activation_tree": null,
   "dispatch": null,
-  "source_commit": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
+  "source_commit": "48cf9d3f3347b99dac976fbfd0a19cf259b1af56",
   "authorization_batch": null,
   "max_incremental_usd": 0,
   "installed_ref": "costflow-unsigned-generic-v1",
@@ -153,5 +153,7 @@
     "workflow_sha256": "7a0254051916adc01458fb686dae3ca7f6d02df235e9cd5d69ef9d372c956a16",
     "policy_raw_sha256": "87fa06bc8ae5232f0bdcd234f6da5c1463d98d2a6e3e77b4dd5a2aa673bcfb60",
     "policy_canonical_sha256": "ad31668386a2382db7bead88d380e5afb8f06499aa6b4ac8f1c8a67c1ef11d3f"
-  }
+  },
+  "proposed_authorization_batch_not_approved": "a958f2ea715b6ab26e4c8234e3cd98ba079913fae204999e373e4aab1f8e58f7",
+  "proposed_dispatch_body_not_sent": "docs/generic-producer/dispatch.request.proposal.json"
 }

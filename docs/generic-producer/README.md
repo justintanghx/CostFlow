@@ -180,10 +180,14 @@ and [Actions billing](https://docs.github.com/en/billing/concepts/product-billin
 
 The source-550 exact-SHA query returned zero CI runs. Changing CI creates the new
 [bounded product candidate](BOUNDED_CI_CANDIDATE.json)
-`01603c0a92341e596736fe3ab098c18b7fe70ec8`, tree
+`48cf9d3f3347b99dac976fbfd0a19cf259b1af56`, tree
 `7ecd52fe11e7ad269f037af39d24b4d2265e3917`: only CI, its existing report helper
 and its tests change. Application, packaging recipes and all locks remain byte
 identical to `550d14fb…`; the new candidate still needs its own real CI.
+The preparation branch has no push trigger and the final product HEAD has no
+CI skip directive, so a later approved owner PR can run the required checks.
+The prior skip-marked preparation commit remains history only.
+See [GitHub's commit-message skip rules](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs).
 A new artifact cannot inherit the deleted legacy artifact's exception.
 One CI (90/15/5), producer (40) and separately approved native batch (35) reserve
 185 aggregate job minutes / 350 conservative review units. This is not elapsed
@@ -199,7 +203,9 @@ After the parent freezes the matching code/policy/authority and registers the
 immutable entry, the one execution endpoint is
 `POST /repos/justintanghx/CostFlow/actions/workflows/cloud-unsigned-generic.yml/dispatches`,
 with ref `costflow-unsigned-generic-v1`, source commit
-`01603c0a92341e596736fe3ab098c18b7fe70ec8` and the parent's fresh approved batch.
+`48cf9d3f3347b99dac976fbfd0a19cf259b1af56` and the fresh review nonce in
+[dispatch.request.proposal.json](dispatch.request.proposal.json), after the parent
+approves that exact batch. This file is a proposed request body, not authorization.
 No request is sent by this preparation. Use an existing authorized CostFlow
 Actions-write client or the owner's GitHub workflow UI; do not broaden the
 Signing-only controller PAT or the source-read-only PAT by assumption.

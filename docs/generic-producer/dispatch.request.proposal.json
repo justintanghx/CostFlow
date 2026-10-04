@@ -1,0 +1,7 @@
+{
+  "ref": "costflow-unsigned-generic-v1",
+  "inputs": {
+    "source_commit": "48cf9d3f3347b99dac976fbfd0a19cf259b1af56",
+    "authorization_batch": "a958f2ea715b6ab26e4c8234e3cd98ba079913fae204999e373e4aab1f8e58f7"
+  }
+}

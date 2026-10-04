@@ -82,7 +82,7 @@
   "product_source_binding": {
     "old_commit": "550d14fbfb4d90867b66c639fff75237c456020d",
     "old_tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf",
-    "proposed_commit": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
+    "proposed_commit": "48cf9d3f3347b99dac976fbfd0a19cf259b1af56",
     "proposed_tree": "7ecd52fe11e7ad269f037af39d24b4d2265e3917",
     "changed_files": [
       ".github/workflows/ci.yml",
@@ -154,12 +154,15 @@
     "repository": "justintanghx/CostFlow",
     "workflow": "cloud-unsigned-generic.yml",
     "ref": "costflow-unsigned-generic-v1",
-    "source_commit": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
-    "authorization_batch": "parent generates a fresh reviewed batch; no consumed approval reused",
+    "source_commit": "48cf9d3f3347b99dac976fbfd0a19cf259b1af56",
+    "authorization_batch": "a958f2ea715b6ab26e4c8234e3cd98ba079913fae204999e373e4aab1f8e58f7",
     "requires_before_entry": "parent-approved registration/rebind, exact-source newest successful CI attempt1/all jobs/owner nonfork PR, fresh no-spend allowance evidence",
     "after_entry": "team waits terminal producer success, verifies small artifact API digest/CRC/allowlist/normalized hashes, passes generated six-field request through existing Signing controller under reviewed new scope",
-    "request_sent": false
+    "request_sent": false,
+    "dispatch_request_file": "docs/generic-producer/dispatch.request.proposal.json",
+    "batch_is_new_public_nonce_not_execution_authority": true
   },
   "policy_proposed_enabled_raw_sha256": "87fa06bc8ae5232f0bdcd234f6da5c1463d98d2a6e3e77b4dd5a2aa673bcfb60",
-  "policy_proposed_enabled_canonical_sha256": "ad31668386a2382db7bead88d380e5afb8f06499aa6b4ac8f1c8a67c1ef11d3f"
+  "policy_proposed_enabled_canonical_sha256": "ad31668386a2382db7bead88d380e5afb8f06499aa6b4ac8f1c8a67c1ef11d3f",
+  "proposed_fresh_batch_not_approved": "a958f2ea715b6ab26e4c8234e3cd98ba079913fae204999e373e4aab1f8e58f7"
 }

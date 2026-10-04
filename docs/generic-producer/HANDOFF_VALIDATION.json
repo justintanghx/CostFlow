@@ -80,5 +80,27 @@
   "main_or_default_entry_or_tag_or_authority_changes": false,
   "signing_repository_access_or_changes": false,
   "Windows_guard_files_changed": false,
-  "release_or_production_changes": false
+  "release_or_production_changes": false,
+  "final_product_binding_spotcheck": {
+    "passed": true,
+    "actual_product_commit": "48cf9d3f3347b99dac976fbfd0a19cf259b1af56",
+    "actual_product_tree": "7ecd52fe11e7ad269f037af39d24b4d2265e3917",
+    "real_Git_source_lock_recipe_bytes": true,
+    "actual_profile": {
+      "commit": "48cf9d3f3347b99dac976fbfd0a19cf259b1af56",
+      "tree": "7ecd52fe11e7ad269f037af39d24b4d2265e3917",
+      "release_version": "2.4.7-rc.1",
+      "python": "3.13.7",
+      "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+    },
+    "recipe_sha256": {
+      "CostFlow.spec": "4542c47d8e3f4769ed041a881cba596f99f43d07fae9566dd7083233c64d5c7d",
+      "scripts/cloud_dev.py": "cbc74795eda3a8bb46f2e4bea6e42daf709a06ad2e13f321f39e69826d8b10ce"
+    },
+    "all_source_and_seven_lock_blobs_equal_550": true,
+    "CI_PR_jobs_are_explicit_models_not_real_qualification": true,
+    "product_code_executed": false,
+    "CI_head_message_has_skip_directive": false,
+    "connected_API_commit_metadata_reconstructed_exactly_by_Git_hash": true
+  }
 }

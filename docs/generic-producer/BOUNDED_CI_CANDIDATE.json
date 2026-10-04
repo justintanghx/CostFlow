@@ -2,7 +2,7 @@
   "schema": "costflow.bounded_product_ci_candidate.v1",
   "base_commit": "550d14fbfb4d90867b66c639fff75237c456020d",
   "base_tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf",
-  "commit": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
+  "commit": "48cf9d3f3347b99dac976fbfd0a19cf259b1af56",
   "tree": "7ecd52fe11e7ad269f037af39d24b4d2265e3917",
   "preparation_branch": "cloud/preparation/bounded-ci-c-20261004",
   "changed_paths": [
@@ -30,5 +30,11 @@
   "application_and_packaging_lock_recipe_blobs_unchanged": true,
   "execution_authorized": false,
   "run_started": false,
-  "ref_route_not_qualifying_until_parent_approved_owner_pr": true
+  "ref_route_not_qualifying_until_parent_approved_owner_pr": true,
+  "parent_commit": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
+  "previous_preparation_commit": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
+  "head_commit_has_no_ci_skip_directive": true,
+  "previous_skip_marked_object_is_history_only": true,
+  "local_only_unpublished_proposal_commit_preserved": "bd46632542daf40b1621a5ff341d8f047847142c",
+  "published_through_connected_GitHub_API": true
 }

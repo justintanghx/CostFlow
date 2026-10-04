@@ -247,13 +247,14 @@
       }
     },
     "restored_without_old_zip_or_private_material": true,
-    "source_publication_is_not_old_producer_registration": true
+    "source_publication_is_not_old_producer_registration": true,
+    "remote_commit_tree_and_original_controls_readable": true
   },
   "bounded_product_candidate": {
     "schema": "costflow.bounded_product_ci_candidate.v1",
     "base_commit": "550d14fbfb4d90867b66c639fff75237c456020d",
     "base_tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf",
-    "commit": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
+    "commit": "48cf9d3f3347b99dac976fbfd0a19cf259b1af56",
     "tree": "7ecd52fe11e7ad269f037af39d24b4d2265e3917",
     "preparation_branch": "cloud/preparation/bounded-ci-c-20261004",
     "changed_paths": [
@@ -281,7 +282,13 @@
     "application_and_packaging_lock_recipe_blobs_unchanged": true,
     "execution_authorized": false,
     "run_started": false,
-    "ref_route_not_qualifying_until_parent_approved_owner_pr": true
+    "ref_route_not_qualifying_until_parent_approved_owner_pr": true,
+    "parent_commit": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
+    "previous_preparation_commit": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
+    "head_commit_has_no_ci_skip_directive": true,
+    "previous_skip_marked_object_is_history_only": true,
+    "local_only_unpublished_proposal_commit_preserved": "bd46632542daf40b1621a5ff341d8f047847142c",
+    "published_through_connected_GitHub_API": true
   },
   "runnable_entry_or_authority_installed": false,
   "cloud_execution_started": false,
@@ -289,6 +296,25 @@
   "shared_integration_refs_updated": false,
   "saved_e7_commit": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
   "main_before_push": "1178b2ccca247d526ae3dd564d209f341b588ab3",
-  "remote_API_readback_pending": true,
-  "qualification": "Offline control/source preparation only; current Signing e0d remains incompatible until parent-approved immutable rebind; actual quota/CI/unsigned/native signing pending"
+  "remote_API_readback_pending": false,
+  "qualification": "Offline control/source preparation only; current Signing e0d remains incompatible until parent-approved immutable rebind; actual quota/CI/unsigned/native signing pending",
+  "product_candidate_message_correction": {
+    "previous_preparation_commit": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
+    "proposed_product_commit": "48cf9d3f3347b99dac976fbfd0a19cf259b1af56",
+    "tree_unchanged": true,
+    "reason": "Prior preparation head had a CI skip directive; later owner PR requires an eligible plain-message head",
+    "cloud_runs_started": false
+  },
+  "publication_transport": {
+    "initial_atomic_Git_push": true,
+    "later_git_push_credential_unavailable": true,
+    "fallback_connected_GitHub_API_only_to_existing_preparation_branches": true,
+    "credential_values_read_or_changed": false,
+    "unpublished_local_source_metadata_commit_preserved": "57f7f46518dc453514b091ab942b55f90ade0d6e",
+    "unpublished_local_product_metadata_commit_preserved": "bd46632542daf40b1621a5ff341d8f047847142c"
+  },
+  "remote_readback_record": "docs/generic-producer/HANDOFF_REMOTE_READBACK.json",
+  "raw_files_verified_remotely": 29,
+  "commits_verified_remotely": 6,
+  "latest_product_source_commit": "48cf9d3f3347b99dac976fbfd0a19cf259b1af56"
 }

@@ -69,5 +69,7 @@
   "code_object_contains_proposed_enabled_bytes_for_review_only": true,
   "preparation_branch_policy_and_workflow_remain_disabled": true,
   "publication_plan": "reachable inert ancestor of disabled preparation carrier; no direct executable tag/ref",
-  "product_candidate": "01603c0a92341e596736fe3ab098c18b7fe70ec8"
+  "product_candidate": "48cf9d3f3347b99dac976fbfd0a19cf259b1af56",
+  "product_candidate_is_separate_proposed_input_not_code_binding": true,
+  "initial_code_object_docs_product_reference_history_only": "01603c0a92341e596736fe3ab098c18b7fe70ec8"
 }
