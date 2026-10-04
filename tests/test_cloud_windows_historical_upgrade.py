@@ -282,6 +282,309 @@ def test_phased_upgrade_uses_same_install_and_profile_with_one_seed(upgrade_driv
                    for version, name, digest in upgrade_driver.bound_reads)
 
 
+def native_input(public_proof, version="2.4.6"):
+    return {"schema": historical.NATIVE_INPUT_SCHEMA,
+            "product_source": historical.historical_identity(version)[0],
+            "root_der_base64": public_proof["root_der_base64"]}
+
+
+@pytest.mark.parametrize("version", ["2.4.4", "2.4.6"])
+def test_native_input_needs_explicit_policy_and_never_asserts_external_crypto(proof, version):  # noqa: F811
+    public = native_input(proof, version)
+    assert historical.validate_proof(public, {}, version=version, native_trust_required=True) is public
+    with pytest.raises(RuntimeError):
+        historical.validate_proof(public, {}, version=version)
+    proof["product_source"] = public["product_source"]
+    with pytest.raises(RuntimeError):
+        historical.validate_proof(proof, {}, version=version, native_trust_required=True)
+
+
+@pytest.mark.parametrize("mutation", ["source", "root", "extra-files", "positive-flags", "policy-bool"])
+def test_native_input_rejects_wrong_identity_or_self_asserted_proof(proof, mutation):  # noqa: F811
+    public = native_input(proof)
+    if mutation == "source":
+        public["product_source"] = historical.BASELINE_SOURCE
+    elif mutation == "root":
+        public["root_der_base64"] = "c3ludGhldGljLW90aGVyLXJvb3Q="
+    elif mutation == "extra-files":
+        public["files"] = proof["files"]
+    elif mutation == "positive-flags":
+        public.update(dict.fromkeys(historical.CHECKS, True))
+    with pytest.raises(RuntimeError):
+        historical.validate_proof(public, {}, native_trust_required=1 if mutation == "policy-bool" else True)
+
+
+@pytest.fixture
+def native_provider(tmp_path, monkeypatch):
+    path = tmp_path / "synthetic-public-image.exe"
+    path.write_bytes(b"synthetic-public-PE-not-executable")
+    identity = {"bytes": path.stat().st_size, "sha256": acceptance.digest(path)}
+    state = SimpleNamespace(path=path, identity=identity, checks={}, native_calls=0,
+                            native={"status": "0x00000000", "trusted": True, "state_closed": True,
+                                    "policy": "cache-only-no-revocation", "acceptance_gate": "not-evaluated"})
+    monkeypatch.setattr(signatures, "_cms_payload", lambda _p: b"synthetic-cms")
+    monkeypatch.setattr(historical, "public_chain", lambda *_a, **_k: {"issued_leaf_signature": True})
+    monkeypatch.setattr(signatures, "_cms_assessment", lambda *_a, **_k: {
+        "cms_signature": True, "code_signing_eku": True, "signer_thumbprint": signatures.SIGNER})
+    monkeypatch.setattr(historical, "native_signature_selection", lambda _p: {
+        "single_primary_signature": True, "secondary_signatures_absent": True})
+
+    def native(_path):
+        state.native_calls += 1
+        return state.native
+
+    monkeypatch.setattr(signatures, "_native_trust", native)
+    state.assess = lambda: historical.assess(path, identity, {}, checks=state.checks, native_trust_required=True)
+    return state
+
+
+@pytest.mark.parametrize("mutation", [None, "untrusted-root", "hash-mismatch", "trusted-bool", "status",
+                                     "close", "close-bool", "policy"])
+def test_native_provider_requires_zero_trust_and_closed_offline_state(native_provider, mutation):
+    state = native_provider
+    if mutation == "untrusted-root":
+        state.native.update(status="0x800b010a", trusted=False)
+    elif mutation == "hash-mismatch":
+        state.native.update(status="0x80096010", trusted=False)
+    elif mutation == "trusted-bool":
+        state.native["trusted"] = 1
+    elif mutation == "status":
+        state.native["status"] = "0x800b010a"
+    elif mutation in {"close", "close-bool"}:
+        state.native["state_closed"] = False if mutation == "close" else 1
+    elif mutation == "policy":
+        state.native["policy"] = "online-trust"
+    if mutation is None:
+        result = state.assess()
+        assert result["pe_image_binding"] == "windows-authenticode-policy"
+        assert result["timestamp_imprint_signature"] == "not-separately-qualified"
+        assert result["release_gate_satisfied"] is False
+        assert state.checks["image.bound_after"]["state"] == "complete"
+    else:
+        with pytest.raises(historical.ProvenanceFailure) as failure:
+            state.assess()
+        assert failure.value.receipt["code"] == "image.native_policy"
+        assert state.checks["image.native_trust"]["result"] == state.native
+        assert "image.bound_after" not in state.checks
+
+
+@pytest.mark.parametrize("failure", ["signer", "secondary", "changed-bytes"])
+def test_pinned_signer_signature_selection_and_stable_bytes_are_required(native_provider, monkeypatch, failure):
+    state = native_provider
+    if failure == "signer":
+        monkeypatch.setattr(signatures, "_cms_assessment", lambda *_a, **_k: {
+            "cms_signature": True, "code_signing_eku": True, "signer_thumbprint": "A" * 40})
+    elif failure == "secondary":
+        def blocked(_payload):
+            raise RuntimeError("synthetic secondary signature")
+        monkeypatch.setattr(historical, "native_signature_selection", blocked)
+    else:
+        def changed(_path):
+            state.path.write_bytes(b"changed synthetic image")
+            return state.native
+        monkeypatch.setattr(signatures, "_native_trust", changed)
+    with pytest.raises(historical.ProvenanceFailure) as error:
+        state.assess()
+    assert error.value.receipt["code"] == "image." + {
+        "signer": "cms_policy", "secondary": "signature_selection", "changed-bytes": "bound_after"}[failure]
+    if failure != "changed-bytes":
+        assert state.native_calls == 0
+
+
+@pytest.mark.parametrize("output", [None, "truthy", "extra", "malformed", "oversized"])
+def test_single_signature_reader_has_bounded_owned_input_and_no_inherited_credentials(monkeypatch, output):
+    monkeypatch.setenv("GITHUB_TOKEN", "synthetic-secret")
+    monkeypatch.setenv("GH_TOKEN", "synthetic-secret")
+    inputs = []
+
+    monkeypatch.setattr(historical.shutil, "which", lambda *_a, **_k: "/synthetic/pwsh")
+
+    def command(args, **kwargs):
+        assert args[:4] == ["/synthetic/pwsh", "-NoLogo", "-NoProfile", "-NonInteractive"]
+        assert kwargs["timeout"] == signatures.CMS_TIMEOUT_SECONDS
+        assert "GITHUB_TOKEN" not in kwargs["env"] and "GH_TOKEN" not in kwargs["env"]
+        assert kwargs["stdin"] == historical.subprocess.DEVNULL
+        assert hasattr(kwargs["stdout"], "fileno") and hasattr(kwargs["stderr"], "fileno")
+        path = Path(kwargs["env"]["COSTFLOW_NATIVE_CMS_FILE"])
+        inputs.append(path)
+        assert path.read_bytes() == b"synthetic-CMS"
+        if output == "malformed":
+            kwargs["stdout"].write(b"synthetic-invalid-json")
+            return SimpleNamespace(returncode=0)
+        if output == "oversized":
+            kwargs["stdout"].write(b"a" * 4097)
+            return SimpleNamespace(returncode=0)
+        value = {"single_primary_signature": True, "secondary_signatures_absent": True}
+        if output == "truthy":
+            value["secondary_signatures_absent"] = 1
+        elif output == "extra":
+            value["unbounded-certificate"] = "synthetic-private-output"
+        kwargs["stdout"].write(json.dumps(value).encode())
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(historical.subprocess, "run", command)
+    if output is None:
+        assert historical.native_signature_selection(b"synthetic-CMS")["secondary_signatures_absent"] is True
+    else:
+        with pytest.raises((RuntimeError, ValueError)):
+            historical.native_signature_selection(b"synthetic-CMS")
+    assert len(inputs) == 1 and not inputs[0].exists()
+    code = historical.NATIVE_SIGNATURE_SELECTION
+    assert "UnsignedAttributes" in code and "-notin" in code
+    assert "1.2.840.113549.1.9.6" in code and "1.3.6.1.4.1.311.3.3.1" in code
+
+
+@pytest.mark.parametrize("failure", ["timeout", "child-exit", "json"])
+def test_signature_selection_failures_keep_only_fixed_provenance_fields(monkeypatch, failure):
+    def command(*args, **kwargs):
+        if failure == "timeout":
+            raise historical.subprocess.TimeoutExpired("synthetic-private-command", 30,
+                                                        stderr=b"synthetic-private-certificate-path")
+        if failure == "child-exit":
+            kwargs["stderr"].write(b"synthetic-private-certificate-path")
+            return SimpleNamespace(returncode=1)
+        kwargs["stdout"].write(b"synthetic-private-json")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(historical.shutil, "which", lambda *_a, **_k: "/synthetic/pwsh")
+    monkeypatch.setattr(historical.subprocess, "run", command)
+    checks = {}
+    with pytest.raises(historical.ProvenanceFailure) as error:
+        historical.provenance_check(checks, "image.signature_selection",
+                                   lambda: historical.native_signature_selection(b"synthetic-cms"))
+    assert error.value.receipt["code"] == {
+        "timeout": "cms.timeout", "child-exit": "cms.child_exit", "json": "cms.json_invalid"}[failure]
+    assert error.value.receipt["subprocess"]["timed_out"] is (failure == "timeout")
+    assert "synthetic-private" not in json.dumps(checks) + str(error.value)
+
+
+@pytest.mark.parametrize("failure", ["child-exit", "json", "timeout", "success"])
+def test_signature_selection_preserves_first_failure_when_owned_cleanup_also_fails(monkeypatch, failure):
+    original = historical.tempfile.TemporaryDirectory
+
+    def directory(*args, **kwargs):
+        owned = original(*args, **kwargs)
+        cleanup = owned.cleanup
+
+        def failed_cleanup():
+            cleanup()  # Do not leave even synthetic inputs behind in this regression.
+            raise OSError("synthetic-private-cleanup-path")
+
+        owned.cleanup = failed_cleanup
+        return owned
+
+    def child(args, **kwargs):
+        if failure == "timeout":
+            raise historical.subprocess.TimeoutExpired("synthetic-private-command", 30)
+        kwargs["stdout"].write(b"invalid" if failure == "json" else
+            b'{"single_primary_signature":true,"secondary_signatures_absent":true}')
+        return SimpleNamespace(returncode=1 if failure == "child-exit" else 0)
+
+    monkeypatch.setattr(historical.tempfile, "TemporaryDirectory", directory)
+    monkeypatch.setattr(historical.shutil, "which", lambda *_a, **_k: "/synthetic/pwsh")
+    monkeypatch.setattr(historical.subprocess, "run", child)
+    with pytest.raises(RuntimeError) as error:
+        historical.native_signature_selection(b"synthetic-cms")
+    if failure == "success":
+        assert type(error.value) is RuntimeError
+        assert "input cleanup failed" in str(error.value)
+    else:
+        assert isinstance(error.value, signatures.SignatureDiagnosticError)
+        assert error.value.code == {"child-exit": "cms.child_exit", "json": "cms.json_invalid",
+                                    "timeout": "cms.timeout"}[failure]
+    assert "synthetic-private" not in str(error.value)
+
+
+def test_output_measurement_failure_cannot_replace_signature_selection_timeout(monkeypatch):
+    monkeypatch.setattr(historical.shutil, "which", lambda *_a, **_k: "/synthetic/pwsh")
+
+    def child(*args, **kwargs):
+        raise historical.subprocess.TimeoutExpired("synthetic-private-command", 30)
+
+    def fstat(_fd):
+        raise OSError("synthetic-private-output-fd")
+
+    monkeypatch.setattr(historical.subprocess, "run", child)
+    monkeypatch.setattr(historical.os, "fstat", fstat)
+    with pytest.raises(signatures.SignatureDiagnosticError) as error:
+        historical.native_signature_selection(b"synthetic-cms")
+    assert error.value.code == "cms.timeout" and error.value.process["timed_out"] is True
+    assert "stdout_bytes" not in error.value.process and "stderr_bytes" not in error.value.process
+
+
+@pytest.mark.parametrize("payload", [b"", "synthetic-string", b"a" * (signatures.MAX_CERTIFICATE_BYTES + 1)])
+def test_single_signature_reader_rejects_unbounded_input_before_child(payload, monkeypatch):
+    monkeypatch.setattr(acceptance, "command", lambda *_a, **_k: pytest.fail("No child for invalid input"))
+    with pytest.raises(RuntimeError, match="Bounded actual CMS"):
+        historical.native_signature_selection(payload)
+
+
+@pytest.mark.parametrize("version", ["2.4.4", "2.4.6"])
+def test_native_member_hashes_come_from_bound_original_full_before_execution(
+        tmp_path, monkeypatch, proof, native_provider, version):  # noqa: F811
+    full = tmp_path / "synthetic-original-full.nupkg"
+    members = {"image": b"synthetic-primary-image", "updater": b"synthetic-primary-updater"}
+    with zipfile.ZipFile(full, "w") as archive:
+        archive.writestr("CostFlow.nuspec", "<package><metadata><id>CostFlow</id><version>" + version +
+                         "</version><mainExe>CostFlow.exe</mainExe></metadata></package>")
+        archive.writestr("lib/app/CostFlow.exe", members["image"])
+        archive.writestr("lib/app/Squirrel.exe", members["updater"])
+    monkeypatch.setattr(historical, "SETUP_PACKAGE_OFFSET", 16)
+    setup = tmp_path / "synthetic-original-Setup.exe"
+    setup.write_bytes(b"s" * 16 + full.read_bytes())
+    assets = {role: {"name": path.name, "bytes": path.stat().st_size, "sha256": acceptance.digest(path)}
+              for role, path in (("setup", setup), ("full", full))}
+    public = native_input(proof, version)
+    input_file = tmp_path / "public-native-input.json"
+    input_file.write_text(json.dumps(public))
+    assets["proof"] = {"name": input_file.name, "bytes": input_file.stat().st_size,
+                       "sha256": acceptance.digest(input_file)}
+    known = {asset_id: assets[role] for role, asset_id in historical.historical_identity(version)[1].items()}
+    monkeypatch.setattr(historical.cloud_release_assets, "known_asset", known.__getitem__)
+    native_freeze = tmp_path / "freeze-native.json"
+    native_freeze.write_text(json.dumps({"schema": historical.SCHEMA, "ready": True,
+        "source": {"commit": "1" * 40, "tree": "2" * 40},
+        "product_source": historical.historical_identity(version)[0], "assets": assets}))
+    context = historical.validate(native_freeze, acceptance.digest(native_freeze), version=version, native_trust_required=True)
+    assert "files" not in context["proof"]
+    result = {"steps": {}, "provenance_checks": {}}
+    historical.verify_public_provenance(context, tmp_path, result)
+    for role, content in members.items():
+        assert context["proof"]["files"][role] == {"bytes": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+        assert not historical.CHECKS.intersection(context["proof"]["files"][role])
+    assert native_provider.native_calls == 3
+    assert result["provenance_checks"]["setup.embedded_package"]["state"] == "complete"
+    assert result["steps"]["public_provenance"]["member_identity_origin"] == "sha256-bound-original-full-package"
+    assert result["steps"]["public_provenance"]["timestamp_separately_qualified"] is False
+
+
+@pytest.mark.parametrize("blocked_version", ["2.4.4", "2.4.6"])
+def test_native_failure_in_either_version_stops_upgrade_before_profile_or_setup(
+        upgrade_driver, native_provider, monkeypatch, blocked_version):
+    state = upgrade_driver
+    state.baseline["native_trust_required"] = state.candidate["native_trust_required"] = True
+
+    def provenance(context, root, result):
+        version = "2.4.4" if context["freeze"]["product_source"] == historical.BASELINE_SOURCE else "2.4.6"
+        state.phase_order.append("proof-" + version)
+        if version == blocked_version:
+            native_provider.native.update(status="0x800b010a", trusted=False)
+        historical.assess(native_provider.path, native_provider.identity, {},
+                          checks=result["provenance_checks"], native_trust_required=True)
+
+    # Keep real file hashing for provider test; upgrade_driver patches _bound_file.
+    monkeypatch.setattr(signatures, "_bound_file", lambda p, n, h: (
+        acceptance.digest(p) == h and p.stat().st_size == n) or pytest.fail("Synthetic file binding changed"))
+    monkeypatch.setattr(historical, "verify_public_provenance", provenance)
+    result = state.execute_upgrade()
+    assert result["passed"] is result["functional_inplace_upgrade_qualified"] is False
+    assert result["failure"]["step"] == "public_provenance"
+    assert result["packaged_code_executed"] is result["profile_accessed"] is False
+    assert state.profile_operations == []
+    assert all(not phase.startswith("setup-") for phase in state.phase_order)
+    assert result["signature_policy"] == "native-success-required"
+
+
 @pytest.mark.parametrize("fault,step", [
     ("proof-2.4.4", "public_provenance"), ("proof-2.4.6", "public_provenance"),
     ("old-object-live", "baseline_exit_before_upgrade"), ("setup.exit", "upgrade_setup_install"),

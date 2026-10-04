@@ -679,6 +679,23 @@ reconstructed release is an input. All source/tree/blob/hash, member-count and
 128 KiB bundle / 64 KiB member bounds remain enforced before extraction.
 No new native run is authorized by this preparation or the archived milestone.
 
+The separate `--native-trust-required` option prepares the same fixed applied
+upgrade using `costflow.historical_native_signature_input.v1` inputs containing
+only `schema`, `product_source` and the pinned public `root_der_base64`. It needs
+no temporary external inspector or asserted PE/timestamp proof flags. Original
+Setup/full hashes remain mandatory; bounded image/updater hashes are measured
+from that original full package. The existing public certificate/CMS checks and
+Microsoft SignedCms attribute reader require one embedded primary signature,
+allowing only ordinary timestamp unsigned attributes. Cache-only WinVerifyTrust
+must then return zero, `trusted: true` and `state_closed: true` for all three PEs
+of both versions before profile access or Setup. Any chain failure, including
+the previously observed `0x800b010a`, blocks this path. Timestamp, revocation,
+consumer SmartScreen and formal release qualification stay false. The external
+proof profile and existing fixtures are unchanged. The current workflow cannot
+use native inputs unchanged: its owner must bind separate exact source/input
+hashes and the four-asset acquisition before any approved activation. This is
+offline preparation; no new Windows run or asset retrieval has occurred.
+
 Observation uses the verified base Python image with `-I -S -B` and the existing
 venv site-packages appended after stdlib, without executing `.pth` files or
 changing prefixes. Interpreter path overrides are rejected. The direct worker

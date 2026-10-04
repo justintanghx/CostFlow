@@ -46,6 +46,22 @@ from scripts import cloud_windows_signature as signatures  # noqa: E402
 
 SCHEMA = "costflow.historical_windows_diagnostic.v1"
 PROOF_SCHEMA = "costflow.historical_public_signature_proof.v1"
+NATIVE_INPUT_SCHEMA = "costflow.historical_native_signature_input.v1"
+NATIVE_SIGNATURE_SELECTION = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Security.Cryptography.Pkcs
+$cms = [System.Security.Cryptography.Pkcs.SignedCms]::new()
+$cms.Decode([System.IO.File]::ReadAllBytes($env:COSTFLOW_NATIVE_CMS_FILE))
+if ($cms.SignerInfos.Count -ne 1) { throw 'single-primary-required' }
+foreach ($attribute in $cms.SignerInfos[0].UnsignedAttributes) {
+    # Ordinary timestamps are permitted but never separately qualified here.
+    # Every other unsigned attribute, including nested/sealing signatures, blocks.
+    if ($attribute.Oid.Value -notin @('1.2.840.113549.1.9.6', '1.3.6.1.4.1.311.3.3.1')) {
+        throw 'secondary-signature-unsupported'
+    }
+}
+@{single_primary_signature=$true; secondary_signatures_absent=$true} | ConvertTo-Json -Compress
+"""
 PRODUCT_SOURCE = "095e488d85ac9c5540d8383992054922af42d2c0"
 ROOT_SHA256 = "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
 ROOT_SHA1 = "87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4"
@@ -70,7 +86,8 @@ PROVENANCE_CODES = {"full.bound_before", "full.bound_after", "package.images_dir
                     "package.manifest", "image.member", "image.extract", "updater.member", "updater.extract",
                     "setup.embedded_package"}
 PROVENANCE_CODES.update(role + "." + stage for role in ("image", "updater", "setup")
-                        for stage in ("bound_before", "cms_payload", "cms_verify", "cms_policy", "native_trust",
+                        for stage in ("bound_before", "cms_payload", "cms_verify", "cms_policy", "signature_selection",
+                                      "native_trust", "native_policy",
                                       "bound_after", "chain.root_decode", "chain.root_identity", "chain.root_signature",
                                       "chain.root_constraints", "chain.leaf_identity", "chain.leaf_signature",
                                       "chain.leaf_constraints", "chain.validity", "chain.eku"))
@@ -94,7 +111,8 @@ def historical_identity(version: str) -> tuple[str, dict]:
     raise RuntimeError("Only the fixed public 2.4.4 and 2.4.6 identities are supported")
 
 
-def validate(freeze: Path, sha256: str, acquired: Path | None = None, *, version: str = "2.4.6") -> dict:
+def validate(freeze: Path, sha256: str, acquired: Path | None = None, *, version: str = "2.4.6",
+             native_trust_required: bool = False) -> dict:
     product_source, role_ids = historical_identity(version)
     if (not isinstance(sha256, str) or re.fullmatch(r"[0-9a-f]{64}", sha256) is None
             or freeze.is_symlink() or not freeze.is_file() or freeze.stat().st_size > 64 * 1024
@@ -127,26 +145,36 @@ def validate(freeze: Path, sha256: str, acquired: Path | None = None, *, version
             raise RuntimeError("Small public proof required")
         files[role] = acceptance.bound_file(acquired if role in role_ids and acquired is not None
                                             else freeze.parent, row)
-    proof = validate_proof(json_file(files["proof"], 64 * 1024), value["assets"], version=version)
-    return {"freeze": value, "freeze_sha256": sha256, "files": files, "proof": proof}
+    proof = validate_proof(json_file(files["proof"], 64 * 1024), value["assets"], version=version,
+                           native_trust_required=native_trust_required)
+    return {"freeze": value, "freeze_sha256": sha256, "files": files, "proof": proof,
+            "native_trust_required": native_trust_required}
 
 
-def validate_proof(proof: dict, assets: dict, *, version: str = "2.4.6") -> dict:
+def validate_proof(proof: dict, assets: dict, *, version: str = "2.4.6",
+                   native_trust_required: bool = False) -> dict:
     product_source, _ = historical_identity(version)
-    if (set(proof) != {"schema", "product_source", "root_der_base64", "files"}
-            or proof.get("schema") != PROOF_SCHEMA or proof.get("product_source") != product_source
-            or not isinstance(proof.get("files"), dict)
-            or set(proof["files"]) != {"setup", "image", "updater"}):
+    if type(native_trust_required) is not bool:
+        raise RuntimeError("Explicit native trust policy required")
+    keys = {"schema", "product_source", "root_der_base64"}
+    if not native_trust_required:
+        keys.add("files")
+    if (set(proof) != keys
+            or proof.get("schema") != (NATIVE_INPUT_SCHEMA if native_trust_required else PROOF_SCHEMA)
+            or proof.get("product_source") != product_source):
         raise RuntimeError("Actual historical public inspection proof required")
-    for row in proof["files"].values():
-        if (not isinstance(row, dict) or set(row) != {"bytes", "sha256", *CHECKS}
-                or type(row.get("bytes")) is not int or not 0 < row["bytes"] <= signatures.MAX_FILE_BYTES
-                or not isinstance(row.get("sha256"), str)
-                or re.fullmatch(r"[0-9a-f]{64}", row["sha256"]) is None
-                or any(row.get(check) is not True for check in CHECKS)):
-            raise RuntimeError("Every executed PE needs exact positive external cryptographic proof")
-    if any(proof["files"]["setup"][key] != assets["setup"][key] for key in ("bytes", "sha256")):
-        raise RuntimeError("Public proof not bound to exact Setup")
+    if not native_trust_required:
+        if not isinstance(proof.get("files"), dict) or set(proof["files"]) != {"setup", "image", "updater"}:
+            raise RuntimeError("Actual historical public inspection proof required")
+        for row in proof["files"].values():
+            if (not isinstance(row, dict) or set(row) != {"bytes", "sha256", *CHECKS}
+                    or type(row.get("bytes")) is not int or not 0 < row["bytes"] <= signatures.MAX_FILE_BYTES
+                    or not isinstance(row.get("sha256"), str)
+                    or re.fullmatch(r"[0-9a-f]{64}", row["sha256"]) is None
+                    or any(row.get(check) is not True for check in CHECKS)):
+                raise RuntimeError("Every executed PE needs exact positive external cryptographic proof")
+        if any(proof["files"]["setup"][key] != assets["setup"][key] for key in ("bytes", "sha256")):
+            raise RuntimeError("Public proof not bound to exact Setup")
     encoded = proof.get("root_der_base64")
     if not isinstance(encoded, str) or not 0 < len(encoded) <= 24 * 1024:
         raise RuntimeError("Pinned public root DER required")
@@ -429,8 +457,77 @@ def public_chain(payload: bytes, proof: dict, *, checks: dict | None = None, rol
         raise RuntimeError("Pinned historical public chain verification failed") from None
 
 
-def assess(path: Path, identity: dict, proof: dict, *, checks: dict | None = None, role: str = "image") -> dict:
-    if role not in {"image", "updater", "setup"}:
+def native_signature_selection(payload: bytes) -> dict:
+    """Use Microsoft's attribute reader; do not implement another crypto verifier."""
+    if not isinstance(payload, bytes) or not 0 < len(payload) <= signatures.MAX_CERTIFICATE_BYTES:
+        raise RuntimeError("Bounded actual CMS required")
+    child_env = environment()
+    executable = shutil.which("pwsh", path=child_env.get("PATH", child_env.get("Path")))
+    process = {"executable": "pwsh", "available": executable is not None,
+               "timeout_seconds": signatures.CMS_TIMEOUT_SECONDS, "timed_out": False,
+               "exit_code": None, "elapsed_ms": 0, "stdout_bytes": 0, "stderr_bytes": 0}
+    started = time.monotonic()
+
+    def blocked(code):
+        process["elapsed_ms"] = min(2147483647, max(0, round((time.monotonic() - started) * 1000)))
+        raise signatures.SignatureDiagnosticError(code, dict(process)) from None
+
+    if executable is None:
+        blocked("cms.executable_missing")
+    directory = tempfile.TemporaryDirectory(prefix="costflow-native-cms-")
+    primary = None
+    try:
+        path = Path(directory.name) / "signature.der"
+        path.write_bytes(payload)
+        with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+            def measure():
+                for key, stream in (("stdout_bytes", output), ("stderr_bytes", errors)):
+                    try:
+                        process[key] = os.fstat(stream.fileno()).st_size
+                    except OSError:
+                        process.pop(key, None)  # Unmeasured output cannot replace the first child failure.
+
+            try:
+                result = subprocess.run([executable, "-NoLogo", "-NoProfile", "-NonInteractive",
+                    "-Command", NATIVE_SIGNATURE_SELECTION], stdin=subprocess.DEVNULL,
+                    stdout=output, stderr=errors, timeout=signatures.CMS_TIMEOUT_SECONDS, check=False,
+                    env={**child_env, "COSTFLOW_NATIVE_CMS_FILE": str(path)})
+            except subprocess.TimeoutExpired:
+                process["timed_out"] = True
+                measure()
+                blocked("cms.timeout")
+            except OSError:
+                blocked("cms.start_failed")
+            process["exit_code"] = result.returncode
+            measure()
+            if result.returncode:
+                blocked("cms.child_exit")
+            output.seek(0)
+            raw = output.read(4097)
+        if len(raw) > 4096:
+            blocked("cms.output_limit")
+        try:
+            value = json.loads(raw.decode("utf-8"))
+        except (UnicodeError, ValueError):
+            blocked("cms.json_invalid")
+        if (not isinstance(value, dict) or set(value) != {"single_primary_signature", "secondary_signatures_absent"}
+                or any(value[key] is not True for key in value)):
+            blocked("cms.receipt_invalid")
+        return value
+    except Exception as exc:
+        primary = exc
+        raise
+    finally:
+        try:
+            directory.cleanup()
+        except OSError:
+            if primary is None:
+                raise RuntimeError("Owned signature selection input cleanup failed") from None
+
+
+def assess(path: Path, identity: dict, proof: dict, *, checks: dict | None = None, role: str = "image",
+           native_trust_required: bool = False) -> dict:
+    if role not in {"image", "updater", "setup"} or type(native_trust_required) is not bool:
         raise RuntimeError("Known historical PE role required")
     checks = {} if checks is None else checks
     provenance_check(checks, role + ".bound_before",
@@ -448,19 +545,42 @@ def assess(path: Path, identity: dict, proof: dict, *, checks: dict | None = Non
             raise RuntimeError("Historical CMS signature invalid")
 
     provenance_check(checks, role + ".cms_policy", cms_policy)
+    if native_trust_required:
+        selection = provenance_check(checks, role + ".signature_selection", lambda: native_signature_selection(payload))
+        checks[role + ".signature_selection"]["result"] = selection
     native = provenance_check(checks, role + ".native_trust", lambda: signatures._native_trust(path))
     checks[role + ".native_trust"]["result"] = native
+    if native_trust_required:
+        def native_policy():
+            if (not isinstance(native, dict) or native.get("trusted") is not True
+                    or native.get("status") != "0x00000000" or native.get("state_closed") is not True
+                    or native.get("policy") != "cache-only-no-revocation"):
+                raise RuntimeError("Native Authenticode provider must succeed without trust-store changes")
+
+        provenance_check(checks, role + ".native_policy", native_policy)
     provenance_check(checks, role + ".bound_after",
                      lambda: signatures._bound_file(path, identity["bytes"], identity["sha256"]))
     return {"sha256": identity["sha256"], "bytes": identity["bytes"], "public_chain": chain,
-            "cms_signature_rechecked": True, "pe_image_binding": "external-byte-bound-proof",
-            "timestamp_imprint_signature": "external-byte-bound-proof",
+            "cms_signature_rechecked": True,
+            "pe_image_binding": "windows-authenticode-policy" if native_trust_required else "external-byte-bound-proof",
+            "timestamp_imprint_signature": "not-separately-qualified" if native_trust_required else "external-byte-bound-proof",
             "native_os_trust": native, "release_gate_satisfied": False}
 
 
 def verify_public_provenance(context: dict, root: Path, result: dict) -> None:
     """Read and verify all three public PEs; never execute packaged code or touch profiles."""
     files, proof = context["files"], context["proof"]
+    native_required = context.get("native_trust_required", False)
+    if type(native_required) is not bool:
+        raise RuntimeError("Explicit historical signature policy required")
+    if native_required:
+        # Input contains only the public anchor. Member identities come from the
+        # original full package's pinned hash, never from asserted crypto flags.
+        validate_proof(proof, context["freeze"]["assets"],
+                       version="2.4.4" if context["freeze"].get("product_source") == BASELINE_SOURCE else "2.4.6",
+                       native_trust_required=True)
+        proof = {**proof, "files": {"setup": {key: context["freeze"]["assets"]["setup"][key]
+                                              for key in ("bytes", "sha256")}}}
     checks = result["provenance_checks"]
     images = root / "public-images"
     provenance_check(checks, "package.images_directory", lambda: images.mkdir())
@@ -477,7 +597,9 @@ def verify_public_provenance(context: dict, root: Path, result: dict) -> None:
         for role, member in {"image": "lib/app/CostFlow.exe", "updater": "lib/app/Squirrel.exe"}.items():
             def select_member(member=member, role=role):
                 entries = [x for x in archive.infolist() if x.filename == member]
-                if len(entries) != 1 or entries[0].file_size != proof["files"][role]["bytes"]:
+                if (len(entries) != 1 or entries[0].is_dir() or entries[0].flag_bits & 1
+                        or not 0 < entries[0].file_size <= signatures.MAX_FILE_BYTES
+                        or not native_required and entries[0].file_size != proof["files"][role]["bytes"]):
                     raise RuntimeError("Exact historical package PE proof mismatch")
                 return entries[0]
 
@@ -485,16 +607,28 @@ def verify_public_provenance(context: dict, root: Path, result: dict) -> None:
             target = images / (role + ".exe")
 
             def extract(entry=entry, target=target):
+                remaining, digest = entry.file_size, hashlib.sha256()
                 with archive.open(entry) as incoming, target.open("xb") as outgoing:
                     while chunk := incoming.read(1024 * 1024):
+                        remaining -= len(chunk)
+                        if remaining < 0:
+                            raise RuntimeError("Historical PE member exceeds its bounded size")
+                        digest.update(chunk)
                         outgoing.write(chunk)
+                if remaining:
+                    raise RuntimeError("Historical PE member incomplete")
+                return {"bytes": entry.file_size, "sha256": digest.hexdigest()}
 
-            provenance_check(checks, role + ".extract", extract)
+            measured = provenance_check(checks, role + ".extract", extract)
+            if native_required:
+                proof["files"][role] = measured
             result["steps"]["public_provenance"][role] = assess(
-                target, proof["files"][role], proof, checks=checks, role=role)
+                target, proof["files"][role], proof, checks=checks, role=role,
+                **({"native_trust_required": True} if native_required else {}))
     provenance_check(checks, "full.bound_after", bound_full)
     result["steps"]["public_provenance"]["setup"] = assess(
-        files["setup"], proof["files"]["setup"], proof, checks=checks, role="setup")
+        files["setup"], proof["files"]["setup"], proof, checks=checks, role="setup",
+        **({"native_trust_required": True} if native_required else {}))
 
     def embedded_package():
         with files["setup"].open("rb") as stream:
@@ -511,6 +645,11 @@ def verify_public_provenance(context: dict, root: Path, result: dict) -> None:
             raise RuntimeError("Setup embedded historical package binding invalid")
 
     provenance_check(checks, "setup.embedded_package", embedded_package)
+    if native_required:
+        context["proof"] = proof
+        result["steps"]["public_provenance"].update(
+            signature_policy="native-success-required", member_identity_origin="sha256-bound-original-full-package",
+            timestamp_separately_qualified=False, revocation_qualified=False, consumer_smartscreen_qualified=False)
 
 
 def environment() -> dict:
@@ -3767,7 +3906,8 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
         if (provenance_only or not allow_preexisting_paging_notice
                 or context["freeze"].get("product_source") != PRODUCT_SOURCE
                 or baseline_context["freeze"].get("product_source") != BASELINE_SOURCE
-                or baseline_context["freeze"].get("source") != context["freeze"]["source"]):
+                or baseline_context["freeze"].get("source") != context["freeze"]["source"]
+                or baseline_context.get("native_trust_required", False) != context.get("native_trust_required", False)):
             raise RuntimeError("One fixed source-bound 2.4.4 to 2.4.6 in-place profile required")
     if (type(provenance_only) is not bool or type(forbid_paging_configuration) is not bool
             or type(allow_preexisting_paging_notice) is not bool
@@ -3800,6 +3940,8 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
               "window_guard_policy": "stable-input-desktop; exact-preexisting-passive-roles; unknown-or-changed-block",
               "startup_attempts": [], "owned_process_bindings": [], "UI_scope": "silent-install-and-login-visibility-only",
               "interactive_flow_qualified": False}
+    result["signature_policy"] = ("native-success-required" if context.get("native_trust_required", False)
+                                  else "external-byte-bound-proof")
     if baseline_context is not None:
         result.update(schema=UPGRADE_SCHEMA, diagnostic_mode="historical-244-to-246-inplace",
                       baseline_product_source=BASELINE_SOURCE,
@@ -4458,6 +4600,7 @@ def main() -> int:
     parser.add_argument("--freeze-sha256")
     parser.add_argument("--baseline-freeze", type=Path)
     parser.add_argument("--baseline-freeze-sha256")
+    parser.add_argument("--native-trust-required", action="store_true")
     parser.add_argument("--acquired", type=Path)
     parser.add_argument("--output")
     parser.add_argument("--apply", action="store_true")
@@ -4487,6 +4630,9 @@ def main() -> int:
     parser.add_argument("--targeted-windows-worker", action="store_true")
     parser.add_argument("--observer-selfcheck-worker", action="store_true")
     args = parser.parse_args()
+    if args.native_trust_required and (not args.baseline_freeze or not args.apply
+            or args.repository_fixture or args.provenance_only):
+        parser.error("Native trust input is separate from external-proof fixtures and requires the fixed applied upgrade")
     baseline_pin_values = (args.fixture_baseline_freeze_sha256, args.fixture_baseline_proof_sha256,
                            args.fixture_baseline_canonical_sha256)
     if any(baseline_pin_values) and (not all(baseline_pin_values) or not args.repository_fixture):
@@ -4585,8 +4731,9 @@ def main() -> int:
     cloud_dev.check_locks()
     if args.freeze is None or args.freeze_sha256 is None:
         parser.error("Exact historical freeze and SHA required")
-    context = validate(args.freeze, args.freeze_sha256, args.acquired)
-    baseline = (validate(args.baseline_freeze, args.baseline_freeze_sha256, args.acquired, version="2.4.4")
+    native_args = {"native_trust_required": True} if args.native_trust_required else {}
+    context = validate(args.freeze, args.freeze_sha256, args.acquired, **native_args)
+    baseline = (validate(args.baseline_freeze, args.baseline_freeze_sha256, args.acquired, version="2.4.4", **native_args)
                 if args.baseline_freeze else None)
     cloud_dev.check_source(**context["freeze"]["source"])
     if not args.apply:
