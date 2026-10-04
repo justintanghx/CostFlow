@@ -146,5 +146,12 @@
     "current_free_minutes_and_shared_storage_remaining": null,
     "zero_added_spend_qualified": false,
     "no_larger_runners_or_paid_certificate": true
+  },
+  "proposed_activation_identity_not_installed": {
+    "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+    "tree": "775e58f8611bd3ca4da903eb73d761226c191e50",
+    "workflow_sha256": "7a0254051916adc01458fb686dae3ca7f6d02df235e9cd5d69ef9d372c956a16",
+    "policy_raw_sha256": "87fa06bc8ae5232f0bdcd234f6da5c1463d98d2a6e3e77b4dd5a2aa673bcfb60",
+    "policy_canonical_sha256": "ad31668386a2382db7bead88d380e5afb8f06499aa6b4ac8f1c8a67c1ef11d3f"
   }
 }

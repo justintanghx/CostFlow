@@ -4,10 +4,10 @@
   "signing_repo_changed": false,
   "installed_signing_v3_from_parent_readback": "e0d180838acc7c4504d7a6c2e9ceb22ddc271290",
   "current_entry_is_incompatible_until_rebound": true,
-  "producer_preparation_commit": null,
-  "producer_preparation_tree": null,
-  "future_producer_code_commit": null,
-  "future_producer_code_tree": null,
+  "producer_preparation_commit": "265565a535fe238078058cdd2c83ac6fcf4e19d4",
+  "producer_preparation_tree": "75d923d2a7b48a73df35b9dc458e9d6223db65c1",
+  "future_producer_code_commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+  "future_producer_code_tree": "775e58f8611bd3ca4da903eb73d761226c191e50",
   "producer_workflow": {
     "path": ".github/workflows/cloud-unsigned-generic.yml",
     "old_sha256": "8fbd005775f5b9eb54c97e45da5f1ee1f39d8d1c807683abfea7a110ef31504c",
@@ -66,7 +66,7 @@
     {
       "op": "replace",
       "path": "/producer_policy/code_commit",
-      "value": null
+      "value": "0bb4555127f4db8ab82198854c7610a0b2261a2f"
     },
     {
       "op": "replace",
@@ -159,5 +159,7 @@
     "requires_before_entry": "parent-approved registration/rebind, exact-source newest successful CI attempt1/all jobs/owner nonfork PR, fresh no-spend allowance evidence",
     "after_entry": "team waits terminal producer success, verifies small artifact API digest/CRC/allowlist/normalized hashes, passes generated six-field request through existing Signing controller under reviewed new scope",
     "request_sent": false
-  }
+  },
+  "policy_proposed_enabled_raw_sha256": "87fa06bc8ae5232f0bdcd234f6da5c1463d98d2a6e3e77b4dd5a2aa673bcfb60",
+  "policy_proposed_enabled_canonical_sha256": "ad31668386a2382db7bead88d380e5afb8f06499aa6b4ac8f1c8a67c1ef11d3f"
 }
