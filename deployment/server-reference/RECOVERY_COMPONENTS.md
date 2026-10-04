@@ -17,6 +17,12 @@ collected all three cases, but each stopped at first-DB pg_restore exit1 on a
 missing `graphql_public.graphql` ACL target. Owned cleanup passed; secondary
 corruption/late-drift probes and files/final DB oracles were not reached. No
 completed component restore or retry authority is derived from that attempt.
+The [clean-source offline proposal](../../docs/rehearsal/components-template0-proposal-20261004/README.md)
+binds the exact public image bootstrap layer and reproduces an extension-member
+FUNCTION ACL gap with an actual PG17 surrogate. It creates both synthetic source
+DBs from template0 and retains full owner/ACL/security oracles. Its native lane
+remains disabled; actual Supabase15 extension membership/TOC reconciliation and
+production extension coverage remain separate requirements.
 
 Evaluate one real isolated single-DB restore on Lighthouse first with fresh
 scope-specific capacity evidence. Neither a second host nor15GiB root free is a

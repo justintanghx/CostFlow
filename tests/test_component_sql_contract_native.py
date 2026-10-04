@@ -166,14 +166,24 @@ def real_components(real_pg):
     dumps, outputs = {}, {}
     with cluster("capture-source") as client:
         ok(client, native.GLOBALS.encode())
-        assert client("createdb", ["-U", restore.RESTORE_ROLE, "--template=template0", "--owner=supabase_admin", "_supabase"], capture_output=True).returncode == 0
-        for database in ("postgres", "_supabase"):
+        evidence["checks"]["clean_template0_source_databases"] = {}
+        for logical,database in native.SOURCE_DATABASES.items():
+            def source_runner(command,**kwargs):
+                assert native.exec_parts(command)==("synthetic-local-cluster","createdb")
+                kwargs.pop("env",None)
+                return client("createdb",command[command.index("createdb")+1:],**kwargs)
+            restore._create_restore_database(runner=source_runner,container_id="synthetic-local-cluster",database=database,timeout=10)
+            baseline=native.checked_source_baseline(ok(client,native.SOURCE_BASELINE_SQL.encode(),database))
+            evidence["checks"]["clean_template0_source_databases"][logical]={"physical_database":database,"baseline":baseline}
             ok(client, (native.base.SEED + "ALTER TABLE public.fixture OWNER TO synthetic_owner; ALTER SEQUENCE public.fixture_sequence OWNER TO synthetic_owner;\n" + native.DB_METADATA.replace("{target_database}", '"' + database + '"')).encode(), database)
-            outputs[database] = ok(client, native.DB_ORACLE.encode(), database)
-            assert json.loads(outputs[database])["rows"] == 37
+            outputs[logical] = ok(client, native.DB_ORACLE.encode(), database)
+            assert json.loads(outputs[logical])["rows"] == 37
             dump = client("pg_dump", ["-U", restore.RESTORE_ROLE, "-d", database, "-Fc"], capture_output=True)
             assert dump.returncode == 0 and len(dump.stdout) < 8 * native.MIB
-            dumps[database] = native.artifact(state, database + ".dump", dump.stdout)
+            dumps[logical] = native.artifact(state, logical + ".dump", dump.stdout)
+            toc=client("pg_restore",["--list",dumps[logical]["path"]],capture_output=True)
+            assert toc.returncode==0 and b"graphql" not in toc.stdout
+            evidence["checks"]["clean_template0_source_databases"][logical]["dump_toc_sha256"]=hashlib.sha256(toc.stdout).hexdigest()
         outputs["globals"] = ok(client, native.GLOBAL_ORACLE.encode())
         raw_globals = client("pg_dumpall", ["-U", restore.RESTORE_ROLE, "--globals-only"], capture_output=True)
         assert raw_globals.returncode == 0
@@ -255,6 +265,95 @@ def test_real_two_database_restore_sql_and_independent_failure_cases(real_compon
                 assert ok(client, b"SELECT last_value::text||'|'||is_called::text FROM public.fixture_sequence;", value["target"]) == b"41|false\n"
         assert all("returncode" in event and "sqlstate" in event for event in journal.data["events"])
     record["owned_server_cleanup_verified"] = True
+
+
+def local_dump_restore(client,root,name,source):
+    dump=client("pg_dump",["-U",restore.RESTORE_ROLE,"-d",source,"-Fc"],capture_output=True)
+    assert dump.returncode==0 and len(dump.stdout)<8*native.MIB
+    descriptor=native.artifact(root,name+".dump",dump.stdout)
+    toc=client("pg_restore",["--list",descriptor["path"]],capture_output=True)
+    assert toc.returncode==0 and len(toc.stdout)<16*1024
+    def transport(command,**kwargs):
+        tool=native.exec_parts(command)[1]
+        assert tool in {"createdb","pg_restore"}
+        args=command[command.index(tool)+1:]
+        args=[descriptor["path"] if value=="/restore/input.dump" else value for value in args]
+        assert "--no-acl" not in args and "--no-owner" not in args
+        kwargs.pop("env",None)
+        return client(tool,args,**kwargs)
+    target="costflow_restore_"+name
+    restore._create_restore_database(runner=transport,container_id="synthetic-local-cluster",database=target,timeout=10)
+    result=restore._restore_dump(runner=transport,container_id="synthetic-local-cluster",database=target,
+        no_owner=False,no_acl=False,schemas=[],timeout=20)
+    return target,result,toc.stdout,descriptor
+
+
+def test_real_extension_event_trigger_membership_dump_acl_gap(real_pg):
+    cluster,root,evidence=real_pg
+    with cluster("extension-acl-gap") as client:
+        ok(client,native.GLOBALS.encode()+b"""
+CREATE SCHEMA graphql_public;
+CREATE FUNCTION public.synthetic_extension_hook() RETURNS event_trigger LANGUAGE plpgsql AS $hook$
+BEGIN
+ IF EXISTS (SELECT 1 FROM pg_event_trigger_ddl_commands() ev JOIN pg_proc p ON p.oid=ev.objid
+            WHERE ev.classid='pg_proc'::regclass AND p.proname='hstore_in') THEN
+  CREATE FUNCTION graphql_public.graphql("operationName" text DEFAULT NULL, query text DEFAULT NULL,
+    variables jsonb DEFAULT NULL, extensions jsonb DEFAULT NULL) RETURNS jsonb LANGUAGE sql AS 'SELECT ''{}''::jsonb';
+ END IF;
+END;
+$hook$;
+CREATE EVENT TRIGGER synthetic_extension_hook ON ddl_command_end WHEN TAG IN ('CREATE FUNCTION')
+ EXECUTE FUNCTION public.synthetic_extension_hook();
+CREATE EXTENSION hstore;
+-- ACL changes after extension creation are dumped even though the member definition is omitted.
+GRANT EXECUTE ON FUNCTION graphql_public.graphql(text,text,jsonb,jsonb) TO synthetic_member;
+""")
+        catalog=json.loads(ok(client,native.BOOTSTRAP_GRAPHQL_SQL.encode()))
+        assert catalog["routine_count"]==1
+        assert catalog["routines"][0]["owner"]==restore.RESTORE_ROLE
+        assert catalog["routines"][0]["extension"]=="hstore"
+        assert catalog["routines"][0]["arguments"]=='"operationName" text, query text, variables jsonb, extensions jsonb'
+        target,result,toc,dump=local_dump_restore(client,root,"extension_acl_gap","postgres")
+        lines=[line for line in toc.decode().splitlines() if 'graphql' in line]
+        assert any('ACL graphql_public FUNCTION graphql(' in line for line in lines)
+        assert not any(' FUNCTION graphql_public graphql(' in line for line in lines)
+        assert result.returncode==1 and 'function graphql_public.graphql(text, text, jsonb, jsonb) does not exist' in result.stderr
+        assert restore._component_sqlstate(result.stderr) is None
+        target_catalog=json.loads(ok(client,native.BOOTSTRAP_GRAPHQL_SQL.encode(),target))
+        assert target_catalog["routine_count"]==0
+        partial=ok(client,b"SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname='hstore');",target)==b"t\n"
+        assert partial
+        evidence["checks"]["extension_event_trigger_acl_gap"]={"surrogate_extension":"hstore",
+            "supabase_pg_graphql_runtime_observed":False,"source_catalog":catalog,"target_catalog":target_catalog,
+            "selected_dump_toc":lines,"dump_sha256":dump["sha256"],"toc_sha256":hashlib.sha256(toc).hexdigest(),
+            "pg_restore_returncode":result.returncode,"sqlstate":None,"synthetic_stderr":result.stderr,
+            "partial_restore_extension_created":partial,"acl_and_owner_replay_enabled":True}
+
+
+def test_real_standalone_function_definition_owner_and_acl_roundtrip(real_pg):
+    cluster,root,evidence=real_pg
+    with cluster("standalone-function-acl") as client:
+        ok(client,native.GLOBALS.encode())
+        assert client("createdb",["-U",restore.RESTORE_ROLE,"--template=template0","standalone_source"],capture_output=True).returncode==0
+        native.checked_source_baseline(ok(client,native.SOURCE_BASELINE_SQL.encode(),"standalone_source"))
+        ok(client,b"""CREATE SCHEMA graphql_public AUTHORIZATION synthetic_owner;
+CREATE FUNCTION graphql_public.graphql("operationName" text DEFAULT NULL, query text DEFAULT NULL,
+ variables jsonb DEFAULT NULL, extensions jsonb DEFAULT NULL) RETURNS jsonb LANGUAGE sql AS 'SELECT ''{}''::jsonb';
+ALTER FUNCTION graphql_public.graphql(text,text,jsonb,jsonb) OWNER TO synthetic_owner;
+REVOKE ALL ON FUNCTION graphql_public.graphql(text,text,jsonb,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION graphql_public.graphql(text,text,jsonb,jsonb) TO synthetic_member WITH GRANT OPTION;
+""","standalone_source")
+        oracle=b"""SELECT json_build_object('owner',r.rolname,'security_definer',p.prosecdef,
+'arguments',pg_get_function_identity_arguments(p.oid),'acl',p.proacl::text)::text
+FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_roles r ON r.oid=p.proowner
+WHERE n.nspname='graphql_public' AND p.proname='graphql';"""
+        before=ok(client,oracle,"standalone_source")
+        target,result,toc,dump=local_dump_restore(client,root,"standalone_acl","standalone_source")
+        assert result.returncode==0 and ok(client,oracle,target)==before
+        assert b' FUNCTION graphql_public graphql(' in toc and b'ACL graphql_public FUNCTION graphql(' in toc
+        evidence["checks"]["standalone_function_owner_acl_roundtrip"]={"pg_restore_returncode":0,
+            "owner_security_definer_signature_acl_matched":True,"oracle":json.loads(before),
+            "dump_sha256":dump["sha256"],"toc_sha256":hashlib.sha256(toc).hexdigest(),"acl_and_owner_replay_enabled":True}
 
 
 @pytest.mark.parametrize("fault", ["executor_sql", "database_collision"])

@@ -28,8 +28,33 @@ from tests import native_same_host_supabase_recovery as base  # noqa: E402
 restore = base.restore
 IMAGE, IMAGE_ID = base.IMAGE, base.IMAGE_ID
 MIB, GIB = base.MIB, base.GIB
-ACTIVATION_REF = "refs/heads/cloud/same-host-components-repaired-20261004"
+ACTIVATION_REF = "refs/heads/cloud/same-host-components-template0-20261004"
 WORK_SECONDS, CLEANUP_SECONDS = 660, 90
+SOURCE_DATABASES = {"postgres": "components_source_primary", "_supabase": "components_source_secondary"}
+SOURCE_BASELINE_SQL = """SELECT json_build_object(
+'extensions',(SELECT json_agg(extname ORDER BY extname) FROM pg_catalog.pg_extension),
+'schemas',(SELECT json_agg(nspname ORDER BY nspname) FROM pg_catalog.pg_namespace
+ WHERE nspname !~ '^pg_' AND nspname <> 'information_schema'),
+'event_triggers',(SELECT count(*) FROM pg_catalog.pg_event_trigger),
+'relations',(SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'),
+'routines',(SELECT count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+ WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'),
+'types',(SELECT count(*) FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace
+ WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'))::text;
+"""
+BOOTSTRAP_GRAPHQL_SQL = """SELECT json_build_object(
+'extension',(SELECT json_build_object('name',e.extname,'version',e.extversion,'owner',r.rolname)
+ FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_roles r ON r.oid=e.extowner WHERE e.extname='pg_graphql'),
+'routine_count',(SELECT count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+ WHERE n.nspname='graphql_public' AND p.proname='graphql'),
+'routines',(SELECT json_agg(row_to_json(f)) FROM (SELECT pg_catalog.pg_get_function_identity_arguments(p.oid) AS arguments,
+ r.rolname AS owner,e.extname AS extension FROM pg_catalog.pg_proc p
+ JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace JOIN pg_catalog.pg_roles r ON r.oid=p.proowner
+ LEFT JOIN pg_catalog.pg_depend d ON d.classid='pg_catalog.pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e'
+ AND d.refclassid='pg_catalog.pg_extension'::regclass LEFT JOIN pg_catalog.pg_extension e ON e.oid=d.refobjid
+ WHERE n.nspname='graphql_public' AND p.proname='graphql' ORDER BY p.oid LIMIT 8) f))::text;
+"""
 GLOBALS = """CREATE ROLE synthetic_owner NOLOGIN;
 CREATE ROLE synthetic_member NOLOGIN;
 GRANT synthetic_owner TO synthetic_member;
@@ -53,7 +78,7 @@ ALTER DATABASE {target_database} SET work_mem='4MB';
 GRANT CONNECT ON DATABASE {target_database} TO synthetic_member;
 ALTER ROLE synthetic_member IN DATABASE {target_database} SET search_path=public;
 """
-CHECKS = ("exact_image_id", "native_globals_oracle", "native_two_database_oracles",
+CHECKS = ("exact_image_id", "native_clean_template0_sources", "native_globals_oracle", "native_two_database_oracles",
           "native_sequence_replay_after_injected_drift", "native_files_and_final_tree",
           "native_pg_restore_failure_cleanup", "native_late_oracle_failure_cleanup")
 
@@ -214,11 +239,21 @@ def plan():
         "file_tmpfs_mib":8,"source_and_target_network":"none","published_ports":0,
         "minimum_available_memory_bytes":4*GIB,"minimum_root_free_bytes":10*GIB,
         "root_reserve_bytes":4*GIB,"maximum_observed_root_growth_bytes":4*GIB,
-        "fixture_databases":2,"fixture_rows_per_database":37,"maximum_dump_bytes":8*MIB,
+        "fixture_databases":2,"source_databases":SOURCE_DATABASES,"source_template":"template0",
+        "bootstrap_database_seeded_or_dumped":False,"fixture_rows_per_database":37,"maximum_dump_bytes":8*MIB,
         "maximum_receipt_bytes":base.TEXT_MAX,"maximum_sql_journal_bytes":SQL_JOURNAL_MAX,"maximum_result_bytes":128*1024,"retention_days":1,
         "cases":["components_positive","corrupt_secondary_dump","late_primary_oracle_drift"],
         "old_single_database_lane_invoked":False,"production_inputs_allowed":False,
         "production_pgdata_limit_defined":False,"incremental_spend_usd":0}
+
+
+def checked_source_baseline(raw):
+    baseline = json.loads(raw)
+    base.require(type(baseline) is dict and baseline == {"extensions":["plpgsql"],"schemas":["public"],
+                 "event_triggers":0,"relations":0,"routines":0,"types":0}
+                 and all(type(baseline[key]) is int for key in ("event_triggers","relations","routines","types")),
+                 "ci_source_template0_not_clean")
+    return baseline
 
 
 def descriptor(path):
@@ -310,6 +345,10 @@ def validate(output):
             and all(record.get("checks",{}).get(key) is True for key in CHECKS)
             and all(record.get("cases",{}).get(case,{}).get("expectation")=="passed"
                     and record["cases"][case].get("owned_cleanup_and_reserve_verified") is True for case in plan()["cases"]),"receipt_complete")
+        baselines=record.get("source_fixture_baselines",{})
+        base.require(set(baselines)==set(SOURCE_DATABASES),"receipt_clean_sources_required")
+        for value in baselines.values():
+            checked_source_baseline(json.dumps(value))
     journal=record.get("sql_journal",{})
     base.require(journal.get("schema")=="costflow.synthetic_sql_journal.v1"
         and len(journal.get("events",[]))<=SQL_EVENTS_MAX
@@ -390,7 +429,7 @@ def run(args):
                     argv.insert(argv.index("psql")+1,"--set=VERBOSITY=verbose")
                 extra=journal.observer(*(sql_context or ("source","verify_restore_role",None,None)))
             elif tool=="createdb":
-                extra=journal.observer("source","create_source_database",2)
+                extra=journal.observer(*(sql_context or ("source","create_source_database",None,None)))
             basic=diagnostics.observer(tool,command_operation(command))
             def observe(**facts):
                 basic(**facts)
@@ -465,22 +504,32 @@ def run(args):
             restore._verify_diagnostic_isolation(runner=docker,container_id=cid,dump_path=Path(marker["path"]),budget=profile,timeout=10)
             restore._wait_ready(runner=docker,container_id=cid,database="postgres",timeout=5,sleeper=time.sleep,log_none=True)
             restore._verify_restore_role(runner=docker,container_id=cid,database="postgres",timeout=10)
+            bootstrap=json.loads(scalar(cid,"postgres",BOOTSTRAP_GRAPHQL_SQL,stage="source",operation="capture_bootstrap_graphql"))
+            base.require(bootstrap["routine_count"]<=8 and journal_bytes(bootstrap)<=4096,"ci_bootstrap_graphql_bound")
+            receipt["bootstrap_graphql_catalog"]=bootstrap
             scalar(cid,"postgres",GLOBALS,stage="source",operation="seed_globals")
-            if scalar(cid,"postgres","SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname='_supabase');",stage="source",operation="source_database_exists").strip()!=b"t":
-                restore._create_restore_database(runner=docker,container_id=cid,database="_supabase",timeout=10)
-            for ordinal,database in enumerate(("postgres","_supabase"),1):
+            receipt["source_fixture_baselines"]={}
+            for ordinal,(logical,database) in enumerate(SOURCE_DATABASES.items(),1):
+                sql_context=("source","create_source_database",ordinal,None)
+                try:
+                    restore._create_restore_database(runner=docker,container_id=cid,database=database,timeout=10)
+                finally:
+                    sql_context=None
+                receipt["source_fixture_baselines"][logical]=checked_source_baseline(
+                    scalar(cid,database,SOURCE_BASELINE_SQL,stage="source",operation="source_template0_baseline",ordinal=ordinal))
                 scalar(cid,database,base.SEED+"ALTER TABLE public.fixture OWNER TO synthetic_owner; ALTER SEQUENCE public.fixture_sequence OWNER TO synthetic_owner;\n"+DB_METADATA.replace("{target_database}", '"'+database+'"'),stage="source",operation="seed_database",ordinal=ordinal)
+            receipt["checks"]["native_clean_template0_sources"]=True
             capture_started=datetime.now(UTC).isoformat()
             outputs={"globals":scalar(cid,"postgres",GLOBAL_ORACLE,stage="source",operation="capture_globals_oracle")}
             dumps={}
-            for ordinal,database in enumerate(("postgres","_supabase"),1):
-                outputs[database]=scalar(cid,database,DB_ORACLE,stage="source",operation="capture_database_oracle",ordinal=ordinal)
-                base.require(json.loads(outputs[database])["rows"]==37,"ci_synthetic_seed_oracle")
-                path=state/(database+".dump")
+            for ordinal,(logical,database) in enumerate(SOURCE_DATABASES.items(),1):
+                outputs[logical]=scalar(cid,database,DB_ORACLE,stage="source",operation="capture_database_oracle",ordinal=ordinal)
+                base.require(json.loads(outputs[logical])["rows"]==37,"ci_synthetic_seed_oracle")
+                path=state/(logical+".dump")
                 base.fixture_stream(["/usr/bin/docker","--config",str(config),"--host","unix:///var/run/docker.sock","exec",cid,
                     "/usr/bin/pg_dump","-U",restore.RESTORE_ROLE,"-d",database,"-Fc"],path,tool="pg_dump",timeout=30,private=private,capacity=capacity,diagnostics=stream_diagnostics("capture_dump",ordinal))
-                dumps[database]=descriptor(path)
-                base.require(dumps[database]["bytes"]<=8*MIB,"ci_synthetic_dump_bound")
+                dumps[logical]=descriptor(path)
+                base.require(dumps[logical]["bytes"]<=8*MIB,"ci_synthetic_dump_bound")
             raw_globals=state/"globals.raw.sql"
             base.fixture_stream(["/usr/bin/docker","--config",str(config),"--host","unix:///var/run/docker.sock","exec",cid,
                 "/usr/bin/pg_dumpall","-U",restore.RESTORE_ROLE,"--globals-only"],raw_globals,tool="pg_dump",timeout=30,private=private,capacity=capacity,diagnostics=stream_diagnostics("capture_raw_globals"))

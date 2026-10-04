@@ -76,6 +76,11 @@ The minimum future production verification sequence is:
    stopped at primary pg_restore exit1 on a missing GraphQL routine ACL target.
    Owned cleanup passed; intended negative probes/files/final DB oracles were
    not reached. Its approval is also consumed; no automatic retry is authorized.
+   A [clean-template0 source proposal](../../docs/rehearsal/components-template0-proposal-20261004/README.md)
+   removes unrelated preinstalled bootstrap objects from the synthetic fixture,
+   with full ACL/owner replay retained and PG17 mechanism/control tests. It is
+   disabled pending separate frozen-source/native acceptance; it does not
+   qualify the real Supabase15 extension inventory or production recovery.
    Exercise the ten-service startup order with synthetic/sanitized data in existing
    cloud CI, within accepted CI/time limits and without activation in this task.
    Real component recovery and secret custody still require private live readback.

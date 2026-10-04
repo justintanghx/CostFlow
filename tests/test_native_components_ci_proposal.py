@@ -68,6 +68,20 @@ def test_component_plan_reuses_actual_accepted_image_without_old_single_db_lane(
     assert plan["work_deadline_seconds"]+plan["owned_cleanup_reserve_seconds"]<13*60
     assert plan["maximum_receipt_bytes"]<=plan["maximum_result_bytes"]==128*1024
     assert plan["production_pgdata_limit_defined"] is False and plan["old_single_database_lane_invoked"] is False
+    assert plan["source_template"]=="template0" and plan["bootstrap_database_seeded_or_dumped"] is False
+    assert set(plan["source_databases"])=={"postgres","_supabase"}
+    assert set(plan["source_databases"].values()).isdisjoint({"postgres","_supabase","template0","template1"})
+
+
+@pytest.mark.parametrize("field,value", [
+    ("extensions",["plpgsql","pg_graphql"]),("schemas",["graphql_public","public"]),
+    ("event_triggers",1),("event_triggers",None),("relations",1),("routines",1),("types",1),("event_triggers",False),
+])
+def test_source_baseline_blocks_unexpected_bootstrap_state(field,value):
+    baseline={"extensions":["plpgsql"],"schemas":["public"],"event_triggers":0,"relations":0,"routines":0,"types":0}
+    baseline[field]=value
+    with pytest.raises(native.restore.RestoreFailure,match="ci_source_template0_not_clean"):
+        native.checked_source_baseline(json.dumps(baseline))
 
 
 def test_synthetic_component_artifacts_use_real_helper_plan_validation(inputs):  # noqa: F811 -- reuse retained pytest fixture
@@ -258,7 +272,7 @@ def test_final_receipt_trims_only_rolling_diagnostics_preserving_sql_cases_and_c
 
 def test_fixed_source_and_three_case_journal_has_room_without_dropping_operations():
     journal=native.SQLJournal({})
-    phases=[("source",11),("components_positive",28),("corrupt_secondary_dump",15),("late_primary_oracle_drift",26)]
+    phases=[("source",15),("components_positive",28),("corrupt_secondary_dump",15),("late_primary_oracle_drift",26)]
     for case,count in phases:
         journal.case=case
         for index in range(count):
@@ -268,5 +282,5 @@ def test_fixed_source_and_three_case_journal_has_room_without_dropping_operation
             error=b"pg_restore: error: unsupported version (0.0) in file header\n" if case=="corrupt_secondary_dump" and index==count-1 else b""
             journal.observer("database" if case!="source" else "source","database_oracle_final",1,payload)(
                 returncode=1 if error else 0,stderr=error,stderr_bytes=len(error),error=None)
-    assert len(journal.data["events"])==80 and native.journal_bytes(journal.data)<=native.SQL_JOURNAL_MAX
+    assert len(journal.data["events"])==84 and native.journal_bytes(journal.data)<=native.SQL_JOURNAL_MAX
     assert {event["case"] for event in journal.data["events"]}=={case for case,_ in phases}
