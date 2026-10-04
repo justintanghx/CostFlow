@@ -1,0 +1,29 @@
+{
+  "schema": "costflow.independent_private_profile_review.v1",
+  "reviewer": "/root/consumer_independent_review",
+  "blocking_findings": 0,
+  "independent_profile_tests_passed": 30,
+  "independent_seconds": 4.08,
+  "private_or_network_access": false,
+  "windows_executed": false,
+  "durable_bad_row_regression_added": true,
+  "independent_bad_row_probe": {
+    "exit_code": 2,
+    "passed": false,
+    "windows_synthetic_qualified": false,
+    "raw_json_bytes": 10122,
+    "stderr_bytes": 0
+  },
+  "source_commit": "9aaa38c36c8f8d01fb904815fc9856820a92df85",
+  "source_tree": "48498dd37d1693705ce98e926f1f1a910ac89066",
+  "helper_sha256": "fd4feea5cf92f266e26a90994b7b481de97067292201ff7d72731497776357e5",
+  "profile_sha256": "c224069a8ae6c85d6c21e9e6cdc69fccadf74732f8ba25ef8122cb3a6365eb67",
+  "limits": [
+    "real failed-batch first rejection unknown",
+    "actual Windows ephemeral Software KSP unobserved",
+    "actual PFX password/key/system trust/signing unobserved",
+    "combined-next-job entry integration must separately freeze exact authority and caps"
+  ],
+  "reviewed_local_commit": "34bd469effaea93524869d8ded5239954574aacf",
+  "published_source_tree_identical": true
+}

@@ -1,0 +1,81 @@
+{
+  "schema": "costflow.windows_synthetic_private_profile_proposal.v1",
+  "enabled": false,
+  "owner_approval": false,
+  "quota_zero_spend_approval": false,
+  "dispatch_candidate": null,
+  "activation_commit": null,
+  "activation_tree": null,
+  "implementation": {
+    "commit": "9aaa38c36c8f8d01fb904815fc9856820a92df85",
+    "tree": "48498dd37d1693705ce98e926f1f1a910ac89066",
+    "files": {
+      ".gitattributes": {
+        "bytes": 3512,
+        "sha256": "b1a650cf9d15ec66110b9e691d025e122be077c57ae7d5591dc4c2d615845f0a"
+      },
+      "scripts/Invoke-PreparedSigning.ps1": {
+        "bytes": 50129,
+        "sha256": "fd4feea5cf92f266e26a90994b7b481de97067292201ff7d72731497776357e5"
+      },
+      "scripts/owner/Submit-CostFlowSigningHandoff.ps1": {
+        "bytes": 19667,
+        "sha256": "e294e436f378ccf352c2d80a7e52d391d22092f88d9aea2f2d143991287fe439"
+      },
+      "scripts/cloud_signing_policy.json": {
+        "bytes": 1755,
+        "sha256": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75"
+      },
+      "scripts/public/costflow_ca.cer": {
+        "bytes": 1382,
+        "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+      },
+      "tests/signing_private_profile.ps1": {
+        "bytes": 21548,
+        "sha256": "c224069a8ae6c85d6c21e9e6cdc69fccadf74732f8ba25ef8122cb3a6365eb67"
+      },
+      "tests/fixtures/signing_private_validation/costflow_signer_leaf.public.cer": {
+        "bytes": 1396,
+        "sha256": "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e"
+      },
+      "tests/fixtures/signing_private_validation/legacy-leaf-check.ps1": {
+        "bytes": 1721,
+        "sha256": "7c3604327b77bdde5ea4ecda6af406b31ea0379168765f2cbf7635e861a8d718"
+      },
+      "tests/fixtures/signing_private_validation/provenance.json": {
+        "bytes": 998,
+        "sha256": "a13f70b84a7748d8a726141acedb7c8ccd76b159fd39d6a5b8d9373893980a76"
+      }
+    }
+  },
+  "repository": "justintanghx/CostFlow",
+  "runner": "windows-2025",
+  "max_runs": 1,
+  "max_attempts": 1,
+  "max_job_minutes": 5,
+  "max_weighted_minutes": 10,
+  "max_incremental_usd": 0,
+  "max_raw_result_bytes": 32768,
+  "max_service_artifact_bytes": 65536,
+  "retention_days": 1,
+  "workflow_path": "windows-synthetic-profile.proposal.yml",
+  "workflow_sha256": "c8e8c61fe20e81deb871526e9b497da7e41cc83dfde42c36c2b08d41e5461e55",
+  "secrets": [],
+  "signing_repository_access": false,
+  "real_pfx_or_key_access": false,
+  "system_or_current_user_trust_mutation": false,
+  "named_or_persisted_key_creation": false,
+  "source_or_payload_build": false,
+  "pe_signing_or_timestamp": false,
+  "production_or_public_reputation_qualification": false,
+  "retry_authorized": false,
+  "required_before_execution": [
+    "parent fresh remaining-free-quota and artifact storage readback",
+    "$0 owner allocation for one standard job",
+    "exact separate activation/ref/history binding and frozen workflow bytes",
+    "native result/artifact metadata and raw-byte independent readback after one attempt"
+  ],
+  "preferred_reuse": "Run the same frozen harness before Root/PFX steps within the separately approved next signing job, without an additional job.",
+  "tested_local_commit": "34bd469effaea93524869d8ded5239954574aacf",
+  "published_source_tree_identical_to_tested_tree": true
+}

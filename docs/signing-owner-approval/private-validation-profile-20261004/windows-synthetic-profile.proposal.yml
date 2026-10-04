@@ -1,0 +1,94 @@
+# REVIEW ONLY. Stored outside .github/workflows; no CI activation or dispatch.
+name: CostFlow public synthetic private-validation profile
+on:
+  workflow_dispatch:
+    inputs:
+      approved_workflow_sha:
+        description: Separately approved exact activation commit
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: costflow-public-synthetic-private-profile
+  cancel-in-progress: false
+jobs:
+  synthetic_profile:
+    if: >-
+      false && github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' &&
+      github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/cloud/signing-private-profile-windows-once' &&
+      github.workflow_sha == inputs.approved_workflow_sha
+    runs-on: windows-2025
+    timeout-minutes: 5
+    env:
+      FROZEN_IMPLEMENTATION_SHA: '9aaa38c36c8f8d01fb904815fc9856820a92df85'
+      FROZEN_IMPLEMENTATION_TREE: '48498dd37d1693705ce98e926f1f1a910ac89066'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: justintanghx/CostFlow
+          ref: ${{ env.FROZEN_IMPLEMENTATION_SHA }}
+          persist-credentials: false
+      - name: Verify frozen source and public fixture before synthetic crypto
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if ((& git rev-parse HEAD).Trim() -cne $env:FROZEN_IMPLEMENTATION_SHA -or
+              (& git rev-parse 'HEAD^{tree}').Trim() -cne $env:FROZEN_IMPLEMENTATION_TREE -or
+              @(& git status --porcelain).Count -ne 0) { throw 'Frozen synthetic source differs' }
+          $pins=@{
+            '.gitattributes' = @(3512,'b1a650cf9d15ec66110b9e691d025e122be077c57ae7d5591dc4c2d615845f0a')
+            'scripts/Invoke-PreparedSigning.ps1' = @(50129,'fd4feea5cf92f266e26a90994b7b481de97067292201ff7d72731497776357e5')
+            'scripts/owner/Submit-CostFlowSigningHandoff.ps1' = @(19667,'e294e436f378ccf352c2d80a7e52d391d22092f88d9aea2f2d143991287fe439')
+            'scripts/cloud_signing_policy.json' = @(1755,'1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75')
+            'scripts/public/costflow_ca.cer' = @(1382,'5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9')
+            'tests/signing_private_profile.ps1' = @(21548,'c224069a8ae6c85d6c21e9e6cdc69fccadf74732f8ba25ef8122cb3a6365eb67')
+            'tests/fixtures/signing_private_validation/costflow_signer_leaf.public.cer' = @(1396,'7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e')
+            'tests/fixtures/signing_private_validation/legacy-leaf-check.ps1' = @(1721,'7c3604327b77bdde5ea4ecda6af406b31ea0379168765f2cbf7635e861a8d718')
+            'tests/fixtures/signing_private_validation/provenance.json' = @(998,'a13f70b84a7748d8a726141acedb7c8ccd76b159fd39d6a5b8d9373893980a76')
+          }
+          foreach($path in $pins.Keys) {
+            $item=Get-Item -LiteralPath $path
+            if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+               $item.Length -ne $pins[$path][0] -or
+               (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pins[$path][1]) {
+              throw 'Frozen synthetic file differs'
+            }
+          }
+      - name: Actual Windows import and proof with RAM-only synthetic material
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $raw=@(& pwsh -NoLogo -NoProfile -NonInteractive -File tests/signing_private_profile.ps1 `
+            -Helper scripts/Invoke-PreparedSigning.ps1 `
+            -OwnerHelper scripts/owner/Submit-CostFlowSigningHandoff.ps1 `
+            -Leaf tests/fixtures/signing_private_validation/costflow_signer_leaf.public.cer `
+            -Root scripts/public/costflow_ca.cer `
+            -LegacyLeafCheck tests/fixtures/signing_private_validation/legacy-leaf-check.ps1 `
+            -RequireWindows 2>$null)
+          $code=$LASTEXITCODE
+          $json=[string]::Join([Environment]::NewLine,$raw)
+          $bytes=[Text.Encoding]::UTF8.GetBytes($json)
+          if($bytes.Length -eq 0 -or $bytes.Length -gt 32768) { throw 'Bounded public synthetic result unavailable' }
+          $result=$json|ConvertFrom-Json
+          if($result.schema -cne 'costflow.synthetic_private_profile.v1' -or $result.platform -cne 'Windows') {
+            throw 'Public synthetic result contract differs'
+          }
+          $path=Join-Path $env:RUNNER_TEMP 'costflow-public-synthetic-profile.json'
+          $stream=[IO.File]::Open($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+          try{$stream.Write($bytes,0,$bytes.Length)}finally{$stream.Dispose()}
+          Write-Output $json
+          if($code -ne 0 -or $result.passed -ne $true -or $result.windows_synthetic_qualified -ne $true -or
+             $result.real_key_qualified -ne $false -or $result.os_store_mutated -ne $false) {
+            throw 'Windows synthetic private-validation profile failed'
+          }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: public-synthetic-private-profile
+          path: ${{ runner.temp }}/costflow-public-synthetic-profile.json
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: warn

@@ -1,0 +1,109 @@
+{
+  "schema": "costflow.private_validation_profile_freeze.v1",
+  "review_only": true,
+  "implementation_commit": "9aaa38c36c8f8d01fb904815fc9856820a92df85",
+  "implementation_tree": "48498dd37d1693705ce98e926f1f1a910ac89066",
+  "code_and_public_files": {
+    ".gitattributes": {
+      "bytes": 3512,
+      "sha256": "b1a650cf9d15ec66110b9e691d025e122be077c57ae7d5591dc4c2d615845f0a"
+    },
+    "scripts/Invoke-PreparedSigning.ps1": {
+      "bytes": 50129,
+      "sha256": "fd4feea5cf92f266e26a90994b7b481de97067292201ff7d72731497776357e5"
+    },
+    "scripts/owner/Submit-CostFlowSigningHandoff.ps1": {
+      "bytes": 19667,
+      "sha256": "e294e436f378ccf352c2d80a7e52d391d22092f88d9aea2f2d143991287fe439"
+    },
+    "scripts/cloud_signing_policy.json": {
+      "bytes": 1755,
+      "sha256": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75"
+    },
+    "scripts/public/costflow_ca.cer": {
+      "bytes": 1382,
+      "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+    },
+    "tests/signing_private_profile.ps1": {
+      "bytes": 21548,
+      "sha256": "c224069a8ae6c85d6c21e9e6cdc69fccadf74732f8ba25ef8122cb3a6365eb67"
+    },
+    "tests/fixtures/signing_private_validation/costflow_signer_leaf.public.cer": {
+      "bytes": 1396,
+      "sha256": "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e"
+    },
+    "tests/fixtures/signing_private_validation/legacy-leaf-check.ps1": {
+      "bytes": 1721,
+      "sha256": "7c3604327b77bdde5ea4ecda6af406b31ea0379168765f2cbf7635e861a8d718"
+    },
+    "tests/fixtures/signing_private_validation/provenance.json": {
+      "bytes": 998,
+      "sha256": "a13f70b84a7748d8a726141acedb7c8ccd76b159fd39d6a5b8d9373893980a76"
+    }
+  },
+  "test_counts": {
+    "passed": 538,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "seconds": 73.55
+  },
+  "standalone_rows": 33,
+  "new_profile_tests": 31,
+  "independent_blockers": 0,
+  "windows_or_private_execution": false,
+  "core_autocrlf_true_source_readback": {
+    "ordinary_clone": true,
+    "matched_files": 9,
+    "clean": true
+  },
+  "source_branch": "cloud/signing-internal-adapter-c-20261004",
+  "old_diagnostic_implementation": "04618b7ea79dd23f7d7e8602a3bd9e17c3187325",
+  "old_diagnostic_packet_reusable_for_activation": false,
+  "members": {
+    ".gitattributes": {
+      "bytes": 105,
+      "sha256": "ad1206de6d735052517cbbefcb72be20bf05f2d5365174f49057a7db320c17f4"
+    },
+    "CLOUD_SIGNING_PRIVATE_VALIDATION.md": {
+      "bytes": 8957,
+      "sha256": "1cdd592368976f901551ce5dc5106667353d6d7b95fcb3b9e4e97b27b8fb4ecc"
+    },
+    "README.md": {
+      "bytes": 2451,
+      "sha256": "bf55138742a25379ed37ffdd3b5337c32548e552939ed46e8602e3ad4a9d10c8"
+    },
+    "independent-review.json": {
+      "bytes": 1188,
+      "sha256": "cde4c5c4277cc4cc2c8ae09f068c9b5a4562a6a09a74ef0dbadddf3f76db7038"
+    },
+    "offline-suite.junit.xml": {
+      "bytes": 87586,
+      "sha256": "cd6be1af30dc3ec6dcf6a1efa47c33cd88b716bda0c05991f69b6ffdee3c21c9"
+    },
+    "offline-suite.log": {
+      "bytes": 671,
+      "sha256": "ee48d1fc2aff1d703c86bea00471cf53e24ffe845f73955e62c3e312434f9e71"
+    },
+    "public-profile-result.json": {
+      "bytes": 10120,
+      "sha256": "4981ae04e9e5afea404e200b65af9c6da3b8ad526378b7023695272bdc0d6653"
+    },
+    "windows-proposal.json": {
+      "bytes": 3332,
+      "sha256": "cc58cdb33f7928cbb6de11745a70ef18a409127e43660ed01a3764271ca7eac8"
+    },
+    "windows-synthetic-profile.proposal.yml": {
+      "bytes": 5456,
+      "sha256": "c8e8c61fe20e81deb871526e9b497da7e41cc83dfde42c36c2b08d41e5461e55"
+    }
+  },
+  "preserved_saved_runtime": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+  "preserved_runtime_tree": "936007bd3197e0a53a49f9a8c580b6f67262cc17",
+  "windows_guard_files_changed": false,
+  "temporary_credentials_closeout": "owner/parent reported complete; old token unavailable",
+  "owner_instructions": "Prospective new batch only; use existing exact encrypted PFX, hidden password once, fresh scoped source token once; fresh state/artifact/quota/approval and post-batch deletion/revocation.",
+  "tested_local_commit": "34bd469effaea93524869d8ded5239954574aacf",
+  "published_source_tree_identical": true,
+  "publication_method": "Connected CostFlow GitHub App; cached Git HTTPS authentication unavailable; no secret values read or changed."
+}

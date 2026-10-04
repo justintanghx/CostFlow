@@ -1,0 +1,14 @@
+{
+  "schema": "costflow.public_review_zip.v1",
+  "review_only": true,
+  "implementation_commit": "9aaa38c36c8f8d01fb904815fc9856820a92df85",
+  "implementation_tree": "48498dd37d1693705ce98e926f1f1a910ac89066",
+  "archive_path": "docs/signing-owner-approval/private-validation-profile-20261004.zip",
+  "archive_bytes": 24614,
+  "archive_sha256": "63a34beeca0af8b840f02a4a56935cde238e4e1f9a2f7f558b9887c7a60b1b85",
+  "member_count": 10,
+  "all_member_crc_and_raw_bytes_verified": true,
+  "disabled_windows_proposal": true,
+  "no_execution_or_retry_authorized": true,
+  "tested_local_commit": "34bd469effaea93524869d8ded5239954574aacf"
+}
