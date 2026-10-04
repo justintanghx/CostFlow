@@ -1,0 +1,301 @@
+{
+  "schema": "costflow.signing_input_consumer_native_outcome.v1",
+  "status": "completed-success-internal-input-and-sdk-independently-passed",
+  "run": {
+    "id": 37176577784,
+    "status": "completed",
+    "conclusion": "success",
+    "run_attempt": 1,
+    "head_sha": "6962550a66daddb2f861d4cf3632f1156a779097",
+    "head_branch": "cloud/signing-input-inspection-activation-v5",
+    "event": "push",
+    "path": ".github/workflows/cloud-signing-input-inspection.yml",
+    "created_at": "2026-10-04T04:17:30Z",
+    "run_started_at": "2026-10-04T04:17:30Z",
+    "updated_at": "2026-10-04T04:19:10Z",
+    "html_url": "https://github.com/justintanghx/CostFlow/actions/runs/37176577784"
+  },
+  "job": {
+    "id": 111360316701,
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-10-04T04:17:34Z",
+    "completed_at": "2026-10-04T04:19:10Z",
+    "labels": [
+      "windows-2025"
+    ],
+    "runner_group_name": "GitHub Actions",
+    "elapsed_seconds": 96,
+    "all_17_steps_passed": true
+  },
+  "implementation": {
+    "commit": "d32fc2f3047186a798e19dd55917cd991d84b211",
+    "tree": "5fab76fd24a9e5c7946c7515a20f1f27735dfb8a"
+  },
+  "activation": {
+    "commit": "6962550a66daddb2f861d4cf3632f1156a779097",
+    "tree": "f1909db9eda194f82364db25c57cd7df3669ae27",
+    "ref": "refs/heads/cloud/signing-input-inspection-activation-v5",
+    "only_changed_files": [
+      ".github/workflows/cloud-signing-input-inspection.yml",
+      "scripts/cloud_signing_input_inspection_approval.json"
+    ]
+  },
+  "approval": {
+    "parent_approved_proposal_sha256": "eb09142175cefb1df5cb255a01f3d196500657c4190867b91c3cb6f231a4637f",
+    "enabled_approval_sha256": "6171c4dfe0c252d81e7cb8b58fbdf9f91a114faa3e0dbf16b900206f385a34b8",
+    "activation_workflow_sha256": "e9d996d89e1047bcb152f70b3f3f161d0f01471048e1290c3b8cce01d0db9a13"
+  },
+  "input": {
+    "passed": true,
+    "diagnostic": {
+      "exception_type": null,
+      "exit_code": 0,
+      "hresult": null,
+      "os_error_code": null,
+      "predicate": "INSPECTION_INPUT_PASSED",
+      "stage": "complete",
+      "subprocess_exit_code": null
+    },
+    "scope": "existing-v5-internal-test-only",
+    "source": {
+      "commit": "550d14fbfb4d90867b66c639fff75237c456020d",
+      "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+      "python": "3.13.7",
+      "release_version": "2.4.7-rc.1",
+      "tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf"
+    },
+    "producer": {
+      "branch": "cloud/unsigned-product-activation-v5",
+      "event": "push",
+      "run_attempt": 1,
+      "run_id": 37156911118,
+      "workflow_commit": "09d0102fc618858f22056721b1a2ae3ac2055b41",
+      "workflow_path": ".github/workflows/cloud-unsigned-product.yml"
+    },
+    "artifact": {
+      "bytes": 196646150,
+      "id": 11285802911,
+      "name": "costflow-unsigned-product",
+      "sha256": "05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0",
+      "transport": {
+        "bytes": 196645996,
+        "members": 3113,
+        "sha256": "e643ffd2e8b28aca4632747c220923f38075ba79d3da58495dad3eb15d47adf2"
+      }
+    },
+    "source_archive": {
+      "bytes": 10129394,
+      "sha256": "cc9f82545c0e895a25b40bf0effd6599cfe544d3451e7b1b5c8d95a58da9f5d4"
+    },
+    "internal_manifest_sha256": "4c562993496059716cda6509005f8564efab500f110c77335b3d4b664a606fd6",
+    "payload_inventory_sha256": "c8263059026a048f91061c5cfd647668f84860023ab0b4d28036a350243739f7",
+    "payload_files": 3106,
+    "payload_bytes": 421692477,
+    "sign_targets": [
+      {
+        "bytes": 30100184,
+        "path": "CostFlow.exe",
+        "pe": {
+          "certificate_table_absent": true,
+          "machine": "x64",
+          "optional_header": "PE32+"
+        },
+        "sha256": "d3a957563a8fbd33523fcf290799fe874b453234abef39a0e2cbde316d23aff9"
+      }
+    ],
+    "original_evidence": [
+      {
+        "bytes": 1000,
+        "path": "evidence/identity.json",
+        "sha256": "2674ab5667700fbd3407ba763537b8f3097949a2f0b172e2b5a835155b978ff9"
+      },
+      {
+        "bytes": 464,
+        "path": "evidence/unsigned-build.json",
+        "sha256": "afbb2830e1090bb4c4a6e5064acb07175dd67567c47b78677ad5fcb045d6d242"
+      },
+      {
+        "bytes": 548,
+        "path": "evidence/self-test.txt",
+        "sha256": "2b2d95413f86cbbe2516cf1b9e81f623869c575dd92161cfd3105335e68d547b"
+      }
+    ],
+    "api_record_sha256": {
+      "artifact": "cac3645da748f508714c2d0a80846ba707119458276a8dfebd65e157368a4589",
+      "history": "2324ac7fdd36b5174047eb95a065fb8a2e9b7910cf8ac401ae82910fc2fba634",
+      "run": "41f325169543860364628f15bf6ecc1f2aa1d5bfdfa35c1b535d5a8be88af52d",
+      "source": "e6f2f4324f23c40d09ef3a581178d3c501b814422ad1efc251635c042b2156be"
+    }
+  },
+  "runner_input_verification": {
+    "source_and_producer_api_provenance_verified": true,
+    "outer_and_transport_exact_bytes_and_hashes_verified": true,
+    "all_declared_members_and_complete_crc_size_hash_readback_verified": true,
+    "source_archive_baked_version_original_evidence_and_owned_unsigned_pe_verified": true,
+    "archive_before_after_hashes_stable": true,
+    "full_manifest_generated_in_runner_scratch": true,
+    "full_manifest_uploaded_by_approved_workflow": false,
+    "full_manifest_json_persisted_in_current_workspace": false,
+    "full_manifest_workspace_persistence_required_by_latest_parent_instruction": false
+  },
+  "sdk": {
+    "passed": true,
+    "diagnostic": {
+      "exception_type": null,
+      "exit_code": 0,
+      "hresult": null,
+      "predicate": "SDK_ALL_CHECKS_PASSED",
+      "stage": "complete"
+    },
+    "cleanup_diagnostic": null,
+    "public_observed_tool": {
+      "bytes": 543144,
+      "certificate_sha256": "d557f0a8b156bcfa8197ba58a72cce491cdb7584eeaaf7d513cdad2f337a6086",
+      "code_signing_eku": true,
+      "file_version": "4.00 (WinBuild.160101.0800)",
+      "image_os": "win25-vs2026",
+      "image_version": "20260925.250.1",
+      "issuer": "CN=Microsoft Windows Code Signing PCA 2024, O=Microsoft Corporation, C=US",
+      "machine": "x64",
+      "organization": "Microsoft Corporation",
+      "organization_count": 1,
+      "path": "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe",
+      "product_version": "10.0.26100.8249",
+      "schema": "costflow.signing_sdk_observation.v1",
+      "sha256_after": "e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3",
+      "sha256_before": "e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3",
+      "signature_type": "Authenticode",
+      "status": "Valid",
+      "subject": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "subject_der_hex": "3074310b3009060355040613025553311330110603550408130a57617368696e67746f6e3110300e060355040713075265646d6f6e64311e301c060355040a13154d6963726f736f667420436f72706f726174696f6e311e301c060355040313154d6963726f736f667420436f72706f726174696f6e",
+      "thumbprint": "6ACE61BAE3F09F4DD2697806D73E022CBFE70EB4"
+    },
+    "tool_executed": false,
+    "owner_signing_custody_or_product_signature_qualified": false
+  },
+  "independent_readback": {
+    "single_run_and_attempt_and_standard_windows_job": true,
+    "public_remote_approval_and_workflow_bytes_equal_prepared": true,
+    "independent_activation_review_blocking_findings": 0,
+    "peer_api_receipt_log_sdk_stdout_der_activation_bytes_review_passed": true,
+    "artifact_id": 11293871807,
+    "artifact_bytes": 5601,
+    "artifact_sha256": "b16158bdc6d7879e9400260881b0aa920f899cf67d1538f1a8bb3ce167e9d6c0",
+    "artifact_crc_and_single_original_json_verified": true,
+    "bundle_bytes": 5433,
+    "bundle_sha256": "6852f940d5952db6be27a4a3dd1427725f6fc07493e429fcb1384c8d96011985",
+    "original_raw_crlf_bundle_preserved": true,
+    "bundle_contains_independent_input_and_sdk_results": true,
+    "input_stage_independently_read_from_bundle_with_exact_frozen_reader": true,
+    "native_input_stdout_is_only_positive_notice_not_full_stage_json": true,
+    "native_sdk_stdout_object_equals_bundle_sdk": true,
+    "original_combined_expected_sha256_from_stdout": "de722990a1d080599aa495e7b1717ea8a65d29d5f6294d9ba3395cfc3c1bbcff",
+    "canonical_combiner_bytes_and_raw_crlf_relation_verified": true,
+    "artifact_retention_days": 1,
+    "artifact_expires_at": "2026-10-05T04:19:01Z",
+    "lossless_decoded_log_bytes": 101371,
+    "lossless_decoded_log_sha256": "79a080c3f7b565a034adfc06ea45e0a63835cdfabc56ffb30148f0f761639823"
+  },
+  "next_signing_consumer": {
+    "same_immutable_original_artifact_required": {
+      "bytes": 196646150,
+      "id": 11285802911,
+      "name": "costflow-unsigned-product",
+      "sha256": "05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0",
+      "transport": {
+        "bytes": 196645996,
+        "members": 3113,
+        "sha256": "e643ffd2e8b28aca4632747c220923f38075ba79d3da58495dad3eb15d47adf2"
+      }
+    },
+    "source_artifact_expires_at": "2026-10-04T22:06:48Z",
+    "reconstruction_implementation": {
+      "commit": "d32fc2f3047186a798e19dd55917cd991d84b211",
+      "tree": "5fab76fd24a9e5c7946c7515a20f1f27735dfb8a"
+    },
+    "consumer_module_sha256": "5b7e4ce002d54bdad4615476dfa62b39ce5fdeb99382b5211f90bdb08afd5547",
+    "shared_preflight_sha256": "1af6559729d68eb2031891ab32085a9d3dde3bd3880a6883bed74188bac96304",
+    "policy_sha256": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75",
+    "algorithm": [
+      "Before any key acquisition, authenticate original producer/artifact metadata and original outer bytes; use a fresh ordinary runner scratch directory.",
+      "Use frozen inspect_archive(outer, scratch, policy), preserving every member/source/CRC/hash/PE gate and retaining its manifest and target return values.",
+      "Serialize with frozen encoded(manifest): JSON sort_keys=True, separators=(comma, colon), ensure_ascii=True, UTF-8, exactly one LF.",
+      "Require digest(encoded(manifest)) == native internal_manifest_sha256 and digest(encoded(manifest[files])) == native payload_inventory_sha256; also compare counts, bytes, source archive, original evidence and complete sign_targets target/PE object.",
+      "Create internal-input.json exclusively from those validated bytes in the signing runner; extract original payload bytes only through bounded path/type checks and rerun declared inventory readback before custody."
+    ],
+    "owner_large_package_or_manifest_manual_transfer_required": false,
+    "payload_rebuild_allowed": false,
+    "hash_alone_reconstructs_inventory": false,
+    "existing_product_signer_directly_accepts_internal_manifest": false,
+    "minimum_compatibility_plan": "A narrowly reviewed internal-test input/approval adapter must explicitly bind this push producer/artifact and internal schema while reusing frozen inventory/source/PE checks and existing custody/sign/timestamp/cleanup/readback/packaging functions. Preserve strict product input and qualification gates unchanged. Renaming to unsigned.json or fabricating workflow_dispatch and five product reports is refused. Original signer is unchanged in this outcome.",
+    "inspection_cli_reused_with_fabricated_github_context_allowed": false,
+    "new_signing_adapter_or_real_execution_authorized_by_this_outcome": false
+  },
+  "budget": {
+    "approved_max_job_minutes": 10,
+    "approved_max_weighted_minutes": 20,
+    "job_elapsed_seconds": 96,
+    "conservative_project_rounded_weighted_minutes": 4,
+    "provider_billing_minutes_claimed": false,
+    "approved_max_upload_bytes": 131072,
+    "actual_receipt_artifact_bytes": 5601,
+    "approved_max_incremental_usd": 0,
+    "stop_usage_changed": false,
+    "new_runs_or_reruns_authorized_by_outcome": false
+  },
+  "qualification": {
+    "product_acceptance_qualified": false,
+    "release_qualified": false,
+    "signing_qualified": false,
+    "timestamp_qualified": false,
+    "cleanup_qualified": false,
+    "promotion_allowed": false,
+    "key_operations_performed": false,
+    "input_application_executed": false,
+    "trust_store_changed": false
+  },
+  "preserved": {
+    "main_readback_commit": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+    "saved_runtime_commit": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+    "saved_runtime_tree": "936007bd3197e0a53a49f9a8c580b6f67262cc17",
+    "original_key_signer_and_windows_guards_changed": false,
+    "signing_repository_accessed": false,
+    "application_or_signtool_executed": false,
+    "private_values_accessed": false,
+    "trust_changed": false,
+    "prior_v1_v2_v3_v4_runs_rerun": false,
+    "repeated_large_package_and_library_transfer_attempts_stopped": true
+  },
+  "evidence": {
+    "run-37176577784.approval.json": {
+      "bytes": 2625,
+      "sha256": "6171c4dfe0c252d81e7cb8b58fbdf9f91a114faa3e0dbf16b900206f385a34b8"
+    },
+    "run-37176577784.activation-workflow.yml.txt": {
+      "bytes": 32128,
+      "sha256": "e9d996d89e1047bcb152f70b3f3f161d0f01471048e1290c3b8cce01d0db9a13"
+    },
+    "run-37176577784.receipt.json": {
+      "bytes": 5433,
+      "sha256": "6852f940d5952db6be27a4a3dd1427725f6fc07493e429fcb1384c8d96011985"
+    },
+    "run-37176577784.job-log.txt.gz": {
+      "bytes": 20047,
+      "sha256": "48267602667bb3bbc86ac72d41d2ee44e99c97e3e3edd4c0b3920345a0671613"
+    },
+    "run-37176577784.public-api.json": {
+      "bytes": 6219,
+      "sha256": "08fd9f57dd30305025ee6338d9128c835f4f2260281859c67820499405550f06"
+    },
+    "run-37176577784.prepush-readback.json": {
+      "bytes": 2987,
+      "sha256": "92fae3849b24198ecc2eff1c40dfe93e60bc240e02c9691acb48f6aa11b5dc09"
+    },
+    "run-37176577784.fresh-ref-run.json": {
+      "bytes": 600,
+      "sha256": "6ebe31d9e8a9e3f7c0f9236cef9ef64683893c902cc1cf745de544e4019f9cd0"
+    }
+  },
+  "next_step": "v5 is consumed and successful. Use this original small native bundle and immutable source to rederive the complete manifest from the same original package on a separately approved signing consumer. No owner large-file handling, payload rebuild, intake rerun, product qualification or key/trust authorization is implied. Real custody, internal-test signing adapter and trust target remain separately scoped."
+}

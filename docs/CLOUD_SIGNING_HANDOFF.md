@@ -1,12 +1,121 @@
 # CostFlow cloud signing preparation — zero added spend
 
-## Disabled v5 consumer repair — complete producer dependency alignment
+## Current native v5 consumer — complete intake and SDK pass independently
+
+Parent-approved [run 37176577784](https://github.com/justintanghx/CostFlow/actions/runs/37176577784),
+attempt 1, succeeded. Its only standard `windows-2025` job, `111360316701`, ran
+**96 seconds** and all 17 steps passed. This consumed the one 10-minute /
+20-weighted-minute, 128-KiB / one-day, $0 allocation; no rerun follows from it.
+Approved source is `d32fc2f3047186a798e19dd55917cd991d84b211`, tree
+`5fab76fd24a9e5c7946c7515a20f1f27735dfb8a`, proposal SHA
+`eb09142175cefb1df5cb255a01f3d196500657c4190867b91c3cb6f231a4637f`.
+Activation `6962550a66daddb2f861d4cf3632f1156a779097`, tree
+`f1909db9eda194f82364db25c57cd7df3669ae27`, changes only the approved workflow
+and approval. Fresh ref absence / zero runs were checked at **04:17:26 UTC**,
+before the single push; completed history contains exactly that one run.
+
+The [immutable outcome](signing-owner-approval/run-37176577784.json), SHA
+`b3ca7b68772c45db3c5efacd8f00bfcf0fdd5d09bc8a84e13c67ca381c400fc7`,
+binds the [original small bundle](signing-owner-approval/run-37176577784.receipt.json),
+selected public API values, exact activation bytes, pre-push checks and lossless
+decoded job log. Independently downloaded receipt artifact `11293871807` is
+5,601 bytes, SHA `b16158bdc6d7879e9400260881b0aa920f899cf67d1538f1a8bb3ce167e9d6c0`;
+its sole JSON is 5,433 bytes, original CRLF preserved, SHA
+`6852f940d5952db6be27a4a3dd1427725f6fc07493e429fcb1384c8d96011985`.
+CRC and canonical combiner seal agree. The input object was independently read
+from this bundle; native input stdout contains only its positive notice. Native
+SDK stdout equals the bundle SDK object. Independent review found no blocker in
+these readbacks.
+
+The runner verified all **3,106 payload files / 421,692,477 bytes**, exact
+outer/inner archives, producer/source provenance, complete member coverage,
+paths/types, every CRC/size/SHA, baked version, original evidence and unsigned PE.
+It generated the full internal manifest in fresh runner scratch and sealed:
+
+| Actual native identity | SHA-256 / observation |
+| --- | --- |
+| Internal manifest | `4c562993496059716cda6509005f8564efab500f110c77335b3d4b664a606fd6` |
+| Payload inventory | `c8263059026a048f91061c5cfd647668f84860023ab0b4d28036a350243739f7` |
+| Original `source.zip`, 10,129,394 bytes | `cc9f82545c0e895a25b40bf0effd6599cfe544d3451e7b1b5c8d95a58da9f5d4` |
+| `CostFlow.exe`, 30,100,184 bytes | `d3a957563a8fbd33523fcf290799fe874b453234abef39a0e2cbde316d23aff9`; x64 / PE32+, certificate table absent |
+| SDK, 543,144 bytes | `e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3`; Valid Authenticode, x64 |
+
+SDK FileVersion is `4.00 (WinBuild.160101.0800)`, ProductVersion
+`10.0.26100.8249`; actual DER identifies one Microsoft Corporation organization
+and code-signing EKU. Certificate thumbprint is
+`6ACE61BAE3F09F4DD2697806D73E022CBFE70EB4`, certificate SHA
+`d557f0a8b156bcfa8197ba58a72cce491cdb7584eeaaf7d513cdad2f337a6086`.
+Image is `win25-vs2026 / 20260925.250.1`, cleanup diagnostic null. No SDK or
+application was executed. Overall **internal input inspection readiness** is
+true; key, trust, signing, timestamp, cleanup, product, release and promotion
+qualifications remain false.
+
+### Next signing consumer: reconstruct on the runner before acquiring any key
+
+The approved upload contains the small receipt, not the full manifest. The
+current workspace does not hold that full JSON. Parent explicitly directed that
+large-package / Library transfer attempts stop, and that the next signing
+consumer reconstruct and compare it. Owner need not move a large package or
+manifest manually. A hash cannot recreate inventory rows by itself.
+
+1. Obtain the **same** original artifact `11285802911` from producer run
+   `37156911118`, source `550d14fbfb4d90867b66c639fff75237c456020d`; authenticate
+   its API provenance and exact 196,646,150 bytes / outer SHA
+   `05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0`.
+   Its recorded expiry is `2026-10-04T22:06:48Z`; any approved retention handoff
+   must preserve those bytes and original provenance. Expiry never authorizes
+   rebuilding the payload or rerunning this intake.
+2. Use the exact approved source's existing `inspect_archive(outer, scratch,
+   policy)` in fresh ordinary signing-runner scratch. This returns the complete
+   manifest and PE target after all native-proven archive/source/member gates.
+   Use the pure function under the signing consumer's own authenticated context;
+   do not fabricate the inspection CLI's GitHub context.
+3. Use the same existing `encoded`: JSON `sort_keys=True`, compact comma/colon
+   separators, `ensure_ascii=True`, UTF-8 and exactly one LF. Require the complete
+   manifest SHA and `encoded(manifest["files"])` SHA to equal the native values
+   above; compare counts, bytes, source archive, original evidence and complete
+   target/PE object. Only then exclusively create runner-local
+   `internal-input.json`, safely extract original payload bytes and read every
+   extracted inventory row again before any custody operation.
+4. The current `build_owner_signing_launch.py`, `Invoke-PreparedSigning.ps1` and
+   `cloud_signed_transport.py` hard-require local `unsigned.json` using the
+   different `costflow.cloud_signing_input.v1` contract. That path also requires
+   `workflow_dispatch` / foundation provenance and five product reports. This
+   native input is `costflow.internal_test_signing_input.v1`, a push-produced
+   internal test, with three original build/self-test reports. Renaming it or
+   inventing the missing reports would bypass the gate. The minimum compatible
+   change is a narrowly reviewed **internal-test input/approval adapter**, binding
+   this exact receipt/source/producer/artifact and reusing existing inventory,
+   source, PE, custody, signing, timestamp, cleanup, readback and transport code.
+   Keep strict product intake and qualification assertions unchanged; add no
+   parallel builder. This adapter has not been implemented or authorized by the
+   intake result, and the original key signer remains untouched.
+5. After separately approved real custody/signing, reuse the original payload
+   and existing transport/package writer. Bind a fresh signed inventory and
+   native Authenticode/signer/timestamp readback, require only the approved
+   `CostFlow.exe` target to change, preserve every other payload/source byte,
+   and verify complete archive CRC/hash/coverage after key/trust cleanup.
+   Packaging and publication consumers need the same explicit internal scope;
+   this inspection grants no product acceptance or publication permission.
+
+Real custody/signing remains separately scoped. Existing owner leaf
+`91BBE2E6D18AB05DBF80BC02DDE18C358D58E896` and reported PFX presence do not prove
+encrypted PFX identity or usable private custody. The internal CA needs a
+separately approved trust target; a disposable CurrentUser Root rehearsal does
+not authorize persistent owner, LocalMachine or TrustedPublisher trust. No
+public SmartScreen reputation is established. Main, saved runtime, original
+key signer, Windows guards and historical outcomes remain unchanged. No new CI,
+Signing-repository access, private-value operation or trust change occurred
+during archival.
+
+## Prior disabled v5 consumer repair — complete producer dependency alignment
 
 The [v5 frozen proposal](signing-owner-approval/v5-input-consumer-frozen-v5-20261004.json)
-is offline preparation only. Workflow and approval remain disabled with blank
-implementation pins; the reserved activation ref is
-`refs/heads/cloud/signing-input-inspection-activation-v5`. No CI is started, and
-the consumed v1/v2/v3/v4 runs cannot be retried.
+records the offline preparation before the native outcome above. The source
+workflow and approval remain disabled with blank implementation pins. Its
+reserved activation ref `refs/heads/cloud/signing-input-inspection-activation-v5`
+was subsequently activated exactly once under the parent's exact-source / $0
+approval. The consumed v1/v2/v3/v4/v5 runs cannot be retried.
 
 The [dependency audit](signing-owner-approval/v5-input-consumer-dependency-alignment-20261004.json)
 expands all **20 shared definitions** used by the immutable `550d14fb` producer
@@ -43,12 +152,13 @@ Workspace commands were checked after the 03:42 connection notice: local
 HEAD/tree reads and Python version again returned exit 0, with clean
 `2d4fb0e181bd8ab12d9b206a2d17b911bd06611d` and Python 3.13.7.
 These are execution-environment checks, independently of successful run monitoring.
-Parent exact-source/remaining-budget approval is still required before any new
-CI. No additional owner secret entry is needed for this consumer; persistent
+Parent exact-source/remaining-budget approval was required before the one v5
+run above and remains required before any new CI. No additional owner secret
+entry was needed for this consumer; persistent
 internal-CA trust requires its own approved target. No public SmartScreen
 reputation is promised.
 
-## Current native v4 consumer — SDK passes, empty-resource contract differs
+## Prior native v4 consumer — SDK passes, empty-resource contract differs
 
 Parent-approved [run 37174955746](https://github.com/justintanghx/CostFlow/actions/runs/37174955746),
 attempt 1, completed with failure. The one ordinary `windows-2025` job ran

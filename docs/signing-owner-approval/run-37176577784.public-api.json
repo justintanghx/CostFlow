@@ -1,0 +1,187 @@
+{
+  "run": {
+    "id": 37176577784,
+    "status": "completed",
+    "conclusion": "success",
+    "run_attempt": 1,
+    "head_sha": "6962550a66daddb2f861d4cf3632f1156a779097",
+    "head_branch": "cloud/signing-input-inspection-activation-v5",
+    "event": "push",
+    "path": ".github/workflows/cloud-signing-input-inspection.yml",
+    "created_at": "2026-10-04T04:17:30Z",
+    "run_started_at": "2026-10-04T04:17:30Z",
+    "updated_at": "2026-10-04T04:19:10Z",
+    "html_url": "https://github.com/justintanghx/CostFlow/actions/runs/37176577784"
+  },
+  "actor": "justintanghx",
+  "triggering_actor": "justintanghx",
+  "job": {
+    "id": 111360316701,
+    "name": "input_inspection",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-10-04T04:17:34Z",
+    "completed_at": "2026-10-04T04:19:10Z",
+    "runner_name": "GitHub Actions 1000000380",
+    "runner_group_name": "GitHub Actions",
+    "labels": [
+      "windows-2025"
+    ],
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-10-04T04:17:35Z",
+        "completed_at": "2026-10-04T04:17:37Z"
+      },
+      {
+        "name": "Reject missing immutable pins before checkout or download",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-10-04T04:17:37Z",
+        "completed_at": "2026-10-04T04:17:38Z"
+      },
+      {
+        "name": "Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-10-04T04:17:38Z",
+        "completed_at": "2026-10-04T04:17:46Z"
+      },
+      {
+        "name": "Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-10-04T04:17:46Z",
+        "completed_at": "2026-10-04T04:17:54Z"
+      },
+      {
+        "name": "Run actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-10-04T04:17:54Z",
+        "completed_at": "2026-10-04T04:18:42Z"
+      },
+      {
+        "name": "Read exact producer, source, artifact and one consumer run",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-10-04T04:18:42Z",
+        "completed_at": "2026-10-04T04:18:44Z"
+      },
+      {
+        "name": "Verify approved one-run allocation before downloading the original bytes",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 7,
+        "started_at": "2026-10-04T04:18:44Z",
+        "completed_at": "2026-10-04T04:18:45Z"
+      },
+      {
+        "name": "Run actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 8,
+        "started_at": "2026-10-04T04:18:45Z",
+        "completed_at": "2026-10-04T04:18:50Z"
+      },
+      {
+        "name": "Read original manifest and PE independently of SDK",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 9,
+        "started_at": "2026-10-04T04:18:50Z",
+        "completed_at": "2026-10-04T04:18:58Z"
+      },
+      {
+        "name": "Independently observe fixed Microsoft SDK and retain rejection facts",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 10,
+        "started_at": "2026-10-04T04:18:58Z",
+        "completed_at": "2026-10-04T04:18:59Z"
+      },
+      {
+        "name": "Combine independent results without widening any input gate",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 11,
+        "started_at": "2026-10-04T04:18:59Z",
+        "completed_at": "2026-10-04T04:19:00Z"
+      },
+      {
+        "name": "Always retain a bounded public result, even before Python or checkout",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 12,
+        "started_at": "2026-10-04T04:19:00Z",
+        "completed_at": "2026-10-04T04:19:01Z"
+      },
+      {
+        "name": "Run actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-10-04T04:19:01Z",
+        "completed_at": "2026-10-04T04:19:02Z"
+      },
+      {
+        "name": "Post Run actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 24,
+        "started_at": "2026-10-04T04:19:02Z",
+        "completed_at": "2026-10-04T04:19:02Z"
+      },
+      {
+        "name": "Post Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 25,
+        "started_at": "2026-10-04T04:19:02Z",
+        "completed_at": "2026-10-04T04:19:05Z"
+      },
+      {
+        "name": "Post Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 26,
+        "started_at": "2026-10-04T04:19:05Z",
+        "completed_at": "2026-10-04T04:19:08Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 27,
+        "started_at": "2026-10-04T04:19:08Z",
+        "completed_at": "2026-10-04T04:19:08Z"
+      }
+    ]
+  },
+  "consumer_history": {
+    "total_count": 1,
+    "run_ids": [
+      37176577784
+    ]
+  },
+  "artifact": {
+    "id": 11293871807,
+    "name": "costflow-input-inspection-receipt",
+    "size_in_bytes": 5601,
+    "digest": "sha256:b16158bdc6d7879e9400260881b0aa920f899cf67d1538f1a8bb3ce167e9d6c0",
+    "expired": false,
+    "created_at": "2026-10-04T04:19:02Z",
+    "updated_at": "2026-10-04T04:19:02Z",
+    "expires_at": "2026-10-05T04:19:01Z"
+  },
+  "api_values_selected_for_archive": true,
+  "ci_snapshot_byte_hashes_are_preserved_in_original_receipt_not_recomputed_from_later_api": true
+}

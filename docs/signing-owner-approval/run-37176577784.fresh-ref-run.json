@@ -1,0 +1,14 @@
+{
+  "checked_at": "2026-10-04 04:17:26 UTC",
+  "ref": "refs/heads/cloud/signing-input-inspection-activation-v5",
+  "git_ref_exists": false,
+  "git_ref_api_status": 404,
+  "workflow_run_total_count": 0,
+  "approved_source": "d32fc2f3047186a798e19dd55917cd991d84b211",
+  "approved_proposal_sha256": "eb09142175cefb1df5cb255a01f3d196500657c4190867b91c3cb6f231a4637f",
+  "artifact_id": 11285802911,
+  "artifact_availability_checked_at": "2026-10-04 04:14:59 UTC",
+  "artifact_expired": false,
+  "operation": "read-only public GitHub API",
+  "parent_exact_source_and_zero_spend_approval_received": true
+}
