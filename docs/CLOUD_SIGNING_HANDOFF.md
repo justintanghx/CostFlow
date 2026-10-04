@@ -1,6 +1,60 @@
 # CostFlow cloud signing preparation — zero added spend
 
-## Current disabled v3 consumer repair — independent checks and public failure receipts
+## Current native v3 consumer — both independent rejections retained
+
+Parent-approved [run 37173361915](https://github.com/justintanghx/CostFlow/actions/runs/37173361915),
+attempt 1, completed with failure. The single standard `windows-2025` job ran
+**89 seconds**, within the 10-minute/20-weighted-minute, 128-KiB/one-day, $0
+allocation. Activation `12809d33147e39df79ea773eb1b732efb6662d84`, tree
+`4b9984046cbcbcc95635d0b40648f837043907a3`, changed only the approved workflow and
+authorization JSON. Frozen implementation `78cc084e862a7d60ab277efe244fc652f50f9f26`,
+tree `92a92811e9a0deac061211df5fdfa1c6c99ba7fb`, remains exact. The v1, v2 and v3
+refs/runs are consumed and must not be rerun.
+
+Source/approval/allocation/provenance checks passed; the pinned official download
+and Python outer-file checks matched the original 196,646,150-byte artifact SHA
+`05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0`. The input
+stage then rejected `archive / INSPECTION_ZIP_TYPE`, exception
+`scripts.release_signing_preflight.PreparationError`, exit 1. The receipt does
+not identify the offending archive/member or its directory, size, Unix mode and
+compression fields. It therefore does not prove corruption or an empty-member
+cause; the inner inventory, manifest and owned CostFlow PE remain unqualified.
+The next offline preparation should retain those bounded public rejection facts
+and compare the consumer rule with the existing producer/shared ZIP contract.
+
+SDK measurement ran independently after the input failure. The actual fixed
+Microsoft tool is **543,144 bytes**, x64, `Valid / Authenticode`, with one actual
+DER organization `Microsoft Corporation` and the code-signing EKU. The before
+and after SHA-256 are identical:
+`e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3`.
+Its public signer thumbprint is `6ACE61BAE3F09F4DD2697806D73E022CBFE70EB4` and
+certificate SHA-256 is
+`d557f0a8b156bcfa8197ba58a72cce491cdb7584eeaaf7d513cdad2f337a6086`.
+It rejected `version / SDK_VERSION_REQUIRED`,
+`System.Management.Automation.RuntimeException`, HRESULT `-2146233087`, exit 1:
+`FileVersion` is `4.00 (WinBuild.160101.0800)`, while `ProductVersion` is
+`10.0.26100.8249`. The consumer incorrectly assumes both display properties begin
+with the SDK product build prefix. This is a demonstrated version-rule mismatch,
+not a missing SDK or invalid Microsoft signature. It does not retroactively prove
+the precise cause of the earlier v2 failure, whose observation was discarded.
+The next offline source should distinguish those version meanings using the
+observed signed public identity and preserve all path/vendor/signature/EKU/hash
+checks. No signing tool was executed.
+
+The always collector and upload **both passed**. Artifact `11291908491` contains
+one **3,064-byte** public JSON bundle with the separate input and SDK results;
+the uploaded ZIP is **3,232 bytes**, SHA-256
+`3791f400fd372eaf4fbc23ea6d6bd86854c1ed03e72f6de762e861b5bc632ec9`, expiring
+`2026-10-05T03:13:10Z`. Independent download matched that digest and both stage
+objects matched their native stdout. The [immutable outcome](signing-owner-approval/run-37173361915.json)
+and [original bundle](signing-owner-approval/run-37173361915.receipt.json) preserve
+the remote activation/approval bytes, API observations and lossless decoded log.
+Overall readiness and every signing/product/release qualification remain false.
+No application/private-key/Signing-repository/trust operation occurred. Main,
+saved runtime and Windows guards remain untouched. Any future native execution
+needs a new exact-source and remaining-budget approval.
+
+## Prior disabled v3 consumer repair — independent checks and public failure receipts
 
 The next [frozen proposal](signing-owner-approval/v5-input-consumer-frozen-v3-20261004.json)
 contains an offline repair only. The workflow stays literally disabled with empty

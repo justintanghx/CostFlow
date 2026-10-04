@@ -1,0 +1,183 @@
+{
+  "run": {
+    "id": 37173361915,
+    "status": "completed",
+    "conclusion": "failure",
+    "run_attempt": 1,
+    "head_sha": "12809d33147e39df79ea773eb1b732efb6662d84",
+    "head_branch": "cloud/signing-input-inspection-activation-v3",
+    "event": "push",
+    "path": ".github/workflows/cloud-signing-input-inspection.yml",
+    "created_at": "2026-10-04T03:11:45Z",
+    "run_started_at": "2026-10-04T03:11:45Z",
+    "updated_at": "2026-10-04T03:13:17Z",
+    "html_url": "https://github.com/justintanghx/CostFlow/actions/runs/37173361915"
+  },
+  "job": {
+    "id": 111350759510,
+    "name": "input_inspection",
+    "status": "completed",
+    "conclusion": "failure",
+    "started_at": "2026-10-04T03:11:47Z",
+    "completed_at": "2026-10-04T03:13:16Z",
+    "runner_name": "GitHub Actions 1000000378",
+    "runner_group_name": "GitHub Actions",
+    "labels": [
+      "windows-2025"
+    ],
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-10-04T03:11:48Z",
+        "completed_at": "2026-10-04T03:11:50Z"
+      },
+      {
+        "name": "Reject missing immutable pins before checkout or download",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-10-04T03:11:50Z",
+        "completed_at": "2026-10-04T03:11:51Z"
+      },
+      {
+        "name": "Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-10-04T03:11:51Z",
+        "completed_at": "2026-10-04T03:11:58Z"
+      },
+      {
+        "name": "Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-10-04T03:11:58Z",
+        "completed_at": "2026-10-04T03:12:08Z"
+      },
+      {
+        "name": "Run actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-10-04T03:12:08Z",
+        "completed_at": "2026-10-04T03:13:00Z"
+      },
+      {
+        "name": "Read exact producer, source, artifact and one consumer run",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6,
+        "started_at": "2026-10-04T03:13:00Z",
+        "completed_at": "2026-10-04T03:13:02Z"
+      },
+      {
+        "name": "Verify approved one-run allocation before downloading the original bytes",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 7,
+        "started_at": "2026-10-04T03:13:02Z",
+        "completed_at": "2026-10-04T03:13:03Z"
+      },
+      {
+        "name": "Run actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 8,
+        "started_at": "2026-10-04T03:13:03Z",
+        "completed_at": "2026-10-04T03:13:05Z"
+      },
+      {
+        "name": "Read original manifest and PE independently of SDK",
+        "status": "completed",
+        "conclusion": "failure",
+        "number": 9,
+        "started_at": "2026-10-04T03:13:05Z",
+        "completed_at": "2026-10-04T03:13:07Z"
+      },
+      {
+        "name": "Independently observe fixed Microsoft SDK and retain rejection facts",
+        "status": "completed",
+        "conclusion": "failure",
+        "number": 10,
+        "started_at": "2026-10-04T03:13:07Z",
+        "completed_at": "2026-10-04T03:13:08Z"
+      },
+      {
+        "name": "Combine independent results without widening any input gate",
+        "status": "completed",
+        "conclusion": "failure",
+        "number": 11,
+        "started_at": "2026-10-04T03:13:08Z",
+        "completed_at": "2026-10-04T03:13:09Z"
+      },
+      {
+        "name": "Always retain a bounded public result, even before Python or checkout",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 12,
+        "started_at": "2026-10-04T03:13:09Z",
+        "completed_at": "2026-10-04T03:13:10Z"
+      },
+      {
+        "name": "Run actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-10-04T03:13:10Z",
+        "completed_at": "2026-10-04T03:13:10Z"
+      },
+      {
+        "name": "Post Run actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 24,
+        "started_at": "2026-10-04T03:13:10Z",
+        "completed_at": "2026-10-04T03:13:10Z"
+      },
+      {
+        "name": "Post Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 25,
+        "started_at": "2026-10-04T03:13:10Z",
+        "completed_at": "2026-10-04T03:13:13Z"
+      },
+      {
+        "name": "Post Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 26,
+        "started_at": "2026-10-04T03:13:13Z",
+        "completed_at": "2026-10-04T03:13:15Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 27,
+        "started_at": "2026-10-04T03:13:15Z",
+        "completed_at": "2026-10-04T03:13:15Z"
+      }
+    ]
+  },
+  "consumer_history": {
+    "total_count": 1,
+    "run_ids": [
+      37173361915
+    ]
+  },
+  "artifact": {
+    "id": 11291908491,
+    "name": "costflow-input-inspection-receipt",
+    "size_in_bytes": 3232,
+    "digest": "sha256:3791f400fd372eaf4fbc23ea6d6bd86854c1ed03e72f6de762e861b5bc632ec9",
+    "expired": false,
+    "created_at": "2026-10-04T03:13:10Z",
+    "updated_at": "2026-10-04T03:13:10Z",
+    "expires_at": "2026-10-05T03:13:10Z"
+  }
+}

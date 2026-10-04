@@ -1,0 +1,191 @@
+{
+  "schema": "costflow.signing_input_consumer_native_outcome.v1",
+  "status": "completed-failure-both-independent-stage-results-retained",
+  "run": {
+    "id": 37173361915,
+    "status": "completed",
+    "conclusion": "failure",
+    "run_attempt": 1,
+    "head_sha": "12809d33147e39df79ea773eb1b732efb6662d84",
+    "head_branch": "cloud/signing-input-inspection-activation-v3",
+    "event": "push",
+    "path": ".github/workflows/cloud-signing-input-inspection.yml",
+    "created_at": "2026-10-04T03:11:45Z",
+    "run_started_at": "2026-10-04T03:11:45Z",
+    "updated_at": "2026-10-04T03:13:17Z",
+    "html_url": "https://github.com/justintanghx/CostFlow/actions/runs/37173361915"
+  },
+  "job": {
+    "id": 111350759510,
+    "status": "completed",
+    "conclusion": "failure",
+    "started_at": "2026-10-04T03:11:47Z",
+    "completed_at": "2026-10-04T03:13:16Z",
+    "labels": [
+      "windows-2025"
+    ],
+    "runner_group_name": "GitHub Actions",
+    "elapsed_seconds": 89
+  },
+  "implementation": {
+    "commit": "78cc084e862a7d60ab277efe244fc652f50f9f26",
+    "tree": "92a92811e9a0deac061211df5fdfa1c6c99ba7fb"
+  },
+  "activation": {
+    "commit": "12809d33147e39df79ea773eb1b732efb6662d84",
+    "tree": "4b9984046cbcbcc95635d0b40648f837043907a3",
+    "ref": "refs/heads/cloud/signing-input-inspection-activation-v3",
+    "only_changed_files": [
+      ".github/workflows/cloud-signing-input-inspection.yml",
+      "scripts/cloud_signing_input_inspection_approval.json"
+    ]
+  },
+  "approval": {
+    "parent_approved_proposal_sha256": "da8f1bdb766cee14a3aa474ce9d82e4dcd6bcab0c22d93cc68ec5cec079f3863",
+    "enabled_approval_sha256": "84407953a806189672bc5bf50b069c1811f673ada7d30d50daf689a220e69b9b",
+    "activation_workflow_sha256": "de021e97b124ad9a44b4ce3c0589b06372dd12f6e981fed727c1929f89b6d42f"
+  },
+  "input": {
+    "passed": false,
+    "diagnostic": {
+      "exception_type": "scripts.release_signing_preflight.PreparationError",
+      "exit_code": 1,
+      "hresult": null,
+      "os_error_code": null,
+      "predicate": "INSPECTION_ZIP_TYPE",
+      "stage": "archive",
+      "subprocess_exit_code": null
+    },
+    "original_outer_bytes_and_sha256_verified": true,
+    "zip_member_type_check_rejected": true,
+    "offending_archive_or_member_and_type_fields_observed": false,
+    "specific_type_subcondition_or_empty_member_cause_known": false,
+    "inner_manifest_payload_inventory_or_owned_pe_qualified": false,
+    "original_package_corruption_claimed": false
+  },
+  "sdk": {
+    "passed": false,
+    "diagnostic": {
+      "exception_type": "System.Management.Automation.RuntimeException",
+      "exit_code": 1,
+      "hresult": -2146233087,
+      "predicate": "SDK_VERSION_REQUIRED",
+      "stage": "version"
+    },
+    "public_observed_tool": {
+      "bytes": 543144,
+      "certificate_sha256": "d557f0a8b156bcfa8197ba58a72cce491cdb7584eeaaf7d513cdad2f337a6086",
+      "code_signing_eku": true,
+      "file_version": "4.00 (WinBuild.160101.0800)",
+      "issuer": "CN=Microsoft Windows Code Signing PCA 2024, O=Microsoft Corporation, C=US",
+      "machine": "x64",
+      "organization": "Microsoft Corporation",
+      "organization_count": 1,
+      "path": "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe",
+      "product_version": "10.0.26100.8249",
+      "sha256_after": "e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3",
+      "sha256_before": "e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3",
+      "signature_type": "Authenticode",
+      "status": "Valid",
+      "subject": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "subject_der_hex": "3074310b3009060355040613025553311330110603550408130a57617368696e67746f6e3110300e060355040713075265646d6f6e64311e301c060355040a13154d6963726f736f667420436f72706f726174696f6e311e301c060355040313154d6963726f736f667420436f72706f726174696f6e",
+      "thumbprint": "6ACE61BAE3F09F4DD2697806D73E022CBFE70EB4"
+    },
+    "native_passed_checks": [
+      "fixed hosted-Windows path and single ordinary file",
+      "file and ancestor link checks",
+      "byte cap and read lock",
+      "single Valid Authenticode signature",
+      "actual DER Microsoft organization",
+      "code-signing EKU",
+      "x64 PE",
+      "before/after byte length and SHA equality"
+    ],
+    "rejection_reason": "Consumer expected FileVersion and ProductVersion both to start with 10.0.26100.; the real Microsoft-signed SDK tool has FileVersion 4.00 (WinBuild.160101.0800), ProductVersion 10.0.26100.8249.",
+    "sdk_missing_or_invalid_signature_claimed": false,
+    "tool_executed": false,
+    "prior_v2_specific_cause_proven_by_this_run": false
+  },
+  "independent_readback": {
+    "single_run_and_attempt": true,
+    "single_standard_windows_job": true,
+    "public_remote_approval_and_workflow_bytes_equal_prepared": true,
+    "artifact_id": 11291908491,
+    "artifact_bytes": 3232,
+    "artifact_sha256": "3791f400fd372eaf4fbc23ea6d6bd86854c1ed03e72f6de762e861b5bc632ec9",
+    "bundle_bytes": 3064,
+    "bundle_sha256": "05a5d9afd1bf8424de1a5cb278c74684505dba035ed8aa086763d1351720fceb",
+    "bundle_contains_both_independent_results": true,
+    "native_stdout_objects_equal_bundle_objects": true,
+    "collector_and_upload_steps_passed": true,
+    "original_combined_expected_sha256_from_stdout": "bc07cb01fb99f9e343495f6af9ec60ee80ded881bd875b05ad5b53829e8e14af",
+    "artifact_retention_days": 1,
+    "artifact_expires_at": "2026-10-05T03:13:10Z",
+    "lossless_decoded_log_sha256": "da49c3975124b6a112f4a45aed04d83a38db1e09e6251582d92c899b2a3609ee"
+  },
+  "budget": {
+    "approved_max_job_minutes": 10,
+    "approved_max_weighted_minutes": 20,
+    "job_elapsed_seconds": 89,
+    "conservative_project_rounded_weighted_minutes": 4,
+    "provider_billing_minutes_claimed": false,
+    "approved_max_upload_bytes": 131072,
+    "actual_receipt_artifact_bytes": 3232,
+    "approved_max_incremental_usd": 0,
+    "stop_usage_changed": false,
+    "new_runs_or_reruns_authorized_by_outcome": false
+  },
+  "qualification": {
+    "product_acceptance_qualified": false,
+    "release_qualified": false,
+    "signing_qualified": false,
+    "timestamp_qualified": false,
+    "cleanup_qualified": false,
+    "promotion_allowed": false,
+    "key_operations_performed": false,
+    "input_application_executed": false,
+    "trust_store_changed": false
+  },
+  "preserved": {
+    "main_readback_commit": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+    "saved_runtime_commit": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+    "saved_runtime_tree": "936007bd3197e0a53a49f9a8c580b6f67262cc17",
+    "original_key_signer_and_windows_guards_changed": false,
+    "signing_repository_accessed": false,
+    "application_or_signtool_executed": false,
+    "private_values_accessed": false,
+    "trust_changed": false,
+    "prior_v1_v2_runs_rerun": false
+  },
+  "evidence": {
+    "run-37173361915.approval.json": {
+      "bytes": 2592,
+      "sha256": "84407953a806189672bc5bf50b069c1811f673ada7d30d50daf689a220e69b9b"
+    },
+    "run-37173361915.activation-workflow.yml.txt": {
+      "bytes": 25903,
+      "sha256": "de021e97b124ad9a44b4ce3c0589b06372dd12f6e981fed727c1929f89b6d42f"
+    },
+    "run-37173361915.receipt.json": {
+      "bytes": 3064,
+      "sha256": "05a5d9afd1bf8424de1a5cb278c74684505dba035ed8aa086763d1351720fceb"
+    },
+    "run-37173361915.job-log.txt.gz": {
+      "bytes": 18264,
+      "sha256": "8628a90e0ca1bb76fec103a88f63f38ae1c6c407198e0e1457bf04486ca273bc"
+    },
+    "run-37173361915.log-observations.json": {
+      "bytes": 2281,
+      "sha256": "ca9189159503d660888acd0757752b931c8f14560f085f33c4253c67cf29953c"
+    },
+    "run-37173361915.public-api.json": {
+      "bytes": 6012,
+      "sha256": "5db0ea831cfec7b37a9bb7d69c0fc8b064913e03a480c12f3aa6c7e0c4fc349b"
+    },
+    "run-37173361915.prepush-readback.json": {
+      "bytes": 2952,
+      "sha256": "a11fdc76dbdaf2678991099fb0cc8bff94dc68a893da4077b1298b79cd04ce1f"
+    }
+  },
+  "next_step": "The v3 ref/run is consumed. Prepare offline fixes only: distinguish actual SDK FileVersion from SDK ProductVersion using observed signed public identity; add bounded archive/member/type/size/compression rejection facts before attributing the ZIP_TYPE failure. Preserve all signature/source/ZIP/path/hash gates. Any future native run needs new exact-source and cost approval; real signing/packaging remain blocked."
+}
