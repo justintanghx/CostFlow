@@ -1,0 +1,57 @@
+{
+  "schema": "costflow.public_owner_existing_custody_attestation.v1",
+  "source_thread_id": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b",
+  "owner_report_label": "15:46 existing owner statement relayed by parent; original full utterance not supplied in this delegation",
+  "parent_report_verbatim": "既有owner15:46声明4个OAuth工具本人控制、PFX两Secret已存且token只读≤7天；不应要求重交私钥或重复原始导出。",
+  "normal_OAuth_clients": [
+    "GitHub CLI",
+    "Git Credential Manager",
+    "GitHub iOS",
+    "VS Code"
+  ],
+  "credential_custody": {
+    "mode": "owner-trusted-clients",
+    "other_writers_absent": false
+  },
+  "owner_control_of_retained_clients": "owner-attested by existing statement; no new credential/device inspection",
+  "public_access_audit_source": {
+    "commit": "fba773a01aa33752c42295ebd230440eef7a65cd",
+    "path": "docs/CLOUD_SIGNING_HANDOFF.md",
+    "codex_and_supabase_selected_repositories": [
+      "justintanghx/CostFlow"
+    ],
+    "Signing_excluded": true,
+    "four_OAuth_writer_grants_retained": true
+  },
+  "existing_public_storage_receipt": {
+    "path": "docs/signing-owner-approval/owner-storage-20261003.json",
+    "sha256": "2151fed6f0fd1233aa0ec47acd07192779ea6b4edf428adb732f28d5fde58b0c",
+    "owner_message": "Sentinel_525d6c0595f081918dde924e89e0cb36"
+  },
+  "pfx": {
+    "sha256": "1aba17552ac6b47c8e141e95ca2f07f2038ef426804b1bd2df70aaa6b0aa9f69",
+    "bytes": 4540,
+    "existing_two_Secrets_reused": true,
+    "private_values_read": false,
+    "new_export_or_submission_required": false
+  },
+  "source_read_token": {
+    "repository": "justintanghx/CostFlow",
+    "permissions": {
+      "contents": "read",
+      "actions": "read"
+    },
+    "maximum_days": 7,
+    "revoke_after_this_batch_if_sooner": true,
+    "scope_and_expiration_evidence": "existing owner attestation; token value not read"
+  },
+  "current_batch_authorization_sha256": "825b333bc253749051ab4686ff6afd4fb59a691306a0830a0da83041a1ad7a79",
+  "custody_approved_for_this_batch": true,
+  "repository_Secrets_cleanup": [
+    "COSTFLOW_SIGNING_LEAF_PFX_B64",
+    "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD",
+    "COSTFLOW_BUILD_READ_TOKEN"
+  ],
+  "actual_PFX_key_use_or_encryption_qualified": false,
+  "record_kind": "hash-bound public provenance of owner and parent statements; not a cryptographic signature"
+}

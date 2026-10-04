@@ -1,0 +1,52 @@
+{
+  "schema": "costflow.independent_execution_ready_signing_review.v1",
+  "reviewer": "/root/consumer_independent_review",
+  "blocking_findings": 0,
+  "mode": "independent read-only offline review",
+  "implementation": {
+    "commit": "86160a25186174b0e674ec81e7a42b0748412e72",
+    "tree": "391e83323b69f2777ca1567345c9e163fa2509cf"
+  },
+  "bundle_sha256": "95fd68334c3c604dee75ee5f4fdd43dc694c2f332236d3b956d2f8c43c17b600",
+  "approval_sha256": "976f1b49a533c184a7dba1972821bbeb5e182f3f22d8622c4729701e5e44d64d",
+  "owner_authorization_sha256": "825b333bc253749051ab4686ff6afd4fb59a691306a0830a0da83041a1ad7a79",
+  "custody_attestation_sha256": "bbe0d6986ff13fc874b1241e4c74a255578e47fb98d697f8ff37dbfa16fd1545",
+  "parent_allocation_sha256": "7e2659835ed58c4b2a4e9af13a81340765860c2689248e349f78b36c02fb97a0",
+  "registration": {
+    "sha": "af2c6af9d9b24618ed63a97b09825b40b6cce215",
+    "tree": "010d2c54bec787da4c17c307d1bf5ac9b655c12d",
+    "workflow_enabled": false
+  },
+  "activation": {
+    "sha": "6eaca346f22113ef7bce9ee82a8a787113548f06",
+    "tree": "4bd6e26ddbffc763569d96198e6de9272bdfcc2a",
+    "workflow_enabled": true
+  },
+  "helper_sha256": "7518fb8a2b15ef63137e6ad004c9f547e24112c968fc1d8ce3907db5e89ef4a4",
+  "entry_sha256": "6ca8a74f5f808d7af987febdf783fd140d9d193ad1602782bffdd8fa9c65f601",
+  "verified": [
+    "Two six-file Git blob/size/SHA256/tree/commit objects recomputed and matched",
+    "Three public authorization records hash-chain into exact approval",
+    "Existing parent-relayed 15:46 statement labelled accurately; owner-trusted-clients/other_writers_absent=false",
+    "A3 source implementation unchanged; prior fba only adds public delivery/docs",
+    "Original native/source/full unsigned x64 PE/SDK/manifest/inventory binding unchanged",
+    "1 standard Windows job/attempt1/30min/60weighted/240MiB/one day/$0 unchanged",
+    "Registration literal-false/disabled; activation owner/repository/ref/workflow SHA/attempt1 constrained",
+    "Pure check_approval passed without native intake/payload build",
+    "Actual short-entry default Check exit0/passedtrue/dispatchfalse/private_values_readfalse; all three entry pins match"
+  ],
+  "not_performed": [
+    "source code edits",
+    "network/gh/Execute",
+    "CI activation",
+    "Signing or Secret access",
+    "native intake rerun",
+    "payload rebuild"
+  ],
+  "remaining_execution_checks": [
+    "Parent supported owner cached-gh execution path",
+    "Exact live bootstrap/zero runs/owner-private-admin identity/three Secret names and original unexpired artifact API readback",
+    "Actual native key/trust/signing/timestamp and owned cleanup verification"
+  ],
+  "qualification_limit": "Public owner consent and parent allocation are not native execution evidence, cryptographic signatures, live quota or artifact availability proof"
+}

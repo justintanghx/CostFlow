@@ -1,5 +1,33 @@
 # CostFlow cloud signing preparation — zero added spend
 
+## Approved execution-ready owner handoff — not launched
+
+The owner approved this exact batch in message
+`Sentinel_61fe817b44f0819195c5ba8c784a60b0`; the parent allocated one standard
+`windows-2025` job, attempt 1, 30 minutes / 60 weighted minutes, $0 incremental,
+240 MiB combined artifacts and one-day retention. Existing owner custody and
+stored PFX/token are reused, with `owner-trusted-clients` and
+`other_writers_absent:false`; no new private export, submission or repeated
+approval is requested. The [ready owner packet](signing-owner-approval/internal-signing-v5-ready-20261004/README.md)
+and [public ZIP](signing-owner-approval/internal-signing-v5-ready-20261004.zip)
+bind the original owner/parent statements, immutable A3 implementation and
+unchanged native v5 input/SDK. Ready bundle SHA256 is
+`95fd68334c3c604dee75ee5f4fdd43dc694c2f332236d3b956d2f8c43c17b600`;
+activation candidate is `6eaca346f22113ef7bce9ee82a8a787113548f06`.
+
+This public re-freeze neither accesses the excluded Signing repository nor
+launches a run. The parent checks a supported owner cached-`gh` execution path;
+if unavailable, the same short entry is handed to the owner. It must not use
+the excluded Codex App to obtain Signing access. Existing owned key/leaf/Root
+cleanup and native readback precede acceptance; owner then deletes the three
+batch Actions Secrets and revokes the source-read token. The launcher dispatches
+once and does not schedule or retry; it does not automatically revoke the
+activation ref or delete GitHub Secrets. Actual key, trust, signing and cleanup
+remain unqualified until that native batch is independently read back. The
+original artifact expires at **2026-10-04 22:06:48 UTC**; expiry blocks execution
+and does not grant rebuilding or an intake rerun. The disabled packet below
+remains historical evidence; its pending-authority questions are superseded.
+
 ## Explicit internal signing adapter — offline implementation complete
 
 The [frozen owner packet](signing-owner-approval/internal-signing-v5-20261004/README.md)
@@ -9,7 +37,7 @@ JUnit, exact byte readbacks and independent review. Implementation is
 `86160a25186174b0e674ec81e7a42b0748412e72`, tree
 `391e83323b69f2777ca1567345c9e163fa2509cf`; bundle SHA
 `8f06a8b608a48ae7f8bab2e762b3eed17c92e8118f190dae4e07961541a55d57`.
-No enabled bundle or private-repository ref has been published here.
+At that disabled freeze, no enabled bundle or private-repository ref was published.
 
 The v5 consumer below remains accepted and is not rerun. The new
 `costflow.internal_test_signing_approval.v1` route binds its actual PE, SDK,

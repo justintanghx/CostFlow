@@ -1,0 +1,104 @@
+{
+  "schema": "costflow.execution_ready_public_owner_packet_zip.v1",
+  "path": "internal-signing-v5-ready-20261004.zip",
+  "bytes": 45265,
+  "sha256": "ec3f014fb4ecb2c4781c8185339bf0f68b457678c32ec23483a766c71629c37e",
+  "members": 12,
+  "every_member_raw_bytes_size_sha256_crc_verified": true,
+  "execution_ready": true,
+  "published_to_Signing": false,
+  "started": false,
+  "owner_launch_sha256": "95fd68334c3c604dee75ee5f4fdd43dc694c2f332236d3b956d2f8c43c17b600",
+  "approval_sha256": "976f1b49a533c184a7dba1972821bbeb5e182f3f22d8622c4729701e5e44d64d",
+  "activation_sha": "6eaca346f22113ef7bce9ee82a8a787113548f06",
+  "freeze_json_sha256": "d1be46fb3c4cc3a45f91a1e739abc1c810c11a004be9f162731fa8c8e1234d1a",
+  "private_material_present": false,
+  "entry": {
+    "path": "internal-signing-v5-ready-20261004/Start-CostFlowInternalSigning.ps1",
+    "sha256": "6ca8a74f5f808d7af987febdf783fd140d9d193ad1602782bffdd8fa9c65f601",
+    "bytes": 771
+  },
+  "helper": {
+    "path": "internal-signing-v5-ready-20261004/Publish-CostFlowSigningLaunch.ps1",
+    "sha256": "7518fb8a2b15ef63137e6ad004c9f547e24112c968fc1d8ce3907db5e89ef4a4",
+    "bytes": 42880
+  },
+  "six_files_by_stage": {
+    "registration": [
+      {
+        "path": ".gitattributes",
+        "bytes": 233,
+        "sha256": "d5c38c1df7691d8116b708d44d8a9ba07e6284a3156673984f2a46bab32bab02",
+        "sha": "3f56388474cee4aec087d43412beb118f44d4d88"
+      },
+      {
+        "path": ".github/workflows/cloud-signing-prepared.yml",
+        "bytes": 14615,
+        "sha256": "901d7ca7314fa10ce928334385767e505d24105b12f7664039f30311b281d5bd",
+        "sha": "46447918a6638d73682302d67a47ff9c1c42f246"
+      },
+      {
+        "path": "README.md",
+        "bytes": 321,
+        "sha256": "b3021ddb902bc886954f538bf76cede65052294feacda3e4b35000fae9c4db9e",
+        "sha": "5aeac0369b33c76cf88defe292ca9b7d972dc886"
+      },
+      {
+        "path": "scripts/cloud_signing_approval.json",
+        "bytes": 3972,
+        "sha256": "d0fe12ad1c841b371d697b9362909ebf9441afd3c0eda401718218a5a036e07a",
+        "sha": "cefbd537f54756df9fe89af3978fe2990b28209c"
+      },
+      {
+        "path": "scripts/cloud_signing_policy.json",
+        "bytes": 1755,
+        "sha256": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75",
+        "sha": "af9c427f8e8ddc4275425a9f1ee1814b461d7e97"
+      },
+      {
+        "path": "scripts/public/costflow_ca.cer",
+        "bytes": 1382,
+        "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+        "sha": "cbd01bec5cefef62ed40c509a58957a299d1745f"
+      }
+    ],
+    "activation": [
+      {
+        "path": ".gitattributes",
+        "bytes": 233,
+        "sha256": "d5c38c1df7691d8116b708d44d8a9ba07e6284a3156673984f2a46bab32bab02",
+        "sha": "3f56388474cee4aec087d43412beb118f44d4d88"
+      },
+      {
+        "path": ".github/workflows/cloud-signing-prepared.yml",
+        "bytes": 14606,
+        "sha256": "3a9f295a967139c18e93096c8da7fcc8862abf4a8a88050920812510725ef96a",
+        "sha": "e3c58476f90adfd634f843c19a421501f2a009e8"
+      },
+      {
+        "path": "README.md",
+        "bytes": 321,
+        "sha256": "b3021ddb902bc886954f538bf76cede65052294feacda3e4b35000fae9c4db9e",
+        "sha": "5aeac0369b33c76cf88defe292ca9b7d972dc886"
+      },
+      {
+        "path": "scripts/cloud_signing_approval.json",
+        "bytes": 3971,
+        "sha256": "976f1b49a533c184a7dba1972821bbeb5e182f3f22d8622c4729701e5e44d64d",
+        "sha": "b931dfee456364e12a14862974d8c1bd9b6930e6"
+      },
+      {
+        "path": "scripts/cloud_signing_policy.json",
+        "bytes": 1755,
+        "sha256": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75",
+        "sha": "af9c427f8e8ddc4275425a9f1ee1814b461d7e97"
+      },
+      {
+        "path": "scripts/public/costflow_ca.cer",
+        "bytes": 1382,
+        "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+        "sha": "cbd01bec5cefef62ed40c509a58957a299d1745f"
+      }
+    ]
+  }
+}

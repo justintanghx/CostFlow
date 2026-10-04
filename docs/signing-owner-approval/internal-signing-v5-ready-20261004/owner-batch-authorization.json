@@ -1,0 +1,21 @@
+{
+  "schema": "costflow.public_owner_internal_signing_batch_authorization.v1",
+  "source_thread_id": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b",
+  "proposal_message_id": "Sentinel_f8b098d265548191beeadb612de54ac7",
+  "owner_message_id": "Sentinel_61fe817b44f0819195c5ba8c784a60b0",
+  "owner_reply_verbatim": "批准。你可以直接执行，授权给你",
+  "approved_proposal_verbatim": "真实签名执行包已准备好，离线验证通过。现在需要你确认这一批实际用证书签名：\n\n1. 在私有 CostFlow-Signing 仓库更新 6 个流水线配置文件，用已存好的证书和密码 Secret，只签这次已核验的 CostFlow.exe\n2. 仅在一次性 Windows 云端测试机临时导入内部 CA，完成后移除；时间戳服务 DigiCert、Sectigo 或 Certum 仅接收签名摘要和请求信息\n3. 只运行一次，最多 30 分钟，使用现有免费额度，新增费用上限 $0；产物合计最多 240 MiB、保留 1 天\n4. 完成本批核验后，删除那 3 项临时 GitHub Secrets 并撤销读取令牌，保留你本地的原证书\n\n是否批准这一批？批准后我会给你一份短脚本，用你已登录的 GitHub CLI 启动，无需重新上传证书或输入密码。当前输入包将在北京时间明早 6:06 过期，需在此之前执行。",
+  "delegated_authority_here": "Generate public ready bundle, obtain independent review and deliver exact hashes; do not access excluded Signing repository or launch.",
+  "reviewed_pending_bundle_sha256": "8f06a8b608a48ae7f8bab2e762b3eed17c92e8118f190dae4e07961541a55d57",
+  "source": {
+    "commit": "550d14fbfb4d90867b66c639fff75237c456020d",
+    "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+    "python": "3.13.7",
+    "release_version": "2.4.7-rc.1",
+    "tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf"
+  },
+  "internal_manifest_sha256": "4c562993496059716cda6509005f8564efab500f110c77335b3d4b664a606fd6",
+  "inspection_receipt_sha256": "6852f940d5952db6be27a4a3dd1427725f6fc07493e429fcb1384c8d96011985",
+  "same_original_artifact_id": 11285802911,
+  "owner_authorization_is_not_native_execution_evidence": true
+}

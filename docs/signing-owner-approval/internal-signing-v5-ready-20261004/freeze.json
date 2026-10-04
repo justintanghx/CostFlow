@@ -1,0 +1,282 @@
+{
+  "schema": "costflow.internal_signing_execution_ready_freeze.v1",
+  "execution_ready": true,
+  "published_to_Signing": false,
+  "workflow_started": false,
+  "private_material_present": false,
+  "actual_real_key_trust_signing_cleanup_qualified": false,
+  "implementation": {
+    "commit": "86160a25186174b0e674ec81e7a42b0748412e72",
+    "tree": "391e83323b69f2777ca1567345c9e163fa2509cf"
+  },
+  "implementation_code_changed_since_reviewed_pending_packet": false,
+  "previous_public_preparation_commit": "fba773a01aa33752c42295ebd230440eef7a65cd",
+  "previous_pending_packet": {
+    "path": "../internal-signing-v5-20261004/freeze.json",
+    "sha256": "fcb103a86a09a5497ba28d0a17d53989a2a033e2046c31a7e7e0bc6c1f5aa039"
+  },
+  "retained_tests_and_prior_implementation_review": {
+    "path": "../internal-signing-v5-20261004/validation.json",
+    "sha256": "f7b7dfdc27163c47bcae69b128b90a9d95a25d2ece538bd6fa4b6dc908598268",
+    "retained_suite_passed": 1250,
+    "final_owner_suite_passed": 142
+  },
+  "immutable_native_intake": {
+    "run_id": 37176577784,
+    "job_id": 111360316701,
+    "attempt": 1,
+    "implementation": {
+      "commit": "d32fc2f3047186a798e19dd55917cd991d84b211",
+      "tree": "5fab76fd24a9e5c7946c7515a20f1f27735dfb8a"
+    },
+    "receipt_path": "../run-37176577784.receipt.json",
+    "receipt_bytes": 5433,
+    "receipt_sha256": "6852f940d5952db6be27a4a3dd1427725f6fc07493e429fcb1384c8d96011985",
+    "outcome_path": "../run-37176577784.json",
+    "outcome_bytes": 14157,
+    "outcome_sha256": "b3ca7b68772c45db3c5efacd8f00bfcf0fdd5d09bc8a84e13c67ca381c400fc7"
+  },
+  "original_input_binding": {
+    "source": {
+      "commit": "550d14fbfb4d90867b66c639fff75237c456020d",
+      "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+      "python": "3.13.7",
+      "release_version": "2.4.7-rc.1",
+      "tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf"
+    },
+    "producer": {
+      "branch": "cloud/unsigned-product-activation-v5",
+      "event": "push",
+      "run_attempt": 1,
+      "run_id": 37156911118,
+      "workflow_commit": "09d0102fc618858f22056721b1a2ae3ac2055b41",
+      "workflow_path": ".github/workflows/cloud-unsigned-product.yml"
+    },
+    "artifact": {
+      "bytes": 196646150,
+      "id": 11285802911,
+      "name": "costflow-unsigned-product",
+      "sha256": "05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0",
+      "transport": {
+        "bytes": 196645996,
+        "members": 3113,
+        "sha256": "e643ffd2e8b28aca4632747c220923f38075ba79d3da58495dad3eb15d47adf2"
+      }
+    },
+    "source_archive": {
+      "bytes": 10129394,
+      "sha256": "cc9f82545c0e895a25b40bf0effd6599cfe544d3451e7b1b5c8d95a58da9f5d4"
+    },
+    "original_evidence": [
+      {
+        "bytes": 1000,
+        "path": "evidence/identity.json",
+        "sha256": "2674ab5667700fbd3407ba763537b8f3097949a2f0b172e2b5a835155b978ff9"
+      },
+      {
+        "bytes": 464,
+        "path": "evidence/unsigned-build.json",
+        "sha256": "afbb2830e1090bb4c4a6e5064acb07175dd67567c47b78677ad5fcb045d6d242"
+      },
+      {
+        "bytes": 548,
+        "path": "evidence/self-test.txt",
+        "sha256": "2b2d95413f86cbbe2516cf1b9e81f623869c575dd92161cfd3105335e68d547b"
+      }
+    ],
+    "sign_targets": [
+      {
+        "bytes": 30100184,
+        "path": "CostFlow.exe",
+        "pe": {
+          "certificate_table_absent": true,
+          "machine": "x64",
+          "optional_header": "PE32+"
+        },
+        "sha256": "d3a957563a8fbd33523fcf290799fe874b453234abef39a0e2cbde316d23aff9"
+      }
+    ],
+    "payload_files": 3106,
+    "payload_bytes": 421692477,
+    "internal_manifest_sha256": "4c562993496059716cda6509005f8564efab500f110c77335b3d4b664a606fd6",
+    "payload_inventory_sha256": "c8263059026a048f91061c5cfd647668f84860023ab0b4d28036a350243739f7"
+  },
+  "original_sdk_observation": {
+    "bytes": 543144,
+    "certificate_sha256": "d557f0a8b156bcfa8197ba58a72cce491cdb7584eeaaf7d513cdad2f337a6086",
+    "code_signing_eku": true,
+    "file_version": "4.00 (WinBuild.160101.0800)",
+    "image_os": "win25-vs2026",
+    "image_version": "20260925.250.1",
+    "issuer": "CN=Microsoft Windows Code Signing PCA 2024, O=Microsoft Corporation, C=US",
+    "machine": "x64",
+    "organization": "Microsoft Corporation",
+    "organization_count": 1,
+    "path": "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe",
+    "product_version": "10.0.26100.8249",
+    "schema": "costflow.signing_sdk_observation.v1",
+    "sha256_after": "e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3",
+    "sha256_before": "e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3",
+    "signature_type": "Authenticode",
+    "status": "Valid",
+    "subject": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "subject_der_hex": "3074310b3009060355040613025553311330110603550408130a57617368696e67746f6e3110300e060355040713075265646d6f6e64311e301c060355040a13154d6963726f736f667420436f72706f726174696f6e311e301c060355040313154d6963726f736f667420436f72706f726174696f6e",
+    "thumbprint": "6ACE61BAE3F09F4DD2697806D73E022CBFE70EB4"
+  },
+  "qualified_native_key_ownership": {
+    "implementation": "0c155cba62b6c969de62f313dcca9dd62fbe34ae",
+    "outcome_commit": "84e2fa227350dc613d213e96af105ca282171c32",
+    "run_id": 37108990950,
+    "cases": 8,
+    "receipt_sha256": "1cd6031f8739dfb5e48739adfc389ecc13ca432a0c90dfd4f5075896d24d5548",
+    "qualification_scope": "synthetic ownership and positive cleanup only; real key/trust/signing not qualified"
+  },
+  "qualified_public_root": {
+    "run_id": 37167446084,
+    "receipt_sha256": "fb232d85863ff1bbdc0e9560c4dafd63d9f72e258522920fd506a04aac9ccb4d",
+    "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+    "root_sha1": "87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4",
+    "scope": "prior native public Root rehearsal; new actual signing batch needs separate exact CurrentUser/Root approval"
+  },
+  "source_artifact_expires_at": "2026-10-04T22:06:48Z",
+  "expiry_behavior": "stop; no rebuild, substitute, retry or native intake rerun authority",
+  "owner_authorization": {
+    "path": "owner-batch-authorization.json",
+    "sha256": "825b333bc253749051ab4686ff6afd4fb59a691306a0830a0da83041a1ad7a79",
+    "owner_message_id": "Sentinel_61fe817b44f0819195c5ba8c784a60b0"
+  },
+  "custody_attestation": {
+    "path": "owner-custody-attestation.json",
+    "sha256": "bbe0d6986ff13fc874b1241e4c74a255578e47fb98d697f8ff37dbfa16fd1545",
+    "mode": "owner-trusted-clients",
+    "other_writers_absent": false,
+    "new_private_export_or_submission": false
+  },
+  "parent_zero_spend_allocation": {
+    "path": "parent-batch-allocation.json",
+    "sha256": "7e2659835ed58c4b2a4e9af13a81340765860c2689248e349f78b36c02fb97a0",
+    "limits": {
+      "job_minutes": 30,
+      "max_weighted_minutes": 60,
+      "max_jobs": 1,
+      "max_attempts": 1,
+      "transport_bytes": 249561088,
+      "upload_bytes": 251658240,
+      "retention_days": 1,
+      "max_incremental_usd": 0,
+      "application_execution_allowed": false,
+      "installer_execution_allowed": false,
+      "machine_trust_allowed": false
+    }
+  },
+  "approval": {
+    "path": "internal-approval.json",
+    "sha256": "976f1b49a533c184a7dba1972821bbeb5e182f3f22d8622c4729701e5e44d64d",
+    "enabled": true,
+    "custody_approved": true,
+    "signing_approved": true,
+    "exact_temporary_Root_confirmation_approved": true
+  },
+  "owner_launch": {
+    "path": "owner-launch.json",
+    "bytes": 65720,
+    "sha256": "95fd68334c3c604dee75ee5f4fdd43dc694c2f332236d3b956d2f8c43c17b600",
+    "repository": "justintanghx/CostFlow-Signing",
+    "expected_bootstrap": "6896550fc696b6c18fe79f9dafa8c51c4a973396",
+    "registration": {
+      "sha": "af2c6af9d9b24618ed63a97b09825b40b6cce215",
+      "tree": "010d2c54bec787da4c17c307d1bf5ac9b655c12d",
+      "workflow_enabled": false
+    },
+    "activation": {
+      "sha": "6eaca346f22113ef7bce9ee82a8a787113548f06",
+      "tree": "4bd6e26ddbffc763569d96198e6de9272bdfcc2a",
+      "workflow_enabled": true
+    },
+    "activation_ref": "refs/heads/cloud/signing-owner-internal-v5"
+  },
+  "remaining_parent_action": "Check supported owner cached-gh execution path; use reviewed exact ready bundle for single dispatch only. This workstream does not access excluded Signing or launch.",
+  "batch_cleanup": {
+    "native": "existing owned key/certificate/new exact CurrentUser Root cleanup and readback",
+    "owner_Actions_secret_delete": [
+      "COSTFLOW_SIGNING_LEAF_PFX_B64",
+      "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD",
+      "COSTFLOW_BUILD_READ_TOKEN"
+    ],
+    "source_token_revoke": true,
+    "owner_local_original_certificate_retained": true,
+    "launcher_automatically_deletes_GitHub_Secrets": false
+  },
+  "future_run_limit": "Owner entry dispatches once, zero prior Signing runs and one exact run required; no schedule/automatic retry. Activation ref is not auto-revoked; no claim of impossible repeat dispatch.",
+  "release_or_production_or_installation_or_machine_trust_allowed": false,
+  "native_intake_rerun": false,
+  "payload_rebuilt": false,
+  "Codex_App_Signing_exclusion_unchanged": true,
+  "saved_runtime_main": {
+    "commit": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+    "tree": "936007bd3197e0a53a49f9a8c580b6f67262cc17"
+  },
+  "Windows_guard_files_changed": false,
+  "independent_review": {
+    "path": "independent-review.json",
+    "sha256": "4ed3b614320a1275bd1a8072624246a21c8887aef257dd7a613f28d15b000e53",
+    "blocking_findings": 0
+  },
+  "files": [
+    {
+      "path": ".gitattributes",
+      "bytes": 85,
+      "sha256": "bd9fd56e8db477eff1560190630d50a74b0af0101204753bc0610e78a71e5894"
+    },
+    {
+      "path": "Publish-CostFlowSigningLaunch.ps1",
+      "bytes": 42880,
+      "sha256": "7518fb8a2b15ef63137e6ad004c9f547e24112c968fc1d8ce3907db5e89ef4a4"
+    },
+    {
+      "path": "README.md",
+      "bytes": 2994,
+      "sha256": "0bd0b4fe89d999c15c3e81ff8e0bc9fc36ca8723555c68abbbb535bf7042bc01"
+    },
+    {
+      "path": "Start-CostFlowInternalSigning.ps1",
+      "bytes": 771,
+      "sha256": "6ca8a74f5f808d7af987febdf783fd140d9d193ad1602782bffdd8fa9c65f601"
+    },
+    {
+      "path": "independent-review.json",
+      "bytes": 2831,
+      "sha256": "4ed3b614320a1275bd1a8072624246a21c8887aef257dd7a613f28d15b000e53"
+    },
+    {
+      "path": "internal-approval.json",
+      "bytes": 3971,
+      "sha256": "976f1b49a533c184a7dba1972821bbeb5e182f3f22d8622c4729701e5e44d64d"
+    },
+    {
+      "path": "offline-readback.json",
+      "bytes": 4891,
+      "sha256": "3f0cdbf6fda0f82b5b3a4b7c6ff00f08898984694d226a62b717da4e759631e2"
+    },
+    {
+      "path": "owner-batch-authorization.json",
+      "bytes": 2165,
+      "sha256": "825b333bc253749051ab4686ff6afd4fb59a691306a0830a0da83041a1ad7a79"
+    },
+    {
+      "path": "owner-custody-attestation.json",
+      "bytes": 2354,
+      "sha256": "bbe0d6986ff13fc874b1241e4c74a255578e47fb98d697f8ff37dbfa16fd1545"
+    },
+    {
+      "path": "owner-launch.json",
+      "bytes": 65720,
+      "sha256": "95fd68334c3c604dee75ee5f4fdd43dc694c2f332236d3b956d2f8c43c17b600"
+    },
+    {
+      "path": "parent-batch-allocation.json",
+      "bytes": 1970,
+      "sha256": "7e2659835ed58c4b2a4e9af13a81340765860c2689248e349f78b36c02fb97a0"
+    }
+  ]
+}
