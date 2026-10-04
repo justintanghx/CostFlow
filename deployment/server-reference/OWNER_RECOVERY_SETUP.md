@@ -66,6 +66,9 @@ The minimum future production verification sequence is:
    covers synthetic globals/two DBs/sequences/files/final oracles and two failure
    cleanups in one≤15minute existing-runner job after one parent acceptance.
    It does not repeat the accepted old lane or qualify application startup.
+   Its first approved [native attempt](../../docs/rehearsal/components-native-attempt-20261004/README.md)
+   stopped at component SQL before the first DB restore; cleanup passed.
+   Preserve the recorded diagnostic gap; the consumed approval grants no retry.
    Exercise the ten-service startup order with synthetic/sanitized data in existing
    cloud CI, within accepted CI/time limits and without activation in this task.
    Real component recovery and secret custody still require private live readback.

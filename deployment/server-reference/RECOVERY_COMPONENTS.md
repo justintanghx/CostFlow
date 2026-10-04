@@ -10,6 +10,9 @@ container or CI run was used to implement it. A separately prepared
 [disabled native components candidate](../../docs/rehearsal/components-native-ci-proposal-20261004/README.md)
 adds one synthetic three-case job; its offline review does not qualify native
 components execution and it does not rerun the earlier lane.
+The first parent-approved [native attempt](../../docs/rehearsal/components-native-attempt-20261004/README.md)
+then failed component SQL before the first DB restore, with owned cleanup passed;
+the new component route remains unqualified and the SQL diagnostic gap is recorded.
 
 Evaluate one real isolated single-DB restore on Lighthouse first with fresh
 scope-specific capacity evidence. Neither a second host nor15GiB root free is a
