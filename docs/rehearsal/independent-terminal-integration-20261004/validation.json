@@ -1,0 +1,959 @@
+{
+  "actual_operations": {
+    "Sign_v3_install_or_new_run": false,
+    "activation_refs_merged": false,
+    "expired_artifact_11285802911_used": false,
+    "main_changes": false,
+    "native_SQL_or_Docker_or_host_operations": 0,
+    "new_GHA_dispatches": 0,
+    "new_metadata_network_calls": 0,
+    "new_resources_or_grants_or_credentials": 0,
+    "production_changes": false
+  },
+  "affected_gate": {
+    "argv": [
+      "/workspace/costflow-cloud-rebuild-20261004-evidence/clean-venv/bin/python",
+      "-B",
+      "-m",
+      "pytest",
+      "-q",
+      "tests/test_backup_legacy_terminal.py",
+      "tests/test_backup_encrypted_transfer.py",
+      "tests/test_server_rebuild_reference.py",
+      "tests/test_cloud_release_asset_metadata.py",
+      "tests/test_cloud_release_assets.py",
+      "-k",
+      "not native_archive",
+      "--basetemp=/workspace/costflow-independent-terminals-integration-20261004-evidence/test-material",
+      "--junitxml=/workspace/costflow-independent-terminals-integration-20261004-evidence/affected.xml"
+    ],
+    "bytes": 59489,
+    "deselected": 1,
+    "errors": 0,
+    "failures": 0,
+    "full_product_or_runtime_rebuild_gate_repeated": false,
+    "native_archive_scope": "original PG17.11 listing result hash-verified and retained; one optional native case deliberately not rerun; recorded PG17 client absent in current executor",
+    "passed": 344,
+    "path": "/workspace/costflow-independent-terminals-integration-20261004-evidence/affected.xml",
+    "seconds": 10.321,
+    "sha256": "c1b84a890b243840718acd32eb9cbb4972090bbcf522a8850c502ba10a0e5b0a",
+    "skipped": 0,
+    "started_utc": "2026-10-04T23:03:37.759280+00:00",
+    "stderr": {
+      "bytes": 0,
+      "path": "/workspace/costflow-independent-terminals-integration-20261004-evidence/affected.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "stdout": {
+      "bytes": 435,
+      "path": "/workspace/costflow-independent-terminals-integration-20261004-evidence/affected.stdout",
+      "sha256": "c0960cc0909b8b496699c6e623dd92f1a8f0b2c13a13dcc7906b10d5133bd2bb"
+    },
+    "tests": 344
+  },
+  "backup_live_boundary": {
+    "complete_production_capture_or_restore_qualified": false,
+    "current_installed_server_source_qualified": false,
+    "existing_single_postgres_plaintext_daily_route_preserved": true,
+    "original_D_checks_passed": 157,
+    "original_native_result": {
+      "bytes": 1549,
+      "path": "docs/rehearsal/backup-terminal-repair-20261004/native-pg17.json",
+      "sha256": "77348ca5300861466b7f9ce69052a3a2d290b6218ce6718292775b671542804f"
+    },
+    "original_pg17_listing_only": "valid 2044-byte custom archive list exit0/backup exit0; damaged 29-byte header list exit1/backup exit4; positive owned process/socket cleanup",
+    "provider_copy_or_offhost_readback_qualified": false,
+    "source_backup_exit5_before_rotation": true,
+    "whole_operation_deadline_or_capacity_admission_added": false
+  },
+  "base_commit": "57176e8afb0699feb5ab89ce1d8cb2bae476ff36",
+  "base_tree": "189c70c25a054de01f8ef1af8df7b4be730c7884",
+  "checked_utc": "2026-10-04T23:06:31.258970+00:00",
+  "checks": {
+    "archived_metadata_revalidation": {
+      "archive_hashes_match": true,
+      "asset_metadata": [
+        {
+          "annotated_tag_resolves_expected_source": true,
+          "archived_metadata_matches_shared_validator": true,
+          "asset_id": 597402415
+        },
+        {
+          "annotated_tag_resolves_expected_source": true,
+          "archived_metadata_matches_shared_validator": true,
+          "asset_id": 597402411
+        },
+        {
+          "annotated_tag_resolves_expected_source": true,
+          "archived_metadata_matches_shared_validator": true,
+          "asset_id": 598034903
+        },
+        {
+          "annotated_tag_resolves_expected_source": true,
+          "archived_metadata_matches_shared_validator": true,
+          "asset_id": 598034912
+        }
+      ],
+      "live_metadata_cli_qualified": false,
+      "native_execution": false,
+      "new_network_calls": 0
+    },
+    "bash_syntax": "passed",
+    "git_whitespace": "passed",
+    "offline_recovery_audit": {
+      "definition_valid": true,
+      "execution_supported": false,
+      "migration_files": 86,
+      "production_owner_discovery_bundles": 4,
+      "production_parameter_inventory": 152,
+      "production_parity": "unverified",
+      "ready": false,
+      "recovery_audit": {
+        "migration_guards": {
+          "baseline_required_input": "schema_baseline",
+          "empty_bootstrap_complete": false,
+          "ledger_policy": "Exact recorded SHA and reviewed pending versions only; mismatch fails. Existing modified/deployed migrations are not overwritten.",
+          "raw_ai_role_sql_executable": false,
+          "retained_engine": "scripts/phase9_shadow_gate.py (checksum-bound013..086 against established baseline)",
+          "role_verification": "Global role attributes/membership and negative permission readback independently required; existing ai_gw role file does not tighten/verify existing-role privilege flags.",
+          "synthetic_fixture_is_production_baseline": false
+        },
+        "mode": "offline_repository_only",
+        "numbered_migration_inventory_count": 86,
+        "production_calls": 0,
+        "production_recovery_qualified": false,
+        "production_script_contents_observed": false,
+        "repository_backup": {
+          "default_archive_listing_required": true,
+          "default_attachment_capture_defined": false,
+          "default_configuration_capture_defined": false,
+          "default_database_arguments": [
+            "postgres"
+          ],
+          "default_globals_command_present": false,
+          "default_image_inventory_defined": false,
+          "default_supabase_database_command_present": false,
+          "default_upload_failure_blocks_success": true,
+          "encrypted_copy_is_explicit_separate_operation": true,
+          "literal_detection_is_not_execution_or_production_coverage_proof": true,
+          "path": "admin_service/backup.sh",
+          "sha256": "005b115ba5d04ca8cf553d5c55d4e4a42732df07675c2e12bd84c067b1c9b7d8"
+        },
+        "required_private_evidence": [
+          "all_database_scope_and_consistency_epoch",
+          "globals_roles_memberships_settings",
+          "files_configuration_tls_and_secret_custody",
+          "attachments_or_independent_absence_inventory",
+          "ten_container_current_and_rollback_image_identity",
+          "independent_business_oracle",
+          "existing_zero_cost_private_destination_and_bounded_retention",
+          "actual_peak_disk_memory_swap_budget"
+        ],
+        "schema": "costflow.source_recovery_audit.v1",
+        "services": {
+          "admin_service": {
+            "build_context": "admin_service",
+            "command_input": "admin_service_command",
+            "configuration_inputs": [
+              "admin_service_admin_api_enable_docs",
+              "admin_service_admin_user_ids",
+              "admin_service_allow_public_account_requests",
+              "admin_service_command",
+              "admin_service_effective_environment",
+              "admin_service_internal_email_domain",
+              "admin_service_resources",
+              "admin_service_supabase_url",
+              "network_and_bindings"
+            ],
+            "configuration_verified": false,
+            "dockerfile_base": "python:3.12-slim",
+            "image_identity_verified": false,
+            "immutable_image_input": "admin_service_image",
+            "migration_prerequisites": "admin_service/schema.sql UUID compatibility and 032 ACL/RLS; no drop/recreate of incompatible restored tables.",
+            "observed_tag": null,
+            "production_reconstructable": false,
+            "secret_locator_inputs": [
+              "admin_service_service_role_key"
+            ],
+            "source_files": [
+              {
+                "path": "admin_service/Dockerfile",
+                "sha256": "074014d184cf423bf53bb64ff9ec06f347b7b6c94ec5891f9c2cba7bf8d331e6"
+              },
+              {
+                "path": "admin_service/requirements.txt",
+                "sha256": "9dfee7d27d7dfe892158abb5f1bb793151559e20a3b10edc5a641b4a85e269cd"
+              }
+            ],
+            "startup_after": [
+              "application_schema_accepted",
+              "auth",
+              "rest",
+              "kong"
+            ],
+            "unresolved_input_count": 11
+          },
+          "ai_gateway": {
+            "build_context": "ai_gateway",
+            "command_input": "ai_gateway_command",
+            "configuration_inputs": [
+              "ai_gateway_admin_user_ids",
+              "ai_gateway_chat_providers",
+              "ai_gateway_command",
+              "ai_gateway_effective_environment",
+              "ai_gateway_gotrue_url",
+              "ai_gateway_limit_chat",
+              "ai_gateway_limit_vision",
+              "ai_gateway_resources",
+              "ai_gateway_translate_providers",
+              "ai_gateway_tz_offset_hours",
+              "ai_gateway_vision_providers",
+              "network_and_bindings"
+            ],
+            "configuration_verified": false,
+            "dockerfile_base": "python:3.12-slim",
+            "image_identity_verified": false,
+            "immutable_image_input": "ai_gateway_image",
+            "migration_prerequisites": "Private ai_gw role provisioning and privilege readback; raw role SQL is not a hardened migration executor.",
+            "observed_tag": null,
+            "production_reconstructable": false,
+            "secret_locator_inputs": [
+              "ai_gateway_ai_gw_dsn",
+              "ai_gateway_deepseek_api_key",
+              "ai_gateway_supabase_anon_key",
+              "ai_gateway_zhipu_api_key"
+            ],
+            "source_files": [
+              {
+                "path": "ai_gateway/Dockerfile",
+                "sha256": "872a293bea579c26df1d2fc3000cfb691d09da97cc4ad895f6aeab70dc2efe4a"
+              },
+              {
+                "path": "ai_gateway/requirements.txt",
+                "sha256": "c19cb9a5f1cb05eecfcace94864ec4f25d3178a7dde6bbe933c85e8a596252ce"
+              }
+            ],
+            "startup_after": [
+              "application_schema_accepted",
+              "auth",
+              "kong"
+            ],
+            "unresolved_input_count": 17
+          },
+          "auth": {
+            "build_context": null,
+            "command_input": "auth_command",
+            "configuration_inputs": [
+              "auth_api_external_url",
+              "auth_command",
+              "auth_effective_environment",
+              "auth_gotrue_api_host",
+              "auth_gotrue_api_port",
+              "auth_gotrue_disable_signup",
+              "auth_gotrue_external_email_enabled",
+              "auth_gotrue_jwt_admin_roles",
+              "auth_gotrue_jwt_aud",
+              "auth_gotrue_jwt_default_group_name",
+              "auth_gotrue_jwt_exp",
+              "auth_gotrue_jwt_issuer",
+              "auth_gotrue_mailer_autoconfirm",
+              "auth_gotrue_site_url",
+              "auth_gotrue_smtp_host",
+              "auth_gotrue_smtp_port",
+              "auth_gotrue_smtp_user",
+              "auth_gotrue_uri_allow_list",
+              "auth_resources",
+              "network_and_bindings"
+            ],
+            "configuration_verified": false,
+            "dockerfile_base": null,
+            "image_identity_verified": false,
+            "immutable_image_input": "auth_image",
+            "migration_prerequisites": "GoTrue owns auth migrations; restore roles/search_path and auth schema before version-specific startup writes.",
+            "observed_tag": "supabase/gotrue:v2.189.0",
+            "production_reconstructable": false,
+            "secret_locator_inputs": [
+              "auth_gotrue_db_database_url",
+              "auth_gotrue_jwt_secret",
+              "auth_gotrue_smtp_pass"
+            ],
+            "source_files": [
+              {
+                "path": "deployment/server-reference/vendor/supabase/docker/docker-compose.yml",
+                "sha256": "46b00ea67dfa4bb0360ab0cd0eb8fdae914a6e77c2e75e1ab49f55ff6ae35c09"
+              }
+            ],
+            "startup_after": [
+              "database_restore_or_empty_init_accepted"
+            ],
+            "unresolved_input_count": 24
+          },
+          "business_api": {
+            "build_context": ".",
+            "command_input": "business_api_command",
+            "configuration_inputs": [
+              "business_api_audit_retention_days",
+              "business_api_business_api_environment",
+              "business_api_business_api_postgres_async_pool_max_size",
+              "business_api_business_api_postgres_async_pool_min_size",
+              "business_api_business_api_postgres_async_pool_timeout_seconds",
+              "business_api_business_api_trusted_proxy_ips",
+              "business_api_business_project_publication_mode",
+              "business_api_business_scalar_edit_mode",
+              "business_api_command",
+              "business_api_diagnostics_retention_days",
+              "business_api_effective_environment",
+              "business_api_min_client_version",
+              "business_api_resources",
+              "business_api_supabase_url",
+              "network_and_bindings"
+            ],
+            "configuration_verified": false,
+            "dockerfile_base": "python:3.13-slim",
+            "image_identity_verified": false,
+            "immutable_image_input": "business_api_image",
+            "migration_prerequisites": "Established baseline plus exact ledger; retained checksum-bound 013..086 only, no synthetic baseline substitution.",
+            "observed_tag": null,
+            "production_reconstructable": false,
+            "secret_locator_inputs": [
+              "business_api_business_db_dsn",
+              "business_api_supabase_anon_key"
+            ],
+            "source_files": [
+              {
+                "path": "business_api/Dockerfile",
+                "sha256": "3a1e87636ed30b3889cba8f233d1f6ab01cfc981ae8767134aa6c0582eb38bf1"
+              },
+              {
+                "path": "business_api/requirements.txt",
+                "sha256": "bc800778d7fd3dbbbf7d534428e6dc4f5696a2072ed5a0e5616691c7f9e5c1b1"
+              }
+            ],
+            "startup_after": [
+              "application_schema_accepted",
+              "auth",
+              "rest",
+              "kong"
+            ],
+            "unresolved_input_count": 18
+          },
+          "db": {
+            "build_context": null,
+            "command_input": "db_command",
+            "configuration_inputs": [
+              "db_command",
+              "db_effective_environment",
+              "db_jwt_exp",
+              "db_pgport",
+              "db_postgres_db",
+              "db_postgres_user",
+              "db_resources",
+              "network_and_bindings",
+              "pgdata_path",
+              "postgres_bootstrap_config",
+              "postgres_custom_config_path"
+            ],
+            "configuration_verified": false,
+            "dockerfile_base": null,
+            "image_identity_verified": false,
+            "immutable_image_input": "db_image",
+            "migration_prerequisites": "Restore mapped globals, every discovered database, settings and extensions; never empty-init restored PGDATA.",
+            "observed_tag": "supabase/postgres:15.8.1.085",
+            "production_reconstructable": false,
+            "secret_locator_inputs": [
+              "db_postgres_password"
+            ],
+            "source_files": [
+              {
+                "path": "deployment/server-reference/vendor/supabase/docker/docker-compose.pg15.yml",
+                "sha256": "00d21617e4c989adb0936571c0a07a6f6648a5393be8735602bebf2726c1bb4f"
+              }
+            ],
+            "startup_after": [
+              "preflight"
+            ],
+            "unresolved_input_count": 13
+          },
+          "diagnostics_retention": {
+            "build_context": ".",
+            "command_input": "diagnostics_retention_command",
+            "configuration_inputs": [
+              "diagnostics_retention_command",
+              "diagnostics_retention_effective_environment",
+              "diagnostics_retention_resources",
+              "network_and_bindings"
+            ],
+            "configuration_verified": false,
+            "dockerfile_base": "python:3.13-slim",
+            "image_identity_verified": false,
+            "immutable_image_input": "business_api_image",
+            "migration_prerequisites": "Shared Business schema; independent deletion-policy/target approval before any retention schedule.",
+            "observed_tag": null,
+            "production_reconstructable": false,
+            "secret_locator_inputs": [
+              "diagnostics_retention_phase9_prod_db_dsn"
+            ],
+            "source_files": [
+              {
+                "path": "business_api/Dockerfile",
+                "sha256": "3a1e87636ed30b3889cba8f233d1f6ab01cfc981ae8767134aa6c0582eb38bf1"
+              },
+              {
+                "path": "business_api/docker-compose.snippet.yml",
+                "sha256": "d6bfb7f3452967d2bb4315a1186b534fbf8339fd93863b2831beb0683ac72a47"
+              },
+              {
+                "path": "business_api/requirements.txt",
+                "sha256": "bc800778d7fd3dbbbf7d534428e6dc4f5696a2072ed5a0e5616691c7f9e5c1b1"
+              }
+            ],
+            "startup_after": [
+              "application_schema_accepted",
+              "retention_policy_approved"
+            ],
+            "unresolved_input_count": 6
+          },
+          "kong": {
+            "build_context": null,
+            "command_input": "kong_command",
+            "configuration_inputs": [
+              "kong_command",
+              "kong_config_path",
+              "kong_effective_environment",
+              "kong_kong_admin_listen",
+              "kong_kong_database",
+              "kong_kong_declarative_config",
+              "kong_kong_plugins",
+              "kong_kong_proxy_listen",
+              "kong_kong_router_flavor",
+              "kong_kong_ssl_cert",
+              "kong_kong_ssl_cert_key",
+              "kong_resources",
+              "network_and_bindings"
+            ],
+            "configuration_verified": false,
+            "dockerfile_base": null,
+            "image_identity_verified": false,
+            "immutable_image_input": "kong_image",
+            "migration_prerequisites": "No SQL migrations; exact declarative routes, plugins, JWT and TLS configuration required.",
+            "observed_tag": "kong/kong:3.9.1",
+            "production_reconstructable": false,
+            "secret_locator_inputs": [
+              "existing_tls_material_path",
+              "kong_supabase_anon_key",
+              "kong_supabase_service_key"
+            ],
+            "source_files": [
+              {
+                "path": "deployment/server-reference/vendor/supabase/docker/docker-compose.kong.yml",
+                "sha256": "267c18cea5e41b8549a2c7a09ebd1d4e3b6851f22bcbe8f94ff3d4d119a96446"
+              }
+            ],
+            "startup_after": [
+              "auth",
+              "rest"
+            ],
+            "unresolved_input_count": 17
+          },
+          "projection_job_executor": {
+            "build_context": ".",
+            "command_input": "projection_job_executor_command",
+            "configuration_inputs": [
+              "network_and_bindings",
+              "projection_job_executor_business_api_postgres_async_pool_max_size",
+              "projection_job_executor_business_project_publication_mode",
+              "projection_job_executor_business_scalar_edit_mode",
+              "projection_job_executor_command",
+              "projection_job_executor_effective_environment",
+              "projection_job_executor_resources"
+            ],
+            "configuration_verified": false,
+            "dockerfile_base": "python:3.13-slim",
+            "image_identity_verified": false,
+            "immutable_image_input": "business_api_image",
+            "migration_prerequisites": "Shared Business image/schema; durable job and least-privilege lease recovery before worker startup.",
+            "observed_tag": null,
+            "production_reconstructable": false,
+            "secret_locator_inputs": [
+              "projection_job_executor_business_db_dsn"
+            ],
+            "source_files": [
+              {
+                "path": "business_api/Dockerfile",
+                "sha256": "3a1e87636ed30b3889cba8f233d1f6ab01cfc981ae8767134aa6c0582eb38bf1"
+              },
+              {
+                "path": "business_api/docker-compose.snippet.yml",
+                "sha256": "d6bfb7f3452967d2bb4315a1186b534fbf8339fd93863b2831beb0683ac72a47"
+              },
+              {
+                "path": "business_api/requirements.txt",
+                "sha256": "bc800778d7fd3dbbbf7d534428e6dc4f5696a2072ed5a0e5616691c7f9e5c1b1"
+              }
+            ],
+            "startup_after": [
+              "application_schema_accepted",
+              "business_api"
+            ],
+            "unresolved_input_count": 9
+          },
+          "rest": {
+            "build_context": null,
+            "command_input": "rest_command",
+            "configuration_inputs": [
+              "network_and_bindings",
+              "rest_command",
+              "rest_effective_environment",
+              "rest_pgrst_admin_server_host",
+              "rest_pgrst_admin_server_port",
+              "rest_pgrst_app_settings_jwt_exp",
+              "rest_pgrst_db_anon_role",
+              "rest_pgrst_db_extra_search_path",
+              "rest_pgrst_db_max_rows",
+              "rest_pgrst_db_schemas",
+              "rest_pgrst_db_use_legacy_gucs",
+              "rest_resources"
+            ],
+            "configuration_verified": false,
+            "dockerfile_base": null,
+            "image_identity_verified": false,
+            "immutable_image_input": "rest_image",
+            "migration_prerequisites": "No domain migration runner; verify schemas, authenticator/anon roles, ACL/RLS and schema cache.",
+            "observed_tag": "postgrest/postgrest:v14.12",
+            "production_reconstructable": false,
+            "secret_locator_inputs": [
+              "rest_pgrst_db_uri",
+              "rest_pgrst_jwt_secret"
+            ],
+            "source_files": [
+              {
+                "path": "deployment/server-reference/vendor/supabase/docker/docker-compose.yml",
+                "sha256": "46b00ea67dfa4bb0360ab0cd0eb8fdae914a6e77c2e75e1ab49f55ff6ae35c09"
+              }
+            ],
+            "startup_after": [
+              "application_schema_accepted"
+            ],
+            "unresolved_input_count": 15
+          },
+          "supavisor": {
+            "build_context": null,
+            "command_input": "supavisor_command",
+            "configuration_inputs": [
+              "network_and_bindings",
+              "pooler_config_path",
+              "supavisor_cluster_postgres",
+              "supavisor_command",
+              "supavisor_db_pool_size",
+              "supavisor_effective_environment",
+              "supavisor_erl_aflags",
+              "supavisor_pooler_default_pool_size",
+              "supavisor_pooler_max_client_conn",
+              "supavisor_pooler_pool_mode",
+              "supavisor_pooler_tenant_id",
+              "supavisor_port",
+              "supavisor_postgres_db",
+              "supavisor_postgres_host",
+              "supavisor_postgres_port",
+              "supavisor_region",
+              "supavisor_resources"
+            ],
+            "configuration_verified": false,
+            "dockerfile_base": null,
+            "image_identity_verified": false,
+            "immutable_image_input": "supavisor_image",
+            "migration_prerequisites": "Supavisor owns _supabase/_supavisor metadata migrations and tenant configuration; both database scopes required.",
+            "observed_tag": "supabase/supavisor:2.9.5",
+            "production_reconstructable": false,
+            "secret_locator_inputs": [
+              "supavisor_api_jwt_secret",
+              "supavisor_database_url",
+              "supavisor_metrics_jwt_secret",
+              "supavisor_postgres_password",
+              "supavisor_secret_key_base",
+              "supavisor_vault_enc_key"
+            ],
+            "source_files": [
+              {
+                "path": "deployment/server-reference/vendor/supabase/docker/docker-compose.yml",
+                "sha256": "46b00ea67dfa4bb0360ab0cd0eb8fdae914a6e77c2e75e1ab49f55ff6ae35c09"
+              }
+            ],
+            "startup_after": [
+              "database_restore_or_empty_init_accepted",
+              "pooler_metadata_accepted"
+            ],
+            "unresolved_input_count": 24
+          }
+        },
+        "upstream_compatibility": "unverified"
+      },
+      "secret_values_read": false,
+      "services": 10,
+      "synthetic_fixed_defaults": 17,
+      "synthetic_not_applicable": 120,
+      "synthetic_owner_form_fields": 0,
+      "synthetic_runtime_generated": 15,
+      "unreferenced_inputs": [],
+      "vendor_files": 11
+    },
+    "ruff_changed_code": "passed",
+    "targeted_compile": "passed"
+  },
+  "conflicts": [],
+  "encrypted_copy": {
+    "bytes": 5394,
+    "sha256": "27b1ab161f5c31d420124c2ea4236a40c246fc3dbd63e7c0ca72e86d7a3f28f6",
+    "unchanged_from_57176e8": true
+  },
+  "excluded_B_native_upgrade_ancestors": [
+    {
+      "commit": "5f8ccae294983562adfecd54023947d0140d06d8",
+      "merged_into_integration_ancestry": false
+    },
+    {
+      "commit": "504d66152dcb7260af3c28cf1d1cae7f8e4d93f1",
+      "merged_into_integration_ancestry": false
+    },
+    {
+      "commit": "f2306118af04fbc88f2a30844f4a5b425a439399",
+      "merged_into_integration_ancestry": false
+    },
+    {
+      "commit": "b6d50187bb857efc489ff96ccea556c2f8e80e60",
+      "merged_into_integration_ancestry": false
+    }
+  ],
+  "metadata_live_boundary": {
+    "CLI_live_route_qualified": false,
+    "binary_or_staging_operations": 0,
+    "connector_original_observation": "four asset metadata rows and two annotated tag bindings matched at 2026-10-04T22:37UTC",
+    "frozen_native_upgrade_inputs_rebound": false,
+    "new_live_connector_observation": false,
+    "original_CLI_attempts": 1,
+    "original_CLI_exit_code": 2,
+    "original_CLI_failure_kind": "network",
+    "original_CLI_http_status": null,
+    "shipping_UpdateNow_Setup_Update_exe_restart_qualified": false
+  },
+  "original_source_archives": [
+    {
+      "bytes": 5831,
+      "path": "docs/rehearsal/backup-terminal-repair-20261004/README.md",
+      "sha256": "1eb4294e3532e3063c68571fef67e9453a9042d85398ddd2fe376a08b7665e80"
+    },
+    {
+      "bytes": 1549,
+      "path": "docs/rehearsal/backup-terminal-repair-20261004/native-pg17.json",
+      "sha256": "77348ca5300861466b7f9ce69052a3a2d290b6218ce6718292775b671542804f"
+    },
+    {
+      "bytes": 2025,
+      "path": "docs/rehearsal/backup-terminal-repair-20261004/reproduction.json",
+      "sha256": "28c88dd0cc5c154e24ef81ef36d550b447d7fb919d701db325da226b73486265"
+    },
+    {
+      "bytes": 22986,
+      "path": "docs/rehearsal/backup-terminal-repair-20261004/validation.json",
+      "sha256": "6d260371d2051e02e7b1b801a0aac2a1cbd4387486d4a8ad6854ac31952d9d4a"
+    },
+    {
+      "bytes": 9235,
+      "path": "docs/qualification/windows-asset-metadata-20261004/audit.json",
+      "sha256": "1b750454f8b2b6da5c9465586393b72f298b95bf5e2b9adc6c5b9ce221f88ba3"
+    },
+    {
+      "bytes": 9631,
+      "path": "docs/qualification/windows-asset-metadata-20261004/focused.xml",
+      "sha256": "7d49f3e6c05024fd7082aab861b01cff28aba79196b1e40fed8244383b0d0960"
+    },
+    {
+      "bytes": 2542,
+      "path": "docs/qualification/windows-asset-metadata-20261004/independent-review.json",
+      "sha256": "a9f120e17981dabed186de25e46ec7ecb6755d04f2f805e57ca0c7c09ba561cc"
+    },
+    {
+      "bytes": 7074,
+      "path": "docs/qualification/windows-asset-metadata-20261004/observation.json",
+      "sha256": "a81066f05ca5825151603e41f456660a2b48580db19fe6798ac9e53bfa17651f"
+    }
+  ],
+  "prior_runtime_rebuild": {
+    "code_and_result_unchanged": true,
+    "no_repeat_setup_smoke_or_full_gate": true,
+    "passed": 469,
+    "skipped_windows_dpapi": 1,
+    "source": "57176e8afb0699feb5ab89ce1d8cb2bae476ff36",
+    "validation_sha256": "b730c299869d556dcf577dd88ee3d4a357fde929c911a6f1893d5130ed6a0724"
+  },
+  "protected_source": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "sha256": "de16ed9d516ff863c1be60b0d30f860addd24c728428c0c917ab9763d503e2c2",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/cloud-foundation-first-run.yml",
+      "sha256": "ca59789beca0cbb1deaffb64db8d19816ef7b8e9328887bd644fa9a47425c8f7",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/cloud-foundation.yml",
+      "sha256": "75b88a21f60d03b6ee3dd1411d130147dd508b56ae6362f18aa9bd8eba8c16d8",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/cloud-perf-foundation-smoke.yml",
+      "sha256": "1753168e9b2ecfef67943e1b8362eb757222f1e97746457ea4f618f66188e965",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/cloud-signing-native-rehearsal.yml",
+      "sha256": "e015b589a990ba3385f41e869ceb862762da1e73c1dfdc51c1f90a58780a7150",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/cloud-signing-prepared.yml",
+      "sha256": "a05bf358c1754850b864eea21db3b0b484f6915789f06ce7b63d31c04db960ba",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/cloud-signing-root-rehearsal.yml",
+      "sha256": "2f6cb4112debcf7e6300e94519b6a66e375bd1a68cfbb067c565c86c17963542",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/cloud-unsigned-product.yml",
+      "sha256": "3a80451e91f32a092028765190671d43a540319bf72ef74b5696ba7f8179d4e4",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/cloud-velopack-fixture.yml",
+      "sha256": "716bb1499d33f17c1c8663096085f8be446df687a1f95893a4af7de89c7f1dd5",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/cloud-windows-acceptance.yml",
+      "sha256": "ceb0cb05ba4f7be9c6847e55acb84d3c291a250fb61250e987760719f0e031e6",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/cloud-windows-historical-diagnostic.yml",
+      "sha256": "7a9850761452b66962c3d1dc411e199774a2c5ee58c5db765f1ffc0076a75597",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/cloud-windows-targeted-diagnostic.yml",
+      "sha256": "3862e809bd0fdcbb3fb359e6908a4a6581f430c9cfce3543e94d465d38efcb77",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/native-source-auth.yml",
+      "sha256": "b0052d478ea7fcdea4a4310deb8ef99114ff436887ecf3d95a62d984fcce9062",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/private-postgres-source.yml",
+      "sha256": "f89fb3c72359078baff2c55861d35d1604a927b804a5365372e87a7d5be1a676",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/same-host-components-synthetic.yml",
+      "sha256": "f2b7c3038b3e85d6d2c6a841ba26942f8b69c6e187f2a7a25802bac4c5d552df",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/same-host-recovery-synthetic.yml",
+      "sha256": "3cfcfe842baaa0404c3ea949b4d87979c302a911711b25d27838a42bb301851a",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/synthetic-fresh-cluster.yml",
+      "sha256": "103644ec217b0f9bb31c742fefc4d4f964ed7eec95f04085f58f7f20cdefd7a5",
+      "unchanged": true
+    },
+    {
+      "path": "docs/rehearsal/cloud-rebuild-20261004/validation.json",
+      "sha256": "b730c299869d556dcf577dd88ee3d4a357fde929c911a6f1893d5130ed6a0724",
+      "unchanged": true
+    },
+    {
+      "path": "requirements/cloud-build.in",
+      "sha256": "39793f2f3170b095d5129f2596b76eb365f073fce4241682724bb1c45a2e3ae3",
+      "unchanged": true
+    },
+    {
+      "path": "requirements/cloud-build.lock",
+      "sha256": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+      "unchanged": true
+    },
+    {
+      "path": "requirements/cloud-dev.in",
+      "sha256": "edf168f639c9d9c54263e8970cebcdb9703b254435a5f49c53667718dc775905",
+      "unchanged": true
+    },
+    {
+      "path": "requirements/cloud-dev.lock",
+      "sha256": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477",
+      "unchanged": true
+    },
+    {
+      "path": "requirements/cloud-locks.json",
+      "sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+      "unchanged": true
+    },
+    {
+      "path": "requirements/tencent-readonly-sdk.txt",
+      "sha256": "8e1bbb6b092321d87c4905add37a539644af72398a277c6a9f9176d0678b24a9",
+      "unchanged": true
+    },
+    {
+      "path": "requirements/tencent-tat-readonly-sdk.txt",
+      "sha256": "70a170d59650e652c3ef971f32ab6da601f46749989ea212e70071525faadac2",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/Invoke-BoundedPublicRootRehearsal.ps1",
+      "sha256": "8f9a57cce4ca9039e84b21c9852311999da6fdc9cc398a75e880b1ed062e0026",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/Invoke-CostFlowCurrentUserRoot.ps1",
+      "sha256": "28a96a40cd8dde9cc9ad6ccf12e53456518ed03bad3a59d9276d8eeef761dbe6",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/Invoke-PreparedSigning.ps1",
+      "sha256": "75708a00651288266ce35a3c2ae75edda2002043b6960e0441d7dba21e76770e",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/cloud_dev.py",
+      "sha256": "5eb10d026aaf1ee1aa85416834092f3bc3ef7718a88b81e65e86bbf1bd7bb964",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/cloud_signing_approval.json",
+      "sha256": "0ba17f84b1a714466a8df5542ee68019f32eaaf0da5be18e048fe95c7a02f37d",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/cloud_signing_native_approval.json",
+      "sha256": "996168d2d1538622d705170f8e405723084061f3dac51de678f0c76e224b215f",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/cloud_signing_policy.json",
+      "sha256": "a6cb3d16e8b2d0aacc4640842d68ed35d58c29802b69df7f95c9cbee7018d84b",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/cloud_signing_root_rehearsal_approval.json",
+      "sha256": "b84a0bd2734ec8522a8d21b9c1c53910412c4a149a48978804c05710c217b881",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/cloud_unsigned_product_approval.json",
+      "sha256": "5b550f311c2aca0a441f7fe6b07f0e910746860e86cd37b67f65fa09d5611cf2",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/cloud_velopack_fixture_approval.json",
+      "sha256": "72540ccf889f80c795070cd96a9033b965c107a3a851d097714b51057a4e75af",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/cloud_windows_historical_diagnostic.py",
+      "sha256": "2a3633e4d739a5a247367f2f3841961af605d511c18bd61e3dff5ae648d40b19",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/cloud_windows_paging_ack.py",
+      "sha256": "50747090f9a4b7cd3b8c7cd9b31074a9b4cac8ff97fc92bf1f77b57ac6ff0bed",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/cloud_windows_passive.py",
+      "sha256": "b77022071771ff69ea81376208a8434eee5735c3140a0c5a2218790d4adf9b53",
+      "unchanged": true
+    },
+    {
+      "path": "tests/test_cloud_dev_contract.py",
+      "sha256": "8538c9da11c96d6b05f565c3077f78d88c0e152801506d27f93ea313cc73e86c",
+      "unchanged": true
+    }
+  ],
+  "remaining_authoritative_acceptance": [
+    "Reconcile installed backup/uploader/scheduler/configuration and resource facts before any server operation",
+    "Complete independent source oracle/database-globals-files/config coverage, consistent private capture, existing encrypted destination custody and full-byte readback",
+    "Fresh supported official metadata CLI route; acquisition must revalidate metadata and hash actual downloaded assets",
+    "Separate exact signed current candidate and authorized Windows install/upgrade/Update.exe wait/replace/restart/rollback/business acceptance",
+    "Preserved e7 environment advances only through separately coordinated SETUP/Republish/fresh as-found verification"
+  ],
+  "schema": "costflow.independent_terminal_integration.v1",
+  "selected_sources": [
+    {
+      "integrated_commit": "99b47f05766b7d4b79d8f2e0c352ec05acfbcf4b",
+      "mode": "reviewed cherry-pick -x only; no source-branch ancestry merge",
+      "source_commit": "0bb8e50cf56fbae27d1b76d8dd289e560af80893",
+      "source_tree": "1d4be0c0e037a81cf0a8438fd831bf13ca28a7b1"
+    },
+    {
+      "integrated_commit": "f53b775e100339f324b210ed753b26b75db485b1",
+      "mode": "reviewed cherry-pick -x only; no source-branch ancestry merge",
+      "source_commit": "a347e7325177d43ae1ed9c632ea0997adaf296f7",
+      "source_tree": "3678b1732747675536808db006b49676129dd29c"
+    },
+    {
+      "integrated_commit": "8196bd4cae234aa89a2430c6fe0c7d25342518b0",
+      "mode": "reviewed cherry-pick -x only; no source-branch ancestry merge",
+      "source_commit": "373fd13b7ea002950efbd3d2ab4238c57982dbc5",
+      "source_tree": "d7e866d2f85df81a56dcd323a7f9f120cd38dce5"
+    }
+  ],
+  "source_file_matches": [
+    {
+      "bytes": 11789,
+      "path": "admin_service/backup.sh",
+      "sha256": "005b115ba5d04ca8cf553d5c55d4e4a42732df07675c2e12bd84c067b1c9b7d8",
+      "source_bytes_match": true,
+      "source_commit": "0bb8e50cf56fbae27d1b76d8dd289e560af80893"
+    },
+    {
+      "bytes": 49860,
+      "path": "scripts/server_rebuild_reference.py",
+      "sha256": "053303c03afa3952e9a8c644ffc2d18241879b02fbcaded5874f429c5d8b6ca7",
+      "source_bytes_match": true,
+      "source_commit": "0bb8e50cf56fbae27d1b76d8dd289e560af80893"
+    },
+    {
+      "bytes": 18418,
+      "path": "tests/test_backup_legacy_terminal.py",
+      "sha256": "f80c1c82d47584976c948ee192f04067004a6b55243ef286bc92c24f51b06d6e",
+      "source_bytes_match": true,
+      "source_commit": "0bb8e50cf56fbae27d1b76d8dd289e560af80893"
+    },
+    {
+      "bytes": 29499,
+      "path": "tests/test_server_rebuild_reference.py",
+      "sha256": "5498c64052158429c15ed6615e85255aa069d1dc9839356b3de3f05d7e92c01b",
+      "source_bytes_match": true,
+      "source_commit": "0bb8e50cf56fbae27d1b76d8dd289e560af80893"
+    },
+    {
+      "bytes": 40982,
+      "path": "scripts/cloud_release_assets.py",
+      "sha256": "d901e869fa4856c9ecfa8b981a6acad0399069d4784609d2dc837a2926ca640f",
+      "source_bytes_match": true,
+      "source_commit": "a347e7325177d43ae1ed9c632ea0997adaf296f7"
+    },
+    {
+      "bytes": 13359,
+      "path": "tests/test_cloud_release_asset_metadata.py",
+      "sha256": "c29297599d43e3abc6d5d89f3b738b5d88f68ab1ba79db070dd19872d15a864d",
+      "source_bytes_match": true,
+      "source_commit": "a347e7325177d43ae1ed9c632ea0997adaf296f7"
+    }
+  ],
+  "temporary_test_evidence_retention_days": 7
+}

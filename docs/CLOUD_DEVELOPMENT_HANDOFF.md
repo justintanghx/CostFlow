@@ -6,7 +6,7 @@
 `1178b2ccca247d526ae3dd564d209f341b588ab3` / tree
 `79a1d5df0d5bfd1a542adad41cdba45186e1af50`。本轮从两个开发整合 ref 的共同
 `f24723401114199b5a34f500d48c3516f133a71e` / tree
-`c69ff45e8037872635eb56f10f4f381451df59fe` 出发，只修复既有
+`c69ff45e8037872635eb56f10f4f381451df59fe` 出发，完成 `57176e8` 的复建交付，只修复既有
 `scripts/cloud_dev.py` 的运行时检查，不引入另一套安装器或编排框架。
 每次任务用 Git 和 `doctor` 记录实际 checkout HEAD/tree/dirty，不把 main、
 整合分支、已发布环境快照或历史原生资格当成同一身份。
@@ -51,7 +51,8 @@ existing venv 和输出目录继续拒绝覆盖，所有产物都是七天缓存
 保留一条锁定 Starlette/AnyIO 弃用警告。真实错误解释器和未准备的 3.13.7 进程均
 返回 1，原 doctor 在缺包的 3.12.14 上返回 0 的证据保留。
 Linux build 实际返回 1 且未创建输出；e7 原 helper 的只读 verify 返回 0。
-最终交付仅补记本文和验证 JSON，运行时代码/测试字节与上述实测提交一致。
+`57176e8` 的最终交付仅补记本文和验证 JSON，复建入口运行时代码/测试字节
+与上述实测提交一致；后续独立终点整合保留该结果，不再重复全量 setup/smoke。
 
 保存的 `/workspace/CostFlow-Recovery-task-e7a82530`、runtime 和独立 helper SHA256
 `7930b5796d12243d21507a3cd5565107e37927dbc6206851eec421169d9933e9` 不改。
@@ -59,10 +60,36 @@ Linux build 实际返回 1 且未创建输出；e7 原 helper 的只读 verify �
 不得拿它更新快照或启动配置。复建源码交付不会自动执行 SETUP/Republish/Start skill，
 也不证明下一台机器已经继承最新准备文件。
 
+后续只取 D `0bb8e50cf56fbae27d1b76d8dd289e560af80893` / tree
+`1d4be0c0e037a81cf0a8438fd831bf13ca28a7b1` 的既有 backup 终点修正，以及
+B metadata 实现 `a347e732` 和交付 `373fd13b7ea002950efbd3d2ab4238c57982dbc5`
+/ tree `d7e866d2f85df81a56dcd323a7f9f120cd38dce5`。不合并 B 的 native-upgrade
+准备祖先或任何 activation ref，不改变现有禁用输入。原始回执保留独立源身份；
+整合只复测 legacy/encrypted backup、offline recovery audit 和 release metadata/acquisition
+共享 validator 的受影响契约。当前组合不继承新的 Windows/生产原生资格。
+
+D 的原始 **157 passed** 包含 PG17.11 有效/坏头 custom archive 的实际 `--list`；
+这是 TOC 资格，Docker argv 使用 adapter，未进行生产恢复。本次整合保留原记录，
+不重复启动 PG/Docker/host；加密复制函数的 5394 字节保持 SHA256
+`27b1ab161f5c31d420124c2ea4236a40c246fc3dbd63e7c0ca72e86d7a3f28f6`。
+B 的 34 项新契约和 connector 观察只证明 metadata：四个原始资产、两个 annotated tag
+匹配。直接 CLI GET 的一次实际尝试失败，`kind=network`、`http_status=null`，无 staging
+或 binary bytes；不能将 connector 读回写成 CLI 成功，也不由此推断仓库缺失/权限错误。
+CI→Setup→Update.exe 等待旧 PID/替换/自动重启的源码顺序见
+[原始链路审计](qualification/windows-asset-metadata-20261004/audit.json)，实际 shipping
+UpdateNow、当前安装/升级/回滚仍未验收。未来 acquisition 必须重新读 metadata 并验证字节。
+整合后受影响契约 **344 passed，零失败/错误/跳过，10.321 秒**；仅显式排除原 PG17
+native-archive case，原 TOC 结果保留，当前执行器无该已记录 PG17 client，不下载/重启。
+B/D 原始 archive hashes 复核一致，四个记录资产通过共享 validator、两个 tag 绑定一致；
+本轮新增 metadata 网络读取和原生备份操作为零。Bash/Ruff/定向编译通过，offline recovery audit 保持
+`ready=false execution_supported=false`。详见[整合证据](rehearsal/independent-terminal-integration-20261004/validation.json)。
+
 | 独立链路 | 成熟源码/已完成证据 | 仍需真实终点 |
 | --- | --- | --- |
 | Linux auth/session 与合成冷恢复 | [现有完整方案资格表](CLOUD_FULL_PLAN_STATUS.md)；保留 cache-independent native、四容器及 fresh-cluster 原始回执 | 当前十服务配置/资源、TLS 边缘、生产权限与应用恢复；本轮不再触发 CI |
 | D components | [run37198736182 原始交付](rehearsal/components-delivery-native-attempt-20261004/README.md)，源 `917d4520`；两库/globals/sequence/六文件/反例及 owned cleanup | [既有 owner recovery setup](../deployment/server-reference/OWNER_RECOVERY_SETUP.md) 中的真实覆盖、独立 oracle、私有捕获/存储及生产恢复 |
+| 既有 legacy backup 终点 | [终点修正与原始检查](rehearsal/backup-terminal-repair-20261004/README.md)、[操作边界](../deployment/server-reference/BACKUP_TERMINAL.md)；缺 rclone/复制失败退出 5，保留本地备份并停止轮转；TOC、partial/发布冲突和目录锁 guard | 当前 server 安装/调度/配置/资源事实、源 oracle、完整数据库/globals/files 覆盖及加密目标实际字节读回；legacy 仍是单 `postgres`/plaintext daily-copy，exit 0 不证明完整或安全异地恢复 |
+| 原始 Windows 资产可用性 | [独立 metadata 审计](qualification/windows-asset-metadata-20261004/audit.json)，connector 四资产/两 tag 绑定匹配；新增只读 CLI 复用既有 validator，显式凭据选项，不下载 binary | 直接 CLI 的官方 JSON GET 网络路径尚未通过；metadata 不能证明完整下载/hash/Authenticode、tag 签名、origin freshness、自动更新或当前产品资格；不扩展原禁用升级输入 |
 | Host inventory/read-client | [当前待办表](CLOUD_CHAIN_PENDING_20261003.md) 中的已安装 helper 与保存 command 报告 | `cmd-im4yg8hw` API exact body/settings 读回、已批准 read-grant 关联；TAT/grants/backup coverage 仍 false，不能由截图推断通过 |
 | 签名与当前 Windows 产品 | 独立 preparation 分支上的固定串行修正和历史 ownership/Root/Pack 资格，仅保持准备 | 用户最新指示：v3 不安装、不新 run；旧 artifact `11285802911` 已报告过期，任何后续输入必须重新验证可用性、完整字节和当前授权，不能复用过期输入 |
 
