@@ -416,7 +416,11 @@ def recovery_audit(definition, *, root=ROOT):
             "default_globals_command_present": "pg_dumpall" in commands,
             "default_supabase_database_command_present": bool(re.search(r"-d\s+_supabase(?:\s|$)", commands)),
             "default_attachment_capture_defined": False, "default_configuration_capture_defined": False,
-            "default_image_inventory_defined": False, "default_upload_failure_blocks_success": False,
+            "default_image_inventory_defined": False,
+            "default_upload_failure_blocks_success": bool(re.search(
+                r'echo "backup_daily_copy_failed" >&2\s+exit 5', commands)),
+            "default_archive_listing_required": bool(re.search(
+                r'pg_restore --list.*?backup_archive_listing_failed.*?exit 4', commands, re.S)),
             "encrypted_copy_is_explicit_separate_operation": True,
             "literal_detection_is_not_execution_or_production_coverage_proof": True,
         },
