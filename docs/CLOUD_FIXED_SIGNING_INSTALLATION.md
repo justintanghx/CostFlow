@@ -145,3 +145,12 @@ The source defaults are based on actual successful workflows, as recorded in
 the original package basis; it is not a generic producer installation. New
 sources need a separately reviewed generic producer and real existing CI at
 their exact source SHA. No new CI job, broker, database or paid protection is added.
+# Enabled owner-local candidate
+
+The exact disabled carrier below remains the archival source package. The owner
+has approved setup and bounded acceptance. The implementable enabled candidate,
+default-Check installer, automatic public authority binding and 30+5-minute
+controller are documented in [CLOUD_FIXED_SIGNING_OWNER_INSTALLER.md](CLOUD_FIXED_SIGNING_OWNER_INSTALLER.md).
+Preparation and installation retain native-pending; only real Windows receipts
+can qualify the installed implementation. CostFlow's own workflow/policy remain
+disabled.

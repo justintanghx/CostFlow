@@ -1,0 +1,235 @@
+name: Fixed internal signing entry (bounded acceptance; native pending)
+run-name: CostFlow fixed signing batch ${{ vars.COSTFLOW_FIXED_AUTHORIZATION_BATCH }} artifact ${{ inputs.artifact_id }}
+'on':
+  workflow_dispatch:
+    inputs:
+      build_run_id: {type: string, required: true}
+      artifact_id: {type: string, required: true}
+      source_commit: {type: string, required: true}
+      artifact_sha256: {type: string, required: true}
+      manifest_sha256: {type: string, required: true}
+      inventory_sha256: {type: string, required: true}
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: costflow-fixed-signing-v1
+  cancel-in-progress: false
+jobs:
+  sign:
+    # Owner-installed exact candidate. Native acceptance remains pending.
+    if: >-
+      github.repository == 'justintanghx/CostFlow-Signing' &&
+      github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' &&
+      github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
+      github.ref == 'refs/tags/costflow-signing-fixed-v1' &&
+      github.workflow_sha == vars.COSTFLOW_FIXED_WORKFLOW_SHA
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: entry-code
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      APPROVED_FIXED_AUTHORIZATION_BATCH: ${{ vars.COSTFLOW_FIXED_AUTHORIZATION_BATCH }}
+      APPROVED_WORKFLOW_SHA: ${{ vars.COSTFLOW_FIXED_WORKFLOW_SHA }}
+      APPROVED_FIXED_AUTHORITY_SHA256: ${{ vars.COSTFLOW_FIXED_AUTHORITY_SHA256 }}
+      BUILD_RUN_ID: ${{ inputs.build_run_id }}
+      ARTIFACT_ID: ${{ inputs.artifact_id }}
+      SOURCE_COMMIT: ${{ inputs.source_commit }}
+      ARTIFACT_SHA256: ${{ inputs.artifact_sha256 }}
+      MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+      INVENTORY_SHA256: ${{ inputs.inventory_sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: entry-code
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13.7'
+      - name: Secret-free public leaf and in-memory PFX profile before custody
+        run: |
+          $ErrorActionPreference='Stop'
+          $result=& pwsh -NoLogo -NoProfile -NonInteractive -File scripts/fixed_signing_runtime/Test-PrivateLeafProfile.ps1 `
+            -Helper scripts/fixed_signing_runtime/Invoke-PreparedSigning.ps1 `
+            -OwnerHelper scripts/fixed_signing_runtime/synthetic/owner-format.ps1 `
+            -Leaf scripts/fixed_signing_runtime/synthetic/costflow_signer_leaf.public.cer `
+            -Root scripts/public/costflow_ca.cer -LegacyLeafCheck scripts/fixed_signing_runtime/synthetic/legacy-leaf-check.ps1 -RequireWindows
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          $public=$result|ConvertFrom-Json
+          if($public.passed -ne $true -or $public.windows_synthetic_qualified -ne $true -or $public.real_private_values_used -ne $false -or $public.os_store_mutated -ne $false){throw 'Synthetic profile unavailable'}
+          $bytes=[Text.Encoding]::UTF8.GetBytes(($result -join "`n"))
+          if($bytes.Length -gt 32768){throw 'Synthetic public receipt cap exceeded'}
+          $path=Join-Path $env:RUNNER_TEMP 'costflow-fixed-synthetic-profile.json'
+          $stream=[IO.File]::Open($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+          try{$stream.Write($bytes)}finally{$stream.Dispose()}
+      - name: Fixed signer candidate reference code (native private-validation pending)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: justintanghx/CostFlow
+          ref: '9aaa38c36c8f8d01fb904815fc9856820a92df85'
+          path: signer-code
+          token: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
+          persist-credentials: false
+      - name: Fixed qualified intake parser code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: justintanghx/CostFlow
+          ref: 'd32fc2f3047186a798e19dd55917cd991d84b211'
+          path: intake-code
+          token: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
+          persist-credentials: false
+      - name: Authenticate producer and retain complete workflow history
+        env:
+          COSTFLOW_FIXED_SOURCE_READ_TOKEN: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          FIXED_AUTHORITY_JSON: ${{ vars.COSTFLOW_FIXED_AUTHORITY_JSON }}
+        run: |
+          $lines=@(& pwsh -NoLogo -NoProfile -NonInteractive -File ./scripts/Get-CostFlowFixedSigningMetadata.ps1 -Phase Intake)
+          $status=$LASTEXITCODE
+          if($status -ne 0){
+            $consumed=$false
+            foreach($line in $lines){
+              try{$typed=$line|ConvertFrom-Json -ErrorAction Stop;if($typed.reason_code -ceq 'FIXED_ARTIFACT_ALREADY_CONSUMED'){$consumed=$true}}catch{}
+            }
+            if($consumed){
+              $request=@{build_run_id=$env:BUILD_RUN_ID;artifact_id=$env:ARTIFACT_ID;source_commit=$env:SOURCE_COMMIT;artifact_sha256=$env:ARTIFACT_SHA256;manifest_sha256=$env:MANIFEST_SHA256;inventory_sha256=$env:INVENTORY_SHA256}
+              $receipt=@{schema='costflow.fixed_signing_request_rejection.v1';reason_code='FIXED_ARTIFACT_REPLAY';request=$request;authorization_batch=$env:APPROVED_FIXED_AUTHORIZATION_BATCH;run_id=$env:GITHUB_RUN_ID;run_attempt=1;pfx_exposed=$false;native_signing_started=$false;root_mutation_started=$false}
+              $bytes=[Text.Encoding]::UTF8.GetBytes(($receipt|ConvertTo-Json -Depth 8 -Compress))
+              if($bytes.Length -gt 8192){throw 'Public rejection cap exceeded'}
+              $path=Join-Path $env:RUNNER_TEMP 'costflow-fixed-request-rejection.json'
+              $stream=[IO.File]::Open($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+              try{$stream.Write($bytes)}finally{$stream.Dispose()}
+            }
+            Write-Host 'Fixed intake blocked; no private signing started'
+          }
+          exit $status
+      - name: Download original artifact as raw data
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
+          repository: justintanghx/CostFlow
+          run-id: ${{ inputs.build_run_id }}
+          artifact-ids: ${{ inputs.artifact_id }}
+          path: ${{ runner.temp }}/costflow-fixed-download
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Reconstruct and approve this request before PFX exposure
+        id: intake
+        run: |
+          $ErrorActionPreference='Stop'
+          $files=@(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/costflow-fixed-download" -File)
+          if($files.Count -ne 1 -or @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/costflow-fixed-download").Count -ne 1){throw 'One raw artifact required'}
+          & ../intake-code/scripts/Measure-CostFlowSigningSdk.ps1 -Output "$env:RUNNER_TEMP/costflow-signing-api/sdk.json"
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          $raw=& python scripts/cloud_fixed_signing_runtime.py prepare --outer $files[0].FullName
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          $receipt=$raw|ConvertFrom-Json
+          "FROZEN_UNSIGNED_MANIFEST_SHA256=$($receipt.unsigned_manifest_sha256)" >> $env:GITHUB_ENV
+          "FROZEN_POLICY_SHA256=$($receipt.policy_sha256)" >> $env:GITHUB_ENV
+          "FROZEN_APPROVAL_SHA256=$($receipt.approval_sha256)" >> $env:GITHUB_ENV
+          $base=@('--policy',"$env:RUNNER_TEMP/costflow-fixed-api/request-policy.json",'--policy-sha256',$receipt.policy_sha256,
+            '--manifest',"$env:RUNNER_TEMP/costflow-prepared-input/internal-input.json",'--manifest-sha256',$receipt.unsigned_manifest_sha256)
+          python scripts/cloud_fixed_signing_runtime.py approval @base --artifact-root "$env:RUNNER_TEMP/costflow-prepared-input" --approval "$env:RUNNER_TEMP/costflow-fixed-api/approval.json" --approval-sha256 $receipt.approval_sha256 --context "$env:RUNNER_TEMP/costflow-fixed-api/context.json" --run "$env:RUNNER_TEMP/costflow-fixed-api/run.json" --artifact "$env:RUNNER_TEMP/costflow-fixed-api/artifact.json"
+          exit $LASTEXITCODE
+      - name: Sign within owned Root and key scopes; require positive cleanup
+        env:
+          COSTFLOW_SIGNING_LEAF_PFX_B64: ${{ secrets.COSTFLOW_SIGNING_LEAF_PFX_B64 }}
+          COSTFLOW_SIGNING_LEAF_PFX_PASSWORD: ${{ secrets.COSTFLOW_SIGNING_LEAF_PFX_PASSWORD }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $version=(Get-Content -LiteralPath "$env:RUNNER_TEMP/costflow-fixed-api/request-policy.json" -Raw|ConvertFrom-Json).source.release_version
+          ./scripts/fixed_signing_runtime/Invoke-BoundedPublicRootRehearsal.ps1 -Mode Sign -Version $version `
+            -Approval "$env:RUNNER_TEMP/costflow-fixed-api/approval.json" -ApprovalSha256 $env:FROZEN_APPROVAL_SHA256 `
+            -PolicySha256 $env:FROZEN_POLICY_SHA256 -PublicRoot scripts/public/costflow_ca.cer `
+            -ResultPath "$env:RUNNER_TEMP/costflow-root-result.json" -InputRoot "$env:RUNNER_TEMP/costflow-prepared-input" `
+            -OutputRoot "$env:RUNNER_TEMP/costflow-prepared-signing"
+          exit $LASTEXITCODE
+      - name: Fresh producer and history readback before publication
+        env:
+          COSTFLOW_FIXED_SOURCE_READ_TOKEN: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/Get-CostFlowFixedSigningMetadata.ps1 -Phase Publication
+          exit $LASTEXITCODE
+      - name: Validate every signed byte, native cleanup and Root supervisor
+        run: |
+          $readback="$env:RUNNER_TEMP/costflow-prepared-signing/readback.json"
+          $hash=(Get-FileHash -LiteralPath $readback -Algorithm SHA256).Hash.ToLowerInvariant()
+          python scripts/cloud_fixed_signing_runtime.py publication --policy "$env:RUNNER_TEMP/costflow-fixed-api/request-policy.json" --policy-sha256 $env:FROZEN_POLICY_SHA256 --manifest $readback --manifest-sha256 $hash --artifact-root "$env:RUNNER_TEMP/costflow-prepared-signing/payload" --unsigned-manifest "$env:RUNNER_TEMP/costflow-prepared-input/internal-input.json" --unsigned-manifest-sha256 $env:FROZEN_UNSIGNED_MANIFEST_SHA256 --result "$env:RUNNER_TEMP/costflow-prepared-signing/result.json" --approval-sha256 $env:FROZEN_APPROVAL_SHA256
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          python scripts/cloud_signing_trust.py --approval "$env:RUNNER_TEMP/costflow-fixed-api/approval.json" --approval-sha256 $env:FROZEN_APPROVAL_SHA256 --result "$env:RUNNER_TEMP/costflow-root-result.json"
+          exit $LASTEXITCODE
+      - name: Stage hash-bound public receipts and signed payload
+        run: |
+          $ErrorActionPreference='Stop'
+          $stage=Join-Path $env:RUNNER_TEMP 'costflow-fixed-result'
+          if(Test-Path -LiteralPath $stage){throw 'Fresh result stage required'}
+          [void][IO.Directory]::CreateDirectory($stage)
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/costflow-prepared-signing/payload" -Destination (Join-Path $stage 'payload') -Recurse -Force
+          $receipts=@{
+            'request.json'='costflow-fixed-api/request.json'
+            'authority.json'='costflow-fixed-api/authority.json'
+            'context.json'='costflow-fixed-api/context.json'
+            'request-policy.json'='costflow-fixed-api/request-policy.json'
+            'approval.json'='costflow-fixed-api/approval.json'
+            'unsigned-manifest.json'='costflow-prepared-input/internal-input.json'
+            'normalized-input.json'='costflow-prepared-input/normalized-input.json'
+            'readback.json'='costflow-prepared-signing/readback.json'
+            'result.json'='costflow-prepared-signing/result.json'
+            'root-result.json'='costflow-root-result.json'
+            'supervisor.json'='costflow-root-diagnostics/supervisor.json'
+            'private-diagnostic.json'='costflow-prepared-signing/diagnostic.json'
+            'synthetic-profile.json'='costflow-fixed-synthetic-profile.json'
+          }
+          foreach($name in $receipts.Keys){
+            $source=Join-Path $env:RUNNER_TEMP $receipts[$name]
+            $item=Get-Item -LiteralPath $source
+            if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 4194304){throw 'Public receipt unavailable'}
+            Copy-Item -LiteralPath $source -Destination (Join-Path $stage $name)
+          }
+          $size=(Get-ChildItem -LiteralPath $stage -Recurse -File -Force|Measure-Object Length -Sum).Sum
+          if($size -gt 251658240){throw 'Result upload cap exceeded'}
+      - name: Upload qualified internal bytes only; no release or deploy
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: costflow-fixed-signed-${{ inputs.artifact_id }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/costflow-fixed-result/
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: true
+      - name: Sanitized signing and Root cleanup evidence only
+        id: diagnostics
+        if: always()
+        working-directory: ${{ github.workspace }}
+        run: |
+          $diagnosticScript = Join-Path $env:GITHUB_WORKSPACE 'entry-code/scripts/fixed_signing_runtime/cloud_signing_diagnostics.py'
+          if (-not (Test-Path -LiteralPath $diagnosticScript)) {
+            Write-Host '{"schema":"costflow.signing_failure_evidence_unavailable.v1","reject_code":"TRUSTED_DIAGNOSTIC_SOURCE_UNAVAILABLE","promotion_allowed":false}'
+            exit 2
+          }
+          $diagnosticPython = Get-Command python -CommandType Application -ErrorAction SilentlyContinue
+          if (-not $diagnosticPython) {
+            Write-Host '{"schema":"costflow.signing_failure_evidence_unavailable.v1","reject_code":"TRUSTED_DIAGNOSTIC_RUNTIME_UNAVAILABLE","promotion_allowed":false}'
+            exit 2
+          }
+          try {
+            & $diagnosticPython.Source $diagnosticScript --runner-temp "$env:RUNNER_TEMP"
+            exit $LASTEXITCODE
+          } catch {
+            Write-Host '{"schema":"costflow.signing_failure_evidence_unavailable.v1","reject_code":"PUBLIC_DIAGNOSTIC_PROCESS_FAILED","promotion_allowed":false}'
+            exit 2
+          }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always() && steps.diagnostics.outputs.ready == 'true' && (failure() || cancelled())
+        with:
+          name: costflow-signing-diagnostic-${{ github.run_id }}-attempt1
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/costflow-signing-diagnostic.zip
+            ${{ runner.temp }}/costflow-fixed-request-rejection.json
