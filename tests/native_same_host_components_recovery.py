@@ -28,7 +28,7 @@ from tests import native_same_host_supabase_recovery as base  # noqa: E402
 restore = base.restore
 IMAGE, IMAGE_ID = base.IMAGE, base.IMAGE_ID
 MIB, GIB = base.MIB, base.GIB
-ACTIVATION_REF = "refs/heads/cloud/same-host-components-qualify-20261004"
+ACTIVATION_REF = "refs/heads/cloud/same-host-components-repaired-20261004"
 WORK_SECONDS, CLEANUP_SECONDS = 660, 90
 GLOBALS = """CREATE ROLE synthetic_owner NOLOGIN;
 CREATE ROLE synthetic_member NOLOGIN;
@@ -58,6 +58,129 @@ CHECKS = ("exact_image_id", "native_globals_oracle", "native_two_database_oracle
           "native_pg_restore_failure_cleanup", "native_late_oracle_failure_cleanup")
 
 
+SQL_JOURNAL_MAX = 32 * 1024
+SQL_EVENTS_MAX = 128
+
+
+def journal_bytes(value):
+    return len(json.dumps(value,ensure_ascii=True,separators=(",", ":")).encode("ascii"))
+
+
+def exec_parts(command):
+    """Only the three retained exec forms; global Docker options precede exec."""
+    if "exec" not in command:
+        return None
+    parts = command[command.index("exec") + 1:]
+    if parts[:1] == ["-i"]:
+        parts = parts[1:]
+    if parts[:2] == ["--user", "0:0"]:
+        parts = parts[2:]
+    if len(parts) < 2 or parts[0].startswith("-"):
+        return None
+    return parts[0], Path(parts[1]).name
+
+
+def command_operation(command):
+    return "exec_"+command_tool(command) if exec_parts(command) else base.command_operation(command)
+
+
+def command_tool(command):
+    parts = exec_parts(command)
+    return parts[1] if parts and parts[1] in base.KNOWN_EXEC_TOOLS else "docker"
+
+
+class SQLJournal:
+    """Never rolling: retain every fixed synthetic SQL/client step or stop safely."""
+    def __init__(self, receipt):
+        self.case = "source"
+        self.data = {"schema": "costflow.synthetic_sql_journal.v1", "events": [],
+                     "maximum_bytes": SQL_JOURNAL_MAX, "maximum_events": SQL_EVENTS_MAX,
+                     "stderr_limit_bytes_per_event": 4096, "stdout_and_sql_recorded": False}
+        receipt["sql_journal"] = self.data
+
+    def record(self, event):
+        event = dict(event, case=self.case, step=len(self.data["events"]) + 1)
+        stderr = event.pop("synthetic_stderr", "")
+        raw = stderr.encode("utf-8", errors="replace") if isinstance(stderr, str) else stderr
+        event.update(base.safe_stderr("psql", raw))
+        if not raw:
+            event.pop("stderr_policy",None)
+        event.pop("stderr_capture_truncated", None)
+        event["stderr_truncated"] = event.get("stderr_bytes", 0) > len(raw[:4096])
+        base.require(len(self.data["events"]) < SQL_EVENTS_MAX, "ci_sql_journal_bound")
+        # Keep the overflowing failure facts too, without unbounded raw stderr.
+        proposed = {**self.data, "events": [*self.data["events"], event]}
+        if journal_bytes(proposed) > SQL_JOURNAL_MAX:
+            event["stderr"] = ""
+            event["stderr_truncated"] = event.get("stderr_bytes", 0) > 0
+            base.require(journal_bytes({**self.data,"events":[*self.data["events"],event]})
+                         <= SQL_JOURNAL_MAX,"ci_sql_journal_bound")
+            self.data["events"].append(event)
+            raise restore.RestoreFailure("ci_sql_journal_bound")
+        self.data["events"].append(event)
+
+    def require_room(self):
+        # Reserve one complete bounded failure before starting another SQL/client step.
+        base.require(len(self.data["events"])<SQL_EVENTS_MAX
+                     and journal_bytes(self.data)<=SQL_JOURNAL_MAX-4608,
+                     "ci_sql_journal_bound")
+
+    def observer(self, stage, operation, ordinal=None, payload=None):
+        def observe(*, returncode, stderr, stderr_bytes, error):
+            event = {"stage": stage, "operation": operation, "database_ordinal": ordinal,
+                     "returncode": returncode, "sqlstate": restore._component_sqlstate(stderr),
+                     "stderr_bytes": stderr_bytes, "synthetic_stderr": stderr}
+            if payload is not None:
+                event.update(input_bytes=len(payload), input_sha256=hashlib.sha256(payload).hexdigest())
+            if error is not None:
+                event["command_error"] = base.error_facts(error).get("error_code",type(error).__name__)
+                event.update(base.error_facts(error))
+            self.record(event)
+        return observe
+
+
+def run_isolated_cases(cases, *, execute, cleanup, capacity, outcomes, on_failure=None):
+    """Continue only after exact owned cleanup/absence and fresh reserve checks."""
+    blocked = False
+    for index, case in enumerate(cases):
+        failure = None
+        try:
+            execute(case)
+        except Exception as error:
+            failure = error
+            if on_failure is not None:
+                on_failure(case,error)
+            outcomes.setdefault(case, {}).update(expectation="failed", **base.error_facts(error))
+            blocked = True
+        try:
+            cleanup(case)
+            capacity()
+            if failure is not None and getattr(failure, "error_code", "") in {
+                    "ci_sql_journal_bound", "ci_component_deadline", "ci_component_reserve",
+                    "diagnostic_deadline", "diagnostic_production_reserve_breached", "diagnostic_storage_binding_changed"}:
+                raise failure
+            outcomes.setdefault(case, {})["owned_cleanup_and_reserve_verified"] = True
+        except Exception as error:
+            if on_failure is not None:
+                on_failure(case,error)
+            outcomes.setdefault(case, {}).update(owned_cleanup_and_reserve_verified=False,
+                                                isolation_error=base.error_facts(error))
+            for remaining in cases[index + 1:]:
+                outcomes[remaining] = {"status": "not_run_unsafe", "reason": "owned_cleanup_or_reserve_unverified"}
+            raise
+    return not blocked
+
+
+def fit_receipt_diagnostics(receipt, diagnostics):
+    """Reserve the retained writer's final stage; only redundant rolling events trim."""
+    diagnostics.bounded()
+    while len(json.dumps(receipt,sort_keys=True,separators=(",", ":")).encode("ascii")) > base.TEXT_MAX-512:
+        events=diagnostics.data["events"]
+        base.require(bool(events),"ci_receipt_fixed_facts_bound")
+        events.pop(0)
+        diagnostics.data["events_dropped"]+=1
+
+
 def reviewed_ci(environment, now=None):
     now = now or datetime.now(UTC)
     base.require(environment.get("GITHUB_ACTIONS") == "true"
@@ -70,7 +193,7 @@ def reviewed_ci(environment, now=None):
     try:
         reviewed = datetime.fromisoformat(environment.get("BUDGET_REVIEW_UTC", "").replace("Z", "+00:00"))
         minutes = Decimal(environment.get("FREE_MINUTES_REMAINING", ""))
-        storage = environment.get("FREE_STORAGE_BYTES_REMAINING", "")
+        storage = environment.get("RESERVED_ARTIFACT_BYTES", "")
         valid = reviewed.tzinfo is not None and 0 <= (now-reviewed).total_seconds() <= 6*3600
         valid = valid and minutes.is_finite() and 15 <= minutes <= 2000
         valid = valid and re.fullmatch(r"[0-9]{1,18}",storage) is not None and int(storage)>=128*1024
@@ -78,7 +201,7 @@ def reviewed_ci(environment, now=None):
         valid = False
     base.require(valid, "ci_reviewed_component_allowance_required")
     return {"parent_review_sha256":environment["PARENT_REVIEW_SHA256"], "reviewed_at":reviewed.isoformat(),
-        "reviewed_minutes":str(minutes),"reviewed_storage_headroom_bytes":int(storage),"worst_job_minutes":15,"max_incremental_usd":0,
+        "reviewed_minutes":str(minutes),"reserved_artifact_bytes":int(storage),"worst_job_minutes":15,"max_incremental_usd":0,
         "stop_usage_zero_usd":True,"current_billing_api_read":False}
 
 
@@ -92,7 +215,7 @@ def plan():
         "minimum_available_memory_bytes":4*GIB,"minimum_root_free_bytes":10*GIB,
         "root_reserve_bytes":4*GIB,"maximum_observed_root_growth_bytes":4*GIB,
         "fixture_databases":2,"fixture_rows_per_database":37,"maximum_dump_bytes":8*MIB,
-        "maximum_receipt_bytes":base.TEXT_MAX,"maximum_result_bytes":128*1024,"retention_days":1,
+        "maximum_receipt_bytes":base.TEXT_MAX,"maximum_sql_journal_bytes":SQL_JOURNAL_MAX,"maximum_result_bytes":128*1024,"retention_days":1,
         "cases":["components_positive","corrupt_secondary_dump","late_primary_oracle_drift"],
         "old_single_database_lane_invoked":False,"production_inputs_allowed":False,
         "production_pgdata_limit_defined":False,"incremental_spend_usd":0}
@@ -179,12 +302,24 @@ def validate(output):
     path=output/"receipt.json"
     base.require(path.is_file() and not path.is_symlink() and 0<path.stat().st_size<=base.TEXT_MAX,"receipt_bound")
     record=json.loads(path.read_bytes())
-    base.require(record.get("schema")=="costflow.synthetic_components_ci_receipt.v1"
+    base.require(record.get("schema")=="costflow.synthetic_components_ci_receipt.v2"
         and record.get("status") in {"passed","blocked","cleanup_incomplete"}
         and all(record.get(key) is False for key in ("production_backup_restore_qualified","full_stack_qualified","production_data_used")),"receipt_scope")
     if record["status"]=="passed":
         base.require(record.get("owned_container_cleanup") is True
-            and all(record.get("checks",{}).get(key) is True for key in CHECKS),"receipt_complete")
+            and all(record.get("checks",{}).get(key) is True for key in CHECKS)
+            and all(record.get("cases",{}).get(case,{}).get("expectation")=="passed"
+                    and record["cases"][case].get("owned_cleanup_and_reserve_verified") is True for case in plan()["cases"]),"receipt_complete")
+    journal=record.get("sql_journal",{})
+    base.require(journal.get("schema")=="costflow.synthetic_sql_journal.v1"
+        and len(journal.get("events",[]))<=SQL_EVENTS_MAX
+        and journal_bytes(journal)<=SQL_JOURNAL_MAX,"receipt_sql_journal_bound")
+    for event in journal["events"]:
+        base.require(event.get("case") in {"source",*plan()["cases"]}
+            and all(re.fullmatch(r"[a-z_]{1,48}",event.get(key,"")) for key in ("stage","operation"))
+            and (event.get("returncode") is None or type(event["returncode"]) is int)
+            and (event.get("sqlstate") is None or re.fullmatch(r"[0-9A-Z]{5}",event["sqlstate"]))
+            and len(event.get("stderr","").encode())<=4096,"receipt_sql_operation_contract")
     return record
 
 
@@ -205,11 +340,14 @@ def cleanup_owned_name(runner,name,run_id,dump_sha256):
 
 
 def run(args):
-    receipt={"schema":"costflow.synthetic_components_ci_receipt.v1","status":"blocked","plan":plan(),"checks":{},
+    receipt={"schema":"costflow.synthetic_components_ci_receipt.v2","status":"blocked","plan":plan(),"checks":{},
         "production_backup_restore_qualified":False,"full_stack_qualified":False,"production_data_used":False,
         "owned_container_cleanup":False,"image_pull_attempts":0,"offhost_transfer_performed":False,
-        "coverage_transfer_assertions_are_synthetic":True,"coverage_service_bindings_are_synthetic":True}
+        "coverage_transfer_assertions_are_synthetic":True,"coverage_service_bindings_are_synthetic":True,
+        "cases":{case:{"status":"not_run_setup_failed","reason":"source_setup_not_completed"} for case in plan()["cases"]}}
     diagnostics=base.Diagnostics(receipt)
+    journal=SQLJournal(receipt)
+    sql_context=None
     context={"output":None,"written":False}
     expected={}
     deadline=time.monotonic()+WORK_SECONDS
@@ -238,19 +376,51 @@ def run(args):
         def capacity():
             base.require(time.monotonic()<deadline,"ci_component_deadline")
             if not cleanup_mode:
+                journal.require_room()
                 memory,free,_=restore._diagnostic_capacity()
                 base.require(memory>=2*GIB and free>=4*GIB and initial_free-free<=4*GIB,"ci_component_reserve")
         def docker(command,**kwargs):
             capacity()
             argv=["docker","--config",str(config),"--host","unix:///var/run/docker.sock",*command[1:]]
             kwargs.update(env={"PATH":"/usr/bin:/bin","LANG":"C","LC_ALL":"C"},timeout=min(kwargs.get("timeout",10),max(.1,deadline-time.monotonic())))
-            return original(argv,private_dir=private,check_capacity=capacity,
-                synthetic_observer=diagnostics.observer(base.command_tool(command),base.command_operation(command)),**kwargs)
-        def scalar(cid,database,sql):
-            command=["docker","exec",cid,"psql","-U",restore.RESTORE_ROLE,"-d",database,"-AtX","--quiet","--set=ON_ERROR_STOP=1","--command",sql]
-            result=restore._run(docker,command,timeout=30)
+            tool=command_tool(command)
+            extra=None
+            if tool=="psql":
+                if "--set=VERBOSITY=verbose" not in argv:
+                    argv.insert(argv.index("psql")+1,"--set=VERBOSITY=verbose")
+                extra=journal.observer(*(sql_context or ("source","verify_restore_role",None,None)))
+            elif tool=="createdb":
+                extra=journal.observer("source","create_source_database",2)
+            basic=diagnostics.observer(tool,command_operation(command))
+            def observe(**facts):
+                basic(**facts)
+                if extra is not None:
+                    extra(**facts)
+            return original(argv,private_dir=private,check_capacity=capacity,synthetic_observer=observe,**kwargs)
+        def scalar(cid,database,sql,*,stage,operation,ordinal=None):
+            nonlocal sql_context
+            payload=sql.encode()
+            command=["docker","exec","-i",cid,"psql","-U",restore.RESTORE_ROLE,"-d",database,"-AtX","--quiet",
+                "--set=ON_ERROR_STOP=1","--set=VERBOSITY=verbose","--single-transaction","--file=-"]
+            sql_context=(stage,operation,ordinal,payload)
+            try:
+                result=restore._run(docker,command,timeout=30,input_data=payload)
+            finally:
+                sql_context=None
             base.require(result.returncode==0,"ci_synthetic_sql_failed")
             return (result.stdout or "").encode()
+        def stream_diagnostics(operation,ordinal=None):
+            class StreamDiagnostics:
+                stage=diagnostics.stage
+                fail=diagnostics.fail
+                def observer(self,tool):
+                    basic=diagnostics.observer(tool)
+                    extra=journal.observer("source",operation,ordinal)
+                    def observe(**facts):
+                        basic(**facts)
+                        extra(**facts)
+                    return observe
+            return StreamDiagnostics()
         def absent(name):
             found=restore._run(docker,["docker","ps","-aq","--filter","name=^/"+name+"$"],timeout=10)
             base.require(found.returncode==0 and not found.stdout.strip(),"ci_owned_absence_failed")
@@ -295,25 +465,25 @@ def run(args):
             restore._verify_diagnostic_isolation(runner=docker,container_id=cid,dump_path=Path(marker["path"]),budget=profile,timeout=10)
             restore._wait_ready(runner=docker,container_id=cid,database="postgres",timeout=5,sleeper=time.sleep,log_none=True)
             restore._verify_restore_role(runner=docker,container_id=cid,database="postgres",timeout=10)
-            scalar(cid,"postgres",GLOBALS)
-            if scalar(cid,"postgres","SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname='_supabase');").strip()!=b"t":
+            scalar(cid,"postgres",GLOBALS,stage="source",operation="seed_globals")
+            if scalar(cid,"postgres","SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname='_supabase');",stage="source",operation="source_database_exists").strip()!=b"t":
                 restore._create_restore_database(runner=docker,container_id=cid,database="_supabase",timeout=10)
-            for database in ("postgres","_supabase"):
-                scalar(cid,database,base.SEED+"ALTER TABLE public.fixture OWNER TO synthetic_owner; ALTER SEQUENCE public.fixture_sequence OWNER TO synthetic_owner;\n"+DB_METADATA.replace("{target_database}", '"'+database+'"'))
+            for ordinal,database in enumerate(("postgres","_supabase"),1):
+                scalar(cid,database,base.SEED+"ALTER TABLE public.fixture OWNER TO synthetic_owner; ALTER SEQUENCE public.fixture_sequence OWNER TO synthetic_owner;\n"+DB_METADATA.replace("{target_database}", '"'+database+'"'),stage="source",operation="seed_database",ordinal=ordinal)
             capture_started=datetime.now(UTC).isoformat()
-            outputs={"globals":scalar(cid,"postgres",GLOBAL_ORACLE)}
+            outputs={"globals":scalar(cid,"postgres",GLOBAL_ORACLE,stage="source",operation="capture_globals_oracle")}
             dumps={}
-            for database in ("postgres","_supabase"):
-                outputs[database]=scalar(cid,database,DB_ORACLE)
+            for ordinal,database in enumerate(("postgres","_supabase"),1):
+                outputs[database]=scalar(cid,database,DB_ORACLE,stage="source",operation="capture_database_oracle",ordinal=ordinal)
                 base.require(json.loads(outputs[database])["rows"]==37,"ci_synthetic_seed_oracle")
                 path=state/(database+".dump")
                 base.fixture_stream(["/usr/bin/docker","--config",str(config),"--host","unix:///var/run/docker.sock","exec",cid,
-                    "/usr/bin/pg_dump","-U",restore.RESTORE_ROLE,"-d",database,"-Fc"],path,tool="pg_dump",timeout=30,private=private,capacity=capacity,diagnostics=diagnostics)
+                    "/usr/bin/pg_dump","-U",restore.RESTORE_ROLE,"-d",database,"-Fc"],path,tool="pg_dump",timeout=30,private=private,capacity=capacity,diagnostics=stream_diagnostics("capture_dump",ordinal))
                 dumps[database]=descriptor(path)
                 base.require(dumps[database]["bytes"]<=8*MIB,"ci_synthetic_dump_bound")
             raw_globals=state/"globals.raw.sql"
             base.fixture_stream(["/usr/bin/docker","--config",str(config),"--host","unix:///var/run/docker.sock","exec",cid,
-                "/usr/bin/pg_dumpall","-U",restore.RESTORE_ROLE,"--globals-only"],raw_globals,tool="pg_dump",timeout=30,private=private,capacity=capacity,diagnostics=diagnostics)
+                "/usr/bin/pg_dumpall","-U",restore.RESTORE_ROLE,"--globals-only"],raw_globals,tool="pg_dump",timeout=30,private=private,capacity=capacity,diagnostics=stream_diagnostics("capture_raw_globals"))
             component,coverage=build_components(state,dumps,descriptor(raw_globals),outputs)
             coverage["capture"].update(started_at=capture_started,completed_at=datetime.now(UTC).isoformat())
             measured=restore._run(docker,["docker","exec",cid,"du","-sb","/var/lib/postgresql/data"],timeout=10)
@@ -322,7 +492,11 @@ def run(args):
             restore._verify_container_identity(runner=docker,container_id=cid,container_name=source_name,image_id=IMAGE_ID,run_id=source_id,dump_sha256=marker["sha256"],timeout=10)
             base.require(restore._run(docker,["docker","rm","--force",cid],timeout=10).returncode==0,"ci_source_cleanup")
             absent(source_name)
-            for case in plan()["cases"]:
+            outcomes=receipt.setdefault("cases",{})
+            case_names={}
+            def execute_case(case):
+                outcomes[case]={"status":"started"}
+                journal.case=case
                 trial=copy.deepcopy(component)
                 trial_coverage=copy.deepcopy(coverage)
                 if case=="corrupt_secondary_dump":
@@ -352,6 +526,7 @@ def run(args):
                 name=restore.CONTAINER_PREFIX+run_id
                 absent(name)
                 expected[name]=(run_id,dumps["postgres"]["sha256"])
+                case_names[case]=name
                 events={"sequence_drift_injections":0,"late_oracle_drift_injected":False,"successful_restore_targets":[]}
                 diagnostics.stage(case,"restore_helper")
                 def observed(command,*,events=events,case=case,trial=trial,**kwargs):
@@ -361,20 +536,32 @@ def run(args):
                         capacity()
                         helper_check()
                     kwargs["check_capacity"]=combined
-                    result=original(command,**kwargs)
+                    tool=command_tool(command)
+                    basic=diagnostics.observer(tool,command_operation(command))
+                    extra=None
+                    if tool=="psql" and "--file=-" not in command:
+                        operation="aggregate_readback" if command[-1]==restore.DIAGNOSTIC_SQL else "verify_restore_role"
+                        extra=journal.observer("target",operation)
+                        command=list(command)
+                        command.insert(command.index("psql")+1,"--set=VERBOSITY=verbose")
+                    def observe(**facts):
+                        basic(**facts)
+                        if extra is not None:
+                            extra(**facts)
+                    result=original(command,synthetic_observer=observe,**kwargs)
                     if result.returncode==0 and "exec" in command:
                         if "pg_restore" in command:
                             target=command[command.index("-d")+1]
-                            target_cid=command[command.index("exec")+1]
-                            scalar(target_cid,target,"SELECT pg_catalog.setval('public.fixture_sequence',93,true);")
+                            target_cid=exec_parts(command)[0]
+                            scalar(target_cid,target,"SELECT pg_catalog.setval('public.fixture_sequence',93,true);",stage="injection",operation="inject_sequence_drift",ordinal=len(events["successful_restore_targets"])+1)
                             events["sequence_drift_injections"]+=1
                             events["successful_restore_targets"].append(target)
                         elif "find" in command and case=="late_primary_oracle_drift" and not events["late_oracle_drift_injected"]:
-                            target_cid=command[command.index("exec")+3]
-                            scalar(target_cid,trial["databases"]["postgres"]["target"],"UPDATE public.fixture SET value='synthetic-late-drift' WHERE id=1;")
+                            target_cid=exec_parts(command)[0]
+                            scalar(target_cid,trial["databases"]["postgres"]["target"],"UPDATE public.fixture SET value='synthetic-late-drift' WHERE id=1;",stage="injection",operation="inject_late_oracle_drift",ordinal=1)
                             events["late_oracle_drift_injected"]=True
                         elif command[-1]==restore.DIAGNOSTIC_SQL and case=="components_positive":
-                            target_cid=command[command.index("exec")+1]
+                            target_cid=exec_parts(command)[0]
                             measured=restore._run(docker,["docker","exec",target_cid,"du","-sb","/var/lib/postgresql/data"],timeout=10)
                             base.require(measured.returncode==0 and 0<int(measured.stdout.split()[0])<=256*MIB,"ci_restored_pgdata_measurement")
                             events["observed_restored_pgdata_bytes"]=int(measured.stdout.split()[0])
@@ -385,15 +572,18 @@ def run(args):
                     code=restore.main(["--same-host-diagnostic","--dump",dumps["postgres"]["path"],"--budget-json",str(budget_path),
                         "--expected-budget-sha256",budget_sha,"--precheck-json",str(precheck_path),"--restore-components",str(plan_path),
                         "--expected-restore-components-sha256",plan_sha,"--json-out",str(state/(case+"-result.json")),"--apply"],
-                        run_id_factory=lambda run_id=run_id:run_id,stdout=stream)
+                        run_id_factory=lambda run_id=run_id:run_id,stdout=stream,synthetic_component_observer=journal.record)
                 finally:
                     restore._diagnostic_run=original
                 result=json.loads(stream.getvalue())
+                outcomes[case]={"exit_code":code,"status":result["status"],"error_code":result.get("error_code"),
+                    "components":result.get("components"),"events":events,"cleanup":result["cleanup"],
+                    "failure_stage":result.get("failure_stage"),"exception_type":result.get("exception_type"),"errno":result.get("errno"),
+                    "component_failure":result.get("component_failure")}
                 absent(name)
                 base.require(result.get("cleanup")=="passed","ci_component_helper_cleanup")
-                receipt.setdefault("cases",{})[case]={"exit_code":code,"status":result["status"],"error_code":result.get("error_code"),
-                    "components":result.get("components"),"events":events,"cleanup":result["cleanup"],
-                    "failure_stage":result.get("failure_stage"),"exception_type":result.get("exception_type"),"errno":result.get("errno")}
+                if result.get("error_code") in {"diagnostic_deadline","diagnostic_production_reserve_breached","diagnostic_storage_binding_changed","ci_sql_journal_bound"}:
+                    raise restore.RestoreFailure(result["error_code"])
                 if case=="components_positive":
                     base.require(code==0 and result["components"]["databases"]==2 and result["components"]["file_members"]==6 and events["sequence_drift_injections"]==2,"ci_native_components_positive")
                     receipt["checks"].update({key:True for key in CHECKS[1:5]})
@@ -404,7 +594,20 @@ def run(args):
                 else:
                     base.require(code==2 and result.get("error_code")=="component_independent_oracle_mismatch" and events["late_oracle_drift_injected"],"ci_native_late_oracle_failure")
                     receipt["checks"]["native_late_oracle_failure_cleanup"]=True
-            receipt["status"]="passed"
+                outcomes[case]["expectation"]="passed"
+            def cleanup_case(case):
+                if case in case_names:
+                    name=case_names[case]
+                    cleanup_owned_name(docker,name,*expected[name])
+                else:
+                    # If preparation failed, exact planned name still needs a no-flight readback.
+                    absent(restore.CONTAINER_PREFIX+"20261004t000000z-"+case.replace("_","-"))
+            all_passed=run_isolated_cases(plan()["cases"],execute=execute_case,cleanup=cleanup_case,
+                capacity=capacity,outcomes=outcomes,on_failure=lambda case,error: diagnostics.fail(error))
+            if all_passed:
+                receipt["status"]="passed"
+            else:
+                receipt["error_code"]="ci_component_case_expectation_failed"
     except (Exception,KeyboardInterrupt) as error:
         diagnostics.fail(error)
         receipt["error_code"]=getattr(error,"error_code","ci_component_operation_failed")
@@ -424,6 +627,7 @@ def run(args):
             receipt["private_synthetic_files_disposal"]="ephemeral VM teardown; teardown not observed"
             if errors:
                 receipt.update(status="cleanup_incomplete",cleanup_errors=errors)
+            fit_receipt_diagnostics(receipt,diagnostics)
             base.write_receipt(receipt,diagnostics,context)
     return 0 if receipt["status"]=="passed" else 2
 

@@ -2328,6 +2328,7 @@ def _component_sql(descriptor, *, kind, check=lambda: None):
     if (not statements or "\\" in stripped or "\x00" in sql or "/*" in sql
             or any(re.match(prefixes[kind], value, re.I) is None for value in statements)
             or kind in {"globals", "metadata"} and re.search(r"\b(?:CURRENT_USER|CURRENT_ROLE|SESSION_USER)\b", stripped, re.I)
+            or kind in {"globals", "metadata"} and any(re.match(r"ALTER ROLE\s+ALL(?:\s|$)", value, re.I) for value in statements)
             or kind == "globals" and re.search(r"\bsupabase_admin\b", stripped, re.I)
             or kind == "metadata" and any(re.match(r'^ALTER ROLE\s+(?:"supabase_admin"|supabase_admin)(?:\s|$)', value, re.I) for value in statements)
             or kind == "metadata" and "{target_database}" not in stripped):
@@ -2484,20 +2485,76 @@ def _component_plan(path, expected_sha256, *, budget, check=lambda: None):
     return plan
 
 
-def _restore_components(plan, *, runner, container_id, timeout, check=lambda: None):
+COMPONENT_EXECUTOR_SQL = b"""SELECT pg_catalog.json_build_array(a.rolsuper,a.rolcanlogin,a.rolcreaterole,
+a.rolcreatedb,a.rolreplication,a.rolbypassrls,a.rolpassword,s.setconfig)::text
+FROM pg_catalog.pg_authid a LEFT JOIN pg_catalog.pg_db_role_setting s
+ON s.setrole=a.oid AND s.setdatabase=0 WHERE a.rolname='supabase_admin';"""
+
+
+def _component_sqlstate(stderr):
+    # Only an explicitly reported verbose psql/server SQLSTATE, never prose inference.
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", errors="replace")
+    matches = re.findall(r"(?:^|\n)(?:psql:[^\n]*?: )?(?:ERROR|FATAL|PANIC):\s+([0-9A-Z]{5}):", stderr or "")
+    return matches[-1] if matches else None
+
+
+def _restore_components(plan, *, runner, container_id, timeout, check=lambda: None, synthetic_observer=None):
+    """Keep safe operation facts on failures; raw stderr is synthetic-callback-only."""
+    last = {}
+    def remember(event):
+        last.clear()
+        if event is None:
+            return
+        last.update({key: value for key, value in event.items() if key != "synthetic_stderr"})
+        if synthetic_observer is not None:
+            synthetic_observer(event)
+    try:
+        return _restore_components_checked(plan, runner=runner, container_id=container_id, timeout=timeout,
+                                           check=check, observe=remember)
+    except RestoreFailure as error:
+        if last:
+            error.component_failure = dict(last)
+        raise
+
+
+def _restore_components_checked(plan, *, runner, container_id, timeout, check, observe):
     """Restore into this run's disposable cluster/tree; independent readback is fail-stop."""
-    def sql(database, payload, *, readonly=False):
+    def tracked(stage, operation, ordinal=None):
+        def invoke(command, **kwargs):
+            payload = kwargs.get("input")
+            event = {"stage": stage, "operation": operation, "database_ordinal": ordinal,
+                     "returncode": None, "sqlstate": None, "stderr_bytes": 0}
+            if payload is not None:
+                event.update(input_bytes=len(payload), input_sha256=hashlib.sha256(payload).hexdigest())
+            try:
+                result = runner(command, **kwargs)
+                stderr = result.stderr or b""
+                if isinstance(stderr, str):
+                    stderr = stderr.encode("utf-8", errors="replace")
+                event.update(returncode=result.returncode, sqlstate=_component_sqlstate(stderr),
+                             stderr_bytes=len(stderr), synthetic_stderr=stderr[:4096].decode("utf-8", errors="replace"))
+                return result
+            except (OSError, subprocess.TimeoutExpired, RestoreFailure) as error:
+                event.update(command_error=getattr(error, "error_code", type(error).__name__),
+                             command_exception_type=type(error).__name__, errno=error.errno if isinstance(error, OSError) else None)
+                raise
+            finally:
+                observe(event)
+        return invoke
+    def sql(database, payload, *, stage, operation, ordinal=None, readonly=False):
         command = ["docker", "exec", "-i", container_id, "psql", "-U", RESTORE_ROLE, "-d", database,
-                   "-AtX", "--quiet", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=-"]
+                   "-AtX", "--quiet", "--set=ON_ERROR_STOP=1", "--set=VERBOSITY=verbose", "--single-transaction", "--file=-"]
         if readonly:
             payload = b"SET TRANSACTION READ ONLY;\n" + payload
-        result = _run(runner, command, timeout=timeout, input_data=payload)
+        result = _run(tracked(stage, operation, ordinal), command, timeout=timeout, input_data=payload)
         if result.returncode:
             raise RestoreFailure("component_sql_execution_failed")
         output = result.stdout or b""
         return output.encode("utf-8") if isinstance(output, str) else output
-    def verify(database, value):
-        if hashlib.sha256(sql(database, value["sql_bytes"], readonly=True)).hexdigest() != value["expected_stdout_sha256"]:
+    def verify(database, value, *, stage, operation, ordinal=None):
+        if hashlib.sha256(sql(database, value["sql_bytes"], stage=stage, operation=operation,
+                              ordinal=ordinal, readonly=True)).hexdigest() != value["expected_stdout_sha256"]:
             raise RestoreFailure("component_independent_oracle_mismatch")
     def mounted_dump(value):
         size = _run(runner, ["docker", "exec", container_id, "stat", "-c", "%s", "--", value["dump_location"]], timeout=timeout)
@@ -2505,8 +2562,8 @@ def _restore_components(plan, *, runner, container_id, timeout, check=lambda: No
         if (size.returncode or digest.returncode or (size.stdout or "").strip() != str(value["dump"]["bytes"])
                 or (digest.stdout or "").split(" ", 1)[0] != value["dump"]["sha256"]):
             raise RestoreFailure("component_mounted_dump_binding_mismatch")
-    def executor_fingerprint():
-        raw = sql(ADMIN_DATABASE, b"SELECT json_build_array(rolsuper,rolcanlogin,rolcreaterole,rolcreatedb,rolreplication,rolbypassrls,rolpassword,rolconfig)::text FROM pg_authid WHERE rolname='supabase_admin';", readonly=True)
+    def executor_fingerprint(stage, operation, ordinal=None):
+        raw = sql(ADMIN_DATABASE, COMPONENT_EXECUTOR_SQL, stage=stage, operation=operation, ordinal=ordinal, readonly=True)
         try:
             state = json.loads(raw)
             if type(state) is not list or len(state) != 8 or state[:2] != [True, True]:
@@ -2514,34 +2571,43 @@ def _restore_components(plan, *, runner, container_id, timeout, check=lambda: No
         except (ValueError, TypeError):
             raise RestoreFailure("component_executor_identity_rejected") from None
         return hashlib.sha256(raw).hexdigest()
-    executor_before = executor_fingerprint()
-    sql(ADMIN_DATABASE, plan["globals"]["sql_bytes"])
-    if executor_fingerprint() != executor_before:
+    executor_before = executor_fingerprint("globals", "executor_before_globals")
+    sql(ADMIN_DATABASE, plan["globals"]["sql_bytes"], stage="globals", operation="apply_globals")
+    if executor_fingerprint("globals", "executor_after_globals") != executor_before:
         raise RestoreFailure("component_executor_changed")
-    verify(ADMIN_DATABASE, plan["globals"]["oracle"])
-    for value in plan["databases"].values():
+    verify(ADMIN_DATABASE, plan["globals"]["oracle"], stage="globals", operation="globals_oracle")
+    for ordinal, value in enumerate(plan["databases"].values(), 1):
+        observe(None)
         check()
         _component_read(value["dump"], maximum=4 * 1024**3, check=check)
         mounted_dump(value)
         # Never drop/reuse bootstrap postgres/_supabase or any pre-existing DB.
-        _create_restore_database(runner=runner, container_id=container_id, database=value["target"], timeout=timeout)
-        result = _restore_dump(runner=runner, container_id=container_id, database=value["target"],
-                              no_owner=False, no_acl=False, schemas=[], timeout=timeout, dump_location=value["dump_location"])
+        _create_restore_database(runner=tracked("database", "create_database", ordinal), container_id=container_id,
+                                 database=value["target"], timeout=timeout)
+        result = _restore_dump(runner=tracked("database", "restore_dump", ordinal), container_id=container_id,
+                              database=value["target"], no_owner=False, no_acl=False, schemas=[], timeout=timeout,
+                              dump_location=value["dump_location"])
         if result.returncode:
             raise RestoreFailure("component_database_restore_failed")
-        sql(value["target"], value["metadata_bytes"].replace(b"{target_database}", ('"' + value["target"] + '"').encode("ascii")))
-        if executor_fingerprint() != executor_before:
+        sql(value["target"], value["metadata_bytes"].replace(b"{target_database}", ('"' + value["target"] + '"').encode("ascii")),
+            stage="database", operation="apply_metadata", ordinal=ordinal)
+        if executor_fingerprint("database", "executor_after_metadata", ordinal) != executor_before:
             raise RestoreFailure("component_executor_changed")
         for sequence in value["sequences"]:
             name = f'"{sequence["schema"]}"."{sequence["name"]}"'
             called = "true" if sequence["is_called"] else "false"
-            sql(value["target"], f"SELECT pg_catalog.setval('{name}'::regclass,{sequence['last_value']},{called});".encode("ascii"))
-            output = sql(value["target"], f"SELECT last_value::text || '|' || is_called::text FROM {name};".encode("ascii"), readonly=True)
+            sql(value["target"], f"SELECT pg_catalog.setval('{name}'::regclass,{sequence['last_value']},{called});".encode("ascii"),
+                stage="database", operation="sequence_replay", ordinal=ordinal)
+            output = sql(value["target"], f"SELECT last_value::text || '|' || is_called::text FROM {name};".encode("ascii"),
+                         stage="database", operation="sequence_readback", ordinal=ordinal, readonly=True)
             if output.strip() != f"{sequence['last_value']}|{called}".encode("ascii"):
                 raise RestoreFailure("component_sequence_readback_mismatch")
+        observe(None)
         _component_read(value["dump"], maximum=4 * 1024**3, check=check)
         mounted_dump(value)
-        verify(value["target"], value["oracle"])
+        verify(value["target"], value["oracle"], stage="database", operation="database_oracle", ordinal=ordinal)
+
+    observe(None)
     count = 0
     expected_tree = {}
     for component, members in plan["archive_members"].items():
@@ -2595,23 +2661,25 @@ def _restore_components(plan, *, runner, container_id, timeout, check=lambda: No
     for descriptor in plan["archives"].values():
         _component_read(descriptor, maximum=16 * 1024**2, check=check)
     _component_read(plan["globals"]["raw"], maximum=16 * 1024**2, check=check)
-    if executor_fingerprint() != executor_before:
+    if executor_fingerprint("final_readback", "executor_final") != executor_before:
         raise RestoreFailure("component_executor_changed")
-    verify(ADMIN_DATABASE, plan["globals"]["oracle"])
-    for value in plan["databases"].values():
+    verify(ADMIN_DATABASE, plan["globals"]["oracle"], stage="final_readback", operation="globals_oracle_final")
+    for ordinal, value in enumerate(plan["databases"].values(), 1):
+        observe(None)
         _component_read(value["dump"], maximum=4 * 1024**3, check=check)
         mounted_dump(value)
         for sequence in value["sequences"]:
             name = f'"{sequence["schema"]}"."{sequence["name"]}"'
-            output = sql(value["target"], f"SELECT last_value::text || '|' || is_called::text FROM {name};".encode("ascii"), readonly=True)
+            output = sql(value["target"], f"SELECT last_value::text || '|' || is_called::text FROM {name};".encode("ascii"),
+                         stage="final_readback", operation="sequence_readback_final", ordinal=ordinal, readonly=True)
             if output.strip() != f"{sequence['last_value']}|{str(sequence['is_called']).lower()}".encode("ascii"):
                 raise RestoreFailure("component_sequence_readback_mismatch")
-        verify(value["target"], value["oracle"])
+        verify(value["target"], value["oracle"], stage="final_readback", operation="database_oracle_final", ordinal=ordinal)
     return {"status": "components_restored_and_oracles_matched", "databases": len(plan["databases"]),
             "file_members": count, "plan_sha256": plan["plan_sha256"], "startup_or_migrations_run": False}
 
 
-def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, environ, stdout):
+def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, environ, stdout, synthetic_component_observer=None):
     parser = argparse.ArgumentParser(description="Private decoded-dump diagnostic; no network or production writes")
     parser.add_argument("--dump", type=Path, required=True)
     parser.add_argument("--budget-json", type=Path, required=True)
@@ -2839,7 +2907,8 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
             else:
                 stage = "restore_components"
                 evidence["components"] = _restore_components(components, runner=guarded, container_id=container_id,
-                                                              timeout=budget["timeout_seconds"], check=check_capacity)
+                                                              timeout=budget["timeout_seconds"], check=check_capacity,
+                                                              synthetic_observer=synthetic_component_observer)
             if any(_diagnostic_file_identity(info) != _diagnostic_file_identity(before) for info in
                    (os.stat(dump_path, follow_symlinks=False), os.fstat(dump_fd))):
                 raise RestoreFailure("diagnostic_decoded_file_changed")
@@ -2860,6 +2929,8 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
     except (RestoreFailure, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         evidence.update(failure_stage=stage, exception_type=type(exc).__name__, errno=exc.errno if isinstance(exc, OSError) else None)
         evidence.update(status="blocked", error_code=exc.error_code if isinstance(exc, RestoreFailure) else "diagnostic_local_operation_failed")
+        if getattr(exc, "component_failure", None):
+            evidence["component_failure"] = exc.component_failure
     except (KeyboardInterrupt, SystemExit) as error:
         evidence.update(failure_stage=stage, exception_type=type(error).__name__, errno=None)
         evidence.update(status="blocked", error_code="diagnostic_interrupted")
@@ -3135,6 +3206,7 @@ def main(
     environ: Mapping[str, str] | None = None,
     stdout: TextIO | None = None,
     synthetic_decode_observer=None,
+    synthetic_component_observer=None,
 ) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     if arguments and arguments[0] == "--same-host-cleanup":
@@ -3144,7 +3216,7 @@ def main(
     if arguments and arguments[0] == "--same-host-diagnostic":
         return _diagnostic_main(arguments[1:], runner=runner, run_id_factory=run_id_factory,
                                 secret_factory=secret_factory, sleeper=sleeper, environ=environ,
-                                stdout=stdout or sys.stdout)
+                                stdout=stdout or sys.stdout, synthetic_component_observer=synthetic_component_observer)
     args = _parser().parse_args(argv)
     output_stream = stdout or sys.stdout
     command_runner = runner or subprocess.run

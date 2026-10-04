@@ -16,7 +16,7 @@ NOW=datetime(2026,10,4,9,tzinfo=UTC)
 def reviewed():
     return {"GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":"justintanghx/CostFlow","GITHUB_REF":native.ACTIVATION_REF,
         "GITHUB_RUN_ATTEMPT":"1","MAX_INCREMENTAL_USD":"0","REVIEWED_PLAN":"GitHubFree","REVIEWED_ZERO_USD_STOP_USAGE":"true",
-        "PARENT_REVIEW_SHA256":"1"*64,"BUDGET_REVIEW_UTC":NOW.isoformat(),"FREE_MINUTES_REMAINING":"15","FREE_STORAGE_BYTES_REMAINING":str(128*1024)}
+        "PARENT_REVIEW_SHA256":"1"*64,"BUDGET_REVIEW_UTC":NOW.isoformat(),"FREE_MINUTES_REMAINING":"15","RESERVED_ARTIFACT_BYTES":str(128*1024)}
 
 
 @pytest.mark.parametrize("field,value", [("GITHUB_ACTIONS","false"),("GITHUB_REPOSITORY","other/repo"),
@@ -24,7 +24,7 @@ def reviewed():
     ("REVIEWED_PLAN","GitHubTeam"),("REVIEWED_ZERO_USD_STOP_USAGE","false"),("PARENT_REVIEW_SHA256",""),
     ("FREE_MINUTES_REMAINING",""),("FREE_MINUTES_REMAINING","14.9"),("FREE_MINUTES_REMAINING","NaN"),
     ("FREE_MINUTES_REMAINING","Infinity"),("FREE_MINUTES_REMAINING","2001"),("BUDGET_REVIEW_UTC",""),
-    ("FREE_STORAGE_BYTES_REMAINING",""),("FREE_STORAGE_BYTES_REMAINING","131071"),("FREE_STORAGE_BYTES_REMAINING","NaN"),
+    ("RESERVED_ARTIFACT_BYTES",""),("RESERVED_ARTIFACT_BYTES","131071"),("RESERVED_ARTIFACT_BYTES","NaN"),
     ("BUDGET_REVIEW_UTC","2026-10-04T09:00:00")])
 def test_native_component_guard_rejects_wrong_activation_or_unknown_spend(field,value):
     environment=reviewed()
@@ -52,7 +52,7 @@ def test_component_workflow_is_disabled_single_job_readonly_and_frozen():
     assert job["if"].startswith("false &&") and job["timeout-minutes"]==15
     assert job["runs-on"]=="ubuntu-24.04" and workflow["permissions"]=={"contents":"read"}
     assert workflow["concurrency"]["group"]=="same-host-recovery-one-synthetic-qualification"
-    assert all(job["env"][key]=="" for key in ("FROZEN_SOURCE_SHA","FROZEN_SOURCE_TREE","PARENT_REVIEW_SHA256","BUDGET_REVIEW_UTC","FREE_MINUTES_REMAINING","FREE_STORAGE_BYTES_REMAINING"))
+    assert all(job["env"][key]=="" for key in ("FROZEN_SOURCE_SHA","FROZEN_SOURCE_TREE","PARENT_REVIEW_SHA256","BUDGET_REVIEW_UTC","FREE_MINUTES_REMAINING","RESERVED_ARTIFACT_BYTES"))
     assert "workflow_dispatch" not in text and "secrets." not in text
     upload=job["steps"][-1]
     assert upload["with"]["retention-days"]==1
@@ -93,7 +93,7 @@ def test_synthetic_component_artifacts_use_real_helper_plan_validation(inputs): 
 
 @pytest.mark.parametrize("change", ["missing_check","production","missing_cleanup","oversize"])
 def test_receipt_cannot_promote_incomplete_or_production_results(tmp_path,change):
-    record={"schema":"costflow.synthetic_components_ci_receipt.v1","status":"passed","owned_container_cleanup":True,
+    record={"schema":"costflow.synthetic_components_ci_receipt.v2","status":"passed","owned_container_cleanup":True,
         "production_backup_restore_qualified":False,"full_stack_qualified":False,"production_data_used":False,
         "checks":dict.fromkeys(native.CHECKS,True)}
     if change=="missing_check":
@@ -147,3 +147,126 @@ def test_cleanup_verifies_and_removes_exact_full_owned_id_then_requires_absence(
         return subprocess.CompletedProcess(argv,0,stdout=output,stderr="")
     native.cleanup_owned_name(runner,"fixture-name","fixture-run","1"*64)
     assert [call[1] for call in calls]==["ps","inspect","rm","ps"]
+
+
+@pytest.mark.parametrize("command,tool", [(["docker","exec","a"*64,"psql"],"psql"),
+    (["docker","exec","-i","a"*64,"psql"],"psql"),
+    (["docker","exec","--user","0:0","a"*64,"pg_restore"],"pg_restore"),
+    (["docker","exec","-i","--user","0:0","a"*64,"psql"],"psql"),
+    (["docker","exec","--privileged","a"*64,"psql"],"docker")])
+def test_candidate_exec_diagnostics_do_not_misclassify_stdin_or_root_forms(command,tool):
+    assert native.command_tool(command)==tool
+    if tool!="docker":
+        assert native.command_operation(command)=="exec_"+tool
+
+
+@pytest.mark.parametrize("error", [OSError(13,"synthetic private message"),subprocess.TimeoutExpired("private argv",1),native.restore.RestoreFailure("command_timed_out")])
+def test_persistent_sql_error_observer_cannot_mask_original_exception(error):
+    record={}
+    journal=native.SQLJournal(record)
+    journal.observer("globals","apply_globals")(returncode=None,stderr=b"",stderr_bytes=0,error=error)
+    event=journal.data["events"][0]
+    assert event["returncode"] is None and event["sqlstate"] is None
+    assert event["exception_type"]==type(error).__name__
+    assert "private" not in json.dumps(record)
+
+
+def test_sqlstate_observer_uses_only_explicit_verbose_server_code_and_retains_bounded_safe_stderr():
+    record={}
+    journal=native.SQLJournal(record)
+    journal.observer("globals","executor_before_globals")(returncode=3,
+        stderr=b'psql:<stdin>:2: ERROR:  42703: column "rolconfig" does not exist\nLOCATION:  errorMissingColumn, parse_relation.c:3665\n',stderr_bytes=125,error=None)
+    event=journal.data["events"][0]
+    assert event["returncode"]==3 and event["sqlstate"]=="42703" and "rolconfig" in event["stderr"]
+    assert native.restore._component_sqlstate(b'ERROR: column 42703 does not exist') is None
+    secret=native.SQLJournal({})
+    secret.observer("globals","apply_globals")(returncode=3,stderr=b'ERROR: password=synthetic-value',stderr_bytes=32,error=None)
+    assert "synthetic-value" not in json.dumps(secret.data)
+
+
+def test_sql_journal_stops_before_capacity_and_never_evicts_prior_operations():
+    journal=native.SQLJournal({})
+    for _ in range(20):
+        journal.require_room()
+        journal.observer("database","database_oracle")(returncode=0,stderr=b"",stderr_bytes=0,error=None)
+    original=list(journal.data["events"])
+    journal.data["synthetic_test_padding"]="x"*(native.SQL_JOURNAL_MAX-native.journal_bytes(journal.data)-400)
+    with pytest.raises(native.restore.RestoreFailure,match="ci_sql_journal_bound"):
+        journal.require_room()
+    with pytest.raises(native.restore.RestoreFailure,match="ci_sql_journal_bound"):
+        journal.observer("database","restore_dump")(returncode=1,stderr=b"x"*4096,stderr_bytes=4096,error=None)
+    assert native.journal_bytes(journal.data)<=native.SQL_JOURNAL_MAX
+    assert journal.data["events"][:-1]==original and journal.data["events"][-1]["returncode"]==1
+    assert journal.data["events"][-1]["stderr_truncated"] is True
+
+
+def test_isolated_cases_collect_three_outcomes_after_first_unexpected_sql_failure():
+    calls=[]
+    outcomes={}
+    failures=[]
+    def execute(case):
+        calls.append(("execute",case))
+        if case=="positive":
+            raise native.restore.RestoreFailure("component_sql_execution_failed")
+        outcomes[case]={"expectation":"passed"}
+    passed=native.run_isolated_cases(["positive","corrupt","late"],execute=execute,
+        cleanup=lambda case:calls.append(("cleanup",case)),capacity=lambda:None,outcomes=outcomes,
+        on_failure=lambda case,error:failures.append((case,error.error_code)))
+    assert passed is False and list(outcomes)==["positive","corrupt","late"]
+    assert calls==[(action,case) for case in ("positive","corrupt","late") for action in ("execute","cleanup")]
+    assert outcomes["positive"]["owned_cleanup_and_reserve_verified"] is True
+    assert failures==[("positive","component_sql_execution_failed")]
+
+
+@pytest.mark.parametrize("gate", ["cleanup","capacity","diagnostic_storage_binding_changed","ci_sql_journal_bound"])
+def test_isolated_cases_stop_and_name_unrun_siblings_when_safety_is_unknown(gate):
+    outcomes={}
+    executions=[]
+    def execute(case):
+        executions.append(case)
+        if gate not in {"cleanup","capacity"}:
+            raise native.restore.RestoreFailure(gate)
+    def cleanup(case):
+        if gate=="cleanup":
+            raise native.restore.RestoreFailure("ci_owned_absence_failed")
+    def capacity():
+        if gate=="capacity":
+            raise native.restore.RestoreFailure("ci_component_reserve")
+    with pytest.raises(native.restore.RestoreFailure):
+        native.run_isolated_cases(["positive","corrupt","late"],execute=execute,cleanup=cleanup,capacity=capacity,outcomes=outcomes)
+    assert executions==["positive"]
+    assert outcomes["corrupt"]["status"]==outcomes["late"]["status"]=="not_run_unsafe"
+
+
+def test_final_receipt_trims_only_rolling_diagnostics_preserving_sql_cases_and_cleanup(tmp_path):
+    receipt={"status":"blocked","owned_container_cleanup":True,"cases":{"positive":{"error_code":"synthetic"}},
+        "synthetic_test_other_bound_facts":"x"*(12*1024)}
+    journal=native.SQLJournal(receipt)
+    journal.data["synthetic_test_padding"]="j"*(31*1024)
+    diagnostics=native.base.Diagnostics(receipt)
+    for _ in range(30):
+        diagnostics.append({"kind":"command","stderr":"d"*700})
+    journal_before=json.dumps(journal.data)
+    native.fit_receipt_diagnostics(receipt,diagnostics)
+    native.base.write_receipt(receipt,diagnostics,{"output":tmp_path,"written":False})
+    raw=(tmp_path/"receipt.json").read_bytes()
+    record=json.loads(raw)
+    assert len(raw)<=native.base.TEXT_MAX and record["sql_journal"]==json.loads(journal_before)
+    assert record["owned_container_cleanup"] is True and record["cases"]==receipt["cases"]
+    assert record["diagnostics"]["events_dropped"]>0
+
+
+def test_fixed_source_and_three_case_journal_has_room_without_dropping_operations():
+    journal=native.SQLJournal({})
+    phases=[("source",11),("components_positive",28),("corrupt_secondary_dump",15),("late_primary_oracle_drift",26)]
+    for case,count in phases:
+        journal.case=case
+        for index in range(count):
+            journal.require_room()
+            # Representative fixed SQL inputs; createdb/restore commands have no stdin hash.
+            payload=b"synthetic" if index%4 else None
+            error=b"pg_restore: error: unsupported version (0.0) in file header\n" if case=="corrupt_secondary_dump" and index==count-1 else b""
+            journal.observer("database" if case!="source" else "source","database_oracle_final",1,payload)(
+                returncode=1 if error else 0,stderr=error,stderr_bytes=len(error),error=None)
+    assert len(journal.data["events"])==80 and native.journal_bytes(journal.data)<=native.SQL_JOURNAL_MAX
+    assert {event["case"] for event in journal.data["events"]}=={case for case,_ in phases}

@@ -451,7 +451,7 @@ class ComponentDocker(Docker):
             payload = kwargs["input"]
             self.sql_payloads.append(payload)
             output = b""
-            if b"FROM pg_authid" in payload:
+            if b"FROM pg_catalog.pg_authid" in payload:
                 self.executor_reads += 1
                 output = b'[true,true,true,true,true,true,"synthetic-password",null]\n'
                 if self.failure == "executor" and len(self.sql_payloads) > 1 or self.failure == "late_executor" and self.executor_reads > 4:
@@ -629,7 +629,7 @@ def test_component_operation_requires_its_own_exact_budget_before_artifact_io_or
     assert code==2 and record["status"]=="blocked"
 
 
-@pytest.mark.parametrize("alias", ["CURRENT_USER","CURRENT_ROLE","SESSION_USER","supabase_admin"])
+@pytest.mark.parametrize("alias", ["CURRENT_USER","CURRENT_ROLE","SESSION_USER","supabase_admin","ALL"])
 @pytest.mark.parametrize("kind", ["globals","metadata"])
 def test_reviewed_sql_cannot_mutate_bootstrap_executor_through_role_alias(components,alias,kind):
     descriptor = components["plan"]["globals"]["reconciled_sql"] if kind=="globals" else components["plan"]["databases"]["postgres"]["metadata_sql"]
@@ -680,7 +680,7 @@ def test_component_mode_restores_globals_two_databases_and_private_files_with_in
     assert all(call[call.index("-d")+1].startswith("costflow_restore_") for call in restores)
     assert all(path.startswith("/recovery/") for path in docker.files)
     assert all(value[0].endswith(b"-synthetic-private-content") for value in docker.files.values())
-    assert b"FROM pg_authid" in docker.sql_payloads[0] and docker.sql_payloads[1].startswith(b"CREATE ROLE")
+    assert b"FROM pg_catalog.pg_authid" in docker.sql_payloads[0] and docker.sql_payloads[1].startswith(b"CREATE ROLE")
     assert all(Path(row["path"]).exists() for row in components["plan"]["archives"].values())
     assert "synthetic-private-content" not in json.dumps(record)
 
@@ -752,3 +752,23 @@ def test_component_tar_validation_uses_one_bounded_parser_and_rejects_unsafe_mem
     descriptor = {"path":str(path),"bytes":path.stat().st_size,"sha256":hashlib.sha256(path.read_bytes()).hexdigest()}
     with pytest.raises(mod.RestoreFailure,match="component_archive"):
         mod._component_archive(descriptor,maximum_bytes=3 if unsafe=="oversize" else 1024)
+
+
+def test_component_sql_failure_retains_safe_actual_client_facts_without_stderr_or_stdout(components):
+    docker=ComponentDocker(components)
+    def failed(command,**kwargs):
+        if "psql" in command and kwargs.get("input") and b"pg_catalog.pg_authid" in kwargs["input"]:
+            return subprocess.CompletedProcess(command,3,stdout="synthetic-private-password-verifier",stderr='psql:<stdin>:2: ERROR:  42703: column "rolconfig" does not exist\n')
+        return docker(command,**kwargs)
+    code,record=run_components(components,failed)
+    facts=record["component_failure"]
+    assert code==2 and facts["stage"]=="globals" and facts["operation"]=="executor_before_globals"
+    assert facts["returncode"]==3 and facts["sqlstate"]=="42703" and facts["input_bytes"]>0
+    assert record["cleanup"]=="passed"
+    assert all(value not in json.dumps(record) for value in ("synthetic-private-password-verifier","rolconfig","synthetic_stderr"))
+
+
+@pytest.mark.parametrize("failure", ["mounted","extra_tree","directory"])
+def test_untracked_file_or_mount_failures_cannot_inherit_a_successful_sql_failure(components,failure):
+    code,record=run_components(components,ComponentDocker(components,failure))
+    assert code==2 and record["cleanup"]=="passed" and "component_failure" not in record

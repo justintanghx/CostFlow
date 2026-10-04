@@ -62,13 +62,16 @@ The minimum future production verification sequence is:
    size policy; derive production fit and any reviewed route adjustment from
    actual PGDATA/WAL/index/file peaks. Use an existing alternate target only
    after the scoped measured budget fails.
-4. The new [disabled components native candidate](../../docs/rehearsal/components-native-ci-proposal-20261004/README.md)
+4. The [disabled replacement components candidate](../../docs/rehearsal/components-sql-repair-20261004/README.md)
    covers synthetic globals/two DBs/sequences/files/final oracles and two failure
    cleanups in one≤15minute existing-runner job after one parent acceptance.
    It does not repeat the accepted old lane or qualify application startup.
    Its first approved [native attempt](../../docs/rehearsal/components-native-attempt-20261004/README.md)
    stopped at component SQL before the first DB restore; cleanup passed.
-   Preserve the recorded diagnostic gap; the consumed approval grants no retry.
+   The executor catalog query is repaired and local real PostgreSQL17 SQL/client
+   tests pass. Original missing SQLSTATE/return-code evidence stays unknown;
+   Supabase15/container/files qualification remains pending. The consumed
+   approval grants no retry, and this preparation activates no CI.
    Exercise the ten-service startup order with synthetic/sanitized data in existing
    cloud CI, within accepted CI/time limits and without activation in this task.
    Real component recovery and secret custody still require private live readback.

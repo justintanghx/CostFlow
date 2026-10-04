@@ -3,16 +3,15 @@
 2026-10-04 preparation. `scripts/phase9_local_dump_restore.py` now implements
 optional globals, multiple databases, sequence and file restoration **inside its
 existing same-host diagnostic**. The default one-DB and loopback application
-routes remain unchanged. This extension has offline fake-Docker regression
-evidence only; historical native receipts exercised the earlier synthetic
-single-DB route, not this extension. No server, credentials, production data,
-container or CI run was used to implement it. A separately prepared
-[disabled native components candidate](../../docs/rehearsal/components-native-ci-proposal-20261004/README.md)
-adds one synthetic three-case job; its offline review does not qualify native
-components execution and it does not rerun the earlier lane.
-The first parent-approved [native attempt](../../docs/rehearsal/components-native-attempt-20261004/README.md)
-then failed component SQL before the first DB restore, with owned cleanup passed;
-the new component route remains unqualified and the SQL diagnostic gap is recorded.
+routes remain unchanged. The first parent-approved
+[native component attempt](../../docs/rehearsal/components-native-attempt-20261004/README.md)
+failed before the first restore with cleanup passed. The executor catalog query
+has since been repaired and real local PostgreSQL17 SQL/client tests passed;
+[repair evidence and the disabled replacement candidate](../../docs/rehearsal/components-sql-repair-20261004/README.md)
+explain exact diagnostics, case isolation and the remaining Supabase15/container
+qualification. These local tests do not qualify component files, production
+recovery or application startup. Original receipts remain unchanged; no retry
+or CI activation is authorized by this preparation.
 
 Evaluate one real isolated single-DB restore on Lighthouse first with fresh
 scope-specific capacity evidence. Neither a second host nor15GiB root free is a
