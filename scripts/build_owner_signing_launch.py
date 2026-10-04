@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import io
 import json
 import subprocess
 import sys
@@ -29,6 +30,28 @@ PUBLIC_PATHS = {
 }
 MAX_BUNDLE_BYTES = 1024 * 1024
 AUTHOR = {"name": "justintanghx", "email": "278867284+justintanghx@users.noreply.github.com"}
+
+ROOT_V7_IMPLEMENTATION = {"commit": "308e01f9fc38ce9d7d9c5716a96ab825b6eee562",
+                          "tree": "736d54b0a0808aa691d7b6f844d1b830ec6ec6ff"}
+ROOT_V7_CORE = {
+    "scripts/CostFlowCurrentUserRoot.cs": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
+    "scripts/CostFlowPublicRootObserver.cs": "aa2f6547253a2c77e0497b4fe18818302fc7c3a434e2221810ccd1ab5bc10f2b",
+    "scripts/CostFlowPublicRootConfirmation.cs": "a944fdd21bfa27a11e6c47655e150041812ad218ee7a60c0393c56b06a455c63",
+}
+ROOT_V7_DECISIONS_SHA256 = "e3cc42a6b8ebcc02adafc1dda56c52f4c104eccd76acdf2eebc8a3059c1a709d"
+
+
+def verify_reused_root_components(root: Path, implementation: dict) -> None:
+    """Reuse v7 normal native path only while its native/decision bytes remain exact."""
+    gate._require(implementation == ROOT_V7_IMPLEMENTATION,
+                  "Only the independently accepted v7 component reuse is supported")
+    for name, digest in ROOT_V7_CORE.items():
+        gate._require(gate._sha256(root / name) == digest,
+                      "Rehearsed native Root component changed")
+    decisions = (root / "scripts/PublicRootConfirmation.ps1").read_bytes().split(
+        b"function Get-PublicRootConfirmationDecision", 1)
+    gate._require(len(decisions) == 2 and hashlib.sha256(decisions[1]).hexdigest() == ROOT_V7_DECISIONS_SHA256,
+                  "Rehearsed Root decision and reservation functions changed")
 
 
 def git_sha(kind: str, raw: bytes) -> str:
@@ -120,7 +143,7 @@ def verify_implementation(root: Path, implementation: dict, policy_path: Path) -
     )
 
 
-def verify_root_rehearsal(directory: Path, approval: dict) -> None:
+def verify_root_rehearsal(directory: Path, approval: dict, root: Path | None = None) -> None:
     """Reject empty/cancelled/unrelated Root evidence before a launch is sealable."""
 
     def record(name):
@@ -132,10 +155,19 @@ def verify_root_rehearsal(directory: Path, approval: dict) -> None:
     gate._require(
         root_approval["enabled"] is True
         and root_approval["schema"] == "costflow.current_user_root_rehearsal_approval.v1"
-        and root_approval["repository"] == gate.REPOSITORY
-        and root_approval["implementation"] == approval["implementation"],
-        "Native Root rehearsal must bind this exact implementation",
+        and root_approval["repository"] == gate.REPOSITORY,
+        "Enabled source-repository native Root evidence required",
     )
+    reused = root_approval["implementation"] != approval["implementation"]
+    if reused:
+        gate._require(root is not None, "Native Root rehearsal must bind this exact implementation")
+        verify_reused_root_components(root, root_approval["implementation"])
+        gate._require(gate._sha256(directory / "approval.json") == "08a1bdd1be3cee9ebb956d9d4e7b08945a154bfc45a9332dd62d5a72cda93604"
+                      and run["id"] == 37167446084
+                      and run["head_sha"] == "a3af2abe1f4705fc3b4d93591d7c1add34b6be18"
+                      and artifact["digest"] == "sha256:a146b31af314a6aaa81e33fe7efc249539087839bc5ddf9797ff9737cbebaa4e"
+                      and approval["signing"]["trust"]["native_rehearsal_sha256"] == "fb232d85863ff1bbdc0e9560c4dafd63d9f72e258522920fd506a04aac9ccb4d",
+                      "Exact independently reopened v7 artifact/approval/receipt reuse required")
     gate._require(
         run["status"] == "completed"
         and run["conclusion"] == "success"
@@ -161,19 +193,66 @@ def verify_root_rehearsal(directory: Path, approval: dict) -> None:
         and artifact["workflow_run"]["head_branch"] == run["head_branch"],
         "Exact downloaded native Root artifact required",
     )
+    def ordinary_member(info, cap):
+        gate._require(
+            not info.is_dir() and 0 < info.file_size <= cap
+            and info.compress_type in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
+            and not info.flag_bits & 1
+            and (info.external_attr >> 16) & 0o170000 in {0, 0o100000},
+            "Bounded ordinary native Root evidence required",
+        )
+
     with zipfile.ZipFile(archive) as zip_file:
         members = zip_file.infolist()
-        gate._require(
-            len(members) == 1
-            and members[0].filename == "costflow-root-rehearsal.json"
-            and not members[0].is_dir()
-            and 0 < members[0].file_size <= 16384
-            and members[0].compress_type in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
-            and not members[0].flag_bits & 1
-            and (members[0].external_attr >> 16) & 0o170000 in {0, 0o100000},
-            "One bounded ordinary Root receipt required",
-        )
-        raw = zip_file.read(members[0])
+        gate._require(len(members) == 1, "One native Root artifact member required")
+        item = members[0]
+        if item.filename == "costflow-root-rehearsal.json":
+            ordinary_member(item, 16384)
+            raw = zip_file.read(item)
+        else:
+            gate._require(item.filename == "evidence.zip", "Exact native Root evidence ZIP required")
+            ordinary_member(item, 131072)
+            with zipfile.ZipFile(io.BytesIO(zip_file.read(item))) as evidence:
+                caps = {"costflow-root-rehearsal.json": 8192, "supervisor.json": 4096,
+                        "observation.json": 32768, "dialog-add.png": 32768,
+                        "dialog-delete.png": 32768}
+                rows = evidence.infolist()
+                names = {row.filename for row in rows}
+                gate._require(len(names) == len(rows) and names <= set(caps)
+                              and {"costflow-root-rehearsal.json", "supervisor.json", "observation.json"} <= names
+                              and sum(row.file_size for row in rows) <= 131072,
+                              "Exact bounded public Root diagnostic inventory required")
+                contents = {}
+                for row in rows:
+                    ordinary_member(row, caps[row.filename])
+                    contents[row.filename] = evidence.read(row)
+                raw = contents["costflow-root-rehearsal.json"]
+                supervisor = json.loads(contents["supervisor.json"])
+                observed = json.loads(contents["observation.json"])
+                gate._require(supervisor["schema"] == "costflow.public_root_supervisor_result.v1"
+                              and supervisor["cleanup_qualified"] is True
+                              and supervisor["wrapper_exit_code"] == supervisor["actual_importer_exit_code"] == supervisor["observer_exit_code"] == 0
+                              and supervisor["importer"]["timed_out"] is False
+                              and supervisor["importer"]["kill_issued"] is False
+                              and supervisor["importer"]["stage"] == "close store returned"
+                              and observed["schema"] == "costflow.public_root_ui_observation.v3"
+                              and observed["completed"] is True
+                              and observed["confirmation_blocked"] is False
+                              and "observer_failed" not in observed,
+                              "Native child and public observer terminal evidence required")
+                introduced = json.loads(raw)["created"] is True
+                confirmations = observed["confirmations"]
+                gate._require([row["operation"] for row in confirmations] == (["add", "delete"] if introduced else [])
+                              and len(confirmations) == supervisor["confirmation_count"],
+                              "Exact once-per-operation native Root confirmations required")
+                for row in confirmations:
+                    gate._require(row["attempt_reserved"] is True and row["message_attempted"] is True
+                                  and row["message_completed"] is True and row["native_error"] == 0
+                                  and row["native_reason"] == "targeted_message_completed"
+                                  and row["decision"]["allowed"] is True
+                                  and len(row["decision"]["predicates"]) == 18
+                                  and all(value is True for value in row["decision"]["predicates"].values()),
+                                  "Complete fresh native Root confirmation proof required")
     gate._require(
         hashlib.sha256(raw).hexdigest() == approval["signing"]["trust"]["native_rehearsal_sha256"],
         "Owner-selected native Root receipt differs",
@@ -200,7 +279,9 @@ def make_bundle(
         approval["signing"]["trust"]["mode"] == INTERNAL_MODE,
         "Reviewed internal test mode required; no public revocation/reputation claim",
     )
-    verify_root_rehearsal(root_evidence, approval)
+    verify_root_rehearsal(root_evidence, approval, root)
+    gate._require(approval.get("confirmation", {}).get("approved") is True,
+                  "Reviewed public Root confirmation required for the bounded signing path")
     unsigned_path = input_root / "unsigned.json"
     unsigned = gate._json(unsigned_path, approval["unsigned_manifest_sha256"])
     gate._require(

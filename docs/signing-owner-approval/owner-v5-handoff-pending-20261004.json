@@ -1,0 +1,117 @@
+{
+  "schema": "costflow.owner_v5_signing_preparation.v1",
+  "status": "blocked-not-dispatchable",
+  "base": {
+    "commit": "958720ce32381046f654e509fac7dfa32787a791",
+    "tree": "21b5e0d703b48447ac744fe038c9f0ea0ae695ed"
+  },
+  "private_repository_access_by_agent": false,
+  "private_values_read_or_exported": false,
+  "new_credentials_requested": false,
+  "owner_reported_existing_secrets_reused": true,
+  "user_action_now": "No execution command is issued while the launch is unsealed; do not repeat the stored PFX handoff.",
+  "intended_single_owner_entry": "scripts/owner/Publish-CostFlowSigningLaunch.ps1 -Mode PublishAndDispatch with the final sealed bundle, its exact SHA256 and full activation workflow SHA; values are not fabricated in this preparation.",
+  "signing_repository_public_update": {
+    "destination": "justintanghx/CostFlow-Signing",
+    "bootstrap_commit": "6896550fc696b6c18fe79f9dafa8c51c4a973396",
+    "public_paths": [
+      ".gitattributes",
+      ".github/workflows/cloud-signing-prepared.yml",
+      "README.md",
+      "scripts/cloud_signing_approval.json",
+      "scripts/cloud_signing_policy.json",
+      "scripts/public/costflow_ca.cer"
+    ],
+    "static_disabled_registration_then_exact_owner_activation": true,
+    "nonforced_updates": true,
+    "max_dispatch_calls": 1,
+    "uncertain_response_no_retry": true,
+    "writes_only_when_owner_runs_reviewed_package": true
+  },
+  "input": {
+    "source_commit": "550d14fbfb4d90867b66c639fff75237c456020d",
+    "source_tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf",
+    "version": "2.4.7-rc.1",
+    "run_id": 37156911118,
+    "workflow_commit": "09d0102fc618858f22056721b1a2ae3ac2055b41",
+    "workflow_path": ".github/workflows/cloud-unsigned-product.yml",
+    "event": "push",
+    "artifact_id": 11285802911,
+    "artifact_name": "costflow-unsigned-product",
+    "artifact_bytes": 196646150,
+    "artifact_sha256": "05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0",
+    "inner_bytes": 196645996,
+    "inner_sha256": "e643ffd2e8b28aca4632747c220923f38075ba79d3da58495dad3eb15d47adf2",
+    "metadata_readback_utc": "2026-10-04 01:26 UTC",
+    "expires_at": "2026-10-04T22:06:48Z",
+    "independent_large_bytes_read_here": false,
+    "payload_rebuild_allowed": false,
+    "original_signing_intake_eligible": false
+  },
+  "root_reuse": {
+    "run_id": 37167446084,
+    "implementation": {
+      "commit": "308e01f9fc38ce9d7d9c5716a96ab825b6eee562",
+      "tree": "736d54b0a0808aa691d7b6f844d1b830ec6ec6ff"
+    },
+    "native_components": {
+      "scripts/CostFlowCurrentUserRoot.cs": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
+      "scripts/CostFlowPublicRootObserver.cs": "aa2f6547253a2c77e0497b4fe18818302fc7c3a434e2221810ccd1ab5bc10f2b",
+      "scripts/CostFlowPublicRootConfirmation.cs": "a944fdd21bfa27a11e6c47655e150041812ad218ee7a60c0393c56b06a455c63"
+    },
+    "decision_and_reservation_functions_sha256": "e3cc42a6b8ebcc02adafc1dda56c52f4c104eccd76acdf2eebc8a3059c1a709d",
+    "receipt_sha256": "fb232d85863ff1bbdc0e9560c4dafd63d9f72e258522920fd506a04aac9ccb4d",
+    "artifact_sha256": "a146b31af314a6aaa81e33fe7efc249539087839bc5ddf9797ff9737cbebaa4e",
+    "actual_downloaded_evidence_validated": true,
+    "native_normal_root_cleanup_qualified": true,
+    "changed_signing_supervisor_connection_windows_qualified": false,
+    "abrupt_termination_root_or_key_cleanup_qualified": false
+  },
+  "internal_test_boundary": {
+    "publisher_revocation": "not-checked",
+    "publisher_revocation_qualified": false,
+    "timestamp_authority_revocation": "online",
+    "system_revocation_settings_changed": false,
+    "localmachine_trust_allowed": false,
+    "trustedpublisher_trust_allowed": false,
+    "public_smartscreen_reputation_qualified": false,
+    "release_allowed": false,
+    "production_allowed": false
+  },
+  "existing_gate_blockers": [
+    {
+      "code": "V5_INPUT_CONTRACT_AND_QUALIFICATION_UNRESOLVED",
+      "detail": "Existing intake requires unsigned.json plus five current-source GREEN reports from cloud-foundation workflow_dispatch; v5 is a push-produced experiment transport with three build/self-test reports and explicitly false eligibility. No report borrowing or fabricated GREEN records. Pending explicit internal-test input selection; original release gates stay unchanged."
+    },
+    {
+      "code": "V5_BYTES_AND_UNSIGNED_MANIFEST_UNMEASURED_HERE",
+      "detail": "Large transfer is stopped; actual payload bytes, unsigned manifest and explicit PE target identities have not been independently obtained here. Owner cached gh may handle the exact existing public artifact without any PFX access."
+    },
+    {
+      "code": "EXISTING_SIGNTOOL_FINGERPRINT_NOT_FILLED",
+      "detail": "Existing approval requires SHA256 for Windows SDK 10.0.26100.0 x64 signtool.exe. No measured fingerprint is present in retained public evidence; do not invent one."
+    },
+    {
+      "code": "SIGNING_BATCH_ALLOCATION_AND_SEAL_PENDING",
+      "detail": "Source/Root preparation is authorized; the final input-bound signing approval and its 30-minute standard runner allocation (maximum 60 weighted minutes) remain unset. No dispatch occurs."
+    }
+  ],
+  "qualification": {
+    "real_pfx_consumption": false,
+    "real_signing": false,
+    "timestamp": false,
+    "product_acceptance": false,
+    "installation_upgrade": false,
+    "release": false
+  },
+  "offline_validation": {
+    "retained_signing_tests": 738,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "junit_sha256": "5d95a81e319c05042a7ed4b391bb1b56da054090454a2f3df062759d94ef273d",
+    "junit_time_seconds": "200.525",
+    "changed_python_ruff": "passed",
+    "real_windows_signing_qualified": false
+  }
+}

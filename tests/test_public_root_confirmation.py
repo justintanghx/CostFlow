@@ -453,9 +453,10 @@ def test_observer_discovery_uses_same_target_thread_enumerator_before_any_dialog
     assert '$targetWindows=@($found.Windows)' in code
 
 
+@pytest.mark.parametrize('execution_mode', ['Rehearse', 'Sign'])
 @pytest.mark.parametrize('mode', [22, 21, 27, 26, 23, 15, 7, 3, 24, 25])
 def test_actual_observation_loop_waits_only_before_reservation_within_same_deadline(
-        tmp_path, native_thread_shim, mode):
+        tmp_path, native_thread_shim, mode, execution_mode):
     metadata = tmp_path / 'metadata.cs'
     metadata.write_text(THREAD_ENUM_METADATA)
     control_path = tmp_path / 'control.json'
@@ -472,6 +473,7 @@ def test_actual_observation_loop_waits_only_before_reservation_within_same_deadl
     # Run the production while/deadline/catch/finally AST. Only elapsed time and
     # sleep are simulated; enumeration, observation, reservation and consent are
     # the actual helpers. This avoids adding timing/test switches to production.
+    script += f"$Mode='{execution_mode}';"
     script += "$clock=[pscustomobject]@{Elapsed=[pscustomobject]@{TotalSeconds=0}};$seen=@{};$sample=0;$confirmationLedger=@{};$sleeps=0;$loopHistory=@();"
     script += "function Save-PublicDialogImage {return @{captured=$false;reason='offline_no_png'}};"
     script += f"$case={mode};function Start-Sleep([int]$Milliseconds){{if($Milliseconds -ne 1000){{throw 'UNCHANGED_POLL_REQUIRED'}};$script:sleeps++;$e=$state.latest.target_enumeration;$script:loopHistory+=,@{{stage=$state.latest.stage;enumeration=$e;text_reads=[CostFlow.PublicRootObservation.Native]::Reads;clicks=[CostFlow.PublicRootConfirmation.MockUser32]::MockClickCalls();confirmations=$state.confirmations.Count}};$clock.Elapsed.TotalSeconds+=50;"
@@ -508,8 +510,8 @@ def test_actual_observation_loop_waits_only_before_reservation_within_same_deadl
     else:
         assert state['observer_failed'] and not state['completed']
         if mode == 21:
-            assert state['observation_deadline_reached'] and actual['elapsed'] >= 220
-            assert len(history) == actual['enumerations'] == 5
+            assert state['observation_deadline_reached'] and actual['elapsed'] >= (1240 if execution_mode == 'Sign' else 220)
+            assert len(history) == actual['enumerations'] == (25 if execution_mode == 'Sign' else 5)
             assert all(row['enumeration']['pending'] and not row['enumeration']['complete'] for row in history)
         elif mode in (24, 25):
             assert actual['enumerations'] == (2 if mode == 24 else 3)
@@ -522,3 +524,33 @@ def test_actual_observation_loop_waits_only_before_reservation_within_same_deadl
         assert actual['clicks'] == 0
         if mode not in (24, 25):
             assert actual['text_reads'] == 0 and actual['ledger'] == {}
+
+
+@pytest.mark.parametrize('case', ['valid', 'no_confirmation', 'unapproved', 'two_deletes',
+    'other_root', 'public_mode', 'publisher_revocation_claim', 'system_policy_change'])
+def test_internal_signing_approval_has_only_same_explicit_public_root_consent(tmp_path, case):
+    from tests.test_cloud_signing_trust import internal_scope
+
+    value = json.loads((ROOT / 'scripts/cloud_signing_approval.json').read_text())
+    value['enabled'] = True
+    value['confirmation']['approved'] = True
+    value['signing'].update(approved=True, zero_spend_sha256='a' * 64, trust=internal_scope())
+    if case == 'no_confirmation':
+        del value['confirmation']
+    elif case == 'unapproved':
+        value['confirmation']['approved'] = False
+    elif case == 'two_deletes':
+        value['confirmation']['max_owned_delete_attempts'] = 2
+    elif case == 'other_root':
+        value['signing']['trust']['root_sha256'] = 'b' * 64
+    elif case == 'public_mode':
+        value['signing']['trust']['mode'] = 'disposable-current-user-root-v1'
+    elif case == 'publisher_revocation_claim':
+        value['signing']['trust']['publisher_revocation_qualified'] = True
+    elif case == 'system_policy_change':
+        value['signing']['trust']['system_revocation_settings_changed'] = True
+    path = tmp_path / 'signing-approval.json'
+    path.write_text(json.dumps(value))
+    script = "Set-StrictMode -Version Latest;" + helpers()
+    script += f"$ok=$false;try{{[void](Read-PublicRootConfirmationApproval '{path}' '{hashlib.sha256(path.read_bytes()).hexdigest()}');$ok=$true}}catch{{}};@{{accepted=$ok}}|ConvertTo-Json -Compress"
+    assert run_pwsh(script, tmp_path)['accepted'] is (case == 'valid')

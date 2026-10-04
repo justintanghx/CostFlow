@@ -82,7 +82,7 @@ def test_supervisor_ast_and_frozen_public_scope(tmp_path):
     assert run_pwsh(script, tmp_path)["errors"] == 0
     text = HELPER.read_text()
     assert "[int]$StageSeconds=60,[int]$TotalSeconds=180" in text
-    assert "$child.StandardInput.Close()" in text and "'-Mode','Rehearse'" in text
+    assert "$child.StandardInput.Close()" in text and "'-Mode',$Mode" in text
     assert (
         "Import-PfxCertificate" not in text
         and "SendKeys" not in text
@@ -108,3 +108,56 @@ def test_actual_supervisor_forwards_start_identity_and_typed_owned_context_proof
     assert actual['control']['importer_started_ticks'] == actual['result']['importer_started_ticks'] > 0
     assert actual['control']['importer_pid'] == actual['result']['child_pid']
     assert ('delete captured context begin' in actual['stages']) is owned
+
+
+def test_signing_child_is_only_process_receiving_synthetic_secret_environment(tmp_path):
+    text = HELPER.read_text()
+    capture = text[text.index('$encoded=$env:COSTFLOW_SIGNING_LEAF_PFX_B64;'):text.index('$child=$null;$observer=$null;')]
+    observer = text[text.index('$observeStart=[Diagnostics.ProcessStartInfo]'):text.index('$observer=[Diagnostics.Process]::new();')]
+    child = text[text.index('$start=[Diagnostics.ProcessStartInfo]'):text.index('$child=[Diagnostics.Process]::new();')]
+    script = "$ErrorActionPreference='Stop';$env:COSTFLOW_SIGNING_LEAF_PFX_B64='synthetic-marker';$env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD='synthetic-marker';"
+    script += capture
+    script += f"$Mode='Sign';$PublicRoot='public.cer';$diagnosticDirectory='{tmp_path}';$Approval='public.json';$ApprovalSha256=('a'*64);$Version='2.4.7-rc.1';$PolicySha256=('b'*64);$InputRoot='unsigned';$OutputRoot='signed';$ResultPath='root.json';"
+    for code in (observer, child):
+        script += code.replace('$PSScriptRoot', "'" + str(ROOT / 'scripts') + "'")
+    script += r"""
+@{observer_has_pfx=$observeStart.Environment.ContainsKey('COSTFLOW_SIGNING_LEAF_PFX_B64');
+ observer_has_password=$observeStart.Environment.ContainsKey('COSTFLOW_SIGNING_LEAF_PFX_PASSWORD');
+ observer_has_token=$observeStart.Environment.ContainsKey('GITHUB_TOKEN');
+ signer_has_pfx=$start.Environment['COSTFLOW_SIGNING_LEAF_PFX_B64'] -ceq 'synthetic-marker';
+ signer_has_password=$start.Environment['COSTFLOW_SIGNING_LEAF_PFX_PASSWORD'] -ceq 'synthetic-marker';
+ cleared_globals=(-not (Test-Path env:COSTFLOW_SIGNING_LEAF_PFX_B64) -and -not (Test-Path env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD));
+ cleared_locals=($null -eq $encoded -and $null -eq $password);
+ secrets_in_argv=(@($start.ArgumentList|Where-Object{$_ -ceq 'synthetic-marker'}).Count -gt 0)
+}|ConvertTo-Json -Compress
+"""
+    assert run_pwsh(script, tmp_path) == {'observer_has_pfx': False, 'observer_has_password': False,
+        'observer_has_token': False, 'signer_has_pfx': True, 'signer_has_password': True,
+        'cleared_globals': True, 'cleared_locals': True, 'secrets_in_argv': False}
+
+
+def test_signing_failure_receipt_cannot_be_mislabelled_as_rehearsal(tmp_path):
+    output = tmp_path / 'negative-sign.json'
+    script = '$ErrorActionPreference="Stop";' + functions('Write-UnqualifiedRootResult')
+    script += f"$ResultPath='{output}';$ApprovalSha256=('a'*64);Write-UnqualifiedRootResult -ResultMode Sign;Get-Content -Raw '{output}'"
+    result = run_pwsh(script, tmp_path)
+    assert result['mode'] == 'Sign' and result['cleanup_confirmed'] is False
+    with pytest.raises(PreparationError):
+        check_root_receipt(result, 'a' * 64, mode='Sign')
+
+
+@pytest.mark.parametrize('case', ['sign_returns', 'sign_hangs', 'root_still_bounded', 'sign_without_scope'])
+def test_existing_supervisor_extends_only_explicit_prepared_signing_stage(tmp_path, case):
+    child = tmp_path / 'sign-stage.py'
+    stage = 'add exact public root begin' if case == 'root_still_bounded' else 'prepared signing begin'
+    sleep = 3 if case == 'sign_hangs' else 1.25
+    child.write_text("import time\nprint('Public root stage: " + stage + "',flush=True)\ntime.sleep(" + str(sleep) + ")\nprint('Public root stage: close store returned',flush=True)\n")
+    scoped = 0 if case == 'sign_without_scope' else 2
+    script = '$ErrorActionPreference="Stop";' + functions('Wait-PublicRootChild')
+    script += f"$start=[Diagnostics.ProcessStartInfo]::new();$start.FileName='{sys.executable}';$start.ArgumentList.Add('{child}');$start.UseShellExecute=$false;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true;$p=[Diagnostics.Process]::new();$p.StartInfo=$start;[void]$p.Start();$capture=[IO.StringWriter]::new();$console=[Console]::Out;[Console]::SetOut($capture);$rejected=$false;$r=$null;try{{$r=Wait-PublicRootChild $p -StageSeconds 1 -TotalSeconds 4 -SigningSeconds {scoped}}}catch{{$rejected=$true}}finally{{if(-not $p.HasExited){{$p.Kill($true);[void]$p.WaitForExit(5000)}};$p.Dispose();[Console]::SetOut($console)}};@{{rejected=$rejected;result=$r}}|ConvertTo-Json -Depth 5 -Compress"
+    value = run_pwsh(script, tmp_path)
+    assert value['rejected'] is (case == 'sign_without_scope')
+    if not value['rejected']:
+        assert value['result']['timed_out'] is (case in {'sign_hangs', 'root_still_bounded'})
+        if case == 'sign_returns':
+            assert value['result']['exit_code'] == 0 and value['result']['stage'] == 'close store returned'

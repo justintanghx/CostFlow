@@ -127,7 +127,7 @@ jobs:
         run: |
           $version = (Get-Content -LiteralPath scripts/cloud_signing_policy.json -Raw | ConvertFrom-Json).source.release_version
           # Adapter delegates only to the existing release.ps1 -ReleasePhase SignPrepared.
-          ./scripts/Invoke-CostFlowCurrentUserRoot.ps1 -Mode Sign -Version $version `
+          ./scripts/Invoke-BoundedPublicRootRehearsal.ps1 -Mode Sign -Version $version `
             -Approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_approval.json" `
             -ApprovalSha256 $env:FROZEN_APPROVAL_SHA256 -PolicySha256 $env:FROZEN_POLICY_SHA256 `
             -PublicRoot "$env:GITHUB_WORKSPACE/authorization/scripts/public/costflow_ca.cer" `

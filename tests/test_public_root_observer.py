@@ -278,7 +278,7 @@ def test_public_member_caps_reserve_both_screenshots_without_raising_total():
     text = OBSERVER.read_text()
     assert '$controls.Count -ge 16' in text and '$state.candidates.Count -lt 2' in text
     assert '$textBytes+$bytes -gt 2048' in text
-    assert '$clock.Elapsed.TotalSeconds -lt 220' in text
+    assert "$clock.Elapsed.TotalSeconds -lt $(if($Mode -ceq 'Sign'){1240}else{220})" in text
     supervisor = (ROOT / 'scripts/Invoke-BoundedPublicRootRehearsal.ps1').read_text()
     assert "$observeStart.Environment.Remove('GITHUB_TOKEN')" in supervisor
     assert "$readyClock.Elapsed.TotalSeconds -lt 15" in supervisor

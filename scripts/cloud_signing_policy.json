@@ -3,15 +3,15 @@
   "enabled": false,
   "repository": "justintanghx/CostFlow",
   "source": {
-    "commit": "d9098f39bfea8bb916124c33cff1c2b5cf06080a",
-    "tree": "6568c90afd373315abcfa48ede656534a3696234",
-    "release_version": "2.4.6",
+    "commit": "550d14fbfb4d90867b66c639fff75237c456020d",
+    "tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf",
+    "release_version": "2.4.7-rc.1",
     "python": "3.13.7",
     "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
   },
   "recipe_sha256": {
     "CostFlow.spec": "4542c47d8e3f4769ed041a881cba596f99f43d07fae9566dd7083233c64d5c7d",
-    "scripts/cloud_dev.py": "aa2c79f389bb47361cf26c1cbbf3a195ab059821283b366f319e07b271238df5"
+    "scripts/cloud_dev.py": "cbc74795eda3a8bb46f2e4bea6e42daf709a06ad2e13f321f39e69826d8b10ce"
   },
   "signer": {
     "subject": "CN=CostFlow Code Signing",

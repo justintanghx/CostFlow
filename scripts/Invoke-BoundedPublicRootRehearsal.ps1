@@ -1,11 +1,15 @@
-<# Public-only rehearsal supervisor. Every fixed stage has a 60-second cap,
-   total child time 180 seconds; the one hosted job remains capped at ten minutes.
-   Timeout stops this owned process, preserves a negative receipt and blocks
-   qualification. It cannot prove store cleanup after abrupt termination.
-   Only separately hash-approved exact public-CA targeted consent is allowed.
-   No key operation, alternate trust store, global input or retry. #>
+<# Shared Root observer supervisor. Rehearse uses public material only; Sign
+   delegates to the existing signer child using its already-authorized Secrets.
+   Root stages remain capped at 60 seconds. Sign has a 900-second signing stage
+   and a 1,200-second child total within the existing 30-minute hosted job.
+   Timeout stops only owned processes, retains negative evidence and blocks
+   upload. Abrupt termination does not prove Root or private-key cleanup.
+   Only hash-approved exact public-CA targeted consent is allowed; no other
+   trust store, global input, lookup-based cleanup or automatic retry. #>
 [CmdletBinding()]
-param([string]$Approval,[string]$ApprovalSha256,[string]$PublicRoot,[string]$ResultPath)
+param([string]$Approval,[string]$ApprovalSha256,[string]$PublicRoot,[string]$ResultPath,
+    [ValidateSet('Rehearse','Sign')][string]$Mode='Rehearse',
+    [string]$Version,[string]$PolicySha256,[string]$InputRoot,[string]$OutputRoot)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 function Read-PublicRootContext([string]$Raw,[int]$ImporterPid) {
@@ -36,12 +40,13 @@ function Write-PublicRootControl([string]$Directory,[int]$ImporterPid,[uint32]$N
     [IO.File]::Move($next,(Join-Path $Directory 'control.json'),$true)
 }
 function Wait-PublicRootChild([Diagnostics.Process]$Child,[int]$StageSeconds=60,[int]$TotalSeconds=180,[string]$DiagnosticDirectory='',
-    [Diagnostics.Process]$Observer=$null) {
+    [Diagnostics.Process]$Observer=$null,[ValidateRange(0,900)][int]$SigningSeconds=0) {
     $clock=[Diagnostics.Stopwatch]::StartNew();$stageAt=0L;$updates=0;$stage='child startup'
     $allowed=@('preflight begin','preflight complete','compile adapter begin','compile adapter complete',
         'open CurrentUser Root begin','open CurrentUser Root complete','snapshot begin','snapshot complete',
         'add exact public root begin','add exact public root returned','delete captured context begin',
         'delete captured context returned','close store begin','close store returned')
+    if($SigningSeconds -gt 0){$allowed+=@('prepared signing begin','prepared signing returned')}
     $line=$Child.StandardOutput.ReadLineAsync();$stderr=$Child.StandardError.ReadToEndAsync()
     $timedOut=$false;$nativeTid=0;$nativeContext=$null;$ownedCleanup=$false;$ownershipSeen=$false
     $startedTicks=0L
@@ -49,7 +54,7 @@ function Wait-PublicRootChild([Diagnostics.Process]$Child,[int]$StageSeconds=60,
     while($true) {
         if($Observer -and $Observer.HasExited){throw 'PUBLIC_CONFIRMATION_OBSERVER_STOPPED'}
         if ($clock.ElapsedMilliseconds -ge $TotalSeconds*1000 -or
-            $clock.ElapsedMilliseconds-$stageAt -ge $StageSeconds*1000) {
+            $clock.ElapsedMilliseconds-$stageAt -ge $(if($stage -ceq 'prepared signing begin' -and $SigningSeconds -gt 0){$SigningSeconds}else{$StageSeconds})*1000) {
             $timedOut=$true;break
         }
         if ($line.IsCompleted) {
@@ -89,9 +94,9 @@ function Wait-PublicRootChild([Diagnostics.Process]$Child,[int]$StageSeconds=60,
         child_pid=$Child.Id;importer_started_ticks=$startedTicks;owned_cleanup=$ownedCleanup;reported_context=$nativeContext;elapsed_ms=$clock.ElapsedMilliseconds;stage_updates=$updates;
         kill_issued=$timedOut;termination_confirmed=$true;stage_seconds=$StageSeconds;total_seconds=$TotalSeconds}
 }
-function Write-UnqualifiedRootResult([int]$ObservedExit=-1) {
+function Write-UnqualifiedRootResult([int]$ObservedExit=-1,[ValidateSet('Rehearse','Sign')][string]$ResultMode='Rehearse') {
     $receipt=@{schema='costflow.current_user_root_result.v1';passed=$false;approval_sha256=$ApprovalSha256;
-        root_sha256='5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9';scope='CurrentUser/Root';mode='Rehearse';
+        root_sha256='5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9';scope='CurrentUser/Root';mode=$ResultMode;
         preexisting=$false;created=$false;mutation_known=$false;introduced_absent=$false;baseline_preserved=$false;
         store_closed=$false;cleanup_confirmed=$false;native_codes=@{add=$null;add_error=$null;delete=$false;delete_error=$null};
         core_exit_code=$ObservedExit;abrupt_termination_proved=$false;release_qualified=$false;promotion_allowed=$false}
@@ -103,12 +108,12 @@ function Write-UnqualifiedRootResult([int]$ObservedExit=-1) {
     try {$bytes=[Text.Encoding]::UTF8.GetBytes(($receipt|ConvertTo-Json -Depth 5 -Compress));$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}
     finally {$stream.Dispose()}
 }
-function Read-PublicRootPartialReceipt {
+function Read-PublicRootPartialReceipt([ValidateSet('Rehearse','Sign')][string]$ResultMode='Rehearse') {
     try {
         $item=Get-Item -LiteralPath $ResultPath
         if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -le 0 -or $item.Length -gt 8192){return $null}
         $value=[IO.File]::ReadAllText($ResultPath)|ConvertFrom-Json
-        if($value.schema -cne 'costflow.current_user_root_result.v1' -or $value.mode -cne 'Rehearse' -or
+        if($value.schema -cne 'costflow.current_user_root_result.v1' -or $value.mode -cne $ResultMode -or
             $value.scope -cne 'CurrentUser/Root' -or $value.approval_sha256 -cne $ApprovalSha256 -or
             $value.root_sha256 -cne '5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9'){return $null}
         $public=@{}
@@ -128,8 +133,8 @@ function Read-PublicRootPartialReceipt {
         return $public
     } catch {return $null}
 }
-function Write-PublicRootDiagnosticZip([string]$Directory) {
-    $members=@{'costflow-root-rehearsal.json'=$ResultPath;'supervisor.json'=(Join-Path $Directory 'supervisor.json')}
+function Write-PublicRootDiagnosticZip([string]$Directory,[ValidateSet('costflow-root-rehearsal.json','costflow-root-result.json')][string]$ResultName='costflow-root-rehearsal.json') {
+    $members=@{$ResultName=$ResultPath;'supervisor.json'=(Join-Path $Directory 'supervisor.json')}
     foreach($name in @('observation.json','dialog-add.png','dialog-delete.png')) {
         $path=Join-Path $Directory $name
         if(Test-Path -LiteralPath $path){$members[$name]=$path}
@@ -137,7 +142,7 @@ function Write-PublicRootDiagnosticZip([string]$Directory) {
     $rawMembers=@{}
     foreach($name in $members.Keys) {
         $item=Get-Item -LiteralPath $members[$name]
-        $cap=$(if($name -eq 'costflow-root-rehearsal.json'){8192}elseif($name -eq 'supervisor.json'){4096}else{32768})
+        $cap=$(if($name -eq $ResultName){8192}elseif($name -eq 'supervisor.json'){4096}else{32768})
         if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt $cap){throw 'PUBLIC_DIAGNOSTIC_MEMBER_CAP_OR_TYPE'}
         $rawMembers[$name]=[IO.File]::ReadAllBytes($members[$name])
     }
@@ -155,6 +160,10 @@ function Write-PublicRootDiagnosticZip([string]$Directory) {
         } finally {$zip.Dispose()}
     } finally {$stream.Dispose()}
 }
+# Capture then clear before constructing any subprocess. Only the fixed signer child
+# receives these existing runner Secrets; the public observer receives neither.
+$encoded=$env:COSTFLOW_SIGNING_LEAF_PFX_B64;$password=$env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD
+$env:COSTFLOW_SIGNING_LEAF_PFX_B64=$null;$env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD=$null
 $child=$null;$observer=$null;$started=$false;$observerStarted=$false;$observerOut=$null;$observerError=$null
 $ownedResultPath=$false;$ownedDiagnosticDirectory=$false;$passed=$false;$result=$null;$diagnosticDirectory=$null
 $supervisor=@{schema='costflow.public_root_supervisor_result.v1';observer_ready=$false;observer_stopped=$false;
@@ -162,12 +171,12 @@ $supervisor=@{schema='costflow.public_root_supervisor_result.v1';observer_ready=
 . (Join-Path $PSScriptRoot 'PublicRootConfirmation.ps1')
 try {
     if ($env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
-        $env:GITHUB_JOB -cne 'root_rehearsal' -or $ApprovalSha256 -cnotmatch '^[0-9a-f]{64}$') {throw 'PUBLIC_HOSTED_REHEARSAL_ONLY'}
-    foreach($name in @('COSTFLOW_SIGNING_LEAF_PFX_B64','COSTFLOW_SIGNING_LEAF_PFX_PASSWORD')) {
-        if (Test-Path "env:$name") {throw 'PUBLIC_ONLY_CHILD_REQUIRED'}
-    }
+        $env:GITHUB_JOB -cne $(if($Mode -ceq 'Sign'){'sign'}else{'root_rehearsal'}) -or $ApprovalSha256 -cnotmatch '^[0-9a-f]{64}$') {throw 'PUBLIC_HOSTED_REHEARSAL_ONLY'}
+    if($Mode -ceq 'Rehearse' -and ($encoded -or $password)){throw 'PUBLIC_ONLY_CHILD_REQUIRED'}
+    if($Mode -ceq 'Sign' -and (-not $encoded -or -not $password -or $PolicySha256 -cnotmatch '^[0-9a-f]{64}$')){throw 'EXACT_SIGNING_CHILD_SCOPE_REQUIRED'}
     [void](Read-PublicRootConfirmationApproval $Approval $ApprovalSha256)
-    $expected=[IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'costflow-root-rehearsal.json'))
+    $resultName=$(if($Mode -ceq 'Sign'){'costflow-root-result.json'}else{'costflow-root-rehearsal.json'})
+    $expected=[IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP $resultName))
     if ([IO.Path]::GetFullPath($ResultPath) -cne $expected -or (Test-Path -LiteralPath $ResultPath)) {throw 'FRESH_EXACT_RESULT_CHILD_REQUIRED'}
     $ownedResultPath=$true
     $diagnosticDirectory=Join-Path $env:RUNNER_TEMP 'costflow-root-diagnostics'
@@ -179,7 +188,7 @@ try {
     $observeStart.RedirectStandardInput=$true;$observeStart.RedirectStandardOutput=$true;$observeStart.RedirectStandardError=$true
     [void]$observeStart.Environment.Remove('GITHUB_TOKEN')
     foreach($argument in @('-NoLogo','-NoProfile','-NonInteractive','-File',(Join-Path $PSScriptRoot 'Observe-PublicRootDialog.ps1'),'-PublicRoot',$PublicRoot,'-Directory',$diagnosticDirectory,
-        '-Approval',$Approval,'-ApprovalSha256',$ApprovalSha256)){$observeStart.ArgumentList.Add($argument)}
+        '-Approval',$Approval,'-ApprovalSha256',$ApprovalSha256,'-Mode',$Mode)){$observeStart.ArgumentList.Add($argument)}
     $observer=[Diagnostics.Process]::new();$observer.StartInfo=$observeStart
     if(-not $observer.Start()){throw 'PUBLIC_OBSERVER_START_FAILED'}
     $observerStarted=$true
@@ -192,25 +201,36 @@ try {
     $start.FileName=Join-Path $PSHOME 'pwsh.exe';$start.UseShellExecute=$false
     $start.RedirectStandardInput=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
     foreach($argument in @('-NoLogo','-NoProfile','-NonInteractive','-File',(Join-Path $PSScriptRoot 'Invoke-CostFlowCurrentUserRoot.ps1'),
-        '-Mode','Rehearse','-Approval',$Approval,'-ApprovalSha256',$ApprovalSha256,'-PublicRoot',$PublicRoot,'-ResultPath',$ResultPath)) {
+        '-Mode',$Mode,'-Approval',$Approval,'-ApprovalSha256',$ApprovalSha256,'-PublicRoot',$PublicRoot,'-ResultPath',$ResultPath)) {
         $start.ArgumentList.Add($argument)
     }
+    if($Mode -ceq 'Sign') {
+        foreach($argument in @('-Version',$Version,'-PolicySha256',$PolicySha256,'-InputRoot',$InputRoot,'-OutputRoot',$OutputRoot)){$start.ArgumentList.Add($argument)}
+        $start.Environment['COSTFLOW_SIGNING_LEAF_PFX_B64']=$encoded
+        $start.Environment['COSTFLOW_SIGNING_LEAF_PFX_PASSWORD']=$password
+    }
+    $encoded=$null;$password=$null
     $child=[Diagnostics.Process]::new();$child.StartInfo=$start
-    if (-not $child.Start()) {throw 'PUBLIC_CHILD_START_FAILED'}
+    try {if (-not $child.Start()) {throw 'PUBLIC_CHILD_START_FAILED'}}
+    finally {
+        [void]$start.Environment.Remove('COSTFLOW_SIGNING_LEAF_PFX_B64')
+        [void]$start.Environment.Remove('COSTFLOW_SIGNING_LEAF_PFX_PASSWORD')
+    }
     $started=$true
     $child.StandardInput.Close()
     Write-PublicRootControl $diagnosticDirectory $child.Id 0 'child startup'
-    $result=Wait-PublicRootChild $child -DiagnosticDirectory $diagnosticDirectory -Observer $observer
+    $result=Wait-PublicRootChild $child -DiagnosticDirectory $diagnosticDirectory -Observer $observer -TotalSeconds $(if($Mode -ceq 'Sign'){1200}else{180}) -SigningSeconds $(if($Mode -ceq 'Sign'){900}else{0})
     $supervisor.importer=$result
     if ($result.timed_out -or $result.exit_code -ne 0) {throw 'PUBLIC_CHILD_NOT_QUALIFIED'}
     $receipt=Get-Content -LiteralPath $ResultPath -Raw|ConvertFrom-Json
     if ($receipt.schema -cne 'costflow.current_user_root_result.v1' -or $receipt.passed -ne $true -or
         $receipt.approval_sha256 -cne $ApprovalSha256 -or $receipt.cleanup_confirmed -ne $true -or
-        $receipt.mode -cne 'Rehearse') {throw 'PUBLIC_CHILD_RESULT_UNQUALIFIED'}
+        $receipt.mode -cne $Mode) {throw 'PUBLIC_CHILD_RESULT_UNQUALIFIED'}
     $passed=$true
 } catch {
     [Console]::WriteLine('Public root rehearsal failed; native cleanup remains unqualified')
 } finally {
+    $encoded=$null;$password=$null
     if ($null -ne $child) {
         try {
             if ($started -and -not $child.HasExited) {$child.Kill($true);[void]$child.WaitForExit(5000)}
@@ -242,10 +262,10 @@ try {
     }
     if($passed){$supervisor.wrapper_exit_code=0;$supervisor.cleanup_qualified=$true}
     if (-not $passed -and $ownedResultPath) {
-        $supervisor.native_receipt_before_override=Read-PublicRootPartialReceipt
-        Write-UnqualifiedRootResult $(if($supervisor.ContainsKey('actual_importer_exit_code')){$supervisor.actual_importer_exit_code}else{-1})
+        $supervisor.native_receipt_before_override=Read-PublicRootPartialReceipt -ResultMode $Mode
+        Write-UnqualifiedRootResult -ResultMode $Mode -ObservedExit $(if($supervisor.ContainsKey('actual_importer_exit_code')){$supervisor.actual_importer_exit_code}else{-1})
     }
-    if($ownedDiagnosticDirectory -and $ownedResultPath){[IO.File]::WriteAllText((Join-Path $diagnosticDirectory 'supervisor.json'),($supervisor|ConvertTo-Json -Depth 8 -Compress));Write-PublicRootDiagnosticZip $diagnosticDirectory}
+    if($ownedDiagnosticDirectory -and $ownedResultPath){[IO.File]::WriteAllText((Join-Path $diagnosticDirectory 'supervisor.json'),($supervisor|ConvertTo-Json -Depth 8 -Compress));Write-PublicRootDiagnosticZip $diagnosticDirectory -ResultName $resultName}
 }
 if (-not $passed) {exit 2}
 [Console]::WriteLine('Public root child completed with positive owned cleanup; release remains unqualified')

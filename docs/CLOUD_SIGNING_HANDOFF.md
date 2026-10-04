@@ -128,14 +128,28 @@ as not checked/unqualified, and retains exact certificate/PE/CMS checks and
 online TSA validation. System settings, public release and SmartScreen claims
 remain disabled. This supersedes the earlier strict-publisher-only statement below.
 
-The owner-local public launch producer and default-Check publisher are implemented
-at `scripts/build_owner_signing_launch.py` and
-`scripts/owner/Publish-CostFlowSigningLaunch.ps1`. They reuse existing intake,
-five original qualification reports, custody and cleanup checks. A sealable
-launch requires successful exact-source native Root evidence; the failed run
-cannot satisfy it. No launch bundle has been sealed, no Signing files have been
-published by the team, and no signing dispatch has occurred. Publisher refinement
-is paused while the unsigned product pack remains the critical path.
+The owner-local launch producer and default-Check publisher remain
+`scripts/build_owner_signing_launch.py` and
+`scripts/owner/Publish-CostFlowSigningLaunch.ps1`. The producer now reopens v7's
+nested bounded diagnostic ZIP and binds its accepted original approval/receipt.
+A newer preparation may reuse only the unchanged three native C# components
+and exact confirmation decision/reservation functions; the new Sign supervisor
+connection itself is offline-tested, not Windows-qualified. It shares the
+existing observer and Root state machine. The observer inherits neither PFX
+nor password, each Root stage stays capped at 60 seconds, signing at 900 seconds,
+and the child total at 1,200 seconds. Failed/uncertain cleanup blocks upload.
+
+The disabled policy now selects the existing v5 source/payload; no rebuild is
+performed. The [pending handoff](signing-owner-approval/owner-v5-handoff-pending-20261004.json)
+records why no executable launch is sealed: v5 lacks the existing five-report
+signing intake and uses a different producer event/layout; independent large
+payload bytes/manifest, existing signtool fingerprint and final batch allocation
+are also unset. Selecting a distinct internal-test input scope must not assert
+product acceptance or weaken release gates. Stored Secrets need no new export
+or value readback. The eventual sole owner entry is the existing cached-gh
+publisher with a sealed bundle/hash/full workflow SHA; no placeholder dispatch
+command is issued now. No Signing repository access, file update or dispatch
+has been performed by this thread.
 
 ## Current boundary — October 3 owner storage complete
 

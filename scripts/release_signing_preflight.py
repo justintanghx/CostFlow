@@ -427,9 +427,10 @@ def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
                     context: dict, run: dict, artifact: dict) -> dict:
     """Owner hash-selected approval plus GitHub API readbacks; no implied gate pass."""
     _input_contract(policy, manifest)
-    _require(set(approval) == {"schema", "enabled", "repository", "implementation", "source",
-                              "policy_sha256", "unsigned_manifest_sha256", "build", "custody",
-                              "signing", "qualification", "promotion_allowed"}
+    fields = {"schema", "enabled", "repository", "implementation", "source",
+              "policy_sha256", "unsigned_manifest_sha256", "build", "custody",
+              "signing", "qualification", "promotion_allowed"}
+    _require(set(approval) in (fields, fields | {"confirmation"})
              and approval["schema"] == "costflow.prepared_signing_approval.v3"
              and approval["enabled"] is True and approval["repository"] == SIGNING_REPOSITORY
              and approval["source"] == policy["source"] and approval["promotion_allowed"] is False,
@@ -487,6 +488,18 @@ def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
                  "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe"),
              "Native rehearsal, tool, trust and zero-spend approval required")
     check_trust_policy(signing["trust"])
+    if "confirmation" in approval:
+        _require(isinstance(approval["confirmation"], dict), "Typed public Root confirmation required")
+        confirmation_enabled = approval["confirmation"].get("approved") is True
+        _require((not confirmation_enabled or (isinstance(signing["trust"], dict)
+                 and signing["trust"]["mode"] == "disposable-current-user-root-internal-test-v1"))
+                 and _same(approval["confirmation"], {
+                     "mode": "single-targeted-public-ca-yes-v1", "approved": confirmation_enabled,
+                     "root_sha256": SIGNER["root_sha256"],
+                     "root_sha1": "87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4",
+                     "max_add_attempts": 1, "max_owned_delete_attempts": 1,
+                     "unknown_dialogs_stop": True, "preserve_windows_protection": True}),
+                 "Exact once-per-operation public Root confirmation scope required")
     qualification = approval["qualification"]
     _require(set(qualification) == {"candidate_kind", "source", "evidence", "post_sign_gates"}
              and qualification["candidate_kind"] == "current_source"

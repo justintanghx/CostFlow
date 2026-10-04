@@ -1,7 +1,8 @@
 <# Bounded public CA observation and separately hash-approved targeted consent.
    No global input, desktop switching, ACL, policy, key or store call. #>
 [CmdletBinding()]
-param([string]$PublicRoot,[string]$Directory,[string]$Approval,[string]$ApprovalSha256)
+param([string]$PublicRoot,[string]$Directory,[string]$Approval,[string]$ApprovalSha256,
+    [ValidateSet('Rehearse','Sign')][string]$Mode='Rehearse')
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 function Get-PublicRootIdentity([byte[]]$Raw) {
@@ -134,7 +135,7 @@ function Save-PublicDialogImage([IntPtr]$Window,[string]$Stage) {
 $state=$null
 . (Join-Path $PSScriptRoot 'PublicRootConfirmation.ps1')
 try {
-    if($env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_JOB -cne 'root_rehearsal'){throw 'PUBLIC_OBSERVER_HOST_REQUIRED'}
+    if($env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_JOB -cne $(if($Mode -ceq 'Sign'){'sign'}else{'root_rehearsal'})){throw 'PUBLIC_OBSERVER_HOST_REQUIRED'}
     if([IO.Path]::GetFullPath($Directory) -cne [IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'costflow-root-diagnostics'))){throw 'PUBLIC_OBSERVER_DIRECTORY_REQUIRED'}
     [void](Read-PublicRootConfirmationApproval $Approval $ApprovalSha256)
     $raw=[IO.File]::ReadAllBytes($PublicRoot)
@@ -153,7 +154,7 @@ try {
     Write-Observation $state
     [IO.File]::WriteAllText((Join-Path $Directory 'observer-ready.txt'),'ready')
     $clock=[Diagnostics.Stopwatch]::StartNew();$seen=@{};$sample=0;$confirmationLedger=@{}
-    while($clock.Elapsed.TotalSeconds -lt 220) {
+    while($clock.Elapsed.TotalSeconds -lt $(if($Mode -ceq 'Sign'){1240}else{220})) {
         $control=$null
         try{$control=[IO.File]::ReadAllText((Join-Path $Directory 'control.json'))|ConvertFrom-Json}catch{}
         if($control -and $control.stop){$state.completed=$true;break}

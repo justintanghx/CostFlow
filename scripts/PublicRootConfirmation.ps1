@@ -12,17 +12,28 @@ function Read-PublicRootConfirmationApproval([string]$Path,[string]$Sha256) {
     $trust=@{mode='disposable-current-user-root-v1';root_sha256=$fixed.root_sha256;repository='justintanghx/CostFlow';
         runner='windows-2025';location='CurrentUser';store='Root';max_jobs=[long]1;max_attempts=[long]1;
         remove_only_new_exact_context=$true;strict_online_revocation=$true}
-    if($value.enabled -isnot [bool] -or $value.enabled -ne $true -or
-        $value.schema -cne 'costflow.current_user_root_rehearsal_approval.v1' -or
+    $signing=$value.schema -ceq 'costflow.prepared_signing_approval.v3'
+    $scope=$(if($signing){$value.signing.trust}else{$value.trust})
+    if($signing) {
+        $scope=$value.signing.trust
+        $trust=@{mode='disposable-current-user-root-internal-test-v1';root_sha256=$fixed.root_sha256;
+            repository='justintanghx/CostFlow-Signing';runner='windows-2025';location='CurrentUser';store='Root';
+            max_jobs=[long]1;max_attempts=[long]1;remove_only_new_exact_context=$true;
+            publisher_revocation='not-checked';publisher_revocation_qualified=$false;timestamp_authority_revocation='online';
+            public_release_allowed=$false;system_revocation_settings_changed=$false;
+            native_rehearsal_sha256=$scope.native_rehearsal_sha256}
+        if($value.repository -cne 'justintanghx/CostFlow-Signing' -or $value.signing.approved -ne $true -or
+            $value.signing.zero_spend_sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+            $scope.native_rehearsal_sha256 -cnotmatch '^[0-9a-f]{64}$' -or $value.promotion_allowed -ne $false){throw 'EXACT_PUBLIC_CONFIRMATION_SCOPE_REQUIRED'}
+    } elseif($value.schema -cne 'costflow.current_user_root_rehearsal_approval.v1' -or
         $value.repository -cne 'justintanghx/CostFlow' -or $value.zero_spend.approved -ne $true -or
-        $value.zero_spend.evidence_sha256 -cnotmatch '^[0-9a-f]{64}$' -or
-        $value.trust.root_sha256 -cne $fixed.root_sha256 -or $value.trust.location -cne 'CurrentUser' -or
-        $value.trust.store -cne 'Root' -or $value.trust.remove_only_new_exact_context -ne $true -or
+        $value.zero_spend.evidence_sha256 -cnotmatch '^[0-9a-f]{64}$'){throw 'EXACT_PUBLIC_CONFIRMATION_SCOPE_REQUIRED'}
+    if($value.enabled -isnot [bool] -or $value.enabled -ne $true -or
         $value.confirmation -isnot [hashtable] -or
         (($value.confirmation.Keys|Sort-Object) -join ',') -cne (($fixed.Keys|Sort-Object) -join ',')){throw 'EXACT_PUBLIC_CONFIRMATION_SCOPE_REQUIRED'}
-    if((($value.trust.Keys|Sort-Object) -join ',') -cne (($trust.Keys|Sort-Object) -join ',')){throw 'EXACT_PUBLIC_CONFIRMATION_SCOPE_REQUIRED'}
+    if((($scope.Keys|Sort-Object) -join ',') -cne (($trust.Keys|Sort-Object) -join ',')){throw 'EXACT_PUBLIC_CONFIRMATION_SCOPE_REQUIRED'}
     foreach($key in $trust.Keys) {
-        if($value.trust[$key].GetType() -ne $trust[$key].GetType() -or $value.trust[$key] -cne $trust[$key]){throw 'EXACT_PUBLIC_CONFIRMATION_SCOPE_REQUIRED'}
+        if($scope[$key].GetType() -ne $trust[$key].GetType() -or $scope[$key] -cne $trust[$key]){throw 'EXACT_PUBLIC_CONFIRMATION_SCOPE_REQUIRED'}
     }
     foreach($key in $fixed.Keys) {
         if($value.confirmation[$key].GetType() -ne $fixed[$key].GetType() -or $value.confirmation[$key] -cne $fixed[$key]){throw 'EXACT_PUBLIC_CONFIRMATION_SCOPE_REQUIRED'}

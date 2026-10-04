@@ -185,6 +185,8 @@ def public_launch(bundle, root_evidence, monkeypatch):
         pfx_bytes=4540,
     )
     approval["signing"]["trust"] = internal_scope()
+    approval["confirmation"] = json.loads((ROOT / "scripts/cloud_signing_root_rehearsal_approval.json").read_text())["confirmation"]
+    approval["confirmation"]["approved"] = True
     approval["signing"]["trust"]["native_rehearsal_sha256"] = root_evidence[1]["signing"]["trust"][
         "native_rehearsal_sha256"
     ]
@@ -351,3 +353,111 @@ $passed=$false;try{Publish-ReviewedOwnerLaunch $value;$passed=$true}catch{}
             "PATCH git/refs/heads/main" not in result["events"]
             and "POST git/refs" not in result["events"]
         )
+
+
+@pytest.fixture
+def diagnostic_root_evidence(tmp_path):
+    """Synthetic ZIP framing around byte-exact, immutable v7 native evidence."""
+    import io
+
+    directory = tmp_path / 'v7-root'
+    directory.mkdir()
+    activation = 'a3af2abe1f4705fc3b4d93591d7c1add34b6be18'
+    approved = subprocess.check_output(['git', 'show', activation + ':scripts/cloud_signing_root_rehearsal_approval.json'], cwd=ROOT)
+    (directory / 'approval.json').write_bytes(approved)
+    outcome = json.loads((ROOT / 'docs/signing-owner-approval/run-37167446084.json').read_text())
+    contents = {name: (ROOT / ('docs/signing-owner-approval/run-37167446084.' + suffix)).read_bytes()
+                for name, suffix in [('costflow-root-rehearsal.json', 'receipt.json'),
+                                     ('supervisor.json', 'supervisor.json'),
+                                     ('observation.json', 'observation.json'),
+                                     ('dialog-add.png', 'dialog-add.png'),
+                                     ('dialog-delete.png', 'dialog-delete.png')]}
+    assert hashlib.sha256(contents['costflow-root-rehearsal.json']).hexdigest() == 'fb232d85863ff1bbdc0e9560c4dafd63d9f72e258522920fd506a04aac9ccb4d'
+    run = {'id': 37167446084, 'run_attempt': 1, 'status': 'completed', 'conclusion': 'success',
+           'event': 'push', 'repository': {'full_name': gate.REPOSITORY},
+           'actor': {'login': 'justintanghx'}, 'triggering_actor': {'login': 'justintanghx'},
+           'head_sha': activation, 'head_branch': 'cloud/signing-root-rehearsal-activation-v7',
+           'path': '.github/workflows/cloud-signing-root-rehearsal.yml'}
+    write(directory / 'run.json', run)
+
+    def frame(value):
+        inner = io.BytesIO()
+        with zipfile.ZipFile(inner, 'w') as archive:
+            for name, raw in value.items():
+                archive.writestr(name, raw)
+        with zipfile.ZipFile(directory / 'result.zip', 'w') as archive:
+            archive.writestr('evidence.zip', inner.getvalue())
+        path = directory / 'result.zip'
+        write(directory / 'artifact.json', {'expired': False, 'name': 'costflow-public-root-result',
+              'size_in_bytes': path.stat().st_size, 'digest': 'sha256:' + gate._sha256(path),
+              'workflow_run': {'id': run['id'], 'head_sha': run['head_sha'], 'head_branch': run['head_branch']}})
+
+    frame(contents)
+    signing = {'implementation': outcome['implementation'], 'signing': {'trust': {
+        'native_rehearsal_sha256': hashlib.sha256(contents['costflow-root-rehearsal.json']).hexdigest()}}}
+    return directory, signing, contents, frame
+
+
+def test_launch_reopens_actual_v7_receipt_and_public_diagnostics(diagnostic_root_evidence):
+    directory, signing, _, _ = diagnostic_root_evidence
+    launch.verify_root_rehearsal(directory, signing)
+
+
+@pytest.mark.parametrize('case', ['unknown_member', 'failed_supervisor', 'killed_child',
+    'incomplete_observer', 'missing_receipt', 'wrong_operation', 'duplicate_operation',
+    'message_uncertain', 'predicate_failed', 'receipt_cleanup_failed'])
+def test_v7_diagnostic_launch_rejects_incomplete_or_uncertain_native_evidence(
+        diagnostic_root_evidence, case):
+    directory, signing, contents, frame = diagnostic_root_evidence
+    if case == 'unknown_member':
+        contents['unreviewed.json'] = b'{}'
+    elif case == 'missing_receipt':
+        del contents['costflow-root-rehearsal.json']
+    else:
+        name = ('supervisor.json' if case in {'failed_supervisor', 'killed_child'} else
+                'costflow-root-rehearsal.json' if case == 'receipt_cleanup_failed' else 'observation.json')
+        value = json.loads(contents[name])
+        if case == 'failed_supervisor':
+            value['cleanup_qualified'] = False
+        elif case == 'killed_child':
+            value['importer']['kill_issued'] = True
+        elif case == 'incomplete_observer':
+            value['completed'] = False
+        elif case == 'wrong_operation':
+            value['confirmations'][1]['operation'] = 'add'
+        elif case == 'duplicate_operation':
+            value['confirmations'].append(value['confirmations'][1])
+        elif case == 'message_uncertain':
+            value['confirmations'][1]['message_completed'] = False
+        elif case == 'predicate_failed':
+            value['confirmations'][1]['decision']['predicates']['owned_delete'] = False
+        else:
+            value['cleanup_confirmed'] = False
+        contents[name] = json.dumps(value).encode()
+        if name == 'costflow-root-rehearsal.json':
+            signing['signing']['trust']['native_rehearsal_sha256'] = hashlib.sha256(contents[name]).hexdigest()
+    frame(contents)
+    with pytest.raises(gate.PreparationError):
+        launch.verify_root_rehearsal(directory, signing)
+
+
+def test_v7_component_reuse_matches_immutable_native_and_decision_bytes():
+    launch.verify_reused_root_components(ROOT, launch.ROOT_V7_IMPLEMENTATION)
+
+
+@pytest.mark.parametrize('case', ['other_source', 'native_changed', 'decision_changed'])
+def test_v7_component_reuse_refuses_drift(tmp_path, case):
+    root = tmp_path / 'implementation'
+    for name in [*launch.ROOT_V7_CORE, 'scripts/PublicRootConfirmation.ps1']:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((ROOT / name).read_bytes())
+    implementation = dict(launch.ROOT_V7_IMPLEMENTATION)
+    if case == 'other_source':
+        implementation['tree'] = 'f' * 40
+    else:
+        name = 'scripts/CostFlowCurrentUserRoot.cs' if case == 'native_changed' else 'scripts/PublicRootConfirmation.ps1'
+        with (root / name).open('ab') as stream:
+            stream.write(b'changed')
+    with pytest.raises(gate.PreparationError):
+        launch.verify_reused_root_components(root, implementation)

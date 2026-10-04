@@ -13,7 +13,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $rootHash = '5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9'
-$owner = $null; $native = $null; $root = $null; $output = $null; $passed = $false; $coreExit = -1
+$owner = $null; $native = $null; $root = $null; $output = $null; $passed = $false; $coreExit = -1; $ownershipReported=$false
 $encoded = $env:COSTFLOW_SIGNING_LEAF_PFX_B64
 $password = $env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD
 $env:COSTFLOW_SIGNING_LEAF_PFX_B64 = $null
@@ -35,6 +35,12 @@ function Write-PublicRootReceipt {
         abrupt_termination_proved=$false; release_qualified=$false; promotion_allowed=$false}
     $raw = [Text.Encoding]::UTF8.GetBytes(($receipt | ConvertTo-Json -Depth 8 -Compress))
     $output.Position = 0; $output.SetLength(0); $output.Write($raw,0,$raw.Length); $output.Flush($true)
+}
+function Write-PublicOwnedRootContext($CurrentOwner) {
+    # Typed public proof only; the native owner already verified captured DER.
+    $owned=$CurrentOwner.Created -and -not $CurrentOwner.Preexisting -and $CurrentOwner.MutationKnown -and
+        $CurrentOwner.AddSucceeded -eq $true -and $CurrentOwner.AddError -eq 0
+    [Console]::WriteLine('Public root owned cleanup: '+(@{owned=$owned;root_sha256=$rootHash}|ConvertTo-Json -Compress))
 }
 [Console]::WriteLine('Public root stage: preflight begin')
 try {
@@ -108,29 +114,30 @@ try {
     [Console]::WriteLine('Public root stage: preflight complete')
     [Console]::WriteLine('Public root stage: compile adapter begin')
     Add-Type -LiteralPath (Join-Path $PSScriptRoot 'CostFlowCurrentUserRoot.cs')
-    if (-not $signing) {
-        Add-Type -LiteralPath (Join-Path $PSScriptRoot 'CostFlowPublicRootObserver.cs')
-        $nativeTid=[CostFlow.PublicRootObservation.Native]::GetCurrentThreadId()
-        $nativeContext=@{pid=$PID;tid=$nativeTid;sid=[CostFlow.PublicRootObservation.Native]::ProcessSid($PID);
-            session=[Diagnostics.Process]::GetCurrentProcess().SessionId;
-            window_station=[CostFlow.PublicRootObservation.Native]::WindowStation();
-            thread_desktop=[CostFlow.PublicRootObservation.Native]::ThreadDesktop($nativeTid)}
-        [Console]::WriteLine('Public root native context: '+($nativeContext|ConvertTo-Json -Compress))
-    }
+    Add-Type -LiteralPath (Join-Path $PSScriptRoot 'CostFlowPublicRootObserver.cs')
+    $nativeTid=[CostFlow.PublicRootObservation.Native]::GetCurrentThreadId()
+    $nativeContext=@{pid=$PID;tid=$nativeTid;sid=[CostFlow.PublicRootObservation.Native]::ProcessSid($PID);
+        session=[Diagnostics.Process]::GetCurrentProcess().SessionId;
+        window_station=[CostFlow.PublicRootObservation.Native]::WindowStation();
+        thread_desktop=[CostFlow.PublicRootObservation.Native]::ThreadDesktop($nativeTid)}
+    [Console]::WriteLine('Public root native context: '+($nativeContext|ConvertTo-Json -Compress))
     [Console]::WriteLine('Public root stage: compile adapter complete')
     $native = [CostFlow.SigningTrust.WindowsCurrentUserRoot]::new()
     $owner = [CostFlow.SigningTrust.OwnedRoot]::new($native,[CostFlow.SigningTrust.RootRow]::FromDer($rootBytes),$rootBytes)
     $owner.Acquire()
     if ($signing) {
+        Write-PublicOwnedRootContext $owner; $ownershipReported=$true
         # The existing signer immediately captures and clears both variables
         # before its first subprocess. No child receives the source-read token.
         $env:COSTFLOW_SIGNING_LEAF_PFX_B64 = $encoded
         $env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD = $password
         $encoded = $null; $password = $null
+        [Console]::WriteLine('Public root stage: prepared signing begin')
         & (Join-Path $PSScriptRoot 'release.ps1') -Version $Version -ReleasePhase SignPrepared `
             -SigningApproval $Approval -SigningApprovalSha256 $ApprovalSha256 -SigningPolicySha256 $PolicySha256 `
             -SigningInput $InputRoot -SigningOutput $OutputRoot -SigningConfirmation 'SIGN ONLY THE APPROVED CURRENT COSTFLOW ARTIFACT'
         $coreExit = $LASTEXITCODE
+        [Console]::WriteLine('Public root stage: prepared signing returned')
         if ($coreExit -ne 0) { throw 'Prepared signer failed' }
     } else { $coreExit = 0 }
     $passed = $true
@@ -139,13 +146,7 @@ finally {
     $env:COSTFLOW_SIGNING_LEAF_PFX_B64 = $null; $env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD = $null
     $encoded = $null; $password = $null; $apiToken = $null; $headers = $null
     if ($null -ne $owner) {
-        if($Mode -ceq 'Rehearse') {
-            # This ownership proof is emitted only by the exact trusted importer,
-            # after Acquire has verified the returned captured context DER.
-            $ownedCleanup=$owner.Created -and -not $owner.Preexisting -and $owner.MutationKnown -and
-                $owner.AddSucceeded -eq $true -and $owner.AddError -eq 0
-            [Console]::WriteLine('Public root owned cleanup: '+(@{owned=$ownedCleanup;root_sha256=$rootHash}|ConvertTo-Json -Compress))
-        }
+        if(-not $ownershipReported){try{Write-PublicOwnedRootContext $owner; $ownershipReported=$true}catch{}}
         $owner.Cleanup()
     }
     elseif ($null -ne $native) { [void]$native.Close() }
