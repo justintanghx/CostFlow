@@ -411,10 +411,13 @@ def test_workflow_is_disabled_manual_owner_only_with_pinned_code_and_step_secret
     assert "before secret exposure" in steps[index - 1]["name"]
     assert "publication" in steps[index + 1]["run"]
     uploads = [step for step in steps if step.get("uses", "").startswith("actions/upload-artifact@")]
-    assert len(uploads) == 2 and uploads[0]["if"] == "success() && steps.prepared.outcome == 'success'"
+    assert len(uploads) == 3 and uploads[0]["if"] == "success() && steps.prepared.outcome == 'success'"
     assert uploads[1]['if'] == "success() && steps.prepared.outcome == 'success' && inputs.signing_scope == 'internal-test'"
     assert uploads[1]['with']['path'] == '${{ runner.temp }}/internal-signing-summary.json'
     assert uploads[1]['with']['retention-days'] == '1'
+    assert uploads[2]['if'] == "always() && steps.diagnostics.outputs.ready == 'true' && (failure() || cancelled())"
+    assert uploads[2]['with']['path'] == '${{ runner.temp }}/costflow-signing-diagnostic.zip'
+    assert uploads[2]['with']['retention-days'] == '1'
     assert uploads[0]["with"]["retention-days"] == "1"
     assert uploads[0]["with"]["path"] == "${{ runner.temp }}/costflow-signed-handoff.zip"
     assert "cloud_signed_transport.py" in steps[index + 1]["run"]

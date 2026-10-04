@@ -200,9 +200,33 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           path: ${{ runner.temp }}/internal-signing-summary.json
-      - name: Sanitized cleanup evidence only
+      - name: Sanitized signing and Root cleanup evidence only
+        id: diagnostics
         if: always()
+        working-directory: ${{ github.workspace }}
         run: |
-          $path = Join-Path $env:RUNNER_TEMP 'costflow-prepared-signing/result.json'
-          if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path }
-          else { Write-Host '{"succeeded":false,"cleanup":"unverified-no-receipt","promotion_allowed":false}' }
+          $diagnosticScript = Join-Path $env:GITHUB_WORKSPACE 'signing-code/scripts/cloud_signing_diagnostics.py'
+          if (-not (Test-Path -LiteralPath $diagnosticScript)) {
+            Write-Host '{"schema":"costflow.signing_failure_evidence_unavailable.v1","reject_code":"TRUSTED_DIAGNOSTIC_SOURCE_UNAVAILABLE","promotion_allowed":false}'
+            exit 2
+          }
+          $diagnosticPython = Get-Command python -CommandType Application -ErrorAction SilentlyContinue
+          if (-not $diagnosticPython) {
+            Write-Host '{"schema":"costflow.signing_failure_evidence_unavailable.v1","reject_code":"TRUSTED_DIAGNOSTIC_RUNTIME_UNAVAILABLE","promotion_allowed":false}'
+            exit 2
+          }
+          try {
+            & $diagnosticPython.Source $diagnosticScript --runner-temp "$env:RUNNER_TEMP"
+            exit $LASTEXITCODE
+          } catch {
+            Write-Host '{"schema":"costflow.signing_failure_evidence_unavailable.v1","reject_code":"PUBLIC_DIAGNOSTIC_PROCESS_FAILED","promotion_allowed":false}'
+            exit 2
+          }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always() && steps.diagnostics.outputs.ready == 'true' && (failure() || cancelled())
+        with:
+          name: costflow-signing-diagnostic-${{ github.run_id }}-attempt1
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: ${{ runner.temp }}/costflow-signing-diagnostic.zip

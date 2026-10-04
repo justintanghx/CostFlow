@@ -302,6 +302,10 @@ foreach ($added in @($false, $true)) {
 $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw 'Helper parse rejected' }
+foreach ($name in @('Get-SigningExceptionType','Add-SigningCleanupFailure')) {
+    $function = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+    . ([scriptblock]::Create($function.Extent.Text))
+}
 $clearFinally = $ast.Find({ param($node) $node -is [Management.Automation.Language.TryStatementAst] -and
     $node.Finally -and $node.Finally.Extent.Text.Contains('if ($nativePrivateBlob)') }, $true).Finally.Extent.Text
 foreach ($disposeFailure in @($false, $true)) {
@@ -314,6 +318,7 @@ foreach ($disposeFailure in @($false, $true)) {
     $privateAlias=$privateBytes; $nativeAlias=$nativePrivateBlob
     $encoded='public fake reference'; $password='public fake reference'; $outputOwned=$false
     $success=$true; $identityVerified=$false; $keyAbsent=$false; $storeAbsent=$false
+    $diagnosticState=@{cleanup_errors=@();cleanup_errors_truncated=$false}
     . ([scriptblock]::Create($clearFinally.Substring(1,$clearFinally.Length-2)))
     $case=if ($disposeFailure) { 'actual_private_buffers_clear_dispose_failure' } else { 'actual_private_buffers_clear_success' }
     $results[$case]=@($privateAlias | Where-Object { $_ -ne 0 }).Count -eq 0 -and

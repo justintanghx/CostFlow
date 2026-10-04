@@ -54,6 +54,7 @@
 # Explicit internal signing and owner launch retain hash-selected Windows bytes.
 /.github/workflows/cloud-signing-prepared.yml text eol=lf
 /scripts/cloud_internal_signing.py text eol=lf
+/scripts/cloud_signing_diagnostics.py text eol=lf
 /scripts/cloud_internal_signing_approval.json text eol=lf
 /scripts/build_owner_signing_launch.py text eol=lf
 /scripts/owner/Publish-CostFlowSigningLaunch.ps1 text eol=lf
