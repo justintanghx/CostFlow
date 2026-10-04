@@ -44,6 +44,14 @@ existing venv 和输出目录继续拒绝覆盖，所有产物都是七天缓存
 拒绝执行。禁止把这一拒绝、Linux 离屏结果或历史 Windows build 写成当前构建通过。
 最终实测身份、退出码、JUnit 和文件摘要归入
 [本轮复建证据](rehearsal/cloud-rebuild-20261004/validation.json)。
+实际干净检出为 `065608cf2fae3b1520f0d5d2d55d6dcf0ca8db55` / tree
+`8822e92b4ef385f6b1f9933e9b7744f8fb3ea12a`，全新环境的 113 个适用锁定依赖
+均匹配，安装日志有 109 次下载、零缓存命中。doctor/static 成功，smoke **308 passed**，
+相关最终契约 **161 passed / 1 Windows-only DPAPI skipped**；无失败/错误。
+保留一条锁定 Starlette/AnyIO 弃用警告。真实错误解释器和未准备的 3.13.7 进程均
+返回 1，原 doctor 在缺包的 3.12.14 上返回 0 的证据保留。
+Linux build 实际返回 1 且未创建输出；e7 原 helper 的只读 verify 返回 0。
+最终交付仅补记本文和验证 JSON，运行时代码/测试字节与上述实测提交一致。
 
 保存的 `/workspace/CostFlow-Recovery-task-e7a82530`、runtime 和独立 helper SHA256
 `7930b5796d12243d21507a3cd5565107e37927dbc6206851eec421169d9933e9` 不改。
