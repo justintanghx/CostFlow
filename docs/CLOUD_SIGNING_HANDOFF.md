@@ -67,7 +67,8 @@ manifest manually. A hash cannot recreate inventory rows by itself.
    rebuilding the payload or rerunning this intake.
 2. Use the exact approved source's existing `inspect_archive(outer, scratch,
    policy)` in fresh ordinary signing-runner scratch. This returns the complete
-   manifest and PE target after all native-proven archive/source/member gates.
+   manifest and PE target after the archive/source/member checks exercised in
+   this native run.
    Use the pure function under the signing consumer's own authenticated context;
    do not fabricate the inspection CLI's GitHub context.
 3. Use the same existing `encoded`: JSON `sort_keys=True`, compact comma/colon
@@ -76,7 +77,11 @@ manifest manually. A hash cannot recreate inventory rows by itself.
    above; compare counts, bytes, source archive, original evidence and complete
    target/PE object. Only then exclusively create runner-local
    `internal-input.json`, safely extract original payload bytes and read every
-   extracted inventory row again before any custody operation.
+   extracted inventory row again before any custody operation. Existing
+   `copy_member` rejects zero-byte members, so complete payload extraction must
+   explicitly retain declared empty non-native resources with the exact empty
+   SHA, while keeping empty native files refused through the existing shared
+   inventory checks. It cannot blindly loop that metadata-copy helper.
 4. The current `build_owner_signing_launch.py`, `Invoke-PreparedSigning.ps1` and
    `cloud_signed_transport.py` hard-require local `unsigned.json` using the
    different `costflow.cloud_signing_input.v1` contract. That path also requires
@@ -88,8 +93,16 @@ manifest manually. A hash cannot recreate inventory rows by itself.
    this exact receipt/source/producer/artifact and reusing existing inventory,
    source, PE, custody, signing, timestamp, cleanup, readback and transport code.
    Keep strict product intake and qualification assertions unchanged; add no
-   parallel builder. This adapter has not been implemented or authorized by the
-   intake result, and the original key signer remains untouched.
+   parallel builder. Offline launch preparation must use the sealed native
+   receipt and exact source/API/approval descriptors to produce a disabled,
+   reviewable candidate; it cannot call the current `make_bundle` local-manifest
+   intake before the runner reconstructs it. Complete reconstruction and payload
+   readback belong in the runner's step without PFX access, followed by immediate
+   manifest/payload revalidation at the real key step. Existing internal-trust
+   `readback.v2` still calls the old input contract, so input, approval,
+   readback/publication and signed handoff must all select the explicit internal
+   adapter consistently. This adapter has not been implemented or authorized by
+   the intake result, and the original key signer remains untouched.
 5. After separately approved real custody/signing, reuse the original payload
    and existing transport/package writer. Bind a fresh signed inventory and
    native Authenticode/signer/timestamp readback, require only the approved
