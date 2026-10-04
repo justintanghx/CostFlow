@@ -1,0 +1,16 @@
+{
+  "activation_commit": "b2dd1bb0cb32b606761f8f715eaca757c7306ccb",
+  "activation_tree": "fee11488bc1af26613578666c51759a06bd8d7c0",
+  "hashes": {
+    "activation-ownerless.diff": "33176349efa346b799bc812c4fce1211156ec156b0b629a00b8aed8b791e06c5",
+    "parent-budget-authorization-ownerless.json": "6036925c3d5dfef5ce7070a56b9141b406e8a4ef71d5b5c4c7e0c11d081ee411"
+  },
+  "performed_control_changes": false,
+  "performed_tests": false,
+  "recorded_at": "2026-10-04T10:27:07.663184+00:00",
+  "reviewer_task": "/root/metadata_v2_independent_review",
+  "scope": "read-only exact7line activation and unchanged parent15min/128KiB1day/$0 reservation; no new billing/storage snapshot",
+  "source_commit": "d173806ac892040542205d6d73c7b28f26150266",
+  "source_tree": "a83eadc615438b40c8d3607c36c65ca39bc0c42e",
+  "verdict": "PASS"
+}

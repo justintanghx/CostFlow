@@ -84,6 +84,12 @@ The minimum future production verification sequence is:
    Before activation, [receipt/TOC corrections](../../docs/rehearsal/components-toc-repair-20261004/README.md)
    repaired a missing positive file flag and added bounded native source TOC
    summaries. No run was consumed; the changed source needs exact new acceptance.
+   The separately authorized [template0 native run](../../docs/rehearsal/components-template0-native-attempt-20261004/README.md)
+   completed the component command successfully but failed receipt validation
+   on a producer label containing `0`. Artifact upload was skipped, so actual
+   catalog/TOC and detailed cleanup values remain unavailable. The label and
+   regression are repaired offline; this attempt is consumed and pipeline
+   evidence acceptance remains blocked without separate new-run authorization.
    Exercise the ten-service startup order with synthetic/sanitized data in existing
    cloud CI, within accepted CI/time limits and without activation in this task.
    Real component recovery and secret custody still require private live readback.

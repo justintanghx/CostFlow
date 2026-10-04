@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import json
 import subprocess
@@ -149,6 +150,33 @@ def test_complete_positive_receipt_preserves_files_flag_and_required_metadata(tm
     record["checks"].pop("native_files_and_final_tree")
     path.write_text(json.dumps(record))
     with pytest.raises(native.restore.RestoreFailure,match="receipt_complete"):
+        native.validate(tmp_path)
+
+
+def test_native_operation_labels_are_accepted_in_complete_receipt(tmp_path,complete_receipt):
+    run=next(node for node in ast.parse(Path(native.__file__).read_text()).body
+        if isinstance(node,ast.FunctionDef) and node.name=="run")
+    labels=set()
+    for node in ast.walk(run):
+        if isinstance(node,ast.Call):
+            values={key.arg:key.value.value for key in node.keywords
+                if isinstance(key.value,ast.Constant) and type(key.value.value) is str}
+            if "operation" in values:
+                labels.add((values.get("stage","source"),values["operation"]))
+        elif isinstance(node,ast.Assign) and any(isinstance(target,ast.Name) and target.id=="sql_context" for target in node.targets):
+            if isinstance(node.value,ast.Tuple) and all(isinstance(value,ast.Constant) and type(value.value) is str
+                    for value in node.value.elts[:2]):
+                labels.add(tuple(value.value for value in node.value.elts[:2]))
+    assert labels
+    journal=native.SQLJournal(complete_receipt)
+    for stage,operation in sorted(labels):
+        journal.record({"stage":stage,"operation":operation,"returncode":0,"sqlstate":None})
+    path=tmp_path/"receipt.json"
+    path.write_text(json.dumps(complete_receipt))
+    native.validate(tmp_path)
+    journal.data["events"][0]["operation"]="source_template0_baseline"
+    path.write_text(json.dumps(complete_receipt))
+    with pytest.raises(native.restore.RestoreFailure,match="receipt_sql_operation_contract"):
         native.validate(tmp_path)
 
 

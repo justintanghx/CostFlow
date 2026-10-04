@@ -621,7 +621,7 @@ def run(args):
                 finally:
                     sql_context=None
                 receipt["source_fixture_baselines"][logical]=checked_source_baseline(
-                    scalar(cid,database,SOURCE_BASELINE_SQL,stage="source",operation="source_template0_baseline",ordinal=ordinal))
+                    scalar(cid,database,SOURCE_BASELINE_SQL,stage="source",operation="source_clean_baseline",ordinal=ordinal))
                 scalar(cid,database,base.SEED+"ALTER TABLE public.fixture OWNER TO synthetic_owner; ALTER SEQUENCE public.fixture_sequence OWNER TO synthetic_owner;\n"+DB_METADATA.replace("{target_database}", '"'+database+'"'),stage="source",operation="seed_database",ordinal=ordinal)
             receipt["checks"]["native_clean_template0_sources"]=True
             capture_started=datetime.now(UTC).isoformat()

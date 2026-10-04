@@ -28,6 +28,13 @@ positive file-check bookkeeping omission and missing TOC capture. The
 [bounded receipt/TOC repair](../../docs/rehearsal/components-toc-repair-20261004/README.md)
 names the positive checks and retains native public bootstrap/fixture TOC
 summaries. Activation requires an updated exact source/tree acceptance.
+The separately authorized [template0 native attempt](../../docs/rehearsal/components-template0-native-attempt-20261004/README.md)
+then completed the component command successfully, but failed receipt validation:
+`source_template0_baseline` violated the letters/underscore journal contract.
+No artifact was uploaded; actual catalog/TOC and detailed cleanup values were
+not recovered. The archive separates checked control-flow inferences from
+unavailable receipt values. The label is repaired offline with a producer-label
+regression; pipeline/evidence acceptance remains blocked and no retry is granted.
 
 Evaluate one real isolated single-DB restore on Lighthouse first with fresh
 scope-specific capacity evidence. Neither a second host nor15GiB root free is a
