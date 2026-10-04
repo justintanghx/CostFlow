@@ -1,4 +1,4 @@
-name: Generic current-source unsigned producer (disabled)
+name: Generic current-source unsigned producer (offline installation candidate)
 run-name: CostFlow generic unsigned batch ${{ inputs.authorization_batch }} source ${{ inputs.source_commit }}
 'on':
   workflow_dispatch:
@@ -20,7 +20,7 @@ concurrency:
 jobs:
   unsigned_product:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' &&
       github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
       github.ref == 'refs/tags/costflow-unsigned-generic-v1' &&
