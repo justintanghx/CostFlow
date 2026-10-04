@@ -1,0 +1,136 @@
+{
+  "candidate": {
+    "commit": "4100ed969bd00b59d5f8d3408226103486334bc4",
+    "parent": "e6d38a192997983b1e231e453b0b4e44cd9568cb",
+    "tree": "60e482f2a1f25ae4a90b5b8c2a442148706e9dd4"
+  },
+  "cloud_qualified": false,
+  "commit_message": "[skip ci] Frozen generic producer installation candidate; offline data only\n",
+  "commit_object": {
+    "bytes": 348,
+    "sha256": "a036553d5725c37e48a6cb0b5e400f8fcb29b682c0ebaa407474d468e4c0f651"
+  },
+  "control_files": {
+    "costflow/__init__.py": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7",
+    "costflow/services/__init__.py": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+    "costflow/services/package_content.py": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a",
+    "scripts/cloud_dev.py": "cbc74795eda3a8bb46f2e4bea6e42daf709a06ad2e13f321f39e69826d8b10ce",
+    "scripts/cloud_release_assets.py": "029ad0fc698b610a0540afce88659658d081f27813ecd3f2dea82555bd9ee074",
+    "scripts/cloud_signing_policy.json": "a6cb3d16e8b2d0aacc4640842d68ed35d58c29802b69df7f95c9cbee7018d84b",
+    "scripts/cloud_unsigned_product.py": "ffd6b853c9a3d69e1c7381f0651e36eae688264bb541e0809d72bcac078565ab",
+    "scripts/cloud_velopack_fixture.py": "aa18686cd7bc2a54bb8f3af2e7012cae8ab9dc15910ec78f04a57e0892800cf2",
+    "scripts/cloud_velopack_tool_lock.json": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
+    "scripts/fixed_signing_runtime/release_signing_preflight.py": "a741624b7541d80094f15cd4d509d585e79a608c555fc10ecbb700192ff5a1b9",
+    "scripts/fixed_signing_runtime/source_contract.py": "4312f9701281d4969dc1ad35daa07f1314bd5d6681fd44ea983577f105f66ba1",
+    "scripts/generic_producer/__init__.py": "f32d815c6c906abaa4a3e1e48f14c6c41f9f1c6995961a4b666e4f1a3e541740",
+    "scripts/generic_producer/producer.py": "560d3f2f90465b6aa8bbc76fa62a1f24b05a30d516b528c6502a6627f0f4bca7",
+    "scripts/release_226_feed.py": "8c1b8ee4d0d5bac7ad142ed400d721e7f2cbbc927b51ab1ba7886416e3bce0c1",
+    "scripts/release_signing_preflight.py": "10550f19d8024f5164f2dba7c4055f161b2cb8427cac6d38fac131e4de7ba2e7"
+  },
+  "dispatch_requested": false,
+  "execution_authorized_by_this_artifact": false,
+  "future_ref": "costflow-unsigned-generic-v1",
+  "git_author": {
+    "date": "2026-10-04T10:45:00+00:00",
+    "email": "owner-preparation@example.invalid",
+    "name": "CostFlow Owner Preparation"
+  },
+  "git_committer": {
+    "date": "2026-10-04T10:45:00+00:00",
+    "email": "owner-preparation@example.invalid",
+    "name": "CostFlow Owner Preparation"
+  },
+  "installed": false,
+  "native_qualified": false,
+  "object_only": true,
+  "offline_archive": {
+    "bytes": 13812,
+    "filename": "generic-producer-offline-installation.zip",
+    "sha256": "dd9548ed934af5b952678d465ac276f182eff6bee3bc1a40526884e9041f7a64"
+  },
+  "overlays": [
+    {
+      "base": {
+        "bytes": 6126,
+        "git_blob": "2e1df321e2bc0b3a98d08a1e1f9978353e51f568",
+        "sha256": "99350d39f656f2b9514f8c9a48b63173dba0695c4bd832169b76f1b2e216b77e"
+      },
+      "bytes": 6139,
+      "git_blob": "ec4f93634de56a91773a9ec9e6beef30b4e5c31a",
+      "mode": "100644",
+      "path": ".github/workflows/cloud-unsigned-generic.yml",
+      "sha256": "8fbd005775f5b9eb54c97e45da5f1ee1f39d8d1c807683abfea7a110ef31504c"
+    },
+    {
+      "base": {
+        "bytes": 2801,
+        "git_blob": "804eac1ad7391e8ca5839197ac3582dc01844dd6",
+        "sha256": "3ece3f985a28c2f278db7f918254e7f2b4626c9ff98ea4b5f32e3a532e7c0967"
+      },
+      "bytes": 2796,
+      "git_blob": "8bd39333aba837f0f02cf1092bfe1a9275adc33f",
+      "mode": "100644",
+      "path": "scripts/generic_producer/policy.json",
+      "sha256": "19d5d166f8d24a3668b8eb7250d2c28c43b6a1fdfa0035b44ce2b15355bdb03b"
+    }
+  ],
+  "policy_canonical_sha256": "bde7b41615d26f35b5917cfb1ea6bf9d2a61595f05964abed0d2b9660bae6469",
+  "policy_raw_sha256": "19d5d166f8d24a3668b8eb7250d2c28c43b6a1fdfa0035b44ce2b15355bdb03b",
+  "preparation_base": {
+    "commit": "e6d38a192997983b1e231e453b0b4e44cd9568cb",
+    "tree": "c74704ea52ad519089e3c5ea3238e9313e215953"
+  },
+  "preparation_only": true,
+  "refs_created": false,
+  "remaining_execution_conditions": [
+    "Owner registration and immutable tag readback of this exact candidate",
+    "Current no-spend quota/storage/history evidence and exact fresh batch authority",
+    "Real exact-product-SHA newest CI and Windows producer/artifact qualification"
+  ],
+  "remote_writes": false,
+  "repository": "justintanghx/CostFlow",
+  "schema": "costflow.generic_producer_offline_installation_freeze.v1",
+  "signing_producer_rule": {
+    "actors": [
+      "justintanghx"
+    ],
+    "artifact_name": "costflow-unsigned-product",
+    "branch_prefixes": [],
+    "branches": [
+      "costflow-unsigned-generic-v1"
+    ],
+    "code_commit": "4100ed969bd00b59d5f8d3408226103486334bc4",
+    "events": [
+      "workflow_dispatch"
+    ],
+    "workflow_path": ".github/workflows/cloud-unsigned-generic.yml",
+    "workflow_sha256": "8fbd005775f5b9eb54c97e45da5f1ee1f39d8d1c807683abfea7a110ef31504c"
+  },
+  "signing_required_ci": [
+    {
+      "actors": [
+        "justintanghx"
+      ],
+      "branch_prefixes": [
+        "cloud/generic-product/"
+      ],
+      "branches": [
+        "main",
+        "master"
+      ],
+      "events": [
+        "push",
+        "pull_request"
+      ],
+      "required_job_names": [
+        "windows-checks",
+        "postgres-linux",
+        "postgres-coverage"
+      ],
+      "source_route": "main-or-owner-product-pr-v1",
+      "workflow_path": ".github/workflows/ci.yml",
+      "workflow_sha256": "de16ed9d516ff863c1be60b0d30f860addd24c728428c0c917ab9763d503e2c2"
+    }
+  ],
+  "workflow_sha256": "8fbd005775f5b9eb54c97e45da5f1ee1f39d8d1c807683abfea7a110ef31504c"
+}

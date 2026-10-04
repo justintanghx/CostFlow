@@ -73,7 +73,11 @@ def candidate(tmp_path):
         "manifest_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         "inventory_sha256": hashlib.sha256(fixed.encoded(manifest["files"])).hexdigest(),
     }
-    policy = json.loads((ROOT / "scripts/cloud_fixed_signing_policy.json").read_bytes())
+    # Retain the original v5-policy behavior alongside the generic-policy suite.
+    policy = json.loads(subprocess.check_output([
+        "git", "-C", str(ROOT), "show",
+        "0d605f42fe1e8f9a625ae66afef2bf956d352b6d:scripts/cloud_fixed_signing_policy.json",
+    ], timeout=10))
     policy["producer_policy"]["workflow_sha256"] = "7" * 64
     policy["required_ci"][0]["workflow_sha256"] = "8" * 64
     run = {
@@ -324,9 +328,11 @@ def test_checked_in_workflow_and_policy_are_inert_and_separate():
     assert job["steps"][-1]["uses"].startswith("actions/upload-artifact@")
     policy = json.loads((ROOT / "scripts/cloud_fixed_signing_policy.json").read_bytes())
     fixed.check_policy(policy)
-    assert policy["producer_policy"]["workflow_sha256"] == (
-        "afbd27d27164aa5ad8db72907009301f6cc533f0c17b480eab8787fb944426a7"
-    )
+    freeze = json.loads((ROOT / "docs/generic-producer/FROZEN_INSTALLATION.json").read_bytes())
+    assert policy["producer_policy"] == freeze["signing_producer_rule"]
+    assert policy["producer_policy"]["code_commit"] == freeze["candidate"]["commit"]
+    assert policy["producer_policy"]["workflow_sha256"] == freeze["workflow_sha256"]
+    assert policy["required_ci"] == freeze["signing_required_ci"]
     assert "approved_sources" not in policy and "retired_artifacts" not in policy
     authority = json.loads((ROOT / "scripts/cloud_fixed_signing_authority.json").read_bytes())
     assert authority["enabled"] is False and authority["workflow_sha"] == ""

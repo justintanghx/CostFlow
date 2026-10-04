@@ -440,6 +440,35 @@ def test_blank_code_commit_is_preparation_only(patched):
         source.validate_strategy(values[1])
 
 
+def test_frozen_initial_installation_policy_accepts_product_data_and_exact_legacy(patched):
+    source, fixed, _ = patched
+    request, _, producer, proof, authority, _ = sample(source)
+    policy = json.loads((ROOT / "scripts/cloud_fixed_signing_policy.json").read_bytes())
+    freeze = json.loads((ROOT / "docs/generic-producer/FROZEN_INSTALLATION.json").read_bytes())
+    fixed.check_policy(policy)
+    assert policy["producer_policy"] == freeze["signing_producer_rule"]
+    candidate = freeze["candidate"]["commit"]
+    assert candidate != request["source_commit"]
+    raw = (ROOT / PRODUCER_PATH).read_bytes().replace(
+        b" (disabled)\n", b" (offline installation candidate)\n", 1
+    ).replace(b"      false && github.repository", b"      github.repository", 1)
+    assert sha(raw) == freeze["workflow_sha256"] == policy["producer_policy"]["workflow_sha256"]
+    producer["head_sha"] = producer["head_commit"]["id"] = candidate
+    proof["producer_workflow"] = blob(PRODUCER_PATH, raw)
+    profile = source.derive_profile(BASE, request, policy, producer, proof, authority)
+    assert profile["source"]["commit"] == request["source_commit"]
+    producer["head_sha"] = producer["head_commit"]["id"] = request["source_commit"]
+    with pytest.raises(source.gate.PreparationError):
+        source.derive_profile(BASE, request, policy, producer, proof, authority)
+
+    from tests.test_fixed_signing_source_contract import legacy_sample
+    from tests.test_fixed_signing_source_contract import sample as legacy_fixture
+    legacy = legacy_sample(legacy_fixture.__wrapped__())
+    legacy[1].clear()
+    legacy[1].update(policy)
+    assert source.derive_profile(BASE, *legacy) == BASE
+
+
 def test_retained_legacy_and_original_policy_paths_on_patched_modules(patched, tmp_path):
     _, _, copies = patched
     harness = tmp_path / "retained.py"

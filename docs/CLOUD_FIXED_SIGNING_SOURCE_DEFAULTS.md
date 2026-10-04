@@ -5,6 +5,33 @@ These source-backed defaults replace empty workflow hashes and the invented
 record describes existing evidence; it does not install or enable a producer,
 CI workflow, or signing entry.
 
+## Integrated default before initial installation
+
+The current disabled policy uses the generic producer and exact real-CI route,
+frozen in [FROZEN_INSTALLATION.json](generic-producer/FROZEN_INSTALLATION.json).
+Producer code commit `4100ed969bd00b59d5f8d3408226103486334bc4` and tree
+`60e482f2a1f25ae4a90b5b8c2a442148706e9dd4` are offline Git objects and installation
+data only. No producer ref, workflow registration or cloud execution exists for
+this candidate. Its enabled workflow hash is
+`8fbd005775f5b9eb54c97e45da5f1ee1f39d8d1c807683abfea7a110ef31504c`;
+the checked-in generic workflow remains literally false with hash `99350d39…`.
+Future installation must reproduce and read back the exact frozen candidate,
+not substitute an enabled descendant or the disabled C preparation commit.
+
+The product SHA stays independent data. New products require the newest successful
+attempt-1 CI for that exact SHA: main/master push, or a current open/unmerged
+same-owner nonfork `cloud/generic-product/*` PR to main/master. All three required
+jobs, run and current PR head must agree; a newer failure cannot fall back to an
+older green run. Future producer installation/execution, quota/history/storage,
+real CI and Windows artifact readback remain unqualified.
+
+The closed original-artifact exception below remains usable immediately in the
+already approved native batch. It does not wait for generic producer installation
+or require a rebuild. Existing owner custody/installation/acceptance authorizations
+remain in force. The previous downloaded package and its owner Check plan are
+historical evidence; the integrated 37-file package requires a new exact Check
+before the first immutable v1 installation.
+
 ## Reviewed definitions and scope
 
 The original unsigned producer definition is 5,420 UTF-8 bytes with SHA256
@@ -29,7 +56,7 @@ The actual required jobs are `windows-checks`, `postgres-linux`, and
 branch `codex/bugfix-batch-20260910`.
 [Exact CI definition](https://github.com/justintanghx/CostFlow/blob/c2f889cb7543e94df600895fc70ebdcd45969f2a/.github/workflows/ci.yml).
 
-CI defaults allow main/master and that exact observed branch, with no branch
+Historical CI defaults allowed main/master and that exact observed branch, with no branch
 prefix expansion, `push`/`pull_request`, and owner actors. Existing CI triggers
 main/master pushes and pull requests; cloud producer branch pushes do not
 automatically run it. No additional CI job or repeat CI run is required for
@@ -53,8 +80,8 @@ At the same observation, current main had no producer workflow file
 ([contents endpoint](https://api.github.com/repos/justintanghx/CostFlow/contents/.github/workflows/cloud-unsigned-product.yml?ref=main), HTTP 404).
 The original v5 workflow, fixed source/version/allocation, and consumed-run
 history remain unchanged. Generic operation needs a separately reviewed
-producer that builds its own exact HEAD and derives source/version/lock/recipe
-data, plus an explicitly approved existing-CI branch/event route. Its frozen
+producer that keeps its installed control HEAD separate from the requested product
+SHA and derives source/version/lock/recipe data, plus the exact existing-CI route. Its frozen
 workflow bytes and successful exact-source jobs must then satisfy the source
 contract. Filling these historical defaults alone does not establish that
 future route.

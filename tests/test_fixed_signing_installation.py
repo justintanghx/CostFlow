@@ -270,10 +270,9 @@ def test_real_default_recommendations_stay_disabled_and_observed():
     value = json.loads((ROOT / "scripts/cloud_fixed_signing_policy.json").read_bytes())
     assert value["execution_enabled"] is False
     assert all(v is False for v in value["authorizations"].values())
-    assert value["producer_policy"]["workflow_sha256"] == (
-        "afbd27d27164aa5ad8db72907009301f6cc533f0c17b480eab8787fb944426a7"
-    )
-    assert value["producer_policy"]["branches"] == ["cloud/unsigned-product-activation-v5"]
+    freeze = json.loads((ROOT / "docs/generic-producer/FROZEN_INSTALLATION.json").read_bytes())
+    assert value["producer_policy"] == freeze["signing_producer_rule"]
+    assert value["required_ci"] == freeze["signing_required_ci"]
     ci = value["required_ci"][0]
     assert (
         ci["workflow_sha256"] == "de16ed9d516ff863c1be60b0d30f860addd24c728428c0c917ab9763d503e2c2"

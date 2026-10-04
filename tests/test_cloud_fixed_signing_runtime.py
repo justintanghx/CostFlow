@@ -9,6 +9,7 @@ import copy
 import hashlib
 import json
 import struct
+import subprocess
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -127,7 +128,11 @@ def prepared(tmp_path, monkeypatch, request):
         "manifest_sha256": sha(fixed.encoded(normalized)),
         "inventory_sha256": sha(fixed.encoded(files)),
     }
-    policy = json.loads((ROOT / "scripts/cloud_fixed_signing_policy.json").read_bytes())
+    # Original synthetic v5 proof remains covered independently of generic proofs.
+    policy = json.loads(subprocess.check_output([
+        "git", "-C", str(ROOT), "show",
+        "0d605f42fe1e8f9a625ae66afef2bf956d352b6d:scripts/cloud_fixed_signing_policy.json",
+    ], timeout=10))
     producer_bytes = b"trusted producer definition"
     ci_bytes = b"trusted CI definition"
     policy["producer_policy"]["workflow_sha256"] = sha(producer_bytes)

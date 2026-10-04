@@ -1,5 +1,18 @@
 # Current-source unsigned producer — disabled preparation
 
+Integration update: the reviewed three-file patch is now installed in the
+preparation branch; source-map and all 15 producer control pins are refreshed.
+[FROZEN_INSTALLATION.json](FROZEN_INSTALLATION.json) binds the future enabled
+producer to offline candidate `4100ed969bd00b59d5f8d3408226103486334bc4` / tree
+`60e482f2a1f25ae4a90b5b8c2a442148706e9dd4`, including exact workflow/policy/overlay
+bytes. This candidate exists only as local Git objects and an offline data ZIP;
+no ref, registration, authority variable or workflow has been enabled remotely.
+The fixed signer policy pins that candidate ahead of its initial immutable v1
+installation, while preserving the exact old-artifact acceptance. Owner approval
+for fixed signer installation/custody/bounded acceptance already exists; this
+generic preparation does not ask for it again. The C evidence below records its
+original independent preparation, before the integrated freeze and new review.
+
 交付目标是让团队提交一个新的产品 commit 后，复用同一个已审阅的云端构建入口，
 自动核对源码、已有 CI 和产物，再把六个公开标识交给固定签名入口。用户不需要为
 每个产品 SHA 改 Python、workflow 或签名配置。当前交付保持关闭，未运行云端 CI。

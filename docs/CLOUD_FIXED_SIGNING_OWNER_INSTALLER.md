@@ -16,6 +16,19 @@ workflow in CostFlow. Its 37-file candidate installs only into
 `justintanghx/CostFlow-Signing`. All native readiness and promotion flags remain
 false. Preparing or installing this candidate does not qualify native signing.
 
+The integrated candidate replaces the previous `0d605f42` owner delivery for
+installation. Three runtime readers, outer policy, source-map and one workflow LF
+attribute rule changed; the
+37-file membership, frozen native signer/intake predicates, enabled signer
+workflow and public certificates did not. Its policy already binds the exact
+offline generic producer candidate and current CI route described in
+[source defaults](CLOUD_FIXED_SIGNING_SOURCE_DEFAULTS.md). The previous owner
+candidate `764e5992b604f5a53dbaf48a8a99c788985b93cd` and plan SHA `9a0beb044…`
+must not be installed with this revision. Run a fresh Check on the final package;
+the actual Signing commit/tree and plan hash will change. Old download bytes
+remain preserved. Native acceptance of the original artifact can proceed after
+this one consistent installation without waiting for a generic cloud build.
+
 ## Exact owner-local sequence
 
 Use the reviewed source checkout's `scripts/install_fixed_signing_entry.py`.

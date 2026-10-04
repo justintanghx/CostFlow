@@ -35,15 +35,16 @@
     "resource_budget": false
   },
   "producer_policy": {
-    "workflow_path": ".github/workflows/cloud-unsigned-product.yml",
-    "workflow_sha256": "afbd27d27164aa5ad8db72907009301f6cc533f0c17b480eab8787fb944426a7",
+    "workflow_path": ".github/workflows/cloud-unsigned-generic.yml",
+    "workflow_sha256": "8fbd005775f5b9eb54c97e45da5f1ee1f39d8d1c807683abfea7a110ef31504c",
     "artifact_name": "costflow-unsigned-product",
+    "code_commit": "4100ed969bd00b59d5f8d3408226103486334bc4",
     "branches": [
-      "cloud/unsigned-product-activation-v5"
+      "costflow-unsigned-generic-v1"
     ],
     "branch_prefixes": [],
     "events": [
-      "push"
+      "workflow_dispatch"
     ],
     "actors": [
       "justintanghx"
@@ -53,24 +54,26 @@
     {
       "workflow_path": ".github/workflows/ci.yml",
       "workflow_sha256": "de16ed9d516ff863c1be60b0d30f860addd24c728428c0c917ab9763d503e2c2",
-      "required_job_names": [
-        "windows-checks",
-        "postgres-linux",
-        "postgres-coverage"
-      ],
       "branches": [
         "main",
-        "master",
-        "codex/bugfix-batch-20260910"
+        "master"
       ],
-      "branch_prefixes": [],
+      "branch_prefixes": [
+        "cloud/generic-product/"
+      ],
       "events": [
         "push",
         "pull_request"
       ],
       "actors": [
         "justintanghx"
-      ]
+      ],
+      "required_job_names": [
+        "windows-checks",
+        "postgres-linux",
+        "postgres-coverage"
+      ],
+      "source_route": "main-or-owner-product-pr-v1"
     }
   ]
 }
