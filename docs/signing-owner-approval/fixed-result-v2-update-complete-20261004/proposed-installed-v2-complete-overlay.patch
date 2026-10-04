@@ -1,0 +1,312 @@
+diff --git a/.github/workflows/cloud-signing-fixed.yml b/.github/workflows/cloud-signing-fixed.yml
+--- a/.github/workflows/cloud-signing-fixed.yml
++++ b/.github/workflows/cloud-signing-fixed.yml
+@@ -22,7 +22,7 @@
+       github.repository == 'justintanghx/CostFlow-Signing' &&
+       github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' &&
+       github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
+-      github.ref == 'refs/tags/costflow-signing-fixed-v1' &&
++      github.ref == 'refs/tags/costflow-signing-fixed-v2' &&
+       github.workflow_sha == vars.COSTFLOW_FIXED_WORKFLOW_SHA
+     runs-on: windows-2025
+     timeout-minutes: 30
+@@ -165,40 +165,15 @@
+           exit $LASTEXITCODE
+       - name: Stage hash-bound public receipts and signed payload
+         run: |
+-          $ErrorActionPreference='Stop'
+-          $stage=Join-Path $env:RUNNER_TEMP 'costflow-fixed-result'
+-          if(Test-Path -LiteralPath $stage){throw 'Fresh result stage required'}
+-          [void][IO.Directory]::CreateDirectory($stage)
+-          Copy-Item -LiteralPath "$env:RUNNER_TEMP/costflow-prepared-signing/payload" -Destination (Join-Path $stage 'payload') -Recurse -Force
+-          $receipts=@{
+-            'request.json'='costflow-fixed-api/request.json'
+-            'authority.json'='costflow-fixed-api/authority.json'
+-            'context.json'='costflow-fixed-api/context.json'
+-            'request-policy.json'='costflow-fixed-api/request-policy.json'
+-            'approval.json'='costflow-fixed-api/approval.json'
+-            'unsigned-manifest.json'='costflow-prepared-input/internal-input.json'
+-            'normalized-input.json'='costflow-prepared-input/normalized-input.json'
+-            'readback.json'='costflow-prepared-signing/readback.json'
+-            'result.json'='costflow-prepared-signing/result.json'
+-            'root-result.json'='costflow-root-result.json'
+-            'supervisor.json'='costflow-root-diagnostics/supervisor.json'
+-            'private-diagnostic.json'='costflow-prepared-signing/diagnostic.json'
+-            'synthetic-profile.json'='costflow-fixed-synthetic-profile.json'
+-          }
+-          foreach($name in $receipts.Keys){
+-            $source=Join-Path $env:RUNNER_TEMP $receipts[$name]
+-            $item=Get-Item -LiteralPath $source
+-            if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 4194304){throw 'Public receipt unavailable'}
+-            Copy-Item -LiteralPath $source -Destination (Join-Path $stage $name)
+-          }
+-          $size=(Get-ChildItem -LiteralPath $stage -Recurse -File -Force|Measure-Object Length -Sum).Sum
+-          if($size -gt 251658240){throw 'Result upload cap exceeded'}
++          python scripts/cloud_fixed_signing_runtime.py pack-result --runner-temp "$env:RUNNER_TEMP"
++          exit $LASTEXITCODE
+       - name: Upload qualified internal bytes only; no release or deploy
+         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+         with:
+           name: costflow-fixed-signed-${{ inputs.artifact_id }}-${{ github.run_id }}
+-          path: ${{ runner.temp }}/costflow-fixed-result/
++          path: ${{ runner.temp }}/costflow-fixed-result.zip
+           retention-days: 1
++          compression-level: 0
+           if-no-files-found: error
+           include-hidden-files: true
+       - name: Sanitized signing and Root cleanup evidence only
+diff --git a/scripts/Get-CostFlowFixedSigningMetadata.ps1 b/scripts/Get-CostFlowFixedSigningMetadata.ps1
+--- a/scripts/Get-CostFlowFixedSigningMetadata.ps1
++++ b/scripts/Get-CostFlowFixedSigningMetadata.ps1
+@@ -75,7 +75,7 @@
+     if($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne 'justintanghx/CostFlow-Signing' -or
+         $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or $env:GITHUB_ACTOR -cne 'justintanghx' -or
+         $env:GITHUB_TRIGGERING_ACTOR -cne 'justintanghx' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or
+-        $env:GITHUB_JOB -cne 'sign' -or $env:GITHUB_REF -cne 'refs/tags/costflow-signing-fixed-v1' -or
++        $env:GITHUB_JOB -cne 'sign' -or $env:GITHUB_REF -cne 'refs/tags/costflow-signing-fixed-v2' -or
+         $env:GITHUB_WORKFLOW_SHA -cnotmatch '^[0-9a-f]{40}$' -or
+         $env:GITHUB_WORKFLOW_SHA -cne $env:APPROVED_WORKFLOW_SHA -or -not $sourceToken -or -not $historyToken) {
+         throw 'Fixed owner dispatch authority unavailable'
+diff --git a/scripts/cloud_fixed_signing.py b/scripts/cloud_fixed_signing.py
+--- a/scripts/cloud_fixed_signing.py
++++ b/scripts/cloud_fixed_signing.py
+@@ -18,7 +18,7 @@
+ SOURCE = "justintanghx/CostFlow"
+ DESTINATION = "justintanghx/CostFlow-Signing"
+ WORKFLOW = "cloud-signing-fixed.yml"
+-REF = "costflow-signing-fixed-v1"
++REF = "costflow-signing-fixed-v2"
+ FIELDS = {
+     "build_run_id",
+     "artifact_id",
+diff --git a/scripts/cloud_fixed_signing_policy.json b/scripts/cloud_fixed_signing_policy.json
+--- a/scripts/cloud_fixed_signing_policy.json
++++ b/scripts/cloud_fixed_signing_policy.json
+@@ -41,7 +41,7 @@
+     "workflow_path": ".github/workflows/cloud-unsigned-generic.yml",
+     "workflow_sha256": "8fbd005775f5b9eb54c97e45da5f1ee1f39d8d1c807683abfea7a110ef31504c"
+   },
+-  "ref": "costflow-signing-fixed-v1",
++  "ref": "costflow-signing-fixed-v2",
+   "required_ci": [
+     {
+       "actors": [
+diff --git a/scripts/cloud_fixed_signing_runtime.py b/scripts/cloud_fixed_signing_runtime.py
+--- a/scripts/cloud_fixed_signing_runtime.py
++++ b/scripts/cloud_fixed_signing_runtime.py
+@@ -13,6 +13,7 @@
+ import json
+ import os
+ import re
++import shutil
+ import subprocess
+ import sys
+ import zipfile
+@@ -48,6 +49,29 @@
+ READBACK = "costflow.internal_test_signing_readback.v1"
+ RESULT = "costflow.internal_test_signing_result.v1"
+ require = fixed.require
++UPLOAD_BYTES = 240 * 1024 * 1024
++# The Actions ZIP wrapper (level 0) and the later duplicate/failure diagnostic
++# still count against the same approved aggregate upload/download budget.
++WRAPPER_RESERVE = 1024 * 1024
++DIAGNOSTIC_RESERVE = 131072
++RESULT_ARCHIVE_CAP = UPLOAD_BYTES - WRAPPER_RESERVE - DIAGNOSTIC_RESERVE
++DISK_RESERVE = 64 * 1024 * 1024
++RESULT_ARCHIVE = "costflow-fixed-result.zip"
++RESULT_RECEIPTS = {
++    "request.json": "costflow-fixed-api/request.json",
++    "authority.json": "costflow-fixed-api/authority.json",
++    "context.json": "costflow-fixed-api/context.json",
++    "request-policy.json": "costflow-fixed-api/request-policy.json",
++    "approval.json": "costflow-fixed-api/approval.json",
++    "unsigned-manifest.json": "costflow-prepared-input/internal-input.json",
++    "normalized-input.json": "costflow-prepared-input/normalized-input.json",
++    "readback.json": "costflow-prepared-signing/readback.json",
++    "result.json": "costflow-prepared-signing/result.json",
++    "root-result.json": "costflow-root-result.json",
++    "supervisor.json": "costflow-root-diagnostics/supervisor.json",
++    "private-diagnostic.json": "costflow-prepared-signing/diagnostic.json",
++    "synthetic-profile.json": "costflow-fixed-synthetic-profile.json",
++}
+ 
+ 
+ def load(path: Path, sha: str | None = None) -> dict:
+@@ -332,6 +356,91 @@
+     return manifest
+ 
+ 
++class BoundedArchiveWriter:
++    """Bound physical ZIP bytes, including rewritten headers/central directory."""
++
++    def __init__(self, stream, cap):
++        self.stream, self.cap = stream, cap
++
++    def write(self, data):
++        require(self.stream.tell() + len(data) <= self.cap, "FIXED_RESULT_UPLOAD_CAP")
++        return self.stream.write(data)
++
++    def tell(self):
++        return self.stream.tell()
++
++    def seek(self, *args):
++        return self.stream.seek(*args)
++
++    def flush(self):
++        self.stream.flush()
++
++
++def pack_result(runner_temp: Path) -> dict:
++    """One bounded compressed archive directly from already verified payload.
++
++    No raw staging copy. Receipts are closed-listed and every payload byte is
++    re-bound to readback while compressed. Only this newly created output is
++    removed on failure; pre-existing files and the signing output are preserved.
++    """
++    require(runner_temp.is_dir()
++            and not any(p.is_symlink() or p.is_junction() for p in (runner_temp, *runner_temp.parents)),
++            "FIXED_RESULT_DIRECTORY")
++    output = runner_temp / RESULT_ARCHIVE
++    require(not output.exists() and not output.is_symlink(), "FIXED_RESULT_EXISTS")
++    receipts = {}
++    for name, relative in RESULT_RECEIPTS.items():
++        path = runner_temp / relative
++        gate._ordinary(path)
++        require(0 < path.stat().st_size <= 4 * 1024 * 1024, "FIXED_RESULT_RECEIPT_CAP")
++        receipts[name] = {"path": path, "bytes": path.stat().st_size, "sha256": gate._sha256(path)}
++    readback = load(receipts["readback.json"]["path"], receipts["readback.json"]["sha256"])
++    require(readback.get("schema") == READBACK, "FIXED_RESULT_READBACK")
++    rows = gate._declared_inventory(readback["files"])
++    root = runner_temp / "costflow-prepared-signing/payload"
++    gate._inventory(readback["files"], root)
++    members = {"payload/" + name: {**row, "path": root / name} for name, row in rows.items()}
++    members.update(receipts)
++    unpacked = sum(row["bytes"] for row in members.values())
++    require(len(members) <= fixed.LIMITS["max_files"] + len(RESULT_RECEIPTS)
++            and unpacked <= fixed.LIMITS["unpacked_bytes"], "FIXED_RESULT_UNPACKED_CAP")
++    require(shutil.disk_usage(runner_temp).free >= RESULT_ARCHIVE_CAP + DISK_RESERVE,
++            "FIXED_RESULT_DISK_CAP")
++    created = False
++    try:
++        with output.open("xb") as stream:
++            created = True
++            writer = BoundedArchiveWriter(stream, RESULT_ARCHIVE_CAP)
++            with zipfile.ZipFile(writer, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
++                for name, row in sorted(members.items()):
++                    gate._ordinary(row["path"], public_ca_bundle=name == "payload/_internal/certifi/cacert.pem")
++                    info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
++                    info.compress_type = zipfile.ZIP_DEFLATED
++                    info.external_attr = 0o100644 << 16
++                    info.file_size = row["bytes"]
++                    digest, size = hashlib.sha256(), 0
++                    with row["path"].open("rb") as source, archive.open(info, "w") as member:
++                        while chunk := source.read(1024 * 1024):
++                            size += len(chunk)
++                            require(size <= row["bytes"], "FIXED_RESULT_SOURCE_CHANGED")
++                            digest.update(chunk)
++                            member.write(chunk)
++                    require(size == row["bytes"] and digest.hexdigest() == row["sha256"],
++                            "FIXED_RESULT_SOURCE_CHANGED")
++        size = output.stat().st_size
++        require(0 < size <= RESULT_ARCHIVE_CAP, "FIXED_RESULT_UPLOAD_CAP")
++        return {"schema": "costflow.fixed_signing_result_archive.v1", "archive": RESULT_ARCHIVE,
++                "bytes": size, "sha256": gate._sha256(output), "unpacked_bytes": unpacked,
++                "member_count": len(members), "upload_bytes_limit": UPLOAD_BYTES,
++                "wrapper_reserve_bytes": WRAPPER_RESERVE,
++                "diagnostic_reserve_bytes": DIAGNOSTIC_RESERVE, "retention_days": 1,
++                "promotion_allowed": False}
++    except BaseException:
++        if created:
++            output.unlink()
++        raise
++
++
+ def reconstruct(
+     request: dict,
+     policy: dict,
+@@ -679,6 +788,7 @@
+             "history",
+             "readback",
+             "publication",
++            "pack-result",
+             "cms",
+         ],
+     )
+@@ -695,12 +805,17 @@
+         "result",
+         "history",
+         "outer",
++        "runner-temp",
+     ):
+         parser.add_argument("--" + name, type=Path)
+     for name in ("policy-sha256", "manifest-sha256", "unsigned-manifest-sha256", "approval-sha256"):
+         parser.add_argument("--" + name)
+     args = parser.parse_args(argv)
+     try:
++        if args.mode == "pack-result":
++            result = pack_result(args.runner_temp)
++            print(json.dumps(result, allow_nan=False))
++            return 0
+         if args.mode == "cms":
+             return gate.main(["cms", "--artifact-root", str(args.artifact_root)])
+         api = Path(os.environ["RUNNER_TEMP"]) / "costflow-fixed-api"
+diff --git a/scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1 b/scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1
+--- a/scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1
++++ b/scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1
+@@ -51,7 +51,7 @@
+     $repository = $(if ($signing) {'justintanghx/CostFlow-Signing'} else {'justintanghx/CostFlow'})
+     $ref = $(if ($signing) {'refs/heads/cloud/signing-owner-activation'} else {'refs/heads/cloud/signing-root-rehearsal-activation-v7'})
+     if (-not $internalInput -or $Mode -cne 'Sign') { throw 'Fixed internal signing route only' }
+-    $ref = 'refs/tags/costflow-signing-fixed-v1'
++    $ref = 'refs/tags/costflow-signing-fixed-v2'
+     $eventName = $(if ($signing) {'workflow_dispatch'} else {'push'})
+     $job = $(if ($signing) {'sign'} else {'root_rehearsal'})
+     if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne $repository -or
+diff --git a/scripts/fixed_signing_runtime/release_signing_preflight.py b/scripts/fixed_signing_runtime/release_signing_preflight.py
+--- a/scripts/fixed_signing_runtime/release_signing_preflight.py
++++ b/scripts/fixed_signing_runtime/release_signing_preflight.py
+@@ -444,7 +444,8 @@
+     """Shared custody/native authority; each caller first checks its own input schema."""
+     _require(expected_ref in {"refs/heads/cloud/signing-owner-activation",
+                              "refs/heads/cloud/signing-owner-internal-v5",
+-                             "refs/tags/costflow-signing-fixed-v1"},
++                             "refs/tags/costflow-signing-fixed-v1",
++                             "refs/tags/costflow-signing-fixed-v2"},
+              "Explicit signing route required")
+     implementation = approval["implementation"]
+     _require(set(implementation) == {"commit", "tree"}
+diff --git a/scripts/fixed_signing_runtime/source-map.json b/scripts/fixed_signing_runtime/source-map.json
+--- a/scripts/fixed_signing_runtime/source-map.json
++++ b/scripts/fixed_signing_runtime/source-map.json
+@@ -10,9 +10,10 @@
+     },
+     "Invoke-CostFlowCurrentUserRoot.ps1": {
+       "source_sha256": "5ea45ec97f56b0d22096d2ef0001bbea6ed84ad1b6ce565104be2bdf2986e035",
+-      "adapted_sha256": "ba4bffc282daeda87f45bdf77a93f4869e65d9b11c948972f9dcfdefce2131dd",
++      "adapted_sha256": "46e12b43e65e0a32886783a8e36cdab42081082039b02ffb329a5fb98dc16f21",
+       "byte_identical": false,
+-      "policy_path_only_since_a471": true
++      "policy_path_only_since_a471": false,
++      "reviewed_fixed_v2_ref_substitution": true
+     },
+     "Invoke-BoundedPublicRootRehearsal.ps1": {
+       "source_sha256": "ec7c47e9c3dfa74f896284ab378f8c6ca54ab756ef57a82ae353930c362299a4",
+@@ -31,7 +32,7 @@
+     },
+     "release_signing_preflight.py": {
+       "source_sha256": "8ed50c99f4a77ce299937832d93ad90fdbd83b572b82019a8578fa5d79b49f7e",
+-      "adapted_sha256": "a741624b7541d80094f15cd4d509d585e79a608c555fc10ecbb700192ff5a1b9",
++      "adapted_sha256": "390e6c78c3a8f02f9a6ecd30c585421038229849d7dab6073e548e851ab33b43",
+       "byte_identical": false
+     },
+     "cloud_signing_policy.json": {
+@@ -176,7 +177,8 @@
+     },
+     "verify_owner_authority": {
+       "byte_identical": false,
+-      "source_sha256": "ed09546f7a873560ea003fd70349ec3716ba865d6406f90125835315231340e4"
++      "source_sha256": "ed09546f7a873560ea003fd70349ec3716ba865d6406f90125835315231340e4",
++      "reviewed_added_route": "refs/tags/costflow-signing-fixed-v2"
+     },
+     "verify_approval": {
+       "byte_identical": true,

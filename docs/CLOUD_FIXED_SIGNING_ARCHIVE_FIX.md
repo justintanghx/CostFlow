@@ -47,31 +47,57 @@ The owner-reported installed commit is
 An exact read-only owner baseline must confirm this before an update. This task
 does not read/write Signing, grants, secrets or server settings.
 
-The concrete five-file proposal is available directly in this preparation
-branch; local can fetch it with the existing owner `gh` login, with no Library
-download or new helper. Both files retain their original review-package bytes:
+The previous five-file proposal is **not installable**. Preserve it only as
+historical evidence. Local's rejected candidate
+`244933eed5e41934a234d176612af871f06d7368` / tree
+`a7033ab0c02438bbad3a8aaec5836b0dfadebc34` must not be installed or dispatched.
+The omitted shared preflight accepted only fixed v1, and the Root wrapper also
+required v1. A controller **Check** alone does not call `validate_authority` and
+therefore was insufficient evidence for that versioned proposal.
 
-- [proposed-installed-v2-overlay.patch](signing-owner-approval/fixed-result-v2-update-20261004/proposed-installed-v2-overlay.patch):
-  12490 bytes, SHA-256
-  `ae21993d834969c7472c96592d692bbf9354d040dbf1e49ed07f5165813cbdf9`.
-- [proposed-overlay-manifest.json](signing-owner-approval/fixed-result-v2-update-20261004/proposed-overlay-manifest.json):
-  3548 bytes, SHA-256
-  `7ef473089ed4d2b1ba38de8666934ea8b901e956f151935abdde225e9b2cbc72`.
+Use the replacement complete proposal directly from this preparation branch;
+local can fetch it with the existing owner `gh` login, with no Library download
+or new helper:
 
-Fetch both by the exact published preparation commit, decode the Contents API's
-base64 bytes, and verify these SHA-256 values. The behavioral source is commit
-`9fd638aebc3da41396ec0c4c1be753df12c720b4`; its Recovery controller is
-`scripts/cloud_fixed_signing_controller.py` (47927 bytes, SHA-256
-`5f3fe250fb97aa8d606ffa604a7fe5513103c588aa86a8339aa8be9c7eca3b52`).
-The patch baseline is the saved enabled 37-file candidate with archive SHA-256
+- [proposed-installed-v2-complete-overlay.patch](signing-owner-approval/fixed-result-v2-update-complete-20261004/proposed-installed-v2-complete-overlay.patch):
+  16050 bytes, SHA-256
+  `1bfdeb90e0bd3ef2c07d552d7af06893245686acf8237673e29da0198227ddd1`.
+- [proposed-complete-overlay-manifest.json](signing-owner-approval/fixed-result-v2-update-complete-20261004/proposed-complete-overlay-manifest.json):
+  15904 bytes, SHA-256
+  `48c576594c12f3b5aec0010429f31d3bfc617cd3bdfd29b25bb3d1d5ddf229c4`.
+
+Fetch by the exact published preparation commit, decode the Contents API's
+base64 bytes, and verify these SHA-256 values. The patch baseline is the saved
+enabled 37-file candidate with archive SHA-256
 `81f6013e4a08ec4d77c4aaaf8aa06fed3e45f54c85c0f6ac40a09abe202414ec`.
-The manifest lists all five before/after Git blob IDs, SHA-256 values and final
-lengths. Verify the **actual** Signing baseline's five blobs before applying
-the patch in a fresh offline planning directory; stop on a mismatch. The offline
-apply/Check already passed, preserving the other 32 members and unrelated files.
-Use the same updated `cloud_fixed_signing.py` REF for Recovery's controller.
-This provides the minimal read-only plan input; it does not update installed refs
-or variables. Do not rerun the initial installer to bypass its existing-entry stop.
+The manifest lists the eight before/after Git blobs and hashes, plus **all 37**
+final paths/modes/lengths/hashes. Verify the actual Signing baseline, apply only
+in a fresh offline planning directory, and verify every final descriptor. Stop
+on any mismatch. The other 29 members and unrelated files are preserved.
+
+The tests reconstruct the full exact baseline carrier, apply this exact patch,
+verify all 37 files, and bind authority/native permission/budget to an actual
+clean local Git commit/tree. A fresh interpreter imports the complete candidate
+and calls **`controller.validate_authority`**, **`runtime.check_authority`** and
+**`runtime.gate.verify_owner_authority`** with the same consistent documents.
+It also executes both real authority CLIs. This is the local validator call path,
+with no mocked gate. v1/v2 context mismatch, unknown v3/alternate refs, changed
+workflow/policy identity and invalid owner/attempt are rejected. A full Root
+wrapper process is observed at its actual hosted/ref guard, then deliberately
+stopped before private handoff/native calls. This is portable preflight evidence,
+not Windows/native acceptance or owner approval of a test batch.
+The [complete combination validation receipt](signing-owner-approval/fixed-result-v2-update-complete-20261004/complete-authority-preflight-validation.json)
+records the exact overlay hashes, bound offline Git identity and document hashes,
+11 rejection cases, both actual authority CLIs, the full Root route probe and
+**758 passing related tests**.
+
+Recovery's controller code remains unchanged (47927 bytes, SHA-256
+`5f3fe250fb97aa8d606ffa604a7fe5513103c588aa86a8339aa8be9c7eca3b52`).
+It must import the same complete v2 candidate's fixed/runtime/preflight modules,
+not v1 files from a different checkout. Local must repeat the actual
+`controller.validate_authority(request, policy, authority, policy_sha256)` call
+on its newly frozen real installation plan before any write. The initial
+installer's existing-entry stop must not be bypassed.
 
 1. Preserve the current v1 commit/tree and immutable
    `refs/tags/costflow-signing-fixed-v1`. **Never move that tag.** Stage a new
@@ -79,20 +105,22 @@ or variables. Do not rerun the initial installer to bypass its existing-entry st
    normal fast-forward from the actual Signing default-branch head. Keep its
    workflow filename/registration and all unrelated tree entries. No second
    active workflow, push/PR trigger, forced ref, release or producer activation.
-2. The installed behavioral diff is only `cloud_fixed_signing_runtime.py` and
-   the workflow's result packing/upload block. The Recovery controller must be
-   updated at the same time to read the inner result archive. The disabled
-   CostFlow workflow and its carrier hash are source safety/data changes only;
-   37-file runtime membership remains the same. Frozen native/17 shared files,
-   source-map, signer/intake pins, private values and certificates are unchanged.
-3. A new version additionally requires consistent public ref bindings in
-   `cloud_fixed_signing.py` (`REF`), the enabled workflow's ref guard,
-   `Get-CostFlowFixedSigningMetadata.ps1`'s expected ref, and outer policy `ref`.
-   Recovery must use the same new REF; do not reuse a v1 controller against v2.
-   These version-only substitutions are **planned, not applied** in this source
-   fix. Initial installer `TAG`/carrier ref checks cannot be used to bypass its
-   existing-registration refusal. A separately reviewed update overlay must
-   compute exact Git blobs/tree/commit before the first installed write.
+2. The complete installed overlay changes eight files: archive runtime,
+   upload workflow, fixed REF module, metadata ref guard, outer policy ref,
+   Root wrapper ref, shared preflight route selector and source-map. Membership
+   stays 37; 29 other files are byte-identical. Signer/intake pins, PFX/helper,
+   C# store ownership, chain/revocation, signature/readback and cleanup predicates,
+   private values and certificates are unchanged. Shared preflight changes only
+   its closed route set by adding exact `refs/tags/costflow-signing-fixed-v2`;
+   arbitrary/future routes remain rejected. Root wrapper changes one exact ref
+   literal; source-map records those two adapted hashes.
+3. All v2 substitutions are present in the replacement patch as reviewed data;
+   they are **not installed**. Source REF/policy/template remain v1 and disabled.
+   Initial installer `TAG`/carrier v1 checks are intentionally unchanged because
+   that tool is the initial installer, not a version update framework. Re-freeze
+   the full local candidate and compute its exact new Git tree/commit. Do not
+   reuse the rejected five-file candidate identity or its bound authority.
+
 4. Rebind public authority to that exact new Signing commit/tree and corrected
    policy SHA; rebind the native permission document's implementation and its
    SHA in authority. Update `COSTFLOW_FIXED_WORKFLOW_SHA`,

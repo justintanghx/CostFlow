@@ -444,7 +444,8 @@ def verify_owner_authority(policy: dict, approval: dict, context: dict, *,
     """Shared custody/native authority; each caller first checks its own input schema."""
     _require(expected_ref in {"refs/heads/cloud/signing-owner-activation",
                              "refs/heads/cloud/signing-owner-internal-v5",
-                             "refs/tags/costflow-signing-fixed-v1"},
+                             "refs/tags/costflow-signing-fixed-v1",
+                             "refs/tags/costflow-signing-fixed-v2"},
              "Explicit signing route required")
     implementation = approval["implementation"]
     _require(set(implementation) == {"commit", "tree"}

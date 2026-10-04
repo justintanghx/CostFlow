@@ -1,0 +1,108 @@
+{
+  "changed_members": 8,
+  "declared_members": 37,
+  "dispatch_performed": false,
+  "full_candidate_authority_combo": {
+    "actual_authority_clis_passed": 2,
+    "actual_authority_clis_wrong_ref_rejections": 4,
+    "authority_sha256": "b5959004cde6b8455d3767ef105bf176231d9d621e41380bf1245accbfe839d3",
+    "batch_is_synthetic_test_data": true,
+    "complete_manifest_sha256": "48c576594c12f3b5aec0010429f31d3bfc617cd3bdfd29b25bb3d1d5ddf229c4",
+    "controller_validate_authority": true,
+    "exact_overlay_sha256": "1bfdeb90e0bd3ef2c07d552d7af06893245686acf8237673e29da0198227ddd1",
+    "full37_verified": true,
+    "github_calls": 0,
+    "native_execution_performed": false,
+    "native_permission_sha256": "fbf5f5101f7633bdbbc2af48767f5ad15735dff2bd1090ac0a09221e567490c1",
+    "permission_and_budget_hash_binding": true,
+    "policy_sha256": "27771addd3860de947cd3febebbda24f366e71a5a9253e72c2bf21df3bf48e1f",
+    "real_git_fixture_identity": {
+      "commit": "40eb705430adf8a1ae72f3ebe27970ff2277ef42",
+      "tree": "1eb9c1b79e0600efa0a05ccd4db59fff7c4fe0ba"
+    },
+    "rejected": [
+      {
+        "case": "refs/tags/costflow-signing-fixed-v3",
+        "code": "PREPARATION_REJECTED"
+      },
+      {
+        "case": "refs/tags/costflow-signing-fixed-v2-other",
+        "code": "PREPARATION_REJECTED"
+      },
+      {
+        "case": "refs/heads/costflow-signing-fixed-v2",
+        "code": "PREPARATION_REJECTED"
+      },
+      {
+        "case": "v1 context with v2 expected",
+        "code": "PREPARATION_REJECTED"
+      },
+      {
+        "case": "v2 context with v1 expected",
+        "code": "PREPARATION_REJECTED"
+      },
+      {
+        "case": "policy_sha256",
+        "code": "CONTROLLER_OWNER_AUTHORITY"
+      },
+      {
+        "case": "workflow_sha",
+        "code": "CONTROLLER_OWNER_AUTHORITY"
+      },
+      {
+        "case": "v1 policy with v2 controller",
+        "code": "FIXED_POLICY_SCOPE"
+      },
+      {
+        "case": "context attempt",
+        "code": "PREPARATION_REJECTED"
+      },
+      {
+        "case": "context actor",
+        "code": "PREPARATION_REJECTED"
+      },
+      {
+        "case": "context implementation",
+        "code": "FIXED_STANDING_AUTHORITY"
+      }
+    ],
+    "runtime_check_authority": true,
+    "shared_verify_owner_authority": true,
+    "zero_spend_sha256": "137bf54a5270b0e97616a5cdf8f76bd212c9b6f7f3c6bc08f9ceb770cd8f33aa"
+  },
+  "full_root_wrapper_route_probe": {
+    "full_unmodified_root_wrapper_process": true,
+    "offline_guard_test_with_hosted_environment_fields": true,
+    "root_wrapper_sha256": "46e12b43e65e0a32886783a8e36cdab42081082039b02ffb329a5fb98dc16f21",
+    "stopped_before_private_handoff_and_native_calls": true,
+    "v1_and_v3_contexts_rejected": true,
+    "v2_hosted_ref_guard_accepted": true,
+    "windows_native_qualified": false
+  },
+  "installed_signing_modified": false,
+  "known_uninstallable_old_candidate": {
+    "commit": "244933eed5e41934a234d176612af871f06d7368",
+    "tree": "a7033ab0c02438bbad3a8aaec5836b0dfadebc34"
+  },
+  "next_step": "local re-freeze exact complete overlay against fresh real Signing baseline and call controller.validate_authority on newly bound documents before any installed write",
+  "original_artifact_byte_qualification": false,
+  "overlay_manifest_sha256": "48c576594c12f3b5aec0010429f31d3bfc617cd3bdfd29b25bb3d1d5ddf229c4",
+  "overlay_patch_sha256": "1bfdeb90e0bd3ef2c07d552d7af06893245686acf8237673e29da0198227ddd1",
+  "preserved_members": 29,
+  "related_gate": {
+    "errors": 0,
+    "failures": 0,
+    "junit_sha256": "0a7ca16258e40656e172a81c6e2fea2378e29e062116411a2c4007769940470e",
+    "passed": 758,
+    "seconds": 110.396
+  },
+  "reviewed_native_changes_only": [
+    "exact v2 route added to closed preflight allowlist",
+    "Root wrapper exact v2 ref literal",
+    "source-map adapted hashes"
+  ],
+  "schema": "costflow.fixed_signing_complete_overlay_preflight_validation.v1",
+  "scope": "complete37 offline candidate; no Signing API or native execution",
+  "source_base": "e0dee31da36ece87eca24af6fdf8a7237971fb7e",
+  "windows_native_acceptance": false
+}

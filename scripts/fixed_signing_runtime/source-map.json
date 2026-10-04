@@ -31,7 +31,7 @@
     },
     "release_signing_preflight.py": {
       "source_sha256": "8ed50c99f4a77ce299937832d93ad90fdbd83b572b82019a8578fa5d79b49f7e",
-      "adapted_sha256": "a741624b7541d80094f15cd4d509d585e79a608c555fc10ecbb700192ff5a1b9",
+      "adapted_sha256": "390e6c78c3a8f02f9a6ecd30c585421038229849d7dab6073e548e851ab33b43",
       "byte_identical": false
     },
     "cloud_signing_policy.json": {
@@ -176,7 +176,8 @@
     },
     "verify_owner_authority": {
       "byte_identical": false,
-      "source_sha256": "ed09546f7a873560ea003fd70349ec3716ba865d6406f90125835315231340e4"
+      "source_sha256": "ed09546f7a873560ea003fd70349ec3716ba865d6406f90125835315231340e4",
+      "reviewed_added_route": "refs/tags/costflow-signing-fixed-v2"
     },
     "verify_approval": {
       "byte_identical": true,
