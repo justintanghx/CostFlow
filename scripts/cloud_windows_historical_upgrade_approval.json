@@ -2,8 +2,8 @@
   "schema": "costflow.historical_windows_upgrade_approval.v1",
   "enabled": false,
   "repository": "justintanghx/CostFlow",
-  "implementation": {"commit": "", "tree": ""},
-  "inputs": {"manifest_sha256": "", "baseline_manifest_sha256": "", "acquisition_sha256": ""},
+  "implementation": {"commit": "b6d50187bb857efc489ff96ccea556c2f8e80e60", "tree": "32270e2f99c9ef1e882c146bbee41dad7c27c998"},
+  "inputs": {"manifest_sha256": "d50cea521804d879775d702ace9ce91745814e1d3036ef12454bb80a8c768006", "baseline_manifest_sha256": "c40a12ede50e4738111e38506583e4263715006176513bb72ecccd0c1ea97d93", "acquisition_sha256": "304200c49304e100cc9528fb464331b63b3bfb08e0330357ea67aed1c5fa04bd"},
   "trust": {
     "mode": "disposable-current-user-root-historical-upgrade-v1",
     "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
