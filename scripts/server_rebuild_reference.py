@@ -10,10 +10,11 @@ import re
 import stat
 import sys
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+UTC = timezone.utc  # noqa: UP017 -- shared private-file adapter also runs on server Python3.10.
 DEFAULT = ROOT / "deployment/server-reference/runtime.reference.json"
 VERSIONS = {
     "db": "supabase/postgres:15.8.1.085",
@@ -640,7 +641,7 @@ def resolve_staging(definition, binding, *, reference_sha256, now=None):
         "owner_phase_barriers": [phase["id"] for phase in definition["startup_phases"]],
         "startup_can_write_auth_and_pooler_migrations": True,
         "detached_lifetime_and_controller_loss_not_qualified": True,
-        "complete_multi_component_restore_not_implemented_by_single_database_helper": True}
+        "multi_component_restore_requires_explicit_hash_bound_component_plan": True}
     return compose
 
 

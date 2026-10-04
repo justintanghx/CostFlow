@@ -118,7 +118,11 @@ this subsequent metadata/PATH change.
 
 ## Startup and recovery constraints
 
-Start with an approved distinct target and measured existing-resource/$0 budget.
+Start with the [scope-specific owner sequence](OWNER_RECOVERY_SETUP.md) and measured
+existing-resource/$0 budget: one same-host isolated DB restore first, then bounded
+component recovery where measured sizes fit; synthetic/sanitized ten-service
+rehearsal uses existing cloud CI. This full-stack resolver's distinct-target
+contract does not constrain the no-network same-host diagnostic.
 Choose **restore or empty initialization**, never run empty-volume init over a
 restored source volume. Capture the complete database scope: application
 `postgres`, Supavisor `_supabase`/`_supavisor`, any other discovered databases,

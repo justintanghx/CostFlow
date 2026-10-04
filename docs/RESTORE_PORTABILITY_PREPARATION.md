@@ -108,6 +108,12 @@ this preparation with synthetic fixtures.
 
 ## Complete recovery preparation — 2026-10-03
 
+The2026-10-04 [offline component refinement](rehearsal/recovery-components-offline-20261004/README.md)
+implements bounded globals/multi-DB/file restore through the retained helper,
+adds shared-snapshot oracle import, and corrects the minimum route to fresh
+same-host single-DB admission. It supersedes the earlier blanket maintenance
+freeze and distinct-host prerequisites below; production qualification is pending.
+
 Workstream D extends the retained entries on qualified source `de6d657c`, and
 coordinates with the owner's development integration `d0ccad1a` (tree
 `4ad3622179e61d775ba9bac4aa0cf6491643fe0e`). It does not change integration refs.
@@ -121,12 +127,14 @@ The owner-reported Shanghai Lighthouse `lhins-aj1j9uqu` has four CPUs, 4GB RAM,
 40GB root disk and 300GB/month traffic. The 05:38:28 UTC sample reports available
 memory1,774,362,624 bytes, root13,866,549,248 bytes and swap204,800 bytes free.
 Root space is about12.9GiB and fails the existing15GiB deployment floor. This
-single sample cannot admit a new staging stack or concurrent production load.
+single stale sample cannot admit a new staging stack or concurrent production load.
+A fresh, separately measured same-host single-DB diagnostic remains the minimum
+recovery route; the15GiB deploy floor must not be reused for that route.
 The UID/GID998 report and saved TAT `cmd-im4yg8hw` authorize neither backup nor
 database/files/credential access. Recovery actions below require a separately
 scoped owner operation through the existing administrative channel.
 
-### One bounded consistent capture
+### Bounded consistent coverage
 
 The consolidated [deferred operator package](rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md)
 reuses the existing restricted command with one Content-only update, prepares an
@@ -143,16 +151,45 @@ does not prove complete recovery or encrypted off-host retention. Do not install
 this candidate, change cron, delete archives or increase backup frequency as part
 of this preparation.
 
-The full logical capture is a reviewed maintenance window, at most60minutes,
-with one serial dump/transfer process. Freeze ingress, source imports, auth/user
-changes, pooler administration, all application/background writers and DDL;
-verify their literal identities stopped and that no unexpected writer sessions
-remain. A default read-only setting alone cannot stop privileged writes. Keep
-that freeze throughout every database/global/file/oracle capture and record
-start/end UTC plus a private quiescence-readback hash. Unexpected writes, a
-partial command, changing inventory, missing key custody or budget exhaustion
-invalidate the capture; preserve partial evidence and resume the previously
-verified services under the approved abort procedure.
+Prefer an online single-database dump and source oracle sharing one exported
+snapshot. Existing `phase9_capture_business_restore_expected.py --snapshot-id ID`
+(alias `--snapshot`) imports that snapshot after `BEGIN REPEATABLE READ READ ONLY`
+and before its first query, through either its existing DSN or fixed SSH adapter.
+Only a sanitized snapshot hash enters evidence. Use the matching database's
+`pg_dump -Fc --snapshot=ID`; do not derive the oracle from the restored target.
+[PG15 pg_dump](https://www.postgresql.org/docs/15/app-pgdump.html) supports this
+online consistent dump, and [SET TRANSACTION](https://www.postgresql.org/docs/15/sql-set-transaction.html)
+requires import before the first query. Keep the exporter open until both
+consumers have imported ([snapshot lifetime](https://www.postgresql.org/docs/15/functions-admin.html#FUNCTIONS-SNAPSHOT-SYNCHRONIZATION)).
+
+Complete coverage uses `capture.mode=coordinated_snapshots`: briefly fence/drain
+all ingress/application/auth/pooler/background writers, export **one separate
+snapshot per database**, capture globals/config/image identities under their
+metadata-write fence, capture sequence values and establish an immutable/versioned
+file epoch or existing file snapshot. A snapshot cannot be imported into another
+database ([PG15 implementation](https://github.com/postgres/postgres/blob/REL_15_STABLE/src/backend/utils/time/snapmgr.c)).
+Resume verified writers once this common boundary is established; serial dumps
+and independent oracle queries may continue online. Preserve exact per-consumer
+import/completion, exporter-close, common-boundary and control-plane/file epoch
+readback hashes. Measure and bound transaction age, WAL retention, serial I/O,
+production load and abort; a short writer fence does not remove dump costs.
+
+Sequence values are [outside MVCC snapshot isolation](https://www.postgresql.org/docs/15/transaction-iso.html).
+Capture every sequence's `last_value` and `is_called` during the common writer
+fence in a hash-bound `costflow.fenced_sequence_values.v1` artifact, then replay
+those accepted values **after** dump restoration and verify them before the
+independent oracle. Oracle expectations for these non-MVCC values must use that
+independently captured epoch. The coordinated record requires the per-database
+sequence artifact and `restore_fenced_values_after_dump` policy hash.
+
+If mutable files/control-plane changes cannot be tied to this epoch, the retained
+`maintenance_window` contract remains a reviewed fallback: all writers fenced
+through capture, positive quiescence readback and≤60minute maximum. This maximum
+is a rejection bound, not a default downtime requirement. Coordinated mode uses
+an explicitly reviewed `maximum_capture_seconds` bound≤26h instead, with both
+the common boundary and completed capture fresh≤26h. Unexpected writers during
+the boundary, missing epoch/sequence/key evidence, partial commands or resource
+exhaustion invalidate capture; preserve partials and follow the accepted abort.
 
 | Component | Required private recovery artifact and independent readback |
 | --- | --- |
@@ -162,15 +199,17 @@ verified services under the approved abort procedure.
 | Configuration | Active Compose plus every overlay, Kong/pooler rules, startup scripts, effective environment/secret references, external TLS and source/dependency identity. Values required for recovery stay encrypted/private; credential/decryption custody stays separately recoverable. |
 | Attachments | File/object inventory linked to database references and verified content; if genuinely absent, a nonempty independently reviewed absence inventory. Missing Storage/Realtime containers do not prove attachments absent. |
 | Images | Ten exact running container IDs → image IDs → registry digest/platform plus matching effective startup/mount/network/config identity; current and one verified rollback. Projection and retention use the Business image. Owner-observed tags are discovery inputs, not verified pins. |
-| Oracle | Existing `phase9_capture_business_restore_expected.py` with explicit current release identity and authorized source read-only transaction. Capture schema/data/account/RLS/permissions, migration hashes and canonical BUSINESS expectations while the source is frozen; never derive expected facts from the recovered target. |
+| Oracle | Existing `phase9_capture_business_restore_expected.py` with explicit current release identity and authorized source read-only transaction. Import the same database snapshot before queries; capture schema/data/account/RLS/permissions, migration hashes and canonical BUSINESS expectations independently. Capture non-MVCC sequence expectations under the short fence; never derive expected facts from the recovered target. |
 
 A serial PG15 custom dump and cluster globals are separate operations; the
-maintenance freeze supplies the common boundary across databases and files.
+coordinated boundary or accepted maintenance fallback binds databases and files.
 [PostgreSQL15 pg_dump](https://www.postgresql.org/docs/15/app-pgdump.html) covers
 one database and [pg_dumpall](https://www.postgresql.org/docs/15/app-pg-dumpall.html)
-covers globals. The existing one-database restore does not apply cluster globals,
-recover `_supabase`, attachments or file/config/key custody. These remain explicit
-owner execution/readback barriers rather than automatically granted scope.
+covers globals. The retained restore helper now has an explicit
+[bounded component mode](../deployment/server-reference/RECOVERY_COMPONENTS.md)
+which applies reviewed globals, serial mapped databases, sequence values and
+private file/config/attachment staging. Actual key custody and service startup
+still need private live readback; code/coverage validation does not grant scope.
 
 ### Coverage/oracle manifest and encrypted private transfer
 
@@ -198,7 +237,7 @@ python -B scripts/phase9_ops_backup_restore_monitoring.py \
 Exit0 means the record's contract/bindings pass; it explicitly reports
 `external_assertions_verified=false` and `production_restore_accepted=false`.
 It rejects incomplete components, omitted pooler metadata, floating image tags,
-nonquiescent/overlong captures, stale records, derived or mismatched oracles,
+unsupported or unbound consistency epochs, overlong captures, stale records, derived or mismatched oracles,
 plaintext transfer, collocated key custody, unverified readback/quota and
 unbounded retention. It cannot establish the truth of owner/provider assertions.
 
@@ -269,7 +308,9 @@ source/dump/canonical hashes must match the caller, and its BUSINESS-oracle hash
 must match the verifier's exact `--expected-manifest` bytes. Omitting this
 optional complete-coverage input preserves the historical single-database test
 path and cannot qualify whole-system recovery. The restored target's actual
-globals/files/pooler/attachments/config/key readback is still required.
+globals/files/pooler/attachments/config/key readback is still required. For the
+same-host diagnostic, use the component mode when its own measured budget fits;
+the loopback application helper and no-network diagnostic retain separate scopes.
 
 The restore entry defaults to1CPU/1024MiB, no swap,256 PIDs and json-file2MiB×1.
 Explicit `--cpus 1–2` and `--memory-mib 512–2048` are syntax checked before Docker.
@@ -286,7 +327,12 @@ database sizes, target data/WAL growth, images, raw and encrypted archives and
 temporary clone requirements; a1GiB compressed archive does not imply a1GiB
 target. The operator must supply a measured disk budget and stop on drift/OOM,
 timeout, loss of routing isolation or unavailable controls. No new ten-container
-target or restore load is admitted to production by its05:38 sample.
+target or restore load is admitted to production by its05:38 sample. A fresh
+accepted budget can admit one same-host isolated DB container without any new
+host; prefer that route. Only a measured scoped size/reserve failure justifies
+selecting another already available target. Do not start ten services there
+casually; synthetic/sanitized full-stack qualification uses existing cloud CI,
+with no real production backups or credentials and no activation in this task.
 
 Current restore uses `--release-version 2.4.6`, preserves owners/ACLs and requires
 the existing `current-snapshot-086` application/migration rehearsal. It is not a
@@ -322,10 +368,13 @@ uncertain rollback keeps ingress closed and retains both states for the owner.
    actual backup/provider coverage and measured resource/traffic/quota facts.
    The report-only UID998/TAT route is insufficient; create no grants/keys here.
 2. Select one existing private destination, existing encryption/decryption
-   custody, concrete retention byte/day budget and an existing isolated target.
+   custody and concrete retention byte/day budget. Evaluate the same-host
+   single-DB route with fresh measurements first; select another existing target
+   only if its measured scope cannot fit.
    Choose capture/abort window, measured RTO and acceptable RPO; the historical
    hourly schedule is not a verified SLA. No selection or copying has occurred.
-3. Approve one frozen serial capture using the inventoried source backup identity;
+3. Approve one coordinated online capture with the brief common boundary, or a
+   concrete maintenance fallback, using the inventoried source backup identity;
    privately read back every component and independently capture the source
    BUSINESS oracle. Encrypt the complete reviewed bundle, verify remote bytes,
    then record actual coverage/provenance; never upload a production dump to CI.

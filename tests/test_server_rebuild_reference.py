@@ -269,7 +269,7 @@ def test_resolver_preserves_closed_ten_service_isolation_and_inert_scope(referen
     assert compose["x-costflow"]["execution_supported"] is False
     assert compose["x-costflow"]["external_assertions_verified"] is False
     assert compose["x-costflow"]["detached_lifetime_and_controller_loss_not_qualified"] is True
-    assert compose["x-costflow"]["complete_multi_component_restore_not_implemented_by_single_database_helper"] is True
+    assert compose["x-costflow"]["multi_component_restore_requires_explicit_hash_bound_component_plan"] is True
     assert compose["x-costflow"]["owner_phase_barriers"] == [phase["id"] for phase in reference["startup_phases"]]
 
 

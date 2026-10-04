@@ -7,10 +7,10 @@ Tencent host/DB rights; UID998 and `cmd-im4yg8hw` remain report-only.
 | Once-only owner decision / secure setup | Exact deliverable and boundary |
 | --- | --- |
 | Accept the existing observer update, if wanted | Follow the [Content-only package](../../docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md): Describe `cmd-580w5nc8` in ap-shanghai, require old SHA `9e7f628b…f5066`, Modify **Content only**, Describe and require new SHA `76849a4f…73fc5a`; preserve root, `/`, Timeout50, parameters=false and no COS. The linked package contains full hashes/bytes and rollback. Privately review the disabled activation, existing grant/route/worker and exclusively provision its version ledger in the existing directory. This authorizes only a separately accepted **one-shot** observation. Preserve the consumed old ledger and shared lock. |
-| Capture four private discovery bundles | **Deployed configuration:** all ten effective container argv, complete env-name inventories, mounts/config/network/egress, current and verified rollback image ID/digest/platform and source/dependency identity. **Database recovery:** every database, globals, extensions/settings, baseline/UUID shapes, migration checksums and independent source BUSINESS oracle. **Persistence/custody:** all files/attachments or reviewed absence, PostgreSQL custom/pgsodium state, TLS/config/credentials and separate decryption custody. **Target/policy:** distinct existing non-production target, measured resources, maintenance/abort window, recovery objectives, worker/retention policy and destination. Keep raw configuration, values and artifacts outside Git/CI/TAT output. The agent derives the 152-field inventory from these bundles; no 152-question owner form. |
+| Capture four private discovery bundles | **Deployed configuration:** all ten effective container argv, complete env-name inventories, mounts/config/network/egress, current and verified rollback image ID/digest/platform and source/dependency identity. **Database recovery:** every database, globals, extensions/settings, baseline/UUID shapes, migration checksums and independent source BUSINESS oracle. **Persistence/custody:** all files/attachments or reviewed absence, PostgreSQL custom/pgsodium state, TLS/config/credentials and separate decryption custody. **Target/policy:** scope-specific isolated target, measured resources, short capture fence/abort bounds, recovery objectives, worker/retention policy and destination. Keep raw configuration, values and artifacts outside Git/CI/TAT output. The agent derives the 152-field inventory from these bundles; no 152-question owner form. |
 | Establish the actual existing backup route | Privately inspect the installed `backup.sh`, uploader and effective cron/timer/user/timezone/filename/completion/rotation through existing administration. The forwarded installed-script hash is `67892ba7…6621`; its contents and effective schedule were not observed. Root daily file stat and `onedrive:CostFlowBackups` are metadata only; repository default `onedrive:costflow-backups` is not proven equivalent. Reconcile the active route before repairing or relying on it. |
-| Select the existing secure destination and target | Choose one already-operated private OneDrive or already-verified Tencent destination with **$0** incremental quota/traffic, unused exclusive object key, bounded byte ceiling and existing1–60day retention; existing native age recipient, separate recoverable decrypt owner, existing private rclone config. No new bucket/key/account/CAM grant. Select a distinct existing isolated host; do not place real production archives on hosted CI or start a parallel stack on Lighthouse. Unknown destination capacity or target availability blocks real recovery. |
-| Accept a concrete future operation | Approve exact source/target/config/image/coverage/oracle hashes, resource measurements, phase scope, writer freeze/abort path and literal owned cleanup list. Bind full-stack detached-process deadlines/controller-loss cleanup before launch. Capture, private transfer, restore, migrations, retention, deployment and rollback each remain bounded approved operations; observer or GitHub rights do not authorize them. |
+| Select the existing secure destination and target | Choose one already-operated private OneDrive or already-verified Tencent destination with **$0** incremental quota/traffic, unused exclusive object key, bounded byte ceiling and existing1–60day retention; existing native age recipient, separate recoverable decrypt owner, existing private rclone config. No new bucket/key/account/CAM grant. Evaluate one real isolated single-DB restore on Lighthouse first using a fresh measured budget, hard limits, no ports or production volumes. Only if that measured scope cannot fit, select another already available isolated target. Ten-service synthetic/sanitized rehearsal can use existing cloud CI; real production archives stay local/private and never enter CI. |
+| Accept a concrete future operation | Approve exact source/target/config/image/coverage/oracle hashes, resource measurements, phase scope, short capture fence/abort path and literal owned cleanup list. A component restore needs its own plan-bound budget. Bind full-stack detached-process deadlines/controller-loss cleanup before launch. Capture, private transfer, restore, migrations, retention, deployment and rollback each remain bounded approved operations; observer or GitHub rights do not authorize them. |
 
 After this setup the agent can autonomously compare source evidence, validate
 coverage and migration/image bindings, derive a private target binding, render
@@ -28,25 +28,37 @@ The minimum future production verification sequence is:
    file only under the accepted one-shot contract. Hash metadata is not restore
    acceptance. More than16 directory entries blocks the observer; preserve
    archives and review selection separately rather than deleting or relaxing it.
-2. In an approved ≤60minute serial maintenance window, fence all ingress,
-   application/auth/pooler/background/DDL writers and verify quiescence. Capture
-   every DB plus mapped globals, files/config/attachments/images and the
-   independent source oracle at the same frozen epoch; list/hash/read back each.
-   Resume and read back the verified source under the accepted success/abort
-   procedure; target restoration does not extend the source freeze. Encrypt the
+2. Prefer an online single-DB custom dump and independently queried oracle sharing
+   one exported snapshot. For full coverage, briefly fence/drain all writers,
+   export a separate snapshot in each discovered database, capture fenced sequence
+   values and establish the globals/control-plane and stable file epoch. Resume
+   verified writers once that boundary is established; keep each exporter alive
+   until its dump and oracle import that database's snapshot. Bound serial capture,
+   retained transactions and abort with measured WAL/disk/load budgets. If mutable
+   files or control-plane state cannot be tied to that epoch, use an explicitly
+   accepted maintenance fallback; no default hour-long downtime is required.
+   See the [capture and sequence contract](../../docs/RESTORE_PORTABILITY_PREPARATION.md#bounded-consistent-coverage)
+   for the exact limitations. Encrypt the
    complete reviewed ≤1GiB bundle and verify full remote ciphertext
    bytes through the retained [private transfer](../../docs/RESTORE_PORTABILITY_PREPARATION.md#coverageoracle-manifest-and-encrypted-private-transfer).
-3. On the accepted distinct target, reconcile fresh-image roles and tablespaces,
-   restore every DB/file/config/attachment and read back keys/custody, owners,
-   ACL/RLS, sequence/content/extension/settings and migration ledger. Inspect all
+3. Admit the lowest-peak same-host single-DB scope using fresh≤5minute measurements
+   and the retained no-network/no-port, expiring diagnostic helper. The15GiB
+   full-deploy floor does not apply to this restore. For bounded complete component
+   rehearsal use that helper's optional [hash-bound component mode](RECOVERY_COMPONENTS.md):
+   reconciled globals → serial new isolated databases → database metadata and
+   fenced sequences → independent DB oracles → private files/config/attachments
+   and complete tree readback. No production volumes or paths are mounted. Inspect all
    effective mounts, including image-declared anonymous volumes; unknown or
    unbudgeted volumes block. Bind target writer fencing, the whole-stage deadline
    plus every restore/copy/decrypt child, failure terminal and owned cleanup.
-   **The
-   retained restore helper applies one database only; validated coverage and
-   generated Compose do not implement globals, `_supabase` or file restoration.**
-   Those reviewed existing-operator actions/execution paths remain a real blocker.
-4. Accept the restored source oracle and captured migration/security ledger
+   This implementation stages the file tree in disposable tmpfs and verifies it;
+   it does not activate restored keys/configuration or start application services.
+   Oversize or unsupported source features block this bounded route with measured
+   evidence. Use an existing alternate target only after the scoped budget fails.
+4. Exercise the ten-service startup order with synthetic/sanitized data in existing
+   cloud CI, within accepted CI/time limits and without activation in this task.
+   Real component recovery and secret custody still require private live readback.
+   Accept the restored source oracle and captured migration/security ledger
    **before Auth or Supavisor starts**. Accept the established domain baseline
    and checksum-bound pending013–086; never manufacture a baseline/ledger or
    reuse the synthetic fixture. Separately approve exact-version Auth migrations

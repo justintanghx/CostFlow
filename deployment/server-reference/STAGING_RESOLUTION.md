@@ -84,14 +84,16 @@ publish its expanded output. There is no container or daemon test in this lane.
 | Scope | Existing implementation / exact bounds | Remaining gate |
 | --- | --- | --- |
 | Accepted synthetic PG lane | Reuse run37146137477: one serial PG768MiB/1CPU/no swap/256PIDs, PGDATA256MiB+16MiB tmpfs, internal lifetime and controller-loss cleanup proved for the3,332-byte fixture. | No rerun; no production or ten-service inference. |
-| Single-DB diagnostic | Retained `phase9_local_dump_restore.py`:1CPU,512–1024MiB/no swap/256PIDs, PGDATA tmpfs128–512MiB and≤memory−256MiB, network none, no ports/pull/restart/logs, read-only root,≤300s intrinsic expiry and TERM/KILL5s. | Fresh accepted actual file/image/wrapper identities, private path/read authority, decoded upper bound, measured reserves and exact cleanup approval. This is a diagnostic, not whole-system recovery. |
-| Ten-service target | **Distinct existing non-production host only.** Sum all concurrent service CPU caps≤accepted allocation. Sum all concurrent memory caps+host reserve+helper reserve≤fresh MemAvailable. Equal memory/swap caps disable container swap; no swap counted as RAM. | Every full-stack size/cap remains unmeasured until owner evidence. No honest fixed4GB/8GB host minimum or assumption that production can fit a second stack. |
+| Single-DB diagnostic | Evaluate one real same-host isolated restore first. Retained `phase9_local_dump_restore.py`:1CPU,512–1024MiB/no swap/256PIDs, PGDATA tmpfs128–512MiB and≤memory−256MiB, network none, no ports/pull/restart/logs, read-only root,≤300s intrinsic expiry and TERM/KILL5s. | Fresh≤5minute accepted file/image/wrapper identities, private read authority, decoded/restored size and runtime/load reserves. MemAvailable must cover container+helper+production reserve; each filesystem covers production reserve+additional stage peak. No15GiB deployment floor applies. |
+| Bounded component diagnostic | Reuse that helper with the explicit [component plan](RECOVERY_COMPONENTS.md) and its own `costflow.same_host_components_budget.v1` budget; serial globals/DB/sequence/file restore in one disposable container. File tmpfs1–128MiB; PGDATA+file tmpfs+48MiB≤container RAM−256MiB. Source archives already resident remain in free-space accounting; new decode/stdin/output bytes are additional peak. | Plan SHA must match the exact accepted budget. Measured restored PGDATA peak must fit its tmpfs. Limits do not prove actual source fit; unsupported/oversize files or source features block before Docker. No services, keys or migrations are activated. |
+| Ten-service target | Existing cloud CI with synthetic/sanitized data is the default full-stack rehearsal route. This private full-stack renderer describes a distinct isolated target; it does not impose that target rule on the same-host diagnostic. Sum concurrent CPU caps≤allocation and memory caps+host/helper reserves≤fresh MemAvailable; equal memory/swap caps disable swap. | Every full-stack size/cap remains unmeasured until evidence. No real production archive enters CI and no parallel ten-service stack is admitted on Lighthouse. Another existing target is a fallback after a measured scoped failure, not an assumed prerequisite. |
 | Ten-service disk | Root free≥root reserve+measured **additional** peak, which must≥sum per-service writable peaks. Include staged archive/decode, PGDATA+WAL+index/temp growth, restored files/config, current+one verified rollback images and helper/verification output at each concurrent stage. Already resident bytes are in the free-space sample and not double-counted. | Verify actual Docker/data/mount filesystem identity. Use stage max only with proven exclusive scheduling; retained live artifacts still count at each stage. This renderer accepts only one accounted filesystem. Restore size cannot be inferred from compressed bytes. |
-| Hosted CI | Existing native synthetic receipt only. | No CI activation/new run/private production archive authorization. |
+| Hosted CI | Reuse accepted native synthetic receipts; future ten-service synthetic/sanitized rehearsal may use existing CI with accepted zero-cost/time limits. | No CI activation/new run is performed here; production archives and credentials are excluded. |
 
 The previous production sample (2026-10-03 05:38:28UTC) has MemAvailable
 1,774,362,624bytes, root free13,866,549,248bytes and swap free204,800bytes.
-It is stale, fails the15GiB deployment floor and admits no parallel restore.
+It is stale and fails the15GiB deployment floor. It neither admits nor disproves
+a separately budgeted same-host single-DB restore; obtain fresh measurements.
 The retained example768MiB PG+128MiB helper+2GiB production reserve would need
 3,087,007,744bytes, a1,312,645,120byte deficit; that reserve is illustrative,
 not an accepted production value.
@@ -99,9 +101,9 @@ not an accepted production value.
 Before any future detached service starts, an authorized operator must establish
 intrinsic deadlines, controller-loss stop/cleanup, exact identity readback and
 runtime capacity monitoring for **all** processes. `restart:no`, stop grace,
-profiles and `finally` do not supply that guarantee. Rendered configuration does
-not implement multi-component restore or enforce migration order. Reuse the
-[owner setup sequence](OWNER_RECOVERY_SETUP.md) and retained single-DB/current
+profiles and `finally` do not supply that guarantee. Rendered configuration
+does not execute recovery or enforce migration order. Reuse the
+[owner setup sequence](OWNER_RECOVERY_SETUP.md), [bounded component mode](RECOVERY_COMPONENTS.md) and retained current
 deploy/maintenance-rollback tools; do not run archived upstream bootstrap SQL
 over restored data or replace the existing backup/restore framework.
 
