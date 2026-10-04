@@ -11,7 +11,7 @@ concurrency:
 jobs:
   linux:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true &&
       github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
@@ -21,15 +21,15 @@ jobs:
     timeout-minutes: 15
     env:
       PYTHONDONTWRITEBYTECODE: '1'
-      FROZEN_SOURCE_SHA: ''
-      FROZEN_SOURCE_TREE: ''
+      FROZEN_SOURCE_SHA: '917d452001ea9d5643ebe1bb222ec4d7e584ce7d'
+      FROZEN_SOURCE_TREE: '48df02dad1e2e8194223452879ca7dd73ef0e4b7'
       MAX_INCREMENTAL_USD: '0'
       REVIEWED_PLAN: GitHubFree
       REVIEWED_ZERO_USD_STOP_USAGE: 'true'
-      PARENT_REVIEW_SHA256: ''
-      BUDGET_REVIEW_UTC: ''
-      FREE_MINUTES_REMAINING: ''
-      RESERVED_ARTIFACT_BYTES: ''
+      PARENT_REVIEW_SHA256: '240c54caf5938c49afd8c5867c3bcc77c0dad7fd6a472595f4d45ee7a8b526cc'
+      BUDGET_REVIEW_UTC: '2026-10-04T11:23:56.419756+00:00'
+      FREE_MINUTES_REMAINING: '15'
+      RESERVED_ARTIFACT_BYTES: '131072'
     steps:
       - name: Check out parent-reviewed frozen component source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
