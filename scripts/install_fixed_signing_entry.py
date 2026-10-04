@@ -11,11 +11,14 @@ import ast
 import base64
 import copy
 import datetime as dt
+import email.utils
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
+import time
 import urllib.parse
 import zipfile
 from pathlib import Path
@@ -147,23 +150,199 @@ def read_package(path, expected):
     return manifest, files
 
 
+class GhError(Error):
+    """Only fixed codes and locally constructed public API metadata escape."""
+    def __init__(self, code, diagnostic):
+        super().__init__(code)
+        self.diagnostic = diagnostic
+
+
 class Gh:
-    """Owner's existing gh authentication. Never echo stderr or request credentials."""
+    """Existing owner gh authentication; two retries only for classified transient GETs.
+
+    HTTP headers and stderr stay private. Writes, unknown CLI failures, 401/403/404,
+    malformed responses and unclassified process timeouts never retry. A scheduling
+    header requiring more than 60 seconds stops rather than retrying too early.
+    """
+    def __init__(self, mode="Check"):
+        self.mode = mode if mode in {"Check", "Install"} else "Owner"
+        self.sequence = 0
+        self.last_api = None
+
+    @staticmethod
+    def endpoint(suffix):
+        literals = {"": "repository", "/actions/workflows?per_page=100": "workflow-inventory",
+                    "/actions/secrets?per_page=100": "secret-name-inventory",
+                    "/git/ref/tags/" + TAG: "fixed-tag", "/git/blobs": "create-blob",
+                    "/git/trees": "create-tree", "/git/commits": "create-commit",
+                    "/actions/variables": "create-variable", "/git/refs": "create-ref"}
+        literals.update({"/actions/variables/" + name: "fixed-variable" for name in VARIABLES})
+        if suffix in literals:
+            return PREFIX + suffix, literals[suffix]
+        for pattern, stage in ((r"/git/ref/heads/[A-Za-z0-9_%./-]+", "default-branch-ref"),
+                               (r"/git/refs/heads/[A-Za-z0-9_%./-]+", "update-default-branch"),
+                               (r"/git/commits/[0-9a-f]{40}", "base-commit"),
+                               (r"/git/trees/[0-9a-f]{40}\?recursive=1", "base-tree"),
+                               (r"/git/blobs/[0-9a-f]{40}", "workflow-or-attributes-blob")):
+            if re.fullmatch(pattern, suffix):
+                return PREFIX + suffix, stage
+        return PREFIX + "/<unsupported>", "unsupported-endpoint"
+
+    @staticmethod
+    def status(raw, stderr):
+        match = re.match(rb"HTTP/[12](?:\.[0-9]+)? ([1-5][0-9]{2})(?:[ \r\n]|$)", raw)
+        reported = {int(value) for value in re.findall(rb"\(HTTP ([1-5][0-9]{2})\)", stderr)}
+        return int(match[1]) if match else next(iter(reported), None) if len(reported) <= 1 else None
+
+    @staticmethod
+    def response(raw, stderr):
+        """Parse gh's captured --include framing, not its private body or error text."""
+        match = re.match(rb"HTTP/[12](?:\.[0-9]+)? ([1-5][0-9]{2})[^\r\n]*\r?\n", raw)
+        status, headers, payload = None, {}, raw
+        if match:
+            status = int(match[1])
+            separator = re.search(rb"\r?\n\r?\n", raw)
+            if separator is None or separator.end() < match.end() or separator.start() > 65536:
+                raise Error("INSTALL_API_RESPONSE_HEADERS")
+            for line in raw[match.end():separator.start()].splitlines():
+                name, colon, value = line.partition(b":")
+                if not colon:
+                    raise Error("INSTALL_API_RESPONSE_HEADERS")
+                name = name.lower()
+                if name in {b"retry-after", b"x-ratelimit-remaining", b"x-ratelimit-reset"}:
+                    if name in headers or len(value) > 128:
+                        headers[b"invalid-schedule"] = True
+                    else:
+                        headers[name] = value.strip()
+            payload = raw[separator.end():]
+        elif raw.startswith(b"HTTP/"):
+            raise Error("INSTALL_API_RESPONSE_HEADERS")
+        reported = {int(value) for value in re.findall(rb"\(HTTP ([1-5][0-9]{2})\)", stderr)}
+        if len(reported) > 1 or status is not None and reported and reported != {status}:
+            raise Error("INSTALL_API_RESPONSE_HEADERS")
+        return status if status is not None else next(iter(reported), None), headers, payload
+
+    @staticmethod
+    def transport(stderr):
+        # Require a Go HTTP error envelope on the fixed API host. Auth/config prose
+        # or a word inside arbitrary stderr cannot establish transient transport.
+        match = re.fullmatch(rb'(?:gh: )?(?:Get|Post|Patch|Put|Delete|Head) "https://api\.github\.com/[^"\r\n]*": ([^\r\n]+)', stderr.strip())
+        if match is None:
+            return "cli-failure-unclassified", False
+        message = match[1]
+        if re.fullmatch(rb"(?:dial|read|write) tcp [^\r\n]+: (?:i/o timeout|connection reset by peer|wsarecv: An existing connection was forcibly closed by the remote host\.)", message):
+            return "transport-tcp-transient", True
+        if message in {b"EOF", b"unexpected EOF", b"net/http: TLS handshake timeout",
+                       b"context deadline exceeded", b"context deadline exceeded (Client.Timeout exceeded while awaiting headers)",
+                       b"net/http: request canceled (Client.Timeout exceeded while awaiting headers)"}:
+            return "transport-http-transient", True
+        return "transport-unclassified", False
+
+    @staticmethod
+    def retry_delay(status, headers, attempt):
+        require(not headers.get(b"invalid-schedule"), "INSTALL_API_RETRY_SCHEDULE")
+        delay = 60 * 2 ** (attempt - 1) if status == 429 else 2 ** (attempt - 1)
+        value = headers.get(b"retry-after")
+        if value is not None:
+            if re.fullmatch(rb"[0-9]+", value):
+                delay = max(2 ** (attempt - 1), int(value))
+            else:
+                try:
+                    date = email.utils.parsedate_to_datetime(value.decode("ascii"))
+                    require(date.utcoffset() is not None, "INSTALL_API_RETRY_SCHEDULE")
+                    delay = max(2 ** (attempt - 1), date.timestamp() - time.time())
+                except (ValueError, TypeError, OverflowError) as error:
+                    raise Error("INSTALL_API_RETRY_SCHEDULE") from error
+        if headers.get(b"x-ratelimit-remaining") == b"0":
+            reset = headers.get(b"x-ratelimit-reset", b"")
+            require(re.fullmatch(rb"[0-9]+", reset), "INSTALL_API_RETRY_SCHEDULE")
+            delay = max(delay, int(reset) - time.time())
+        require(delay <= 60, "INSTALL_API_RETRY_WAIT_LIMIT")
+        return delay
+
     def call(self, method, suffix, body=None, missing=False):
-        require((suffix == "" or suffix.startswith("/")) and ".." not in suffix and "#" not in suffix, "INSTALL_API_PATH")
-        args = ["gh", "api", "--hostname", "github.com", "--method", method,
-                "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2026-03-10",
-                PREFIX + suffix]
+        self.sequence += 1
+        endpoint, stage = self.endpoint(suffix)
+        diagnostic = {"stage": self.mode + "." + stage, "method": method if method in {"GET", "POST", "PATCH"} else "unsupported",
+                      "endpoint": endpoint, "sequence": self.sequence, "attempt": 1,
+                      "http_status": None, "exit_code": None, "category": "request-validation"}
+        def fail(code, category):
+            diagnostic["category"] = category
+            self.last_api = diagnostic.copy()
+            raise GhError(code, diagnostic.copy())
+        if method not in {"GET", "POST", "PATCH"} or not ((suffix == "" or suffix.startswith("/")) and ".." not in suffix and "#" not in suffix):
+            fail("INSTALL_API_PATH", "request-scope-invalid")
+        if method == "GET" and body is not None:
+            fail("INSTALL_API_PATH", "get-body-forbidden")
+        args = ["gh", "api", "--hostname", "github.com", "--method", method, "--include",
+                "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2026-03-10", PREFIX + suffix]
+        try:
+            request = None if body is None else encoded(body)
+        except (ValueError, TypeError):
+            fail("INSTALL_API_REQUEST_JSON", "request-json-invalid")
         if body is not None:
             args += ["--input", "-"]
-        result = subprocess.run(args, input=None if body is None else encoded(body), capture_output=True,
-                                check=False, timeout=45)
-        if result.returncode != 0:
-            # gh puts the public numeric HTTP status on stderr; never return its contents.
-            if missing and re.search(rb"\(HTTP 404\)", result.stderr):
+        env = os.environ.copy()
+        env.pop("GH_DEBUG", None)
+        for attempt in range(1, 4 if method == "GET" else 2):
+            diagnostic.update(attempt=attempt, http_status=None, exit_code=None)
+            try:
+                result = subprocess.run(args, input=request, capture_output=True, check=False, timeout=45, env=env)
+            except subprocess.TimeoutExpired as error:
+                diagnostic["http_status"] = self.status(error.output or b"", error.stderr or b"")
+                fail("INSTALL_API_PROCESS_TIMEOUT", "process-timeout-unclassified")
+            except OSError:
+                fail("INSTALL_API_PROCESS_START", "process-start-failed")
+            except subprocess.SubprocessError:
+                fail("INSTALL_API_PROCESS_FAILURE", "process-failed")
+            diagnostic["exit_code"] = result.returncode
+            diagnostic["http_status"] = self.status(result.stdout, result.stderr)
+            try:
+                status, headers, payload = self.response(result.stdout, result.stderr)
+            except Error as error:
+                fail(str(error), "response-headers-invalid")
+            diagnostic["http_status"] = status
+            if status == 404 and missing:
+                diagnostic["category"] = "expected-missing"
+                self.last_api = diagnostic.copy()
                 return None
-            raise Error("INSTALL_OWNER_GH_READ_OR_WRITE_FAILED")
-        return {} if not result.stdout.strip() else carrier._json(result.stdout)
+            if result.returncode == 0 and status is not None and 200 <= status < 300:
+                if not payload.strip() and method != "GET":
+                    value = {}
+                else:
+                    if not payload.strip():
+                        fail("INSTALL_API_EMPTY_RESPONSE", "response-empty")
+                    try:
+                        value = carrier._json(payload)
+                    except Error as error:
+                        fail(str(error), "response-json-invalid")
+                    except (ValueError, TypeError):
+                        fail("INSTALL_API_JSON_RESPONSE", "response-json-invalid")
+                diagnostic["category"] = "success"
+                self.last_api = diagnostic.copy()
+                return value
+            if result.returncode == 0 and status is None:
+                fail("INSTALL_API_RESPONSE_HEADERS", "response-status-missing")
+            category, transient = self.transport(result.stderr)
+            if result.returncode != 1:
+                category, transient = "cli-failure-unclassified", False
+            elif status is not None and 200 <= status < 300 and result.stderr.strip() in {b"EOF", b"unexpected EOF"}:
+                category, transient = "transport-response-truncated", True
+            if status is not None and status >= 300:
+                category, transient = "http-error", status == 429 or 500 <= status <= 599
+            diagnostic["category"] = category
+            if method != "GET" or not transient or attempt == 3:
+                fail("INSTALL_OWNER_GH_READ_OR_WRITE_FAILED", category)
+            try:
+                delay = self.retry_delay(status, headers, attempt)
+            except Error as error:
+                fail(str(error), "retry-schedule-blocked")
+            self.last_api = diagnostic.copy()
+            print(json.dumps({"status": "retrying-read", "api": diagnostic, "retry_delay_seconds": delay}, sort_keys=True), file=sys.stderr, flush=True)
+            try:
+                time.sleep(delay)
+            except (OSError, ValueError):
+                fail("INSTALL_API_RETRY_WAIT_INTERRUPTED", "retry-wait-failed")
 
 
 def registration(api):
@@ -474,26 +653,33 @@ def main():
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--plan-sha256")
     args = parser.parse_args()
+    api = None
     try:
         if args.mode == "Package":
             require(all((args.repo, args.commit, args.tree)), "INSTALL_PACKAGE_ARGUMENTS")
             result = package(args.repo, args.commit, args.tree, args.output)
         else:
             require(args.package is not None and re.fullmatch(r"[0-9a-f]{64}", args.manifest_sha256 or ""), "INSTALL_PACKAGE_ARGUMENTS")
+            api = Gh(args.mode)
             if args.mode == "Check":
                 require(all((args.artifact_id, args.authorization_batch, args.owner_available_weighted_minutes)), "INSTALL_CHECK_ARGUMENTS")
-                result = check(Gh(), args.package, args.manifest_sha256, args.output, args.artifact_id,
+                result = check(api, args.package, args.manifest_sha256, args.output, args.artifact_id,
                                args.authorization_batch, args.owner_available_weighted_minutes,
                                dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
             else:
                 require(args.plan is not None and re.fullmatch(r"[0-9a-f]{64}", args.plan_sha256 or ""), "INSTALL_PLAN_ARGUMENTS")
-                result = install(Gh(), args.package, args.manifest_sha256, args.plan, args.plan_sha256, args.output)
+                result = install(api, args.package, args.manifest_sha256, args.plan, args.plan_sha256, args.output)
         print(json.dumps({"mode": args.mode, "output": str(args.output), "native_qualified": False,
                           "candidate": result.get("candidate", result.get("source"))}, sort_keys=True))
         return 0
     except (Error, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         code = str(error) if isinstance(error, Error) and re.fullmatch(r"INSTALL[A-Z0-9_]{1,90}", str(error)) else "INSTALLATION_CHECK_OR_WRITE_STOP"
-        print(json.dumps({"status": "blocked", "native_qualified": False, "reason_code": code}, sort_keys=True))
+        result = {"status": "blocked", "native_qualified": False, "reason_code": code}
+        if isinstance(error, GhError):
+            result["api"] = error.diagnostic
+        elif api is not None and api.last_api is not None:
+            result["last_api"] = api.last_api
+        print(json.dumps(result, sort_keys=True))
         return 2
 
 

@@ -351,3 +351,91 @@ def test_known_package_cache_symlink_stops(package, tmp_path, path):
 def test_ordinary_legacy_symlink_preserved(package):
     _, files = installer.read_package(*package)
     installer.guard_import_closure({"entries": {"docs/legacy-link": {"mode": "120000", "sha": "9" * 40}}}, files)
+
+
+def test_full_check_real_gh_recovers_once_then_accepts_missing_variable(package, tmp_path, monkeypatch):
+    package_path, digest = package
+    api = Api()
+    calls = []
+    waits = []
+    faulted = False
+    def transport(args, **kwargs):
+        nonlocal faulted
+        suffix = args[11][len(installer.PREFIX):]
+        calls.append((args[5], suffix))
+        assert args[5] == "GET" and kwargs["input"] is None
+        if suffix == "/actions/variables/COSTFLOW_FIXED_AUTHORITY_JSON" and not faulted:
+            faulted = True
+            return subprocess.CompletedProcess(args, 1, b"", b'Get "https://api.github.com/repos/justintanghx/CostFlow-Signing": net/http: TLS handshake timeout')
+        value = api.call("GET", suffix)
+        status = 404 if value is None else 200
+        raw = f"HTTP/2.0 {status} Response\nContent-Type: application/json\r\n\r\n".encode() + json.dumps(value).encode()
+        return subprocess.CompletedProcess(args, int(value is None), raw, b"")
+    monkeypatch.setattr(installer.subprocess, "run", transport)
+    monkeypatch.setattr(installer.time, "sleep", waits.append)
+    output = tmp_path / "current-check"
+    result = installer.check(installer.Gh(), package_path, digest, output, "1", "0" * 64, 70, "2026-10-04T12:00:00Z")
+    assert result["manifest_sha256"] == digest and (output / "installation-plan.json").is_file()
+    assert len(calls) == 14 and waits == [1]
+    assert [method for method, _suffix in calls] == ["GET"] * 14
+    assert sum(suffix.endswith("/COSTFLOW_FIXED_AUTHORITY_JSON") for _method, suffix in calls) == 2
+    assert result["baseline"]["variables"] == dict.fromkeys(installer.VARIABLES)
+    assert result["native_qualified"] is False and result["dispatch_requested"] is False
+
+
+def test_full_install_real_gh_does_not_repeat_first_inert_write(package, tmp_path, monkeypatch):
+    package_path, digest = package
+    api = Api()
+    checked = tmp_path / "checked"
+    installer.check(api, package_path, digest, checked, "1", "0" * 64, 70, "2026-10-04T12:00:00Z")
+    plan_path = checked / "installation-plan.json"
+    calls = []
+    def transport(args, **_kwargs):
+        suffix = args[11][len(installer.PREFIX):]
+        calls.append((args[5], suffix))
+        if args[5] != "GET":
+            return subprocess.CompletedProcess(args, 1, b"", b'Post "https://api.github.com/repos/justintanghx/CostFlow-Signing/git/blobs": unexpected EOF')
+        value = api.call("GET", suffix)
+        status = 404 if value is None else 200
+        raw = f"HTTP/2.0 {status} Response\nContent-Type: application/json\r\n\r\n".encode() + json.dumps(value).encode()
+        return subprocess.CompletedProcess(args, int(value is None), raw, b"")
+    monkeypatch.setattr(installer.subprocess, "run", transport)
+    monkeypatch.setattr(installer.time, "sleep", lambda _delay: pytest.fail("a failed write must never retry"))
+    with pytest.raises(installer.GhError) as caught:
+        installer.install(installer.Gh("Install"), package_path, digest, plan_path,
+                          installer.sha256(plan_path.read_bytes()), tmp_path / "inert-stopped")
+    assert [row for row in calls if row[0] != "GET"] == [("POST", "/git/blobs")]
+    assert caught.value.diagnostic["stage"] == "Install.create-blob"
+    assert api.variables == dict.fromkeys(installer.VARIABLES) and api.tag is None and api.parent == "1" * 40
+
+
+def test_full_install_read_retry_still_blocks_registration_drift(package, tmp_path, monkeypatch):
+    package_path, digest = package
+    api = Api()
+    checked = tmp_path / "checked"
+    installer.check(api, package_path, digest, checked, "1", "0" * 64, 70, "2026-10-04T12:00:00Z")
+    plan_path = checked / "installation-plan.json"
+    calls = []
+    waits = []
+    faulted = False
+    def transport(args, **_kwargs):
+        nonlocal faulted
+        suffix = args[11][len(installer.PREFIX):]
+        calls.append((args[5], suffix))
+        assert args[5] == "GET"
+        if suffix == "/git/ref/heads/main" and not faulted:
+            faulted = True
+            api.parent = "2" * 40
+            return subprocess.CompletedProcess(args, 1, b"", b'Get "https://api.github.com/repos/justintanghx/CostFlow-Signing/git/ref/heads/main": unexpected EOF')
+        value = api.call("GET", suffix)
+        status = 404 if value is None else 200
+        raw = f"HTTP/2.0 {status} Response\nContent-Type: application/json\r\n\r\n".encode() + json.dumps(value).encode()
+        return subprocess.CompletedProcess(args, int(value is None), raw, b"")
+    monkeypatch.setattr(installer.subprocess, "run", transport)
+    monkeypatch.setattr(installer.time, "sleep", waits.append)
+    output = tmp_path / "drift-must-not-create-output"
+    with pytest.raises(installer.Error, match="INSTALL_REGISTRATION_DRIFT_STOP"):
+        installer.install(installer.Gh("Install"), package_path, digest, plan_path,
+                          installer.sha256(plan_path.read_bytes()), output)
+    assert waits == [1] and all(method == "GET" for method, _suffix in calls)
+    assert not output.exists() and api.tag is None and api.variables == dict.fromkeys(installer.VARIABLES)
