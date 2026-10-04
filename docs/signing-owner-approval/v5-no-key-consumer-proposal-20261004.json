@@ -1,0 +1,261 @@
+{
+  "schema": "costflow.internal_test_input_consumer_proposal.v1",
+  "status": "disabled-proposal-not-execution-authority",
+  "enabled": false,
+  "base": {
+    "commit": "2725e36ab9f6ebccc7162ac23ba3479222790b09",
+    "tree": "c8740e39915f453ce76841e11eb8866e12e74c3a"
+  },
+  "scope": "existing-v5-internal-test-only",
+  "existing_internal_trust_approval": "docs/signing-owner-approval/internal-test-parent-acceptance-20261003.json",
+  "consumer": {
+    "repository": "justintanghx/CostFlow",
+    "runner": "windows-2025",
+    "runner_environment": "github-hosted",
+    "trigger": "one-parent-approved-immutable-source-workflow",
+    "workflow_commit": null,
+    "permissions": {
+      "contents": "read",
+      "actions": "read"
+    },
+    "credential": "ephemeral-same-repository-GITHUB_TOKEN",
+    "pfx_secrets_referenced": false,
+    "signing_repository_access": false,
+    "candidate_execution_allowed": false,
+    "build_allowed": false,
+    "trust_store_mutation_allowed": false,
+    "key_operation_allowed": false
+  },
+  "producer": {
+    "repository": "justintanghx/CostFlow",
+    "repository_id": 1250301815,
+    "run_id": 37156911118,
+    "run_attempt": 1,
+    "event": "push",
+    "status": "completed",
+    "conclusion": "success",
+    "actor": "justintanghx",
+    "triggering_actor": "justintanghx",
+    "workflow_commit": "09d0102fc618858f22056721b1a2ae3ac2055b41",
+    "workflow_path": ".github/workflows/cloud-unsigned-product.yml",
+    "workflow_ref": "refs/heads/cloud/unsigned-product-activation-v5",
+    "source_commit": "550d14fbfb4d90867b66c639fff75237c456020d",
+    "source_tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf",
+    "version": "2.4.7-rc.1"
+  },
+  "artifact": {
+    "id": 11285802911,
+    "name": "costflow-unsigned-product",
+    "bytes": 196646150,
+    "sha256": "05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0",
+    "expires_at": "2026-10-04T22:06:48Z",
+    "outer_members": [
+      "unsigned-product.zip"
+    ],
+    "transport_bytes": 196645996,
+    "transport_sha256": "e643ffd2e8b28aca4632747c220923f38075ba79d3da58495dad3eb15d47adf2",
+    "transport_member_count": 3113,
+    "metadata_members": [
+      "experiment.json",
+      "policy.json",
+      "evidence/identity.json",
+      "evidence/unsigned-build.json",
+      "evidence/self-test.txt",
+      "package-metadata/[Content_Types].xml"
+    ],
+    "other_members": [
+      "source.zip",
+      "payload/<every-experiment-payload-row>"
+    ],
+    "new_large_artifact_upload_allowed": false,
+    "current_environment_download_allowed": false,
+    "fallback_or_rebuild_on_expiration_allowed": false
+  },
+  "official_download_action": {
+    "repository": "actions/download-artifact",
+    "release": "v8.0.1",
+    "commit": "3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
+    "release_published_at": "2026-03-11T15:44:25Z",
+    "verified_offline_from_primary_source": [
+      "action.yml",
+      "src/download-artifact.ts",
+      "package.json"
+    ],
+    "inputs": {
+      "repository": "justintanghx/CostFlow",
+      "run-id": "37156911118",
+      "artifact-ids": "11285802911",
+      "skip-decompress": true,
+      "digest-mismatch": "error"
+    },
+    "old_action_018cc2cf5baa6db3ef3c5f8a56943fffe632ef53_has_raw_archive_inputs": false,
+    "strict_independent_raw_bytes_hash_after_download_required": true
+  },
+  "internal_input_contract": {
+    "schema": "costflow.internal_test_signing_input.v1",
+    "automatic_legacy_contract_fallback_allowed": false,
+    "legacy_release_contract_changed": false,
+    "producer_event_preserved": "push",
+    "sign_targets": [
+      "CostFlow.exe"
+    ],
+    "original_evidence": [
+      "identity.json",
+      "unsigned-build.json",
+      "self-test.txt"
+    ],
+    "manifest_fields": [
+      "schema",
+      "scope",
+      "source",
+      "recipe_sha256",
+      "producer",
+      "artifact",
+      "source_archive",
+      "files",
+      "sign_targets",
+      "original_evidence",
+      "qualification"
+    ],
+    "manifest_serialization": "UTF-8; json.dumps(sort_keys=True,separators=(',',':'),ensure_ascii=True) plus exactly one LF",
+    "inventory_order": "ordinal POSIX path; each row has exact path, bytes and lowercase sha256",
+    "qualifications": {
+      "internal_input_inspection_ready": false,
+      "product_acceptance_qualified": false,
+      "release_qualified": false,
+      "signing_qualified": false,
+      "promotion_allowed": false
+    },
+    "reuse_existing_primitives": [
+      "release_signing_preflight.verify_source_archive",
+      "release_signing_preflight.inventory_rows and bounded inventory/path/file checks",
+      "existing three unsigned source/build/self-test checks",
+      "existing Root observer/supervisor and signer/cleanup/readback after input approval"
+    ],
+    "required_consumer_checks": [
+      "independent exact run/artifact/source-tree metadata before download",
+      "exact raw outer size/sha256 and single ordinary outer member before extraction",
+      "exact inner size/sha256 and all member CRC/size/hash readback",
+      "reject duplicate, case-alias, traversal, absolute, encrypted, link or special members",
+      "exact seven fixed non-payload members plus every declared payload row; no extras",
+      "source archive fixed commit comment/version/Python/recipe/lock binding; never execute it",
+      "raw original evidence source/cleanliness/Python and self-test hash/status binding",
+      "experiment source/version/build/false qualification flags and payload inventory binding",
+      "CostFlow.exe bytes/hash equal original build record; x64 PE and absent certificate table",
+      "payload baked version equals fixed version; third-party files remain unmodified"
+    ],
+    "manifest_sha256": null,
+    "payload_inventory_sha256": null,
+    "target_bytes": null,
+    "target_sha256": null,
+    "full_product_gates_deferred": [
+      "BUSINESS.json",
+      "candidate.json",
+      "full_gate.json",
+      "pytest_summary.json",
+      "touched_source_ruff.json",
+      "signed-GUI",
+      "installation",
+      "upgrade",
+      "rollback",
+      "release"
+    ],
+    "approval_schema": "costflow.internal_test_signing_approval.v1",
+    "required_explicit_routes": {
+      "input": "Route the new exact schema to the v5 transport adapter; keep original release input checks unchanged.",
+      "approval": "Require internal scope, measured manifest/tool/receipt hashes, existing custody/Root/zero-spend approval and all product/release flags false; do not require or fabricate the five release reports.",
+      "owner_launch_and_root_reader": "Accept only the exact new internal approval schema with the same fixed Root confirmation/custody/trust scope; preserve all native and decision/reservation bytes.",
+      "sign_and_readback": "Reuse the existing SignPrepared lifecycle and publication/transport byte checks with the explicit internal input route; reject unknown schemas or automatic fallback."
+    }
+  },
+  "sdk_measurement": {
+    "path": "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe",
+    "preinstalled_only": true,
+    "sdk_download_or_install_allowed": false,
+    "verification_before_any_tool_execution": "Get-AuthenticodeSignature using standard Windows trust; Status Valid, Microsoft Corporation publisher and code-signing purpose; record actual embedded/catalog signature type",
+    "required_public_readback": [
+      "fixed ordinary path",
+      "PE architecture",
+      "file/product version",
+      "Authenticode status",
+      "signature type",
+      "signer subject/issuer/thumbprint/public DER sha256",
+      "timestamp certificate public identifier when present",
+      "runner image OS/version",
+      "file SHA256 before and after verification must match"
+    ],
+    "measured_sha256": null,
+    "sdk_authenticode_qualified": false,
+    "signing_consumer_must_match_approved_tool_sha256_again_before_pfx": true,
+    "system_trust_or_revocation_settings_changed": false
+  },
+  "small_receipt": {
+    "schema": "costflow.internal_test_input_inspection.v1",
+    "contains": [
+      "consumer implementation/workflow/run identity",
+      "independent producer/artifact metadata hashes",
+      "outer/transport/source_archive descriptors",
+      "internal manifest and inventory hashes",
+      "payload file count/total bytes",
+      "one CostFlow.exe PE/bytes/hash descriptor",
+      "original three evidence byte/hash descriptors",
+      "SDK vendor/signature/hash readback",
+      "false signing/product/release qualification flags"
+    ],
+    "full_payload_or_source_archive_included": false,
+    "private_values_or_signed_download_urls_included": false,
+    "full_inventory_kept_on_runner_and_rederived_by_signing_consumer": true,
+    "signed_batch_freeze_uses_receipt_manifest_sha256": true
+  },
+  "limits": {
+    "max_runs": 1,
+    "max_attempts": 1,
+    "workflow_rerun_allowed": false,
+    "job_minutes": 10,
+    "max_weighted_minutes": 20,
+    "downloaded_outer_expected_bytes": 196646150,
+    "payload_uncompressed_bytes": 1073741824,
+    "source_archive_uncompressed_bytes": 134217728,
+    "metadata_member_bytes": 1048576,
+    "output_receipt_bytes": 65536,
+    "upload_reserved_bytes": 131072,
+    "retention_days": 1,
+    "candidate_executions": 0,
+    "pack_calls": 0,
+    "sign_calls": 0,
+    "max_incremental_usd": 0
+  },
+  "budget": {
+    "consumer_requested_weighted_minutes": 20,
+    "later_signing_separate_requested_weighted_minutes": 60,
+    "combined_proposed_max_weighted_minutes": 80,
+    "parent_cost_scope_check_required_before_ci": true,
+    "consumer_allocation_approved": false,
+    "signing_allocation_approved": false,
+    "billing_receipt_sha256": null,
+    "remaining_quota_claimed_as_fresh": false,
+    "large_artifact_duplicate_storage_bytes": 0,
+    "weighted_minute_basis": "Project planning reserve: 2 times standard Windows elapsed minutes; not a fresh provider billing readback.",
+    "included_artifact_storage_headroom_check_required": true,
+    "large_runner_or_paid_usage_allowed": false
+  },
+  "owner_decisions_remaining": [
+    "Authorize the exact no-key source-repository consumer and its 20 weighted minute maximum after parent cost/scope check.",
+    "After measured small receipt, approve the exact sole CostFlow.exe internal signing batch and its separately sealed 60 weighted minute maximum through the existing owner-local publisher."
+  ],
+  "owner_secret_rehandoff_required": false,
+  "persistent_client_trust_required_for_this_test": false,
+  "public_smartscreen_reputation_claimed": false,
+  "execution_started": false,
+  "sources": {
+    "v5_producer": "https://github.com/justintanghx/CostFlow/blob/550d14fbfb4d90867b66c639fff75237c456020d/scripts/cloud_unsigned_product.py",
+    "v5_original_evidence_contract": "https://github.com/justintanghx/CostFlow/blob/550d14fbfb4d90867b66c639fff75237c456020d/scripts/cloud_dev.py",
+    "v5_immutable_outcome": "https://github.com/justintanghx/CostFlow/blob/3f102b26d97ac23fbdf8ff3cad87992dcfa14495/docs/unsigned-product-approval/run-37156911118.json",
+    "official_action_definition": "https://raw.githubusercontent.com/actions/download-artifact/3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c/action.yml",
+    "official_action_behavior": "https://raw.githubusercontent.com/actions/download-artifact/3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c/src/download-artifact.ts",
+    "official_sdk_tool": "https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool",
+    "official_authenticode_cmdlet": "https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature?view=powershell-7.5",
+    "official_runner_image_software_inventory_reference_not_runtime_measurement": "https://raw.githubusercontent.com/actions/runner-images/main/images/windows/Windows2025-Readme.md",
+    "official_billing": "https://docs.github.com/en/billing/concepts/product-billing/github-actions"
+  }
+}

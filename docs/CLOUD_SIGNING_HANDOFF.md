@@ -151,6 +151,15 @@ publisher with a sealed bundle/hash/full workflow SHA; no placeholder dispatch
 command is issued now. No Signing repository access, file update or dispatch
 has been performed by this thread.
 
+The subsequent [v5 internal input design](signing-owner-approval/v5-internal-input-design-20261004.md)
+separates the existing three build/source/self-test records from all five missing
+product qualification reports. It proposes a distinct internal-test input
+contract and one no-key source-repository Windows consumer, capped at 10 minutes
+(20 weighted minutes), using a fixed released official raw-artifact download
+action to measure the exact existing bytes and preinstalled Microsoft signtool.
+This is a disabled proposal, not a CI allocation or a claim of measured inputs.
+The earlier pending packet and its four blocker records remain immutable history.
+
 ## Current boundary — October 3 owner storage complete
 
 The owner reported successful `StoreDisabled` at 17:24:17 UTC, message
