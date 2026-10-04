@@ -106,7 +106,7 @@
       "standing authority policy_sha256 and implementation",
       "workflow pin and authority digest variables",
       "new unused version/ref and matching accepted native authority; preserve installed e0d tag",
-      "approval_template.build.source.commit/tree must be the new product candidate, not 550",
+      "approval_template.source is the baseline source required by the pinned input policy; approval_template.build.source does not exist. Runtime profile_for_manifest()/approval_for() derive the requested product source and policy hash from the verified manifest; do not rewrite the template baseline to the new product candidate.",
       "execution_scope must bind freshly generated request/source/tree and exact batch; never replay v5 or old artifact"
     ],
     "generated_after_fresh_producer_success": [
