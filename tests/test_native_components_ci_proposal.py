@@ -57,7 +57,11 @@ def test_component_workflow_is_disabled_single_job_readonly_and_frozen():
     assert "workflow_dispatch" not in text and "secrets." not in text
     upload=job["steps"][-1]
     assert upload["with"]["retention-days"]==1
-    assert upload["with"]["path"]=="${{ runner.temp }}/components-recovery-receipt/receipt.json"
+    assert upload["if"]=="always()"
+    assert upload["with"]["path"].splitlines()==[
+        "${{ steps.evidence.outputs.receipt_path }}",
+        "${{ steps.evidence.outputs.delivery_path }}"]
+    assert job["steps"][-2]["if"]=="always()" and "--preserve-receipt" in job["steps"][-2]["run"]
     assert all("@" in step["uses"] and len(step["uses"].split("@")[-1])==40 for step in job["steps"] if "uses" in step)
     assert "native_same_host_supabase_recovery.py --run" not in text
 

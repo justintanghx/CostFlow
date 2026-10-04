@@ -39,6 +39,7 @@ jobs:
           set-safe-directory: false
           fetch-depth: 1
       - name: Qualify only the new components with fixed synthetic fixtures
+        id: qualification
         timeout-minutes: 13
         shell: bash
         run: |
@@ -54,12 +55,31 @@ jobs:
         run: |
           /usr/bin/python3 -I -B tests/native_same_host_components_recovery.py \
             --validate-only --output "$RUNNER_TEMP/components-recovery-receipt"
-      - name: Preserve only bounded public text for one day
-        if: always() && steps.receipt.outcome == 'success'
+      - name: Preserve the bounded original synthetic receipt regardless of verdict
+        id: evidence
+        if: always()
+        timeout-minutes: 1
+        env:
+          QUALIFICATION_OUTCOME: ${{ steps.qualification.outcome }}
+          RECEIPT_VALIDATION_OUTCOME: ${{ steps.receipt.outcome }}
+        shell: bash
+        run: |
+          sudo --preserve-env=QUALIFICATION_OUTCOME,RECEIPT_VALIDATION_OUTCOME \
+            /usr/bin/python3 -I -B tests/native_same_host_components_recovery.py --preserve-receipt \
+            --source-commit "$FROZEN_SOURCE_SHA" --source-tree "$FROZEN_SOURCE_TREE" \
+            --output "$RUNNER_TEMP/components-recovery-receipt" \
+            --evidence-output "$RUNNER_TEMP/components-recovery-evidence"
+          printf 'receipt_path=%s\ndelivery_path=%s\n' \
+            "$RUNNER_TEMP/components-recovery-evidence/receipt.json" \
+            "$RUNNER_TEMP/components-recovery-evidence/delivery.json" >> "$GITHUB_OUTPUT"
+      - name: Upload bounded synthetic evidence for one day even when validation fails
+        if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: synthetic-components-text-receipt
           retention-days: 1
           compression-level: 9
           if-no-files-found: error
-          path: ${{ runner.temp }}/components-recovery-receipt/receipt.json
+          path: |
+            ${{ steps.evidence.outputs.receipt_path }}
+            ${{ steps.evidence.outputs.delivery_path }}

@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tarfile
@@ -24,6 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tests import native_same_host_supabase_recovery as base  # noqa: E402
+from tests.synthetic_recovery_paths import directory_identity  # noqa: E402
 
 restore = base.restore
 IMAGE, IMAGE_ID = base.IMAGE, base.IMAGE_ID
@@ -88,6 +90,7 @@ SQL_JOURNAL_MAX = 32 * 1024
 SQL_EVENTS_MAX = 128
 TOC_MAX = 64 * 1024
 TOC_SUMMARY_MAX = 4096
+DELIVERY_MAX = 4096
 TOC_FIELDS = {"toc_bytes","toc_sha256","entry_count","graphql_wrapper_definition_count",
     "graphql_wrapper_acl_count","pg_graphql_extension_count","selected_public_graphql_entries","sql_or_data_rows_recorded"}
 TOC_DUMP_FIELDS = {"dump_bytes","dump_sha256"}
@@ -254,6 +257,7 @@ def plan():
         "maximum_toc_bytes":TOC_MAX,"maximum_toc_summary_bytes":TOC_SUMMARY_MAX,
         "fixture_rows_per_database":37,"maximum_dump_bytes":8*MIB,
         "maximum_receipt_bytes":base.TEXT_MAX,"maximum_sql_journal_bytes":SQL_JOURNAL_MAX,"maximum_result_bytes":128*1024,"retention_days":1,
+        "maximum_delivery_manifest_bytes":DELIVERY_MAX,"result_delivery_independent_of_qualification":True,
         "cases":["components_positive","corrupt_secondary_dump","late_primary_oracle_drift"],
         "old_single_database_lane_invoked":False,"production_inputs_allowed":False,
         "production_pgdata_limit_defined":False,"incremental_spend_usd":0}
@@ -407,7 +411,13 @@ def build_components(state, dumps, raw_globals, oracle_outputs):
 def validate(output):
     path=output/"receipt.json"
     base.require(path.is_file() and not path.is_symlink() and 0<path.stat().st_size<=base.TEXT_MAX,"receipt_bound")
-    record=json.loads(path.read_bytes())
+    return validate_record(path.read_bytes())
+
+
+def validate_record(raw):
+    base.require(0<len(raw)<=base.TEXT_MAX,"receipt_bound")
+    record=json.loads(raw)
+    base.require(type(record) is dict,"receipt_scope")
     base.require(record.get("schema")=="costflow.synthetic_components_ci_receipt.v2"
         and record.get("status") in {"passed","blocked","cleanup_incomplete"}
         and all(record.get(key) is False for key in ("production_backup_restore_qualified","full_stack_qualified","production_data_used")),"receipt_scope")
@@ -442,6 +452,134 @@ def validate(output):
             and (event.get("sqlstate") is None or re.fullmatch(r"[0-9A-Z]{5}",event["sqlstate"]))
             and len(event.get("stderr","").encode())<=4096,"receipt_sql_operation_contract")
     return record
+
+
+def preserve_receipt(output,evidence_output,*,source_commit=None,source_tree=None,environment=None):
+    """Deliver bounded synthetic bytes independently of the qualification verdict."""
+    environment=os.environ if environment is None else environment
+    base.require(output.is_absolute() and evidence_output.is_absolute()
+        and output.parent==evidence_output.parent and output.name=="components-recovery-receipt"
+        and evidence_output.name=="components-recovery-evidence"
+        and not output.is_relative_to(ROOT) and ".." not in output.parts,"receipt_delivery_paths")
+    owner=ROOT.stat()
+    namespace_root_owner=os.stat("/").st_uid
+    trusted_owners={0,os.geteuid(),owner.st_uid,namespace_root_owner}
+    def bind_directory(path,stack):
+        # Hold every ancestor; links, replacement and writable owners fail closed.
+        bindings=[]
+        visited=Path("/")
+        descriptor=os.open("/",os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        stack.callback(os.close,descriptor)
+        for component in (None,*path.parts[1:]):
+            parent=descriptor
+            if component is not None:
+                visited/=component
+                descriptor=os.open(component,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=parent)
+                stack.callback(os.close,descriptor)
+            info=os.fstat(descriptor)
+            sticky_tmp=visited==Path("/tmp") and info.st_uid==namespace_root_owner and bool(info.st_mode&stat.S_ISVTX)
+            base.require(info.st_uid in trusted_owners and (not info.st_mode&0o022 or sticky_tmp),"receipt_directory_permissions")
+            bindings.append((parent,component,descriptor,directory_identity(info)))
+        def recheck():
+            for parent,component,fd,identity in bindings:
+                base.require(directory_identity(os.fstat(fd))==identity
+                    and (component is None or directory_identity(os.stat(component,dir_fd=parent,follow_symlinks=False))==identity),
+                    "receipt_directory_changed")
+        recheck()
+        return descriptor,recheck
+    def error_facts(error):
+        facts=base.error_facts(error)
+        if isinstance(error,json.JSONDecodeError):
+            facts.update(json_line=error.lineno,json_column=error.colno,json_position=error.pos)
+        return facts
+    raw=None
+    metadata={"schema":"costflow.synthetic_components_delivery.v1","receipt_available":False,
+        "original_bytes_observed":None,"captured_bytes":0,"captured_sha256":None,
+        "receipt_truncated":False,"source_file_changed":False,"native_components_qualified":False,
+        "production_backup_restore_qualified":False,"full_stack_qualified":False}
+    outcomes={key:environment.get(key,"unknown") for key in ("QUALIFICATION_OUTCOME","RECEIPT_VALIDATION_OUTCOME")}
+    metadata.update({key.lower():value if value in {"success","failure","cancelled","skipped"} else "unknown"
+        for key,value in outcomes.items()})
+    with ExitStack() as destination:
+        parent,parent_recheck=bind_directory(evidence_output.parent,destination)
+        os.mkdir(evidence_output.name,mode=0o700,dir_fd=parent)  # Never reuse old staging.
+        created=os.stat(evidence_output.name,dir_fd=parent,follow_symlinks=False)
+        base.require(stat.S_ISDIR(created.st_mode) and created.st_uid==os.geteuid()
+            and stat.S_IMODE(created.st_mode)==0o700,"receipt_delivery_created_directory")
+        stage=os.open(evidence_output.name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=parent)
+        destination.callback(os.close,stage)
+        stage_identity=directory_identity(created)
+        base.require(directory_identity(os.fstat(stage))==stage_identity,"receipt_delivery_directory_changed")
+        def stage_recheck():
+            parent_recheck()
+            base.require(directory_identity(os.fstat(stage))==stage_identity
+                and directory_identity(os.stat(evidence_output.name,dir_fd=parent,follow_symlinks=False))==stage_identity,
+                "receipt_delivery_directory_changed")
+        stage_recheck()
+        try:
+            with ExitStack() as source:
+                directory,source_recheck=bind_directory(output,source)
+                fd=os.open("receipt.json",os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
+                source.callback(os.close,fd)
+                before=os.fstat(fd)
+                metadata["original_bytes_observed"]=before.st_size
+                base.require(stat.S_ISREG(before.st_mode) and before.st_nlink==1
+                    and before.st_uid in {0,os.geteuid(),owner.st_uid} and not before.st_mode&0o022,"receipt_unsafe_file")
+                raw=b""
+                while len(raw)<=base.TEXT_MAX:
+                    chunk=os.read(fd,base.TEXT_MAX+1-len(raw))
+                    if not chunk:
+                        break
+                    raw+=chunk
+                metadata["receipt_truncated"]=before.st_size>base.TEXT_MAX or len(raw)>base.TEXT_MAX
+                try:
+                    source_recheck()
+                    identity=restore._diagnostic_file_identity(before)
+                    base.require(identity==restore._diagnostic_file_identity(os.fstat(fd))
+                        ==restore._diagnostic_file_identity(os.stat("receipt.json",dir_fd=directory,follow_symlinks=False)),
+                        "receipt_changed_during_capture")
+                except Exception:
+                    metadata["source_file_changed"]=True
+                    raise
+                base.require(len(raw)==min(before.st_size,base.TEXT_MAX+1),"receipt_incomplete_capture")
+        except Exception as error:
+            metadata["capture_error"]=error_facts(error)
+        if raw is not None:
+            raw=raw[:base.TEXT_MAX]
+            metadata.update(receipt_available=True,captured_bytes=len(raw),captured_sha256=hashlib.sha256(raw).hexdigest())
+            try:
+                base.require(not metadata["receipt_truncated"] and "capture_error" not in metadata,"receipt_bound")
+                record=validate_record(raw)
+                metadata["receipt_validation"]="passed"
+                metadata["receipt_status"]=record["status"]
+                identity=all(type(value) is str and re.fullmatch(r"[0-9a-f]{40}",value)
+                    for value in (source_commit,source_tree)) and (record.get("source_commit"),record.get("source_tree"))==(source_commit,source_tree)
+                metadata["source_identity_matches"]=bool(identity)
+                metadata["native_components_qualified"]=bool(identity and record["status"]=="passed"
+                    and all(value=="success" for value in outcomes.values()))
+            except Exception as error:
+                metadata.update(receipt_validation="rejected",validation_error=error_facts(error))
+        else:
+            metadata["receipt_validation"]="unavailable"
+        encoded=(json.dumps(metadata,sort_keys=True,separators=(",", ":"))+"\n").encode("ascii")
+        base.require(len(encoded)<=DELIVERY_MAX and len(encoded)+(len(raw) if raw is not None else 0)<=128*1024,"receipt_delivery_bound")
+        for name,payload in (("receipt.json",raw),("delivery.json",encoded)):
+            if payload is None:
+                continue
+            stage_recheck()
+            fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600,dir_fd=stage)
+            with os.fdopen(fd,"wb") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fchmod(handle.fileno(),0o600)
+                os.fchown(handle.fileno(),owner.st_uid,owner.st_gid)
+                os.fsync(handle.fileno())
+        stage_recheck()
+        os.fchown(stage,owner.st_uid,owner.st_gid)
+        stage_identity=directory_identity(os.fstat(stage))
+        os.fsync(stage)
+        stage_recheck()
+    return metadata
 
 
 def cleanup_owned_name(runner,name,run_id,dump_sha256):
@@ -795,14 +933,21 @@ def main(argv=None):
     group=parser.add_mutually_exclusive_group()
     group.add_argument("--run",action="store_true")
     group.add_argument("--validate-only",action="store_true")
+    group.add_argument("--preserve-receipt",action="store_true")
     parser.add_argument("--source-commit")
     parser.add_argument("--source-tree")
     parser.add_argument("--output",type=Path)
+    parser.add_argument("--evidence-output",type=Path)
     args=parser.parse_args(argv)
-    if not args.run and not args.validate_only:
+    if not args.run and not args.validate_only and not args.preserve_receipt:
         print(json.dumps(plan(),sort_keys=True))
         return 0
     base.require(args.output is not None,"ci_output_required")
+    if args.preserve_receipt:
+        base.require(args.evidence_output is not None,"ci_evidence_output_required")
+        result=preserve_receipt(args.output,args.evidence_output,source_commit=args.source_commit,source_tree=args.source_tree)
+        print(json.dumps(result,sort_keys=True))
+        return 0
     if args.validate_only:
         validate(args.output)
         print("synthetic components receipt validated")
