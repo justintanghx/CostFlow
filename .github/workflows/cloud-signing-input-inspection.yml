@@ -11,7 +11,7 @@ concurrency:
 jobs:
   input_inspection:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' &&
+      true && github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'push' && github.event.created == true && github.event.deleted == false &&
       github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000' &&
       github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
@@ -26,9 +26,9 @@ jobs:
     env:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
-      FROZEN_IMPLEMENTATION_SHA: ''
-      FROZEN_IMPLEMENTATION_TREE: ''
-      FROZEN_APPROVAL_SHA256: ''
+      FROZEN_IMPLEMENTATION_SHA: '8c2b083e107cd4e9c2f58747f2acd1ce7742e45f'
+      FROZEN_IMPLEMENTATION_TREE: '0afe7d62d311d4ae1efa9cf6a99dbf3299dc2461'
+      FROZEN_APPROVAL_SHA256: 'c34dfb637dbd81c29fc2d8c5a7b36e07fae4cefd240a95f74de61d2c18b1ff5e'
     steps:
       - name: Reject missing immutable pins before checkout or download
         working-directory: ${{ github.workspace }}
