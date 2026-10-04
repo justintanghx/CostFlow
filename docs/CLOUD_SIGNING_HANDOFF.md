@@ -43,6 +43,13 @@ byte-consistency failure, not a failed original package check: v1 never download
 that package. Its ref and run remain consumed. No v2 activation is created by
 preparation, and the same one-run 10-minute/20-weighted-minute, 128-KiB/one-day,
 zero-paid-spend limits apply.
+The [v2 frozen proposal](signing-owner-approval/v5-input-consumer-frozen-v2-20261004.json)
+binds the repaired source/tree and complete disabled approval. The
+[exact checkout audit](signing-owner-approval/v5-input-consumer-checkout-v2-20261004.json)
+uses real Git full and non-cone sparse checkouts in both newline modes: all four
+approval hashes match, and both full checkouts preserve all seven source pins.
+This is an offline Windows-conversion check on Linux; native Windows execution
+is still pending parent approval.
 
 ## Current native public Root cleanup qualification — October 4
 
