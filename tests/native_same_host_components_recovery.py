@@ -78,13 +78,23 @@ ALTER DATABASE {target_database} SET work_mem='4MB';
 GRANT CONNECT ON DATABASE {target_database} TO synthetic_member;
 ALTER ROLE synthetic_member IN DATABASE {target_database} SET search_path=public;
 """
-CHECKS = ("exact_image_id", "native_clean_template0_sources", "native_globals_oracle", "native_two_database_oracles",
-          "native_sequence_replay_after_injected_drift", "native_files_and_final_tree",
+POSITIVE_COMPONENT_CHECKS = ("native_globals_oracle", "native_two_database_oracles",
+          "native_sequence_replay_after_injected_drift", "native_files_and_final_tree")
+CHECKS = ("exact_image_id", "native_clean_template0_sources", *POSITIVE_COMPONENT_CHECKS,
           "native_pg_restore_failure_cleanup", "native_late_oracle_failure_cleanup")
 
 
 SQL_JOURNAL_MAX = 32 * 1024
 SQL_EVENTS_MAX = 128
+TOC_MAX = 64 * 1024
+TOC_SUMMARY_MAX = 4096
+TOC_FIELDS = {"toc_bytes","toc_sha256","entry_count","graphql_wrapper_definition_count",
+    "graphql_wrapper_acl_count","pg_graphql_extension_count","selected_public_graphql_entries","sql_or_data_rows_recorded"}
+TOC_DUMP_FIELDS = {"dump_bytes","dump_sha256"}
+TOC_GRAPHQL_PATTERNS = {
+    "graphql_wrapper_definition_count":r'[0-9]+; [0-9]+ [0-9]+ FUNCTION graphql_public graphql\([^\r\n)]*\) [A-Za-z_][A-Za-z0-9_]{0,62}',
+    "graphql_wrapper_acl_count":r'[0-9]+; [0-9]+ [0-9]+ ACL graphql_public FUNCTION graphql\([^\r\n)]*\) [A-Za-z_][A-Za-z0-9_]{0,62}',
+    "pg_graphql_extension_count":r'[0-9]+; [0-9]+ [0-9]+ EXTENSION - pg_graphql (?:-|[A-Za-z_][A-Za-z0-9_]{0,62})'}
 
 
 def journal_bytes(value):
@@ -240,7 +250,9 @@ def plan():
         "minimum_available_memory_bytes":4*GIB,"minimum_root_free_bytes":10*GIB,
         "root_reserve_bytes":4*GIB,"maximum_observed_root_growth_bytes":4*GIB,
         "fixture_databases":2,"source_databases":SOURCE_DATABASES,"source_template":"template0",
-        "bootstrap_database_seeded_or_dumped":False,"fixture_rows_per_database":37,"maximum_dump_bytes":8*MIB,
+        "bootstrap_database_seeded_or_data_dumped":False,"bootstrap_schema_only_dump":True,
+        "maximum_toc_bytes":TOC_MAX,"maximum_toc_summary_bytes":TOC_SUMMARY_MAX,
+        "fixture_rows_per_database":37,"maximum_dump_bytes":8*MIB,
         "maximum_receipt_bytes":base.TEXT_MAX,"maximum_sql_journal_bytes":SQL_JOURNAL_MAX,"maximum_result_bytes":128*1024,"retention_days":1,
         "cases":["components_positive","corrupt_secondary_dump","late_primary_oracle_drift"],
         "old_single_database_lane_invoked":False,"production_inputs_allowed":False,
@@ -254,6 +266,65 @@ def checked_source_baseline(raw):
                  and all(type(baseline[key]) is int for key in ("event_triggers","relations","routines","types")),
                  "ci_source_template0_not_clean")
     return baseline
+
+
+def summarize_toc(raw):
+    """Fixed synthetic/public image metadata only; never dump SQL or data rows."""
+    base.require(0<len(raw)<=TOC_MAX,"ci_dump_toc_bound")
+    lines=raw.decode("utf-8").splitlines()
+    entries=[line for line in lines if re.match(r"^[0-9]+; ",line)]
+    matching={key:[line for line in entries if re.fullmatch(pattern,line)] for key,pattern in TOC_GRAPHQL_PATTERNS.items()}
+    selected=[line for rows in matching.values() for line in rows]
+    base.require(len(selected)<=8 and all(len(line.encode())<=256 for line in selected),"ci_dump_toc_selection_bound")
+    summary={"toc_bytes":len(raw),"toc_sha256":hashlib.sha256(raw).hexdigest(),"entry_count":len(entries),
+        **{key:len(rows) for key,rows in matching.items()},"selected_public_graphql_entries":selected,
+        "sql_or_data_rows_recorded":False}
+    base.require(journal_bytes(summary)<=TOC_SUMMARY_MAX,"ci_dump_toc_summary_bound")
+    return summary
+
+
+def validate_source_catalog(catalog):
+    base.require(type(catalog) is dict and set(catalog)=={"extension","routine_count","routines"}
+        and journal_bytes(catalog)<=4096 and type(catalog["routine_count"]) is int
+        and 0<=catalog["routine_count"]<=8,"receipt_bootstrap_catalog_rejected")
+    extension=catalog["extension"]
+    if extension is not None:
+        base.require(type(extension) is dict and set(extension)=={"name","version","owner"}
+            and extension["name"]=="pg_graphql" and type(extension["version"]) is str
+            and restore.EXTENSION_VERSION_RE.fullmatch(extension["version"])
+            and type(extension["owner"]) is str and restore.DATABASE_RE.fullmatch(extension["owner"]),
+            "receipt_bootstrap_catalog_rejected")
+    rows=catalog["routines"]
+    base.require((rows is None and catalog["routine_count"]==0)
+        or (type(rows) is list and len(rows)==catalog["routine_count"] and len(rows)>0),"receipt_bootstrap_catalog_rejected")
+    for row in rows or []:
+        base.require(type(row) is dict and set(row)=={"arguments","owner","extension"}
+            and type(row["arguments"]) is str and 0<len(row["arguments"].encode())<=256
+            and not re.search(r"[\x00-\x1f\x7f]",row["arguments"])
+            and type(row["owner"]) is str and restore.DATABASE_RE.fullmatch(row["owner"])
+            and (row["extension"] is None or (type(row["extension"]) is str
+                and restore.EXTENSION_NAME_RE.fullmatch(row["extension"]))),"receipt_bootstrap_catalog_rejected")
+
+
+def validate_toc_summary(summary,*,complete):
+    base.require(type(summary) is dict and (set(summary)==TOC_FIELDS|TOC_DUMP_FIELDS
+        or (not complete and set(summary)==TOC_FIELDS)) and journal_bytes(summary)<=TOC_SUMMARY_MAX,
+        "receipt_toc_summary_rejected")
+    for key,minimum,maximum in (("toc_bytes",1,TOC_MAX),("entry_count",0,TOC_MAX),
+            *((key,0,8) for key in TOC_GRAPHQL_PATTERNS)):
+        base.require(type(summary[key]) is int and minimum<=summary[key]<=maximum,"receipt_toc_summary_rejected")
+    base.require(type(summary["toc_sha256"]) is str and re.fullmatch(r"[0-9a-f]{64}",summary["toc_sha256"])
+        and summary["sql_or_data_rows_recorded"] is False,"receipt_toc_summary_rejected")
+    if TOC_DUMP_FIELDS<=set(summary):
+        base.require(type(summary["dump_bytes"]) is int and 0<summary["dump_bytes"]<=8*MIB
+            and type(summary["dump_sha256"]) is str and re.fullmatch(r"[0-9a-f]{64}",summary["dump_sha256"]),
+            "receipt_toc_summary_rejected")
+    selected=summary["selected_public_graphql_entries"]
+    base.require(type(selected) is list and len(selected)<=8 and all(type(line) is str and len(line.encode())<=256 for line in selected),
+                 "receipt_toc_summary_rejected")
+    counts={key:sum(bool(re.fullmatch(pattern,line)) for line in selected) for key,pattern in TOC_GRAPHQL_PATTERNS.items()}
+    base.require(sum(counts.values())==len(selected) and len(selected)<=summary["entry_count"]
+        and all(summary[key]==count for key,count in counts.items()),"receipt_toc_summary_rejected")
 
 
 def descriptor(path):
@@ -349,6 +420,17 @@ def validate(output):
         base.require(set(baselines)==set(SOURCE_DATABASES),"receipt_clean_sources_required")
         for value in baselines.values():
             checked_source_baseline(json.dumps(value))
+        base.require(set(record.get("dump_toc_summaries",{}))=={"bootstrap",*SOURCE_DATABASES}
+            and "bootstrap_graphql_catalog" in record,"receipt_source_metadata_required")
+    if "bootstrap_graphql_catalog" in record:
+        validate_source_catalog(record["bootstrap_graphql_catalog"])
+    base.require(type(record.get("dump_toc_summaries",{})) is dict
+        and set(record.get("dump_toc_summaries",{}))<={"bootstrap",*SOURCE_DATABASES},"receipt_source_metadata_required")
+    for logical,summary in record.get("dump_toc_summaries",{}).items():
+        validate_toc_summary(summary,complete=record["status"]=="passed")
+        if record["status"]=="passed" and logical in SOURCE_DATABASES:
+            base.require(summary["graphql_wrapper_definition_count"]==summary["graphql_wrapper_acl_count"]
+                ==summary["pg_graphql_extension_count"]==0,"receipt_clean_fixture_graphql_in_dump")
     journal=record.get("sql_journal",{})
     base.require(journal.get("schema")=="costflow.synthetic_sql_journal.v1"
         and len(journal.get("events",[]))<=SQL_EVENTS_MAX
@@ -430,6 +512,8 @@ def run(args):
                 extra=journal.observer(*(sql_context or ("source","verify_restore_role",None,None)))
             elif tool=="createdb":
                 extra=journal.observer(*(sql_context or ("source","create_source_database",None,None)))
+            elif tool=="pg_restore" and sql_context is not None:
+                extra=journal.observer(*sql_context)
             basic=diagnostics.observer(tool,command_operation(command))
             def observe(**facts):
                 basic(**facts)
@@ -460,6 +544,21 @@ def run(args):
                         extra(**facts)
                     return observe
             return StreamDiagnostics()
+        def dump_toc(cid,path,*,operation,ordinal=None):
+            nonlocal sql_context
+            base.require(0<path.stat().st_size<=8*MIB,"ci_synthetic_dump_bound")
+            payload=path.read_bytes()
+            sql_context=("source",operation,ordinal,payload)
+            try:
+                result=restore._run(docker,["docker","exec","-i",cid,"/usr/bin/pg_restore","--list"],
+                                    timeout=30,input_data=payload)
+            finally:
+                sql_context=None
+            base.require(result.returncode==0,"ci_dump_toc_client_failed")
+            summary=summarize_toc((result.stdout or "").encode())
+            summary.update(dump_bytes=len(payload),dump_sha256=hashlib.sha256(payload).hexdigest())
+            validate_toc_summary(summary,complete=True)
+            return summary
         def absent(name):
             found=restore._run(docker,["docker","ps","-aq","--filter","name=^/"+name+"$"],timeout=10)
             base.require(found.returncode==0 and not found.stdout.strip(),"ci_owned_absence_failed")
@@ -506,7 +605,13 @@ def run(args):
             restore._verify_restore_role(runner=docker,container_id=cid,database="postgres",timeout=10)
             bootstrap=json.loads(scalar(cid,"postgres",BOOTSTRAP_GRAPHQL_SQL,stage="source",operation="capture_bootstrap_graphql"))
             base.require(bootstrap["routine_count"]<=8 and journal_bytes(bootstrap)<=4096,"ci_bootstrap_graphql_bound")
+            validate_source_catalog(bootstrap)
             receipt["bootstrap_graphql_catalog"]=bootstrap
+            bootstrap_dump=state/"bootstrap-schema-only.dump"
+            base.fixture_stream(["/usr/bin/docker","--config",str(config),"--host","unix:///var/run/docker.sock","exec",cid,
+                "/usr/bin/pg_dump","-U",restore.RESTORE_ROLE,"-d","postgres","-Fc","--schema-only"],bootstrap_dump,
+                tool="pg_dump",timeout=30,private=private,capacity=capacity,diagnostics=stream_diagnostics("capture_bootstrap_schema_dump"))
+            receipt["dump_toc_summaries"]={"bootstrap":dump_toc(cid,bootstrap_dump,operation="read_bootstrap_dump_toc")}
             scalar(cid,"postgres",GLOBALS,stage="source",operation="seed_globals")
             receipt["source_fixture_baselines"]={}
             for ordinal,(logical,database) in enumerate(SOURCE_DATABASES.items(),1):
@@ -530,6 +635,10 @@ def run(args):
                     "/usr/bin/pg_dump","-U",restore.RESTORE_ROLE,"-d",database,"-Fc"],path,tool="pg_dump",timeout=30,private=private,capacity=capacity,diagnostics=stream_diagnostics("capture_dump",ordinal))
                 dumps[logical]=descriptor(path)
                 base.require(dumps[logical]["bytes"]<=8*MIB,"ci_synthetic_dump_bound")
+                toc=dump_toc(cid,path,operation="read_fixture_dump_toc",ordinal=ordinal)
+                receipt["dump_toc_summaries"][logical]=toc
+                base.require(toc["graphql_wrapper_definition_count"]==toc["graphql_wrapper_acl_count"]
+                    ==toc["pg_graphql_extension_count"]==0,"ci_clean_fixture_graphql_in_dump")
             raw_globals=state/"globals.raw.sql"
             base.fixture_stream(["/usr/bin/docker","--config",str(config),"--host","unix:///var/run/docker.sock","exec",cid,
                 "/usr/bin/pg_dumpall","-U",restore.RESTORE_ROLE,"--globals-only"],raw_globals,tool="pg_dump",timeout=30,private=private,capacity=capacity,diagnostics=stream_diagnostics("capture_raw_globals"))
@@ -635,7 +744,7 @@ def run(args):
                     raise restore.RestoreFailure(result["error_code"])
                 if case=="components_positive":
                     base.require(code==0 and result["components"]["databases"]==2 and result["components"]["file_members"]==6 and events["sequence_drift_injections"]==2,"ci_native_components_positive")
-                    receipt["checks"].update({key:True for key in CHECKS[1:5]})
+                    receipt["checks"].update(dict.fromkeys(POSITIVE_COMPONENT_CHECKS,True))
                 elif case=="corrupt_secondary_dump":
                     base.require(code==2 and result.get("error_code")=="component_database_restore_failed"
                         and events["successful_restore_targets"]==[trial["databases"]["postgres"]["target"]],"ci_native_corrupt_dump_failure")

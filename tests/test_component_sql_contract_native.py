@@ -184,6 +184,18 @@ def real_components(real_pg):
             toc=client("pg_restore",["--list",dumps[logical]["path"]],capture_output=True)
             assert toc.returncode==0 and b"graphql" not in toc.stdout
             evidence["checks"]["clean_template0_source_databases"][logical]["dump_toc_sha256"]=hashlib.sha256(toc.stdout).hexdigest()
+            observed=[]
+            def retained_toc(command,_observed=observed,**kwargs):
+                return restore._diagnostic_run(command,private_dir=root,check_capacity=lambda:None,
+                    synthetic_observer=lambda **event:_observed.append(event),**kwargs)
+            streamed=restore._run(retained_toc,client.command("pg_restore",["--list"]),timeout=10,env=ENV,input_data=dump.stdout)
+            assert streamed.returncode==0 and streamed.stdout.encode()==toc.stdout
+            assert observed[0]["returncode"]==0
+            summary=native.summarize_toc(streamed.stdout.encode())
+            summary.update(dump_bytes=dumps[logical]["bytes"],dump_sha256=dumps[logical]["sha256"])
+            native.validate_toc_summary(summary,complete=True)
+            assert summary["graphql_wrapper_definition_count"]==summary["graphql_wrapper_acl_count"]==summary["pg_graphql_extension_count"]==0
+            evidence["checks"]["clean_template0_source_databases"][logical]["retained_binary_stdin_toc_summary"]=summary
         outputs["globals"] = ok(client, native.GLOBAL_ORACLE.encode())
         raw_globals = client("pg_dumpall", ["-U", restore.RESTORE_ROLE, "--globals-only"], capture_output=True)
         assert raw_globals.returncode == 0
@@ -309,10 +321,19 @@ CREATE EXTENSION hstore;
 GRANT EXECUTE ON FUNCTION graphql_public.graphql(text,text,jsonb,jsonb) TO synthetic_member;
 """)
         catalog=json.loads(ok(client,native.BOOTSTRAP_GRAPHQL_SQL.encode()))
+        native.validate_source_catalog(catalog)
         assert catalog["routine_count"]==1
         assert catalog["routines"][0]["owner"]==restore.RESTORE_ROLE
         assert catalog["routines"][0]["extension"]=="hstore"
         assert catalog["routines"][0]["arguments"]=='"operationName" text, query text, variables jsonb, extensions jsonb'
+        schema_dump=client("pg_dump",["-U",restore.RESTORE_ROLE,"-d","postgres","-Fc","--schema-only"],capture_output=True)
+        assert schema_dump.returncode==0 and len(schema_dump.stdout)<8*native.MIB
+        schema_toc=client("pg_restore",["--list"],input=schema_dump.stdout,capture_output=True)
+        assert schema_toc.returncode==0
+        schema_summary=native.summarize_toc(schema_toc.stdout)
+        schema_summary.update(dump_bytes=len(schema_dump.stdout),dump_sha256=hashlib.sha256(schema_dump.stdout).hexdigest())
+        native.validate_toc_summary(schema_summary,complete=True)
+        assert schema_summary["graphql_wrapper_definition_count"]==0 and schema_summary["graphql_wrapper_acl_count"]==1
         target,result,toc,dump=local_dump_restore(client,root,"extension_acl_gap","postgres")
         lines=[line for line in toc.decode().splitlines() if 'graphql' in line]
         assert any('ACL graphql_public FUNCTION graphql(' in line for line in lines)
@@ -327,6 +348,7 @@ GRANT EXECUTE ON FUNCTION graphql_public.graphql(text,text,jsonb,jsonb) TO synth
             "supabase_pg_graphql_runtime_observed":False,"source_catalog":catalog,"target_catalog":target_catalog,
             "selected_dump_toc":lines,"dump_sha256":dump["sha256"],"toc_sha256":hashlib.sha256(toc).hexdigest(),
             "pg_restore_returncode":result.returncode,"sqlstate":None,"synthetic_stderr":result.stderr,
+            "schema_only_dump_sha256":hashlib.sha256(schema_dump.stdout).hexdigest(),"schema_only_toc_summary":schema_summary,
             "partial_restore_extension_created":partial,"acl_and_owner_replay_enabled":True}
 
 

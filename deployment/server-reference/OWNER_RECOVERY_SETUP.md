@@ -81,6 +81,9 @@ The minimum future production verification sequence is:
    with full ACL/owner replay retained and PG17 mechanism/control tests. It is
    disabled pending separate frozen-source/native acceptance; it does not
    qualify the real Supabase15 extension inventory or production recovery.
+   Before activation, [receipt/TOC corrections](../../docs/rehearsal/components-toc-repair-20261004/README.md)
+   repaired a missing positive file flag and added bounded native source TOC
+   summaries. No run was consumed; the changed source needs exact new acceptance.
    Exercise the ten-service startup order with synthetic/sanitized data in existing
    cloud CI, within accepted CI/time limits and without activation in this task.
    Real component recovery and secret custody still require private live readback.

@@ -68,7 +68,8 @@ def test_component_plan_reuses_actual_accepted_image_without_old_single_db_lane(
     assert plan["work_deadline_seconds"]+plan["owned_cleanup_reserve_seconds"]<13*60
     assert plan["maximum_receipt_bytes"]<=plan["maximum_result_bytes"]==128*1024
     assert plan["production_pgdata_limit_defined"] is False and plan["old_single_database_lane_invoked"] is False
-    assert plan["source_template"]=="template0" and plan["bootstrap_database_seeded_or_dumped"] is False
+    assert plan["source_template"]=="template0" and plan["bootstrap_database_seeded_or_data_dumped"] is False
+    assert plan["bootstrap_schema_only_dump"] is True and plan["maximum_toc_bytes"]==64*1024
     assert set(plan["source_databases"])=={"postgres","_supabase"}
     assert set(plan["source_databases"].values()).isdisjoint({"postgres","_supabase","template0","template1"})
 
@@ -121,6 +122,107 @@ def test_receipt_cannot_promote_incomplete_or_production_results(tmp_path,change
     (tmp_path/"receipt.json").write_text(json.dumps(record))
     with pytest.raises(native.restore.RestoreFailure):
         native.validate(tmp_path)
+
+
+@pytest.fixture
+def complete_receipt():
+    record={"schema":"costflow.synthetic_components_ci_receipt.v2","status":"passed","owned_container_cleanup":True,
+        "production_backup_restore_qualified":False,"full_stack_qualified":False,"production_data_used":False,
+        "checks":dict.fromkeys(("exact_image_id","native_clean_template0_sources",
+            "native_pg_restore_failure_cleanup","native_late_oracle_failure_cleanup"),True),
+        "cases":{case:{"expectation":"passed","owned_cleanup_and_reserve_verified":True} for case in native.plan()["cases"]},
+        "source_fixture_baselines":{name:{"extensions":["plpgsql"],"schemas":["public"],"event_triggers":0,
+            "relations":0,"routines":0,"types":0} for name in native.SOURCE_DATABASES},
+        "bootstrap_graphql_catalog":{"extension":None,"routine_count":0,"routines":None},
+        "dump_toc_summaries":{name:{**native.summarize_toc(b"1; 0 0 SCHEMA - public supabase_admin\n"),
+            "dump_bytes":5,"dump_sha256":"1"*64} for name in ("bootstrap",*native.SOURCE_DATABASES)}}
+    record["checks"].update(dict.fromkeys(native.POSITIVE_COMPONENT_CHECKS,True))
+    native.SQLJournal(record)
+    return record
+
+
+def test_complete_positive_receipt_preserves_files_flag_and_required_metadata(tmp_path,complete_receipt):
+    record=complete_receipt
+    path=tmp_path/"receipt.json"
+    path.write_text(json.dumps(record))
+    assert native.validate(tmp_path)["checks"]["native_files_and_final_tree"] is True
+    record["checks"].pop("native_files_and_final_tree")
+    path.write_text(json.dumps(record))
+    with pytest.raises(native.restore.RestoreFailure,match="receipt_complete"):
+        native.validate(tmp_path)
+
+
+@pytest.mark.parametrize("fault", ["missing_dump_sha","missing_dump_bytes","invalid_dump_sha","boolean_dump_bytes",
+    "boolean_toc_bytes","boolean_count","missing_toc_field","unknown_toc_field","inconsistent_selection",
+    "empty_catalog","boolean_routine_count","missing_catalog","catalog_rows_mismatch"])
+def test_passed_receipt_blocks_missing_or_invalid_source_metadata(tmp_path,complete_receipt,fault):
+    summary=complete_receipt["dump_toc_summaries"]["bootstrap"]
+    if fault=="missing_dump_sha":
+        summary.pop("dump_sha256")
+    elif fault=="missing_dump_bytes":
+        summary.pop("dump_bytes")
+    elif fault=="invalid_dump_sha":
+        summary["dump_sha256"]="x"*64
+    elif fault=="boolean_dump_bytes":
+        summary["dump_bytes"]=True
+    elif fault=="boolean_toc_bytes":
+        summary["toc_bytes"]=True
+    elif fault=="boolean_count":
+        summary["entry_count"]=True
+    elif fault=="missing_toc_field":
+        summary.pop("toc_sha256")
+    elif fault=="unknown_toc_field":
+        summary["unexpected"]="private-looking-text"
+    elif fault=="inconsistent_selection":
+        summary["graphql_wrapper_acl_count"]=1
+    elif fault=="empty_catalog":
+        complete_receipt["bootstrap_graphql_catalog"]={}
+    elif fault=="boolean_routine_count":
+        complete_receipt["bootstrap_graphql_catalog"]["routine_count"]=False
+    elif fault=="missing_catalog":
+        complete_receipt.pop("bootstrap_graphql_catalog")
+    else:
+        complete_receipt["bootstrap_graphql_catalog"]["routine_count"]=1
+    (tmp_path/"receipt.json").write_text(json.dumps(complete_receipt))
+    with pytest.raises(native.restore.RestoreFailure):
+        native.validate(tmp_path)
+
+
+def test_passed_receipt_rejects_graphql_entries_in_clean_fixture(tmp_path,complete_receipt):
+    complete_receipt["dump_toc_summaries"]["postgres"]={
+        **native.summarize_toc(b"1; 0 0 EXTENSION - pg_graphql supabase_admin\n"),
+        "dump_bytes":5,"dump_sha256":"1"*64}
+    (tmp_path/"receipt.json").write_text(json.dumps(complete_receipt))
+    with pytest.raises(native.restore.RestoreFailure,match="receipt_clean_fixture_graphql_in_dump"):
+        native.validate(tmp_path)
+
+
+def test_toc_summary_records_only_fixed_public_graphql_metadata_and_binds_full_bytes():
+    raw=b"""; dump header
+1; 0 0 EXTENSION - pg_graphql supabase_admin
+2; 0 0 ACL graphql_public FUNCTION graphql(\"operationName\" text, query text, variables jsonb, extensions jsonb) supabase_admin
+3; 0 0 TABLE DATA public unrelated_name secret-looking-unselected-value
+"""
+    result=native.summarize_toc(raw)
+    assert result["toc_sha256"]==hashlib.sha256(raw).hexdigest() and result["entry_count"]==3
+    assert result["graphql_wrapper_definition_count"]==0 and result["graphql_wrapper_acl_count"]==1
+    assert result["pg_graphql_extension_count"]==1 and len(result["selected_public_graphql_entries"])==2
+    assert "secret-looking" not in json.dumps(result) and result["sql_or_data_rows_recorded"] is False
+
+
+def test_toc_summary_does_not_select_similar_extension_or_function_names():
+    raw=b"1; 0 0 EXTENSION - pg_graphql_extra supabase_admin\n2; 0 0 FUNCTION graphql_public graphql_extra(text) supabase_admin\n"
+    summary=native.summarize_toc(raw)
+    assert summary["entry_count"]==2 and summary["selected_public_graphql_entries"]==[]
+    assert summary["pg_graphql_extension_count"]==summary["graphql_wrapper_definition_count"]==0
+
+
+@pytest.mark.parametrize("raw", [b"",b"x"*(native.TOC_MAX+1),
+    b"1; 0 0 ACL graphql_public FUNCTION graphql("+b"x"*256+b") supabase_admin",
+    b"1; 0 0 EXTENSION - pg_graphql supabase_admin\n"*9])
+def test_toc_summary_stops_on_unknown_or_oversized_selection(raw):
+    with pytest.raises(native.restore.RestoreFailure):
+        native.summarize_toc(raw)
 
 
 def test_disabled_run_rejects_before_file_or_process_mutation(tmp_path,monkeypatch):
@@ -272,7 +374,7 @@ def test_final_receipt_trims_only_rolling_diagnostics_preserving_sql_cases_and_c
 
 def test_fixed_source_and_three_case_journal_has_room_without_dropping_operations():
     journal=native.SQLJournal({})
-    phases=[("source",15),("components_positive",28),("corrupt_secondary_dump",15),("late_primary_oracle_drift",26)]
+    phases=[("source",19),("components_positive",28),("corrupt_secondary_dump",15),("late_primary_oracle_drift",26)]
     for case,count in phases:
         journal.case=case
         for index in range(count):
@@ -282,5 +384,5 @@ def test_fixed_source_and_three_case_journal_has_room_without_dropping_operation
             error=b"pg_restore: error: unsupported version (0.0) in file header\n" if case=="corrupt_secondary_dump" and index==count-1 else b""
             journal.observer("database" if case!="source" else "source","database_oracle_final",1,payload)(
                 returncode=1 if error else 0,stderr=error,stderr_bytes=len(error),error=None)
-    assert len(journal.data["events"])==84 and native.journal_bytes(journal.data)<=native.SQL_JOURNAL_MAX
+    assert len(journal.data["events"])==88 and native.journal_bytes(journal.data)<=native.SQL_JOURNAL_MAX
     assert {event["case"] for event in journal.data["events"]}=={case for case,_ in phases}

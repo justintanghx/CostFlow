@@ -23,6 +23,11 @@ FUNCTION ACL gap with an actual PG17 surrogate. It creates both synthetic source
 DBs from template0 and retains full owner/ACL/security oracles. Its native lane
 remains disabled; actual Supabase15 extension membership/TOC reconciliation and
 production extension coverage remain separate requirements.
+Its parent-approved source was not activated: pre-activation review found a
+positive file-check bookkeeping omission and missing TOC capture. The
+[bounded receipt/TOC repair](../../docs/rehearsal/components-toc-repair-20261004/README.md)
+names the positive checks and retains native public bootstrap/fixture TOC
+summaries. Activation requires an updated exact source/tree acceptance.
 
 Evaluate one real isolated single-DB restore on Lighthouse first with fresh
 scope-specific capacity evidence. Neither a second host nor15GiB root free is a
