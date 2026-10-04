@@ -96,8 +96,11 @@ the retained117 delivery checks and84 fresh-ref checks remain their separately
 bound offline evidence. Raw receipt revalidation here is read-only.
 Native validation succeeded; delivery after validator rejection remains covered
 by the offline replays, without a new failing CI run.
-The activation worktree is retired after reviewed archive publication, using
-only its literal reviewed file list; historical refs are preserved.
+The activation worktree was retired after reviewed archive publication, using
+only its literal reviewed file list. [Retirement readback](retirement.json)
+records fresh identity/hash checks, deletion of the seven exact Python caches
+and two empty directories, and normal worktree removal without force/prune.
+The local historical branch and remote consumed activation ref are preserved.
 
 This accepts native **synthetic component restore and receipt delivery**. Real
 production data, complete extension/global/config/attachment coverage, existing

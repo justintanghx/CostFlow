@@ -1,5 +1,14 @@
 {
   "activation_commit": "72bffa29479a5aa78fbc87182d7b7c6071bff0bf",
+  "activation_retirement": {
+    "archive_pushed_before_retirement": "875bebed0c05ab4682e34bb22fc988b9d250d60b",
+    "exact_cache_files_removed": 7,
+    "force_or_prune": false,
+    "historical_refs_preserved": true,
+    "normal_worktree_removal": true,
+    "readback_sha256": "5af1c06467b408583c689f687c9651e5424aac02f54f6ad7437693aa74457a13",
+    "status": "completed"
+  },
   "actual_api_step_outcome_and_source_identity_binding": "passed",
   "actual_binary_zip_digest_size_and_two_members": "passed",
   "actual_native_synthetic_components_qualified": true,
@@ -17,7 +26,7 @@
     "deployment/server-reference/runtime.reference.json": "05003ed80d17ae79bf06a030d73ff67dbd7d84f6a00d584faf90f7f8001fbf03",
     "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md": "b3ec17fcdf6d1f9e5b38969dd7f0fca89b01ffe19aa05da24c6a8592761ad4c5",
     "docs/rehearsal/components-delivery-fresh-ref-preflight-20261004/validation.json": "ce4f87d1e4e340580c70f01b240dfab77116f3f5711af20fb2106084dfc3994f",
-    "docs/rehearsal/components-delivery-native-attempt-20261004/README.md": "d1404738b36d35dee4a0fd5fc7f6310c7f99b317a3ee6425ab320d088041f018",
+    "docs/rehearsal/components-delivery-native-attempt-20261004/README.md": "fc448da455c65502cc529091a076b9da592a2e9ed0b81fa1b2cc5cbdfc960c80",
     "docs/rehearsal/components-delivery-native-attempt-20261004/activation-review.json": "c6bf4249822e24d6c5811a0756d8d8b8bba69b74a17967323577dfd1fbee71c1",
     "docs/rehearsal/components-delivery-native-attempt-20261004/activation.diff": "7853143fb7a4fd2173ce790934b208d6d8b8f53774544e5ac70351316e953ea1",
     "docs/rehearsal/components-delivery-native-attempt-20261004/activation.json": "bf0da40628723a2f95ab3bdd76d1fa54fdae11d045957e86d1dadd1881bcf45e",
@@ -26,6 +35,7 @@
     "docs/rehearsal/components-delivery-native-attempt-20261004/parent-budget-authorization.json": "240c54caf5938c49afd8c5867c3bcc77c0dad7fd6a472595f4d45ee7a8b526cc",
     "docs/rehearsal/components-delivery-native-attempt-20261004/preactivation.json": "0bfc3b4cf9628891d58a68a06a0ed23e92c9cd323771cd88e1a3eee5236bb67b",
     "docs/rehearsal/components-delivery-native-attempt-20261004/receipt.json": "a4ad590e023c1f8855dc29f18e104f871cb1b52fef45b5f516ca4f5e7746d973",
+    "docs/rehearsal/components-delivery-native-attempt-20261004/retirement.json": "5af1c06467b408583c689f687c9651e5424aac02f54f6ad7437693aa74457a13",
     "docs/rehearsal/components-delivery-native-attempt-20261004/run.json": "9308d3b3803d06a548c58257f4e0e56d448f64caf0c8fd044323a75d145365fc",
     "docs/rehearsal/components-delivery-repair-20261004/validation.json": "b0517503068f60606af7260d5dedd3016149907e21c7fd799d34a3aaf594b108",
     "docs/rehearsal/components-template0-native-attempt-20261004/validation.json": "58d4e713d0ef8a1e0aad45c6e8e8e132d097b3efc18b9eec0688a290086e0aad",
@@ -53,7 +63,7 @@
     "verified_links": 49
   },
   "local_links": {
-    "count": 49,
+    "count": 50,
     "links": [
       [
         "docs/rehearsal/components-delivery-native-attempt-20261004/README.md",
@@ -98,6 +108,10 @@
       [
         "docs/rehearsal/components-delivery-native-attempt-20261004/README.md",
         "validation.json"
+      ],
+      [
+        "docs/rehearsal/components-delivery-native-attempt-20261004/README.md",
+        "retirement.json"
       ],
       [
         "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
