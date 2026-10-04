@@ -11,6 +11,7 @@ binary content or signed download URLs. This does not qualify native trust.
 from __future__ import annotations
 
 import argparse
+import datetime
 import errno
 import hashlib
 import json
@@ -34,7 +35,9 @@ except ImportError:
 REPOSITORY = "justintanghx/CostFlow"
 SCHEMA = "costflow.cloud_release_assets.v1"
 RECEIPT_SCHEMA = "costflow.cloud_release_assets_receipt.v1"
+METADATA_SCHEMA = "costflow.cloud_release_asset_metadata.v1"
 API_ROOT = f"https://api.github.com/repos/{REPOSITORY}/releases"
+GIT_ROOT = f"https://api.github.com/repos/{REPOSITORY}/git"
 REDIRECT_HOST = "release-assets.githubusercontent.com"
 MAX_TOTAL_BYTES = 1024 * 1024 * 1024
 MAX_METADATA_BYTES = 256 * 1024
@@ -103,7 +106,7 @@ class AcquisitionError(RuntimeError):
 
     def diagnostic(self):
         # Never format exception text, URLs, response bodies or headers.
-        stages = {"manifest-file", "manifest-decode", "manifest-plan", "hosted-token-preflight",
+        stages = {"manifest-file", "manifest-decode", "manifest-plan", "hosted-token-preflight", "metadata-token-preflight",
                   "source-before", "source-after", "fresh-staging", "transport-initialization",
                   "release-metadata-get", "release-metadata-body", "release-metadata-decode",
                   "release-metadata-validation", "asset-metadata-get", "asset-metadata-body",
@@ -111,7 +114,9 @@ class AcquisitionError(RuntimeError):
                   "binary-redirect-validation", "binary-redirect-get", "binary-headers",
                   "binary-staging", "binary-body", "binary-verification", "binary-publication",
                   "staging-readback", "release-metadata-close", "asset-metadata-close",
-                  "binary-response-close"}
+                  "binary-response-close", "tag-ref-get", "tag-ref-body", "tag-ref-decode",
+                  "tag-ref-validation", "tag-ref-close", "tag-object-get", "tag-object-body",
+                  "tag-object-decode", "tag-object-validation", "tag-object-close"}
         kinds = {"policy", "tls", "timeout", "wall-timeout", "network", "transport", "deadline",
                  "filesystem", "source", "http", "metadata-limit", "metadata-json",
                  "metadata-identity", "length", "hash", "identity", "operation", "response-close"}
@@ -224,6 +229,11 @@ def plan_assets(manifest: dict) -> dict:
             "network_executed": False, "native_trust_qualified": False}
 
 
+def _valid_token(token) -> bool:
+    return (isinstance(token, str) and 0 < len(token) <= 4096 and token.isascii()
+            and not any(ord(char) <= 32 or ord(char) == 127 for char in token))
+
+
 def _hosted_token(manifest: dict, environ) -> str:
     expected = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": REPOSITORY,
                 "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted",
@@ -234,8 +244,7 @@ def _hosted_token(manifest: dict, environ) -> str:
     _source_check(manifest["source"], "source-before")
     # Deliberately accessed only after all plan/runner checks, and never returned.
     token = environ.get("GITHUB_TOKEN")
-    if (not isinstance(token, str) or not token or len(token) > 4096
-            or not token.isascii() or any(ord(char) <= 32 or ord(char) == 127 for char in token)):
+    if not _valid_token(token):
         raise AcquisitionError("Ephemeral workflow token unavailable")
     return token
 
@@ -404,6 +413,116 @@ def _validate_asset_metadata(value: dict, row: dict):
     if (not isinstance(value, dict) or any(value.get(key) != item for key, item in fields.items())
             or type(value.get("id")) is not int or type(value.get("size")) is not int):
         raise AcquisitionError("Release asset metadata drift", kind="metadata-identity")
+
+
+def _validate_release_metadata(release: dict, row: dict):
+    if (release.get("id") != row["release_id"] or type(release.get("id")) is not int
+            or release.get("tag_name") != row["tag"]
+            or release.get("target_commitish") != row["source_sha"]
+            or not isinstance(release.get("assets"), list)):
+        raise AcquisitionError("Release source provenance drift", kind="metadata-identity")
+    if any(release.get(key) is not value for key, value in RELEASE_STATES[row["release_id"]].items()):
+        raise AcquisitionError("Frozen release publication state changed", kind="metadata-identity")
+    members = [item for item in release["assets"]
+               if isinstance(item, dict) and item.get("id") == row["asset_id"]]
+    if len(members) != 1:
+        raise AcquisitionError("Frozen asset is not a unique release member", kind="metadata-identity")
+    _validate_asset_metadata(members[0], row)
+
+
+def _tag_commit(transport, row: dict, headers: dict, deadline: float, retries: list) -> str:
+    """Resolve the fixed official tag, ignoring all server-supplied URLs."""
+    ref = _json_response(transport, f"{GIT_ROOT}/ref/tags/{row['tag']}", headers, deadline,
+                         stage="tag-ref", retries=retries)
+    if ref.get("ref") != "refs/tags/" + row["tag"]:
+        raise AcquisitionError("Frozen tag ref changed", kind="metadata-identity", stage="tag-ref-validation")
+    current, seen = ref.get("object"), set()
+    # Four tag objects is a bounded read allowance, not signature verification.
+    for depth in range(5):
+        validation_stage = "tag-object-validation" if depth else "tag-ref-validation"
+        if (not isinstance(current, dict) or not isinstance(current.get("type"), str)
+                or current["type"] not in {"commit", "tag"}
+                or not isinstance(current.get("sha"), str)
+                or re.fullmatch(r"[0-9a-f]{40}", current["sha"]) is None):
+            raise AcquisitionError("Frozen tag object invalid", kind="metadata-identity", stage=validation_stage)
+        if current["type"] == "commit":
+            if current["sha"] != row["source_sha"]:
+                raise AcquisitionError("Frozen tag source changed", kind="metadata-identity", stage=validation_stage)
+            return current["sha"]
+        if depth == 4 or current["sha"] in seen:
+            raise AcquisitionError("Frozen tag chain exceeded bound", kind="metadata-identity", stage="tag-object-validation")
+        seen.add(current["sha"])
+        value = _json_response(transport, f"{GIT_ROOT}/tags/{current['sha']}", headers, deadline,
+                               stage="tag-object", retries=retries)
+        if (value.get("sha") != current["sha"]
+                or depth == 0 and value.get("tag") != row["tag"]):
+            raise AcquisitionError("Frozen annotated tag changed", kind="metadata-identity", stage="tag-object-validation")
+        current = value.get("object")
+    raise AssertionError("Bounded tag resolution exhausted")
+
+
+def inspect_metadata(manifest: dict, *, transport=None, use_existing_token=False, environ=None) -> dict:
+    """Read published immutable metadata; an existing token needs an explicit flag.
+
+    This dated observation never authorizes acquisition. Acquisition must read
+    metadata again and verify actual downloaded bytes. Annotated tags are read
+    via GitHub's object API; their signatures are not qualified by this check.
+    """
+    stage, asset_id = "manifest-plan", None
+    try:
+        if type(use_existing_token) is not bool:
+            raise AcquisitionError("Explicit metadata token flag required", stage=stage)
+        plan = plan_assets(manifest)
+        if any(RELEASE_STATES[row["release_id"]] != {"draft": False, "immutable": True}
+               for row in plan["assets"]):
+            raise AcquisitionError("Published immutable assets only", stage=stage)
+        _source_check(plan["source"], "source-before")
+        headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2026-03-10",
+                   "Cache-Control": "no-cache"}
+        if use_existing_token:
+            stage = "metadata-token-preflight"
+            token = (os.environ if environ is None else environ).get("GH_TOKEN")
+            if not _valid_token(token):
+                raise AcquisitionError("Existing GitHub metadata token unavailable", stage=stage)
+            headers["Authorization"] = "Bearer " + token
+        started = datetime.datetime.now(datetime.UTC).isoformat()
+        stage = "transport-initialization"
+        transport = HttpTransport() if transport is None else transport
+        deadline = time.monotonic() + TOTAL_TIMEOUT
+        releases, tags, observed, retries = {}, {}, [], []
+        for row in plan["assets"]:
+            asset_id = row["asset_id"]
+            if row["release_id"] not in releases:
+                stage = "release-metadata-get"
+                releases[row["release_id"]] = _json_response(transport, f"{API_ROOT}/{row['release_id']}",
+                    headers, deadline, stage="release-metadata", retries=retries)
+            release = releases[row["release_id"]]
+            stage = "release-metadata-validation"
+            _validate_release_metadata(release, row)
+            stage = "asset-metadata-get"
+            value = _json_response(transport, f"{API_ROOT}/assets/{asset_id}", headers, deadline,
+                                   stage="asset-metadata", retries=retries)
+            stage = "asset-metadata-validation"
+            _validate_asset_metadata(value, row)
+            if row["tag"] not in tags:
+                stage = "tag-ref-validation"
+                tags[row["tag"]] = _tag_commit(transport, row, headers, deadline, retries)
+            observed.append({**row, "release_draft": release["draft"],
+                             "release_immutable": release["immutable"], "tag_commit": tags[row["tag"]]})
+        _source_check(plan["source"], "source-after")
+        return {"schema": METADATA_SCHEMA, "repository": REPOSITORY, "source": plan["source"],
+                "assets": observed, "network_executed": True, "observation_started_utc": started,
+                "observation_completed_utc": datetime.datetime.now(datetime.UTC).isoformat(),
+                "cache_revalidation_requested": True, "origin_freshness_proved": False,
+                "must_revalidate_before_download": True, "acquisition_authorized": False,
+                "binary_bytes_downloaded": 0, "binary_hash_verified": False,
+                "native_trust_qualified": False, "tag_signature_qualified": False,
+                "github_authorization_header_sent": bool(use_existing_token),
+                "staging_created": False, "get_retries": retries}
+    except Exception as caught:
+        error = _at_stage(caught, stage)
+        error.asset_id = asset_id
+        raise error from None
 
 
 def _validate_redirect(location) -> str:
@@ -583,18 +702,7 @@ def acquire_assets(manifest: dict, staging: Path, *, environ=None, transport=Non
                     stage="release-metadata", retries=retries)
             stage = "release-metadata-validation"
             release = releases[release_id]
-            if (release.get("id") != release_id or type(release.get("id")) is not int
-                    or release.get("tag_name") != row["tag"]
-                    or release.get("target_commitish") != row["source_sha"]
-                    or not isinstance(release.get("assets"), list)):
-                raise AcquisitionError("Release source provenance drift", kind="metadata-identity")
-            if any(release.get(key) is not value for key, value in RELEASE_STATES[release_id].items()):
-                raise AcquisitionError("Frozen release publication state changed", kind="metadata-identity")
-            members = [item for item in release["assets"]
-                       if isinstance(item, dict) and item.get("id") == row["asset_id"]]
-            if len(members) != 1:
-                raise AcquisitionError("Frozen asset is not a unique release member", kind="metadata-identity")
-            _validate_asset_metadata(members[0], row)
+            _validate_release_metadata(release, row)
             asset = _json_response(transport, f"{API_ROOT}/assets/{row['asset_id']}",
                                    metadata_headers, deadline, stage="asset-metadata", retries=retries)
             stage = "asset-metadata-validation"
@@ -656,7 +764,10 @@ def main(argv=None) -> int:
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--apply", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true")
+    mode.add_argument("--metadata-only", action="store_true", help="Read published immutable metadata only; no binary downloads")
+    parser.add_argument("--metadata-use-existing-token", action="store_true", help="Use existing GH_TOKEN only for fixed metadata GETs")
     args = parser.parse_args(argv)
     stage = "manifest-file"
     try:
@@ -669,10 +780,17 @@ def main(argv=None) -> int:
             raise AcquisitionError("Frozen acquisition manifest changed", kind="hash")
         stage = "manifest-decode"
         manifest = json.loads(payload)
+        stage = "manifest-plan"
+        if args.metadata_use_existing_token and not args.metadata_only:
+            raise AcquisitionError("Existing metadata token requires metadata-only mode")
+        if args.metadata_only and args.output is not None:
+            raise AcquisitionError("Metadata observation has no staging output")
         if args.apply and args.output is None:
             raise AcquisitionError("Fresh acquisition output required")
         if args.apply:
             result = acquire_assets(manifest, args.output)
+        elif args.metadata_only:
+            result = inspect_metadata(manifest, use_existing_token=args.metadata_use_existing_token)
         else:
             stage = "manifest-plan"
             result = plan_assets(manifest)
