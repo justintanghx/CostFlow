@@ -1,0 +1,84 @@
+{
+  "schema": "costflow.generic_handoff_validation.v1",
+  "base_commit": "c133830ca82cbf96c65db3b52fe07262eb0ed6b5",
+  "base_tree": "2bbb1dee3277c1d58a1d1e0cf1318d3be823a5c7",
+  "final_applicable_gate": {
+    "passed": true,
+    "exit_code": 0,
+    "tests": 1250,
+    "errors": 0,
+    "failures": 0,
+    "skipped": 0,
+    "elapsed_seconds_reported": 202.89,
+    "junit_time": "202.875",
+    "files": {
+      "docs/generic-producer/handoff-retained.log": {
+        "bytes": 1473,
+        "sha256": "5c56abc7c73c4a288f86b2a783c493368f30425393821f664c03ab889dd12d26"
+      },
+      "docs/generic-producer/handoff-retained.junit.xml": {
+        "bytes": 197318,
+        "sha256": "82aad8ceb56e70291b010aecf6ed5cc61ee63b7b8449262d2f1e27eb64079ce2"
+      }
+    },
+    "selection_file": "/tmp/costflow-c-final-gate-tests.txt",
+    "selection_includes_previous_18_modules_plus_serial_result_v2": true,
+    "nested_retained_contract_tests": 130
+  },
+  "focused_tests": {
+    "passed": 222,
+    "modules": [
+      "test_ci_postgres_partition",
+      "test_generic_producer",
+      "test_generic_signing_integration"
+    ],
+    "seconds": 22.9
+  },
+  "ruff": {
+    "passed": true,
+    "changed_python_paths_checked": 5
+  },
+  "compile_import": {
+    "changed_python_ast_parse": true,
+    "real_cli_and_imports_in_retained_tests": true,
+    "no_bytecode_generated_by_final_check": true
+  },
+  "gen_docs_check": {
+    "passed": true,
+    "generated_code_docs_regenerated": false,
+    "reason": "Only scripts/workflows/test evidence and operating handoff docs changed; application code unchanged"
+  },
+  "all_15_disabled_control_raw_pins_match": true,
+  "disabled_workflow_and_policy": true,
+  "serial_evidence_layers": [
+    "real temporary source Git trees/archives",
+    "format-valid inert PE + real transport/sidecar ZIP + CRC/canonical normalized bytes",
+    "actual producer readback/handoff-readback CLIs with explicit API models",
+    "actual fixed signer request/input validators",
+    "bounded CI report ZIP/download layout + unchanged actual C coverage verifier",
+    "actual PowerShell metadata reader and fixed workflow command bodies; OS/API/key/TSA/trust observations are explicit offline models"
+  ],
+  "initial_environment_gaps_resolved": {
+    "missing_pwsh_env_in_initial_focused_attempt": true,
+    "missing_signer_intake_objects_in_first_broad_attempt": true,
+    "immutable_objects_fetched_without_shared_ref_changes": [
+      "9aaa38c36c8f8d01fb904815fc9856820a92df85",
+      "d32fc2f3047186a798e19dd55917cd991d84b211"
+    ],
+    "initial_1241_pass_9_setup_errors_retained_under": "/tmp/costflow-c-handoff-initial-check-20261004",
+    "temporary_evidence_retention_days": 7
+  },
+  "not_qualified": {
+    "new_product_real_CI": true,
+    "new_GitHub_unsigned_artifact": true,
+    "native_Windows_packaging_or_real_key_trust_signing": true,
+    "public_SmartScreen_reputation": true
+  },
+  "real_private_values_used": false,
+  "key_or_store_operations": false,
+  "cloud_runs_started_or_retried": false,
+  "main_or_default_entry_or_tag_or_authority_changes": false,
+  "signing_repository_access_or_changes": false,
+  "Windows_guard_files_changed": false,
+  "release_or_production_changes": false
+}

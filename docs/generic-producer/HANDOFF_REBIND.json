@@ -1,0 +1,163 @@
+{
+  "schema": "costflow.generic_signing_handoff_rebind_proposal.v1",
+  "execution_authorized": false,
+  "signing_repo_changed": false,
+  "installed_signing_v3_from_parent_readback": "e0d180838acc7c4504d7a6c2e9ceb22ddc271290",
+  "current_entry_is_incompatible_until_rebound": true,
+  "producer_preparation_commit": null,
+  "producer_preparation_tree": null,
+  "future_producer_code_commit": null,
+  "future_producer_code_tree": null,
+  "producer_workflow": {
+    "path": ".github/workflows/cloud-unsigned-generic.yml",
+    "old_sha256": "8fbd005775f5b9eb54c97e45da5f1ee1f39d8d1c807683abfea7a110ef31504c",
+    "proposed_sha256": "7a0254051916adc01458fb686dae3ca7f6d02df235e9cd5d69ef9d372c956a16",
+    "disabled_branch_sha256": "12fb33b98cb62373d6c2a33a6fcdd8900b73094377336df44c07da39eb516f43",
+    "ref": "costflow-unsigned-generic-v1",
+    "ref_installed": false
+  },
+  "producer_control_pin_changes": {
+    "scripts/fixed_signing_runtime/release_signing_preflight.py": {
+      "old": "a741624b7541d80094f15cd4d509d585e79a608c555fc10ecbb700192ff5a1b9",
+      "proposed": "390e6c78c3a8f02f9a6ecd30c585421038229849d7dab6073e548e851ab33b43",
+      "new_edit_in_this_workstream": false
+    },
+    "scripts/generic_producer/producer.py": {
+      "old": "560d3f2f90465b6aa8bbc76fa62a1f24b05a30d516b528c6502a6627f0f4bca7",
+      "proposed": "28611d794f71532f1e12279cca0907a895d35349efe35352cb1a744364555aaf",
+      "new_edit_in_this_workstream": true
+    }
+  },
+  "all_15_proposed_controls": {
+    "costflow/__init__.py": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7",
+    "costflow/services/__init__.py": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+    "costflow/services/package_content.py": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a",
+    "scripts/cloud_dev.py": "cbc74795eda3a8bb46f2e4bea6e42daf709a06ad2e13f321f39e69826d8b10ce",
+    "scripts/cloud_release_assets.py": "029ad0fc698b610a0540afce88659658d081f27813ecd3f2dea82555bd9ee074",
+    "scripts/cloud_signing_policy.json": "a6cb3d16e8b2d0aacc4640842d68ed35d58c29802b69df7f95c9cbee7018d84b",
+    "scripts/cloud_unsigned_product.py": "ffd6b853c9a3d69e1c7381f0651e36eae688264bb541e0809d72bcac078565ab",
+    "scripts/cloud_velopack_fixture.py": "aa18686cd7bc2a54bb8f3af2e7012cae8ab9dc15910ec78f04a57e0892800cf2",
+    "scripts/cloud_velopack_tool_lock.json": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
+    "scripts/fixed_signing_runtime/release_signing_preflight.py": "390e6c78c3a8f02f9a6ecd30c585421038229849d7dab6073e548e851ab33b43",
+    "scripts/fixed_signing_runtime/source_contract.py": "4312f9701281d4969dc1ad35daa07f1314bd5d6681fd44ea983577f105f66ba1",
+    "scripts/generic_producer/__init__.py": "f32d815c6c906abaa4a3e1e48f14c6c41f9f1c6995961a4b666e4f1a3e541740",
+    "scripts/generic_producer/producer.py": "28611d794f71532f1e12279cca0907a895d35349efe35352cb1a744364555aaf",
+    "scripts/release_226_feed.py": "8c1b8ee4d0d5bac7ad142ed400d721e7f2cbbc927b51ab1ba7886416e3bce0c1",
+    "scripts/release_signing_preflight.py": "10550f19d8024f5164f2dba7c4055f161b2cb8427cac6d38fac131e4de7ba2e7"
+  },
+  "policy_disabled_raw_sha256": "8fb8657978588aff416c8274193519d87588a3f6ddebdb4455218f72c5e023ef",
+  "policy_disabled_canonical_sha256": "2b4a481d8d520c113c325a31e9a5dd6630f87f58f38b36ca399429d28ec88d2a",
+  "signing_policy_patch_only_after_parent_approval": [
+    {
+      "op": "test",
+      "path": "/producer_policy/code_commit",
+      "value": "4100ed969bd00b59d5f8d3408226103486334bc4"
+    },
+    {
+      "op": "test",
+      "path": "/producer_policy/workflow_sha256",
+      "value": "8fbd005775f5b9eb54c97e45da5f1ee1f39d8d1c807683abfea7a110ef31504c"
+    },
+    {
+      "op": "test",
+      "path": "/required_ci/0/workflow_sha256",
+      "value": "de16ed9d516ff863c1be60b0d30f860addd24c728428c0c917ab9763d503e2c2"
+    },
+    {
+      "op": "replace",
+      "path": "/producer_policy/code_commit",
+      "value": null
+    },
+    {
+      "op": "replace",
+      "path": "/producer_policy/workflow_sha256",
+      "value": "7a0254051916adc01458fb686dae3ca7f6d02df235e9cd5d69ef9d372c956a16"
+    },
+    {
+      "op": "replace",
+      "path": "/required_ci/0/workflow_sha256",
+      "value": "0e627c5138851fe4c526d5736f3d411e75ea3a5b16a376828cc65e5cdead8f26"
+    }
+  ],
+  "product_source_binding": {
+    "old_commit": "550d14fbfb4d90867b66c639fff75237c456020d",
+    "old_tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf",
+    "proposed_commit": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
+    "proposed_tree": "7ecd52fe11e7ad269f037af39d24b4d2265e3917",
+    "changed_files": [
+      ".github/workflows/ci.yml",
+      "scripts/ci_postgres_partition.py",
+      "tests/test_ci_postgres_partition.py"
+    ],
+    "application_lock_recipe_blobs_unchanged": true
+  },
+  "required_follow_on_bindings": {
+    "CostFlow_producer_authority": [
+      "implementation.commit",
+      "implementation.tree",
+      "workflow_sha256",
+      "policy_sha256",
+      "billing_evidence_sha256",
+      "authorization_batch"
+    ],
+    "Signing_new_immutable_version": [
+      "policy raw and canonical hashes",
+      "installation file manifest and commit/tree",
+      "standing authority policy_sha256 and implementation",
+      "workflow pin and authority digest variables",
+      "new unused version/ref and matching accepted native authority; preserve installed e0d tag",
+      "approval_template.build.source.commit/tree must be the new product candidate, not 550",
+      "execution_scope must bind freshly generated request/source/tree and exact batch; never replay v5 or old artifact"
+    ],
+    "generated_after_fresh_producer_success": [
+      "source_commit",
+      "build_run_id",
+      "artifact_id",
+      "artifact_sha256",
+      "manifest_sha256",
+      "inventory_sha256"
+    ],
+    "not_changed_here": [
+      "native guards",
+      "Signer/intake refs",
+      "PFX/password/credentials",
+      "trust certificate/profile/targets",
+      "timestamp endpoints",
+      "owner custody approval",
+      "main/PR/release/deploy",
+      "current Signing v3 code/policy/ref"
+    ]
+  },
+  "budget": {
+    "CI_jobs_minutes": {
+      "windows-checks": 90,
+      "postgres-linux": 15,
+      "postgres-coverage": 5
+    },
+    "unsigned_minutes": 40,
+    "existing_native_minutes_parent_must_reconfirm_scope": 35,
+    "aggregate_job_minutes": 185,
+    "conservative_review_units_not_billing_rates": 350,
+    "ci_report_bytes_reserved": 20971520,
+    "unsigned_primary_upload_bytes_reserved": 211812352,
+    "small_handoff_bytes_reserved": 2097152,
+    "native_result_bytes_pending_installed_confirmation": 251658240,
+    "overlapping_storage_bytes_if_native_cap_confirmed": 486539264,
+    "overlapping_storage_mib_if_native_cap_confirmed": 464,
+    "retention_days": 1,
+    "new_cache_bytes": 0,
+    "billing_remaining_minutes_storage": null,
+    "billing_local_read_result": "Forbidden",
+    "zero_added_spend_proved": false
+  },
+  "one_post_approval_entry": {
+    "repository": "justintanghx/CostFlow",
+    "workflow": "cloud-unsigned-generic.yml",
+    "ref": "costflow-unsigned-generic-v1",
+    "source_commit": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
+    "authorization_batch": "parent generates a fresh reviewed batch; no consumed approval reused",
+    "requires_before_entry": "parent-approved registration/rebind, exact-source newest successful CI attempt1/all jobs/owner nonfork PR, fresh no-spend allowance evidence",
+    "after_entry": "team waits terminal producer success, verifies small artifact API digest/CRC/allowlist/normalized hashes, passes generated six-field request through existing Signing controller under reviewed new scope",
+    "request_sent": false
+  }
+}

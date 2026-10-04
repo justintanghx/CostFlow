@@ -8,7 +8,7 @@
   "activation_commit": null,
   "activation_tree": null,
   "dispatch": null,
-  "source_commit": null,
+  "source_commit": "01603c0a92341e596736fe3ab098c18b7fe70ec8",
   "authorization_batch": null,
   "max_incremental_usd": 0,
   "installed_ref": "costflow-unsigned-generic-v1",
@@ -19,36 +19,50 @@
   ],
   "product_ci": {
     "workflow_path": ".github/workflows/ci.yml",
-    "workflow_sha256": "de16ed9d516ff863c1be60b0d30f860addd24c728428c0c917ab9763d503e2c2",
+    "workflow_sha256": "0e627c5138851fe4c526d5736f3d411e75ea3a5b16a376828cc65e5cdead8f26",
     "source_route": "main-or-owner-product-pr-v1",
     "jobs": [
       {
         "name": "windows-checks",
         "runner": "windows-2025",
-        "timeout_minutes": 120,
-        "conservative_resource_units": 240
+        "timeout_minutes": 90,
+        "conservative_resource_units": 180,
+        "historical_job_seconds": 4610
       },
       {
         "name": "postgres-linux",
         "runner": "ubuntu-latest",
-        "timeout_minutes": 90,
-        "conservative_resource_units": 90
+        "timeout_minutes": 15,
+        "conservative_resource_units": 15,
+        "historical_job_seconds": 205
       },
       {
         "name": "postgres-coverage",
         "runner": "ubuntu-latest",
-        "timeout_minutes_explicit": null,
-        "documented_default_minutes": 360,
-        "conservative_resource_units": 360
+        "timeout_minutes": 5,
+        "conservative_resource_units": 5,
+        "historical_job_seconds": 12
       }
     ],
     "new_run_required_unless_exact_current_source_already_qualified": true,
-    "conservative_resource_units_if_new_ci": 690,
-    "artifact_bytes_reserved": null,
-    "retention_days_reserved": null,
-    "cache_bytes_reserved": null,
+    "conservative_resource_units_if_new_ci": 200,
+    "artifact_bytes_reserved": 20971520,
+    "retention_days_reserved": 1,
+    "cache_bytes_reserved": 0,
     "scope_budget_approved": false,
-    "real_pr_run_and_job_head_sha_verified": false
+    "real_pr_run_and_job_head_sha_verified": false,
+    "aggregate_job_minutes": 110,
+    "python_version": "3.13.7",
+    "report_caps": {
+      "costflow-windows-checks": 16777216,
+      "costflow-linux-recovery": 4194304
+    },
+    "report_snapshot_raw_reserve_bytes": 1048576,
+    "report_files_per_artifact": 256,
+    "report_entries_per_artifact": 512,
+    "oversize_behavior": "fail without clipping or uploading; coverage predicates unchanged",
+    "history_basis_run": 34635169952,
+    "history_is_new_source_qualification": false
   },
   "unsigned_producer": {
     "max_jobs": 1,
@@ -57,11 +71,11 @@
     "conservative_resource_units": 80,
     "runner": "windows-2025",
     "artifact": "costflow-unsigned-product",
-    "max_artifacts": 1,
+    "max_artifacts": 2,
     "retention_days": 1,
-    "outer_transport_bytes": 249561088,
-    "inner_transport_bytes": 249560064,
-    "upload_bytes": 251658240,
+    "outer_transport_bytes": 209715200,
+    "inner_transport_bytes": 209714176,
+    "upload_bytes": 211812352,
     "pack_calls": 1,
     "patch_calls": 0,
     "history_runs": 1000,
@@ -70,24 +84,36 @@
     "interactive_application_executions": 0,
     "installer_executions": 0,
     "frozen_cli_self_test": "CostFlow.exe --self-test",
-    "no_automatic_retry": true
+    "no_automatic_retry": true,
+    "handoff_artifact": "costflow-unsigned-signing-inputs",
+    "handoff_bytes": 2097152,
+    "combined_upload_reservation_bytes": 213909504,
+    "handoff_members": [
+      "request.json",
+      "normalized-input.json",
+      "handoff.json"
+    ],
+    "serial_delivery": "primary upload -> one-original API readback -> bounded handoff upload -> exact-two API readback -> producer terminal success"
   },
-  "combined_conservative_resource_units_if_new_ci": 770,
+  "combined_conservative_resource_units_if_new_ci": 280,
   "native_acceptance": {
     "included": false,
     "separate_reviewed_minutes": 35,
     "private_values_authorized": false,
-    "trust_target_authorized": false
+    "trust_target_authorized": false,
+    "separate_result_bytes_to_confirm_against_installed_v3": 251658240,
+    "retention_days": 1,
+    "installed_v3_source_from_parent": "e0d180838acc7c4504d7a6c2e9ceb22ddc271290"
   },
   "billing_evidence_sha256": null,
   "retained_history_integrity_approved": false,
   "blockers": [
-    "Integration owner applies reviewed patch before initial fixed-entry freeze; refresh source-map and all affected control/installation pins.",
-    "Freeze enabled producer workflow/code/policy and exact batch authority; present concrete installation/default-branch registration for parent authorization.",
-    "Read actual current billing, repository visibility, free quota, artifact/cache storage and no-extra-spend boundary; existing CI lacks explicit artifact/cache reservation.",
-    "Read same-product-SHA newest real CI run, attempt-1 jobs, and current owner nonfork PR when relevant; reject merge SHA mismatch.",
-    "Approve exactly one fresh Windows producer; verify actual locked build/pack, complete original transport and service upload/API digest.",
-    "No installed fixed ref rewrite; any post-install definition change needs separately reviewed version/ref and matching native acceptance."
+    "Parent reviews new producer/CI fingerprints and chooses an immutable versioned Signing rebind; installed e0d hardpins remain unchanged and reject the new producer today.",
+    "Parent authorizes default-branch registration and the exact new producer entry/authority/batch; no current entry, tag or variable is installed.",
+    "Parent reads current compute/artifact/shared storage allowances and confirms hard-stop/no-extra-spend boundary plus the actual installed native result reservation. Local billing read is Forbidden, not zero usage.",
+    "Parent authorizes one owner nonfork product PR at the exact bounded candidate SHA, verifies newest successful attempt1 CI run and all three matching job SHAs. No PR or run exists here.",
+    "Parent authorizes one fresh unsigned batch; existing v5 allocation is consumed. Team uses generated request and complete normalized inventory only after both artifact API readbacks and producer terminal success.",
+    "After producer success, team binds the real new six identifiers and fresh source/tree into Signing execution scope; no key/trust authority is broadened by this proposal."
   ],
   "primary_documentation_checked_utc_date": "2026-10-04",
   "primary_documentation": {
@@ -95,5 +121,30 @@
     "registration": "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch",
     "billing": "https://docs.github.com/en/billing/concepts/product-billing/github-actions"
   },
-  "resource_units_are_conservative_review_units_not_billing_rates": true
+  "resource_units_are_conservative_review_units_not_billing_rates": true,
+  "approved_native_acceptance_with_unsigned_rebuild": {
+    "windows_minutes_without_new_ci": 75,
+    "conservative_review_units_not_billing_rates": 150,
+    "combined_review_units_if_all_three_ci_jobs_required": 350,
+    "aggregate_job_minutes_if_all_three_ci_jobs_required": 185,
+    "unsigned_40_minute_batch_requires_parent_review": true,
+    "no_extra_spend_guaranteed_without_current_account_evidence": false,
+    "combined_artifact_bytes_if_native_240_mib_confirmed": 486539264,
+    "combined_artifact_mib_if_native_240_mib_confirmed": 464,
+    "uses_existing_native_35_minute_approval_only_if_parent_confirms_scope_still_matches": true
+  },
+  "source_tree": "7ecd52fe11e7ad269f037af39d24b4d2265e3917",
+  "original_source_commit": "550d14fbfb4d90867b66c639fff75237c456020d",
+  "source_changed_only_ci_controls": [
+    ".github/workflows/ci.yml",
+    "scripts/ci_postgres_partition.py",
+    "tests/test_ci_postgres_partition.py"
+  ],
+  "billing_readback": {
+    "read_only_cli_endpoint": "/users/justintanghx/settings/billing/actions",
+    "result": "Forbidden",
+    "current_free_minutes_and_shared_storage_remaining": null,
+    "zero_added_spend_qualified": false,
+    "no_larger_runners_or_paid_certificate": true
+  }
 }

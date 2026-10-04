@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
+import zipfile
+from pathlib import Path
 
 import pytest
 
+from scripts import ci_postgres_partition as partition
 from scripts.ci_postgres_partition import verify
 
 
@@ -121,3 +125,104 @@ def test_execution_environment_reuses_locked_database_checks(monkeypatch):
     command = "finance-windows" if platform == "windows" else "finance-pg"
     assert calls == ["python", "locks", command]
     assert result["postgres_version_num"] == partition.cloud_dev.QUALIFICATION_PG[command]
+
+
+def test_bounded_report_serial_upload_layout_preserves_full_coverage(tmp_path):
+    values, _ = _receipts(tmp_path)
+    paths = []
+    for value in values:
+        platform = value["platform"]
+        root = tmp_path / platform
+        original = root / ("costflow-c-" + platform) / "partition.json"
+        original.parent.mkdir(parents=True)
+        raw = json.dumps(value).encode()
+        original.write_bytes(raw)
+        destination = root / "staged"
+        receipt = partition.stage_report(platform, root, destination)
+        assert receipt["bytes"] == len(raw) and receipt["retention_days"] == 1
+        archive = tmp_path / (platform + ".zip")
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as package:
+            for file in destination.rglob("*"):
+                if file.is_file():
+                    package.write(file, file.relative_to(destination).as_posix())
+        assert archive.stat().st_size <= partition.REPORT_LIMITS[platform]
+        download = tmp_path / (platform + "-download")
+        with zipfile.ZipFile(archive) as package:
+            assert package.testzip() is None
+            package.extractall(download)
+        downloaded = download / ("costflow-c-windows/partition.json" if platform == "windows"
+                                 else "partition.json")
+        assert downloaded.read_bytes() == raw == original.read_bytes()
+        paths.append(downloaded)
+    verify(paths)
+
+
+@pytest.mark.parametrize("defect", ["bytes", "files", "hidden", "symlink", "junction", "fifo"])
+def test_report_cap_and_aliases_fail_before_staging(tmp_path, monkeypatch, defect):
+    root = tmp_path / "runner"
+    source = root / "costflow-c-linux"
+    source.mkdir(parents=True)
+    (source / "partition.json").write_bytes(b"full evidence")
+    if defect == "bytes":
+        monkeypatch.setitem(partition.REPORT_LIMITS, "linux", 1024 * 1024 + 12)
+    elif defect == "files":
+        for index in range(256):
+            (source / f"report-{index}.txt").touch()
+    elif defect == "hidden":
+        (source / ".hidden").touch()
+    elif defect == "symlink":
+        (source / "alias").symlink_to(source / "partition.json")
+    elif defect == "junction":
+        monkeypatch.setattr(Path, "is_junction", lambda self: self.name == "partition.json")
+    else:
+        if not hasattr(os, "mkfifo"):
+            pytest.skip("FIFO rejection runs on Linux")
+        os.mkfifo(source / "pipe")
+    with pytest.raises(ValueError):
+        partition.stage_report("linux", root, root / "staged")
+    assert not (root / "staged").exists()
+    assert (source / "partition.json").read_bytes() == b"full evidence"
+
+
+def test_report_is_new_destination_only_and_never_clips_failure_logs(tmp_path):
+    source = tmp_path / "costflow-lane-a" / "lane-a"
+    source.mkdir(parents=True)
+    (source / "pytest.stdout.txt").write_bytes(b"failure details\n" * 100)
+    destination = tmp_path / "staged"
+    partition.stage_report("windows", tmp_path, destination)
+    assert (destination / "costflow-lane-a/lane-a/pytest.stdout.txt").read_bytes() == (
+        source / "pytest.stdout.txt").read_bytes()
+    with pytest.raises(ValueError, match="new direct child"):
+        partition.stage_report("windows", tmp_path, destination)
+    with pytest.raises(ValueError, match="new direct child"):
+        partition.stage_report("windows", tmp_path, tmp_path / "nested/staged")
+
+
+def test_report_rejects_empty_inventory(tmp_path):
+    with pytest.raises(ValueError, match="empty"):
+        partition.stage_report("linux", tmp_path, tmp_path / "staged")
+
+
+def test_ci_has_one_controlled_attempt_without_new_caches_or_unbounded_reports():
+    import yaml
+
+    workflow = yaml.safe_load((partition.ROOT / ".github/workflows/ci.yml").read_bytes())
+    jobs = workflow["jobs"]
+    assert set(jobs) == {"windows-checks", "postgres-linux", "postgres-coverage"}
+    assert {name: job["timeout-minutes"] for name, job in jobs.items()} == {
+        "windows-checks": 90, "postgres-linux": 15, "postgres-coverage": 5}
+    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["env"]["PIP_NO_CACHE_DIR"] == "1"
+    for name, job in jobs.items():
+        assert not job.get("continue-on-error")
+        for step in job["steps"]:
+            assert "cache" not in step.get("with", {})
+            if step.get("uses", "").startswith("actions/upload-artifact@"):
+                assert name != "postgres-coverage"
+                assert step["if"] == "${{ always() && steps.report.outcome == 'success' }}"
+                assert step["with"]["retention-days"] == 1
+                assert step["with"]["compression-level"] == 0
+                assert step["with"]["overwrite"] is False
+                assert step["with"]["if-no-files-found"] == "error"
+                bound = next(s for s in job["steps"] if s.get("id") == "report")
+                assert "--stage-report" in bound["run"] and bound["timeout-minutes"] == 2

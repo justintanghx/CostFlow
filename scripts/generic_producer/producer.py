@@ -30,6 +30,9 @@ REF = "costflow-unsigned-generic-v1"
 WORKFLOW = ".github/workflows/cloud-unsigned-generic.yml"
 CI = ".github/workflows/ci.yml"
 ARTIFACT = "costflow-unsigned-product"
+HANDOFF_ARTIFACT = "costflow-unsigned-signing-inputs"
+SIGNING_FIELDS = {"source_commit", "build_run_id", "artifact_id", "artifact_sha256",
+                  "manifest_sha256", "inventory_sha256"}
 POLICY_PATH = "scripts/generic_producer/policy.json"
 SOURCE_PATHS = {".python-version", "costflow/__init__.py", "requirements/cloud-locks.json",
                 "CostFlow.spec", "scripts/cloud_dev.py"}
@@ -39,13 +42,14 @@ LOCK_PATHS = {"requirements.txt", "requirements-dev.txt", "business_api/requirem
 LIMITS = {"max_jobs": 1, "max_attempts": 1, "job_minutes": 40, "max_weighted_minutes": 80,
           "history_runs": 1000, "api_seconds": 90, "api_json_bytes": 262144,
           "payload_bytes": 1073741824, "package_total_bytes": 805306368,
-          "source_archive_bytes": 134217728, "transport_bytes": 249561088,
-          "inner_transport_bytes": 249560064, "upload_bytes": 251658240,
+          "source_archive_bytes": 134217728, "transport_bytes": 209715200,
+          "inner_transport_bytes": 209714176, "upload_bytes": 211812352,
+          "handoff_bytes": 2097152,
           "failure_receipt_bytes": 131072, "retention_days": 1,
           "pack_calls": 1, "patch_calls": 0, "pack_timeout_seconds": 600,
           "max_incremental_usd": 0}
 CI_RULE = {"workflow_path": CI,
-           "workflow_sha256": "de16ed9d516ff863c1be60b0d30f860addd24c728428c0c917ab9763d503e2c2",
+           "workflow_sha256": "0e627c5138851fe4c526d5736f3d411e75ea3a5b16a376828cc65e5cdead8f26",
            "branches": ["main", "master"], "branch_prefixes": ["cloud/generic-product/"],
            "events": ["push", "pull_request"], "actors": [OWNER],
            "required_job_names": ["windows-checks", "postgres-linux", "postgres-coverage"],
@@ -576,9 +580,89 @@ def verify_artifact_readback(artifacts, uploaded, measurement, request, current)
             "original_artifact_api_readback": True, "fixed_signing_request_sent": False, **FALSE}
 
 
+def handoff_contents(measurement, receipt):
+    """The request has exactly six fields; the original transport stays unchanged."""
+    manifest = measurement["manifest"]
+    require(set(receipt) == SIGNING_FIELDS | set(FALSE) | {"schema", "inner_transport_sha256",
+            "original_artifact_api_readback", "fixed_signing_request_sent"}
+            and receipt.get("schema") == "costflow.generic_unsigned_handoff.v1"
+            and receipt.get("original_artifact_api_readback") is True
+            and receipt.get("fixed_signing_request_sent") is False
+            and all(receipt.get(name) is False for name in FALSE), "HANDOFF_RECEIPT")
+    request = {name: receipt[name] for name in SIGNING_FIELDS}
+    require(all(isinstance(request[name], str) and re.fullmatch(r"[1-9][0-9]{0,18}", request[name])
+                and int(request[name]) <= 2**63 - 1 for name in ("build_run_id", "artifact_id"))
+            and hex_value(request["source_commit"], 40)
+            and all(hex_value(request[name]) for name in SIGNING_FIELDS if name.endswith("sha256")), "SIGNING_FIELDS")
+    require(set(manifest) == {"schema", "source", "files", "sign_targets", "transport_metadata"}
+            and manifest["schema"] == "costflow.fixed_signing_inventory.v1"
+            and set(manifest["source"]) == {"commit", "tree"}
+            and hex_value(manifest["source"]["tree"], 40)
+            and manifest["sign_targets"] == ["CostFlow.exe"]
+            and manifest["source"]["commit"] == request["source_commit"]
+            and sha(encoded(manifest)) == request["manifest_sha256"] == measurement["manifest_sha256"]
+            and sha(encoded(manifest["files"])) == request["inventory_sha256"] == measurement["inventory_sha256"]
+            and receipt["inner_transport_sha256"] == measurement["inner_transport_sha256"], "HANDOFF_INVENTORY")
+    return {"request.json": encoded(request), "normalized-input.json": encoded(manifest),
+            "handoff.json": encoded(receipt)}
+
+
+def write_handoff(output, measurement, receipt):
+    members = handoff_contents(measurement, receipt)
+    require(sum(map(len, members.values())) <= LIMITS["handoff_bytes"] - 1024, "HANDOFF_CAP")
+    directory = output / "signing-inputs"
+    require(not any(path.is_symlink() or path.is_junction() for path in (output, *output.parents)), "HANDOFF_PATH")
+    directory.mkdir()
+    for name, raw in members.items():
+        with (directory / name).open("xb") as stream:
+            stream.write(raw)
+    verify_handoff_files(directory, measurement, receipt)
+
+
+def verify_handoff_files(directory, measurement, receipt):
+    members = handoff_contents(measurement, receipt)
+    require(not any(path.is_symlink() or path.is_junction() for path in (directory, *directory.parents))
+            and directory.is_dir() and {path.name for path in directory.iterdir()} == set(members), "HANDOFF_MEMBERS")
+    require(sum(map(len, members.values())) <= LIMITS["handoff_bytes"] - 1024, "HANDOFF_CAP")
+    for name, expected in members.items():
+        path = directory / name
+        require(path.is_file() and not path.is_symlink() and not path.is_junction()
+                and path.stat().st_size == len(expected) and path.read_bytes() == expected, "HANDOFF_BYTES")
+
+
+def verify_delivery_readback(artifacts, uploaded, companion, measurement, request, current):
+    """The final run retains exactly the original archive and its bounded sidecar."""
+    require(isinstance(artifacts, dict) and artifacts.get("pages_complete") is True
+            and artifacts.get("total_count") == 2 and isinstance(artifacts.get("artifacts"), list)
+            and len(artifacts["artifacts"]) == 2
+            and all(isinstance(row, dict) and type(row.get("id")) is int
+                    and isinstance(row.get("name"), str) for row in artifacts["artifacts"])
+            and {row.get("name") for row in artifacts["artifacts"]} == {ARTIFACT, HANDOFF_ARTIFACT}
+            and len({row.get("id") for row in artifacts["artifacts"]}) == 2, "DELIVERY_ARTIFACTS")
+    original = next(row for row in artifacts["artifacts"] if row["name"] == ARTIFACT)
+    receipt = verify_artifact_readback({"pages_complete": True, "total_count": 1, "artifacts": [original]},
+                                      uploaded, measurement, request, current)
+    sidecar = next(row for row in artifacts["artifacts"] if row["name"] == HANDOFF_ARTIFACT)
+    require(set(companion) == {"artifact_id", "artifact_sha256"}
+            and isinstance(companion["artifact_id"], str)
+            and re.fullmatch(r"[1-9][0-9]{0,18}", companion["artifact_id"])
+            and int(companion["artifact_id"]) <= 2**63 - 1
+            and hex_value(companion["artifact_sha256"]), "HANDOFF_UPLOAD_OUTPUTS")
+    require(type(sidecar.get("id")) is int and sidecar["id"] == int(companion["artifact_id"])
+            and sidecar.get("expired") is False and type(sidecar.get("size_in_bytes")) is int
+            and 0 < sidecar["size_in_bytes"] <= LIMITS["handoff_bytes"]
+            and sidecar.get("digest") == "sha256:" + companion["artifact_sha256"]
+            and sidecar.get("workflow_run", {}).get("id") == current["id"]
+            and sidecar["workflow_run"].get("head_sha") == current["head_sha"]
+            and sidecar["workflow_run"].get("head_branch") == current["head_branch"], "HANDOFF_ARTIFACT_IDENTITY")
+    return {**receipt, "handoff_artifact": {"id": companion["artifact_id"],
+            "sha256": companion["artifact_sha256"], "bytes": sidecar["size_in_bytes"]},
+            "both_artifacts_api_readback": True, "producer_terminal_success_required": True}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=["template", "inspect", "setup", "build", "package", "readback"])
+    parser.add_argument("phase", choices=["template", "inspect", "setup", "build", "package", "readback", "handoff-readback"])
     parser.add_argument("--source-root", type=Path)
     parser.add_argument("--state", type=Path)
     parser.add_argument("--venv", type=Path)
@@ -613,17 +697,27 @@ def main(argv=None):
         require(fresh == binding, "BINDING_CHANGED")
         verify_product_checkout(product, binding)
 
-    if args.phase == "readback":
+    if args.phase in {"readback", "handoff-readback"}:
         require(args.output is not None, "OUTPUT_REQUIRED")
         measurement = load(args.output / "measurement.json")
         # Reopen local bytes, rather than trusting a post-build receipt alone.
         actual = measure_transport(args.output / "public/unsigned-product.zip", binding["profile"], measurement["manifest"]["files"])
         require(actual == measurement, "MEASUREMENT_CHANGED")
         current = reader.get("actions/runs/" + os.environ["GITHUB_RUN_ID"])
-        result = verify_artifact_readback(reader.collection("actions/runs/" + os.environ["GITHUB_RUN_ID"] + "/artifacts", "artifacts"),
-                 {"artifact_id": os.environ.get("UPLOADED_ARTIFACT_ID"), "artifact_sha256": os.environ.get("UPLOADED_ARTIFACT_SHA256")},
-                 measurement, request, current)
-        write_new(args.output / "handoff.json", result)
+        artifacts = reader.collection("actions/runs/" + os.environ["GITHUB_RUN_ID"] + "/artifacts", "artifacts")
+        uploaded = {"artifact_id": os.environ.get("UPLOADED_ARTIFACT_ID"), "artifact_sha256": os.environ.get("UPLOADED_ARTIFACT_SHA256")}
+        if args.phase == "readback":
+            result = verify_artifact_readback(artifacts, uploaded, measurement, request, current)
+            write_new(args.output / "handoff.json", result)
+            write_handoff(args.output, measurement, result)
+        else:
+            result = verify_delivery_readback(artifacts, uploaded,
+                     {"artifact_id": os.environ.get("HANDOFF_ARTIFACT_ID"), "artifact_sha256": os.environ.get("HANDOFF_ARTIFACT_SHA256")},
+                     measurement, request, current)
+            prior = load(args.output / "handoff.json")
+            verify_handoff_files(args.output / "signing-inputs", measurement, prior)
+            require(prior == {name: result[name] for name in prior}, "HANDOFF_CHANGED")
+            write_new(args.output / "delivery.json", result)
         print(encoded(result).decode())
         return 0
     observed_tools = None

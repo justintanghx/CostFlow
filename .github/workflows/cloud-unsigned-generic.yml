@@ -123,3 +123,24 @@ jobs:
           $public=($raw -join "`n")|ConvertFrom-Json
           foreach($key in @('source_commit','build_run_id','artifact_id','artifact_sha256','manifest_sha256','inventory_sha256')){"$key=$($public.$key)" >> $env:GITHUB_OUTPUT}
           $raw|Write-Output
+      - name: Upload the complete small signing handoff
+        id: handoff_upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: costflow-unsigned-signing-inputs
+          path: ${{ runner.temp }}/costflow-generic-product/signing-inputs/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: false
+      - name: Authenticate both artifacts and finish the handoff
+        timeout-minutes: 3
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          UPLOADED_ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          UPLOADED_ARTIFACT_SHA256: ${{ steps.upload.outputs.artifact-digest }}
+          HANDOFF_ARTIFACT_ID: ${{ steps.handoff_upload.outputs.artifact-id }}
+          HANDOFF_ARTIFACT_SHA256: ${{ steps.handoff_upload.outputs.artifact-digest }}
+        run: |
+          python -I -B scripts/generic_producer/producer.py handoff-readback --state "$env:RUNNER_TEMP/costflow-generic-binding.json" --source-root "${{ github.workspace }}/product-source" --output "$env:RUNNER_TEMP/costflow-generic-product"
+          exit $LASTEXITCODE

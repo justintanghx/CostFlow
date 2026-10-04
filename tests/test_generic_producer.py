@@ -88,7 +88,7 @@ def product(tmp_path):
     jobs = {"attempt": 1, "total_count": 3, "jobs": [{"id": 301 + n, "run_id": 300,
             "run_attempt": 1, "head_sha": source, "name": name, "status": "completed", "conclusion": "success"}
             for n, name in enumerate(p.CI_RULE["required_job_names"])]}
-    ci_bytes = subprocess.check_output(["git", "-C", str(ROOT), "show", "HEAD:" + p.CI], timeout=30)
+    ci_bytes = (ROOT / p.CI).read_bytes()
     assert p.sha(ci_bytes) == p.CI_RULE["workflow_sha256"]
     proof = {"schema": "costflow.fixed_source_proof.v1", "source_commit": {"sha": source, "tree": {"sha": tree}},
              "source_files": [blob(name, files[name]) for name in sorted(p.SOURCE_PATHS)],
@@ -126,7 +126,14 @@ def test_disabled_workflow_and_policy_have_only_fixed_read_scope():
     assert job["if"].strip().startswith("false &&")
     assert job["timeout-minutes"] == 40 and job["runs-on"] == "windows-2025"
     assert job["env"]["GIT_CONFIG_KEY_0"] == "core.autocrlf" and job["env"]["GIT_CONFIG_VALUE_0"] == "false"
-    assert len([step for step in job["steps"] if step.get("uses", "").startswith("actions/upload-artifact@")]) == 1
+    uploads = [step for step in job["steps"] if step.get("uses", "").startswith("actions/upload-artifact@")]
+    assert len(uploads) == 2
+    assert [step["with"]["name"] for step in uploads] == [p.ARTIFACT, p.HANDOFF_ARTIFACT]
+    assert all(step["with"]["retention-days"] == 1 and step["with"]["overwrite"] is False
+               and step["with"]["compression-level"] == 0 for step in uploads)
+    steps = job["steps"]
+    assert steps.index(uploads[0]) < next(n for n, step in enumerate(steps) if step.get("id") == "readback") < steps.index(uploads[1])
+    assert "handoff-readback" in steps[-1]["run"] and steps[-1]["timeout-minutes"] == 3
     for step in job["steps"]:
         if "uses" in step:
             assert len(step["uses"].split("@")[1]) == 40
@@ -134,10 +141,11 @@ def test_disabled_workflow_and_policy_have_only_fixed_read_scope():
     assert set(job["outputs"]) == {"source_commit", "build_run_id", "artifact_id", "artifact_sha256", "manifest_sha256", "inventory_sha256"}
 
 
-def test_disabled_cli_stops_before_token_or_network(tmp_path):
+@pytest.mark.parametrize("phase", ["inspect", "readback", "handoff-readback"])
+def test_disabled_cli_stops_before_token_or_network(tmp_path, phase):
     state = tmp_path / "state.json"
     result = subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts/generic_producer/producer.py"),
-                             "inspect", "--state", str(state)], capture_output=True, text=True, timeout=10)
+                             phase, "--state", str(state)], capture_output=True, text=True, timeout=10)
     assert result.returncode == 2 and not state.exists()
     public = json.loads(result.stdout)
     assert public["reason_code"] == "GENERIC_EXECUTION_DISABLED" and not public["real_private_values_used"]
@@ -368,6 +376,186 @@ def test_original_artifact_readback_rejects_tampering(transport, change):
         collection["pages_complete"] = False
     with pytest.raises(p.ProducerError):
         p.verify_artifact_readback(collection, uploaded, measurement,
+                                  {"source_commit": handoff["source_commit"], "authorization_batch": BATCH}, current)
+
+
+def companion_artifact(path, current):
+    return {"id": 201, "name": p.HANDOFF_ARTIFACT, "expired": False,
+            "size_in_bytes": path.stat().st_size, "digest": "sha256:" + gate._sha256(path),
+            "workflow_run": {"id": current["id"], "head_sha": current["head_sha"],
+                             "head_branch": current["head_branch"]}}
+
+
+def test_serial_cli_delivers_exact_request_and_complete_fixed_inventory(transport, tmp_path, monkeypatch, capsys):
+    output, outer, measurement, handoff, artifact, current, product = transport
+    source, _, _, _, binding = product
+    state = tmp_path / "state.json"
+    p.write_new(state, binding)
+    p.write_new(output / "measurement.json", measurement)
+    original_bytes = (outer.read_bytes(), (output / "public/unsigned-product.zip").read_bytes())
+    artifacts = [artifact]
+    observations = []
+
+    class ActualLocalApiFixture:
+        def __init__(self, token):
+            assert token == "fixture-only-never-published"
+
+        def get(self, path):
+            assert path == "actions/runs/100"
+            return copy.deepcopy(current)
+
+        def collection(self, path, name):
+            assert path == "actions/runs/100/artifacts" and name == "artifacts"
+            observations.append(len(artifacts))
+            return {"pages_complete": True, "total_count": len(artifacts),
+                    "artifacts": copy.deepcopy(artifacts)}
+
+    policy = p.policy_template()
+    policy.update(enabled=True, authorizations=dict.fromkeys(p.AUTHORIZATIONS, True))
+    load = p.load
+    monkeypatch.setattr(p, "load", lambda path, **kw: policy if path == ROOT / p.POLICY_PATH else load(path, **kw))
+    monkeypatch.setattr(p, "Reader", ActualLocalApiFixture)
+    monkeypatch.setattr(p, "authenticate", lambda *a, **kw: copy.deepcopy(binding))
+    for key, value in {"PRODUCT_SOURCE_COMMIT": handoff["source_commit"],
+                       "PRODUCT_AUTHORIZATION_BATCH": BATCH, "GITHUB_RUN_ID": "100",
+                       "GITHUB_TOKEN": "fixture-only-never-published",
+                       "UPLOADED_ARTIFACT_ID": handoff["artifact_id"],
+                       "UPLOADED_ARTIFACT_SHA256": handoff["artifact_sha256"]}.items():
+        monkeypatch.setenv(key, value)
+    arguments = ["--state", str(state), "--source-root", str(source), "--output", str(output)]
+    assert p.main(["readback", *arguments]) == 0
+    assert json.loads(capsys.readouterr().out) == handoff
+    directory = output / "signing-inputs"
+    sidecar_zip = tmp_path / "original-handoff-artifact.zip"
+    with zipfile.ZipFile(sidecar_zip, "w", compression=zipfile.ZIP_STORED) as archive:
+        for path in sorted(directory.iterdir()):
+            archive.write(path, path.name)
+    artifacts.append(companion_artifact(sidecar_zip, current))
+    monkeypatch.setenv("HANDOFF_ARTIFACT_ID", "201")
+    monkeypatch.setenv("HANDOFF_ARTIFACT_SHA256", gate._sha256(sidecar_zip))
+    assert p.main(["handoff-readback", *arguments]) == 0
+    delivered = json.loads(capsys.readouterr().out)
+    assert delivered == load(output / "delivery.json")
+    assert delivered["handoff_artifact"] == {"id": "201", "sha256": gate._sha256(sidecar_zip),
+                                             "bytes": sidecar_zip.stat().st_size}
+    assert observations == [1, 2]
+    assert sidecar_zip.stat().st_size <= p.LIMITS["handoff_bytes"]
+    from scripts import cloud_fixed_signing as fixed
+    with zipfile.ZipFile(sidecar_zip) as archive:
+        assert archive.testzip() is None
+        assert set(archive.namelist()) == {"request.json", "normalized-input.json", "handoff.json"}
+        for name in archive.namelist():
+            raw = archive.read(name)
+            assert raw == (directory / name).read_bytes() and not raw.endswith(b"\n")
+            assert b"fixture-only-never-published" not in raw
+        request = json.loads(archive.read("request.json"))
+        manifest = json.loads(archive.read("normalized-input.json"))
+        assert json.loads(archive.read("handoff.json")) == handoff
+    assert set(request) == fixed.FIELDS
+    fixed.check_request(request)
+    assert manifest == measurement["manifest"]
+    assert len(manifest["files"]) == 3 and len(manifest["transport_metadata"]) == 7
+    fixed.verify_bytes(request, {}, artifact, directory / "normalized-input.json",
+                       outer, output / "public/unsigned-product.zip")
+    assert original_bytes == (outer.read_bytes(), (output / "public/unsigned-product.zip").read_bytes())
+    assert not delivered["fixed_signing_request_sent"]
+    assert all(delivered[name] is False for name in p.FALSE)
+
+
+@pytest.mark.parametrize("change", ["extra_receipt_field", "qualified", "source", "manifest_hash", "inventory_hash", "inner_hash", "id_bool"])
+def test_handoff_rejects_malformed_or_unbound_receipt(transport, change):
+    output, _, measurement, receipt, _, _, _ = transport
+    receipt = copy.deepcopy(receipt)
+    if change == "extra_receipt_field":
+        receipt["credential"] = "must-not-be-published"
+    elif change == "qualified":
+        receipt["signing_qualified"] = True
+    elif change == "source":
+        receipt["source_commit"] = "f" * 40
+    elif change == "id_bool":
+        receipt["artifact_id"] = True
+    else:
+        receipt[{"manifest_hash": "manifest_sha256", "inventory_hash": "inventory_sha256",
+                 "inner_hash": "inner_transport_sha256"}[change]] = "f" * 64
+    with pytest.raises(p.ProducerError):
+        p.write_handoff(output, measurement, receipt)
+    assert not (output / "signing-inputs").exists()
+
+
+def test_handoff_cap_stops_before_directory_creation_and_never_overwrites(transport, monkeypatch):
+    output, _, measurement, handoff, _, _, _ = transport
+    required = sum(map(len, p.handoff_contents(measurement, handoff).values()))
+    cap = p.LIMITS["handoff_bytes"]
+    monkeypatch.setitem(p.LIMITS, "handoff_bytes", required + 1023)
+    with pytest.raises(p.ProducerError, match="GENERIC_HANDOFF_CAP"):
+        p.write_handoff(output, measurement, handoff)
+    assert not (output / "signing-inputs").exists()
+    monkeypatch.setitem(p.LIMITS, "handoff_bytes", cap)
+    p.write_handoff(output, measurement, handoff)
+    preserved = {path.name: path.read_bytes() for path in (output / "signing-inputs").iterdir()}
+    with pytest.raises(FileExistsError):
+        p.write_handoff(output, measurement, handoff)
+    assert preserved == {path.name: path.read_bytes() for path in (output / "signing-inputs").iterdir()}
+
+
+@pytest.mark.parametrize("change", ["missing", "extra", "modified", "noncanonical", "junction"])
+def test_handoff_local_readback_rejects_file_drift(transport, change, monkeypatch):
+    output, _, measurement, handoff, _, _, _ = transport
+    p.write_handoff(output, measurement, handoff)
+    directory = output / "signing-inputs"
+    request = directory / "request.json"
+    if change == "missing":
+        request.rename(directory / "absent.json")
+    elif change == "extra":
+        (directory / "unrequested.txt").write_bytes(b"extra")
+    elif change == "modified":
+        request.write_bytes(p.encoded({**json.loads(request.read_bytes()), "artifact_id": "999"}))
+    elif change == "noncanonical":
+        request.write_bytes(request.read_bytes() + b"\n")
+    else:
+        original = Path.is_junction
+        monkeypatch.setattr(Path, "is_junction", lambda path: path == directory or original(path))
+    with pytest.raises(p.ProducerError):
+        p.verify_handoff_files(directory, measurement, handoff)
+
+
+@pytest.mark.parametrize("change", ["extra", "missing", "duplicate_id", "name", "expired", "cap", "bool_size",
+                                    "digest", "run", "code", "branch", "incomplete", "primary_digest"])
+def test_final_delivery_rejects_unrequested_or_unbound_artifacts(transport, tmp_path, change):
+    _, _, measurement, handoff, artifact, current, _ = transport
+    dummy_zip = tmp_path / "data-only.zip"
+    with zipfile.ZipFile(dummy_zip, "w") as archive:
+        archive.writestr("receipt", b"inert")
+    companion = companion_artifact(dummy_zip, current)
+    uploaded = {"artifact_id": handoff["artifact_id"], "artifact_sha256": handoff["artifact_sha256"]}
+    secondary = {"artifact_id": "201", "artifact_sha256": gate._sha256(dummy_zip)}
+    collection = {"pages_complete": True, "total_count": 2, "artifacts": [copy.deepcopy(artifact), companion]}
+    if change == "extra":
+        collection["artifacts"].append({"id": 202, "name": "extra"})
+        collection["total_count"] = 3
+    elif change == "missing":
+        collection["artifacts"].pop()
+        collection["total_count"] = 1
+    elif change == "duplicate_id":
+        companion["id"] = artifact["id"]
+    elif change == "name":
+        companion["name"] = "unexpected"
+    elif change == "expired":
+        companion["expired"] = True
+    elif change == "cap":
+        companion["size_in_bytes"] = p.LIMITS["handoff_bytes"] + 1
+    elif change == "bool_size":
+        companion["size_in_bytes"] = True
+    elif change == "digest":
+        companion["digest"] = "sha256:" + "f" * 64
+    elif change in {"run", "code", "branch"}:
+        companion["workflow_run"][{"run": "id", "code": "head_sha", "branch": "head_branch"}[change]] = "wrong"
+    elif change == "incomplete":
+        collection["pages_complete"] = False
+    else:
+        collection["artifacts"][0]["digest"] = "sha256:" + "f" * 64
+    with pytest.raises(p.ProducerError):
+        p.verify_delivery_readback(collection, uploaded, secondary, measurement,
                                   {"source_commit": handoff["source_commit"], "authorization_batch": BATCH}, current)
 
 

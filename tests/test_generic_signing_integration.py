@@ -449,7 +449,14 @@ def test_frozen_initial_installation_policy_accepts_product_data_and_exact_legac
     assert policy["producer_policy"] == freeze["signing_producer_rule"]
     candidate = freeze["candidate"]["commit"]
     assert candidate != request["source_commit"]
-    raw = (ROOT / PRODUCER_PATH).read_bytes().replace(
+    # The historical object-only freeze binds its original Git base; current
+    # producer delivery changes must not rewrite that preserved evidence.
+    frozen_base = subprocess.check_output(
+        ["git", "-C", str(ROOT), "show", freeze["preparation_base"]["commit"] + ":" + PRODUCER_PATH],
+        timeout=10,
+    )
+    assert sha(frozen_base) == freeze["overlays"][0]["base"]["sha256"]
+    raw = frozen_base.replace(
         b" (disabled)\n", b" (offline installation candidate)\n", 1
     ).replace(b"      false && github.repository", b"      github.repository", 1)
     assert sha(raw) == freeze["workflow_sha256"] == policy["producer_policy"]["workflow_sha256"]
