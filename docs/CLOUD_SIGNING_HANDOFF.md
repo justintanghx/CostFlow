@@ -1,5 +1,28 @@
 # CostFlow cloud signing preparation — zero added spend
 
+## Owner launcher API correction — same approved batch
+
+Use the [corrected owner packet](signing-owner-approval/internal-signing-v5-ready-apifix-20261004/README.md)
+and [ZIP](signing-owner-approval/internal-signing-v5-ready-apifix-20261004.zip).
+The previous local entry stopped before writes/dispatch: the empty API suffix
+generated a trailing slash and GitHub returned 404. Parent readback confirmed
+Signing main still `6896550fc696b6c18fe79f9dafa8c51c4a973396` and zero runs;
+no native signing job was consumed. The correction only adds `/suffix` when
+the suffix is nonempty. All API callsite paths are now directly regression
+checked at the real adapter boundary; the owner/adapter suite passes 144 tests.
+
+The six-file bundle, approval, three authorization records, registration and
+activation below remain byte-identical. Only local helper/short-entry pins and
+their public carrier changed. New helper SHA256 is
+`40c3b15ebd7a2207e5b77134bb54dc5ef9358fa273452ff60fce003430316398`;
+new entry SHA256 is
+`af941dc8bc4fec74842e226ddeab0f9f639fedd647e2786785f996daf4a6083a`.
+The correction uses Windows PowerShell 5.1 language constructs and no new .NET
+API; the offline syntax screen and tests ran on 7.5.3, with no claim of native
+Windows 5.1 execution here. The same approved batch may resume through the
+existing parent-authorized local path; this workstream did not access Signing,
+consume Secrets, launch, rebuild payload or rerun native intake.
+
 ## Approved execution-ready owner handoff — not launched
 
 The owner approved this exact batch in message

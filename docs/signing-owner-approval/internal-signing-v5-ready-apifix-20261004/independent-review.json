@@ -1,0 +1,24 @@
+{
+  "schema": "costflow.independent_owner_api_fix_packet_review.v1",
+  "reviewer": "/root/consumer_independent_review",
+  "blocking_findings": 0,
+  "helper_sha256": "40c3b15ebd7a2207e5b77134bb54dc5ef9358fa273452ff60fce003430316398",
+  "entry_sha256": "af941dc8bc4fec74842e226ddeab0f9f639fedd647e2786785f996daf4a6083a",
+  "unchanged_bundle_sha256": "95fd68334c3c604dee75ee5f4fdd43dc694c2f332236d3b956d2f8c43c17b600",
+  "unchanged_approval_sha256": "976f1b49a533c184a7dba1972821bbeb5e182f3f22d8622c4729701e5e44d64d",
+  "registration_unchanged": "af2c6af9d9b24618ed63a97b09825b40b6cce215",
+  "activation_unchanged": "6eaca346f22113ef7bce9ee82a8a787113548f06",
+  "signing_implementation_unchanged": "86160a25186174b0e674ec81e7a42b0748412e72",
+  "helper_source_commit": "cba21dcf990ff3a737e6ac002be0100e3fc6cb06",
+  "helper_source_tree": "9ecab645cede67f583c4d8d2080276b8557ca386",
+  "verified": [
+    "Entire helper equals original byte-for-byte except single args line replaced by three classic endpointPath/if/args lines",
+    "Entry equals previous entry except helper hash pin replacement; all three pins match",
+    "Original bundle/approval/three public authorizations and both stages of six static raw blobs unchanged",
+    "Actual adapter and all API callsite paths regression + PowerShell5 syntax surface: 2 independently passed",
+    "Actual new short-entry default Check exit0/passedtrue/dispatchfalse/private_values_readfalse"
+  ],
+  "actual_runtime": "7.5.3",
+  "native_Windows_51_or_signing_success_claimed": false,
+  "gh_network_Execute_CI_Signing_Secret_intake_or_payload_operations_performed": false
+}

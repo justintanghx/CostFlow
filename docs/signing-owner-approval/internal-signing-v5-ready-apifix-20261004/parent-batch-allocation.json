@@ -1,0 +1,56 @@
+{
+  "schema": "costflow.parent_zero_spend_internal_signing_allocation.v1",
+  "source_thread_id": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b",
+  "parent_allocation_verbatim": "parent分配本批60weighted/$0、标准Windows30min、产物240MiB1day，保持唯一CostFlow.exe与3TSA摘要范围。",
+  "owner_authorization_sha256": "825b333bc253749051ab4686ff6afd4fb59a691306a0830a0da83041a1ad7a79",
+  "implementation": {
+    "commit": "86160a25186174b0e674ec81e7a42b0748412e72",
+    "tree": "391e83323b69f2777ca1567345c9e163fa2509cf"
+  },
+  "limits": {
+    "job_minutes": 30,
+    "max_weighted_minutes": 60,
+    "max_jobs": 1,
+    "max_attempts": 1,
+    "transport_bytes": 249561088,
+    "upload_bytes": 251658240,
+    "retention_days": 1,
+    "max_incremental_usd": 0,
+    "application_execution_allowed": false,
+    "installer_execution_allowed": false,
+    "machine_trust_allowed": false
+  },
+  "runner": "windows-2025",
+  "runner_type": "standard GitHub-hosted; no larger runner",
+  "sign_targets": [
+    "CostFlow.exe"
+  ],
+  "timestamp": {
+    "protocol": "RFC3161",
+    "digest": "sha256",
+    "servers": [
+      "http://timestamp.digicert.com",
+      "http://timestamp.sectigo.com",
+      "http://time.certum.pl"
+    ],
+    "max_attempts": 3,
+    "request_scope": "SHA256 signature imprint and RFC3161 request metadata; no EXE/source/PFX/password/private key"
+  },
+  "source_artifact": {
+    "id": 11285802911,
+    "bytes": 196646150,
+    "sha256": "05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0",
+    "expires_at": "2026-10-04T22:06:48Z"
+  },
+  "new_artifacts": {
+    "count": 2,
+    "retention_days": 1,
+    "combined_API_bytes": 251658240,
+    "signed_handoff_inner_ZIP_bytes": 249561088,
+    "small_result_API_ZIP_bytes": 131072,
+    "small_result_JSON_bytes": 65536
+  },
+  "schedule_or_automatic_retry": false,
+  "spend_approval_does_not_prove_execution_or_free_quota_remaining": true,
+  "parent_exec_path_check_required_before_launch": true
+}

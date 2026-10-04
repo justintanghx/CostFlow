@@ -1,0 +1,36 @@
+{
+  "schema": "costflow.owner_api_root_fix_offline_readback.v1",
+  "helper_source": {
+    "commit": "cba21dcf990ff3a737e6ac002be0100e3fc6cb06",
+    "tree": "9ecab645cede67f583c4d8d2080276b8557ca386"
+  },
+  "helper_sha256": "40c3b15ebd7a2207e5b77134bb54dc5ef9358fa273452ff60fce003430316398",
+  "entry_sha256": "af941dc8bc4fec74842e226ddeab0f9f639fedd647e2786785f996daf4a6083a",
+  "original_bundle_sha256": "95fd68334c3c604dee75ee5f4fdd43dc694c2f332236d3b956d2f8c43c17b600",
+  "all_six_files_both_stages_byte_identical": true,
+  "registration_unchanged": "af2c6af9d9b24618ed63a97b09825b40b6cce215",
+  "activation_unchanged": "6eaca346f22113ef7bce9ee82a8a787113548f06",
+  "actual_default_Check": {
+    "readback": null,
+    "public_bundle_validated": true,
+    "release_qualified": false,
+    "activation_sha": "6eaca346f22113ef7bce9ee82a8a787113548f06",
+    "bundle_sha256": "95fd68334c3c604dee75ee5f4fdd43dc694c2f332236d3b956d2f8c43c17b600",
+    "dispatch_completed": false,
+    "passed": true,
+    "promotion_allowed": false,
+    "automatic_retry": false,
+    "dispatch_requested": false,
+    "private_values_read": false,
+    "schema": "costflow.owner_signer_launch_result.v1"
+  },
+  "retained_owner_adapter_tests": 144,
+  "API_path_regression": "Actual Invoke-PublicApi and every API callsite expression executed with gh boundary stub; root/null + all repository/Git/run/job/artifact/bootstrap/content/ZIP routes checked",
+  "powershell_51": {
+    "syntax_surface_passed": true,
+    "new_DotNET_API_added": false,
+    "actual_runtime_here": "7.5.3",
+    "actual_Windows_51_execution_claimed_here": false
+  },
+  "Execute_or_network_or_Secret_or_Signing_called": false
+}
