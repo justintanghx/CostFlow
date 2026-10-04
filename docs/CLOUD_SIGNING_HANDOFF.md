@@ -1,5 +1,39 @@
 # CostFlow cloud signing preparation — zero added spend
 
+## Current no-key v2 inspection — source bytes pass, SDK observation fails
+
+Parent-approved [v2 run 37171335180](https://github.com/justintanghx/CostFlow/actions/runs/37171335180)
+failed, attempt 1, at `Measure preinstalled Microsoft SDK without executing any
+tool or input`: `SDK_OBSERVATION_REJECTED_NO_KEY_OPERATIONS`, exit 1. The sole
+fresh-ref push used activation `00c8ccb16c35a2d09042eb6fdff6919ee6d47952` and
+implementation `8c2b083e107cd4e9c2f58747f2acd1ce7742e45f`, tree
+`0afe7d62d311d4ae1efa9cf6a99dbf3299dc2461`. The job ran 85 seconds, within the
+unchanged 10-minute/20-weighted-minute, 128-KiB/one-day, zero-paid-spend allocation.
+Independent API/log readback confirmed one run/attempt and zero result artifacts.
+The [immutable outcome](signing-owner-approval/run-37171335180.json) preserves
+the original approval, activation, public API metadata and lossless decoded log.
+Both v1 and v2 refs/attempts are consumed and must not be rerun.
+
+The exact enabled approval SHA-256
+`c34dfb637dbd81c29fc2d8c5a7b36e07fae4cefd240a95f74de61d2c18b1ff5e`,
+immutable implementation identity and all seven source-file byte checks passed
+on Windows, as did the original producer/artifact/source provenance checks.
+The pinned official downloader then measured the original 196,646,150-byte
+outer artifact SHA-256
+`05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0`,
+matching independent GitHub metadata. This closes the earlier checkout-byte
+failure; it does not check the inner transport, manifest or PE.
+
+The SDK script catches every rejection and replaces its specific cause with
+the one public code above. No SDK observation or negative receipt was retained.
+The SDK cannot therefore be described as missing, invalid or fingerprinted.
+The inner inspection step was skipped: this is an SDK-observation-stage failure,
+not evidence of an original package failure. The next narrow preparation needs
+a bounded public SDK stage/reject code and failure receipt while preserving all
+path/vendor/signature/hash checks. Any new execution requires separate parent
+review and a new fresh ref. No application, signtool, key, trust or Signing-repo
+operation occurred; real signing, input eligibility and release remain blocked.
+
 ## Current no-key input inspection — consumed failure, October 4
 
 Parent-approved [run 37170653250](https://github.com/justintanghx/CostFlow/actions/runs/37170653250)
@@ -32,7 +66,9 @@ The repaired inspection/shared-check suites passed **192 tests**, with no failur
 or skips; the sole warning is an intentional duplicate-ZIP negative fixture.
 Independent read-only review passed **19 focused cases**, and Ruff plus all seven
 PowerShell AST checks passed. This is offline validation; the repaired checkout,
-SDK, input manifest and real signing have not been qualified on Windows.
+SDK, input manifest and real signing were not qualified by those tests. The v2
+preflight above now proves the repaired checkout's exact bytes on Windows;
+SDK identity, input manifest and real signing remain unqualified.
 
 The parent's subsequent preparation request selects fresh ref
 `refs/heads/cloud/signing-input-inspection-activation-v2`. Only the disabled
@@ -49,7 +85,7 @@ binds the repaired source/tree and complete disabled approval. The
 uses real Git full and non-cone sparse checkouts in both newline modes: all four
 approval hashes match, and both full checkouts preserve all seven source pins.
 This is an offline Windows-conversion check on Linux; native Windows execution
-is still pending parent approval.
+subsequently ran once after parent approval and is consumed as recorded above.
 
 ## Current native public Root cleanup qualification — October 4
 

@@ -1,0 +1,20 @@
+{
+  "schema": "costflow.signing_input_inspection_public_log_observations.v1",
+  "run_id": 37171335180,
+  "job_id": 111344717170,
+  "note": "Selected original decoded-log lines; this is not a runner result receipt. ANSI sequences and timestamps are preserved.",
+  "preflight_lines": [
+    "2026-10-04T02:33:10.2367548Z {\"preflight_passed\":true,\"signing_allowed\":false}"
+  ],
+  "download_lines": [
+    "2026-10-04T02:33:13.0117007Z SHA256 digest of downloaded artifact is 05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0",
+    "2026-10-04T02:33:13.0118490Z Artifact download completed successfully."
+  ],
+  "sdk_failure_lines": [
+    "2026-10-04T02:33:14.1252654Z \u001b[31;1m\u001b[0m\u001b[36;1m\u001b[36;1m  50 | \u001b[0m } catch { \u001b[36;1mthrow 'SDK_OBSERVATION_REJECTED_NO_KEY_OPERATIONS'\u001b[0m }\u001b[0m",
+    "2026-10-04T02:33:14.1255143Z \u001b[31;1m\u001b[0m\u001b[36;1m\u001b[36;1m\u001b[0m\u001b[36;1m\u001b[0m\u001b[36;1m\u001b[31;1m\u001b[31;1m\u001b[36;1m     | \u001b[31;1mSDK_OBSERVATION_REJECTED_NO_KEY_OPERATIONS\u001b[0m"
+  ],
+  "exit_lines": [
+    "2026-10-04T02:33:14.1862213Z ##[error]Process completed with exit code 1."
+  ]
+}

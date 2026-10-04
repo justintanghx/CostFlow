@@ -1,0 +1,167 @@
+{
+  "schema": "costflow.signing_input_inspection_run_outcome.v1",
+  "status": "consumed-failed-sdk-observation",
+  "run": {
+    "id": 37171335180,
+    "html_url": "https://github.com/justintanghx/CostFlow/actions/runs/37171335180",
+    "event": "push",
+    "status": "completed",
+    "conclusion": "failure",
+    "run_attempt": 1,
+    "head_sha": "00c8ccb16c35a2d09042eb6fdff6919ee6d47952",
+    "head_branch": "cloud/signing-input-inspection-activation-v2",
+    "path": ".github/workflows/cloud-signing-input-inspection.yml",
+    "created_at": "2026-10-04T02:31:51Z",
+    "updated_at": "2026-10-04T02:33:21Z"
+  },
+  "job": {
+    "id": 111344717170,
+    "name": "input_inspection",
+    "status": "completed",
+    "conclusion": "failure",
+    "run_attempt": 1,
+    "started_at": "2026-10-04T02:31:55Z",
+    "completed_at": "2026-10-04T02:33:20Z",
+    "labels": [
+      "windows-2025"
+    ],
+    "runner_name": "GitHub Actions 1000000377"
+  },
+  "implementation": {
+    "commit": "8c2b083e107cd4e9c2f58747f2acd1ce7742e45f",
+    "tree": "0afe7d62d311d4ae1efa9cf6a99dbf3299dc2461"
+  },
+  "activation": {
+    "commit": "00c8ccb16c35a2d09042eb6fdff6919ee6d47952",
+    "tree": "d83b83ccd04ef1884a5c5d4e40cee418f2821142",
+    "ref": "refs/heads/cloud/signing-input-inspection-activation-v2",
+    "non_force_push_count": 1,
+    "fresh_ref_precheck": true,
+    "run_count": 1,
+    "attempts": 1,
+    "consumed": true,
+    "rerun_allowed": false
+  },
+  "approval": {
+    "parent_approved_proposal_sha256": "bcde4cd79a1b633d52516403e71d29ea47b664eb321de08530c851f131754780",
+    "enabled_approval_sha256": "c34dfb637dbd81c29fc2d8c5a7b36e07fae4cefd240a95f74de61d2c18b1ff5e",
+    "activated_workflow_sha256": "6cc2c8e6f3bb47c7dd1ce2b558db427aa10ed8ff0b70f69ea0fe8321ed3e06b1"
+  },
+  "failure": {
+    "stage_number": 9,
+    "stage": "Measure preinstalled Microsoft SDK without executing any tool or input",
+    "code": "SDK_OBSERVATION_REJECTED_NO_KEY_OPERATIONS",
+    "process_exit_code": 1,
+    "specific_sdk_rejection_reason": "unknown: the SDK script replaces every caught exception with the fixed public code",
+    "sdk_missing_or_invalid_claimed": false,
+    "original_package_failure_claimed": false,
+    "inner_artifact_or_pe_checked": false,
+    "small_result_receipt_generated": false
+  },
+  "native_passed_layers": {
+    "enabled_approval_raw_sha256_verified": true,
+    "immutable_implementation_commit_tree_and_seven_file_hashes_verified": true,
+    "one_fresh_owner_push_and_attempt_allocation_verified": true,
+    "original_producer_artifact_and_source_metadata_verified": true,
+    "original_outer_artifact_download_digest_verified": true
+  },
+  "original_input": {
+    "producer_run_id": 37156911118,
+    "artifact_id": 11285802911,
+    "bytes": 196646150,
+    "sha256": "05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0",
+    "source_commit": "550d14fbfb4d90867b66c639fff75237c456020d",
+    "source_tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf",
+    "download_step_conclusion": "success",
+    "original_outer_bytes_downloaded_on_runner": true,
+    "runner_observed_download_sha256": "05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0",
+    "raw_download_digest_matches_independent_github_artifact_metadata": true,
+    "workspace_large_artifact_downloaded": false,
+    "inner_transport_reopened_by_this_consumer": false,
+    "members_inspected_by_this_consumer": false,
+    "manifest_measured": false,
+    "pe_inspected": false
+  },
+  "sdk": {
+    "measurement_step_conclusion": "failure",
+    "authenticode_observed_in_result": false,
+    "hash_measured_in_result": false,
+    "signtool_executed": false,
+    "path": "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe",
+    "specific_status_or_missing_path_not_inferred": true
+  },
+  "independent_readback": {
+    "terminal_run_jobs_branch_history_and_original_metadata_read": true,
+    "decoded_job_log_read": true,
+    "artifacts_endpoint_read": true,
+    "artifact_count": 0,
+    "small_receipt_downloaded": false,
+    "receipt_absence_confirmed": true,
+    "failure_stage_exit_and_public_code_read": true,
+    "decoded_job_log_utf8_bytes": 58742,
+    "decoded_job_log_utf8_sha256": "9cf7cd4f921ed1cf89db0abcfbdf542830589f2311fad62d565fc61b96d593e9"
+  },
+  "budget": {
+    "reserved_weighted_minutes": 20,
+    "job_timeout_minutes": 10,
+    "job_elapsed_seconds": 85.0,
+    "conservative_rounded_weighted_minutes_estimate": 4,
+    "estimate_is_provider_billing_readback": false,
+    "receipt_artifact_bytes_uploaded": 0,
+    "max_receipt_upload_bytes": 131072,
+    "max_retention_days": 1,
+    "incremental_spend_authorized_usd": 0,
+    "stop_usage_changed": false,
+    "new_budget_or_owner_secret_request": false
+  },
+  "qualification": {
+    "original_full_input_inspection_qualified": false,
+    "internal_manifest_ready": false,
+    "sdk_identity_qualified": false,
+    "signing_qualified": false,
+    "timestamp_qualified": false,
+    "cleanup_qualified": false,
+    "product_acceptance_qualified": false,
+    "release_qualified": false,
+    "promotion_allowed": false,
+    "key_operations_performed": false,
+    "input_application_executed": false,
+    "trust_store_changed": false,
+    "production_changed": false
+  },
+  "preserved": {
+    "main_commit": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+    "saved_runtime_commit": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+    "saved_runtime_tree": "936007bd3197e0a53a49f9a8c580b6f67262cc17",
+    "signing_repository_accessed": false,
+    "private_values_accessed": false,
+    "windows_guard_changed": false,
+    "original_signer_changed": false,
+    "prior_owner_records_changed": false,
+    "v1_reexecuted": false
+  },
+  "remaining_blocker": "No SDK identity or inspect receipt exists. The fixed SDK catch masks which public SDK check failed; preserve a bounded public stage/reject code and failure receipt in a separately reviewed preparation before any newly authorized fresh-ref observation. Never bypass signature/path/hash checks or assume the original package failed.",
+  "next_execution_authorized": false,
+  "archived_public_evidence": {
+    "run-37171335180.approval.json": {
+      "bytes": 2592,
+      "sha256": "c34dfb637dbd81c29fc2d8c5a7b36e07fae4cefd240a95f74de61d2c18b1ff5e"
+    },
+    "run-37171335180.activation-workflow.yml.txt": {
+      "bytes": 6511,
+      "sha256": "6cc2c8e6f3bb47c7dd1ce2b558db427aa10ed8ff0b70f69ea0fe8321ed3e06b1"
+    },
+    "run-37171335180.public-api.json": {
+      "bytes": 38689,
+      "sha256": "b7be886d6e5be13d00dffcf7f96ec85f0b2a7fd3dcf6b65e7efce872fd2efa26"
+    },
+    "run-37171335180.log-observations.json": {
+      "bytes": 1177,
+      "sha256": "188b262db85cccd0171726c3395aa854597acace1cab1b2fad9905d69f99c32c"
+    },
+    "run-37171335180.job-log.txt.gz": {
+      "bytes": 11047,
+      "sha256": "8a8840c25c7921edf0602609a50f241bc030a47fa9dd3278b07a91f3e37db347"
+    }
+  }
+}
