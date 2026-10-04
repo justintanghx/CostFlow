@@ -1,0 +1,65 @@
+name: Bounded native components qualification (activation disabled)
+on:
+  push:
+    branches: [cloud/same-host-components-qualify-20261004]
+    paths: [.github/workflows/same-host-components-synthetic.yml]
+permissions:
+  contents: read
+concurrency:
+  group: same-host-recovery-one-synthetic-qualification
+  cancel-in-progress: false
+jobs:
+  linux:
+    if: >-
+      false && github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.ref == 'refs/heads/cloud/same-host-components-qualify-20261004' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      FROZEN_SOURCE_SHA: ''
+      FROZEN_SOURCE_TREE: ''
+      MAX_INCREMENTAL_USD: '0'
+      REVIEWED_PLAN: GitHubFree
+      REVIEWED_ZERO_USD_STOP_USAGE: 'true'
+      PARENT_REVIEW_SHA256: ''
+      BUDGET_REVIEW_UTC: ''
+      FREE_MINUTES_REMAINING: ''
+      FREE_STORAGE_BYTES_REMAINING: ''
+    steps:
+      - name: Check out parent-reviewed frozen component source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_SOURCE_SHA }}
+          persist-credentials: false
+          set-safe-directory: false
+          fetch-depth: 1
+      - name: Qualify only the new components with fixed synthetic fixtures
+        timeout-minutes: 13
+        shell: bash
+        run: |
+          sudo --preserve-env=GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_RUN_ATTEMPT,MAX_INCREMENTAL_USD,REVIEWED_PLAN,REVIEWED_ZERO_USD_STOP_USAGE,PARENT_REVIEW_SHA256,BUDGET_REVIEW_UTC,FREE_MINUTES_REMAINING,FREE_STORAGE_BYTES_REMAINING \
+            /usr/bin/python3 -I -B tests/native_same_host_components_recovery.py --run \
+            --source-commit "$FROZEN_SOURCE_SHA" --source-tree "$FROZEN_SOURCE_TREE" \
+            --output "$RUNNER_TEMP/components-recovery-receipt"
+      - name: Validate the bounded synthetic component receipt
+        id: receipt
+        if: always()
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          /usr/bin/python3 -I -B tests/native_same_host_components_recovery.py \
+            --validate-only --output "$RUNNER_TEMP/components-recovery-receipt"
+      - name: Preserve only bounded public text for one day
+        if: always() && steps.receipt.outcome == 'success'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: synthetic-components-text-receipt
+          retention-days: 1
+          compression-level: 9
+          if-no-files-found: error
+          path: ${{ runner.temp }}/components-recovery-receipt/receipt.json

@@ -6,7 +6,10 @@ existing same-host diagnostic**. The default one-DB and loopback application
 routes remain unchanged. This extension has offline fake-Docker regression
 evidence only; historical native receipts exercised the earlier synthetic
 single-DB route, not this extension. No server, credentials, production data,
-container or CI run was used to implement it.
+container or CI run was used to implement it. A separately prepared
+[disabled native components candidate](../../docs/rehearsal/components-native-ci-proposal-20261004/README.md)
+adds one synthetic three-case job; its offline review does not qualify native
+components execution and it does not rerun the earlier lane.
 
 Evaluate one real isolated single-DB restore on Lighthouse first with fresh
 scope-specific capacity evidence. Neither a second host nor15GiB root free is a
@@ -47,6 +50,14 @@ budget cannot authorize component mode. Preserve all existing fields and require
 - positive production filesystem reserves and live swap floor; the retained
   helper verifies its root/Docker/state/dump filesystem binding and aborts drift;
 - ≤300second whole-stage and intrinsic container lifetime, TERM/KILL5second grace.
+
+These are the implemented diagnostic route's limits, not a production PGDATA
+size policy. Its512MiB ceiling and the native fixture's256MiB tmpfs must not
+be copied into a production acceptance rule. Derive real PGDATA/WAL/index/temp,
+file and concurrent-stage peaks from fresh measurements. A larger measured
+scope needs a reviewed capacity/path adjustment through the existing helper;
+this preparation does not widen that route or force a second host from a test
+ceiling alone.
 
 No network, ports, production mounts, pull, restart or container logs are enabled.
 Root is read-only; PGDATA/custom/default state and `/recovery` are bounded tmpfs.

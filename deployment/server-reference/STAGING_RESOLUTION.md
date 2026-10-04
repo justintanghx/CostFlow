@@ -90,6 +90,13 @@ publish its expanded output. There is no container or daemon test in this lane.
 | Ten-service disk | Root free≥root reserve+measured **additional** peak, which must≥sum per-service writable peaks. Include staged archive/decode, PGDATA+WAL+index/temp growth, restored files/config, current+one verified rollback images and helper/verification output at each concurrent stage. Already resident bytes are in the free-space sample and not double-counted. | Verify actual Docker/data/mount filesystem identity. Use stage max only with proven exclusive scheduling; retained live artifacts still count at each stage. This renderer accepts only one accounted filesystem. Restore size cannot be inferred from compressed bytes. |
 | Hosted CI | Reuse accepted native synthetic receipts; future ten-service synthetic/sanitized rehearsal may use existing CI with accepted zero-cost/time limits. | No CI activation/new run is performed here; production archives and credentials are excluded. |
 
+The [disabled new components candidate](../../docs/rehearsal/components-native-ci-proposal-20261004/README.md)
+reuses that standard runner and formal image for three serial synthetic cases.
+Its256MiB fixture tmpfs and the current512MiB diagnostic-route maximum are
+test/implementation bounds, not a production data-size rule. Real production
+budgets use fresh measured PGDATA/WAL/index/temp/files and stage growth;
+review any required change within the existing helper before execution.
+
 The previous production sample (2026-10-03 05:38:28UTC) has MemAvailable
 1,774,362,624bytes, root free13,866,549,248bytes and swap free204,800bytes.
 It is stale and fails the15GiB deployment floor. It neither admits nor disproves

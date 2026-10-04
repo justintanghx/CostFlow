@@ -4,6 +4,10 @@
 Use the existing administrator channel. GitHub owner access does not grant
 Tencent host/DB rights; UID998 and `cmd-im4yg8hw` remain report-only.
 
+The deferred next observer window has a [short exact operation pointer](NEXT_READONLY_SAMPLE.md).
+It reuses the original Content-only packet and existing caller; no server helper
+installation, new broker or permission grant is proposed.
+
 | Once-only owner decision / secure setup | Exact deliverable and boundary |
 | --- | --- |
 | Accept the existing observer update, if wanted | Follow the [Content-only package](../../docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md): Describe `cmd-580w5nc8` in ap-shanghai, require old SHA `9e7f628b…f5066`, Modify **Content only**, Describe and require new SHA `76849a4f…73fc5a`; preserve root, `/`, Timeout50, parameters=false and no COS. The linked package contains full hashes/bytes and rollback. Privately review the disabled activation, existing grant/route/worker and exclusively provision its version ledger in the existing directory. This authorizes only a separately accepted **one-shot** observation. Preserve the consumed old ledger and shared lock. |
@@ -54,8 +58,15 @@ The minimum future production verification sequence is:
    This implementation stages the file tree in disposable tmpfs and verifies it;
    it does not activate restored keys/configuration or start application services.
    Oversize or unsupported source features block this bounded route with measured
-   evidence. Use an existing alternate target only after the scoped budget fails.
-4. Exercise the ten-service startup order with synthetic/sanitized data in existing
+   evidence. The diagnostic512MiB/test256MiB PGDATA caps are not production
+   size policy; derive production fit and any reviewed route adjustment from
+   actual PGDATA/WAL/index/file peaks. Use an existing alternate target only
+   after the scoped measured budget fails.
+4. The new [disabled components native candidate](../../docs/rehearsal/components-native-ci-proposal-20261004/README.md)
+   covers synthetic globals/two DBs/sequences/files/final oracles and two failure
+   cleanups in one≤15minute existing-runner job after one parent acceptance.
+   It does not repeat the accepted old lane or qualify application startup.
+   Exercise the ten-service startup order with synthetic/sanitized data in existing
    cloud CI, within accepted CI/time limits and without activation in this task.
    Real component recovery and secret custody still require private live readback.
    Accept the restored source oracle and captured migration/security ledger
