@@ -1,0 +1,81 @@
+{
+  "schema": "costflow.native_sdk_observation_archive.v1",
+  "run_id": 37174955746,
+  "job_id": 111355552695,
+  "run_attempt": 1,
+  "native_sdk_measurement_passed": true,
+  "native_input_passed": false,
+  "origin": {
+    "outcome_file": "run-37174955746.json",
+    "outcome_sha256": "eea4c5e867185f94df1521a1db8bab09add8bb27eb53361771ecfce5f26f1e03",
+    "receipt_file": "run-37174955746.receipt.json",
+    "receipt_sha256": "60ec6b609d3a54e17fc1022aa1de8bbe871c89b1c7befadee785455f1a6ec870",
+    "receipt_bytes": 3588,
+    "receipt_raw_CRLF_preserved": true,
+    "log_observations_file": "run-37174955746.log-observations.json",
+    "log_observations_sha256": "41c759be1bf7a6706f43f2fa89998c1f6a4efad20bcaa0750b4f9b1a23c9161d",
+    "native_log_sha256": "3d7bfe6089a4963f49ecacc61c66774f640b359ba7deb0ba06714a94a62b8047",
+    "stage_matches_original_receipt_and_native_stdout": true
+  },
+  "observer_file": "scripts/Measure-CostFlowSigningSdk.ps1",
+  "observer_sha256": "381efbe9512ddcb153fe67a7064eeff1a6ca886bfc6db2f9cf44fbd960147a6c",
+  "sdk_stage": {
+    "cleanup_diagnostic": null,
+    "consumer": {
+      "run_id": "37174955746",
+      "workflow_sha": "888879e6ad601cb4876522d4aee13cef4e3ef44c"
+    },
+    "diagnostic": {
+      "exception_type": null,
+      "exit_code": 0,
+      "hresult": null,
+      "predicate": "SDK_ALL_CHECKS_PASSED",
+      "stage": "complete"
+    },
+    "implementation": {
+      "commit": "b9cab06babfe84045f62088e906396289e923e1b",
+      "tree": "c7677597922635d12f638745b5dbcd063ce566a2"
+    },
+    "input_application_executed": false,
+    "key_operations_performed": false,
+    "passed": true,
+    "schema": "costflow.signing_sdk_receipt.v1",
+    "tool": {
+      "bytes": 543144,
+      "certificate_sha256": "d557f0a8b156bcfa8197ba58a72cce491cdb7584eeaaf7d513cdad2f337a6086",
+      "code_signing_eku": true,
+      "file_version": "4.00 (WinBuild.160101.0800)",
+      "image_os": "win25-vs2026",
+      "image_version": "20260925.250.1",
+      "issuer": "CN=Microsoft Windows Code Signing PCA 2024, O=Microsoft Corporation, C=US",
+      "machine": "x64",
+      "organization": "Microsoft Corporation",
+      "organization_count": 1,
+      "path": "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe",
+      "product_version": "10.0.26100.8249",
+      "schema": "costflow.signing_sdk_observation.v1",
+      "sha256_after": "e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3",
+      "sha256_before": "e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3",
+      "signature_type": "Authenticode",
+      "status": "Valid",
+      "subject": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "subject_der_hex": "3074310b3009060355040613025553311330110603550408130a57617368696e67746f6e3110300e060355040713075265646d6f6e64311e301c060355040a13154d6963726f736f667420436f72706f726174696f6e311e301c060355040313154d6963726f736f667420436f72706f726174696f6e",
+      "thumbprint": "6ACE61BAE3F09F4DD2697806D73E022CBFE70EB4"
+    },
+    "trust_store_changed": false
+  },
+  "canonical_public_stage_sha256": "ac57742b14a6e979812ae3f738b14db7f0bd474cabb22994f792eae45e72d177",
+  "tool_or_input_executed": false,
+  "reusable_scope": "Historical public tool identity observation only; input failure does not discard this success. No current-run SDK, custody, signature, product or release qualification.",
+  "qualification": {
+    "product_acceptance_qualified": false,
+    "release_qualified": false,
+    "signing_qualified": false,
+    "timestamp_qualified": false,
+    "cleanup_qualified": false,
+    "promotion_allowed": false,
+    "key_operations_performed": false,
+    "input_application_executed": false,
+    "trust_store_changed": false
+  }
+}

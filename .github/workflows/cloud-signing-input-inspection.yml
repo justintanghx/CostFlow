@@ -1,7 +1,7 @@
 name: Existing v5 signing input inspection (disabled)
 'on':
   push:
-    branches: [cloud/signing-input-inspection-activation-v4]
+    branches: [cloud/signing-input-inspection-activation-v5]
 permissions:
   contents: read
   actions: read
@@ -15,7 +15,7 @@ jobs:
       github.event_name == 'push' && github.event.created == true && github.event.deleted == false &&
       github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000' &&
       github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
-      github.ref == 'refs/heads/cloud/signing-input-inspection-activation-v4' &&
+      github.ref == 'refs/heads/cloud/signing-input-inspection-activation-v5' &&
       github.workflow_sha == github.sha && github.event.after == github.sha
     runs-on: windows-2025
     timeout-minutes: 10
@@ -78,7 +78,7 @@ jobs:
             $headers=@{Authorization=('Bearer '+$env:GH_TOKEN);Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
             $paths=@{run='actions/runs/37156911118';artifact='actions/artifacts/11285802911';
               source='git/commits/550d14fbfb4d90867b66c639fff75237c456020d';
-              history='actions/runs?branch=cloud%2Fsigning-input-inspection-activation-v4&per_page=2'}
+              history='actions/runs?branch=cloud%2Fsigning-input-inspection-activation-v5&per_page=2'}
             foreach($name in $paths.Keys) {
               $stage='api-'+$name
               $value=Invoke-RestMethod -Uri ('https://api.github.com/repos/justintanghx/CostFlow/'+$paths[$name]) -Headers $headers -TimeoutSec 30 -MaximumRedirection 0
@@ -190,7 +190,7 @@ jobs:
             'tool','cleanup_diagnostic','stage','predicate','exception_type','hresult','exit_code','os_error_code','subprocess_exit_code','commit','tree','run_id','workflow_sha','run_attempt','event','workflow_commit','workflow_path','branch','id','name','bytes','sha256','transport','members','release_version','path','pe','machine','optional_header','certificate_table_absent',
             'sha256_before','sha256_after','status','signature_type','subject','issuer','thumbprint','certificate_sha256','code_signing_eku','file_version','product_version','image_os','image_version','subject_der_hex','organization','organization_count',
             'run','history','pins','authorization','python','api','preflight','download','combine','lock_manifest_sha256',
-            'zip_rejection','archive_kind','member_category','safe_basename','member_name_sha256','member_index','create_system','external_attr_hex','mode_hex','type_hex','derived_type','dos_attributes_hex','file_size','compression_method','flag_bits_hex')
+            'zip_rejection','archive_kind','member_category','safe_basename','member_relative_path','member_name_sha256','member_index','create_system','external_attr_hex','mode_hex','type_hex','derived_type','dos_attributes_hex','file_size','compression_method','flag_bits_hex')
           function Test-PublicTree($Value,[int]$Depth=0) {
             if($Depth -gt 12) {return $false}
             if($null -eq $Value -or $Value -is [bool] -or $Value -is [int] -or $Value -is [long]) {return $true}
@@ -228,7 +228,7 @@ jobs:
                   $record.failure_code -cne $record.diagnostic.predicate)) {throw 'STAGE_FAILURE_CODE_REJECTED'}
               if($record.ContainsKey('zip_rejection')) {
                 $facts=$record.zip_rejection
-                $fields=@('archive_kind','member_category','safe_basename','member_name_sha256','member_index','create_system','external_attr_hex','mode_hex','type_hex','derived_type','dos_attributes_hex','file_size','compression_method','flag_bits_hex','predicate')
+                $fields=@('archive_kind','member_category','safe_basename','member_relative_path','member_name_sha256','member_index','create_system','external_attr_hex','mode_hex','type_hex','derived_type','dos_attributes_hex','file_size','compression_method','flag_bits_hex','predicate')
                 if($Schema -cne 'costflow.internal_test_input_inspection.v1' -or $record.passed -or
                    $facts -isnot [System.Collections.IDictionary] -or $facts.Count -ne $fields.Count -or
                    @($facts.Keys|Where-Object {$_ -cnotin $fields}).Count -ne 0 -or
@@ -237,6 +237,30 @@ jobs:
                    $facts.predicate -cne $record.failure_code -or
                    ($null -ne $facts.safe_basename -and $facts.safe_basename -cnotin @('unsigned-product.zip','source.zip','CostFlow.exe','experiment.json','policy.json','identity.json','unsigned-build.json','self-test.txt','[Content_Types].xml','_baked_version.txt','cacert.pem')) -or
                    ($null -ne $facts.member_name_sha256 -and $facts.member_name_sha256 -cnotmatch '\A[0-9a-f]{64}\z')) {throw 'STAGE_ZIP_DIAGNOSTIC_REJECTED'}
+                if($null -ne $facts.member_relative_path) {
+                  $name=$facts.member_relative_path
+                  if($name -isnot [string]) {throw 'STAGE_ZIP_DIAGNOSTIC_REJECTED'}
+                  $metadata=@('experiment.json','policy.json','evidence/identity.json','evidence/unsigned-build.json','evidence/self-test.txt','package-metadata/[Content_Types].xml')
+                  $relative=$name
+                  if($name.StartsWith('payload/',[StringComparison]::Ordinal)) {$relative=$name.Substring(8);$category='payload'}
+                  elseif($name -ceq 'unsigned-product.zip') {$category='transport'}
+                  elseif($name -ceq 'source.zip') {$category='source'}
+                  elseif($name -cin $metadata) {$category=$(if($name.StartsWith('evidence/',[StringComparison]::Ordinal)){'evidence'}else{'metadata'})}
+                  else {throw 'STAGE_ZIP_DIAGNOSTIC_REJECTED'}
+                  # Count Unicode scalar values like the producer's Python len;
+                  # forbid unpaired surrogates, Windows escapes and device names.
+                  if($relative.Length -eq 0 -or $relative.Length -gt 480 -or
+                     $relative -match '[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]' -or
+                     [regex]::Matches($relative,'[\uD800-\uDBFF][\uDC00-\uDFFF]|[^\uD800-\uDFFF]').Count -gt 240 -or
+                     $relative -match '[:\\<>"|?*\x00-\x1f\x7f]' -or
+                     @($relative.Split('/')|Where-Object {$_ -cin @('','.','..') -or $_.EndsWith('.') -or $_.EndsWith(' ') -or
+                       ($_.Split('.')[0].TrimEnd(' ').ToUpperInvariant() -cmatch '\A(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])\z')}).Count -ne 0 -or
+                     ([IO.Path]::GetExtension($name).ToLowerInvariant() -cin @('.pfx','.p12','.key','.pem') -and $name -cne 'payload/_internal/certifi/cacert.pem') -or
+                     $facts.member_category -cne $category -or
+                     ($null -ne $facts.safe_basename -and $facts.safe_basename -cne $name.Split('/')[-1])) {throw 'STAGE_ZIP_DIAGNOSTIC_REJECTED'}
+                  $nameHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($name))).ToLowerInvariant()
+                  if($facts.member_name_sha256 -cne $nameHash) {throw 'STAGE_ZIP_DIAGNOSTIC_REJECTED'}
+                }
                 $caps=@{member_index=10000;create_system=255;file_size=[long]::MaxValue;compression_method=65535}
                 foreach($key in $caps.Keys) {
                   $number=$facts[$key]

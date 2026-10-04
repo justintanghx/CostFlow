@@ -188,6 +188,11 @@ def _inventory_path_error(name: object, reason: str) -> PreparationError:
     device = reason == "windows_device_name"
     error = PreparationError("Windows device path refused" if device else "Unsafe inventory path",
                              "INVENTORY_DEVICE_PATH_REJECTED" if device else "INVENTORY_PATH_REJECTED")
+    error.public_inventory_diagnostic = _inventory_diagnostic(name, reason)
+    return error
+
+
+def _inventory_diagnostic(name: object, reason: str) -> dict:
     diagnostic = {"reason": reason, "relative_path": None}
     if isinstance(name, str) and len(name) <= 240:
         diagnostic["path_sha256"] = hashlib.sha256(name.encode("utf-8", errors="surrogatepass")).hexdigest()
@@ -197,7 +202,13 @@ def _inventory_path_error(name: object, reason: str) -> PreparationError:
                 and not PurePosixPath(name).is_absolute() and ":" not in name and "\\" not in name
                 and all(part not in {"", ".", ".."} for part in name.split("/"))):
             diagnostic["relative_path"] = name
-    error.public_inventory_diagnostic = diagnostic
+    return diagnostic
+
+
+def _inventory_size_error(name: str, reason: str, actual_bytes: object) -> PreparationError:
+    error = PreparationError("Inventory size/hash invalid", "INVENTORY_SIZE_REJECTED")
+    error.public_inventory_diagnostic = _inventory_diagnostic(name, reason)
+    error.public_inventory_diagnostic["actual_bytes"] = actual_bytes if type(actual_bytes) is int else None
     return error
 
 
@@ -215,9 +226,13 @@ def _declared_inventory(rows: object, *, generated: bool = False) -> dict[str, d
             raise _inventory_path_error(name, reason)
         _require(name.casefold() not in folded, "Case-insensitive inventory overlap", "INVENTORY_PATH_COLLISION")
         folded.add(name.casefold())
-        _require(type(row["bytes"]) is int and row["bytes"] > 0,
-                 "Inventory size/hash invalid", "INVENTORY_SIZE_REJECTED")
+        if type(row["bytes"]) is not int or row["bytes"] < 0:
+            raise _inventory_size_error(name, "nonnegative_integer_bytes_required", row["bytes"])
+        if row["bytes"] == 0 and PurePosixPath(name).suffix.casefold() in {".exe", ".dll", ".pyd", ".sys"}:
+            raise _inventory_size_error(name, "empty_native_binary", row["bytes"])
         _require(_hex(row["sha256"]), "Inventory size/hash invalid", "INVENTORY_HASH_REJECTED")
+        _require(row["bytes"] != 0 or row["sha256"] == hashlib.sha256(b"").hexdigest(),
+                 "Empty resource hash differs", "INVENTORY_HASH_REJECTED")
         total += row["bytes"]
         _require(total <= MAX_BYTES, "Artifact byte limit exceeded", "INVENTORY_BYTES_CAP")
         declared[name] = row
@@ -278,6 +293,7 @@ def _input_contract(policy: dict, manifest: dict) -> dict[str, dict]:
     targets = manifest["sign_targets"]
     _require(isinstance(targets, list) and targets and "CostFlow.exe" in targets
              and all(isinstance(name, str) and name in files
+                     and files[name]["bytes"] > 0
                      and PurePosixPath(name).suffix.lower() in {".exe", ".dll"} for name in targets)
              and len(set(targets)) == len(targets), "Exact PE signing target allowlist required")
     return files
@@ -751,14 +767,15 @@ def verify_packaged_tree(receipt: dict, package: Path, layout: str,
         import sys
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from costflow.services.package_content import package_content_digest
-    _require(layout in {"update", "portable", "velopack_portable", "full_nupkg"}, "Explicit package layout required", "PACKAGED_LAYOUT_REJECTED")
+    _require(layout in {"update", "portable", "velopack_portable", "full_nupkg", "transport"}, "Explicit package layout required", "PACKAGED_LAYOUT_REJECTED")
     _ordinary(package)
     _require(0 < package.stat().st_size <= MAX_BYTES, "Package byte limit exceeded", "PACKAGED_BYTES_CAP")
     before = _sha256(package)
     # Retained shared validation rejects ZIP aliases, links, encryption, Windows
     # device names, collisions and excessive unpacked sizes before member reads.
     content = package_content_digest(package)
-    prefix = {"update": "", "portable": "current/", "velopack_portable": "current/", "full_nupkg": "lib/app/"}[layout]
+    prefix = {"update": "", "portable": "current/", "velopack_portable": "current/",
+              "full_nupkg": "lib/app/", "transport": "payload/"}[layout]
     _require(isinstance(receipt, dict) and "files" in receipt,
              "Packaged receipt files required", "PACKAGED_RECEIPT_REJECTED")
     declared = _declared_inventory(receipt["files"])

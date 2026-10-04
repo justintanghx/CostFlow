@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import copy
 import hashlib
 import json
@@ -56,6 +57,55 @@ def test_exact_reviewed_input_stays_disabled(prepared):
     assert result["unsigned_bytes_match"] is True and result["file_count"] == 2
     assert result["build_provenance_authenticated"] is False
     assert all(result[key] is False for key in gate._disabled())
+
+
+@pytest.mark.parametrize('name', ['empty.txt', 'nested/empty.py', '资源 [shared]@2x+.png'])
+def test_empty_resource_retains_exact_empty_hash_in_signing_and_package_readback(prepared, tmp_path, name):
+    policy, manifest, directory, archive = prepared
+    resource = directory / name
+    resource.parent.mkdir(parents=True, exist_ok=True)
+    resource.write_bytes(b'')
+    manifest['files'].append(row(resource, directory))
+    assert gate.verify_input(policy, manifest, directory, archive)['unsigned_bytes_match']
+    package = tmp_path / 'transport.zip'
+    with zipfile.ZipFile(package, 'w') as z:
+        for item in manifest['files']:
+            z.write(directory / item['path'], 'payload/' + item['path'])
+    result = gate.verify_packaged_tree(manifest, package, 'transport')
+    assert result['packaged_tree_matches'] and not result['receipt_authenticated']
+    assert not any(result[k] for k in gate._disabled())
+    manifest['files'][-1]['sha256'] = 'f' * 64
+    with pytest.raises(gate.PreparationError) as rejected:
+        gate.verify_packaged_tree(manifest, package, 'transport')
+    assert rejected.value.code == 'INVENTORY_HASH_REJECTED'
+
+
+@pytest.mark.parametrize('name,size', [('empty.EXE', 0), ('empty.dll', 0), ('empty.pyd', 0),
+    ('empty.sys', 0), ('resource.txt', -1), ('resource.txt', True), ('resource.txt', 0.0)])
+def test_empty_native_and_invalid_sizes_keep_fixed_locatable_rejections(name, size):
+    with pytest.raises(gate.PreparationError) as rejected:
+        gate._declared_inventory([{'path': name, 'bytes': size, 'sha256': hashlib.sha256(b'').hexdigest()}])
+    assert rejected.value.code == 'INVENTORY_SIZE_REJECTED'
+    facts = rejected.value.public_inventory_diagnostic
+    assert facts['relative_path'] == name
+    assert facts['actual_bytes'] == (size if type(size) is int else None)
+
+
+def test_source_proven_inventory_helpers_and_unrelated_trust_extensions_preserved():
+    source = '550d14fbfb4d90867b66c639fff75237c456020d'
+    raw = subprocess.check_output(['git', 'show', source + ':scripts/release_signing_preflight.py'], cwd=ROOT)
+    baseline = subprocess.check_output(['git', 'show', '2d4fb0e181bd8ab12d9b206a2d17b911bd06611d:scripts/release_signing_preflight.py'], cwd=ROOT)
+    def definitions(text):
+        return {node.name: ast.dump(node, include_attributes=False) for node in ast.parse(text).body
+                if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
+    before, frozen, current = definitions(baseline), definitions(raw), definitions(Path(gate.__file__).read_bytes())
+    for name in ('_inventory_path_error', '_inventory_diagnostic', '_inventory_size_error', '_declared_inventory', '_input_contract'):
+        assert current[name] == frozen[name], name
+    for name in ('verify_approval', 'verify_readback'):
+        assert current[name] == before[name] != frozen[name], name
+    changes = {name for name in current if before.get(name) != current[name]}
+    assert changes == {'_inventory_path_error', '_inventory_diagnostic', '_inventory_size_error',
+                       '_declared_inventory', '_input_contract', 'verify_packaged_tree'}
 
 
 @pytest.mark.parametrize("field,value", [

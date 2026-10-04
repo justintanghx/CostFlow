@@ -1,0 +1,460 @@
+{
+  "schema": "costflow.signing_input_dependency_alignment.v1",
+  "producer_source": {
+    "commit": "550d14fbfb4d90867b66c639fff75237c456020d",
+    "tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf"
+  },
+  "consumer_baseline": {
+    "commit": "2d4fb0e181bd8ab12d9b206a2d17b911bd06611d",
+    "shared_module_sha256": "6330b3a3dc04251e6f8318d6761a2d1d45d73db0a69ee452a0d084e14981a777"
+  },
+  "method": "Read public immutable Git blobs, mechanically expand named shared calls used by producer inventory/writer and consumer intake, compare every function AST; no build or input application execution.",
+  "shared_closure_roots": [
+    "_declared_inventory",
+    "_inventory",
+    "_json",
+    "_nonfinite_json",
+    "_ordinary",
+    "_sha256",
+    "_unique_object",
+    "check_policy",
+    "inventory_rows",
+    "verify_packaged_tree",
+    "verify_source_archive"
+  ],
+  "shared_closure_count": 20,
+  "shared_functions": {
+    "PreparationError": {
+      "producer_lines": [
+        37,
+        42
+      ],
+      "producer_ast_sha256": "6de3cc129b39264356409e17b7ae5fca82ae29adc4af59725280a5652f70440a",
+      "consumer_ast_sha256": "6de3cc129b39264356409e17b7ae5fca82ae29adc4af59725280a5652f70440a",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": []
+    },
+    "_declared_inventory": {
+      "producer_lines": [
+        215,
+        239
+      ],
+      "producer_ast_sha256": "ecc6aa2ebd1cf5235843e06c917b86efb0a9779614fe398e4ab299d29eab6f7e",
+      "consumer_ast_sha256": "ecc6aa2ebd1cf5235843e06c917b86efb0a9779614fe398e4ab299d29eab6f7e",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": [
+        "_hex",
+        "_inventory_path_error",
+        "_inventory_path_reason",
+        "_inventory_size_error",
+        "_require"
+      ]
+    },
+    "_disabled": {
+      "producer_lines": [
+        591,
+        593
+      ],
+      "producer_ast_sha256": "bf1f8fc3d1e1956a0b2847f8334873dc5506f6d05a91bef1340f4c815a2432e5",
+      "consumer_ast_sha256": "bf1f8fc3d1e1956a0b2847f8334873dc5506f6d05a91bef1340f4c815a2432e5",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": []
+    },
+    "_hex": {
+      "producer_lines": [
+        50,
+        51
+      ],
+      "producer_ast_sha256": "99294e19c53d5f81f3c8dbf6c65fdfd81fc69022a5080d4e8caf1fb5064e16ec",
+      "consumer_ast_sha256": "99294e19c53d5f81f3c8dbf6c65fdfd81fc69022a5080d4e8caf1fb5064e16ec",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": []
+    },
+    "_inventory": {
+      "producer_lines": [
+        242,
+        263
+      ],
+      "producer_ast_sha256": "1a9cffe1274e88ef54c915736ad018f11f389bd9088b935ed371d8d8fb4cdc90",
+      "consumer_ast_sha256": "1a9cffe1274e88ef54c915736ad018f11f389bd9088b935ed371d8d8fb4cdc90",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": [
+        "_declared_inventory",
+        "_ordinary",
+        "_require",
+        "_sha256"
+      ]
+    },
+    "_inventory_diagnostic": {
+      "producer_lines": [
+        195,
+        205
+      ],
+      "producer_ast_sha256": "99db9cd6142e3a98d51ee30326bfff644e7d3c03dbb2698b92b8d6a813e0db26",
+      "consumer_ast_sha256": "99db9cd6142e3a98d51ee30326bfff644e7d3c03dbb2698b92b8d6a813e0db26",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": []
+    },
+    "_inventory_path_error": {
+      "producer_lines": [
+        187,
+        192
+      ],
+      "producer_ast_sha256": "dc7f2c1ad4dc8f911e334bfc64bf92564f1fc08c63e485ca4c7e244cfd2d72e0",
+      "consumer_ast_sha256": "dc7f2c1ad4dc8f911e334bfc64bf92564f1fc08c63e485ca4c7e244cfd2d72e0",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": [
+        "PreparationError",
+        "_inventory_diagnostic"
+      ]
+    },
+    "_inventory_path_reason": {
+      "producer_lines": [
+        164,
+        184
+      ],
+      "producer_ast_sha256": "580f8f0e575cdaeacb849e6fbff1fe17cabd92c2f64d15e07290b76857b59911",
+      "consumer_ast_sha256": "580f8f0e575cdaeacb849e6fbff1fe17cabd92c2f64d15e07290b76857b59911",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": []
+    },
+    "_inventory_size_error": {
+      "producer_lines": [
+        208,
+        212
+      ],
+      "producer_ast_sha256": "40516ed7ecf1e115dc10efa584d08151c8673076f0880a5e78d16d297b3a1754",
+      "consumer_ast_sha256": "40516ed7ecf1e115dc10efa584d08151c8673076f0880a5e78d16d297b3a1754",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": [
+        "PreparationError",
+        "_inventory_diagnostic"
+      ]
+    },
+    "_json": {
+      "producer_lines": [
+        108,
+        119
+      ],
+      "producer_ast_sha256": "a1630d1f925460a3d5f968b5469f78f80e451c6810b171c32a04654c3b4dfad3",
+      "consumer_ast_sha256": "a1630d1f925460a3d5f968b5469f78f80e451c6810b171c32a04654c3b4dfad3",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": [
+        "_hex",
+        "_ordinary",
+        "_require"
+      ]
+    },
+    "_nonfinite_json": {
+      "producer_lines": [
+        122,
+        123
+      ],
+      "producer_ast_sha256": "4fd1fec42e3a76c29c72e5695f52899c3cd5923cca47777cba7ba021a1b056e0",
+      "consumer_ast_sha256": "4fd1fec42e3a76c29c72e5695f52899c3cd5923cca47777cba7ba021a1b056e0",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": [
+        "PreparationError"
+      ]
+    },
+    "_ordinary": {
+      "producer_lines": [
+        66,
+        92
+      ],
+      "producer_ast_sha256": "e8e177f0d54c2e838f893cde1b3abd90160fdac5e144295119e39aaf3427429a",
+      "consumer_ast_sha256": "e8e177f0d54c2e838f893cde1b3abd90160fdac5e144295119e39aaf3427429a",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": [
+        "PreparationError",
+        "_require"
+      ]
+    },
+    "_require": {
+      "producer_lines": [
+        45,
+        47
+      ],
+      "producer_ast_sha256": "2de895b04d9587a0c4ba034a758355c13aadcca20690acf79f0e30004d5cf4ff",
+      "consumer_ast_sha256": "2de895b04d9587a0c4ba034a758355c13aadcca20690acf79f0e30004d5cf4ff",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": [
+        "PreparationError"
+      ]
+    },
+    "_same": {
+      "producer_lines": [
+        103,
+        105
+      ],
+      "producer_ast_sha256": "2de41d4f6c30b65b1716785e307cb16daab28142ac03e0b20c0769fc49bacb5b",
+      "consumer_ast_sha256": "2de41d4f6c30b65b1716785e307cb16daab28142ac03e0b20c0769fc49bacb5b",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": []
+    },
+    "_sha256": {
+      "producer_lines": [
+        54,
+        63
+      ],
+      "producer_ast_sha256": "4348792bd09b064447c364059d520aa255368b77ba44ba67d846a305eb6ddfc4",
+      "consumer_ast_sha256": "4348792bd09b064447c364059d520aa255368b77ba44ba67d846a305eb6ddfc4",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": [
+        "_ordinary"
+      ]
+    },
+    "_unique_object": {
+      "producer_lines": [
+        95,
+        100
+      ],
+      "producer_ast_sha256": "58e9dd97ff208489d8aeebfbc6a87f615e1e249a0de15e7ca401e15b26dfaa69",
+      "consumer_ast_sha256": "58e9dd97ff208489d8aeebfbc6a87f615e1e249a0de15e7ca401e15b26dfaa69",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": [
+        "_require"
+      ]
+    },
+    "check_policy": {
+      "producer_lines": [
+        126,
+        161
+      ],
+      "producer_ast_sha256": "1673d9c37ee3a055d5af1ab811e8ded60f0733f6bf49f56baac0e1e16f267de8",
+      "consumer_ast_sha256": "1673d9c37ee3a055d5af1ab811e8ded60f0733f6bf49f56baac0e1e16f267de8",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": [
+        "_hex",
+        "_require",
+        "_same"
+      ]
+    },
+    "inventory_rows": {
+      "producer_lines": [
+        378,
+        390
+      ],
+      "producer_ast_sha256": "10d79518dc5f3d5f59b1c249dd2b1cd5b73fc123f77fc03d247dae9d1e32ea83",
+      "consumer_ast_sha256": "10d79518dc5f3d5f59b1c249dd2b1cd5b73fc123f77fc03d247dae9d1e32ea83",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": [
+        "_inventory",
+        "_ordinary",
+        "_require",
+        "_sha256"
+      ]
+    },
+    "verify_packaged_tree": {
+      "producer_lines": [
+        723,
+        793
+      ],
+      "producer_ast_sha256": "3c51593d40709818275371f1de4a736566298c4705cf7ea98145779546778534",
+      "consumer_ast_sha256": "06f7d0c4ce5359bd08e76324810836cfebad56ce1b2a84c9d420d772431f15f2",
+      "ast_equal": false,
+      "status": "explicit-transport-layout-prefix-adapter",
+      "calls": [
+        "_declared_inventory",
+        "_disabled",
+        "_ordinary",
+        "_require",
+        "_sha256"
+      ]
+    },
+    "verify_source_archive": {
+      "producer_lines": [
+        314,
+        338
+      ],
+      "producer_ast_sha256": "133186ededad04fcf8a4d9a74143b76cfae01595810b379c4cb26a23376bfb54",
+      "consumer_ast_sha256": "133186ededad04fcf8a4d9a74143b76cfae01595810b379c4cb26a23376bfb54",
+      "ast_equal": true,
+      "status": "identical-to-frozen-producer",
+      "calls": [
+        "_ordinary",
+        "_require",
+        "check_policy"
+      ]
+    }
+  },
+  "module_identities": {
+    "scripts/release_signing_preflight.py": {
+      "producer_sha256": "10550f19d8024f5164f2dba7c4055f161b2cb8427cac6d38fac131e4de7ba2e7",
+      "consumer_sha256": "1af6559729d68eb2031891ab32085a9d3dde3bd3880a6883bed74188bac96304",
+      "full_bytes_equal": false
+    },
+    "costflow/services/package_content.py": {
+      "producer_sha256": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a",
+      "consumer_sha256": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a",
+      "full_bytes_equal": true
+    },
+    "scripts/cloud_dev.py": {
+      "producer_sha256": "cbc74795eda3a8bb46f2e4bea6e42daf709a06ad2e13f321f39e69826d8b10ce",
+      "consumer_sha256": "cbc74795eda3a8bb46f2e4bea6e42daf709a06ad2e13f321f39e69826d8b10ce",
+      "full_bytes_equal": true
+    },
+    "scripts/cloud_unsigned_product.py": {
+      "producer_sha256": "64412c1b8e6815628b0f4884ba684ca4076f655e238ced6be84ff2777b86f15d",
+      "consumer_sha256": "99ac37904b18accf922f4960e2b2afc6bb32dda10767fd12bf30de12bab60086",
+      "full_bytes_equal": false
+    },
+    "scripts/cloud_velopack_fixture.py": {
+      "producer_sha256": "aa18686cd7bc2a54bb8f3af2e7012cae8ab9dc15910ec78f04a57e0892800cf2",
+      "consumer_sha256": "5a581ba026a8641a96db356abdf8666cdf2c1120ecd16ee643b044e0dd7bb48d",
+      "full_bytes_equal": false
+    }
+  },
+  "actual_producer_entrypoints": {
+    "scripts/cloud_unsigned_product.py": {
+      "ProductError": {
+        "producer_lines": [
+          43,
+          46
+        ],
+        "producer_ast_sha256": "69d8c1604ca37f183dd85a8e17037189fcc845669ddfc9ae1f5ad9455274387a"
+      },
+      "make_transport": {
+        "producer_lines": [
+          160,
+          207
+        ],
+        "producer_ast_sha256": "d820eabe3e17caa2e404d0192976c99ea18e21ae295d8c5e197c268abc145c4a"
+      },
+      "package_product": {
+        "producer_lines": [
+          210,
+          304
+        ],
+        "producer_ast_sha256": "dbcdfb257000b82b4c7e9fc034b276aeb74ea2d711666f08df440f64767ef397"
+      }
+    },
+    "scripts/cloud_dev.py": {
+      "prepare_signing_policy": {
+        "producer_lines": [
+          369,
+          394
+        ],
+        "producer_ast_sha256": "b624810f9cab62de0dc054538b721f576d14a628d6c0a2f85fab366c024eb41f"
+      }
+    },
+    "scripts/cloud_velopack_fixture.py": {
+      "validate_fixture_assets": {
+        "producer_lines": [
+          530,
+          682
+        ],
+        "producer_ast_sha256": "f9eddd02c42f282c26d81568f0819cd998a15913553f69171ff81a376d13e1a3"
+      }
+    }
+  },
+  "shared_global_assignments_ast_equal": true,
+  "unchanged_package_content_functions": {
+    "PackageContentError": "448c0e15dae59a13720145fc93a455b1b01e92432bc138d28699da886c556aee",
+    "_safe_member": "59581a3a6fab8362c2ad8ddbefb2ddb3ea7c5f5017fda49567908f81c6e38dae",
+    "package_content_digest": "290cded422ed29868e9844236cf2f155ec59861cfd508c30d53948414cf55e6b",
+    "validated_content_digest": "7416976ad04b9d5a06ec4b039565c7fab4f4e981f5adced100c15457b164f865",
+    "bind_package_content": "3ac68f31b84b7964348cd7067f5c15abc9d947d4ab88f5c647da8771ebb8b165"
+  },
+  "source_proven_changes": {
+    "inventory": "Nonnegative integer bytes; zero non-native resource requires empty SHA; zero exe/dll/pyd/sys rejected; exact source helpers and positive signing-target bytes guard ported.",
+    "path": "Original resource limit240 unchanged; one explicit transport layout maps payload/ after validation, full member maximum248; source232/233/240 accept and241 reject covered.",
+    "metadata": "Only experiment.json changes1MiB to producer MAX_JSON4MiB, synchronized total-unpacked cap and disabled approval; evidence and XML keep1MiB limit. No claim about unseen original metadata length.",
+    "empty_xml": "Actual550d validate_fixture_assets lines595-611 parses and checks required content types before package_product lines294-299 takes these bytes. Generic writer accepting empty metadata is not a successful actual producer contract.",
+    "diagnostic": "Owner-authorized project resource relative path, validated layout/path/private suffix/Unicode scalar length/name SHA/category/basename; unsafe or unavailable names remain null; both Python and PowerShell read back."
+  },
+  "computed_producer_policy": {
+    "schema": "costflow.cloud_signing_policy.v1",
+    "enabled": false,
+    "repository": "justintanghx/CostFlow",
+    "source": {
+      "commit": "550d14fbfb4d90867b66c639fff75237c456020d",
+      "tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf",
+      "release_version": "2.4.7-rc.1",
+      "python": "3.13.7",
+      "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+    },
+    "recipe_sha256": {
+      "CostFlow.spec": "4542c47d8e3f4769ed041a881cba596f99f43d07fae9566dd7083233c64d5c7d",
+      "scripts/cloud_dev.py": "cbc74795eda3a8bb46f2e4bea6e42daf709a06ad2e13f321f39e69826d8b10ce"
+    },
+    "signer": {
+      "subject": "CN=CostFlow Code Signing",
+      "issuer": "CN=CostFlow Internal CA",
+      "thumbprint": "91BBE2E6D18AB05DBF80BC02DDE18C358D58E896",
+      "certificate_sha256": "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e",
+      "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+    },
+    "timestamp": {
+      "required": true,
+      "protocol": "RFC3161",
+      "digest": "sha256",
+      "servers": [
+        "http://timestamp.digicert.com",
+        "http://timestamp.sectigo.com",
+        "http://time.certum.pl"
+      ],
+      "max_attempts": 3
+    },
+    "execution": {
+      "max_incremental_usd": 0,
+      "existing_resources_only": true,
+      "workflow_enabled": false,
+      "key_handoff_approved": false,
+      "persistent_secrets_approved": false,
+      "unsigned_build_separate": true,
+      "trusted_event": "workflow_dispatch",
+      "owner": "justintanghx",
+      "permissions": {
+        "contents": "read",
+        "actions": "read"
+      },
+      "environment_reviewers_assumed": false
+    },
+    "promotion": {
+      "enabled": false,
+      "historical_version": "2.4.6",
+      "target_version": "",
+      "rollback_manifest_sha256": "",
+      "approval_sha256": ""
+    }
+  },
+  "computed_policy_equals_consumer": true,
+  "policy_method": "Evaluate only public Git-blob assignments from the identical prepare_signing_policy: retain template fields, replace source pins/version/Python/lock hash and recipe blob hashes; do not run its check/build entrypoints.",
+  "consumer_only_security": "Hidden-dot private basenames additionally refused consistently with .NET; original filename normalization, types/DOS attrs/encryption, collision/coverage, CRC/hash/source/PE, stable archive hashes and qualification false preserved.",
+  "unrelated_trust_extensions": {
+    "verify_approval_and_verify_readback_equal_consumer_baseline": true,
+    "whole_producer_module_not_copied": true
+  },
+  "qualification": {
+    "product_acceptance_qualified": false,
+    "release_qualified": false,
+    "signing_qualified": false,
+    "timestamp_qualified": false,
+    "cleanup_qualified": false,
+    "promotion_allowed": false,
+    "key_operations_performed": false,
+    "input_application_executed": false,
+    "trust_store_changed": false
+  },
+  "original_large_artifact_read": false,
+  "native_ci_started": false
+}

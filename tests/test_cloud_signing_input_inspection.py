@@ -7,6 +7,7 @@ import os
 import stat
 import struct
 import subprocess
+import types
 import zipfile
 from pathlib import Path
 
@@ -15,6 +16,81 @@ import yaml
 
 from scripts import cloud_signing_input_inspection as consumer
 from scripts import release_signing_preflight as gate
+
+
+def frozen_shared_gate():
+    """Execute public frozen definitions only, never CLI/signing/build operations."""
+    name = "scripts/release_signing_preflight.py"
+    raw = subprocess.check_output(['git', 'show', consumer.SOURCE['commit'] + ':' + name], cwd=consumer.ROOT)
+    module = types.ModuleType('costflow_frozen_producer_gate')
+    module.__file__ = str(consumer.ROOT / name)
+    exec(compile(raw, '<frozen-producer-shared-gate>', 'exec'), module.__dict__)
+    return module
+
+
+def test_complete_actual_producer_shared_dependency_closure_is_aligned():
+    def definitions(raw):
+        return {n.name: n for n in ast.parse(raw).body if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+    frozen_raw = subprocess.check_output(['git', 'show', consumer.SOURCE['commit'] + ':scripts/release_signing_preflight.py'], cwd=consumer.ROOT)
+    frozen, current = definitions(frozen_raw), definitions(Path(gate.__file__).read_bytes())
+    def constants(raw):
+        return [ast.dump(n, include_attributes=False) for n in ast.parse(raw).body if isinstance(n, ast.Assign)]
+    assert constants(frozen_raw) == constants(Path(gate.__file__).read_bytes())
+    roots = {'inventory_rows', '_inventory', '_sha256', '_ordinary', '_declared_inventory',
+             'check_policy', 'verify_source_archive', 'verify_packaged_tree', '_json', '_unique_object', '_nonfinite_json'}
+    closure = set()
+    pending = list(roots)
+    while pending:
+        name = pending.pop()
+        if name in closure:
+            continue
+        closure.add(name)
+        pending.extend(n.func.id for n in ast.walk(frozen[name]) if isinstance(n, ast.Call)
+                       and isinstance(n.func, ast.Name) and n.func.id in frozen and n.func.id not in closure)
+    assert {'_inventory_diagnostic', '_inventory_size_error', '_inventory_path_reason', '_require', '_hex',
+            '_same', 'PreparationError'} <= closure
+    for name in closure:
+        node = copy.deepcopy(current[name])
+        if name == 'verify_packaged_tree':
+            removed = 0
+            for nested in ast.walk(node):
+                if isinstance(nested, ast.Set):
+                    before = len(nested.elts)
+                    nested.elts = [n for n in nested.elts if not isinstance(n, ast.Constant) or n.value != 'transport']
+                    removed += before - len(nested.elts)
+                if isinstance(nested, ast.Dict):
+                    pairs = [(k, v) for k, v in zip(nested.keys, nested.values, strict=True)
+                             if not isinstance(k, ast.Constant) or k.value != 'transport']
+                    if len(pairs) != len(nested.keys):
+                        removed += len(nested.keys) - len(pairs)
+                        nested.keys, nested.values = map(list, zip(*pairs, strict=True))
+            assert removed == 2
+        assert ast.dump(node, include_attributes=False) == ast.dump(frozen[name], include_attributes=False), name
+    package = 'costflow/services/package_content.py'
+    source_bytes = subprocess.check_output(['git', 'show', consumer.SOURCE['commit'] + ':' + package], cwd=consumer.ROOT)
+    assert source_bytes == (consumer.ROOT / package).read_bytes()
+    assert consumer.LIMITS['experiment_bytes'] == frozen_shared_gate().MAX_JSON == 4194304
+
+
+def test_sealed_dependency_audit_and_native_sdk_success_have_exact_public_origins():
+    public = consumer.ROOT / 'docs/signing-owner-approval'
+    audit = json.loads((public / 'v5-input-consumer-dependency-alignment-20261004.json').read_bytes())
+    assert audit['producer_source'] == consumer.SOURCE and audit['shared_closure_count'] == 20
+    assert audit['shared_global_assignments_ast_equal'] and audit['computed_policy_equals_consumer']
+    assert audit['computed_producer_policy'] == json.loads((consumer.ROOT / 'scripts/cloud_signing_policy.json').read_bytes())
+    for name, identity in audit['module_identities'].items():
+        assert identity['consumer_sha256'] == gate._sha256(consumer.ROOT / name)
+    saved = json.loads((public / 'run-37174955746.sdk-observation.json').read_bytes())
+    assert saved['native_sdk_measurement_passed'] is True and saved['native_input_passed'] is False
+    origin = saved['origin']
+    for key in ('outcome', 'receipt', 'log_observations'):
+        assert gate._sha256(public / origin[key + '_file']) == origin[key + '_sha256']
+    assert saved['observer_sha256'] == gate._sha256(consumer.ROOT / saved['observer_file'])
+    bundle = json.loads((public / origin['receipt_file']).read_bytes())
+    assert saved['sdk_stage'] == bundle['sdk'] and bundle['input']['passed'] is False
+    assert saved['canonical_public_stage_sha256'] == consumer.digest(consumer.encoded(bundle['sdk']))
+    consumer.verify_sdk(saved['sdk_stage']['tool'])
+    assert not any(saved['qualification'].values()) and saved['tool_or_input_executed'] is False
 
 
 def unsigned_pe():
@@ -95,6 +171,71 @@ def test_actual_shared_zip_checker_and_deterministic_internal_manifest(archive, 
     assert a[0]["schema"] == "costflow.internal_test_signing_input.v1"
     assert a[0]["sign_targets"] == ["CostFlow.exe"] and not any(a[0]["qualification"].values())
     assert a[1]["pe"]["certificate_table_absent"] is True
+
+
+@pytest.mark.parametrize('case', ['valid', 'wrong-empty-hash', 'length-mismatch', 'content-mismatch',
+    'empty.exe', 'empty.dll', 'empty.pyd', 'empty.sys', 'empty-xml'])
+def test_empty_resources_require_exact_inventory_and_all_packaged_bytes(archive, case):
+    outer, scratch, policy, members, reframe = archive
+    name = case if case.startswith('empty.') else 'nested/empty.txt'
+    raw = b''
+    if case == 'empty-xml':
+        members['package-metadata/[Content_Types].xml'] = b''
+    else:
+        members['payload/' + name] = raw
+        value = json.loads(members['experiment.json'])
+        value['payload'].append({'path': name, 'bytes': 1 if case in {'length-mismatch', 'content-mismatch'} else 0,
+                                'sha256': consumer.digest(b'x') if case != 'valid' else consumer.digest(raw)})
+        if case == 'content-mismatch':
+            members['payload/' + name] = b'y'
+        members['experiment.json'] = consumer.encoded(value)
+    reframe()
+    if case == 'valid':
+        manifest, _ = consumer.inspect_archive(outer, scratch, policy)
+        assert {'path': name, 'bytes': 0, 'sha256': consumer.digest(b'')} in manifest['files']
+        assert not any(manifest['qualification'].values())
+    else:
+        with pytest.raises(gate.PreparationError) as rejected:
+            consumer.inspect_archive(outer, scratch, policy)
+        expected = {'wrong-empty-hash': 'INVENTORY_HASH_REJECTED', 'length-mismatch': 'PACKAGED_MEMBER_LENGTH',
+                    'content-mismatch': 'PACKAGED_MEMBER_BYTES'}.get(case, 'INSPECTION_ZIP_EMPTY_MEMBER')
+        assert rejected.value.code == expected
+
+
+@pytest.mark.parametrize('length', [232, 233, 240, 241])
+def test_transport_prefix_preserves_source_relative_length_contract_end_to_end(archive, length):
+    outer, scratch, policy, members, reframe = archive
+    name = 'r/' + 'a' * (length - 12) + '/empty.txt'
+    assert len(name) == length
+    members['payload/' + name] = b''
+    experiment = json.loads(members['experiment.json'])
+    experiment['payload'].append({'path': name, 'bytes': 0, 'sha256': consumer.digest(b'')})
+    members['experiment.json'] = consumer.encoded(experiment)
+    reframe()
+    if length <= 240:
+        manifest, _ = consumer.inspect_archive(outer, scratch, policy)
+        assert manifest['files'][-1]['bytes'] == 0
+    else:
+        with pytest.raises(gate.PreparationError) as rejected:
+            consumer.inspect_archive(outer, scratch, policy)
+        assert rejected.value.code == 'INSPECTION_ZIP_PATH'
+
+
+def test_experiment_inventory_uses_source_proven_four_mib_cap_only(archive):
+    outer, scratch, policy, members, reframe = archive
+    experiment = json.loads(members['experiment.json'])
+    rows = experiment['payload']
+    for i in range(2400):
+        name = f'_internal/resources/{i:04}/' + 'a' * 195 + '/empty.txt'
+        assert len(name) <= 240
+        members['payload/' + name] = b''
+        rows.append({'path': name, 'bytes': 0, 'sha256': consumer.digest(b'')})
+    experiment['readback'] = {'fixture_files': copy.deepcopy(rows)}
+    members['experiment.json'] = consumer.encoded(experiment)
+    assert consumer.LIMITS['metadata_bytes'] < len(members['experiment.json']) < frozen_shared_gate().MAX_JSON
+    reframe()
+    manifest, _ = consumer.inspect_archive(outer, scratch, policy)
+    assert len(manifest['files']) == 2403 and not any(manifest['qualification'].values())
 
 
 @pytest.mark.parametrize("case", ["outer_hash", "inner_hash", "payload_hash", "extra", "missing", "case_alias", "traversal",
@@ -230,7 +371,9 @@ def test_git_source_directories_and_empty_source_files_keep_existing_source_cont
 
 
 @pytest.mark.parametrize('creator', [0, 3])
-def test_exact_frozen_producer_writer_metadata_and_full_consumer(archive, tmp_path, monkeypatch, creator):
+@pytest.mark.parametrize('resource', ['data.bin', '_internal/empty.txt', '_internal/empty.py',
+    '_internal/资源[shared]@2x+😀.txt', 'r/' + 'a' * 228 + '/empty.txt'])
+def test_exact_frozen_producer_writer_metadata_and_full_consumer(archive, tmp_path, monkeypatch, creator, resource):
     """Execute only the immutable producer's actual make_transport AST, never its build entrypoint.
 
     Windows creator metadata is simulated on Linux; public files and actual 3.13.7
@@ -243,9 +386,13 @@ def test_exact_frozen_producer_writer_metadata_and_full_consumer(archive, tmp_pa
                   and any(isinstance(t, ast.Name) and t.id == 'LIMITS' for t in n.targets))
     from costflow.services.package_content import package_content_digest
     from scripts.cloud_unsigned_product import ProductError
-    namespace = {'Path': Path, 'zipfile': zipfile, 'hashlib': __import__('hashlib'), 'signing': gate,
+    producer_gate = frozen_shared_gate()
+    namespace = {'Path': Path, 'zipfile': zipfile, 'hashlib': __import__('hashlib'), 'signing': producer_gate,
                  'LIMITS': limits, 'ProductError': ProductError, 'package_content_digest': package_content_digest}
     exec(compile(ast.Module(body=[function], type_ignores=[]), '<frozen-producer-make_transport>', 'exec'), namespace)
+    if resource != 'data.bin':
+        archive[3]['payload/' + resource] = b''
+    experiment = json.loads(archive[3]['experiment.json'])
     payload = tmp_path / 'actual-writer-payload'
     for name, value in archive[3].items():
         if name.startswith('payload/'):
@@ -255,7 +402,9 @@ def test_exact_frozen_producer_writer_metadata_and_full_consumer(archive, tmp_pa
             target.chmod(0o666)
     source = tmp_path / 'fixture-source.zip'
     source.chmod(0o666)
-    rows = gate.inventory_rows(payload)
+    rows = producer_gate.inventory_rows(payload)
+    experiment['payload'] = rows
+    archive[3]['experiment.json'] = consumer.encoded(experiment)
     metadata_bytes = {name: value for name, value in archive[3].items() if name in consumer.METADATA}
     inner = tmp_path / 'actual-frozen-producer.zip'
     with monkeypatch.context() as scope:
@@ -274,6 +423,7 @@ def test_exact_frozen_producer_writer_metadata_and_full_consumer(archive, tmp_pa
     monkeypatch.setitem(consumer.ARTIFACT, 'sha256', gate._sha256(outer))
     monkeypatch.setitem(consumer.TRANSPORT, 'bytes', inner.stat().st_size)
     monkeypatch.setitem(consumer.TRANSPORT, 'sha256', gate._sha256(inner))
+    monkeypatch.setitem(consumer.TRANSPORT, 'members', measured['files'])
     result, main = consumer.inspect_archive(outer, tmp_path / 'producer-readback', archive[2])
     assert result['files'] == rows and main['pe']['certificate_table_absent'] is True
     assert not any(result['qualification'].values())
@@ -1213,7 +1363,9 @@ def test_negative_input_failure_code_is_fixed_and_matches_predicate_in_both_read
 
 @pytest.mark.parametrize('damage', [None, 'basename', 'category', 'creator-number', 'creator-cap', 'attr-secret',
     'mode-disagrees', 'type-disagrees', 'derived-disagrees', 'dos-disagrees', 'predicate', 'message', 'missing',
-    'compression-number', 'flags', 'name-hash', 'index', 'null-creator'])
+    'compression-number', 'flags', 'name-hash', 'index', 'null-creator', 'path-number', 'path-absolute',
+    'path-traversal', 'path-drive', 'path-control', 'path-private', 'path-device', 'path-too-long',
+    'path-hash-disagrees', 'path-category-disagrees', 'path-basename-disagrees', 'path-private-hidden'])
 def test_zip_rejection_facts_survive_both_public_readbacks_and_block_injection(prepared, tmp_path, damage):
     info = zipfile.ZipInfo('payload/CostFlow.exe')
     info.create_system = 0
@@ -1229,7 +1381,18 @@ def test_zip_rejection_facts_survive_both_public_readbacks_and_block_injection(p
         'dos-disagrees': ('dos_attributes_hex', '0x0020'), 'predicate': ('predicate', 'OTHER_PREDICATE'),
         'message': ('message', PRIVATE_MARKER), 'compression-number': ('compression_method', False),
         'flags': ('flag_bits_hex', '0x00000'), 'name-hash': ('member_name_sha256', PRIVATE_MARKER),
-        'index': ('member_index', -1), 'null-creator': ('create_system', None)}
+        'index': ('member_index', -1), 'null-creator': ('create_system', None),
+        'path-number': ('member_relative_path', True), 'path-absolute': ('member_relative_path', '/outside'),
+        'path-traversal': ('member_relative_path', 'payload/../outside'),
+        'path-drive': ('member_relative_path', 'payload/C:/outside'),
+        'path-control': ('member_relative_path', 'payload/a\n.txt'),
+        'path-private': ('member_relative_path', 'payload/private.pfx'),
+        'path-private-hidden': ('member_relative_path', 'payload/.key'),
+        'path-device': ('member_relative_path', 'payload/NUL.txt'),
+        'path-too-long': ('member_relative_path', 'payload/' + 'a' * 241),
+        'path-hash-disagrees': ('member_relative_path', 'payload/Other.exe'),
+        'path-category-disagrees': ('member_category', 'source'),
+        'path-basename-disagrees': ('safe_basename', 'source.zip')}
     if damage == 'missing':
         del facts['mode_hex']
     elif damage:
@@ -1247,6 +1410,54 @@ def test_zip_rejection_facts_survive_both_public_readbacks_and_block_injection(p
         assert 'zip_rejection' not in observed and 'zip_rejection' not in bundle['input']
         assert bundle['input']['diagnostic']['predicate'] == 'STAGE_RECEIPT_UNAVAILABLE_OR_REJECTED'
     assert PRIVATE_MARKER not in consumer.encoded(observed).decode()
+
+
+@pytest.mark.parametrize('name', ['payload/_internal/empty.txt', 'payload/_internal/资源 [shared]@2x+😀.png',
+    'payload/' + '😀' * 230 + '/empty.txt', 'payload/r/' + 'a' * 228 + '/empty.txt',
+    'source.zip', 'evidence/identity.json', 'package-metadata/[Content_Types].xml'])
+def test_public_resource_paths_remain_locatable_in_both_negative_readbacks(prepared, tmp_path, name):
+    info = zipfile.ZipInfo(name)
+    info.create_system = 0
+    info.external_attr = 0x81b60000
+    error = gate.PreparationError('PACKAGED_MEMBER_BYTES', 'PACKAGED_MEMBER_BYTES')
+    error.public_zip_diagnostic = consumer.zip_facts('transport', info, 987, error.code)
+    negative = consumer.failed_result('archive', error)
+    assert negative['zip_rejection']['member_relative_path'] == name
+    path = tmp_path / 'costflow-input-result.json'
+    path.write_bytes(consumer.encoded(negative))
+    observed = consumer.read_stage_receipt(path, 'input', prepared[0], prepared[1])
+    result, bundle, _ = collector(tmp_path, prepared, {s: 'failure' for s in (*STEPS, 'combine')})
+    assert result.returncode == 0
+    assert observed['zip_rejection'] == bundle['input']['zip_rejection'] == negative['zip_rejection']
+
+
+@pytest.mark.parametrize('name', ['payload/../CostFlow.exe', 'payload/C:/CostFlow.exe', 'payload/a\n.txt',
+    'payload/a\x00b.txt', 'payload/private.PFX', 'payload/private.pem', 'payload/NUL.txt',
+    'payload/.pfx', 'payload/_internal/.key', 'payload/.pem',
+    'payload/a. ', 'payload/' + 'a' * 241, 'arbitrary-user-content.txt'])
+def test_unsafe_private_or_unrecognized_member_names_are_never_exported(name):
+    info = zipfile.ZipInfo(name)
+    facts = consumer.zip_facts('transport', info, 987, 'INSPECTION_ZIP_PATH')
+    assert facts['member_relative_path'] is None and facts['safe_basename'] is None
+    consumer.verify_zip_facts(facts, facts['predicate'])
+
+
+@pytest.mark.parametrize('name', ['payload/.pfx', 'payload/_internal/.key', 'payload/.pem'])
+def test_hidden_private_suffixes_are_rejected_before_reads_and_survive_both_sanitized_readbacks(prepared, tmp_path, name):
+    path = tmp_path / 'private-synthetic.zip'
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr(name, b'public synthetic never a key')
+    with pytest.raises(gate.PreparationError) as rejected:
+        consumer.bounded_zip(path, 1, 1024, 'transport')
+    assert rejected.value.code == 'INSPECTION_PRIVATE_MEMBER'
+    negative = consumer.failed_result('archive', rejected.value)
+    assert negative['zip_rejection']['member_relative_path'] is None
+    stage = tmp_path / 'costflow-input-result.json'
+    stage.write_bytes(consumer.encoded(negative))
+    observed = consumer.read_stage_receipt(stage, 'input', prepared[0], prepared[1])
+    result, bundle, _ = collector(tmp_path, prepared, {s: 'failure' for s in (*STEPS, 'combine')})
+    assert result.returncode == 0
+    assert observed['zip_rejection'] == bundle['input']['zip_rejection'] == negative['zip_rejection']
 
 
 def test_actual_python_combine_emits_only_its_original_verified_byte_hash(archive, prepared, tmp_path, capsys):

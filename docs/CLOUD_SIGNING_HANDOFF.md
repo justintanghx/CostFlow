@@ -1,5 +1,53 @@
 # CostFlow cloud signing preparation — zero added spend
 
+## Disabled v5 consumer repair — complete producer dependency alignment
+
+The [v5 frozen proposal](signing-owner-approval/v5-input-consumer-frozen-v5-20261004.json)
+is offline preparation only. Workflow and approval remain disabled with blank
+implementation pins; the reserved activation ref is
+`refs/heads/cloud/signing-input-inspection-activation-v5`. No CI is started, and
+the consumed v1/v2/v3/v4 runs cannot be retried.
+
+The [dependency audit](signing-owner-approval/v5-input-consumer-dependency-alignment-20261004.json)
+expands all **20 shared definitions** used by the immutable `550d14fb` producer
+inventory/writer and consumer intake. The exact source inventory helpers now
+accept ordinary empty resources only with empty-content SHA, and still reject
+empty `.exe/.dll/.pyd/.sys`, negative/bool sizes and wrong hashes. An explicit
+transport layout preserves the original 240-character relative-path contract
+before adding `payload/`; both header validation and complete CRC/hash readback
+use that mapping. `experiment.json` alone receives the producer's 4-MiB limit
+because it contains two inventories. Evidence/XML retain the existing 1-MiB
+limit; the real producer rejects empty XML upstream. Source policy is computed
+from the actual frozen Git blobs and matches exactly. The package-content
+validator and cloud recipe are byte-identical; newer trust/readback extensions
+are retained.
+
+Negative ZIP receipts now include a validated public build member relative path,
+up to 248 characters with the payload prefix, its name SHA and category. Both
+Python and PowerShell readers validate path/hash/category/basename agreement,
+Unicode scalar length and Windows legality. Unsafe, normalized, private or
+unavailable names stay null; hidden-dot private suffixes are consistently
+refused. Full packaged member hash/length failures retain the actual safe member
+path. The historical v4 member name cannot be recovered from index/hash alone.
+
+The [sealed native SDK success](signing-owner-approval/run-37174955746.sdk-observation.json)
+preserves the original v4 public stage, source/observer hash and receipt/log
+origins independently from the input failure. FileVersion remains
+`4.00 (WinBuild.160101.0800)`, ProductVersion `10.0.26100.8249`, tool SHA
+`e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3`.
+The SDK observer is unchanged. This historical observation qualifies no key,
+signature, current intake, product, release or persistent trust target.
+
+Workspace commands were checked after the 03:42 connection notice: local
+`git status` returned exit 0 at 03:43; at **03:54:23 UTC**, local status,
+HEAD/tree reads and Python version again returned exit 0, with clean
+`2d4fb0e181bd8ab12d9b206a2d17b911bd06611d` and Python 3.13.7.
+These are execution-environment checks, independently of successful run monitoring.
+Parent exact-source/remaining-budget approval is still required before any new
+CI. No additional owner secret entry is needed for this consumer; persistent
+internal-CA trust requires its own approved target. No public SmartScreen
+reputation is promised.
+
 ## Current native v4 consumer — SDK passes, empty-resource contract differs
 
 Parent-approved [run 37174955746](https://github.com/justintanghx/CostFlow/actions/runs/37174955746),

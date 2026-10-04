@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 from costflow.services.package_content import _safe_member  # noqa: E402
 from scripts import release_signing_preflight as gate  # noqa: E402
 
-REF = "refs/heads/cloud/signing-input-inspection-activation-v4"
+REF = "refs/heads/cloud/signing-input-inspection-activation-v5"
 WORKFLOW = ".github/workflows/cloud-signing-input-inspection.yml"
 SOURCE = {"commit": "550d14fbfb4d90867b66c639fff75237c456020d",
           "tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf"}
@@ -37,7 +37,8 @@ METADATA = {"experiment.json", "policy.json", "evidence/identity.json",
             "package-metadata/[Content_Types].xml"}
 LIMITS = {"job_minutes": 10, "max_weighted_minutes": 20, "max_runs": 1, "max_attempts": 1,
           "payload_bytes": 1073741824, "source_archive_bytes": 134217728,
-          "metadata_bytes": 1048576, "receipt_bytes": 65536, "upload_bytes": 131072,
+          "metadata_bytes": 1048576, "experiment_bytes": gate.MAX_JSON,
+          "receipt_bytes": 65536, "upload_bytes": 131072,
           "retention_days": 1, "max_incremental_usd": 0}
 SDK_PATH = "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe"
 FALSE = {"product_acceptance_qualified": False, "release_qualified": False,
@@ -141,16 +142,13 @@ ZIP_BASENAMES = {"unsigned-product.zip", "source.zip", "CostFlow.exe", "experime
 ZIP_TYPES = {0: "unspecified", stat.S_IFREG: "regular", stat.S_IFDIR: "directory",
              stat.S_IFLNK: "symlink", stat.S_IFIFO: "fifo", stat.S_IFCHR: "char_device",
              stat.S_IFBLK: "block_device", stat.S_IFSOCK: "socket"}
-ZIP_FACT_FIELDS = {"archive_kind", "member_category", "safe_basename", "member_name_sha256", "member_index",
+ZIP_FACT_FIELDS = {"archive_kind", "member_category", "safe_basename", "member_relative_path", "member_name_sha256", "member_index",
                    "create_system", "external_attr_hex", "mode_hex", "type_hex", "derived_type",
                    "dos_attributes_hex", "file_size", "compression_method", "flag_bits_hex", "predicate"}
 
 
-def zip_facts(kind, row, index, predicate):
-    # Never export an arbitrary decoded name or exception message. Known public
-    # basenames remain readable; all other names have only a digest and category.
-    name = row.filename if row else None
-    category = "none" if row is None else "other"
+def zip_member_category(name):
+    category = "none" if name is None else "other"
     if name == "unsigned-product.zip":
         category = "transport"
     elif name == "source.zip":
@@ -161,11 +159,39 @@ def zip_facts(kind, row, index, predicate):
         category = "evidence"
     elif name in METADATA:
         category = "metadata"
+    return category
+
+
+def public_member_path(name):
+    """Locate public build resources only; never export unsafe or private names."""
+    if not isinstance(name, str):
+        return None
+    relative = name.removeprefix("payload/")
+    if not (name.startswith("payload/") or name in METADATA | {"source.zip", "unsigned-product.zip"}):
+        return None
+    if gate._inventory_path_reason(relative) is not None:
+        return None
+    if private_member(name) and name != "payload/_internal/certifi/cacert.pem":
+        return None
+    return name
+
+
+def private_member(name):
+    # Path.suffix omits a leading-dot basename; .NET GetExtension does not.
+    return Path(name).suffix.casefold() in gate.PRIVATE_SUFFIXES or name.rsplit("/", 1)[-1].casefold() in gate.PRIVATE_SUFFIXES
+
+
+def zip_facts(kind, row, index, predicate):
+    # Public project paths are owner-authorized, bounded and layout-specific.
+    # Unsafe/private/normalized names retain only a digest and category.
+    name = row.filename if row else None
+    relative = public_member_path(name) if row and row.orig_filename == name else None
     basename = name.rsplit("/", 1)[-1] if name else None
     mode = row.external_attr >> 16 if row else None
     file_type = stat.S_IFMT(mode) if row else None
-    return {"archive_kind": kind, "member_category": category,
-            "safe_basename": basename if basename in ZIP_BASENAMES and row.orig_filename == name else None,
+    return {"archive_kind": kind, "member_category": zip_member_category(name),
+            "safe_basename": basename if basename in ZIP_BASENAMES and relative is not None else None,
+            "member_relative_path": relative,
             "member_name_sha256": digest(name.encode("utf-8", errors="surrogatepass")) if row else None,
             "member_index": index, "create_system": row.create_system if row else None,
             "external_attr_hex": f"0x{row.external_attr:08x}" if row else None,
@@ -206,7 +232,10 @@ def bounded_zip(path, count, total, kind="unspecified"):
             for index, row in enumerate(rows):
                 with zip_observation(kind, row, index):
                     _safe_member(row)
-                    reason = gate._inventory_path_reason(row.filename)
+                    # The producer inventory validates relative resources before
+                    # adding this exact layout prefix (240 + 8 characters).
+                    name = row.filename.removeprefix("payload/") if kind == "transport" else row.filename
+                    reason = gate._inventory_path_reason(name)
                     require(reason is None, "INSPECTION_ZIP_PATH")
                     require(row.filename.casefold() not in names, "INSPECTION_ZIP_DUPLICATE")
                     names.add(row.filename.casefold())
@@ -225,13 +254,15 @@ def bounded_zip(path, count, total, kind="unspecified"):
                     require(not dos & 0x40, "INSPECTION_ZIP_DOS_DEVICE")
                     require(not dos & 0x400, "INSPECTION_ZIP_DOS_REPARSE")
                     require(dos == 0x80 or not dos & ~0x27, "INSPECTION_ZIP_DOS_ATTRIBUTES_UNSUPPORTED")
-                    require(row.file_size > 0, "INSPECTION_ZIP_EMPTY_MEMBER")
+                    require(row.file_size >= 0 and (row.file_size > 0 or (kind == "transport" and row.filename.startswith("payload/")
+                            and Path(name).suffix.casefold() not in {".exe", ".dll", ".pyd", ".sys"})),
+                            "INSPECTION_ZIP_EMPTY_MEMBER")
                     unpacked += row.file_size
                     require(unpacked <= total, "INSPECTION_ZIP_UNPACKED_CAP")
                     require(row.compress_type in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED},
                             "INSPECTION_ZIP_COMPRESSION_UNSUPPORTED")
                     public_ca = row.filename == "payload/_internal/certifi/cacert.pem"
-                    require(Path(row.filename).suffix.lower() not in gate.PRIVATE_SUFFIXES or public_ca,
+                    require(not private_member(row.filename) or public_ca,
                             "INSPECTION_PRIVATE_MEMBER")
             return {r.filename: r for r in rows}
 
@@ -252,7 +283,8 @@ def json_member(z, name):
     with zip_observation("transport"):
         info = z.getinfo(name)
         with zip_observation("transport", info, z.infolist().index(info)):
-            require(0 < info.file_size <= LIMITS["metadata_bytes"], "INSPECTION_METADATA_CAP")
+            cap = LIMITS["experiment_bytes"] if name == "experiment.json" else LIMITS["metadata_bytes"]
+            require(0 < info.file_size <= cap, "INSPECTION_METADATA_CAP")
             raw = z.read(name)
             value = json.loads(raw, object_pairs_hook=gate._unique_object, parse_constant=gate._nonfinite_json)
             require(isinstance(value, dict), "INSPECTION_METADATA_OBJECT")
@@ -307,7 +339,8 @@ def inspect_archive(outer, scratch, policy):
     require(inner.stat().st_size == TRANSPORT["bytes"] and gate._sha256(inner) == TRANSPORT["sha256"],
             "INSPECTION_TRANSPORT_BYTES")
     infos = bounded_zip(inner, TRANSPORT["members"], LIMITS["payload_bytes"]
-                        + LIMITS["source_archive_bytes"] + len(METADATA) * LIMITS["metadata_bytes"], "transport")
+                        + LIMITS["source_archive_bytes"] + (len(METADATA) - 1) * LIMITS["metadata_bytes"]
+                        + LIMITS["experiment_bytes"], "transport")
     with zip_observation("transport"), zipfile.ZipFile(inner) as z:
         experiment, exp_row = json_member(z, "experiment.json")
         actual_policy, policy_row = json_member(z, "policy.json")
@@ -351,8 +384,7 @@ def inspect_archive(outer, scratch, policy):
                              "INSPECTION_BAKED_VERSION").strip() == b"2.4.7-rc.1", "INSPECTION_BAKED_VERSION")
         source = scratch / "source.zip"
         copy_member(z, "source.zip", source, LIMITS["source_archive_bytes"])
-        # Git source archives may contain directories and empty source files;
-        # the transport inventory's nonempty-file rule does not apply to them.
+        # Git source archives retain the shared directory/empty-source semantics.
         with zip_observation("source"):
             gate.verify_source_archive(policy, source)
         additions = [exp_row, policy_row, identity_row, unsigned_row, selftest_row,
@@ -370,8 +402,15 @@ def inspect_archive(outer, scratch, policy):
         pe = unsigned_pe(z)
     # Shared checker reopens every CRC/hash and preserves all ZIP security rules.
     with zip_observation("transport"):
-        gate.verify_packaged_tree({"files": [{**r, "path": "payload/" + r["path"]} for r in rows]},
-                                  inner, "update", additions)
+        readback_diagnostic = {}
+        try:
+            gate.verify_packaged_tree({"files": rows}, inner, "transport", additions,
+                                      diagnostics=readback_diagnostic)
+        except Exception:
+            index = readback_diagnostic.get("member_index")
+            info = list(infos.values())[index] if type(index) is int and 0 <= index < len(infos) else None
+            with zip_observation("transport", info, index if info is not None else None):
+                raise
     require(gate._sha256(outer) == ARTIFACT["sha256"] and gate._sha256(inner) == TRANSPORT["sha256"],
             "INSPECTION_ARCHIVE_CHANGED")
     manifest = {"schema": "costflow.internal_test_signing_input.v1", "scope": "existing-v5-internal-test-only",
@@ -490,6 +529,12 @@ def verify_zip_facts(value, predicate):
             and (value["member_name_sha256"] is None or gate._hex(value["member_name_sha256"]))
             and value["predicate"] == predicate
             and re.fullmatch(r"[A-Z0-9_]{1,80}", predicate), "INSPECTION_ZIP_DIAGNOSTIC_FIELDS")
+    name = value["member_relative_path"]
+    require(name is None or public_member_path(name) == name
+            and value["member_name_sha256"] == digest(name.encode("utf-8"))
+            and value["member_category"] == zip_member_category(name)
+            and (value["safe_basename"] is None or value["safe_basename"] == name.rsplit("/", 1)[-1]),
+            "INSPECTION_ZIP_DIAGNOSTIC_FIELDS")
     for key, cap in (("member_index", gate.MAX_FILES), ("create_system", 255), ("file_size", 2 ** 63 - 1),
                      ("compression_method", 65535)):
         require(value[key] is None or type(value[key]) is int and 0 <= value[key] <= cap,
