@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import json
+import os
+import shutil
+import subprocess
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -122,7 +127,8 @@ def test_no_execution_or_secret_store_modules_are_imported():
                if isinstance(node, ast.Import) for item in node.names}
     modules |= {node.module.split(".")[0] for node in ast.walk(tree)
                 if isinstance(node, ast.ImportFrom) and node.module}
-    assert not modules.intersection({"os", "subprocess", "socket", "urllib", "requests", "psycopg"})
+    assert not modules.intersection({"subprocess", "socket", "urllib", "requests", "psycopg"})
+    assert "environ" not in {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
 
 
 def test_vendor_archive_is_exact_read_only_source_material(reference):
@@ -190,3 +196,356 @@ def test_discovery_bundles_cannot_duplicate_parameters(reference):
     bundles["database_recovery"]["parameters"].append(bundles["deployed_configuration"]["parameters"][0])
     with pytest.raises(mod.ReferenceError, match="production_discovery_partition"):
         mod.validate(reference)
+
+
+def _argv_hash(service):
+    return hashlib.sha256(json.dumps({key: service[key] for key in ("entrypoint", "command")},
+                                    sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+@pytest.fixture
+def resolution(reference):
+    reference_sha = hashlib.sha256(mod.DEFAULT.read_bytes()).hexdigest()
+    binding = mod.staging_resolution_template(reference, reference_sha)
+    root = "/srv/costflow-staging/costflow-staging-synthetic-test"
+    binding["target"].update(id="costflow-staging-synthetic-test", private_root=root,
+                             source_fingerprint_sha256="1" * 64, fingerprint_sha256="2" * 64,
+                             existing_nonproduction_host=True)
+    for number, image in enumerate(binding["images"].values(), 1):
+        image.update(reference="registry.invalid/synthetic/image@sha256:" + f"{number:064x}",
+                     image_id="sha256:" + f"{number + 20:064x}")
+    for name, service in binding["services"].items():
+        service.update(entrypoint=[], command=["/synthetic/never-executed", name], user="998:998", read_only=True)
+        if name == "diagnostics_retention":
+            service["command"].extend(["--target", "staging"])
+        service["argv_sha256"] = _argv_hash(service)
+        service["env_file"].update(path=root + "/env/" + name + ".env", sha256="3" * 64, target_only=True)
+        for mount in service["mounts"]:
+            mount.update(source=root + "/mounts/" + mount["input"], read_only=True)
+            mount["target"] = mount["target"] or "/synthetic/" + mount["input"]
+        service["limits"].update(memory_mib=64, cpu_millicores=100, pids=64,
+                                  stop_grace_seconds=5, writable_peak_bytes=0)
+    binding["budget"].update(observed_at=datetime.now(UTC).isoformat(), cpu_allocation_millicores=1000,
+        memory_available_bytes=1024**3, memory_reserve_bytes=128 * 1024**2, helper_reserve_bytes=128 * 1024**2,
+        root_available_bytes=5 * 1024**3, root_reserve_bytes=3 * 1024**3, additional_disk_peak_bytes=1024**3,
+        swap_free_bytes=0, swap_floor_bytes=0, single_filesystem_verified=True,
+        measurement_sha256="4" * 64, max_incremental_usd=0)
+    for key in binding["review"]:
+        binding["review"][key] = [] if key == "unsupported_source_features" else "5" * 64
+    return binding
+
+
+def _resolve(reference, resolution):
+    return mod.resolve_staging(reference, resolution, reference_sha256=hashlib.sha256(mod.DEFAULT.read_bytes()).hexdigest())
+
+
+def test_generated_template_is_complete_inventory_but_cannot_resolve(reference):
+    template = mod.staging_resolution_template(reference, hashlib.sha256(mod.DEFAULT.read_bytes()).hexdigest())
+    assert set(template["services"]) == mod.SERVICES
+    assert len(template["images"]) == 8
+    assert template["budget"]["memory_available_bytes"] is None
+    assert template["review"]["unsupported_source_features"] is None
+    assert template["services"]["db"]["mounts"][0]["target"] == "/var/lib/postgresql/data"
+    with pytest.raises(mod.ReferenceError, match="resolution_target"):
+        _resolve(reference, template)
+
+
+def test_resolver_preserves_closed_ten_service_isolation_and_inert_scope(reference, resolution):
+    compose = _resolve(reference, resolution)
+    assert set(compose["services"]) == mod.SERVICES
+    assert compose["networks"] == {"isolated": {"internal": True}}
+    for name, service in compose["services"].items():
+        assert not set(service).intersection({"build", "ports", "privileged", "devices", "network_mode", "depends_on", "environment"})
+        assert service["pull_policy"] == "never"
+        assert service["mem_limit"] == service["memswap_limit"] == 64 * 1024**2
+        assert service["cap_drop"] == ["ALL"] and service["security_opt"] == ["no-new-privileges:true"]
+        assert service["profiles"] == ["owner-approved-staging-" + name.replace("_", "-")]
+        assert service["restart"] == "no"
+        assert service["env_file"][0]["format"] == "raw"
+        assert service["command"] == resolution["services"][name]["command"]
+        assert all(mount["bind"]["create_host_path"] is False for mount in service["volumes"])
+    images = [compose["services"][name]["image"] for name in ("business_api", "projection_job_executor", "diagnostics_retention")]
+    assert len(set(images)) == 1
+    assert compose["x-costflow"]["execution_supported"] is False
+    assert compose["x-costflow"]["external_assertions_verified"] is False
+    assert compose["x-costflow"]["detached_lifetime_and_controller_loss_not_qualified"] is True
+    assert compose["x-costflow"]["complete_multi_component_restore_not_implemented_by_single_database_helper"] is True
+    assert compose["x-costflow"]["owner_phase_barriers"] == [phase["id"] for phase in reference["startup_phases"]]
+
+
+@pytest.mark.parametrize("mutation,code", [
+    ("extra_root", "resolution_fields"), ("missing_service", "resolution_services"),
+    ("missing_image", "resolution_images"), ("floating_image", "resolution_image_identity"),
+    ("wrong_platform", "resolution_image_identity"), ("reference_mismatch", "resolution_reference"),
+    ("production", "resolution_target"), ("same_host", "resolution_distinct_target"),
+    ("paid_target", "resolution_target"), ("arbitrary_compose", "resolution_service"),
+    ("argv_interpolation", "resolution_argv"), ("argv_hash", "resolution_argv_hash"),
+    ("missing_env", "resolution_environment_inventory"), ("source_env", "resolution_target_path"),
+    ("env_escape", "resolution_target_path"), ("env_not_target", "resolution_environment_inventory"),
+    ("missing_mount", "resolution_required_mounts"), ("wrong_mount", "resolution_required_mount_target"),
+    ("duplicate_mount_input", "resolution_duplicate_mount_input"), ("host_socket", "resolution_target_path"),
+    ("unsafe_mount_target", "resolution_mount_target"), ("mount_write", "resolution_mount_access"),
+    ("writable_no_budget", "resolution_writable_budget"), ("writable_mount_no_budget", "resolution_writable_budget"),
+    ("production_retention", "resolution_retention_target"), ("duplicate_retention_target", "resolution_retention_target"),
+    ("missing_retention_env", "resolution_retention_environment"),
+    ("bool_limit", "resolution_limits"),
+    ("unknown_features", "resolution_unsupported_source_features"),
+    ("bool_budget", "resolution_budget_number"), ("paid_budget", "resolution_existing_resource"),
+    ("unknown_filesystem", "resolution_existing_resource"), ("cpu", "resolution_capacity_insufficient"),
+    ("memory", "resolution_capacity_insufficient"), ("disk", "resolution_capacity_insufficient"),
+    ("swap", "resolution_capacity_insufficient"), ("stale", "resolution_stale_capacity"),
+    ("future", "resolution_stale_capacity"), ("naive_time", "resolution_stale_capacity"),
+    ("nonstring_time", "resolution_observation_time"), ("omitted_disk_peak", "resolution_complete_budget"),
+])
+def test_resolution_rejects_incomplete_unsafe_or_unadmitted_binding(reference, resolution, mutation, code):
+    target, services, budget = resolution["target"], resolution["services"], resolution["budget"]
+    db, auth = services["db"], services["auth"]
+    if mutation == "extra_root":
+        resolution["secret"] = "SENTINEL_SECRET"
+    elif mutation == "missing_service":
+        del services["auth"]
+    elif mutation == "missing_image":
+        del resolution["images"]["auth_image"]
+    elif mutation == "floating_image":
+        resolution["images"]["auth_image"]["reference"] = "supabase/gotrue:latest"
+    elif mutation == "wrong_platform":
+        resolution["images"]["auth_image"]["platform"] = "linux/arm64"
+    elif mutation == "reference_mismatch":
+        resolution["reference_sha256"] = "0" * 64
+    elif mutation == "production":
+        target["environment"] = "production"
+    elif mutation == "same_host":
+        target["fingerprint_sha256"] = target["source_fingerprint_sha256"]
+    elif mutation == "paid_target":
+        target["existing_nonproduction_host"] = False
+    elif mutation == "arbitrary_compose":
+        auth["privileged"] = True
+    elif mutation == "argv_interpolation":
+        auth["command"] = ["$PRODUCTION_DSN"]
+    elif mutation == "argv_hash":
+        auth["argv_sha256"] = "0" * 64
+    elif mutation == "missing_env":
+        auth["env_file"]["names"].remove("GOTRUE_DB_DATABASE_URL")
+    elif mutation == "source_env":
+        auth["env_file"]["path"] = "/opt/costflow/.env"
+    elif mutation == "env_escape":
+        auth["env_file"]["path"] = target["private_root"] + "/env/../source.env"
+    elif mutation == "env_not_target":
+        auth["env_file"]["target_only"] = False
+    elif mutation == "missing_mount":
+        db["mounts"].pop(0)
+    elif mutation == "wrong_mount":
+        db["mounts"][0]["target"] = "/wrong-pgdata"
+    elif mutation == "duplicate_mount_input":
+        mount = copy.deepcopy(db["mounts"][0])
+        mount["target"] = "/second-pgdata"
+        db["mounts"].append(mount)
+    elif mutation == "host_socket":
+        db["mounts"][0]["source"] = "/var/run/docker.sock"
+    elif mutation == "unsafe_mount_target":
+        db["mounts"][0]["target"] = "/run/docker.sock"
+    elif mutation == "mount_write":
+        services["supavisor"]["mounts"][0]["read_only"] = False
+    elif mutation == "writable_no_budget":
+        auth["read_only"] = False
+    elif mutation == "writable_mount_no_budget":
+        db["mounts"][0]["read_only"] = False
+    elif mutation in {"production_retention", "duplicate_retention_target"}:
+        retention = services["diagnostics_retention"]
+        if mutation == "production_retention":
+            retention["command"][-1] = "prod"
+        else:
+            retention["command"].append("--target=prod")
+        retention["argv_sha256"] = _argv_hash(retention)
+    elif mutation == "missing_retention_env":
+        services["diagnostics_retention"]["env_file"]["names"].remove("PHASE9_STAGING_DB_DSN")
+    elif mutation == "bool_limit":
+        auth["limits"]["cpu_millicores"] = True
+    elif mutation == "unknown_features":
+        resolution["review"]["unsupported_source_features"] = ["host-network"]
+    elif mutation == "bool_budget":
+        budget["memory_available_bytes"] = True
+    elif mutation == "paid_budget":
+        budget["max_incremental_usd"] = 1
+    elif mutation == "unknown_filesystem":
+        budget["single_filesystem_verified"] = False
+    elif mutation == "cpu":
+        budget["cpu_allocation_millicores"] = 999
+    elif mutation == "memory":
+        budget["memory_available_bytes"] = 895 * 1024**2
+    elif mutation == "disk":
+        budget["root_available_bytes"] = 4 * 1024**3 - 1
+    elif mutation == "swap":
+        budget["swap_floor_bytes"] = 1
+    elif mutation in {"stale", "future", "naive_time"}:
+        timestamp = datetime.now(UTC) + timedelta(seconds={"stale": -301, "future": 120, "naive_time": 0}[mutation])
+        budget["observed_at"] = timestamp.replace(tzinfo=None).isoformat() if mutation == "naive_time" else timestamp.isoformat()
+    elif mutation == "nonstring_time":
+        budget["observed_at"] = 123
+    elif mutation == "omitted_disk_peak":
+        auth.update(read_only=False)
+        auth["limits"]["writable_peak_bytes"] = budget["additional_disk_peak_bytes"] + 1
+    with pytest.raises(mod.ReferenceError, match=code) as raised:
+        _resolve(reference, resolution)
+    assert "SENTINEL_SECRET" not in str(raised.value)
+
+
+def _private_json(tmp_path, value):
+    tmp_path.chmod(0o700)
+    path = tmp_path / "binding.json"
+    raw = json.dumps(value).encode()
+    path.write_bytes(raw)
+    path.chmod(0o600)
+    return path, hashlib.sha256(raw).hexdigest()
+
+
+def test_private_binding_and_output_are_exclusive_and_hash_bound(tmp_path, reference, resolution):
+    path, expected = _private_json(tmp_path, resolution)
+    loaded = mod._private_record(path, expected)
+    compose = _resolve(reference, loaded)
+    output = tmp_path / "compose.json"
+    written_sha = mod._write_private_compose(output, compose)
+    assert output.stat().st_mode & 0o777 == 0o600
+    assert hashlib.sha256(output.read_bytes()).hexdigest() == written_sha
+    assert json.loads(output.read_bytes()) == compose
+    with pytest.raises(FileExistsError):
+        mod._write_private_compose(output, compose)
+    assert hashlib.sha256(output.read_bytes()).hexdigest() == written_sha
+
+
+@pytest.mark.parametrize("mutation,code", [("mode", "resolution_private_file"), ("directory", "resolution_private_directory"),
+    ("symlink", "resolution_private_path"), ("hardlink", "resolution_private_file"), ("hash", "resolution_hash_mismatch"),
+    ("oversize", "resolution_private_file"), ("empty", "resolution_private_file"), ("changed", "resolution_file_changed"),
+    ("duplicate", "duplicate_json_key"), ("nan", "resolution_json")])
+def test_private_binding_rejects_unsafe_identity_and_json(tmp_path, resolution, monkeypatch, mutation, code):
+    path, expected = _private_json(tmp_path, resolution)
+    if mutation == "mode":
+        path.chmod(0o644)
+    elif mutation == "directory":
+        tmp_path.chmod(0o755)
+    elif mutation == "symlink":
+        link = tmp_path / "link.json"
+        link.symlink_to(path)
+        path = link
+    elif mutation == "hardlink":
+        os.link(path, tmp_path / "link.json")
+    elif mutation == "hash":
+        expected = "0" * 64
+    elif mutation in {"oversize", "empty", "duplicate", "nan"}:
+        raw = {"oversize": b"x" * (512 * 1024 + 1), "empty": b"", "duplicate": b'{"x":1,"x":2}', "nan": b'{"x":NaN}'}[mutation]
+        path.write_bytes(raw)
+        expected = hashlib.sha256(raw).hexdigest()
+    elif mutation == "changed":
+        original_read = mod.os.read
+        def changing_read(fd, length):
+            raw = original_read(fd, length)
+            path.write_bytes(raw + b" ")
+            return raw
+        monkeypatch.setattr(mod.os, "read", changing_read)
+    with pytest.raises(mod.ReferenceError, match=code):
+        mod._private_record(path, expected)
+
+
+def test_private_output_requires_existing_private_directory(tmp_path, reference, resolution):
+    tmp_path.chmod(0o755)
+    with pytest.raises(mod.ReferenceError, match="resolution_private_directory"):
+        mod._write_private_compose(tmp_path / "compose.json", _resolve(reference, resolution))
+    with pytest.raises(mod.ReferenceError, match="resolution_private_path"):
+        mod._write_private_compose(ROOT / "should-never-exist.json", {})
+    assert not (ROOT / "should-never-exist.json").exists()
+
+
+@pytest.mark.parametrize("mode", ["input", "output"])
+def test_private_io_binds_parent_chain_and_rejects_replacement(tmp_path, resolution, monkeypatch, mode):
+    private = tmp_path / "accepted"
+    private.mkdir(mode=0o700)
+    path, expected = _private_json(private, resolution)
+    moved = tmp_path / "preserved-owned-original"
+    original_open = mod.os.open
+    replaced = False
+    def replacing_open(name, flags, *args, **kwargs):
+        nonlocal replaced
+        if name in {"binding.json", "compose.json"} and "dir_fd" in kwargs and not replaced:
+            replaced = True
+            private.rename(moved)
+            private.mkdir(mode=0o700)
+        return original_open(name, flags, *args, **kwargs)
+    monkeypatch.setattr(mod.os, "open", replacing_open)
+    with pytest.raises(mod.ReferenceError, match="resolution_parent_changed"):
+        if mode == "input":
+            mod._private_record(path, expected)
+        else:
+            mod._write_private_compose(private / "compose.json", {})
+    assert not (private / "compose.json").exists()
+    assert not (private / "binding.json").exists()
+    if mode == "output":
+        assert (moved / "compose.json").stat().st_mode & 0o777 == 0o600
+
+
+def test_private_io_rejects_writable_ancestor_and_ancestor_symlink(tmp_path, resolution):
+    ancestor = tmp_path / "unsafe"
+    ancestor.mkdir(mode=0o777)
+    ancestor.chmod(0o777)
+    private = ancestor / "private"
+    private.mkdir(mode=0o700)
+    path, expected = _private_json(private, resolution)
+    with pytest.raises(mod.ReferenceError, match="resolution_private_ancestor"):
+        mod._private_record(path, expected)
+    ancestor.chmod(0o700)
+    alias = tmp_path / "ancestor-alias"
+    alias.symlink_to(ancestor, target_is_directory=True)
+    with pytest.raises(mod.ReferenceError, match="resolution_private_path"):
+        mod._private_record(alias / "private" / path.name, expected)
+
+
+def test_private_io_rejects_writable_root_directory(tmp_path, resolution, monkeypatch):
+    path, expected = _private_json(tmp_path, resolution)
+    root = Path("/").stat()
+    original_fstat = mod.os.fstat
+    def writable_root(fd):
+        info = original_fstat(fd)
+        if (info.st_dev, info.st_ino) == (root.st_dev, root.st_ino):
+            fields = list(info)
+            fields[0] |= 0o022
+            return os.stat_result(fields)
+        return info
+    monkeypatch.setattr(mod.os, "fstat", writable_root)
+    with pytest.raises(mod.ReferenceError, match="resolution_private_ancestor"):
+        mod._private_record(path, expected)
+
+
+def test_cli_resolves_private_metadata_without_reading_target_env_or_invoking_docker(tmp_path, reference, resolution, monkeypatch, capsys):
+    path, expected = _private_json(tmp_path, resolution)
+    output = tmp_path / "compose.json"
+    monkeypatch.setattr(mod.sys, "argv", ["server_rebuild_reference.py", "--resolve-staging", str(path),
+        "--expected-resolution-sha256", expected, "--compose-out", str(output)])
+    assert mod.main() == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["resolved_staging_services"] == 10 and report["ready"] is False
+    assert report["staging_resolution_sha256"] == expected
+    assert "/srv/costflow" not in json.dumps(report)
+    assert report["secret_values_read"] is False
+    resolution["services"]["auth"]["privileged"] = True
+    path.write_text(json.dumps(resolution))
+    monkeypatch.setattr(mod.sys, "argv", ["server_rebuild_reference.py", "--resolve-staging", str(path),
+        "--expected-resolution-sha256", hashlib.sha256(path.read_bytes()).hexdigest(), "--compose-out", str(tmp_path / "rejected.json")])
+    assert mod.main() == 2
+    assert not (tmp_path / "rejected.json").exists()
+    assert json.loads(capsys.readouterr().err)["error_code"] == "resolution_service"
+
+
+def test_compose_native_parser_accepts_generated_synthetic_config_without_daemon_or_environment_reads(tmp_path, reference, resolution):
+    docker = shutil.which("docker")
+    if docker is None:
+        pytest.skip("Docker CLI/Compose parser unavailable; no daemon or image is needed")
+    path = tmp_path / "synthetic-compose.json"
+    path.write_text(json.dumps(_resolve(reference, resolution)))
+    run = subprocess.run([docker, "compose", "--env-file", "/dev/null", "-f", str(path), "--profile", "*",
+        "config", "--no-env-resolution", "--no-interpolate", "--format", "json"], check=False, capture_output=True,
+        text=True, timeout=15, env={"PATH": "/usr/local/bin:/usr/bin:/bin"})
+    assert run.returncode == 0, run.stderr
+    parsed = json.loads(run.stdout)
+    assert set(parsed["services"]) == mod.SERVICES
+    assert parsed["networks"]["isolated"]["internal"] is True
+    assert parsed["services"]["db"]["mem_limit"] == parsed["services"]["db"]["memswap_limit"]
+    assert parsed["services"]["auth"]["env_file"][0]["format"] == "raw"
