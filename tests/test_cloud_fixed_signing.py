@@ -316,12 +316,19 @@ def test_checked_in_workflow_and_policy_are_inert_and_separate():
     job = workflow["jobs"]["sign"]
     assert len(workflow["jobs"]) == 1 and job["if"].startswith("false &&")
     assert job["timeout-minutes"] == 30 and "github.run_attempt == 1" in job["if"]
-    assert "secrets." not in json.dumps(workflow) and "PFX" not in json.dumps(workflow)
+    signing = [
+        step for step in job["steps"] if "COSTFLOW_SIGNING_LEAF_PFX_B64" in step.get("env", {})
+    ]
+    assert len(signing) == 1
+    assert "COSTFLOW_SOURCE_READ_TOKEN" not in signing[0]["env"]
     assert all("${{ inputs." not in step.get("run", "") for step in job["steps"])
-    assert "FIXED_SIGNING_PREPARATION_ONLY" in job["steps"][-1]["run"]
+    assert "Invoke-BoundedPublicRootRehearsal.ps1 -Mode Sign" in signing[0]["run"]
+    assert job["steps"][-1]["uses"].startswith("actions/upload-artifact@")
     policy = json.loads((ROOT / "scripts/cloud_fixed_signing_policy.json").read_bytes())
     fixed.check_policy(policy)
     assert policy["approved_producers"] == policy["approved_sources"] == []
+    authority = json.loads((ROOT / "scripts/cloud_fixed_signing_authority.json").read_bytes())
+    assert authority["enabled"] is False and authority["workflow_sha"] == ""
 
 
 @pytest.mark.parametrize("name", ["signer", "intake"])

@@ -1,0 +1,247 @@
+{
+  "schema": "costflow.fixed_signing_source_map.v1",
+  "signer_commit": "86160a25186174b0e674ec81e7a42b0748412e72",
+  "intake_commit": "d32fc2f3047186a798e19dd55917cd991d84b211",
+  "files": {
+    "Invoke-PreparedSigning.ps1": {
+      "source_sha256": "0591834b70b4758bf7ece171c44387f1a70472515043035f0adfa501bd2dcddc",
+      "adapted_sha256": "0591834b70b4758bf7ece171c44387f1a70472515043035f0adfa501bd2dcddc",
+      "byte_identical": true
+    },
+    "Invoke-CostFlowCurrentUserRoot.ps1": {
+      "source_sha256": "5ea45ec97f56b0d22096d2ef0001bbea6ed84ad1b6ce565104be2bdf2986e035",
+      "adapted_sha256": "bfe72d4e1c4503f8330429b71e5ea9b706014b2a25ab801ba6de7a6df6d6680a",
+      "byte_identical": false
+    },
+    "Invoke-BoundedPublicRootRehearsal.ps1": {
+      "source_sha256": "ec7c47e9c3dfa74f896284ab378f8c6ca54ab756ef57a82ae353930c362299a4",
+      "adapted_sha256": "ec7c47e9c3dfa74f896284ab378f8c6ca54ab756ef57a82ae353930c362299a4",
+      "byte_identical": true
+    },
+    "PublicRootConfirmation.ps1": {
+      "source_sha256": "ad9986e0af4473a4fc11aca3138e25ec56cae7f1f0148ae88d62864d122a2ac0",
+      "adapted_sha256": "ad9986e0af4473a4fc11aca3138e25ec56cae7f1f0148ae88d62864d122a2ac0",
+      "byte_identical": true
+    },
+    "Observe-PublicRootDialog.ps1": {
+      "source_sha256": "58c092a40823b9df469d2407c74bf33a4c6dac977a2767450a76cefdc5a8ed02",
+      "adapted_sha256": "3a56f10d5180547f88b161cfd448441b43100fad864915b048ce5cb374117279",
+      "byte_identical": false
+    },
+    "release_signing_preflight.py": {
+      "source_sha256": "8ed50c99f4a77ce299937832d93ad90fdbd83b572b82019a8578fa5d79b49f7e",
+      "adapted_sha256": "a741624b7541d80094f15cd4d509d585e79a608c555fc10ecbb700192ff5a1b9",
+      "byte_identical": false
+    },
+    "cloud_signing_policy.json": {
+      "source_sha256": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75",
+      "adapted_sha256": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75",
+      "byte_identical": true
+    }
+  },
+  "shared_native": {
+    "CostFlowCurrentUserRoot.cs": {
+      "sha256": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
+      "byte_identical": true
+    },
+    "CostFlowPublicRootObserver.cs": {
+      "sha256": "aa2f6547253a2c77e0497b4fe18818302fc7c3a434e2221810ccd1ab5bc10f2b",
+      "byte_identical": true
+    },
+    "CostFlowPublicRootConfirmation.cs": {
+      "sha256": "a944fdd21bfa27a11e6c47655e150041812ad218ee7a60c0393c56b06a455c63",
+      "byte_identical": true
+    },
+    "cloud_signing_trust.py": {
+      "sha256": "2a6dee4692ef166b00ff98675ebf09aa7ffc2db41210b6d60de05856aaede343",
+      "byte_identical": true
+    },
+    "cloud_windows_signature.py": {
+      "sha256": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+      "byte_identical": true
+    },
+    "costflow/__init__.py": {
+      "sha256": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7",
+      "byte_identical": true
+    },
+    "costflow/services/package_content.py": {
+      "sha256": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a",
+      "byte_identical": true
+    }
+  },
+  "python_predicates": {
+    "_require": {
+      "byte_identical": true,
+      "source_sha256": "deb85e2e615830ce6d8ca81c9873171ce68152bbeecb01db33be1d06278335fe"
+    },
+    "_hex": {
+      "byte_identical": true,
+      "source_sha256": "8ca47806307885e3ba286bd4dcd931da04d157e60e2cc0fe0be05a3b5b9e5ab4"
+    },
+    "_sha256": {
+      "byte_identical": true,
+      "source_sha256": "f8e046ecc119d91f7c2d421e50ec0b718f48e22424eeb5ab78a85bb17330ff66"
+    },
+    "_ordinary": {
+      "byte_identical": true,
+      "source_sha256": "75a84a5f6baab06629aab0a2d02184c709cb6b7df0bd1a12ae9b22f1ff751b1b"
+    },
+    "_unique_object": {
+      "byte_identical": true,
+      "source_sha256": "d5c5da58299339ed45ecb4347bc5091e9bb5d33cebdf5ae386992fcfba142492"
+    },
+    "_same": {
+      "byte_identical": true,
+      "source_sha256": "d3d3dc73a40e938ec721344c8bca45d42cf65ef6dcd311cbd6b8161b4f7470ed"
+    },
+    "_json": {
+      "byte_identical": true,
+      "source_sha256": "4807431b7dea300dc1c750ece056239c39a90a23f9ab4733da6840f0ed78503e"
+    },
+    "_nonfinite_json": {
+      "byte_identical": true,
+      "source_sha256": "719f61a515c17210eb39e66446204e8e14561cf4f7bbba3638bc4d897fe59718"
+    },
+    "check_policy": {
+      "byte_identical": true,
+      "source_sha256": "f7c6eb4a9eb7ca0d39dba18c25026e8af9ab4ef169bcefdad4d8a481cb373458"
+    },
+    "_inventory_path_reason": {
+      "byte_identical": true,
+      "source_sha256": "34565137990fd0ed0f14c3221ea16ad11f149511b518d96cb480388270d44abe"
+    },
+    "_inventory_path_error": {
+      "byte_identical": true,
+      "source_sha256": "4d10240696dcabb821cdd583edf294c69779c9b8d5b2e1d277a10209fc87a7f3"
+    },
+    "_inventory_diagnostic": {
+      "byte_identical": true,
+      "source_sha256": "37d009010123223e29061cf7eb2a55f6ed5b11130ec242f17a96dcdfff4f42cc"
+    },
+    "_inventory_size_error": {
+      "byte_identical": true,
+      "source_sha256": "da8e61ca6ddfa099ef828a75bc3d4444d62d8c9c46133fbb175a5e55bbd8e716"
+    },
+    "_declared_inventory": {
+      "byte_identical": true,
+      "source_sha256": "201a9f54106acfacf7fb9cc2dfdf2738cce45abc9f893fbf4be458f57b81ae18"
+    },
+    "_inventory": {
+      "byte_identical": true,
+      "source_sha256": "c97e05ad5755b90e99da73dfdbccd80490005932b33c0221b7815b0d5d50d213"
+    },
+    "_input_contract": {
+      "byte_identical": true,
+      "source_sha256": "43a0aeec612f6c637eacb71312d3fcdc7d3b2e94d8b8f924ae14f36046a9d86b"
+    },
+    "verify_input": {
+      "byte_identical": true,
+      "source_sha256": "ac69ca69100d5428bce662098334ea1abc6e04fa0bd35ac2f4316b7a297a1acc"
+    },
+    "verify_source_archive": {
+      "byte_identical": true,
+      "source_sha256": "1b3b17589101e5c5d321ec65f4ede95e0ca97fdd41f087968e6fd6070a489b2e"
+    },
+    "prepare_input": {
+      "byte_identical": true,
+      "source_sha256": "2942b1ba2ddc00dd529a31d2bbbcab7864636ff56d5c2f940c0b6b8ef2fd6f37"
+    },
+    "inventory_rows": {
+      "byte_identical": true,
+      "source_sha256": "2ab266204e58e66d2bcac5d79842bd5b60af47362dbdcd2865fa34e93fc6c77a"
+    },
+    "verify_build_provenance": {
+      "byte_identical": true,
+      "source_sha256": "08954da65d0127b4fee338888408fc1f803cc28b1790aaa727ea5c6bfd7c57bc"
+    },
+    "verify_intake": {
+      "byte_identical": true,
+      "source_sha256": "4ecd02de68486ecbdb730b5cae11864ca236ed890126a093a21e324bf441687a"
+    },
+    "verify_owner_authority": {
+      "byte_identical": false,
+      "source_sha256": "ed09546f7a873560ea003fd70349ec3716ba865d6406f90125835315231340e4"
+    },
+    "verify_approval": {
+      "byte_identical": true,
+      "source_sha256": "94e623294c2ee1eb4a29dd990a0a3f3fc6864aac00e82f8006e59cad9471fbe2"
+    },
+    "_disabled": {
+      "byte_identical": true,
+      "source_sha256": "baf33760a5173129fabc8469d5d7ac5a7d27333b05c6d8a907b76ec4e718f870"
+    },
+    "verify_readback": {
+      "byte_identical": true,
+      "source_sha256": "fec6b7bdeb107566d37d4ad503b62ce3aa5fae83e183862f4353fc03bc99b22c"
+    },
+    "_verify_readback_records": {
+      "byte_identical": true,
+      "source_sha256": "4c22bec1083bb523ebfdc0df2c7c8677d9fd9b08edc474f444c380fc414a9d4d"
+    },
+    "verify_publication": {
+      "byte_identical": true,
+      "source_sha256": "ca9052fea334dc543e3a418ac14d9211bec5f74652ee7a8c61506dd272e893be"
+    },
+    "_verify_publication_result": {
+      "byte_identical": true,
+      "source_sha256": "f2b506dc9b3e49cae476431e9fd143db2e4e2a6593ea8d997e029dba10030d3e"
+    },
+    "verify_prepared_handoff": {
+      "byte_identical": true,
+      "source_sha256": "03223704125b8f8d2879e9dca54e4a5ae260cd4762e05cf8a4723e808796075c"
+    },
+    "verify_packaged_tree": {
+      "byte_identical": true,
+      "source_sha256": "d6163a9dd922146cdca5cdba595cfb2dfb7362ec86e354245ebe731addd2aab9"
+    },
+    "verify_velopack_setup_bound": {
+      "byte_identical": true,
+      "source_sha256": "28ab696277082d359dbccdce8d3ecc8480ffdcf634dfec9112219b0c18cd2c88"
+    },
+    "verify_inno_payload_bound": {
+      "byte_identical": true,
+      "source_sha256": "2c31a91d355741ad7e15d00e13414dfaa36908bcd66aafd33db42958f6a0e1c3"
+    },
+    "_bound_public_file": {
+      "byte_identical": true,
+      "source_sha256": "6b3699d6e5c805988dfad7b52402074f85cdb1e1b16db64eb3ed5896c944fcd4"
+    },
+    "verify_assembled_release": {
+      "byte_identical": true,
+      "source_sha256": "fff9a2f7e0f4e1de650df70a8da7e548bb9c08592ddd443a3f3a3db01033d7ec"
+    },
+    "verify_native_rehearsal": {
+      "byte_identical": true,
+      "source_sha256": "9e465a687ee44012424afa45e09fdb6c971101ff21b43051b967c0dfc8d76f8f"
+    },
+    "_public_native_file": {
+      "byte_identical": true,
+      "source_sha256": "cb5152924927b02e11ba4e9b9d34091a8c92186346b1439af35c3710720452a6"
+    },
+    "_native_public_diagnostics": {
+      "byte_identical": true,
+      "source_sha256": "b4844c5b6104d45a7229364279d2802f9470fc99c84200534829216345b1f253"
+    },
+    "_rejection_code": {
+      "byte_identical": true,
+      "source_sha256": "38199565be47bdf636a0c69e378a6e383864ffc5db77d1b08125d6e46d819e35"
+    },
+    "main": {
+      "byte_identical": true,
+      "source_sha256": "9c493d2d2704352d125ccb4ee990c267ee97c0c786010d214290e5269d17487a"
+    },
+    "intake.unsigned_pe": {
+      "byte_identical": true,
+      "source_sha256": "4e935cb04d09c9eb09a9337100f57118b3959f2383f4c6d6124faec2cd473665"
+    },
+    "intake.sdk_organization": {
+      "byte_identical": true,
+      "source_sha256": "41f28ade62e4298fbacb5369b89b73e76d318dea5f7b08c4bded45cb1026a627"
+    },
+    "intake.verify_sdk": {
+      "byte_identical": true,
+      "source_sha256": "613124c01de330bc226d4891d0482794333d461c218dd59be964943e6b41b771"
+    }
+  },
+  "native_qualification": false
+}

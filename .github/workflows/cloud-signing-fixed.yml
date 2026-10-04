@@ -1,26 +1,14 @@
-name: Fixed signing entry preparation (disabled; no custody)
+name: Fixed internal signing entry (disabled; owner and native qualification pending)
 run-name: CostFlow fixed signing artifact ${{ inputs.artifact_id }}
 'on':
   workflow_dispatch:
     inputs:
-      build_run_id:
-        type: string
-        required: true
-      artifact_id:
-        type: string
-        required: true
-      source_commit:
-        type: string
-        required: true
-      artifact_sha256:
-        type: string
-        required: true
-      manifest_sha256:
-        type: string
-        required: true
-      inventory_sha256:
-        type: string
-        required: true
+      build_run_id: {type: string, required: true}
+      artifact_id: {type: string, required: true}
+      source_commit: {type: string, required: true}
+      artifact_sha256: {type: string, required: true}
+      manifest_sha256: {type: string, required: true}
+      inventory_sha256: {type: string, required: true}
 permissions:
   contents: read
   actions: read
@@ -29,8 +17,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   sign:
-    # Preparation cannot allocate a runner. Changing this is not sufficient to
-    # sign: there is no custody/signing step and the terminal remains blocked.
+    # Checked-in gate stays disabled. Owner installation/custody/standing approval
+    # and a hash-bound native-qualified adapter are required before activation.
     if: >-
       false && github.repository == 'justintanghx/CostFlow-Signing' &&
       github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' &&
@@ -39,10 +27,14 @@ jobs:
       github.workflow_sha == vars.COSTFLOW_FIXED_WORKFLOW_SHA
     runs-on: windows-2025
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: entry-code
     env:
       PYTHONDONTWRITEBYTECODE: '1'
-      FIXED_SIGNER_COMMIT: '86160a25186174b0e674ec81e7a42b0748412e72'
-      FIXED_INTAKE_COMMIT: 'd32fc2f3047186a798e19dd55917cd991d84b211'
+      APPROVED_WORKFLOW_SHA: ${{ vars.COSTFLOW_FIXED_WORKFLOW_SHA }}
+      APPROVED_FIXED_AUTHORITY_SHA256: ${{ vars.COSTFLOW_FIXED_AUTHORITY_SHA256 }}
       BUILD_RUN_ID: ${{ inputs.build_run_id }}
       ARTIFACT_ID: ${{ inputs.artifact_id }}
       SOURCE_COMMIT: ${{ inputs.source_commit }}
@@ -53,20 +45,99 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.workflow_sha }}
+          path: entry-code
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.13.7'
-      - name: Closed request plan; never interpolate inputs into executable text
-        shell: pwsh
+      - name: Fixed qualified signer reference code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: justintanghx/CostFlow
+          ref: '86160a25186174b0e674ec81e7a42b0748412e72'
+          path: signer-code
+          token: ${{ secrets.COSTFLOW_SOURCE_READ_TOKEN }}
+          persist-credentials: false
+      - name: Fixed qualified intake parser code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: justintanghx/CostFlow
+          ref: 'd32fc2f3047186a798e19dd55917cd991d84b211'
+          path: intake-code
+          token: ${{ secrets.COSTFLOW_SOURCE_READ_TOKEN }}
+          persist-credentials: false
+      - name: Authenticate producer and retain complete workflow history
+        env:
+          COSTFLOW_SOURCE_READ_TOKEN: ${{ secrets.COSTFLOW_SOURCE_READ_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          FIXED_AUTHORITY_JSON: ${{ vars.COSTFLOW_FIXED_AUTHORITY_JSON }}
+        run: |
+          ./scripts/Get-CostFlowFixedSigningMetadata.ps1 -Phase Intake
+          exit $LASTEXITCODE
+      - name: Download original artifact as raw data
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ secrets.COSTFLOW_SOURCE_READ_TOKEN }}
+          repository: justintanghx/CostFlow
+          run-id: ${{ inputs.build_run_id }}
+          artifact-ids: ${{ inputs.artifact_id }}
+          path: ${{ runner.temp }}/costflow-fixed-download
+          skip-decompress: true
+      - name: Reconstruct and approve this request before PFX exposure
+        id: intake
         run: |
           $ErrorActionPreference='Stop'
-          $request=@{build_run_id=$env:BUILD_RUN_ID;artifact_id=$env:ARTIFACT_ID;
-            source_commit=$env:SOURCE_COMMIT;artifact_sha256=$env:ARTIFACT_SHA256;
-            manifest_sha256=$env:MANIFEST_SHA256;inventory_sha256=$env:INVENTORY_SHA256}
-          $path=Join-Path $env:RUNNER_TEMP 'costflow-fixed-signing-request.json'
-          $stream=[IO.File]::Open($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-          try {$bytes=[Text.Encoding]::UTF8.GetBytes(($request|ConvertTo-Json -Compress));$stream.Write($bytes,0,$bytes.Length)} finally {$stream.Dispose()}
-          python scripts/cloud_fixed_signing.py dispatch-plan --request $path --policy scripts/cloud_fixed_signing_policy.json
+          $files=@(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/costflow-fixed-download" -File)
+          if($files.Count -ne 1 -or @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/costflow-fixed-download").Count -ne 1){throw 'One raw artifact required'}
+          & ../intake-code/scripts/Measure-CostFlowSigningSdk.ps1 -Output "$env:RUNNER_TEMP/costflow-signing-api/sdk.json"
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
-          throw 'FIXED_SIGNING_PREPARATION_ONLY: standing native adapter and custody remain unqualified'
+          $raw=& python scripts/cloud_fixed_signing_runtime.py prepare --outer $files[0].FullName
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          $receipt=$raw|ConvertFrom-Json
+          "FROZEN_UNSIGNED_MANIFEST_SHA256=$($receipt.unsigned_manifest_sha256)" >> $env:GITHUB_ENV
+          "FROZEN_POLICY_SHA256=$($receipt.policy_sha256)" >> $env:GITHUB_ENV
+          "FROZEN_APPROVAL_SHA256=$($receipt.approval_sha256)" >> $env:GITHUB_ENV
+          $base=@('--policy','scripts/fixed_signing_runtime/cloud_signing_policy.json','--policy-sha256',$receipt.policy_sha256,
+            '--manifest',"$env:RUNNER_TEMP/costflow-prepared-input/internal-input.json",'--manifest-sha256',$receipt.unsigned_manifest_sha256)
+          python scripts/cloud_fixed_signing_runtime.py approval @base --artifact-root "$env:RUNNER_TEMP/costflow-prepared-input" --approval "$env:RUNNER_TEMP/costflow-fixed-api/approval.json" --approval-sha256 $receipt.approval_sha256 --context "$env:RUNNER_TEMP/costflow-fixed-api/context.json" --run "$env:RUNNER_TEMP/costflow-fixed-api/run.json" --artifact "$env:RUNNER_TEMP/costflow-fixed-api/artifact.json"
+          exit $LASTEXITCODE
+      - name: Sign within owned Root and key scopes; require positive cleanup
+        env:
+          COSTFLOW_SIGNING_LEAF_PFX_B64: ${{ secrets.COSTFLOW_SIGNING_LEAF_PFX_B64 }}
+          COSTFLOW_SIGNING_LEAF_PFX_PASSWORD: ${{ secrets.COSTFLOW_SIGNING_LEAF_PFX_PASSWORD }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $version=(Get-Content -LiteralPath scripts/fixed_signing_runtime/cloud_signing_policy.json -Raw|ConvertFrom-Json).source.release_version
+          ./scripts/fixed_signing_runtime/Invoke-BoundedPublicRootRehearsal.ps1 -Mode Sign -Version $version `
+            -Approval "$env:RUNNER_TEMP/costflow-fixed-api/approval.json" -ApprovalSha256 $env:FROZEN_APPROVAL_SHA256 `
+            -PolicySha256 $env:FROZEN_POLICY_SHA256 -PublicRoot scripts/public/costflow_ca.cer `
+            -ResultPath "$env:RUNNER_TEMP/costflow-root-result.json" -InputRoot "$env:RUNNER_TEMP/costflow-prepared-input" `
+            -OutputRoot "$env:RUNNER_TEMP/costflow-prepared-signing"
+          exit $LASTEXITCODE
+      - name: Fresh producer and history readback before publication
+        env:
+          COSTFLOW_SOURCE_READ_TOKEN: ${{ secrets.COSTFLOW_SOURCE_READ_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/Get-CostFlowFixedSigningMetadata.ps1 -Phase Publication
+          exit $LASTEXITCODE
+      - name: Validate every signed byte, native cleanup and Root supervisor
+        run: |
+          $readback="$env:RUNNER_TEMP/costflow-prepared-signing/readback.json"
+          $hash=(Get-FileHash -LiteralPath $readback -Algorithm SHA256).Hash.ToLowerInvariant()
+          python scripts/cloud_fixed_signing_runtime.py publication --policy scripts/fixed_signing_runtime/cloud_signing_policy.json --policy-sha256 $env:FROZEN_POLICY_SHA256 --manifest $readback --manifest-sha256 $hash --artifact-root "$env:RUNNER_TEMP/costflow-prepared-signing/payload" --unsigned-manifest "$env:RUNNER_TEMP/costflow-prepared-input/internal-input.json" --unsigned-manifest-sha256 $env:FROZEN_UNSIGNED_MANIFEST_SHA256 --result "$env:RUNNER_TEMP/costflow-prepared-signing/result.json" --approval-sha256 $env:FROZEN_APPROVAL_SHA256
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          python scripts/cloud_signing_trust.py --approval "$env:RUNNER_TEMP/costflow-fixed-api/approval.json" --approval-sha256 $env:FROZEN_APPROVAL_SHA256 --result "$env:RUNNER_TEMP/costflow-root-result.json"
+          exit $LASTEXITCODE
+      - name: Upload qualified internal bytes only; no release or deploy
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: costflow-fixed-signed-${{ inputs.artifact_id }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/costflow-prepared-signing/payload
+            ${{ runner.temp }}/costflow-prepared-signing/readback.json
+            ${{ runner.temp }}/costflow-prepared-signing/result.json
+            ${{ runner.temp }}/costflow-root-result.json
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: true

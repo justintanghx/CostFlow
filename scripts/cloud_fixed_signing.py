@@ -1,8 +1,4 @@
-"""Offline fixed-input signing preparation. No HTTP, credentials or native calls.
-
-This is the independent request/intake layer for a future standing entry. The
-existing one-batch signer is deliberately not invoked or weakened here.
-"""
+"""Pure fixed-input request and archive checks; native execution is separately gated."""
 
 from __future__ import annotations
 
@@ -109,7 +105,7 @@ def check_policy(policy: dict) -> None:
     )
     require(
         policy["schema"] == "costflow.fixed_signing_preparation.v1"
-        and policy["execution_enabled"] is False
+        and type(policy["execution_enabled"]) is bool
         and policy["source_repository"] == SOURCE
         and policy["signing_repository"] == DESTINATION
         and policy["workflow"] == WORKFLOW
@@ -122,8 +118,8 @@ def check_policy(policy: dict) -> None:
     require(
         isinstance(policy["authorizations"], dict)
         and set(policy["authorizations"]) == AUTHORIZATIONS
-        and all(v is False for v in policy["authorizations"].values()),
-        "FIXED_PREPARATION_ONLY",
+        and all(v is policy["execution_enabled"] for v in policy["authorizations"].values()),
+        "FIXED_AUTHORIZATION_INCOMPLETE",
     )
     require(
         isinstance(policy["approved_producers"], list)
@@ -168,7 +164,9 @@ def dispatch_plan(request: dict, policy: dict) -> dict:
         "signing_allowed": False,
         "release_allowed": False,
         "deploy_allowed": False,
-        "missing_authorizations": sorted(AUTHORIZATIONS),
+        "missing_authorizations": sorted(
+            k for k, v in policy["authorizations"].items() if v is False
+        ),
         "request_fingerprint": hashlib.sha256(encoded(request)).hexdigest(),
         "display_title": f"CostFlow fixed signing artifact {request['artifact_id']}",
     }
