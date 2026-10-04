@@ -43,3 +43,9 @@
 /scripts/cloud_signing_policy.json text eol=lf
 /scripts/cloud_signing_approval.json text eol=lf
 /scripts/cloud_signing_root_rehearsal_approval.json text eol=lf
+
+# Existing-artifact inspection binds these bytes before any download on Windows.
+/.github/workflows/cloud-signing-input-inspection.yml text eol=lf
+/scripts/cloud_signing_input_inspection.py text eol=lf
+/scripts/cloud_signing_input_inspection_approval.json text eol=lf
+/scripts/Measure-CostFlowSigningSdk.ps1 text eol=lf

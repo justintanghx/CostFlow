@@ -1,5 +1,39 @@
 # CostFlow cloud signing preparation — zero added spend
 
+## Current no-key input inspection — consumed failure, October 4
+
+Parent-approved [run 37170653250](https://github.com/justintanghx/CostFlow/actions/runs/37170653250)
+failed, attempt 1, at the authorization preflight before downloading the original
+v5 artifact: `JSON_SHA256_MISMATCH`, exit 1. It ran immutable implementation
+`1dc9bdc3ff7abf9cc18e3b420bb419376c2782a9`, tree
+`07de62ea9dc7830f1e82887523b9a69cf620c3b0`, via the sole non-force fresh-ref
+push of activation `2e11c34c6e657c33077cd36141cd2e16236fe60d`. Independent
+API/log readback confirmed one run, no rerun and zero artifacts. The failed
+preflight emitted a negative stdout record but had no receipt path; this is
+not an uploaded receipt. Original bytes, manifest and SDK remain unmeasured.
+The [immutable outcome](signing-owner-approval/run-37170653250.json) archives
+the exact enabled approval, activation workflow, public API records and decoded
+job log. This activation ref and attempt are consumed and must not be retried.
+
+Offline Git filtering reproduces the refusal: the approved authorization's LF
+SHA-256 `0cd6de4b7b29d7a811a8487fbc31abde1452367c23a6d076dd16c79cd3073f8a`
+becomes `e9a33885ec9575dd5217303449d7f489d2c4aa5bcf46dc41a06f70da895a0ec1`
+under `core.autocrlf=true` because new consumer files lacked LF rules. These are
+offline measurements; runner authorization bytes were not retained. Preparation
+now pins those four files to LF, includes `.gitattributes` in the sparse
+authorization checkout and requests the bounded failure receipt at preflight.
+The original raw-hash refusal remains strict. Successful preflight writes no
+receipt so the later inspection can create its own result without overwriting.
+Actual Git checkout tests cover both newline modes and both preflight outcomes.
+The preparation workflow remains disabled. Any future run needs a separate
+parent review of the repaired source, cost/scope and a new fresh ref; this fix
+does not authorize execution, a new key handoff, signing or repository changes.
+The repaired inspection/shared-check suites passed **192 tests**, with no failures
+or skips; the sole warning is an intentional duplicate-ZIP negative fixture.
+Independent read-only review passed **19 focused cases**, and Ruff plus all seven
+PowerShell AST checks passed. This is offline validation; the repaired checkout,
+SDK, input manifest and real signing have not been qualified on Windows.
+
 ## Current native public Root cleanup qualification — October 4
 
 Consumed [v7 run 37167446084](https://github.com/justintanghx/CostFlow/actions/runs/37167446084)
@@ -166,10 +200,11 @@ The no-key consumer is now implemented in
 `scripts/Measure-CostFlowSigningSdk.ps1`. It reuses the retained complete ZIP,
 inventory and source checks, derives a distinct deterministic internal input
 manifest, and uploads only a bounded inspection receipt. The parent reserved
-20 weighted minutes for one standard Windows job (10 minutes); this preparation
-still needs the parent's exact-source execution review. No further user budget
-response or Secret handoff is needed. Native SDK observation and original v5
-byte inspection remain unexecuted; the later real-signing contract route and
+20 weighted minutes for one standard Windows job (10 minutes). The parent
+approved that exact frozen source; its first activation failed as recorded
+above and is consumed. No further user budget response or Secret handoff was
+needed. Native SDK observation and original v5 byte inspection remain
+unexecuted; the later real-signing contract route and
 owner launch are not automatically activated by this preparation. The
 [frozen consumer proposal](signing-owner-approval/v5-input-consumer-frozen-20261004.json)
 supersedes the earlier proposal's inspection-authorization question. The SDK

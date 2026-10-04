@@ -41,7 +41,9 @@ jobs:
           ref: ${{ github.workflow_sha }}
           path: authorization
           persist-credentials: false
-          sparse-checkout: scripts/cloud_signing_input_inspection_approval.json
+          sparse-checkout: |
+            .gitattributes
+            scripts/cloud_signing_input_inspection_approval.json
           sparse-checkout-cone-mode: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -72,7 +74,8 @@ jobs:
         run: |
           python scripts/cloud_signing_input_inspection.py preflight `
             --approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_input_inspection_approval.json" `
-            --approval-sha256 $env:FROZEN_APPROVAL_SHA256 --api-root "$env:RUNNER_TEMP/costflow-input-api"
+            --approval-sha256 $env:FROZEN_APPROVAL_SHA256 --api-root "$env:RUNNER_TEMP/costflow-input-api" `
+            --receipt "$env:RUNNER_TEMP/costflow-input-receipt.json"
           exit $LASTEXITCODE
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:

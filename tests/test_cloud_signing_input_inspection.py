@@ -300,8 +300,63 @@ def test_workflow_is_inert_and_official_download_hard_fails_raw_hash():
     assert download["with"]["skip-decompress"] is True and download["with"]["digest-mismatch"] == "error"
     upload = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/upload-artifact@"))
     assert upload["with"]["retention-days"] == 1 and "receipt" in upload["with"]["name"]
+    authorization = next(s for s in job["steps"] if s.get("with", {}).get("path") == "authorization")
+    assert set(authorization["with"]["sparse-checkout"].splitlines()) == {
+        ".gitattributes", "scripts/cloud_signing_input_inspection_approval.json"}
+    preflight = next(s["run"] for s in job["steps"] if " preflight " in s.get("run", ""))
+    assert '--receipt "$env:RUNNER_TEMP/costflow-input-receipt.json"' in preflight
     text = json.dumps(value)
     assert "secrets." not in text and "build-unsigned" not in text and "release.ps1" not in text
+
+
+@pytest.mark.parametrize("mode", ["false", "true"])
+def test_pinned_consumer_bytes_survive_actual_git_checkout_modes(tmp_path, mode):
+    index = tmp_path / "synthetic-index"
+    index.mkdir()
+    names = [".gitattributes", "scripts/cloud_signing_input_inspection_approval.json", *sorted(consumer.FILES)]
+    for name in names:
+        target = index / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((consumer.ROOT / name).read_bytes())
+    subprocess.run(["git", "init", "--quiet", str(index)], check=True, capture_output=True, timeout=10)
+    subprocess.run(["git", "-C", str(index), "-c", "core.autocrlf=false", "add", "--", *names],
+                   check=True, capture_output=True, timeout=10)
+    checkout = tmp_path / "synthetic-checkout"
+    checkout.mkdir()
+    subprocess.run(["git", "-C", str(index), "-c", "core.autocrlf=" + mode, "checkout-index", "--all",
+                    "--prefix=" + str(checkout) + "/"], check=True, capture_output=True, timeout=10)
+    for name in names[1:]:
+        raw = (checkout / name).read_bytes()
+        assert raw == (consumer.ROOT / name).read_bytes(), name
+        assert b"\r\n" not in raw, name
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_preflight_failure_receipt_preserves_raw_hash_refusal(allocation, monkeypatch, tmp_path, failure):
+    approval, context, history, _ = allocation
+    for key, value in context.items():
+        monkeypatch.setenv(key, value)
+    api = tmp_path / "api"
+    api.mkdir()
+    for name, value in zip(("run", "artifact", "source", "history"), (*metadata(), history), strict=True):
+        (api / (name + ".json")).write_bytes(consumer.encoded(value))
+    approved_raw = (json.dumps(approval, indent=2) + "\n").encode()
+    approval_path = tmp_path / "approved.json"
+    approval_path.write_bytes(approved_raw.replace(b"\n", b"\r\n") if failure else approved_raw)
+    receipt = tmp_path / "preflight-result.json"
+    code = consumer.main(["preflight", "--approval", str(approval_path),
+                          "--approval-sha256", consumer.digest(approved_raw), "--api-root", str(api),
+                          "--receipt", str(receipt)])
+    assert code == int(failure)
+    if failure:
+        value = json.loads(receipt.read_bytes())
+        assert value["passed"] is False and value["internal_input_inspection_ready"] is False
+        assert value["failure_code"] == "JSON_SHA256_MISMATCH"
+        assert not any(value[k] for k in consumer.FALSE)
+        assert receipt.stat().st_size < 65536
+    else:
+        # Only inspect writes a successful receipt; preflight cannot block it by creating a file.
+        assert not receipt.exists()
 
 
 def test_sdk_script_parses_and_refuses_non_windows_before_any_observation(tmp_path):

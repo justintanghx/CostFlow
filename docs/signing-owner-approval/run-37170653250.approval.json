@@ -1,0 +1,68 @@
+{
+  "schema": "costflow.signing_input_inspection_approval.v1",
+  "enabled": true,
+  "repository": "justintanghx/CostFlow",
+  "owner": "justintanghx",
+  "implementation": {
+    "commit": "1dc9bdc3ff7abf9cc18e3b420bb419376c2782a9",
+    "tree": "07de62ea9dc7830f1e82887523b9a69cf620c3b0"
+  },
+  "files": {
+    ".github/workflows/cloud-signing-input-inspection.yml": "525f1905732a57273c424fe692ac1ad12bbd549f5c92a7b79378da9ff2588524",
+    "costflow/__init__.py": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7",
+    "costflow/services/package_content.py": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a",
+    "scripts/Measure-CostFlowSigningSdk.ps1": "804bfa873106bd5ce189847d6feebe55ca680c2cf9798352fbecd99813ad1d71",
+    "scripts/cloud_signing_input_inspection.py": "eb0bea74e378c03aad5fb6b992dc0fd1d293300c258de994dd96375811afa462",
+    "scripts/cloud_signing_policy.json": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75",
+    "scripts/release_signing_preflight.py": "6330b3a3dc04251e6f8318d6761a2d1d45d73db0a69ee452a0d084e14981a777"
+  },
+  "activation": {
+    "ref": "refs/heads/cloud/signing-input-inspection-activation-v1",
+    "workflow_path": ".github/workflows/cloud-signing-input-inspection.yml"
+  },
+  "limits": {
+    "job_minutes": 10,
+    "max_weighted_minutes": 20,
+    "max_runs": 1,
+    "max_attempts": 1,
+    "payload_bytes": 1073741824,
+    "source_archive_bytes": 134217728,
+    "metadata_bytes": 1048576,
+    "receipt_bytes": 65536,
+    "upload_bytes": 131072,
+    "retention_days": 1,
+    "max_incremental_usd": 0
+  },
+  "input": {
+    "source": {
+      "commit": "550d14fbfb4d90867b66c639fff75237c456020d",
+      "tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf"
+    },
+    "producer": {
+      "run_id": 37156911118,
+      "run_attempt": 1,
+      "event": "push",
+      "workflow_commit": "09d0102fc618858f22056721b1a2ae3ac2055b41",
+      "workflow_path": ".github/workflows/cloud-unsigned-product.yml",
+      "branch": "cloud/unsigned-product-activation-v5"
+    },
+    "artifact": {
+      "id": 11285802911,
+      "name": "costflow-unsigned-product",
+      "bytes": 196646150,
+      "sha256": "05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0"
+    },
+    "transport": {
+      "bytes": 196645996,
+      "sha256": "e643ffd2e8b28aca4632747c220923f38075ba79d3da58495dad3eb15d47adf2",
+      "members": 3113
+    },
+    "sign_targets": [
+      "CostFlow.exe"
+    ]
+  },
+  "zero_spend": {
+    "approved": true,
+    "evidence_sha256": "30f400f53f92f0fd63e6fe495b53eff43e53cd8c2190e02da8e90e8332fbbb5b"
+  }
+}
