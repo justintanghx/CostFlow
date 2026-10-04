@@ -237,7 +237,7 @@ def build_package(repo: Path, commit: str, tree: str, output: Path) -> dict:
     }
     owner_draft = {
         "schema": "costflow.disabled_signing_owner_setup.v1",
-        "approval_status": "pending-owner",
+        "approval_status": "approved-owner-manual-setup-pending",
         "execution_enabled": False,
         "source": manifest["source"],
         "initial_acceptance_artifact_proposal": "11285802911",
@@ -251,29 +251,31 @@ def build_package(repo: Path, commit: str, tree: str, output: Path) -> dict:
         ],
         "manual_owner_secret_settings": [
             {
-                "name": "controller PAT A (owner-selected Network secret name)",
+                "name": "COSTFLOW_FIXED_SIGNING_ACTIONS_TOKEN",
                 "destination": "Recovery Network secret",
                 "allowed_host": "api.github.com",
                 "repository": "justintanghx/CostFlow-Signing",
                 "permissions": {"actions": "write", "metadata": "read"},
-                "expires_days": 90,
+                "expiration": "none",
+                "revocable_by_owner": True,
             },
             {
                 "name": "COSTFLOW_FIXED_SOURCE_READ_TOKEN",
                 "destination": "Signing repository Actions secret",
                 "repository": "justintanghx/CostFlow",
                 "permissions": {"contents": "read", "actions": "read", "metadata": "read"},
-                "expires_days": 90,
+                "expiration": "none",
+                "revocable_by_owner": True,
             },
             {
                 "name": "COSTFLOW_SIGNING_LEAF_PFX_B64",
                 "destination": "Signing repository Actions secret",
-                "custody": "persistent only after owner approval; owner revocation/rotation",
+                "custody": "approved persistent custody until owner revocation or replacement",
             },
             {
                 "name": "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD",
                 "destination": "Signing repository Actions secret",
-                "custody": "persistent only after owner approval; owner revocation/rotation",
+                "custody": "approved persistent custody until owner revocation or replacement",
             },
         ],
         "producer_policy_recommendation": policy["producer_policy"],

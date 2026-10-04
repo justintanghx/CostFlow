@@ -87,6 +87,16 @@ def test_package_exact_bytes_deterministic_and_minimal(snapshot, tmp_path):
     assert draft["acceptance_plan"]["aggregate_deadline_enforced_by_this_offline_tool"] is False
     assert draft["authority_draft"]["implementation"] == {"commit": "", "tree": ""}
     assert len(draft["manual_owner_secret_settings"]) == 4
+    assert draft["approval_status"] == "approved-owner-manual-setup-pending"
+    tokens = draft["manual_owner_secret_settings"][:2]
+    assert all(t["expiration"] == "none" and t["revocable_by_owner"] is True for t in tokens)
+    assert all("expires_days" not in t for t in tokens)
+    assert tokens[0]["name"] == "COSTFLOW_FIXED_SIGNING_ACTIONS_TOKEN"
+    assert tokens[0]["repository"] == "justintanghx/CostFlow-Signing"
+    assert tokens[0]["permissions"] == {"actions": "write", "metadata": "read"}
+    assert tokens[0]["allowed_host"] == "api.github.com"
+    assert tokens[1]["repository"] == "justintanghx/CostFlow"
+    assert tokens[1]["permissions"] == {"contents": "read", "actions": "read", "metadata": "read"}
 
 
 def test_packaged_closure_imports_outside_source_checkout(snapshot, tmp_path):

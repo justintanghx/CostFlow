@@ -1,8 +1,12 @@
-# One owner confirmation: fixed entry setup, custody and conditional acceptance
+# Approved owner scope: fixed entry setup, custody and conditional acceptance
 
-This single checklist is a proposal for the parent to combine with C's next real
-batch. It is not current authorization. Recovery prepared source only; Signing
-was not accessed. Checked-in workflow/policy/authority remain disabled.
+The owner approved this complete scope in the latest parent-thread confirmation,
+with both PATs changed from the proposed 90 days to **No expiration**. Approval
+covers fixed-entry installation, persistent PFX/password custody and the bounded
+acceptance batch; it does not qualify native signing or supply private values.
+Owner creates and enters all private values in secure interfaces. Recovery has
+prepared source only and has not accessed Signing or changed app scope.
+Checked-in workflow/policy/authority remain disabled pending installation/bindings.
 
 ## Known state to carry into the confirmation
 
@@ -21,14 +25,14 @@ was not accessed. Checked-in workflow/policy/authority remain disabled.
   batch may reuse valid original artifact11285802911; first acceptance needs one
   package real signing plus same-batch duplicate rejection, not two fresh builds.
 
-## Exact owner decisions, once
+## Approved settings, once
 
-| Decision | Scope and custody to approve |
+| Setting | Approved scope and custody |
 | --- | --- |
 | Install/protect reviewed entry | Exact final published CostFlow source commit/tree and generated minimal closure; fixed workflow discoverable on Signing default branch; owner-only code-write boundary and immutable refs/tags/costflow-signing-fixed-v1 at reviewed installation commit, without a new paid plan; no rewrite of existing refs/tags/receipts |
-| New controller PAT | Fine-grained, Signing only, Actions:write + automatic Metadata:read; Recovery Network secret restricted to api.github.com; 90 days from creation, owner rotation/revocation; no Contents/Secrets/Variables/Administration write |
-| New source reader PAT | Fine-grained, CostFlow only, Contents:read + Actions:read + automatic Metadata:read; Signing secret COSTFLOW_FIXED_SOURCE_READ_TOKEN; 90 days; fixed code checkouts and producer/artifact reads/downloads; never stored in Recovery |
-| Reprovision owner-held leaf PFX/password | Signing secrets COSTFLOW_SIGNING_LEAF_PFX_B64 and COSTFLOW_SIGNING_LEAF_PFX_PASSWORD; explicitly approve persistent internal-use custody until owner revocation/replacement and expiry/rotation review; original 4540-byte PFX SHA-256 1aba17552ac6b47c8e141e95ca2f07f2038ef426804b1bd2df70aaa6b0aa9f69; private values only through owner trusted secure path |
+| New controller PAT | Fine-grained, Signing only, Actions:write + automatic Metadata:read; Recovery Network secret COSTFLOW_FIXED_SIGNING_ACTIONS_TOKEN restricted to api.github.com; No expiration, owner revocation/replacement retained; no Contents/Secrets/Variables/Administration write |
+| New source reader PAT | Fine-grained, CostFlow only, Contents:read + Actions:read + automatic Metadata:read; Signing secret COSTFLOW_FIXED_SOURCE_READ_TOKEN; No expiration, owner revocation/replacement retained; fixed code checkouts and producer/artifact reads/downloads; never stored in Recovery |
+| Reprovision owner-held leaf PFX/password | Signing secrets COSTFLOW_SIGNING_LEAF_PFX_B64 and COSTFLOW_SIGNING_LEAF_PFX_PASSWORD; approved persistent internal-use custody until owner revocation/replacement; original 4540-byte PFX SHA-256 1aba17552ac6b47c8e141e95ca2f07f2038ef426804b1bd2df70aaa6b0aa9f69; private values only through owner trusted secure path |
 | Public authority, resources and conditional advancement | Initial acceptance-only packet for one approved artifact ID and a canonical64hex owner authorization batch; eight explicit permissions/owner-client attestations; total 35 standard Windows minutes for one signing plus duplicate rejection: one signing job/attempt <=30 min, duplicate probe <=5 min; current free capacity and aggregate frequency, USD 0/Stop controls; advance public packet to standing only after all reviewed criteria pass on unchanged entry |
 
 Actions:write is repository-wide: it also allows other Actions operations such as
@@ -58,11 +62,12 @@ cloud_signing_trust.py, cloud_windows_signature.py, three public Root C# helpers
 public/costflow_ca.cer, costflow/__init__.py, costflow/services/__init__.py and
 costflow/services/package_content.py plus required LF attributes and fixed
 workflow. The local isolated closure import check resolves actual imports.
-Install only under this separately approved setup operation; source stays disabled.
+The received approval covers the named setup operation; this source stays disabled.
 CODE is literal C9aaa; INTAKE is literal d32fc2f3047186a798e19dd55917cd991d84b211.
 Workflow/code/ref/URL/commands are never input fields. New product sources use producer/required-CI policy and derived source data;
 producer/CI definition changes and signing code changes require review/setup.
-Before enabling, approve the recommendations from the actual successful
+Before enabling, verify and read back the frozen recommendations under the
+received approval, using the actual successful
 producer/required-CI workflow byte hashes, branches/events/actors and three
 required job names in [source defaults](CLOUD_FIXED_SIGNING_SOURCE_DEFAULTS.md).
 The original v5 producer is not a generic producer installation; recommendations
@@ -82,7 +87,7 @@ and the same frozen entry commit/tree. No automatic advancement/tag rewrite.
 
 The 35-minute total includes one <=30-minute signing run and a <=5-minute duplicate
 probe. The current workflow alone only enforces 30 minutes per run. Before any
-future dispatch, the separately authorized controller must enforce the total and
+future dispatch, the approved controller must enforce the total and
 duplicate deadline with cancellation/readback; the offline package cannot enforce
 them. Cancellation is not positive native cleanup and cannot qualify standing.
 

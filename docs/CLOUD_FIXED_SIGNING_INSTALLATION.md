@@ -1,9 +1,12 @@
 # Fixed signing: owner installation package and minimal setup
 
-**Current state: owner approval pending; every execution gate remains disabled.**
-Recovery can generate and review this offline package. It cannot access Signing,
-create either PAT, transmit private values, install, activate or dispatch it.
-The package is not an enabled installation or native acceptance receipt.
+**Current state: owner approved installation, both PATs with No expiration,
+persistent PFX/password custody and the bounded acceptance batch.** Both PATs
+remain revocable. Creation and secret entry belong to the owner's secure UI;
+no private value is relayed by an agent. This package still keeps every execution
+gate disabled until the reviewed installation and public bindings are ready.
+It is not an enabled installation or native acceptance receipt. The current app
+installation scope stays unchanged; Recovery preparation does not access Signing.
 
 ## Generate the reviewable package
 
@@ -34,14 +37,14 @@ It performs no API call, Git mutation, extraction or installation. If writing is
 interrupted, retain the partial directory for inspection and choose a new output;
 there is no overwrite or cleanup mode.
 
-## Owner setup, after the requested approval arrives
+## Owner setup under the received approval
 
 | Setting | Exactly what the owner supplies |
 | --- | --- |
 | Code | The reviewed ZIP closure on Signing's discoverable default branch, preserving unrelated files; the final independently reviewed enabled installation commit/tree and new immutable `costflow-signing-fixed-v1` tag |
-| A: controller | New fine-grained PAT, only `justintanghx/CostFlow-Signing`, Actions:write and automatic Metadata:read, 90 days; owner manually enters it as a Recovery Network secret restricted to `api.github.com` |
-| B: source reader | New fine-grained PAT, only `justintanghx/CostFlow`, Contents:read + Actions:read and automatic Metadata:read, 90 days; owner manually enters Signing Actions secret `COSTFLOW_FIXED_SOURCE_READ_TOKEN` |
-| PFX | Owner manually enters Signing Actions secrets `COSTFLOW_SIGNING_LEAF_PFX_B64` and `COSTFLOW_SIGNING_LEAF_PFX_PASSWORD`; persistent custody only under the separately requested approval, with owner rotation/revocation |
+| A: controller | New fine-grained PAT, only `justintanghx/CostFlow-Signing`, Actions:write and automatic Metadata:read; Expiration **No expiration**; owner manually enters Recovery Network secret `COSTFLOW_FIXED_SIGNING_ACTIONS_TOKEN`, restricted to `api.github.com` |
+| B: source reader | New fine-grained PAT, only `justintanghx/CostFlow`, Contents:read + Actions:read and automatic Metadata:read; Expiration **No expiration**; owner manually enters Signing Actions secret `COSTFLOW_FIXED_SOURCE_READ_TOKEN` |
+| PFX | Owner manually enters Signing Actions secrets `COSTFLOW_SIGNING_LEAF_PFX_B64` and `COSTFLOW_SIGNING_LEAF_PFX_PASSWORD`; approved persistent custody until owner revocation/replacement |
 | Four public variables | `COSTFLOW_FIXED_WORKFLOW_SHA`, `COSTFLOW_FIXED_AUTHORITY_JSON`, `COSTFLOW_FIXED_AUTHORITY_SHA256`, `COSTFLOW_FIXED_AUTHORIZATION_BATCH`, as detailed below |
 | Existing controls | Standard `windows-2025`, one signing job/attempt, 30-minute signing timeout, same-batch duplicate probe within another 5 minutes, total 35 standard Windows minutes; USD 0, signed upload <=240 MiB, one-day artifacts; preserve retained history |
 
@@ -54,7 +57,7 @@ there is no overwrite or cleanup mode.
    Stage only the listed closure; preserve existing Signing code and evidence.
 
 2. Review the staged disabled installation. The package cannot be activated by a
-   flag. A subsequent, separately authorized enabled candidate must be reviewed:
+   flag. Under the received installation approval, review the final enabled candidate:
    the workflow's literal `false &&` gate and all eight policy authorizations
    change together. Keep the checked-in authority draft disabled and readiness
    `native-pending`; public variables carry the approved packet. Publish only the
@@ -62,7 +65,20 @@ there is no overwrite or cleanup mode.
    commit/tree/workflow bytes. CODE stays `9aaa38c...`; INTAKE stays `d32fc2f...`.
    Do not invoke the old publisher that writes main/activation refs.
 
-3. Owner creates and enters A/B/PFX/password directly in the authorized UI or
+3. Owner creates A/B at GitHub Settings → Developer settings → Personal access
+   tokens → Fine-grained tokens. For each select resource owner `justintanghx`,
+   **Only select repositories**, the single repository in the table, precisely
+   those permissions, and **Expiration: No expiration** before Generate token.
+   GitHub permits infinite lifetimes subject to account/organization/enterprise
+   policy. If the option is unavailable or blocked, stop and report the policy
+   restriction; do not substitute a classic token, broaden permissions or change
+   policy. Owner revocation/replacement remains available. Account policy was not
+   queried by Recovery; the owner creation form is the actual check.
+   [GitHub token instructions](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens),
+   [maximum lifetime policy](https://docs.github.com/en/organizations/managing-programmatic-access-to-your-organization/setting-a-personal-access-token-policy-for-your-organization).
+   Enter A only in Recovery's Network secret UI with allowed host `api.github.com`.
+   Enter B/PFX/password directly in Signing Settings → Secrets and variables →
+   Actions → Repository secrets, using the exact names above, or the trusted
    local interactive `gh secret set NAME --repo justintanghx/CostFlow-Signing`.
    Never pass a private value with `--body`, in shell command text, chat, Git,
    an evidence file or an agent tool. Agent never relays these values. `gh`
