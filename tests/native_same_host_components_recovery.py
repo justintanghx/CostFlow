@@ -30,7 +30,7 @@ from tests.synthetic_recovery_paths import directory_identity  # noqa: E402
 restore = base.restore
 IMAGE, IMAGE_ID = base.IMAGE, base.IMAGE_ID
 MIB, GIB = base.MIB, base.GIB
-ACTIVATION_REF = "refs/heads/cloud/same-host-components-template0-20261004"
+ACTIVATION_REF = "refs/heads/cloud/same-host-components-delivery-20261004"
 WORK_SECONDS, CLEANUP_SECONDS = 660, 90
 SOURCE_DATABASES = {"postgres": "components_source_primary", "_supabase": "components_source_secondary"}
 SOURCE_BASELINE_SQL = """SELECT json_build_object(

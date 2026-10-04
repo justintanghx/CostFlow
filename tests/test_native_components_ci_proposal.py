@@ -21,7 +21,10 @@ def reviewed():
 
 
 @pytest.mark.parametrize("field,value", [("GITHUB_ACTIONS","false"),("GITHUB_REPOSITORY","other/repo"),
-    ("GITHUB_REF",native.base.ACTIVATION_REF),("GITHUB_RUN_ATTEMPT","2"),("MAX_INCREMENTAL_USD","1"),
+    ("GITHUB_REF",native.base.ACTIVATION_REF),
+    ("GITHUB_REF","refs/heads/cloud/same-host-components-template0-20261004"),
+    ("GITHUB_REF","refs/heads/cloud/same-host-components-repaired-20261004"),
+    ("GITHUB_REF","refs/heads/cloud/same-host-components-qualify-20261004"),("GITHUB_RUN_ATTEMPT","2"),("MAX_INCREMENTAL_USD","1"),
     ("REVIEWED_PLAN","GitHubTeam"),("REVIEWED_ZERO_USD_STOP_USAGE","false"),("PARENT_REVIEW_SHA256",""),
     ("FREE_MINUTES_REMAINING",""),("FREE_MINUTES_REMAINING","14.9"),("FREE_MINUTES_REMAINING","NaN"),
     ("FREE_MINUTES_REMAINING","Infinity"),("FREE_MINUTES_REMAINING","2001"),("BUDGET_REVIEW_UTC",""),
@@ -51,6 +54,9 @@ def test_component_workflow_is_disabled_single_job_readonly_and_frozen():
     assert set(jobs)=={"linux"}
     job=jobs["linux"]
     assert job["if"].startswith("false &&") and job["timeout-minutes"]==15
+    trigger=workflow.get("on",workflow.get(True))
+    assert trigger["push"]["branches"]==[native.ACTIVATION_REF.removeprefix("refs/heads/")]
+    assert "github.ref == '"+native.ACTIVATION_REF+"'" in job["if"]
     assert job["runs-on"]=="ubuntu-24.04" and workflow["permissions"]=={"contents":"read"}
     assert workflow["concurrency"]["group"]=="same-host-recovery-one-synthetic-qualification"
     assert all(job["env"][key]=="" for key in ("FROZEN_SOURCE_SHA","FROZEN_SOURCE_TREE","PARENT_REVIEW_SHA256","BUDGET_REVIEW_UTC","FREE_MINUTES_REMAINING","RESERVED_ARTIFACT_BYTES"))

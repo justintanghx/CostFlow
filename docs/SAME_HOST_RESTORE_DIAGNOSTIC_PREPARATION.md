@@ -186,9 +186,12 @@ replays are offline delivery evidence, using retained PG17 surrogate observation
 and explicit producer-contract fixtures. They do not recover the lost PG15
 receipt or qualify native image/ten-service recovery. `always()` attempts delivery
 after step failure; job timeout/VM loss or unsafe staging can still prevent it.
-The workflow remains disabled with blank authorization fields and still names
-the consumed template0 ref. Any future native attempt requires a separately
-reviewed unused activation ref, exact repaired source/tree and fresh single-run
+The workflow remains disabled with blank authorization fields. Its current
+[preflight correction](rehearsal/components-delivery-fresh-ref-preflight-20261004/README.md)
+binds the trigger, job and native guard to the unused delivery ref; the prior
+3d10 source still expected the consumed template0 ref and rejects a fresh event.
+The correction changes the exact frozen source identity, so execution awaits
+parent rebinding to the published corrected source/tree and fresh single-run
 authorization; historical refs, sources and ledgers cannot be reused. No new CI run,
 server call, production mutation, migration, deployment or transfer is authorized
 or executed by this repair.
