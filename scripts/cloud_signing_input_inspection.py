@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 from costflow.services.package_content import _safe_member  # noqa: E402
 from scripts import release_signing_preflight as gate  # noqa: E402
 
-REF = "refs/heads/cloud/signing-input-inspection-activation-v1"
+REF = "refs/heads/cloud/signing-input-inspection-activation-v2"
 WORKFLOW = ".github/workflows/cloud-signing-input-inspection.yml"
 SOURCE = {"commit": "550d14fbfb4d90867b66c639fff75237c456020d",
           "tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf"}

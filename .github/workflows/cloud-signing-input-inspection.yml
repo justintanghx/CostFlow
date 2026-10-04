@@ -1,7 +1,7 @@
 name: Existing v5 signing input inspection (disabled)
 'on':
   push:
-    branches: [cloud/signing-input-inspection-activation-v1]
+    branches: [cloud/signing-input-inspection-activation-v2]
 permissions:
   contents: read
   actions: read
@@ -15,7 +15,7 @@ jobs:
       github.event_name == 'push' && github.event.created == true && github.event.deleted == false &&
       github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000' &&
       github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
-      github.ref == 'refs/heads/cloud/signing-input-inspection-activation-v1' &&
+      github.ref == 'refs/heads/cloud/signing-input-inspection-activation-v2' &&
       github.workflow_sha == github.sha && github.event.after == github.sha
     runs-on: windows-2025
     timeout-minutes: 10
@@ -64,7 +64,7 @@ jobs:
             $headers=@{Authorization=('Bearer '+$env:GH_TOKEN);Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
             $paths=@{run='actions/runs/37156911118';artifact='actions/artifacts/11285802911';
               source='git/commits/550d14fbfb4d90867b66c639fff75237c456020d';
-              history='actions/runs?branch=cloud%2Fsigning-input-inspection-activation-v1&per_page=2'}
+              history='actions/runs?branch=cloud%2Fsigning-input-inspection-activation-v2&per_page=2'}
             foreach($name in $paths.Keys) {
               $value=Invoke-RestMethod -Uri ('https://api.github.com/repos/justintanghx/CostFlow/'+$paths[$name]) -Headers $headers -TimeoutSec 30 -MaximumRedirection 0
               [IO.File]::WriteAllText((Join-Path $api ($name+'.json')),($value|ConvertTo-Json -Depth 40),[Text.UTF8Encoding]::new($false))

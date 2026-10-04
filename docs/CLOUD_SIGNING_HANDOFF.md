@@ -34,6 +34,16 @@ Independent read-only review passed **19 focused cases**, and Ruff plus all seve
 PowerShell AST checks passed. This is offline validation; the repaired checkout,
 SDK, input manifest and real signing have not been qualified on Windows.
 
+The parent's subsequent preparation request selects fresh ref
+`refs/heads/cloud/signing-input-inspection-activation-v2`. Only the disabled
+workflow/ref/approval scaffold moves to v2; the consumer algorithm, exact v5
+input and fixed SDK remain unchanged. Freeze the repaired source and proposal
+before parent execution review. The previous failure is an inspection-script
+byte-consistency failure, not a failed original package check: v1 never downloaded
+that package. Its ref and run remain consumed. No v2 activation is created by
+preparation, and the same one-run 10-minute/20-weighted-minute, 128-KiB/one-day,
+zero-paid-spend limits apply.
+
 ## Current native public Root cleanup qualification — October 4
 
 Consumed [v7 run 37167446084](https://github.com/justintanghx/CostFlow/actions/runs/37167446084)

@@ -291,9 +291,17 @@ def test_sdk_vendor_hash_and_version_drift_is_rejected(case):
 
 def test_workflow_is_inert_and_official_download_hard_fails_raw_hash():
     value = yaml.safe_load((consumer.ROOT / consumer.WORKFLOW).read_text())
+    branch = consumer.REF.removeprefix("refs/heads/")
+    assert value["on"] == {"push": {"branches": [branch]}}
+    scaffold = json.loads((consumer.ROOT / "scripts/cloud_signing_input_inspection_approval.json").read_bytes())
+    assert scaffold["activation"] == {"ref": consumer.REF, "workflow_path": consumer.WORKFLOW}
+    assert scaffold["enabled"] is False and scaffold["zero_spend"]["approved"] is False
     assert value["permissions"] == {"contents": "read", "actions": "read"}
     job = value["jobs"]["input_inspection"]
     assert job["if"].startswith("false &&") and job["runs-on"] == "windows-2025" and job["timeout-minutes"] == 10
+    assert "github.ref == '" + consumer.REF + "'" in job["if"]
+    api = next(s["run"] for s in job["steps"] if "Read exact producer" in s.get("name", ""))
+    assert "branch=" + branch.replace("/", "%2F") + "&per_page=2" in api
     assert all(v == "" for k, v in job["env"].items() if k.startswith("FROZEN_"))
     download = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/download-artifact@"))
     assert download["uses"] == "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c"
