@@ -510,6 +510,19 @@ The source version is 2.4.6, but a version string does not identify an artifact.
 results are not current-integration acceptance. Preserve the public tag/feed
 and assets. Do not overwrite them or attempt a same-version 2.4.6 update.
 
+`scripts/cloud_release_assets.py --metadata-only --manifest <SOURCE_BOUND_JSON>
+--manifest-sha256 <SHA256>` can separately inspect the retained published
+immutable original assets without staging or binary transfer. For this private
+repository, add `--metadata-use-existing-token` to use the existing `GH_TOKEN`
+for fixed official metadata GETs only; anonymous mode never reads that token.
+It reuses the acquisition metadata validators and resolves the actual official
+tag to the pinned product commit, including up to four annotated tag objects.
+The dated observation requests cache revalidation but does not prove origin
+freshness, downloaded-byte integrity, tag signatures or Windows acceptance.
+It grants no execution authority; acquisition must read metadata again and
+verify bytes. Existing prepared Windows source/fixture pins are not rebound by
+this separate development check.
+
 Use the verified preceding **2.4.5** Setup/full package/feed and its exact
 installed Update.exe as the upgrade baseline for the existing 2.4.6 release
 tooling. Validate its actual hash, Valid Authenticode and continuity with the
