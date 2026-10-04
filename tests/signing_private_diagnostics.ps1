@@ -8,7 +8,7 @@ $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput($source,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Synthetic helper parse rejected'}
 foreach($name in @('Hash-Bytes','Set-SigningDiagnosticStep','Get-SigningExceptionType','Save-SigningPrimaryFailure',
-    'Add-SigningCleanupFailure','Check-Leaf','Check-NativeChain','Write-NewJson')) {
+    'Add-SigningCleanupFailure','Check-Leaf','Set-NativeChainPolicy','Check-NativeChain','Write-NewJson')) {
     $function=$ast.Find({param($node)$node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name},$true)
     . ([scriptblock]::Create($function.Extent.Text))
 }
@@ -31,6 +31,8 @@ function New-SyntheticLeaf([bool]$Ca=$false,[bool]$CodeEku=$true,[bool]$Expired=
     $request=[Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=Offline Synthetic',$key,
         [Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
     $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($Ca,$false,0,$true))
+    $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new(
+        [Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DigitalSignature,$true))
     $oids=[Security.Cryptography.OidCollection]::new()
     [void]$oids.Add([Security.Cryptography.Oid]::new($(if($CodeEku){'1.3.6.1.5.5.7.3.3'}else{'1.3.6.1.5.5.7.3.2'})))
     $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($oids,$false))

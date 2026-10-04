@@ -103,6 +103,7 @@ function Check-Leaf($Certificate) {
     Set-SigningDiagnosticStep 'leaf-extensions' 'LEAF_EXTENSIONS_REJECTED'
     $eku = @($Certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' })
     $constraints = @($Certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.19' })
+    $usage = @($Certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.15' })
     # Policy subject/issuer are the existing CN labels, not complete rendered
     # DNs. The complete certificate identity remains pinned by its raw DER hash.
     Set-SigningDiagnosticStep 'leaf-identity' 'LEAF_IDENTITY_REJECTED'
@@ -112,7 +113,25 @@ function Check-Leaf($Certificate) {
     if (('CN=' + $Certificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false)) -cne $policy.signer.subject -or
         ('CN=' + $Certificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$true)) -cne $policy.signer.issuer) { throw 'Leaf name rejected' }
     Set-SigningDiagnosticStep 'leaf-constraints' 'LEAF_CONSTRAINTS_REJECTED'
-    if ($constraints.Count -ne 1 -or $constraints[0].CertificateAuthority) { throw 'Leaf constraints rejected' }
+    # RFC5280 4.2.1.9: absent BasicConstraints confers no CA authority.
+    # The pinned existing leaf omits it. Match the retained public verifier:
+    # require digital signing, forbid certificate signing, and reject CA=true
+    # or ambiguous extensions. Exact DER/identity pins above remain mandatory.
+    if ($constraints.Count -gt 1 -or $usage.Count -ne 1) { throw 'Leaf constraints rejected' }
+    $ca = $false
+    if ($constraints.Count -eq 1) {
+        $decodedConstraints = [Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($constraints[0],$constraints[0].Critical)
+        # Explicit getter calls propagate malformed-DER exceptions; PowerShell
+        # property access can turn a throwing getter into a null value.
+        $ca = $decodedConstraints.get_CertificateAuthority()
+    }
+    $decodedUsage = [Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new($usage[0],$usage[0].Critical)
+    $keyUsage = $decodedUsage.get_KeyUsages()
+    if ($ca -or
+        -not ($keyUsage -band [Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DigitalSignature) -or
+        ($keyUsage -band [Security.Cryptography.X509Certificates.X509KeyUsageFlags]::KeyCertSign)) {
+        throw 'Leaf constraints rejected'
+    }
     Set-SigningDiagnosticStep 'leaf-eku' 'LEAF_EKU_REJECTED'
     if ($eku.Count -ne 1 -or '1.3.6.1.5.5.7.3.3' -notin @($eku[0].EnhancedKeyUsages.Value)) { throw 'Leaf EKU rejected' }
     Set-SigningDiagnosticStep 'leaf-validity' 'LEAF_VALIDITY_REJECTED'

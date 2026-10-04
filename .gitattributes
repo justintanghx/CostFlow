@@ -63,3 +63,9 @@
 /docs/signing-owner-approval/run-37176577784.receipt.json -text
 /docs/signing-owner-approval/run-37167446084.receipt.json -text
 /.gitattributes text eol=lf
+/tests/signing_private_profile.ps1 text eol=lf
+/tests/fixtures/signing_private_validation/*.ps1 text eol=lf
+/tests/fixtures/signing_private_validation/*.cer -text
+/tests/fixtures/signing_private_validation/*.json text eol=lf
+/scripts/owner/Submit-CostFlowSigningHandoff.ps1 text eol=lf
+/tests/test_signing_private_profile.py text eol=lf
