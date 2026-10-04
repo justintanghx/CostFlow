@@ -139,7 +139,9 @@ function Assert-PublicLaunchBundle([object]$Value) {
     }
 }
 function Invoke-PublicApi([string]$Method,[string]$Endpoint,[object]$Body=$null) {
-    $args=@('api',"repos/$destination/$Endpoint",'--method',$Method,'-H','X-GitHub-Api-Version:2022-11-28')
+    $endpointPath="repos/$destination"
+    if ($Endpoint) {$endpointPath+="/$Endpoint"}
+    $args=@('api',$endpointPath,'--method',$Method,'-H','X-GitHub-Api-Version:2022-11-28')
     $inputJson=$null
     if ($null -ne $Body) {$args+=@('--input','-');$inputJson=$Body|ConvertTo-Json -Depth 30 -Compress}
     return (Invoke-OwnerGh $args $inputJson)|ConvertFrom-Json
