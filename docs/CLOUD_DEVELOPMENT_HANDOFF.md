@@ -1,4 +1,68 @@
-# 云端开发交接 — 2026-10-01
+# 云端开发交接 — 2026-10-04
+
+## 当前启动入口与独立验收边界
+
+云端开发继续推进，不以签名待批为总开关。GitHub `main` 保持
+`1178b2ccca247d526ae3dd564d209f341b588ab3` / tree
+`79a1d5df0d5bfd1a542adad41cdba45186e1af50`。本轮从两个开发整合 ref 的共同
+`f24723401114199b5a34f500d48c3516f133a71e` / tree
+`c69ff45e8037872635eb56f10f4f381451df59fe` 出发，只修复既有
+`scripts/cloud_dev.py` 的运行时检查，不引入另一套安装器或编排框架。
+每次任务用 Git 和 `doctor` 记录实际 checkout HEAD/tree/dirty，不把 main、
+整合分支、已发布环境快照或历史原生资格当成同一身份。
+
+已有整合祖先包含 e7、合格 synthetic signing ownership 源码/结果
+`0c155cba` / `84e2fa22`、host V3 `effdf736`、host 验收文档 `3929121c`、
+exact-command/read-client `098283b4` 和 fixture `77c25ac9`，无需重复拣选。
+e7 后的实际改动包括有界 Git/source 预检、unsigned 字节/自检绑定、禁用的签名和
+Windows 准备，以及已归档的 auth/session/restore/component 合成资格。
+后续组合源码不自动继承这些固定原生源的通过资格；原回执和失败历史保留。
+
+独立可运行入口仍为同一个 `scripts/cloud_dev.py`。在已获授权的云端 Linux
+机器、Python **3.13.7** 下，从 GitHub 新建 checkout 和仓库外的新目录：
+
+```sh
+git clone --single-branch --branch cloud/cloud-chain-integration-20261002 https://github.com/justintanghx/CostFlow.git /workspace/CostFlow-task
+cd /workspace/CostFlow-task
+git rev-parse HEAD HEAD^{tree}
+git status --porcelain
+python scripts/cloud_dev.py setup --venv /workspace/CostFlow-task-venv
+/workspace/CostFlow-task-venv/bin/python scripts/cloud_dev.py doctor
+/workspace/CostFlow-task-venv/bin/python scripts/cloud_dev.py static
+/workspace/CostFlow-task-venv/bin/python scripts/cloud_dev.py smoke --output /workspace/CostFlow-task-smoke
+```
+
+setup 继续严格校验原输入/锁 SHA、锁定构建后端，且仅为 crcmod 开放源码构建。
+它现在在新解释器中执行同一个 doctor 作为安装终点。doctor 必须通过准确 Python
+版本、七文件锁绑定、当前平台适用的全部锁定 distribution 版本及有界 `pip --isolated check`，
+并维持可选 Tencent SDK 与应用环境隔离；失败返回非零，不能只输出缺失包然后成功。
+版本检查不证明已安装包文件未被篡改；新安装的下载哈希由 setup 验证。
+existing venv 和输出目录继续拒绝覆盖，所有产物都是七天缓存。
+
+本轮验收是**干净 checkout → 全新 hash-locked setup → 严格 doctor → static →
+既有 smoke**。Windows `build-unsigned` 保持真实 Windows 门禁，Linux 在创建输出前
+拒绝执行。禁止把这一拒绝、Linux 离屏结果或历史 Windows build 写成当前构建通过。
+最终实测身份、退出码、JUnit 和文件摘要归入
+[本轮复建证据](rehearsal/cloud-rebuild-20261004/validation.json)。
+
+保存的 `/workspace/CostFlow-Recovery-task-e7a82530`、runtime 和独立 helper SHA256
+`7930b5796d12243d21507a3cd5565107e37927dbc6206851eec421169d9933e9` 不改。
+仓库内 `cloud_environment_bootstrap.py` 仍是旧 `2c56322e` 候选，并非已发布 e7 helper；
+不得拿它更新快照或启动配置。复建源码交付不会自动执行 SETUP/Republish/Start skill，
+也不证明下一台机器已经继承最新准备文件。
+
+| 独立链路 | 成熟源码/已完成证据 | 仍需真实终点 |
+| --- | --- | --- |
+| Linux auth/session 与合成冷恢复 | [现有完整方案资格表](CLOUD_FULL_PLAN_STATUS.md)；保留 cache-independent native、四容器及 fresh-cluster 原始回执 | 当前十服务配置/资源、TLS 边缘、生产权限与应用恢复；本轮不再触发 CI |
+| D components | [run37198736182 原始交付](rehearsal/components-delivery-native-attempt-20261004/README.md)，源 `917d4520`；两库/globals/sequence/六文件/反例及 owned cleanup | [既有 owner recovery setup](../deployment/server-reference/OWNER_RECOVERY_SETUP.md) 中的真实覆盖、独立 oracle、私有捕获/存储及生产恢复 |
+| Host inventory/read-client | [当前待办表](CLOUD_CHAIN_PENDING_20261003.md) 中的已安装 helper 与保存 command 报告 | `cmd-im4yg8hw` API exact body/settings 读回、已批准 read-grant 关联；TAT/grants/backup coverage 仍 false，不能由截图推断通过 |
+| 签名与当前 Windows 产品 | 独立 preparation 分支上的固定串行修正和历史 ownership/Root/Pack 资格，仅保持准备 | 用户最新指示：v3 不安装、不新 run；旧 artifact `11285802911` 已报告过期，任何后续输入必须重新验证可用性、完整字节和当前授权，不能复用过期输入 |
+
+本轮不改 main、生产、权限、凭据、服务器、发布或签名安装，不新增资源或费用，
+不合并 activation refs。以下章节保留较早批次的证据/预算/授权历史；它们不能覆盖
+上述当前入口和执行边界，也不再作为当前输入有效性或重跑授权。
+
+## 历史批次与原始证据
 
 当前隔离基础状态以 [性能栈交接](CLOUD_PERFORMANCE_FOUNDATION.md) 和
 `.devcontainer/perf/foundation.json` 为准：run36858782580已通过真实Linux容器

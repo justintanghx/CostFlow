@@ -75,7 +75,11 @@ python scripts/cloud_dev.py setup --venv /tmp/costflow-task-venv
 Windows云端对应新目录 `D:\task\venv`，解释器路径为 `D:\task\venv\Scripts\python.exe`。
 setup拒绝覆盖已有虚拟环境；失败目录保留，选择新目录重试。输出目录必须新建且在仓库外。
 `requirements/cloud-locks.json`绑定输入及lock哈希；输入变化不重新锁定会拒绝执行。
-doctor仅报告版本/哈希/脏状态，不打印环境变量或DSN。
+setup结束前在新解释器执行同一个doctor。doctor先检查准确Python版本、七文件锁绑定、
+当前平台适用的全部锁定distribution版本、应用环境中的可选Tencent SDK隔离，以及有界
+`pip --isolated check`；通过才报告版本/哈希/脏状态，不打印环境变量或DSN。
+错误解释器、缺失/漂移包和依赖冲突均返回非零。新建checkout的当前运行顺序与
+最新独立验收边界统一见[云端开发交接](CLOUD_DEVELOPMENT_HANDOFF.md#当前启动入口与独立验收边界)。
 static是编译、新工具Ruff、生成文档和diff检查；不是所有产品源文件lint/完整gate。
 smoke是字段保护、编码、bundle和缓存定向测试，不是业务发布资格。
 

@@ -1,5 +1,13 @@
 # Cloud-chain preparation: current pending acceptance
 
+Current execution steering is consolidated in
+[the cloud development handoff](CLOUD_DEVELOPMENT_HANDOFF.md#当前启动入口与独立验收边界).
+Cloud environment/runtime verification proceeds independently of signing.
+The owner now reports the original artifact `11285802911` expired; it is
+historical evidence, not a usable input. Later signing v3 stays preparation-only:
+no installation or new run. The older signing installation/batch statements
+below retain their historical scope and do not authorize replay or expired input.
+
 ## Current qualification and remaining work — October 4
 
 The D component implementation and safety/delivery results are selected from
