@@ -1,5 +1,37 @@
 # CostFlow cloud signing preparation — zero added spend
 
+## Current public Root normal-path qualification — October 4
+
+[Run37167446084 attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37167446084)
+passed one 39-second Windows job on exact source
+`308e01f9fc38ce9d7d9c5716a96ab825b6eee562`, tree
+`736d54b0a0808aa691d7b6f844d1b830ec6ec6ff`. The
+[closed public outcome](signing-owner-approval/run-37167446084.public.json) and
+[original 605-byte receipt](signing-owner-approval/run-37167446084.receipt.json)
+confirm Add and owned-context Delete with error 0, introduced certificate absence,
+the preserved complete baseline SHA-256 multiset, store closure and positive
+normal cleanup. Both operations passed 18 fresh conditions and each reserved and
+completed one targeted confirmation. Recovery independently downloaded the
+44,204-byte artifact, verified its digest, outer/inner CRC, exact five-member
+allowlist/caps/hashes and receipt identity, and viewed both public CA images.
+This reopens emitted evidence; it does not query the disposed runner again.
+
+The selected Root runtime and disabled workflow/public CA bytes are identical
+to that qualified source. The integration tree also retains later B/C/D repairs
+and is not itself natively qualified. Offline tests use the same public deletion
+control text in a hash-bound projection that excludes raw PID/TID/SID/HWND facts;
+unrelated owner intake and internal real-signing changes are excluded. The
+[Root review](CLOUD_SIGNING_ROOT_REHEARSAL_REVIEW.md) records the exact boundary.
+Workflow pins remain blank, the job remains literal-disabled, and approval,
+confirmation and zero-spend switches remain false. Historical v4 failure facts
+remain unchanged. v5/v6/v7 allocations are consumed and cannot be replayed.
+
+Qualification covers only this public CA's normal temporary CurrentUser/Root
+path on that disposable runner. Real private-key custody, Sign-mode integration,
+product signing/timestamps, publisher chain/revocation, installation/upgrade,
+outside-runner trust, SmartScreen, abrupt-termination cleanup and release remain
+unqualified. This integration performs no native operation or CI activation.
+
 ## Current owner handoff — workstream C, 2026-10-03
 
 The next private unsigned experiment is prepared at **2.4.7-rc.1**, on top of

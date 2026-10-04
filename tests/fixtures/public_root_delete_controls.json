@@ -1,0 +1,44 @@
+{
+  "schema": "costflow.public_root_delete_control_fixture.v1",
+  "source_commit": "308e01f9fc38ce9d7d9c5716a96ab825b6eee562",
+  "source_path": "docs/signing-owner-approval/run-37165794918.observation.json",
+  "source_sha256": "6e01228ac0b146e793077fefce3ef20a665f1f8e16a9fed034129cf77185a213",
+  "decision_predicates": {
+    "safe_controls": true,
+    "user": true,
+    "fresh_scope": true,
+    "process_start": true,
+    "desktop": true,
+    "operation": true,
+    "public_der": true,
+    "live_importer": true,
+    "current_stage": true,
+    "owned_delete": true,
+    "pid": true,
+    "unique_yes_no": true,
+    "displayed_sha1": true,
+    "session": true,
+    "tid": true,
+    "strict_control_classes": true,
+    "exact_ca": true,
+    "exact_operation_question": false
+  },
+  "controls": [
+    {
+      "class": "Button",
+      "text": "&Yes"
+    },
+    {
+      "class": "Button",
+      "text": "&No"
+    },
+    {
+      "class": "Static",
+      "text": ""
+    },
+    {
+      "class": "Static",
+      "text": "Do you want to DELETE the following certificate from the Root Store?\r\n\r\nSubject : CostFlow Internal CA, CostFlow, CN\r\nIssuer : Self Issued\r\nTime Validity : Wednesday, June 24, 2026 through Tuesday, June 24, 2036\r\nSerial Number : 4E2301C3 9FC668A3 4DBD27DF DCE33848\r\nThumbprint (sha1) : 87734B6E F04C407D 3DC2E149 06C8ECBE EAEB8EC4\r\nThumbprint (md5) : 54F424C9 851548C1 694839E4 1D3C1700\r\n"
+    }
+  ]
+}

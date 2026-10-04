@@ -32,3 +32,11 @@
 /velopack_poc/InstallCert.ps1 text eol=lf
 /.python-version text eol=lf
 /requirements/cloud-locks.json text eol=lf
+
+# Public CurrentUser Root preparation: preserve the qualified public source bytes.
+/scripts/CostFlowCurrentUserRoot.cs text eol=lf
+/scripts/Invoke-CostFlowCurrentUserRoot.ps1 text eol=lf
+/scripts/Invoke-BoundedPublicRootRehearsal.ps1 text eol=lf
+/scripts/cloud_signing_trust.py text eol=lf
+/scripts/public/*.cer -text
+/scripts/cloud_signing_root_rehearsal_approval.json text eol=lf

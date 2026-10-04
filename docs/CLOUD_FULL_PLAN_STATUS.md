@@ -1365,3 +1365,19 @@ owned-child termination proves only process stop. Store mutation/absence, baseli
 preservation, trust and cleanup remain unqualified. The safe public image and
 closed result are retained without raw native identifiers. No Root implementation,
 activation, trust change, key operation or native rerun is part of this integration.
+
+## Public Root normal-path outcome integration — 2026-10-04
+
+[Run37167446084 attempt1](signing-owner-approval/run-37167446084.public.json)
+passed one 39-second Windows job on source308e01f9/tree736d54b0: exact public-CA
+Add and owned-context Delete both returned success/error0; introduced absence,
+complete baseline preservation, store closure and normal cleanup passed. Recovery
+independently verified downloaded artifact bytes/CRC/five-member hashes, the
+original 605-byte receipt, both 18-condition confirmations and terminal results.
+Only the exact selected Root runtime/public CA bytes and disabled workflow were
+integrated; later B/C/D repairs and the earlier failed v4 record remain intact.
+The integration tree has no new native qualification. Raw native identities stay
+out of public summaries and the regression fixture. All preparation gates remain
+disabled/blank; v7 is consumed. Real signing/custody, publisher revocation, outside
+runner trust, installation/upgrade, abrupt loss and release remain unqualified.
+No new CI, activation, key or trust-store action occurred in this integration.
