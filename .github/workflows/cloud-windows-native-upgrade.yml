@@ -72,6 +72,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Reject disabled or mismatched trust allocation before asset transfer
         run: |
+          foreach ($name in @('PublicRootConfirmation.ps1','Invoke-BoundedPublicRootRehearsal.ps1','Invoke-CostFlowCurrentUserRoot.ps1','Observe-PublicRootDialog.ps1')) {
+            $tokens = $null; $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "scripts/$name"),[ref]$tokens,[ref]$parseErrors)
+            if ($parseErrors.Count -ne 0) { throw 'Reviewed PowerShell helper syntax required before asset transfer' }
+          }
           . ./scripts/PublicRootConfirmation.ps1
           $approved = Read-PublicRootConfirmationApproval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_windows_historical_upgrade_approval.json" $env:FROZEN_APPROVAL_SHA256 -Mode HistoricalUpgrade
           if ($approved.schema -cne 'costflow.historical_windows_upgrade_approval.v1' -or
