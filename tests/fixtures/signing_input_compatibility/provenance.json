@@ -1,0 +1,71 @@
+{
+  "schema": "costflow.public_signing_input_writer_samples.v1",
+  "host_platform": "linux",
+  "native_windows_execution_performed": false,
+  "product_application_executed": false,
+  "signing_or_key_operations_performed": false,
+  "producer": {
+    "commit": "550d14fbfb4d90867b66c639fff75237c456020d",
+    "path": "scripts/cloud_unsigned_product.py",
+    "file_sha256": "64412c1b8e6815628b0f4884ba684ca4076f655e238ced6be84ff2777b86f15d",
+    "make_transport_source_sha256": "8037e20013030e7ac4620b2dc66b5ea50dd78fe1b569c10c563e172f8277ca46",
+    "python_version": "3.13.7",
+    "methods": [
+      "ZipFile.write",
+      "ZipFile.writestr"
+    ],
+    "windows_creator_metadata_simulated": true,
+    "public_file_permissions": "0o666",
+    "build_entrypoint_executed": false,
+    "real_product_bytes_used": false,
+    "shared_inventory_crc_and_packaged_tree_checkers_used": true
+  },
+  "official_upload": {
+    "commit": "b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+    "version": "6.0.0",
+    "dist_path": "dist/upload/index.js",
+    "dist_sha256": "0ab64518113c41b9bcb26c5e64310d67c8e41ff2dc4f0971a498447d8e626679",
+    "artifact_library_version": "5.0.1",
+    "archiver_version": "7.0.1",
+    "zip_stream_version": "6.0.1",
+    "compress_commons_version": "6.0.2",
+    "action_startup_executed": false,
+    "writer": "exact compiled bundle archiver module 43084; only startup module 36664 replaced",
+    "public_mode_option": "0o666 to model Windows regular-file permissions; Linux runtime",
+    "compression_level": 0,
+    "member_name": "unsigned-product.zip",
+    "create_system": 3,
+    "external_attr_hex": "0x81b60020",
+    "flag_bits_hex": "0x0008"
+  },
+  "official_download": {
+    "commit": "3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
+    "skip_decompress": true,
+    "raw_bytes_saved_without_zip_rewriting": true
+  },
+  "samples": {
+    "frozen-producer-official-wrapper.zip": {
+      "bytes": 16034,
+      "sha256": "adeb3f82c71939de1721ebf32924a3afda27f8dabf3da37a6a305bcadbeeab99",
+      "transport_bytes": 15880,
+      "transport_sha256": "a85efd02cd7332e4b4fd63f77711c215786c97e85ca9f58d053fd8201e7bdda8",
+      "transport_members": 10,
+      "full_consumer_shared_readback_passed": true
+    },
+    "official-windows-upload.zip": {
+      "run_id": 37173361915,
+      "run_attempt": 1,
+      "artifact_id": 11291908491,
+      "bytes": 3232,
+      "sha256": "3791f400fd372eaf4fbc23ea6d6bd86854c1ed03e72f6de762e861b5bc632ec9",
+      "native_writer_sample": true,
+      "member_name": "costflow-public-upload.json",
+      "member_bytes": 3064,
+      "member_sha256": "05a5d9afd1bf8424de1a5cb278c74684505dba035ed8aa086763d1351720fceb",
+      "create_system": 3,
+      "external_attr_hex": "0x81b60020",
+      "flag_bits_hex": "0x0008",
+      "crc_passed": true
+    }
+  }
+}

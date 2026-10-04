@@ -1,7 +1,7 @@
 name: Existing v5 signing input inspection (disabled)
 'on':
   push:
-    branches: [cloud/signing-input-inspection-activation-v3]
+    branches: [cloud/signing-input-inspection-activation-v4]
 permissions:
   contents: read
   actions: read
@@ -15,7 +15,7 @@ jobs:
       github.event_name == 'push' && github.event.created == true && github.event.deleted == false &&
       github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000' &&
       github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
-      github.ref == 'refs/heads/cloud/signing-input-inspection-activation-v3' &&
+      github.ref == 'refs/heads/cloud/signing-input-inspection-activation-v4' &&
       github.workflow_sha == github.sha && github.event.after == github.sha
     runs-on: windows-2025
     timeout-minutes: 10
@@ -78,7 +78,7 @@ jobs:
             $headers=@{Authorization=('Bearer '+$env:GH_TOKEN);Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
             $paths=@{run='actions/runs/37156911118';artifact='actions/artifacts/11285802911';
               source='git/commits/550d14fbfb4d90867b66c639fff75237c456020d';
-              history='actions/runs?branch=cloud%2Fsigning-input-inspection-activation-v3&per_page=2'}
+              history='actions/runs?branch=cloud%2Fsigning-input-inspection-activation-v4&per_page=2'}
             foreach($name in $paths.Keys) {
               $stage='api-'+$name
               $value=Invoke-RestMethod -Uri ('https://api.github.com/repos/justintanghx/CostFlow/'+$paths[$name]) -Headers $headers -TimeoutSec 30 -MaximumRedirection 0
@@ -189,7 +189,8 @@ jobs:
             'scope','consumer','producer','artifact','source','source_archive','internal_manifest_sha256','payload_inventory_sha256','payload_files','payload_bytes','sign_targets','original_evidence','api_record_sha256','diagnostic','failure_code','receipt_write_diagnostic',
             'tool','cleanup_diagnostic','stage','predicate','exception_type','hresult','exit_code','os_error_code','subprocess_exit_code','commit','tree','run_id','workflow_sha','run_attempt','event','workflow_commit','workflow_path','branch','id','name','bytes','sha256','transport','members','release_version','path','pe','machine','optional_header','certificate_table_absent',
             'sha256_before','sha256_after','status','signature_type','subject','issuer','thumbprint','certificate_sha256','code_signing_eku','file_version','product_version','image_os','image_version','subject_der_hex','organization','organization_count',
-            'run','history','pins','authorization','python','api','preflight','download','combine','lock_manifest_sha256')
+            'run','history','pins','authorization','python','api','preflight','download','combine','lock_manifest_sha256',
+            'zip_rejection','archive_kind','member_category','safe_basename','member_name_sha256','member_index','create_system','external_attr_hex','mode_hex','type_hex','derived_type','dos_attributes_hex','file_size','compression_method','flag_bits_hex')
           function Test-PublicTree($Value,[int]$Depth=0) {
             if($Depth -gt 12) {return $false}
             if($null -eq $Value -or $Value -is [bool] -or $Value -is [int] -or $Value -is [long]) {return $true}
@@ -225,6 +226,39 @@ jobs:
               if($Schema -ceq 'costflow.internal_test_input_inspection.v1' -and -not $record.passed -and
                  ($record.failure_code -isnot [string] -or $record.failure_code -cnotmatch '^[A-Z0-9_]{1,80}$' -or
                   $record.failure_code -cne $record.diagnostic.predicate)) {throw 'STAGE_FAILURE_CODE_REJECTED'}
+              if($record.ContainsKey('zip_rejection')) {
+                $facts=$record.zip_rejection
+                $fields=@('archive_kind','member_category','safe_basename','member_name_sha256','member_index','create_system','external_attr_hex','mode_hex','type_hex','derived_type','dos_attributes_hex','file_size','compression_method','flag_bits_hex','predicate')
+                if($Schema -cne 'costflow.internal_test_input_inspection.v1' -or $record.passed -or
+                   $facts -isnot [System.Collections.IDictionary] -or $facts.Count -ne $fields.Count -or
+                   @($facts.Keys|Where-Object {$_ -cnotin $fields}).Count -ne 0 -or
+                   $facts.archive_kind -cnotin @('outer','transport','source','unspecified') -or
+                   $facts.member_category -cnotin @('none','other','transport','source','payload','evidence','metadata') -or
+                   $facts.predicate -cne $record.failure_code -or
+                   ($null -ne $facts.safe_basename -and $facts.safe_basename -cnotin @('unsigned-product.zip','source.zip','CostFlow.exe','experiment.json','policy.json','identity.json','unsigned-build.json','self-test.txt','[Content_Types].xml','_baked_version.txt','cacert.pem')) -or
+                   ($null -ne $facts.member_name_sha256 -and $facts.member_name_sha256 -cnotmatch '\A[0-9a-f]{64}\z')) {throw 'STAGE_ZIP_DIAGNOSTIC_REJECTED'}
+                $caps=@{member_index=10000;create_system=255;file_size=[long]::MaxValue;compression_method=65535}
+                foreach($key in $caps.Keys) {
+                  $number=$facts[$key]
+                  if($null -ne $number -and (($number -isnot [int] -and $number -isnot [long]) -or $number -lt 0 -or $number -gt $caps[$key])) {throw 'STAGE_ZIP_DIAGNOSTIC_REJECTED'}
+                }
+                foreach($key in @('external_attr_hex','mode_hex','type_hex','dos_attributes_hex','flag_bits_hex')) {
+                  $width=$(if($key -ceq 'external_attr_hex'){8}else{4})
+                  if($null -ne $facts[$key] -and ($facts[$key] -isnot [string] -or $facts[$key] -cnotmatch ('\A0x[0-9a-f]{'+$width+'}\z'))) {throw 'STAGE_ZIP_DIAGNOSTIC_REJECTED'}
+                }
+                if($null -eq $facts.create_system) {
+                  if($facts.member_category -cne 'none' -or @($fields|Where-Object {$_ -cnotin @('archive_kind','member_category','predicate') -and $null -ne $facts[$_]}).Count -ne 0) {throw 'STAGE_ZIP_DIAGNOSTIC_REJECTED'}
+                } else {
+                  if($facts.member_category -ceq 'none' -or $null -eq $facts.member_name_sha256 -or
+                     @(@('external_attr_hex','mode_hex','type_hex','derived_type','dos_attributes_hex','compression_method','flag_bits_hex')|Where-Object {$null -eq $facts[$_]}).Count -ne 0) {throw 'STAGE_ZIP_DIAGNOSTIC_REJECTED'}
+                  $attr=[Convert]::ToUInt32($facts.external_attr_hex.Substring(2),16)
+                  $mode=$attr -shr 16;$type=$mode -band 0xf000
+                  $types=@{0='unspecified';32768='regular';16384='directory';40960='symlink';4096='fifo';8192='char_device';24576='block_device';49152='socket'}
+                  $derived=$(if($types.ContainsKey([int]$type)){$types[[int]$type]}else{'unknown'})
+                  if($facts.mode_hex -cne ('0x{0:x4}' -f $mode) -or $facts.type_hex -cne ('0x{0:x4}' -f $type) -or
+                     $facts.dos_attributes_hex -cne ('0x{0:x4}' -f ($attr -band 0xffff)) -or $facts.derived_type -cne $derived) {throw 'STAGE_ZIP_DIAGNOSTIC_REJECTED'}
+                }
+              }
               if($Outcome -cne 'success') {$record.passed=$false}
               if($record.ContainsKey('internal_input_inspection_ready')) {$record.internal_input_inspection_ready=$false}
               $flags=@('key_operations_performed','input_application_executed','trust_store_changed')

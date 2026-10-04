@@ -92,7 +92,10 @@ try {
     if($tool.sha256_before -cne $tool.sha256_after -or (Get-Item -LiteralPath $tool.path).Length -ne $file.Length) {throw $predicate}
     $stage='version';$predicate='SDK_VERSION_REQUIRED'
     $tool.file_version=$file.VersionInfo.FileVersion;$tool.product_version=$file.VersionInfo.ProductVersion
-    if($tool.file_version -cnotmatch '^10\.0\.26100\.' -or $tool.product_version -cnotmatch '^10\.0\.26100\.') {throw $predicate}
+    # Microsoft's FileVersion is an independent display value (observed 4.00).
+    # ProductVersion identifies the SDK family installed at the fixed directory.
+    if($tool.product_version -isnot [string] -or $tool.product_version -cnotmatch '\A10\.0\.26100\.[0-9]{1,5}\z' -or
+       [int]($tool.product_version.Split('.')[-1]) -gt 65535) {throw $predicate}
     $tool.schema='costflow.signing_sdk_observation.v1';$tool.image_os=$env:ImageOS;$tool.image_version=$env:ImageVersion
     $stage='public-identity';$predicate='SDK_PUBLIC_IDENTITY_CAP'
     foreach($field in @('subject','issuer','file_version','product_version','image_os','image_version')) {

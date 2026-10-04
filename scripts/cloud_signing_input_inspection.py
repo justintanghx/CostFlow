@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 from costflow.services.package_content import _safe_member  # noqa: E402
 from scripts import release_signing_preflight as gate  # noqa: E402
 
-REF = "refs/heads/cloud/signing-input-inspection-activation-v3"
+REF = "refs/heads/cloud/signing-input-inspection-activation-v4"
 WORKFLOW = ".github/workflows/cloud-signing-input-inspection.yml"
 SOURCE = {"commit": "550d14fbfb4d90867b66c639fff75237c456020d",
           "tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf"}
@@ -134,63 +135,158 @@ def verify_provenance(run, artifact, source):
             "INSPECTION_SOURCE_TREE_DIFFERS")
 
 
-def bounded_zip(path, count, total):
-    """Use the existing Windows name/type validator before any member read."""
-    gate._ordinary(path)
-    with zipfile.ZipFile(path) as z:
-        rows = z.infolist()
-        require(len(rows) == count and sum(r.file_size for r in rows) <= total, "INSPECTION_ZIP_CAP")
-        names = set()
-        for row in rows:
-            _safe_member(row)
-            reason = gate._inventory_path_reason(row.filename)
-            require(reason is None and row.filename.casefold() not in names, "INSPECTION_ZIP_PATH")
-            names.add(row.filename.casefold())
-            require(not row.is_dir() and row.file_size > 0
-                    and stat.S_IFMT(row.external_attr >> 16) in {0, stat.S_IFREG}
-                    and row.compress_type in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}, "INSPECTION_ZIP_TYPE")
-            public_ca = row.filename == "payload/_internal/certifi/cacert.pem"
-            require(Path(row.filename).suffix.lower() not in gate.PRIVATE_SUFFIXES or public_ca,
-                    "INSPECTION_PRIVATE_MEMBER")
-        return {r.filename: r for r in rows}
+ZIP_BASENAMES = {"unsigned-product.zip", "source.zip", "CostFlow.exe", "experiment.json", "policy.json",
+                 "identity.json", "unsigned-build.json", "self-test.txt", "[Content_Types].xml",
+                 "_baked_version.txt", "cacert.pem"}
+ZIP_TYPES = {0: "unspecified", stat.S_IFREG: "regular", stat.S_IFDIR: "directory",
+             stat.S_IFLNK: "symlink", stat.S_IFIFO: "fifo", stat.S_IFCHR: "char_device",
+             stat.S_IFBLK: "block_device", stat.S_IFSOCK: "socket"}
+ZIP_FACT_FIELDS = {"archive_kind", "member_category", "safe_basename", "member_name_sha256", "member_index",
+                   "create_system", "external_attr_hex", "mode_hex", "type_hex", "derived_type",
+                   "dos_attributes_hex", "file_size", "compression_method", "flag_bits_hex", "predicate"}
+
+
+def zip_facts(kind, row, index, predicate):
+    # Never export an arbitrary decoded name or exception message. Known public
+    # basenames remain readable; all other names have only a digest and category.
+    name = row.filename if row else None
+    category = "none" if row is None else "other"
+    if name == "unsigned-product.zip":
+        category = "transport"
+    elif name == "source.zip":
+        category = "source"
+    elif name and name.startswith("payload/"):
+        category = "payload"
+    elif name and name.startswith("evidence/"):
+        category = "evidence"
+    elif name in METADATA:
+        category = "metadata"
+    basename = name.rsplit("/", 1)[-1] if name else None
+    mode = row.external_attr >> 16 if row else None
+    file_type = stat.S_IFMT(mode) if row else None
+    return {"archive_kind": kind, "member_category": category,
+            "safe_basename": basename if basename in ZIP_BASENAMES and row.orig_filename == name else None,
+            "member_name_sha256": digest(name.encode("utf-8", errors="surrogatepass")) if row else None,
+            "member_index": index, "create_system": row.create_system if row else None,
+            "external_attr_hex": f"0x{row.external_attr:08x}" if row else None,
+            "mode_hex": f"0x{mode:04x}" if row else None,
+            "type_hex": f"0x{file_type:04x}" if row else None,
+            "derived_type": ZIP_TYPES.get(file_type, "unknown") if row else None,
+            "dos_attributes_hex": f"0x{row.external_attr & 0xffff:04x}" if row else None,
+            "file_size": row.file_size if row and 0 <= row.file_size < 2 ** 63 else None,
+            "compression_method": row.compress_type if row else None,
+            "flag_bits_hex": f"0x{row.flag_bits:04x}" if row else None, "predicate": predicate}
+
+
+@contextmanager
+def zip_observation(kind, row=None, index=None):
+    """Attach bounded facts at the current container/member, preserving the first rejection."""
+    try:
+        yield
+    except Exception as error:
+        if not hasattr(error, "public_zip_diagnostic"):
+            code = getattr(error, "code", None) or gate._rejection_code(error)
+            if isinstance(error, zipfile.BadZipFile):
+                code = "INSPECTION_ZIP_READ_FAILED"
+            replacement = gate.PreparationError(code, code)
+            replacement.public_zip_diagnostic = zip_facts(kind, row, index, code)
+            raise replacement from None
+        raise
+
+
+def bounded_zip(path, count, total, kind="unspecified"):
+    """Inspect the actual producer's DOS/Unix formats without requiring S_IFREG."""
+    with zip_observation(kind):
+        gate._ordinary(path)
+        with zipfile.ZipFile(path) as z:
+            rows = z.infolist()
+            require(len(rows) == count, "INSPECTION_ZIP_COUNT")
+            names = set()
+            unpacked = 0
+            for index, row in enumerate(rows):
+                with zip_observation(kind, row, index):
+                    _safe_member(row)
+                    reason = gate._inventory_path_reason(row.filename)
+                    require(reason is None, "INSPECTION_ZIP_PATH")
+                    require(row.filename.casefold() not in names, "INSPECTION_ZIP_DUPLICATE")
+                    names.add(row.filename.casefold())
+                    require(row.create_system in {0, 3}, "INSPECTION_ZIP_CREATOR_UNSUPPORTED")
+                    mode = row.external_attr >> 16
+                    file_type = stat.S_IFMT(mode)
+                    require(not row.is_dir() and file_type != stat.S_IFDIR, "INSPECTION_ZIP_DIRECTORY")
+                    # Unix type is authoritative for creator 3. CPython Windows
+                    # write also retains a legacy Unix mode; writestr retains only
+                    # permissions. Both are supported, but special-type hints are
+                    # refused even with a DOS creator rather than silently ignored.
+                    require(file_type in {0, stat.S_IFREG}, "INSPECTION_ZIP_SPECIAL_TYPE")
+                    dos = row.external_attr & 0xffff
+                    require(not dos & 0x10, "INSPECTION_ZIP_DOS_DIRECTORY")
+                    require(not dos & 0x08, "INSPECTION_ZIP_DOS_VOLUME")
+                    require(not dos & 0x40, "INSPECTION_ZIP_DOS_DEVICE")
+                    require(not dos & 0x400, "INSPECTION_ZIP_DOS_REPARSE")
+                    require(dos == 0x80 or not dos & ~0x27, "INSPECTION_ZIP_DOS_ATTRIBUTES_UNSUPPORTED")
+                    require(row.file_size > 0, "INSPECTION_ZIP_EMPTY_MEMBER")
+                    unpacked += row.file_size
+                    require(unpacked <= total, "INSPECTION_ZIP_UNPACKED_CAP")
+                    require(row.compress_type in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED},
+                            "INSPECTION_ZIP_COMPRESSION_UNSUPPORTED")
+                    public_ca = row.filename == "payload/_internal/certifi/cacert.pem"
+                    require(Path(row.filename).suffix.lower() not in gate.PRIVATE_SUFFIXES or public_ca,
+                            "INSPECTION_PRIVATE_MEMBER")
+            return {r.filename: r for r in rows}
 
 
 def copy_member(z, name, target, cap):
-    info = z.getinfo(name)
-    require(0 < info.file_size <= cap, "INSPECTION_MEMBER_CAP")
-    with z.open(info) as src, target.open("xb") as dst:
-        while chunk := src.read(1024 * 1024):
-            dst.write(chunk)
-    require(target.stat().st_size == info.file_size, "INSPECTION_MEMBER_LENGTH")
+    kind = "outer" if name == "unsigned-product.zip" else "transport"
+    with zip_observation(kind):
+        info = z.getinfo(name)
+        with zip_observation(kind, info, z.infolist().index(info)):
+            require(0 < info.file_size <= cap, "INSPECTION_MEMBER_CAP")
+            with z.open(info) as src, target.open("xb") as dst:
+                while chunk := src.read(1024 * 1024):
+                    dst.write(chunk)
+            require(target.stat().st_size == info.file_size, "INSPECTION_MEMBER_LENGTH")
 
 
 def json_member(z, name):
-    require(0 < z.getinfo(name).file_size <= LIMITS["metadata_bytes"], "INSPECTION_METADATA_CAP")
-    raw = z.read(name)
-    value = json.loads(raw, object_pairs_hook=gate._unique_object, parse_constant=gate._nonfinite_json)
-    require(isinstance(value, dict), "INSPECTION_METADATA_OBJECT")
-    return value, {"path": name, "bytes": len(raw), "sha256": digest(raw)}
+    with zip_observation("transport"):
+        info = z.getinfo(name)
+        with zip_observation("transport", info, z.infolist().index(info)):
+            require(0 < info.file_size <= LIMITS["metadata_bytes"], "INSPECTION_METADATA_CAP")
+            raw = z.read(name)
+            value = json.loads(raw, object_pairs_hook=gate._unique_object, parse_constant=gate._nonfinite_json)
+            require(isinstance(value, dict), "INSPECTION_METADATA_OBJECT")
+            return value, {"path": name, "bytes": len(raw), "sha256": digest(raw)}
+
+
+def bytes_member(z, name, cap, predicate):
+    with zip_observation("transport"):
+        info = z.getinfo(name)
+        with zip_observation("transport", info, z.infolist().index(info)):
+            require(0 < info.file_size <= cap, predicate)
+            return z.read(info)
 
 
 def unsigned_pe(z):
     """Read only the owned main PE header; never launch a candidate or SDK tool."""
     info = z.getinfo("payload/CostFlow.exe")
-    with z.open(info) as f:
-        dos = f.read(64)
-        require(len(dos) == 64 and dos[:2] == b"MZ", "INSPECTION_MAIN_PE_DOS")
-        offset = struct.unpack_from("<I", dos, 60)[0]
-        require(64 <= offset <= 65536 and offset + 264 <= info.file_size, "INSPECTION_MAIN_PE_OFFSET")
-        f.seek(offset)
-        header = f.read(264)
-    require(len(header) == 264 and header[:4] == b"PE\0\0", "INSPECTION_MAIN_PE_SIGNATURE")
-    machine, sections, _, _, _, optional, flags = struct.unpack_from("<HHIIIHH", header, 4)
-    require(machine == 0x8664 and 0 < sections <= 96 and optional >= 240
-            and flags & 2 and not flags & 0x2000 and struct.unpack_from("<H", header, 24)[0] == 0x20B,
-            "INSPECTION_MAIN_PE_X64")
-    directories = struct.unpack_from("<I", header, 24 + 108)[0]
-    require(directories >= 5 and struct.unpack_from("<II", header, 24 + 112 + 32) == (0, 0),
-            "INSPECTION_MAIN_ALREADY_SIGNED")
-    return {"machine": "x64", "optional_header": "PE32+", "certificate_table_absent": True}
+    with zip_observation("transport", info, z.infolist().index(info)):
+        with z.open(info) as f:
+            dos = f.read(64)
+            require(len(dos) == 64 and dos[:2] == b"MZ", "INSPECTION_MAIN_PE_DOS")
+            offset = struct.unpack_from("<I", dos, 60)[0]
+            require(64 <= offset <= 65536 and offset + 264 <= info.file_size, "INSPECTION_MAIN_PE_OFFSET")
+            f.seek(offset)
+            header = f.read(264)
+        require(len(header) == 264 and header[:4] == b"PE\0\0", "INSPECTION_MAIN_PE_SIGNATURE")
+        machine, sections, _, _, _, optional, flags = struct.unpack_from("<HHIIIHH", header, 4)
+        require(machine == 0x8664 and 0 < sections <= 96 and optional >= 240
+                and flags & 2 and not flags & 0x2000 and struct.unpack_from("<H", header, 24)[0] == 0x20B,
+                "INSPECTION_MAIN_PE_X64")
+        directories = struct.unpack_from("<I", header, 24 + 108)[0]
+        require(directories >= 5 and struct.unpack_from("<II", header, 24 + 112 + 32) == (0, 0),
+                "INSPECTION_MAIN_ALREADY_SIGNED")
+        return {"machine": "x64", "optional_header": "PE32+", "certificate_table_absent": True}
 
 
 def inspect_archive(outer, scratch, policy):
@@ -199,19 +295,20 @@ def inspect_archive(outer, scratch, policy):
             and policy["source"]["release_version"] == "2.4.7-rc.1", "INSPECTION_POLICY_SOURCE")
     require(outer.stat().st_size == ARTIFACT["bytes"] and gate._sha256(outer) == ARTIFACT["sha256"],
             "INSPECTION_OUTER_BYTES")
-    members = bounded_zip(outer, 1, TRANSPORT["bytes"])
-    require(set(members) == {"unsigned-product.zip"}, "INSPECTION_OUTER_MEMBER")
+    members = bounded_zip(outer, 1, TRANSPORT["bytes"], "outer")
+    with zip_observation("outer", next(iter(members.values())), 0):
+        require(set(members) == {"unsigned-product.zip"}, "INSPECTION_OUTER_MEMBER")
     require(not scratch.exists(), "INSPECTION_SCRATCH_EXISTS")
     require(not any(p.is_symlink() or p.is_junction() for p in scratch.parents), "INSPECTION_SCRATCH_LINK")
     scratch.mkdir()
     inner = scratch / "unsigned-product.zip"
-    with zipfile.ZipFile(outer) as z:
+    with zip_observation("outer"), zipfile.ZipFile(outer) as z:
         copy_member(z, "unsigned-product.zip", inner, TRANSPORT["bytes"])
     require(inner.stat().st_size == TRANSPORT["bytes"] and gate._sha256(inner) == TRANSPORT["sha256"],
             "INSPECTION_TRANSPORT_BYTES")
     infos = bounded_zip(inner, TRANSPORT["members"], LIMITS["payload_bytes"]
-                        + LIMITS["source_archive_bytes"] + len(METADATA) * LIMITS["metadata_bytes"])
-    with zipfile.ZipFile(inner) as z:
+                        + LIMITS["source_archive_bytes"] + len(METADATA) * LIMITS["metadata_bytes"], "transport")
+    with zip_observation("transport"), zipfile.ZipFile(inner) as z:
         experiment, exp_row = json_member(z, "experiment.json")
         actual_policy, policy_row = json_member(z, "policy.json")
         require(gate._same(actual_policy, policy), "INSPECTION_TRANSPORT_POLICY")
@@ -236,8 +333,7 @@ def inspect_archive(outer, scratch, policy):
                 "INSPECTION_MEMBER_COVERAGE")
         identity, identity_row = json_member(z, "evidence/identity.json")
         unsigned, unsigned_row = json_member(z, "evidence/unsigned-build.json")
-        require(z.getinfo("evidence/self-test.txt").file_size <= LIMITS["metadata_bytes"], "INSPECTION_SELFTEST_CAP")
-        selftest = z.read("evidence/self-test.txt")
+        selftest = bytes_member(z, "evidence/self-test.txt", LIMITS["metadata_bytes"], "INSPECTION_SELFTEST_CAP")
         selftest_row = {"path": "evidence/self-test.txt", "bytes": len(selftest), "sha256": digest(selftest)}
         require(all(gate._same(identity.get(k), v) for k, v in {
             "head": SOURCE["commit"], "tree": SOURCE["tree"], "dirty": False, "release_qualified": False,
@@ -251,16 +347,18 @@ def inspect_archive(outer, scratch, policy):
                 and b"SELFTEST_FAILED" not in selftest
                 and unsigned.get("executable") == {"name": "CostFlow.exe", "bytes": main["bytes"], "sha256": main["sha256"]},
                 "INSPECTION_ORIGINAL_BUILD_SELFTEST")
-        require(z.getinfo("payload/_internal/_baked_version.txt").file_size <= 128
-                and z.read("payload/_internal/_baked_version.txt").strip() == b"2.4.7-rc.1", "INSPECTION_BAKED_VERSION")
+        require(bytes_member(z, "payload/_internal/_baked_version.txt", 128,
+                             "INSPECTION_BAKED_VERSION").strip() == b"2.4.7-rc.1", "INSPECTION_BAKED_VERSION")
         source = scratch / "source.zip"
         copy_member(z, "source.zip", source, LIMITS["source_archive_bytes"])
-        gate.verify_source_archive(policy, source)
+        # Git source archives may contain directories and empty source files;
+        # the transport inventory's nonempty-file rule does not apply to them.
+        with zip_observation("source"):
+            gate.verify_source_archive(policy, source)
         additions = [exp_row, policy_row, identity_row, unsigned_row, selftest_row,
                      {"path": "source.zip", "bytes": source.stat().st_size, "sha256": gate._sha256(source)}]
         xml = "package-metadata/[Content_Types].xml"
-        require(z.getinfo(xml).file_size <= LIMITS["metadata_bytes"], "INSPECTION_XML_CAP")
-        raw = z.read(xml)
+        raw = bytes_member(z, xml, LIMITS["metadata_bytes"], "INSPECTION_XML_CAP")
         additions.append({"path": xml, "bytes": len(raw), "sha256": digest(raw)})
         ca = "payload/_internal/certifi/cacert.pem"
         if ca in infos:
@@ -271,8 +369,9 @@ def inspect_archive(outer, scratch, policy):
             gate._ordinary(ca_path, public_ca_bundle=True)
         pe = unsigned_pe(z)
     # Shared checker reopens every CRC/hash and preserves all ZIP security rules.
-    gate.verify_packaged_tree({"files": [{**r, "path": "payload/" + r["path"]} for r in rows]},
-                              inner, "update", additions)
+    with zip_observation("transport"):
+        gate.verify_packaged_tree({"files": [{**r, "path": "payload/" + r["path"]} for r in rows]},
+                                  inner, "update", additions)
     require(gate._sha256(outer) == ARTIFACT["sha256"] and gate._sha256(inner) == TRANSPORT["sha256"],
             "INSPECTION_ARCHIVE_CHANGED")
     manifest = {"schema": "costflow.internal_test_signing_input.v1", "scope": "existing-v5-internal-test-only",
@@ -343,8 +442,8 @@ def verify_sdk(value):
             and isinstance(value["thumbprint"], str) and re.fullmatch(r"[0-9A-F]{40}", value["thumbprint"])
             and all(isinstance(value[k], str) and 0 < len(value[k]) <= 512 for k in
                     ("subject", "issuer", "file_version", "product_version", "image_os", "image_version"))
-            and value["file_version"].startswith("10.0.26100.")
-            and value["product_version"].startswith("10.0.26100."),
+            and re.fullmatch(r"10\.0\.26100\.[0-9]{1,5}", value["product_version"])
+            and int(value["product_version"].rsplit(".", 1)[1]) <= 65535,
             "INSPECTION_MICROSOFT_SDK_DIFFERS")
     return value
 
@@ -373,9 +472,47 @@ def diagnostic(stage, error=None, predicate=None):
 
 
 def failed_result(stage, error):
-    return {"schema": "costflow.internal_test_input_inspection.v1", "passed": False,
+    result = {"schema": "costflow.internal_test_input_inspection.v1", "passed": False,
             "internal_input_inspection_ready": False, "failure_code": diagnostic(stage, error)["predicate"],
             "diagnostic": diagnostic(stage, error), **FALSE}
+    facts = getattr(error, "public_zip_diagnostic", None)
+    if facts is not None:
+        verify_zip_facts(facts, result["failure_code"])
+        result["zip_rejection"] = facts
+    return result
+
+
+def verify_zip_facts(value, predicate):
+    require(isinstance(value, dict) and set(value) == ZIP_FACT_FIELDS
+            and value["archive_kind"] in {"outer", "transport", "source", "unspecified"}
+            and value["member_category"] in {"none", "other", "transport", "source", "payload", "evidence", "metadata"}
+            and (value["safe_basename"] is None or value["safe_basename"] in ZIP_BASENAMES)
+            and (value["member_name_sha256"] is None or gate._hex(value["member_name_sha256"]))
+            and value["predicate"] == predicate
+            and re.fullmatch(r"[A-Z0-9_]{1,80}", predicate), "INSPECTION_ZIP_DIAGNOSTIC_FIELDS")
+    for key, cap in (("member_index", gate.MAX_FILES), ("create_system", 255), ("file_size", 2 ** 63 - 1),
+                     ("compression_method", 65535)):
+        require(value[key] is None or type(value[key]) is int and 0 <= value[key] <= cap,
+                "INSPECTION_ZIP_DIAGNOSTIC_FIELDS")
+    for key, width in (("external_attr_hex", 8), ("mode_hex", 4), ("type_hex", 4),
+                       ("dos_attributes_hex", 4), ("flag_bits_hex", 4)):
+        require(value[key] is None or isinstance(value[key], str)
+                and re.fullmatch(rf"0x[0-9a-f]{{{width}}}", value[key]), "INSPECTION_ZIP_DIAGNOSTIC_FIELDS")
+    require(value["derived_type"] is None or value["derived_type"] in {*ZIP_TYPES.values(), "unknown"},
+            "INSPECTION_ZIP_DIAGNOSTIC_FIELDS")
+    if value["create_system"] is None:
+        require(value["member_category"] == "none" and all(value[k] is None for k in
+                ZIP_FACT_FIELDS - {"archive_kind", "member_category", "predicate"}), "INSPECTION_ZIP_DIAGNOSTIC_FIELDS")
+    else:
+        require(value["member_category"] != "none" and value["member_name_sha256"] is not None
+                and all(value[k] is not None for k in ("external_attr_hex", "mode_hex", "type_hex",
+                    "derived_type", "dos_attributes_hex", "compression_method", "flag_bits_hex")),
+                "INSPECTION_ZIP_DIAGNOSTIC_FIELDS")
+        attr = int(value["external_attr_hex"], 16)
+        file_type = stat.S_IFMT(attr >> 16)
+        require(value["mode_hex"] == f"0x{attr >> 16:04x}" and value["type_hex"] == f"0x{file_type:04x}"
+                and value["derived_type"] == ZIP_TYPES.get(file_type, "unknown")
+                and value["dos_attributes_hex"] == f"0x{attr & 0xffff:04x}", "INSPECTION_ZIP_DIAGNOSTIC_FIELDS")
 
 
 def read_stage_receipt(path, kind, approval, context):
@@ -392,15 +529,17 @@ def read_stage_receipt(path, kind, approval, context):
                        "implementation", "consumer", "producer", "artifact", "source", "source_archive",
                        "internal_manifest_sha256", "payload_inventory_sha256", "payload_files", "payload_bytes",
                        "sign_targets", "original_evidence", "api_record_sha256", "diagnostic", "failure_code",
-                       "receipt_write_diagnostic", *FALSE}
+                       "receipt_write_diagnostic", "zip_rejection", *FALSE}
             require(set(value) <= allowed and value.get("schema") == "costflow.internal_test_input_inspection.v1"
                     and type(value.get("passed")) is bool
                     and value.get("internal_input_inspection_ready") is False
                     and all(value.get(k) is False for k in FALSE), "INSPECTION_INPUT_RECEIPT_FIELDS")
             if not value["passed"]:
                 require(set(value) <= {"schema", "passed", "internal_input_inspection_ready", "failure_code",
-                                      "diagnostic", "receipt_write_diagnostic", *FALSE},
+                                      "diagnostic", "receipt_write_diagnostic", "zip_rejection", *FALSE},
                         "INSPECTION_INPUT_FAILURE_FIELDS")
+            else:
+                require("zip_rejection" not in value, "INSPECTION_INPUT_RECEIPT_FIELDS")
         else:
             require(set(value) <= {"schema", "passed", "tool", "diagnostic", "cleanup_diagnostic",
                     "receipt_write_diagnostic", "consumer", "implementation", "key_operations_performed",
@@ -437,6 +576,8 @@ def read_stage_receipt(path, kind, approval, context):
                     and re.fullmatch(r"[A-Z0-9_]{1,80}", value["failure_code"])
                     and value["failure_code"] == value.get("diagnostic", {}).get("predicate"),
                     "INSPECTION_FAILURE_CODE_REJECTED")
+            if "zip_rejection" in value:
+                verify_zip_facts(value["zip_rejection"], value["failure_code"])
         if value["passed"]:
             require(gate._same(value.get("implementation"), approval["implementation"]) and gate._same(value.get("consumer"), {
                 "run_id": context["GITHUB_RUN_ID"], "workflow_sha": context["GITHUB_WORKFLOW_SHA"]}),

@@ -1,8 +1,10 @@
-"""Synthetic archived inputs only: never fetch, execute, sign or import a key."""
+"""Public archived writer samples and synthetic inputs; never execute/sign inputs or import keys."""
 import argparse
+import ast
 import copy
 import json
 import os
+import stat
 import struct
 import subprocess
 import zipfile
@@ -174,6 +176,252 @@ def test_shared_zip_path_and_type_rejection_before_member_reads(tmp_path, case):
         consumer.bounded_zip(path, 2 if case == "duplicate" else 1, 1024)
 
 
+def test_real_pinned_official_windows_upload_archive_and_crc():
+    path = consumer.ROOT / 'tests/fixtures/signing_input_compatibility/official-windows-upload.zip'
+    assert path.stat().st_size == 3232
+    assert gate._sha256(path) == '3791f400fd372eaf4fbc23ea6d6bd86854c1ed03e72f6de762e861b5bc632ec9'
+    rows = consumer.bounded_zip(path, 1, 3064, 'outer')
+    info = rows['costflow-public-upload.json']
+    assert info.create_system == 3 and info.external_attr == 0x81b60020
+    assert info.compress_type == zipfile.ZIP_STORED and info.flag_bits == 8
+    with zipfile.ZipFile(path) as z:
+        assert z.testzip() is None
+        raw = z.read(info)
+    assert consumer.digest(raw) == '05a5d9afd1bf8424de1a5cb278c74684505dba035ed8aa086763d1351720fceb'
+    assert raw == (consumer.ROOT / 'docs/signing-owner-approval/run-37173361915.receipt.json').read_bytes()
+
+
+def test_fixed_actual_producer_and_official_action_writer_fixture_full_pipeline(tmp_path, monkeypatch):
+    fixtures = consumer.ROOT / 'tests/fixtures/signing_input_compatibility'
+    provenance = json.loads((fixtures / 'provenance.json').read_bytes())
+    name = 'frozen-producer-official-wrapper.zip'
+    measured = provenance['samples'][name]
+    outer = fixtures / name
+    assert gate._sha256(outer) == measured['sha256'] and outer.stat().st_size == measured['bytes']
+    monkeypatch.setitem(consumer.ARTIFACT, 'bytes', measured['bytes'])
+    monkeypatch.setitem(consumer.ARTIFACT, 'sha256', measured['sha256'])
+    monkeypatch.setitem(consumer.TRANSPORT, 'bytes', measured['transport_bytes'])
+    monkeypatch.setitem(consumer.TRANSPORT, 'sha256', measured['transport_sha256'])
+    monkeypatch.setitem(consumer.TRANSPORT, 'members', measured['transport_members'])
+    policy = json.loads((consumer.ROOT / 'scripts/cloud_signing_policy.json').read_bytes())
+    result, main = consumer.inspect_archive(outer, tmp_path / 'actual-writer-readback', policy)
+    assert result['source']['commit'] == consumer.SOURCE['commit']
+    assert len(result['files']) == 3 and main['pe']['certificate_table_absent'] is True
+    assert not any(result['qualification'].values())
+    with zipfile.ZipFile(tmp_path / 'actual-writer-readback/unsigned-product.zip') as z:
+        assert {row.create_system for row in z.infolist()} == {0}
+        assert z.getinfo('package-metadata/[Content_Types].xml').external_attr == 0x01800000
+        assert z.getinfo('payload/CostFlow.exe').external_attr == 0x81b60000
+    assert provenance['official_upload']['action_startup_executed'] is False
+    assert provenance['native_windows_execution_performed'] is False
+
+
+def test_git_source_directories_and_empty_source_files_keep_existing_source_contract(archive, tmp_path):
+    source = tmp_path / 'source-with-empty-code.zip'
+    with zipfile.ZipFile(source, 'w') as target, zipfile.ZipFile(tmp_path / 'fixture-source.zip') as original:
+        target.comment = original.comment
+        for row in original.infolist():
+            target.writestr(row, original.read(row))
+        target.writestr('public-source-dir/', b'')
+        target.writestr('public-source-dir/__init__.py', b'')
+    archive[3]['source.zip'] = source.read_bytes()
+    archive[4]()
+    assert consumer.inspect_archive(*archive[:3])[1]['pe']['certificate_table_absent'] is True
+
+
+@pytest.mark.parametrize('creator', [0, 3])
+def test_exact_frozen_producer_writer_metadata_and_full_consumer(archive, tmp_path, monkeypatch, creator):
+    """Execute only the immutable producer's actual make_transport AST, never its build entrypoint.
+
+    Windows creator metadata is simulated on Linux; public files and actual 3.13.7
+    write/writestr methods are used. This does not qualify native Windows output.
+    """
+    raw = subprocess.check_output(['git', 'show', consumer.SOURCE['commit'] + ':scripts/cloud_unsigned_product.py'], cwd=consumer.ROOT)
+    tree = ast.parse(raw)
+    function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'make_transport')
+    limits = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                  and any(isinstance(t, ast.Name) and t.id == 'LIMITS' for t in n.targets))
+    from costflow.services.package_content import package_content_digest
+    from scripts.cloud_unsigned_product import ProductError
+    namespace = {'Path': Path, 'zipfile': zipfile, 'hashlib': __import__('hashlib'), 'signing': gate,
+                 'LIMITS': limits, 'ProductError': ProductError, 'package_content_digest': package_content_digest}
+    exec(compile(ast.Module(body=[function], type_ignores=[]), '<frozen-producer-make_transport>', 'exec'), namespace)
+    payload = tmp_path / 'actual-writer-payload'
+    for name, value in archive[3].items():
+        if name.startswith('payload/'):
+            target = payload / name.removeprefix('payload/')
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(value)
+            target.chmod(0o666)
+    source = tmp_path / 'fixture-source.zip'
+    source.chmod(0o666)
+    rows = gate.inventory_rows(payload)
+    metadata_bytes = {name: value for name, value in archive[3].items() if name in consumer.METADATA}
+    inner = tmp_path / 'actual-frozen-producer.zip'
+    with monkeypatch.context() as scope:
+        scope.setattr(zipfile.sys, 'platform', 'win32' if creator == 0 else 'linux')
+        measured = namespace['make_transport'](inner, payload, source, metadata_bytes, rows)
+    assert measured['all_members_reopened'] is True and measured['files'] == len(archive[3])
+    infos = consumer.bounded_zip(inner, measured['files'], 1048576, 'transport')
+    assert {r.create_system for r in infos.values()} == {creator}
+    assert stat.S_IFMT(infos['source.zip'].external_attr >> 16) == stat.S_IFREG
+    assert stat.S_IFMT(infos['payload/CostFlow.exe'].external_attr >> 16) == stat.S_IFREG
+    assert infos['package-metadata/[Content_Types].xml'].external_attr == 0x01800000
+    outer = tmp_path / 'actual-producer-wrapper.zip'
+    with zipfile.ZipFile(outer, 'w', compression=zipfile.ZIP_STORED) as z:
+        z.write(inner, 'unsigned-product.zip')
+    monkeypatch.setitem(consumer.ARTIFACT, 'bytes', outer.stat().st_size)
+    monkeypatch.setitem(consumer.ARTIFACT, 'sha256', gate._sha256(outer))
+    monkeypatch.setitem(consumer.TRANSPORT, 'bytes', inner.stat().st_size)
+    monkeypatch.setitem(consumer.TRANSPORT, 'sha256', gate._sha256(inner))
+    result, main = consumer.inspect_archive(outer, tmp_path / 'producer-readback', archive[2])
+    assert result['files'] == rows and main['pe']['certificate_table_absent'] is True
+    assert not any(result['qualification'].values())
+
+
+@pytest.mark.parametrize('creator,attr', [
+    (0, 0x01800000), (0, 0x81b60000), (3, 0x01800000), (3, 0x81b60020),
+    (0, 0x00000020), (0, 0x00000080), (0, 0x01800027), (3, 0x81b60027)])
+def test_supported_producer_dos_permissions_and_windows_attribute_combinations(tmp_path, creator, attr):
+    path = tmp_path / 'supported.zip'
+    with zipfile.ZipFile(path, 'w') as z:
+        info = zipfile.ZipInfo('payload/CostFlow.exe')
+        info.create_system = creator
+        info.external_attr = attr
+        z.writestr(info, b'public-data')
+    assert set(consumer.bounded_zip(path, 1, 1024, 'transport')) == {'payload/CostFlow.exe'}
+
+
+ZIP_REJECTIONS = [
+    ('unix-link', 3, 0xa1ff0000, 'PACKAGE_ENTRY_SPECIAL'),
+    ('dos-link', 0, 0xa1ff0000, 'INSPECTION_ZIP_SPECIAL_TYPE'),
+    ('fifo', 0, 0x11800000, 'INSPECTION_ZIP_SPECIAL_TYPE'),
+    ('char-device', 0, 0x21800000, 'INSPECTION_ZIP_SPECIAL_TYPE'),
+    ('block-device', 0, 0x61800000, 'INSPECTION_ZIP_SPECIAL_TYPE'),
+    ('socket', 0, 0xc1800000, 'INSPECTION_ZIP_SPECIAL_TYPE'),
+    ('abnormal-type', 0, 0xe1800000, 'INSPECTION_ZIP_SPECIAL_TYPE'),
+    ('directory-mode', 0, 0x41b60000, 'INSPECTION_ZIP_DIRECTORY'),
+    ('dos-directory', 0, 0x81b60010, 'INSPECTION_ZIP_DOS_DIRECTORY'),
+    ('dos-volume', 0, 0x81b60008, 'INSPECTION_ZIP_DOS_VOLUME'),
+    ('dos-device', 0, 0x81b60040, 'INSPECTION_ZIP_DOS_DEVICE'),
+    ('dos-reparse', 0, 0x81b60400, 'INSPECTION_ZIP_DOS_REPARSE'),
+    ('unknown-attribute', 0, 0x81b60100, 'INSPECTION_ZIP_DOS_ATTRIBUTES_UNSUPPORTED'),
+    ('normal-combination', 0, 0x81b600a0, 'INSPECTION_ZIP_DOS_ATTRIBUTES_UNSUPPORTED'),
+    ('unknown-creator', 7, 0x81b60020, 'INSPECTION_ZIP_CREATOR_UNSUPPORTED'),
+    ('empty', 0, 0x01800000, 'INSPECTION_ZIP_EMPTY_MEMBER'),
+    ('compression', 0, 0x01800000, 'INSPECTION_ZIP_COMPRESSION_UNSUPPORTED'),
+    ('traversal', 0, 0x01800000, 'PACKAGE_PATH_UNSAFE'),
+    ('duplicate', 0, 0x01800000, 'INSPECTION_ZIP_DUPLICATE'),
+    ('encrypted', 0, 0x01800000, 'PACKAGE_MEMBER_ENCRYPTED'),
+    ('private', 0, 0x01800000, 'INSPECTION_PRIVATE_MEMBER'),
+    ('normalized', 0, 0x01800000, 'PACKAGE_PATH_NORMALIZED'),
+    ('unpacked-cap', 0, 0x01800000, 'INSPECTION_ZIP_UNPACKED_CAP')]
+
+
+@pytest.mark.parametrize('case,creator,attr,predicate', ZIP_REJECTIONS)
+def test_every_zip_header_rejection_preserves_safe_exact_member_facts(tmp_path, case, creator, attr, predicate):
+    path = tmp_path / 'rejected.zip'
+    name = 'payload/CostFlow.exe'
+    if case == 'traversal':
+        name = '../' + PRIVATE_MARKER
+    elif case == 'private':
+        name = 'payload/' + PRIVATE_MARKER + '.pfx'
+    elif case == 'normalized':
+        name = 'nul_hidden'
+    with zipfile.ZipFile(path, 'w') as z:
+        info = zipfile.ZipInfo(name)
+        info.create_system = creator
+        info.external_attr = attr
+        info.compress_type = zipfile.ZIP_BZIP2 if case == 'compression' else zipfile.ZIP_STORED
+        z.writestr(info, b'' if case == 'empty' else b'public-data')
+        if case == 'duplicate':
+            z.writestr(info, b'other')
+    if case == 'normalized':
+        path.write_bytes(path.read_bytes().replace(b'nul_hidden', b'nul\x00hidden'))
+    elif case == 'encrypted':
+        raw = bytearray(path.read_bytes())
+        struct.pack_into('<H', raw, raw.index(b'PK\x01\x02') + 8, 1)
+        path.write_bytes(raw)
+    with pytest.raises(gate.PreparationError) as observed:
+        consumer.bounded_zip(path, 2 if case == 'duplicate' else 1, 1 if case == 'unpacked-cap' else 1024, 'transport')
+    result = consumer.failed_result('archive', observed.value)
+    facts = result['zip_rejection']
+    consumer.verify_zip_facts(facts, predicate)
+    assert result['failure_code'] == predicate == facts['predicate']
+    assert facts['archive_kind'] == 'transport' and facts['create_system'] == creator
+    assert facts['external_attr_hex'] == f'0x{attr:08x}'
+    assert facts['mode_hex'] == f'0x{attr >> 16:04x}'
+    assert facts['type_hex'] == f'0x{stat.S_IFMT(attr >> 16):04x}'
+    assert facts['safe_basename'] == (None if case in {'traversal', 'private', 'normalized'} else 'CostFlow.exe')
+    assert facts['member_index'] == int(case == 'duplicate')
+    assert PRIVATE_MARKER not in consumer.encoded(result).decode()
+    assert not any(result[k] for k in consumer.FALSE)
+
+
+@pytest.mark.parametrize('case,predicate', [('damaged', 'INSPECTION_ZIP_READ_FAILED'), ('count', 'INSPECTION_ZIP_COUNT')])
+def test_unlocatable_archive_rejection_is_explicit_and_never_invents_a_member(tmp_path, case, predicate):
+    path = tmp_path / 'unlocatable.zip'
+    if case == 'damaged':
+        path.write_bytes(PRIVATE_MARKER.encode())
+    else:
+        with zipfile.ZipFile(path, 'w') as z:
+            z.writestr('source.zip', b'public')
+    with pytest.raises(gate.PreparationError) as observed:
+        consumer.bounded_zip(path, 2, 1024, 'outer')
+    facts = consumer.failed_result('archive', observed.value)['zip_rejection']
+    consumer.verify_zip_facts(facts, predicate)
+    assert facts['archive_kind'] == 'outer' and facts['member_category'] == 'none'
+    assert facts['create_system'] is None and facts['external_attr_hex'] is None
+    assert facts['safe_basename'] is None and facts['member_index'] is None
+
+
+def test_member_crc_rejection_retains_actual_header_without_exception_message(tmp_path):
+    path = tmp_path / 'crc.zip'
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('source.zip', b'public-original-body')
+    path.write_bytes(path.read_bytes().replace(b'public-original-body', b'public-damaged--body'))
+    consumer.bounded_zip(path, 1, 1024, 'transport')
+    with zipfile.ZipFile(path) as z, pytest.raises(gate.PreparationError) as observed:
+        consumer.copy_member(z, 'source.zip', tmp_path / 'copy.zip', 1024)
+    facts = consumer.failed_result('archive', observed.value)['zip_rejection']
+    assert facts['predicate'] == 'INSPECTION_ZIP_READ_FAILED'
+    assert facts['safe_basename'] == 'source.zip' and facts['member_category'] == 'source'
+    assert facts['create_system'] == 3 and facts['external_attr_hex'] == '0x01800000'
+
+
+@pytest.mark.parametrize('failure', ['reopen', 'close'])
+def test_outer_zip_reopen_and_close_failure_records_container_only_facts(archive, monkeypatch, failure):
+    original = zipfile.ZipFile
+    opens = 0
+    class FaultedArchive(original):
+        def __init__(self, path, *args, **kwargs):
+            nonlocal opens
+            self.inject = False
+            if Path(path) == archive[0]:
+                opens += 1
+                if opens == 2:
+                    if failure == 'reopen':
+                        raise zipfile.BadZipFile(PRIVATE_MARKER)
+                    self.inject = True
+            super().__init__(path, *args, **kwargs)
+
+        def __exit__(self, *args):
+            result = super().__exit__(*args)
+            if self.inject:
+                raise zipfile.BadZipFile(PRIVATE_MARKER)
+            return result
+    monkeypatch.setattr(consumer.zipfile, 'ZipFile', FaultedArchive)
+    with pytest.raises(gate.PreparationError) as observed:
+        consumer.inspect_archive(*archive[:3])
+    result = consumer.failed_result('archive', observed.value)
+    facts = result['zip_rejection']
+    assert facts['predicate'] == 'INSPECTION_ZIP_READ_FAILED'
+    assert facts['archive_kind'] == 'outer' and facts['member_category'] == 'none'
+    assert facts['member_index'] is None and facts['safe_basename'] is None
+    assert facts['create_system'] is None and facts['external_attr_hex'] is None
+    assert PRIVATE_MARKER not in consumer.encoded(result).decode()
+
+
 def metadata():
     run = {"id": consumer.PRODUCER["run_id"], "run_attempt": 1, "event": "push", "status": "completed",
            "conclusion": "success", "head_sha": consumer.PRODUCER["workflow_commit"], "head_branch": consumer.PRODUCER["branch"],
@@ -284,13 +532,32 @@ def test_sdk_observation_preserves_catalog_type_without_claiming_execution():
     assert consumer.verify_sdk(sdk())["signature_type"] == "Catalog"
 
 
+@pytest.mark.parametrize('version', ['10.0.26100.8249', '10.0.26100.0', '10.0.26100.65535'])
+def test_sdk_actual_microsoft_display_and_product_version_have_distinct_meanings(version):
+    value = sdk()
+    value.update(file_version='4.00 (WinBuild.160101.0800)', product_version=version)
+    observed = consumer.verify_sdk(value)
+    assert observed['file_version'] == '4.00 (WinBuild.160101.0800)'
+    assert observed['sha256_before'] == observed['sha256_after']
+
+
+@pytest.mark.parametrize('version', ['10.0.26100.', '10.0.26100.1junk', '10.0.26100.1\n',
+    '10.0.26100.1 ', '10.0.26100.١', '10.0.26100.65536', '10.0.26100.999999',
+    '10.0.26101.8249', '10.0.26100.-1'])
+def test_sdk_product_family_is_exact_bounded_ascii_four_part_version(version):
+    value = sdk()
+    value['product_version'] = version
+    with pytest.raises(gate.PreparationError):
+        consumer.verify_sdk(value)
+
+
 @pytest.mark.parametrize("case", ["hash", "status", "publisher", "suffix_publisher", "eku", "path", "version", "machine", "signature", "extra"])
 def test_sdk_vendor_hash_and_version_drift_is_rejected(case):
     value = sdk()
     key, change = {"hash": ("sha256_after", "c" * 64), "status": ("status", "NotTrusted"),
                    "publisher": ("subject_der_hex", "3000"), "suffix_publisher": ("organization", "Microsoft Corporation-Untrusted"),
                    "eku": ("code_signing_eku", False), "path": ("path", "other.exe"),
-                   "version": ("file_version", "other"), "machine": ("machine", "x86"),
+                   "version": ("product_version", "other"), "machine": ("machine", "x86"),
                    "signature": ("signature_type", "None"), "extra": ("key", "forbidden")}[case]
     value[key] = change
     with pytest.raises(gate.PreparationError):
@@ -624,10 +891,15 @@ function Get-Item([string]$LiteralPath) {
  if($LiteralPath -ceq $env:SDK_FIXTURE_PATH) {
   if($env:SDK_FIXTURE_CASE -ceq 'path') {throw $env:SDK_PRIVATE_MARKER}
   $item=[pscustomobject]@{Parent=$null;Attributes=[IO.FileAttributes]::Normal;Length=512;PSIsContainer=$false;
-    VersionInfo=[pscustomobject]@{FileVersion='10.0.26100.1 (WinBuild.160101.0800)';ProductVersion='10.0.26100.1'}}
+    VersionInfo=[pscustomobject]@{FileVersion='4.00 (WinBuild.160101.0800)';ProductVersion='10.0.26100.8249'}}
   if($env:SDK_FIXTURE_CASE -ceq 'link') {$item.Attributes=[IO.FileAttributes]::ReparsePoint}
   if($env:SDK_FIXTURE_CASE -ceq 'bytes') {$item.Length=16777217}
-  if($env:SDK_FIXTURE_CASE -ceq 'version') {$item.VersionInfo.FileVersion='other'}
+  if($env:SDK_FIXTURE_CASE -ceq 'version') {$item.VersionInfo.ProductVersion='other'}
+  if($env:SDK_FIXTURE_CASE -ceq 'version-lf') {$item.VersionInfo.ProductVersion="10.0.26100.8249`n"}
+  if($env:SDK_FIXTURE_CASE -ceq 'version-suffix') {$item.VersionInfo.ProductVersion='10.0.26100.8249junk'}
+  if($env:SDK_FIXTURE_CASE -ceq 'version-family') {$item.VersionInfo.ProductVersion='10.0.26101.8249'}
+  if($env:SDK_FIXTURE_CASE -ceq 'version-range') {$item.VersionInfo.ProductVersion='10.0.26100.65536'}
+  if($env:SDK_FIXTURE_CASE -ceq 'file-version-empty') {$item.VersionInfo.FileVersion=''}
   if($env:SDK_FIXTURE_CASE -ceq 'path-zero') {return}
   $item
   if($env:SDK_FIXTURE_CASE -ceq 'path-two') {$item}
@@ -688,7 +960,9 @@ exit $LASTEXITCODE
     ('no-signer', 'SDK_SIGNER_REQUIRED'), ('organization', 'SDK_MICROSOFT_ORGANIZATION_REQUIRED'),
     ('missing-organization', 'SDK_MICROSOFT_ORGANIZATION_REQUIRED'), ('duplicate-organization', 'SDK_MICROSOFT_ORGANIZATION_REQUIRED'),
     ('eku', 'SDK_CODE_SIGNING_PURPOSE_REQUIRED'), ('pe', 'SDK_PE_DOS'), ('hash-after', 'SDK_CHANGED_DURING_OBSERVATION'),
-    ('version', 'SDK_VERSION_REQUIRED'), ('public-cap', 'SDK_PUBLIC_IDENTITY_CAP'), ('write', 'SDK_RECEIPT_WRITE_FAILED')])
+    ('version', 'SDK_VERSION_REQUIRED'), ('version-lf', 'SDK_VERSION_REQUIRED'), ('version-suffix', 'SDK_VERSION_REQUIRED'),
+    ('version-family', 'SDK_VERSION_REQUIRED'), ('version-range', 'SDK_VERSION_REQUIRED'),
+    ('file-version-empty', 'SDK_PUBLIC_IDENTITY_CAP'), ('public-cap', 'SDK_PUBLIC_IDENTITY_CAP'), ('write', 'SDK_RECEIPT_WRITE_FAILED')])
 def test_production_sdk_observer_synthetic_fault_injection(tmp_path, case, predicate):
     result, path = synthetic_sdk(tmp_path, case)
     assert result.returncode == int(case != 'positive'), result.stderr
@@ -702,6 +976,8 @@ def test_production_sdk_observer_synthetic_fault_injection(tmp_path, case, predi
     if case == 'positive':
         consumer.verify_sdk(value['tool'])
         assert value['tool']['signature_type'] == 'Catalog'
+        assert value['tool']['file_version'] == '4.00 (WinBuild.160101.0800)'
+        assert value['tool']['product_version'] == '10.0.26100.8249'
     else:
         assert value[key]['exception_type'] and type(value[key]['hresult']) is int
     if case in {'organization', 'status', 'hash-after'}:
@@ -933,6 +1209,44 @@ def test_negative_input_failure_code_is_fixed_and_matches_predicate_in_both_read
     result, bundle, _ = collector(tmp_path, prepared, {s: 'failure' for s in (*STEPS, 'combine')})
     assert result.returncode == 0 and bundle['input']['passed'] is False
     assert 'failure_code' not in bundle['input']
+
+
+@pytest.mark.parametrize('damage', [None, 'basename', 'category', 'creator-number', 'creator-cap', 'attr-secret',
+    'mode-disagrees', 'type-disagrees', 'derived-disagrees', 'dos-disagrees', 'predicate', 'message', 'missing',
+    'compression-number', 'flags', 'name-hash', 'index', 'null-creator'])
+def test_zip_rejection_facts_survive_both_public_readbacks_and_block_injection(prepared, tmp_path, damage):
+    info = zipfile.ZipInfo('payload/CostFlow.exe')
+    info.create_system = 0
+    info.external_attr = 0xa1ff0000
+    error = gate.PreparationError('INSPECTION_ZIP_SPECIAL_TYPE', 'INSPECTION_ZIP_SPECIAL_TYPE')
+    error.public_zip_diagnostic = consumer.zip_facts('transport', info, 37, error.code)
+    negative = consumer.failed_result('archive', error)
+    facts = negative['zip_rejection']
+    mutations = {'basename': ('safe_basename', PRIVATE_MARKER), 'category': ('member_category', PRIVATE_MARKER),
+        'creator-number': ('create_system', True), 'creator-cap': ('create_system', 256),
+        'attr-secret': ('external_attr_hex', PRIVATE_MARKER), 'mode-disagrees': ('mode_hex', '0x8180'),
+        'type-disagrees': ('type_hex', '0x8000'), 'derived-disagrees': ('derived_type', 'regular'),
+        'dos-disagrees': ('dos_attributes_hex', '0x0020'), 'predicate': ('predicate', 'OTHER_PREDICATE'),
+        'message': ('message', PRIVATE_MARKER), 'compression-number': ('compression_method', False),
+        'flags': ('flag_bits_hex', '0x00000'), 'name-hash': ('member_name_sha256', PRIVATE_MARKER),
+        'index': ('member_index', -1), 'null-creator': ('create_system', None)}
+    if damage == 'missing':
+        del facts['mode_hex']
+    elif damage:
+        key, value = mutations[damage]
+        facts[key] = value
+    path = tmp_path / 'costflow-input-result.json'
+    path.write_bytes(consumer.encoded(negative))
+    observed = consumer.read_stage_receipt(path, 'input', prepared[0], prepared[1])
+    result, bundle, _ = collector(tmp_path, prepared, {s: 'failure' for s in (*STEPS, 'combine')})
+    assert result.returncode == 0 and bundle['passed'] is False and bundle['internal_input_inspection_ready'] is False
+    if damage is None:
+        assert observed['zip_rejection'] == facts == bundle['input']['zip_rejection']
+        assert facts['member_index'] == 37 and facts['derived_type'] == 'symlink'
+    else:
+        assert 'zip_rejection' not in observed and 'zip_rejection' not in bundle['input']
+        assert bundle['input']['diagnostic']['predicate'] == 'STAGE_RECEIPT_UNAVAILABLE_OR_REJECTED'
+    assert PRIVATE_MARKER not in consumer.encoded(observed).decode()
 
 
 def test_actual_python_combine_emits_only_its_original_verified_byte_hash(archive, prepared, tmp_path, capsys):

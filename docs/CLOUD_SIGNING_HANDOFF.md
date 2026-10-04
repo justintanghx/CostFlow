@@ -1,6 +1,65 @@
 # CostFlow cloud signing preparation — zero added spend
 
-## Current native v3 consumer — both independent rejections retained
+## Current disabled v4 repair — exact SDK meaning and inspectable ZIP rejections
+
+The [v4 frozen proposal](signing-owner-approval/v5-input-consumer-frozen-v4-20261004.json)
+contains an offline repair. Its workflow is literally disabled, approval is
+disabled, and implementation/approval pins remain empty. The new reserved ref is
+`refs/heads/cloud/signing-input-inspection-activation-v4`; it has not been created
+and has no runs. This preparation performs no CI or activation. The consumed
+v1/v2/v3 refs and immutable outcomes remain unchanged.
+
+SDK validation now matches the fixed `10.0.26100.0/x64` installation directory
+against the tool's strictly bounded numeric `ProductVersion` family
+`10.0.26100.<revision>`. It preserves the independent nonempty, bounded
+`FileVersion` exactly, including the actual `4.00 (WinBuild.160101.0800)` value.
+Microsoft documents [ProductVersion](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.fileversioninfo.productversion)
+as the product's version. Fixed path, x64 PE, Valid Authenticode/Catalog,
+Microsoft's actual DER organization, code-signing EKU, public certificate
+identity and stable before/after SHA checks remain required. No SDK is launched.
+
+ZIP validation supports the exact observed writers' creator 0/3 formats,
+ordinary file modes, permission-only high words and classic DOS file attributes.
+It conservatively refuses special-type hints even under a DOS creator; Windows
+directory, volume, device, reparse and unsupported attributes have distinct
+predicates. NORMAL is allowed only alone. Path aliases, traversal, encryption,
+private members, duplicates, unpacked caps and unsupported compression remain
+blocked. Transport inventory members must still have `bytes > 0`. The existing
+Git source checker separately permits its legitimate directories and empty
+source files; this repair does not impose transport rules on Git source ZIPs.
+
+Every ZIP rejection carries a bounded `zip_rejection` object: fixed archive/member
+category, known public basename or null plus a name digest, member index,
+`create_system`, exact `external_attr`/mode/type/DOS/flag hex, derived type, size,
+compression and the precise fixed rejection predicate. Located member reads
+retain that member's facts; damaged containers or failures inside shared checks
+without a safely located member explicitly use null member facts. No member is
+guessed. Exception messages, arbitrary paths, credentials and environment dumps
+are excluded. Both Python and the actual PowerShell always collector validate
+and preserve these facts; altered facts fail closed. Independent SDK/input
+results, all required step outcomes and the original combiner byte seal still
+govern readiness. Signing, product and release qualification remain false.
+
+The [public compatibility samples](../tests/fixtures/signing_input_compatibility/README.md)
+include the exact native Windows 3,232-byte v3 receipt ZIP and a 16,034-byte
+wrapper produced by the frozen producer function and the pinned upload action's
+actual compiled archiver module. Public Windows creator/mode metadata is
+simulated on Linux for the latter; it is not a native product build. Both fixed
+samples and the producer's actual `write/writestr` algorithm are checked offline,
+including full source/inventory/CRC/hash/PE/packaged-tree readback. The original
+196-MB artifact was not downloaded here. Its v3 offending member remains unknown;
+these repairs do not promise that its next native inspection will pass.
+
+The final retained inspection/shared suites, static checks, checkout audit and
+independent read-only review are bound in the frozen proposal. Only the parent
+can approve another exact-source, remaining-budget $0 inspection before any new
+ref push. No new owner secret entry is required for this no-key consumer. Actual
+key custody/signing still needs its separately approved owner-only path; an
+internal CA requires an explicitly approved trust target. A disposable
+CurrentUser Root rehearsal does not authorize persistent owner, machine or
+TrustedPublisher trust, and no public SmartScreen reputation is promised.
+
+## Prior native v3 consumer — both independent rejections retained
 
 Parent-approved [run 37173361915](https://github.com/justintanghx/CostFlow/actions/runs/37173361915),
 attempt 1, completed with failure. The single standard `windows-2025` job ran
