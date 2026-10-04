@@ -4,8 +4,8 @@
 param([ValidateSet('Intake','Publication')][string]$Phase='Intake')
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
-$sourceToken=$env:COSTFLOW_SOURCE_READ_TOKEN; $historyToken=$env:GITHUB_TOKEN
-$env:COSTFLOW_SOURCE_READ_TOKEN=$null; $env:GITHUB_TOKEN=$null
+$sourceToken=$env:COSTFLOW_FIXED_SOURCE_READ_TOKEN; $historyToken=$env:GITHUB_TOKEN
+$env:COSTFLOW_FIXED_SOURCE_READ_TOKEN=$null; $env:GITHUB_TOKEN=$null
 function Save-FixedJson([string]$Path,$Value) {
     $stream=[IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     try { $raw=[Text.Encoding]::UTF8.GetBytes(($Value|ConvertTo-Json -Depth 30 -Compress)); $stream.Write($raw) }
@@ -41,6 +41,8 @@ try {
         # This child has no PAT or PFX. Validate every input before URL assembly.
         & python scripts/cloud_fixed_signing.py dispatch-plan --request (Join-Path $api 'request.json') --policy scripts/cloud_fixed_signing_policy.json
         if($LASTEXITCODE -ne 0){throw 'Closed request rejected'}
+        & python scripts/cloud_fixed_signing_runtime.py authority
+        if($LASTEXITCODE -ne 0){throw 'Fixed request authority rejected'}
     } else { $request=Get-Content -LiteralPath (Join-Path $api 'request.json') -Raw|ConvertFrom-Json -AsHashtable }
     foreach($name in @('build_run_id','artifact_id')) {
         if($request[$name] -cnotmatch '^[1-9][0-9]{0,18}$' -or [decimal]$request[$name] -gt [decimal]9223372036854775807){throw 'Canonical input identifier required'}
@@ -66,6 +68,8 @@ try {
         Save-FixedJson (Join-Path $api 'history.json') $history
         Save-FixedJson (Join-Path $nativeApi 'run.json') $run
         Save-FixedJson (Join-Path $nativeApi 'artifact.json') $artifact
+        & python scripts/cloud_fixed_signing_runtime.py history --history (Join-Path $api 'history.json')
+        if($LASTEXITCODE -ne 0){throw 'Retained history duplicate check rejected'}
     } else {
         Save-FixedJson (Join-Path $api 'publication-run.json') $run
         Save-FixedJson (Join-Path $api 'publication-artifact.json') $artifact

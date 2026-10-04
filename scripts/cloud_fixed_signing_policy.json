@@ -6,8 +6,8 @@
   "workflow": "cloud-signing-fixed.yml",
   "ref": "costflow-signing-fixed-v1",
   "signer": {
-    "commit": "86160a25186174b0e674ec81e7a42b0748412e72",
-    "tree": "391e83323b69f2777ca1567345c9e163fa2509cf"
+    "commit": "04618b7ea79dd23f7d7e8602a3bd9e17c3187325",
+    "tree": "6abc194937b65be8def157292f5686665e6c8a33"
   },
   "intake": {
     "commit": "d32fc2f3047186a798e19dd55917cd991d84b211",
@@ -35,5 +35,8 @@
     "native_standing_adapter": false,
     "history_integrity_boundary": false,
     "resource_budget": false
-  }
+  },
+  "retired_artifacts": [
+    "11285802911"
+  ]
 }

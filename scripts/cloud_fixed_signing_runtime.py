@@ -12,6 +12,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import zipfile
@@ -21,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts import cloud_fixed_signing as fixed  # noqa: E402
 from scripts import cloud_signing_trust as trust  # noqa: E402
+from scripts.fixed_signing_runtime import cloud_signing_diagnostics as diagnostics  # noqa: E402
 from scripts.fixed_signing_runtime import intake_contract  # noqa: E402
 from scripts.fixed_signing_runtime import release_signing_preflight as gate  # noqa: E402
 
@@ -80,9 +82,54 @@ def qualified_intake(path: Path):
     return intake_contract
 
 
+def check_core_readiness(readiness: dict, helper_sha: str) -> None:
+    """An owner approval cannot turn the current opaque failed core into a pass.
+
+    The tracked record binds C's diagnostic code and reports its native snapshot.
+    The first acceptance requests use explicit bounded rehearsal authorization;
+    standing use separately requires acceptance of this exact entry implementation.
+    """
+    require(
+        set(readiness)
+        == {
+            "schema",
+            "status",
+            "signer",
+            "helper_sha256",
+            "diagnostic_fix_source",
+            "safe_private_diagnostics_integrated",
+            "private_validation_native_passed",
+            "signing_readback_native_passed",
+            "owned_cleanup_native_passed",
+            "native_receipt_sha256",
+        }
+        and readiness["schema"] == "costflow.fixed_signing_core_readiness.v1"
+        and readiness["status"] in {"native-pending", "passed"}
+        and gate._same(readiness["signer"], fixed.CODE)
+        and gate._same(readiness["diagnostic_fix_source"], fixed.CODE)
+        and readiness["helper_sha256"] == helper_sha
+        and gate._hex(helper_sha)
+        and readiness["safe_private_diagnostics_integrated"] is True
+        and all(type(readiness[name]) is bool for name in (
+            "private_validation_native_passed", "signing_readback_native_passed", "owned_cleanup_native_passed")),
+        "FIXED_CORE_NATIVE_DIAGNOSTICS_PENDING",
+    )
+    passed = all(readiness[name] is True for name in (
+        "private_validation_native_passed", "signing_readback_native_passed", "owned_cleanup_native_passed"))
+    require((readiness["status"] == "passed" and passed and gate._hex(readiness["native_receipt_sha256"]))
+        or (readiness["status"] == "native-pending" and readiness["native_receipt_sha256"] == ""
+            and all(readiness[name] is False for name in (
+                "private_validation_native_passed", "signing_readback_native_passed", "owned_cleanup_native_passed"))),
+        "FIXED_CORE_NATIVE_SNAPSHOT")
+
+
 def check_authority(policy: dict, authority: dict, context: dict, policy_sha: str) -> None:
     fixed.check_policy(policy)
     require(policy["execution_enabled"] is True, "FIXED_EXECUTION_DISABLED")
+    check_core_readiness(
+        load(ROOT / "scripts/cloud_fixed_signing_core_readiness.json"),
+        gate._sha256(RUNTIME / "Invoke-PreparedSigning.ps1"),
+    )
     require(
         set(authority)
         == {
@@ -91,8 +138,9 @@ def check_authority(policy: dict, authority: dict, context: dict, policy_sha: st
             "policy_sha256",
             "workflow_sha",
             "implementation",
-            "native_adapter_qualification_sha256",
+            "native_rehearsal_authorization_sha256",
             "approval_template",
+            "execution_scope",
         }
         and authority["schema"] == "costflow.fixed_signing_authority.v1"
         and authority["enabled"] is True
@@ -101,7 +149,7 @@ def check_authority(policy: dict, authority: dict, context: dict, policy_sha: st
         and gate._hex(authority["workflow_sha"], 40)
         and context["workflow_sha"] == authority["workflow_sha"]
         and context["implementation"] == authority["implementation"]
-        and gate._hex(authority["native_adapter_qualification_sha256"]),
+        and gate._hex(authority["native_rehearsal_authorization_sha256"]),
         "FIXED_STANDING_AUTHORITY",
     )
     template = authority["approval_template"]
@@ -154,6 +202,27 @@ def check_authority(policy: dict, authority: dict, context: dict, policy_sha: st
     gate.verify_owner_authority(
         input_policy, approval, context, expected_ref="refs/tags/" + fixed.REF
     )
+
+
+def check_request_scope(authority: dict, request: dict) -> None:
+    """A first rehearsal is bounded authorization, never a claimed acceptance."""
+    fixed.check_request(request)
+    scope = authority["execution_scope"]
+    require(isinstance(scope, dict) and set(scope) == {"mode", "artifacts", "accepted_receipt_sha256", "accepted_implementation"},
+        "FIXED_EXECUTION_SCOPE")
+    require(isinstance(scope["artifacts"], list) and all(
+        isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,18}", value)
+        and int(value) <= 2**63 - 1 for value in scope["artifacts"]), "FIXED_EXECUTION_SCOPE")
+    if scope["mode"] == "acceptance-only":
+        require(len(scope["artifacts"]) == 2 and len(set(scope["artifacts"])) == 2
+            and scope["accepted_receipt_sha256"] == ""
+            and gate._same(scope["accepted_implementation"], {"commit":"", "tree":""})
+            and request["artifact_id"] in scope["artifacts"], "FIXED_ACCEPTANCE_REQUEST_SCOPE")
+    else:
+        require(scope["mode"] == "standing" and scope["artifacts"] == []
+            and gate._hex(scope["accepted_receipt_sha256"])
+            and gate._same(scope["accepted_implementation"], authority["implementation"]),
+            "FIXED_STANDING_ACCEPTANCE_REQUIRED")
 
 
 def verify_current_history(request: dict, history: dict, run_id: str, context: dict) -> None:
@@ -381,7 +450,7 @@ def approval_for(
             "fingerprint": hashlib.sha256(fixed.encoded(request)).hexdigest(),
             "signing_run_id": run_id,
             "authority_sha256": authority_sha,
-            "native_adapter_qualification_sha256": authority["native_adapter_qualification_sha256"],
+            "native_rehearsal_authorization_sha256": authority["native_rehearsal_authorization_sha256"],
         },
     }
 
@@ -403,6 +472,7 @@ def verify_approval(
     authority_sha: str,
 ) -> dict:
     check_authority(policy, authority, context, policy_sha)
+    check_request_scope(authority, request)
     require(
         gate._same(
             approval,
@@ -474,6 +544,14 @@ def verify_readback(policy, receipt, root, unsigned, unsigned_sha):
 
 
 def publication(policy, receipt, root, unsigned, unsigned_sha, result, approval_sha, readback_sha):
+    diagnostic_path = root.parent / "diagnostic.json"
+    gate._ordinary(diagnostic_path)
+    require(0 < diagnostic_path.stat().st_size <= 8192, "FIXED_DIAGNOSTIC_CAP")
+    private = diagnostics.private_diagnostic(load(diagnostic_path))
+    require(
+        private == {"primary_failure": None, "cleanup_errors": [], "cleanup_errors_truncated": False},
+        "FIXED_PRIVATE_DIAGNOSTIC_NOT_CLEAN",
+    )
     verify_readback(policy, receipt, root, unsigned, unsigned_sha)
     return gate._verify_publication_result(
         policy, unsigned, unsigned_sha, result, approval_sha, readback_sha, result_schema=RESULT
@@ -505,7 +583,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "mode",
-        choices=["prepare", "input", "approval", "history", "readback", "publication", "cms"],
+        choices=["authority", "prepare", "input", "approval", "history", "readback", "publication", "cms"],
     )
     for name in (
         "policy",
@@ -539,8 +617,11 @@ def main(argv=None) -> int:
         )
         context = environment_context()
         check_authority(policy, authority, context, policy_sha)
+        check_request_scope(authority, request)
         run_id = os.environ["GITHUB_RUN_ID"]
-        if args.mode == "history":
+        if args.mode == "authority":
+            result = {"fixed_request_authority_consistent": True, **gate._disabled()}
+        elif args.mode == "history":
             verify_current_history(request, load(args.history), run_id, context)
             result = {"retained_history_duplicate_check_passed": True, **gate._disabled()}
         elif args.mode == "prepare":
@@ -667,9 +748,17 @@ def main(argv=None) -> int:
                     )
         print(json.dumps(result, allow_nan=False))
         return 0
-    except Exception:
+    except Exception as error:
         print(
-            '{"input_consistent":false,"signing_allowed":false,"release_allowed":false,"deploy_allowed":false}'
+            json.dumps(
+                {
+                    "input_consistent": False,
+                    "signing_allowed": False,
+                    "release_allowed": False,
+                    "deploy_allowed": False,
+                    "reason_code": fixed.rejection_code(error),
+                }
+            )
         )
         return 2
 

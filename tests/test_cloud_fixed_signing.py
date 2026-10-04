@@ -321,6 +321,7 @@ def test_checked_in_workflow_and_policy_are_inert_and_separate():
     ]
     assert len(signing) == 1
     assert "COSTFLOW_SOURCE_READ_TOKEN" not in signing[0]["env"]
+    assert "COSTFLOW_FIXED_SOURCE_READ_TOKEN" not in signing[0]["env"]
     assert all("${{ inputs." not in step.get("run", "") for step in job["steps"])
     assert "Invoke-BoundedPublicRootRehearsal.ps1 -Mode Sign" in signing[0]["run"]
     assert job["steps"][-1]["uses"].startswith("actions/upload-artifact@")
@@ -376,3 +377,38 @@ def test_real_cli_is_offline_sanitized_and_emits_an_unsent_plan(candidate, tmp_p
     request_path.write_bytes(fixed.encoded(request))
     failed = subprocess.run(args, capture_output=True, text=True)
     assert failed.returncode == 2 and "private-exception" not in failed.stdout + failed.stderr
+
+
+def test_legacy_current_batch_cannot_escape_consumption_by_using_new_fixed_workflow(candidate):
+    request, policy, run, artifact, *_ = candidate
+    policy = copy.deepcopy(policy)
+    policy["retired_artifacts"] = [request["artifact_id"]]
+    with pytest.raises(PreparationError, match="FIXED_LEGACY_ARTIFACT_CONSUMED"):
+        fixed.dispatch_plan(request, policy)
+    with pytest.raises(PreparationError, match="FIXED_LEGACY_ARTIFACT_CONSUMED"):
+        fixed.verify_producer(request, policy, run, artifact)
+    assert json.loads((ROOT / "scripts/cloud_fixed_signing_policy.json").read_bytes())[
+        "retired_artifacts"
+    ] == ["11285802911"]
+
+
+@pytest.mark.parametrize(
+    "retired", [None, [200], ["0200"], ["200", "200"], ["../200"], ["9223372036854775808"]]
+)
+def test_retired_legacy_snapshot_requires_canonical_unique_ids(candidate, retired):
+    policy = copy.deepcopy(candidate[1])
+    policy["retired_artifacts"] = retired
+    with pytest.raises(PreparationError):
+        fixed.check_policy(policy)
+
+
+def test_adapter_failure_reports_stable_reason_without_exception_text():
+    error = PreparationError("PRIVATE_SENTINEL_DO_NOT_LOG", "FIXED_CORE_NATIVE_DIAGNOSTICS_PENDING")
+    assert fixed.rejection_code(error) == "FIXED_CORE_NATIVE_DIAGNOSTICS_PENDING"
+    assert (
+        fixed.rejection_code(ValueError("PRIVATE_SENTINEL_DO_NOT_LOG")) == "FIXED_ADAPTER_REJECTED"
+    )
+    assert (
+        fixed.rejection_code(PreparationError("private", "private/source/path"))
+        == "FIXED_ADAPTER_REJECTED"
+    )

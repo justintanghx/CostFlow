@@ -1,0 +1,18 @@
+{
+  "schema": "costflow.fixed_signing_core_readiness.v1",
+  "status": "native-pending",
+  "signer": {
+    "commit": "04618b7ea79dd23f7d7e8602a3bd9e17c3187325",
+    "tree": "6abc194937b65be8def157292f5686665e6c8a33"
+  },
+  "helper_sha256": "f5f2dd6995c3513fa05478aec84b8588d595864830d479fb05d002ee00307d26",
+  "diagnostic_fix_source": {
+    "commit": "04618b7ea79dd23f7d7e8602a3bd9e17c3187325",
+    "tree": "6abc194937b65be8def157292f5686665e6c8a33"
+  },
+  "safe_private_diagnostics_integrated": true,
+  "private_validation_native_passed": false,
+  "signing_readback_native_passed": false,
+  "owned_cleanup_native_passed": false,
+  "native_receipt_sha256": ""
+}

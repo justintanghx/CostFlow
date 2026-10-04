@@ -7,7 +7,7 @@
     "commit": "",
     "tree": ""
   },
-  "native_adapter_qualification_sha256": "",
+  "native_rehearsal_authorization_sha256": "",
   "approval_template": {
     "schema": "costflow.internal_test_signing_approval.v1",
     "repository": "justintanghx/CostFlow-Signing",
@@ -98,6 +98,15 @@
       "application_execution_allowed": false,
       "installer_execution_allowed": false,
       "machine_trust_allowed": false
+    }
+  },
+  "execution_scope": {
+    "mode": "acceptance-only",
+    "artifacts": [],
+    "accepted_receipt_sha256": "",
+    "accepted_implementation": {
+      "commit": "",
+      "tree": ""
     }
   }
 }

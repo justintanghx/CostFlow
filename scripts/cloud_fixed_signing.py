@@ -27,8 +27,8 @@ FIELDS = {
     "inventory_sha256",
 }
 CODE = {
-    "commit": "86160a25186174b0e674ec81e7a42b0748412e72",
-    "tree": "391e83323b69f2777ca1567345c9e163fa2509cf",
+    "commit": "04618b7ea79dd23f7d7e8602a3bd9e17c3187325",
+    "tree": "6abc194937b65be8def157292f5686665e6c8a33",
 }
 INTAKE = {
     "commit": "d32fc2f3047186a798e19dd55917cd991d84b211",
@@ -59,6 +59,16 @@ AUTHORIZATIONS = {
 
 def require(value: bool, code: str) -> None:
     gate._require(value, code, code)
+
+
+def rejection_code(error: Exception) -> str:
+    """Report fixed adapter codes only, never exception text or input values."""
+    code = getattr(error, "code", None)
+    return (
+        code
+        if isinstance(code, str) and re.fullmatch(r"FIXED_[A-Z0-9_]{1,80}", code)
+        else "FIXED_ADAPTER_REJECTED"
+    )
 
 
 def encoded(value: object) -> bytes:
@@ -98,6 +108,7 @@ def check_policy(policy: dict) -> None:
             "intake",
             "approved_producers",
             "approved_sources",
+            "retired_artifacts",
             "limits",
             "authorizations",
         },
@@ -123,7 +134,16 @@ def check_policy(policy: dict) -> None:
     )
     require(
         isinstance(policy["approved_producers"], list)
-        and isinstance(policy["approved_sources"], list),
+        and isinstance(policy["approved_sources"], list)
+        and isinstance(policy["retired_artifacts"], list)
+        and len(policy["retired_artifacts"]) <= LIMITS["history_runs"]
+        and all(
+            isinstance(value, str)
+            and re.fullmatch(r"[1-9][0-9]{0,18}", value)
+            and int(value) <= 2**63 - 1
+            for value in policy["retired_artifacts"]
+        )
+        and len(set(policy["retired_artifacts"])) == len(policy["retired_artifacts"]),
         "FIXED_POLICY_ALLOWLIST",
     )
     for producer in policy["approved_producers"]:
@@ -153,6 +173,9 @@ def check_policy(policy: dict) -> None:
 def dispatch_plan(request: dict, policy: dict) -> dict:
     request = check_request(request)
     check_policy(policy)
+    require(
+        request["artifact_id"] not in policy["retired_artifacts"], "FIXED_LEGACY_ARTIFACT_CONSUMED"
+    )
     return {
         "schema": "costflow.fixed_signing_dispatch_plan.v1",
         "method": "POST",
@@ -173,6 +196,9 @@ def dispatch_plan(request: dict, policy: dict) -> dict:
 
 
 def verify_producer(request: dict, policy: dict, run: dict, artifact: dict) -> None:
+    require(
+        request["artifact_id"] not in policy["retired_artifacts"], "FIXED_LEGACY_ARTIFACT_CONSUMED"
+    )
     require(
         type(run.get("id")) is int
         and run["id"] == int(request["build_run_id"])
@@ -420,9 +446,17 @@ def main() -> int:
             )
         print(json.dumps(result, ensure_ascii=False, allow_nan=False))
         return 0
-    except Exception:
+    except Exception as error:
         print(
-            '{"input_consistent":false,"execution_allowed":false,"signing_allowed":false,"release_allowed":false}'
+            json.dumps(
+                {
+                    "input_consistent": False,
+                    "execution_allowed": False,
+                    "signing_allowed": False,
+                    "release_allowed": False,
+                    "reason_code": rejection_code(error),
+                }
+            )
         )
         return 2
 

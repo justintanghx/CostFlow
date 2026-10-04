@@ -18,7 +18,8 @@ concurrency:
 jobs:
   sign:
     # Checked-in gate stays disabled. Owner installation/custody/standing approval
-    # and a hash-bound native-qualified adapter are required before activation.
+    # are required for bounded acceptance; standing use also needs acceptance
+    # of the exact installed implementation.
     if: >-
       false && github.repository == 'justintanghx/CostFlow-Signing' &&
       github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' &&
@@ -50,13 +51,13 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.13.7'
-      - name: Fixed qualified signer reference code
+      - name: Fixed signer candidate reference code (native private-validation pending)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: justintanghx/CostFlow
-          ref: '86160a25186174b0e674ec81e7a42b0748412e72'
+          ref: '04618b7ea79dd23f7d7e8602a3bd9e17c3187325'
           path: signer-code
-          token: ${{ secrets.COSTFLOW_SOURCE_READ_TOKEN }}
+          token: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
           persist-credentials: false
       - name: Fixed qualified intake parser code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -64,11 +65,11 @@ jobs:
           repository: justintanghx/CostFlow
           ref: 'd32fc2f3047186a798e19dd55917cd991d84b211'
           path: intake-code
-          token: ${{ secrets.COSTFLOW_SOURCE_READ_TOKEN }}
+          token: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
           persist-credentials: false
       - name: Authenticate producer and retain complete workflow history
         env:
-          COSTFLOW_SOURCE_READ_TOKEN: ${{ secrets.COSTFLOW_SOURCE_READ_TOKEN }}
+          COSTFLOW_FIXED_SOURCE_READ_TOKEN: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
           FIXED_AUTHORITY_JSON: ${{ vars.COSTFLOW_FIXED_AUTHORITY_JSON }}
         run: |
@@ -77,12 +78,13 @@ jobs:
       - name: Download original artifact as raw data
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          github-token: ${{ secrets.COSTFLOW_SOURCE_READ_TOKEN }}
+          github-token: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
           repository: justintanghx/CostFlow
           run-id: ${{ inputs.build_run_id }}
           artifact-ids: ${{ inputs.artifact_id }}
           path: ${{ runner.temp }}/costflow-fixed-download
           skip-decompress: true
+          digest-mismatch: error
       - name: Reconstruct and approve this request before PFX exposure
         id: intake
         run: |
@@ -116,7 +118,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Fresh producer and history readback before publication
         env:
-          COSTFLOW_SOURCE_READ_TOKEN: ${{ secrets.COSTFLOW_SOURCE_READ_TOKEN }}
+          COSTFLOW_FIXED_SOURCE_READ_TOKEN: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           ./scripts/Get-CostFlowFixedSigningMetadata.ps1 -Phase Publication
@@ -141,3 +143,33 @@ jobs:
           retention-days: 1
           if-no-files-found: error
           include-hidden-files: true
+      - name: Sanitized signing and Root cleanup evidence only
+        id: diagnostics
+        if: always()
+        working-directory: ${{ github.workspace }}
+        run: |
+          $diagnosticScript = Join-Path $env:GITHUB_WORKSPACE 'entry-code/scripts/fixed_signing_runtime/cloud_signing_diagnostics.py'
+          if (-not (Test-Path -LiteralPath $diagnosticScript)) {
+            Write-Host '{"schema":"costflow.signing_failure_evidence_unavailable.v1","reject_code":"TRUSTED_DIAGNOSTIC_SOURCE_UNAVAILABLE","promotion_allowed":false}'
+            exit 2
+          }
+          $diagnosticPython = Get-Command python -CommandType Application -ErrorAction SilentlyContinue
+          if (-not $diagnosticPython) {
+            Write-Host '{"schema":"costflow.signing_failure_evidence_unavailable.v1","reject_code":"TRUSTED_DIAGNOSTIC_RUNTIME_UNAVAILABLE","promotion_allowed":false}'
+            exit 2
+          }
+          try {
+            & $diagnosticPython.Source $diagnosticScript --runner-temp "$env:RUNNER_TEMP"
+            exit $LASTEXITCODE
+          } catch {
+            Write-Host '{"schema":"costflow.signing_failure_evidence_unavailable.v1","reject_code":"PUBLIC_DIAGNOSTIC_PROCESS_FAILED","promotion_allowed":false}'
+            exit 2
+          }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always() && steps.diagnostics.outputs.ready == 'true' && (failure() || cancelled())
+        with:
+          name: costflow-signing-diagnostic-${{ github.run_id }}-attempt1
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: ${{ runner.temp }}/costflow-signing-diagnostic.zip

@@ -1,11 +1,11 @@
 {
   "schema": "costflow.fixed_signing_source_map.v1",
-  "signer_commit": "86160a25186174b0e674ec81e7a42b0748412e72",
+  "signer_commit": "04618b7ea79dd23f7d7e8602a3bd9e17c3187325",
   "intake_commit": "d32fc2f3047186a798e19dd55917cd991d84b211",
   "files": {
     "Invoke-PreparedSigning.ps1": {
-      "source_sha256": "0591834b70b4758bf7ece171c44387f1a70472515043035f0adfa501bd2dcddc",
-      "adapted_sha256": "0591834b70b4758bf7ece171c44387f1a70472515043035f0adfa501bd2dcddc",
+      "source_sha256": "f5f2dd6995c3513fa05478aec84b8588d595864830d479fb05d002ee00307d26",
+      "adapted_sha256": "f5f2dd6995c3513fa05478aec84b8588d595864830d479fb05d002ee00307d26",
       "byte_identical": true
     },
     "Invoke-CostFlowCurrentUserRoot.ps1": {
@@ -37,6 +37,11 @@
       "source_sha256": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75",
       "adapted_sha256": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75",
       "byte_identical": true
+    },
+    "cloud_signing_diagnostics.py": {
+      "source_sha256": "dc61d90e72d6793a6569610c8bf6c0794540fc775433134770ef97ef51c6a4a6",
+      "adapted_sha256": "dc61d90e72d6793a6569610c8bf6c0794540fc775433134770ef97ef51c6a4a6",
+      "byte_identical": true
     }
   },
   "shared_native": {
@@ -66,6 +71,16 @@
     },
     "costflow/services/package_content.py": {
       "sha256": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a",
+      "byte_identical": true
+    },
+    "scripts/release_signing_preflight.py": {
+      "source_commit": "52f254da222cb58d91b6592fadcd108ae52c2813",
+      "sha256": "10550f19d8024f5164f2dba7c4055f161b2cb8427cac6d38fac131e4de7ba2e7",
+      "byte_identical": true
+    },
+    "scripts/public/costflow_ca.cer": {
+      "source_commit": "52f254da222cb58d91b6592fadcd108ae52c2813",
+      "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
       "byte_identical": true
     }
   },

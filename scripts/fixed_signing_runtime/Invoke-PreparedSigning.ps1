@@ -25,6 +25,8 @@ $attempts = @()
 $readbackHash = ''
 $internalTest = $false
 $nativePrivateBlob = $null
+$diagnosticState = @{schema='costflow.signing_private_diagnostic.v1'; operation='authorization';
+    reject_code='UNEXPECTED_EXCEPTION'; primary_failure=$null; cleanup_errors=@(); cleanup_errors_truncated=$false}
 # Copy only into this process, then immediately remove inherited values before
 # ANY subprocess (including the read-only verifier). No password in argv/files.
 $encoded = $env:COSTFLOW_SIGNING_LEAF_PFX_B64
@@ -44,6 +46,34 @@ function Write-NewJson([string]$Path, $Value) {
         $bytes = [Text.Encoding]::UTF8.GetBytes(($Value | ConvertTo-Json -Depth 20 -Compress))
         $stream.Write($bytes, 0, $bytes.Length)
     } finally { $stream.Dispose() }
+}
+function Set-SigningDiagnosticStep([string]$Operation, [string]$RejectCode) {
+    $diagnosticState.operation = $Operation; $diagnosticState.reject_code = $RejectCode
+}
+function Get-SigningExceptionType([Exception]$Exception) {
+    # Fixed type labels only. Never inspect Message, ErrorRecord, argv or environment.
+    for ($depth=0; $Exception -and $depth -lt 4; $depth++) {
+        $name = $Exception.GetType().FullName
+        if ($name -cin @('System.Security.Cryptography.CryptographicException','System.FormatException',
+            'System.ArgumentException','System.ArgumentNullException','System.InvalidOperationException',
+            'System.NotSupportedException','System.PlatformNotSupportedException','System.UnauthorizedAccessException',
+            'System.IO.IOException','System.ObjectDisposedException','System.OperationCanceledException')) {
+            return $name.Substring($name.LastIndexOf('.')+1)
+        }
+        $Exception = $Exception.InnerException
+    }
+    return 'OtherException'
+}
+function Save-SigningPrimaryFailure([string]$Stage, [Exception]$Exception) {
+    if ($null -eq $diagnosticState.primary_failure) {
+        $diagnosticState.primary_failure = @{stage=$Stage; operation=$diagnosticState.operation;
+            reject_code=$diagnosticState.reject_code; exception_type=(Get-SigningExceptionType $Exception)}
+    }
+}
+function Add-SigningCleanupFailure([string]$Operation, [string]$RejectCode, [Exception]$Exception=$null) {
+    if ($diagnosticState.cleanup_errors.Count -ge 16) { $diagnosticState.cleanup_errors_truncated=$true; return }
+    $diagnosticState.cleanup_errors += @{operation=$Operation; reject_code=$RejectCode;
+        exception_type=$(if ($Exception) {Get-SigningExceptionType $Exception} else {'None'})}
 }
 function Check-Python([string[]]$Arguments) {
     $reply = & python $checker @Arguments 2>$null
@@ -70,18 +100,24 @@ function Invoke-SignTool([string[]]$Arguments) {
     } finally { $process.Dispose() }
 }
 function Check-Leaf($Certificate) {
+    Set-SigningDiagnosticStep 'leaf-extensions' 'LEAF_EXTENSIONS_REJECTED'
     $eku = @($Certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' })
     $constraints = @($Certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.19' })
     # Policy subject/issuer are the existing CN labels, not complete rendered
     # DNs. The complete certificate identity remains pinned by its raw DER hash.
+    Set-SigningDiagnosticStep 'leaf-identity' 'LEAF_IDENTITY_REJECTED'
     if ($Certificate.Thumbprint -cne $policy.signer.thumbprint -or
-        (Hash-Bytes $Certificate.RawData) -cne $policy.signer.certificate_sha256 -or
-        ('CN=' + $Certificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false)) -cne $policy.signer.subject -or
-        ('CN=' + $Certificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$true)) -cne $policy.signer.issuer -or
-        $constraints.Count -ne 1 -or $constraints[0].CertificateAuthority -or
-        $eku.Count -ne 1 -or '1.3.6.1.5.5.7.3.3' -notin @($eku[0].EnhancedKeyUsages.Value) -or
-        $Certificate.NotBefore.ToUniversalTime() -gt [DateTime]::UtcNow -or
-        $Certificate.NotAfter.ToUniversalTime() -le [DateTime]::UtcNow) { throw 'Leaf identity or validity rejected' }
+        (Hash-Bytes $Certificate.RawData) -cne $policy.signer.certificate_sha256) { throw 'Leaf identity rejected' }
+    Set-SigningDiagnosticStep 'leaf-name' 'LEAF_NAME_REJECTED'
+    if (('CN=' + $Certificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false)) -cne $policy.signer.subject -or
+        ('CN=' + $Certificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$true)) -cne $policy.signer.issuer) { throw 'Leaf name rejected' }
+    Set-SigningDiagnosticStep 'leaf-constraints' 'LEAF_CONSTRAINTS_REJECTED'
+    if ($constraints.Count -ne 1 -or $constraints[0].CertificateAuthority) { throw 'Leaf constraints rejected' }
+    Set-SigningDiagnosticStep 'leaf-eku' 'LEAF_EKU_REJECTED'
+    if ($eku.Count -ne 1 -or '1.3.6.1.5.5.7.3.3' -notin @($eku[0].EnhancedKeyUsages.Value)) { throw 'Leaf EKU rejected' }
+    Set-SigningDiagnosticStep 'leaf-validity' 'LEAF_VALIDITY_REJECTED'
+    if ($Certificate.NotBefore.ToUniversalTime() -gt [DateTime]::UtcNow -or
+        $Certificate.NotAfter.ToUniversalTime() -le [DateTime]::UtcNow) { throw 'Leaf validity rejected' }
 }
 function Set-NativeChainPolicy($Chain, [string]$Purpose, [DateTime]$At) {
     $publisherInternal = $internalTest -and $Purpose -ceq '1.3.6.1.5.5.7.3.3'
@@ -94,11 +130,13 @@ function Set-NativeChainPolicy($Chain, [string]$Purpose, [DateTime]$At) {
     [void]$Chain.ChainPolicy.ApplicationPolicy.Add([Security.Cryptography.Oid]::new($Purpose))
 }
 function Check-NativeChain($Certificate, [string]$Purpose, [DateTime]$At) {
+    Set-SigningDiagnosticStep $(if ($Purpose -ceq '1.3.6.1.5.5.7.3.3') {'publisher-chain-build'} else {'timestamp-chain-build'}) 'NATIVE_CHAIN_BUILD_REJECTED'
     $chain = [Security.Cryptography.X509Certificates.X509Chain]::new()
     try {
         Set-NativeChainPolicy $chain $Purpose $At
         if (-not $chain.Build($Certificate)) { throw 'Existing native chain unavailable' }
         if ($Purpose -ceq '1.3.6.1.5.5.7.3.3') {
+            Set-SigningDiagnosticStep 'publisher-chain-binding' 'PUBLISHER_CHAIN_BINDING_REJECTED'
             $rootCertificate = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate
             $rootConstraints = @($rootCertificate.Extensions | Where-Object {$_.Oid.Value -eq '2.5.29.19'})
             if ($chain.ChainElements.Count -ne 2 -or (Hash-Bytes $rootCertificate.RawData) -cne $policy.signer.root_sha256 -or
@@ -107,7 +145,8 @@ function Check-NativeChain($Certificate, [string]$Purpose, [DateTime]$At) {
                 throw 'Exact native publisher leaf/root chain differs'
             }
         }
-    } finally { $chain.Dispose() }
+    } catch { Save-SigningPrimaryFailure $stage $_.Exception; throw }
+    finally { try { $chain.Dispose() } catch { Add-SigningCleanupFailure 'chain-dispose' 'CHAIN_DISPOSE_FAILED' $_.Exception } }
 }
 function Read-Signature([string]$Path, [string]$Relative) {
     if ((Invoke-SignTool @('verify', '/pa', '/all', '/tw', $Path)) -ne 0) { throw 'Native PE verification failed' }
@@ -115,6 +154,7 @@ function Read-Signature([string]$Path, [string]$Relative) {
     if ($signature.Status -ne 'Valid') { throw 'Native Authenticode failed' }
     Check-Leaf $signature.SignerCertificate
     Check-NativeChain $signature.SignerCertificate '1.3.6.1.5.5.7.3.3' ([DateTime]::UtcNow)
+    Set-SigningDiagnosticStep 'readback' 'READBACK_REJECTED'
     # Reuse existing bounded PE parser; CMS is public material, never executed.
     $payload = Check-Python @('cms', '--artifact-root', $Path)
     $cms = [Security.Cryptography.Pkcs.SignedCms]::new()
@@ -123,6 +163,7 @@ function Read-Signature([string]$Path, [string]$Relative) {
         $cms.SignerInfos.Count -ne 1) { throw 'Ambiguous embedded signer' }
     $cms.CheckSignature($true)
     $signer = $cms.SignerInfos[0]; Check-Leaf $signer.Certificate
+    Set-SigningDiagnosticStep 'readback' 'READBACK_REJECTED'
     $attributes = @($signer.UnsignedAttributes | Where-Object { $_.Oid.Value -eq '1.3.6.1.4.1.311.3.3.1' })
     if ($attributes.Count -ne 1 -or $attributes[0].Values.Count -ne 1) { throw 'One RFC3161 timestamp required' }
     $raw = $attributes[0].Values[0].RawData
@@ -138,6 +179,7 @@ function Read-Signature([string]$Path, [string]$Relative) {
     $tsaEku = @($authority.Extensions | Where-Object {$_.Oid.Value -eq '2.5.29.37'})
     if ($tsaEku.Count -ne 1 -or '1.3.6.1.5.5.7.3.8' -notin @($tsaEku[0].EnhancedKeyUsages.Value)) { throw 'Timestamp EKU rejected' }
     Check-NativeChain $authority '1.3.6.1.5.5.7.3.8' $at.UtcDateTime
+    Set-SigningDiagnosticStep 'readback' 'READBACK_REJECTED'
     $record = [ordered]@{path=$Relative; sha256=(Hash-File $Path); signer=$policy.signer;
         code_signing_eku=$true; authenticode='Valid'; native_trust=$true; signtool_exit_code=0;
         timestamp=@{protocol='RFC3161'; digest='sha256'; verified=$true;
@@ -485,33 +527,50 @@ try {
         }
     }
     $stage = 'private-validation'
+    Set-SigningDiagnosticStep 'private-handoff' 'PRIVATE_HANDOFF_UNAVAILABLE'
     if (-not $encoded -or $encoded.Length -gt 49152 -or -not $password) { throw 'Bounded leaf handoff unavailable' }
+    Set-SigningDiagnosticStep 'pfx-base64' 'PFX_BASE64_REJECTED'
     $privateBytes = [Convert]::FromBase64String($encoded); $encoded = $null
+    Set-SigningDiagnosticStep 'pfx-binding' 'PFX_BINDING_REJECTED'
     if ($privateBytes.Length -ne $approved.custody.pfx_bytes -or
         (Hash-Bytes $privateBytes) -cne $approved.custody.pfx_sha256) { throw 'Custody bytes differ' }
+    Set-SigningDiagnosticStep 'pfx-import' 'PFX_IMPORT_REJECTED'
     $collection = [Security.Cryptography.X509Certificates.X509Certificate2Collection]::new()
     $collection.Import($privateBytes, $password,
         ([Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet -bor
          [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable))
+    Set-SigningDiagnosticStep 'pfx-collection' 'PFX_LEAF_ONLY_PRIVATE_KEY_REQUIRED'
     if ($collection.Count -ne 1 -or -not $collection[0].HasPrivateKey) { throw 'Leaf-only private key required' }
     Check-Leaf $collection[0]
     Check-NativeChain $collection[0] '1.3.6.1.5.5.7.3.3' ([DateTime]::UtcNow)
+    Set-SigningDiagnosticStep 'rsa-key-access' 'RSA_KEY_ACCESS_REJECTED'
     $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($collection[0])
+    Set-SigningDiagnosticStep 'rsa-provider' 'RSA_PROVIDER_REJECTED'
     if ($rsa -isnot [Security.Cryptography.RSACng] -or
         $rsa.Key.Provider.Provider -ne 'Microsoft Software Key Storage Provider') {
         throw 'Only rehearsed software CNG leaf supported'
     }
+    Set-SigningDiagnosticStep 'rsa-challenge' 'RSA_CHALLENGE_REJECTED'
     $challenge = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
+    Set-SigningDiagnosticStep 'rsa-sign-proof' 'RSA_SIGN_PROOF_REJECTED'
     $proof = $rsa.SignData($challenge, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    Set-SigningDiagnosticStep 'rsa-public-key' 'RSA_PUBLIC_KEY_REJECTED'
     $public = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($collection[0])
+    Set-SigningDiagnosticStep 'rsa-verify-proof' 'RSA_VERIFY_PROOF_REJECTED'
     try { if (-not $public.VerifyData($challenge, $proof, [Security.Cryptography.HashAlgorithmName]::SHA256,
         [Security.Cryptography.RSASignaturePadding]::Pkcs1)) { throw 'Private key possession failed' } }
-    finally { $public.Dispose() }
+    catch { Save-SigningPrimaryFailure $stage $_.Exception; throw }
+    finally { try { $public.Dispose() } catch { Add-SigningCleanupFailure 'rsa-public-dispose' 'RSA_PUBLIC_DISPOSE_FAILED' $_.Exception } }
+    Set-SigningDiagnosticStep 'private-cleanup' 'PRIVATE_VALIDATION_CLEANUP_REJECTED'
+    if ($diagnosticState.cleanup_errors.Count) { throw 'Private validation cleanup rejected' }
     # Store availability is checked before any persisted import. No overwrite.
+    Set-SigningDiagnosticStep 'leaf-store-open' 'LEAF_STORE_OPEN_REJECTED'
     $store = [Security.Cryptography.X509Certificates.X509Store]::new('My', 'CurrentUser')
     $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+    Set-SigningDiagnosticStep 'leaf-store-absence' 'PREEXISTING_LEAF_REJECTED'
     if ($store.Certificates.Find('FindByThumbprint', $policy.signer.thumbprint, $false).Count -ne 0) { throw 'Pre-existing leaf refused' }
     $stage = 'transient-import'
+    Set-SigningDiagnosticStep 'transient-import' 'TRANSIENT_IMPORT_REJECTED'
     $keyName = 'CostFlowPrepared-' + [Guid]::NewGuid().ToString('N')
     $keyProvider = [Security.Cryptography.CngProvider]::MicrosoftSoftwareKeyStorageProvider
     if ([Security.Cryptography.CngKey]::Exists($keyName, $keyProvider)) { throw 'Existing key container refused' }
@@ -548,6 +607,7 @@ try {
         $identityVerified = $true
     } finally { if ($storedRsa) { $storedRsa.Dispose() }; $storedLeaf.Dispose() }
     $stage = 'signing'
+    Set-SigningDiagnosticStep 'signing' 'SIGNING_REJECTED'
     $signatures = @()
     foreach ($target in $manifest.sign_targets) {
         $path = Join-Path $payloadRoot $target
@@ -563,7 +623,9 @@ try {
             if ($code -eq 0) { $signed = $true; break }
         }
         if (-not $signed) { throw 'Bounded timestamped signing failed' }
-        $stage = 'readback'; $signatures += Read-Signature $path $target; $stage = 'signing'
+        $stage = 'readback'; Set-SigningDiagnosticStep 'readback' 'READBACK_REJECTED'
+        $signatures += Read-Signature $path $target; $stage = 'signing'
+        Set-SigningDiagnosticStep 'signing' 'SIGNING_REJECTED'
     }
     $files = @($manifest.files | ForEach-Object {
         $path = Join-Path $payloadRoot $_.path
@@ -583,39 +645,47 @@ try {
         '--unsigned-manifest-sha256', $env:FROZEN_UNSIGNED_MANIFEST_SHA256))
     $success = $true; $stage = 'complete'
 } catch {
-    # Fixed stage only. Never echo native errors, PFX, key names or password.
+    Save-SigningPrimaryFailure $stage $_.Exception
     $success = $false
 } finally {
     # Separate cleanup steps cannot prevent later steps when a dispose/readback
     # fails. Only successful creation handles authorize deletion. No file/directory
     # deletion occurs, including incomplete output; all writes use CreateNew/copy
     # no-overwrite except resetting the already copied public signing target.
-    if ($ownership) { $ownership.CleanupCertificate() }
-    foreach ($disposable in @($rsa, $leaf, $ownedKey)) {
-        if ($disposable) { try { $disposable.Dispose() } catch { $success = $false } }
+    if ($ownership) { try { $ownership.CleanupCertificate() } catch { Add-SigningCleanupFailure 'certificate-cleanup' 'CERTIFICATE_CLEANUP_FAILED' $_.Exception } }
+    foreach ($row in @(@{value=$rsa;operation='rsa-dispose'},@{value=$leaf;operation='leaf-dispose'},@{value=$ownedKey;operation='key-view-dispose'})) {
+        $disposable=$row.value
+        if ($disposable) { try { $disposable.Dispose() } catch { $success = $false; Add-SigningCleanupFailure $row.operation 'OBJECT_DISPOSE_FAILED' $_.Exception } }
     }
     if ($ownership) {
-        $ownership.CleanupKey()
+        try { $ownership.CleanupKey() } catch { Add-SigningCleanupFailure 'key-cleanup' 'KEY_CLEANUP_FAILED' $_.Exception }
         try {
             if ($ownership.KeyDeleteSucceeded) { $keyAbsent = -not [Security.Cryptography.CngKey]::Exists($keyName, $keyProvider) }
-        } catch { $keyAbsent = $false }
+        } catch { $keyAbsent = $false; Add-SigningCleanupFailure 'key-absence-readback' 'KEY_ABSENCE_READBACK_FAILED' $_.Exception }
         try {
             if ($ownership.CertificateDeleteSucceeded) {
                 $storeAbsent = $store.Certificates.Find('FindByThumbprint', $policy.signer.thumbprint, $false).Count -eq 0
             }
-        } catch { $storeAbsent = $false }
+        } catch { $storeAbsent = $false; Add-SigningCleanupFailure 'certificate-absence-readback' 'CERTIFICATE_ABSENCE_READBACK_FAILED' $_.Exception }
+        $codes = $ownership.Codes
+        if ($null -ne $codes.CertificateDelete -and -not $codes.CertificateDelete) { Add-SigningCleanupFailure 'certificate-cleanup' 'CERTIFICATE_CLEANUP_FAILED' }
+        if ($null -ne $codes.KeyDelete -and $codes.KeyDelete -cne '0x00000000') { Add-SigningCleanupFailure 'key-cleanup' 'KEY_CLEANUP_FAILED' }
+        if ($null -ne $codes.ProviderFree -and $codes.ProviderFree -cne '0x00000000') { Add-SigningCleanupFailure 'provider-cleanup' 'PROVIDER_CLEANUP_FAILED' }
+        foreach ($name in $codes.ExceptionOperations) {
+            if ($name -cin @('certificate_delete','key_delete','key_free','provider_free')) { Add-SigningCleanupFailure 'native-cleanup' 'NATIVE_CLEANUP_EXCEPTION' }
+        }
     }
-    if ($privateBytes) { [Array]::Clear($privateBytes, 0, $privateBytes.Length) }
-    if ($nativePrivateBlob) { [Array]::Clear($nativePrivateBlob, 0, $nativePrivateBlob.Length) }
-    if ($store) { try { $store.Dispose() } catch { $success = $false } }
-    if ($collection) { foreach ($item in $collection) { try { $item.Dispose() } catch { $success = $false } } }
+    if ($privateBytes) { try { [Array]::Clear($privateBytes, 0, $privateBytes.Length) } catch { $success=$false; Add-SigningCleanupFailure 'pfx-buffer-clear' 'PRIVATE_BUFFER_CLEAR_FAILED' $_.Exception } }
+    if ($nativePrivateBlob) { try { [Array]::Clear($nativePrivateBlob, 0, $nativePrivateBlob.Length) } catch { $success=$false; Add-SigningCleanupFailure 'native-buffer-clear' 'PRIVATE_BUFFER_CLEAR_FAILED' $_.Exception } }
+    if ($store) { try { $store.Dispose() } catch { $success = $false; Add-SigningCleanupFailure 'store-dispose' 'OBJECT_DISPOSE_FAILED' $_.Exception } }
+    if ($collection) { foreach ($item in $collection) { try { $item.Dispose() } catch { $success = $false; Add-SigningCleanupFailure 'pfx-leaf-dispose' 'OBJECT_DISPOSE_FAILED' $_.Exception } } }
     $encoded = $null; $password = $null; $privateBytes = $null; $nativePrivateBlob = $null
     $cleanupConfirmed = ($ownership -and $ownership.MutationOutcomeKnown -and $ownership.KeyCreated -and
         $ownership.CertificateCreated -and $ownership.KeyDeleteSucceeded -and $ownership.CertificateDeleteSucceeded -and
         $ownership.ProviderReleaseSucceeded -and $identityVerified -and $keyAbsent -and $storeAbsent)
     if ($outputOwned) {
         $receipt = @{schema=$(if ($internalInput) {'costflow.internal_test_signing_result.v1'} else {'costflow.prepared_signing_result.v3'}); stage=$stage;
-            succeeded=($success -and $cleanupConfirmed); release_qualified=$false; promotion_allowed=$false;
+            succeeded=($success -and $cleanupConfirmed -and $diagnosticState.cleanup_errors.Count -eq 0); release_qualified=$false; promotion_allowed=$false;
             source=$policy.source; approval_sha256=$ApprovalSha256; unsigned_manifest_sha256=$env:FROZEN_UNSIGNED_MANIFEST_SHA256;
             readback_sha256=$readbackHash; attempts=$attempts;
             native_codes=$(if ($ownership) { $ownership.Codes } else { $null });
@@ -630,10 +700,24 @@ try {
                 key_finalized=($ownership -and $ownership.KeyFinalized);
                 script_private_blob_file_created=$false; buffer_clear_attempted=$true; secret_references_released=$true;
                 abrupt_termination_proved=$false}}
-        Write-NewJson (Join-Path $output 'result.json') $receipt
+        try { Write-NewJson (Join-Path $output 'result.json') $receipt }
+        catch { $success=$false; Add-SigningCleanupFailure 'result-write' 'RESULT_WRITE_FAILED' $_.Exception }
+        # Separate bounded public receipt preserves the strict native result contract.
+        $diagnostic = @{schema=$diagnosticState.schema; primary_failure=$diagnosticState.primary_failure;
+            cleanup_errors=$diagnosticState.cleanup_errors; cleanup_errors_truncated=$diagnosticState.cleanup_errors_truncated}
+        try {
+            if ([Text.Encoding]::UTF8.GetByteCount(($diagnostic|ConvertTo-Json -Depth 8 -Compress)) -gt 8192) { throw 'Bounded signing diagnostic required' }
+            Write-NewJson (Join-Path $output 'diagnostic.json') $diagnostic
+        } catch {
+            $success=$false
+            [Console]::WriteLine('Signing diagnostic write failed: '+(@{schema='costflow.signing_diagnostic_write_failure.v1';
+                reject_code='DIAGNOSTIC_WRITE_FAILED';exception_type=(Get-SigningExceptionType $_.Exception);
+                primary_failure=$diagnosticState.primary_failure;cleanup_errors=$diagnosticState.cleanup_errors;
+                cleanup_errors_truncated=$diagnosticState.cleanup_errors_truncated}|ConvertTo-Json -Depth 8 -Compress))
+        }
     }
 }
-if (-not $success -or -not $cleanupConfirmed) {
+if (-not $success -or -not $cleanupConfirmed -or $diagnosticState.cleanup_errors.Count -gt 0) {
     Write-Host 'Prepared signing failed or cleanup unverified; publication blocked'
     exit 2
 }

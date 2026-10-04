@@ -156,6 +156,18 @@ def prepared(tmp_path, monkeypatch):
     def selected(path, expected=None):
         if Path(path) == runtime.RUNTIME / "cloud_signing_policy.json":
             return copy.deepcopy(profile)
+        if Path(path) == ROOT / "scripts/cloud_fixed_signing_core_readiness.json":
+            readiness = json.loads(Path(path).read_bytes())
+            readiness.update(
+                status="passed",
+                diagnostic_fix_source=copy.deepcopy(fixed.CODE),
+                safe_private_diagnostics_integrated=True,
+                private_validation_native_passed=True,
+                signing_readback_native_passed=True,
+                owned_cleanup_native_passed=True,
+                native_receipt_sha256="9" * 64,
+            )
+            return readiness
         return original(path, expected)
 
     monkeypatch.setattr(runtime, "load", selected)
@@ -186,8 +198,9 @@ def standing(prepared):
         policy_sha256="1" * 64,
         workflow_sha="d" * 40,
         implementation={"commit": "e" * 40, "tree": "f" * 40},
-        native_adapter_qualification_sha256="2" * 64,
+        native_rehearsal_authorization_sha256="2" * 64,
     )
+    authority['execution_scope']={'mode':'acceptance-only','artifacts':['200','201'],'accepted_receipt_sha256':'','accepted_implementation':{'commit':'','tree':''}}
     authority["approval_template"]["source"] = copy.deepcopy(prepared.profile["source"])
     for key in ("custody", "signing", "confirmation"):
         authority["approval_template"][key]["approved"] = True
@@ -298,7 +311,7 @@ def test_future_authority_rejects_missing_or_changed_boundaries(prepared, mutati
         authority["implementation"]["tree"] = "0" * 40
         context["implementation"] = {"commit": "e" * 40, "tree": "f" * 40}
     if mutation == "missing-native":
-        authority["native_adapter_qualification_sha256"] = ""
+        authority["native_rehearsal_authorization_sha256"] = ""
     if mutation == "custody":
         authority["approval_template"]["custody"]["approved"] = False
     if mutation == "pfx":
@@ -625,6 +638,12 @@ def signed(prepared, tmp_path):
         "release_qualified": False,
         "promotion_allowed": False,
     }
+    runtime.write_new(root.parent / "diagnostic.json", {
+        "schema": "costflow.signing_private_diagnostic.v1",
+        "primary_failure": None,
+        "cleanup_errors": [],
+        "cleanup_errors_truncated": False,
+    })
     return prepared.profile, receipt, root, prepared.manifest, "6" * 64, result, "7" * 64, "8" * 64
 
 
@@ -763,3 +782,136 @@ def test_native_bridge_real_cli_approval_revalidates_request_and_rejects_tamperi
         is failure["deploy_allowed"]
         is False
     )
+
+
+def test_original_opaque_core_blocks_even_complete_future_owner_authority(prepared, monkeypatch):
+    policy, authority, context, _ = standing(prepared)
+    original = runtime.load
+    path = ROOT / "scripts/cloud_fixed_signing_core_readiness.json"
+
+    def current(filename, expected=None):
+        if Path(filename) == path:
+            readiness = json.loads(path.read_bytes())
+            readiness["safe_private_diagnostics_integrated"] = False
+            return readiness
+        return original(filename, expected)
+
+    monkeypatch.setattr(runtime, "load", current)
+    with pytest.raises(REJECTED, match="FIXED_CORE_NATIVE_DIAGNOSTICS_PENDING"):
+        runtime.check_authority(policy, authority, context, "1" * 64)
+
+
+def test_actual_c_snapshot_allows_explicit_bounded_rehearsal_without_claiming_native_pass(prepared, monkeypatch):
+    policy, authority, context, _ = standing(prepared)
+    original = runtime.load
+    path = ROOT / "scripts/cloud_fixed_signing_core_readiness.json"
+    readiness = json.loads(path.read_bytes())
+    assert readiness["status"] == "native-pending"
+    assert readiness["native_receipt_sha256"] == ""
+    assert all(readiness[name] is False for name in (
+        "private_validation_native_passed", "signing_readback_native_passed", "owned_cleanup_native_passed"))
+    monkeypatch.setattr(runtime, "load", lambda filename, expected=None:
+        readiness if Path(filename) == path else original(filename, expected))
+    runtime.check_authority(policy, authority, context, "1" * 64)
+    runtime.check_request_scope(authority, prepared.request)
+    assert authority["execution_scope"]["accepted_receipt_sha256"] == ""
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("status", "private-validation-failed"),
+        ("signer", {"commit": "0" * 40, "tree": "0" * 40}),
+        ("helper_sha256", "0" * 64),
+        ("diagnostic_fix_source", {"commit": "0" * 40, "tree": "0" * 40}),
+        ("safe_private_diagnostics_integrated", False),
+        ("private_validation_native_passed", False),
+        ("signing_readback_native_passed", False),
+        ("owned_cleanup_native_passed", False),
+        ("native_receipt_sha256", ""),
+        ("safe_private_diagnostics_integrated", 1),
+    ],
+)
+def test_core_upgrade_requires_exact_c_fix_and_all_positive_native_boundaries(
+    prepared, field, value
+):
+    readiness = runtime.load(ROOT / "scripts/cloud_fixed_signing_core_readiness.json")
+    helper_sha = runtime.gate._sha256(runtime.RUNTIME / "Invoke-PreparedSigning.ps1")
+    runtime.check_core_readiness(readiness, helper_sha)
+    with pytest.raises(REJECTED):
+        runtime.check_core_readiness({**readiness, field: value}, helper_sha)
+
+
+@pytest.mark.parametrize("change", ["third-artifact", "duplicate", "no-second-artifact", "noncanonical", "range", "premature-receipt", "premature-implementation", "unknown-mode", "extra"])
+def test_acceptance_scope_blocks_unapproved_request_or_false_acceptance(prepared, change):
+    _, authority, _, _ = standing(prepared)
+    scope = authority["execution_scope"]
+    if change == "third-artifact":
+        scope["artifacts"] = ["201", "202"]
+    if change == "duplicate":
+        scope["artifacts"] = ["200", "200"]
+    if change == "no-second-artifact":
+        scope["artifacts"] = ["200"]
+    if change == "noncanonical":
+        scope["artifacts"] = ["200", "0201"]
+    if change == "range":
+        scope["artifacts"] = ["200", str(2**63)]
+    if change == "premature-receipt":
+        scope["accepted_receipt_sha256"] = "1" * 64
+    if change == "premature-implementation":
+        scope["accepted_implementation"] = authority["implementation"]
+    if change == "unknown-mode":
+        scope["mode"] = "owner-approved"
+    if change == "extra":
+        scope["skip"] = True
+    with pytest.raises(REJECTED):
+        runtime.check_request_scope(authority, prepared.request)
+
+
+@pytest.mark.parametrize("change", ["valid", "missing-receipt", "wrong-implementation", "artifact-allowlist"])
+def test_standing_scope_requires_accepted_same_frozen_entry_without_rewriting_it(prepared, change):
+    _, authority, _, _ = standing(prepared)
+    authority["execution_scope"] = {
+        "mode": "standing", "artifacts": [], "accepted_receipt_sha256": "1" * 64,
+        "accepted_implementation": copy.deepcopy(authority["implementation"]),
+    }
+    scope = authority["execution_scope"]
+    if change == "missing-receipt":
+        scope["accepted_receipt_sha256"] = ""
+    if change == "wrong-implementation":
+        scope["accepted_implementation"]["commit"] = "0" * 40
+    if change == "artifact-allowlist":
+        scope["artifacts"] = ["200", "201"]
+    if change == "valid":
+        runtime.check_request_scope(authority, prepared.request)
+    else:
+        with pytest.raises(REJECTED):
+            runtime.check_request_scope(authority, prepared.request)
+
+
+@pytest.mark.parametrize("change", ["primary", "cleanup", "truncated", "missing", "oversized", "extra", "symlink"])
+def test_positive_native_result_cannot_override_bad_private_diagnostic(signed, change):
+    path = signed[2].parent / "diagnostic.json"
+    value = json.loads(path.read_bytes())
+    if change == "primary":
+        value["primary_failure"] = {"stage": "private-validation", "operation": "pfx-import",
+            "reject_code": "PFX_IMPORT_REJECTED", "exception_type": "CryptographicException"}
+    if change == "cleanup":
+        value["cleanup_errors"] = [{"operation": "rsa-dispose", "reject_code": "OBJECT_DISPOSE_FAILED",
+            "exception_type": "ObjectDisposedException"}]
+    if change == "truncated":
+        value["cleanup_errors_truncated"] = True
+    if change == "extra":
+        value["private_value"] = "must not publish"
+    if change == "missing":
+        path.unlink()
+    elif change == "oversized":
+        path.write_bytes(b" " * 8193)
+    elif change == "symlink":
+        target = path.with_name("other-diagnostic.json")
+        path.rename(target)
+        path.symlink_to(target)
+    else:
+        path.write_text(json.dumps(value))
+    with pytest.raises((ValueError, OSError, *REJECTED)):
+        runtime.publication(*signed)
