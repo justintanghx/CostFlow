@@ -1,0 +1,39 @@
+{
+  "schema": "costflow.fixed_signing_preparation.v1",
+  "execution_enabled": false,
+  "source_repository": "justintanghx/CostFlow",
+  "signing_repository": "justintanghx/CostFlow-Signing",
+  "workflow": "cloud-signing-fixed.yml",
+  "ref": "costflow-signing-fixed-v1",
+  "signer": {
+    "commit": "86160a25186174b0e674ec81e7a42b0748412e72",
+    "tree": "391e83323b69f2777ca1567345c9e163fa2509cf"
+  },
+  "intake": {
+    "commit": "d32fc2f3047186a798e19dd55917cd991d84b211",
+    "tree": "5fab76fd24a9e5c7946c7515a20f1f27735dfb8a"
+  },
+  "approved_producers": [],
+  "approved_sources": [],
+  "limits": {
+    "max_jobs": 1,
+    "max_attempts": 1,
+    "job_minutes": 30,
+    "transport_bytes": 249561088,
+    "unpacked_bytes": 1073741824,
+    "max_files": 10007,
+    "history_runs": 1000,
+    "retention_days": 1,
+    "max_incremental_usd": 0
+  },
+  "authorizations": {
+    "workflow_installation": false,
+    "controller_pat_custody": false,
+    "source_read_pat_custody": false,
+    "persistent_pfx_custody": false,
+    "standing_signing_scope": false,
+    "native_standing_adapter": false,
+    "history_integrity_boundary": false,
+    "resource_budget": false
+  }
+}

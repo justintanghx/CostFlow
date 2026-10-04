@@ -1,0 +1,72 @@
+name: Fixed signing entry preparation (disabled; no custody)
+run-name: CostFlow fixed signing artifact ${{ inputs.artifact_id }}
+'on':
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        type: string
+        required: true
+      artifact_id:
+        type: string
+        required: true
+      source_commit:
+        type: string
+        required: true
+      artifact_sha256:
+        type: string
+        required: true
+      manifest_sha256:
+        type: string
+        required: true
+      inventory_sha256:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: costflow-fixed-signing-v1
+  cancel-in-progress: false
+jobs:
+  sign:
+    # Preparation cannot allocate a runner. Changing this is not sufficient to
+    # sign: there is no custody/signing step and the terminal remains blocked.
+    if: >-
+      false && github.repository == 'justintanghx/CostFlow-Signing' &&
+      github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' &&
+      github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
+      github.ref == 'refs/tags/costflow-signing-fixed-v1' &&
+      github.workflow_sha == vars.COSTFLOW_FIXED_WORKFLOW_SHA
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      FIXED_SIGNER_COMMIT: '86160a25186174b0e674ec81e7a42b0748412e72'
+      FIXED_INTAKE_COMMIT: 'd32fc2f3047186a798e19dd55917cd991d84b211'
+      BUILD_RUN_ID: ${{ inputs.build_run_id }}
+      ARTIFACT_ID: ${{ inputs.artifact_id }}
+      SOURCE_COMMIT: ${{ inputs.source_commit }}
+      ARTIFACT_SHA256: ${{ inputs.artifact_sha256 }}
+      MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+      INVENTORY_SHA256: ${{ inputs.inventory_sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13.7'
+      - name: Closed request plan; never interpolate inputs into executable text
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $request=@{build_run_id=$env:BUILD_RUN_ID;artifact_id=$env:ARTIFACT_ID;
+            source_commit=$env:SOURCE_COMMIT;artifact_sha256=$env:ARTIFACT_SHA256;
+            manifest_sha256=$env:MANIFEST_SHA256;inventory_sha256=$env:INVENTORY_SHA256}
+          $path=Join-Path $env:RUNNER_TEMP 'costflow-fixed-signing-request.json'
+          $stream=[IO.File]::Open($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+          try {$bytes=[Text.Encoding]::UTF8.GetBytes(($request|ConvertTo-Json -Compress));$stream.Write($bytes,0,$bytes.Length)} finally {$stream.Dispose()}
+          python scripts/cloud_fixed_signing.py dispatch-plan --request $path --policy scripts/cloud_fixed_signing_policy.json
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          throw 'FIXED_SIGNING_PREPARATION_ONLY: standing native adapter and custody remain unqualified'
