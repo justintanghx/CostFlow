@@ -1,0 +1,178 @@
+{
+  "schema": "costflow.connected_github_metadata_observation.v1",
+  "reader": "existing authorized GitHub connector",
+  "network_reads_executed": true,
+  "repository_private": true,
+  "original_asset_bytes_read": 0,
+  "native_execution": false,
+  "acquisition_authorized": false,
+  "origin_freshness_proved": false,
+  "records": {
+    "release244": {
+      "id": 398856699,
+      "tag_name": "v2.4.4",
+      "target_commitish": "fe1c1d3d5046abc653b5dee7af5b77a6c87ea2bc",
+      "draft": false,
+      "immutable": true,
+      "assets": [
+        {
+          "id": 597402411,
+          "name": "CostFlow-2.4.4-64e904f09cdf-full.nupkg",
+          "size": 179632019,
+          "digest": "sha256:64e904f09cdfe28910886f9fe0649b0c58b5bdf811c0d6c3e8066e4e7897f213",
+          "state": "uploaded",
+          "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/597402411"
+        },
+        {
+          "id": 597400093,
+          "name": "CostFlow-2.4.4-916e3688f148-delta.nupkg",
+          "size": 1063576,
+          "digest": "sha256:916e3688f148432045238321b4fd330296f153426ae0f8568ea2a6a8b4d5dfd5",
+          "state": "uploaded",
+          "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/597400093"
+        },
+        {
+          "id": 597402429,
+          "name": "CostFlow-Full-Setup-2.4.4.exe",
+          "size": 181146184,
+          "digest": "sha256:ccab658a51097b9018b15720ca03129a4095d2f60402121e64c48e0a3eafef97",
+          "state": "uploaded",
+          "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/597402429"
+        },
+        {
+          "id": 597391591,
+          "name": "CostFlow-win-Portable-2.4.4.zip",
+          "size": 179630809,
+          "digest": "sha256:1a1452d53a2761a971fb38e9907d93de9915637dd089fd04ebce8d72eb33ae31",
+          "state": "uploaded",
+          "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/597391591"
+        },
+        {
+          "id": 597402415,
+          "name": "CostFlow-win-Setup-2.4.4.exe",
+          "size": 184101920,
+          "digest": "sha256:d5ab07af7fd3193ec98c085751b8cad99c46efa9a9d796923d27cfec98e4b11a",
+          "state": "uploaded",
+          "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/597402415"
+        }
+      ]
+    },
+    "release246": {
+      "id": 399073136,
+      "tag_name": "v2.4.6",
+      "target_commitish": "095e488d85ac9c5540d8383992054922af42d2c0",
+      "draft": false,
+      "immutable": true,
+      "assets": [
+        {
+          "id": 598034912,
+          "name": "CostFlow-2.4.6-1666f93cd34c-full.nupkg",
+          "size": 179636019,
+          "digest": "sha256:1666f93cd34c6aa7de09b2015dfc7625070e8f20791faa0d96bbfe4c65f9b814",
+          "state": "uploaded",
+          "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/598034912"
+        },
+        {
+          "id": 598034902,
+          "name": "CostFlow-2.4.6-8dec65e1c8a7-delta.nupkg",
+          "size": 1227352,
+          "digest": "sha256:8dec65e1c8a7d0dba67d710794010c2b0f1e0ff4a3139d0aeac34c2a401f4e04",
+          "state": "uploaded",
+          "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/598034902"
+        },
+        {
+          "id": 598034906,
+          "name": "CostFlow-Full-Setup-2.4.6.exe",
+          "size": 181145936,
+          "digest": "sha256:f56518ae523b162c1bb784ffa77ea2662eee5a7a5d4dfa4ffb2fc8652ed45dce",
+          "state": "uploaded",
+          "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/598034906"
+        },
+        {
+          "id": 598034909,
+          "name": "CostFlow-win-Portable-2.4.6.zip",
+          "size": 179634808,
+          "digest": "sha256:0c0546e55d5383864c2207b3abeae8d330fd96cc20371af096687b9084ccc3b4",
+          "state": "uploaded",
+          "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/598034909"
+        },
+        {
+          "id": 598034903,
+          "name": "CostFlow-win-Setup-2.4.6.exe",
+          "size": 184105920,
+          "digest": "sha256:dce2316f36870ea002a5e7bd7c7b375ca763c6c2d08f88c91df766a58f58a001",
+          "state": "uploaded",
+          "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/598034903"
+        }
+      ]
+    },
+    "setup244": {
+      "id": 597402415,
+      "name": "CostFlow-win-Setup-2.4.4.exe",
+      "size": 184101920,
+      "digest": "sha256:d5ab07af7fd3193ec98c085751b8cad99c46efa9a9d796923d27cfec98e4b11a",
+      "state": "uploaded",
+      "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/597402415"
+    },
+    "full244": {
+      "id": 597402411,
+      "name": "CostFlow-2.4.4-64e904f09cdf-full.nupkg",
+      "size": 179632019,
+      "digest": "sha256:64e904f09cdfe28910886f9fe0649b0c58b5bdf811c0d6c3e8066e4e7897f213",
+      "state": "uploaded",
+      "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/597402411"
+    },
+    "setup246": {
+      "id": 598034903,
+      "name": "CostFlow-win-Setup-2.4.6.exe",
+      "size": 184105920,
+      "digest": "sha256:dce2316f36870ea002a5e7bd7c7b375ca763c6c2d08f88c91df766a58f58a001",
+      "state": "uploaded",
+      "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/598034903"
+    },
+    "full246": {
+      "id": 598034912,
+      "name": "CostFlow-2.4.6-1666f93cd34c-full.nupkg",
+      "size": 179636019,
+      "digest": "sha256:1666f93cd34c6aa7de09b2015dfc7625070e8f20791faa0d96bbfe4c65f9b814",
+      "state": "uploaded",
+      "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/598034912"
+    },
+    "tag244": {
+      "ref": "refs/tags/v2.4.4",
+      "object": {
+        "sha": "62872e3c911db6b11bdf40eeb04ef9e42bcb697f",
+        "type": "tag",
+        "url": "https://api.github.com/repos/justintanghx/CostFlow/git/tags/62872e3c911db6b11bdf40eeb04ef9e42bcb697f"
+      }
+    },
+    "tag246": {
+      "ref": "refs/tags/v2.4.6",
+      "object": {
+        "sha": "1b03f1173239b27f833b4521fbe532b53a722fec",
+        "type": "tag",
+        "url": "https://api.github.com/repos/justintanghx/CostFlow/git/tags/1b03f1173239b27f833b4521fbe532b53a722fec"
+      }
+    },
+    "tag_object_244": {
+      "sha": "62872e3c911db6b11bdf40eeb04ef9e42bcb697f",
+      "tag": "v2.4.4",
+      "object": {
+        "sha": "fe1c1d3d5046abc653b5dee7af5b77a6c87ea2bc",
+        "type": "commit",
+        "url": "https://api.github.com/repos/justintanghx/CostFlow/git/commits/fe1c1d3d5046abc653b5dee7af5b77a6c87ea2bc"
+      }
+    },
+    "tag_object_246": {
+      "sha": "1b03f1173239b27f833b4521fbe532b53a722fec",
+      "tag": "v2.4.6",
+      "object": {
+        "sha": "095e488d85ac9c5540d8383992054922af42d2c0",
+        "type": "commit",
+        "url": "https://api.github.com/repos/justintanghx/CostFlow/git/commits/095e488d85ac9c5540d8383992054922af42d2c0"
+      }
+    }
+  },
+  "observed_utc": "2026-10-04T22:37:25+00:00",
+  "observation_window": "Authorized connector calls around22:37UTC; dated metadata observation, no server cache freshness proof"
+}
