@@ -20,20 +20,20 @@
   "qualified_csharp_body_unchanged": true,
   "files": {
     ".gitattributes": {
-      "bytes": 113,
-      "sha256": "f1b0c13b2260444b03b82939e24457d0c8b7af843f7e6a4171fecf32ab6a229f"
+      "bytes": 140,
+      "sha256": "b3f732b9f01fd9726787a2cfed592dad838ac75bef32e36cfd5b17d1f2c61d91"
     },
     "Invoke-PreparedSigning.ps1": {
       "bytes": 48893,
       "sha256": "f5f2dd6995c3513fa05478aec84b8588d595864830d479fb05d002ee00307d26"
     },
     "README.md": {
-      "bytes": 2467,
-      "sha256": "81e9e91a5e44153fed1d08971933c1795c73f6505bbc2db2932ea724f72d0d2a"
+      "bytes": 2656,
+      "sha256": "26df975b708ae8ad2d5681da2560ead0572a437774b4bbaca0fdf50e36137d33"
     },
     "candidate.json": {
-      "bytes": 3792,
-      "sha256": "a3625930b655a7516c4edd90766f741771851441354730e32259a7b00a48b0f6"
+      "bytes": 3804,
+      "sha256": "3dd6e89dd8ab83280057e7776f5196eaeeaeb4f809706562877e2ad9153987a2"
     },
     "cloud-signing-prepared.template.yml": {
       "bytes": 15631,
@@ -64,8 +64,8 @@
       "sha256": "3c60c961ea17b7be4dcab5a0260e29d14dcc9c5cc9208b4ec4e732fdee9642a7"
     },
     "parent-relayed-batch-closeout.json": {
-      "bytes": 1316,
-      "sha256": "abab9206c575b1ecefc6d72228dc2a0cc583a4a5cfcbb17177ea483df83611d0"
+      "bytes": 1573,
+      "sha256": "3e6a540b8b54cb465d5a50c5c119fabee539492919ea1943602633d8a54dfa57"
     }
   }
 }

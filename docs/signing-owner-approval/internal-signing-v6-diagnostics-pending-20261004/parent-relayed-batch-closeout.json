@@ -25,9 +25,14 @@
     "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD",
     "COSTFLOW_BUILD_READ_TOKEN"
   ],
-  "source_pat_revocation_confirmed": false,
-  "source_pat_revoke_action": "owner account security page; no token value or identifier guessed",
   "single_run_authorization_consumed": true,
   "next_batch_authorized": false,
-  "long_term_secret_retention_authorized": false
+  "long_term_secret_retention_authorized": false,
+  "source_pat_revocation_confirmed_by_owner_report": true,
+  "source_pat_revocation_independently_queried_here": false,
+  "source_pat_revocation_report_utc": "2026-10-04T07:10:00Z",
+  "source_pat_reported_name": "CostFlow-Signing-Read",
+  "parent_matched_owner_reported_token_name_and_expiry": true,
+  "temporary_credential_closeout_complete_as_reported": true,
+  "old_source_token_reusable": false
 }

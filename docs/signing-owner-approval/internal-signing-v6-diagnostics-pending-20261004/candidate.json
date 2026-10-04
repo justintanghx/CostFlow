@@ -68,7 +68,6 @@
     "auto_rebuild_or_replacement_allowed": false
   },
   "required_before_new_batch": [
-    "owner confirms prior source PAT revoked; absence of its Actions Secret is insufficient",
     "fresh owner-only secure custody and limited source-read token; no private values flow to agents",
     "fresh owner-local Signing main/ref/history and access readback; do not reuse old bootstrap or old launch entry",
     "new exact activation/dispatch plan and explicit single-batch owner approval bound to this immutable source",
@@ -81,5 +80,7 @@
   "actual_cleanup_qualified": false,
   "public_release_allowed": false,
   "production_allowed": false,
-  "public_smartscreen_reputation_qualified": false
+  "public_smartscreen_reputation_qualified": false,
+  "prior_temporary_credential_closeout_complete_as_reported": true,
+  "old_source_token_reusable": false
 }

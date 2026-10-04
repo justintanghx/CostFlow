@@ -15,8 +15,11 @@ catch discarded the specific rejection; password failure is not inferred.
 This is parent-relayed evidence, not a live Signing read by this workstream.
 
 The single-run approval is consumed. Parent reports all three batch Actions
-Secrets deleted and their names absent; the source PAT itself still requires
-owner account revocation. Secret deletion does not revoke a PAT. Fresh secure
+Secrets deleted and their names absent. At 07:10 UTC the owner confirmed deletion
+of the batch source PAT; parent matched the reported token name/expiry. Temporary
+credential closeout is complete as reported; this workstream did not inspect
+the screenshot or independently query PAT state. The old token is unavailable.
+Secret deletion alone does not revoke a PAT. Fresh secure
 storage, current private baseline/history/access readback, an exact next
 activation plan, remaining-free-quota/$0 check and explicit new single-batch
 approval are required. Long-term secret retention is not authorized. The old

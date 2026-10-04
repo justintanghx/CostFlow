@@ -1,8 +1,8 @@
 {
   "schema": "costflow.disabled_diagnostic_review_zip.v1",
   "path": "internal-signing-v6-diagnostics-pending-20261004.zip",
-  "bytes": 52208,
-  "sha256": "1a59a87d7cc41176320c9922f8a2529c6b3b6db1f9cc0450cf08ed04079d085d",
+  "bytes": 52402,
+  "sha256": "21a567578c79fc8b7ba1db825504f68ae1d2b2387abda2bdf522c0296e517c63",
   "members": 13,
   "all_member_raw_bytes_size_crc_verified": true,
   "implementation": {
@@ -29,5 +29,5 @@
     "errors": 0,
     "skipped": 0
   },
-  "freeze_json_sha256": "973caf9abbe264c7fd7230a0722ab8f46777b40fa7a59d578ac25afe8fbcbb48"
+  "freeze_json_sha256": "86dc6e018c74d6442223339e7c1345ff10d10399294fce27771408b58ddb2e03"
 }

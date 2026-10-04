@@ -8,6 +8,6 @@ always 步骤从已存在的 workspace 启动，只输出白名单 JSON；源码
 
 本包的 approval 四项批准均为 false，静态 workflow literal false。只有禁用 registration 的离线描述；没有 activation/dispatch 候选、Execute 入口或自动重跑。旧入口以首批 bootstrap/runs 0 为前提，不能继续用于已消耗状态。
 
-按 parent 安全读回，三项 Actions Secrets 已删除并确认名称缺席；source PAT 本身尚待 owner 在安全页撤销。删 Secret 不等于撤销 PAT。下一批需重新安全存储材料、当前仓库/历史读回、新的确切激活计划、$0/配额检查及新的明确单批批准。原 source artifact 报告于 2026-10-04T22:06:48Z 到期；执行前必须重新验证，过期则停止。本包不会自动构建替代品。历史 PFX 指纹只是预期绑定，不是新 custody 的证明；若 owner 选择不同加密封装字节，须更新并重新冻结精确公开指纹。
+按 parent 安全读回，三项 Actions Secrets 已删除并确认名称缺席；owner 于 07:10 UTC 确认删除本批 source PAT，parent 已核对报告的名称/到期信息。临时凭据收尾按报告已完成，本线程没有查看截图或独立查询 PAT 状态，旧 token 不可复用。删 Secret 本身不等于撤销 PAT。下一批需新的安全交付及 source-read token、当前仓库/历史读回、新的确切激活计划、$0/配额检查及新的明确单批批准。原 source artifact 报告于 2026-10-04T22:06:48Z 到期；执行前必须重新验证，过期则停止。本包不会自动构建替代品。历史 PFX 指纹只是预期绑定，不是新 custody 的证明；若 owner 选择不同加密封装字节，须更新并重新冻结精确公开指纹。
 
 每批结束后，无论成功或失败，删除本批三项 Secrets 并撤销本批 source-read token；保留原本地证书/PFX。长期留存未获批准。内部 CA 的临时 CurrentUser Root 范围不扩展到机器或持久信任；不提供公开 SmartScreen 声誉或发布资格。
