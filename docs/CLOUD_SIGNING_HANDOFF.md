@@ -1,16 +1,19 @@
 # CostFlow cloud signing preparation — zero added spend
 
-## Current native Add evidence and disabled deletion repair — October 4
+## Current native public Root cleanup qualification — October 4
 
-Consumed [v6-r2 run 37165794918](https://github.com/justintanghx/CostFlow/actions/runs/37165794918)
-positively showed native Add and a new exact owned context. Deletion stopped
-before reservation/input solely because the real same-CA/SHA1 warning asks
-`Do you want to DELETE the following certificate from the Root Store?`.
-[Immutable outcome](https://github.com/justintanghx/CostFlow/blob/f49d5ea6d1121e3b7b46462b2d30d02dbd8ed6ca/docs/signing-owner-approval/run-37165794918.json)
-keeps cleanup, baseline and final store state unqualified. The offline v7 candidate
-aligns only this exact question in both confirmation checks, retains the other
-17 conditions and all native bounds, and remains disabled for parent review.
-Neither v5 nor v6 may be rerun; no new CI or key operation is approved here.
+Consumed [v7 run 37167446084](https://github.com/justintanghx/CostFlow/actions/runs/37167446084)
+**passed**, attempt 1, from source `308e01f9fc38ce9d7d9c5716a96ab825b6eee562`,
+tree `736d54b0a0808aa691d7b6f844d1b830ec6ec6ff`. The independently reopened
+[immutable outcome](signing-owner-approval/run-37167446084.json) and original
+public receipt show native Add and owned Delete both succeeded with error 0;
+the introduced certificate is absent, the complete SHA-256 baseline multiset
+is preserved, and the store closed. Add and Delete each passed all 18 fresh
+conditions and sent exactly one targeted message. This qualifies the normal
+cleanup path only in that disposable runner's CurrentUser/Root store. Real
+custody, signing, installed-product/upgrade acceptance, abrupt-loss cleanup,
+public trust and SmartScreen reputation remain unqualified. v5, v6 and v7 are
+consumed and must not be rerun; no further activation or key operation is approved.
 
 Real current-source unsigned Pack [run 37156911118](https://github.com/justintanghx/CostFlow/actions/runs/37156911118)
 **succeeded**, attempt 1, from source `550d14fbfb4d90867b66c639fff75237c456020d`,
@@ -55,7 +58,7 @@ There was no native add return or delete stage. The negative receipt is a
 placeholder, not proof of certificate absence, mutation or cleanup. This v5 ref
 and run are consumed and must not be rerun.
 
-The next **offline-only** candidate proposes fresh ref
+The now-consumed v7 candidate used fresh ref
 `cloud/signing-root-rehearsal-activation-v7`. Observer discovery and both native
 consent checks now share `EnumThreadWindows` for the bound importer native TID;
 every callback still verifies importer PID/TID. Unrelated desktop windows cannot
@@ -79,13 +82,14 @@ control protocol records observer failure; it never supplies cleanup proof.
 
 The parent has accepted that a single targeted Yes for this same public-CA
 operation fits the user's existing disposable-runner CurrentUser approval.
-The v7 workflow and approval remain literal-disabled and require the parent's
-source and $0 allocation review before any activation. The existing 15:33 UTC
+The preparation source keeps its workflow and approval literal-disabled. The
+parent-reviewed v7 activation ran once and is consumed. The existing 15:33 UTC
 account evidence is 342.3 used / 1,657.7 remaining of 2,000 included minutes,
 Actions budget $0 and Stop usage enabled. Subsequent known-run accounting is a
 conservative estimate, not provider billing or proof of all account usage.
-No new CI, trust operation, consent, real key or secret operation was performed
-during this repair. The [offline repair audit](signing-owner-approval/root-target-enumeration-audit-20261003.json)
+The public-only v7 run used no real key or secret. Its known-scope remaining
+minutes estimate is 1,479.7 after this two-weighted-minute estimate; this is not
+a billing readback. The [offline repair audit](signing-owner-approval/root-target-enumeration-audit-20261003.json)
 records the native-call-path regressions and unchanged critical files.
 
 For each operation, the confirmer independently rereads the public DER, current
@@ -101,7 +105,8 @@ or unknown UI stop without a retry. Message completion is separate from the
 native API return and exact baseline/cleanup readback. Windows protection stays
 in place; no global keyboard/mouse/Enter, focus or desktop manipulation is added.
 [Microsoft BM_CLICK behavior](https://learn.microsoft.com/en-us/windows/win32/controls/bm-click)
-can fail for an inactive dialog, so native success is still unqualified.
+can fail for an inactive dialog; v7 separately proved both native returns and
+final cleanup, rather than treating message completion as API success.
 
 Deletion is a separate operation. The exact importer emits a typed public
 ownership marker only after the existing owner has verified a newly captured
