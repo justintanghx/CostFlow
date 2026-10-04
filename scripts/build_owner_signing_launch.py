@@ -451,7 +451,7 @@ def make_internal_bundle(root: Path, policy_path: Path, approval_path: Path, tim
         template = template.replace(token, name + ": '" + value + "'")
     public_root = (root / "scripts/public/costflow_ca.cer").read_bytes()
     gate._require(hashlib.sha256(public_root).hexdigest() == gate.SIGNER["root_sha256"], "Exact public root required")
-    files = {".gitattributes": b"/README.md text eol=lf\n/.github/workflows/cloud-signing-prepared.yml text eol=lf\n/scripts/cloud_signing_policy.json text eol=lf\n/scripts/cloud_signing_approval.json text eol=lf\n/scripts/public/*.cer -text\n",
+    files = {".gitattributes": b"/.gitattributes text eol=lf\n/README.md text eol=lf\n/.github/workflows/cloud-signing-prepared.yml text eol=lf\n/scripts/cloud_signing_policy.json text eol=lf\n/scripts/cloud_signing_approval.json text eol=lf\n/scripts/public/*.cer -text\n",
              "README.md": b"# CostFlow internal test signer\n\nOwner-only existing custody; one exact manual batch, no retry. Reconstruct the same native-inspected original package before Secrets. No source build, product release, installer execution or machine trust. Remove the three batch Secrets and revoke the source-read token after acceptance.\n",
              ".github/workflows/cloud-signing-prepared.yml": template.replace("false && github.repository", "github.repository", 1).encode() if execution_ready else template.encode(),
              "scripts/cloud_signing_policy.json": policy_path.read_bytes(),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import copy
 import json
 import os
@@ -742,6 +743,76 @@ def test_actual_powershell_shared_root_reader_explicit_internal_schema(tmp_path,
         assert result["rejected"] is True
     else:
         assert run_pwsh(code, tmp_path)["schema"] == internal.SCHEMA
+
+
+def test_actual_internal_static_checkout_preserves_six_raw_files_with_autocrlf(
+    pending_bundle, tmp_path
+):
+    value, _ = pending_bundle
+    original, checkout = tmp_path / "static-objects", tmp_path / "windows-rules-checkout"
+    subprocess.run(["git", "init", "--quiet", str(original)], check=True)
+    for row in value["activation"]["files"]:
+        raw = base64.b64decode(row["content_base64"])
+        sha = (
+            subprocess.check_output(
+                ["git", "-C", str(original), "hash-object", "-w", "--stdin"], input=raw
+            )
+            .decode()
+            .strip()
+        )
+        assert sha == row["sha"]
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(original),
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                "100644," + sha + "," + row["path"],
+            ],
+            check=True,
+        )
+    tree = subprocess.check_output(["git", "-C", str(original), "write-tree"]).decode().strip()
+    assert tree == value["activation"]["tree"]
+    commit = (
+        subprocess.check_output(
+            [
+                "git",
+                "-C",
+                str(original),
+                "-c",
+                "user.name=Offline checkout",
+                "-c",
+                "user.email=offline@example.invalid",
+                "commit-tree",
+                tree,
+            ],
+            input=b"Public static checkout only\n",
+        )
+        .decode()
+        .strip()
+    )
+    subprocess.run(
+        ["git", "-C", str(original), "update-ref", "refs/heads/offline", commit], check=True
+    )
+    subprocess.run(
+        ["git", "clone", "--shared", "--no-checkout", str(original), str(checkout)],
+        capture_output=True,
+        check=True,
+    )
+    subprocess.run(["git", "-C", str(checkout), "config", "core.autocrlf", "true"], check=True)
+    subprocess.run(
+        ["git", "-C", str(checkout), "checkout", "--detach", commit],
+        capture_output=True,
+        check=True,
+    )
+    for row in value["activation"]["files"]:
+        assert (checkout / row["path"]).read_bytes() == base64.b64decode(row["content_base64"])
+    assert (
+        subprocess.check_output(["git", "-C", str(checkout), "status", "--porcelain"]).strip()
+        == b""
+    )
 
 
 def owner_functions(names):

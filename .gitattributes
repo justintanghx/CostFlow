@@ -59,3 +59,4 @@
 /scripts/release.ps1 text eol=lf
 /docs/signing-owner-approval/run-37176577784.receipt.json -text
 /docs/signing-owner-approval/run-37167446084.receipt.json -text
+/.gitattributes text eol=lf
