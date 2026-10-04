@@ -1,0 +1,69 @@
+{
+  "approval_required_for_native_execution": true,
+  "branch": "cloud/windows-native-upgrade-preparation-20261004",
+  "budget_context": {
+    "account_zero_dollar_stop_usage": "parent reports effective",
+    "download_volume_is_budget_hard_blocker": false,
+    "execution_authorized": false,
+    "fresh_unified_budget_check": "pending with other upcoming batches",
+    "historical_balance": "parent reports estimate sufficient",
+    "independently_read_account_this_task": false,
+    "source": "parent thread instruction2026-10-04"
+  },
+  "disabled": {
+    "approval_enabled": false,
+    "confirmation_approved": false,
+    "workflow_job": true,
+    "zero_spend_approved": false
+  },
+  "fixture": {
+    "blob": "a8a3146fff36880ba371145d8ee8fb6b6c95ee0d",
+    "bytes": 7780,
+    "commit": "f2306118af04fbc88f2a30844f4a5b425a439399",
+    "path": "tests/fixtures/cloud_windows_native_upgrade_244_246/inputs.zip",
+    "sha256": "099dba3fcff4ed92d79835145f523956213d59cf2f6a136b6f2246877b075eb2",
+    "tree": "f42d1edac937bbd5fa380c4d98437b2091d9f3e2"
+  },
+  "implementation": {
+    "commit": "b6d50187bb857efc489ff96ccea556c2f8e80e60",
+    "tree": "32270e2f99c9ef1e882c146bbee41dad7c27c998"
+  },
+  "main_unchanged": true,
+  "new_ci_runs": 0,
+  "prepared_not_executed": true,
+  "prepared_workflow": {
+    "commit": "4313fdbd8b7deb5db5d20357a5b8177524be8c3e",
+    "tree": "b3c1d27b4915adea50c7bc93b4795db2edb2032f"
+  },
+  "proposal_sha256": "fd59e9e341a8ec6c1b924fbe54b60dd3de884e95310a3ed533d489a8346f615a",
+  "repository_paths": {
+    "approval": "scripts/cloud_windows_historical_upgrade_approval.json",
+    "handoff": "docs/qualification/windows-native-root-upgrade-20261004/handoff.json",
+    "proposal": "docs/qualification/windows-native-root-upgrade-20261004/proposal.json",
+    "workflow": ".github/workflows/cloud-windows-native-upgrade.yml"
+  },
+  "rerun_tests_requested": false,
+  "resource_limits": {
+    "artifact_retention_days": 1,
+    "download_bytes": 727475878,
+    "incremental_budget_dollars": 0,
+    "max_attempts": 1,
+    "max_jobs": 1,
+    "standard_windows_minutes": 18,
+    "upload_bytes_max": 1179648,
+    "upload_policy_ceiling_bytes": 251658240,
+    "windows_weighted_minutes": 36
+  },
+  "schema": "costflow.historical_windows_native_root_upgrade_handoff.v1",
+  "source_of_execution_authority": "Separate explicit parent batch approval still required; neither these JSONs nor pending long-term signing authorization enable this workflow",
+  "supporting_evidence": {
+    "independent_reviews": {
+      "finalworkflow-pretransfer-review.json": "cb9588ee41d6a7c51a9e6a59180a8fb202620a5fe34cf4e4be26abe6ad7449bd",
+      "frozen-binding-independent-review.json": "ddf404a6e742f6c448b44971a8d9489f5c853e2ceab3b0f71d09817344f2c7c1",
+      "source-independent-review-final-root.json": "4e9bd7858841703b8fee3edbf5090e833c0979953636678b3e985585d25107d0"
+    },
+    "local_directory": "/workspace/costflow-component-provenance-evidence-20261002/windows-native-root-upgrade-binding-20261004",
+    "verification_sha256": "8d6287db726b7273832c4740c557c6eca88b3f259d071ce6e8e7cb87aa8a1006"
+  },
+  "this_followup": "Repository metadata export only; existing2323headless and124binding checks unchanged; no tests or Windows rerun"
+}

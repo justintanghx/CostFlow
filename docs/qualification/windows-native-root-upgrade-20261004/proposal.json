@@ -1,0 +1,175 @@
+{
+  "activation_changes_only_after_new_approval": [
+    "enable workflow literalfalse gate",
+    "set approval enabled/zero_spend.approved/confirmation.approved true plus fresh zero_spend evidenceSHA256",
+    "rebind approval fileSHA256",
+    "owner creates exactfresh activationref once; no retries/recreation/dispatch"
+  ],
+  "activation_created": false,
+  "activation_ref": "refs/heads/cloud/windows-native-upgrade-activation-20261004",
+  "actual_this_task": {
+    "binary_asset_bytes": 0,
+    "binary_asset_downloads_attempted": 0,
+    "fixture_extraction": false,
+    "native_execution": false,
+    "qualified086_rerun": false,
+    "source_pushed": true,
+    "standalone246_rerun": false,
+    "trust_mutations": 0,
+    "windows_actions_runs": 0
+  },
+  "approval_sha256": "ca567f9a69586979bfe597a78336e7dad1a6d352b8a5f45607230d8299d1d158",
+  "authorization": {
+    "commit": "4313fdbd8b7deb5db5d20357a5b8177524be8c3e",
+    "tree": "b3c1d27b4915adea50c7bc93b4795db2edb2032f"
+  },
+  "branch": "cloud/windows-native-upgrade-preparation-20261004",
+  "budget_context": {
+    "account_zero_dollar_stop_usage": "parent reports effective",
+    "download_volume_is_budget_hard_blocker": false,
+    "execution_authorized": false,
+    "fresh_unified_budget_check": "pending with other upcoming batches",
+    "historical_balance": "parent reports estimate sufficient",
+    "independently_read_account_this_task": false,
+    "source": "parent thread instruction2026-10-04"
+  },
+  "c_root_normal_cleanup_reference": {
+    "outcome": "958720ce32381046f654e509fac7dfa32787a791",
+    "run": 37167446084,
+    "scope": "Root-only normal exact-context lifecycle; no combined upgrade qualification",
+    "source": "308e01f9fc38ce9d7d9c5716a96ab825b6eee562"
+  },
+  "coverage": {
+    "actual_installed_native_pe_checks": 4,
+    "baseline": "2.4.4 original Setup/full",
+    "baseline_cold_launches": 1,
+    "body_qualification": "pending supervisor",
+    "candidate": "2.4.6 original Setup/full",
+    "combined_qualification": "only after body, exact-context normal Root cleanup, terminal observer success",
+    "dpapi_separate_writer_reader": true,
+    "loopback_only": true,
+    "package_native_pe_checks": 6,
+    "post_upgrade_cold_launches": 2,
+    "profile_reseeded_during_upgrade": false,
+    "same_install_directory": true,
+    "synthetic_settings_sqlite_dpapi_only": true
+  },
+  "execution": {
+    "actor": "justintanghx",
+    "artifact_retention_days": 1,
+    "download_deadline_seconds": 600,
+    "download_mib": 693.7750606536865,
+    "download_step_seconds": 660,
+    "eligible_transient_get_attempts": 3,
+    "four_asset_download_bytes": 727475878,
+    "fresh_zero_spend_allocation_required": true,
+    "functional_stage_seconds": 480,
+    "importer_total_seconds": 660,
+    "incremental_monetary_budget": 0,
+    "job_seconds": 1080,
+    "max_attempts": 1,
+    "max_jobs": 1,
+    "new_resources": false,
+    "observer_total_seconds": 680,
+    "output_cap_applies_to": "uploaded artifacts only; official original asset download is not constrained by240MiB",
+    "repository": "justintanghx/CostFlow",
+    "retry_authorization_denials": false,
+    "root_stage_seconds": 60,
+    "root_start_job_elapsed_max_seconds": 330,
+    "runner": "windows-2025",
+    "single_asset_max_bytes": 184105920,
+    "uploaded_output_policy_ceiling_bytes": 251658240,
+    "uploaded_receipt_max_bytes": 1048576,
+    "uploaded_root_zip_max_bytes": 131072,
+    "uploaded_total_max_bytes": 1179648,
+    "windows_weighted_minutes_max": 36
+  },
+  "fixture": {
+    "blob": "a8a3146fff36880ba371145d8ee8fb6b6c95ee0d",
+    "bytes": 7780,
+    "commit": "f2306118af04fbc88f2a30844f4a5b425a439399",
+    "path": "tests/fixtures/cloud_windows_native_upgrade_244_246/inputs.zip",
+    "sha256": "099dba3fcff4ed92d79835145f523956213d59cf2f6a136b6f2246877b075eb2",
+    "tree": "f42d1edac937bbd5fa380c4d98437b2091d9f3e2"
+  },
+  "implementation": {
+    "commit": "b6d50187bb857efc489ff96ccea556c2f8e80e60",
+    "tree": "32270e2f99c9ef1e882c146bbee41dad7c27c998"
+  },
+  "independent_reviews": {
+    "finalworkflow-pretransfer-review.json": "cb9588ee41d6a7c51a9e6a59180a8fb202620a5fe34cf4e4be26abe6ad7449bd",
+    "frozen-binding-independent-review.json": "ddf404a6e742f6c448b44971a8d9489f5c853e2ceab3b0f71d09817344f2c7c1",
+    "source-independent-review-final-root.json": "4e9bd7858841703b8fee3edbf5090e833c0979953636678b3e985585d25107d0"
+  },
+  "input_digests": {
+    "acquisition.json": {
+      "bytes": 1539,
+      "sha256": "304200c49304e100cc9528fb464331b63b3bfb08e0330357ea67aed1c5fa04bd"
+    },
+    "baseline-freeze.json": {
+      "bytes": 831,
+      "sha256": "c40a12ede50e4738111e38506583e4263715006176513bb72ecccd0c1ea97d93"
+    },
+    "baseline-public-native-input.json": {
+      "bytes": 1989,
+      "sha256": "ea78bb6f85fd40ec7b154ba8a9eddcd822c0811e008c7ea0260d86b7943df875"
+    },
+    "freeze.json": {
+      "bytes": 822,
+      "sha256": "d50cea521804d879775d702ace9ce91745814e1d3036ef12454bb80a8c768006"
+    },
+    "inputs.zip": {
+      "bytes": 7780,
+      "sha256": "099dba3fcff4ed92d79835145f523956213d59cf2f6a136b6f2246877b075eb2"
+    },
+    "public-native-input.json": {
+      "bytes": 1989,
+      "sha256": "7ba275230dcbe691608599e7555cb5eb3b873ee9c2d501dff9ee8cfb17a5d65a"
+    }
+  },
+  "prepared_only": true,
+  "publication_state": "Disabled prepared workflow and exact inputs published; this repository export adds metadata only",
+  "qualifications_not_granted": [
+    "PowerShell/native Windows acceptance",
+    "revocation",
+    "timestamps",
+    "consumer SmartScreen",
+    "abrupt-loss cleanup",
+    "formal release",
+    "current RC build/sign/install/upgrade",
+    "exact2.4.5 baseline",
+    "business/production/Tencent/backup"
+  ],
+  "readonly_preflight": [
+    "clean implementation source commit/tree and locked Python3.13.7",
+    "official PowerShell parser for fixed4 helpers before any binary transfer",
+    "enabled exact typed trust/zero-spend/confirmation allocation",
+    "separate fixture source/tree/blob/SHA and all5 JSON hashes",
+    "fresh official release+asset metadata using existing same-repository acquisition reader",
+    "root/venv/input/output types and exact source/input pins; one lifetime run history"
+  ],
+  "remaining_inputs": [
+    "Explicit separate batch approval covering this exact temporary CurrentUser/Root244-to246upgrade and two targeted confirmations; pending long-term signing authorization does not grant it",
+    "Parent unified budget check and fresh hash-bound zero-spend allocation evidence for one18minute/36weighted-minute standardWindows attempt; approval file remains disabled"
+  ],
+  "repository_paths": {
+    "approval": "scripts/cloud_windows_historical_upgrade_approval.json",
+    "handoff": "docs/qualification/windows-native-root-upgrade-20261004/handoff.json",
+    "proposal": "docs/qualification/windows-native-root-upgrade-20261004/proposal.json",
+    "workflow": ".github/workflows/cloud-windows-native-upgrade.yml"
+  },
+  "schema": "costflow.historical_windows_native_root_upgrade_proposal.v1",
+  "trust": {
+    "add_attempts_max": 1,
+    "chain_policy": "cache-only-no-revocation",
+    "confirmation": "exact CA Add and captured-context Delete, at most one each; all18 predicates required; unknown dialogs stop",
+    "delete_only_new_actual_context": true,
+    "owned_delete_attempts_max": 1,
+    "preserve_exact_preexisting": true,
+    "private_keys_used": false,
+    "public_root_sha1": "87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4",
+    "public_root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+    "scope": "temporary CurrentUser/Root only",
+    "windows_protection_settings_changed": false
+  }
+}
