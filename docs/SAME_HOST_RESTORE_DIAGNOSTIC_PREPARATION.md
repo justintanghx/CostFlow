@@ -190,8 +190,23 @@ The workflow remains disabled with blank authorization fields. Its current
 [preflight correction](rehearsal/components-delivery-fresh-ref-preflight-20261004/README.md)
 binds the trigger, job and native guard to the unused delivery ref; the prior
 3d10 source still expected the consumed template0 ref and rejects a fresh event.
-The correction changes the exact frozen source identity, so execution awaits
-parent rebinding to the published corrected source/tree and fresh single-run
-authorization; historical refs, sources and ledgers cannot be reused. No new CI run,
-server call, production mutation, migration, deployment or transfer is authorized
-or executed by this repair.
+The correction changed the exact frozen source identity and required parent
+rebinding to the published source/tree and fresh single-run authorization;
+historical refs, sources and ledgers cannot be reused. The repair itself granted
+no CI or production authority.
+
+The parent explicitly rebound the unconsumed reservation to917d4520/tree48df02da
+and the fresh delivery ref. The [actual native delivery attempt](rehearsal/components-delivery-native-attempt-20261004/README.md)
+then passed qualification, strict validation, preservation and upload in139seconds,
+attempt1. Artifact11302037026 was downloaded: the5,742byte ZIP digest matches
+both API and upload log, and its55,149byte original receipt plus542byte delivery
+summary match recomputed hashes. Independent raw validation and externally bound
+source/tree/actual step outcomes accept native synthetic components and passing
+artifact delivery. All three cases, eight checks and owned-container cleanup
+passed; actual catalog/three TOC summaries and88 SQL events are now available
+for this run. Older lost receipt values remain unavailable. Failure-rejection
+delivery still has the retained offline evidence; this native validator passed.
+VM/private-file teardown was not observed. The consumed activation ref remains
+intact and the preparation workflow stays disabled. Production coverage, real
+data, host fit, offhost custody, ten-service startup, migrations/deployment and
+rollback remain separate owner-bound operations; none occurred here.

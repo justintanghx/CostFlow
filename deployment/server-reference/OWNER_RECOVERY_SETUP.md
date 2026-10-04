@@ -89,7 +89,16 @@ The minimum future production verification sequence is:
    on a producer label containing `0`. Artifact upload was skipped, so actual
    catalog/TOC and detailed cleanup values remain unavailable. The label and
    regression are repaired offline; this attempt is consumed and pipeline
-   evidence acceptance remains blocked without separate new-run authorization.
+   evidence acceptance for that attempt remains blocked.
+   After separate source/ref rebinding, the [native delivery attempt](../../docs/rehearsal/components-delivery-native-attempt-20261004/README.md)
+   passed the two-DB/six-file positive case, both expected failures and owned
+   cleanup, strict raw validation and actual bounded artifact delivery/download.
+   Actual bootstrap catalog, clean fixture TOCs and88 SQL events are retained;
+   externally bound hashes/source/tree/actual step outcomes passed independent
+   readback. This accepts synthetic components, while real production extension
+   and archive coverage, host fit, offhost custody and service startup remain
+   open. Private fixture files/VM teardown were not observed. This single
+   authorization is consumed and the normal preparation workflow remains disabled.
    Exercise the ten-service startup order with synthetic/sanitized data in existing
    cloud CI, within accepted CI/time limits and without activation in this task.
    Real component recovery and secret custody still require private live readback.
@@ -110,6 +119,7 @@ The minimum future production verification sequence is:
    preserve current DB and obtain forward-repair/reconciliation approval. The
    historical2.2.2 rollback binding is not current release authority.
 
-Accepted evidence remains [synthetic native run37146137477](../../docs/rehearsal/same-host-native-path-attempt-20261003/README.md)
-and [synthetic fresh-cluster/TLS run37082582776](../../docs/qualification/archive/2026-10-03-fresh-cluster-qualified/README.md).
-Neither qualifies production data, real source paths or the ten-service stack.
+Accepted evidence includes [synthetic native run37146137477](../../docs/rehearsal/same-host-native-path-attempt-20261003/README.md),
+[synthetic fresh-cluster/TLS run37082582776](../../docs/qualification/archive/2026-10-03-fresh-cluster-qualified/README.md)
+and [synthetic components/delivery run37198736182](../../docs/rehearsal/components-delivery-native-attempt-20261004/README.md).
+None qualifies production data, real source paths or the ten-service stack.

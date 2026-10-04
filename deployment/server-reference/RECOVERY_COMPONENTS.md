@@ -34,7 +34,17 @@ then completed the component command successfully, but failed receipt validation
 No artifact was uploaded; actual catalog/TOC and detailed cleanup values were
 not recovered. The archive separates checked control-flow inferences from
 unavailable receipt values. The label is repaired offline with a producer-label
-regression; pipeline/evidence acceptance remains blocked and no retry is granted.
+regression; that attempt's pipeline/evidence acceptance remains blocked and no
+retry is granted by its archive.
+After separate exact-source/ref rebinding, the [native delivery attempt](../../docs/rehearsal/components-delivery-native-attempt-20261004/README.md)
+passed all three synthetic cases, strict receipt validation and actual artifact
+preservation/upload/download. Its original55,149byte receipt records two DBs,
+six file members, sequence replay and final oracles, both expected failures and
+owned cleanup. Actual pinned-image bootstrap catalog and three bounded TOC
+summaries are available for this run. Independent digest/byte/source/tree/step
+readback accepts this synthetic component route. Real production extension and
+coverage mapping, host resource fit, offhost custody and application startup
+remain unqualified. Its single activation is consumed; preparation stays disabled.
 
 Evaluate one real isolated single-DB restore on Lighthouse first with fresh
 scope-specific capacity evidence. Neither a second host nor15GiB root free is a
