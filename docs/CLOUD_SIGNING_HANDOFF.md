@@ -1,5 +1,69 @@
 # CostFlow cloud signing preparation — zero added spend
 
+## Explicit internal signing adapter — offline implementation complete
+
+The v5 consumer below remains accepted and is not rerun. The new
+`costflow.internal_test_signing_approval.v1` route binds its actual PE, SDK,
+manifest and inventory; it never renames them as product release qualification.
+`scripts/cloud_internal_signing.py` reconstructs the **same original outer
+artifact** through the seven hash-checked files of qualified source
+`d32fc2f3047186a798e19dd55917cd991d84b211`. Hash checks, clean/ignored-file
+checks and Git/Python override refusal precede importing that source. The
+isolated process compares both native JSON hashes and the complete PE object
+before creating payload/manifest; signing preflight rereads every extracted
+file and all three original evidence files. There is no payload rebuild.
+
+The existing signer, CNG ownership body, RFC3161/TSA verification, Root native
+body and cleanup remain shared. The original product route still requires its
+old schema, producer/foundation provenance and five GREEN reports. Internal
+readback/result/transport use explicit schemas and reject crossing into that
+route. Non-target bytes, complete inventory, signer DER, CMS/PE digest, TSA
+chain and actual owned key/certificate/Root cleanup are checked before the
+existing ZIP writer rereads every member's size/hash/CRC.
+
+The owner helper's default `Check` is offline. A frozen short entry pins both
+its helper and the public six-file launch bundle. After a separately approved
+ready bundle replaces this disabled proposal, `-Execute` uses the owner's
+existing cached `gh`: register the disabled workflow, create one activation
+ref, dispatch once, then read back exactly one attempt/job. It downloads only
+the small public result (ZIP cap 128 KiB, JSON cap 64 KiB, actual length/CRC/SHA
+checked in memory), saves its original bytes beside the bundle as
+`internal-signing-result-<runid>.json` without overwriting any file, and reads
+large-artifact metadata. Give that small file to the team for immutable parent
+readback. Failed/uncertain state
+stops without retry or an invented cleanup success. Native failure paths still
+perform existing owned cleanup and expose sanitized result evidence. Prior
+inspection's nine false qualification flags are explicitly historical; a
+successful signing summary records actual key operations and Root additions.
+
+No CI was activated, private value read, Secret consumed, Signing repository
+changed, or large artifact downloaded in this offline implementation. The
+candidate approval, registration and activation remain disabled.
+
+### Minimum owner handoff after the exact proposal is reviewed
+
+The team needs **one public approval packet**: (1) the existing stored PFX's
+owner custody/access review, including whether trusted clients retain writer
+credentials and its public attestation hash; (2) parent $0 scope/budget approval
+for one standard `windows-2025` job, attempt 1, 30 minutes / 60 weighted minutes,
+at most 240 MiB combined upload, one-day retention; and (3) explicit permission
+to add only this public internal CA to that disposable job's `CurrentUser/Root`
+once and delete only the newly owned exact context. Unknown mutation stops;
+Windows protections and revocation settings stay intact. Existing storage
+submission is reused: do not re-export or re-enter the PFX/password.
+
+After that packet, the team regenerates and reviews the exact enabled bundle;
+owner runs the supplied short entry once on the existing Windows console using
+cached `gh`. Secret consumption and private Signing ref changes are owner
+handoff, never automatic execution here. After accepted readback owner removes
+the three batch Secrets and revokes the source-read token under the agreed
+custody lifecycle. This batch grants no FullSetup execution, installation,
+machine/persistent trust, production release or public SmartScreen reputation.
+GitHub Free private has no paid environment approval gate; the reviewed bytes
+and owner handoff do not provide an HSM or prevent trusted writer credentials
+from changing future workflow code. The original artifact's expiry below is a
+hard stop; expiry never grants a new build or an intake rerun.
+
 ## Current native v5 consumer — complete intake and SDK pass independently
 
 Parent-approved [run 37176577784](https://github.com/justintanghx/CostFlow/actions/runs/37176577784),

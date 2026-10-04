@@ -12,7 +12,7 @@ function Read-PublicRootConfirmationApproval([string]$Path,[string]$Sha256) {
     $trust=@{mode='disposable-current-user-root-v1';root_sha256=$fixed.root_sha256;repository='justintanghx/CostFlow';
         runner='windows-2025';location='CurrentUser';store='Root';max_jobs=[long]1;max_attempts=[long]1;
         remove_only_new_exact_context=$true;strict_online_revocation=$true}
-    $signing=$value.schema -ceq 'costflow.prepared_signing_approval.v3'
+    $signing=$value.schema -cin @('costflow.prepared_signing_approval.v3','costflow.internal_test_signing_approval.v1')
     $scope=$(if($signing){$value.signing.trust}else{$value.trust})
     if($signing) {
         $scope=$value.signing.trust

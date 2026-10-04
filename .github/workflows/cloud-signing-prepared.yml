@@ -6,6 +6,12 @@ name: Prepared current-artifact signing (activation disabled)
         description: Owner-approved full activation workflow commit; no moving-ref approval
         type: string
         required: true
+      signing_scope:
+        description: Exact reviewed input contract; internal-test grants no product release
+        type: choice
+        default: product
+        options: [product, internal-test]
+        required: true
 permissions:
   contents: read
   actions: read
@@ -20,7 +26,8 @@ jobs:
       false && github.repository == 'justintanghx/CostFlow-Signing' &&
       github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' &&
       github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
-      github.ref == 'refs/heads/cloud/signing-owner-activation' &&
+      ((inputs.signing_scope == 'product' && github.ref == 'refs/heads/cloud/signing-owner-activation') ||
+       (inputs.signing_scope == 'internal-test' && github.ref == 'refs/heads/cloud/signing-owner-internal-v5')) &&
       github.workflow_sha == inputs.approved_workflow_sha
     runs-on: windows-2025
     timeout-minutes: 30
@@ -42,6 +49,7 @@ jobs:
       FROZEN_BUILD_RUN_ID: ''
       FROZEN_INPUT_ARTIFACT_ID: ''
       APPROVED_WORKFLOW_SHA: ${{ inputs.approved_workflow_sha }}
+      COSTFLOW_INPUT_MODE: ${{ inputs.signing_scope }}
     steps:
       - name: Reject unapproved allocation before checkout or downloads
         working-directory: ${{ github.workspace }}
@@ -76,6 +84,15 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.13.7'
+      - name: Checkout exact already-qualified intake closure for internal reconstruction
+        if: inputs.signing_scope == 'internal-test'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: d32fc2f3047186a798e19dd55917cd991d84b211
+          repository: justintanghx/CostFlow
+          token: ${{ secrets.COSTFLOW_BUILD_READ_TOKEN }}
+          path: intake-code
+          persist-credentials: false
       - name: Read exact source-repository build and artifact provenance
         env:
           GH_TOKEN: ${{ secrets.COSTFLOW_BUILD_READ_TOKEN }}
@@ -91,14 +108,29 @@ jobs:
             [IO.File]::WriteAllText((Join-Path $api 'run.json'), ($run | ConvertTo-Json -Depth 30), [Text.UTF8Encoding]::new($false))
             [IO.File]::WriteAllText((Join-Path $api 'artifact.json'), ($artifact | ConvertTo-Json -Depth 30), [Text.UTF8Encoding]::new($false))
           } catch { throw 'Read-only build provenance unavailable; no signing authorized' }
-      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           artifact-ids: ${{ env.FROZEN_INPUT_ARTIFACT_ID }}
           run-id: ${{ env.FROZEN_BUILD_RUN_ID }}
           repository: justintanghx/CostFlow
           github-token: ${{ secrets.COSTFLOW_BUILD_READ_TOKEN }}
           merge-multiple: true
-          path: ${{ runner.temp }}/costflow-prepared-input
+          path: ${{ inputs.signing_scope == 'internal-test' && format('{0}/costflow-original-download', runner.temp) || format('{0}/costflow-prepared-input', runner.temp) }}
+          skip-decompress: ${{ inputs.signing_scope == 'internal-test' }}
+          digest-mismatch: error
+      - name: Reconstruct original complete internal manifest and payload without PFX access
+        if: inputs.signing_scope == 'internal-test'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $raw = "$env:RUNNER_TEMP/costflow-original-download"
+          $files = @(Get-ChildItem -LiteralPath $raw -File)
+          if ($files.Count -ne 1 -or @(Get-ChildItem -LiteralPath $raw).Count -ne 1) { throw 'One original raw artifact required' }
+          python scripts/cloud_internal_signing.py reconstruct --frozen-root "$env:GITHUB_WORKSPACE/intake-code" `
+            --outer $files[0].FullName --artifact-root "$env:RUNNER_TEMP/costflow-prepared-input" `
+            --api-root "$env:RUNNER_TEMP/costflow-signing-api"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/Measure-CostFlowSigningSdk.ps1 -Output "$env:RUNNER_TEMP/costflow-signing-api/sdk.json"
+          exit $LASTEXITCODE
       - name: Validate approval and exact unsigned bytes before secret exposure
         run: |
           $ErrorActionPreference = 'Stop'
@@ -110,11 +142,13 @@ jobs:
             ref=$env:GITHUB_REF; implementation=@{commit=$commit; tree=$tree}}
           $contextPath = Join-Path $env:RUNNER_TEMP 'costflow-signing-api/context.json'
           [IO.File]::WriteAllText($contextPath, ($context | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
+          $checker = 'scripts/release_signing_preflight.py'; $manifestName = 'unsigned.json'
+          if ($env:COSTFLOW_INPUT_MODE -ceq 'internal-test') { $checker = 'scripts/cloud_internal_signing.py'; $manifestName = 'internal-input.json' }
           $base = @('--policy', 'scripts/cloud_signing_policy.json', '--policy-sha256', $env:FROZEN_POLICY_SHA256,
-            '--manifest', "$env:RUNNER_TEMP/costflow-prepared-input/unsigned.json", '--manifest-sha256', $env:FROZEN_UNSIGNED_MANIFEST_SHA256)
-          python scripts/release_signing_preflight.py input @base --artifact-root "$env:RUNNER_TEMP/costflow-prepared-input/payload" --source-archive "$env:RUNNER_TEMP/costflow-prepared-input/source.zip"
+            '--manifest', "$env:RUNNER_TEMP/costflow-prepared-input/$manifestName", '--manifest-sha256', $env:FROZEN_UNSIGNED_MANIFEST_SHA256)
+          python $checker input @base --artifact-root "$env:RUNNER_TEMP/costflow-prepared-input/payload" --source-archive "$env:RUNNER_TEMP/costflow-prepared-input/source.zip"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/release_signing_preflight.py approval @base --artifact-root "$env:RUNNER_TEMP/costflow-prepared-input" --approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_approval.json" --approval-sha256 "$env:FROZEN_APPROVAL_SHA256" --context "$contextPath" --run "$env:RUNNER_TEMP/costflow-signing-api/run.json" --artifact "$env:RUNNER_TEMP/costflow-signing-api/artifact.json"
+          python $checker approval @base --artifact-root "$env:RUNNER_TEMP/costflow-prepared-input" --approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_approval.json" --approval-sha256 "$env:FROZEN_APPROVAL_SHA256" --context "$contextPath" --run "$env:RUNNER_TEMP/costflow-signing-api/run.json" --artifact "$env:RUNNER_TEMP/costflow-signing-api/artifact.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Sign prepared bytes within owned CurrentUser Root scope and verify cleanup
         id: prepared
@@ -138,11 +172,15 @@ jobs:
         run: |
           $readback = "$env:RUNNER_TEMP/costflow-prepared-signing/readback.json"
           $hash = (Get-FileHash -LiteralPath $readback -Algorithm SHA256).Hash.ToLowerInvariant()
-          python scripts/release_signing_preflight.py publication --policy scripts/cloud_signing_policy.json --policy-sha256 "$env:FROZEN_POLICY_SHA256" --manifest "$readback" --manifest-sha256 "$hash" --artifact-root "$env:RUNNER_TEMP/costflow-prepared-signing/payload" --unsigned-manifest "$env:RUNNER_TEMP/costflow-prepared-input/unsigned.json" --unsigned-manifest-sha256 "$env:FROZEN_UNSIGNED_MANIFEST_SHA256" --result "$env:RUNNER_TEMP/costflow-prepared-signing/result.json" --approval-sha256 "$env:FROZEN_APPROVAL_SHA256"
+          $checker = 'scripts/release_signing_preflight.py'; $manifestName = 'unsigned.json'
+          if ($env:COSTFLOW_INPUT_MODE -ceq 'internal-test') { $checker = 'scripts/cloud_internal_signing.py'; $manifestName = 'internal-input.json' }
+          python $checker publication --policy scripts/cloud_signing_policy.json --policy-sha256 "$env:FROZEN_POLICY_SHA256" --manifest "$readback" --manifest-sha256 "$hash" --artifact-root "$env:RUNNER_TEMP/costflow-prepared-signing/payload" --unsigned-manifest "$env:RUNNER_TEMP/costflow-prepared-input/$manifestName" --unsigned-manifest-sha256 "$env:FROZEN_UNSIGNED_MANIFEST_SHA256" --result "$env:RUNNER_TEMP/costflow-prepared-signing/result.json" --approval-sha256 "$env:FROZEN_APPROVAL_SHA256"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/cloud_signing_trust.py --approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_approval.json" --approval-sha256 "$env:FROZEN_APPROVAL_SHA256" --result "$env:RUNNER_TEMP/costflow-root-result.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/cloud_signed_transport.py --policy scripts/cloud_signing_policy.json --approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_approval.json" --approval-sha256 "$env:FROZEN_APPROVAL_SHA256" --input-root "$env:RUNNER_TEMP/costflow-prepared-input" --signed-root "$env:RUNNER_TEMP/costflow-prepared-signing" --trust-result "$env:RUNNER_TEMP/costflow-root-result.json" --output "$env:RUNNER_TEMP/costflow-signed-handoff.zip"
+          $summaryArgs = @()
+          if ($env:COSTFLOW_INPUT_MODE -ceq 'internal-test') { $summaryArgs = @('--summary-output', "$env:RUNNER_TEMP/internal-signing-summary.json") }
+          python scripts/cloud_signed_transport.py --policy scripts/cloud_signing_policy.json --approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_approval.json" --approval-sha256 "$env:FROZEN_APPROVAL_SHA256" --input-root "$env:RUNNER_TEMP/costflow-prepared-input" --signed-root "$env:RUNNER_TEMP/costflow-prepared-signing" --trust-result "$env:RUNNER_TEMP/costflow-root-result.json" --output "$env:RUNNER_TEMP/costflow-signed-handoff.zip" @summaryArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $handoff = Get-Item -LiteralPath "$env:RUNNER_TEMP/costflow-signed-handoff.zip"
           if ($handoff.Length -gt 249561088 -or ($handoff.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Signed transport cap/type differs' }
@@ -154,6 +192,14 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           path: ${{ runner.temp }}/costflow-signed-handoff.zip
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: success() && steps.prepared.outcome == 'success' && inputs.signing_scope == 'internal-test'
+        with:
+          name: costflow-internal-signing-result-${{ github.run_id }}-attempt1
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: ${{ runner.temp }}/internal-signing-summary.json
       - name: Sanitized cleanup evidence only
         if: always()
         run: |

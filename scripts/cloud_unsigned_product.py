@@ -140,6 +140,8 @@ def make_transport(destination: Path, payload: Path, source: Path,
                "evidence/unsigned-build.json", "evidence/self-test.txt"}
     if kind == "signed":
         allowed = {"policy.json", "unsigned.json", "readback.json", "result.json", "trust.json", "approval.json"}
+    elif kind == "internal-signed":
+        allowed = {"policy.json", "internal-input.json", "readback.json", "result.json", "trust.json", "approval.json"}
     elif kind != "unsigned":
         raise ProductError("UNSIGNED_PRODUCT_TRANSPORT_KIND_REJECTED")
     for name, raw in metadata.items():

@@ -79,7 +79,12 @@ def test_sealed_dependency_audit_and_native_sdk_success_have_exact_public_origin
     assert audit['shared_global_assignments_ast_equal'] and audit['computed_policy_equals_consumer']
     assert audit['computed_producer_policy'] == json.loads((consumer.ROOT / 'scripts/cloud_signing_policy.json').read_bytes())
     for name, identity in audit['module_identities'].items():
-        assert identity['consumer_sha256'] == gate._sha256(consumer.ROOT / name)
+        # This immutable audit describes the already-qualified v5 source. The
+        # current signing adapter may extend other entry points; its retained
+        # shared dependency closure is compared above, without rewriting v5.
+        raw = subprocess.check_output(['git', 'show',
+            'd32fc2f3047186a798e19dd55917cd991d84b211:' + name], cwd=consumer.ROOT)
+        assert identity['consumer_sha256'] == consumer.digest(raw)
     saved = json.loads((public / 'run-37174955746.sdk-observation.json').read_bytes())
     assert saved['native_sdk_measurement_passed'] is True and saved['native_input_passed'] is False
     origin = saved['origin']

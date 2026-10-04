@@ -388,21 +388,22 @@ def test_workflow_is_disabled_manual_owner_only_with_pinned_code_and_step_secret
     steps = job["steps"]
     pins = {"actions/checkout": "d23441a48e516b6c34aea4fa41551a30e30af803",
         "actions/setup-python": "ece7cb06caefa5fff74198d8649806c4678c61a1",
-        "actions/download-artifact": "018cc2cf5baa6db3ef3c5f8a56943fffe632ef53",
+        "actions/download-artifact": "3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
         "actions/upload-artifact": "b7c566a772e6b6bfb58ed0dc250532a479d7789f"}
     for step in steps:
         if "uses" in step:
             action, pin = step["uses"].split("@")
             assert pins[action] == pin
     checkouts = [step for step in steps if step.get("uses", "").startswith("actions/checkout@")]
-    assert [step["with"]["ref"] for step in checkouts] == ["${{ github.workflow_sha }}", "${{ env.FROZEN_IMPLEMENTATION_SHA }}"]
+    assert [step["with"]["ref"] for step in checkouts] == ["${{ github.workflow_sha }}", "${{ env.FROZEN_IMPLEMENTATION_SHA }}", "d32fc2f3047186a798e19dd55917cd991d84b211"]
+    assert checkouts[2]['if'] == "inputs.signing_scope == 'internal-test'"
     assert all(step["with"]["persist-credentials"] == "false" for step in checkouts)
     secret_steps = [step for step in steps if "secrets." in json.dumps(step)]
     key_steps = [step for step in secret_steps if "COSTFLOW_SIGNING_LEAF_PFX" in json.dumps(step)]
     assert len(key_steps) == 1 and key_steps[0]["id"] == "prepared"
     assert set(key_steps[0]["env"]) == {"COSTFLOW_SIGNING_LEAF_PFX_B64", "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD", "GITHUB_TOKEN"}
     assert key_steps[0]["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
-    assert len(secret_steps) == 4
+    assert len(secret_steps) == 5
     assert all("COSTFLOW_BUILD_READ_TOKEN" in json.dumps(step) for step in secret_steps if step not in key_steps)
     assert "github.repository == 'justintanghx/CostFlow-Signing'" in job["if"]
     assert checkouts[1]["with"]["repository"] == "justintanghx/CostFlow"
@@ -410,7 +411,10 @@ def test_workflow_is_disabled_manual_owner_only_with_pinned_code_and_step_secret
     assert "before secret exposure" in steps[index - 1]["name"]
     assert "publication" in steps[index + 1]["run"]
     uploads = [step for step in steps if step.get("uses", "").startswith("actions/upload-artifact@")]
-    assert len(uploads) == 1 and uploads[0]["if"] == "success() && steps.prepared.outcome == 'success'"
+    assert len(uploads) == 2 and uploads[0]["if"] == "success() && steps.prepared.outcome == 'success'"
+    assert uploads[1]['if'] == "success() && steps.prepared.outcome == 'success' && inputs.signing_scope == 'internal-test'"
+    assert uploads[1]['with']['path'] == '${{ runner.temp }}/internal-signing-summary.json'
+    assert uploads[1]['with']['retention-days'] == '1'
     assert uploads[0]["with"]["retention-days"] == "1"
     assert uploads[0]["with"]["path"] == "${{ runner.temp }}/costflow-signed-handoff.zip"
     assert "cloud_signed_transport.py" in steps[index + 1]["run"]

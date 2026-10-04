@@ -49,3 +49,13 @@
 /scripts/cloud_signing_input_inspection.py text eol=lf
 /scripts/cloud_signing_input_inspection_approval.json text eol=lf
 /scripts/Measure-CostFlowSigningSdk.ps1 text eol=lf
+# Explicit internal signing and owner launch retain hash-selected Windows bytes.
+/.github/workflows/cloud-signing-prepared.yml text eol=lf
+/scripts/cloud_internal_signing.py text eol=lf
+/scripts/cloud_internal_signing_approval.json text eol=lf
+/scripts/build_owner_signing_launch.py text eol=lf
+/scripts/owner/Publish-CostFlowSigningLaunch.ps1 text eol=lf
+/scripts/PublicRootConfirmation.ps1 text eol=lf
+/scripts/release.ps1 text eol=lf
+/docs/signing-owner-approval/run-37176577784.receipt.json -text
+/docs/signing-owner-approval/run-37167446084.receipt.json -text

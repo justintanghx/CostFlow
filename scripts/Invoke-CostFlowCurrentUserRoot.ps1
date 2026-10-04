@@ -47,8 +47,10 @@ try {
     if ($ApprovalSha256 -cnotmatch '^[0-9a-f]{64}$' -or (Hash-PublicFile $Approval) -cne $ApprovalSha256) { throw 'Approval hash differs' }
     $approved = Get-Content -LiteralPath $Approval -Raw | ConvertFrom-Json
     $signing = $Mode -eq 'Sign'
+    $internalInput = $signing -and $approved.schema -ceq 'costflow.internal_test_signing_approval.v1'
     $repository = $(if ($signing) {'justintanghx/CostFlow-Signing'} else {'justintanghx/CostFlow'})
     $ref = $(if ($signing) {'refs/heads/cloud/signing-owner-activation'} else {'refs/heads/cloud/signing-root-rehearsal-activation-v7'})
+    if ($internalInput) { $ref = 'refs/heads/cloud/signing-owner-internal-v5' }
     $eventName = $(if ($signing) {'workflow_dispatch'} else {'push'})
     $job = $(if ($signing) {'sign'} else {'root_rehearsal'})
     if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne $repository -or
@@ -58,7 +60,7 @@ try {
         $env:GITHUB_WORKFLOW_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:GITHUB_WORKFLOW_SHA -cne $env:APPROVED_WORKFLOW_SHA) { throw 'Hosted owner-only single attempt required' }
     if ($approved.enabled -ne $true -or $approved.repository -cne $repository) { throw 'Enabled exact repository approval required' }
     if ($signing) {
-        if ($approved.schema -cne 'costflow.prepared_signing_approval.v3' -or $approved.signing.approved -ne $true) { throw 'Signing approval required' }
+        if ($approved.schema -cnotin @('costflow.prepared_signing_approval.v3','costflow.internal_test_signing_approval.v1') -or $approved.signing.approved -ne $true) { throw 'Signing approval required' }
         $scope = $approved.signing.trust
         if ($scope.native_rehearsal_sha256 -cnotmatch '^[0-9a-f]{64}$' -or -not $encoded -or -not $password) { throw 'Rehearsal and bounded leaf handoff required' }
     } else {
@@ -81,6 +83,18 @@ try {
     $tree = (& git -C (Split-Path -Parent $PSScriptRoot) rev-parse 'HEAD^{tree}').Trim()
     if ($LASTEXITCODE -ne 0 -or $commit -cne $approved.implementation.commit -or $tree -cne $approved.implementation.tree -or
         @(& git -C (Split-Path -Parent $PSScriptRoot) status --porcelain).Count -ne 0) { throw 'Immutable clean trust implementation required' }
+    if ($internalInput) {
+        # Revalidate this explicit internal input before any Root mutation. The
+        # captured Secrets are absent from the Python child's environment.
+        & python (Join-Path $PSScriptRoot 'cloud_internal_signing.py') approval `
+            --policy (Join-Path $PSScriptRoot 'cloud_signing_policy.json') --policy-sha256 $PolicySha256 `
+            --manifest (Join-Path $InputRoot 'internal-input.json') --manifest-sha256 $env:FROZEN_UNSIGNED_MANIFEST_SHA256 `
+            --artifact-root $InputRoot --approval $Approval --approval-sha256 $ApprovalSha256 `
+            --context (Join-Path $env:RUNNER_TEMP 'costflow-signing-api/context.json') `
+            --run (Join-Path $env:RUNNER_TEMP 'costflow-signing-api/run.json') `
+            --artifact (Join-Path $env:RUNNER_TEMP 'costflow-signing-api/artifact.json')
+        if ($LASTEXITCODE -ne 0) { throw 'Exact internal input rejected before Root mutation' }
+    }
     if (-not $apiToken) { throw 'Ephemeral read-only run-history token required' }
     $headers = @{Authorization=('Bearer ' + $apiToken); Accept='application/vnd.github+json'; 'X-GitHub-Api-Version'='2022-11-28'}
     $branch = [Uri]::EscapeDataString($ref.Substring(11))

@@ -12,6 +12,8 @@ Set-StrictMode -Version Latest
 $repo = Split-Path -Parent $PSScriptRoot
 $policyPath = Join-Path $PSScriptRoot 'cloud_signing_policy.json'
 $checker = Join-Path $PSScriptRoot 'release_signing_preflight.py'
+$manifestName = 'unsigned.json'
+$internalInput = $false
 $stage = 'authorization'
 $success = $false
 $store = $null; $leaf = $null; $rsa = $null; $collection = $null; $ownedKey = $null
@@ -430,6 +432,11 @@ try {
     }
     $policy = Get-Content -LiteralPath $policyPath -Raw | ConvertFrom-Json
     $approved = Get-Content -LiteralPath $Approval -Raw | ConvertFrom-Json
+    if ($approved.schema -ceq 'costflow.internal_test_signing_approval.v1') {
+        $internalInput = $true
+        $checker = Join-Path $PSScriptRoot 'cloud_internal_signing.py'
+        $manifestName = 'internal-input.json'
+    } elseif ($approved.schema -cne 'costflow.prepared_signing_approval.v3') { throw 'Explicit signing input contract required' }
     if ($approved.enabled -ne $true -or $Version -cne $policy.source.release_version) { throw 'Disabled or wrong-version approval' }
     Add-Type -TypeDefinition $namedKeyCode
     $ownership = [CostFlowSigningOwnership]::new()
@@ -447,7 +454,7 @@ try {
     [CostFlowSigningNative]::CreateDirectoryExclusive($output); $outputOwned = $true
     Write-NewJson (Join-Path $output 'context.json') $context
     $base = @('--policy', $policyPath, '--policy-sha256', $PolicySha256,
-        '--manifest', (Join-Path $input 'unsigned.json'), '--manifest-sha256', $env:FROZEN_UNSIGNED_MANIFEST_SHA256,
+        '--manifest', (Join-Path $input $manifestName), '--manifest-sha256', $env:FROZEN_UNSIGNED_MANIFEST_SHA256,
         '--artifact-root', (Join-Path $input 'payload'))
     [void](Check-Python (@('input') + $base + @('--source-archive', (Join-Path $input 'source.zip'))))
     [void](Check-Python (@('approval') + $base[0..7] + @('--artifact-root', $input,
@@ -461,7 +468,7 @@ try {
     if (-not ([Security.Cryptography.Pkcs.Rfc3161TimestampToken].GetMethods().Name -contains 'VerifySignatureForSignerInfo')) {
         throw 'Required native timestamp API unavailable'
     }
-    $manifest = Get-Content -LiteralPath (Join-Path $input 'unsigned.json') -Raw | ConvertFrom-Json
+    $manifest = Get-Content -LiteralPath (Join-Path $input $manifestName) -Raw | ConvertFrom-Json
     $payloadRoot = Join-Path $output 'payload'
     [void](New-Item -ItemType Directory -Path $payloadRoot)
     foreach ($row in $manifest.files) {
@@ -565,14 +572,14 @@ try {
     $readback = @{schema='costflow.cloud_signing_readback.v1'; source=$policy.source;
         unsigned_manifest_sha256=$env:FROZEN_UNSIGNED_MANIFEST_SHA256; files=$files; signatures=$signatures}
     if ($internalTest) {
-        $readback.schema = 'costflow.cloud_signing_readback.v2'
+        $readback.schema = $(if ($internalInput) {'costflow.internal_test_signing_readback.v1'} else {'costflow.cloud_signing_readback.v2'})
         $readback.verification_policy = 'internal-disposable-test-v1'
     }
     Write-NewJson (Join-Path $output 'readback.json') $readback
     $readbackHash = Hash-File (Join-Path $output 'readback.json')
     [void](Check-Python @('readback', '--policy', $policyPath, '--policy-sha256', $PolicySha256,
         '--manifest', (Join-Path $output 'readback.json'), '--manifest-sha256', (Hash-File (Join-Path $output 'readback.json')),
-        '--artifact-root', $payloadRoot, '--unsigned-manifest', (Join-Path $input 'unsigned.json'),
+        '--artifact-root', $payloadRoot, '--unsigned-manifest', (Join-Path $input $manifestName),
         '--unsigned-manifest-sha256', $env:FROZEN_UNSIGNED_MANIFEST_SHA256))
     $success = $true; $stage = 'complete'
 } catch {
@@ -607,7 +614,7 @@ try {
         $ownership.CertificateCreated -and $ownership.KeyDeleteSucceeded -and $ownership.CertificateDeleteSucceeded -and
         $ownership.ProviderReleaseSucceeded -and $identityVerified -and $keyAbsent -and $storeAbsent)
     if ($outputOwned) {
-        $receipt = @{schema='costflow.prepared_signing_result.v3'; stage=$stage;
+        $receipt = @{schema=$(if ($internalInput) {'costflow.internal_test_signing_result.v1'} else {'costflow.prepared_signing_result.v3'}); stage=$stage;
             succeeded=($success -and $cleanupConfirmed); release_qualified=$false; promotion_allowed=$false;
             source=$policy.source; approval_sha256=$ApprovalSha256; unsigned_manifest_sha256=$env:FROZEN_UNSIGNED_MANIFEST_SHA256;
             readback_sha256=$readbackHash; attempts=$attempts;

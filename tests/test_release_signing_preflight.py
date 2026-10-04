@@ -101,11 +101,28 @@ def test_source_proven_inventory_helpers_and_unrelated_trust_extensions_preserve
     before, frozen, current = definitions(baseline), definitions(raw), definitions(Path(gate.__file__).read_bytes())
     for name in ('_inventory_path_error', '_inventory_diagnostic', '_inventory_size_error', '_declared_inventory', '_input_contract'):
         assert current[name] == frozen[name], name
-    for name in ('verify_approval', 'verify_readback'):
-        assert current[name] == before[name] != frozen[name], name
+    # The internal adapter mechanically shares the original native authority
+    # and readback conditions. Product wrappers retain their strict input gate;
+    # expand the helpers and compare every original assertion, rather than
+    # requiring the old functions to remain physically monolithic.
+    nodes = {n.name: n for n in ast.parse(Path(gate.__file__).read_bytes()).body if isinstance(n, ast.FunctionDef)}
+    old_nodes = {n.name: n for n in ast.parse(baseline).body if isinstance(n, ast.FunctionDef)}
+    class ProductDefaults(ast.NodeTransformer):
+        def visit_Name(self, node):
+            return ast.Constant('refs/heads/cloud/signing-owner-activation' if node.id == 'expected_ref'
+                                else 'costflow.cloud_signing_readback.v2') if node.id in {'expected_ref', 'internal_schema'} else node
+    def conditions(node):
+        return {ast.dump(ProductDefaults().visit(ast.parse(ast.unparse(n)).body[0]), include_attributes=False)
+                for n in ast.walk(node) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call)
+                and isinstance(n.value.func, ast.Name) and n.value.func.id == '_require'}
+    for name, shared in [('verify_approval', 'verify_owner_authority'), ('verify_readback', '_verify_readback_records')]:
+        assert conditions(old_nodes[name]) <= conditions(nodes[name]) | conditions(nodes[shared]), name
+        assert '_input_contract' in ast.unparse(nodes[name])
     changes = {name for name in current if before.get(name) != current[name]}
     assert changes == {'_inventory_path_error', '_inventory_diagnostic', '_inventory_size_error',
-                       '_declared_inventory', '_input_contract', 'verify_packaged_tree'}
+                       '_declared_inventory', '_input_contract', 'verify_packaged_tree', 'verify_approval',
+                       'verify_readback', 'verify_publication', 'verify_owner_authority',
+                       '_verify_readback_records', '_verify_publication_result'}
 
 
 @pytest.mark.parametrize("field,value", [

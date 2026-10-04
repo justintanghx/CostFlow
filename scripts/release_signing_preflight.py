@@ -439,18 +439,12 @@ def verify_intake(policy: dict, manifest: dict, root: Path, build: dict,
     return {"intake_consistent": True, "build_provenance_authenticated": False, **_disabled()}
 
 
-def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
-                    context: dict, run: dict, artifact: dict) -> dict:
-    """Owner hash-selected approval plus GitHub API readbacks; no implied gate pass."""
-    _input_contract(policy, manifest)
-    fields = {"schema", "enabled", "repository", "implementation", "source",
-              "policy_sha256", "unsigned_manifest_sha256", "build", "custody",
-              "signing", "qualification", "promotion_allowed"}
-    _require(set(approval) in (fields, fields | {"confirmation"})
-             and approval["schema"] == "costflow.prepared_signing_approval.v3"
-             and approval["enabled"] is True and approval["repository"] == SIGNING_REPOSITORY
-             and approval["source"] == policy["source"] and approval["promotion_allowed"] is False,
-             "Exact enabled owner execution approval required")
+def verify_owner_authority(policy: dict, approval: dict, context: dict, *,
+                           expected_ref: str = "refs/heads/cloud/signing-owner-activation") -> None:
+    """Shared custody/native authority; each caller first checks its own input schema."""
+    _require(expected_ref in {"refs/heads/cloud/signing-owner-activation",
+                             "refs/heads/cloud/signing-owner-internal-v5"},
+             "Explicit signing route required")
     implementation = approval["implementation"]
     _require(set(implementation) == {"commit", "tree"}
              and all(_hex(value, 40) for value in implementation.values())
@@ -462,10 +456,8 @@ def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
              and type(context["attempt"]) is int and context["attempt"] == 1
              and _hex(context["workflow_sha"], 40)
              and context["workflow_sha"] == context["approved_workflow_sha"]
-             and context["ref"] == "refs/heads/cloud/signing-owner-activation",
+             and context["ref"] == expected_ref,
              "Owner-only immutable manual signing context required")
-    build = approval["build"]
-    verify_build_provenance(manifest, build, run, artifact)
     custody = approval["custody"]
     review = custody["access_review"]
     expected_review = {
@@ -516,6 +508,23 @@ def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
                      "max_add_attempts": 1, "max_owned_delete_attempts": 1,
                      "unknown_dialogs_stop": True, "preserve_windows_protection": True}),
                  "Exact once-per-operation public Root confirmation scope required")
+
+
+def verify_approval(policy: dict, manifest: dict, approval: dict, root: Path,
+                    context: dict, run: dict, artifact: dict) -> dict:
+    """Owner hash-selected approval plus GitHub API readbacks; no implied gate pass."""
+    _input_contract(policy, manifest)
+    fields = {"schema", "enabled", "repository", "implementation", "source",
+              "policy_sha256", "unsigned_manifest_sha256", "build", "custody",
+              "signing", "qualification", "promotion_allowed"}
+    _require(set(approval) in (fields, fields | {"confirmation"})
+             and approval["schema"] == "costflow.prepared_signing_approval.v3"
+             and approval["enabled"] is True and approval["repository"] == SIGNING_REPOSITORY
+             and approval["source"] == policy["source"] and approval["promotion_allowed"] is False,
+             "Exact enabled owner execution approval required")
+    verify_owner_authority(policy, approval, context)
+    build = approval["build"]
+    verify_build_provenance(manifest, build, run, artifact)
     qualification = approval["qualification"]
     _require(set(qualification) == {"candidate_kind", "source", "evidence", "post_sign_gates"}
              and qualification["candidate_kind"] == "current_source"
@@ -615,14 +624,24 @@ def _disabled() -> dict:
 def verify_readback(policy: dict, receipt: dict, root: Path, unsigned_manifest: dict,
                     unsigned_sha256: str) -> dict:
     unsigned_files = _input_contract(policy, unsigned_manifest)
+    return _verify_readback_records(policy, receipt, root, unsigned_manifest, unsigned_sha256, unsigned_files)
+
+
+def _verify_readback_records(policy: dict, receipt: dict, root: Path, unsigned_manifest: dict,
+                             unsigned_sha256: str, unsigned_files: dict, *,
+                             internal_schema: str = "costflow.cloud_signing_readback.v2") -> dict:
+    """Shared native signature and unchanged-file checks after explicit input validation."""
+    _require(internal_schema in {"costflow.cloud_signing_readback.v2",
+                                 "costflow.internal_test_signing_readback.v1"},
+             "Explicit internal readback schema required")
     targets = set(unsigned_manifest["sign_targets"])
     _require(_hex(unsigned_sha256), "Approved unsigned manifest hash required")
-    internal = receipt.get("schema") == "costflow.cloud_signing_readback.v2"
+    internal = receipt.get("schema") == internal_schema
     expected_fields = {"schema", "source", "unsigned_manifest_sha256", "files", "signatures"}
     if internal:
         expected_fields.add("verification_policy")
     _require(set(receipt) == expected_fields
-             and receipt["schema"] == ("costflow.cloud_signing_readback.v2" if internal else "costflow.cloud_signing_readback.v1")
+             and receipt["schema"] == (internal_schema if internal else "costflow.cloud_signing_readback.v1")
              and (not internal or receipt["verification_policy"] == "internal-disposable-test-v1")
              and receipt["source"] == policy["source"]
              and receipt["unsigned_manifest_sha256"] == unsigned_sha256,
@@ -676,10 +695,20 @@ def verify_publication(policy: dict, receipt: dict, root: Path, unsigned: dict,
                        readback_sha256: str) -> dict:
     """Check native-result/cleanup consistency after key removal, before upload."""
     verify_readback(policy, receipt, root, unsigned, unsigned_sha256)
+    return _verify_publication_result(policy, unsigned, unsigned_sha256, result, approval_sha256, readback_sha256)
+
+
+def _verify_publication_result(policy: dict, unsigned: dict, unsigned_sha256: str,
+                               result: dict, approval_sha256: str, readback_sha256: str, *,
+                               result_schema: str = "costflow.prepared_signing_result.v3") -> dict:
+    """Shared exact native cleanup and TSA-attempt checks; never implies a release gate."""
+    _require(result_schema in {"costflow.prepared_signing_result.v3",
+                               "costflow.internal_test_signing_result.v1"},
+             "Explicit native result schema required")
     _require(set(result) == {"schema", "stage", "succeeded", "source", "approval_sha256",
                             "unsigned_manifest_sha256", "readback_sha256", "attempts", "cleanup", "native_codes",
                             "release_qualified", "promotion_allowed"}
-             and result["schema"] == "costflow.prepared_signing_result.v3"
+             and result["schema"] == result_schema
              and result["stage"] == "complete" and result["succeeded"] is True
              and result["source"] == policy["source"] and _hex(approval_sha256)
              and result["approval_sha256"] == approval_sha256

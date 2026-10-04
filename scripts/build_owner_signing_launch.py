@@ -390,15 +390,109 @@ def encode_bundle(bundle: dict) -> bytes:
     return (json.dumps(bundle, indent=2) + "\n").encode()
 
 
+def write_owner_entry(bundle: dict, bundle_path: Path, output: Path) -> None:
+    """One pinned owner entry; default is the existing offline Check."""
+    gate._require(bundle['schema'] == 'costflow.owner_internal_signer_public_launch.v1'
+                  and bundle_path.name == 'owner-launch.json', "Exact internal owner entry required")
+    helper = Path(__file__).resolve().parent / 'owner/Publish-CostFlowSigningLaunch.ps1'
+    raw = f'''# Public frozen bundle only. Team approval is required before -Execute.
+[CmdletBinding()]
+param([switch]$Execute)
+$ErrorActionPreference = 'Stop'
+$helper = Join-Path $PSScriptRoot 'Publish-CostFlowSigningLaunch.ps1'
+$bundle = Join-Path $PSScriptRoot 'owner-launch.json'
+if ((Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant() -cne '{gate._sha256(helper)}') {{ throw 'Frozen owner helper changed' }}
+$mode = 'Check'
+if ($Execute) {{ $mode = 'PublishAndDispatch' }}
+$global:LASTEXITCODE = 0
+& $helper -Mode $mode -Bundle $bundle `
+  -ApprovedBundleSha256 '{gate._sha256(bundle_path)}' `
+  -ApprovedWorkflowSha '{bundle['activation']['sha']}'
+exit $LASTEXITCODE
+'''.encode()
+    with output.open('xb') as stream:
+        stream.write(raw)
+
+
+def make_internal_bundle(root: Path, policy_path: Path, approval_path: Path, timestamp: str,
+                         *, execution_ready: bool = False) -> dict:
+    """Seal v5 public native descriptors offline; original ZIP is reconstructed only on runner."""
+    from scripts import cloud_internal_signing as internal
+    policy = gate._json(policy_path, gate._sha256(policy_path))
+    approval = gate._json(approval_path, gate._sha256(approval_path))
+    gate._require(gate._sha256(policy_path) == approval["policy_sha256"], "Exact internal policy bytes required")
+    verify_implementation(root, approval["implementation"], policy_path)
+    verify_reused_root_components(root, ROOT_V7_IMPLEMENTATION)
+    root_receipt_path = root / "docs/signing-owner-approval/run-37167446084.receipt.json"
+    root_receipt = gate._json(root_receipt_path, approval["signing"]["trust"]["native_rehearsal_sha256"])
+    check_root_receipt(root_receipt, "08a1bdd1be3cee9ebb956d9d4e7b08945a154bfc45a9332dd62d5a72cda93604", mode="Rehearse")
+    expected_owner = subprocess.check_output(["git", "-C", str(root), "show",
+        "0c155cba62b6c969de62f313dcca9dd62fbe34ae:scripts/Invoke-PreparedSigning.ps1"])
+    current_owner = (root / "scripts/Invoke-PreparedSigning.ps1").read_bytes()
+    def native(raw):
+        return raw.split(b"$namedKeyCode = @'", 1)[1].split(b"\n'@", 1)[0]
+    gate._require(native(expected_owner) == native(current_owner), "Qualified ownership native body differs")
+    template = (root / ".github/workflows/cloud-signing-prepared.yml").read_text()
+    gate._require(template.count("false && github.repository") == 1, "Disabled trusted template required")
+    manifest_hash = approval["internal_manifest_sha256"]
+    observed = internal.native_receipt(root)["input"]
+    build = {"run_id": str(observed["producer"]["run_id"]), "artifact_id": str(observed["artifact"]["id"]),
+             "workflow_commit": observed["producer"]["workflow_commit"], "workflow_path": observed["producer"]["workflow_path"]}
+    approval_raw = approval_path.read_bytes()
+    gate._require(len(approval_raw) <= 8192, "Bounded public Root approval required")
+    approval_hash = hashlib.sha256(approval_raw).hexdigest()
+    for name, value in {"FROZEN_IMPLEMENTATION_SHA": approval["implementation"]["commit"],
+                        "FROZEN_IMPLEMENTATION_TREE": approval["implementation"]["tree"],
+                        "FROZEN_POLICY_SHA256": approval["policy_sha256"], "FROZEN_APPROVAL_SHA256": approval_hash,
+                        "FROZEN_UNSIGNED_MANIFEST_SHA256": manifest_hash,
+                        "FROZEN_BUILD_RUN_ID": build["run_id"], "FROZEN_INPUT_ARTIFACT_ID": build["artifact_id"]}.items():
+        token = name + ": ''"
+        gate._require(template.count(token) == 1, "Exact immutable activation slots required")
+        template = template.replace(token, name + ": '" + value + "'")
+    public_root = (root / "scripts/public/costflow_ca.cer").read_bytes()
+    gate._require(hashlib.sha256(public_root).hexdigest() == gate.SIGNER["root_sha256"], "Exact public root required")
+    files = {".gitattributes": b"/README.md text eol=lf\n/.github/workflows/cloud-signing-prepared.yml text eol=lf\n/scripts/cloud_signing_policy.json text eol=lf\n/scripts/cloud_signing_approval.json text eol=lf\n/scripts/public/*.cer -text\n",
+             "README.md": b"# CostFlow internal test signer\n\nOwner-only existing custody; one exact manual batch, no retry. Reconstruct the same native-inspected original package before Secrets. No source build, product release, installer execution or machine trust. Remove the three batch Secrets and revoke the source-read token after acceptance.\n",
+             ".github/workflows/cloud-signing-prepared.yml": template.replace("false && github.repository", "github.repository", 1).encode() if execution_ready else template.encode(),
+             "scripts/cloud_signing_policy.json": policy_path.read_bytes(),
+             "scripts/cloud_signing_approval.json": approval_raw, "scripts/public/costflow_ca.cer": public_root}
+    registration_raw = (json.dumps({**approval, "enabled": False}, indent=2) + "\n").encode()
+    registration_files = {**files, "scripts/cloud_signing_approval.json": registration_raw,
+        ".github/workflows/cloud-signing-prepared.yml": template.replace(
+            "FROZEN_APPROVAL_SHA256: '" + approval_hash + "'", "FROZEN_APPROVAL_SHA256: '" + hashlib.sha256(registration_raw).hexdigest() + "'").encode()}
+    registration = commit_record(registration_files, BOOTSTRAP, "Register reviewed disabled CostFlow signer", timestamp)
+    activation = commit_record(files, registration["sha"], "Activate exact owner-approved CostFlow signing batch", timestamp)
+    context = {"repository": DESTINATION, "event": "workflow_dispatch", "actor": "justintanghx", "triggering_actor": "justintanghx",
+               "attempt": 1, "workflow_sha": activation["sha"], "approved_workflow_sha": activation["sha"],
+               "ref": internal.REF, "implementation": approval["implementation"]}
+    internal.check_approval(policy, approval, context, executable=execution_ready)
+    bundle = {"schema": "costflow.owner_internal_signer_public_launch.v1", "repository": DESTINATION,
+              "expected_bootstrap": BOOTSTRAP, "owner": "justintanghx", "activation_ref": internal.REF,
+              "workflow_path": ".github/workflows/cloud-signing-prepared.yml", "registration": registration,
+              "activation": activation, "approval_sha256": approval_hash, "policy_sha256": approval["policy_sha256"],
+              "source": approval["source"], "implementation": approval["implementation"], "build": build,
+              "private_material_present": False, "release_allowed": False, "production_allowed": False,
+              "requires_owner_cached_cli": True, "requires_exact_parent_review": True, "automatic_retry": False,
+              "execution_ready": execution_ready}
+    gate._require(len(encode_bundle(bundle)) <= MAX_BUNDLE_BYTES, "Bounded public launch required")
+    return bundle
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("policy", "approval", "input-root", "run", "artifact", "root-evidence", "output"):
+    for name in ("policy", "approval", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
+    for name in ("input-root", "run", "artifact", "root-evidence"):
+        parser.add_argument("--" + name, type=Path)
+    parser.add_argument("--scope", choices=("product", "internal-test"), default="product")
+    parser.add_argument("--execution-ready", action="store_true")
+    parser.add_argument("--owner-entry", type=Path)
     parser.add_argument("--commit-time-utc", required=True)
     args = parser.parse_args()
     try:
         root = Path(__file__).resolve().parents[1]
-        bundle = make_bundle(
+        bundle = make_internal_bundle(root, args.policy, args.approval, args.commit_time_utc,
+                                      execution_ready=args.execution_ready) if args.scope == "internal-test" else make_bundle(
             root,
             args.policy,
             args.approval,
@@ -411,6 +505,8 @@ def main() -> int:
         raw = encode_bundle(bundle)
         with args.output.open("xb") as stream:
             stream.write(raw)
+        if args.owner_entry is not None:
+            write_owner_entry(bundle, args.output, args.owner_entry)
         print(
             json.dumps(
                 {
