@@ -4,6 +4,7 @@ No network, credentials, native store, SDK process or candidate execution. Publi
 synthetic signature receipts exercise consistency checks, not native trust.
 """
 
+import base64
 import copy
 import hashlib
 import json
@@ -37,21 +38,28 @@ def pe():
     return bytes(value)
 
 
-@pytest.fixture
-def prepared(tmp_path, monkeypatch):
+@pytest.fixture(
+    params=[("a", "b", "2.4.7-rc.1", b"{}"), ("c", "d", "2.4.8-rc.1", b'{"next":true}')]
+)
+def prepared(tmp_path, monkeypatch, request):
+    commit_char, tree_char, version, lock = request.param
+    commit, tree = commit_char * 40, tree_char * 40
+    monkeypatch.setenv("APPROVED_FIXED_AUTHORIZATION_BATCH", "6" * 64)
     profile = runtime.load(runtime.RUNTIME / "cloud_signing_policy.json")
-    profile["source"].update(commit="a" * 40, tree="b" * 40, lock_manifest_sha256=sha(b"{}"))
+    profile["source"].update(
+        commit=commit, tree=tree, lock_manifest_sha256=sha(lock), release_version=version
+    )
     profile["recipe_sha256"] = {
         p: sha(b"raise RuntimeError('must never execute')")
         for p in ("CostFlow.spec", "scripts/cloud_dev.py")
     }
     source = tmp_path / "source.zip"
     with zipfile.ZipFile(source, "w") as z:
-        z.comment = b"a" * 40
+        z.comment = commit.encode("ascii")
         for p, data in {
             ".python-version": b"3.13.7",
-            "costflow/__init__.py": b'__version__ = "2.4.7-rc.1"',
-            "requirements/cloud-locks.json": b"{}",
+            "costflow/__init__.py": ('__version__ = "' + version + '"').encode(),
+            "requirements/cloud-locks.json": lock,
             "CostFlow.spec": b"raise RuntimeError('must never execute')",
             "scripts/cloud_dev.py": b"raise RuntimeError('must never execute')",
         }.items():
@@ -73,8 +81,8 @@ def prepared(tmp_path, monkeypatch):
             "policy.json": b"{}",
             "evidence/identity.json": fixed.encoded(
                 {
-                    "head": "a" * 40,
-                    "tree": "b" * 40,
+                    "head": commit,
+                    "tree": tree,
                     "dirty": False,
                     "command": "build-unsigned",
                     "python": "3.13.7",
@@ -83,7 +91,7 @@ def prepared(tmp_path, monkeypatch):
             "evidence/unsigned-build.json": fixed.encoded(
                 {
                     "schema": "costflow.unsigned_build.v1",
-                    "source": {"commit": "a" * 40, "tree": "b" * 40},
+                    "source": {"commit": commit, "tree": tree},
                     "release_qualified": False,
                     "executable": {"name": "CostFlow.exe", "bytes": 328, "sha256": sha(pe())},
                     "self_test_sha256": sha(selftest),
@@ -95,7 +103,7 @@ def prepared(tmp_path, monkeypatch):
     )
     normalized = {
         "schema": "costflow.fixed_signing_inventory.v1",
-        "source": {"commit": "a" * 40, "tree": "b" * 40},
+        "source": {"commit": commit, "tree": tree},
         "files": files,
         "sign_targets": ["CostFlow.exe"],
         "transport_metadata": [
@@ -114,32 +122,27 @@ def prepared(tmp_path, monkeypatch):
     request = {
         "build_run_id": "100",
         "artifact_id": "200",
-        "source_commit": "a" * 40,
+        "source_commit": commit,
         "artifact_sha256": sha(outer.read_bytes()),
         "manifest_sha256": sha(fixed.encoded(normalized)),
         "inventory_sha256": sha(fixed.encoded(files)),
     }
     policy = json.loads((ROOT / "scripts/cloud_fixed_signing_policy.json").read_bytes())
-    policy["approved_sources"] = [normalized["source"]]
-    policy["approved_producers"] = [
-        {
-            "workflow_path": ".github/workflows/cloud-unsigned-product.yml",
-            "commit": "c" * 40,
-            "branch": "cloud/unsigned-product-activation-test",
-            "artifact_name": "costflow-unsigned-product",
-        }
-    ]
+    producer_bytes = b"trusted producer definition"
+    ci_bytes = b"trusted CI definition"
+    policy["producer_policy"]["workflow_sha256"] = sha(producer_bytes)
+    policy["required_ci"][0]["workflow_sha256"] = sha(ci_bytes)
     run = {
         "id": 100,
         "run_attempt": 1,
         "event": "push",
         "status": "completed",
         "conclusion": "success",
-        "head_sha": "c" * 40,
+        "head_sha": commit,
         "head_branch": "cloud/unsigned-product-activation-test",
         "path": ".github/workflows/cloud-unsigned-product.yml",
-        "repository": {"full_name": fixed.SOURCE},
-        "head_repository": {"full_name": fixed.SOURCE},
+        "repository": {"full_name": fixed.SOURCE, "fork": False},
+        "head_repository": {"full_name": fixed.SOURCE, "fork": False},
         "actor": {"login": "justintanghx"},
         "triggering_actor": {"login": "justintanghx"},
     }
@@ -149,7 +152,59 @@ def prepared(tmp_path, monkeypatch):
         "name": "costflow-unsigned-product",
         "size_in_bytes": outer.stat().st_size,
         "digest": "sha256:" + request["artifact_sha256"],
-        "workflow_run": {"id": 100, "head_sha": "c" * 40, "head_branch": run["head_branch"]},
+        "workflow_run": {"id": 100, "head_sha": commit, "head_branch": run["head_branch"]},
+    }
+
+    def blob(path, value):
+        return {
+            "path": path,
+            "type": "file",
+            "encoding": "base64",
+            "size": len(value),
+            "sha": hashlib.sha1(b"blob " + str(len(value)).encode() + b"\0" + value).hexdigest(),
+            "content": base64.b64encode(value).decode(),
+        }
+
+    with zipfile.ZipFile(source) as archive:
+        source_files = [
+            blob(path, archive.read(path)) for path in sorted(runtime.source_contract.SOURCE_PATHS)
+        ]
+    ci_run = {**copy.deepcopy(run), "id": 400, "path": policy["required_ci"][0]["workflow_path"]}
+    proof = {
+        "schema": runtime.source_contract.PROOF_SCHEMA,
+        "source_commit": {"sha": commit, "tree": {"sha": tree}},
+        "source_files": source_files,
+        "producer_workflow": blob(run["path"], producer_bytes),
+        "required_ci": [
+            {
+                "workflow_path": ci_run["path"],
+                "runs": [
+                    {
+                        "run": ci_run,
+                        "workflow": blob(ci_run["path"], ci_bytes),
+                        "jobs": {
+                            "attempt": 1,
+                            "total_count": 1,
+                            "jobs": [
+                                {
+                                    "id": 401,
+                                    "run_id": 400,
+                                    "run_attempt": 1,
+                                    "head_sha": commit,
+                                    "name": "Test",
+                                    "status": "completed",
+                                    "conclusion": "success",
+                                }
+                            ],
+                        },
+                    }
+                ],
+            }
+        ],
+    }
+    source_authority = {
+        "authorization_batch": "6" * 64,
+        "execution_scope": {"mode": "acceptance-only", "artifacts": ["200"]},
     }
     original = runtime.load
 
@@ -172,7 +227,15 @@ def prepared(tmp_path, monkeypatch):
 
     monkeypatch.setattr(runtime, "load", selected)
     manifest = runtime.reconstruct(
-        request, policy, run, artifact, outer, tmp_path / "costflow-prepared-input", intake_contract
+        request,
+        policy,
+        run,
+        artifact,
+        outer,
+        tmp_path / "costflow-prepared-input",
+        intake_contract,
+        proof,
+        source_authority,
     )
     root = tmp_path / "costflow-prepared-input"
     return SimpleNamespace(
@@ -185,6 +248,7 @@ def prepared(tmp_path, monkeypatch):
         profile=profile,
         outer=outer,
         normalized=normalized,
+        proof=proof,
     )
 
 
@@ -195,12 +259,18 @@ def standing(prepared):
     policy["authorizations"] = {key: True for key in fixed.AUTHORIZATIONS}
     authority.update(
         enabled=True,
+        authorization_batch="6" * 64,
         policy_sha256="1" * 64,
         workflow_sha="d" * 40,
         implementation={"commit": "e" * 40, "tree": "f" * 40},
         native_rehearsal_authorization_sha256="2" * 64,
     )
-    authority['execution_scope']={'mode':'acceptance-only','artifacts':['200','201'],'accepted_receipt_sha256':'','accepted_implementation':{'commit':'','tree':''}}
+    authority["execution_scope"] = {
+        "mode": "acceptance-only",
+        "artifacts": ["200"],
+        "accepted_receipt_sha256": "",
+        "accepted_implementation": {"commit": "", "tree": ""},
+    }
     authority["approval_template"]["source"] = copy.deepcopy(prepared.profile["source"])
     for key in ("custody", "signing", "confirmation"):
         authority["approval_template"][key]["approved"] = True
@@ -222,7 +292,7 @@ def standing(prepared):
     current = {
         "id": 300,
         "run_attempt": 1,
-        "display_title": "CostFlow fixed signing artifact 200",
+        "display_title": fixed.run_title(prepared.request, "6" * 64),
         "head_branch": fixed.REF,
         "path": ".github/workflows/" + fixed.WORKFLOW,
         "head_sha": "d" * 40,
@@ -240,7 +310,7 @@ def standing(prepared):
             {
                 **current,
                 "id": 299,
-                "display_title": "CostFlow fixed signing artifact 199",
+                "display_title": "CostFlow fixed signing batch " + "6" * 64 + " artifact 199",
                 "conclusion": "success",
             },
         ],
@@ -265,7 +335,7 @@ def test_reconstructs_actual_archive_without_running_source_and_preserves_resour
 def test_owner_approved_future_route_is_executable_without_spoofing_old_ref(prepared):
     policy, authority, context, history = standing(prepared)
     runtime.check_authority(policy, authority, context, "1" * 64)
-    runtime.verify_current_history(prepared.request, history, "300", context)
+    runtime.verify_current_history(prepared.request, history, "300", context, authority)
     approval = runtime.approval_for(
         authority,
         prepared.request,
@@ -348,21 +418,21 @@ def test_future_authority_rejects_missing_or_changed_boundaries(prepared, mutati
     ],
 )
 def test_live_current_run_identity_is_required(prepared, field, value):
-    _, _, context, history = standing(prepared)
+    _, authority, context, history = standing(prepared)
     history["workflow_runs"][0][field] = value
     with pytest.raises(REJECTED):
-        runtime.verify_current_history(prepared.request, history, "300", context)
+        runtime.verify_current_history(prepared.request, history, "300", context, authority)
 
 
 @pytest.mark.parametrize("conclusion", ["failure", "cancelled", "success", None])
 def test_second_request_for_same_artifact_fails_even_after_hash_change(prepared, conclusion):
-    _, _, context, history = standing(prepared)
+    _, authority, context, history = standing(prepared)
     history["workflow_runs"][1].update(
-        display_title="CostFlow fixed signing artifact 200", conclusion=conclusion
+        display_title=fixed.run_title(prepared.request, "6" * 64), conclusion=conclusion
     )
     request = {**prepared.request, "manifest_sha256": "0" * 64}
     with pytest.raises(REJECTED):
-        runtime.verify_current_history(request, history, "300", context)
+        runtime.verify_current_history(request, history, "300", context, authority)
 
 
 @pytest.mark.parametrize(
@@ -467,6 +537,7 @@ def approved(prepared, monkeypatch):
         "300",
         "1" * 64,
         "5" * 64,
+        prepared.proof,
     )
     return prepared, args, sdk
 
@@ -638,12 +709,15 @@ def signed(prepared, tmp_path):
         "release_qualified": False,
         "promotion_allowed": False,
     }
-    runtime.write_new(root.parent / "diagnostic.json", {
-        "schema": "costflow.signing_private_diagnostic.v1",
-        "primary_failure": None,
-        "cleanup_errors": [],
-        "cleanup_errors_truncated": False,
-    })
+    runtime.write_new(
+        root.parent / "diagnostic.json",
+        {
+            "schema": "costflow.signing_private_diagnostic.v1",
+            "primary_failure": None,
+            "cleanup_errors": [],
+            "cleanup_errors_truncated": False,
+        },
+    )
     return prepared.profile, receipt, root, prepared.manifest, "6" * 64, result, "7" * 64, "8" * 64
 
 
@@ -711,9 +785,23 @@ def test_native_bridge_real_cli_approval_revalidates_request_and_rejects_tamperi
     approved, monkeypatch, capsys
 ):
     prepared, args, _ = approved
-    _, _, approval, _, context, run, artifact, policy, authority, request, history, run_id, _, _ = (
-        args
-    )
+    (
+        _,
+        _,
+        approval,
+        _,
+        context,
+        run,
+        artifact,
+        policy,
+        authority,
+        request,
+        history,
+        run_id,
+        _,
+        _,
+        proof,
+    ) = args
     api = prepared.root.parent / "costflow-fixed-api"
     api.mkdir()
     policy_file = ROOT / "scripts/cloud_fixed_signing_policy.json"
@@ -734,8 +822,10 @@ def test_native_bridge_real_cli_approval_revalidates_request_and_rejects_tamperi
         "artifact": artifact,
         "context": context,
         "history": history,
+        "source-proof": proof,
     }.items():
         runtime.write_new(api / (name + ".json"), value)
+    request_policy_sha = runtime.write_new(api / "request-policy.json", prepared.profile)
     original = runtime.load
 
     def files(path, expected=None):
@@ -751,9 +841,9 @@ def test_native_bridge_real_cli_approval_revalidates_request_and_rejects_tamperi
     cli = [
         "approval",
         "--policy",
-        str(runtime.RUNTIME / "cloud_signing_policy.json"),
+        str(api / "request-policy.json"),
         "--policy-sha256",
-        runtime.INPUT_POLICY_SHA,
+        request_policy_sha,
         "--manifest",
         str(prepared.root / "internal-input.json"),
         "--manifest-sha256",
@@ -801,17 +891,30 @@ def test_original_opaque_core_blocks_even_complete_future_owner_authority(prepar
         runtime.check_authority(policy, authority, context, "1" * 64)
 
 
-def test_actual_c_snapshot_allows_explicit_bounded_rehearsal_without_claiming_native_pass(prepared, monkeypatch):
+def test_actual_c_snapshot_allows_explicit_bounded_rehearsal_without_claiming_native_pass(
+    prepared, monkeypatch
+):
     policy, authority, context, _ = standing(prepared)
     original = runtime.load
     path = ROOT / "scripts/cloud_fixed_signing_core_readiness.json"
     readiness = json.loads(path.read_bytes())
     assert readiness["status"] == "native-pending"
     assert readiness["native_receipt_sha256"] == ""
-    assert all(readiness[name] is False for name in (
-        "private_validation_native_passed", "signing_readback_native_passed", "owned_cleanup_native_passed"))
-    monkeypatch.setattr(runtime, "load", lambda filename, expected=None:
-        readiness if Path(filename) == path else original(filename, expected))
+    assert all(
+        readiness[name] is False
+        for name in (
+            "private_validation_native_passed",
+            "signing_readback_native_passed",
+            "owned_cleanup_native_passed",
+        )
+    )
+    monkeypatch.setattr(
+        runtime,
+        "load",
+        lambda filename, expected=None: (
+            readiness if Path(filename) == path else original(filename, expected)
+        ),
+    )
     runtime.check_authority(policy, authority, context, "1" * 64)
     runtime.check_request_scope(authority, prepared.request)
     assert authority["execution_scope"]["accepted_receipt_sha256"] == ""
@@ -842,7 +945,20 @@ def test_core_upgrade_requires_exact_c_fix_and_all_positive_native_boundaries(
         runtime.check_core_readiness({**readiness, field: value}, helper_sha)
 
 
-@pytest.mark.parametrize("change", ["third-artifact", "duplicate", "no-second-artifact", "noncanonical", "range", "premature-receipt", "premature-implementation", "unknown-mode", "extra"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "third-artifact",
+        "duplicate",
+        "empty-artifacts",
+        "noncanonical",
+        "range",
+        "premature-receipt",
+        "premature-implementation",
+        "unknown-mode",
+        "extra",
+    ],
+)
 def test_acceptance_scope_blocks_unapproved_request_or_false_acceptance(prepared, change):
     _, authority, _, _ = standing(prepared)
     scope = authority["execution_scope"]
@@ -850,8 +966,8 @@ def test_acceptance_scope_blocks_unapproved_request_or_false_acceptance(prepared
         scope["artifacts"] = ["201", "202"]
     if change == "duplicate":
         scope["artifacts"] = ["200", "200"]
-    if change == "no-second-artifact":
-        scope["artifacts"] = ["200"]
+    if change == "empty-artifacts":
+        scope["artifacts"] = []
     if change == "noncanonical":
         scope["artifacts"] = ["200", "0201"]
     if change == "range":
@@ -868,11 +984,15 @@ def test_acceptance_scope_blocks_unapproved_request_or_false_acceptance(prepared
         runtime.check_request_scope(authority, prepared.request)
 
 
-@pytest.mark.parametrize("change", ["valid", "missing-receipt", "wrong-implementation", "artifact-allowlist"])
+@pytest.mark.parametrize(
+    "change", ["valid", "missing-receipt", "wrong-implementation", "artifact-allowlist"]
+)
 def test_standing_scope_requires_accepted_same_frozen_entry_without_rewriting_it(prepared, change):
     _, authority, _, _ = standing(prepared)
     authority["execution_scope"] = {
-        "mode": "standing", "artifacts": [], "accepted_receipt_sha256": "1" * 64,
+        "mode": "standing",
+        "artifacts": [],
+        "accepted_receipt_sha256": "1" * 64,
         "accepted_implementation": copy.deepcopy(authority["implementation"]),
     }
     scope = authority["execution_scope"]
@@ -889,16 +1009,27 @@ def test_standing_scope_requires_accepted_same_frozen_entry_without_rewriting_it
             runtime.check_request_scope(authority, prepared.request)
 
 
-@pytest.mark.parametrize("change", ["primary", "cleanup", "truncated", "missing", "oversized", "extra", "symlink"])
+@pytest.mark.parametrize(
+    "change", ["primary", "cleanup", "truncated", "missing", "oversized", "extra", "symlink"]
+)
 def test_positive_native_result_cannot_override_bad_private_diagnostic(signed, change):
     path = signed[2].parent / "diagnostic.json"
     value = json.loads(path.read_bytes())
     if change == "primary":
-        value["primary_failure"] = {"stage": "private-validation", "operation": "pfx-import",
-            "reject_code": "PFX_IMPORT_REJECTED", "exception_type": "CryptographicException"}
+        value["primary_failure"] = {
+            "stage": "private-validation",
+            "operation": "pfx-import",
+            "reject_code": "PFX_IMPORT_REJECTED",
+            "exception_type": "CryptographicException",
+        }
     if change == "cleanup":
-        value["cleanup_errors"] = [{"operation": "rsa-dispose", "reject_code": "OBJECT_DISPOSE_FAILED",
-            "exception_type": "ObjectDisposedException"}]
+        value["cleanup_errors"] = [
+            {
+                "operation": "rsa-dispose",
+                "reject_code": "OBJECT_DISPOSE_FAILED",
+                "exception_type": "ObjectDisposedException",
+            }
+        ]
     if change == "truncated":
         value["cleanup_errors_truncated"] = True
     if change == "extra":
@@ -915,3 +1046,41 @@ def test_positive_native_result_cannot_override_bad_private_diagnostic(signed, c
         path.write_text(json.dumps(value))
     with pytest.raises((ValueError, OSError, *REJECTED)):
         runtime.publication(*signed)
+
+
+@pytest.mark.parametrize(
+    "change", ["missing-ci", "cancelled-ci", "changed-producer", "changed-ci", "native-field"]
+)
+def test_fresh_publication_proof_and_fixed_native_fields_cannot_be_overridden(approved, change):
+    _, original, _ = approved
+    args = list(copy.deepcopy(original))
+    proof = args[-1]
+    if change == "missing-ci":
+        proof["required_ci"] = []
+    elif change == "cancelled-ci":
+        proof["required_ci"][0]["runs"][0]["run"]["conclusion"] = "cancelled"
+    elif change == "changed-producer":
+        proof["producer_workflow"]["sha"] = "0" * 40
+    elif change == "changed-ci":
+        proof["required_ci"][0]["runs"][0]["workflow"]["sha"] = "0" * 40
+    else:
+        args[0]["signer"]["certificate_sha256"] = "0" * 64
+    with pytest.raises(REJECTED):
+        runtime.verify_approval(*args)
+
+
+def test_same_job_memory_profile_precedes_any_explicit_secret_reference():
+    import yaml
+
+    workflow = yaml.safe_load((ROOT / ".github/workflows/cloud-signing-fixed.yml").read_bytes())
+    steps = workflow["jobs"]["sign"]["steps"]
+    preflight = next(
+        index
+        for index, step in enumerate(steps)
+        if "Test-PrivateLeafProfile.ps1" in step.get("run", "")
+    )
+    first_secret = next(index for index, step in enumerate(steps) if "secrets." in json.dumps(step))
+    assert preflight < first_secret
+    assert "-RequireWindows" in steps[preflight]["run"]
+    assert "env" not in steps[preflight]
+    assert len(workflow["jobs"]) == 1 and workflow["jobs"]["sign"]["if"].startswith("false &&")

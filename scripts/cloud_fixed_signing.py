@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from costflow.services.package_content import package_content_digest  # noqa: E402
 from scripts import release_signing_preflight as gate  # noqa: E402
+from scripts.fixed_signing_runtime import source_contract  # noqa: E402
 
 SOURCE = "justintanghx/CostFlow"
 DESTINATION = "justintanghx/CostFlow-Signing"
@@ -27,8 +28,8 @@ FIELDS = {
     "inventory_sha256",
 }
 CODE = {
-    "commit": "04618b7ea79dd23f7d7e8602a3bd9e17c3187325",
-    "tree": "6abc194937b65be8def157292f5686665e6c8a33",
+    "commit": "9aaa38c36c8f8d01fb904815fc9856820a92df85",
+    "tree": "48498dd37d1693705ce98e926f1f1a910ac89066",
 }
 INTAKE = {
     "commit": "d32fc2f3047186a798e19dd55917cd991d84b211",
@@ -106,9 +107,8 @@ def check_policy(policy: dict) -> None:
             "ref",
             "signer",
             "intake",
-            "approved_producers",
-            "approved_sources",
-            "retired_artifacts",
+            "producer_policy",
+            "required_ci",
             "limits",
             "authorizations",
         },
@@ -132,50 +132,12 @@ def check_policy(policy: dict) -> None:
         and all(v is policy["execution_enabled"] for v in policy["authorizations"].values()),
         "FIXED_AUTHORIZATION_INCOMPLETE",
     )
-    require(
-        isinstance(policy["approved_producers"], list)
-        and isinstance(policy["approved_sources"], list)
-        and isinstance(policy["retired_artifacts"], list)
-        and len(policy["retired_artifacts"]) <= LIMITS["history_runs"]
-        and all(
-            isinstance(value, str)
-            and re.fullmatch(r"[1-9][0-9]{0,18}", value)
-            and int(value) <= 2**63 - 1
-            for value in policy["retired_artifacts"]
-        )
-        and len(set(policy["retired_artifacts"])) == len(policy["retired_artifacts"]),
-        "FIXED_POLICY_ALLOWLIST",
-    )
-    for producer in policy["approved_producers"]:
-        require(
-            isinstance(producer, dict)
-            and set(producer) == {"workflow_path", "commit", "branch", "artifact_name"}
-            and producer["workflow_path"] == ".github/workflows/cloud-unsigned-product.yml"
-            and gate._hex(producer["commit"], 40)
-            and isinstance(producer["branch"], str)
-            and re.fullmatch(
-                r"cloud/unsigned-product-activation-[A-Za-z0-9-]{1,80}", producer["branch"]
-            )
-            is not None
-            and producer["artifact_name"] == "costflow-unsigned-product",
-            "FIXED_PRODUCER_ALLOWLIST",
-        )
-    for source in policy["approved_sources"]:
-        require(
-            isinstance(source, dict)
-            and set(source) == {"commit", "tree"}
-            and gate._hex(source["commit"], 40)
-            and gate._hex(source["tree"], 40),
-            "FIXED_SOURCE_ALLOWLIST",
-        )
+    source_contract.validate_strategy(policy)
 
 
-def dispatch_plan(request: dict, policy: dict) -> dict:
+def dispatch_plan(request: dict, policy: dict, authorization_batch: str | None = None) -> dict:
     request = check_request(request)
     check_policy(policy)
-    require(
-        request["artifact_id"] not in policy["retired_artifacts"], "FIXED_LEGACY_ARTIFACT_CONSUMED"
-    )
     return {
         "schema": "costflow.fixed_signing_dispatch_plan.v1",
         "method": "POST",
@@ -191,39 +153,44 @@ def dispatch_plan(request: dict, policy: dict) -> dict:
             k for k, v in policy["authorizations"].items() if v is False
         ),
         "request_fingerprint": hashlib.sha256(encoded(request)).hexdigest(),
-        "display_title": f"CostFlow fixed signing artifact {request['artifact_id']}",
+        "display_title": run_title(request, authorization_batch) if authorization_batch else None,
     }
 
 
-def verify_producer(request: dict, policy: dict, run: dict, artifact: dict) -> None:
-    require(
-        request["artifact_id"] not in policy["retired_artifacts"], "FIXED_LEGACY_ARTIFACT_CONSUMED"
-    )
+def verify_producer(
+    request: dict, policy: dict, run: dict, artifact: dict, authority: dict | None = None
+) -> None:
     require(
         type(run.get("id")) is int
         and run["id"] == int(request["build_run_id"])
         and type(run.get("run_attempt")) is int
         and run["run_attempt"] == 1
-        and run.get("event") == "push"
         and run.get("status") == "completed"
         and run.get("conclusion") == "success"
         and run["repository"]["full_name"] == run["head_repository"]["full_name"] == SOURCE
-        and run["actor"]["login"] == run["triggering_actor"]["login"] == "justintanghx",
+        and run["repository"].get("fork") is False
+        and run["head_repository"].get("fork") is False,
         "FIXED_PRODUCER_IDENTITY",
     )
-    matches = [
-        p
-        for p in policy["approved_producers"]
-        if p["commit"] == run.get("head_sha")
-        and p["branch"] == run.get("head_branch")
-        and p["workflow_path"] == run.get("path")
-    ]
-    require(len(matches) == 1, "FIXED_PRODUCER_NOT_APPROVED")
+    rule = policy["producer_policy"]
+    legacy = source_contract.is_legacy_original(request, run, authority or {})
+    require(
+        legacy
+        or (
+            run.get("head_sha") == request["source_commit"]
+            and run.get("path") == rule["workflow_path"]
+            and source_contract.matches_branch(run.get("head_branch"), rule)
+            and run.get("event") in rule["events"]
+            and run["actor"]["login"] in rule["actors"]
+            and run["triggering_actor"]["login"] in rule["actors"]
+        ),
+        "FIXED_PRODUCER_NOT_APPROVED",
+    )
     require(
         type(artifact.get("id")) is int
         and artifact["id"] == int(request["artifact_id"])
         and artifact.get("expired") is False
-        and artifact.get("name") == matches[0]["artifact_name"]
+        and artifact.get("name") == rule["artifact_name"]
         and type(artifact.get("size_in_bytes")) is int
         and 0 < artifact["size_in_bytes"] <= LIMITS["transport_bytes"]
         and artifact.get("digest") == "sha256:" + request["artifact_sha256"]
@@ -235,7 +202,12 @@ def verify_producer(request: dict, policy: dict, run: dict, artifact: dict) -> N
     )
 
 
-def verify_history(request: dict, history: dict, current_id: str) -> None:
+def run_title(request: dict, authorization_batch: str) -> str:
+    require(gate._hex(authorization_batch), "FIXED_AUTHORIZATION_BATCH")
+    return f"CostFlow fixed signing batch {authorization_batch} artifact {request['artifact_id']}"
+
+
+def verify_history(request: dict, history: dict, current_id: str, authorization_batch: str) -> None:
     require(
         isinstance(current_id, str) and re.fullmatch(r"[1-9][0-9]{0,18}", current_id) is not None,
         "FIXED_CURRENT_RUN_ID",
@@ -253,11 +225,7 @@ def verify_history(request: dict, history: dict, current_id: str) -> None:
         all(type(r.get("id")) is int for r in rows) and len({r["id"] for r in rows}) == len(rows),
         "FIXED_HISTORY_IDS",
     )
-    matches = [
-        r
-        for r in rows
-        if r.get("display_title") == f"CostFlow fixed signing artifact {request['artifact_id']}"
-    ]
+    matches = [r for r in rows if r.get("display_title") == run_title(request, authorization_batch)]
     require(
         len(matches) == 1
         and matches[0]["id"] == int(current_id)
@@ -265,7 +233,8 @@ def verify_history(request: dict, history: dict, current_id: str) -> None:
         and matches[0]["run_attempt"] == 1,
         "FIXED_ARTIFACT_ALREADY_CONSUMED",
     )
-    # All earlier failure/cancel states consume the artifact. This is not durable
+    # All earlier failure/cancel states consume this owner batch plus artifact.
+    # A separately approved batch can reuse the same unexpired package. Not durable
     # against an Actions:write principal deleting the underlying run history.
 
 
@@ -276,7 +245,8 @@ def verify_bytes(
     require(
         set(manifest) == {"schema", "source", "files", "sign_targets", "transport_metadata"}
         and manifest["schema"] == "costflow.fixed_signing_inventory.v1"
-        and manifest["source"] in policy["approved_sources"]
+        and set(manifest["source"]) == {"commit", "tree"}
+        and all(gate._hex(value, 40) for value in manifest["source"].values())
         and manifest["source"]["commit"] == request["source_commit"]
         and manifest["sign_targets"] == ["CostFlow.exe"],
         "FIXED_MANIFEST_SCOPE",
@@ -378,10 +348,11 @@ def preflight(
     manifest: Path,
     outer: Path,
     transport: Path,
+    authorization_batch: str,
 ) -> dict:
-    plan = dispatch_plan(request, policy)
+    plan = dispatch_plan(request, policy, authorization_batch)
     verify_producer(request, policy, run, artifact)
-    verify_history(request, history, current_id)
+    verify_history(request, history, current_id, authorization_batch)
     verify_bytes(request, policy, artifact, manifest, outer, transport)
     return {
         **plan,
@@ -408,6 +379,7 @@ def main() -> int:
     ):
         parser.add_argument("--" + name, type=Path, required=name in {"request", "policy"})
     parser.add_argument("--current-run-id")
+    parser.add_argument("--authorization-batch")
     args = parser.parse_args()
     try:
 
@@ -443,6 +415,7 @@ def main() -> int:
                 args.manifest,
                 args.outer,
                 args.transport,
+                args.authorization_batch,
             )
         print(json.dumps(result, ensure_ascii=False, allow_nan=False))
         return 0

@@ -1,0 +1,6 @@
+/test_cloud_fixed_signing*.py text eol=lf
+/test_fixed_signing_*.py text eol=lf
+/fixed_signing_private_diagnostics.ps1 text eol=lf
+/fixtures/fixed-signing-original-producer.yml text eol=lf
+/fixtures/fixed-signing-source-samples.json text eol=lf
+/.gitattributes text eol=lf

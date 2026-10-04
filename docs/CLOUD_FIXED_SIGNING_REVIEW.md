@@ -1,7 +1,8 @@
 # Fixed entry source review and repairs
 
-Review comprises Recovery's separate source pass over the
-5b19a260f2497a819c8f73515d3f37ecc9ee525d candidate and a delegated independent
+Review comprises Recovery's separate source pass over the earlier
+5b19a260f2497a819c8f73515d3f37ecc9ee525d candidate, then the new batch/source
+revision over a471ac984240577fee950e4e6317b960f394a6a0 and a delegated independent
 read-only fixed_entry_review agent, requested by the user's parallel-work steering.
 The independent agent does not modify files or access Signing. C's separate
 review and 499 tests are upstream reported evidence, with source and carrier
@@ -11,8 +12,9 @@ read only from CostFlow. Signing has not been accessed.
 
 | Finding | Consequence | Prepared repair |
 | --- | --- | --- |
-| Opaque failed native core and code/qualification conflation | An owner flag could be mistaken for a native pass; requiring a completed pass before the first run creates a qualification cycle | Byte-identical C046 safe diagnostics; tracked exact-source/helper native-pending snapshot; bounded two-artifact first acceptance; standing requires accepted same-implementation receipt |
-| New workflow only queried its own history | Legacy used artifact could appear fresh in a new namespace | Public retired_artifacts snapshot rejects known consumed 11285802911 before API/native entry; retained same-artifact history remains mandatory |
+| Opaque failed native core and code/qualification conflation | An owner flag could be mistaken for a native pass; requiring a completed pass before the first run creates a qualification cycle | Byte-identical C9aaa safe diagnostics; tracked exact-source/helper native-pending snapshot; bounded one-artifact first acceptance; standing requires accepted same-implementation receipt |
+| Permanent retired artifact and two-fresh-build prerequisites exceeded owner scope | New owner approval could not reuse the valid original package | Remove retired list; dedupe owner batch plus artifact; one approved package native signing plus repeated-request rejection |
+| Base source snapshot/per-commit lists blocked future product data | New source/version/lock/recipe needed signing code changes | Fixed producer/required-CI byte policy, authenticated Git data and per-request profile with only source/recipe changed |
 | Early authority/history checks were deferred | Invalid authority or consumed artifact could proceed to download before rejection | Pure authority validation before any API read; complete history check before download; fresh checks before Root and publication remain |
 | Adapter CLI swallowed the useful reason or risked generic exception disclosure | Failures could become opaque or leak input/error text | Bounded fixed FIXED_* reason_code only; unknown exception emits constant FIXED_ADAPTER_REJECTED |
 | A positive native result alone was insufficient after diagnostic cleanup/write failure | Late or independent private cleanup failure could be missed by publication | Ordinary bounded clean diagnostic.json is required together with signature/native cleanup, Root and supervisor success; tampered/missing/oversized/symlink diagnostics reject |
@@ -28,10 +30,10 @@ C# code, canonical docs and frozen product code are not edited. Saved e7a82530,
 runtime and main remain separate. Only new entry namespace, its tests and its
 three preparation/review/owner documents change.
 
-Source map pins C046 tree 6abc194937b65be8def157292f5686665e6c8a33 and intake
+Source map pins C9aaa tree 48498dd37d1693705ce98e926f1f1a910ac89066 and intake
 d32fc2f3047186a798e19dd55917cd991d84b211 / tree
-5fab76fd24a9e5c7946c7515a20f1f27735dfb8a. Five native/module/profile files are
-byte-identical to C; nine shared files unchanged; 42 generic native predicates
+5fab76fd24a9e5c7946c7515a20f1f27735dfb8a. Four native/module/profile files are
+byte-identical to C; prepared helper changes only its policy-path bootstrap; nine shared files unchanged; 39 generic native predicates
 and three intake predicates retain exact source bodies. The preflight's only
 function change adds the fixed tag to its closed owner-authority ref set.
 Root wrapper only changes fixed route/bootstrap/history/delegate wiring;
@@ -64,9 +66,9 @@ PowerShell synthetic PFX failure diagnostics. Joint regression includes existing
 ownership, trust, Root/observer/supervisor, transport, source and release-verifier
 contracts. Final JUnit/logs, parse/compile/Ruff/docs checks and exact remote
 head/tree/no-CI readback are recorded in the external final source receipt.
-The independent fixed_entry_review agent confirmed zero remaining source
-blockers after both reproduced install/Windows byte issues were repaired.
-Joint regression passed; actual native route qualification remains pending.
+The earlier independent fixed_entry_review pass cleared both reproduced
+install/Windows byte issues. The batch/dynamic-source revision has a new independent
+pass and fresh focused/joint evidence in the final external source receipt; actual native route qualification remains pending.
 Hosted Windows native acceptance and owner installation/custody remain pending.
 
 ## Publication and access scope
@@ -87,3 +89,42 @@ require owner review, not an invented restricted-repository inventory. The
 single conditional proposal is CLOUD_FIXED_SIGNING_OWNER_CONFIRMATION.md;
 this source review does not install, activate, grant access or create credentials.
 Ordinary local evidence is retained seven days under the repository storage rule.
+
+## Dynamic source and owner batch revision
+
+The latest implementation removes per-commit allowlists, permanent retired
+artifacts and two-fresh prerequisites. Six inputs cannot select execution code.
+The owner batch hash is separate authority/variable data and matches queued run
+title; failed/cancelled attempts consume only batch plus artifact. Original run
+stays intact. New owner batch reuse is positive-tested.
+
+The source reader authenticates commit/tree/5files, producer definition and latest
+required-CI run with complete required successful jobs. All future source data
+flows through a derived profile; only source/recipe sections can change. Both
+future samples traverse archive reconstruction, full derived approval and CLI.
+Changed workflow/signing code cannot be enabled by input hashes. Source bytes
+are never imported/executed. Original550 has zero sourceCI; exact original owner
+acceptance exception is explicitly labelled, pinned to original workflow and
+source/native fields, never a standing or arbitrary-source bypass.
+
+All tracked gates remain false and native flags remain false. No real native
+acceptance is claimed from synthetic metadata or source tests.
+
+The trusted core now includes C source9aaa38c36c8f8d01fb904815fc9856820a92df85,
+tree48498dd37d1693705ce98e926f1f1a910ac89066, closeoutd84d883fdd4c042e2df57294b48ec950c60a4f6b.
+It corrects the pinned leaf's absent BasicConstraints with the reviewed non-CA
+DigitalSignature/no-KeyCertSign checks; identity/EKU/chain/root and private
+ownership/cleanup remain fixed. This deterministic conflict does not establish
+the previous run's first rejection or prove the real password. The same-format
+RAM-only six-positive profile matrix runs as a secret-free preflight in the same
+future signing job, before source reader/PFX secrets are loaded. Its public DER
+and format parser are pinned fixtures; no real PFX, store mutation, named key,
+PE signing or network request occurs in that preflight. Linux synthetic evidence
+does not qualify Windows RSACng or real native signing. No extra CI job is added.
+
+Final independent batch/source review found zero remaining source blockers.
+It verified72 source/metadata cases, actual API shape fixes, C9 byte projections,
+secret-free same-job ordering and disabled gates. Review also identified nested
+fixture LF/binary attributes; narrow attributes and actual Git Windows checkout
+filters now verify the staged bytes. The final joint receipt records the first
+three obsolete synthetic KU-fixture failures and the repaired rerun separately.

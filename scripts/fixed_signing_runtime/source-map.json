@@ -1,17 +1,18 @@
 {
   "schema": "costflow.fixed_signing_source_map.v1",
-  "signer_commit": "04618b7ea79dd23f7d7e8602a3bd9e17c3187325",
+  "signer_commit": "9aaa38c36c8f8d01fb904815fc9856820a92df85",
   "intake_commit": "d32fc2f3047186a798e19dd55917cd991d84b211",
   "files": {
     "Invoke-PreparedSigning.ps1": {
-      "source_sha256": "f5f2dd6995c3513fa05478aec84b8588d595864830d479fb05d002ee00307d26",
-      "adapted_sha256": "f5f2dd6995c3513fa05478aec84b8588d595864830d479fb05d002ee00307d26",
-      "byte_identical": true
+      "source_sha256": "fd4feea5cf92f266e26a90994b7b481de97067292201ff7d72731497776357e5",
+      "adapted_sha256": "947d707f09b1fecc6a45c94d3cdb716a1e5da26c93137efc1e265cd731bff0d2",
+      "byte_identical": false
     },
     "Invoke-CostFlowCurrentUserRoot.ps1": {
       "source_sha256": "5ea45ec97f56b0d22096d2ef0001bbea6ed84ad1b6ce565104be2bdf2986e035",
-      "adapted_sha256": "bfe72d4e1c4503f8330429b71e5ea9b706014b2a25ab801ba6de7a6df6d6680a",
-      "byte_identical": false
+      "adapted_sha256": "ba4bffc282daeda87f45bdf77a93f4869e65d9b11c948972f9dcfdefce2131dd",
+      "byte_identical": false,
+      "policy_path_only_since_a471": true
     },
     "Invoke-BoundedPublicRootRehearsal.ps1": {
       "source_sha256": "ec7c47e9c3dfa74f896284ab378f8c6ca54ab756ef57a82ae353930c362299a4",
@@ -258,5 +259,31 @@
       "source_sha256": "613124c01de330bc226d4891d0482794333d461c218dd59be964943e6b41b771"
     }
   },
-  "native_qualification": false
+  "native_qualification": false,
+  "synthetic_preflight": {
+    "script_sha256": "c224069a8ae6c85d6c21e9e6cdc69fccadf74732f8ba25ef8122cb3a6365eb67",
+    "byte_identical": true,
+    "owner_format_body_byte_identical": true,
+    "owner_format_body_sha256": "1bfd4e27cc8236c4ced17b155777b198502118f89b153b8bc4dbcb3a539c4396",
+    "same_job_before_secrets": true,
+    "real_native_qualified": false,
+    "costflow_signer_leaf.public.cer": {
+      "sha256": "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e",
+      "byte_identical": true
+    },
+    "legacy-leaf-check.ps1": {
+      "sha256": "7c3604327b77bdde5ea4ecda6af406b31ea0379168765f2cbf7635e861a8d718",
+      "byte_identical": true
+    },
+    "provenance.json": {
+      "sha256": "a13f70b84a7748d8a726141acedb7c8ccd76b159fd39d6a5b8d9373893980a76",
+      "byte_identical": true
+    }
+  },
+  "data_source_contract": {
+    "path": "scripts/fixed_signing_runtime/source_contract.py",
+    "sha256": "93ae9cea4ce8ba2c3f4862b49423e48ec32fba6e276826cc7134be3ec8b869cf",
+    "changes_only_source_and_recipe_data": true,
+    "original_package_acceptance_has_no_historical_ci_claim": true
+  }
 }

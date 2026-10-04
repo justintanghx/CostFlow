@@ -6,10 +6,10 @@ was not accessed. Checked-in workflow/policy/authority remain disabled.
 
 ## Known state to carry into the confirmation
 
-- C diagnostic code 04618b7ea79dd23f7d7e8602a3bd9e17c3187325, tree
-  6abc194937b65be8def157292f5686665e6c8a33, carrier
-  8f8a07acc62dd9bf2192a7a51b7b498b6d7c202e is reused byte-for-byte for the
-  prepared signer and safe diagnostic module. Its reported code tests/review
+- C repaired core 9aaa38c36c8f8d01fb904815fc9856820a92df85, tree
+  48498dd37d1693705ce98e926f1f1a910ac89066, carrier
+  d84d883fdd4c042e2df57294b48ec950c60a4f6b supplies fixed native signing logic and byte-identical safe diagnostics;
+  the prepared helper changes only its literal derived-policy path bootstrap. Its reported code tests/review
   do not qualify native signing.
 - Real run 37183301604 attempt 1 failed at private-validation in 157 seconds,
   zero artifacts; exact rejection unknown. No password diagnosis is inferred.
@@ -17,8 +17,9 @@ was not accessed. Checked-in workflow/policy/authority remain disabled.
   COSTFLOW_SIGNING_LEAF_PFX_PASSWORD and COSTFLOW_BUILD_READ_TOKEN. Owner reported
   CostFlow-Signing-Read revoked at 2026-10-04 07:10 UTC. Recovery did not query
   Signing to reverify. Old token and deleted secrets are not reusable setup.
-- Artifact 11285802911 is consumed and statically retired. First acceptance needs
-  exactly two named fresh artifacts and approved producer/source snapshots.
+- Old run37183301604 stays preserved and is not rerun. A newly approved owner
+  batch may reuse valid original artifact11285802911; first acceptance needs one
+  package real signing plus same-batch duplicate rejection, not two fresh builds.
 
 ## Exact owner decisions, once
 
@@ -28,7 +29,7 @@ was not accessed. Checked-in workflow/policy/authority remain disabled.
 | New controller PAT | Fine-grained, Signing only, Actions:write + automatic Metadata:read; Recovery Network secret restricted to api.github.com; 90 days from creation, owner rotation/revocation; no Contents/Secrets/Variables/Administration write |
 | New source reader PAT | Fine-grained, CostFlow only, Contents:read + Actions:read + automatic Metadata:read; Signing secret COSTFLOW_FIXED_SOURCE_READ_TOKEN; 90 days; fixed code checkouts and producer/artifact reads/downloads; never stored in Recovery |
 | Reprovision owner-held leaf PFX/password | Signing secrets COSTFLOW_SIGNING_LEAF_PFX_B64 and COSTFLOW_SIGNING_LEAF_PFX_PASSWORD; explicitly approve persistent internal-use custody until owner revocation/replacement and expiry/rotation review; original 4540-byte PFX SHA-256 1aba17552ac6b47c8e141e95ca2f07f2038ef426804b1bd2df70aaa6b0aa9f69; private values only through owner trusted secure path |
-| Public authority, resources and conditional advancement | Initial acceptance-only packet for exactly two fresh artifact IDs; eight explicit permissions/owner-client attestations; hosted native plan below; one windows-2025 job/attempt, 30 min/60 weighted min, current free capacity and aggregate frequency, USD 0/Stop controls; advance public packet to standing only after all reviewed criteria pass on unchanged entry |
+| Public authority, resources and conditional advancement | Initial acceptance-only packet for one approved artifact ID and a canonical64hex owner authorization batch; eight explicit permissions/owner-client attestations; hosted native plan below; one windows-2025 job/attempt, 30 min/60 weighted min, current free capacity and aggregate frequency, USD 0/Stop controls; advance public packet to standing only after all reviewed criteria pass on unchanged entry |
 
 Actions:write is repository-wide: it also allows other Actions operations such as
 rerun, cancel, delete and enable/disable workflows. It cannot be scoped to one
@@ -56,14 +57,16 @@ public/costflow_ca.cer, costflow/__init__.py, costflow/services/__init__.py and
 costflow/services/package_content.py plus required LF attributes and fixed
 workflow. The local isolated closure import check resolves actual imports.
 Install only under this separately approved setup operation; source stays disabled.
-CODE is literal C046; INTAKE is literal d32fc2f3047186a798e19dd55917cd991d84b211.
-Workflow/code/ref/URL/commands are never input fields. New product/producer
-allowlists outside a frozen version require another reviewed immutable version.
+CODE is literal C9aaa; INTAKE is literal d32fc2f3047186a798e19dd55917cd991d84b211.
+Workflow/code/ref/URL/commands are never input fields. New product sources use producer/required-CI policy and derived source data;
+producer/CI definition changes and signing code changes require review/setup.
+Before enabling, approve actual producer/required-CI workflow byte hashes,
+branches/events/actors and required job names; disabled placeholders grant nothing.
 
 Owner variables COSTFLOW_FIXED_WORKFLOW_SHA, COSTFLOW_FIXED_AUTHORITY_JSON and
-COSTFLOW_FIXED_AUTHORITY_SHA256 bind the public packet outside the commit it
-identifies. Initial execution_scope is acceptance-only, exactly two distinct
-artifact IDs, empty accepted receipt/implementation. The
+COSTFLOW_FIXED_AUTHORITY_SHA256 and COSTFLOW_FIXED_AUTHORIZATION_BATCH bind the public packet outside the commit it
+identifies. Initial execution_scope is acceptance-only, exactly one
+approved artifact ID, empty accepted receipt/implementation. The
 native_rehearsal_authorization_sha256 identifies bounded permission, not a pass.
 Actual native readiness remains false. After reviewed acceptance, owner may
 advance only the packet to standing, artifacts=[], acceptance-summary SHA-256
@@ -72,20 +75,26 @@ and the same frozen entry commit/tree. No automatic advancement/tag rewrite.
 ## First native acceptance, bundled with C's approved batch
 
 1. Negative requests stop before PFX: malformed IDs/hashes, bad code/ref/actor/
-   attempt/fork/provenance, retired/used artifacts, bad archive/source/SDK/authority.
-2. First fresh artifact signs only root CostFlow.exe; complete non-target
+   attempt/fork/provenance, same-batch used artifacts, bad archive/source/SDK/authority.
+2. The approved package signs only root CostFlow.exe; complete non-target
    inventory unchanged; native Authenticode/CMS/PE and RFC3161 signature/imprint/
    time/TSA-online checks pass with exact leaf/public CA. Require native codes,
    owned key/certificate/Root deletion, absence/baseline/store close and stopped
    importer/observer with positive supervisor. No candidate app/script/installer.
-3. Second distinct artifact uses the same unchanged entry. Repeated artifact,
-   changed hash, rerun and failed/cancelled artifact stop before private mutation.
+3. Same batch plus artifact rejects another dispatch, changed hash or rerun before
+   private mutation. Earlier failure/cancellation consumes that pair; a newly
+   approved batch can reuse the same valid package without rerunning old runs.
 4. Fixed first rejection, independent cleanup failures and Root receipt before
    override remain visible through the <=32 KiB allowlisted diagnostic ZIP.
    No private/raw errors/candidate bytes; failure/unknown cleanup blocks signed
    upload and replay. Forced termination is not assumed clean.
 5. Exact API 2026-03-10 response run ID, final status and downloaded payload hashes
    bind delivery to the request. Uncertain POST response requires readback, no retry.
+
+The original package exception is bounded to the exact original artifact/build/raw
+hash/source/tree/producer and original workflow byte hash in source_contract.py.
+It has no historical source CI and is only explicit one-package owner acceptance.
+It never qualifies standing or other source; future sources require actual CI.
 
 Complete retained history is checked before download, Root mutation and upload,
 fails closed at 1000 runs and cannot resist an Actions writer deleting records.
@@ -99,3 +108,15 @@ qualification, public release/SmartScreen, product acceptance, abrupt cleanup,
 installation/upgrade, host/server/backup/deploy remain pending/separate. This
 confirmation adds no authority to modify current main/activation refs, grants,
 releases or servers outside the separately named future setup operation.
+
+The trusted core now includes C source9aaa38c36c8f8d01fb904815fc9856820a92df85,
+tree48498dd37d1693705ce98e926f1f1a910ac89066, closeoutd84d883fdd4c042e2df57294b48ec950c60a4f6b.
+It corrects the pinned leaf's absent BasicConstraints with the reviewed non-CA
+DigitalSignature/no-KeyCertSign checks; identity/EKU/chain/root and private
+ownership/cleanup remain fixed. This deterministic conflict does not establish
+the previous run's first rejection or prove the real password. The same-format
+RAM-only six-positive profile matrix runs as a secret-free preflight in the same
+future signing job, before source reader/PFX secrets are loaded. Its public DER
+and format parser are pinned fixtures; no real PFX, store mutation, named key,
+PE signing or network request occurs in that preflight. Linux synthetic evidence
+does not qualify Windows RSACng or real native signing. No extra CI job is added.

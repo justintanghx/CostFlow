@@ -1,229 +1,128 @@
-# PC-independent fixed internal signing entry — disabled source preparation
+# Fixed internal signing entry: disabled source preparation
 
-The independent branch now contains the complete fixed workflow path: read the
-approved producer/artifact and retained signing history, download original bytes,
-reconstruct and validate data, derive the request-bound approval, invoke the
-namespaced bounded Root/prepared signer, require native byte/cleanup readback,
-and upload only the internal signed payload/results. It creates no credentials,
-changes no permissions/settings, accesses no Signing repository and dispatches
-nothing during preparation. The workflow's literal gate is false, the standing
-policy is false with empty producer/source allowlists, and the public authority
-template is false with empty owner/code/rehearsal authorization pins. The tracked
-core-readiness record binds C's frozen safe diagnostic implementation and records
-all three actual native boundaries as false. The original real batch failed in
-private-validation and remains unqualified; the reject reason is unknown.
+This preparation implements owner-batch duplicate prevention and dynamic product
+source data. Workflow, policy and authority remain disabled. No Signing repository
+was accessed, no permission/credential was created, and no native signing was run.
+Main, saved e7 checkout/runtime, integration refs and canonical documents are preserved.
 
-C source 04618b7ea79dd23f7d7e8602a3bd9e17c3187325, tree
-6abc194937b65be8def157292f5686665e6c8a33, is selectively reused. Its prepared
-signer and diagnostic module are byte-identical in the namespace. Code tests
-and review qualify that diagnostic implementation, not real signing. After
-separate owner installation/custody/resource approval, acceptance-only authority
-can permit exactly two named fresh artifacts. Standing use additionally requires
-an accepted receipt for the same frozen entry implementation. There is no permanent preparation-only
-throw. This is reviewed source preparation, not completed cloud signing or native
-qualification. Existing one-batch code, its refs/receipts and canonical integration
-documents remain unchanged. No broker, database, server, release or deployment is
-introduced.
+## Fixed execution and variable product data
 
-## Reviewed source and exact authority delta
+The six dispatch strings are build_run_id, artifact_id, source_commit,
+artifact_sha256, manifest_sha256 and inventory_sha256. IDs are canonical positive
+signed64 decimal; source is lowercase40hex; hashes lowercase64hex. They cannot
+select signing code, workflow/ref, repository, URL, command, target or private key.
+The signer reference remains C source9aaa38c36c8f8d01fb904815fc9856820a92df85 /
+48498dd37d1693705ce98e926f1f1a910ac89066; intake reference remains
+d32fc2f3047186a798e19dd55917cd991d84b211 /
+5fab76fd24a9e5c7946c7515a20f1f27735dfb8a. Only root CostFlow.exe is signed.
 
-Review source: CostFlow `f8b065f3fc413e1258d5f7f082dec8e764a409f0`, tree
-`d2534dc8002251c23862a2188dfc2e6d5ca9348c`. Its historical v5 packet selected original signer code
-`86160a25186174b0e674ec81e7a42b0748412e72`, tree
-`391e83323b69f2777ca1567345c9e163fa2509cf`. The current literal signer code is
-C diagnostic source `04618b7ea79dd23f7d7e8602a3bd9e17c3187325`, tree
-`6abc194937b65be8def157292f5686665e6c8a33`, whose closeout carrier is
-`8f8a07acc62dd9bf2192a7a51b7b498b6d7c202e`. The separate intake code is
-`d32fc2f3047186a798e19dd55917cd991d84b211`, tree
-`5fab76fd24a9e5c7946c7515a20f1f27735dfb8a`. Product source
-`550d14fbfb4d90867b66c639fff75237c456020d` and producer workflow head
-`09d0102fc618858f22056721b1a2ae3ac2055b41` have separate meanings.
+The fixed source reader fetches immutable source Git commit/tree and five files
+(.python-version, costflow/__init__.py, requirements/cloud-locks.json,
+CostFlow.spec, scripts/cloud_dev.py), producer workflow bytes, and required CI
+runs/jobs. Closed projected Git records validate size, canonical base64 and Git
+blob SHA1. Producer and CI definitions must match owner-reviewed SHA256 of their
+actual decoded bytes, allowed branch/event/actor and non-fork source repository.
+Producer head and required CI head must equal source_commit; completed first
+attempts and each required successful job are mandatory. The reader uses the
+latest workflow run at that source, never an older success in place of a newer
+failure. CI jobs are read completely, with stable bounded totals. A proof is
+bounded to4MiB; source file sizes and all archive sizes are also bounded.
 
-`Publish-CostFlowSigningLaunch.ps1` also creates Git blobs/trees/commits, updates
-Signing main and creates an activation ref. An Actions-only controller cannot
-replace that installer. Installation/security changes remain a separate owner
-operation; steady-state control needs no Git writes.
+Only source commit/tree/version/Python/lock and recipe hashes are derived from
+these authenticated data. The per-request native profile changes only its source
+and recipe_sha256 sections; all native signing, target, trust and cleanup fields
+come from the immutable base profile. The fixed literal runner path is
+costflow-fixed-api/request-policy.json, rederived and checked before native input,
+approval, readback and publication. Publication re-fetches source/producer/CI
+proof and history. Archive identity, full inventory, source ZIP comment, recipes,
+lock and version must match that derived profile. Candidate scripts, application,
+installer and recipes are never executed by the signer.
 
-The new `scripts/fixed_signing_runtime/` namespace preserves the prepared signer,
-bounded supervisor and targeted confirmation implementation from the pinned
-signer. Its observer only changes the location of unchanged shared C# adapters.
-The Root wrapper changes the signing ref to the fixed tag, checks request-bound
-approval through the new CLI, queries complete fixed-workflow history immediately
-before mutation, and delegates directly to the preserved prepared signer. Shared
-Root/observer/confirmation C# files remain byte-identical to the pinned source.
-This byte comparison is preservation evidence, not native signing qualification.
-The prepared signer currently reports only an opaque private-validation stage;
-this branch does not create a competing diagnostic or provider fix. After C
-qualifies the safe diagnostic repair, update the literal signer commit/tree,
-project that exact helper, review any result-schema adjustment, rerun the focused
-gates, and populate core readiness only from its positive native outcome.
-The projected PE/SDK predicate function bodies remain identical to pinned intake;
-only public diagnostic decoration is replaced by sanitized propagation. The
-copied preflight adds the fixed tag to its explicit authority routes; its native
-readback, timestamp, unchanged-file and exact-handle cleanup predicates stay
-unchanged. `source-map.json` records this comparison for review.
+A future product commit with the same trusted producer/CI definitions does not
+need a new signing implementation or per-commit allowlist. Changing those trusted
+definitions, signing code or native authority requires review and owner setup.
+The disabled policy's blank workflow hashes and placeholder CI job name must be
+replaced with reviewed actual producer/CI definition hashes and job names before
+owner enables an installation. This branch does not install a producer or enable
+a CI workflow. The existing v5 one-time producer remains unchanged.
 
-## Fixed dispatch and data boundary
+## Owner batch and first native acceptance
 
-Only these six canonical strings are accepted. IDs are positive decimal signed
-64-bit values, commits lower-case 40-hex, hashes lower-case 64-hex.
+Owner-managed authority.authorization_batch and
+COSTFLOW_FIXED_AUTHORIZATION_BATCH are the same canonical64hex opaque batch ID.
+It is not a dispatch input. The run title binds batch plus artifact. Complete
+retained fixed-workflow history must contain precisely the current first attempt
+for that pair; prior success, failure or cancellation consumes that pair. Hash
+changes and rerun attempts cannot bypass it. A separately approved owner batch
+may reuse the same unexpired artifact. Old run37183301604 is preserved and never
+rerun. There is no permanent retired-artifact list and no two-fresh-build rule.
 
-| Field | Bound value |
-| --- | --- |
-| build_run_id | Successful first-attempt approved CostFlow push producer |
-| artifact_id | Original unsigned artifact and retained-history consumption key |
-| source_commit | Approved product source, source ZIP comment and recipe/lock profile |
-| artifact_sha256 | Raw provider artifact ZIP SHA-256 |
-| manifest_sha256 | Canonical normalized inventory reconstructed from that artifact |
-| inventory_sha256 | Canonical complete payload inventory SHA-256 |
+First acceptance-only authority lists exactly one approved artifact and no
+claimed accepted receipt. Native acceptance is one real package signing with
+positive signature/readback/key/certificate/Root cleanup plus same-batch duplicate
+rejection before PFX/Root mutation. Standing authority then requires an accepted
+receipt for the unchanged installed implementation. A new owner authorization
+batch is a real renewed approval, not an automatic retry after uncertainty.
 
-Repository, workflow filename, API paths, fixed tag, code versions and sole target
-`CostFlow.exe` are fixed. Inputs cannot choose commands, code, workflow/ref, URLs,
-signing mode or executable paths. Values enter env/closed JSON, never shell text.
-The two source code checkouts use literal reviewed commits, never source_commit.
-Candidate archives are data: no product Python, app, installer or script is run.
+Original artifact11285802911 can be explicitly approved for acceptance reuse
+while valid. Its exact build37156911118, raw SHA256
+05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0,
+source550d14fbfb4d90867b66c639fff75237c456020d /
+836b8ae9d03b987b198cbaef4976bde835dd3bcf and producer09d0102fc618858f22056721b1a2ae3ac2055b41
+are separately pinned. Original producer definition SHA256 is
+afbd27d27164aa5ad8db72907009301f6cc533f0c17b480eab8787fb944426a7.
+Source550 has zero historical source CI runs; this explicit one-package owner
+acceptance exception checks original Git/source/native pins and reports
+legacy-original-acceptance. It never claims CI success and cannot authorize
+standing or other source requests. Future generic requests always require CI.
 
-`cloud_fixed_signing.py dispatch-plan` prints the unsent constant POST request.
-It always reports execution/signing/release/deploy false; the plan grants no
-native authority. Its preflight remains usable offline. The installed fixed
-workflow uses `cloud_fixed_signing_runtime.py` for the actual adapter contract.
+## Native preservation, custody and limits
 
-Normalized JSON uses UTF-8, sorted object keys, compact separators, no newline,
-no NaN and sorted file/metadata rows. Its schema is
-`costflow.fixed_signing_inventory.v1`, fields source/files/sign_targets/
-transport_metadata; source has only commit/tree. The outer archive has exactly
-unsigned-product.zip. Its complete inner payload/metadata inventory is checked
-for paths, aliases, types, collisions, count/size/CRC/SHA limits before extraction.
-One exact root CostFlow.exe is allowed, with no case variant/nested duplicate;
-zero-byte non-native markers remain valid. Public source data must match the
-approved version/Python/recipe/lock hashes; unsigned PE32+ x64 and absence of an
-existing certificate table use the pinned parser. Original build identity,
-main-byte hash and self-test receipts are read and verified as data.
+C's safe private diagnostics are byte-identical. The prepared signer has only
+one policy-path bootstrap change; Root wrapper uses the same derived profile.
+Private signing, owned key/certificate handles, Root DER/ownership, targeted Yes,
+Windows protection, timestamp and positive cleanup logic remain fixed. The base
+native profile is still byte-identical to C. Core readiness remains native-pending
+with all three actual native flags false. Existing native run37183301604 failed
+private-validation in157seconds with zero artifacts and unknown exact cause.
+Code tests and synthetic observations do not qualify native signing.
 
-The adapter derives internal-input.json and approval.json into fresh, literal
-runner-temp children. The approval binds all six inputs, their fingerprint,
-Signing run ID, owner authority hash, bounded native rehearsal authorization hash,
-complete inventory and derived manifest bytes. It keeps the native internal-test
-schema solely as a compatibility format; the additional exact fixed_request and
-fixed-artifact-request-v1 checks reject old one-time packets. It checks the live
-SDK observation and the preserved native signing/readback/cleanup predicates.
-No input or artifact can supply approval, signing code or source-read credentials.
-The code-owned readiness record requires C's exact diagnostic source/helper bytes
-and typed, truthful native snapshot. It accepts native-pending only with all
-three actual native flags false and an empty native receipt; a passed snapshot
-requires all three true and a receipt hash. Owner variables cannot alter that
-snapshot. Acceptance-only scope is bounded to exactly two distinct artifact IDs
-and has no claimed accepted receipt. Standing scope needs an owner-accepted
-receipt hash and the same entry implementation commit/tree. This avoids both
-claiming a pass before first execution and rewriting the frozen tag after
-acceptance. Adapter CLI failures expose only a bounded fixed reason_code. C
-adds a fixed first native rejection, independent cleanup diagnostics and a
-bounded allowlisted public failure package; raw errors/private values are excluded.
+PFX/password would enter only one future native step; inherited private env is
+cleared before Python/observer children. Source and history credentials are
+separate read-only readers, cleared before pure checks. Full raw ZIP and payload
+path/type/collision/CRC/hash/unsigned PE/SDK checks precede private use. Publication
+requires unchanged non-target bytes, actual signed PE/CMS/RFC3161 verification,
+clean allowlisted private diagnostic, positive native/Root receipt and stopped
+importer/observer supervisor. Failure/uncertain cleanup blocks signed upload.
+Failure evidence is an allowlisted32KiB ZIP, never raw private errors.
 
-## Standing authority and owner decisions
+Limits remain one windows-2025 job/attempt,30minutes/60weighted minutes,
+249561088raw bytes,1GiB/10007unpacked members, bounded240MiB signed upload with
+receipt headroom,1day retention and incrementalUSD0. Complete retained history
+fails closed above1000runs. Actions:write permits deletion/rerun/cancellation and
+other workflows; retained history is not a deletion-resistant ledger. Global
+concurrency has cancel-in-progress:false; it does not prove provider queue order
+or abrupt termination cleanup. No broker/server/database/release/deploy is added.
 
-Code pins cannot be embedded in the same Git commit they identify. The public
-standing packet is therefore provided by owner-managed
-COSTFLOW_FIXED_AUTHORITY_JSON, with separate COSTFLOW_FIXED_AUTHORITY_SHA256 and
-COSTFLOW_FIXED_WORKFLOW_SHA variables. The fixed workflow writes the packet using
-CreateNew and verifies its SHA; the adapter rechecks its owner scope, workflow
-and clean implementation commit/tree. These variables are not dispatch inputs.
-The checked-in authority JSON is only a disabled template, not authorization.
-This preparation does not create or populate variables.
-
-The enabled standing policy requires all eight explicit authorizations together:
-installation, controller PAT custody, source-read PAT custody, persistent PFX
-custody, standing signing scope, native adapter rehearsal authorization, acceptance of the
-retained-history boundary, and resource budget. Blank attestations or unapproved
-custody/signing/targeted confirmation fail. Prior batch approvals and historical
-normal Root success never supply standing authorization.
-
-| Credential | Custodian and narrow proposed permissions | Pending owner decision |
-| --- | --- | --- |
-| Dedicated controller PAT | Recovery Network secret, api.github.com; Signing only, Actions:write | Creation/custody, 90-day duration/rotation, all repository-level Actions powers |
-| Separate source reader PAT (COSTFLOW_FIXED_SOURCE_READ_TOKEN) | New dedicated Signing Actions secret; CostFlow only, Actions:read + Contents:read | Persistent custody and fixed checkout/provenance/download paths |
-| Owner-held existing leaf PFX/password | Reprovisioned Signing Actions secrets only, after separate approval | Current secrets were deleted; approve ongoing retention and internal use; never copy into Recovery |
-| Job GITHUB_TOKEN | Automatic Signing job token, Contents:read + Actions:read | Read-only fixed workflow history; no source PAT in native children |
-
-Actions:write covers dispatch plus workflow enable/disable, reruns, cancellation
-and deletion; it cannot be scoped to this one workflow. Host restriction is not a
-GitHub endpoint permission boundary. Owner must review other Signing workflows,
-writers/token access and cancellation/history risks. This task does not inspect
-the excluded repository. [Workflow permissions](https://docs.github.com/en/rest/actions/workflows),
-[run operations](https://docs.github.com/en/rest/actions/workflow-runs).
-Actions:read downloads artifacts; Contents:read supports the two fixed private
-source checkouts. [Artifacts](https://docs.github.com/en/rest/actions/artifacts#download-an-artifact),
-[contents](https://docs.github.com/en/rest/repos/contents#get-repository-content).
-The planner pins API version 2026-03-10, whose dispatch response supplies run ID.
-A future controller validates/polls fixed endpoints and reads back on an uncertain
-response; it does not automatically repeat POST.
-[Dispatch response](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event).
-
-## Consumption, cleanup and resource limits
-
-The fixed ref may have many requests. Every retained earlier run for the same
-artifact, including failure/cancellation, consumes that artifact. The public retired_artifacts
-snapshot also rejects current legacy artifact11285802911 before API/native entry;
-changing workflow does not make this already-used batch fresh. This known-ID
-snapshot does not invent an inventory of the excluded Signing repository. Changing hashes
-or the fingerprint does not escape its consumption key. Different artifacts may
-have independent first requests. Attempt must be 1; complete bounded history,
-unique run IDs and exact current workflow/ref/code/actor identity are required.
-History is read at intake, immediately before Root mutation, and before upload;
-producer/artifact metadata is also read again before upload.
-
-This is retained-history duplicate prevention. An Actions:write principal can
-delete the records; no durable guarantee against deletion/loss is claimed. The
-1000-run complete-history cap fails closed rather than truncating results. No new
-ledger, database, broker or permission is added to resist malicious deletion.
-One global concurrency group serializes signing, cancel-in-progress:false and no
-automatic retry. Pending-run replacement/order and external cancellation remain
-provider behavior. Cancellation/timeout never provides positive key/Root cleanup
-or a replay allowance. [Concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
-
-Owned Root/key/certificate context deletion, absence/baseline/store close and
-buffer clearing remain unchanged. Before upload the adapter also requires the
-Root receipt and successful stopped importer/observer supervisor. Failed readback,
-unknown mutation or cleanup blocks every signed-payload upload. An always step
-may separately upload only the allowlisted <=32 KiB public diagnostic ZIP on
-failure/cancellation, with one-day retention. Missing/untrusted/oversized
-diagnostics cannot authorize payload publication; a clean private diagnostic is
-also required by publication. The first rejection survives independent cleanup
-errors, and the supervisor preserves safe native Root data before overriding a
-negative receipt. The internal publisher chain
-retains its explicit not-checked revocation status; TSA revocation stays online.
-Public release/SmartScreen, abrupt termination cleanup, installation/upgrade and
-product acceptance remain unqualified.
-
-Limits: one standard windows-2025 job/attempt, 30 minutes (60 weighted minutes),
-raw transport 249,561,088 bytes, unpacked 1 GiB/10,007 members, signed payload below
-240 MiB with receipt headroom, one-day artifact retention and incremental $0
-budget. Owner must approve current billing/free capacity, aggregate frequency and
-provider $0/Stop controls; constants do not prove account-wide spending capacity.
-
-## Validation and native pending
-
-Offline tests exercise real small archives, approved future policy/context,
-request-bound derivation and CLI, producer/SDK/PE checks, same-artifact failures,
-byte/metadata tampering, unchanged non-target resources, truthful native-result
-contracts and failure of key/certificate cleanup. Synthetic public signature
-records test consistency only; they are not cryptographic/native qualification.
-Source function/byte comparison and PowerShell AST parsing cover the adapter
-wiring. Existing ownership/Root/observer/supervisor regressions remain applicable.
-
-The separate source review covers the new namespace and fixed
-input/authority/history adapter. The proposed owner batch installs/protects the
-fixed code/tag, approves credential/resource boundaries and initially authorizes
-only two fresh hosted Windows acceptance requests plus negative checks. After
-reviewed positive receipts, an owner public packet may advance to standing scope
-for the unchanged frozen entry. The previous one-time batch remains failed and
-its three secrets were tool-confirmed deleted; its reader PAT was owner-reported
-revoked at 2026-10-04 07:10 UTC. It is not a reusable long-term credential. This source
-preparation does not perform native signing, Signing reads, credential setup,
-permission writes, dispatch, release or deploy, and does not claim the full chain
-is complete.
-
-Owner can review the single conditional setup/acceptance packet in
+Deleted prior Signing secrets and owner-reported revoked old reader PAT cannot
+provide ongoing custody. Exact setup and permission decisions are in
 [CLOUD_FIXED_SIGNING_OWNER_CONFIRMATION.md](CLOUD_FIXED_SIGNING_OWNER_CONFIRMATION.md).
-The read-only review findings and validation scope are in
+Independent review and evidence scope are in
 [CLOUD_FIXED_SIGNING_REVIEW.md](CLOUD_FIXED_SIGNING_REVIEW.md).
+Two future source samples and two archived Git byte samples prove the offline
+data path; their synthetic producer/CI observations do not assert real CI/native
+passes. Actual installation/custody, producer policy configuration and Windows
+native acceptance remain pending. This is source preparation, not full-chain
+qualification.
+
+The trusted core now includes C source9aaa38c36c8f8d01fb904815fc9856820a92df85,
+tree48498dd37d1693705ce98e926f1f1a910ac89066, closeoutd84d883fdd4c042e2df57294b48ec950c60a4f6b.
+It corrects the pinned leaf's absent BasicConstraints with the reviewed non-CA
+DigitalSignature/no-KeyCertSign checks; identity/EKU/chain/root and private
+ownership/cleanup remain fixed. This deterministic conflict does not establish
+the previous run's first rejection or prove the real password. The same-format
+RAM-only six-positive profile matrix runs as a secret-free preflight in the same
+future signing job, before source reader/PFX secrets are loaded. Its public DER
+and format parser are pinned fixtures; no real PFX, store mutation, named key,
+PE signing or network request occurs in that preflight. Linux synthetic evidence
+does not qualify Windows RSACng or real native signing. No extra CI job is added.

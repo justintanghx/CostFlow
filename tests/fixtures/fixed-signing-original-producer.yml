@@ -1,0 +1,110 @@
+name: Real CostFlow unsigned product packaging (disabled)
+'on':
+  push:
+    branches: [cloud/unsigned-product-activation-v5]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: costflow-unsigned-product-once
+  cancel-in-progress: false
+jobs:
+  unsigned_product:
+    if: >-
+      github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
+      github.run_attempt == 1 && github.ref == 'refs/heads/cloud/unsigned-product-activation-v5' &&
+      github.workflow_sha == github.sha && github.event.after == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: product-code
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PIP_NO_CACHE_DIR: '1'
+      QT_QPA_PLATFORM: offscreen
+      FROZEN_SOURCE_SHA: '550d14fbfb4d90867b66c639fff75237c456020d'
+      FROZEN_SOURCE_TREE: '836b8ae9d03b987b198cbaef4976bde835dd3bcf'
+      FROZEN_APPROVAL_SHA256: 'af721fe8bea31aee83e0334ff7375344a862d0081055411ef86f35417f860bdd'
+    steps:
+      - name: Require reviewed source and allocation pins
+        working-directory: ${{ github.workspace }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($value in @($env:FROZEN_SOURCE_SHA, $env:FROZEN_SOURCE_TREE)) {
+            if ($value -cnotmatch '^[0-9a-f]{40}$') { throw 'Immutable source required' }
+          }
+          if ($env:FROZEN_APPROVAL_SHA256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Separate zero-spend allocation required' }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: authorization
+          persist-credentials: false
+          sparse-checkout: |
+            .gitattributes
+            scripts/cloud_unsigned_product_approval.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_SOURCE_SHA }}
+          path: product-code
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13.7'
+      - name: Check source and allocation before installing dependencies
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/cloud_dev.py verify-source --expected-commit $env:FROZEN_SOURCE_SHA --expected-tree $env:FROZEN_SOURCE_TREE --attempt $env:GITHUB_RUN_ATTEMPT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/cloud_unsigned_product.py --approval "${{ github.workspace }}/authorization/scripts/cloud_unsigned_product_approval.json" --approval-sha256 $env:FROZEN_APPROVAL_SHA256
+          exit $LASTEXITCODE
+      - name: Install the existing hash-locked build environment
+        run: |
+          python scripts/cloud_dev.py setup --venv "$env:RUNNER_TEMP/costflow-venv"
+          exit $LASTEXITCODE
+      - name: Build real CostFlow and run its existing frozen self-test
+        id: build
+        run: |
+          & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/cloud_dev.py build-unsigned --output "$env:RUNNER_TEMP/costflow-build" --expected-commit $env:FROZEN_SOURCE_SHA --expected-tree $env:FROZEN_SOURCE_TREE --attempt $env:GITHUB_RUN_ATTEMPT
+          exit $LASTEXITCODE
+      - name: One unsigned pack and complete payload/package readback
+        id: package
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/cloud_unsigned_product.py --approval "${{ github.workspace }}/authorization/scripts/cloud_unsigned_product_approval.json" --approval-sha256 $env:FROZEN_APPROVAL_SHA256 --build "$env:RUNNER_TEMP/costflow-build" --output "$env:RUNNER_TEMP/costflow-product"
+          exit $LASTEXITCODE
+      - name: Select one bounded transport or public failure receipt
+        if: always()
+        id: upload
+        env:
+          PACKAGE_STATUS: ${{ steps.package.outcome }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $path = Join-Path $env:RUNNER_TEMP 'costflow-product/failure.zip'
+          $limit = 131072
+          if ($env:PACKAGE_STATUS -eq 'success') {
+            $path = Join-Path $env:RUNNER_TEMP 'costflow-product/public/unsigned-product.zip'
+            $limit = 249561088
+          }
+          if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { 'ready=false' >> $env:GITHUB_OUTPUT; exit 0 }
+          $item = Get-Item -LiteralPath $path
+          if ($item.Length -gt $limit -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Artifact cap/type differs' }
+          "path=$path" >> $env:GITHUB_OUTPUT
+          'ready=true' >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always() && steps.upload.outputs.ready == 'true'
+        with:
+          name: costflow-unsigned-product
+          path: ${{ steps.upload.outputs.path }}
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error

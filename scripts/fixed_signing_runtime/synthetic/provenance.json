@@ -1,0 +1,18 @@
+{
+  "schema": "costflow.public_leaf_validation_fixture.v1",
+  "source_commit": "c15178e87eef5175e49b409fd0ed572c495d3471",
+  "source_path": "tests/fixtures/cloud_windows_historical_246/inputs.zip",
+  "source_blob": "87063e7dd5a2619b2955a1917a79c3d9be43fdce",
+  "source_bytes": 38568,
+  "source_sha256": "6ac9ec911ad0d7d8d832cb2217e3902b0f5603fa623640eb1191f2243dcd3262",
+  "canonical_member": "canonical-public-evidence-246.json",
+  "canonical_sha256": "d27346f7dcaa1f47aca5088212176098134093df56bfe0be2e3c78fbca092711",
+  "json_path": "code_signing_chain.leaf.public_der_base64",
+  "public_leaf_bytes": 1396,
+  "public_leaf_sha256": "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e",
+  "public_leaf_sha1": "91BBE2E6D18AB05DBF80BC02DDE18C358D58E896",
+  "legacy_helper_commit": "8f8a07acc62dd9bf2192a7a51b7b498b6d7c202e",
+  "legacy_function_sha256": "7c3604327b77bdde5ea4ecda6af406b31ea0379168765f2cbf7635e861a8d718",
+  "contains_private_values": false,
+  "trust_mutation": false
+}

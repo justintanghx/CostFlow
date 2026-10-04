@@ -88,7 +88,7 @@ try {
         # Revalidate this explicit internal input before any Root mutation. The
         # captured Secrets are absent from the Python child's environment.
         & python (Join-Path $PSScriptRoot 'cloud_internal_signing.py') approval `
-            --policy (Join-Path $PSScriptRoot 'cloud_signing_policy.json') --policy-sha256 $PolicySha256 `
+            --policy (Join-Path $env:RUNNER_TEMP 'costflow-fixed-api/request-policy.json') --policy-sha256 $PolicySha256 `
             --manifest (Join-Path $InputRoot 'internal-input.json') --manifest-sha256 $env:FROZEN_UNSIGNED_MANIFEST_SHA256 `
             --artifact-root $InputRoot --approval $Approval --approval-sha256 $ApprovalSha256 `
             --context (Join-Path $env:RUNNER_TEMP 'costflow-signing-api/context.json') `

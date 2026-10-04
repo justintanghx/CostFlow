@@ -5,6 +5,10 @@
 /cloud_fixed_signing_core_readiness.json text eol=lf
 /Get-CostFlowFixedSigningMetadata.ps1 text eol=lf
 /fixed_signing_runtime/* text eol=lf
+/fixed_signing_runtime/synthetic/*.ps1 text eol=lf
+/fixed_signing_runtime/synthetic/*.json text eol=lf
+/fixed_signing_runtime/synthetic/*.cer -text
 /CostFlowPublicRootObserver.cs text eol=lf
 /CostFlowPublicRootConfirmation.cs text eol=lf
 /cloud_windows_signature.py text eol=lf
+/.gitattributes text eol=lf

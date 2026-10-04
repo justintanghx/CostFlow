@@ -6,15 +6,13 @@
   "workflow": "cloud-signing-fixed.yml",
   "ref": "costflow-signing-fixed-v1",
   "signer": {
-    "commit": "04618b7ea79dd23f7d7e8602a3bd9e17c3187325",
-    "tree": "6abc194937b65be8def157292f5686665e6c8a33"
+    "commit": "9aaa38c36c8f8d01fb904815fc9856820a92df85",
+    "tree": "48498dd37d1693705ce98e926f1f1a910ac89066"
   },
   "intake": {
     "commit": "d32fc2f3047186a798e19dd55917cd991d84b211",
     "tree": "5fab76fd24a9e5c7946c7515a20f1f27735dfb8a"
   },
-  "approved_producers": [],
-  "approved_sources": [],
   "limits": {
     "max_jobs": 1,
     "max_attempts": 1,
@@ -36,7 +34,40 @@
     "history_integrity_boundary": false,
     "resource_budget": false
   },
-  "retired_artifacts": [
-    "11285802911"
+  "producer_policy": {
+    "workflow_path": ".github/workflows/cloud-unsigned-product.yml",
+    "workflow_sha256": "",
+    "artifact_name": "costflow-unsigned-product",
+    "branches": [],
+    "branch_prefixes": [
+      "cloud/unsigned-product-"
+    ],
+    "events": [
+      "push"
+    ],
+    "actors": [
+      "justintanghx"
+    ]
+  },
+  "required_ci": [
+    {
+      "workflow_path": ".github/workflows/ci.yml",
+      "workflow_sha256": "",
+      "required_job_names": [
+        "Test"
+      ],
+      "branches": [
+        "main"
+      ],
+      "branch_prefixes": [
+        "cloud/unsigned-product-"
+      ],
+      "events": [
+        "push"
+      ],
+      "actors": [
+        "justintanghx"
+      ]
+    }
   ]
 }

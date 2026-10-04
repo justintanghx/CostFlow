@@ -74,26 +74,19 @@ def candidate(tmp_path):
         "inventory_sha256": hashlib.sha256(fixed.encoded(manifest["files"])).hexdigest(),
     }
     policy = json.loads((ROOT / "scripts/cloud_fixed_signing_policy.json").read_bytes())
-    policy["approved_sources"] = [manifest["source"]]
-    policy["approved_producers"] = [
-        {
-            "workflow_path": ".github/workflows/cloud-unsigned-product.yml",
-            "commit": "c" * 40,
-            "branch": "cloud/unsigned-product-activation-test",
-            "artifact_name": "costflow-unsigned-product",
-        }
-    ]
+    policy["producer_policy"]["workflow_sha256"] = "7" * 64
+    policy["required_ci"][0]["workflow_sha256"] = "8" * 64
     run = {
         "id": 100,
         "run_attempt": 1,
         "event": "push",
         "status": "completed",
         "conclusion": "success",
-        "head_sha": "c" * 40,
+        "head_sha": "a" * 40,
         "head_branch": "cloud/unsigned-product-activation-test",
         "path": ".github/workflows/cloud-unsigned-product.yml",
-        "repository": {"full_name": fixed.SOURCE},
-        "head_repository": {"full_name": fixed.SOURCE},
+        "repository": {"full_name": fixed.SOURCE, "fork": False},
+        "head_repository": {"full_name": fixed.SOURCE, "fork": False},
         "actor": {"login": "justintanghx"},
         "triggering_actor": {"login": "justintanghx"},
     }
@@ -109,14 +102,18 @@ def candidate(tmp_path):
         "pages_complete": True,
         "total_count": 1,
         "workflow_runs": [
-            {"id": 300, "run_attempt": 1, "display_title": "CostFlow fixed signing artifact 200"}
+            {
+                "id": 300,
+                "run_attempt": 1,
+                "display_title": "CostFlow fixed signing batch " + "6" * 64 + " artifact 200",
+            }
         ],
     }
     return request, policy, run, artifact, history, "300", path, outer, transport
 
 
 def test_complete_synthetic_readback_never_authorizes_execution(candidate):
-    result = fixed.preflight(*candidate)
+    result = fixed.preflight(*candidate, authorization_batch="6" * 64)
     assert result["input_consistent"] is True
     for field in (
         "request_sent",
@@ -255,7 +252,7 @@ def test_duplicate_uncertain_cancelled_and_incomplete_history_blocks(candidate, 
         history["workflow_runs"].append(history["workflow_runs"][0])
         history["total_count"] = 2
     with pytest.raises(PreparationError):
-        fixed.verify_history(request, history, "300")
+        fixed.verify_history(request, history, "300", "6" * 64)
 
 
 @pytest.mark.parametrize(
@@ -327,7 +324,8 @@ def test_checked_in_workflow_and_policy_are_inert_and_separate():
     assert job["steps"][-1]["uses"].startswith("actions/upload-artifact@")
     policy = json.loads((ROOT / "scripts/cloud_fixed_signing_policy.json").read_bytes())
     fixed.check_policy(policy)
-    assert policy["approved_producers"] == policy["approved_sources"] == []
+    assert policy["producer_policy"]["workflow_sha256"] == ""
+    assert "approved_sources" not in policy and "retired_artifacts" not in policy
     authority = json.loads((ROOT / "scripts/cloud_fixed_signing_authority.json").read_bytes())
     assert authority["enabled"] is False and authority["workflow_sha"] == ""
 
@@ -379,27 +377,21 @@ def test_real_cli_is_offline_sanitized_and_emits_an_unsent_plan(candidate, tmp_p
     assert failed.returncode == 2 and "private-exception" not in failed.stdout + failed.stderr
 
 
-def test_legacy_current_batch_cannot_escape_consumption_by_using_new_fixed_workflow(candidate):
-    request, policy, run, artifact, *_ = candidate
-    policy = copy.deepcopy(policy)
-    policy["retired_artifacts"] = [request["artifact_id"]]
-    with pytest.raises(PreparationError, match="FIXED_LEGACY_ARTIFACT_CONSUMED"):
-        fixed.dispatch_plan(request, policy)
-    with pytest.raises(PreparationError, match="FIXED_LEGACY_ARTIFACT_CONSUMED"):
-        fixed.verify_producer(request, policy, run, artifact)
-    assert json.loads((ROOT / "scripts/cloud_fixed_signing_policy.json").read_bytes())[
-        "retired_artifacts"
-    ] == ["11285802911"]
+def test_new_owner_batch_can_reuse_artifact_without_rerunning_old_run(candidate):
+    request, history = copy.deepcopy(candidate[0]), copy.deepcopy(candidate[4])
+    old = copy.deepcopy(history["workflow_runs"][0])
+    old.update(id=299, status="completed", conclusion="failure")
+    history["workflow_runs"][0]["display_title"] = fixed.run_title(request, "7" * 64)
+    history["workflow_runs"].append(old)
+    history["total_count"] = 2
+    fixed.verify_history(request, history, "300", "7" * 64)
+    assert old["run_attempt"] == 1 and old["conclusion"] == "failure"
 
 
-@pytest.mark.parametrize(
-    "retired", [None, [200], ["0200"], ["200", "200"], ["../200"], ["9223372036854775808"]]
-)
-def test_retired_legacy_snapshot_requires_canonical_unique_ids(candidate, retired):
-    policy = copy.deepcopy(candidate[1])
-    policy["retired_artifacts"] = retired
+@pytest.mark.parametrize("batch", [None, "", "6" * 63, "G" * 64, "../batch", True])
+def test_authorization_batch_requires_canonical_owner_hash(candidate, batch):
     with pytest.raises(PreparationError):
-        fixed.check_policy(policy)
+        fixed.verify_history(candidate[0], candidate[4], "300", batch)
 
 
 def test_adapter_failure_reports_stable_reason_without_exception_text():
@@ -412,3 +404,8 @@ def test_adapter_failure_reports_stable_reason_without_exception_text():
         fixed.rejection_code(PreparationError("private", "private/source/path"))
         == "FIXED_ADAPTER_REJECTED"
     )
+
+
+def test_queued_run_cannot_adopt_a_different_owner_batch(candidate):
+    with pytest.raises(PreparationError, match="FIXED_ARTIFACT_ALREADY_CONSUMED"):
+        fixed.verify_history(candidate[0], candidate[4], "300", "7" * 64)
