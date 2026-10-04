@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import stat
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -17,6 +19,87 @@ from scripts import cloud_dev  # noqa: E402
 from scripts.phase7s_pytest_lanes import complete_junit  # noqa: E402
 
 DOCKER_RECOVERY = "tests/test_phase9_database_recovery_postgres.py"
+REPORT_LIMITS = {"windows": 16 * 1024 * 1024, "linux": 4 * 1024 * 1024}
+REPORT_INPUTS = {
+    "windows": ("costflow-lane-a", "costflow-lane-b", "costflow-c-windows",
+                "touched-source-ruff.json", "costflow-ci-postgres.log"),
+    "linux": ("costflow-c-linux",),
+}
+
+
+def stage_report(platform: str, root: Path, destination: Path) -> dict:
+    """Snapshot complete existing reports; oversize or aliased evidence fails CI.
+
+    Keep one MiB for ZIP headers/deflate overhead within the service reservation.
+    Missing inputs on a failed test job are allowed; no existing file is truncated.
+    """
+    for path in (root, destination, *root.parents, *destination.parents):
+        if path.is_symlink() or path.is_junction():
+            raise ValueError("CI report path is aliased")
+    root = root.resolve(strict=True)
+    destination = destination.absolute()
+    if not root.is_dir() or destination.exists() or destination.parent != root:
+        raise ValueError("CI report destination must be a new direct child")
+    cap = REPORT_LIMITS[platform] - 1024 * 1024
+    files = []
+    pending = [root / name for name in REPORT_INPUTS[platform] if (root / name).exists()
+               or (root / name).is_symlink()]
+    visited = total = 0
+    while pending:
+        path = pending.pop()
+        visited += 1
+        if visited > 512 or path.is_symlink() or path.is_junction():
+            raise ValueError("CI report entry is aliased or inventory exceeds cap")
+        mode = path.lstat().st_mode
+        if stat.S_ISDIR(mode):
+            pending.extend(path.iterdir())
+            continue
+        relative = path.relative_to(root)
+        # Linux download's existing partition.json location is unchanged.
+        if platform == "linux":
+            relative = Path(*relative.parts[1:])
+        if (not stat.S_ISREG(mode) or len(relative.as_posix().encode("utf-8")) > 240
+                or any(part.startswith(".") for part in relative.parts)):
+            raise ValueError("CI report entry is not an ordinary visible file")
+        total += path.stat().st_size
+        files.append((path, relative))
+        if total > cap or len(files) > 256:
+            raise ValueError("CI report exceeds byte/file cap; nothing is uploaded")
+    if not files:
+        raise ValueError("CI report is empty")
+
+    def file_digest(path: Path) -> bytes:
+        digest = hashlib.sha256()
+        read = 0
+        with path.open("rb") as stream:
+            while chunk := stream.read(65536):
+                read += len(chunk)
+                if read > cap:
+                    raise ValueError("CI report readback exceeds byte cap")
+                digest.update(chunk)
+        return digest.digest()
+
+    destination.mkdir(exist_ok=False)
+    copied = 0
+    for source, relative in sorted(files, key=lambda item: item[1].as_posix()):
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256()
+        with source.open("rb") as original, target.open("xb") as staged:
+            while chunk := original.read(65536):
+                copied += len(chunk)
+                if copied > cap:
+                    raise ValueError("CI report grew beyond byte cap")
+                digest.update(chunk)
+                staged.write(chunk)
+        if (source.is_symlink() or source.is_junction()
+                or file_digest(source) != digest.digest()
+                or file_digest(target) != digest.digest()):
+            raise ValueError("CI report changed during snapshot/readback")
+    result = {"platform": platform, "files": len(files), "bytes": copied,
+              "artifact_bytes_reserved": REPORT_LIMITS[platform], "retention_days": 1}
+    print(json.dumps(result, sort_keys=True))
+    return result
 
 
 def git(*args: str) -> str:
@@ -176,8 +259,13 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path)
     parser.add_argument("--collect-only", action="store_true")
     parser.add_argument("--verify", nargs=2, type=Path)
+    parser.add_argument("--stage-report", action="store_true")
+    parser.add_argument("--report-root", type=Path)
     args = parser.parse_args()
-    if args.verify:
+    if args.stage_report:
+        assert args.platform and args.output and args.report_root and not args.verify
+        stage_report(args.platform, args.report_root, args.output)
+    elif args.verify:
         verify(args.verify)
     else:
         assert args.platform and args.output

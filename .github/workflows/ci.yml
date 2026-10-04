@@ -5,11 +5,17 @@ on:
     branches: [main, master]
   pull_request:
 
+permissions:
+  contents: read
+
+env:
+  PIP_NO_CACHE_DIR: "1"
+
 jobs:
   windows-checks:
     # Desktop persistence and lifecycle terminals require real Windows DPAPI.
     runs-on: windows-2025
-    timeout-minutes: 120
+    timeout-minutes: 90
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONFAULTHANDLER: "1"
@@ -24,8 +30,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
-          cache: pip
+          python-version: "3.13.7"
       - name: Install dependencies and browser
         run: |
           pip install -r requirements-dev.txt -r business_api/requirements.txt
@@ -81,22 +86,28 @@ jobs:
           if (Test-Path -LiteralPath (Join-Path $pgTask 'postmaster.pid')) {
             & "$env:PGBIN/pg_ctl.exe" -D $pgTask -m fast -w stop
           }
-      - name: Upload Windows check evidence
+      - name: Bound and read back complete Windows evidence
+        id: report
         if: always()
+        timeout-minutes: 2
+        run: >-
+          python scripts/ci_postgres_partition.py --stage-report --platform windows
+          --report-root "$env:RUNNER_TEMP" --output "$env:RUNNER_TEMP/costflow-ci-report"
+      - name: Upload Windows check evidence
+        if: ${{ always() && steps.report.outcome == 'success' }}
         uses: actions/upload-artifact@v6
         with:
           name: costflow-windows-checks
-          path: |
-            ${{ runner.temp }}/costflow-lane-a
-            ${{ runner.temp }}/costflow-lane-b
-            ${{ runner.temp }}/costflow-c-windows
-            ${{ runner.temp }}/touched-source-ruff.json
-            ${{ runner.temp }}/costflow-ci-postgres.log
+          path: ${{ runner.temp }}/costflow-ci-report
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: false
 
   postgres-linux:
     # This module requires a real Linux Docker PostgreSQL recovery process.
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:15.8-alpine
@@ -119,8 +130,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
-          cache: pip
+          python-version: "3.13.7"
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -137,23 +147,35 @@ jobs:
         run: >-
           python scripts/ci_postgres_partition.py --platform linux
           --output "$RUNNER_TEMP/costflow-c-linux"
-      - name: Upload PostgreSQL evidence
+      - name: Bound and read back complete PostgreSQL evidence
+        id: report
         if: always()
+        timeout-minutes: 2
+        run: >-
+          python scripts/ci_postgres_partition.py --stage-report --platform linux
+          --report-root "$RUNNER_TEMP" --output "$RUNNER_TEMP/costflow-ci-report"
+      - name: Upload PostgreSQL evidence
+        if: ${{ always() && steps.report.outcome == 'success' }}
         uses: actions/upload-artifact@v6
         with:
           name: costflow-linux-recovery
-          path: ${{ runner.temp }}/costflow-c-linux
+          path: ${{ runner.temp }}/costflow-ci-report
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: false
 
   postgres-coverage:
     needs: [windows-checks, postgres-linux]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.13'
+          python-version: '3.13.7'
       - uses: actions/download-artifact@v6
         with:
           name: costflow-windows-checks
