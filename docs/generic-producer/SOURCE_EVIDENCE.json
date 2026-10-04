@@ -1,0 +1,163 @@
+{
+  "schema": "costflow.generic_producer_publication_source_evidence.v1",
+  "checked_utc": "2026-10-04T10:23:45.787778+00:00",
+  "branch": "cloud/generic-producer-c-20261004",
+  "source_commit": "58b0000c53733cb7076a4448cb33afc00d4713ed",
+  "source_tree": "fa3fbb06e162c555e060fa6d7c916e3e8b38cc17",
+  "source_parent": "0d605f42fe1e8f9a625ae66afef2bf956d352b6d",
+  "immutable_source_url": "https://github.com/justintanghx/CostFlow/commit/58b0000c53733cb7076a4448cb33afc00d4713ed",
+  "publication_carrier_contains_this_evidence_only": true,
+  "not_activation_identity": true,
+  "changed_files": {
+    ".github/workflows/.gitattributes": {
+      "bytes": 105,
+      "sha256": "f064ff1e3b1dd7942c164d1aa15dac77a3e90a5c9b207c8fcaa54bd4173b017c",
+      "git_blob": "2abd9a4f4c2e73a720710255e58f3efa3d956df3"
+    },
+    ".github/workflows/cloud-unsigned-generic.yml": {
+      "bytes": 6126,
+      "sha256": "99350d39f656f2b9514f8c9a48b63173dba0695c4bd832169b76f1b2e216b77e",
+      "git_blob": "2e1df321e2bc0b3a98d08a1e1f9978353e51f568"
+    },
+    "docs/generic-producer/.gitattributes": {
+      "bytes": 160,
+      "sha256": "19ed618dafa018b12a5d56e54dbaae157a6f2610080003f4937c3a6fae544186",
+      "git_blob": "1ee8aa5495857e6fbcd4aeea1c4ee6de77506cd1"
+    },
+    "docs/generic-producer/INTEGRATION.md": {
+      "bytes": 5809,
+      "sha256": "57e034077eac42ef0c6e78f962377b1d9e71b8a5458a1360c062f25b16f752f9",
+      "git_blob": "d10535566b26442d7e7f42f271fe8d82de3cda8f"
+    },
+    "docs/generic-producer/README.md": {
+      "bytes": 10531,
+      "sha256": "9b902a585743479df391814055f95b326ca9070f56563812a5ff2c2fa49164fc",
+      "git_blob": "9f19b8dfc4baa71c9e45f2991db2f9f82e60bbc6"
+    },
+    "docs/generic-producer/cloud-validation.proposal.json": {
+      "bytes": 4074,
+      "sha256": "75f423303022784489e3d3823d0328f2ca8d5b3f72393e00474e35eb1acb6253",
+      "git_blob": "3a60ae562fab04fb4bc30ce51c7b8821dd951a47"
+    },
+    "docs/generic-producer/contract-example.offline.json": {
+      "bytes": 285057,
+      "sha256": "e34b4cc3849d0500e57eed07243523fd68a806662c03bfa9452a0f1943a6f987",
+      "git_blob": "881fe6cf43491ec2d1f29190a09883875ca1ce80"
+    },
+    "docs/generic-producer/fixed-signing-policy.proposal.json": {
+      "bytes": 2150,
+      "sha256": "ecfc1d4ef86ffa1c459dd7c280518ab102fd35834bb7d4e0745cfd798c261ac6",
+      "git_blob": "a0c818d5ac2891e89bb66b924c9c1a9c009750f8"
+    },
+    "docs/generic-producer/independent-review.json": {
+      "bytes": 6742,
+      "sha256": "a69b9efc8a0e4c1757a01007539fa5482922cff355ef6476b8b6264a397eb402",
+      "git_blob": "728f218f0de25ff9a308b5acc79f4e2b26c71086"
+    },
+    "docs/generic-producer/retained-applicable.junit.xml": {
+      "bytes": 183355,
+      "sha256": "ebdfba2409c43721a7b5d73795d13cb44f9355890a8210de61b1ca482c53a6c5",
+      "git_blob": "edb403cb29c43c2d7a33a9eb82841b04becaa5d4"
+    },
+    "docs/generic-producer/retained-applicable.log": {
+      "bytes": 1392,
+      "sha256": "77110f7878543bf8b4d3fb4f909daa39c25b8a70c3d480d8f16e5af09b9b7686",
+      "git_blob": "c5422217edb62914b5baa51ca0a6dee4b06946a4"
+    },
+    "docs/generic-producer/signing-source-contract.patch": {
+      "bytes": 8690,
+      "sha256": "913f90e2c643b7751e3b568b01e1e7a26e51b4cf29bc9f61d4b0a2880f120e6e",
+      "git_blob": "e5cbad35ad1622317b9fc36a2551d7710feb5e93"
+    },
+    "docs/generic-producer/validation.json": {
+      "bytes": 2261,
+      "sha256": "8f4ccf0ddcaf36e744b1177c15ac2254230c1a78b3ba4f0753b35bca7a178385",
+      "git_blob": "dd8a8890ae44a5c5f64a19691fea5aa8daac8c04"
+    },
+    "scripts/generic_producer/.gitattributes": {
+      "bytes": 14,
+      "sha256": "a79691a93b46e49ce460c26ef22afcc03d6eca1e63bf2edbc20e96159510f6c9",
+      "git_blob": "fcadb2cf97913f58a2523f535336e725c6b59d1f"
+    },
+    "scripts/generic_producer/__init__.py": {
+      "bytes": 74,
+      "sha256": "f32d815c6c906abaa4a3e1e48f14c6c41f9f1c6995961a4b666e4f1a3e541740",
+      "git_blob": "4a66a7bfc584f5f7eb9e54fcbf96ad5cf605524d"
+    },
+    "scripts/generic_producer/policy.json": {
+      "bytes": 2801,
+      "sha256": "d16c3eefeb78fa3e3c15f9ba5446337ad39ec071e6da2fcaa8b26a29fcb7ac4c",
+      "git_blob": "ad9d12626411f9869041abaf154656a9430d7e03"
+    },
+    "scripts/generic_producer/producer.py": {
+      "bytes": 40726,
+      "sha256": "560d3f2f90465b6aa8bbc76fa62a1f24b05a30d516b528c6502a6627f0f4bca7",
+      "git_blob": "65ba61f76a865ce75a643c1aa39e14e816c1fedd"
+    },
+    "tests/.gitattributes": {
+      "bytes": 359,
+      "sha256": "b9a8ab034a046063789a8384f77f76fa458d180a2eeab38dd01edee5eebba0a1",
+      "git_blob": "064024b257bd42372eafebe9cae8251cced8ea10"
+    },
+    "tests/test_generic_producer.py": {
+      "bytes": 36488,
+      "sha256": "b16242cee133e56e981e83b2e98a40adf47d8d2540292670514c7d083cdcd441",
+      "git_blob": "b7aca92268c13a624349a09202499dc3282e158d"
+    },
+    "tests/test_generic_signing_integration.py": {
+      "bytes": 25052,
+      "sha256": "e92fd1307125350404a22c9f3326fa4ae4d7a75375d2743c462c944489098120",
+      "git_blob": "0a2111b6d5691de4b62344ffb0c38a01bbb73ce7"
+    }
+  },
+  "ordinary_clone": {
+    "clone_global_autocrlf_simulation": true,
+    "workflow_scoped_autocrlf_false": true,
+    "clone_all_changed_raw_bytes_match": true,
+    "clone_all_15_control_pins_match": true,
+    "clone_clean_including_ignored": true
+  },
+  "authenticated_api_readback": {
+    "source_commit_matches": true,
+    "source_tree_matches": true,
+    "all_changed_git_blobs_match": true,
+    "tree_truncated": false,
+    "source_branch_head_matches": true,
+    "workflow_runs_for_source": 0,
+    "main_before": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+    "main_after": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+    "critical_raw_bytes": {
+      ".github/workflows/cloud-unsigned-generic.yml": {
+        "bytes": 6126,
+        "sha256": "99350d39f656f2b9514f8c9a48b63173dba0695c4bd832169b76f1b2e216b77e",
+        "git_blob": "2e1df321e2bc0b3a98d08a1e1f9978353e51f568",
+        "raw_bytes_match": true,
+        "url": "https://github.com/justintanghx/CostFlow/blob/58b0000c53733cb7076a4448cb33afc00d4713ed/.github/workflows/cloud-unsigned-generic.yml"
+      },
+      "scripts/generic_producer/policy.json": {
+        "bytes": 2801,
+        "sha256": "d16c3eefeb78fa3e3c15f9ba5446337ad39ec071e6da2fcaa8b26a29fcb7ac4c",
+        "git_blob": "ad9d12626411f9869041abaf154656a9430d7e03",
+        "raw_bytes_match": true,
+        "url": "https://github.com/justintanghx/CostFlow/blob/58b0000c53733cb7076a4448cb33afc00d4713ed/scripts/generic_producer/policy.json"
+      },
+      "docs/generic-producer/signing-source-contract.patch": {
+        "bytes": 8690,
+        "sha256": "913f90e2c643b7751e3b568b01e1e7a26e51b4cf29bc9f61d4b0a2880f120e6e",
+        "git_blob": "e5cbad35ad1622317b9fc36a2551d7710feb5e93",
+        "raw_bytes_match": true,
+        "url": "https://github.com/justintanghx/CostFlow/blob/58b0000c53733cb7076a4448cb33afc00d4713ed/docs/generic-producer/signing-source-contract.patch"
+      }
+    }
+  },
+  "preservation": {
+    "runtime_saved_commit": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+    "runtime_worktree_clean": true,
+    "shared_native_and_windows_guard_files_changed": false,
+    "integration_refs_main_tags_releases_updated": false,
+    "private_values_accessed": false,
+    "app_pat_secret_security_settings_changed": false,
+    "cloud_ci_activated": false
+  },
+  "acceptance": "Offline preparation reviewed and pushed only; installation/real CI/Windows producer/upload/native custody/trust/signing pending separate authority."
+}
