@@ -1,0 +1,150 @@
+{
+  "schema": "costflow.public_root_exact_delete_question_candidate.v1",
+  "base": {
+    "commit": "f49d5ea6d1121e3b7b46462b2d30d02dbd8ed6ca",
+    "tree": "70cabd23d630ccc1ea43179532a2b680fd3c11c4"
+  },
+  "observed_outcome": {
+    "run": 37165794918,
+    "source_commit": "18bab4779660cbaf111620960ad99cd7bdc33a13",
+    "artifact_id": 11288653980,
+    "observation_sha256": "6e01228ac0b146e793077fefce3ef20a665f1f8e16a9fed034129cf77185a213",
+    "delete_png_sha256": "d0bcca6a01a5eea0d4311616453ac4595488cb7b7fc4afa5e2ec023ede9ec121",
+    "native_add_and_new_owned_context_positive": true,
+    "delete_only_failed_predicate": "exact_operation_question_not_proved",
+    "other_17_conditions_positively_observed": true,
+    "delete_reserved": false,
+    "delete_input_attempted": false,
+    "cleanup_qualified": false,
+    "baseline_qualified": false,
+    "v6_consumed": true,
+    "v6_retry_allowed": false
+  },
+  "change": {
+    "exact_question": "Do you want to DELETE the following certificate from the Root Store?",
+    "confirmation_files": [
+      "scripts/PublicRootConfirmation.ps1",
+      "scripts/CostFlowPublicRootConfirmation.cs"
+    ],
+    "only_literal_changed_in_both_confirmation_files": true,
+    "matching": "Existing ordinal sentence match within safe Static text; no generic DELETE keyword, aliases or case-insensitive expansion",
+    "add_question_unchanged": true,
+    "ca_der_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+    "ca_sha1": "87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4",
+    "owned_context_and_complete_unique_window_required": true,
+    "once_per_operation_and_no_retry_unchanged": true,
+    "native_and_total_deadlines_unchanged": true
+  },
+  "regression": {
+    "source": "Actual immutable v6 deletion controls; actual PS decision and actual C# TryConfirm via existing local user32 ABI shim",
+    "cases": [
+      "observed exact question positive",
+      "other CA",
+      "other SHA1",
+      "other operation",
+      "old generic question",
+      "text read failure",
+      "character cap",
+      "missing fingerprint",
+      "unowned delete",
+      "other DER"
+    ],
+    "no_new_framework": true,
+    "real_windows_or_certificate_store_calls": false
+  },
+  "unchanged_critical_files": [
+    {
+      "path": "scripts/CostFlowCurrentUserRoot.cs",
+      "sha256": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/CostFlowPublicRootObserver.cs",
+      "sha256": "aa2f6547253a2c77e0497b4fe18818302fc7c3a434e2221810ccd1ab5bc10f2b",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/Invoke-PreparedSigning.ps1",
+      "sha256": "234eac604d5b4f6d5250d6c07cfa4d453fedd8a5e020add70d46f01e73fcbab8",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/Invoke-SigningNativeRehearsal.ps1",
+      "sha256": "97eafd649737db24f3abeb0b3ff27a9d646f845980cef176d364dcb5d17407b5",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "tests/prepared_signing_ownership.ps1",
+      "sha256": "e1d5d60e11be7e0568d3f1d164869b33beba5a029d5c4c76bcff061e4156cd86",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_guard.py",
+      "absent_from_base_and_candidate": true
+    },
+    {
+      "path": "scripts/cloud_windows_acceptance.py",
+      "sha256": "77c2bfabc92628d4158bc03f359116791dd3713c14babb7c681b83c7406ac9fc",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_signature.py",
+      "sha256": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_inputs.py",
+      "sha256": "8aee2e4d6108e6df01acc4dd24e8b5e6c115ca1ab0d5d373435f2a7180b8639b",
+      "unchanged_from_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_recovery.py",
+      "absent_from_base_and_candidate": true
+    }
+  ],
+  "next_activation": {
+    "ref": "refs/heads/cloud/signing-root-rehearsal-activation-v7",
+    "workflow_disabled": true,
+    "approval_disabled": true,
+    "source_review_required": true,
+    "zero_spend_review_required": true,
+    "ci_approved": false
+  },
+  "offline_validation": {
+    "focused_passed": 32,
+    "retained_gate_files": [
+      "tests/test_cloud_signed_transport.py",
+      "tests/test_cloud_signing_trust.py",
+      "tests/test_owner_signing_handoff.py",
+      "tests/test_owner_signing_launch.py",
+      "tests/test_prepared_signing.py",
+      "tests/test_public_root_observer.py",
+      "tests/test_public_root_supervisor.py",
+      "tests/test_release_signing_preflight.py",
+      "tests/test_signing_cleanup_ownership.py",
+      "tests/test_signing_native_rehearsal.py",
+      "tests/test_public_root_confirmation.py"
+    ],
+    "final_gate": "passed",
+    "retained_gate_counts": {
+      "tests": 699,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "retained_gate_seconds": 165.74,
+    "junit_sha256": "b40644f5b7b6c947cb9193b9e2e2dda4312cbb8787644262e93b8f23a9ee6a2b",
+    "ruff": "passed",
+    "git_diff_check": "passed"
+  },
+  "qualification": {
+    "previous_native_add_positive": true,
+    "native_owned_delete": false,
+    "root_cleanup": false,
+    "baseline": false,
+    "real_signing": false,
+    "public_smartscreen_reputation": false,
+    "release": false,
+    "production_changed": false
+  }
+}

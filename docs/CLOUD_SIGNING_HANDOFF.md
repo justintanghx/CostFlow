@@ -1,6 +1,16 @@
 # CostFlow cloud signing preparation — zero added spend
 
-## Current outcomes and disabled target-thread Root repair — October 3
+## Current native Add evidence and disabled deletion repair — October 4
+
+Consumed [v6-r2 run 37165794918](https://github.com/justintanghx/CostFlow/actions/runs/37165794918)
+positively showed native Add and a new exact owned context. Deletion stopped
+before reservation/input solely because the real same-CA/SHA1 warning asks
+`Do you want to DELETE the following certificate from the Root Store?`.
+[Immutable outcome](https://github.com/justintanghx/CostFlow/blob/f49d5ea6d1121e3b7b46462b2d30d02dbd8ed6ca/docs/signing-owner-approval/run-37165794918.json)
+keeps cleanup, baseline and final store state unqualified. The offline v7 candidate
+aligns only this exact question in both confirmation checks, retains the other
+17 conditions and all native bounds, and remains disabled for parent review.
+Neither v5 nor v6 may be rerun; no new CI or key operation is approved here.
 
 Real current-source unsigned Pack [run 37156911118](https://github.com/justintanghx/CostFlow/actions/runs/37156911118)
 **succeeded**, attempt 1, from source `550d14fbfb4d90867b66c639fff75237c456020d`,
@@ -46,7 +56,7 @@ placeholder, not proof of certificate absence, mutation or cleanup. This v5 ref
 and run are consumed and must not be rerun.
 
 The next **offline-only** candidate proposes fresh ref
-`cloud/signing-root-rehearsal-activation-v6`. Observer discovery and both native
+`cloud/signing-root-rehearsal-activation-v7`. Observer discovery and both native
 consent checks now share `EnumThreadWindows` for the bound importer native TID;
 every callback still verifies importer PID/TID. Unrelated desktop windows cannot
 truncate the target search. The complete target enumeration must contain exactly
@@ -69,7 +79,7 @@ control protocol records observer failure; it never supplies cleanup proof.
 
 The parent has accepted that a single targeted Yes for this same public-CA
 operation fits the user's existing disposable-runner CurrentUser approval.
-The v6 workflow and approval remain literal-disabled and require the parent's
+The v7 workflow and approval remain literal-disabled and require the parent's
 source and $0 allocation review before any activation. The existing 15:33 UTC
 account evidence is 342.3 used / 1,657.7 remaining of 2,000 included minutes,
 Actions budget $0 and Stop usage enabled. Subsequent known-run accounting is a

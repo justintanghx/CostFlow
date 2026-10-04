@@ -132,7 +132,7 @@ public static class Consent {
                 } else publicText+=read.Value+"\n";
             }
             string hex=System.Text.RegularExpressions.Regex.Replace(publicText.ToUpperInvariant(),"[^0-9A-F]","");
-            string question=operation=="add" ? "Do you want to install this certificate?" : "Do you want to delete this certificate?";
+            string question=operation=="add" ? "Do you want to install this certificate?" : "Do you want to DELETE the following certificate from the Root Store?";
             if(buttons!=2 || yes==IntPtr.Zero || no==IntPtr.Zero ||
                 !publicText.Contains("CostFlow Internal CA",StringComparison.Ordinal) ||
                 !hex.Contains("87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4",StringComparison.Ordinal) ||

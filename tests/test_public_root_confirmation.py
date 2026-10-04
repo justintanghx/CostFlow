@@ -77,7 +77,7 @@ def test_decision_requires_fresh_exact_scope_and_unique_yes_and_independent_owne
     if change in {'owned_delete', 'unowned_delete'}:
         candidate['stage'] = control['stage'] = 'delete captured context begin'
         control['owned_cleanup'] = change == 'owned_delete'
-        candidate['control_observation']['controls'][0]['text'] = 'Do you want to delete this certificate?'
+        candidate['control_observation']['controls'][0]['text'] = 'Do you want to DELETE the following certificate from the Root Store?'
     elif change == 'preserved_text':
         candidate['preserved_prior_safe_text'] = True
     elif change in {'pid', 'tid'}:
@@ -141,7 +141,7 @@ namespace CostFlow.PublicRootConfirmation {public static class Consent {
     script += observer_function('Get-PublicRootIdentity', 'Get-PublicRootDialogMatch',
         'Get-PublicRootObservationScope', 'Read-PublicRootDialogControls', 'New-PublicRootDialogObservation', 'Write-Observation')
     script += f"$Directory='{tmp_path}';$process=[Diagnostics.Process]::GetCurrentProcess();[CostFlow.PublicRootObservation.Native]::Pid=$PID;"
-    question = 'Do you want to delete this certificate?' if case == 'unowned_delete' else 'Do you want to install this certificate?'
+    question = 'Do you want to DELETE the following certificate from the Root Store?' if case == 'unowned_delete' else 'Do you want to install this certificate?'
     sha = 'F' * 40 if case == 'wrong_fingerprint' else '87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4'
     no = 'Yes' if case == 'duplicate_yes' else '&No'
     script += f"[CostFlow.PublicRootObservation.Native]::Classes=@('Static','Static','Button','Button');[CostFlow.PublicRootObservation.Native]::Texts=@('CostFlow Internal CA {sha}','{question}','&Yes','{no}');"
@@ -276,6 +276,7 @@ public static class MockUser32 {
 namespace CostFlow.PublicRootObservation {
 public static class Native {
     public static uint Pid;public static int Mode,Reads,MetadataReads,UnrelatedReads,SidReads;
+    public static string[] Texts;public static int FailText=-1,CapText=-1;
     public sealed class TextRead {public string Value;public bool Success;public bool CharacterCapReached;public int Error;}
     static int Target {get {return Mode==2 ? 33 : Mode==10 &&
         CostFlow.PublicRootConfirmation.MockUser32.MockEnumCalls()>=3 ? 119 : 120;}}
@@ -308,11 +309,12 @@ public static class Native {
         return new[] {(IntPtr)1001,(IntPtr)1002,(IntPtr)1003,(IntPtr)1004};
     }
     public static TextRead ReadText(IntPtr hwnd) {
-        Reads++;string value=hwnd.ToInt32()==1001 ?
+        Reads++;int index=hwnd.ToInt32()-1001;string value=Texts!=null ? Texts[index] : hwnd.ToInt32()==1001 ?
             "CostFlow Internal CA 87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4" :
             hwnd.ToInt32()==1002 ? "Do you want to install this certificate?" :
             hwnd.ToInt32()==1003 ? "&Yes" : "&No";
-        return new TextRead {Value=value,Success=true};
+        bool success=index!=FailText;
+        return new TextRead {Value=success ? value : "",Success=success,Error=success ? 0 : 1460,CharacterCapReached=index==CapText};
     }
 }}
 '''
@@ -329,6 +331,67 @@ def native_thread_shim(tmp_path_factory):
     subprocess.run([gcc, '-shared', '-fPIC', '-O2', '-Wall', '-Werror', '-o', str(library), str(source)],
                    capture_output=True, text=True, check=True)
     return library
+
+
+@pytest.mark.parametrize('case', ['valid', 'other_ca', 'other_sha1', 'other_operation',
+    'old_generic_question', 'read_failure', 'character_cap', 'missing_fingerprint',
+    'unowned_delete', 'other_der'])
+def test_actual_ps_and_native_confirm_observed_exact_owned_root_delete_only(
+        tmp_path, native_thread_shim, case):
+    evidence = ROOT / 'docs/signing-owner-approval/run-37165794918.observation.json'
+    assert hashlib.sha256(evidence.read_bytes()).hexdigest() == '6e01228ac0b146e793077fefce3ef20a665f1f8e16a9fed034129cf77185a213'
+    observed = json.loads(evidence.read_text())
+    predicates = observed['confirmations'][1]['decision']['predicates']
+    assert len(predicates) == 18 and sum(predicates.values()) == 17
+    assert [name for name, passed in predicates.items() if not passed] == ['exact_operation_question']
+    controls = observed['candidates'][1]['control_observation']['controls']
+    texts = [row['text'] for row in controls if row['class'] == 'Static']
+    texts += [row['text'] for row in controls if row['class'] == 'Button']
+    question = 'Do you want to DELETE the following certificate from the Root Store?'
+    assert question in texts[1] and texts[2:] == ['&Yes', '&No']
+    if case == 'other_ca':
+        texts[1] = texts[1].replace('CostFlow Internal CA', 'Other CA')
+    elif case == 'other_sha1':
+        texts[1] = texts[1].replace('87734B6E F04C407D 3DC2E149 06C8ECBE EAEB8EC4', 'FFFFFFFF ' * 5)
+    elif case == 'old_generic_question':
+        texts[1] = texts[1].replace(question, 'Do you want to delete this certificate?')
+    elif case == 'missing_fingerprint':
+        texts[1] = texts[1].split('Thumbprint (sha1)', 1)[0]
+    data, metadata = tmp_path / 'texts.json', tmp_path / 'metadata.cs'
+    data.write_text(json.dumps(texts))
+    metadata.write_text(THREAD_ENUM_METADATA)
+    script = f"$ErrorActionPreference='Stop';Add-Type -Path @('{metadata}','{NATIVE}');" + helpers()
+    script += observer_function('Get-PublicRootIdentity', 'Get-PublicRootDialogMatch',
+        'Get-PublicRootObservationScope', 'Read-PublicRootDialogControls', 'New-PublicRootDialogObservation')
+    script += f"[CostFlow.PublicRootConfirmation.MockUser32]::Load('{native_thread_shim}');[CostFlow.PublicRootConfirmation.MockUser32]::MockSetCase(1);[CostFlow.PublicRootObservation.Native]::Pid=$PID;[CostFlow.PublicRootObservation.Native]::Texts=@(Get-Content -Raw '{data}'|ConvertFrom-Json);"
+    if case == 'read_failure':
+        script += '[CostFlow.PublicRootObservation.Native]::FailText=1;'
+    elif case == 'character_cap':
+        script += '[CostFlow.PublicRootObservation.Native]::CapText=1;'
+    stage = 'add exact public root begin' if case == 'other_operation' else 'delete captured context begin'
+    owned = '$false' if case == 'unowned_delete' else '$true'
+    script += f"$p=[Diagnostics.Process]::GetCurrentProcess();$der=[IO.File]::ReadAllBytes('{ROOT / 'scripts/public/costflow_ca.cer'}');$id=Get-PublicRootIdentity $der;"
+    if case == 'other_der':
+        script += "$id.sha256=('F'*64);$der=[byte[]](1);"
+    script += f"$control=@{{stage='{stage}';importer_pid=$PID;native_thread_id=456;importer_started_ticks=$p.StartTime.ToUniversalTime().Ticks;owned_cleanup={owned}}};$row=@{{pid=$PID;tid=456;class='#32770'}};$candidate=New-PublicRootDialogObservation ([IntPtr]120) $row $PID 456 'S-1-5-21' 'S-1-5-21' $p.SessionId $p.SessionId '{stage}' $id {owned};"
+    script += "$importer=@{alive=$true;pid=$PID;started_ticks=$p.StartTime.ToUniversalTime().Ticks;sid='S-1-5-21';session=$p.SessionId;window_station='WinSta0';thread_desktop='Default'};$decision=Get-PublicRootConfirmationDecision $candidate $control $importer 'S-1-5-21' $p.SessionId $id;"
+    script += f"$native=[CostFlow.PublicRootConfirmation.Consent]::TryConfirm([IntPtr]120,$PID,456,'S-1-5-21',$p.SessionId,$p.StartTime.ToUniversalTime().Ticks,'{stage}',{owned},$der);@{{decision=$decision;native=$native;clicks=[CostFlow.PublicRootConfirmation.MockUser32]::MockClickCalls();unrelated_reads=[CostFlow.PublicRootObservation.Native]::UnrelatedReads}}|ConvertTo-Json -Depth 5 -Compress"
+    actual = run_pwsh(script, tmp_path)
+    assert len(actual['decision']['predicates']) == 18 and actual['unrelated_reads'] == 0
+    assert actual['decision']['allowed'] is (case == 'valid')
+    assert actual['native']['Attempted'] is (case == 'valid')
+    assert actual['clicks'] == (1 if case == 'valid' else 0)
+    if case == 'valid':
+        assert all(actual['decision']['predicates'].values()) and actual['native']['MessageCompleted']
+    elif case in ('read_failure', 'character_cap'):
+        assert not actual['decision']['predicates']['safe_controls']
+        assert actual['native']['Reason'] == 'fresh_text_incomplete'
+    elif case == 'other_der':
+        assert actual['native']['Reason'] == 'public_der_changed'
+    elif case == 'unowned_delete':
+        assert actual['native']['Reason'] == 'operation_binding_not_proved'
+    else:
+        assert actual['native']['Reason'] == 'exact_operation_text_not_proved'
 
 
 @pytest.mark.parametrize('mode,reason', [

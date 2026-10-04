@@ -35,7 +35,7 @@ function Get-PublicRootConfirmationDecision([hashtable]$Candidate,$Control,[hash
     $buttons=@($Candidate.control_observation.controls|Where-Object {$_.class -ceq 'Button'})
     $yes=@($buttons|Where-Object {$_.text -cin @('Yes','&Yes')});$no=@($buttons|Where-Object {$_.text -cin @('No','&No')})
     $text=(@($Candidate.control_observation.controls|Where-Object {$_.class -ceq 'Static'}|ForEach-Object {$_.text}) -join "`n")
-    $question=$(if($operation -ceq 'add'){'Do you want to install this certificate?'}else{'Do you want to delete this certificate?'})
+    $question=$(if($operation -ceq 'add'){'Do you want to install this certificate?'}else{'Do you want to DELETE the following certificate from the Root Store?'})
     $predicates=@{operation=[bool]$operation;public_der=$Identity.sha256 -ceq '5D4E6BA6D3BB0AC2A39E270874F3EA6A9AFA3239C05CB9D706583B0CBD44E5A9';
         displayed_sha1=$Candidate.public_ca_match.sha1;exact_ca=$Candidate.public_ca_match.exact_public_ca;
         fresh_scope=$Candidate.observation_scope.allowed;safe_controls=$Candidate.control_observation.screenshot_safe;
