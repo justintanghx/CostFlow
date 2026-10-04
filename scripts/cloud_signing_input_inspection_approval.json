@@ -1,0 +1,20 @@
+{
+  "schema": "costflow.signing_input_inspection_approval.v1",
+  "enabled": false,
+  "repository": "justintanghx/CostFlow",
+  "owner": "justintanghx",
+  "implementation": {"commit": "", "tree": ""},
+  "files": {},
+  "activation": {
+    "ref": "refs/heads/cloud/signing-input-inspection-activation-v1",
+    "workflow_path": ".github/workflows/cloud-signing-input-inspection.yml"
+  },
+  "limits": {
+    "job_minutes": 10, "max_weighted_minutes": 20, "max_runs": 1, "max_attempts": 1,
+    "payload_bytes": 1073741824, "source_archive_bytes": 134217728,
+    "metadata_bytes": 1048576, "receipt_bytes": 65536, "upload_bytes": 131072,
+    "retention_days": 1, "max_incremental_usd": 0
+  },
+  "input": {},
+  "zero_spend": {"approved": false, "evidence_sha256": ""}
+}

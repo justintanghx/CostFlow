@@ -1,0 +1,117 @@
+name: Existing v5 signing input inspection (disabled)
+'on':
+  push:
+    branches: [cloud/signing-input-inspection-activation-v1]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: costflow-signing-input-inspection-once
+  cancel-in-progress: false
+jobs:
+  input_inspection:
+    if: >-
+      false && github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true && github.event.deleted == false &&
+      github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000' &&
+      github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/cloud/signing-input-inspection-activation-v1' &&
+      github.workflow_sha == github.sha && github.event.after == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: inspection-code
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      FROZEN_IMPLEMENTATION_SHA: ''
+      FROZEN_IMPLEMENTATION_TREE: ''
+      FROZEN_APPROVAL_SHA256: ''
+    steps:
+      - name: Reject missing immutable pins before checkout or download
+        working-directory: ${{ github.workspace }}
+        run: |
+          if($env:FROZEN_IMPLEMENTATION_SHA -cnotmatch '^[0-9a-f]{40}$' -or
+              $env:FROZEN_IMPLEMENTATION_TREE -cnotmatch '^[0-9a-f]{40}$' -or
+              $env:FROZEN_APPROVAL_SHA256 -cnotmatch '^[0-9a-f]{64}$') {throw 'INSPECTION_IMMUTABLE_PINS_REQUIRED'}
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: authorization
+          persist-credentials: false
+          sparse-checkout: scripts/cloud_signing_input_inspection_approval.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_IMPLEMENTATION_SHA }}
+          path: inspection-code
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13.7'
+      - name: Read exact producer, source, artifact and one consumer run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          try {
+            $api=Join-Path $env:RUNNER_TEMP 'costflow-input-api'
+            [void](New-Item -ItemType Directory -Path $api -ErrorAction Stop)
+            $headers=@{Authorization=('Bearer '+$env:GH_TOKEN);Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
+            $paths=@{run='actions/runs/37156911118';artifact='actions/artifacts/11285802911';
+              source='git/commits/550d14fbfb4d90867b66c639fff75237c456020d';
+              history='actions/runs?branch=cloud%2Fsigning-input-inspection-activation-v1&per_page=2'}
+            foreach($name in $paths.Keys) {
+              $value=Invoke-RestMethod -Uri ('https://api.github.com/repos/justintanghx/CostFlow/'+$paths[$name]) -Headers $headers -TimeoutSec 30 -MaximumRedirection 0
+              [IO.File]::WriteAllText((Join-Path $api ($name+'.json')),($value|ConvertTo-Json -Depth 40),[Text.UTF8Encoding]::new($false))
+            }
+          } catch {throw 'INSPECTION_PROVENANCE_UNAVAILABLE'}
+      - name: Verify approved one-run allocation before downloading the original bytes
+        run: |
+          python scripts/cloud_signing_input_inspection.py preflight `
+            --approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_input_inspection_approval.json" `
+            --approval-sha256 $env:FROZEN_APPROVAL_SHA256 --api-root "$env:RUNNER_TEMP/costflow-input-api"
+          exit $LASTEXITCODE
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          repository: justintanghx/CostFlow
+          run-id: '37156911118'
+          artifact-ids: '11285802911'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/costflow-input-raw
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Measure preinstalled Microsoft SDK without executing any tool or input
+        run: |
+          ./scripts/Measure-CostFlowSigningSdk.ps1 -Output "$env:RUNNER_TEMP/costflow-input-sdk.json"
+      - name: Read every original member and create the small internal-test input receipt
+        id: inspect
+        run: |
+          $files=@(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/costflow-input-raw" -File)
+          if($files.Count -ne 1 -or @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/costflow-input-raw").Count -ne 1) {throw 'INSPECTION_ONE_RAW_ARCHIVE_REQUIRED'}
+          python scripts/cloud_signing_input_inspection.py inspect `
+            --approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_input_inspection_approval.json" `
+            --approval-sha256 $env:FROZEN_APPROVAL_SHA256 --api-root "$env:RUNNER_TEMP/costflow-input-api" `
+            --outer $files[0].FullName --scratch "$env:RUNNER_TEMP/costflow-input-inspected" `
+            --sdk "$env:RUNNER_TEMP/costflow-input-sdk.json" --receipt "$env:RUNNER_TEMP/costflow-input-receipt.json"
+          exit $LASTEXITCODE
+      - name: Bound the public receipt before upload
+        if: always()
+        id: receipt
+        run: |
+          $path=Join-Path $env:RUNNER_TEMP 'costflow-input-receipt.json'
+          if(-not (Test-Path -LiteralPath $path -PathType Leaf)) {'ready=false' >> $env:GITHUB_OUTPUT;exit 0}
+          $item=Get-Item -LiteralPath $path
+          if($item.Length -le 0 -or $item.Length -gt 65536 -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {throw 'INSPECTION_RECEIPT_UPLOAD_REFUSED'}
+          "path=$path" >> $env:GITHUB_OUTPUT
+          'ready=true' >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always() && steps.receipt.outputs.ready == 'true'
+        with:
+          name: costflow-input-inspection-receipt
+          path: ${{ steps.receipt.outputs.path }}
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error

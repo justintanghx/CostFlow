@@ -160,6 +160,22 @@ action to measure the exact existing bytes and preinstalled Microsoft signtool.
 This is a disabled proposal, not a CI allocation or a claim of measured inputs.
 The earlier pending packet and its four blocker records remain immutable history.
 
+The no-key consumer is now implemented in
+`scripts/cloud_signing_input_inspection.py`, with the disabled
+`.github/workflows/cloud-signing-input-inspection.yml` and read-only
+`scripts/Measure-CostFlowSigningSdk.ps1`. It reuses the retained complete ZIP,
+inventory and source checks, derives a distinct deterministic internal input
+manifest, and uploads only a bounded inspection receipt. The parent reserved
+20 weighted minutes for one standard Windows job (10 minutes); this preparation
+still needs the parent's exact-source execution review. No further user budget
+response or Secret handoff is needed. Native SDK observation and original v5
+byte inspection remain unexecuted; the later real-signing contract route and
+owner launch are not automatically activated by this preparation. The
+[frozen consumer proposal](signing-owner-approval/v5-input-consumer-frozen-20261004.json)
+supersedes the earlier proposal's inspection-authorization question. The SDK
+receipt records vendor signature type/identity and hash; the optional vendor
+timestamp-certificate identifier is not a required or implemented field.
+
 ## Current boundary — October 3 owner storage complete
 
 The owner reported successful `StoreDisabled` at 17:24:17 UTC, message
