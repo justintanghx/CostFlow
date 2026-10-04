@@ -71,7 +71,11 @@ The minimum future production verification sequence is:
    The executor catalog query is repaired and local real PostgreSQL17 SQL/client
    tests pass. Original missing SQLSTATE/return-code evidence stays unknown;
    Supabase15/container/files qualification remains pending. The consumed
-   approval grants no retry, and this preparation activates no CI.
+   approval grants no retry. A separately approved [replacement attempt](../../docs/rehearsal/components-repaired-native-attempt-20261004/README.md)
+   then passed the corrected globals/role/createdb steps but all three cases
+   stopped at primary pg_restore exit1 on a missing GraphQL routine ACL target.
+   Owned cleanup passed; intended negative probes/files/final DB oracles were
+   not reached. Its approval is also consumed; no automatic retry is authorized.
    Exercise the ten-service startup order with synthetic/sanitized data in existing
    cloud CI, within accepted CI/time limits and without activation in this task.
    Real component recovery and secret custody still require private live readback.

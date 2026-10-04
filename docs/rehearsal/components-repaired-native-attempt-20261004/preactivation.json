@@ -1,0 +1,11 @@
+{
+  "all_reads_completed_before_parent_recorded_at": "2026-10-04T09:33:00.687434+00:00",
+  "connected_run_query": "https://api.github.com/repos/justintanghx/CostFlow/actions/runs?branch=cloud%2Fsame-host-components-repaired-20261004&per_page=100",
+  "connected_run_total_count_before_activation": 0,
+  "connected_runs_before_activation": [],
+  "creation_only_push": "git push --atomic --force-with-lease=refs/heads/cloud/same-host-components-repaired-20261004: origin HEAD:refs/heads/cloud/same-host-components-repaired-20261004",
+  "new_activation_ref": "refs/heads/cloud/same-host-components-repaired-20261004",
+  "push_confirmed_new_branch": true,
+  "remote_ref_absent": true,
+  "retry_or_force_update_existing_ref": false
+}

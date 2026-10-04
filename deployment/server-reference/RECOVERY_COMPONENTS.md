@@ -12,6 +12,11 @@ explain exact diagnostics, case isolation and the remaining Supabase15/container
 qualification. These local tests do not qualify component files, production
 recovery or application startup. Original receipts remain unchanged; no retry
 or CI activation is authorized by this preparation.
+The subsequently approved [replacement native attempt](../../docs/rehearsal/components-repaired-native-attempt-20261004/README.md)
+collected all three cases, but each stopped at first-DB pg_restore exit1 on a
+missing `graphql_public.graphql` ACL target. Owned cleanup passed; secondary
+corruption/late-drift probes and files/final DB oracles were not reached. No
+completed component restore or retry authority is derived from that attempt.
 
 Evaluate one real isolated single-DB restore on Lighthouse first with fresh
 scope-specific capacity evidence. Neither a second host nor15GiB root free is a
