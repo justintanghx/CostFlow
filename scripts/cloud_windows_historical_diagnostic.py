@@ -72,6 +72,7 @@ FAILURE_PAIR_WIRE_CAP = 192 * 1024
 FAILURE_PAIR_SCOPES = {"native-passive", "observer-snapshots", "parent-observation"}
 FIXTURE_PATH = "tests/fixtures/cloud_windows_historical_246/inputs.zip"
 UPGRADE_FIXTURE_PATH = "tests/fixtures/cloud_windows_historical_244_246/inputs.zip"
+NATIVE_UPGRADE_FIXTURE_PATH = "tests/fixtures/cloud_windows_native_upgrade_244_246/inputs.zip"
 CANONICAL_SHA256 = "d27346f7dcaa1f47aca5088212176098134093df56bfe0be2e3c78fbca092711"
 PROOF_SHA256 = "2104a5719387af3935d61529c7b1e8c0021ed25717d769daa7cf5e40edd144e0"
 FIXTURE_MEMBERS = {"freeze.json", "acquisition.json", "public-proof.json", "canonical-public-evidence-246.json"}
@@ -222,15 +223,24 @@ def installed_version(path: Path, checks: dict | None = None, *, version: str = 
 
 def repository_fixture(checkout: Path, commit: str, tree: str, blob: str, sha256: str,
                        freeze_sha256: str, acquisition_sha256: str, source: dict, output: str,
-                       *, baseline_pins: dict | None = None) -> dict:
-    """Bind the fixed four-member diagnostic or seven-member upgrade fixture."""
+                       *, baseline_pins: dict | None = None, native_input_pins: dict | None = None) -> dict:
+    """Bind fixed external-proof fixtures or the five-JSON native upgrade fixture."""
+    native_members = {"baseline-freeze.json", "public-native-input.json", "baseline-public-native-input.json"}
+    if native_input_pins is not None and (baseline_pins is not None or not isinstance(native_input_pins, dict)
+            or set(native_input_pins) != native_members
+            or any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None
+                   for value in native_input_pins.values())):
+        raise RuntimeError("Three exact independent native upgrade input hashes required")
+    native_required = native_input_pins is not None
+    upgrade_pair = baseline_pins is not None or native_required
     extra_members = {"baseline-freeze.json", "baseline-public-proof.json", "canonical-public-evidence-244.json"}
     if baseline_pins is not None and (not isinstance(baseline_pins, dict) or set(baseline_pins) != extra_members
             or any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None
                    for value in baseline_pins.values())):
         raise RuntimeError("Three exact independent public baseline input hashes required")
-    fixture_path = FIXTURE_PATH if baseline_pins is None else UPGRADE_FIXTURE_PATH
-    members = FIXTURE_MEMBERS if baseline_pins is None else FIXTURE_MEMBERS | extra_members
+    fixture_path = NATIVE_UPGRADE_FIXTURE_PATH if native_required else UPGRADE_FIXTURE_PATH if upgrade_pair else FIXTURE_PATH
+    members = ({"freeze.json", "acquisition.json"} | native_members if native_required
+               else FIXTURE_MEMBERS | extra_members if upgrade_pair else FIXTURE_MEMBERS)
     if (any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{40}", value) is None
             for value in (commit, tree, blob))
             or any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None
@@ -271,15 +281,17 @@ def repository_fixture(checkout: Path, commit: str, tree: str, blob: str, sha256
                        or entry.flag_bits & 1 for entry in entries)):
             raise RuntimeError("Exact fixed bounded uncompressed public JSON inputs required")
         contents = {entry.filename: archive.read(entry) for entry in entries}
-    expected = {"freeze.json": freeze_sha256, "acquisition.json": acquisition_sha256,
-                "public-proof.json": PROOF_SHA256, "canonical-public-evidence-246.json": CANONICAL_SHA256}
+    expected = {"freeze.json": freeze_sha256, "acquisition.json": acquisition_sha256}
+    expected.update(native_input_pins if native_required else
+                    {"public-proof.json": PROOF_SHA256, "canonical-public-evidence-246.json": CANONICAL_SHA256})
     if baseline_pins is not None:
         expected.update(baseline_pins)
     if any(hashlib.sha256(contents[name]).hexdigest() != digest for name, digest in expected.items()):
         raise RuntimeError("Frozen public input hash mismatch")
     freeze = json.loads(contents["freeze.json"])
     acquisition = json.loads(contents["acquisition.json"])
-    proof = json.loads(contents["public-proof.json"])
+    proof_name = "public-native-input.json" if native_required else "public-proof.json"
+    proof = json.loads(contents[proof_name])
     if (not isinstance(freeze, dict) or set(freeze) != {"schema", "ready", "source", "product_source", "assets"}
             or freeze.get("schema") != SCHEMA or freeze.get("ready") is not True
             or freeze.get("product_source") != PRODUCT_SOURCE or freeze.get("source") != source
@@ -289,24 +301,25 @@ def repository_fixture(checkout: Path, commit: str, tree: str, blob: str, sha256
     known = [cloud_release_assets.known_asset(asset_id) for asset_id in ROLE_IDS.values()]
     assets = {role: {key: row[key] for key in ("name", "bytes", "sha256")}
               for role, row in zip(ROLE_IDS, known, strict=True)}
-    assets["proof"] = {"name": "public-proof.json", "bytes": len(contents["public-proof.json"]),
-                       "sha256": PROOF_SHA256}
-    baseline_known = [] if baseline_pins is None else [cloud_release_assets.known_asset(asset_id)
-                                                     for asset_id in BASELINE_ROLE_IDS.values()]
+    assets["proof"] = {"name": proof_name, "bytes": len(contents[proof_name]), "sha256": expected[proof_name]}
+    baseline_known = [] if not upgrade_pair else [cloud_release_assets.known_asset(asset_id)
+                                                for asset_id in BASELINE_ROLE_IDS.values()]
     if plan["assets"] != baseline_known + known or freeze.get("assets") != assets:
         raise RuntimeError("Only the exact two historical assets and public proof are permitted")
-    validate_proof(proof, assets)
-    if baseline_pins is not None:
+    validate_proof(proof, assets, native_trust_required=native_required)
+    if upgrade_pair:
         baseline = json.loads(contents["baseline-freeze.json"])
         baseline_assets = {role: {key: row[key] for key in ("name", "bytes", "sha256")}
                            for role, row in zip(BASELINE_ROLE_IDS, baseline_known, strict=True)}
-        baseline_assets["proof"] = {"name": "baseline-public-proof.json",
-                                   "bytes": len(contents["baseline-public-proof.json"]),
-                                   "sha256": baseline_pins["baseline-public-proof.json"]}
+        baseline_proof_name = "baseline-public-native-input.json" if native_required else "baseline-public-proof.json"
+        baseline_assets["proof"] = {"name": baseline_proof_name,
+                                   "bytes": len(contents[baseline_proof_name]),
+                                   "sha256": expected[baseline_proof_name]}
         if baseline != {"schema": SCHEMA, "ready": True, "source": source,
                         "product_source": BASELINE_SOURCE, "assets": baseline_assets}:
             raise RuntimeError("Baseline public inputs must bind exact fixed 2.4.4 identity and harness")
-        validate_proof(json.loads(contents["baseline-public-proof.json"]), baseline_assets, version="2.4.4")
+        validate_proof(json.loads(contents[baseline_proof_name]), baseline_assets, version="2.4.4",
+                       native_trust_required=native_required)
     if acceptance.digest(bundle) != sha256 or git("status", "--porcelain", "--untracked-files=normal"):
         raise RuntimeError("Fixture changed during input validation")
     target = Path(output).absolute()
@@ -316,6 +329,10 @@ def repository_fixture(checkout: Path, commit: str, tree: str, blob: str, sha256
     destination = cloud_dev.fresh_output(output)
     for name, content in contents.items():
         (destination / name).write_bytes(content)
+    if native_required:
+        # This public DER is derived from the hash-bound JSON, never another input
+        # source or an assertion of system trust. Root mutation has separate gates.
+        (destination / "costflow_ca.cer").write_bytes(base64.b64decode(proof["root_der_base64"], validate=True))
     print('{"historical_fixture":"source.after"}', file=sys.stderr, flush=True)
     cloud_dev.check_source(source["commit"], source["tree"])
     return {"prepared": True, "fixture_commit": commit, "fixture_tree": tree, "fixture_blob": blob,
@@ -4463,6 +4480,14 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
             files, proof = context["files"], context["proof"]
             step = setup_step
             install_ordinary(version)
+            if selected_context.get("native_trust_required", False):
+                step = "baseline_installed_native_trust" if version == "2.4.4" else "upgrade_installed_native_trust"
+                observed = result["steps"][step] = {"checks": {}, "files": {},
+                    "policy": "cache-only-no-revocation", "temporary_root_scope": True,
+                    "outside_runner_trust_qualified": False}
+                for role, path in (("image", exe), ("updater", install / "Update.exe")):
+                    observed["files"][role] = assess(path, proof["files"][role], proof,
+                        checks=observed["checks"], role=role, native_trust_required=True)
             if baseline_context is not None and version == "2.4.6":
                 step = "upgrade_loopback_switch"
                 payloads.update(call("loopback.payload", lambda files=files, context=context: loopback_payloads(files["full"],
@@ -4546,7 +4571,14 @@ def execute(context: dict, output: str, confirmation: str, *, provenance_only: b
         if result["failure"] is not None and failure_context is not None:
             attach_failure_observation(result, failure_context)
         if baseline_context is not None:
-            result["functional_inplace_upgrade_qualified"] = result["passed"] is True
+            if candidate_context.get("native_trust_required", False):
+                # The Root supervisor must also prove final owned cleanup and its
+                # observer's terminal result. This body cannot qualify that lease.
+                result["native_functional_body_passed"] = result["passed"] is True
+                result["root_scope_finalization"] = "pending-supervisor"
+                result["functional_inplace_upgrade_qualified"] = False
+            else:
+                result["functional_inplace_upgrade_qualified"] = result["passed"] is True
         encoded = (json.dumps(result, sort_keys=True) + "\n").encode()
         if len(encoded) > MAX_RECEIPT:
             raise RuntimeError("Historical diagnostic receipt exceeds 1MiB")
@@ -4564,6 +4596,7 @@ def public_failure_summary(failure) -> dict | None:
         "step": {"probe_controller_identity", "public_provenance", "desktop_preparation",
                  "dpapi_cold_persistence", "loopback_preparation", "ordinary_setup_install",
                  "baseline_setup_install", "upgrade_setup_install", "baseline_cold_native_launch",
+                 "baseline_installed_native_trust", "upgrade_installed_native_trust",
                  "baseline_exit_before_upgrade", "upgrade_loopback_switch", "post_upgrade_cold_native_launches",
                  "two_cold_native_launches", "loopback_cleanup", "cleanup_untracked",
                  "leftover_owned_process", "cleanup_access", "source_readback"},
@@ -4614,6 +4647,8 @@ def main() -> int:
     parser.add_argument("--fixture-baseline-freeze-sha256")
     parser.add_argument("--fixture-baseline-proof-sha256")
     parser.add_argument("--fixture-baseline-canonical-sha256")
+    parser.add_argument("--fixture-native-input-sha256")
+    parser.add_argument("--fixture-baseline-native-input-sha256")
     parser.add_argument("--acquisition-sha256")
     parser.add_argument("--confirm", default="")
     parser.add_argument("--probe", choices=("seed", "read"))
@@ -4635,7 +4670,13 @@ def main() -> int:
         parser.error("Native trust input is separate from external-proof fixtures and requires the fixed applied upgrade")
     baseline_pin_values = (args.fixture_baseline_freeze_sha256, args.fixture_baseline_proof_sha256,
                            args.fixture_baseline_canonical_sha256)
-    if any(baseline_pin_values) and (not all(baseline_pin_values) or not args.repository_fixture):
+    native_pin_values = (args.fixture_baseline_freeze_sha256, args.fixture_native_input_sha256,
+                         args.fixture_baseline_native_input_sha256)
+    native_fixture = bool(args.fixture_native_input_sha256 or args.fixture_baseline_native_input_sha256)
+    if native_fixture and (not all(native_pin_values) or not args.repository_fixture
+            or args.fixture_baseline_proof_sha256 or args.fixture_baseline_canonical_sha256):
+        parser.error("Three native fixture pins require only the separate five-JSON repository fixture boundary")
+    if not native_fixture and any(baseline_pin_values) and (not all(baseline_pin_values) or not args.repository_fixture):
         parser.error("Three baseline fixture pins require the separate repository fixture boundary")
     if bool(args.baseline_freeze) != bool(args.baseline_freeze_sha256):
         parser.error("The fixed 2.4.4 baseline freeze and exact SHA are a pair")
@@ -4721,7 +4762,10 @@ def main() -> int:
                                            {"commit": args.source_commit, "tree": args.source_tree}, args.output,
                                            **({"baseline_pins": dict(zip(("baseline-freeze.json", "baseline-public-proof.json",
                                                 "canonical-public-evidence-244.json"), baseline_pin_values, strict=True))}
-                                              if all(baseline_pin_values) else {}))))
+                                              if all(baseline_pin_values) else {}),
+                                           **({"native_input_pins": dict(zip(("baseline-freeze.json", "public-native-input.json",
+                                                "baseline-public-native-input.json"), native_pin_values, strict=True))}
+                                              if native_fixture else {}))))
         return 0
     if args.probe:
         result = execute_probe(args)

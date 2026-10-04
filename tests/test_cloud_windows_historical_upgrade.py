@@ -585,6 +585,155 @@ def test_native_failure_in_either_version_stops_upgrade_before_profile_or_setup(
     assert result["signature_policy"] == "native-success-required"
 
 
+@pytest.mark.parametrize("blocked", [None, "2.4.4-image", "2.4.4-updater", "2.4.6-image", "2.4.6-updater"])
+def test_actual_installed_native_trust_is_checked_before_each_cold_stage(upgrade_driver, monkeypatch, blocked):
+    state = upgrade_driver
+    state.baseline["native_trust_required"] = state.candidate["native_trust_required"] = True
+    measured = []
+
+    def installed(path, identity, public, *, checks, role, native_trust_required):
+        assert native_trust_required is True
+        assert Path(path) == (state.image if role == "image" else state.root / "install/Update.exe")
+        assert acceptance.digest(path) == identity["sha256"]
+        measured.append(state.version + "-" + role)
+        if blocked == measured[-1]:
+            raise historical.ProvenanceFailure(role + ".native_policy", "RuntimeError")
+        return {"native_os_trust": {"status": "0x00000000", "trusted": True, "state_closed": True},
+                "release_gate_satisfied": False}
+
+    monkeypatch.setattr(historical, "assess", installed)
+    result = state.execute_upgrade()
+    if blocked is None:
+        assert result["passed"] and result["native_functional_body_passed"]
+        assert result["functional_inplace_upgrade_qualified"] is False
+        assert result["root_scope_finalization"] == "pending-supervisor"
+        assert measured == ["2.4.4-image", "2.4.4-updater", "2.4.6-image", "2.4.6-updater"]
+    else:
+        version = blocked.split("-")[0]
+        assert result["passed"] is result["functional_inplace_upgrade_qualified"] is False
+        assert "cold-" + version not in state.phase_order
+        assert result["failure"]["step"] == (
+            "baseline_installed_native_trust" if version == "2.4.4" else "upgrade_installed_native_trust")
+    assert result["release_qualified"] is result["upgrade_qualified"] is False
+
+
+@pytest.fixture
+def native_repository_inputs(tmp_path, monkeypatch, proof):  # noqa: F811
+    checkout = tmp_path / "native-fixture-checkout"
+    checkout.mkdir()
+    source = {"commit": "1" * 40, "tree": "2" * 40}
+    monkeypatch.setattr(historical.cloud_dev, "check_source", lambda *_: None)
+    contents = {}
+    known = []
+    for version, freeze_name, proof_name in (
+            ("2.4.4", "baseline-freeze.json", "baseline-public-native-input.json"),
+            ("2.4.6", "freeze.json", "public-native-input.json")):
+        contents[proof_name] = json.dumps(native_input(proof, version)).encode()
+        product, role_ids = historical.historical_identity(version)
+        rows = [historical.cloud_release_assets.known_asset(asset_id) for asset_id in role_ids.values()]
+        known.extend(rows)
+        assets = {role: {key: row[key] for key in ("name", "bytes", "sha256")}
+                  for role, row in zip(role_ids, rows, strict=True)}
+        assets["proof"] = {"name": proof_name, "bytes": len(contents[proof_name]),
+                           "sha256": hashlib.sha256(contents[proof_name]).hexdigest()}
+        contents[freeze_name] = json.dumps({"schema": historical.SCHEMA, "ready": True, "source": source,
+                                          "product_source": product, "assets": assets}).encode()
+    contents["acquisition.json"] = json.dumps({"schema": historical.cloud_release_assets.SCHEMA,
+        "ready": True, "repository": historical.cloud_release_assets.REPOSITORY, "source": source,
+        "assets": known}).encode()
+    bundle = checkout / historical.NATIVE_UPGRADE_FIXTURE_PATH
+    bundle.parent.mkdir(parents=True)
+
+    def git(*args):
+        return historical.subprocess.check_output(["git", "-C", str(checkout), *args], text=True).strip()
+
+    git("init", "-q")
+
+    def save():
+        with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_STORED) as archive:
+            for name, data in contents.items():
+                archive.writestr(name, data)
+        git("add", historical.NATIVE_UPGRADE_FIXTURE_PATH)
+        git("-c", "user.name=Synthetic Fixture", "-c", "user.email=synthetic@example.invalid",
+            "commit", "-qm", "Synthetic native upgrade fixture")
+        return {"checkout": checkout, "commit": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}"),
+            "blob": git("rev-parse", "HEAD:" + historical.NATIVE_UPGRADE_FIXTURE_PATH),
+            "sha256": hashlib.sha256(bundle.read_bytes()).hexdigest(),
+            "freeze_sha256": hashlib.sha256(contents["freeze.json"]).hexdigest(),
+            "acquisition_sha256": hashlib.sha256(contents["acquisition.json"]).hexdigest(),
+            "source": source, "output": str(tmp_path / "native-inputs"),
+            "native_input_pins": {name: hashlib.sha256(contents[name]).hexdigest() for name in
+                ("baseline-freeze.json", "public-native-input.json", "baseline-public-native-input.json")}}
+
+    return contents, save
+
+
+@pytest.mark.parametrize("mutation", [None, "extra", "root", "source", "external-flags", "missing-role",
+                                     "input-pin", "fixture-pin", "mixed-profile"])
+def test_five_json_native_fixture_binds_all_bytes_before_extracting(native_repository_inputs, mutation):
+    contents, save = native_repository_inputs
+    if mutation == "extra":
+        contents["external-proof.json"] = b"{}"
+    elif mutation in {"root", "external-flags"}:
+        public = json.loads(contents["baseline-public-native-input.json"])
+        if mutation == "root":
+            public["root_der_base64"] = "c3ludGhldGljLW90aGVy"
+        else:
+            public["pe_image_digest_verified"] = True
+        contents["baseline-public-native-input.json"] = json.dumps(public).encode()
+        baseline = json.loads(contents["baseline-freeze.json"])
+        baseline["assets"]["proof"].update(bytes=len(contents["baseline-public-native-input.json"]),
+            sha256=hashlib.sha256(contents["baseline-public-native-input.json"]).hexdigest())
+        contents["baseline-freeze.json"] = json.dumps(baseline).encode()
+    elif mutation in {"source", "missing-role"}:
+        plan = json.loads(contents["acquisition.json"])
+        if mutation == "source":
+            plan["source"]["commit"] = "3" * 40
+        else:
+            plan["assets"].pop(0)
+        contents["acquisition.json"] = json.dumps(plan).encode()
+    args = save()
+    if mutation == "input-pin":
+        args["native_input_pins"]["public-native-input.json"] = "0" * 64
+    elif mutation == "fixture-pin":
+        args["blob"] = "0" * 40
+    elif mutation == "mixed-profile":
+        args["baseline_pins"] = {}
+    if mutation is None:
+        result = historical.repository_fixture(**args)
+        output = Path(args["output"])
+        assert result["prepared"] and result["windows_executed"] is result["network_executed"] is False
+        assert len(list(output.iterdir())) == 6  # Five frozen JSONs plus only derived public DER.
+        assert hashlib.sha256((output / "costflow_ca.cer").read_bytes()).hexdigest() == historical.ROOT_SHA256
+        assert all((output / name).read_bytes() == content for name, content in contents.items())
+    else:
+        with pytest.raises(RuntimeError):
+            historical.repository_fixture(**args)
+        assert not Path(args["output"]).exists()
+
+
+def test_native_workflow_requires_separate_disabled_approval_before_transfer_and_bounds_root_time():
+    text = (historical.ROOT / ".github/workflows/cloud-windows-native-upgrade.yml").read_text()
+    assert "false &&" in text and "workflow_dispatch" not in text
+    assert "branches: [cloud/windows-native-upgrade-activation-20261004]" in text
+    assert "github.event.forced == false" in text and "github.run_attempt == 1" in text
+    assert "github.actor == 'justintanghx'" in text and "github.triggering_actor == 'justintanghx'" in text
+    assert "runs-on: windows-2025" in text and "timeout-minutes: 18" in text
+    assert "persist-credentials: false" in text and "sparse-checkout:" not in text and "filter:" not in text
+    assert text.index("Reject disabled or mismatched trust allocation") < text.index("Acquire four original")
+    assert "-Mode HistoricalUpgrade" in text and "timeout-minutes: 12" in text
+    assert "elapsed -gt 330" in text and "[DateTime]::UtcNow.Ticks" in text
+    assert "--fixture-native-input-sha256" in text and "--fixture-baseline-native-input-sha256" in text
+    assert "--fixture-baseline-freeze-sha256" in text
+    assert "FROZEN_BASELINE_MANIFEST_SHA256" in text and "FROZEN_APPROVAL_SHA256" in text
+    assert "contents: read" in text and "actions: read" in text and "contents: write" not in text
+    upload = text[text.index("Bound uploaded evidence only"):]
+    assert "cap=1048576L" in upload and "cap=131072L" in upload and "251658240L" in upload
+    assert "retention-days: 1" in upload and "compression-level: 0" in upload
+    assert "costflow-historical-assets" not in upload and "install" not in upload
+    assert "cloud_windows_acceptance.py --apply" not in text
+
+
 @pytest.mark.parametrize("fault,step", [
     ("proof-2.4.4", "public_provenance"), ("proof-2.4.6", "public_provenance"),
     ("old-object-live", "baseline_exit_before_upgrade"), ("setup.exit", "upgrade_setup_install"),
