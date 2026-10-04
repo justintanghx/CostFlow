@@ -1,0 +1,67 @@
+{
+  "schema": "costflow.independent_metadata_review.v1",
+  "observed_at_utc": "2026-10-04T22:50:33.418426+00:00",
+  "reviewer": "github_asset_acquisition",
+  "result": "clear",
+  "must_fix_findings": [],
+  "reviewed_files": {
+    "scripts/cloud_release_assets.py": {
+      "bytes": 40982,
+      "sha256": "d901e869fa4856c9ecfa8b981a6acad0399069d4784609d2dc837a2926ca640f"
+    },
+    "tests/test_cloud_release_asset_metadata.py": {
+      "bytes": 13359,
+      "sha256": "c29297599d43e3abc6d5d89f3b738b5d88f68ab1ba79db070dd19872d15a864d"
+    },
+    "docs/CLOUD_DEVELOPMENT.md": {
+      "bytes": 58362,
+      "sha256": "7207c6702218d476b77d55096e93d3ae919be69c036687611568c530d33c7705"
+    }
+  },
+  "base_source": {
+    "commit": "5f8ccae294983562adfecd54023947d0140d06d8",
+    "tree": "5bc5e859f53b77376b48400d76f80c980e90a33e"
+  },
+  "scope": "Only the new metadata-only and explicit existing-token implementation, new contracts, operating docs, and unchanged-body acquisition validator extraction. Existing native source/fixture pins are outside this change.",
+  "corrected_findings": [
+    "Manifest/transport errors retain exact diagnostic stage",
+    "Tag type is validated before set membership",
+    "Nested tag failures use tag-object-validation",
+    "Explicit credential option requires an exact bool before token access"
+  ],
+  "boundaries_reviewed": {
+    "anonymous_mode_token_access": false,
+    "existing_token_requires_explicit_option": true,
+    "credential_source": "GH_TOKEN only; no fallback",
+    "credential_origins": "fixed api.github.com same-repository metadata GETs; redirects disabled",
+    "published_immutable_only": true,
+    "tag_object_limit": 4,
+    "source_verified_before_and_after": true,
+    "binary_or_staging_path_entered": false,
+    "freshness_or_signature_or_native_qualification_claimed": false,
+    "acquisition_authority_granted": false,
+    "existing_acquisition_request_order_preserved": true
+  },
+  "verification": {
+    "final_new_metadata_tests_passed": 34,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "junit": "independent-metadata-contracts.xml",
+    "ruff": "passed",
+    "ast": "passed",
+    "diff_check": "passed",
+    "older_qualified_tests_rerun": false,
+    "full_gate_rerun": false
+  },
+  "actual_operations_by_reviewer": {
+    "network_calls": 0,
+    "real_token_reads": 0,
+    "binary_downloads": 0,
+    "native_execution": false,
+    "trust_store_changes": false,
+    "ci_dispatch_or_activation": false,
+    "repository_edits": false,
+    "remote_writes": false
+  }
+}
