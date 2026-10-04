@@ -83,7 +83,7 @@ def candidate(tmp_path):
         "status": "completed",
         "conclusion": "success",
         "head_sha": "a" * 40,
-        "head_branch": "cloud/unsigned-product-activation-test",
+        "head_branch": policy["producer_policy"]["branches"][0],
         "path": ".github/workflows/cloud-unsigned-product.yml",
         "repository": {"full_name": fixed.SOURCE, "fork": False},
         "head_repository": {"full_name": fixed.SOURCE, "fork": False},
@@ -324,7 +324,9 @@ def test_checked_in_workflow_and_policy_are_inert_and_separate():
     assert job["steps"][-1]["uses"].startswith("actions/upload-artifact@")
     policy = json.loads((ROOT / "scripts/cloud_fixed_signing_policy.json").read_bytes())
     fixed.check_policy(policy)
-    assert policy["producer_policy"]["workflow_sha256"] == ""
+    assert policy["producer_policy"]["workflow_sha256"] == (
+        "afbd27d27164aa5ad8db72907009301f6cc533f0c17b480eab8787fb944426a7"
+    )
     assert "approved_sources" not in policy and "retired_artifacts" not in policy
     authority = json.loads((ROOT / "scripts/cloud_fixed_signing_authority.json").read_bytes())
     assert authority["enabled"] is False and authority["workflow_sha"] == ""

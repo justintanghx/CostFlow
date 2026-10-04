@@ -1,4 +1,5 @@
 /cloud_fixed_signing.py text eol=lf
+/build_fixed_signing_installation.py text eol=lf
 /cloud_fixed_signing_policy.json text eol=lf
 /cloud_fixed_signing_runtime.py text eol=lf
 /cloud_fixed_signing_authority.json text eol=lf

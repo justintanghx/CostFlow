@@ -36,12 +36,12 @@
   },
   "producer_policy": {
     "workflow_path": ".github/workflows/cloud-unsigned-product.yml",
-    "workflow_sha256": "",
+    "workflow_sha256": "afbd27d27164aa5ad8db72907009301f6cc533f0c17b480eab8787fb944426a7",
     "artifact_name": "costflow-unsigned-product",
-    "branches": [],
-    "branch_prefixes": [
-      "cloud/unsigned-product-"
+    "branches": [
+      "cloud/unsigned-product-activation-v5"
     ],
+    "branch_prefixes": [],
     "events": [
       "push"
     ],
@@ -52,18 +52,21 @@
   "required_ci": [
     {
       "workflow_path": ".github/workflows/ci.yml",
-      "workflow_sha256": "",
+      "workflow_sha256": "de16ed9d516ff863c1be60b0d30f860addd24c728428c0c917ab9763d503e2c2",
       "required_job_names": [
-        "Test"
+        "windows-checks",
+        "postgres-linux",
+        "postgres-coverage"
       ],
       "branches": [
-        "main"
+        "main",
+        "master",
+        "codex/bugfix-batch-20260910"
       ],
-      "branch_prefixes": [
-        "cloud/unsigned-product-"
-      ],
+      "branch_prefixes": [],
       "events": [
-        "push"
+        "push",
+        "pull_request"
       ],
       "actors": [
         "justintanghx"

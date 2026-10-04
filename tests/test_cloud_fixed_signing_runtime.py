@@ -139,7 +139,7 @@ def prepared(tmp_path, monkeypatch, request):
         "status": "completed",
         "conclusion": "success",
         "head_sha": commit,
-        "head_branch": "cloud/unsigned-product-activation-test",
+        "head_branch": policy["producer_policy"]["branches"][0],
         "path": ".github/workflows/cloud-unsigned-product.yml",
         "repository": {"full_name": fixed.SOURCE, "fork": False},
         "head_repository": {"full_name": fixed.SOURCE, "fork": False},
@@ -169,7 +169,13 @@ def prepared(tmp_path, monkeypatch, request):
         source_files = [
             blob(path, archive.read(path)) for path in sorted(runtime.source_contract.SOURCE_PATHS)
         ]
-    ci_run = {**copy.deepcopy(run), "id": 400, "path": policy["required_ci"][0]["workflow_path"]}
+    ci_rule = policy["required_ci"][0]
+    ci_run = {
+        **copy.deepcopy(run),
+        "id": 400,
+        "path": ci_rule["workflow_path"],
+        "head_branch": ci_rule["branches"][0],
+    }
     proof = {
         "schema": runtime.source_contract.PROOF_SCHEMA,
         "source_commit": {"sha": commit, "tree": {"sha": tree}},
@@ -184,17 +190,18 @@ def prepared(tmp_path, monkeypatch, request):
                         "workflow": blob(ci_run["path"], ci_bytes),
                         "jobs": {
                             "attempt": 1,
-                            "total_count": 1,
+                            "total_count": len(ci_rule["required_job_names"]),
                             "jobs": [
                                 {
-                                    "id": 401,
+                                    "id": 401 + index,
                                     "run_id": 400,
                                     "run_attempt": 1,
                                     "head_sha": commit,
-                                    "name": "Test",
+                                    "name": name,
                                     "status": "completed",
                                     "conclusion": "success",
                                 }
+                                for index, name in enumerate(ci_rule["required_job_names"])
                             ],
                         },
                     }

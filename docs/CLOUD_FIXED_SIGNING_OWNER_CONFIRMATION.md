@@ -25,11 +25,11 @@ was not accessed. Checked-in workflow/policy/authority remain disabled.
 
 | Decision | Scope and custody to approve |
 | --- | --- |
-| Install/protect reviewed entry | Exact final published CostFlow source commit/tree and minimal closure; fixed workflow discoverable on Signing default branch; protected immutable refs/tags/costflow-signing-fixed-v1 at reviewed installation commit; no rewrite of existing refs/tags/receipts |
+| Install/protect reviewed entry | Exact final published CostFlow source commit/tree and generated minimal closure; fixed workflow discoverable on Signing default branch; owner-only code-write boundary and immutable refs/tags/costflow-signing-fixed-v1 at reviewed installation commit, without a new paid plan; no rewrite of existing refs/tags/receipts |
 | New controller PAT | Fine-grained, Signing only, Actions:write + automatic Metadata:read; Recovery Network secret restricted to api.github.com; 90 days from creation, owner rotation/revocation; no Contents/Secrets/Variables/Administration write |
 | New source reader PAT | Fine-grained, CostFlow only, Contents:read + Actions:read + automatic Metadata:read; Signing secret COSTFLOW_FIXED_SOURCE_READ_TOKEN; 90 days; fixed code checkouts and producer/artifact reads/downloads; never stored in Recovery |
 | Reprovision owner-held leaf PFX/password | Signing secrets COSTFLOW_SIGNING_LEAF_PFX_B64 and COSTFLOW_SIGNING_LEAF_PFX_PASSWORD; explicitly approve persistent internal-use custody until owner revocation/replacement and expiry/rotation review; original 4540-byte PFX SHA-256 1aba17552ac6b47c8e141e95ca2f07f2038ef426804b1bd2df70aaa6b0aa9f69; private values only through owner trusted secure path |
-| Public authority, resources and conditional advancement | Initial acceptance-only packet for one approved artifact ID and a canonical64hex owner authorization batch; eight explicit permissions/owner-client attestations; hosted native plan below; one windows-2025 job/attempt, 30 min/60 weighted min, current free capacity and aggregate frequency, USD 0/Stop controls; advance public packet to standing only after all reviewed criteria pass on unchanged entry |
+| Public authority, resources and conditional advancement | Initial acceptance-only packet for one approved artifact ID and a canonical64hex owner authorization batch; eight explicit permissions/owner-client attestations; total 35 standard Windows minutes for one signing plus duplicate rejection: one signing job/attempt <=30 min, duplicate probe <=5 min; current free capacity and aggregate frequency, USD 0/Stop controls; advance public packet to standing only after all reviewed criteria pass on unchanged entry |
 
 Actions:write is repository-wide: it also allows other Actions operations such as
 rerun, cancel, delete and enable/disable workflows. It cannot be scoped to one
@@ -42,8 +42,10 @@ The ephemeral Signing job token remains Contents:read + Actions:read.
 
 Owner's separate installation client/UI needs Contents:write + Workflows:write
 for Git/workflow installation, Secrets:write, Variables:write and appropriate
-owner/ruleset administration for tag protection. Controller never receives these
-powers. [Workflow file writes](https://docs.github.com/en/rest/repos/contents#create-or-update-file-contents),
+owner configuration permissions. Existing owner-only code-write controls are
+the baseline; private-repository paid rulesets are not required or purchased.
+Controller never receives these powers.
+[Workflow file writes](https://docs.github.com/en/rest/repos/contents#create-or-update-file-contents),
 [Git refs](https://docs.github.com/en/rest/git/refs#create-a-reference),
 [secrets](https://docs.github.com/en/rest/actions/secrets#create-or-update-a-repository-secret),
 [variables](https://docs.github.com/en/rest/actions/variables#create-a-repository-variable).
@@ -60,8 +62,12 @@ Install only under this separately approved setup operation; source stays disabl
 CODE is literal C9aaa; INTAKE is literal d32fc2f3047186a798e19dd55917cd991d84b211.
 Workflow/code/ref/URL/commands are never input fields. New product sources use producer/required-CI policy and derived source data;
 producer/CI definition changes and signing code changes require review/setup.
-Before enabling, approve actual producer/required-CI workflow byte hashes,
-branches/events/actors and required job names; disabled placeholders grant nothing.
+Before enabling, approve the recommendations from the actual successful
+producer/required-CI workflow byte hashes, branches/events/actors and three
+required job names in [source defaults](CLOUD_FIXED_SIGNING_SOURCE_DEFAULTS.md).
+The original v5 producer is not a generic producer installation; recommendations
+stay disabled and grant nothing. The deterministic offline generator and exact
+manual settings are in [owner setup](CLOUD_FIXED_SIGNING_INSTALLATION.md).
 
 Owner variables COSTFLOW_FIXED_WORKFLOW_SHA, COSTFLOW_FIXED_AUTHORITY_JSON and
 COSTFLOW_FIXED_AUTHORITY_SHA256 and COSTFLOW_FIXED_AUTHORIZATION_BATCH bind the public packet outside the commit it
@@ -73,6 +79,12 @@ advance only the packet to standing, artifacts=[], acceptance-summary SHA-256
 and the same frozen entry commit/tree. No automatic advancement/tag rewrite.
 
 ## First native acceptance, bundled with C's approved batch
+
+The 35-minute total includes one <=30-minute signing run and a <=5-minute duplicate
+probe. The current workflow alone only enforces 30 minutes per run. Before any
+future dispatch, the separately authorized controller must enforce the total and
+duplicate deadline with cancellation/readback; the offline package cannot enforce
+them. Cancellation is not positive native cleanup and cannot qualify standing.
 
 1. Negative requests stop before PFX: malformed IDs/hashes, bad code/ref/actor/
    attempt/fork/provenance, same-batch used artifacts, bad archive/source/SDK/authority.

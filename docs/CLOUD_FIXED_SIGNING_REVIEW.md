@@ -27,8 +27,8 @@ read only from CostFlow. Signing has not been accessed.
 All 2107 tracked files in integration base 52f254da222cb58d91b6592fadcd108ae52c2813
 remain byte-identical. Existing one-time workflow, approval, guards, native shared
 C# code, canonical docs and frozen product code are not edited. Saved e7a82530,
-runtime and main remain separate. Only new entry namespace, its tests and its
-three preparation/review/owner documents change.
+runtime and main remain separate. Only the prepared entry namespace, its tests
+and accompanying preparation/review/owner documents change.
 
 Source map pins C9aaa tree 48498dd37d1693705ce98e926f1f1a910ac89066 and intake
 d32fc2f3047186a798e19dd55917cd991d84b211 / tree
@@ -128,3 +128,25 @@ secret-free same-job ordering and disabled gates. Review also identified nested
 fixture LF/binary attributes; narrow attributes and actual Git Windows checkout
 filters now verify the staged bytes. The final joint receipt records the first
 three obsolete synthetic KU-fixture failures and the repaired rerun separately.
+
+## Disabled installation package preparation
+
+The offline installation generator packages only 37 listed Git blobs from an
+exact clean HEAD/tree, plus source-bound public manifests and owner instructions.
+It refuses activation, implementation/batch/policy-bound authority, stale/dirty
+sources, nonordinary files, symlink/junction paths and existing/in-checkout output.
+It cannot install, create credentials or contact an API. Read-only Git commands
+use `--no-optional-locks` and disable fsmonitor so `status` does not refresh the
+source index. Independent review reproduced the former index-write behavior and
+verified the repair against actual index bytes/mtime and dirty rejection.
+
+Policy defaults now use the actual successful producer and CI definitions,
+with three existing CI jobs and observed branches. This does not install a generic
+producer. The unexpired original artifact remains eligible only through the exact
+one-package owner acceptance exception; no historical source CI is claimed.
+Owner setup requires manual private-value entry and the existing owner-only
+code-write boundary, without a new paid GitHub plan. The proposed 35-minute total
+requires a future controller deadline; current workflow/tool do not enforce it.
+Native code, runtime/source contract, workflow and all disabled gates stay intact.
+New package/closure, negative-source/path/authority cases and final joint/static
+evidence are recorded in the separate installation publication receipt.

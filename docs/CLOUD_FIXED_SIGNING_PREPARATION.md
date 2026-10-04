@@ -41,10 +41,12 @@ installer and recipes are never executed by the signer.
 A future product commit with the same trusted producer/CI definitions does not
 need a new signing implementation or per-commit allowlist. Changing those trusted
 definitions, signing code or native authority requires review and owner setup.
-The disabled policy's blank workflow hashes and placeholder CI job name must be
-replaced with reviewed actual producer/CI definition hashes and job names before
-owner enables an installation. This branch does not install a producer or enable
-a CI workflow. The existing v5 one-time producer remains unchanged.
+The disabled policy now recommends byte pins from actual successful producer
+37156911118 and CI 34635169952, with the three existing CI jobs. See
+[source defaults](CLOUD_FIXED_SIGNING_SOURCE_DEFAULTS.md). The pinned v5 producer
+is the original artifact basis; a generic producer is still a separate preparation
+item. These public recommendations grant no execution authority. This branch
+does not install a producer or enable CI; the v5 one-time producer stays unchanged.
 
 ## Owner batch and first native acceptance
 
