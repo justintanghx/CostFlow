@@ -1,0 +1,62 @@
+{
+  "schema": "costflow.internal_signing_offline_validation.v1",
+  "implementation": {
+    "commit": "86160a25186174b0e674ec81e7a42b0748412e72",
+    "tree": "391e83323b69f2777ca1567345c9e163fa2509cf"
+  },
+  "retained_suites": [
+    {
+      "name": "retained-signing-intake-suite",
+      "scope": "A1 implementation; applicable offline retained suite before final attributes-only correction and final public JSON save checks",
+      "counts": {
+        "tests": 1250,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "junit": {
+        "path": "retained-suite.junit.xml",
+        "bytes": 206876,
+        "sha256": "b76a7288dc62cb5b8660bf05c6c03f5ac134cacfd8ca736ca6bbafe5bb195bc3"
+      },
+      "log": {
+        "path": "retained-suite.log",
+        "bytes": 2318,
+        "sha256": "1f6ba9215e725a83733ced172802824fc25f769888bc5a6ef7836ec5bfab267b"
+      }
+    },
+    {
+      "name": "final-owner-adapter-suite",
+      "scope": "A2 final owner/helper/adapter logic, including original public JSON save and actual six-file normal checkout regression",
+      "counts": {
+        "tests": 142,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "junit": {
+        "path": "final-owner-suite.junit.xml",
+        "bytes": 22618,
+        "sha256": "a690c4692a6a51700f3c69208b03494e577b20198722eaa7f9571d266b9f271e"
+      },
+      "log": {
+        "path": "final-owner-suite.log",
+        "bytes": 191,
+        "sha256": "c26b2af04430ec4fadb3339fe8aa19e078526340bcda6c9e3781a7e8e637827d"
+      }
+    }
+  ],
+  "final_A3_change": "Only two public Root C# LF attribute lines; C# code unchanged. Final A3 normal Git clone readback covers all 21 source files and all six static launch files.",
+  "final_byte_readback": "autocrlf-readback.json",
+  "actual_owner_pending_entry": "owner-entry-check.json",
+  "powershell_AST_files": 11,
+  "powershell_AST_errors": 0,
+  "ruff_touched_files_passed": true,
+  "python_compile_passed": true,
+  "actual_key_operations_performed": false,
+  "actual_trust_store_changed": false,
+  "actual_signing_performed": false,
+  "native_intake_rerun": false,
+  "payload_rebuilt": false,
+  "product_Qt_PostgreSQL_gate_applicability": "No application/domain/API/PostgreSQL code changed; release/scripts-only offline tests do not qualify native signing or production."
+}

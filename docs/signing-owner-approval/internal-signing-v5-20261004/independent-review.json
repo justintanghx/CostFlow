@@ -1,0 +1,43 @@
+{
+  "schema": "costflow.independent_internal_signing_freeze_review.v1",
+  "reviewer": "/root/consumer_independent_review",
+  "mode": "read-only independent offline review",
+  "blocking_findings": 0,
+  "final_candidate": "A3; supersedes A2",
+  "implementation": {
+    "commit": "86160a25186174b0e674ec81e7a42b0748412e72",
+    "tree": "391e83323b69f2777ca1567345c9e163fa2509cf"
+  },
+  "bundle_sha256": "8f06a8b608a48ae7f8bab2e762b3eed17c92e8118f190dae4e07961541a55d57",
+  "approval_sha256": "7711ba1b2555c45d1650851e8b610fc8407e7ce5a29a323a349816fae9522175",
+  "helper_sha256": "7518fb8a2b15ef63137e6ad004c9f547e24112c968fc1d8ce3907db5e89ef4a4",
+  "entry_sha256": "300b6e983dd491d5660c2dda18849c3c49c2a67d86bbcbbf4ed69cfe0d77c562",
+  "registration_sha": "334643b02f1c96b07254c8a13057c2dcb9573851",
+  "activation_sha": "15770c9ec2e8a0debe05dafb24a2ef1160e322e3",
+  "static_tree": "fd49311922e715ad48a9b8fd4813886dcfc0321a",
+  "verified": [
+    "Both six-file Git blob/size/SHA256/tree/commit records recomputed and matched",
+    "All authority flags and false workflow gates remain disabled",
+    "Original sealed v5 receipt/source/producer/artifact and complete unsigned x64 PE32+ target bind exactly",
+    "Actual SDK/manifest/full inventory identities bind exactly",
+    "Three short-entry helper/bundle/activation pins match",
+    "A2 to A3 contains only two C# LF attribute lines; all three qualified Root C# raw source hashes unchanged",
+    "Same one-job/one-attempt/30min/60weighted/240MiB/one-day/$0 limits and no app/installer/machine trust"
+  ],
+  "earlier_focused_review_results": [
+    "31 focused offline worker/actual PowerShell checks passed, zero blockers after repairs",
+    "10 actual PowerShell public-result save/readback checks passed, zero blockers",
+    "Actual six-file normal clone/autocrlf regression passed, zero blockers"
+  ],
+  "limitations": [
+    "Actual key/signing/cleanup not performed or qualified",
+    "Future native batch needs exact new owner approval packet and regenerated reviewed ready bundle"
+  ],
+  "private_values_read": false,
+  "payload_rebuilt": false,
+  "native_intake_rerun": false,
+  "network_or_gh_called": false,
+  "ci_or_signing_repo_operated": false,
+  "edited": false,
+  "attestation_kind": "record of independent agent review; not a cryptographic signature"
+}

@@ -1,0 +1,160 @@
+{
+  "schema": "costflow.offline_autocrlf_readback.v1",
+  "implementation": {
+    "commit": "86160a25186174b0e674ec81e7a42b0748412e72",
+    "tree": "391e83323b69f2777ca1567345c9e163fa2509cf"
+  },
+  "core_autocrlf": true,
+  "ordinary_fresh_git_clone": true,
+  "implementation_files": [
+    {
+      "path": ".gitattributes",
+      "bytes": 3125,
+      "sha256": "3577439ab194e2822cf94f39faec17d87e3d5aa898e573c489de10d8cbc3220f"
+    },
+    {
+      "path": ".github/workflows/cloud-signing-prepared.yml",
+      "bytes": 14321,
+      "sha256": "52920f936c7efddfb0d20b7bf90bf959aafe17651cae124698839db6e15057e8"
+    },
+    {
+      "path": "scripts/cloud_internal_signing.py",
+      "bytes": 20043,
+      "sha256": "a03cdb291ee0413e8bcbeba86c71b8a6598865b3336a8b41d0fb99f02608ebb6"
+    },
+    {
+      "path": "scripts/release_signing_preflight.py",
+      "bytes": 85175,
+      "sha256": "8ed50c99f4a77ce299937832d93ad90fdbd83b572b82019a8578fa5d79b49f7e"
+    },
+    {
+      "path": "scripts/cloud_signed_transport.py",
+      "bytes": 7520,
+      "sha256": "4a2cc86aad5377e21b6e497577f773a985f579fe932817afa32cdb39efce590d"
+    },
+    {
+      "path": "scripts/cloud_unsigned_product.py",
+      "bytes": 18267,
+      "sha256": "c278496aa2473626e3c543b70b2bb67f2d1b153882e48f7f7c4f280f84e823bf"
+    },
+    {
+      "path": "scripts/build_owner_signing_launch.py",
+      "bytes": 28437,
+      "sha256": "5b36a501d3b2b473218ca4f352622a8e7df645a34d8152b101c8b5df1a452319"
+    },
+    {
+      "path": "scripts/cloud_internal_signing_approval.json",
+      "bytes": 3749,
+      "sha256": "ffada938f52cdd50578ec73a6d3bc3c615ec7324ac2fdbe79f4917d974d4b000"
+    },
+    {
+      "path": "scripts/cloud_signing_policy.json",
+      "bytes": 1755,
+      "sha256": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75"
+    },
+    {
+      "path": "scripts/owner/Publish-CostFlowSigningLaunch.ps1",
+      "bytes": 42880,
+      "sha256": "7518fb8a2b15ef63137e6ad004c9f547e24112c968fc1d8ce3907db5e89ef4a4"
+    },
+    {
+      "path": "scripts/PublicRootConfirmation.ps1",
+      "bytes": 10158,
+      "sha256": "ad9986e0af4473a4fc11aca3138e25ec56cae7f1f0148ae88d62864d122a2ac0"
+    },
+    {
+      "path": "scripts/Invoke-PreparedSigning.ps1",
+      "bytes": 41174,
+      "sha256": "0591834b70b4758bf7ece171c44387f1a70472515043035f0adfa501bd2dcddc"
+    },
+    {
+      "path": "scripts/Invoke-CostFlowCurrentUserRoot.ps1",
+      "bytes": 14277,
+      "sha256": "5ea45ec97f56b0d22096d2ef0001bbea6ed84ad1b6ce565104be2bdf2986e035"
+    },
+    {
+      "path": "scripts/Invoke-BoundedPublicRootRehearsal.ps1",
+      "bytes": 21143,
+      "sha256": "ec7c47e9c3dfa74f896284ab378f8c6ca54ab756ef57a82ae353930c362299a4"
+    },
+    {
+      "path": "scripts/release.ps1",
+      "bytes": 81997,
+      "sha256": "12e45dbdadea4b8415b4247904346684ea55bfd0bf7f85a3bd4ddf2a27580b99"
+    },
+    {
+      "path": "scripts/CostFlowCurrentUserRoot.cs",
+      "bytes": 8042,
+      "sha256": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9"
+    },
+    {
+      "path": "scripts/CostFlowPublicRootObserver.cs",
+      "bytes": 5908,
+      "sha256": "aa2f6547253a2c77e0497b4fe18818302fc7c3a434e2221810ccd1ab5bc10f2b"
+    },
+    {
+      "path": "scripts/CostFlowPublicRootConfirmation.cs",
+      "bytes": 11174,
+      "sha256": "a944fdd21bfa27a11e6c47655e150041812ad218ee7a60c0393c56b06a455c63"
+    },
+    {
+      "path": "scripts/public/costflow_ca.cer",
+      "bytes": 1382,
+      "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+    },
+    {
+      "path": "docs/signing-owner-approval/run-37176577784.receipt.json",
+      "bytes": 5433,
+      "sha256": "6852f940d5952db6be27a4a3dd1427725f6fc07493e429fcb1384c8d96011985"
+    },
+    {
+      "path": "docs/signing-owner-approval/run-37167446084.receipt.json",
+      "bytes": 605,
+      "sha256": "fb232d85863ff1bbdc0e9560c4dafd63d9f72e258522920fd506a04aac9ccb4d"
+    }
+  ],
+  "implementation_clean": true,
+  "static_activation_tree": "fd49311922e715ad48a9b8fd4813886dcfc0321a",
+  "static_files": [
+    {
+      "path": ".gitattributes",
+      "bytes": 233,
+      "sha256": "d5c38c1df7691d8116b708d44d8a9ba07e6284a3156673984f2a46bab32bab02",
+      "git_blob": "3f56388474cee4aec087d43412beb118f44d4d88"
+    },
+    {
+      "path": ".github/workflows/cloud-signing-prepared.yml",
+      "bytes": 14615,
+      "sha256": "859b4804e952dd04e47b672701396509eb04bbad3ac07ff880cec8747efdb07c",
+      "git_blob": "58ae0193af96a663478f59021d0a01827f651f9d"
+    },
+    {
+      "path": "README.md",
+      "bytes": 321,
+      "sha256": "b3021ddb902bc886954f538bf76cede65052294feacda3e4b35000fae9c4db9e",
+      "git_blob": "5aeac0369b33c76cf88defe292ca9b7d972dc886"
+    },
+    {
+      "path": "scripts/cloud_signing_approval.json",
+      "bytes": 3829,
+      "sha256": "7711ba1b2555c45d1650851e8b610fc8407e7ce5a29a323a349816fae9522175",
+      "git_blob": "0a2d5ccea28bc62ea9b7db422529aac6e2a21013"
+    },
+    {
+      "path": "scripts/cloud_signing_policy.json",
+      "bytes": 1755,
+      "sha256": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75",
+      "git_blob": "af9c427f8e8ddc4275425a9f1ee1814b461d7e97"
+    },
+    {
+      "path": "scripts/public/costflow_ca.cer",
+      "bytes": 1382,
+      "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+      "git_blob": "cbd01bec5cefef62ed40c509a58957a299d1745f"
+    }
+  ],
+  "static_clean": true,
+  "payload_rebuilt": false,
+  "native_intake_rerun": false,
+  "private_values_read": false
+}

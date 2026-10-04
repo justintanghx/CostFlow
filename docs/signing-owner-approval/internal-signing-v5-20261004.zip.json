@@ -1,0 +1,17 @@
+{
+  "schema": "costflow.public_internal_signing_packet_zip.v1",
+  "path": "internal-signing-v5-20261004.zip",
+  "bytes": 62841,
+  "sha256": "e36f7939465c33a185cb082cdd30c4bf936c6cc991e400cf3648d842f699d56d",
+  "members": 15,
+  "all_member_raw_bytes_sha256_crc_size_verified": true,
+  "deterministic_member_timestamps": "2026-10-04T05:25:00Z",
+  "execution_ready": false,
+  "private_material_present": false,
+  "implementation": {
+    "commit": "86160a25186174b0e674ec81e7a42b0748412e72",
+    "tree": "391e83323b69f2777ca1567345c9e163fa2509cf"
+  },
+  "owner_launch_sha256": "8f06a8b608a48ae7f8bab2e762b3eed17c92e8118f190dae4e07961541a55d57",
+  "freeze_json_sha256": "fcb103a86a09a5497ba28d0a17d53989a2a033e2046c31a7e7e0bc6c1f5aa039"
+}

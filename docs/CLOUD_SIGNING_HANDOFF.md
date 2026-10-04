@@ -2,6 +2,15 @@
 
 ## Explicit internal signing adapter — offline implementation complete
 
+The [frozen owner packet](signing-owner-approval/internal-signing-v5-20261004/README.md)
+and [public ZIP](signing-owner-approval/internal-signing-v5-20261004.zip) contain
+the short offline entry, disabled six-file launch, original input/SDK bindings,
+JUnit, exact byte readbacks and independent review. Implementation is
+`86160a25186174b0e674ec81e7a42b0748412e72`, tree
+`391e83323b69f2777ca1567345c9e163fa2509cf`; bundle SHA
+`8f06a8b608a48ae7f8bab2e762b3eed17c92e8118f190dae4e07961541a55d57`.
+No enabled bundle or private-repository ref has been published here.
+
 The v5 consumer below remains accepted and is not rerun. The new
 `costflow.internal_test_signing_approval.v1` route binds its actual PE, SDK,
 manifest and inventory; it never renames them as product release qualification.

@@ -1,0 +1,46 @@
+{
+  "schema": "costflow.offline_owner_entry_check.v1",
+  "implementation": {
+    "commit": "86160a25186174b0e674ec81e7a42b0748412e72",
+    "tree": "391e83323b69f2777ca1567345c9e163fa2509cf"
+  },
+  "bundle_sha256": "8f06a8b608a48ae7f8bab2e762b3eed17c92e8118f190dae4e07961541a55d57",
+  "checks": [
+    {
+      "name": "offline_check",
+      "exit_code": 0,
+      "result": {
+        "dispatch_completed": false,
+        "passed": true,
+        "readback": null,
+        "bundle_sha256": "8f06a8b608a48ae7f8bab2e762b3eed17c92e8118f190dae4e07961541a55d57",
+        "activation_sha": "15770c9ec2e8a0debe05dafb24a2ef1160e322e3",
+        "schema": "costflow.owner_signer_launch_result.v1",
+        "public_bundle_validated": true,
+        "dispatch_requested": false,
+        "private_values_read": false,
+        "promotion_allowed": false,
+        "release_qualified": false,
+        "automatic_retry": false
+      },
+      "stderr_empty": true
+    },
+    {
+      "name": "pending_execute_refusal",
+      "exit_code": 2,
+      "result": {
+        "dispatch_requested": false,
+        "external_state_requires_readback": false,
+        "release_qualified": false,
+        "promotion_allowed": false,
+        "private_values_read": false,
+        "schema": "costflow.owner_signer_launch_result.v1",
+        "passed": false,
+        "automatic_retry": false
+      },
+      "stderr_empty": true
+    }
+  ],
+  "network_called": false,
+  "ci_started": false
+}
