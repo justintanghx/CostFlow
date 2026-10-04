@@ -257,6 +257,9 @@ def guard_import_closure(baseline, files):
     """Preserved files must not replace reviewed namespace/import/startup code."""
     names = {"scripts", "fixed_signing_runtime", "costflow", "sitecustomize", "usercustomize"}
     names.update(sys.stdlib_module_names)  # Includes known transitive standard imports.
+    # The installed signer runs 3.13.7 even when owner controls run 3.14.4.
+    # 3.14 removed this transitive zipfile/bz2/lzma module from its catalog.
+    names.add("_compression")
     provided = {path for path in files if path.endswith(".py")}
     seen = {}
     for path in set(baseline["entries"]) | set(files):

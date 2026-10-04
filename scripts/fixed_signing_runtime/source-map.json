@@ -282,7 +282,7 @@
   },
   "data_source_contract": {
     "path": "scripts/fixed_signing_runtime/source_contract.py",
-    "sha256": "93ae9cea4ce8ba2c3f4862b49423e48ec32fba6e276826cc7134be3ec8b869cf",
+    "sha256": "4312f9701281d4969dc1ad35daa07f1314bd5d6681fd44ea983577f105f66ba1",
     "changes_only_source_and_recipe_data": true,
     "original_package_acceptance_has_no_historical_ci_claim": true
   }

@@ -18,8 +18,13 @@ false. Preparing or installing this candidate does not qualify native signing.
 
 ## Exact owner-local sequence
 
-Use Python 3.13.7 and the reviewed source checkout's
-`scripts/install_fixed_signing_entry.py`. `Package` is offline and accepts only a
+Use the reviewed source checkout's `scripts/install_fixed_signing_entry.py`.
+Owner controls require Python 3.12 or later; Python 3.14.4 can run these controls.
+The installed Windows signer and unsigned build retain their Python 3.13.7 target.
+The owner import guard includes `_compression`, which the 3.14 catalog removed
+but the installed 3.13 signer still imports through zipfile/bz2/lzma. The reviewed
+new control therefore needs no separate catalog-union workaround. Python 3.11
+does not provide the required `Path.is_junction` API. `Package` is offline and accepts only a
 clean exact source commit/tree. It creates `fixed-signing-enabled.zip` and the
 37-file `candidate-manifest.json`, retaining the disabled carrier alongside it.
 Only the installed workflow and outer policy change execution state. Frozen

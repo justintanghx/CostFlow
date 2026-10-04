@@ -177,7 +177,7 @@ def verify_producer(
     require(
         legacy
         or (
-            run.get("head_sha") == request["source_commit"]
+            run.get("head_sha") == rule.get("code_commit", request["source_commit"])
             and run.get("path") == rule["workflow_path"]
             and source_contract.matches_branch(run.get("head_branch"), rule)
             and run.get("event") in rule["events"]

@@ -317,6 +317,19 @@ def test_import_guard_preserves_unrelated_code_and_data(package):
     installer.guard_import_closure({"entries": entries}, files)
 
 
+@pytest.mark.parametrize("path", ["_compression.py", "scripts/_compression.py",
+                                "scripts/fixed_signing_runtime/_compression.py",
+                                "scripts/_compression/__init__.py",
+                                "scripts/_compression.cp313-win_amd64.pyd",
+                                "scripts/__pycache__/_compression.cpython-313.pyc",
+                                "SCRIPTS/_COMPRESSION.PY"])
+def test_owner_314_catalog_still_protects_installed_313_transitive_import(package, monkeypatch, path):
+    _, files = installer.read_package(*package)
+    monkeypatch.setattr(installer.sys, "stdlib_module_names", installer.sys.stdlib_module_names - {"_compression"})
+    with pytest.raises(installer.Error, match="IMPORT_CLOSURE"):
+        installer.guard_import_closure({"entries": {path: {"mode": "100644", "sha": "9" * 40}}}, files)
+
+
 def test_windows_case_alias_of_overlay_stops(package):
     _, files = installer.read_package(*package)
     with pytest.raises(installer.Error, match="WINDOWS_CASE"):

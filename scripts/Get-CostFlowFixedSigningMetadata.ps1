@@ -53,7 +53,20 @@ function Get-SourceProof($Request,$Run,$Policy,$Authority) {
                 if(@($response.jobs).Count -ne 100){throw 'Incomplete CI jobs'}
             }
             if($jobs.Count -ne $total){throw 'Incomplete CI jobs'}
-            $checks+=@{workflow_path=$rule.workflow_path;runs=@(@{run=$ciRun;workflow=(Get-GitFile $rule.workflow_path $ciRun.head_sha);jobs=@{attempt=1;total_count=$total;jobs=@($jobs.ToArray())}})}
+            $item=@{run=$ciRun;workflow=(Get-GitFile $rule.workflow_path $ciRun.head_sha);jobs=@{attempt=1;total_count=$total;jobs=@($jobs.ToArray())}}
+            if($rule.ContainsKey('source_route')) {
+                if($rule.source_route -cne 'main-or-owner-product-pr-v1'){throw 'Fixed CI source route required'}
+                $item.pull_request=$null
+                if($ciRun.event -ceq 'pull_request') {
+                    $summaries=@($ciRun.pull_requests)
+                    if($summaries.Count -ne 1 -or -not ($summaries[0].PSObject.Properties.Name -contains 'number' -or ($summaries[0] -is [Collections.IDictionary] -and $summaries[0].Contains('number')))){throw 'Single current source PR required'}
+                    $number=$summaries[0].number
+                    if(($number -isnot [long] -and $number -isnot [int]) -or $number -le 0 -or [decimal]$number -gt [decimal]9223372036854775807){throw 'Canonical source PR identifier required'}
+                    # Only a literal repository endpoint, never the summary URL.
+                    $item.pull_request=Get-SourceJson ('pulls/'+$number)
+                }
+            }
+            $checks+=@{workflow_path=$rule.workflow_path;runs=@($item)}
         }
     }
     @{schema='costflow.fixed_source_proof.v1';source_commit=@{sha=$commit.sha;tree=@{sha=$commit.tree.sha}};source_files=$files;producer_workflow=$producer;required_ci=$checks}

@@ -1,7 +1,7 @@
-"""Apply the integration patch, then run real readers/verifiers with inert API data.
+"""Verify the integrated readers against the reviewed patch with inert API data.
 
 Synthetic observations test the data contract, not cloud CI or native signing.
-The three tracked signing implementation files are never edited by this suite.
+The frozen patch base is read from Git; patched bytes must equal installed sources.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 PATCH = ROOT / "docs/generic-producer/signing-source-contract.patch"
+PATCH_BASE = "0d605f42fe1e8f9a625ae66afef2bf956d352b6d"
 FILES = (
     "scripts/fixed_signing_runtime/source_contract.py",
     "scripts/cloud_fixed_signing.py",
@@ -81,7 +82,7 @@ def patched(tmp_path, monkeypatch):
     for relative in FILES:
         # Read-only Git objects preserve canonical bytes on Windows checkouts.
         canonical = subprocess.run(
-            ["git", "-C", str(ROOT), "show", "HEAD:" + relative],
+            ["git", "-C", str(ROOT), "show", PATCH_BASE + ":" + relative],
             capture_output=True,
             timeout=10,
         )
@@ -97,6 +98,7 @@ def patched(tmp_path, monkeypatch):
         timeout=10,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    assert {relative: (copies / relative).read_bytes() for relative in FILES} == before
     source = load_module("generic_patched_source_contract", copies / FILES[0])
     fixed = load_module("generic_patched_cloud_fixed_signing", copies / FILES[1])
     monkeypatch.setattr(fixed, "source_contract", source)
