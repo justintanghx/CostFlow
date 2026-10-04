@@ -16,7 +16,7 @@ import zipfile
 from pathlib import Path
 
 WORKFLOW = ".github/workflows/cloud-signing-fixed.yml"
-DISABLED_WORKFLOW_SHA256 = "5d11ec700c9d3f430e7c8fa95e5a8fe101f66ba5e952eaf164c92a72fae03b0b"
+DISABLED_WORKFLOW_SHA256 = "0ef27d09f7af2ce7c39775eda57975a641f3721a292c314c098b65bc2fa0374b"
 FILES = (
     ".gitattributes",
     ".github/workflows/.gitattributes",

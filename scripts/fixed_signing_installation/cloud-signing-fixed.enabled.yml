@@ -165,40 +165,15 @@ jobs:
           exit $LASTEXITCODE
       - name: Stage hash-bound public receipts and signed payload
         run: |
-          $ErrorActionPreference='Stop'
-          $stage=Join-Path $env:RUNNER_TEMP 'costflow-fixed-result'
-          if(Test-Path -LiteralPath $stage){throw 'Fresh result stage required'}
-          [void][IO.Directory]::CreateDirectory($stage)
-          Copy-Item -LiteralPath "$env:RUNNER_TEMP/costflow-prepared-signing/payload" -Destination (Join-Path $stage 'payload') -Recurse -Force
-          $receipts=@{
-            'request.json'='costflow-fixed-api/request.json'
-            'authority.json'='costflow-fixed-api/authority.json'
-            'context.json'='costflow-fixed-api/context.json'
-            'request-policy.json'='costflow-fixed-api/request-policy.json'
-            'approval.json'='costflow-fixed-api/approval.json'
-            'unsigned-manifest.json'='costflow-prepared-input/internal-input.json'
-            'normalized-input.json'='costflow-prepared-input/normalized-input.json'
-            'readback.json'='costflow-prepared-signing/readback.json'
-            'result.json'='costflow-prepared-signing/result.json'
-            'root-result.json'='costflow-root-result.json'
-            'supervisor.json'='costflow-root-diagnostics/supervisor.json'
-            'private-diagnostic.json'='costflow-prepared-signing/diagnostic.json'
-            'synthetic-profile.json'='costflow-fixed-synthetic-profile.json'
-          }
-          foreach($name in $receipts.Keys){
-            $source=Join-Path $env:RUNNER_TEMP $receipts[$name]
-            $item=Get-Item -LiteralPath $source
-            if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 4194304){throw 'Public receipt unavailable'}
-            Copy-Item -LiteralPath $source -Destination (Join-Path $stage $name)
-          }
-          $size=(Get-ChildItem -LiteralPath $stage -Recurse -File -Force|Measure-Object Length -Sum).Sum
-          if($size -gt 251658240){throw 'Result upload cap exceeded'}
+          python scripts/cloud_fixed_signing_runtime.py pack-result --runner-temp "$env:RUNNER_TEMP"
+          exit $LASTEXITCODE
       - name: Upload qualified internal bytes only; no release or deploy
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: costflow-fixed-signed-${{ inputs.artifact_id }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/costflow-fixed-result/
+          path: ${{ runner.temp }}/costflow-fixed-result.zip
           retention-days: 1
+          compression-level: 0
           if-no-files-found: error
           include-hidden-files: true
       - name: Sanitized signing and Root cleanup evidence only

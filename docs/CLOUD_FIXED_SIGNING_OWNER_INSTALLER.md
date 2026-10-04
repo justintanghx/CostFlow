@@ -16,6 +16,11 @@ workflow in CostFlow. Its 37-file candidate installs only into
 `justintanghx/CostFlow-Signing`. All native readiness and promotion flags remain
 false. Preparing or installing this candidate does not qualify native signing.
 
+The installed v1 entry needs the [compressed result correction and update
+plan](CLOUD_FIXED_SIGNING_ARCHIVE_FIX.md). This source correction does not update
+Signing or move its existing tag. The initial installer below deliberately
+refuses an existing registration; it is not an upgrade command.
+
 The integrated candidate replaces the previous `0d605f42` owner delivery for
 installation. Three runtime readers, outer policy, source-map and one workflow LF
 attribute rule changed; the
@@ -107,7 +112,12 @@ native pass, and requires owner readback rather than a second installation.
 
 ## Controller: 30 minutes plus at most 5 minutes
 
-Prepare the six exact request fields from the **fresh** source artifact metadata
+Deliver `request.json` with **all six** fields and their derivation/provenance.
+Preserve the normalized manifest when available. The [exact request and generation
+rules](CLOUD_FIXED_SIGNING_ARCHIVE_FIX.md#six-field-request-delivery) are supplied
+for artifact11285802911. The installation candidate/plan manifest SHA is a
+different document and must never be used as the dispatch manifest SHA.
+Prepare the fields from the **fresh** source artifact metadata
 and authenticated normalized manifest; keep the old producer run/artifact as
 data for a new batch. `11285802911` was observed with expiry
 `2026-10-04T22:06:48Z`; its presence/digest/expiry must be read again before use.
@@ -132,14 +142,18 @@ must identify the exact run; an uncertain response is reconciled by bounded,
 read-only history and cancels only a uniquely proven matching new run. An
 unresolved response remains unknown.
 
-The enabled workflow uploads a fresh fixed result directory with signed payload
-and 13 public metadata/native receipts. The controller verifies the source
+The corrected workflow compresses the signed payload and 13 public receipts
+directly into one `costflow-fixed-result.zip`, then uploads only that file at
+compression level 0. There is no raw staging copy. The controller verifies the source
 request, public authority, exact entry implementation, every payload byte,
 private/native cleanup, Root ownership cleanup and supervisor termination using
 the shared frozen validators. Downloads use the fixed GitHub API endpoint;
 artifact redirects are restricted to GitHub's production artifact Azure host,
 with no Authorization/cookie forwarded and no signed URL logged. Aggregate
-download/extracted output is capped at 240 MiB and retention is one day.
+upload and download is capped at 240 MiB, including the Actions wrapper and
+duplicate diagnostic. Extraction has a separate 1 GiB aggregate bound and
+requires its declared bytes plus 64 MiB free disk. Retention is one day. Neither
+compression nor this correction qualifies the original input/native execution.
 
 The duplicate must fail at authenticated history before preparation/signing.
 The template maps only the frozen `FIXED_ARTIFACT_ALREADY_CONSUMED` reason to

@@ -114,7 +114,7 @@ def success_zip(prepared, run_id=300):
               "supervisor.json": {"wrapper_exit_code": 0, "cleanup_qualified": True, "observer_ready": True, "observer_stopped": True,
                                   "observer_exit_code": 0, "importer_stopped": True, "actual_importer_exit_code": 0, "release_qualified": False},
               "synthetic-profile.json": {"passed": True, "windows_synthetic_qualified": True, "real_private_values_used": False, "os_store_mutated": False}}
-    return zip_bytes({**{name: fixed.encoded(value) for name, value in values.items()}, "payload/CostFlow.exe": signed})
+    return zip_bytes({runtime.RESULT_ARCHIVE: zip_bytes({**{name: fixed.encoded(value) for name, value in values.items()}, "payload/CostFlow.exe": signed})})
 
 
 def rejection_zip(prepared, run_id=301, code="FIXED_ARTIFACT_REPLAY"):
@@ -504,11 +504,12 @@ def test_download_byte_budget_is_aggregate_across_artifacts(monkeypatch):
 def test_positive_bundle_bad_cleanup_blocks_second_dispatch(prepared, tmp_path, filename, field, value):
     clock = FakeClock()
     http = FakeHttp(prepared, clock)
-    with zipfile.ZipFile(io.BytesIO(http.payloads[300])) as archive:
-        values = {name: archive.read(name) for name in archive.namelist()}
+    with zipfile.ZipFile(io.BytesIO(http.payloads[300])) as outer:
+        with zipfile.ZipFile(io.BytesIO(outer.read(controller.runtime.RESULT_ARCHIVE))) as archive:
+            values = {name: archive.read(name) for name in archive.namelist()}
     receipt = json.loads(values[filename])
     receipt[field] = value
     values[filename] = controller.fixed.encoded(receipt)
-    http.payloads[300] = zip_bytes(values)
+    http.payloads[300] = zip_bytes({controller.runtime.RESULT_ARCHIVE: zip_bytes(values)})
     result, _, _ = execute(prepared, tmp_path, http, clock)
     assert result["passed"] is False and http.posts == 1

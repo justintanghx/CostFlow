@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -48,6 +49,29 @@ FALSE = {
 READBACK = "costflow.internal_test_signing_readback.v1"
 RESULT = "costflow.internal_test_signing_result.v1"
 require = fixed.require
+UPLOAD_BYTES = 240 * 1024 * 1024
+# The Actions ZIP wrapper (level 0) and the later duplicate/failure diagnostic
+# still count against the same approved aggregate upload/download budget.
+WRAPPER_RESERVE = 1024 * 1024
+DIAGNOSTIC_RESERVE = 131072
+RESULT_ARCHIVE_CAP = UPLOAD_BYTES - WRAPPER_RESERVE - DIAGNOSTIC_RESERVE
+DISK_RESERVE = 64 * 1024 * 1024
+RESULT_ARCHIVE = "costflow-fixed-result.zip"
+RESULT_RECEIPTS = {
+    "request.json": "costflow-fixed-api/request.json",
+    "authority.json": "costflow-fixed-api/authority.json",
+    "context.json": "costflow-fixed-api/context.json",
+    "request-policy.json": "costflow-fixed-api/request-policy.json",
+    "approval.json": "costflow-fixed-api/approval.json",
+    "unsigned-manifest.json": "costflow-prepared-input/internal-input.json",
+    "normalized-input.json": "costflow-prepared-input/normalized-input.json",
+    "readback.json": "costflow-prepared-signing/readback.json",
+    "result.json": "costflow-prepared-signing/result.json",
+    "root-result.json": "costflow-root-result.json",
+    "supervisor.json": "costflow-root-diagnostics/supervisor.json",
+    "private-diagnostic.json": "costflow-prepared-signing/diagnostic.json",
+    "synthetic-profile.json": "costflow-fixed-synthetic-profile.json",
+}
 
 
 def load(path: Path, sha: str | None = None) -> dict:
@@ -330,6 +354,91 @@ def normalized_inventory(request: dict, source: dict, transport: Path) -> dict:
         "FIXED_REQUEST_BYTES",
     )
     return manifest
+
+
+class BoundedArchiveWriter:
+    """Bound physical ZIP bytes, including rewritten headers/central directory."""
+
+    def __init__(self, stream, cap):
+        self.stream, self.cap = stream, cap
+
+    def write(self, data):
+        require(self.stream.tell() + len(data) <= self.cap, "FIXED_RESULT_UPLOAD_CAP")
+        return self.stream.write(data)
+
+    def tell(self):
+        return self.stream.tell()
+
+    def seek(self, *args):
+        return self.stream.seek(*args)
+
+    def flush(self):
+        self.stream.flush()
+
+
+def pack_result(runner_temp: Path) -> dict:
+    """One bounded compressed archive directly from already verified payload.
+
+    No raw staging copy. Receipts are closed-listed and every payload byte is
+    re-bound to readback while compressed. Only this newly created output is
+    removed on failure; pre-existing files and the signing output are preserved.
+    """
+    require(runner_temp.is_dir()
+            and not any(p.is_symlink() or p.is_junction() for p in (runner_temp, *runner_temp.parents)),
+            "FIXED_RESULT_DIRECTORY")
+    output = runner_temp / RESULT_ARCHIVE
+    require(not output.exists() and not output.is_symlink(), "FIXED_RESULT_EXISTS")
+    receipts = {}
+    for name, relative in RESULT_RECEIPTS.items():
+        path = runner_temp / relative
+        gate._ordinary(path)
+        require(0 < path.stat().st_size <= 4 * 1024 * 1024, "FIXED_RESULT_RECEIPT_CAP")
+        receipts[name] = {"path": path, "bytes": path.stat().st_size, "sha256": gate._sha256(path)}
+    readback = load(receipts["readback.json"]["path"], receipts["readback.json"]["sha256"])
+    require(readback.get("schema") == READBACK, "FIXED_RESULT_READBACK")
+    rows = gate._declared_inventory(readback["files"])
+    root = runner_temp / "costflow-prepared-signing/payload"
+    gate._inventory(readback["files"], root)
+    members = {"payload/" + name: {**row, "path": root / name} for name, row in rows.items()}
+    members.update(receipts)
+    unpacked = sum(row["bytes"] for row in members.values())
+    require(len(members) <= fixed.LIMITS["max_files"] + len(RESULT_RECEIPTS)
+            and unpacked <= fixed.LIMITS["unpacked_bytes"], "FIXED_RESULT_UNPACKED_CAP")
+    require(shutil.disk_usage(runner_temp).free >= RESULT_ARCHIVE_CAP + DISK_RESERVE,
+            "FIXED_RESULT_DISK_CAP")
+    created = False
+    try:
+        with output.open("xb") as stream:
+            created = True
+            writer = BoundedArchiveWriter(stream, RESULT_ARCHIVE_CAP)
+            with zipfile.ZipFile(writer, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+                for name, row in sorted(members.items()):
+                    gate._ordinary(row["path"], public_ca_bundle=name == "payload/_internal/certifi/cacert.pem")
+                    info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    info.external_attr = 0o100644 << 16
+                    info.file_size = row["bytes"]
+                    digest, size = hashlib.sha256(), 0
+                    with row["path"].open("rb") as source, archive.open(info, "w") as member:
+                        while chunk := source.read(1024 * 1024):
+                            size += len(chunk)
+                            require(size <= row["bytes"], "FIXED_RESULT_SOURCE_CHANGED")
+                            digest.update(chunk)
+                            member.write(chunk)
+                    require(size == row["bytes"] and digest.hexdigest() == row["sha256"],
+                            "FIXED_RESULT_SOURCE_CHANGED")
+        size = output.stat().st_size
+        require(0 < size <= RESULT_ARCHIVE_CAP, "FIXED_RESULT_UPLOAD_CAP")
+        return {"schema": "costflow.fixed_signing_result_archive.v1", "archive": RESULT_ARCHIVE,
+                "bytes": size, "sha256": gate._sha256(output), "unpacked_bytes": unpacked,
+                "member_count": len(members), "upload_bytes_limit": UPLOAD_BYTES,
+                "wrapper_reserve_bytes": WRAPPER_RESERVE,
+                "diagnostic_reserve_bytes": DIAGNOSTIC_RESERVE, "retention_days": 1,
+                "promotion_allowed": False}
+    except BaseException:
+        if created:
+            output.unlink()
+        raise
 
 
 def reconstruct(
@@ -679,6 +788,7 @@ def main(argv=None) -> int:
             "history",
             "readback",
             "publication",
+            "pack-result",
             "cms",
         ],
     )
@@ -695,12 +805,17 @@ def main(argv=None) -> int:
         "result",
         "history",
         "outer",
+        "runner-temp",
     ):
         parser.add_argument("--" + name, type=Path)
     for name in ("policy-sha256", "manifest-sha256", "unsigned-manifest-sha256", "approval-sha256"):
         parser.add_argument("--" + name)
     args = parser.parse_args(argv)
     try:
+        if args.mode == "pack-result":
+            result = pack_result(args.runner_temp)
+            print(json.dumps(result, allow_nan=False))
+            return 0
         if args.mode == "cms":
             return gate.main(["cms", "--artifact-root", str(args.artifact_root)])
         api = Path(os.environ["RUNNER_TEMP"]) / "costflow-fixed-api"

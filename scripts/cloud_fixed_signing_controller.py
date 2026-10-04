@@ -14,6 +14,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -330,27 +331,84 @@ def job_steps(jobs, run_id, authority):
     return {row["name"]: row for row in rows}
 
 
-def checked_zip(raw, destination, *, cap=DOWNLOAD_CAP):
+def checked_zip(raw, destination, *, cap=fixed.LIMITS["unpacked_bytes"], result_archive=False):
     require(0 < len(raw) <= DOWNLOAD_CAP and not destination.exists(), "CONTROLLER_ARTIFACT_CAP")
-    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+    require(destination.parent.is_dir()
+            and not any(p.is_symlink() or p.is_junction() for p in (destination, *destination.parents)),
+            "CONTROLLER_ZIP_DIRECTORY")
+    with zipfile.ZipFile(io.BytesIO(raw)) as outer:
+        if result_archive:
+            infos = outer.infolist()
+            require(len(infos) == 1 and infos[0].filename == runtime.RESULT_ARCHIVE
+                    and infos[0].orig_filename == infos[0].filename
+                    and not infos[0].flag_bits & 1
+                    and infos[0].compress_type in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
+                    and (infos[0].external_attr >> 16) & 0o170000 in {0, 0o100000}
+                    and 0 < infos[0].file_size <= runtime.RESULT_ARCHIVE_CAP
+                    and len(raw) - infos[0].file_size <= runtime.WRAPPER_RESERVE,
+                    "CONTROLLER_RESULT_ARCHIVE")
+            require(outer.testzip() is None, "CONTROLLER_ZIP_CRC")
+            # Read the one inner archive in place; no second archive on disk and
+            # no duplicate raw payload. Outer and inner CRCs remain mandatory.
+            with outer.open(infos[0]) as stream, zipfile.ZipFile(stream) as archive:
+                return extract_checked_archive(archive, destination, cap)
+        return extract_checked_archive(outer, destination, cap)
+
+
+def extract_checked_archive(archive, destination, cap):
+    require(type(cap) is int and 0 < cap <= fixed.LIMITS["unpacked_bytes"], "CONTROLLER_ZIP_CAP")
+    created_files, created_dirs = [], []
+    try:
         infos = archive.infolist()
+        unpacked = sum(info.file_size for info in infos)
         require(0 < len(infos) <= fixed.LIMITS["max_files"] + 20
-                and sum(info.file_size for info in infos) <= min(cap, fixed.LIMITS["unpacked_bytes"]), "CONTROLLER_ZIP_CAP")
+                and unpacked <= cap, "CONTROLLER_ZIP_CAP")
         seen = set()
         for info in infos:
             reason = runtime.gate._inventory_path_reason(info.filename)
             mode = info.external_attr >> 16
-            require(reason is None and not info.is_dir() and not info.flag_bits & 1
+            require(reason is None and info.filename == info.orig_filename
+                    and not info.is_dir() and not info.flag_bits & 1
                     and (not mode or mode & 0o170000 in {0, 0o100000})
                     and info.filename.casefold() not in seen, "CONTROLLER_ZIP_PATH")
             seen.add(info.filename.casefold())
-        require(archive.testzip() is None, "CONTROLLER_ZIP_CRC")
+        require(not any("/".join(name.split("/")[:i]) in seen
+                        for name in seen for i in range(1, len(name.split("/")))), "CONTROLLER_ZIP_PATH")
+        require(shutil.disk_usage(destination.parent).free >= unpacked + runtime.DISK_RESERVE,
+                "CONTROLLER_ZIP_DISK_CAP")
         destination.mkdir()
-        for info in infos:
+        created_dirs.append(destination)
+        # Keep physical order when reading through the level-0 outer member;
+        # central-directory reordering must not cause repeated full ZIP seeks.
+        for info in sorted(infos, key=lambda row: row.header_offset):
             path = destination / info.filename
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("xb") as stream:
-                stream.write(archive.read(info))
+            missing = []
+            parent = path.parent
+            while not parent.exists():
+                missing.append(parent)
+                parent = parent.parent
+            require(not any(p.is_symlink() or p.is_junction() for p in (parent, *parent.parents)),
+                    "CONTROLLER_ZIP_DIRECTORY")
+            for parent in reversed(missing):
+                parent.mkdir()
+                created_dirs.append(parent)
+            with path.open("xb") as target:
+                created_files.append(path)
+                size = 0
+                with archive.open(info) as source:
+                    while chunk := source.read(1024 * 1024):
+                        size += len(chunk)
+                        require(size <= info.file_size, "CONTROLLER_ZIP_CAP")
+                        target.write(chunk)
+                require(size == info.file_size, "CONTROLLER_ZIP_CRC")
+    except BaseException:
+        # Only literal entries created by this extraction are removed. No rmtree
+        # and no deletion of pre-existing outputs, archives or unrelated files.
+        for path in reversed(created_files):
+            path.unlink()
+        for path in reversed(created_dirs):
+            path.rmdir()
+        raise
     return destination
 
 
@@ -455,6 +513,7 @@ class Controller:
     def __init__(self, http, clock=None):
         self.http, self.clock = http, clock or Clock()
         self.downloaded = 0
+        self.uploaded = 0
         self.unpacked = 0
         self.verified = set()
 
@@ -570,13 +629,15 @@ class Controller:
         jobs = self.collection(f"/actions/runs/{run_id}/attempts/1/jobs", "jobs", deadline)
         steps = job_steps(jobs, run_id, authority)
         artifacts = self.collection(f"/actions/runs/{run_id}/artifacts", "artifacts", deadline)
+        self.record_upload_budget(artifacts, run_id)
         name = f"costflow-signing-diagnostic-{run_id}-attempt1" if duplicate else f"costflow-fixed-signed-{request['artifact_id']}-{run_id}"
         signed_names = [row for row in artifacts if row.get("name", "").startswith("costflow-fixed-signed-")]
         selected = [row for row in artifacts if row.get("name") == name]
-        require(len(selected) == 1 and (not duplicate or not signed_names), "CONTROLLER_ARTIFACT_SET")
+        require(len(selected) == len(artifacts) == 1 and (not duplicate or not signed_names), "CONTROLLER_ARTIFACT_SET")
         artifact = selected[0]
         require(artifact.get("expired") is False and type(artifact.get("size_in_bytes")) is int
                 and 0 < artifact["size_in_bytes"] <= DOWNLOAD_CAP - self.downloaded
+                and (not duplicate or artifact["size_in_bytes"] <= runtime.DIAGNOSTIC_RESERVE)
                 and isinstance(artifact.get("digest"), str) and re.fullmatch(r"sha256:[0-9a-f]{64}", artifact["digest"])
                 and artifact.get("workflow_run", {}).get("id") == run_id, "CONTROLLER_ARTIFACT_IDENTITY")
         if duplicate:
@@ -593,13 +654,16 @@ class Controller:
         zip_path = output / f"run-{run_id}.zip"
         with zip_path.open("xb") as stream:
             stream.write(raw)
-        root = checked_zip(raw, output / f"run-{run_id}", cap=DOWNLOAD_CAP - self.unpacked)
+        root = checked_zip(raw, output / f"run-{run_id}",
+                           cap=fixed.LIMITS["unpacked_bytes"] - self.unpacked,
+                           result_archive=not duplicate)
         self.unpacked += sum(path.stat().st_size for path in root.rglob("*") if path.is_file())
         proof = duplicate_rejection(root, request, authority, run_id) if duplicate else positive(root, request, authority, run_id)
         return {"run_id": run_id, "artifact_id": artifact["id"], "artifact_sha256": artifact["digest"][7:], **proof}
 
     def collect_failure(self, run_id, output, deadline):
         artifacts = self.collection(f"/actions/runs/{run_id}/artifacts", "artifacts", deadline)
+        self.record_upload_budget(artifacts, run_id)
         result = {"artifacts": [{"id": row["id"], "name": row.get("name"), "expired": row.get("expired")}
                                 for row in artifacts], "cleanup_positive": False}
         selected = [row for row in artifacts if row.get("name") == f"costflow-signing-diagnostic-{run_id}-attempt1"]
@@ -610,12 +674,24 @@ class Controller:
             raw = self.download(row["id"], deadline)
             require(isinstance(row.get("digest"), str) and row["digest"] == "sha256:" + hashlib.sha256(raw).hexdigest(),
                     "CONTROLLER_ARTIFACT_HASH")
-            root = checked_zip(raw, output / f"failure-{run_id}", cap=DOWNLOAD_CAP - self.unpacked)
+            root = checked_zip(raw, output / f"failure-{run_id}",
+                               cap=fixed.LIMITS["unpacked_bytes"] - self.unpacked)
             self.unpacked += sum(path.stat().st_size for path in root.rglob("*") if path.is_file())
             with (output / f"failure-{run_id}.zip").open("xb") as stream:
                 stream.write(raw)
             result["diagnostic_artifact_sha256"] = hashlib.sha256(raw).hexdigest()
         return result
+
+    def record_upload_budget(self, artifacts, run_id):
+        # Count all actual API artifact sizes, even a signed artifact left by a
+        # later failed step. Compressed bytes and extracted disk usage differ.
+        require(all(row.get("expired") is False
+                    and type(row.get("size_in_bytes")) is int and row["size_in_bytes"] > 0
+                    and row.get("workflow_run", {}).get("id") == run_id for row in artifacts),
+                "CONTROLLER_ARTIFACT_IDENTITY")
+        size = sum(row["size_in_bytes"] for row in artifacts)
+        require(size <= DOWNLOAD_CAP - self.uploaded, "CONTROLLER_UPLOAD_CAP")
+        self.uploaded += size
 
     def run(self, request, policy, authority, policy_sha, output):
         validate_authority(request, policy, authority, policy_sha)
@@ -662,6 +738,9 @@ class Controller:
             if run_id is not None and not completed:
                 report["cancel"] = self.cancel(run_id, min(deadline, aggregate))
         finally:
+            report["uploaded_artifact_bytes"] = self.uploaded
+            report["downloaded_artifact_bytes"] = self.downloaded
+            report["extracted_bytes"] = self.unpacked
             report["elapsed_seconds"] = self.clock.monotonic() - start
             with (output / "controller-result.json").open("xb") as stream:
                 stream.write(fixed.encoded(report))

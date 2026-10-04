@@ -251,10 +251,12 @@ def test_template_has_precise_proof_stage_and_early_rejection():
     assert "FIXED_ARTIFACT_REPLAY" in intake["run"] and "CreateNew" in intake["run"]
     assert "COSTFLOW_SIGNING_LEAF_PFX_B64" not in intake.get("env", {})
     upload = next(step for step in steps if step.get("name") == controller.UPLOAD_STEP)
-    assert upload["with"]["path"] == "${{ runner.temp }}/costflow-fixed-result/"
+    assert upload["with"]["path"] == "${{ runner.temp }}/costflow-fixed-result.zip"
+    assert upload["with"]["compression-level"] == 0
     assert upload["with"]["retention-days"] == 1
     stage = next(step for step in steps if step.get("name") == "Stage hash-bound public receipts and signed payload")
-    assert "-Recurse -Force" in stage["run"] and "-Recurse -File -Force" in stage["run"]
+    assert "pack-result --runner-temp" in stage["run"]
+    assert "Copy-Item" not in stage["run"]
     assert "costflow-fixed-request-rejection.json" in steps[-1]["with"]["path"]
 
 

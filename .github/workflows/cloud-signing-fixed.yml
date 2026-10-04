@@ -148,17 +148,17 @@ jobs:
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           python scripts/cloud_signing_trust.py --approval "$env:RUNNER_TEMP/costflow-fixed-api/approval.json" --approval-sha256 $env:FROZEN_APPROVAL_SHA256 --result "$env:RUNNER_TEMP/costflow-root-result.json"
           exit $LASTEXITCODE
+      - name: Stage hash-bound public receipts and signed payload
+        run: |
+          python scripts/cloud_fixed_signing_runtime.py pack-result --runner-temp "$env:RUNNER_TEMP"
+          exit $LASTEXITCODE
       - name: Upload qualified internal bytes only; no release or deploy
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: costflow-fixed-signed-${{ inputs.artifact_id }}-${{ github.run_id }}
-          path: |
-            ${{ runner.temp }}/costflow-prepared-signing/payload
-            ${{ runner.temp }}/costflow-prepared-signing/readback.json
-            ${{ runner.temp }}/costflow-prepared-signing/result.json
-            ${{ runner.temp }}/costflow-root-result.json
-            ${{ runner.temp }}/costflow-fixed-synthetic-profile.json
+          path: ${{ runner.temp }}/costflow-fixed-result.zip
           retention-days: 1
+          compression-level: 0
           if-no-files-found: error
           include-hidden-files: true
       - name: Sanitized signing and Root cleanup evidence only
