@@ -1,2 +1,3 @@
 /.gitattributes text eol=lf
 /cloud-signing-fixed.yml text eol=lf
+/cloud-unsigned-generic.yml text eol=lf

@@ -4,3 +4,5 @@
 /fixtures/fixed-signing-original-producer.yml text eol=lf
 /fixtures/fixed-signing-source-samples.json text eol=lf
 /.gitattributes text eol=lf
+/test_generic_producer.py text eol=lf
+/test_generic_signing_integration.py text eol=lf

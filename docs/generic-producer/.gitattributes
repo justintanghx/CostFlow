@@ -1,0 +1,5 @@
+* text eol=lf
+*.xml -text
+*.log -text
+# Unified diff empty context lines carry a required single space.
+/signing-source-contract.patch whitespace=-blank-at-eol

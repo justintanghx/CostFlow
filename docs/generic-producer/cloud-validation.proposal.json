@@ -1,0 +1,99 @@
+{
+  "schema": "costflow.generic_cloud_validation_proposal.v1",
+  "execution_enabled": false,
+  "installation_authorized": false,
+  "ci_authorized": false,
+  "producer_authorized": false,
+  "signing_authorized": false,
+  "activation_commit": null,
+  "activation_tree": null,
+  "dispatch": null,
+  "source_commit": null,
+  "authorization_batch": null,
+  "max_incremental_usd": 0,
+  "installed_ref": "costflow-unsigned-generic-v1",
+  "registration_required_on_default_branch": true,
+  "input_fields": [
+    "source_commit",
+    "authorization_batch"
+  ],
+  "product_ci": {
+    "workflow_path": ".github/workflows/ci.yml",
+    "workflow_sha256": "de16ed9d516ff863c1be60b0d30f860addd24c728428c0c917ab9763d503e2c2",
+    "source_route": "main-or-owner-product-pr-v1",
+    "jobs": [
+      {
+        "name": "windows-checks",
+        "runner": "windows-2025",
+        "timeout_minutes": 120,
+        "conservative_resource_units": 240
+      },
+      {
+        "name": "postgres-linux",
+        "runner": "ubuntu-latest",
+        "timeout_minutes": 90,
+        "conservative_resource_units": 90
+      },
+      {
+        "name": "postgres-coverage",
+        "runner": "ubuntu-latest",
+        "timeout_minutes_explicit": null,
+        "documented_default_minutes": 360,
+        "conservative_resource_units": 360
+      }
+    ],
+    "new_run_required_unless_exact_current_source_already_qualified": true,
+    "conservative_resource_units_if_new_ci": 690,
+    "artifact_bytes_reserved": null,
+    "retention_days_reserved": null,
+    "cache_bytes_reserved": null,
+    "scope_budget_approved": false,
+    "real_pr_run_and_job_head_sha_verified": false
+  },
+  "unsigned_producer": {
+    "max_jobs": 1,
+    "attempts": 1,
+    "job_minutes": 40,
+    "conservative_resource_units": 80,
+    "runner": "windows-2025",
+    "artifact": "costflow-unsigned-product",
+    "max_artifacts": 1,
+    "retention_days": 1,
+    "outer_transport_bytes": 249561088,
+    "inner_transport_bytes": 249560064,
+    "upload_bytes": 251658240,
+    "pack_calls": 1,
+    "patch_calls": 0,
+    "history_runs": 1000,
+    "max_api_seconds_per_reader": 90,
+    "max_api_json_bytes": 262144,
+    "interactive_application_executions": 0,
+    "installer_executions": 0,
+    "frozen_cli_self_test": "CostFlow.exe --self-test",
+    "no_automatic_retry": true
+  },
+  "combined_conservative_resource_units_if_new_ci": 770,
+  "native_acceptance": {
+    "included": false,
+    "separate_reviewed_minutes": 35,
+    "private_values_authorized": false,
+    "trust_target_authorized": false
+  },
+  "billing_evidence_sha256": null,
+  "retained_history_integrity_approved": false,
+  "blockers": [
+    "Integration owner applies reviewed patch before initial fixed-entry freeze; refresh source-map and all affected control/installation pins.",
+    "Freeze enabled producer workflow/code/policy and exact batch authority; present concrete installation/default-branch registration for parent authorization.",
+    "Read actual current billing, repository visibility, free quota, artifact/cache storage and no-extra-spend boundary; existing CI lacks explicit artifact/cache reservation.",
+    "Read same-product-SHA newest real CI run, attempt-1 jobs, and current owner nonfork PR when relevant; reject merge SHA mismatch.",
+    "Approve exactly one fresh Windows producer; verify actual locked build/pack, complete original transport and service upload/API digest.",
+    "No installed fixed ref rewrite; any post-install definition change needs separately reviewed version/ref and matching native acceptance."
+  ],
+  "primary_documentation_checked_utc_date": "2026-10-04",
+  "primary_documentation": {
+    "timeouts": "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idtimeout-minutes",
+    "registration": "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch",
+    "billing": "https://docs.github.com/en/billing/concepts/product-billing/github-actions"
+  },
+  "resource_units_are_conservative_review_units_not_billing_rates": true
+}

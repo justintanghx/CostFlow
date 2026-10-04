@@ -1,0 +1,125 @@
+name: Generic current-source unsigned producer (disabled)
+run-name: CostFlow generic unsigned batch ${{ inputs.authorization_batch }} source ${{ inputs.source_commit }}
+'on':
+  workflow_dispatch:
+    inputs:
+      source_commit:
+        description: Full current product commit SHA; data only
+        required: true
+        type: string
+      authorization_batch:
+        description: Separately approved resource batch fingerprint
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: costflow-unsigned-generic-v1
+  cancel-in-progress: false
+jobs:
+  unsigned_product:
+    if: >-
+      false && github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' &&
+      github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
+      github.ref == 'refs/tags/costflow-unsigned-generic-v1' &&
+      github.workflow_sha == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: trusted-code
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PIP_NO_CACHE_DIR: '1'
+      QT_QPA_PLATFORM: offscreen
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      PRODUCT_SOURCE_COMMIT: ${{ inputs.source_commit }}
+      PRODUCT_AUTHORIZATION_BATCH: ${{ inputs.authorization_batch }}
+      GENERIC_PRODUCER_AUTHORITY_JSON: ${{ vars.COSTFLOW_GENERIC_PRODUCER_AUTHORITY_JSON }}
+    outputs:
+      source_commit: ${{ steps.readback.outputs.source_commit }}
+      build_run_id: ${{ steps.readback.outputs.build_run_id }}
+      artifact_id: ${{ steps.readback.outputs.artifact_id }}
+      artifact_sha256: ${{ steps.readback.outputs.artifact_sha256 }}
+      manifest_sha256: ${{ steps.readback.outputs.manifest_sha256 }}
+      inventory_sha256: ${{ steps.readback.outputs.inventory_sha256 }}
+    steps:
+      - name: Checkout installed trusted control code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: trusted-code
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13.7'
+      - name: Authenticate batch, current product Git bytes and latest real CI
+        timeout-minutes: 3
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python -I -B scripts/generic_producer/producer.py inspect --state "$env:RUNNER_TEMP/costflow-generic-binding.json"
+          exit $LASTEXITCODE
+      - name: Checkout verified product data on the unsigned runner
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ inputs.source_commit }}
+          path: product-source
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Reuse existing hash-locked setup
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python -I -B scripts/generic_producer/producer.py setup --state "$env:RUNNER_TEMP/costflow-generic-binding.json" --source-root "${{ github.workspace }}/product-source" --venv "$env:RUNNER_TEMP/costflow-generic-venv"
+          exit $LASTEXITCODE
+      - name: Reuse existing unsigned build and bounded frozen CLI self-test
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python -I -B scripts/generic_producer/producer.py build --state "$env:RUNNER_TEMP/costflow-generic-binding.json" --source-root "${{ github.workspace }}/product-source" --venv "$env:RUNNER_TEMP/costflow-generic-venv" --build "$env:RUNNER_TEMP/costflow-generic-build"
+          exit $LASTEXITCODE
+      - name: One locked pack and complete unsigned transport readback
+        id: package
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python -I -B scripts/generic_producer/producer.py package --state "$env:RUNNER_TEMP/costflow-generic-binding.json" --source-root "${{ github.workspace }}/product-source" --build "$env:RUNNER_TEMP/costflow-generic-build" --output "$env:RUNNER_TEMP/costflow-generic-product"
+          exit $LASTEXITCODE
+      - name: Require reserved inner and upload envelope caps
+        run: |
+          $ErrorActionPreference='Stop'
+          $path=Join-Path $env:RUNNER_TEMP 'costflow-generic-product/public/unsigned-product.zip'
+          $item=Get-Item -LiteralPath $path
+          if($item.Length -le 0 -or $item.Length -gt 249560064 -or $item.Length -gt 251658240 -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Transport envelope cap/type differs'}
+      - name: Upload exactly one original unsigned artifact
+        id: upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: costflow-unsigned-product
+          path: ${{ runner.temp }}/costflow-generic-product/public/unsigned-product.zip
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: false
+      - name: Read back original artifact identity; emit six fixed signing inputs
+        id: readback
+        timeout-minutes: 3
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          UPLOADED_ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          UPLOADED_ARTIFACT_SHA256: ${{ steps.upload.outputs.artifact-digest }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $raw=@(& python -I -B scripts/generic_producer/producer.py readback --state "$env:RUNNER_TEMP/costflow-generic-binding.json" --source-root "${{ github.workspace }}/product-source" --output "$env:RUNNER_TEMP/costflow-generic-product")
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          $public=($raw -join "`n")|ConvertFrom-Json
+          foreach($key in @('source_commit','build_run_id','artifact_id','artifact_sha256','manifest_sha256','inventory_sha256')){"$key=$($public.$key)" >> $env:GITHUB_OUTPUT}
+          $raw|Write-Output

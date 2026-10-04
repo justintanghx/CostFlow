@@ -1,0 +1,58 @@
+{
+  "schema": "costflow.generic_producer_validation.v1",
+  "candidate_base_commit": "0d605f42fe1e8f9a625ae66afef2bf956d352b6d",
+  "candidate_base_tree": "4f1370ed2eec13fcdf1a91d7523253abde1870cd",
+  "final_applicable_gate": {
+    "passed": true,
+    "exit_code": 0,
+    "tests": 1154,
+    "elapsed_seconds_reported": 70.05,
+    "junit": "docs/generic-producer/retained-applicable.junit.xml",
+    "log": "docs/generic-producer/retained-applicable.log",
+    "suites": [
+      {
+        "name": "pytest",
+        "tests": "1154",
+        "errors": "0",
+        "failures": "0",
+        "skipped": "0",
+        "time": "70.034"
+      }
+    ],
+    "includes_producer_89_and_integration_76": true,
+    "additional_nested_retained_tests": 130
+  },
+  "ruff": {
+    "passed": true,
+    "paths": [
+      "scripts/generic_producer",
+      "tests/test_generic_producer.py",
+      "tests/test_generic_signing_integration.py"
+    ]
+  },
+  "disabled_policy_raw_sha256": "d16c3eefeb78fa3e3c15f9ba5446337ad39ec071e6da2fcaa8b26a29fcb7ac4c",
+  "disabled_policy_canonical_sha256": "505d5edef0acbc8c62d7b7b377bdd1919cacec837499429f0ca77318b461ecad",
+  "disabled_workflow_raw_sha256": "99350d39f656f2b9514f8c9a48b63173dba0695c4bd832169b76f1b2e216b77e",
+  "all_15_control_raw_pins_match": true,
+  "native_windows_build_pack_acceptance": false,
+  "actual_github_pr_run_job_sha_acceptance": false,
+  "actual_upload_artifact_readback_acceptance": false,
+  "real_private_material_used": false,
+  "workflow_installed_or_activated": false,
+  "product_desktop_postgres_full_gate_run": false,
+  "product_gate_boundary": "Scripts/workflows-only disabled preparation, no product behavior change; real cloud/native layers require separately authorized execution.",
+  "signing_qualified": false,
+  "release_qualified": false,
+  "library_pat_probe": {
+    "library_file_id": "libfile_0bb9a4d37c088191ad07e2f4696b17d9",
+    "file_id": "file_0000000059108230947817f0db7f88da",
+    "version": 0,
+    "file_bytes": 5613,
+    "sha256": "3000102f5da3c03b44c95557ec1feae284157dc7d36397b19d231d35ede6ad43",
+    "offline_runtime_assertions_passed": 199,
+    "static_security_ps51_checks_passed": 39,
+    "independent_blockers": 0,
+    "actual_requests": 0,
+    "powershell_51_native_executed": false
+  }
+}

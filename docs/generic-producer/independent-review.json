@@ -1,0 +1,132 @@
+{
+  "schema": "costflow.generic_producer_independent_review.v1",
+  "reviewed_utc": "2026-10-04T10:22:00.854919Z",
+  "reviewer": "consumer_independent_review",
+  "verdict": "offline_candidate_zero_remaining_blockers",
+  "remaining_code_blockers": 0,
+  "remaining_documentation_blockers": 0,
+  "branch": "cloud/generic-producer-c-20261004",
+  "base_commit": "0d605f42fe1e8f9a625ae66afef2bf956d352b6d",
+  "base_tree": "4f1370ed2eec13fcdf1a91d7523253abde1870cd",
+  "new_implementation_commit_frozen_here": false,
+  "scope": "Read-only implementation, patch and four proposal/example documents; this JSON is the sole review-file write.",
+  "files": {
+    "scripts/generic_producer/producer.py": {
+      "bytes": 40726,
+      "sha256": "560d3f2f90465b6aa8bbc76fa62a1f24b05a30d516b528c6502a6627f0f4bca7"
+    },
+    "scripts/generic_producer/policy.json": {
+      "bytes": 2801,
+      "sha256": "d16c3eefeb78fa3e3c15f9ba5446337ad39ec071e6da2fcaa8b26a29fcb7ac4c"
+    },
+    ".github/workflows/cloud-unsigned-generic.yml": {
+      "bytes": 6126,
+      "sha256": "99350d39f656f2b9514f8c9a48b63173dba0695c4bd832169b76f1b2e216b77e"
+    },
+    "docs/generic-producer/signing-source-contract.patch": {
+      "bytes": 8690,
+      "sha256": "913f90e2c643b7751e3b568b01e1e7a26e51b4cf29bc9f61d4b0a2880f120e6e"
+    },
+    "docs/generic-producer/README.md": {
+      "bytes": 10531,
+      "sha256": "9b902a585743479df391814055f95b326ca9070f56563812a5ff2c2fa49164fc"
+    },
+    "docs/generic-producer/fixed-signing-policy.proposal.json": {
+      "bytes": 2150,
+      "sha256": "ecfc1d4ef86ffa1c459dd7c280518ab102fd35834bb7d4e0745cfd798c261ac6"
+    },
+    "docs/generic-producer/cloud-validation.proposal.json": {
+      "bytes": 4074,
+      "sha256": "75f423303022784489e3d3823d0328f2ca8d5b3f72393e00474e35eb1acb6253"
+    },
+    "docs/generic-producer/contract-example.offline.json": {
+      "bytes": 285057,
+      "sha256": "e34b4cc3849d0500e57eed07243523fd68a806662c03bfa9452a0f1943a6f987"
+    },
+    "tests/test_generic_producer.py": {
+      "bytes": 36488,
+      "sha256": "b16242cee133e56e981e83b2e98a40adf47d8d2540292670514c7d083cdcd441"
+    },
+    "tests/test_generic_signing_integration.py": {
+      "bytes": 25052,
+      "sha256": "e92fd1307125350404a22c9f3326fa4ae4d7a75375d2743c462c944489098120"
+    },
+    "docs/generic-producer/validation.json": {
+      "bytes": 2261,
+      "sha256": "8f4ccf0ddcaf36e744b1177c15ac2254230c1a78b3ba4f0753b35bca7a178385"
+    },
+    "docs/generic-producer/retained-applicable.junit.xml": {
+      "bytes": 183355,
+      "sha256": "ebdfba2409c43721a7b5d73795d13cb44f9355890a8210de61b1ca482c53a6c5"
+    },
+    "docs/generic-producer/retained-applicable.log": {
+      "bytes": 1392,
+      "sha256": "77110f7878543bf8b4d3fb4f909daa39c25b8a70c3d480d8f16e5af09b9b7686"
+    }
+  },
+  "test_evidence": {
+    "producer_independent": {
+      "passed": 89,
+      "failed": 0,
+      "seconds": 4.31,
+      "command": "COSTFLOW_TEST_PWSH=/tmp/costflow-owner-parser-7.5.3/runtime/pwsh PYTHONDONTWRITEBYTECODE=1 /workspace/CostFlow-Recovery-venv/bin/python -m pytest -q -p no:cacheprovider tests/test_generic_producer.py",
+      "implementation_sha256": "560d3f2f90465b6aa8bbc76fa62a1f24b05a30d516b528c6502a6627f0f4bca7"
+    },
+    "integration_patch_independent": {
+      "passed": 76,
+      "nested_retained_passed": 130,
+      "patch_sha256": "913f90e2c643b7751e3b568b01e1e7a26e51b4cf29bc9f61d4b0a2880f120e6e",
+      "provenance": "Independent applying suite executed earlier against these unchanged patch bytes; subsequent fixture-only canonical-Git/patch-discovery portability deltas statically reviewed. Latest fixture file hash is measured above; the earlier run is not claimed to use that later exact test-file revision."
+    },
+    "final_applicable_parent": {
+      "passed": 1154,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "seconds_reported": 70.05,
+      "executed_by": "parent",
+      "independently_executed_here": false,
+      "junit_counts_case_nodes_and_stdout_checked_here": true
+    }
+  },
+  "confirmed": {
+    "all_15_control_raw_pins_match": true,
+    "disabled_workflow_literal_false": true,
+    "producer_policy_and_four_authorizations_false": true,
+    "fixed_policy_disabled_code_commit_empty": true,
+    "proposal_execution_and_all_install_ci_producer_signing_authorities_false": true,
+    "activation_dispatch_source_batch_unallocated": true,
+    "shared_three_integration_implementation_files_unchanged": true,
+    "offline_example_git_blob_sizes_and_hashes_match": true,
+    "offline_example_manifest_and_payload_inventory_hashes_match": true,
+    "offline_example_outer_and_inner_transport_digests_distinct": true,
+    "offline_example_six_signer_inputs_match_handoff": true,
+    "resource_690_ci_plus_80_producer_units_are_not_billing_rates": true,
+    "ci_upload_cache_quota_reservation_still_pending": true,
+    "explicit_frozen_cli_self_test_exception_documented": true
+  },
+  "closed_findings": [
+    "Stdlib-only pre-import guard rejects extra namespace initializers, bytecode caches and dirty ignored/untracked state before controls import; actual fresh-process inert injection negatives pass.",
+    "All control phases start the base interpreter. Venv metadata/PyInstaller and frozen self-test children start after credential environment removal; actual inert startup observes absent GITHUB_TOKEN.",
+    "README distinguishes complete normalized source/metadata manifest from payload-only inventory digest."
+  ],
+  "remaining_acceptance": [
+    "Integration owner applies the patch before initial installation and refreshes source-map/control/workflow/installation pins.",
+    "Freeze integrated implementation and concrete installation/batch packet; these files grant no installation or execution authority.",
+    "Read current billing/visibility/free quota/artifact/cache storage and retained-history integrity before any $0 approval.",
+    "Obtain actual exact-source latest CI run/jobs/current PR identity; merge-head mismatch fails closed.",
+    "Validate first approved real Windows locked build/self-test/pack and original outer artifact upload/API digest readback.",
+    "Custody/intended trust target/signing/timestamp/readback/owned cleanup remain separately authorized native acceptance."
+  ],
+  "limits": {
+    "host": "Linux offline review; real Windows/PS5.1/cloud compatibility not established here",
+    "candidate_same_user_is_not_sandbox": true,
+    "private_values_read": false,
+    "real_network_requests": 0,
+    "ci_started": false,
+    "signing_repository_accessed": false,
+    "key_or_trust_operations": false,
+    "official_documentation_or_current_billing_independently_queried_here": false,
+    "historical_evidence_is_current_authority": false
+  }
+}
