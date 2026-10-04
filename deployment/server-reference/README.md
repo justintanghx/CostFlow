@@ -6,12 +6,13 @@ retention services. `runtime.reference.json` is an **inert definition**, not
 Compose and not a deployment command. All services are disabled; every external
 production parameter is null; production parity and execution readiness remain unverified.
 
-A complete executable Compose cannot yet be truthfully generated: the active
-source Compose/overlays, image digests, effective environment, persistent mounts,
+A production-equivalent Compose cannot yet be claimed: active source
+Compose/overlays, image digests, effective environment, persistent mounts,
 network/TLS policies, legacy schema baseline and resource constraints have not
-been read. The validator never renders or starts containers, connects to a DB,
-reads environment/credential stores, resolves secret locators or writes settings.
-Filling these inputs or placing this file on a server does not grant execution.
+been read. The default validator reads repository references only. The optional
+private offline resolver writes reviewed staging Compose without reading target
+env/config contents or invoking Docker, DB, credential stores or the server.
+Filling inputs or placing the output on a server grants no execution authority.
 
 ## What is defined and checked
 
@@ -58,12 +59,17 @@ result still says `ready=false`, `execution_supported=false` and
 `--synthetic-plan` shows nonsecret settings and generation recipes; it neither
 generates credentials nor runs the component or any service.
 Modified artifacts, missing references, cycles, enabled services, populated input
-values or acceptance claims fail closed. There is no `--apply` or renderer.
+values or acceptance claims fail closed. There is no `--apply`. The optional
+[private offline staging resolver](STAGING_RESOLUTION.md) derives an incomplete
+binding with `--staging-template` and writes reviewed ten-service Compose JSON
+with `--resolve-staging`; it invokes no Docker/server and grants no execution.
 The recovery audit lists source/build/dependency hashes, configuration and secret
 locator names, per-service migration prerequisites and the repository default
 backup route's gaps. It never reads installed scripts, credentials or the server.
 Use the [single deferred operator package](../../docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md)
-for the prepared Content update, resource worksheet and actual-production barriers.
+for the preserved Content update and resource worksheet. The current
+[one-page owner setup](OWNER_RECOVERY_SETUP.md) consolidates actual-production
+barriers, exact future verification and what becomes autonomous after setup.
 
 ## Verified provider component and derived development defaults
 
@@ -112,7 +118,11 @@ this subsequent metadata/PATH change.
 
 ## Startup and recovery constraints
 
-Start with an approved distinct target and measured existing-resource/$0 budget.
+Start with the [scope-specific owner sequence](OWNER_RECOVERY_SETUP.md) and measured
+existing-resource/$0 budget: one same-host isolated DB restore first, then bounded
+component recovery where measured sizes fit; synthetic/sanitized ten-service
+rehearsal uses existing cloud CI. This full-stack resolver's distinct-target
+contract does not constrain the no-network same-host diagnostic.
 Choose **restore or empty initialization**, never run empty-volume init over a
 restored source volume. Capture the complete database scope: application
 `postgres`, Supavisor `_supabase`/`_supavisor`, any other discovered databases,
@@ -177,7 +187,9 @@ secret values. No source server connection has been made in this task.
    and stop policy, retention ownership/schedule and measured recovery objectives.
    No additional host, storage, provider calls or paid operations are assumed.
 
-Only after that comparison and review should a separate task resolve the
-parameterized definition into executable configuration and rehearse it on the
-approved isolated target. This closes the missing checked-in definition boundary;
-it does not establish exact production reconstruction or parity.
+After that comparison and review the retained offline resolver can produce the
+target configuration. Its input assertions remain unverified until authorized
+live readback. A separate accepted operation must qualify complete restoration,
+startup writes, resource peaks and all detached-service lifetime/cleanup controls
+on the approved isolated target. Configuration output alone establishes neither
+exact production reconstruction nor parity.

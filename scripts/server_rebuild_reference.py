@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""Validate an inert, parameterized server definition. No rendering or execution."""
+"""Validate server references or resolve private staging Compose offline; never execute."""
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import os
 import re
+import stat
 import sys
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+UTC = timezone.utc  # noqa: UP017 -- shared private-file adapter also runs on server Python3.10.
 DEFAULT = ROOT / "deployment/server-reference/runtime.reference.json"
 VERSIONS = {
     "db": "supabase/postgres:15.8.1.085",
@@ -422,20 +427,306 @@ def recovery_audit(definition, *, root=ROOT):
     }
 
 
+def _private_record(path, expected_sha256):
+    require(isinstance(expected_sha256, str) and re.fullmatch(r"[0-9a-f]{64}", expected_sha256), "resolution_hash")
+    with _private_parent(path) as (parent_fd, check_parent):
+        check_parent()
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=parent_fd)
+        try:
+            before = os.fstat(fd)
+            require(stat.S_ISREG(before.st_mode) and before.st_uid == os.geteuid()
+                    and stat.S_IMODE(before.st_mode) == 0o600 and before.st_nlink == 1
+                    and 0 < before.st_size <= 512 * 1024, "resolution_private_file")
+            raw = os.read(fd, 512 * 1024 + 1)
+            after = os.fstat(fd)
+            def identity(info):
+                return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            check_parent()
+            require(len(raw) == before.st_size and identity(before) == identity(after)
+                    == identity(os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)), "resolution_file_changed")
+            require(hashlib.sha256(raw).hexdigest() == expected_sha256, "resolution_hash_mismatch")
+            def invalid(_):
+                raise ReferenceError("resolution_json")
+            return json.loads(raw, object_pairs_hook=unique_object, parse_constant=invalid)
+        finally:
+            os.close(fd)
+
+
+@contextmanager
+def _private_parent(path):
+    """Bind the complete no-follow directory chain; never reopen a pathname leaf."""
+    require(path.is_absolute() and ".." not in path.parts and not path.is_relative_to(ROOT.resolve())
+            and not path.is_symlink(), "resolution_private_path")
+    fds, links = [], []
+    try:
+        parent_fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fds.append(parent_fd)
+        root_fd, root_info = parent_fd, os.fstat(parent_fd)
+        require(not root_info.st_mode & 0o022, "resolution_private_ancestor")
+        root_identity = (root_info.st_dev, root_info.st_ino, root_info.st_mode, root_info.st_uid)
+        root_owner = root_info.st_uid  # Root ownership may be UID-mapped in the managed namespace.
+        traversed = Path("/")
+        for name in path.parts[1:-1]:
+            try:
+                child_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent_fd)
+            except OSError as exc:
+                raise ReferenceError("resolution_private_path") from exc
+            fds.append(child_fd)
+            info = os.fstat(child_fd)
+            traversed /= name
+            require(info.st_uid in {root_owner, os.geteuid()} and (not info.st_mode & 0o022
+                    or (traversed == Path("/tmp") and info.st_uid == root_owner and info.st_mode & stat.S_ISVTX)), "resolution_private_ancestor")
+            links.append((parent_fd, name, child_fd, (info.st_dev, info.st_ino, info.st_mode, info.st_uid)))
+            parent_fd = child_fd
+        parent = os.fstat(parent_fd)
+        require(parent.st_uid == os.geteuid() and stat.S_IMODE(parent.st_mode) == 0o700, "resolution_private_directory")
+        def check_parent():
+            root_actual, root_opened = os.stat("/", follow_symlinks=False), os.fstat(root_fd)
+            require((root_actual.st_dev, root_actual.st_ino, root_actual.st_mode, root_actual.st_uid)
+                    == (root_opened.st_dev, root_opened.st_ino, root_opened.st_mode, root_opened.st_uid)
+                    == root_identity, "resolution_parent_changed")
+            for ancestor_fd, name, child_fd, accepted in links:
+                expected = os.fstat(child_fd)
+                actual = os.stat(name, dir_fd=ancestor_fd, follow_symlinks=False)
+                require((actual.st_dev, actual.st_ino, actual.st_mode, actual.st_uid)
+                        == (expected.st_dev, expected.st_ino, expected.st_mode, expected.st_uid) == accepted, "resolution_parent_changed")
+            current = os.fstat(parent_fd)
+            require(current.st_uid == os.geteuid() and stat.S_IMODE(current.st_mode) == 0o700, "resolution_parent_changed")
+        yield parent_fd, check_parent
+    finally:
+        for fd in reversed(fds):
+            os.close(fd)
+
+
+def resolve_staging(definition, binding, *, reference_sha256, now=None):
+    """Compile reviewed target metadata, not secret values or execution authority."""
+    validate(definition)
+    def closed(value, keys, field):
+        require(type(value) is dict and set(value) == set(keys), field)
+    def digest(value, field):
+        require(type(value) is str and bool(re.fullmatch(r"[0-9a-f]{64}", value)), field)
+    digest(reference_sha256, "resolution_reference_hash")
+    closed(binding, {"schema", "reference_sha256", "target", "images", "services", "budget", "review"}, "resolution_fields")
+    require(binding["schema"] == "costflow.staging_resolution.v1"
+            and binding["reference_sha256"] == reference_sha256, "resolution_reference")
+    target = binding["target"]
+    closed(target, {"id", "environment", "private_root", "source_fingerprint_sha256", "fingerprint_sha256", "existing_nonproduction_host"}, "resolution_target")
+    require(target["environment"] == "staging" and target["existing_nonproduction_host"] is True
+            and type(target["id"]) is str and re.fullmatch(r"costflow-staging-[a-z0-9-]{8,40}", target["id"]), "resolution_target")
+    for key in ("source_fingerprint_sha256", "fingerprint_sha256"):
+        digest(target[key], "resolution_target_fingerprint")
+    require(target["source_fingerprint_sha256"] != target["fingerprint_sha256"], "resolution_distinct_target")
+    root = target["private_root"]
+    require(type(root) is str and root in {"/srv/costflow-staging/" + target["id"],
+                                          "/var/lib/costflow-staging/" + target["id"]}, "resolution_target_root")
+
+    def target_path(value):
+        require(type(value) is str and value.startswith(root + "/")
+                and not any(part in {"", ".", ".."} for part in value.split("/")[1:])
+                and bool(re.fullmatch(r"[A-Za-z0-9_./-]+", value)), "resolution_target_path")
+
+    review = binding["review"]
+    closed(review, {"source_configuration_sha256", "target_adaptation_sha256", "image_inventory_sha256",
+                   "coverage_manifest_sha256", "independent_oracle_sha256", "owner_decision_sha256",
+                   "retention_policy_sha256", "unsupported_source_features"}, "resolution_review")
+    require(review["unsupported_source_features"] == [], "resolution_unsupported_source_features")
+    for key in set(review) - {"unsupported_source_features"}:
+        digest(review[key], "resolution_review_hash")
+    image_inputs = {service["image"]["input"] for service in definition["services"].values()}
+    closed(binding["images"], image_inputs, "resolution_images")
+    for image in binding["images"].values():
+        closed(image, {"reference", "image_id", "platform"}, "resolution_image")
+        require(type(image["reference"]) is str and re.fullmatch(r"[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}", image["reference"])
+                and type(image["image_id"]) is str and re.fullmatch(r"sha256:[0-9a-f]{64}", image["image_id"])
+                and image["platform"] == "linux/amd64", "resolution_image_identity")
+    closed(binding["services"], SERVICES, "resolution_services")
+    compose = {"name": target["id"], "services": {}, "networks": {"isolated": {"internal": True}}}
+    memory_total, cpu_total, disk_total = 0, 0, 0
+    for name, source in definition["services"].items():
+        service = binding["services"][name]
+        closed(service, {"entrypoint", "command", "argv_sha256", "user", "env_file", "mounts", "read_only", "limits"}, "resolution_service")
+        for key in ("entrypoint", "command"):
+            argv = service[key]
+            require(type(argv) is list and len(argv) <= 64 and all(type(item) is str and 0 < len(item) <= 4096
+                    and item.isascii() and not any(char in item for char in "\n\r\x00$") for item in argv), "resolution_argv")
+        require(bool(service["entrypoint"] or service["command"]), "resolution_argv")
+        if name == "diagnostics_retention":
+            argv = service["entrypoint"] + service["command"]
+            targets = [argv[index + 1] if index + 1 < len(argv) else None
+                       for index, token in enumerate(argv) if token == "--target"]
+            targets.extend(token.partition("=")[2] for token in argv if token.startswith("--target="))
+            require(targets == ["staging"] and "--i-understand-production" not in argv, "resolution_retention_target")
+        argv_hash = hashlib.sha256(json.dumps({key: service[key] for key in ("entrypoint", "command")}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        require(service["argv_sha256"] == argv_hash, "resolution_argv_hash")
+        require(type(service["user"]) is str and re.fullmatch(r"[0-9]{1,10}:[0-9]{1,10}", service["user"])
+                and type(service["read_only"]) is bool, "resolution_process_identity")
+        env = service["env_file"]
+        closed(env, {"path", "sha256", "names", "target_only"}, "resolution_environment")
+        target_path(env["path"])
+        digest(env["sha256"], "resolution_environment_hash")
+        names = env["names"]
+        require(env["target_only"] is True and type(names) is list and len(names) <= 512
+                and all(type(key) is str and re.fullmatch(r"[A-Z][A-Z0-9_]*", key) for key in names)
+                and len(names) == len(set(names)) and set(source["environment"]) <= set(names), "resolution_environment_inventory")
+        require(name != "diagnostics_retention" or "PHASE9_STAGING_DB_DSN" in names, "resolution_retention_environment")
+        mounts = service["mounts"]
+        require(type(mounts) is list and len(mounts) <= 64, "resolution_mounts")
+        volumes, inputs, targets = [], set(), set()
+        required_mounts = {mount["source"]["input"]: mount for mount in source["mounts"]}
+        required_inputs = set(required_mounts)
+        for mount in mounts:
+            closed(mount, {"input", "source", "target", "read_only"}, "resolution_mount")
+            target_path(mount["source"])
+            dest = mount["target"]
+            require(type(dest) is str and bool(re.fullmatch(r"/[A-Za-z0-9_./-]+", dest))
+                    and not any(part in {"", ".", ".."} for part in dest.split("/")[1:])
+                    and not any(dest == prefix or dest.startswith(prefix + "/") for prefix in ("/proc", "/sys", "/dev", "/var/run", "/run"))
+                    and dest not in targets and type(mount["read_only"]) is bool
+                    and type(mount["input"]) is str and mount["input"] in required_inputs | {"captured_extra"}, "resolution_mount_target")
+            targets.add(dest)
+            if mount["input"] in required_mounts:
+                expected = required_mounts[mount["input"]]
+                require(mount["input"] not in inputs, "resolution_duplicate_mount_input")
+                require(not expected["target"].startswith("/") or dest == expected["target"], "resolution_required_mount_target")
+                require(expected["access"] != "read-only" or mount["read_only"] is True, "resolution_mount_access")
+            inputs.add(mount["input"])
+            volumes.append({"type": "bind", "source": mount["source"], "target": dest, "read_only": mount["read_only"],
+                            "bind": {"create_host_path": False}})
+        require(required_inputs <= inputs, "resolution_required_mounts")
+        limits = service["limits"]
+        closed(limits, {"memory_mib", "cpu_millicores", "pids", "stop_grace_seconds", "writable_peak_bytes"}, "resolution_limits")
+        for key, low, high in (("memory_mib", 32, 8192), ("cpu_millicores", 1, 16000), ("pids", 16, 1024),
+                               ("stop_grace_seconds", 1, 120), ("writable_peak_bytes", 0, 2**50)):
+            require(type(limits[key]) is int and low <= limits[key] <= high, "resolution_limits")
+        require((service["read_only"] and all(mount["read_only"] for mount in mounts))
+                or limits["writable_peak_bytes"] > 0, "resolution_writable_budget")
+        memory_total += limits["memory_mib"] * 1024**2
+        cpu_total += limits["cpu_millicores"]
+        disk_total += limits["writable_peak_bytes"]
+        image = binding["images"][source["image"]["input"]]
+        compose["services"][name] = {"image": image["reference"], "platform": image["platform"],
+            "pull_policy": "never", "entrypoint": service["entrypoint"], "command": service["command"], "user": service["user"],
+            "env_file": [{"path": env["path"], "required": True, "format": "raw"}], "volumes": volumes,
+            "read_only": service["read_only"], "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
+            "networks": ["isolated"], "profiles": ["owner-approved-staging-" + name.replace("_", "-")],
+            "restart": "no", "logging": {"driver": "none"},
+            "mem_limit": limits["memory_mib"] * 1024**2, "memswap_limit": limits["memory_mib"] * 1024**2,
+            "cpus": limits["cpu_millicores"] / 1000, "pids_limit": limits["pids"], "stop_grace_period": str(limits["stop_grace_seconds"]) + "s"}
+    budget = binding["budget"]
+    budget_keys = {"observed_at", "cpu_allocation_millicores", "memory_available_bytes", "memory_reserve_bytes",
+                   "helper_reserve_bytes", "root_available_bytes", "root_reserve_bytes", "additional_disk_peak_bytes",
+                   "swap_free_bytes", "swap_floor_bytes", "single_filesystem_verified", "measurement_sha256", "max_incremental_usd"}
+    closed(budget, budget_keys, "resolution_budget")
+    digest(budget["measurement_sha256"], "resolution_budget_hash")
+    require(budget["single_filesystem_verified"] is True and type(budget["max_incremental_usd"]) is int
+            and budget["max_incremental_usd"] == 0, "resolution_existing_resource")
+    for key in budget_keys - {"observed_at", "measurement_sha256", "single_filesystem_verified", "max_incremental_usd"}:
+        require(type(budget[key]) is int and 0 <= budget[key] <= 2**60, "resolution_budget_number")
+    require(type(budget["observed_at"]) is str, "resolution_observation_time")
+    try:
+        observed = datetime.fromisoformat(budget["observed_at"].replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ReferenceError("resolution_observation_time") from exc
+    require(observed.tzinfo is not None and -60 <= ((now or datetime.now(UTC)) - observed).total_seconds() <= 300, "resolution_stale_capacity")
+    require(budget["memory_reserve_bytes"] > 0 and budget["helper_reserve_bytes"] >= 128 * 1024**2
+            and budget["root_reserve_bytes"] > 0 and budget["additional_disk_peak_bytes"] >= disk_total
+            and budget["additional_disk_peak_bytes"] > 0, "resolution_complete_budget")
+    require(cpu_total <= budget["cpu_allocation_millicores"]
+            and memory_total + budget["memory_reserve_bytes"] + budget["helper_reserve_bytes"] <= budget["memory_available_bytes"]
+            and budget["root_reserve_bytes"] + budget["additional_disk_peak_bytes"] <= budget["root_available_bytes"]
+            and budget["swap_free_bytes"] >= budget["swap_floor_bytes"], "resolution_capacity_insufficient")
+    compose["x-costflow"] = {"execution_supported": False, "production_parity": "unverified",
+        "external_assertions_verified": False, "reference_sha256": reference_sha256,
+        "image_ids": {name: image["image_id"] for name, image in binding["images"].items()},
+        "owner_phase_barriers": [phase["id"] for phase in definition["startup_phases"]],
+        "startup_can_write_auth_and_pooler_migrations": True,
+        "detached_lifetime_and_controller_loss_not_qualified": True,
+        "multi_component_restore_requires_explicit_hash_bound_component_plan": True}
+    return compose
+
+
+def staging_resolution_template(definition, reference_sha256):
+    """Derive a deliberately incomplete private binding from the retained inventory."""
+    validate(definition)
+    return {"schema": "costflow.staging_resolution.v1", "reference_sha256": reference_sha256,
+        "target": {"id": None, "environment": "staging", "private_root": None,
+                   "source_fingerprint_sha256": None, "fingerprint_sha256": None, "existing_nonproduction_host": None},
+        "images": {name: {"reference": None, "image_id": None, "platform": "linux/amd64"}
+                   for name in sorted({service["image"]["input"] for service in definition["services"].values()})},
+        "services": {name: {"entrypoint": None, "command": None, "argv_sha256": None,
+            "user": None, "read_only": None,
+            "env_file": {"path": None, "sha256": None,
+                         "names": sorted(set(source["environment"]) | ({"PHASE9_STAGING_DB_DSN"} if name == "diagnostics_retention" else set())),
+                         "target_only": None},
+            "mounts": [{"input": mount["source"]["input"], "source": None,
+                        "target": mount["target"] if mount["target"].startswith("/") else None,
+                        "read_only": True if mount["access"] == "read-only" else None} for mount in source["mounts"]],
+            "limits": dict.fromkeys(("memory_mib", "cpu_millicores", "pids", "stop_grace_seconds", "writable_peak_bytes"))}
+            for name, source in definition["services"].items()},
+        "budget": dict.fromkeys(("observed_at", "cpu_allocation_millicores", "memory_available_bytes", "memory_reserve_bytes",
+            "helper_reserve_bytes", "root_available_bytes", "root_reserve_bytes", "additional_disk_peak_bytes",
+            "swap_free_bytes", "swap_floor_bytes", "single_filesystem_verified", "measurement_sha256", "max_incremental_usd")),
+        "review": dict.fromkeys(("source_configuration_sha256", "target_adaptation_sha256", "image_inventory_sha256",
+            "coverage_manifest_sha256", "independent_oracle_sha256", "owner_decision_sha256", "retention_policy_sha256",
+            "unsupported_source_features"))}
+
+
+def _write_private_compose(path, compose):
+    raw = (json.dumps(compose, indent=2, sort_keys=True) + "\n").encode()
+    with _private_parent(path) as (parent_fd, check_parent):
+        check_parent()
+        fd = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent_fd)
+        try:
+            with os.fdopen(fd, "wb", closefd=False) as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(fd)
+            os.fsync(parent_fd)
+            check_parent()
+            actual, opened = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False), os.fstat(fd)
+            require((actual.st_dev, actual.st_ino) == (opened.st_dev, opened.st_ino)
+                    and opened.st_uid == os.geteuid() and stat.S_IMODE(opened.st_mode) == 0o600
+                    and opened.st_nlink == 1, "resolution_output_changed")
+        finally:
+            os.close(fd)
+    return hashlib.sha256(raw).hexdigest()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--definition", type=Path, default=DEFAULT)
     parser.add_argument("--synthetic-plan", action="store_true",
                         help="Show derived nonsecret component defaults; no execution or credential generation")
     parser.add_argument("--recovery-audit", action="store_true", help="List ten-service source references and unresolved recovery evidence; offline only")
+    parser.add_argument("--resolve-staging", type=Path, help="Private reviewed target binding; no target/env files are read")
+    parser.add_argument("--expected-resolution-sha256")
+    parser.add_argument("--compose-out", type=Path, help="Exclusive new0600 Compose JSON in existing private0700 directory outside Git")
+    parser.add_argument("--staging-template", action="store_true", help="Emit an incomplete nonsecret binding; nulls must be resolved privately")
     args = parser.parse_args()
     try:
         definition = read_definition(args.definition)
+        reference_bytes = args.definition.read_bytes()
+        require(json.loads(reference_bytes, object_pairs_hook=unique_object) == definition, "definition_changed")
+        reference_sha256 = hashlib.sha256(reference_bytes).hexdigest()
         result = validate(definition)
+        if args.resolve_staging is not None:
+            require(args.compose_out is not None and args.expected_resolution_sha256 is not None
+                    and not args.synthetic_plan and not args.recovery_audit and not args.staging_template, "resolution_arguments")
+            resolved = resolve_staging(definition, _private_record(args.resolve_staging, args.expected_resolution_sha256),
+                                       reference_sha256=reference_sha256)
+            result["staging_compose_sha256"] = _write_private_compose(args.compose_out, resolved)
+            result["resolved_staging_services"] = len(resolved["services"])
+            result["external_assertions_verified"] = False
+            result["staging_resolution_sha256"] = args.expected_resolution_sha256
+        else:
+            require(args.compose_out is None and args.expected_resolution_sha256 is None, "resolution_arguments")
         if args.synthetic_plan:
             result["synthetic_development"] = definition["synthetic_development"]
         if args.recovery_audit:
             result["recovery_audit"] = recovery_audit(definition)
+        if args.staging_template:
+            require(not args.synthetic_plan and not args.recovery_audit, "resolution_arguments")
+            result = staging_resolution_template(definition, reference_sha256)
         print(json.dumps(result, sort_keys=True))
         return 0
     except (ReferenceError, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:

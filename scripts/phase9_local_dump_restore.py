@@ -18,6 +18,7 @@ import secrets
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -255,19 +256,17 @@ def _run(
     *,
     timeout: int,
     env: Mapping[str, str] | None = None,
+    input_data: bytes | None = None,
 ) -> subprocess.CompletedProcess[str]:
     argv = [str(part) for part in command]
     try:
-        return runner(
-            argv,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            env=None if env is None else dict(env),
-        )
+        kwargs = {"check": False, "capture_output": True, "text": input_data is None,
+                  "timeout": timeout, "env": None if env is None else dict(env)}
+        if input_data is None:
+            kwargs.update(encoding="utf-8", errors="replace")
+        else:
+            kwargs["input"] = input_data
+        return runner(argv, **kwargs)
     except subprocess.TimeoutExpired as exc:
         raise RestoreFailure("command_timed_out") from exc
     except OSError as exc:
@@ -668,6 +667,7 @@ def _create_container(
     pgdata_tmpfs_mib: int = 0,
     diagnostic_startup_argv: list[str] | None = None,
     diagnostic_image_defaults: dict[str, Path] | None = None,
+    restore_components: dict | None = None,
 ) -> str:
     if network_none and (type(pgdata_tmpfs_mib) is not int or not 128 <= pgdata_tmpfs_mib <= 512):
         raise RestoreFailure("diagnostic_tmpfs_budget_invalid")
@@ -742,6 +742,10 @@ def _create_container(
             command[-1:-1] = ["--entrypoint", "/usr/bin/timeout"]
             for relative, source in (diagnostic_image_defaults or {}).items():
                 command[-1:-1] = ["--mount", f"type=bind,source={source},target=/etc/postgresql-custom/{relative},readonly"]
+            if restore_components is not None:
+                command[-1:-1] = ["--tmpfs", f"/recovery:rw,nosuid,nodev,noexec,size={restore_components['file_tmpfs_mib']}m,mode=0700"]
+                for target, source in restore_components["binds"].items():
+                    command[-1:-1] = ["--mount", f"type=bind,source={source},target={target},readonly"]
             if image == SUPABASE_DIAGNOSTIC_IMAGE:
                 position = command.index("/etc/postgresql-custom:rw,nosuid,nodev,size=16m")
                 command[position] += ",mode=0700,uid=105,gid=106"
@@ -880,6 +884,7 @@ def _restore_dump(
     no_acl: bool,
     schemas: Sequence[str],
     timeout: int,
+    dump_location: str = "/restore/input.dump",
 ) -> subprocess.CompletedProcess[str]:
     command = [
         "docker",
@@ -898,7 +903,9 @@ def _restore_dump(
         command.append("--no-acl")
     for schema in schemas:
         command.extend(("--schema", schema))
-    command.append("/restore/input.dump")
+    if dump_location != "/restore/input.dump" and re.fullmatch(r"/restore/components/[0-9]+\.dump", dump_location) is None:
+        raise RestoreFailure("component_dump_location_invalid")
+    command.append(dump_location)
     return _run(runner, command, timeout=timeout)
 
 
@@ -1642,8 +1649,14 @@ def _diagnostic_run(command, *, private_dir, check_capacity, synthetic_observer=
         resource.setrlimit(resource.RLIMIT_FSIZE, (65536, 65536))
 
     finish = time.monotonic() + kwargs["timeout"]
-    with tempfile.TemporaryFile(dir=private_dir) as out, tempfile.TemporaryFile(dir=private_dir) as err:
-        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+    with tempfile.TemporaryFile(dir=private_dir) as out, tempfile.TemporaryFile(dir=private_dir) as err, tempfile.TemporaryFile(dir=private_dir) as source:
+        input_data = kwargs.get("input")
+        if input_data is not None:
+            if type(input_data) is not bytes or len(input_data) > 16 * 1024**2:
+                raise RestoreFailure("diagnostic_input_limit")
+            source.write(input_data)
+            source.seek(0)
+        process = subprocess.Popen(command, stdin=source if input_data is not None else subprocess.DEVNULL, stdout=out, stderr=err,
                                    env=kwargs["env"], preexec_fn=limits, start_new_session=True)
         try:
             while process.poll() is None:
@@ -1705,16 +1718,23 @@ def _diagnostic_record(path: Path, expected_hash: str | None = None) -> dict:
         raise RestoreFailure("diagnostic_record_rejected") from None
 
 
-def _diagnostic_budget(budget: dict, precheck: dict, *, now: datetime) -> dict:
-    keys = {"schema", "instance_id", "accepted_decision_reference", "precheck_sha256",
+DIAGNOSTIC_BUDGET_FIELDS = {"schema", "instance_id", "accepted_decision_reference", "precheck_sha256",
             "source_dump_sha256", "decoded_dump_sha256", "decoded_bytes",
             "decoded_source_binding_reference", "image", "image_id", "memory_mib",
             "pgdata_tmpfs_mib", "production_memory_reserve_bytes", "helper_memory_reserve_bytes",
             "production_root_reserve_bytes", "additional_root_peak_bytes", "swap_free_floor_bytes",
             "docker_root_dir", "timeout_seconds", "isolated_image_startup_qualification_reference",
             "controller_loss_cleanup_qualification_reference", "image_startup_sha256"}
-    if set(budget) != keys or budget["schema"] != "costflow.same_host_diagnostic_budget.v1":
+
+
+def _diagnostic_budget(budget: dict, precheck: dict, *, now: datetime) -> dict:
+    component_budget = budget.get("schema") == "costflow.same_host_components_budget.v1"
+    keys = DIAGNOSTIC_BUDGET_FIELDS | ({"components_plan_sha256"} if component_budget else set())
+    if set(budget) != keys or budget["schema"] not in {
+            "costflow.same_host_diagnostic_budget.v1", "costflow.same_host_components_budget.v1"}:
         raise RestoreFailure("diagnostic_budget_rejected")
+    if component_budget and re.fullmatch(r"[0-9a-f]{64}", str(budget["components_plan_sha256"])) is None:
+        raise RestoreFailure("component_budget_binding_rejected")
     for key in ("accepted_decision_reference", "decoded_source_binding_reference",
                 "isolated_image_startup_qualification_reference", "controller_loss_cleanup_qualification_reference"):
         if type(budget[key]) is not str or not 1 <= len(budget[key]) <= 256:
@@ -1741,6 +1761,8 @@ def _diagnostic_budget(budget: dict, precheck: dict, *, now: datetime) -> dict:
             or budget["production_root_reserve_bytes"] <= 0
             or budget["additional_root_peak_bytes"] < budget["decoded_bytes"] + 4 * 1024**2):
         raise RestoreFailure("diagnostic_complete_budget_required")
+    if component_budget and budget["additional_root_peak_bytes"] < budget["decoded_bytes"] + 20 * 1024**2:
+        raise RestoreFailure("component_stdin_root_budget_required")
     try:
         observed = datetime.fromisoformat(precheck["observed_at"].replace("Z", "+00:00"))
         age = (now - observed).total_seconds()
@@ -1811,7 +1833,7 @@ def _diagnostic_storage_binding(*, include_docker=False):
         raise RestoreFailure("diagnostic_storage_not_bound_to_root_budget") from None
 
 
-def _verify_diagnostic_isolation(*, runner, container_id, dump_path, budget, timeout):
+def _verify_diagnostic_isolation(*, runner, container_id, dump_path, budget, timeout, restore_components=None):
     result = _run(runner, ["docker", "inspect", "--format", "{{json .}}", container_id], timeout=timeout)
     try:
         item = json.loads(result.stdout or "")
@@ -1824,6 +1846,8 @@ def _verify_diagnostic_isolation(*, runner, container_id, dump_path, budget, tim
         defaults = _diagnostic_defaults_paths(budget["image"])
         if defaults:
             expected_tmpfs["/etc/postgresql-custom"] += ",mode=0700,uid=105,gid=106"
+        if restore_components is not None:
+            expected_tmpfs["/recovery"] = f"rw,nosuid,nodev,noexec,size={restore_components['file_tmpfs_mib']}m,mode=0700"
         if (result.returncode != 0 or host["NetworkMode"] != "none"
                 or host["ReadonlyRootfs"] is not True or host["Privileged"] is not False
                 or host["PidMode"] not in ("", "private") or host["IpcMode"] not in ("", "private")
@@ -1841,6 +1865,8 @@ def _verify_diagnostic_isolation(*, runner, container_id, dump_path, budget, tim
         binds = [m for m in mounts if m["Type"] == "bind"]
         expected_binds = {"/restore/input.dump": str(dump_path)}
         expected_binds.update({"/etc/postgresql-custom/" + relative: str(path) for relative, path in defaults.items()})
+        if restore_components is not None:
+            expected_binds.update({target: str(source) for target, source in restore_components["binds"].items()})
         if (len(binds) != len(expected_binds)
                 or {m["Destination"]: m["Source"] for m in binds} != expected_binds
                 or any(m["RW"] is not False for m in binds)
@@ -2228,7 +2254,432 @@ def _decode_main(argv, *, stdout, synthetic_observer=None):
     return 0 if record["status"] in ("planned", "decoded_source_bound") else 2
 
 
-def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, environ, stdout):
+def _component_read(descriptor, *, maximum, collect=False, check=lambda: None):
+    """Hash a private artifact through the retained no-follow directory adapter."""
+    from scripts.server_rebuild_reference import ReferenceError, _private_parent
+
+    if (type(descriptor) is not dict or set(descriptor) != {"path", "sha256", "bytes"}
+            or type(descriptor["path"]) is not str or re.fullmatch(r"/[A-Za-z0-9_./-]+", descriptor["path"]) is None
+            or type(descriptor["bytes"]) is not int
+            or not 0 < descriptor["bytes"] <= maximum
+            or re.fullmatch(r"[0-9a-f]{64}", str(descriptor["sha256"])) is None):
+        raise RestoreFailure("component_artifact_descriptor_rejected")
+    path, content, header, digest = Path(descriptor["path"]), bytearray(), b"", hashlib.sha256()
+    try:
+        with _private_parent(path) as (parent, check_parent):
+            check_parent()
+            fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            try:
+                before = os.fstat(fd)
+                if (not stat.S_ISREG(before.st_mode) or before.st_uid != os.geteuid()
+                        or stat.S_IMODE(before.st_mode) != 0o600 or before.st_nlink != 1
+                        or before.st_size != descriptor["bytes"]):
+                    raise RestoreFailure("component_artifact_private_identity_rejected")
+                count = 0
+                while True:
+                    check()
+                    block = os.read(fd, min(65536, descriptor["bytes"] + 1 - count))
+                    if not block:
+                        break
+                    count += len(block)
+                    if count > descriptor["bytes"]:
+                        raise RestoreFailure("component_artifact_changed")
+                    header = (header + block)[:5]
+                    digest.update(block)
+                    if collect:
+                        content.extend(block)
+                check_parent()
+                if (count != descriptor["bytes"] or digest.hexdigest() != descriptor["sha256"]
+                        or any(_diagnostic_file_identity(info) != _diagnostic_file_identity(before) for info in
+                               (os.fstat(fd), os.stat(path.name, dir_fd=parent, follow_symlinks=False)))):
+                    raise RestoreFailure("component_artifact_changed")
+            finally:
+                os.close(fd)
+    except (ReferenceError, OSError) as exc:
+        raise RestoreFailure("component_artifact_path_rejected") from exc
+    return header, bytes(content)
+
+
+def _component_record(path, expected_sha256, *, return_raw=False):
+    from scripts.server_rebuild_reference import unique_object
+
+    raw = _component_read({"path": str(path), "sha256": expected_sha256, "bytes": path.stat().st_size},
+                          maximum=512 * 1024, collect=True)[1]
+    def invalid(_):
+        raise RestoreFailure("component_record_rejected")
+    value = json.loads(raw, object_pairs_hook=unique_object, parse_constant=invalid)
+    if type(value) is not dict:
+        raise RestoreFailure("component_record_rejected")
+    return (value, raw) if return_raw else value
+
+
+def _component_sql(descriptor, *, kind, check=lambda: None):
+    raw = _component_read(descriptor, maximum=65536, collect=True, check=check)[1]
+    try:
+        sql = raw.decode("utf-8")
+    except UnicodeError as exc:
+        raise RestoreFailure("component_sql_rejected") from exc
+    # This is reviewed executable SQL, not a general pg_dumpall interpreter.
+    # No psql metacommands, database switching, or bootstrap-executor mutation.
+    stripped = re.sub(r"(?m)^\s*--[^\n]*", "", sql)
+    statements = [value.strip() for value in stripped.split(";") if value.strip()]
+    prefixes = {"globals": r"(?:CREATE ROLE|ALTER ROLE|GRANT|REVOKE|COMMENT ON ROLE)\s",
+                "metadata": r"(?:ALTER DATABASE|ALTER ROLE|GRANT|REVOKE|COMMENT ON DATABASE)\s", "oracle": r"(?:SELECT|WITH|SHOW)\s"}
+    if (not statements or "\\" in stripped or "\x00" in sql or "/*" in sql
+            or any(re.match(prefixes[kind], value, re.I) is None for value in statements)
+            or kind in {"globals", "metadata"} and re.search(r"\b(?:CURRENT_USER|CURRENT_ROLE|SESSION_USER)\b", stripped, re.I)
+            or kind in {"globals", "metadata"} and any(re.match(r"ALTER ROLE\s+ALL(?:\s|$)", value, re.I) for value in statements)
+            or kind == "globals" and re.search(r"\bsupabase_admin\b", stripped, re.I)
+            or kind == "metadata" and any(re.match(r'^ALTER ROLE\s+(?:"supabase_admin"|supabase_admin)(?:\s|$)', value, re.I) for value in statements)
+            or kind == "metadata" and "{target_database}" not in stripped):
+        raise RestoreFailure("component_sql_rejected")
+    if kind == "metadata" and any(re.match(
+            r'(?:ALTER DATABASE \{target_database\} (?:OWNER TO|SET|RESET)|'
+            r'ALTER ROLE [A-Za-z_"0-9]+ IN DATABASE \{target_database\} (?:SET|RESET)|'
+            r'(?:GRANT|REVOKE) .+ ON DATABASE \{target_database\} |COMMENT ON DATABASE \{target_database\} IS)',
+            value, re.I) is None for value in statements):
+        raise RestoreFailure("component_database_metadata_rejected")
+    return raw
+
+
+def _component_archive(descriptor, *, maximum_bytes, check=lambda: None):
+    import io
+    from pathlib import PurePosixPath
+
+    raw = _component_read(descriptor, maximum=16 * 1024**2, collect=True, check=check)[1]
+    members, names, total = [], set(), 0
+    try:
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
+            for member in archive:
+                check()
+                name = member.name.removesuffix("/")
+                parts = PurePosixPath(name).parts
+                if (not parts or name.startswith("/") or "\\" in name or "//" in name
+                        or any(part in (".", "..") for part in name.split("/"))
+                        or any(ord(char) < 32 or ord(char) == 127 for char in name)
+                        or len(name) > 1024 or len(parts) > 16 or name in names or len(names) >= 512
+                        or member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE)
+                        or member.pax_headers or member.sparse is not None
+                        or member.offset_data - member.offset != 512
+                        or not 0 <= member.mode <= 0o777 or not 0 <= member.uid <= 2**31 - 1
+                        or not 0 <= member.gid <= 2**31 - 1 or not 0 <= member.size <= 16 * 1024**2
+                        or member.isdir() and member.size != 0):
+                    raise RestoreFailure("component_archive_member_rejected")
+                names.add(name)
+                total += member.size
+                if total > maximum_bytes:
+                    raise RestoreFailure("component_archive_size_exceeded")
+                payload = b"" if member.isdir() else archive.extractfile(member).read(member.size + 1)
+                if len(payload) != member.size:
+                    raise RestoreFailure("component_archive_truncated")
+                members.append({"name": name, "directory": member.isdir(), "bytes": member.size,
+                                "sha256": hashlib.sha256(payload).hexdigest(), "mode": member.mode,
+                                "uid": member.uid, "gid": member.gid, "payload": payload})
+        # A file may never act as an ancestor of another member.
+        files = {member["name"] for member in members if not member["directory"]}
+        if any(any(str(parent) in files for parent in PurePosixPath(name).parents) for name in names):
+            raise RestoreFailure("component_archive_path_collision")
+    except (tarfile.TarError, OSError, ValueError) as exc:
+        raise RestoreFailure("component_archive_rejected") from exc
+    return members, total
+
+
+def _component_plan(path, expected_sha256, *, budget, check=lambda: None):
+    plan = _component_record(path, expected_sha256)
+    required = {"schema", "coverage", "source_fingerprint_sha256", "canonical_snapshot_sha256",
+                "business_manifest_sha256", "globals", "databases", "archives", "file_inventory",
+                "file_tmpfs_mib", "maximum_expanded_file_bytes", "restored_pgdata_peak_bytes",
+                "independent_oracles", "bootstrap_mapping_review_sha256", "target_adaptation_sha256"}
+    if (set(plan) != required or plan["schema"] != "costflow.restore_components.v1"
+            or plan["independent_oracles"] is not True
+            or any(re.fullmatch(r"[0-9a-f]{64}", str(plan[key])) is None for key in
+                   ("source_fingerprint_sha256", "canonical_snapshot_sha256", "business_manifest_sha256",
+                    "bootstrap_mapping_review_sha256", "target_adaptation_sha256"))):
+        raise RestoreFailure("component_plan_rejected")
+    if (type(plan["file_tmpfs_mib"]) is not int or not 1 <= plan["file_tmpfs_mib"] <= 128
+            or type(plan["maximum_expanded_file_bytes"]) is not int
+            or not 0 <= plan["maximum_expanded_file_bytes"] <= min(32 * 1024**2, plan["file_tmpfs_mib"] * 1024**2)
+            or type(plan["restored_pgdata_peak_bytes"]) is not int
+            or not 0 < plan["restored_pgdata_peak_bytes"] <= budget["pgdata_tmpfs_mib"] * 1024**2
+            or budget["pgdata_tmpfs_mib"] + plan["file_tmpfs_mib"] + 48 > budget["memory_mib"] - 256):
+        raise RestoreFailure("component_aggregate_budget_rejected")
+    coverage_ref = plan["coverage"]
+    if type(coverage_ref) is not dict or set(coverage_ref) != {"path", "sha256"}:
+        raise RestoreFailure("component_coverage_rejected")
+    coverage, coverage_raw = _component_record(Path(coverage_ref["path"]), coverage_ref["sha256"], return_raw=True)
+    validate_recovery_coverage(Path(coverage_ref["path"]), expected_sha256=coverage_ref["sha256"],
+        source_fingerprint_sha256=plan["source_fingerprint_sha256"], dump_sha256=budget["decoded_dump_sha256"],
+        canonical_snapshot_sha256=plan["canonical_snapshot_sha256"], business_manifest_sha256=plan["business_manifest_sha256"],
+        raw_bytes=coverage_raw)
+    if coverage["services"]["db"] != {"reference": budget["image"], "image_id": budget["image_id"]}:
+        raise RestoreFailure("component_database_image_binding_mismatch")
+    def bind(descriptor, expected):
+        if descriptor["sha256"] != expected["sha256"] or descriptor["bytes"] != expected["bytes"]:
+            raise RestoreFailure("component_coverage_artifact_mismatch")
+    def oracle(value):
+        if type(value) is not dict or set(value) != {"sql", "expected_stdout_sha256", "source_sha256"}:
+            raise RestoreFailure("component_oracle_rejected")
+        if any(re.fullmatch(r"[0-9a-f]{64}", str(value[key])) is None for key in ("expected_stdout_sha256", "source_sha256")):
+            raise RestoreFailure("component_oracle_rejected")
+        value["sql_bytes"] = _component_sql(value["sql"], kind="oracle", check=check)
+    globals_ = plan["globals"]
+    if type(globals_) is not dict or set(globals_) != {"raw", "reconciled_sql", "oracle"}:
+        raise RestoreFailure("component_globals_rejected")
+    bind(globals_["raw"], coverage["components"]["globals"])
+    _component_read(globals_["raw"], maximum=16 * 1024**2, check=check)
+    globals_["sql_bytes"] = _component_sql(globals_["reconciled_sql"], kind="globals", check=check)
+    oracle(globals_["oracle"])
+    databases = plan["databases"]
+    if (type(databases) is not dict or set(databases) != set(coverage["databases"])
+            or len(databases) > 16 or set(plan["archives"]) != {"files", "configuration", "attachments"}):
+        raise RestoreFailure("component_inventory_rejected")
+    binds, targets = {}, set()
+    for index, (source, value) in enumerate(sorted(databases.items())):
+        if (type(value) is not dict or set(value) != {"target", "dump", "metadata_sql", "oracle", "sequence_values"}
+                or type(value["target"]) is not str or re.fullmatch(r"costflow_restore_[a-z0-9_]{1,40}", value["target"]) is None
+                or value["target"] in targets):
+            raise RestoreFailure("component_database_mapping_rejected")
+        targets.add(value["target"])
+        bind(value["dump"], coverage["databases"][source])
+        if _component_read(value["dump"], maximum=4 * 1024**3, check=check)[0] != b"PGDMP":
+            raise RestoreFailure("component_custom_dump_required")
+        value["dump_location"] = f"/restore/components/{index}.dump"
+        binds[value["dump_location"]] = Path(value["dump"]["path"])
+        value["metadata_bytes"] = _component_sql(value["metadata_sql"], kind="metadata", check=check)
+        oracle(value["oracle"])
+        sequence_ref = value["sequence_values"]
+        if coverage["capture"]["mode"] == "coordinated_snapshots":
+            sequence_capture = coverage["capture"]["coordinated"]["sequences"][source]
+            bind(sequence_ref, sequence_capture["artifact"])
+            if value["oracle"]["source_sha256"] != coverage["capture"]["coordinated"]["database_snapshots"][source]["oracle"]["artifact_sha256"]:
+                raise RestoreFailure("component_database_oracle_binding_mismatch")
+        value["sequences"] = []
+        if sequence_ref is not None:
+            _component_read(sequence_ref, maximum=512 * 1024, check=check)
+            sequences = _component_record(Path(sequence_ref["path"]), sequence_ref["sha256"])
+            if (set(sequences) != {"schema", "database", "sequences"}
+                    or sequences["schema"] != "costflow.fenced_sequence_values.v1" or sequences["database"] != source
+                    or type(sequences["sequences"]) is not list or len(sequences["sequences"]) > 512):
+                raise RestoreFailure("component_sequence_artifact_rejected")
+            seen = set()
+            for row in sequences["sequences"]:
+                if (type(row) is not dict or set(row) != {"schema", "name", "last_value", "is_called"}
+                        or any(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", str(row[key])) is None for key in ("schema", "name"))
+                        or type(row["last_value"]) is not int or not -(2**63) <= row["last_value"] <= 2**63-1
+                        or type(row["is_called"]) is not bool or (row["schema"], row["name"]) in seen):
+                    raise RestoreFailure("component_sequence_artifact_rejected")
+                seen.add((row["schema"], row["name"]))
+            value["sequences"] = sequences["sequences"]
+        if source == "postgres" and value["oracle"]["source_sha256"] != plan["business_manifest_sha256"]:
+            raise RestoreFailure("component_business_oracle_binding_mismatch")
+    archive_members, inventory, total = {}, [], 0
+    for name, descriptor in plan["archives"].items():
+        bind(descriptor, coverage["components"][name])
+        members, expanded = _component_archive(descriptor, maximum_bytes=plan["maximum_expanded_file_bytes"], check=check)
+        archive_members[name] = members
+        total += expanded
+        inventory.extend({"component": name, **{key: value for key, value in member.items() if key != "payload"}} for member in members)
+    if total > plan["maximum_expanded_file_bytes"] or sorted(inventory, key=lambda row: (row["component"], row["name"])) != plan["file_inventory"]:
+        raise RestoreFailure("component_file_inventory_mismatch")
+    plan.update(binds=binds, archive_members=archive_members, plan_sha256=expected_sha256)
+    return plan
+
+
+COMPONENT_EXECUTOR_SQL = b"""SELECT pg_catalog.json_build_array(a.rolsuper,a.rolcanlogin,a.rolcreaterole,
+a.rolcreatedb,a.rolreplication,a.rolbypassrls,a.rolpassword,s.setconfig)::text
+FROM pg_catalog.pg_authid a LEFT JOIN pg_catalog.pg_db_role_setting s
+ON s.setrole=a.oid AND s.setdatabase=0 WHERE a.rolname='supabase_admin';"""
+
+
+def _component_sqlstate(stderr):
+    # Only an explicitly reported verbose psql/server SQLSTATE, never prose inference.
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", errors="replace")
+    matches = re.findall(r"(?:^|\n)(?:psql:[^\n]*?: )?(?:ERROR|FATAL|PANIC):\s+([0-9A-Z]{5}):", stderr or "")
+    return matches[-1] if matches else None
+
+
+def _restore_components(plan, *, runner, container_id, timeout, check=lambda: None, synthetic_observer=None):
+    """Keep safe operation facts on failures; raw stderr is synthetic-callback-only."""
+    last = {}
+    def remember(event):
+        last.clear()
+        if event is None:
+            return
+        last.update({key: value for key, value in event.items() if key != "synthetic_stderr"})
+        if synthetic_observer is not None:
+            synthetic_observer(event)
+    try:
+        return _restore_components_checked(plan, runner=runner, container_id=container_id, timeout=timeout,
+                                           check=check, observe=remember)
+    except RestoreFailure as error:
+        if last:
+            error.component_failure = dict(last)
+        raise
+
+
+def _restore_components_checked(plan, *, runner, container_id, timeout, check, observe):
+    """Restore into this run's disposable cluster/tree; independent readback is fail-stop."""
+    def tracked(stage, operation, ordinal=None):
+        def invoke(command, **kwargs):
+            payload = kwargs.get("input")
+            event = {"stage": stage, "operation": operation, "database_ordinal": ordinal,
+                     "returncode": None, "sqlstate": None, "stderr_bytes": 0}
+            if payload is not None:
+                event.update(input_bytes=len(payload), input_sha256=hashlib.sha256(payload).hexdigest())
+            try:
+                result = runner(command, **kwargs)
+                stderr = result.stderr or b""
+                if isinstance(stderr, str):
+                    stderr = stderr.encode("utf-8", errors="replace")
+                event.update(returncode=result.returncode, sqlstate=_component_sqlstate(stderr),
+                             stderr_bytes=len(stderr), synthetic_stderr=stderr[:4096].decode("utf-8", errors="replace"))
+                return result
+            except (OSError, subprocess.TimeoutExpired, RestoreFailure) as error:
+                event.update(command_error=getattr(error, "error_code", type(error).__name__),
+                             command_exception_type=type(error).__name__, errno=error.errno if isinstance(error, OSError) else None)
+                raise
+            finally:
+                observe(event)
+        return invoke
+    def sql(database, payload, *, stage, operation, ordinal=None, readonly=False):
+        command = ["docker", "exec", "-i", container_id, "psql", "-U", RESTORE_ROLE, "-d", database,
+                   "-AtX", "--quiet", "--set=ON_ERROR_STOP=1", "--set=VERBOSITY=verbose", "--single-transaction", "--file=-"]
+        if readonly:
+            payload = b"SET TRANSACTION READ ONLY;\n" + payload
+        result = _run(tracked(stage, operation, ordinal), command, timeout=timeout, input_data=payload)
+        if result.returncode:
+            raise RestoreFailure("component_sql_execution_failed")
+        output = result.stdout or b""
+        return output.encode("utf-8") if isinstance(output, str) else output
+    def verify(database, value, *, stage, operation, ordinal=None):
+        if hashlib.sha256(sql(database, value["sql_bytes"], stage=stage, operation=operation,
+                              ordinal=ordinal, readonly=True)).hexdigest() != value["expected_stdout_sha256"]:
+            raise RestoreFailure("component_independent_oracle_mismatch")
+    def mounted_dump(value):
+        size = _run(runner, ["docker", "exec", container_id, "stat", "-c", "%s", "--", value["dump_location"]], timeout=timeout)
+        digest = _run(runner, ["docker", "exec", container_id, "sha256sum", "--", value["dump_location"]], timeout=timeout)
+        if (size.returncode or digest.returncode or (size.stdout or "").strip() != str(value["dump"]["bytes"])
+                or (digest.stdout or "").split(" ", 1)[0] != value["dump"]["sha256"]):
+            raise RestoreFailure("component_mounted_dump_binding_mismatch")
+    def executor_fingerprint(stage, operation, ordinal=None):
+        raw = sql(ADMIN_DATABASE, COMPONENT_EXECUTOR_SQL, stage=stage, operation=operation, ordinal=ordinal, readonly=True)
+        try:
+            state = json.loads(raw)
+            if type(state) is not list or len(state) != 8 or state[:2] != [True, True]:
+                raise ValueError
+        except (ValueError, TypeError):
+            raise RestoreFailure("component_executor_identity_rejected") from None
+        return hashlib.sha256(raw).hexdigest()
+    executor_before = executor_fingerprint("globals", "executor_before_globals")
+    sql(ADMIN_DATABASE, plan["globals"]["sql_bytes"], stage="globals", operation="apply_globals")
+    if executor_fingerprint("globals", "executor_after_globals") != executor_before:
+        raise RestoreFailure("component_executor_changed")
+    verify(ADMIN_DATABASE, plan["globals"]["oracle"], stage="globals", operation="globals_oracle")
+    for ordinal, value in enumerate(plan["databases"].values(), 1):
+        observe(None)
+        check()
+        _component_read(value["dump"], maximum=4 * 1024**3, check=check)
+        mounted_dump(value)
+        # Never drop/reuse bootstrap postgres/_supabase or any pre-existing DB.
+        _create_restore_database(runner=tracked("database", "create_database", ordinal), container_id=container_id,
+                                 database=value["target"], timeout=timeout)
+        result = _restore_dump(runner=tracked("database", "restore_dump", ordinal), container_id=container_id,
+                              database=value["target"], no_owner=False, no_acl=False, schemas=[], timeout=timeout,
+                              dump_location=value["dump_location"])
+        if result.returncode:
+            raise RestoreFailure("component_database_restore_failed")
+        sql(value["target"], value["metadata_bytes"].replace(b"{target_database}", ('"' + value["target"] + '"').encode("ascii")),
+            stage="database", operation="apply_metadata", ordinal=ordinal)
+        if executor_fingerprint("database", "executor_after_metadata", ordinal) != executor_before:
+            raise RestoreFailure("component_executor_changed")
+        for sequence in value["sequences"]:
+            name = f'"{sequence["schema"]}"."{sequence["name"]}"'
+            called = "true" if sequence["is_called"] else "false"
+            sql(value["target"], f"SELECT pg_catalog.setval('{name}'::regclass,{sequence['last_value']},{called});".encode("ascii"),
+                stage="database", operation="sequence_replay", ordinal=ordinal)
+            output = sql(value["target"], f"SELECT last_value::text || '|' || is_called::text FROM {name};".encode("ascii"),
+                         stage="database", operation="sequence_readback", ordinal=ordinal, readonly=True)
+            if output.strip() != f"{sequence['last_value']}|{called}".encode("ascii"):
+                raise RestoreFailure("component_sequence_readback_mismatch")
+        observe(None)
+        _component_read(value["dump"], maximum=4 * 1024**3, check=check)
+        mounted_dump(value)
+        verify(value["target"], value["oracle"], stage="database", operation="database_oracle", ordinal=ordinal)
+
+    observe(None)
+    count = 0
+    expected_tree = {}
+    for component, members in plan["archive_members"].items():
+        for member in sorted(members, key=lambda row: (not row["directory"], len(row["name"].split("/")))):
+            check()
+            target = "/recovery/" + component + "/" + member["name"]
+            parent = target if member["directory"] else target.rsplit("/", 1)[0]
+            relative = component + "/" + member["name"]
+            parts = relative.split("/")
+            for depth in range(1, len(parts)):
+                expected_tree.setdefault("/".join(parts[:depth]), {"directory": True, "uid": 0, "gid": 0, "mode": 0o700})
+            expected_tree[relative] = member
+            script = 'umask 077; mkdir -p -- "$1" && cat > "$2" && chown -- "$3" "$2" && chmod -- "$4" "$2"'
+            command = ["docker", "exec", "-i", "--user", "0:0", container_id, "sh", "-c", script, "restore-file",
+                       parent, target, f"{member['uid']}:{member['gid']}", format(member["mode"], "o")]
+            if member["directory"]:
+                command[command.index(script)] = 'umask 077; mkdir -p -- "$1" && chown -- "$3" "$2" && chmod -- "$4" "$2"'
+            result = _run(runner, command, timeout=timeout, input_data=member["payload"])
+            if result.returncode:
+                raise RestoreFailure("component_file_write_failed")
+            measured = _run(runner, ["docker", "exec", "--user", "0:0", container_id, "stat", "-c", "%u|%g|%a|%s", "--", target], timeout=timeout)
+            expected = f"{member['uid']}|{member['gid']}|{member['mode']:o}|{member['bytes']}"
+            values = (measured.stdout or "").strip().split("|")
+            if measured.returncode or ("|".join(values[:3]) != expected.rsplit("|", 1)[0]
+                    or not member["directory"] and "|".join(values) != expected):
+                raise RestoreFailure("component_file_metadata_mismatch")
+            if not member["directory"]:
+                measured = _run(runner, ["docker", "exec", "--user", "0:0", container_id, "sha256sum", "--", target], timeout=timeout)
+                if measured.returncode or (measured.stdout or "").split(" ", 1)[0] != member["sha256"]:
+                    raise RestoreFailure("component_file_content_mismatch")
+            count += 1
+    listing = _run(runner, ["docker", "exec", "--user", "0:0", container_id, "find", "/recovery", "-mindepth", "1", "-printf", "%y|%P\n"], timeout=timeout)
+    try:
+        rows = [line.split("|", 1) for line in (listing.stdout or "").splitlines()]
+        found = {name: kind for kind, name in rows}
+        if (listing.returncode or len(found) != len(rows) or set(found) != set(expected_tree)
+                or any(found[name] != ("d" if member["directory"] else "f") for name, member in expected_tree.items())):
+            raise ValueError
+    except (ValueError, TypeError):
+        raise RestoreFailure("component_complete_file_tree_mismatch") from None
+    for name, member in expected_tree.items():
+        target = "/recovery/" + name
+        measured = _run(runner, ["docker", "exec", "--user", "0:0", container_id, "stat", "-c", "%u|%g|%a|%s", "--", target], timeout=timeout)
+        values = (measured.stdout or "").strip().split("|")
+        if measured.returncode or values[:3] != [str(member["uid"]), str(member["gid"]), format(member["mode"], "o")]:
+            raise RestoreFailure("component_file_final_metadata_mismatch")
+        if not member["directory"]:
+            measured = _run(runner, ["docker", "exec", "--user", "0:0", container_id, "sha256sum", "--", target], timeout=timeout)
+            if measured.returncode or (measured.stdout or "").split(" ", 1)[0] != member["sha256"]:
+                raise RestoreFailure("component_file_final_content_mismatch")
+    for descriptor in plan["archives"].values():
+        _component_read(descriptor, maximum=16 * 1024**2, check=check)
+    _component_read(plan["globals"]["raw"], maximum=16 * 1024**2, check=check)
+    if executor_fingerprint("final_readback", "executor_final") != executor_before:
+        raise RestoreFailure("component_executor_changed")
+    verify(ADMIN_DATABASE, plan["globals"]["oracle"], stage="final_readback", operation="globals_oracle_final")
+    for ordinal, value in enumerate(plan["databases"].values(), 1):
+        observe(None)
+        _component_read(value["dump"], maximum=4 * 1024**3, check=check)
+        mounted_dump(value)
+        for sequence in value["sequences"]:
+            name = f'"{sequence["schema"]}"."{sequence["name"]}"'
+            output = sql(value["target"], f"SELECT last_value::text || '|' || is_called::text FROM {name};".encode("ascii"),
+                         stage="final_readback", operation="sequence_readback_final", ordinal=ordinal, readonly=True)
+            if output.strip() != f"{sequence['last_value']}|{str(sequence['is_called']).lower()}".encode("ascii"):
+                raise RestoreFailure("component_sequence_readback_mismatch")
+        verify(value["target"], value["oracle"], stage="final_readback", operation="database_oracle_final", ordinal=ordinal)
+    return {"status": "components_restored_and_oracles_matched", "databases": len(plan["databases"]),
+            "file_members": count, "plan_sha256": plan["plan_sha256"], "startup_or_migrations_run": False}
+
+
+def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, environ, stdout, synthetic_component_observer=None):
     parser = argparse.ArgumentParser(description="Private decoded-dump diagnostic; no network or production writes")
     parser.add_argument("--dump", type=Path, required=True)
     parser.add_argument("--budget-json", type=Path, required=True)
@@ -2236,6 +2687,8 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
     parser.add_argument("--precheck-json", type=Path, required=True)
     parser.add_argument("--json-out", type=Path, required=True)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--restore-components", type=Path)
+    parser.add_argument("--expected-restore-components-sha256")
     args = parser.parse_args(argv)
     evidence = {"schema": "costflow.same_host_database_diagnostic.v1", "mode": "apply" if args.apply else "plan",
                 "status": "blocked", "complete_recovery_qualified": False, "application_restore_qualified": False,
@@ -2254,6 +2707,7 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
     docker_config = None
     stage = "input_validation"
     storage_binding = None
+    components = None
 
     def check_capacity():
         if time.monotonic() >= deadline:
@@ -2296,6 +2750,16 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
         evidence["resource_admission"] = _diagnostic_budget(budget, precheck, now=datetime.now(UTC))
         deadline = time.monotonic() + budget["timeout_seconds"]
         evidence["budget_sha256"] = args.expected_budget_sha256
+        if bool(args.restore_components) != bool(args.expected_restore_components_sha256):
+            raise RestoreFailure("component_arguments_required")
+        if ((args.restore_components is None) != (budget.get("components_plan_sha256") is None)
+                or args.restore_components is not None and budget.get("components_plan_sha256") != args.expected_restore_components_sha256):
+            raise RestoreFailure("component_scope_not_bound_to_budget")
+        if args.restore_components is not None:
+            stage = "components_preflight"
+            components = _component_plan(args.restore_components, args.expected_restore_components_sha256,
+                                         budget=budget, check=check_capacity)
+            evidence["components_plan_sha256"] = args.expected_restore_components_sha256
         evidence["status"] = "planned"
         if args.apply:
             import fcntl
@@ -2380,10 +2844,13 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                                      os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             except FileExistsError:
                 raise RestoreFailure("diagnostic_budget_attempt_already_reserved") from None
-            reservation = json.dumps({"schema": "costflow.same_host_diagnostic_attempt.v1",
+            reservation_record = {"schema": "costflow.same_host_diagnostic_attempt.v1",
                                       "budget_sha256": args.expected_budget_sha256, "run_id": run_id,
                                       "decoded_basename": dump_path.name,
-                                      "state": "reserved_before_container_creation"}, sort_keys=True).encode("ascii") + b"\n"
+                                      "state": "reserved_before_container_creation"}
+            if components is not None:
+                reservation_record["components_plan_sha256"] = args.expected_restore_components_sha256
+            reservation = json.dumps(reservation_record, sort_keys=True).encode("ascii") + b"\n"
             os.write(attempt_fd, reservation)
             os.fsync(attempt_fd)
             directory_fd = os.open(DIAGNOSTIC_STATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -2400,12 +2867,14 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                 memory_mib=budget["memory_mib"], cpus=1, network_none=True, pgdata_tmpfs_mib=budget["pgdata_tmpfs_mib"],
                 diagnostic_startup_argv=startup,
                 diagnostic_image_defaults=image_defaults,
+                **({"restore_components": components} if components is not None else {}),
             )
             _verify_container_identity(runner=guarded, container_id=container_id, container_name=name,
                                        image_id=image_id, run_id=run_id, dump_sha256=budget["decoded_dump_sha256"], timeout=10)
             identity_verified = True
             _verify_resource_limits(runner=guarded, container_id=container_id, memory_mib=budget["memory_mib"], cpus=1, timeout=10, log_none=True)
-            _verify_diagnostic_isolation(runner=guarded, container_id=container_id, dump_path=dump_path, budget=budget, timeout=10)
+            _verify_diagnostic_isolation(runner=guarded, container_id=container_id, dump_path=dump_path, budget=budget, timeout=10,
+                                        **({"restore_components": components} if components is not None else {}))
             flight_fd = os.open(DIAGNOSTIC_STATE / f"flight-{args.expected_budget_sha256}.json",
                                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             try:
@@ -2424,21 +2893,29 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
             stage = "restore_role"
             _verify_restore_role(runner=guarded, container_id=container_id, database=ADMIN_DATABASE, timeout=10)
             stage = "restore_database"
-            _create_restore_database(runner=guarded, container_id=container_id, database=DEFAULT_RESTORE_DATABASE, timeout=10)
+            if components is None:
+                _create_restore_database(runner=guarded, container_id=container_id, database=DEFAULT_RESTORE_DATABASE, timeout=10)
             if any(_diagnostic_file_identity(info) != _diagnostic_file_identity(before) for info in
                    (os.stat(dump_path, follow_symlinks=False), os.fstat(dump_fd))):
                 raise RestoreFailure("diagnostic_decoded_file_changed")
             stage = "pg_restore"
-            restored = _restore_dump(runner=guarded, container_id=container_id, database=DEFAULT_RESTORE_DATABASE,
-                                     no_owner=False, no_acl=False, schemas=[], timeout=budget["timeout_seconds"])
-            if restored.returncode != 0:
-                raise RestoreFailure("diagnostic_restore_failed_" + _restore_diagnostic_code(restored.stderr))
+            if components is None:
+                restored = _restore_dump(runner=guarded, container_id=container_id, database=DEFAULT_RESTORE_DATABASE,
+                                         no_owner=False, no_acl=False, schemas=[], timeout=budget["timeout_seconds"])
+                if restored.returncode != 0:
+                    raise RestoreFailure("diagnostic_restore_failed_" + _restore_diagnostic_code(restored.stderr))
+            else:
+                stage = "restore_components"
+                evidence["components"] = _restore_components(components, runner=guarded, container_id=container_id,
+                                                              timeout=budget["timeout_seconds"], check=check_capacity,
+                                                              synthetic_observer=synthetic_component_observer)
             if any(_diagnostic_file_identity(info) != _diagnostic_file_identity(before) for info in
                    (os.stat(dump_path, follow_symlinks=False), os.fstat(dump_fd))):
                 raise RestoreFailure("diagnostic_decoded_file_changed")
             stage = "aggregate_readback"
+            aggregate_database = DEFAULT_RESTORE_DATABASE if components is None else components["databases"]["postgres"]["target"]
             measured = _run(guarded, ["docker", "exec", container_id, "psql", "-U", RESTORE_ROLE,
-                           "-d", DEFAULT_RESTORE_DATABASE, "-AtX", "--set=ON_ERROR_STOP=1", "--quiet", "--command", DIAGNOSTIC_SQL], timeout=30)
+                           "-d", aggregate_database, "-AtX", "--set=ON_ERROR_STOP=1", "--quiet", "--command", DIAGNOSTIC_SQL], timeout=30)
             try:
                 counts = json.loads(measured.stdout or "")
                 if (measured.returncode != 0 or set(counts) != {"server_version_num", "role_count", "schema_count",
@@ -2452,6 +2929,8 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
     except (RestoreFailure, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         evidence.update(failure_stage=stage, exception_type=type(exc).__name__, errno=exc.errno if isinstance(exc, OSError) else None)
         evidence.update(status="blocked", error_code=exc.error_code if isinstance(exc, RestoreFailure) else "diagnostic_local_operation_failed")
+        if getattr(exc, "component_failure", None):
+            evidence["component_failure"] = exc.component_failure
     except (KeyboardInterrupt, SystemExit) as error:
         evidence.update(failure_stage=stage, exception_type=type(error).__name__, errno=None)
         evidence.update(status="blocked", error_code="diagnostic_interrupted")
@@ -2488,6 +2967,11 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                     cleanup_stage = "owned_container_remove"
                     cleaned = _run(cleanup_runner, ["docker", "rm", "--force", container_id], timeout=10)
                     evidence["cleanup"] = "passed" if cleaned.returncode == 0 else "failed"
+                    if components is not None and cleaned.returncode == 0:
+                        cleanup_stage = "owned_absence_readback"
+                        absent = _run(cleanup_runner, ["docker", "ps", "-aq", "--filter", "id=" + container_id], timeout=10)
+                        if absent.returncode or (absent.stdout or "").strip():
+                            raise RestoreFailure("component_owned_cleanup_absence_unverified")
                 except (RestoreFailure, OSError, subprocess.TimeoutExpired) as error:
                     evidence["cleanup_failure"] = {"stage": cleanup_stage, "exception_type": type(error).__name__,
                         "errno": error.errno if isinstance(error, OSError) else None}
@@ -2545,7 +3029,11 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
         output_fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         stage = "cleanup_budget_read"
         budget = _diagnostic_record(args.budget_json, args.expected_budget_sha256)
-        if (budget.get("schema") != "costflow.same_host_diagnostic_budget.v1"
+        component_budget = budget.get("schema") == "costflow.same_host_components_budget.v1"
+        if (budget.get("schema") not in {"costflow.same_host_diagnostic_budget.v1", "costflow.same_host_components_budget.v1"}
+                or set(budget) != DIAGNOSTIC_BUDGET_FIELDS | ({"components_plan_sha256"} if component_budget else set())
+                or ("components_plan_sha256" in budget) != component_budget
+                or component_budget and re.fullmatch(r"[0-9a-f]{64}", str(budget["components_plan_sha256"])) is None
                 or budget.get("instance_id") != "lhins-aj1j9uqu" or not IMAGE_ID_RE.fullmatch(str(budget.get("image_id")))
                 or not re.fullmatch("[0-9a-f]{64}", str(budget.get("decoded_dump_sha256")))
                 or type(budget.get("decoded_bytes")) is not int or not 0 < budget["decoded_bytes"] <= 4 * 1024**3):
@@ -2580,7 +3068,12 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
         if len(lines) != 1 or not raw.endswith(b"\n"):
             raise RestoreFailure("diagnostic_cleanup_requires_unfinished_attempt")
         attempt = json.loads(lines[0], object_pairs_hook=pairs)
-        if (set(attempt) != {"schema", "budget_sha256", "run_id", "state", "decoded_basename"}
+        attempt_keys = {"schema", "budget_sha256", "run_id", "state", "decoded_basename"}
+        component_attempt = "components_plan_sha256" in attempt
+        if (set(attempt) != attempt_keys | ({"components_plan_sha256"} if component_attempt else set())
+                or component_attempt != component_budget
+                or component_attempt and attempt["components_plan_sha256"] != budget["components_plan_sha256"]
+                or component_attempt and re.fullmatch(r"[0-9a-f]{64}", str(attempt["components_plan_sha256"])) is None
                 or attempt["schema"] != "costflow.same_host_diagnostic_attempt.v1"
                 or attempt["budget_sha256"] != args.expected_budget_sha256
                 or attempt["state"] != "reserved_before_container_creation"
@@ -2610,6 +3103,11 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
         if removed.returncode != 0:
             raise RestoreFailure("diagnostic_cleanup_container_failed")
         evidence["container_cleanup"] = "verified_owned_container_removed"
+        if component_attempt:
+            absent = _run(bounded, ["docker", "ps", "-aq", "--filter", "id=" + fields[0]], timeout=10)
+            if absent.returncode or (absent.stdout or "").strip():
+                raise RestoreFailure("component_owned_cleanup_absence_unverified")
+            evidence["components_plan_sha256"] = attempt["components_plan_sha256"]
         if args.remove_owned_decoded:
             decoded = DIAGNOSTIC_STATE / attempt["decoded_basename"]
             stage = "cleanup_decoded_bind"
@@ -2708,6 +3206,7 @@ def main(
     environ: Mapping[str, str] | None = None,
     stdout: TextIO | None = None,
     synthetic_decode_observer=None,
+    synthetic_component_observer=None,
 ) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     if arguments and arguments[0] == "--same-host-cleanup":
@@ -2717,7 +3216,7 @@ def main(
     if arguments and arguments[0] == "--same-host-diagnostic":
         return _diagnostic_main(arguments[1:], runner=runner, run_id_factory=run_id_factory,
                                 secret_factory=secret_factory, sleeper=sleeper, environ=environ,
-                                stdout=stdout or sys.stdout)
+                                stdout=stdout or sys.stdout, synthetic_component_observer=synthetic_component_observer)
     args = _parser().parse_args(argv)
     output_stream = stdout or sys.stdout
     command_runner = runner or subprocess.run

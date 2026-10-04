@@ -1,5 +1,44 @@
 # Cloud-chain preparation: current pending acceptance
 
+## Current qualification and remaining work — October 4
+
+The D component implementation and safety/delivery results are selected from
+`823d42643c0e36fbb3dd92352f9be300eab978ff`, tree
+`703c7e8c1cc037c5da0959f42cbc80a049bded9e`. The actual qualified source is
+`917d452001ea9d5643ebe1bb222ec4d7e584ce7d`, tree
+`48df02dad1e2e8194223452879ca7dd73ef0e4b7`. Only necessary disabled preparation,
+offline staging dependencies and historical evidence are integrated. Activation
+`72bffa29479a5aa78fbc87182d7b7c6071bff0bf` is excluded from integration ancestry.
+Recovery read back the successful run/job/steps/artifact metadata and reopened
+the retained exact receipt through the unchanged validator; no native rerun,
+Docker invocation, SQL server, host operation or activation is performed.
+
+The already delivered signing package stays bound to CostFlow source
+`342cceef9f95af6931d72b0d06793fbddd5f4448`, tree
+`6bd452b170c976549f805de8231c3d34b8057317`; this D integration does not regenerate
+or alter its 37-file runtime, 47-file tools or owner ZIP. The owner ZIP SHA256 is
+`7767290a2559adc2012d388cc06d43be50bd89fc6ac9721bcb8bed284d1587c2`, and its
+candidate-manifest SHA256 is
+`869c907e7d2a933138bf905bdfad92b1499d8e3d63303da2ba0a7cd4299cb35a`.
+The owner installation/custody/bounded-acceptance authorization remains in force.
+The older `764e5992…` candidate / `9a0beb044…` plan is historical and cannot
+install that final revision; use its fresh Check and exact new plan/hash.
+
+| Area | Latest accepted or prepared evidence | Remaining authoritative terminal |
+| --- | --- | --- |
+| D synthetic components | [Run37198736182 attempt1](rehearsal/components-delivery-native-attempt-20261004/README.md) succeeded in139s. Two template0 databases, globals, sequence replay, six file members, final oracles, corrupt-secondary and late-oracle failures, and exact owned-container cleanup passed. Artifact11302037026 is5,742B, outer SHA256 `6f48b51ed9f80c38dc386d51bcdc732978fac1f206b77d5cfb79548de0fc65ff`; the full55,149B receipt SHA256 is `a4ad590e023c1f8855dc29f18e104f871cb1b52fef45b5f516ca4f5e7746d973`. Original receipt delivery and reviewed activation retirement are accepted. | Real archive/database/extension/global/config/file coverage, independent source oracle, private capture/custody, current host resource fit and complete production restore remain unqualified. Synthetic results do not authorize a real restore or another CI attempt. |
+| Fixed signing v1 | [Final owner installation revision](https://github.com/justintanghx/CostFlow/blob/342cceef9f95af6931d72b0d06793fbddd5f4448/docs/CLOUD_FIXED_SIGNING_OWNER_INSTALLER.md) has a consistent immutable candidate, generic intake policy and protected bounded controller. B/PFX/password metadata is owner-reported consistent. Existing qualified Root/ownership results retain their exact source scopes. | Fresh Check/Install of the same final package; parent protected A route/readback; one already-approved35-minute batch with exact run/artifact/signature/timestamp/readback and positive cleanup. Native real signing and outside-runner trust remain unqualified. The original artifact acceptance does not wait for a generic producer build. |
+| Normal future producer and real CI | [Frozen installation data](https://github.com/justintanghx/CostFlow/blob/342cceef9f95af6931d72b0d06793fbddd5f4448/docs/generic-producer/FROZEN_INSTALLATION.json) binds producer `4100ed969bd00b59d5f8d3408226103486334bc4` / tree `60e482f2a1f25ae4a90b5b8c2a442148706e9dd4`; product SHA remains data. Main/master push or current owner nonfork `cloud/generic-product/*` PR requires newest exact-SHA CI and three exact jobs. | Exact producer registration/tag/object readback, current$0 quota/storage/history/batch packet, actual CI head/job route, real Windows build/pack and original artifact API/digest readback. Candidate is offline data, with no executable ref or installation. |
+| Existing host helper and command | Owner reported `installed_host_only` at05:38:28UTC on`lhins-aj1j9uqu`, UID/GID998, helper SHA256 `13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e`; TAT/grants and backup coverage remain false. `cmd-im4yg8hw` screenshot shows corrected body/root/cwd/50s/COS-off. Old command/consumed ledgers remain separate. | Actual exact-command API body/settings readback, approved read-grant association and scope-bound host operation; backup coverage and readiness must be proved separately. Screenshot and installed-helper receipt do not establish those terminals. |
+| Complete capture and private destination | Existing operator/coverage/oracle/encrypted-copy preparations and the [owner setup](../deployment/server-reference/OWNER_RECOVERY_SETUP.md) consolidate required inputs. No new account, credential, destination or backup stack is introduced. | Accept current/rollback configuration and images; consistent capture of all discovered databases/globals/ledgers/files/config/attachments; independent source oracle; actual existing destination, key custody, age/decrypt/readback, quota/retention and bounded abort/resume measurements. |
+| Ten-service staging | [Offline resolver](../deployment/server-reference/STAGING_RESOLUTION.md) and [component plan](../deployment/server-reference/RECOVERY_COMPONENTS.md) generate/check isolated reviewed metadata only. `ready=false`, `execution_supported=false` and production parity unverified remain explicit. | Effective source/target configuration, exact immutable images, independently accepted coverage/oracles, current concurrent-stage budgets and authorized isolated ten-service startup, migrations and application checks. No full-stack qualification is claimed by the component run. |
+| Windows product and release | Earlier historical2.4.6 and unsigned Pack/Root milestones remain source-bound. B/C code, frozen native guards, consumed records and current signing ZIP are preserved. | Current candidate installation/upgrade/rollback, actual consumer trust, BUSINESS/application acceptance and full release/deployment sequence remain unqualified. No Windows guard patch or release activation is added here. |
+
+The historical inventory below retains the evidence available at each earlier
+integration. The table above is the current unified remaining list. All new
+workflow/policy gates remain disabled; source/main, host/server/grants/secrets,
+saved e7a82530 checkout/runtime and the delivered signing artifact stay unchanged.
+
 This development integration combines unsigned product preparation
 `edff83364208487821f7c90e9efb9a6137283b27` (tree
 `a70279171c17a624a70c61d885f7278ec65a76a3`) with the selected local preflight

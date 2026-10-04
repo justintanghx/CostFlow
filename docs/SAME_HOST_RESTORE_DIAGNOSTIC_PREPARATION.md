@@ -160,7 +160,58 @@ No production data, migration, deployment, rollback or transfer has taken place
 in this workstream. The three explicitly approved synthetic CI attempts are bound
 by the immutable evidence above.
 
-### Current development integration readback
+
+## Component receipt delivery preparation (2026-10-04)
+
+The [component attempt](rehearsal/components-template0-native-attempt-20261004/README.md)
+returned success from native execution but failed receipt validation on
+`source_template0_baseline`; its upload condition also required validator success,
+so no receipt artifact was retained. The lost native catalog/TOC/cleanup values
+remain unavailable. The [delivery repair](rehearsal/components-delivery-repair-20261004/README.md)
+keeps the validator strict and its job failure visible. Preservation and upload
+both use `always()`. Preservation copies only the fixed original synthetic
+`receipt.json` (at most64KiB) plus a4KiB delivery summary into new0700 staging,
+using bound no-link directory/file identities and0600 files. Failed validation
+keeps byte-exact diagnostics and `native_components_qualified=false`. Missing
+source yields the summary alone; oversized source yields a marked64KiB prefix.
+Upload receives two exact paths only after successful preservation, so stale or
+unsafe staging supplies no upload target. No SQL dumps or neighboring files are
+included. The128KiB/one-day reservation and fixed image/resource gates remain.
+
+Qualification additionally requires accepted raw receipt bytes, matching frozen
+source/tree, passed native status and success of both actual workflow steps.
+Consumers must recompute captured size/SHA and revalidate raw bytes against
+independently supplied source/tree and step outcomes. Local CLI/workflow-shell/ZIP
+replays are offline delivery evidence, using retained PG17 surrogate observations
+and explicit producer-contract fixtures. They do not recover the lost PG15
+receipt or qualify native image/ten-service recovery. `always()` attempts delivery
+after step failure; job timeout/VM loss or unsafe staging can still prevent it.
+The workflow remains disabled with blank authorization fields. Its current
+[preflight correction](rehearsal/components-delivery-fresh-ref-preflight-20261004/README.md)
+binds the trigger, job and native guard to the unused delivery ref; the prior
+3d10 source still expected the consumed template0 ref and rejects a fresh event.
+The correction changed the exact frozen source identity and required parent
+rebinding to the published source/tree and fresh single-run authorization;
+historical refs, sources and ledgers cannot be reused. The repair itself granted
+no CI or production authority.
+
+The parent explicitly rebound the unconsumed reservation to917d4520/tree48df02da
+and the fresh delivery ref. The [actual native delivery attempt](rehearsal/components-delivery-native-attempt-20261004/README.md)
+then passed qualification, strict validation, preservation and upload in139seconds,
+attempt1. Artifact11302037026 was downloaded: the5,742byte ZIP digest matches
+both API and upload log, and its55,149byte original receipt plus542byte delivery
+summary match recomputed hashes. Independent raw validation and externally bound
+source/tree/actual step outcomes accept native synthetic components and passing
+artifact delivery. All three cases, eight checks and owned-container cleanup
+passed; actual catalog/three TOC summaries and88 SQL events are now available
+for this run. Older lost receipt values remain unavailable. Failure-rejection
+delivery still has the retained offline evidence; this native validator passed.
+VM/private-file teardown was not observed. The consumed activation ref remains
+intact and the preparation workflow stays disabled. Production coverage, real
+data, host fit, offhost custody, ten-service startup, migrations/deployment and
+rollback remain separate owner-bound operations; none occurred here.
+
+### Previous development integration readback
 
 The historical preparation/failure statements above retain their original scope.
 The latest passed synthetic run `37146137477` attempt1 used source

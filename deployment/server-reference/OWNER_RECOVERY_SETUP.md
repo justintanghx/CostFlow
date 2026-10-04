@@ -1,0 +1,125 @@
+# Existing-infrastructure recovery: one owner setup page
+
+2026-10-04 preparation; no server call, production mutation or additional spend.
+Use the existing administrator channel. GitHub owner access does not grant
+Tencent host/DB rights; UID998 and `cmd-im4yg8hw` remain report-only.
+
+The deferred next observer window has a [short exact operation pointer](NEXT_READONLY_SAMPLE.md).
+It reuses the original Content-only packet and existing caller; no server helper
+installation, new broker or permission grant is proposed.
+
+| Once-only owner decision / secure setup | Exact deliverable and boundary |
+| --- | --- |
+| Accept the existing observer update, if wanted | Follow the [Content-only package](../../docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md): Describe `cmd-580w5nc8` in ap-shanghai, require old SHA `9e7f628b…f5066`, Modify **Content only**, Describe and require new SHA `76849a4f…73fc5a`; preserve root, `/`, Timeout50, parameters=false and no COS. The linked package contains full hashes/bytes and rollback. Privately review the disabled activation, existing grant/route/worker and exclusively provision its version ledger in the existing directory. This authorizes only a separately accepted **one-shot** observation. Preserve the consumed old ledger and shared lock. |
+| Capture four private discovery bundles | **Deployed configuration:** all ten effective container argv, complete env-name inventories, mounts/config/network/egress, current and verified rollback image ID/digest/platform and source/dependency identity. **Database recovery:** every database, globals, extensions/settings, baseline/UUID shapes, migration checksums and independent source BUSINESS oracle. **Persistence/custody:** all files/attachments or reviewed absence, PostgreSQL custom/pgsodium state, TLS/config/credentials and separate decryption custody. **Target/policy:** scope-specific isolated target, measured resources, short capture fence/abort bounds, recovery objectives, worker/retention policy and destination. Keep raw configuration, values and artifacts outside Git/CI/TAT output. The agent derives the 152-field inventory from these bundles; no 152-question owner form. |
+| Establish the actual existing backup route | Privately inspect the installed `backup.sh`, uploader and effective cron/timer/user/timezone/filename/completion/rotation through existing administration. The forwarded installed-script hash is `67892ba7…6621`; its contents and effective schedule were not observed. Root daily file stat and `onedrive:CostFlowBackups` are metadata only; repository default `onedrive:costflow-backups` is not proven equivalent. Reconcile the active route before repairing or relying on it. |
+| Select the existing secure destination and target | Choose one already-operated private OneDrive or already-verified Tencent destination with **$0** incremental quota/traffic, unused exclusive object key, bounded byte ceiling and existing1–60day retention; existing native age recipient, separate recoverable decrypt owner, existing private rclone config. No new bucket/key/account/CAM grant. Evaluate one real isolated single-DB restore on Lighthouse first using a fresh measured budget, hard limits, no ports or production volumes. Only if that measured scope cannot fit, select another already available isolated target. Ten-service synthetic/sanitized rehearsal can use existing cloud CI; real production archives stay local/private and never enter CI. |
+| Accept a concrete future operation | Approve exact source/target/config/image/coverage/oracle hashes, resource measurements, phase scope, short capture fence/abort path and literal owned cleanup list. A component restore needs its own plan-bound budget. Bind full-stack detached-process deadlines/controller-loss cleanup before launch. Capture, private transfer, restore, migrations, retention, deployment and rollback each remain bounded approved operations; observer or GitHub rights do not authorize them. |
+
+After this setup the agent can autonomously compare source evidence, validate
+coverage and migration/image bindings, derive a private target binding, render
+the [offline staging definition](STAGING_RESOLUTION.md), check its resource math,
+and prepare the retained release/deploy/rollback inputs. After activation and
+operation acceptance, the existing TAT caller can perform its **one** fixed
+observation. Its durable ledger consumes every submission, including success;
+it cannot run daily by resetting/reseeding. Recurring observation needs a
+separately reviewed cadence/expiry contract, persistent existing worker, custody,
+shared lock and durable uncertainty handling. No new recurring caller is claimed.
+
+The minimum future production verification sequence is:
+
+1. Read back existing command/route and fresh capacity; observe the actual daily
+   file only under the accepted one-shot contract. Hash metadata is not restore
+   acceptance. More than16 directory entries blocks the observer; preserve
+   archives and review selection separately rather than deleting or relaxing it.
+2. Prefer an online single-DB custom dump and independently queried oracle sharing
+   one exported snapshot. For full coverage, briefly fence/drain all writers,
+   export a separate snapshot in each discovered database, capture fenced sequence
+   values and establish the globals/control-plane and stable file epoch. Resume
+   verified writers once that boundary is established; keep each exporter alive
+   until its dump and oracle import that database's snapshot. Bound serial capture,
+   retained transactions and abort with measured WAL/disk/load budgets. If mutable
+   files or control-plane state cannot be tied to that epoch, use an explicitly
+   accepted maintenance fallback; no default hour-long downtime is required.
+   See the [capture and sequence contract](../../docs/RESTORE_PORTABILITY_PREPARATION.md#bounded-consistent-coverage)
+   for the exact limitations. Encrypt the
+   complete reviewed ≤1GiB bundle and verify full remote ciphertext
+   bytes through the retained [private transfer](../../docs/RESTORE_PORTABILITY_PREPARATION.md#coverageoracle-manifest-and-encrypted-private-transfer).
+3. Admit the lowest-peak same-host single-DB scope using fresh≤5minute measurements
+   and the retained no-network/no-port, expiring diagnostic helper. The15GiB
+   full-deploy floor does not apply to this restore. For bounded complete component
+   rehearsal use that helper's optional [hash-bound component mode](RECOVERY_COMPONENTS.md):
+   reconciled globals → serial new isolated databases → database metadata and
+   fenced sequences → independent DB oracles → private files/config/attachments
+   and complete tree readback. No production volumes or paths are mounted. Inspect all
+   effective mounts, including image-declared anonymous volumes; unknown or
+   unbudgeted volumes block. Bind target writer fencing, the whole-stage deadline
+   plus every restore/copy/decrypt child, failure terminal and owned cleanup.
+   This implementation stages the file tree in disposable tmpfs and verifies it;
+   it does not activate restored keys/configuration or start application services.
+   Oversize or unsupported source features block this bounded route with measured
+   evidence. The diagnostic512MiB/test256MiB PGDATA caps are not production
+   size policy; derive production fit and any reviewed route adjustment from
+   actual PGDATA/WAL/index/file peaks. Use an existing alternate target only
+   after the scoped measured budget fails.
+4. The [disabled replacement components candidate](../../docs/rehearsal/components-sql-repair-20261004/README.md)
+   covers synthetic globals/two DBs/sequences/files/final oracles and two failure
+   cleanups in one≤15minute existing-runner job after one parent acceptance.
+   It does not repeat the accepted old lane or qualify application startup.
+   Its first approved [native attempt](../../docs/rehearsal/components-native-attempt-20261004/README.md)
+   stopped at component SQL before the first DB restore; cleanup passed.
+   The executor catalog query is repaired and local real PostgreSQL17 SQL/client
+   tests pass. Original missing SQLSTATE/return-code evidence stays unknown;
+   Supabase15/container/files qualification remains pending. The consumed
+   approval grants no retry. A separately approved [replacement attempt](../../docs/rehearsal/components-repaired-native-attempt-20261004/README.md)
+   then passed the corrected globals/role/createdb steps but all three cases
+   stopped at primary pg_restore exit1 on a missing GraphQL routine ACL target.
+   Owned cleanup passed; intended negative probes/files/final DB oracles were
+   not reached. Its approval is also consumed; no automatic retry is authorized.
+   A [clean-template0 source proposal](../../docs/rehearsal/components-template0-proposal-20261004/README.md)
+   removes unrelated preinstalled bootstrap objects from the synthetic fixture,
+   with full ACL/owner replay retained and PG17 mechanism/control tests. It is
+   disabled pending separate frozen-source/native acceptance; it does not
+   qualify the real Supabase15 extension inventory or production recovery.
+   Before activation, [receipt/TOC corrections](../../docs/rehearsal/components-toc-repair-20261004/README.md)
+   repaired a missing positive file flag and added bounded native source TOC
+   summaries. No run was consumed; the changed source needs exact new acceptance.
+   The separately authorized [template0 native run](../../docs/rehearsal/components-template0-native-attempt-20261004/README.md)
+   completed the component command successfully but failed receipt validation
+   on a producer label containing `0`. Artifact upload was skipped, so actual
+   catalog/TOC and detailed cleanup values remain unavailable. The label and
+   regression are repaired offline; this attempt is consumed and pipeline
+   evidence acceptance for that attempt remains blocked.
+   After separate source/ref rebinding, the [native delivery attempt](../../docs/rehearsal/components-delivery-native-attempt-20261004/README.md)
+   passed the two-DB/six-file positive case, both expected failures and owned
+   cleanup, strict raw validation and actual bounded artifact delivery/download.
+   Actual bootstrap catalog, clean fixture TOCs and88 SQL events are retained;
+   externally bound hashes/source/tree/actual step outcomes passed independent
+   readback. This accepts synthetic components, while real production extension
+   and archive coverage, host fit, offhost custody and service startup remain
+   open. Private fixture files/VM teardown were not observed. This single
+   authorization is consumed and the normal preparation workflow remains disabled.
+   Exercise the ten-service startup order with synthetic/sanitized data in existing
+   cloud CI, within accepted CI/time limits and without activation in this task.
+   Real component recovery and secret custody still require private live readback.
+   Accept the restored source oracle and captured migration/security ledger
+   **before Auth or Supavisor starts**. Accept the established domain baseline
+   and checksum-bound pending013–086; never manufacture a baseline/ledger or
+   reuse the synthetic fixture. Separately approve exact-version Auth migrations
+   and Supavisor migrations/tenant eval, then renew schema/ledger/oracle, auth and
+   pooler readback. Verify Kong/APIs → one projection worker, durable jobs and
+   negative permissions before ingress; retention needs its own deletion-policy
+   acceptance. Profiles and health checks do not enforce these barriers.
+5. Only after real isolated qualification, approve retained current2.4.6 deploy
+   and maintenance rollback with fresh≤10minute evidence: root≥15GiB, usage≤65%,
+   projected free≥12GiB, backup directory≤3GiB, accepted hourly≤2h and
+   daily-secondary≤26h, exact current/rollback/candidate pins and clone budget.
+   The historical Lighthouse root13,866,549,248bytes fails the full-deploy floor.
+   Reuse `_restore_upgrade_maintenance` before public writes reopen; afterward
+   preserve current DB and obtain forward-repair/reconciliation approval. The
+   historical2.2.2 rollback binding is not current release authority.
+
+Accepted evidence includes [synthetic native run37146137477](../../docs/rehearsal/same-host-native-path-attempt-20261003/README.md),
+[synthetic fresh-cluster/TLS run37082582776](../../docs/qualification/archive/2026-10-03-fresh-cluster-qualified/README.md)
+and [synthetic components/delivery run37198736182](../../docs/rehearsal/components-delivery-native-attempt-20261004/README.md).
+None qualifies production data, real source paths or the ten-service stack.

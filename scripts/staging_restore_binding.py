@@ -182,12 +182,15 @@ def validate_recovery_coverage(
     canonical_snapshot_sha256: str,
     now: datetime | None = None,
     business_manifest_sha256: str | None = None,
+    raw_bytes: bytes | None = None,
 ) -> dict:
     """Check a reviewed coverage record; never assert external capture/restore truth.
 
     Descriptors bind private artifacts without opening dumps, globals, files,
     credentials or destinations. Empty file/attachment scope needs a nonempty
     inventory artifact; omission cannot stand for verified absence.
+    A caller that already opened the private record can supply its immutable
+    bytes; the same hash and coverage checks then run without reopening its path.
     """
 
     def require(condition: bool, field: str) -> None:
@@ -211,8 +214,12 @@ def validate_recovery_coverage(
         )
 
     try:
-        require(not path.is_symlink() and path.stat().st_size <= 1024 * 1024, "manifest")
-        raw = path.read_bytes()
+        if raw_bytes is None:
+            require(not path.is_symlink() and path.stat().st_size <= 1024 * 1024, "manifest")
+            raw = path.read_bytes()
+        else:
+            require(isinstance(raw_bytes, bytes) and len(raw_bytes) <= 1024 * 1024, "manifest")
+            raw = raw_bytes
         digest(expected_sha256, "manifest_sha256")
         require(hashlib.sha256(raw).hexdigest() == expected_sha256, "manifest_sha256")
         data = json.loads(raw)
@@ -237,29 +244,39 @@ def validate_recovery_coverage(
             digest(value, "caller_binding")
         require(data["source_fingerprint_sha256"] == source_fingerprint_sha256, "source")
         capture = data["capture"]
+        capture_fields = {
+            "started_at", "completed_at", "mode", "all_writers_quiesced",
+            "scope_inventory_sha256",
+        }
         require(
             isinstance(capture, dict)
-            and set(capture)
-            == {
-                "started_at",
-                "completed_at",
-                "mode",
-                "all_writers_quiesced",
-                "scope_inventory_sha256",
-                "quiescence_readback_sha256",
-            },
+            and set(capture) in (
+                capture_fields | {"quiescence_readback_sha256"},
+                capture_fields | {"coordinated", "maximum_capture_seconds"},
+            ),
             "capture",
         )
-        require(
-            capture["mode"] == "maintenance_window" and capture["all_writers_quiesced"] is True,
-            "consistency",
-        )
+        coordinated = capture["mode"] == "coordinated_snapshots"
+        if coordinated:
+            require(set(capture) == capture_fields | {"coordinated", "maximum_capture_seconds"}
+                    and type(capture["all_writers_quiesced"]) is bool, "consistency")
+            require(type(capture["maximum_capture_seconds"]) is int
+                    and 1 <= capture["maximum_capture_seconds"] <= 26 * 3600, "capture_policy")
+        else:
+            require(capture["mode"] == "maintenance_window"
+                    and set(capture) == capture_fields | {"quiescence_readback_sha256"}
+                    and capture["all_writers_quiesced"] is True, "consistency")
+            digest(capture["quiescence_readback_sha256"], "quiescence")
         digest(capture["scope_inventory_sha256"], "scope_inventory")
-        digest(capture["quiescence_readback_sha256"], "quiescence")
         started = datetime.fromisoformat(capture["started_at"].replace("Z", "+00:00"))
         completed = datetime.fromisoformat(capture["completed_at"].replace("Z", "+00:00"))
         require(started.tzinfo is not None and completed.tzinfo is not None, "timestamp")
-        require(timedelta(0) <= completed - started <= timedelta(hours=1), "capture_window")
+        require(completed >= started, "capture_window")
+        if coordinated:
+            require(completed - started <= timedelta(seconds=capture["maximum_capture_seconds"]),
+                    "capture_window")
+        else:
+            require(completed - started <= timedelta(hours=1), "capture_window")
         require(
             -timedelta(minutes=1) <= (now or datetime.now(UTC)) - completed <= timedelta(hours=26),
             "stale",
@@ -320,6 +337,129 @@ def validate_recovery_coverage(
                 oracle["business_manifest_sha256"] == business_manifest_sha256,
                 "business_oracle_binding",
             )
+        if coordinated:
+            facts = capture["coordinated"]
+            require(isinstance(facts, dict) and set(facts) == {
+                "common_epoch", "database_snapshots", "globals_control_plane", "files", "sequences",
+            }, "coordinated")
+
+            def timestamp(value: object, field: str) -> datetime:
+                require(isinstance(value, str), field)
+                try:
+                    result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                except ValueError as exc:
+                    raise StagingBindingError("recovery_" + field) from exc
+                require(result.tzinfo is not None, field)
+                return result
+
+            epoch = facts["common_epoch"]
+            require(isinstance(epoch, dict) and set(epoch) == {
+                "id_sha256", "boundary_started_at", "boundary_completed_at",
+                "writers_fenced", "transactions_drained", "readback_sha256",
+            }, "common_epoch")
+            digest(epoch["id_sha256"], "common_epoch")
+            digest(epoch["readback_sha256"], "common_epoch")
+            require(epoch["writers_fenced"] is True and epoch["transactions_drained"] is True,
+                    "common_epoch")
+            boundary_start = timestamp(epoch["boundary_started_at"], "common_epoch")
+            boundary_end = timestamp(epoch["boundary_completed_at"], "common_epoch")
+            require(started <= boundary_start <= boundary_end <= completed, "common_epoch")
+            require(-timedelta(minutes=1) <= (now or datetime.now(UTC)) - boundary_start
+                    <= timedelta(hours=26), "epoch_stale")
+            snapshots = facts["database_snapshots"]
+            require(isinstance(snapshots, dict) and set(snapshots) == set(databases),
+                    "database_snapshots")
+            snapshot_ids = set()
+            for name, snapshot in snapshots.items():
+                require(isinstance(snapshot, dict) and set(snapshot) == {
+                    "database", "snapshot_id_sha256", "exported_at", "exporter_closed_at",
+                    "export_readback_sha256", "dump", "oracle",
+                }, "database_snapshot")
+                require(snapshot["database"] == name, "snapshot_database")
+                snapshot_id = snapshot["snapshot_id_sha256"]
+                digest(snapshot_id, "snapshot_id")
+                require(snapshot_id not in snapshot_ids, "snapshot_database")
+                snapshot_ids.add(snapshot_id)
+                digest(snapshot["export_readback_sha256"], "snapshot_export")
+                exported = timestamp(snapshot["exported_at"], "snapshot_lifecycle")
+                closed = timestamp(snapshot["exporter_closed_at"], "snapshot_lifecycle")
+                require(boundary_start <= exported <= boundary_end and exported < closed <= completed,
+                        "snapshot_lifecycle")
+                for kind in ("dump", "oracle"):
+                    imported = snapshot[kind]
+                    fields = {
+                        "database", "snapshot_id_sha256", "imported_at", "completed_at",
+                        "artifact_sha256", "import_readback_sha256",
+                    }
+                    fields |= ({"snapshot_option_applied"} if kind == "dump" else {
+                        "independently_captured", "imported_before_first_query",
+                    })
+                    require(isinstance(imported, dict) and set(imported) == fields,
+                            "snapshot_import")
+                    require(imported["database"] == name, "snapshot_database")
+                    require(imported["snapshot_id_sha256"] == snapshot_id, "snapshot_binding")
+                    digest(imported["artifact_sha256"], "snapshot_artifact")
+                    digest(imported["import_readback_sha256"], "snapshot_import")
+                    imported_at = timestamp(imported["imported_at"], "snapshot_lifecycle")
+                    finished_at = timestamp(imported["completed_at"], "snapshot_lifecycle")
+                    # The exporter may close once both imports have completed;
+                    # consumers may continue reading their own transactions.
+                    require(exported <= imported_at < closed
+                            and imported_at <= finished_at <= completed, "snapshot_lifecycle")
+                    if kind == "dump":
+                        require(imported["snapshot_option_applied"] is True, "snapshot_import")
+                        require(imported["artifact_sha256"] == databases[name]["sha256"],
+                                "snapshot_artifact")
+                    else:
+                        require(imported["independently_captured"] is True
+                                and imported["imported_before_first_query"] is True, "snapshot_import")
+                        if name == "postgres":
+                            require(imported["artifact_sha256"] == oracle["business_manifest_sha256"],
+                                    "snapshot_artifact")
+            control = facts["globals_control_plane"]
+            require(isinstance(control, dict) and set(control) == {
+                "fence_started_at", "fence_released_at", "captured_at", "metadata_writes_fenced",
+                "readback_sha256", "globals_sha256", "configuration_sha256", "image_inventory_sha256",
+            }, "control_plane")
+            require(control["metadata_writes_fenced"] is True, "control_plane")
+            digest(control["readback_sha256"], "control_plane")
+            fence_start = timestamp(control["fence_started_at"], "control_plane")
+            fence_end = timestamp(control["fence_released_at"], "control_plane")
+            captured_at = timestamp(control["captured_at"], "control_plane")
+            require(started <= fence_start <= boundary_start <= boundary_end <= fence_end <= completed
+                    and fence_start <= captured_at <= fence_end, "control_plane")
+            for component in ("globals", "configuration", "image_inventory"):
+                require(control[component + "_sha256"] == components[component]["sha256"],
+                        "control_plane_binding")
+            files = facts["files"]
+            require(isinstance(files, dict) and set(files) == {
+                "mode", "common_epoch_sha256", "epoch_established_at", "files_sha256",
+                "attachments_sha256", "readback_sha256",
+            }, "file_epoch")
+            require(files["mode"] in {"immutable_versioned", "existing_file_snapshot"}
+                    and files["common_epoch_sha256"] == epoch["id_sha256"], "file_epoch")
+            digest(files["readback_sha256"], "file_epoch")
+            require(boundary_start <= timestamp(files["epoch_established_at"], "file_epoch")
+                    <= boundary_end, "file_epoch")
+            for component in ("files", "attachments"):
+                require(files[component + "_sha256"] == components[component]["sha256"],
+                        "file_epoch_binding")
+            sequences = facts["sequences"]
+            require(isinstance(sequences, dict) and set(sequences) == set(databases), "sequences")
+            for name, sequence in sequences.items():
+                require(isinstance(sequence, dict) and set(sequence) == {
+                    "database", "mode", "common_epoch_sha256", "captured_at", "artifact",
+                    "restore_policy", "restore_policy_sha256", "readback_sha256",
+                }, "sequence_capture")
+                require(sequence["database"] == name and sequence["mode"] == "fenced_capture"
+                        and sequence["common_epoch_sha256"] == epoch["id_sha256"]
+                        and sequence["restore_policy"] == "restore_fenced_values_after_dump",
+                        "sequence_capture")
+                require(boundary_start <= timestamp(sequence["captured_at"], "sequence_capture")
+                        <= boundary_end, "sequence_capture")
+                descriptor(sequence["artifact"], "sequence_artifact")
+                digest(sequence["restore_policy_sha256"], "sequence_capture")
+                digest(sequence["readback_sha256"], "sequence_capture")
         transfer = data["private_transfer"]
         require(
             isinstance(transfer, dict)

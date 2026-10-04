@@ -1,0 +1,35 @@
+diff --git a/.github/workflows/same-host-components-synthetic.yml b/.github/workflows/same-host-components-synthetic.yml
+index 58bfb38e..c7f35faf 100644
+--- a/.github/workflows/same-host-components-synthetic.yml
++++ b/.github/workflows/same-host-components-synthetic.yml
+@@ -11,7 +11,7 @@ concurrency:
+ jobs:
+   linux:
+     if: >-
+-      false && github.repository == 'justintanghx/CostFlow' &&
++      github.repository == 'justintanghx/CostFlow' &&
+       github.event_name == 'push' && github.event.created == true &&
+       github.event.deleted == false &&
+       github.event.before == '0000000000000000000000000000000000000000' &&
+@@ -21,15 +21,15 @@ jobs:
+     timeout-minutes: 15
+     env:
+       PYTHONDONTWRITEBYTECODE: '1'
+-      FROZEN_SOURCE_SHA: ''
+-      FROZEN_SOURCE_TREE: ''
++      FROZEN_SOURCE_SHA: '03adcbfe508fb9515005ac0a564813a2eaefb20e'
++      FROZEN_SOURCE_TREE: 'c442c31bd4d927999975137b60720f9ed78ad6f1'
+       MAX_INCREMENTAL_USD: '0'
+       REVIEWED_PLAN: GitHubFree
+       REVIEWED_ZERO_USD_STOP_USAGE: 'true'
+-      PARENT_REVIEW_SHA256: ''
+-      BUDGET_REVIEW_UTC: ''
+-      FREE_MINUTES_REMAINING: ''
+-      FREE_STORAGE_BYTES_REMAINING: ''
++      PARENT_REVIEW_SHA256: 'f7b616fec80495099bbbe7b563cc5a76614bf0fd15d6f6d17c0a166d5edb1097'
++      BUDGET_REVIEW_UTC: '2026-10-04T08:53:42.148521+00:00'
++      FREE_MINUTES_REMAINING: '15'
++      FREE_STORAGE_BYTES_REMAINING: '131072'
+     steps:
+       - name: Check out parent-reviewed frozen component source
+         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

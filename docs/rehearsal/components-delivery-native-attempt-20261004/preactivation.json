@@ -1,0 +1,14 @@
+{
+  "activation_clean_and_exact": true,
+  "activation_review_sha256": "c6bf4249822e24d6c5811a0756d8d8b8bba69b74a17967323577dfd1fbee71c1",
+  "connected_run_query": "https://api.github.com/repos/justintanghx/CostFlow/actions/runs?branch=cloud%2Fsame-host-components-delivery-20261004&per_page=100",
+  "connected_run_total_count_before_activation": 0,
+  "creation_only_push": "git push --atomic --force-with-lease=refs/heads/cloud/same-host-components-delivery-20261004: origin HEAD:refs/heads/cloud/same-host-components-delivery-20261004",
+  "new_activation_ref": "refs/heads/cloud/same-host-components-delivery-20261004",
+  "recorded_at": "2026-10-04T11:26:08.516281+00:00",
+  "remote_ref_absent": true,
+  "repository_in_progress_run_query_total": 0,
+  "repository_queued_run_query_total": 0,
+  "retry_or_force_update_existing_ref": false,
+  "schema": "costflow.components_delivery_preactivation.v1"
+}

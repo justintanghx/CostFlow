@@ -24,6 +24,7 @@ SOURCE_COMMIT = "a" * 40
 SOURCE_TREE = "b" * 40
 SOURCE_ARCHIVE_SHA256 = "c" * 64
 CANONICAL_SNAPSHOT_SHA256 = "d" * 64
+SNAPSHOT_ID = "00000003-0000001B-1"
 EXPECTED_BUSINESS_TABLES = mod.EXPECTED_BUSINESS_TABLES
 EXPECTED_BUSINESS_TABLE_COUNT = len(EXPECTED_BUSINESS_TABLES)
 
@@ -176,6 +177,7 @@ class _Connection:
         transaction_read_only: str = "on",
         transaction_isolation: str = "repeatable read",
         begin_error: Exception | None = None,
+        snapshot_import_error: Exception | None = None,
         query_error: Exception | None = None,
         inventory_table_count: int | None = None,
         extra_public_tables: tuple[str, ...] = (),
@@ -196,6 +198,7 @@ class _Connection:
         self.transaction_read_only = transaction_read_only
         self.transaction_isolation = transaction_isolation
         self.begin_error = begin_error
+        self.snapshot_import_error = snapshot_import_error
         self.query_error = query_error
         self.role_can_login = role_can_login
         self.role_is_superuser = role_is_superuser
@@ -213,6 +216,10 @@ class _Connection:
         if "costflow:capture_begin" in sql:
             if self.begin_error is not None:
                 raise self.begin_error
+            return _Result([])
+        if "costflow:capture_snapshot_import" in sql:
+            if self.snapshot_import_error is not None:
+                raise self.snapshot_import_error
             return _Result([])
         if "costflow:capture_transaction" in sql:
             return _Result([(self.transaction_read_only, self.transaction_isolation)])
@@ -698,6 +705,108 @@ def test_transaction_must_be_repeatable_read_and_read_only(tmp_path: Path) -> No
     assert not (tmp_path / "capture-evidence.json").exists()
 
 
+@pytest.mark.parametrize("flag", ["--snapshot-id", "--snapshot"])
+@pytest.mark.parametrize("transport", ["dsn", "ssh_admin"])
+def test_exported_snapshot_import_precedes_first_query_and_binds_sanitized_evidence(
+    tmp_path: Path, flag: str, transport: str,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    connection = _Connection(spec=_capture_spec(dump_sha256))
+    environment = (_ssh_environ if transport == "ssh_admin" else _environ)(
+        tmp_path, dump_path, dump_sha256,
+    )
+    output = StringIO()
+    assert mod.main(
+        argv=[flag, SNAPSHOT_ID], environ=environment,
+        connector=lambda _dsn: connection, ssh_connector=lambda _config: connection,
+        stdout=output,
+    ) == 0
+    statements = [sql.strip().lower() for sql, _params in connection.calls]
+    assert "costflow:capture_begin" in statements[0]
+    assert statements[1] == (
+        f"set transaction snapshot '{SNAPSHOT_ID.lower()}' /* costflow:capture_snapshot_import */"
+    )
+    assert statements[2].startswith("select ")
+    assert "costflow:capture_transaction" in statements[2]
+    evidence = json.loads(output.getvalue())
+    snapshot_import = {
+        "snapshot_id_sha256": hashlib.sha256(SNAPSHOT_ID.encode("ascii")).hexdigest(),
+        "imported_before_first_query": True,
+    }
+    assert evidence["snapshot_import"] == snapshot_import
+    assert evidence["transaction"] == {
+        "isolation": "repeatable read", "read_only": True, "rolled_back": True,
+    }
+    assert set(evidence["binding"]) == {
+        "dump_sha256", "production_database_identity_sha256", "capture_spec_sha256",
+        "expected_manifest_sha256", "source", "sha256",
+    }
+    contract = {key: value for key, value in evidence["binding"].items() if key != "sha256"}
+    assert evidence["binding"]["sha256"] == _canonical_sha(contract)
+    assert SNAPSHOT_ID not in output.getvalue()
+    assert connection.rollback_count == connection.close_count == 1
+    assert connection.commit_count == 0
+
+
+@pytest.mark.parametrize(
+    "snapshot_id",
+    ["", "none", " 00000003-0000001B-1", "00000003-0000001B-0", "00000003-0000001B-1\n",
+     "00000003-0000001B-1'; select secret", "00000003-0000001B-1\\gexec"],
+)
+def test_invalid_snapshot_id_fails_before_connection_without_echoing_value(tmp_path, snapshot_id):
+    dump_path, dump_sha256 = _dump(tmp_path)
+    output = StringIO()
+    calls = []
+    assert mod.main(
+        argv=["--snapshot-id", snapshot_id], environ=_environ(tmp_path, dump_path, dump_sha256),
+        connector=lambda _dsn: calls.append("connected"), stdout=output,
+    ) == 2
+    assert calls == []
+    assert json.loads(output.getvalue())["error_code"] == "snapshot_id_invalid"
+    assert not (tmp_path / "expected.json").exists()
+    assert not (tmp_path / "capture-evidence.json").exists()
+
+
+def test_direct_snapshot_begin_rejects_unvalidated_id_before_any_statement():
+    connection = _Connection(spec=mod.CAPTURE_SPEC)
+    with pytest.raises(mod.CaptureInputError, match="^snapshot_id_invalid$"):
+        mod._begin_read_only_snapshot(connection, "invalid'; SELECT secret")
+    assert connection.calls == []
+
+
+@pytest.mark.parametrize("reason", ["expired_exporter", "different_database", "missing_snapshot"])
+def test_snapshot_import_failure_prevents_all_queries_and_artifact_publication(tmp_path, reason):
+    dump_path, dump_sha256 = _dump(tmp_path)
+    connection = _Connection(
+        spec=_capture_spec(dump_sha256),
+        snapshot_import_error=RuntimeError(f"{reason} {SNAPSHOT_ID} {SECRET}"),
+    )
+    output = StringIO()
+    assert mod.main(
+        argv=["--snapshot-id", SNAPSHOT_ID], environ=_environ(tmp_path, dump_path, dump_sha256),
+        connector=lambda _dsn: connection, stdout=output,
+    ) == 3
+    assert json.loads(output.getvalue())["error_code"] == "capture_query_failed"
+    assert SECRET not in output.getvalue() and SNAPSHOT_ID not in output.getvalue()
+    assert len(connection.calls) == 2
+    assert not any(sql.strip().lower().startswith("select ") for sql, _params in connection.calls)
+    assert connection.rollback_count == connection.close_count == 1
+    assert connection.commit_count == 0
+    assert not (tmp_path / "expected.json").exists()
+    assert not (tmp_path / "capture-evidence.json").exists()
+
+
+@pytest.mark.parametrize("argv", [
+    ["--snapshot-id"], ["--snapshot-id", SNAPSHOT_ID, "--snapshot", SNAPSHOT_ID],
+    ["--unexpected", SECRET], ["--snap", SECRET],
+])
+def test_snapshot_cli_errors_are_sanitized_before_connection(tmp_path, argv):
+    output = StringIO()
+    assert mod.main(argv=argv, environ={}, stdout=output) == 2
+    assert json.loads(output.getvalue())["error_code"] == "capture_arguments_invalid"
+    assert SECRET not in output.getvalue()
+
+
 def test_transaction_start_failure_is_sanitized_and_writes_no_artifacts(
     tmp_path: Path,
 ) -> None:
@@ -1009,6 +1118,40 @@ def test_ssh_admin_csv_frames_return_rows_in_process_without_raw_output(
     assert "COPY (" in sent
     assert "auth.users" in sent
     assert ACCOUNT_UUID not in sent
+
+
+def test_ssh_snapshot_import_is_framed_statement_before_transaction_query(tmp_path):
+    dump_path, dump_sha256 = _dump(tmp_path)
+    config = mod._load_ssh_admin_config(_ssh_environ(tmp_path, dump_path, dump_sha256))
+    process = _ScriptedProcess("\n".join((
+        "__COSTFLOW_CAPTURE_BEGIN_begin__", "__COSTFLOW_CAPTURE_END_begin__",
+        "__COSTFLOW_CAPTURE_BEGIN_import__", "__COSTFLOW_CAPTURE_END_import__",
+        "__COSTFLOW_CAPTURE_BEGIN_transaction__", '"on","repeatable read"',
+        "__COSTFLOW_CAPTURE_END_transaction__", "",
+    )))
+    connection = mod.SshAdminPsqlConnection(
+        config, process_factory=lambda _argv, **_kwargs: process,
+        nonce_factory=iter(("begin", "import", "transaction")).__next__,
+    )
+    mod._begin_read_only_snapshot(connection, SNAPSHOT_ID)
+    connection.close()
+    sent = process.stdin.getvalue()
+    begin_position = sent.index("begin isolation level")
+    import_position = sent.index(f"set transaction snapshot '{SNAPSHOT_ID}'")
+    query_position = sent.index("COPY (")
+    assert begin_position < import_position < query_position
+    assert sent.count("COPY (") == 1
+
+
+@pytest.mark.parametrize("statement", [
+    "set transaction snapshot 'bad' /* costflow:capture_snapshot_import */",
+    "set transaction snapshot '00000003-0000001B-1'",
+    "set transaction snapshot '00000003-0000001B-1'; SELECT secret",
+    "set transaction snapshot '00000003-0000001B-1' /* costflow:capture_snapshot_import */ SELECT secret",
+])
+def test_ssh_adapter_rejects_snapshot_statements_outside_fixed_grammar(statement):
+    with pytest.raises(mod.CaptureRuntimeError, match="^ssh_admin_query_not_allowed$"):
+        mod._validate_ssh_capture_sql(statement)
 
 
 def test_ssh_admin_csv_frame_accepts_large_authority_row_and_restores_limit(

@@ -1,0 +1,16 @@
+{
+  "activation_commit": "72bffa29479a5aa78fbc87182d7b7c6071bff0bf",
+  "activation_diff_sha256": "7853143fb7a4fd2173ce790934b208d6d8b8f53774544e5ac70351316e953ea1",
+  "activation_ref": "refs/heads/cloud/same-host-components-delivery-20261004",
+  "activation_tree": "87b0d4711adcf13704a6174b3f05074d72940a6a",
+  "attempts_at_most": 1,
+  "budget_authorization_sha256": "240c54caf5938c49afd8c5867c3bcc77c0dad7fd6a472595f4d45ee7a8b526cc",
+  "budget_review_utc": "2026-10-04T11:23:56.419756+00:00",
+  "old_run_rerun": false,
+  "only_seven_workflow_lines_changed": true,
+  "private_output_expires_utc": "2026-10-11T11:23:56.419756+00:00",
+  "recorded_at": "2026-10-04T11:24:38.553885+00:00",
+  "schema": "costflow.components_delivery_activation.v1",
+  "source_commit": "917d452001ea9d5643ebe1bb222ec4d7e584ce7d",
+  "source_tree": "48df02dad1e2e8194223452879ca7dd73ef0e4b7"
+}

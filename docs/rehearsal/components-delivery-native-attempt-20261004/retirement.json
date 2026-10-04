@@ -1,0 +1,30 @@
+{
+  "activation_worktree_absent": true,
+  "exact_ignored_files_removed": [
+    "/workspace/CostFlow-components-delivery-native-20261004/scripts/__pycache__/ops_backup_daily_diagnostics.cpython-313.pyc",
+    "/workspace/CostFlow-components-delivery-native-20261004/scripts/__pycache__/ops_same_host_restore_preflight.cpython-313.pyc",
+    "/workspace/CostFlow-components-delivery-native-20261004/scripts/__pycache__/phase9_local_dump_restore.cpython-313.pyc",
+    "/workspace/CostFlow-components-delivery-native-20261004/scripts/__pycache__/staging_restore_binding.cpython-313.pyc",
+    "/workspace/CostFlow-components-delivery-native-20261004/tests/__pycache__/native_same_host_components_recovery.cpython-313.pyc",
+    "/workspace/CostFlow-components-delivery-native-20261004/tests/__pycache__/native_same_host_supabase_recovery.cpython-313.pyc",
+    "/workspace/CostFlow-components-delivery-native-20261004/tests/__pycache__/synthetic_recovery_paths.cpython-313.pyc"
+  ],
+  "exact_tracked_paths_verified": 2120,
+  "external_resource_deletion_or_production_access": false,
+  "force_or_prune": false,
+  "local_historical_branch_preserved": "72bffa29479a5aa78fbc87182d7b7c6071bff0bf",
+  "normal_worktree_remove_exit_code": 0,
+  "only_empty_directories_removed": [
+    "/workspace/CostFlow-components-delivery-native-20261004/scripts/__pycache__",
+    "/workspace/CostFlow-components-delivery-native-20261004/tests/__pycache__"
+  ],
+  "primary_and_preparation_clean": true,
+  "private_evidence_and_download_retained_until": "2026-10-11T11:23:56.419756+00:00",
+  "recorded_utc": "2026-10-04T11:39:41.256474+00:00",
+  "remote_archive_and_consumed_activation_verified_before_cleanup": true,
+  "remote_consumed_activation_preserved": "72bffa29479a5aa78fbc87182d7b7c6071bff0bf",
+  "required_pushed_archive_commit": "875bebed0c05ab4682e34bb22fc988b9d250d60b",
+  "reviewed_manifest_sha256": "49a2e0269b91572737e267ae84b506b5a0c75506047dd978f75e568a8ed0359c",
+  "saved_e7_source_and_python_preserved": true,
+  "schema": "costflow.components_activation_retirement_readback.v1"
+}
