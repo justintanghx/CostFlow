@@ -1,0 +1,85 @@
+{
+  "schema": "costflow.disabled_internal_signing_diagnostic_candidate.v1",
+  "execution_ready": false,
+  "new_batch_authorized": false,
+  "automatic_retry": false,
+  "private_material_present": false,
+  "implementation": {
+    "commit": "04618b7ea79dd23f7d7e8602a3bd9e17c3187325",
+    "tree": "6abc194937b65be8def157292f5686665e6c8a33"
+  },
+  "source": {
+    "commit": "550d14fbfb4d90867b66c639fff75237c456020d",
+    "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+    "python": "3.13.7",
+    "release_version": "2.4.7-rc.1",
+    "tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf"
+  },
+  "disabled_registration": {
+    "sha": "2ffb107dc3af1deb8db93665fdfd84e276b482ca",
+    "tree": "ef52986ea645848e50bef399efa1083e97e2ef53",
+    "parent": "af2c6af9d9b24618ed63a97b09825b40b6cce215"
+  },
+  "baseline_evidence_origin": "parent-reported consumed batch; fresh owner-local readback required before any write",
+  "prior_activation_ref": "refs/heads/cloud/signing-owner-internal-v5",
+  "prior_activation_sha": "6eaca346f22113ef7bce9ee82a8a787113548f06",
+  "prior_run_id": 37183301604,
+  "activation_candidate": null,
+  "dispatch_candidate": null,
+  "old_first_batch_launch_entry_reusable": false,
+  "public_approval_sha256": "75dc6c227d0aace86d050030a5c7fccdfb3a2b8901c3ae219afb326d7f6d1cb2",
+  "workflow_literal_disabled": true,
+  "custody_approved": false,
+  "signing_approved": false,
+  "confirmation_approved": false,
+  "proposed_single_batch_limits": {
+    "job_minutes": 30,
+    "max_weighted_minutes": 60,
+    "max_jobs": 1,
+    "max_attempts": 1,
+    "transport_bytes": 249561088,
+    "upload_bytes": 251658240,
+    "retention_days": 1,
+    "max_incremental_usd": 0,
+    "application_execution_allowed": false,
+    "installer_execution_allowed": false,
+    "machine_trust_allowed": false
+  },
+  "diagnostics": {
+    "json_bytes": 16384,
+    "raw_zip_bytes": 32768,
+    "proposed_service_artifact_zip_bytes": 65536,
+    "retention_days": 1,
+    "max_diagnostic_artifacts": 1,
+    "upload_only_on_failure_or_cancellation": true,
+    "always_console_output": true,
+    "root_native_receipt_before_override_included": true,
+    "strict_original_success_result_contract_unchanged": true,
+    "successful_batch_original_two_artifacts_unchanged": true,
+    "all_service_artifact_sizes_must_fit_existing_combined_upload_limit": true
+  },
+  "original_intake": {
+    "run_id": 37176577784,
+    "producer_run_id": 37156911118,
+    "artifact_id": 11285802911,
+    "artifact_sha256": "05a78616430b876c7d94528705d18a95a352dce34d5e7d2142845aa9657775d0",
+    "expires_utc_reported": "2026-10-04T22:06:48Z",
+    "fresh_nonexpired_api_readback_required": true,
+    "auto_rebuild_or_replacement_allowed": false
+  },
+  "required_before_new_batch": [
+    "owner confirms prior source PAT revoked; absence of its Actions Secret is insufficient",
+    "fresh owner-only secure custody and limited source-read token; no private values flow to agents",
+    "fresh owner-local Signing main/ref/history and access readback; do not reuse old bootstrap or old launch entry",
+    "new exact activation/dispatch plan and explicit single-batch owner approval bound to this immutable source",
+    "parent zero-spend, remaining free quota and combined artifact-cap check",
+    "same original source artifact is available and nonexpired; otherwise stop for separately approved replacement intake"
+  ],
+  "after_any_batch_completion": "delete the three batch Actions Secrets and revoke the batch source-read token; keep original local cert/PFX",
+  "long_term_retention_authorized": false,
+  "actual_signing_qualified": false,
+  "actual_cleanup_qualified": false,
+  "public_release_allowed": false,
+  "production_allowed": false,
+  "public_smartscreen_reputation_qualified": false
+}

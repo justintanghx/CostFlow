@@ -1,0 +1,100 @@
+{
+  "schema": "costflow.internal_test_signing_approval.v1",
+  "enabled": false,
+  "repository": "justintanghx/CostFlow-Signing",
+  "implementation": {
+    "commit": "04618b7ea79dd23f7d7e8602a3bd9e17c3187325",
+    "tree": "6abc194937b65be8def157292f5686665e6c8a33"
+  },
+  "source": {
+    "commit": "550d14fbfb4d90867b66c639fff75237c456020d",
+    "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+    "python": "3.13.7",
+    "release_version": "2.4.7-rc.1",
+    "tree": "836b8ae9d03b987b198cbaef4976bde835dd3bcf"
+  },
+  "policy_sha256": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75",
+  "internal_manifest_sha256": "4c562993496059716cda6509005f8564efab500f110c77335b3d4b664a606fd6",
+  "payload_inventory_sha256": "c8263059026a048f91061c5cfd647668f84860023ab0b4d28036a350243739f7",
+  "inspection_receipt_sha256": "6852f940d5952db6be27a4a3dd1427725f6fc07493e429fcb1384c8d96011985",
+  "custody": {
+    "approved": false,
+    "destination": "justintanghx/CostFlow-Signing repository Actions secrets",
+    "pfx_sha256": "1aba17552ac6b47c8e141e95ca2f07f2038ef426804b1bd2df70aaa6b0aa9f69",
+    "pfx_bytes": 4540,
+    "access_review": {
+      "owner_only": false,
+      "codex_app_excluded": false,
+      "other_writer_app_token_access_reviewed": false,
+      "credential_custody": {
+        "mode": "",
+        "other_writers_absent": false,
+        "owner_attestation_sha256": ""
+      },
+      "source_read_token_repository": "justintanghx/CostFlow",
+      "source_read_token_permissions": {
+        "contents": "read",
+        "actions": "read"
+      }
+    }
+  },
+  "signing": {
+    "approved": false,
+    "native_rehearsal_sha256": "1cd6031f8739dfb5e48739adfc389ecc13ca432a0c90dfd4f5075896d24d5548",
+    "zero_spend_sha256": "",
+    "signtool_path": "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe",
+    "signtool_sha256": "e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3",
+    "trust": {
+      "mode": "disposable-current-user-root-internal-test-v1",
+      "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+      "repository": "justintanghx/CostFlow-Signing",
+      "runner": "windows-2025",
+      "location": "CurrentUser",
+      "store": "Root",
+      "max_jobs": 1,
+      "max_attempts": 1,
+      "remove_only_new_exact_context": true,
+      "publisher_revocation": "not-checked",
+      "publisher_revocation_qualified": false,
+      "timestamp_authority_revocation": "online",
+      "public_release_allowed": false,
+      "system_revocation_settings_changed": false,
+      "native_rehearsal_sha256": "fb232d85863ff1bbdc0e9560c4dafd63d9f72e258522920fd506a04aac9ccb4d"
+    }
+  },
+  "confirmation": {
+    "mode": "single-targeted-public-ca-yes-v1",
+    "approved": false,
+    "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+    "root_sha1": "87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4",
+    "max_add_attempts": 1,
+    "max_owned_delete_attempts": 1,
+    "unknown_dialogs_stop": true,
+    "preserve_windows_protection": true
+  },
+  "qualification": {
+    "product_acceptance_qualified": false,
+    "release_qualified": false,
+    "signing_qualified": false,
+    "timestamp_qualified": false,
+    "cleanup_qualified": false,
+    "promotion_allowed": false,
+    "key_operations_performed": false,
+    "input_application_executed": false,
+    "trust_store_changed": false
+  },
+  "promotion_allowed": false,
+  "limits": {
+    "job_minutes": 30,
+    "max_weighted_minutes": 60,
+    "max_jobs": 1,
+    "max_attempts": 1,
+    "transport_bytes": 249561088,
+    "upload_bytes": 251658240,
+    "retention_days": 1,
+    "max_incremental_usd": 0,
+    "application_execution_allowed": false,
+    "installer_execution_allowed": false,
+    "machine_trust_allowed": false
+  }
+}

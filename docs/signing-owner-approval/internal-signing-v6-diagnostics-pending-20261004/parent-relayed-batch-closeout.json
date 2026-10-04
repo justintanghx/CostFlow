@@ -1,0 +1,33 @@
+{
+  "schema": "costflow.parent_relayed_signing_batch_closeout.v1",
+  "evidence_origin": "parent-relayed-description; no live Signing access by workstream C",
+  "run_id": 37183301604,
+  "attempt": 1,
+  "job_seconds_reported": 157,
+  "conclusion": "failure",
+  "artifacts_reported": 0,
+  "registration_sha": "af2c6af9d9b24618ed63a97b09825b40b6cce215",
+  "activation_sha": "6eaca346f22113ef7bce9ee82a8a787113548f06",
+  "stage_reported": "private-validation",
+  "native_codes_reported_as_object": true,
+  "native_return_status_fields_reported_null": true,
+  "timestamp_attempts_reported": [],
+  "cleanup_fields_reported": {
+    "mutation_outcome_known": true,
+    "secret_references_released": true,
+    "buffer_clear_attempted": true,
+    "abrupt_termination_proved": false
+  },
+  "actual_private_validation_reject_unknown": true,
+  "password_failure_inferred": false,
+  "actions_secrets_reported_deleted_and_name_list_absent": [
+    "COSTFLOW_SIGNING_LEAF_PFX_B64",
+    "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD",
+    "COSTFLOW_BUILD_READ_TOKEN"
+  ],
+  "source_pat_revocation_confirmed": false,
+  "source_pat_revoke_action": "owner account security page; no token value or identifier guessed",
+  "single_run_authorization_consumed": true,
+  "next_batch_authorized": false,
+  "long_term_secret_retention_authorized": false
+}

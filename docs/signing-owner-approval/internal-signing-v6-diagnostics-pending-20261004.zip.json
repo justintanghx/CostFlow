@@ -1,0 +1,33 @@
+{
+  "schema": "costflow.disabled_diagnostic_review_zip.v1",
+  "path": "internal-signing-v6-diagnostics-pending-20261004.zip",
+  "bytes": 52208,
+  "sha256": "1a59a87d7cc41176320c9922f8a2529c6b3b6db1f9cc0450cf08ed04079d085d",
+  "members": 13,
+  "all_member_raw_bytes_size_crc_verified": true,
+  "implementation": {
+    "commit": "04618b7ea79dd23f7d7e8602a3bd9e17c3187325",
+    "tree": "6abc194937b65be8def157292f5686665e6c8a33"
+  },
+  "public_approval_sha256": "75dc6c227d0aace86d050030a5c7fccdfb3a2b8901c3ae219afb326d7f6d1cb2",
+  "disabled_registration": {
+    "sha": "2ffb107dc3af1deb8db93665fdfd84e276b482ca",
+    "tree": "ef52986ea645848e50bef399efa1083e97e2ef53",
+    "parent": "af2c6af9d9b24618ed63a97b09825b40b6cce215"
+  },
+  "execution_ready": false,
+  "private_material_present": false,
+  "activation_or_dispatch_present": false,
+  "source_hashes": {
+    "scripts/Invoke-PreparedSigning.ps1": "f5f2dd6995c3513fa05478aec84b8588d595864830d479fb05d002ee00307d26",
+    "scripts/cloud_signing_diagnostics.py": "dc61d90e72d6793a6569610c8bf6c0794540fc775433134770ef97ef51c6a4a6",
+    ".github/workflows/cloud-signing-prepared.yml": "3a6d43adc108ccbf05e16e58b330505ca30cddc02d9594bd138259254170993b"
+  },
+  "applicable_suite": {
+    "tests": 499,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "freeze_json_sha256": "973caf9abbe264c7fd7230a0722ab8f46777b40fa7a59d578ac25afe8fbcbb48"
+}

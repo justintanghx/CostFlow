@@ -1,0 +1,71 @@
+{
+  "schema": "costflow.disabled_diagnostic_review_freeze.v1",
+  "implementation": {
+    "commit": "04618b7ea79dd23f7d7e8602a3bd9e17c3187325",
+    "tree": "6abc194937b65be8def157292f5686665e6c8a33"
+  },
+  "review_only": true,
+  "execution_ready": false,
+  "source_hashes": {
+    "scripts/Invoke-PreparedSigning.ps1": "f5f2dd6995c3513fa05478aec84b8588d595864830d479fb05d002ee00307d26",
+    "scripts/cloud_signing_diagnostics.py": "dc61d90e72d6793a6569610c8bf6c0794540fc775433134770ef97ef51c6a4a6",
+    ".github/workflows/cloud-signing-prepared.yml": "3a6d43adc108ccbf05e16e58b330505ca30cddc02d9594bd138259254170993b"
+  },
+  "applicable_suite": {
+    "tests": 499,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "qualified_csharp_body_unchanged": true,
+  "files": {
+    ".gitattributes": {
+      "bytes": 113,
+      "sha256": "f1b0c13b2260444b03b82939e24457d0c8b7af843f7e6a4171fecf32ab6a229f"
+    },
+    "Invoke-PreparedSigning.ps1": {
+      "bytes": 48893,
+      "sha256": "f5f2dd6995c3513fa05478aec84b8588d595864830d479fb05d002ee00307d26"
+    },
+    "README.md": {
+      "bytes": 2467,
+      "sha256": "81e9e91a5e44153fed1d08971933c1795c73f6505bbc2db2932ea724f72d0d2a"
+    },
+    "candidate.json": {
+      "bytes": 3792,
+      "sha256": "a3625930b655a7516c4edd90766f741771851441354730e32259a7b00a48b0f6"
+    },
+    "cloud-signing-prepared.template.yml": {
+      "bytes": 15631,
+      "sha256": "3a6d43adc108ccbf05e16e58b330505ca30cddc02d9594bd138259254170993b"
+    },
+    "cloud_signing_diagnostics.py": {
+      "bytes": 12500,
+      "sha256": "dc61d90e72d6793a6569610c8bf6c0794540fc775433134770ef97ef51c6a4a6"
+    },
+    "disabled-registration.json": {
+      "bytes": 33717,
+      "sha256": "2eedbd35c58048b86f5c8156a673eee005f6a9e157d8c2eb76b7b405f43bacfb"
+    },
+    "independent-review.json": {
+      "bytes": 1420,
+      "sha256": "5c5afc538fec21441977f6077ada412fd66c2c4e67f0f4fafa2fd0dd458fd3c1"
+    },
+    "internal-approval.json": {
+      "bytes": 3829,
+      "sha256": "75dc6c227d0aace86d050030a5c7fccdfb3a2b8901c3ae219afb326d7f6d1cb2"
+    },
+    "offline-suite.junit.xml": {
+      "bytes": 81261,
+      "sha256": "a4d774eff85d90d8368c15034fba8770103beb9dba2cf78dea98b2a7b7695735"
+    },
+    "offline-suite.log": {
+      "bytes": 591,
+      "sha256": "3c60c961ea17b7be4dcab5a0260e29d14dcc9c5cc9208b4ec4e732fdee9642a7"
+    },
+    "parent-relayed-batch-closeout.json": {
+      "bytes": 1316,
+      "sha256": "abab9206c575b1ecefc6d72228dc2a0cc583a4a5cfcbb17177ea483df83611d0"
+    }
+  }
+}

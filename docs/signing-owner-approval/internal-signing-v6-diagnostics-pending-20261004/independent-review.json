@@ -1,0 +1,33 @@
+{
+  "schema": "costflow.signing_diagnostics_independent_review.v1",
+  "reviewer": "/root/consumer_independent_review",
+  "remaining_blockers": 0,
+  "scope": "offline, synthetic, read-only; no Signing/PFX/Secret/Execute/CI/network",
+  "independent_tests": 47,
+  "independent_typed_root_negative_cases": 96,
+  "closed_findings": [
+    "early-failure always working directory fixed to github.workspace; actual missing-checkout probe",
+    "Root process exit code strict signed32 preserved; positive cleanup gate remains exit==0"
+  ],
+  "windows_reparse_rejected_before_open": true,
+  "actual_root_public_writer_reader_exit_values_tested": [
+    -1073741819,
+    256
+  ],
+  "longest_16_cleanup_record_sample_json_bytes": 4282,
+  "sample_zip_bytes": 4410,
+  "qualified_csharp_body_sha256": "d9d3419b19a87713efe8c65e96b3fc00bf217cb80c67cce89609a63d3903ba37",
+  "qualified_csharp_body_unchanged": true,
+  "core_sha256": {
+    "scripts/Invoke-PreparedSigning.ps1": "f5f2dd6995c3513fa05478aec84b8588d595864830d479fb05d002ee00307d26",
+    "scripts/cloud_signing_diagnostics.py": "dc61d90e72d6793a6569610c8bf6c0794540fc775433134770ef97ef51c6a4a6",
+    ".github/workflows/cloud-signing-prepared.yml": "3a6d43adc108ccbf05e16e58b330505ca30cddc02d9594bd138259254170993b"
+  },
+  "final_applicable_suite": {
+    "tests": 499,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "actual_windows_native_signing_qualified": false
+}

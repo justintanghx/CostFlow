@@ -1,6 +1,59 @@
 # CostFlow cloud signing preparation — zero added spend
 
-## Owner launcher API correction — same approved batch
+## Consumed real batch; new disabled diagnostic candidate
+
+Parent owner-local readback reports run **37183301604**, attempt 1, completed
+with failure after a 157-second job, with zero artifacts. Registration was
+`af2c6af9d9b24618ed63a97b09825b40b6cce215`; activation was
+`6eaca346f22113ef7bce9ee82a8a787113548f06`. Input reconstruction and pre-sign
+byte/authority checks passed; the signer stopped at `private-validation`.
+`native_codes` was an object with null return-status fields, timestamp attempts
+were empty, and creation/cleanup success was not qualified. The receipt reported
+`mutation_outcome_known`, `secret_references_released` and
+`buffer_clear_attempted` true, with `abrupt_termination_proved` false. The old
+catch discarded the specific rejection; password failure is not inferred.
+This is parent-relayed evidence, not a live Signing read by this workstream.
+
+The single-run approval is consumed. Parent reports all three batch Actions
+Secrets deleted and their names absent; the source PAT itself still requires
+owner account revocation. Secret deletion does not revoke a PAT. Fresh secure
+storage, current private baseline/history/access readback, an exact next
+activation plan, remaining-free-quota/$0 check and explicit new single-batch
+approval are required. Long-term secret retention is not authorized. The old
+first-batch launcher assumes the original bootstrap and zero runs and cannot
+be reused for the consumed state. The sections below retain historical states.
+
+The new [disabled diagnostic review packet](signing-owner-approval/internal-signing-v6-diagnostics-pending-20261004/README.md)
+and [ZIP](signing-owner-approval/internal-signing-v6-diagnostics-pending-20261004.zip)
+freeze implementation **04618b7ea79dd23f7d7e8602a3bd9e17c3187325**, tree
+**6abc194937b65be8def157292f5686665e6c8a33**. It preserves the first failure as
+a fixed operation/reject code/allowlisted exception type; cleanup errors are
+separate and bounded. No exception Message, ErrorRecord, argv, environment value
+or private certificate/key/PFX material is emitted. The strict native result
+schema, publisher/Root checks, qualified C# ownership body and Root adapters
+remain unchanged. Failed cleanup still blocks publication.
+
+The always step runs from the existing workspace and emits only bounded public
+JSON, including Root `native_receipt_before_override` separately from the
+overridden final result. It preserves Windows signed32 process exit codes;
+successful cleanup acceptance still requires zero. JSON is capped at 16 KiB,
+the raw diagnostic ZIP at 32 KiB, and retention at one day. A new diagnostic
+artifact is uploaded only on failure/cancellation; a fully successful batch
+keeps its original two artifacts. Any earlier partial uploads remain failed
+outputs; all service artifact sizes must fit the existing 240 MiB combined cap.
+No new batch, credential access, private repo mutation or CI activation occurred
+here. The review packet's four approval flags and static workflow stay disabled;
+it contains no activation/dispatch or Execute entry.
+
+The applicable signing/Root/owner suites passed **499 tests**, zero failures,
+errors or skips; independent review passed **47** diagnostic tests plus typed
+Root/reparse/bounded-output probes, with zero remaining blockers. Synthetic
+PFX import and RSA proof use actual .NET APIs; KSP differences use doubles.
+Linux/PowerShell 7.5.3 tests do not qualify real Windows key custody or signing.
+The original intake artifact expires at **2026-10-04T22:06:48Z**; fresh API
+availability/expiry readback is required, and expiry grants no automatic rebuild.
+
+## Historical owner launcher API correction — before the consumed batch
 
 Use the [corrected owner packet](signing-owner-approval/internal-signing-v5-ready-apifix-20261004/README.md)
 and [ZIP](signing-owner-approval/internal-signing-v5-ready-apifix-20261004.zip).
@@ -23,7 +76,7 @@ Windows 5.1 execution here. The same approved batch may resume through the
 existing parent-authorized local path; this workstream did not access Signing,
 consume Secrets, launch, rebuild payload or rerun native intake.
 
-## Approved execution-ready owner handoff — not launched
+## Historical approved owner handoff — before the consumed batch
 
 The owner approved this exact batch in message
 `Sentinel_61fe817b44f0819195c5ba8c784a60b0`; the parent allocated one standard
