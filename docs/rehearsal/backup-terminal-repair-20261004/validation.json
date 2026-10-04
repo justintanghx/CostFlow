@@ -1,0 +1,588 @@
+{
+  "archive_hashes": {
+    "README.md": "1eb4294e3532e3063c68571fef67e9453a9042d85398ddd2fe376a08b7665e80",
+    "native-pg17.json": "77348ca5300861466b7f9ce69052a3a2d290b6218ce6718292775b671542804f",
+    "reproduction.json": "28c88dd0cc5c154e24ef81ef36d550b447d7fb919d701db325da226b73486265"
+  },
+  "base_commit": "823d42643c0e36fbb3dd92352f9be300eab978ff",
+  "base_tree": "703c7e8c1cc037c5da0959f42cbc80a049bded9e",
+  "branch": "prep/cloud-backup-terminal-20261004",
+  "captured_utc": "2026-10-04T22:53:46.158439+00:00",
+  "checks": {
+    "accepted": {
+      "bytes": 24866,
+      "path": "/workspace/costflow-backup-terminal-20261004/checks/accepted.xml",
+      "sha256": "062d468988ee943b790b0add40c54042b3950b286057d7fb5f8920576cbbc312",
+      "suites": [
+        {
+          "errors": "0",
+          "failures": "0",
+          "hostname": "5279accd4fee",
+          "name": "pytest",
+          "skipped": "0",
+          "tests": "147",
+          "time": "5.895",
+          "timestamp": "2026-10-04T22:46:10.062115+00:00"
+        }
+      ]
+    },
+    "final": {
+      "bytes": 27794,
+      "path": "/workspace/costflow-backup-terminal-20261004/checks/final.xml",
+      "sha256": "a79564f1c3e2b03dfe1e7f8f484e15229781f84c46b288944f288a5030e4ff5e",
+      "suites": [
+        {
+          "errors": "0",
+          "failures": "1",
+          "hostname": "5279accd4fee",
+          "name": "pytest",
+          "skipped": "0",
+          "tests": "142",
+          "time": "5.658",
+          "timestamp": "2026-10-04T22:41:52.840497+00:00"
+        }
+      ]
+    },
+    "focused": {
+      "bytes": 2649,
+      "path": "/workspace/costflow-backup-terminal-20261004/checks/focused.xml",
+      "sha256": "8db0617c5b470ec61c7507840b7b19fbdb10f7dbb5379d51bd9c72e1c2808a08",
+      "suites": [
+        {
+          "errors": "0",
+          "failures": "0",
+          "hostname": "5279accd4fee",
+          "name": "pytest",
+          "skipped": "0",
+          "tests": "17",
+          "time": "1.619",
+          "timestamp": "2026-10-04T22:41:09.068071+00:00"
+        }
+      ]
+    },
+    "native-accepted": {
+      "bytes": 399,
+      "path": "/workspace/costflow-backup-terminal-20261004/checks/native-accepted.xml",
+      "sha256": "33341f30301330c4ffb6e8617097535a48ceaf70814fb4e17ec7c89ff71ae853",
+      "suites": [
+        {
+          "errors": "0",
+          "failures": "0",
+          "hostname": "5279accd4fee",
+          "name": "pytest",
+          "skipped": "0",
+          "tests": "1",
+          "time": "1.092",
+          "timestamp": "2026-10-04T22:42:42.563124+00:00"
+        }
+      ]
+    },
+    "reviewed": {
+      "bytes": 26419,
+      "path": "/workspace/costflow-backup-terminal-20261004/checks/reviewed.xml",
+      "sha256": "6e08db5b75442ed0e54f433ec54dc46adfc6cb871903ce998a6763b7cbf10a2c",
+      "suites": [
+        {
+          "errors": "0",
+          "failures": "0",
+          "hostname": "5279accd4fee",
+          "name": "pytest",
+          "skipped": "0",
+          "tests": "157",
+          "time": "6.780",
+          "timestamp": "2026-10-04T22:50:59.450295+00:00"
+        }
+      ],
+      "testcase_counts_by_class": {
+        "tests.test_backup_encrypted_transfer": 19,
+        "tests.test_backup_legacy_terminal": 33,
+        "tests.test_server_rebuild_reference": 105
+      }
+    }
+  },
+  "encrypted_copy": {
+    "function_bytes": 5394,
+    "identical_to_base": true,
+    "sha256": "27b1ab161f5c31d420124c2ea4236a40c246fc3dbd63e7c0ca72e86d7a3f28f6"
+  },
+  "frozen_source_hashes": {
+    "admin_service/backup.sh": "005b115ba5d04ca8cf553d5c55d4e4a42732df07675c2e12bd84c067b1c9b7d8",
+    "deployment/server-reference/BACKUP_TERMINAL.md": "43201cee707f64018a5b2793b86595590d81f2cb494513cfe0f9806709536c75",
+    "deployment/server-reference/OWNER_RECOVERY_SETUP.md": "36247cee514fd34d7dc1b6a5105e9fcb1e0cdc70f4a1962e05e79b39cef8b561",
+    "deployment/server-reference/STAGING_RESOLUTION.md": "d07f75ac2dda18e69c0c36c0e841d9e5243eb2ce3c21a51bfe9751e624d5d6a2",
+    "docs/RESTORE_PORTABILITY_PREPARATION.md": "7faebe0989ab1f5044878593d318f420aceafa2cb3a32482f85e748b588d5f58",
+    "scripts/server_rebuild_reference.py": "053303c03afa3952e9a8c644ffc2d18241879b02fbcaded5874f429c5d8b6ca7",
+    "tests/test_backup_legacy_terminal.py": "f80c1c82d47584976c948ee192f04067004a6b55243ef286bc92c24f51b06d6e",
+    "tests/test_server_rebuild_reference.py": "5498c64052158429c15ed6615e85255aa069d1dc9839356b3de3f05d7e92c01b"
+  },
+  "independent_review": {
+    "agent": "/root/metadata_v2_independent_review",
+    "final_hash_archive_binding": "passed",
+    "final_junit_sha256": "6e08db5b75442ed0e54f433ec54dc46adfc6cb871903ce998a6763b7cbf10a2c",
+    "initial_material_findings": [
+      "nonregular_partial_open",
+      "raced_final_publication"
+    ],
+    "mode": "read_only_no_tests_ci_or_server_actions",
+    "readback_utc": "2026-10-04T22:57:45.017730+00:00",
+    "reviewed_validation_sha256": "2e29dcb2a5b17cd4868b79ae87d7b23458fd7529cc11c05e726416a829e62de0",
+    "source_changes_after_review": false,
+    "source_findings_resolved": true,
+    "summary": "No material blocker. Final JUnit 157/0/0/0 in6.780s; actual PG17 archive listing and owned cleanup, original failure/reproduction scope and production limitations agree with archive.",
+    "verified_archive_hashes": 3,
+    "verified_local_links": 72,
+    "verified_protected_hashes": 7,
+    "verified_source_hashes": 8
+  },
+  "operations": {
+    "added_cloud_spend_usd": 0,
+    "ci_activations_or_runs": 0,
+    "main_integration_refs_modified": false,
+    "production_data_credentials_read": 0,
+    "server_invocations": 0
+  },
+  "preserved": {
+    "active_worktrees": 3,
+    "primary_commit": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+    "python_version": "Python 3.13.7",
+    "saved_checkout_commit": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9"
+  },
+  "private_evidence": {
+    "/workspace/costflow-backup-terminal-20261004/baseline-backup.sh": {
+      "bytes": 9575,
+      "sha256": "e0d3f8aa61ce9c0ec2322998fc9dc635ba9f511b9c822ad0ba6b8bef2ff636e1"
+    },
+    "/workspace/costflow-backup-terminal-20261004/native-pg17-final.json": {
+      "bytes": 1549,
+      "sha256": "747cab063ef1e6b36e23d37aacb5d52b773825b5ff478de2a894aa8dfb08f975"
+    },
+    "/workspace/costflow-backup-terminal-20261004/native-pg17-listing-accepted.json": {
+      "bytes": 1549,
+      "sha256": "52c56e21edb77512236961264cc7435668b05d80e997218bcac6d47ade88a7be"
+    },
+    "/workspace/costflow-backup-terminal-20261004/native-pg17-listing.json": {
+      "bytes": 773,
+      "sha256": "0831db812bf4aa6e69aba6fc633f22768f32f1732e09706f90f6c29aec5bed27"
+    },
+    "/workspace/costflow-backup-terminal-20261004/native-pg17-reviewed.json": {
+      "bytes": 1549,
+      "sha256": "77348ca5300861466b7f9ce69052a3a2d290b6218ce6718292775b671542804f"
+    },
+    "/workspace/costflow-backup-terminal-20261004/recovery-audit.json": {
+      "bytes": 14856,
+      "sha256": "88d0f8f31cd5e940d05fdf9654df67c405c8c55826d04986bbc3354331054cac"
+    },
+    "/workspace/costflow-backup-terminal-20261004/reproduction.json": {
+      "bytes": 2025,
+      "sha256": "28c88dd0cc5c154e24ef81ef36d550b447d7fb919d701db325da226b73486265"
+    }
+  },
+  "private_retention_inventory": [
+    {
+      "allocated_regular_bytes": 42655744,
+      "counts": {
+        "directory": 231,
+        "regular": 1343,
+        "symlink": 195
+      },
+      "deletion_authorized": false,
+      "fixture_executable_mode": "0700",
+      "followed_symlinks": false,
+      "literal_root": "/workspace/costflow-backup-terminal-20261004",
+      "mode": "0700",
+      "ordinary_output_expires_utc": "2026-10-11T22:41:36.001760+00:00",
+      "regular_bytes": 1114955551,
+      "regular_nonexecutable_mode": "0600"
+    },
+    {
+      "allocated_regular_bytes": 40652800,
+      "counts": {
+        "directory": 41,
+        "regular": 989,
+        "symlink": 16
+      },
+      "deletion_authorized": false,
+      "fixture_executable_mode": "0700",
+      "followed_symlinks": false,
+      "literal_root": "/tmp/cfbt-native-20261004",
+      "mode": "0700",
+      "ordinary_output_expires_utc": "2026-10-11T22:41:36.001760+00:00",
+      "regular_bytes": 40542408,
+      "regular_nonexecutable_mode": "0600"
+    },
+    {
+      "allocated_regular_bytes": 42766336,
+      "counts": {
+        "directory": 235,
+        "regular": 1335,
+        "symlink": 203
+      },
+      "deletion_authorized": false,
+      "fixture_executable_mode": "0700",
+      "followed_symlinks": false,
+      "literal_root": "/tmp/cfbt-final-20261004",
+      "mode": "0700",
+      "ordinary_output_expires_utc": "2026-10-11T22:41:36.001760+00:00",
+      "regular_bytes": 1115099924,
+      "regular_nonexecutable_mode": "0600"
+    },
+    {
+      "allocated_regular_bytes": 43061248,
+      "counts": {
+        "directory": 289,
+        "fifo": 2,
+        "regular": 1407,
+        "symlink": 273
+      },
+      "deletion_authorized": false,
+      "fixture_executable_mode": "0700",
+      "followed_symlinks": false,
+      "literal_root": "/tmp/cfbt-reviewed-20261004",
+      "mode": "0700",
+      "ordinary_output_expires_utc": "2026-10-11T22:41:36.001760+00:00",
+      "regular_bytes": 1115128750,
+      "regular_nonexecutable_mode": "0600"
+    }
+  ],
+  "protected_files_unchanged": {
+    ".github/workflows/same-host-components-synthetic.yml": "f2b7c3038b3e85d6d2c6a841ba26942f8b69c6e187f2a7a25802bac4c5d552df",
+    ".github/workflows/same-host-recovery-synthetic.yml": "3cfcfe842baaa0404c3ea949b4d87979c302a911711b25d27838a42bb301851a",
+    "deployment/server-reference/runtime.reference.json": "05003ed80d17ae79bf06a030d73ff67dbd7d84f6a00d584faf90f7f8001fbf03",
+    "docs/rehearsal/components-delivery-native-attempt-20261004/delivery.json": "55773e317b10f6696a2f0897806a3560ffdedba058a1c4a09e44fc3db8002c40",
+    "docs/rehearsal/components-delivery-native-attempt-20261004/receipt.json": "a4ad590e023c1f8855dc29f18e104f871cb1b52fef45b5f516ca4f5e7746d973",
+    "scripts/phase9_local_dump_restore.py": "fc711eea950c71abf48ef681c891800df9bcc14c071ec2a08fbc2c8dc45a8114",
+    "tests/native_same_host_supabase_recovery.py": "02dbebb4352f5e44d6e03f5dd0235c6e918be3ce727f5e3555fd9f5d94212fb4"
+  },
+  "qualification": {
+    "complete_backup": false,
+    "installed_production_script": false,
+    "legacy_synthetic_terminal": true,
+    "native_pg17_toc_clients": true,
+    "offhost_encryption_decryption": false,
+    "production_deployment_rollback": false,
+    "real_data_restore": false,
+    "supabase15_native_requalification": false,
+    "ten_service_staging_or_migration": false
+  },
+  "schema": "costflow.backup_terminal_preparation_validation.v1",
+  "static_checks": {
+    "bash_syntax": "passed",
+    "changed_document_links": [
+      {
+        "source": "deployment/server-reference/BACKUP_TERMINAL.md",
+        "target": "../../docs/rehearsal/backup-terminal-repair-20261004/README.md"
+      },
+      {
+        "source": "deployment/server-reference/BACKUP_TERMINAL.md",
+        "target": "OWNER_RECOVERY_SETUP.md"
+      },
+      {
+        "source": "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "target": "NEXT_READONLY_SAMPLE.md"
+      },
+      {
+        "source": "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "target": "BACKUP_TERMINAL.md"
+      },
+      {
+        "source": "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "target": "../../docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md"
+      },
+      {
+        "source": "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "target": "STAGING_RESOLUTION.md"
+      },
+      {
+        "source": "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "target": "../../docs/RESTORE_PORTABILITY_PREPARATION.md"
+      },
+      {
+        "source": "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "target": "../../docs/RESTORE_PORTABILITY_PREPARATION.md"
+      },
+      {
+        "source": "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "target": "RECOVERY_COMPONENTS.md"
+      },
+      {
+        "source": "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "target": "../../docs/rehearsal/components-sql-repair-20261004/README.md"
+      },
+      {
+        "source": "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "target": "../../docs/rehearsal/components-native-attempt-20261004/README.md"
+      },
+      {
+        "source": "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "target": "../../docs/rehearsal/components-repaired-native-attempt-20261004/README.md"
+      },
+      {
+        "source": "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "target": "../../docs/rehearsal/components-template0-proposal-20261004/README.md"
+      },
+      {
+        "source": "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "target": "../../docs/rehearsal/components-toc-repair-20261004/README.md"
+      },
+      {
+        "source": "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "target": "../../docs/rehearsal/components-template0-native-attempt-20261004/README.md"
+      },
+      {
+        "source": "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "target": "../../docs/rehearsal/components-delivery-native-attempt-20261004/README.md"
+      },
+      {
+        "source": "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "target": "../../docs/rehearsal/same-host-native-path-attempt-20261003/README.md"
+      },
+      {
+        "source": "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "target": "../../docs/qualification/archive/2026-10-03-fresh-cluster-qualified/README.md"
+      },
+      {
+        "source": "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "target": "../../docs/rehearsal/components-delivery-native-attempt-20261004/README.md"
+      },
+      {
+        "source": "deployment/server-reference/STAGING_RESOLUTION.md",
+        "target": "../../docs/rehearsal/components-delivery-native-attempt-20261004/README.md"
+      },
+      {
+        "source": "deployment/server-reference/STAGING_RESOLUTION.md",
+        "target": "BACKUP_TERMINAL.md"
+      },
+      {
+        "source": "deployment/server-reference/STAGING_RESOLUTION.md",
+        "target": "RECOVERY_COMPONENTS.md"
+      },
+      {
+        "source": "deployment/server-reference/STAGING_RESOLUTION.md",
+        "target": "../../docs/rehearsal/components-sql-repair-20261004/README.md"
+      },
+      {
+        "source": "deployment/server-reference/STAGING_RESOLUTION.md",
+        "target": "OWNER_RECOVERY_SETUP.md"
+      },
+      {
+        "source": "deployment/server-reference/STAGING_RESOLUTION.md",
+        "target": "RECOVERY_COMPONENTS.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "CLOUD_REGRESSION_RESTORE_NEXT.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "CLOUD_QUALIFICATION_NEXT.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "STORAGE_LIFECYCLE_RUNBOOK.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/recovery-components-offline-20261004/README.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "qualification/archive/2026-10-03-fresh-cluster-qualified/README.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "../deployment/server-reference/BACKUP_TERMINAL.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "../deployment/server-reference/RECOVERY_COMPONENTS.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "recovery_coverage_manifest.template.json"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/native-age-synthetic-20261003/README.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "../deployment/server-reference/BACKUP_TERMINAL.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "RELEASE_2_4_0.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "READ_ONLY_HOST_INVENTORY.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "../scripts/ops_backup_metadata.py"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "ops_backup_metadata_probe.command.txt"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "ops_backup_metadata_probe.scope.json"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/local-backup-metadata-synthetic-20261003/README.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/owner-backup-metadata-delivery-20261003/costflow-backup-metadata-owner-20261003.py"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "CostFlow-\u672c\u673a\u5907\u4efd\u68c0\u67e5-\u4e00\u6b21\u6027\u64cd\u4f5c\u8bf4\u660e-20261003.txt"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "ops_backup_metadata_owner.command.txt"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "ops_backup_metadata_owner.scope.json"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/owner-backup-metadata-delivery-20261003/README.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/backup-metadata-permission-block-20261003/README.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "ops_backup_permission_diagnostic.command.txt"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "../scripts/ops_backup_metadata_v2.py"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "ops_backup_metadata_owner_v2.scope.json"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "CostFlow-\u672c\u673a\u5907\u4efd\u68c0\u67e5-V2-\u4e00\u6b21\u6027\u64cd\u4f5c\u8bf4\u660e-20261003.txt"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/owner-backup-metadata-delivery-v2-20261003/README.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/owner-backup-metadata-delivery-v3-20261003/README.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "ops_backup_metadata_owner_v3.scope.json"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "CostFlow-\u672c\u673a\u5907\u4efd\u68c0\u67e5-V3-\u4fee\u8ba2\u65b9\u6848\u53ca\u4e00\u6b21\u6027\u64cd\u4f5c\u8bf4\u660e-20261003.txt"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/owner-backup-metadata-v3-result-20261003/README.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/onedrive-existing-metadata-proposal-20261003/README.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/onedrive-existing-metadata-proposal-20261003/offline-checks.json"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/onedrive-existing-metadata-proposal-20261003/source-review.json"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/onedrive-local-identity-owner-20261003/README.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/onedrive-short-local-check-20261003/README.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/onedrive-metadata-owner-20261003/README.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/onedrive-metadata-owner-result-20261003/README.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/onedrive-metadata-owner-result-20261003/owner-forwarded-result.json"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/same-host-recovery-tat-proposal-20261003/README.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/backup-check-client-readback-20261003/README.md"
+      },
+      {
+        "source": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+        "target": "rehearsal/backup-precheck-result-20261003/README.md"
+      },
+      {
+        "source": "docs/rehearsal/backup-terminal-repair-20261004/README.md",
+        "target": "reproduction.json"
+      },
+      {
+        "source": "docs/rehearsal/backup-terminal-repair-20261004/README.md",
+        "target": "validation.json"
+      },
+      {
+        "source": "docs/rehearsal/backup-terminal-repair-20261004/README.md",
+        "target": "../../../deployment/server-reference/BACKUP_TERMINAL.md"
+      },
+      {
+        "source": "docs/rehearsal/backup-terminal-repair-20261004/README.md",
+        "target": "native-pg17.json"
+      }
+    ],
+    "changed_document_links_checked": 72,
+    "git_diff_check": "passed",
+    "offline_recovery_audit": {
+      "definition_valid": true,
+      "execution_supported": false,
+      "installed_source_observed": false,
+      "production_calls": 0,
+      "ready": false,
+      "repository_backup": {
+        "default_archive_listing_required": true,
+        "default_attachment_capture_defined": false,
+        "default_configuration_capture_defined": false,
+        "default_database_arguments": [
+          "postgres"
+        ],
+        "default_globals_command_present": false,
+        "default_image_inventory_defined": false,
+        "default_supabase_database_command_present": false,
+        "default_upload_failure_blocks_success": true,
+        "encrypted_copy_is_explicit_separate_operation": true,
+        "literal_detection_is_not_execution_or_production_coverage_proof": true,
+        "path": "admin_service/backup.sh",
+        "sha256": "005b115ba5d04ca8cf553d5c55d4e4a42732df07675c2e12bd84c067b1c9b7d8"
+      }
+    },
+    "python_compile": "passed",
+    "ruff": "passed"
+  }
+}

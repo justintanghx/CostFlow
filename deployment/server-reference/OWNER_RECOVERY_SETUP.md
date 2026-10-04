@@ -7,6 +7,10 @@ Tencent host/DB rights; UID998 and `cmd-im4yg8hw` remain report-only.
 The deferred next observer window has a [short exact operation pointer](NEXT_READONLY_SAMPLE.md).
 It reuses the original Content-only packet and existing caller; no server helper
 installation, new broker or permission grant is proposed.
+The [legacy backup terminal repair](BACKUP_TERMINAL.md) is independently usable
+from the existing GitHub/Linux checkout: rejected export/list/copy cannot report
+successful completion, and copy failures skip local rotation. It does not install
+server code, change the existing encrypted-copy route or qualify complete backup.
 
 | Once-only owner decision / secure setup | Exact deliverable and boundary |
 | --- | --- |

@@ -1,0 +1,44 @@
+{
+  "cases": {},
+  "checks": {
+    "backup_terminal_native_archive_listing": {
+      "actual_pg_restore_binary": "/workspace/costflow-components-sql-contract-20261004/portable/usr/lib/postgresql/17/bin/pg_restore",
+      "damaged": {
+        "backup_exit": 4,
+        "input_bytes": 29,
+        "input_sha256": "f6db38d6e9ac2e8c797533302ebd67f9e63ebcc366827480f32394fc36acf74b",
+        "native_listing_exit": 1
+      },
+      "database_rows": 2,
+      "dump_bytes": 2044,
+      "dump_sha256": "ced92580713ecd35a0af4cd030d3f95481a89bdce153275c22c007ca94185e0e",
+      "oci_or_production_restore_qualified": false,
+      "valid": {
+        "backup_exit": 0,
+        "input_bytes": 2044,
+        "input_sha256": "ced92580713ecd35a0af4cd030d3f95481a89bdce153275c22c007ca94185e0e",
+        "native_listing_exit": 0
+      }
+    }
+  },
+  "clusters": [
+    {
+      "intrinsic_timeout_seconds": 180,
+      "listen_addresses": "",
+      "max_connections": 8,
+      "name": "bk",
+      "server_exit_code": 0,
+      "shared_buffers_mb": 16,
+      "socket_server_absence_verified": true,
+      "stopped": true
+    }
+  ],
+  "files_uid_gid_qualified": false,
+  "oci_isolation_qualified": false,
+  "postgres_version": "postgres (PostgreSQL) 17.11 (Debian 17.11-0+deb13u1)",
+  "production_data_used": false,
+  "psql_version": "psql (PostgreSQL) 17.11 (Debian 17.11-0+deb13u1)",
+  "schema": "costflow.local_real_sql_contract.v1",
+  "supabase_pg15_image_qualified": false,
+  "transport": "actual local subprocesses and private Unix sockets; Docker argv translated"
+}

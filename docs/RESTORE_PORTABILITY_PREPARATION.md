@@ -150,6 +150,11 @@ historical retention/transfer path. Its schedule, local file or success message
 does not prove complete recovery or encrypted off-host retention. Do not install
 this candidate, change cron, delete archives or increase backup frequency as part
 of this preparation.
+The [legacy terminal repair](../deployment/server-reference/BACKUP_TERMINAL.md)
+now requires a nonempty TOC-readable hourly export and makes missing/failed daily
+copy exit5 before any local rotation. It preserves local outputs and failed
+partials. This repairs an observable false-success condition; the existing
+encrypted-copy route is unchanged and complete production recovery remains open.
 
 Prefer an online single-database dump and source oracle sharing one exported
 snapshot. Existing `phase9_capture_business_restore_expected.py --snapshot-id ID`
@@ -464,7 +469,7 @@ Repository facts establish why a current narrow read is needed:
 
 | Source | Existing declaration; not live discovery |
 |---|---|
-| `admin_service/backup.sh` | Default `onedrive:costflow-backups`; daily copy; configuration selected by `COSTFLOW_RCLONE_CONFIG`; missing/failed copy can still end in local backup success. |
+| `admin_service/backup.sh` | Default `onedrive:costflow-backups`; daily copy; configuration selected by `COSTFLOW_RCLONE_CONFIG`. Historical missing/failed copy ended in local success; the [repository candidate](../deployment/server-reference/BACKUP_TERMINAL.md) now exits5 and skips local rotation. Installed bytes/behavior remain unobserved. |
 | `admin_service/onedrive-upload.sh` | Default `onedrive:CostFlowBackups`; `/home/ubuntu/.config/rclone/rclone.conf` unless overridden; full backup-tree copy; deletes hourly objects older than 30 days and daily objects older than 180 days. |
 | [release transition evidence](RELEASE_2_4_0.md#applied-transition-readback) | Historical compressed backups, OneDrive download/hash receipts and unchanged hourly/daily/01:30 jobs; evidence of an operated route, not fresh account access or full recovery coverage. |
 

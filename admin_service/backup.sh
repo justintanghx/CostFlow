@@ -13,20 +13,18 @@
 #   sudo mkdir -p /opt/costflow/backups
 #   # /etc/cron.d/costflow-backup:  0 * * * * root /opt/costflow/backup.sh >> /opt/costflow/backup.log 2>&1
 #
-# 恢复(灾难时):
-#   gunzip 不需要(-Fc 已是压缩自定义格式); 进容器:
-#   cat costflow-YYYYMMDD-HHMMSS.dump | sudo docker exec -i supabase-db \
-#       pg_restore -U postgres -d postgres --clean --if-exists --no-owner
+# 恢复必须走已审核的隔离恢复入口，保留 owner/ACL 和独立源 oracle。
+# 见 deployment/server-reference/OWNER_RECOVERY_SETUP.md；不要直接覆盖生产库。
 #
 # 异地副本(2026-06-26 起本脚本自动做): 用 rclone 把 daily 备份 **copy**(只增不删 —— 本机出 bug 也绝
 #   不会抹掉异地副本)到 OneDrive(**非腾讯**, 防腾讯账号丢/机房故障)。远程默认 onedrive:costflow-backups,
-#   可用 COSTFLOW_RCLONE_REMOTE 覆盖; rclone 没装/没配则**跳过不报错**(只本机副本)。OneDrive 会累积历史
+#   可用 COSTFLOW_RCLONE_REMOTE 覆盖; rclone 没装/复制失败返回非零并保留本机副本，不轮转。OneDrive 会累积历史
 #   (~7MB/天), 满了 owner 手动清旧即可。
 set -euo pipefail
 
 # Explicit owner-selected existing destination only. This separate mode never
 # calls Docker, discovers credentials, creates keys/remotes, schedules work or
-# deletes backups. The legacy cron path below is unchanged and remains partial
+# deletes backups. The legacy cron path below remains partial
 # coverage; its plaintext OneDrive copy is not accepted full-recovery evidence.
 encrypted_copy() {
   if [ "$#" -ne 6 ]; then
@@ -143,25 +141,90 @@ RCLONE_REMOTE="${COSTFLOW_RCLONE_REMOTE:-onedrive:costflow-backups}"
 RCLONE_CONFIG_FILE="${COSTFLOW_RCLONE_CONFIG:-}"
 HOURLY_DIR="$BACKUP_DIR/hourly"
 DAILY_DIR="$BACKUP_DIR/daily"
-mkdir -p "$HOURLY_DIR" "$DAILY_DIR"
+umask 077
+# This Linux cron route uses the existing backup directory's advisory lock;
+# it creates no separate worker/lock service. Operator-owned private directories
+# and the installed source/image/schedule still require independent acceptance.
+if [ -L "$BACKUP_DIR" ] || [ -L "$HOURLY_DIR" ] || [ -L "$DAILY_DIR" ]; then
+  echo "backup_directory_symlink_forbidden" >&2
+  exit 2
+fi
+if ! mkdir -p "$HOURLY_DIR" "$DAILY_DIR" 2>/dev/null; then
+  echo "backup_directory_creation_failed" >&2
+  exit 2
+fi
+if ! command -v flock >/dev/null 2>&1; then
+  echo "backup_lock_tool_missing" >&2
+  exit 2
+fi
+if ! { exec 9<"$BACKUP_DIR"; } 2>/dev/null; then
+  echo "backup_directory_lock_open_failed" >&2
+  exit 2
+fi
+if flock -n 9 2>/dev/null; then
+  :
+else
+  lock_rc=$?
+  if [ "$lock_rc" -eq 1 ]; then
+    echo "backup_already_running" >&2
+  else
+    echo "backup_directory_lock_failed" >&2
+  fi
+  exit 2
+fi
 
 TS="$(date +%Y%m%d-%H%M%S)"
 FILE="$HOURLY_DIR/costflow-$TS.dump"
 
-# -Fc 自定义压缩格式; -d postgres = 整库(public 业务表 + auth 用户)。写到 .tmp 再原子改名。
-docker exec "$DB_CONTAINER" pg_dump -U postgres -Fc -d postgres > "$FILE.tmp"
-mv "$FILE.tmp" "$FILE"
+# Preserve collisions/failed partials. A TOC listing checks archive structure,
+# not data-stream integrity, independent source contents or restore semantics.
+if [ -e "$FILE" ] || [ -L "$FILE" ]; then
+  echo "backup_hourly_output_exists" >&2
+  exit 2
+fi
+if [ -e "$FILE.tmp" ] || [ -L "$FILE.tmp" ]; then
+  echo "backup_hourly_partial_exists" >&2
+  exit 2
+fi
+if ! (set -C; docker exec "$DB_CONTAINER" pg_dump -U postgres -Fc -d postgres > "$FILE.tmp") 2>/dev/null; then
+  echo "backup_dump_failed" >&2
+  exit 3
+fi
+if [ ! -s "$FILE.tmp" ] || ! docker exec -i "$DB_CONTAINER" pg_restore --list < "$FILE.tmp" >/dev/null 2>&1; then
+  echo "backup_archive_listing_failed" >&2
+  exit 4
+fi
+if ! mv -nT -- "$FILE.tmp" "$FILE" 2>/dev/null \
+    || [ -e "$FILE.tmp" ] || [ -L "$FILE.tmp" ]; then
+  echo "backup_hourly_publication_failed" >&2
+  exit 3
+fi
 
 # 每天首份(00 点那个小时)额外留一份到 daily/。
 if [ "$(date +%H)" = "00" ]; then
-  cp -f "$FILE" "$DAILY_DIR/costflow-$(date +%Y%m%d).dump"
+  DAILY_FILE="$DAILY_DIR/costflow-$(date +%Y%m%d).dump"
+  if [ -L "$DAILY_FILE" ]; then
+    echo "backup_daily_output_symlink_forbidden" >&2
+    exit 2
+  fi
+  if [ ! -e "$DAILY_FILE" ]; then
+    if [ -e "$DAILY_FILE.tmp" ] || [ -L "$DAILY_FILE.tmp" ]; then
+      echo "backup_daily_partial_exists" >&2
+      exit 2
+    fi
+    if ! (set -C; cat -- "$FILE" > "$DAILY_FILE.tmp") 2>/dev/null \
+        || ! mv -nT -- "$DAILY_FILE.tmp" "$DAILY_FILE" 2>/dev/null \
+        || [ -e "$DAILY_FILE.tmp" ] || [ -L "$DAILY_FILE.tmp" ]; then
+      echo "backup_daily_publication_failed" >&2
+      exit 3
+    fi
+  elif [ ! -f "$DAILY_FILE" ] || [ ! -s "$DAILY_FILE" ]; then
+    echo "backup_existing_daily_invalid" >&2
+    exit 2
+  fi
 fi
 
-# 保留窗口: hourly 14 天, daily 60 天。
-find "$HOURLY_DIR" -name 'costflow-*.dump' -mtime +14 -delete
-find "$DAILY_DIR"  -name 'costflow-*.dump' -mtime +60 -delete
-
-# 异地副本 → OneDrive(rclone copy = 只增不删, 本机出 bug 也不抹异地)。rclone 没装/没配则跳过不报错。
+# 异地复制失败必须成为可观察的失败终态；本机已发布的 dump 保留，禁止继续轮转。
 # 含 onedrive 远程的配置在 owner 登录用户家目录, 而 cron 以 root 跑 → 须用 --config 指过去。
 if command -v rclone >/dev/null 2>&1; then
   RCLONE_CFG_ARGS=()
@@ -169,12 +232,22 @@ if command -v rclone >/dev/null 2>&1; then
     RCLONE_CFG_ARGS=(--config "$RCLONE_CONFIG_FILE")
   fi
   if rclone "${RCLONE_CFG_ARGS[@]}" copy "$DAILY_DIR" "$RCLONE_REMOTE/daily" 2>/dev/null; then
-    echo "$(date '+%F %T') onedrive 异地副本 ok: $RCLONE_REMOTE/daily"
+    : # Exit0 is command completion only; no remote-byte readback is asserted.
   else
-    echo "$(date '+%F %T') ⚠ onedrive 异地副本失败(查 rclone 配置/网络/OneDrive 授权; root 跑须设 COSTFLOW_RCLONE_CONFIG 指向含 onedrive 的配置文件)"
+    echo "backup_daily_copy_failed" >&2
+    exit 5
   fi
 else
-  echo "$(date '+%F %T') ⚠ rclone 未安装, 跳过异地副本(只有本机备份)"
+  echo "backup_daily_copy_tool_missing" >&2
+  exit 5
 fi
 
-echo "$(date '+%F %T') backup ok: $FILE ($(du -h "$FILE" | cut -f1))"
+# Existing14/60day local windows are unchanged; failed export/list/copy never
+# reaches deletion. No remote retention or delete is introduced.
+if ! find "$HOURLY_DIR" -type f -name 'costflow-*.dump' -mtime +14 -delete 2>/dev/null \
+    || ! find "$DAILY_DIR" -type f -name 'costflow-*.dump' -mtime +60 -delete 2>/dev/null; then
+  echo "backup_local_rotation_failed" >&2
+  exit 6
+fi
+echo "legacy_backup_completed: postgres_archive_listed daily_copy_command_succeeded"
+echo "complete_recovery_qualified=false offhost_readback_verified=false"

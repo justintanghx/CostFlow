@@ -1,0 +1,64 @@
+{
+  "actual_bash_subprocesses": true,
+  "baseline_script_sha256": "e0d3f8aa61ce9c0ec2322998fc9dc635ba9f511b9c822ad0ba6b8bef2ff636e1",
+  "baseline_source_commit": "823d42643c0e36fbb3dd92352f9be300eab978ff",
+  "candidate_script_sha256": "904de9b30192331f1304a3f88fb1bbc0bd1e85fa1039febcab95fc1754e82304",
+  "ordinary_output_expires_utc": "2026-10-11T22:41:36.001760+00:00",
+  "production_data_or_credentials_used": false,
+  "real_docker_or_provider_used": false,
+  "results": {
+    "archive_listing_rejection": {
+      "baseline": {
+        "archive_listing_called": false,
+        "current_dump_published": true,
+        "exit_code": 0
+      },
+      "candidate": {
+        "archive_listing_called": true,
+        "current_dump_published": false,
+        "exit_code": 4
+      }
+    },
+    "failed_copy": {
+      "baseline": {
+        "claimed_backup_ok": true,
+        "exit_code": 0,
+        "expired_archives_preserved": false,
+        "local_current_dump_preserved": true,
+        "rotation_calls": 2,
+        "stderr_code": null,
+        "stdout_bytes": 317
+      },
+      "candidate": {
+        "claimed_backup_ok": false,
+        "exit_code": 5,
+        "expired_archives_preserved": true,
+        "local_current_dump_preserved": true,
+        "rotation_calls": 0,
+        "stderr_code": "backup_daily_copy_failed",
+        "stdout_bytes": 0
+      }
+    },
+    "missing_copy_tool": {
+      "baseline": {
+        "claimed_backup_ok": true,
+        "exit_code": 0,
+        "expired_archives_preserved": false,
+        "local_current_dump_preserved": true,
+        "rotation_calls": 2,
+        "stderr_code": null,
+        "stdout_bytes": 236
+      },
+      "candidate": {
+        "claimed_backup_ok": false,
+        "exit_code": 5,
+        "expired_archives_preserved": true,
+        "local_current_dump_preserved": true,
+        "rotation_calls": 0,
+        "stderr_code": "backup_daily_copy_tool_missing",
+        "stdout_bytes": 0
+      }
+    }
+  },
+  "schema": "costflow.legacy_backup_false_success_reproduction.v1"
+}

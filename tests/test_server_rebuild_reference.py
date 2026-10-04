@@ -53,7 +53,8 @@ def test_recovery_audit_covers_exact_ten_services_and_known_backup_gap(reference
     assert backup["default_globals_command_present"] is False
     assert backup["default_supabase_database_command_present"] is False
     assert backup["default_attachment_capture_defined"] is False
-    assert backup["default_upload_failure_blocks_success"] is False
+    assert backup["default_upload_failure_blocks_success"] is True
+    assert backup["default_archive_listing_required"] is True
 
 
 def test_recovery_audit_keeps_inert_definition_guards(reference):

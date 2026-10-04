@@ -7,6 +7,11 @@ file read, environment-value read or credential generation in the tool.
 `ready=false`, `execution_supported=false`, `production_parity=unverified` and
 `external_assertions_verified=false` remain explicit. This is a reconstructable
 target definition conditional on supplied facts, not qualified recovery execution.
+Actual [run37198736182](../../docs/rehearsal/components-delivery-native-attempt-20261004/README.md)
+has since qualified synthetic two-DB/six-file components and receipt delivery;
+that run is retained without repetition. The [backup terminal repair](BACKUP_TERMINAL.md)
+closes a separate script false-success gap. Neither accepts real source data,
+ten-service startup, container migrations or the external staging assertions.
 
 Use the existing Python3.13.7 environment. In an existing private0700 directory
 **outside this checkout**, derive an intentionally incomplete binding:
