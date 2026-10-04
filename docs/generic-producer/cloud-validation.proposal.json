@@ -62,7 +62,8 @@
     "report_entries_per_artifact": 512,
     "oversize_behavior": "fail without clipping or uploading; coverage predicates unchanged",
     "history_basis_run": 34635169952,
-    "history_is_new_source_qualification": false
+    "history_is_new_source_qualification": false,
+    "max_workflow_runs_reserved": 1
   },
   "unsigned_producer": {
     "max_jobs": 1,
@@ -155,5 +156,12 @@
     "policy_canonical_sha256": "ad31668386a2382db7bead88d380e5afb8f06499aa6b4ac8f1c8a67c1ef11d3f"
   },
   "proposed_authorization_batch_not_approved": "a958f2ea715b6ab26e4c8234e3cd98ba079913fae204999e373e4aab1f8e58f7",
-  "proposed_dispatch_body_not_sent": "docs/generic-producer/dispatch.request.proposal.json"
+  "proposed_dispatch_body_not_sent": "docs/generic-producer/dispatch.request.proposal.json",
+  "default_registration": {
+    "authorized": false,
+    "performed": false,
+    "reviewed_main_commit_requires_ci_skip_directive": true,
+    "manual_workflow_dispatch_not_affected": true,
+    "extra_automatic_CI_not_in_current_budget_and_requires_stop_rebudget": true
+  }
 }

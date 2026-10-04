@@ -148,7 +148,8 @@
     "new_cache_bytes": 0,
     "billing_remaining_minutes_storage": null,
     "billing_local_read_result": "Forbidden",
-    "zero_added_spend_proved": false
+    "zero_added_spend_proved": false,
+    "product_CI_workflow_runs_reserved": 1
   },
   "one_post_approval_entry": {
     "repository": "justintanghx/CostFlow",
@@ -160,7 +161,8 @@
     "after_entry": "team waits terminal producer success, verifies small artifact API digest/CRC/allowlist/normalized hashes, passes generated six-field request through existing Signing controller under reviewed new scope",
     "request_sent": false,
     "dispatch_request_file": "docs/generic-producer/dispatch.request.proposal.json",
-    "batch_is_new_public_nonce_not_execution_authority": true
+    "batch_is_new_public_nonce_not_execution_authority": true,
+    "default_registration_budget_condition": "Reviewed [skip ci] registration commit prevents an extra main CI run; workflow_dispatch is unaffected. Extra automatic CI requires stop and re-budget."
   },
   "policy_proposed_enabled_raw_sha256": "87fa06bc8ae5232f0bdcd234f6da5c1463d98d2a6e3e77b4dd5a2aa673bcfb60",
   "policy_proposed_enabled_canonical_sha256": "ad31668386a2382db7bead88d380e5afb8f06499aa6b4ac8f1c8a67c1ef11d3f",

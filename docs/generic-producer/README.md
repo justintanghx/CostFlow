@@ -206,6 +206,10 @@ with ref `costflow-unsigned-generic-v1`, source commit
 `48cf9d3f3347b99dac976fbfd0a19cf259b1af56` and the fresh review nonce in
 [dispatch.request.proposal.json](dispatch.request.proposal.json), after the parent
 approves that exact batch. This file is a proposed request body, not authorization.
+The 185-minute envelope reserves exactly one product CI run. A future approved
+default-branch registration must use a reviewed `[skip ci]` commit to avoid an
+additional main CI run; manual dispatch is unaffected by that message directive.
+If registration or any other write will trigger extra CI, stop and re-budget it.
 No request is sent by this preparation. Use an existing authorized CostFlow
 Actions-write client or the owner's GitHub workflow UI; do not broaden the
 Signing-only controller PAT or the source-read-only PAT by assumption.
