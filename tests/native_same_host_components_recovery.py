@@ -94,7 +94,7 @@ TOC_DUMP_FIELDS = {"dump_bytes","dump_sha256"}
 TOC_GRAPHQL_PATTERNS = {
     "graphql_wrapper_definition_count":r'[0-9]+; [0-9]+ [0-9]+ FUNCTION graphql_public graphql\([^\r\n)]*\) [A-Za-z_][A-Za-z0-9_]{0,62}',
     "graphql_wrapper_acl_count":r'[0-9]+; [0-9]+ [0-9]+ ACL graphql_public FUNCTION graphql\([^\r\n)]*\) [A-Za-z_][A-Za-z0-9_]{0,62}',
-    "pg_graphql_extension_count":r'[0-9]+; [0-9]+ [0-9]+ EXTENSION - pg_graphql (?:-|[A-Za-z_][A-Za-z0-9_]{0,62})'}
+    "pg_graphql_extension_count":r'[0-9]+; [0-9]+ [0-9]+ EXTENSION - pg_graphql (?:-|[A-Za-z_][A-Za-z0-9_]{0,62})?'}
 
 
 def journal_bytes(value):

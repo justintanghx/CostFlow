@@ -217,6 +217,15 @@ def test_toc_summary_does_not_select_similar_extension_or_function_names():
     assert summary["pg_graphql_extension_count"]==summary["graphql_wrapper_definition_count"]==0
 
 
+@pytest.mark.parametrize("owner", ["","-","supabase_admin"])
+def test_toc_summary_counts_exact_extension_with_empty_or_present_owner(owner):
+    raw=("2; 3079 16390 EXTENSION - pg_graphql "+owner+"\n").encode()
+    summary=native.summarize_toc(raw)
+    assert summary["pg_graphql_extension_count"]==1
+    assert summary["selected_public_graphql_entries"]==[raw.decode().rstrip("\n")]
+    native.validate_toc_summary({**summary,"dump_bytes":5,"dump_sha256":"1"*64},complete=True)
+
+
 @pytest.mark.parametrize("raw", [b"",b"x"*(native.TOC_MAX+1),
     b"1; 0 0 ACL graphql_public FUNCTION graphql("+b"x"*256+b") supabase_admin",
     b"1; 0 0 EXTENSION - pg_graphql supabase_admin\n"*9])
