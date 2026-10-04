@@ -47,6 +47,32 @@ The owner-reported installed commit is
 An exact read-only owner baseline must confirm this before an update. This task
 does not read/write Signing, grants, secrets or server settings.
 
+The concrete five-file proposal is available directly in this preparation
+branch; local can fetch it with the existing owner `gh` login, with no Library
+download or new helper. Both files retain their original review-package bytes:
+
+- [proposed-installed-v2-overlay.patch](signing-owner-approval/fixed-result-v2-update-20261004/proposed-installed-v2-overlay.patch):
+  12490 bytes, SHA-256
+  `ae21993d834969c7472c96592d692bbf9354d040dbf1e49ed07f5165813cbdf9`.
+- [proposed-overlay-manifest.json](signing-owner-approval/fixed-result-v2-update-20261004/proposed-overlay-manifest.json):
+  3548 bytes, SHA-256
+  `7ef473089ed4d2b1ba38de8666934ea8b901e956f151935abdde225e9b2cbc72`.
+
+Fetch both by the exact published preparation commit, decode the Contents API's
+base64 bytes, and verify these SHA-256 values. The behavioral source is commit
+`9fd638aebc3da41396ec0c4c1be753df12c720b4`; its Recovery controller is
+`scripts/cloud_fixed_signing_controller.py` (47927 bytes, SHA-256
+`5f3fe250fb97aa8d606ffa604a7fe5513103c588aa86a8339aa8be9c7eca3b52`).
+The patch baseline is the saved enabled 37-file candidate with archive SHA-256
+`81f6013e4a08ec4d77c4aaaf8aa06fed3e45f54c85c0f6ac40a09abe202414ec`.
+The manifest lists all five before/after Git blob IDs, SHA-256 values and final
+lengths. Verify the **actual** Signing baseline's five blobs before applying
+the patch in a fresh offline planning directory; stop on a mismatch. The offline
+apply/Check already passed, preserving the other 32 members and unrelated files.
+Use the same updated `cloud_fixed_signing.py` REF for Recovery's controller.
+This provides the minimal read-only plan input; it does not update installed refs
+or variables. Do not rerun the initial installer to bypass its existing-entry stop.
+
 1. Preserve the current v1 commit/tree and immutable
    `refs/tags/costflow-signing-fixed-v1`. **Never move that tag.** Stage a new
    immutable version, proposed `costflow-signing-fixed-v2`, with a reviewed

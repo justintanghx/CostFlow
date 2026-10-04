@@ -1,0 +1,71 @@
+{
+  "baseline_candidate_archive_sha256": "81f6013e4a08ec4d77c4aaaf8aa06fed3e45f54c85c0f6ac40a09abe202414ec",
+  "batch": "retain approved unconsumed batch only if parent confirms correction coverage",
+  "changed_members": [
+    {
+      "after_git_blob": "0405d68467dd635c908492943c1c1ae26b70d0fa",
+      "after_sha256": "972be093bfb103654fdbb9225312b8357a20d71c3577cbb42dfcc0e90181002a",
+      "before_git_blob": "e54dc5c9dd5eae2722ed32a89ac7f996259d8782",
+      "before_sha256": "80b0a9a25b874d09380e340694d98b452a163d0011c1f321a419fa1ea3b7d0dd",
+      "bytes": 13324,
+      "path": ".github/workflows/cloud-signing-fixed.yml"
+    },
+    {
+      "after_git_blob": "907f7a5e774f6770d38197439cb8a7835384f7f7",
+      "after_sha256": "fcb63cd40fc2c6201628bf0b438f33cb5510f7841fca3f194dc5a8f2d843f669",
+      "before_git_blob": "0af9526b04ce9bd1281945ec4125febe55578e1d",
+      "before_sha256": "da81016fb9a0589933cc9dbf6bc548cd9a6f6801111c3569496083297bb250f8",
+      "bytes": 12231,
+      "path": "scripts/Get-CostFlowFixedSigningMetadata.ps1"
+    },
+    {
+      "after_git_blob": "864f93473475606b2c5aed58c9fc68b5da46ad54",
+      "after_sha256": "8061639c1cb26c97cf786005fe3d704af8e604dc66b68d487f4005d7d05ed1c6",
+      "before_git_blob": "78f4c97acfc40d04d00921e2dd0b81945cc18222",
+      "before_sha256": "1bacbe801ea7c6f49bc492930d561fd7d13a66590cd6b1c8a1aaf5467d802837",
+      "bytes": 15597,
+      "path": "scripts/cloud_fixed_signing.py"
+    },
+    {
+      "after_git_blob": "1cfadd4b103de31e3a0b57ec19bbb4cbf97e6cf4",
+      "after_sha256": "27771addd3860de947cd3febebbda24f366e71a5a9253e72c2bf21df3bf48e1f",
+      "before_git_blob": "c5d91cdeccf51f40cf389bfb032ebca962ad9599",
+      "before_sha256": "27d7e00c750960f23cc9ec8ebafcdfb124313ac2a8c4802f2287b7fb0a86137f",
+      "bytes": 2181,
+      "path": "scripts/cloud_fixed_signing_policy.json"
+    },
+    {
+      "after_git_blob": "2bb42717d4aa369ac05dbee6bdd65c5048cb9767",
+      "after_sha256": "7911643ba493531959e4a78aeabe7b077fec5fffaa81986360bfc7150d82bed0",
+      "before_git_blob": "baa97d22779bac82c832778862828d596f8434ef",
+      "before_sha256": "a3810b1c9216c877652f48c1c5c47a67391a106c2e98f2e549e5264e5e59983f",
+      "bytes": 39992,
+      "path": "scripts/cloud_fixed_signing_runtime.py"
+    }
+  ],
+  "control_variables_to_rebind": [
+    "COSTFLOW_FIXED_WORKFLOW_SHA",
+    "COSTFLOW_FIXED_AUTHORITY_JSON",
+    "COSTFLOW_FIXED_AUTHORITY_SHA256"
+  ],
+  "dispatch_performed": false,
+  "installed_baseline_owner_reported": "5d2967db2e70b2f89f5381554409a691b757a5e5",
+  "member_count": 37,
+  "original_payload_byte_qualification": false,
+  "original_tag_preserved": "costflow-signing-fixed-v1",
+  "proposed_new_tag": "costflow-signing-fixed-v2",
+  "request_provenance": "local official Range reconstruction of 7 original metadata; 3106 inventory rows match historical native/official directory; full outer/payload rereverification still required",
+  "request_sha256": "f458042c6d7f4aa16a448f2e7a01fb8b5ec4c9986d1b6d0a6a167be53b5f7792",
+  "requires_before_writes": [
+    "fresh owner exact installed tree/ref/workflow/blob/variable/history baseline",
+    "compute new installation commit/tree",
+    "rebind native permission hash and exact public authority",
+    "parent independent overlay/control review",
+    "explicit owner update authorization"
+  ],
+  "schema": "costflow.fixed_signing_archive_fix_review_overlay.v1",
+  "secret_or_grant_changes": false,
+  "source_main_or_integration_changes": false,
+  "status": "parent-review-pending-not-installed",
+  "unchanged_members": 32
+}
