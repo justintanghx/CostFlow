@@ -1,0 +1,125 @@
+{
+  "actual_unsigned_artifact_pending": true,
+  "api_calls": 0,
+  "checked_out_policies_disabled": true,
+  "ci_workflow_sha256": "c32cbfbd5249841e9cf5745206c64e8e8ce2f978f08dd7c7f1e76937de678791",
+  "dispatch_requested": false,
+  "files": [
+    {
+      "bytes": 8336,
+      "git_blob": "0b30b128bf61e845f783b06ec5260e45f1dbbc5b",
+      "path": "README.md",
+      "sha256": "c69c7127ce90456c8f006fc53d5faec1fedea79d560576199f2b746a74577c8e"
+    },
+    {
+      "bytes": 22068,
+      "git_blob": "761a0d0ee3ec02fdc7b831b44038a7269b0442d8",
+      "path": "control-rebind-manifest.json",
+      "sha256": "c86732cdd51ffa7605903eb23f2eda85e8d39e0a08be75f49da0bb9adb6cc368"
+    },
+    {
+      "bytes": 1517,
+      "git_blob": "0b38be6b8886184f3c202ec0e4d3e915ac0f133b",
+      "path": "focused.junit.xml",
+      "sha256": "62bb55cc25f61ecc081b931bceaf64ad3fd08746abbc45e442be49f38c6cfabc"
+    },
+    {
+      "bytes": 223514,
+      "git_blob": "b14b545a5ae8567acc33aef47d47945736bf9c6e",
+      "path": "producer-installation-requests.json",
+      "sha256": "16066024fc67b51408f151e8c6abbff7242e7d0d5b9490265113a21bce5b6045"
+    },
+    {
+      "bytes": 165098,
+      "git_blob": "9f17d6d5a3cf2f5db36c418309d692218cbc2a6b",
+      "path": "producer-overlays.zip",
+      "sha256": "69ed10c7e329a6fbc678e419f3aa70b553a1ed4ac8eed3064717d1173d6230a6"
+    },
+    {
+      "bytes": 341,
+      "git_blob": "9d567b85d8d098fba948d6fc4a13d91b9132bd10",
+      "path": "producer.commit.raw",
+      "sha256": "3cbf8f5db4d21dc2636ebe5e0c526573c987adc8f5c6e155e37d703061bea663"
+    },
+    {
+      "bytes": 53332,
+      "git_blob": "e09a2f2a5aad4b4a8e99a55f9d293de546ed1f11",
+      "path": "producer.objects.pack",
+      "sha256": "30c2ae8f8800b0b24c27ffcfbb1a2c2be667d75f0ce6cb8c4a8801ccee3c3f10"
+    },
+    {
+      "bytes": 527332,
+      "git_blob": "b2d259e3ca5f5b15c4473591fe1af9531261fe1b",
+      "path": "signing-complete37.zip",
+      "sha256": "6c7ab68bd2edf4b1e5b8d40639f5476becd8ced07688ae34c0951d819a1b3bc7"
+    }
+  ],
+  "focused": {
+    "actual_powershell_workflow_bodies": true,
+    "errors": 0,
+    "external_observations_are_offline_models": true,
+    "failures": 0,
+    "seconds": 27.976,
+    "skipped": 0,
+    "tests": 8
+  },
+  "fresh_unconsumed_batch_required": true,
+  "full_product_gate": false,
+  "historical_d7_batch_consumed": true,
+  "later_owner_public_variable_patches": 4,
+  "manifest_sha256": "c86732cdd51ffa7605903eb23f2eda85e8d39e0a08be75f49da0bb9adb6cc368",
+  "native_postgres_cleanup_qualified": false,
+  "new_worktree_created": false,
+  "owner_producer_git_request_bodies": 8,
+  "owner_signing_git_requests_generated_after_fresh_baseline": 40,
+  "prior_nine_packet_files_unchanged": [
+    {
+      "path": "README.md",
+      "sha256": "cf310e04e5b9b8f2b20eee6406fa4a9ffc029c39e230c5d30f5286076931cde8"
+    },
+    {
+      "path": "complete-combo.junit.xml",
+      "sha256": "77c33e8e01828405ae0781134f3c25c1d273c35df560c6dfb32e474bf32d5595"
+    },
+    {
+      "path": "control-rebind-manifest.json",
+      "sha256": "fa66561c47d3a149e3084abfe7e659efe031703ff6091fbeb087712ceebdf76f"
+    },
+    {
+      "path": "full-scale-positive.junit.xml",
+      "sha256": "13f3f58c350ade98f129946292921b34221cc3cb84f5dad54367712cc05d201a"
+    },
+    {
+      "path": "producer-overlays.zip",
+      "sha256": "a81ea2634f7bc766eb6218e6419158d1e3a3be87d75dff222f9457c7e553c94f"
+    },
+    {
+      "path": "producer.commit.raw",
+      "sha256": "ebd9725c8b70c0373beaa6fc37235ada16b02b975f6052a5efbfdcf75a4c1061"
+    },
+    {
+      "path": "producer.objects.pack",
+      "sha256": "ff5cd8e81e4f1201309374d26c237bb1e0ffd235ee86226b1d3669ea799bbdf4"
+    },
+    {
+      "path": "signing-complete37.zip",
+      "sha256": "73995584d27512dc4284840d6da2ca1180c748e90958a547c2c1c67fdb9a86ca"
+    },
+    {
+      "path": "validation.json",
+      "sha256": "fa22bfc90e3d57020ecca74798ed4436612f74671ae724c10350bdf1536b92c7"
+    }
+  ],
+  "producer_identity": {
+    "commit": "d11ae3c2c28b5d3173ae2e70432124d7c9c96c5b",
+    "tree": "c1f8ad5e2b8d4e00c24b66ae0bdc2882265b3ee6"
+  },
+  "product": {
+    "commit": "a3bcc27fd2af165a055a907b8ca8ecd402881a83",
+    "tree": "98efe9b28e8f6d45b818c4ef9b269b72d6de0a2d"
+  },
+  "refs_written": false,
+  "schema": "costflow.synchronized_cleanup_ci_packet_validation.v1",
+  "signing_identity_pending_fresh_owner_37": true,
+  "signing_native_qualified": false
+}

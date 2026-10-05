@@ -661,14 +661,17 @@ def install(api, package_path, manifest_hash, plan_path, plan_hash, output):
     return receipt
 
 
-def control_rebind_package(repo, output):
+def control_rebind_package(repo, output, *, ci_workflow_sha256=None):
     """Freeze the reviewed v2 producer/v5 receiver as offline bytes and objects.
 
     No ref, registration, authority variable, secret, dispatch or API write. The
     enabled bytes are installation proposals; all checked-out policies stay off.
     """
     base = "0bb4555127f4db8ab82198854c7610a0b2261a2f"
-    ci_sha = "417acbb1db3b2aac807a9ca9ce6646ee5bf87201fbdfbdb2f23de88d72f7498f"
+    # Keep historical packets reproducible; an explicit reviewed CI digest
+    # freezes a new packet without rewriting any earlier proposal or ref.
+    ci_sha = ci_workflow_sha256 if ci_workflow_sha256 is not None else "417acbb1db3b2aac807a9ca9ce6646ee5bf87201fbdfbdb2f23de88d72f7498f"
+    require(re.fullmatch(r"[0-9a-f]{64}", ci_sha or ""), "INSTALL_REBIND_CI_HASH")
     ci_jobs = ["windows-a", "windows-b", "windows-c", "postgres-server",
                "postgres-publication", "postgres-coverage"]
     producer_ref, signing_ref = "costflow-unsigned-generic-v2", "costflow-signing-fixed-v5"
@@ -1282,6 +1285,7 @@ def main():
                                          "RebindRead", "RebindRequests", "RebindTag", "RebindVariables"), default="Check")
     parser.add_argument("--package", type=Path)
     parser.add_argument("--manifest-sha256")
+    parser.add_argument("--ci-workflow-sha256", help="RebindPackage only: exact reviewed CI bytes for a new offline packet")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--repo", type=Path)
     parser.add_argument("--commit")
@@ -1303,6 +1307,7 @@ def main():
     api = None
     try:
         require(not args.inspect_existing_v5 or args.mode == "RebindRead", "INSTALL_REBIND_ARGUMENTS")
+        require(args.ci_workflow_sha256 is None or args.mode == "RebindPackage", "INSTALL_REBIND_ARGUMENTS")
         if args.mode == "RebindRequests":
             require(all((args.package, args.manifest_sha256, args.plan, args.plan_sha256)), "INSTALL_REBIND_ARGUMENTS")
             require(bool(args.authority_directory) == bool(args.variables_sha256), "INSTALL_REBIND_ARGUMENTS")
@@ -1332,7 +1337,7 @@ def main():
                 args.billing_evidence_sha256, args.owner_available_weighted_minutes, args.artifact_id)
         elif args.mode == "RebindPackage":
             require(args.repo is not None, "INSTALL_PACKAGE_ARGUMENTS")
-            result = control_rebind_package(args.repo, args.output)
+            result = control_rebind_package(args.repo, args.output, ci_workflow_sha256=args.ci_workflow_sha256)
         elif args.mode == "Package":
             require(all((args.repo, args.commit, args.tree)), "INSTALL_PACKAGE_ARGUMENTS")
             result = package(args.repo, args.commit, args.tree, args.output)

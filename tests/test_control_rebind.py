@@ -16,6 +16,8 @@ from scripts import install_fixed_signing_entry as installer
 
 ROOT = Path(__file__).resolve().parents[1]
 PRODUCT = "5713c498bd7121e0d91cc20ad2eb6eaceeb20547"
+CLEANUP_PRODUCT = "a3bcc27fd2af165a055a907b8ca8ecd402881a83"
+CLEANUP_CI_SHA256 = "c32cbfbd5249841e9cf5745206c64e8e8ce2f978f08dd7c7f1e76937de678791"
 
 
 class OwnerApi(Api):
@@ -76,12 +78,38 @@ def packet(tmp_path_factory):
     return {"manifest": manifest, "archive": output / "signing-complete37.zip", "root": output}
 
 
+@pytest.fixture(scope="module")
+def cleanup_ci_packet(tmp_path_factory):
+    output = tmp_path_factory.mktemp("control-rebind-cleanup-ci") / "packet"
+    manifest = installer.control_rebind_package(ROOT, output, ci_workflow_sha256=CLEANUP_CI_SHA256)
+    return {"manifest": manifest, "archive": output / "signing-complete37.zip", "root": output}
+
+
 @pytest.fixture
 def prospective_job(packet, tmp_path, request, monkeypatch):
     monkeypatch.setattr(serial, "SOURCE", PRODUCT)
     monkeypatch.setattr(serial, "PRODUCER", packet["manifest"]["producer"]["identity"]["commit"])
     monkeypatch.setattr(serial, "REF", packet["manifest"]["signing"]["ref"])
     return serial.serial_job.__wrapped__(tmp_path, request, binding_packet=packet)
+
+
+@pytest.fixture
+def cleanup_ci_job(cleanup_ci_packet, tmp_path, request, monkeypatch):
+    monkeypatch.setattr(serial, "SOURCE", CLEANUP_PRODUCT)
+    monkeypatch.setattr(serial, "PRODUCER", cleanup_ci_packet["manifest"]["producer"]["identity"]["commit"])
+    monkeypatch.setattr(serial, "REF", cleanup_ci_packet["manifest"]["signing"]["ref"])
+    return serial.serial_job.__wrapped__(tmp_path, request, binding_packet=cleanup_ci_packet)
+
+
+def test_cleanup_ci_actual_receiver(cleanup_ci_job):
+    test_actual_receiver_v5_authority_rejects_old_and_unknown_routes(cleanup_ci_job)
+
+
+def test_cleanup_ci_complete_workflow(cleanup_ci_job):
+    serial.test_actual_complete_workflow_serial_success(cleanup_ci_job)
+    receipt = json.loads((cleanup_ci_job["root"] / "serial-receipt.json").read_bytes())
+    assert len(receipt["candidate_files"]) == 37
+    assert not receipt["native_qualified"] and not receipt["real_network_calls"]
 
 
 def test_complete_rebind_workflow_serial_success(prospective_job):
@@ -102,7 +130,9 @@ def test_complete_rebind_handoff_failures(prospective_job, failure):
     serial.test_actual_serial_handoff_faults_stop_before_private_scope_and_keep_diagnostics(prospective_job, failure)
 
 
-def test_actual_new_producer_authority_and_source_contract(packet, tmp_path):
+@pytest.mark.parametrize("packet_name,product", [("packet", PRODUCT), ("cleanup_ci_packet", CLEANUP_PRODUCT)])
+def test_actual_new_producer_authority_and_source_contract(request, tmp_path, packet_name, product):
+    packet = request.getfixturevalue(packet_name)
     producer = packet["manifest"]["producer"]
     checkout = tmp_path / "producer"
     checkout.mkdir()
@@ -111,7 +141,8 @@ def test_actual_new_producer_authority_and_source_contract(packet, tmp_path):
     (checkout / ".git/objects/info/alternates").write_text(str(objects) + "\n")
     serial.git(checkout, "checkout", "-q", "--detach", producer["identity"]["commit"])
     specification = tmp_path / "specification.json"
-    specification.write_bytes(installer.encoded({"producer": producer, "product": PRODUCT}))
+    specification.write_bytes(installer.encoded({"producer": producer, "product": product,
+        "ci_sha256": packet["manifest"]["ci_workflow_sha256"]}))
     code = r'''
 import base64,copy,hashlib,importlib.util,json,os,subprocess,sys
 from pathlib import Path
@@ -130,7 +161,7 @@ context={'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':p.REPOSITORY,'GITHUB_EVENT_
 p.verify_authority(policy,authority,request,context,platform='win32')
 _,_,contract=p.controls()
 assert p.REF==contract.GENERIC_PRODUCER_BRANCH=='costflow-unsigned-generic-v2'
-assert policy['required_ci']['workflow_sha256']=='417acbb1db3b2aac807a9ca9ce6646ee5bf87201fbdfbdb2f23de88d72f7498f'
+assert policy['required_ci']['workflow_sha256']==p.CI_RULE['workflow_sha256']==spec['ci_sha256']
 assert p.CI_RULE['required_job_names']==contract.CI_JOBS==[
  'windows-a','windows-b','windows-c','postgres-server','postgres-publication','postgres-coverage']
 rejected=[]
@@ -177,6 +208,9 @@ for index,name in enumerate(p.CI_RULE['required_job_names']):
  reject('missing required CI execution '+name,lambda bad=bad:p.source_profile(bad,locks,p.load(root/'scripts/cloud_signing_policy.json'),product))
 bad=copy.deepcopy(proof);bad['required_ci'][0]['runs'][0]['workflow']=git_blob(p.CI,'0bb4555127f4db8ab82198854c7610a0b2261a2f')
 reject('old CI bytes',lambda:p.source_profile(bad,locks,p.load(root/'scripts/cloud_signing_policy.json'),product))
+if spec['ci_sha256']=='c32cbfbd5249841e9cf5745206c64e8e8ce2f978f08dd7c7f1e76937de678791':
+ bad=copy.deepcopy(proof);bad['required_ci'][0]['runs'][0]['workflow']=git_blob(p.CI,'9c1c54f687b8742997753512ccbb5b7d5f1597f6')
+ reject('historical six-job CI bytes',lambda:p.source_profile(bad,locks,p.load(root/'scripts/cloud_signing_policy.json'),product))
 bad=copy.deepcopy(rule);bad['producer_policy']['workflow_sha256']='f'*64
 reject('wrong producer workflow bytes',lambda:contract._workflow(proof['producer_workflow'],bad['producer_policy']))
 print(json.dumps({'actual_producer_authority':True,'actual_shared_source_strategy':True,'rejected':rejected,
@@ -187,7 +221,7 @@ print(json.dumps({'actual_producer_authority':True,'actual_shared_source_strateg
                             cwd=checkout, env=env, capture_output=True, text=True, timeout=90)
     assert result.returncode == 0, result.stdout + result.stderr
     receipt = json.loads(result.stdout)
-    assert len(receipt["rejected"]) == 13
+    assert len(receipt["rejected"]) == (14 if product == CLEANUP_PRODUCT else 13)
     (tmp_path / "producer-authority-receipt.json").write_bytes(installer.encoded(receipt))
 
 
@@ -223,7 +257,9 @@ print(json.dumps({'actual_runtime_v5':True,'actual_shared_preflight_v5':True,'re
 
 
 @pytest.mark.parametrize("historical_routes", [(4,), (3, 4)])
-def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(packet, tmp_path, historical_routes):
+@pytest.mark.parametrize("packet_name", ["packet", "cleanup_ci_packet"])
+def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(request, tmp_path, historical_routes, packet_name):
+    packet = request.getfixturevalue(packet_name)
     files = {path: (ROOT / path).read_bytes() for path in installer.carrier.FILES}
     files[installer.WORKFLOW] = (ROOT / "scripts/fixed_signing_installation/cloud-signing-fixed.enabled.yml").read_bytes()
     for path in (installer.WORKFLOW, "scripts/Get-CostFlowFixedSigningMetadata.ps1",
