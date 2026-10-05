@@ -208,6 +208,7 @@ def sdk_tree_metadata(root, deadline, owner, ancestors, cap):
     finally:
         os.close(parent_fd)
     entries, allocated, maximum_depth = 1, info.st_blocks * 512, 0
+    expected_directories, visited_directories = 1, 0
     def validate(observed, depth):
         require(time.monotonic() < deadline, "sdk_cleanup_deadline_or_reserve")
         kind = "d" if stat.S_ISDIR(observed.st_mode) else "f" if stat.S_ISREG(observed.st_mode) else "l" if stat.S_ISLNK(observed.st_mode) else "other"
@@ -229,17 +230,27 @@ def sdk_tree_metadata(root, deadline, owner, ancestors, cap):
             require(hasattr(os, "fwalk"), "sdk_safe_stdlib_unavailable")
             with closing(os.fwalk(".", dir_fd=descriptor, follow_symlinks=False, onerror=walk_error)) as walk:
                 for relative, directories, files, directory in walk:
+                    visited_directories += 1
                     depth = relative.count(os.sep)
                     maximum_depth = max(maximum_depth, depth)
                     require(depth <= SDK_SCAN_MAX_DEPTH, "sdk_scan_depth_bound")
                     validate(os.fstat(directory), depth)
                     require(os.access(".", os.W_OK | os.X_OK, dir_fd=directory, effective_ids=True), "sdk_directory_not_writable")
+                    with os.scandir(directory) as direct:
+                        require({entry.name for entry in direct} == set(chain(directories, files)),
+                            "sdk_scan_directory_incomplete")
+                    actual_directories = set()
                     for name in chain(directories, files):
                         observed = os.stat(name, dir_fd=directory, follow_symlinks=False)
                         kind = validate(observed, depth + 1)
                         require(kind != "d" or depth < SDK_SCAN_MAX_DEPTH, "sdk_scan_depth_bound")
+                        if kind == "d":
+                            expected_directories += 1
+                            actual_directories.add(name)
                         entries += 1
                         allocated += observed.st_blocks * 512
+                    directories[:] = [name for name in directories if name in actual_directories]
+            require(visited_directories == expected_directories, "sdk_scan_directory_incomplete")
         require(entries <= 2**60 and allocated <= 2**60, "sdk_scan_numeric_bound")
         return {"identity": storage.literal_stat("", info)[:7], "allocated_bytes": allocated, "entries": entries,
             "scan_mode": "stdlib_fwalk_metadata_only", "maximum_depth": maximum_depth}

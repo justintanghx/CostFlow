@@ -1,0 +1,12 @@
+--- a/scripts/ten_service_cloud_ci.py
++++ b/scripts/ten_service_cloud_ci.py
+@@ -234,6 +234,9 @@
+                     require(depth <= SDK_SCAN_MAX_DEPTH, "sdk_scan_depth_bound")
+                     validate(os.fstat(directory), depth)
+                     require(os.access(".", os.W_OK | os.X_OK, dir_fd=directory, effective_ids=True), "sdk_directory_not_writable")
++                    with os.scandir(directory) as direct:
++                        require({entry.name for entry in direct} == set(chain(directories, files)),
++                            "sdk_scan_directory_incomplete")
+                     for name in chain(directories, files):
+                         observed = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                         kind = validate(observed, depth + 1)

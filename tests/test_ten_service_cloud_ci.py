@@ -24,6 +24,117 @@ ROOT = Path(__file__).resolve().parents[1]
 NDK_VERSION = "27.3.13750724"
 
 
+@pytest.mark.parametrize("phase", ["preflight", "capture"])
+def test_sdk_fwalk_classification_error_refuses_without_deletion(root_device_fixture, monkeypatch, phase):
+    """Inject a stdlib classification error over real owned files, with modelled capacity."""
+    import errno
+
+    sdk = root_device_fixture / "android/sdk"
+    payload = sdk / "platforms/unvisited/payload"
+    payload.parent.mkdir(parents=True)
+    payload.write_bytes(b"owned payload remains")
+    monkeypatch.setattr(mod, "SDK_ROOT", sdk)
+    monkeypatch.setenv("GITHUB_RUN_ID", "123")
+    monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=mod.CAPACITY_TARGET))
+    actual_scandir = mod.os.scandir
+    cap, errors = {}, []
+
+    class Entry:
+        def __init__(self, actual):
+            self.actual = actual
+
+        def __getattr__(self, name):
+            return getattr(self.actual, name)
+
+        def is_dir(self, *args, **kwargs):
+            if not args and not kwargs and (phase == "preflight" or cap.get("capture_name")):
+                errors.append("classification")
+                raise OSError(errno.EIO, "synthetic classification failure")
+            return self.actual.is_dir(*args, **kwargs)
+
+    class Scan:
+        def __init__(self, actual):
+            self.actual = actual
+
+        def __iter__(self):
+            for entry in self.actual:
+                yield Entry(entry) if entry.name == "unvisited" else entry
+
+        def __enter__(self):
+            self.actual.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.actual.__exit__(*args)
+
+    monkeypatch.setattr(mod.os, "scandir", lambda *a, **kw: Scan(actual_scandir(*a, **kw)))
+    with pytest.raises(mod.Blocked, match="^sdk_scan_directory_incomplete$"):
+        mod.reclaim_sdk_contents(cap, time.monotonic() + 10, (), lambda: None)
+    assert errors == ["classification"] and cap["removed_children"] == 0
+    assert cap["preflight_complete"] == (phase == "capture")
+    assert not any(row.get("metadata_rechecked_after_capture") for row in cap["candidates"])
+    if phase == "capture":
+        payload = sdk / cap["capture_name"] / "platforms/unvisited/payload"
+    else:
+        assert not cap.get("capture_name")
+    assert payload.read_bytes() == b"owned payload remains"
+
+
+@pytest.mark.parametrize("phase", ["preflight", "capture"])
+@pytest.mark.parametrize("fault", ["false_classification", "identity_skip"])
+def test_sdk_fwalk_silent_directory_skip_refuses_without_deletion(root_device_fixture, monkeypatch, phase, fault):
+    """Real stdlib quiet-skip paths must not certify an unchecked owned subtree."""
+    sdk = root_device_fixture / "android/sdk"
+    payload = sdk / "platforms/unvisited/payload"
+    payload.parent.mkdir(parents=True)
+    payload.write_bytes(b"owned payload remains")
+    skipped_inode = payload.parent.stat().st_ino
+    monkeypatch.setattr(mod, "SDK_ROOT", sdk)
+    monkeypatch.setenv("GITHUB_RUN_ID", "123")
+    monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=mod.CAPACITY_TARGET))
+    cap, errors = {}, []
+    def active():
+        return phase == "preflight" or cap.get("capture_name")
+    actual_scandir, actual_samestat = mod.os.scandir, mod.os.path.samestat
+    class Entry:
+        def __init__(self, actual):
+            self.actual = actual
+        def __getattr__(self, name):
+            return getattr(self.actual, name)
+        def is_dir(self, *args, **kwargs):
+            if not args and not kwargs and active() and fault == "false_classification":
+                errors.append("classification_false")
+                return False
+            return self.actual.is_dir(*args, **kwargs)
+    class Scan:
+        def __init__(self, actual):
+            self.actual = actual
+        def __iter__(self):
+            for item in self.actual:
+                yield Entry(item) if item.name == "unvisited" else item
+        def __enter__(self):
+            self.actual.__enter__()
+            return self
+        def __exit__(self, *args):
+            return self.actual.__exit__(*args)
+    def quiet_identity_skip(left, right):
+        if fault == "identity_skip" and active() and left.st_ino == skipped_inode and sys._getframe(1).f_code.co_name == "_fwalk":
+            errors.append("identity_skip")
+            return False
+        return actual_samestat(left, right)
+    monkeypatch.setattr(mod.os, "scandir", lambda *a, **kw: Scan(actual_scandir(*a, **kw)))
+    monkeypatch.setattr(mod.os.path, "samestat", quiet_identity_skip)
+    with pytest.raises(mod.Blocked, match="^sdk_scan_directory_incomplete$"):
+        mod.reclaim_sdk_contents(cap, time.monotonic() + 10, (), lambda: None)
+    assert len(errors) == 1 and cap["removed_children"] == 0
+    assert cap["preflight_complete"] == (phase == "capture")
+    if phase == "capture":
+        payload = sdk / cap["capture_name"] / "platforms/unvisited/payload"
+    else:
+        assert not cap.get("capture_name")
+    assert payload.read_bytes() == b"owned payload remains"
+
+
 @pytest.mark.parametrize("shape", ["wide", "actual_eleven_large", "depth128", "depth129"])
 def test_sdk_streaming_native_scale_fd_memory_and_time(root_device_fixture, shape, request):
     """Real owned SDK contents, stdlib walks/deletion, hard256MiB/256FD/60s limits."""
