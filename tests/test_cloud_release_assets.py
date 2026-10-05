@@ -4,6 +4,7 @@ import copy
 import hashlib
 import io
 import json
+import os
 import threading
 import time
 import traceback
@@ -440,7 +441,13 @@ def test_post_link_replacement_never_blessed_or_deleted(frozen, tmp_path, monkey
     assert list(output.iterdir()) == [retained]
 
 
-def test_partial_replacement_after_exclusive_open_is_never_owned(frozen, tmp_path, monkeypatch):
+@pytest.mark.parametrize("close_before_replace", [
+    pytest.param(False, id="open-posix-handle", marks=pytest.mark.skipif(
+        os.name == "nt", reason="Windows denies unlinking the open exclusive Python handle")),
+    pytest.param(True, id="closed-handle"),
+])
+def test_partial_replacement_after_exclusive_open_is_never_owned(
+        frozen, tmp_path, monkeypatch, close_before_replace):
     output = tmp_path / "fresh"
     name = frozen[0]["assets"][0]["name"]
     partial = output / (name + ".partial")
@@ -450,6 +457,8 @@ def test_partial_replacement_after_exclusive_open_is_never_owned(frozen, tmp_pat
     def open_then_replace(path, mode="r", *args, **kwargs):
         stream = original_open(path, mode, *args, **kwargs)
         if path == partial and mode == "xb":
+            if close_before_replace:
+                stream.close()
             path.unlink()
             with original_open(path, "wb") as replacement:
                 replacement.write(foreign)

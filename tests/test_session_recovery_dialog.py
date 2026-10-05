@@ -75,7 +75,10 @@ def test_server_rejected_access_token_renews_once_before_session_loss(
             if outcome == "outage":
                 raise OSError("temporary refresh outage")
             if outcome == "revoked":
-                from supabase_auth.errors import AuthApiError
+                try:
+                    from supabase_auth.errors import AuthApiError
+                except ImportError:
+                    from gotrue.errors import AuthApiError
 
                 raise AuthApiError("refresh was revoked", 400, "refresh_token_not_found")
             return SimpleNamespace(access_token=renewed_token, refresh_token="refresh-2",

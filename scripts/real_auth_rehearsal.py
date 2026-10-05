@@ -17,9 +17,11 @@ from uuid import UUID, uuid4
 import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from costflow import __version__ as CLIENT_VERSION  # noqa: E402
+
 MANIFEST = ROOT / "docs/rehearsal/real-auth-images.json"
 BASE = "fd3e1b43c22283a01a2cd1c451cd15c25db88563"
-CLIENT_VERSION = "2.4.6"  # Shipping version at BASE; asserted by offline contract.
 CONTAINER_INVALID_TOKEN_CONTRACT = "kong_3_9_1_gotrue_2_189_0_403_bad_jwt"
 TAGS = {
     "gotrue": "supabase/gotrue:v2.189.0",
