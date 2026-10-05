@@ -1,0 +1,10 @@
+{
+  "budget_reviewed_at": "<PARENT_FRESH_OFFICIAL_REVIEW_UTC_ISO8601>",
+  "confirm_zero_incremental_spend": true,
+  "construction_sha": "4e345e8e35461290ef3a35ea44bb84bed2222692",
+  "included_artifact_bytes_remaining": "2097152",
+  "included_minutes_remaining": "<FLOOR_AVAILABLE_INCLUDED_UNITS_BEFORE_THIS_NEW_RESERVATION>",
+  "source_sha": "5f3e795c74d1c204962a1bcda9ef5355370b24f9",
+  "source_tree": "d21f0ee058cd90bd3e2e12f04b772c1b24f4579a",
+  "zero_spend_evidence_sha256": "<PARENT_FRESH_OFFICIAL_SAME_LEDGER_EVIDENCE_SHA256>"
+}
