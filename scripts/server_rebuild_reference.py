@@ -552,7 +552,7 @@ def resolve_staging(definition, binding, *, reference_sha256, now=None):
         for key in ("entrypoint", "command"):
             argv = service[key]
             require(type(argv) is list and len(argv) <= 64 and all(type(item) is str and 0 < len(item) <= 4096
-                    and item.isascii() and not any(char in item for char in "\n\r\x00$") for item in argv), "resolution_argv")
+                    and item.isascii() and not any(char in item for char in "\n\r\x00") for item in argv), "resolution_argv")
         require(bool(service["entrypoint"] or service["command"]), "resolution_argv")
         if name == "diagnostics_retention":
             argv = service["entrypoint"] + service["command"]
@@ -593,6 +593,7 @@ def resolve_staging(definition, binding, *, reference_sha256, now=None):
                 require(mount["input"] not in inputs, "resolution_duplicate_mount_input")
                 require(not expected["target"].startswith("/") or dest == expected["target"], "resolution_required_mount_target")
                 require(expected["access"] != "read-only" or mount["read_only"] is True, "resolution_mount_access")
+                require(expected["access"] != "read-write" or mount["read_only"] is False, "resolution_mount_access")
             inputs.add(mount["input"])
             volumes.append({"type": "bind", "source": mount["source"], "target": dest, "read_only": mount["read_only"],
                             "bind": {"create_host_path": False}})
@@ -609,7 +610,11 @@ def resolve_staging(definition, binding, *, reference_sha256, now=None):
         disk_total += limits["writable_peak_bytes"]
         image = binding["images"][source["image"]["input"]]
         compose["services"][name] = {"image": image["reference"], "platform": image["platform"],
-            "pull_policy": "never", "entrypoint": service["entrypoint"], "command": service["command"], "user": service["user"],
+            # Binding argv are effective container arguments, not Compose source.
+            # Preserve shell substitutions (including Supavisor's pooler eval)
+            # while preventing interpolation from the caller's environment.
+            "pull_policy": "never", "entrypoint": [item.replace("$", "$$") for item in service["entrypoint"]],
+            "command": [item.replace("$", "$$") for item in service["command"]], "user": service["user"],
             "env_file": [{"path": env["path"], "required": True, "format": "raw"}], "volumes": volumes,
             "read_only": service["read_only"], "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
             "networks": ["isolated"], "profiles": ["owner-approved-staging-" + name.replace("_", "-")],
@@ -664,7 +669,7 @@ def staging_resolution_template(definition, reference_sha256):
                          "target_only": None},
             "mounts": [{"input": mount["source"]["input"], "source": None,
                         "target": mount["target"] if mount["target"].startswith("/") else None,
-                        "read_only": True if mount["access"] == "read-only" else None} for mount in source["mounts"]],
+                        "read_only": {"read-only": True, "read-write": False}.get(mount["access"])} for mount in source["mounts"]],
             "limits": dict.fromkeys(("memory_mib", "cpu_millicores", "pids", "stop_grace_seconds", "writable_peak_bytes"))}
             for name, source in definition["services"].items()},
         "budget": dict.fromkeys(("observed_at", "cpu_allocation_millicores", "memory_available_bytes", "memory_reserve_bytes",
