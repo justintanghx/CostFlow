@@ -64,9 +64,21 @@ read, an inspection-only snapshot or an old authority string is insufficient.
    ```
 
 2. Generate the immutable plan offline using that actual baseline and fresh
-   billing/capacity evidence. Use a fresh, explicitly approved unconsumed batch.
+   billing/capacity evidence. The owner must freshly verify the batch's actual
+   ledger state and approval scope for this exact CI/policy/manifest binding.
    Batch `d7a3afb348bc13a969d52fc81bb55073db87538d0c84e4a49a7d58d09d558053`
-   was consumed by the previous PR/CI and cannot be reused.
+   was last owner-reported reserved. Recovery has no independent ledger readback
+   or actual Signing run proving its consumption; PR/CI usage and an offline
+   preparation plan do not establish Signing batch consumption. Preserve that
+   reservation and history; neither retire nor reuse it automatically.
+   The historical consumed batch is
+   `316ecbe0fb56c7bfb89b7d62426400053f3738ca04b25324181cb83cc9a05e81`,
+   according to the parent's 07:57:39 owner baseline. Its public authority string
+   SHA-256 is `064dc641f79595f8811d08833627c0ecf588dbb4550847af3b2c03ab8493da17`.
+   That historical authority is not a current execution baseline. A fresh owner
+   read and approval-scope check must decide whether the reserved d7 batch can
+   bind this preparation or a different approved batch is necessary. Planning
+   here makes no ledger/reservation change and does not authorize dispatch.
 
    ```bash
    python scripts/install_fixed_signing_entry.py --mode RebindPlan \

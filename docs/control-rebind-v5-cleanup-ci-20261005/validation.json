@@ -63,9 +63,23 @@
     "skipped": 0,
     "tests": 8
   },
-  "fresh_unconsumed_batch_required": true,
+  "fresh_owner_batch_state_and_scope_check_required": true,
   "full_product_gate": false,
-  "historical_d7_batch_consumed": true,
+  "historical_d7_batch_consumed": null,
+  "historical_d7_batch_state": {
+    "authorization_batch": "d7a3afb348bc13a969d52fc81bb55073db87538d0c84e4a49a7d58d09d558053",
+    "last_parent_reported_state": "reserved",
+    "independent_ledger_readback": false,
+    "actual_signing_run_proving_consumption": null,
+    "reservation_changed_by_preparation": false,
+    "owner_recheck_required": true
+  },
+  "historical_consumed_batch": {
+    "authorization_batch": "316ecbe0fb56c7bfb89b7d62426400053f3738ca04b25324181cb83cc9a05e81",
+    "source": "parent owner-reported historical baseline at 2026-10-05T07:57:39Z",
+    "public_authority_sha256": "064dc641f79595f8811d08833627c0ecf588dbb4550847af3b2c03ab8493da17",
+    "current_execution_authority": false
+  },
   "later_owner_public_variable_patches": 4,
   "manifest_sha256": "c86732cdd51ffa7605903eb23f2eda85e8d39e0a08be75f49da0bb9adb6cc368",
   "native_postgres_cleanup_qualified": false,
