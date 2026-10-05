@@ -12,7 +12,10 @@ db.py 已埋 [perf] db.lock_wait 仪表)。本测试用「测得出」的方式�
 
 from __future__ import annotations
 
+import json
 import time
+
+import pytest
 
 from costflow.db import open_db
 
@@ -73,39 +76,62 @@ def test_armed_distinct_keys_bounded_and_coalesced(tmp_path):
     db.close()
 
 
-def test_per_write_trigger_overhead_is_small(tmp_path):
+# Keep the wall-clock target; competing xdist workers are not trigger overhead.
+@pytest.mark.gate_b
+def test_per_write_trigger_overhead_is_small(tmp_path, request):
     """单行写开销: 武装(写+触发器入队) vs 未武装(纯写) 的多出耗时远低于宽松阈值。"""
     db = open_db(str(tmp_path / "ovh.db"))
     rounds = 1000
 
-    # 未武装基线(触发器空转 = 一次主键查即短路)
-    db.set_outbox_enabled(False)
-    t0 = time.perf_counter()
-    for i in range(rounds):
-        db.execute(
-            "INSERT INTO cloud_vendor_master(org_id, vendor_id, updated_at, revision, is_deleted) "
-            "VALUES('local',?,?,1,0)",
-            (f"b{i}", "100.0"),
-        )
-    base = time.perf_counter() - t0
+    try:
+        # 未武装基线(触发器空转 = 一次主键查即短路)
+        db.set_outbox_enabled(False)
+        cpu0, t0 = time.process_time(), time.perf_counter()
+        for i in range(rounds):
+            db.execute(
+                "INSERT INTO cloud_vendor_master(org_id, vendor_id, updated_at, revision, is_deleted) "
+                "VALUES('local',?,?,1,0)",
+                (f"b{i}", "100.0"),
+            )
+        base = time.perf_counter() - t0
+        base_cpu = time.process_time() - cpu0
+        base_pending = db.fetchone("SELECT COUNT(*) c FROM sync_queue WHERE status='pending'")["c"]
 
-    # 武装(每写一条都额外折叠 upsert 进 sync_queue)
-    db.set_outbox_enabled(True)
-    t1 = time.perf_counter()
-    for i in range(rounds):
-        db.execute(
-            "INSERT INTO cloud_vendor_master(org_id, vendor_id, updated_at, revision, is_deleted) "
-            "VALUES('local',?,?,1,0)",
-            (f"a{i}", "100.0"),
-        )
-    armed = time.perf_counter() - t1
+        # 武装(每写一条都额外折叠 upsert 进 sync_queue)
+        db.set_outbox_enabled(True)
+        cpu1, t1 = time.process_time(), time.perf_counter()
+        for i in range(rounds):
+            db.execute(
+                "INSERT INTO cloud_vendor_master(org_id, vendor_id, updated_at, revision, is_deleted) "
+                "VALUES('local',?,?,1,0)",
+                (f"a{i}", "100.0"),
+            )
+        armed = time.perf_counter() - t1
+        armed_cpu = time.process_time() - cpu1
+        armed_pending = db.fetchone("SELECT COUNT(*) c FROM sync_queue WHERE status='pending'")["c"]
+        stored = db.fetchone("SELECT COUNT(*) c FROM cloud_vendor_master")["c"]
 
-    extra_per_write_ms = max(0.0, (armed - base)) / rounds * 1000.0
-    # 触发器入队 = 一条带索引的 upsert, 亚毫秒。宽松阈值 2ms/写(慢 CI 留足余量)。
-    assert extra_per_write_ms < 2.0, (
-        f"单行触发器入队多出 {extra_per_write_ms:.3f}ms/写 (base={base:.3f}s armed={armed:.3f}s)"
-    )
-    db.close()
+        extra_per_write_ms = max(0.0, (armed - base)) / rounds * 1000.0
+        # CPU is diagnostic only. Wall time, autocommit, 1000 writes and <2ms stay authoritative.
+        profile = {"base_wall_seconds": base, "armed_wall_seconds": armed,
+                   "base_process_cpu_seconds": base_cpu, "armed_process_cpu_seconds": armed_cpu,
+                   "writes_per_phase": rounds, "stored_rows": stored,
+                   "base_pending": base_pending, "armed_pending": armed_pending,
+                   "extra_per_write_ms": extra_per_write_ms, "goal_extra_ms": 2.0,
+                   # Connection-local PRAGMAs must describe the measured writer,
+                   # not fetchone's separate read-only connection.
+                   "journal_mode": db.execute("PRAGMA journal_mode").fetchone()["journal_mode"],
+                   "synchronous": db.execute("PRAGMA synchronous").fetchone()["synchronous"],
+                   "wal_autocheckpoint": db.execute("PRAGMA wal_autocheckpoint").fetchone()["wal_autocheckpoint"]}
+        request.node.user_properties.append(("trigger_overhead_profile", json.dumps(profile, sort_keys=True)))
+        assert base_pending == 0 and armed_pending == rounds and stored == 2 * rounds, profile
+        # 触发器入队 = 一条带索引的 upsert, 亚毫秒。宽松阈值 2ms/写(慢 CI 留足余量)。
+        assert extra_per_write_ms < 2.0, (
+            f"单行触发器入队多出 {extra_per_write_ms:.3f}ms/写 "
+            f"(base={base:.3f}s armed={armed:.3f}s profile={profile})"
+        )
+    finally:
+        db.close()
 
 
 def test_no_lock_wait_warning_under_write_burst(tmp_path, capsys):

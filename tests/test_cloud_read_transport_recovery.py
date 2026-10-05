@@ -25,6 +25,9 @@ def _adapter(client=None, **kwargs):
     )
 
 
+# A 100ms real-socket deadline is a timing node, not an xdist-safe unit test.
+# Keep that deadline and the adapter's single retry in the existing serial lane.
+@pytest.mark.gate_b
 def test_snapshot_get_recovers_from_one_real_read_timeout():
     calls = []
     release = threading.Event()
