@@ -377,7 +377,7 @@ def prepare_input(policy: dict, build: dict, root: Path, archive: Path,
 
 def inventory_rows(root: Path) -> list[dict]:
     rows = []
-    for path in sorted(root.rglob("*")):
+    for path in sorted(root.rglob("*"), key=lambda item: item.relative_to(root).as_posix()):
         _require(not path.is_symlink() and not path.is_junction(), "Link artifact refused", "INVENTORY_LINK_REJECTED")
         if path.is_dir():
             continue

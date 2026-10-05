@@ -15,7 +15,7 @@ jobs:
   windows-checks:
     # Desktop persistence and lifecycle terminals require real Windows DPAPI.
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 60
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONFAULTHANDLER: "1"
@@ -71,11 +71,11 @@ jobs:
           python scripts/gen_docs.py --check
       - name: Retained lane A
         shell: pwsh
-        run: python scripts/phase7s_pytest_lanes.py --lane a --workers 2 --require-postgres --evidence-dir "$env:RUNNER_TEMP/costflow-lane-a"
+        run: python scripts/ci_postgres_partition.py --lane a --workers 2 --platform windows --output "$env:RUNNER_TEMP/costflow-lane-a"
       - name: Retained lane B with module isolation
         if: ${{ !cancelled() }}
-        run: python scripts/phase7s_pytest_lanes.py --lane b --require-postgres --evidence-dir "$env:RUNNER_TEMP/costflow-lane-b"
-      - name: C desktop and API partition
+        run: python scripts/ci_postgres_partition.py --lane b --platform windows --output "$env:RUNNER_TEMP/costflow-lane-b"
+      - name: C desktop and client PostgreSQL partition
         if: ${{ !cancelled() }}
         run: python scripts/ci_postgres_partition.py --platform windows --output "$env:RUNNER_TEMP/costflow-c-windows"
       - name: Stop task PostgreSQL
@@ -105,9 +105,9 @@ jobs:
           overwrite: false
 
   postgres-linux:
-    # This module requires a real Linux Docker PostgreSQL recovery process.
+    # Server PostgreSQL and Linux host/process contracts execute on their real OS.
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:15.8-alpine
@@ -122,6 +122,7 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONFAULTHANDLER: "1"
+      COSTFLOW_TEST_BASH: /usr/bin/bash
       COSTFLOW_TEST_POSTGRES_DSN: postgresql://costflow_business@127.0.0.1:55439/costflow_shadow
       COSTFLOW_TEST_POSTGRES_ADMIN_DSN: postgresql://postgres@127.0.0.1:55439/costflow_shadow
     steps:
@@ -134,8 +135,13 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1 libgl1 libglib2.0-0 libxkbcommon-x11-0 libxcb-cursor0
+          sudo apt-get install -y libegl1 libgl1 libglib2.0-0 libxkbcommon-x11-0 libxcb-cursor0 rclone
           pip install -r requirements-dev.txt -r business_api/requirements.txt
+      - name: Prepare isolated pinned Tencent SDK test runtime
+        run: |
+          python -m venv --system-site-packages "$RUNNER_TEMP/costflow-ci-sdk"
+          "$RUNNER_TEMP/costflow-ci-sdk/bin/python" -m pip install --no-cache-dir --no-deps tencentcloud-sdk-python-common==3.1.177 tencentcloud-sdk-python-lighthouse==3.1.177 tencentcloud-sdk-python-tat==3.1.106
+          "$RUNNER_TEMP/costflow-ci-sdk/bin/python" -m pip check
       - name: Create unprivileged test role
         run: >-
           python -c "import psycopg; c=psycopg.connect('postgresql://postgres@127.0.0.1:55439/costflow_shadow',autocommit=True); c.execute('CREATE ROLE costflow_business LOGIN NOSUPERUSER NOBYPASSRLS'); c.close()"
@@ -143,7 +149,47 @@ jobs:
         run: python scripts/prepare_ci_postgres.py
       - name: Pull the recovery test's fixed PostgreSQL image
         run: docker pull supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b
-      - name: C Linux Docker recovery partition
+      - name: Prepare checksum-bound Linux boundary fixtures
+        run: |
+          docker pull nginx:1.27.5-alpine
+          python - <<'PY'
+          import hashlib, io, json, os, re, subprocess, tarfile, urllib.request
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          binary = root / "costflow-ci-age" / "age"
+          binary.parent.mkdir(exist_ok=False)
+          url = "https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz"
+          with urllib.request.urlopen(url, timeout=30) as response:
+              archive = response.read(19405818)
+          assert len(archive) == 19405817
+          assert hashlib.sha256(archive).hexdigest() == "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10"
+          with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as package:
+              member = package.getmember("age/age")
+              assert member.isfile() and member.size == 6977014
+              raw = package.extractfile(member).read(6977015)
+          age_sha = hashlib.sha256(raw).hexdigest()
+          assert len(raw) == 6977014 and age_sha == "eb7dd1b518f0a307c99cd97782623c5321da049154b04acd2d98d21aa7bc9b2c"
+          with binary.open("xb") as output:
+              output.write(raw)
+          binary.chmod(0o700)
+          assert subprocess.check_output([str(binary), "--version"], text=True).strip() == "v1.3.2"
+          digests = json.loads(subprocess.check_output(["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", "nginx:1.27.5-alpine"], text=True))
+          assert len(digests) == 1 and re.fullmatch(r"nginx@sha256:[0-9a-f]{64}", digests[0])
+          with Path(os.environ["GITHUB_ENV"]).open("a") as output:
+              output.write(f"COSTFLOW_TEST_AGE_BINARY={binary}\nCOSTFLOW_TEST_NGINX_IMAGE={digests[0]}\n")
+          (root / "linux-test-prerequisites.json").write_text(json.dumps({"age_binary_sha256": age_sha, "age_archive_sha256": hashlib.sha256(archive).hexdigest(), "nginx_version_tag": "nginx:1.27.5-alpine", "nginx_immutable_digest": digests[0]}))
+          PY
+      - name: A Linux host and operational contracts
+        run: >-
+          "$RUNNER_TEMP/costflow-ci-sdk/bin/python" scripts/ci_postgres_partition.py
+          --lane a --workers 2 --platform linux --output "$RUNNER_TEMP/costflow-lane-a-linux"
+      - name: B Linux native encryption
+        if: ${{ !cancelled() }}
+        run: >-
+          "$RUNNER_TEMP/costflow-ci-sdk/bin/python" scripts/ci_postgres_partition.py
+          --lane b --platform linux --output "$RUNNER_TEMP/costflow-lane-b-linux"
+      - name: C Linux server and Docker recovery partition
+        if: ${{ !cancelled() }}
         run: >-
           python scripts/ci_postgres_partition.py --platform linux
           --output "$RUNNER_TEMP/costflow-c-linux"
@@ -184,7 +230,11 @@ jobs:
         with:
           name: costflow-linux-recovery
           path: linux-recovery
-      - name: Prove every C test executed exactly once on the same candidate
+      - name: Prove every retained node executed exactly once on the same candidate
         run: >-
           python scripts/ci_postgres_partition.py --verify
+          windows-checks/costflow-lane-a/partition.json
+          linux-recovery/costflow-lane-a-linux/partition.json
+          windows-checks/costflow-lane-b/partition.json
+          linux-recovery/costflow-lane-b-linux/partition.json
           windows-checks/costflow-c-windows/partition.json linux-recovery/partition.json

@@ -210,7 +210,7 @@ def test_ci_has_one_controlled_attempt_without_new_caches_or_unbounded_reports()
     jobs = workflow["jobs"]
     assert set(jobs) == {"windows-checks", "postgres-linux", "postgres-coverage"}
     assert {name: job["timeout-minutes"] for name, job in jobs.items()} == {
-        "windows-checks": 90, "postgres-linux": 15, "postgres-coverage": 5}
+        "windows-checks": 60, "postgres-linux": 45, "postgres-coverage": 5}
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["env"]["PIP_NO_CACHE_DIR"] == "1"
     for name, job in jobs.items():
@@ -226,3 +226,55 @@ def test_ci_has_one_controlled_attempt_without_new_caches_or_unbounded_reports()
                 assert step["with"]["if-no-files-found"] == "error"
                 bound = next(s for s in job["steps"] if s.get("id") == "report")
                 assert "--stage-report" in bound["run"] and bound["timeout-minutes"] == 2
+
+
+def _full_receipts(tmp_path):
+    shared, _ = _receipts(tmp_path)
+    nodes = {
+        "a": ["tests/test_cloud_paths.py::test_client", "tests/test_cloud_environment_bootstrap.py::test_host"],
+        "b": ["tests/test_cloud_view_authority.py::test_desktop"],
+        "c": ["tests/test_project_navigation_postgres.py::test_qt", "tests/test_source_inventory_cold.py::test_server"],
+    }
+    values, paths = [], []
+    for lane, universe in nodes.items():
+        for base in shared:
+            platform = base["platform"]
+            selected = sorted(node for node in universe if partition.node_platform(node, lane) == platform)
+            collection = sorted(node for node in universe if platform == "linux"
+                                or node.split("::", 1)[0] not in partition.LINUX_OWNER_MODULES)
+            values.append({**base, "lane": lane, "all_nodeids": collection,
+                           "selected_nodeids": selected, "executed": bool(selected),
+                           "passed": bool(selected), "selection_empty": not selected})
+            paths.append(tmp_path / f"{platform}-{lane}.json")
+    return values, paths
+
+
+def test_platform_union_executes_linux_ops_and_retains_desktop_clients(tmp_path):
+    values, paths = _full_receipts(tmp_path)
+    _write(values, paths)
+    verify(paths)
+
+
+@pytest.mark.parametrize("defect", ["lost_host", "wrong_os", "missing_collection", "duplicate",
+                                   "empty_execution", "candidate", "extra_lane"])
+def test_all_lane_union_rejects_missing_misrouted_or_false_execution(tmp_path, defect):
+    values, paths = _full_receipts(tmp_path)
+    if defect == "lost_host":
+        values[1]["selected_nodeids"] = []
+        values[1].update(selection_empty=True, executed=False, passed=False)
+    elif defect == "wrong_os":
+        values[4]["selected_nodeids"], values[5]["selected_nodeids"] = (
+            values[5]["selected_nodeids"], values[4]["selected_nodeids"])
+    elif defect == "missing_collection":
+        values[0]["all_nodeids"] = []
+    elif defect == "duplicate":
+        values[1]["selected_nodeids"] *= 2
+    elif defect == "empty_execution":
+        values[3]["executed"] = True
+    elif defect == "candidate":
+        values[1]["source_commit"] = "e" * 40
+    else:
+        values[3]["lane"] = "a"
+    _write(values, paths)
+    with pytest.raises(AssertionError):
+        verify(paths)

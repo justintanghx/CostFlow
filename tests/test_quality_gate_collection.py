@@ -20,7 +20,7 @@ def test_owner_collection_exclusions_match_running_platform(pytestconfig):
     declared = set(suite._non_linux_owner_collect_ignore("win32"))
     expected = set(suite._non_linux_owner_collect_ignore(sys.platform))
     assert set(suite.collect_ignore) & declared == expected
-    assert "test_ops_host_inventory.py" not in declared
+    assert "test_ops_host_inventory.py" in declared
     assert "test_real_auth_stack.py" not in declared
     assert "test_phase9_database_recovery_postgres.py" not in declared
 

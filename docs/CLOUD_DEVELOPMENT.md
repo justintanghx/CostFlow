@@ -151,6 +151,46 @@ python scripts/cloud_dev.py workload --rows 30000 --output /tmp/costflow-workloa
 
 ## CI与构建的授权边界
 
+### Retained product CI platform ownership — 2026-10-05 candidate
+
+Windows owns desktop, DPAPI, Qt and client integration, including both independent
+Qt/SSE process tests. Linux owns server-only PostgreSQL/API tests and Linux host,
+bootstrap, Bash, filesystem, fixed-CA, migration and extractor contracts. The
+reviewed C split retains 57 Windows client tests and executes 678 server/recovery
+tests on Linux; the Linux operational A selection contains 756 parent tests and
+Linux B executes the one native age/PTY round-trip contract.
+The local retained full Gate keeps all tests. Hosted receipts for A/B/C on both
+platforms must prove one clean source commit/tree, Python 3.13.7, matching lock
+hashes, Windows PG 17.11 and Linux PG 15.8, and a disjoint complete node union.
+An empty platform selection claims no execution; the complementary receipt must
+cover its complete lane. Every required selected node must pass with zero skips.
+The original three real-user-database oracle tests and the supplied native VPK
+consumer test retain their explicit opt-in status on Windows A. Their exact
+skipped node identities remain in the union receipt, explicitly unexecuted and
+unqualified; no production data or permission is inferred from this allowance.
+Successful
+unittest subtests remain in the original JUnit total and are counted separately
+from parent node identities; failures in either block qualification.
+
+The Linux job tests optional Tencent SDKs in an isolated runtime with exact pins
+common/lighthouse 3.1.177 and TAT 3.1.106. Application runtimes receive no Tencent
+SDK, credentials or production access. The three existing jobs retain their names
+with 60/45/5 minute caps: 110 raw job-minutes, at most 170 conservative units.
+Complete reports share the existing 20 MiB reservation (15 MiB Windows, 5 MiB
+Linux), with one MiB per artifact reserved for packaging overhead, at most 256
+files, one-day retention and no cache. Oversize evidence blocks upload rather
+than truncating reports. A changed CI workflow hash requires a new reviewed
+immutable producer control binding and the matching signing intake binding;
+previous control tags and historical receipts remain unchanged. This candidate
+section records preparation, not a new CI, producer, signing or release pass.
+
+Linux receives rclone plus the already-qualified age v1.3.2 archive/binary hashes;
+only the ordinary `age/age` member is extracted into a private runner directory.
+The real source-ingress proxy tests use nginx 1.27.5-alpine, resolved to its
+immutable Docker digest before the tests, with that readback included in reports.
+These disposable test prerequisites add no application SDK, backup destination,
+provider credentials, production container, signing permission or cache.
+
 `cloud-foundation.yml` 的 `workflow_dispatch` 默认仍为foundation，不跑大规模、不构建Windows包；
 contents只读、不持久化checkout凭据，actions固定已核对的v6完整SHA。
 Linux PG service与Windows job分离；foundation只上传测试文字证据，保留7天，不上传dist。

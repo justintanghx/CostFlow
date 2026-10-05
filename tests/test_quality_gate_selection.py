@@ -109,6 +109,39 @@ def test_complete_junit_rejects_false_green(tmp_path, defect):
     assert lanes.complete_junit(path, ["tests/test_retained.py::test_real"]) == (defect == "none")
 
 
+@pytest.mark.parametrize("failing", [False, True])
+def test_strict_lane_preserves_real_unittest_subtest_outcomes(tmp_path, failing):
+    (tmp_path / "pytest.ini").write_text("[pytest]\nmarkers =\n    gate_a: retained lane\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_subtest.py").write_text(
+        "import unittest, pytest\npytestmark = pytest.mark.gate_a\n"
+        "class TestAssertions(unittest.TestCase):\n    def test_parent(self):\n"
+        "        for value in (0, 1):\n            with self.subTest(value=value):\n"
+        f"                self.assertFalse({failing!r} and value == 0)\n")
+    output = tmp_path / "evidence"
+    output.mkdir()
+    result = lanes._run_lane(tmp_path, output, "a", postgres_mode="explicit_dsn", workers=2,
+                             strict_coverage=True)
+    assert result["ready"] is not failing
+    assert result["collected_nodeids"] == ["tests/test_subtest.py::TestAssertions::test_parent"]
+    if not failing:
+        assert result["subtests_passed"] == 2
+        assert result["counts"] == {"tests": 3, "failures": 0, "errors": 0, "skipped": 0}
+    else:
+        assert result["counts"]["failures"] > 0
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_exact_optional_skip_remains_visible_and_cannot_admit_another_node(tmp_path, allowed):
+    report = tmp_path / "junit.xml"
+    report.write_text('<testsuite tests="1" failures="0" errors="0" skipped="1">'
+                     '<testcase classname="tests.test_opt_in" name="test_owner_input">'
+                     '<skipped message="external owner input absent"/></testcase></testsuite>')
+    node = "tests/test_opt_in.py::test_owner_input"
+    skips = frozenset({node if allowed else "tests/test_opt_in.py::test_another"})
+    assert lanes.complete_junit(report, [node], allowed_skips=skips) is allowed
+
+
 def test_strict_lane_rejects_inherited_selection_before_execution(tmp_path, monkeypatch):
     monkeypatch.setenv("PYTEST_ADDOPTS", "-k one_case")
     with pytest.raises(lanes.LaneConfigurationError, match="PYTEST_ADDOPTS"):

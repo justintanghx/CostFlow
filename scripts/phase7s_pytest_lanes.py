@@ -96,24 +96,34 @@ def _junit_counts(path: Path) -> dict[str, int]:
     }
 
 
-def complete_junit(path: Path, nodeids: list[str]) -> bool:
+def complete_junit(path: Path, nodeids: list[str], *, subtests_passed: int = 0,
+                   allowed_skips: frozenset[str] = frozenset()) -> bool:
     """Prove exact execution, including duplicate cases and child outcomes."""
-    if not path.is_file() or not nodeids or len(set(nodeids)) != len(nodeids):
+    if (not path.is_file() or not nodeids or len(set(nodeids)) != len(nodeids)
+            or type(subtests_passed) is not int or subtests_passed < 0):
         return False
     root = ET.parse(path).getroot()
     cases = list(root.iter("testcase"))
     expected = set()
+    permitted_skips = set()
     for node in nodeids:
         module, *classes, name = node.split("::")
-        expected.add((".".join([module[:-3].replace("/", "."), *classes]), name))
+        identity = (".".join([module[:-3].replace("/", "."), *classes]), name)
+        expected.add(identity)
+        if node in allowed_skips:
+            permitted_skips.add(identity)
     actual = {(case.get("classname"), case.get("name")) for case in cases}
     counts = _junit_counts(path)
     return (
-        len(expected) == len(nodeids) == len(cases) == counts["tests"]
+        len(expected) == len(nodeids) == len(cases)
+        and counts["tests"] == len(cases) + subtests_passed
         and actual == expected
-        and not any(counts[key] for key in ("failures", "errors", "skipped"))
+        and not any(counts[key] for key in ("failures", "errors"))
+        and counts["skipped"] == sum(case.find("skipped") is not None for case in cases)
+        and all(case.find("skipped") is None
+                or (case.get("classname"), case.get("name")) in permitted_skips for case in cases)
         and not any(case.find(tag) is not None for case in cases
-                    for tag in ("failure", "error", "skipped"))
+                    for tag in ("failure", "error"))
     )
 
 
@@ -248,6 +258,8 @@ def _run_lane(
     workers: int = DEFAULT_WORKERS,
     strict_coverage: bool = False,
     nodeids_file: Path | None = None,
+    collected_universe: list[str] | None = None,
+    allowed_skips: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     if nodeids_file is not None and not strict_coverage:
         raise LaneConfigurationError("Node selection requires strict coverage")
@@ -272,13 +284,20 @@ def _run_lane(
     selection_args: list[str] = []
 
     if strict_coverage:
-        collection = _run_captured([
-            sys.executable, "-m", "pytest", "--collect-only", "-q", "--strict-markers",
-            "-m", pytest_args[pytest_args.index("-m") + 1],
-        ], repo)
-        nodeids = [line.strip() for line in collection.stdout.splitlines()
-                   if line.startswith("tests/") and "::" in line]
-        if collection.returncode or not nodeids:
+        collection_exit = 0
+        if collected_universe is None:
+            collection = _run_captured([
+                sys.executable, "-m", "pytest", "--collect-only", "-q", "--strict-markers",
+                "-m", pytest_args[pytest_args.index("-m") + 1],
+            ], repo)
+            collection_exit = collection.returncode
+            nodeids = [line.strip() for line in collection.stdout.splitlines()
+                       if line.startswith("tests/") and "::" in line]
+        else:
+            # Hosted partition.json already retains this exact successful
+            # collection. Reuse it without a second full import or duplicate file.
+            nodeids = list(collected_universe)
+        if collection_exit or not nodeids or len(nodeids) != len(set(nodeids)):
             raise LaneConfigurationError("Complete lane collection failed; execution refused")
         universe = list(nodeids)
         if nodeids_file is not None:
@@ -287,7 +306,8 @@ def _run_lane(
             argument_file.write_text("\n".join(nodeids) + "\n", encoding="utf-8")
             selection_args = [f"@{argument_file.resolve()}"]
         _write_json(lane_root / "collected-nodeids.json", nodeids)
-        _write_json(lane_root / "lane-universe.json", universe)
+        if collected_universe is None:
+            _write_json(lane_root / "lane-universe.json", universe)
 
     if lane in MODULE_ISOLATED_LANES:
         collection_command = [
@@ -383,8 +403,22 @@ def _run_lane(
         counts=counts,
         postgres_mode=postgres_mode,
     )
-    if strict_coverage and not complete_junit(junit, nodeids):
+    # Pytest 9 counts successful unittest subtests in the suite total while
+    # retaining one XML testcase per collected parent node. Preserve both counts.
+    subtests_passed = sum(int(value) for value in re.findall(
+        r"\b([0-9]+) subtests passed\b", "\n".join(stdout_chunks)))
+    if strict_coverage and not complete_junit(junit, nodeids, subtests_passed=subtests_passed,
+                                             allowed_skips=allowed_skips):
         ready, status = False, "incomplete_node_coverage_or_outcome"
+    skipped_optional = []
+    if junit.is_file():
+        skipped_cases = {(case.get("classname"), case.get("name"))
+                         for case in ET.parse(junit).getroot().iter("testcase")
+                         if case.find("skipped") is not None}
+        for node in nodeids:
+            module, *classes, name = node.split("::")
+            if (".".join([module[:-3].replace("/", "."), *classes]), name) in skipped_cases:
+                skipped_optional.append(node)
     return {
         "lane": lane.upper(),
         "commands": commands,
@@ -394,6 +428,8 @@ def _run_lane(
         "status": status,
         "ready": ready,
         "strict_coverage": strict_coverage,
+        "subtests_passed": subtests_passed,
+        "skipped_optional_nodeids": skipped_optional,
         "coverage_scope": "full_lane" if nodeids_file is None else "reviewed_node_selection",
         "full_lane": strict_coverage and set(nodeids) == set(universe),
         "lane_universe": universe,

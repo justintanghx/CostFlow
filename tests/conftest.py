@@ -64,17 +64,9 @@ def _non_linux_owner_collect_ignore(platform: str) -> list[str]:
     """
     if platform == "linux":
         return []
-    return [
-        "test_fresh_cluster_ci.py",
-        "test_native_auth_integration.py",
-        "test_native_auth_source_postgres.py",
-        "test_ops_backup_metadata.py",
-        "test_ops_backup_metadata_delivery.py",
-        "test_ops_host_inventory_install.py",
-        "test_private_postgres_source.py",
-        "test_real_auth_recovery.py",
-        "test_tencent_tat_report.py",
-    ]
+    from scripts.ci_postgres_partition import LINUX_OWNER_MODULES
+
+    return sorted(name.rsplit("/", 1)[1] for name in LINUX_OWNER_MODULES)
 
 
 collect_ignore.extend(_non_linux_owner_collect_ignore(sys.platform))
