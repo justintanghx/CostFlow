@@ -1,0 +1,168 @@
+{
+  "actions_dispatches": 0,
+  "artifact_sha256": {
+    "README.md": "f174eee66c06393f6308bf9988df9fe107aeac9ab4ed734af801da9ba54c60c2",
+    "inputs.template.json": "5e9060cd89b5d59c4f221cf53b4cf4f45102c1c43a2ee95dbd7ebc5fa918d580",
+    "packet.json": "9ff8a17801c30149895d7d10590ff750b83907fef26472f91b856052a4475603"
+  },
+  "check_count": 44,
+  "checked_at_utc": "2026-10-05T16:06:18.900146+00:00",
+  "checks": [
+    "documentation_branch_preserves_reviewed_base",
+    "construction_and_source_trees",
+    "published_target_head",
+    "no_operational_tracked_changes",
+    "current_construction_bytes_.github/workflows/ten-service-cloud-rehearsal.yml",
+    "current_construction_bytes_scripts/ten_service_cloud_ci.py",
+    "current_construction_bytes_scripts/storage_lifecycle_audit.py",
+    "pinned_workflow_hash",
+    "pinned_controller_hash",
+    "pinned_inventory_hash",
+    "exact_eight_existing_input_keys",
+    "fixed_three_immutable_inputs",
+    "only_private_hash_and_minutes_intentionally_unset",
+    "reserved_artifact2MiB_and_confirm_template",
+    "manual_single_standard_job",
+    "honest_srv_sudo_scope",
+    "no_code_or_workflow_change",
+    "seven_external_image_identities",
+    "one_hour_freshness_and_conservative25min",
+    "latest_snapshot_not_repeated",
+    "target_capacity_numeric",
+    "output_caps_match_unchanged_controller",
+    "local_link_packet.json",
+    "local_link_inputs.template.json",
+    "local_link_../ten-service-sdk-content-20261005/README.md",
+    "packet_push_excluded_ci.yml",
+    "packet_push_excluded_cloud-foundation-first-run.yml",
+    "packet_push_excluded_cloud-foundation.yml",
+    "packet_push_excluded_cloud-perf-foundation-smoke.yml",
+    "packet_push_excluded_cloud-signing-native-rehearsal.yml",
+    "packet_push_excluded_cloud-signing-root-rehearsal.yml",
+    "packet_push_excluded_cloud-unsigned-product.yml",
+    "packet_push_excluded_cloud-velopack-fixture.yml",
+    "packet_push_excluded_cloud-windows-acceptance.yml",
+    "packet_push_excluded_cloud-windows-historical-diagnostic.yml",
+    "packet_push_excluded_cloud-windows-targeted-diagnostic.yml",
+    "packet_push_excluded_native-source-auth.yml",
+    "packet_push_excluded_private-postgres-source.yml",
+    "packet_push_excluded_same-host-components-synthetic.yml",
+    "packet_push_excluded_same-host-recovery-synthetic.yml",
+    "packet_push_excluded_synthetic-fresh-cluster.yml",
+    "saved_e7_clean",
+    "saved_python_and_worktree_budget",
+    "packet_json_and_diff_whitespace"
+  ],
+  "code_workflow_test_changes": 0,
+  "dispatch_target_head_unchanged": "ca202e437dd73aea188e0489dad638715f5a0729",
+  "documentation_branch": "prep/cloud-ten-ca202e-packet-20261005",
+  "full_test_reruns": 0,
+  "push_branch_checks": [
+    {
+      "branches": [
+        "main",
+        "master"
+      ],
+      "path": ".github/workflows/ci.yml"
+    },
+    {
+      "branches": [
+        "cloud/costflow-foundation-20261001"
+      ],
+      "path": ".github/workflows/cloud-foundation-first-run.yml"
+    },
+    {
+      "branches": [
+        "cloud/windows-unsigned-activation-20261002"
+      ],
+      "path": ".github/workflows/cloud-foundation.yml"
+    },
+    {
+      "branches": [
+        "cloud/costflow-foundation-20261001"
+      ],
+      "path": ".github/workflows/cloud-perf-foundation-smoke.yml"
+    },
+    {
+      "branches": [
+        "cloud/signing-native-ownership-activation-v4"
+      ],
+      "path": ".github/workflows/cloud-signing-native-rehearsal.yml"
+    },
+    {
+      "branches": [
+        "cloud/signing-root-rehearsal-activation-v7"
+      ],
+      "path": ".github/workflows/cloud-signing-root-rehearsal.yml"
+    },
+    {
+      "branches": [
+        "cloud/unsigned-product-activation-v5"
+      ],
+      "path": ".github/workflows/cloud-unsigned-product.yml"
+    },
+    {
+      "branches": [
+        "cloud/velopack-fixture-activation-v3"
+      ],
+      "path": ".github/workflows/cloud-velopack-fixture.yml"
+    },
+    {
+      "branches": [
+        "cloud/windows-unified-activation-20261002"
+      ],
+      "path": ".github/workflows/cloud-windows-acceptance.yml"
+    },
+    {
+      "branches": [
+        "cloud/windows-coherent-guard-activation-20261003"
+      ],
+      "path": ".github/workflows/cloud-windows-historical-diagnostic.yml"
+    },
+    {
+      "branches": [
+        "cloud/windows-targeted-guard-activation-20261003"
+      ],
+      "path": ".github/workflows/cloud-windows-targeted-diagnostic.yml"
+    },
+    {
+      "branches": [
+        "cloud/native-source-auth-qualify-20261002"
+      ],
+      "path": ".github/workflows/native-source-auth.yml"
+    },
+    {
+      "branches": [
+        "cloud/private-postgres-qualify-20261002"
+      ],
+      "path": ".github/workflows/private-postgres-source.yml"
+    },
+    {
+      "branches": [
+        "cloud/same-host-components-delivery-20261004"
+      ],
+      "path": ".github/workflows/same-host-components-synthetic.yml"
+    },
+    {
+      "branches": [
+        "cloud/same-host-recovery-path-qualify-20261003"
+      ],
+      "path": ".github/workflows/same-host-recovery-synthetic.yml"
+    },
+    {
+      "branches": [
+        "cloud/synthetic-fresh-cluster-qualify-20261002"
+      ],
+      "path": ".github/workflows/synthetic-fresh-cluster.yml"
+    }
+  ],
+  "real_sdk_or_production_calls": 0,
+  "result": "passed",
+  "reviewed_code_base": "ca202e437dd73aea188e0489dad638715f5a0729",
+  "schema": "costflow.ca202e.delivery-validation.v1",
+  "scope_issue": "existing workflow includes2planned sudo install invocations; SDK has0; integration must reconcile whole-workflow vs SDK scope",
+  "unfilled_owner_input_fields": [
+    "zero_spend_evidence_sha256",
+    "included_minutes_remaining"
+  ]
+}
