@@ -128,7 +128,9 @@ jobs:
                     'entry_commit':os.environ['GITHUB_SHA'],'entry_tree':os.environ['CF_ENTRY_TREE'],
                     'initial_probe':probe,'postgres_started':False,'postgres_version_num':None,
                     'postgres_log_relative_path':'costflow-native-minimum/postgres.log',
-                    'postgres_log_directory_creation':'mkdir_default_mode'}
+                    'postgres_log_directory_creation':'mkdir_default_mode',
+                    'process_exit_codes':{'initdb':None,'pg_ctl_start':None,'psql_version':None},
+                    'acl_causality_proven':False,'restricted_token_effective_access_observed':False}
           report = pathlib.Path(os.environ['RUNNER_TEMP']) / 'costflow-native-refusal-check/postgres-start.json'
           with report.open('x', encoding='utf-8') as stream:
               stream.write(json.dumps(record, indent=2, sort_keys=True) + '\n')
@@ -138,13 +140,62 @@ jobs:
           $pgTask = Join-Path $env:RUNNER_TEMP 'costflow-native-cleanup-postgres'
           if (Test-Path -LiteralPath $pgTask) { throw 'Unexpected existing native cleanup database directory' }
           if (-not (Test-Path -LiteralPath "$env:PGBIN/initdb.exe")) { throw 'Native PostgreSQL tools missing' }
+          function Save-PostgresStartObservation([string]$Command, [int]$ExitCode) {
+            try {
+              $cfStartReport = Join-Path $env:RUNNER_TEMP 'costflow-native-refusal-check/postgres-start.json'
+              $cfStart = Get-Content -LiteralPath $cfStartReport -Raw -Encoding utf8 -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+              $cfStart['process_exit_codes'][$Command] = $ExitCode
+              if ($Command -eq 'initdb') {
+                $cfStart['log_file_existed_before_pg_ctl'] = Test-Path -LiteralPath (Join-Path $env:RUNNER_TEMP 'costflow-native-minimum/postgres.log')
+                $cfAclRows = @()
+                foreach ($cfPair in @(@('runner_temp', $env:RUNNER_TEMP), @('log_directory', (Join-Path $env:RUNNER_TEMP 'costflow-native-minimum')), @('private_report_directory', (Join-Path $env:RUNNER_TEMP 'costflow-native-refusal-check')), @('data_directory', $pgTask))) {
+                  $cfAclRow = [ordered]@{ role=$cfPair[0]; status='unavailable' }
+                  try {
+                    $cfItem = Get-Item -LiteralPath $cfPair[1] -Force -ErrorAction Stop
+                    if ($cfItem -isnot [IO.DirectoryInfo] -or ($cfItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Unexpected diagnostic directory type' }
+                    $cfAcl = Get-Acl -LiteralPath $cfPair[1] -ErrorAction Stop
+                    $cfOwner = $cfAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+                    if ($cfOwner.Length -gt 256 -or $cfAcl.Sddl.Length -gt 2048) { throw 'ACL diagnostic bound exceeded' }
+                    $cfAclRow.status = 'observed'
+                    $cfAclRow.owner_sid = $cfOwner
+                    $cfAclRow.sddl = $cfAcl.Sddl
+                    $cfAclRow.access_rules_protected = $cfAcl.AreAccessRulesProtected
+                  } catch {
+                    $cfFailure = $_.Exception.GetBaseException()
+                    $cfAclRow.error_type = $cfFailure.GetType().FullName
+                    $cfAclRow.hresult = $cfFailure.HResult
+                    if ($cfFailure -is [ComponentModel.Win32Exception]) { $cfAclRow.native_error_code = $cfFailure.NativeErrorCode }
+                  }
+                  $cfAclRows += $cfAclRow
+                }
+                $cfStart['directory_acl_observations'] = $cfAclRows
+              }
+              $cfBytes = [Text.UTF8Encoding]::new($false).GetBytes(($cfStart | ConvertTo-Json -Depth 16) + "`n")
+              if ($cfBytes.Length -gt 16384) { throw 'PostgreSQL startup diagnostic bound exceeded' }
+              [IO.File]::WriteAllBytes($cfStartReport, $cfBytes)
+              return $true
+            } catch {
+              $cfFailure = $_.Exception.GetBaseException()
+              Write-Host ("CostFlow native PG observation failed: command={0}; native_exit_code={1}; error_type={2}; hresult={3}" -f $Command, $ExitCode, $cfFailure.GetType().FullName, $cfFailure.HResult)
+              return $false
+            }
+          }
           & "$env:PGBIN/initdb.exe" -D $pgTask -U postgres --auth=trust --encoding=UTF8 --locale=C
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'owned_pg_data=true' -Encoding utf8
+          $cfInitdbExit = $LASTEXITCODE
+          if ($cfInitdbExit -eq 0) { Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'owned_pg_data=true' -Encoding utf8 }
+          $cfObservationSaved = Save-PostgresStartObservation 'initdb' $cfInitdbExit
+          if ($cfInitdbExit -ne 0) { exit $cfInitdbExit }
+          if (-not $cfObservationSaved) { throw 'PostgreSQL startup observation unavailable' }
           & "$env:PGBIN/pg_ctl.exe" -D $pgTask -l "$env:RUNNER_TEMP/costflow-native-minimum/postgres.log" -o '-h 127.0.0.1 -p 55439' -w -t 30 start
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cfPgStartExit = $LASTEXITCODE
+          $cfObservationSaved = Save-PostgresStartObservation 'pg_ctl_start' $cfPgStartExit
+          if ($cfPgStartExit -ne 0) { exit $cfPgStartExit }
+          if (-not $cfObservationSaved) { throw 'PostgreSQL startup observation unavailable' }
           $version = & "$env:PGBIN/psql.exe" -X -q -A -t -h 127.0.0.1 -p 55439 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num');"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cfVersionExit = $LASTEXITCODE
+          $cfObservationSaved = Save-PostgresStartObservation 'psql_version' $cfVersionExit
+          if ($cfVersionExit -ne 0) { exit $cfVersionExit }
+          if (-not $cfObservationSaved) { throw 'PostgreSQL startup observation unavailable' }
           $env:CF_ACTUAL_PG_VERSION = "$version".Trim()
           @'
           import hashlib, json, os, pathlib, socket
@@ -213,6 +264,7 @@ jobs:
           qualified = (all(v == 'success' for v in outcomes.values()) and all(same(r) for r in reports.values()) and len(reports) == 3
               and socket.get('native_socket_qualified') is True and socket.get('contracts_passed') is True and socket.get('owned_listener_closed') is True
               and start.get('postgres_started') is True and start.get('postgres_version_num') == 170011 and start.get('actual_running_connect_ex_return') == 0
+              and start.get('process_exit_codes') == {'initdb':0,'pg_ctl_start':0,'psql_version':0}
               and stop.get('complete') is True and stop.get('owned_data_acquired') is True and stop.get('pg_ctl_stop_attempted') is True and stop.get('pg_ctl_exit_code') == 0
               and stop.get('owned_pid_file_absent') is True and stop.get('source_dirty') is False
               and stop.get('platform') == 'win32' and stop.get('python') == '3.13.7' and stop.get('run_attempt') == '1'

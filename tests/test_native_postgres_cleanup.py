@@ -116,3 +116,100 @@ def test_actual_stop_control_flow_preserves_unowned_paths(tmp_path, workflow, st
         assert record['calls'][0][-3:] == ['-t', 30, 'stop']
     if pid_present:
         assert (data/'postmaster.pid').read_text() == 'pre-existing contract PID\n'
+
+
+@pytest.mark.parametrize('state,expected_exit,expected_codes', [
+    ('initdb_failed', 7, {'initdb': 7, 'pg_ctl_start': None, 'psql_version': None}),
+    ('start_failed', 11, {'initdb': 0, 'pg_ctl_start': 11, 'psql_version': None}),
+    ('psql_failed', 13, {'initdb': 0, 'pg_ctl_start': 0, 'psql_version': 13}),
+    ('success', 0, {'initdb': 0, 'pg_ctl_start': 0, 'psql_version': 0}),
+    ('acl_read_denied', 0, {'initdb': 0, 'pg_ctl_start': 0, 'psql_version': 0}),
+    ('initdb_failed_write_denied', 7, {'initdb': None, 'pg_ctl_start': None, 'psql_version': None}),
+    ('start_failed_write_denied', 11, {'initdb': 0, 'pg_ctl_start': None, 'psql_version': None}),
+    ('success_write_denied', 1, {'initdb': None, 'pg_ctl_start': None, 'psql_version': None}),
+])
+def test_actual_start_caller_retains_process_codes_and_readonly_acl_observations(tmp_path, state, expected_exit, expected_codes):
+    """Run real PowerShell flow; PG, ACL and final server probe are explicit models."""
+    pwsh = os.environ.get('COSTFLOW_TEST_PWSH') or shutil.which('pwsh')
+    assert pwsh, 'PowerShell required for the retained Windows startup contract'
+    lines = (HELPER.parents[1]/'workflows/native-minimum-diagnostic.yml').read_text().splitlines()
+    start = lines.index('      - name: Start only new owned native PostgreSQL 17.11')
+    end = next(i for i in range(start+1, len(lines)) if lines[i].startswith('      - '))
+    run = lines.index('        run: |', start, end)
+    body = '\n'.join(line[10:] for line in lines[run+1:end] if line.strip())
+    # The preceding Python preflight is injected; all PowerShell after it is real.
+    body = body[body.index("$pgTask = Join-Path"):]
+    for command, replacement in (('initdb', 'Invoke-ContractInitdb'), ('pg_ctl', 'Invoke-ContractPgCtl'), ('psql', 'Invoke-ContractPsql')):
+        body = body.replace('& "$env:PGBIN/'+command+'.exe"', replacement)
+    report_root = tmp_path/'costflow-native-refusal-check'
+    report_root.mkdir(mode=0o700)
+    (tmp_path/'costflow-native-minimum').mkdir()
+    report = report_root/'postgres-start.json'
+    record = {'schema': 'costflow.native_postgres_start.v1', 'postgres_started': False,
+              'process_exit_codes': dict.fromkeys(expected_codes), 'acl_causality_proven': False,
+              'restricted_token_effective_access_observed': False}
+    report.write_text(json.dumps(record))
+    binary = tmp_path/'bin'
+    binary.mkdir()
+    (binary/'initdb.exe').write_text('synthetic existence fixture; never executed')
+    output = tmp_path/'github-output'
+    output.write_text('')
+    trace = tmp_path/'native-command-trace'
+    trace.write_text('')
+    if state in {'initdb_failed_write_denied', 'success_write_denied'}:
+        report.chmod(0o400)  # Only this test-owned literal report.
+    prologue = r'''
+    $ErrorActionPreference='Stop'
+    function Invoke-ContractInitdb {
+      Add-Content -LiteralPath $env:CF_START_CONTRACT_TRACE -Value 'initdb' -Encoding utf8
+      if ($env:CF_START_CONTRACT_STATE -like 'initdb_failed*') { $global:LASTEXITCODE=7; return }
+      [void][IO.Directory]::CreateDirectory((Join-Path $env:RUNNER_TEMP 'costflow-native-cleanup-postgres'))
+      $global:LASTEXITCODE=0
+    }
+    function Invoke-ContractPgCtl {
+      Add-Content -LiteralPath $env:CF_START_CONTRACT_TRACE -Value 'pg_ctl' -Encoding utf8
+      $global:LASTEXITCODE=0
+      if ($env:CF_START_CONTRACT_STATE -like 'start_failed*') { $global:LASTEXITCODE=11 }
+      if ($env:CF_START_CONTRACT_STATE -eq 'start_failed_write_denied') {
+        [IO.File]::SetAttributes((Join-Path $env:RUNNER_TEMP 'costflow-native-refusal-check/postgres-start.json'), [IO.FileAttributes]::ReadOnly)
+      }
+    }
+    function Invoke-ContractPsql { Add-Content -LiteralPath $env:CF_START_CONTRACT_TRACE -Value 'psql' -Encoding utf8; $global:LASTEXITCODE=0; if ($env:CF_START_CONTRACT_STATE -eq 'psql_failed') { $global:LASTEXITCODE=13 }; '170011' }
+    function Get-Acl {
+      if ($env:CF_START_CONTRACT_STATE -eq 'acl_read_denied') { throw [ComponentModel.Win32Exception]::new(5) }
+      $model=[pscustomobject]@{Sddl='O:S-1-5-21-1-2-3-4D:P(A;OICI;FA;;;OW)';AreAccessRulesProtected=$true}
+      $model | Add-Member -MemberType ScriptMethod -Name GetOwner -Value { param($type) [pscustomobject]@{Value='S-1-5-21-1-2-3-4'} }
+      return $model
+    }
+    function python { $global:LASTEXITCODE=0 } # No final real server probe/qualification.
+    '''
+    env = dict(os.environ, RUNNER_TEMP=str(tmp_path), PGBIN=str(binary), GITHUB_OUTPUT=str(output),
+               CF_START_CONTRACT_STATE=state, CF_START_CONTRACT_TRACE=str(trace))
+    result = subprocess.run([pwsh, '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', prologue+body],
+                            env=env, capture_output=True, text=True, timeout=15)
+    assert result.returncode == expected_exit, result.stderr
+    expected_calls = ['initdb'] if state.startswith('initdb_failed') or state == 'success_write_denied' else (
+        ['initdb', 'pg_ctl'] if state.startswith('start_failed') else ['initdb', 'pg_ctl', 'psql'])
+    assert trace.read_text().splitlines() == expected_calls
+    saved = json.loads(report.read_bytes())
+    assert saved['process_exit_codes'] == expected_codes
+    assert saved['postgres_started'] is False and saved['acl_causality_proven'] is False
+    assert saved['restricted_token_effective_access_observed'] is False
+    assert not (tmp_path/'costflow-native-minimum/postgres.log').exists()
+    assert ('owned_pg_data=true' in output.read_text()) is (not state.startswith('initdb_failed'))
+    assert report.stat().st_size <= 16384
+    if state.endswith('write_denied'):
+        actual_code = 11 if state.startswith('start_failed') else 7 if state.startswith('initdb_failed') else 0
+        assert 'native_exit_code='+str(actual_code) in result.stdout
+        report.chmod(0o600)  # Restore only this test-owned literal report.
+    if state in {'initdb_failed_write_denied', 'success_write_denied'}:
+        assert saved == record
+        return
+    assert saved['log_file_existed_before_pg_ctl'] is False
+    rows = {row['role']: row for row in saved['directory_acl_observations']}
+    assert set(rows) == {'runner_temp', 'log_directory', 'private_report_directory', 'data_directory'}
+    if state == 'acl_read_denied':
+        assert all(row['status'] == 'unavailable' and row['native_error_code'] == 5 for row in rows.values())
+    else:
+        assert rows['log_directory']['owner_sid'] == 'S-1-5-21-1-2-3-4'
+        assert rows['log_directory']['status'] == 'observed' and rows['log_directory']['sddl'].startswith('O:')

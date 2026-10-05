@@ -102,7 +102,30 @@ The separate preparation `prep/native-postgres-cleanup-log-layout-20261005`
 restores that exact default-created log directory and log destination. It leaves
 the private report directory, shared helper, owned data/stop markers, strict
 refusal, time/resource limits and product CI bytes unchanged. No ACL/security
-settings are rewritten and no log is pre-created. All new dispatches are paused
-pending an owner-local native paired directory/token model and review. Local
-cleanup tests and syntax checks do not replace that model or a later actual
-PostgreSQL startup/shutdown receipt.
+settings are rewritten and no log is pre-created. Independent review confirmed
+the restoration. All new dispatches remain paused pending final source review
+and a separate owner decision on one controlled trial of this existing native
+PostgreSQL entry. Local cleanup tests and syntax checks do not establish a later
+actual PostgreSQL startup/shutdown receipt or prove the original denial's cause.
+
+That same entry now records fixed directories' actual Owner SID/SDDL and protected
+DACL flag after initdb and before pg_ctl. A failed ACL read records only its typed
+exception/HRESULT and a Win32 exception's actual native code when available;
+no error message, environment or file content is copied. It records whether the
+log already existed before startup, without opening/creating it. Each actual
+initdb/pg_ctl-start/psql exit code is saved before the next native command and
+before returning failure. If the report cannot be read/serialized/written, a
+fixed log line preserves the captured command/exit code plus typed error/HRESULT;
+an existing native nonzero exit remains the caller's exit. A successful native
+command with failed observation persistence stops before the next command and
+cannot qualify. The strict gate additionally requires all three codes
+to be zero. ACL/effective-access causality remains explicitly unproven.
+
+CPython's `OW` ACE is OWNER RIGHTS, not an explicit current-user SID, and the
+mode-0700 descriptor does not specify `O:`. Actual directory ownership must be
+observed; 0700 alone cannot prove access denial after administrator SID reduction.
+pg_ctl adjusts its new restricted token's default DACL, not the already-existing
+directory ACL. The earlier standalone restricted-CMD model is withdrawn from
+execution: independent review found its exceptional finally path did not check
+termination/reaping. No new CMD model, validator or workflow is used here; the
+minimal restoration and read-only metadata reuse the existing same-run PG check.
