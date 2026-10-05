@@ -41,7 +41,7 @@ def test_requires_positive_external_proof_for_every_executed_pe(proof):
 
 
 @pytest.mark.parametrize("mutation", ["wrong-source", "unknown-role", "missing-image", "size-bool",
-                                     "hash", "wrong-setup", "root", "base64", *diagnostic.CHECKS])
+                                     "hash", "wrong-setup", "root", "base64", *sorted(diagnostic.CHECKS)])
 def test_rejects_unbound_or_incomplete_public_proof(proof, mutation):
     assets = {"setup": {"bytes": 10, "sha256": "a" * 64}}
     if mutation == "wrong-source":
