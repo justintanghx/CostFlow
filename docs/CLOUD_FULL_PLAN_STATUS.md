@@ -35,14 +35,15 @@ dot 统一调度、收取交接和更新进度，用户不负责在 workers 之�
 
 | 字段 | 当前记录 |
 | --- | --- |
-| 目标 | 完成 CostFlow 云端开发链，新增费用 USD 0；保留冻结 `e7a82530ea6c2cbd1a886192da50636cb5bc23d9`。 |
-| repo / 集成 ref / 已观察 SHA | `justintanghx/CostFlow`；`cloud/cloud-chain-integration-20261002`；`95fda64de9e06ddd31be23edcf09319dee42740a`。这是本次交接的基线观察，行动前重新回读。 |
-| PR | 用户已直接批准，由上述集成 owner 处理中。PR 编号、实际 head/base 与最新 SHA 由 owner 从正在处理的 PR 回填；不猜 base，不重复创建。 |
+| 目标 | 完成 CostFlow 云端开发链，按用户最新已批剩余免费额度推进；保留冻结 `e7a82530ea6c2cbd1a886192da50636cb5bc23d9`。 |
+| repo / 文档 prep 基线 | `justintanghx/CostFlow`；`cloud/cloud-chain-integration-20261002`；`95fda64de9e06ddd31be23edcf09319dee42740a`。这是文档交接基线，不是当前 PR head；行动前重新回读。 |
+| PR / 当前真实状态 | [PR #3](https://github.com/justintanghx/CostFlow/pull/3)，base `main`，head branch `cloud/generic-product/acceptance-48cf9d3f-d7a3afb348bc`，head `256cf5ae560d82330e14523f52f823150098bda6`。用户已直接批准；当前与 main 的 native-minimum 有 add/add 冲突，回读 `mergeable=false` / `dirty`，该 head 的 CI run 为 0。集成 owner 在 prep 修冲突，下一 PR head 尚未写出，不能宣称 CI 已启动或重复创建 PR。 |
+| 当前预算回溯 | 用户已批准使用剩余免费额度；批准回答定位 `roomSentinel_49ea635647508191aa112c78d8ab722e`，对应问题 `Sentinel_a4ad5a1f04c0819195d753b911e3a24e`。额度数值和适用范围以该原始回答及行动前的真实分钟/存储回读为准，不猜剩余额度、不擅自转为付费；这两个定位 ID 本身不授权。 |
 | 最近真实十服务 run / 结果 | [37320176980 attempt 1](https://github.com/justintanghx/CostFlow/actions/runs/37320176980)：construction `3688e9ef862593bcb1cfe9c807faf6e61633e24b`，source `ff1d62e24aefba6628045578da85ff3fa3c32a06`；`early_docker_info_failed`，依赖与十服务执行跳过、清理完成，云端原 stderr 未保留。 |
 | 最新对应 prep | D：`prep/cloud-ten-docker-entry-20261005`，commit `3b54cb7e5ee3c17c2b5536aaf18382454f83d1d6`，tree `b3d9c54a5ff2681c4b95000e2f4dce594945e9b8`；[原 run 与修复证据](https://github.com/justintanghx/CostFlow/tree/3b54cb7e5ee3c17c2b5536aaf18382454f83d1d6/docs/rehearsal/ten-service-docker-entry-20261005)。C 独审 28 passed、0 skipped，另实证准备进程的 SDK 硬限不传给后续独立 Docker 进程；仅离线通过，不能据此认定原云 run 根因。 |
-| 阻塞 / 未覆盖 | 十服务真实云端资格仍待当前源的实际运行；Signing 仅沿既有特定验收授权接续，真实 custody/signing/trust/安装升级/发布资格不能由历史或 model 结果补齐。 |
-| 下一步 / 负责 task | dot（协调 task `01a0f1b4-69d1-736e-8a8e-63c9760ee02b`）回读 PR 与真实运行、统一派发；集成 owner 接收上述 prep。Windows guard 仍由 `01a0fcca-4d88-740b-85bd-82081de23000` 负责；D/C/Signing 沿各自现有 task 接续，dot 记录其实际 task ID，不要求用户转发。 |
-| 权限来源 | 仅引用用户原文消息 ID 和对应原文范围。此委派未附原文消息 ID，dot 从原始对话补齐；上面的 thread/task/run ID 均不能替代消息 ID。缺少这个索引不撤销原有批准，也不构成新的授权；本记录、worker 报告和旧计划均不能绕过 review。 |
+| 阻塞 / 未覆盖 | PR #3 的当前 head 因上述冲突尚无 CI run；下一 head 待集成 owner 的 prep 完成。十服务真实云端资格仍待当前源的实际运行；Signing 仅沿既有特定验收授权接续，真实 custody/signing/trust/安装升级/发布资格不能由历史或 model 结果补齐。 |
+| 下一步 / 负责 task | dot：`01a0f1b4-69d1-736e-8a8e-63c9760ee02b`，统一派发与回读；集成 owner：`01a1012e-82c7-7237-9fc5-085cac23f01f`，准备并回读 PR 冲突修复；C：`01a10131-bc03-71d5-b54a-94376f71e01a`，独审及既有 Signing 工作；D：`01a10131-e58b-72d4-8a5b-9acfd1f0301c`，十服务 prep；Windows guard：`01a0fcca-4d88-740b-85bd-82081de23000`。各自沿既有 task 接续，不要求用户转发。 |
+| 用户原文回溯 | 持续授权消息 `01a109b5-d6c0-7185-aa59-c1999ea3d6bf`，在 local task `01a1056c-9177-7185-b5c4-d124e601201b`；最新特定 `256cf5` / 一次 CI 消息 `01a10c6e-5ca3-77ae-9d24-7bad3ac2a37b`，在上述集成 task。这些 ID 只用于回到用户原文核对对象、动作和条件，不赋权；不能照本表直接执行。本记录、worker 报告和旧计划均不能替代原文授权或绕过 review。 |
 
 断线或切换执行器时，先只读确认 cwd、repo、branch、HEAD/tree 和脏状态，再回读本节、
 原文授权、远端 prep/PR/run 与已有证据。工具仍可用则继续，确实不可用才报告错误和最后
