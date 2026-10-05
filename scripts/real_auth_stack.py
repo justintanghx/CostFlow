@@ -116,6 +116,8 @@ def startup_codes(raw):
         "postgres_shutdown": b"database system is shut down",
     }
     result = [code for code, marker in markers.items() if marker in value]
+    if re.search(rb'\bconfiguration file "[^"\r\n]*" contains errors\b', value):
+        result.append("postgres_configuration_failed")
     # A path is useful only on a line with a recognized error marker. Neither
     # arbitrary paths nor any part of the actual line can leave this function.
     paths = {"declarative_file": b"/etc/kong/rehearsal.json",
