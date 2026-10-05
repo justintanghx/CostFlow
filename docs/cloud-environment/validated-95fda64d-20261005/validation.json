@@ -1,0 +1,183 @@
+{
+  "status": "passed",
+  "checked_at_utc": "2026-10-05T05:22:02.442824+00:00",
+  "scope": "Preparation only. No environment settings saved, SETUP run in editor, or publication. No release or production qualification.",
+  "definition_commit": "ce15e7364e4fd615b47489dc493a2904af02d3f9",
+  "definition_tree": "88ca2d9e34e58d925407146f7457c4a6c685a3ce",
+  "application_source": {
+    "repository": "https://github.com/justintanghx/CostFlow.git",
+    "branch_hint": "cloud/cloud-chain-integration-20261002",
+    "commit": "95fda64de9e06ddd31be23edcf09319dee42740a",
+    "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009"
+  },
+  "helper_path": "/workspace/CostFlow-Recovery-bootstrap-b824b9f5a67e.py",
+  "helper_sha256": "b824b9f5a67e688dff2fce663e396f250dddeb7c3c1ea67916583f10bc5b5b1d",
+  "install_sha256": "14b74e11dc39b66305f2563fef3159d27b3d92fc67bbf5e2a4b4943aa1ac42e6",
+  "start_sha256": "6fbe0bee996097a057eddd3bc243bf34815ba94e81a2f7b466c7c85b57efb668",
+  "clean_install_exit": 0,
+  "install_results": [
+    {
+      "status": "passed",
+      "mode": "prepare",
+      "source": {
+        "checkout": "/workspace/CostFlow-Recovery-task-95fda64d",
+        "commit": "95fda64de9e06ddd31be23edcf09319dee42740a",
+        "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
+        "branch": "detached",
+        "git_status": "",
+        "lock_sha256": {
+          "requirements/cloud-locks.json": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+          "requirements/cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+          "requirements/cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+        }
+      },
+      "runtime": {
+        "python_version": "3.13.7",
+        "prefix": "/workspace/CostFlow-Recovery-venv-95fda64d",
+        "executable": "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
+        "active_locked_requirements": 113,
+        "lock_mismatches": 0,
+        "optional_tencent_sdk_in_application_venv": false,
+        "pip_check": "passed",
+        "dependencies_installed": true
+      },
+      "local_source_validation": false
+    },
+    {
+      "status": "passed",
+      "mode": "verify",
+      "source": {
+        "checkout": "/workspace/CostFlow-Recovery-task-95fda64d",
+        "commit": "95fda64de9e06ddd31be23edcf09319dee42740a",
+        "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
+        "branch": "detached",
+        "git_status": "",
+        "lock_sha256": {
+          "requirements/cloud-locks.json": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+          "requirements/cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+          "requirements/cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+        }
+      },
+      "runtime": {
+        "python_version": "3.13.7",
+        "prefix": "/workspace/CostFlow-Recovery-venv-95fda64d",
+        "executable": "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
+        "active_locked_requirements": 113,
+        "lock_mismatches": 0,
+        "optional_tencent_sdk_in_application_venv": false,
+        "pip_check": "passed",
+        "dependencies_installed": false
+      }
+    },
+    {
+      "python": "3.13.7",
+      "platform": "linux",
+      "required_python": "3.13.7",
+      "lock_sha256": {
+        "cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+        "cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+      },
+      "source_content_sha256": "f8adf73564e876160d9cf08ea9c8626cd834009d0f0a1506e57167388d4497fd",
+      "source_file_count": 2213,
+      "scripts_sha256": {
+        "cloud_dev.py": "5eb10d026aaf1ee1aa85416834092f3bc3ef7718a88b81e65e86bbf1bd7bb964",
+        "cloud_workload.py": "128c876441ef4652543db352c9bc0dcb58c0fc35785da5be8f57e81d464e0bd5"
+      },
+      "head": "95fda64de9e06ddd31be23edcf09319dee42740a",
+      "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
+      "dirty": false,
+      "packages": {
+        "psycopg": "3.2.3",
+        "psycopg-pool": "3.3.3",
+        "fastapi": "0.115.6",
+        "starlette": "0.41.3",
+        "anyio": "4.15.1",
+        "pytest": "9.1.1"
+      },
+      "release_qualified": false,
+      "runtime": {
+        "active_locked_requirements": 113,
+        "lock_mismatches": 0,
+        "optional_tencent_sdk_in_application_venv": false,
+        "pip_check": "passed"
+      }
+    }
+  ],
+  "exact_start_preflight_exit": 0,
+  "start_preflight": {
+    "status": "passed",
+    "mode": "verify",
+    "source": {
+      "checkout": "/workspace/CostFlow-Recovery-task-95fda64d",
+      "commit": "95fda64de9e06ddd31be23edcf09319dee42740a",
+      "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
+      "branch": "detached",
+      "git_status": "",
+      "lock_sha256": {
+        "requirements/cloud-locks.json": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+        "requirements/cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+        "requirements/cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+      }
+    },
+    "runtime": {
+      "python_version": "3.13.7",
+      "prefix": "/workspace/CostFlow-Recovery-venv-95fda64d",
+      "executable": "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
+      "active_locked_requirements": 113,
+      "lock_mismatches": 0,
+      "optional_tencent_sdk_in_application_venv": false,
+      "pip_check": "passed",
+      "dependencies_installed": false
+    }
+  },
+  "old_state_preserved": {
+    "old_helper_sha256": "7930b5796d12243d21507a3cd5565107e37927dbc6206851eec421169d9933e9",
+    "old_venv_cfg_sha256": "d1bbeea67b3b91909da4c416258d2f329dd77d88a842f59f670648e9d9c02a3d",
+    "old_package_inventory_sha256": "9a90904440067df43549dfca2c69b5167b39c846311cb85ba73d8eaad8dbdc63",
+    "old_package_count": 110,
+    "old_checkout_identity": [
+      "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+      "936007bd3197e0a53a49f9a8c580b6f67262cc17"
+    ],
+    "old_checkout_status": ""
+  },
+  "new_paths_initially_absent": true,
+  "contract_tests": {
+    "passed": 47,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "junit_sha256": "5e20b3efaa5c7a95569481a990a8d41b1c21c93c5e07eadc4cbcf13c2c49f56b"
+  },
+  "static_checks": [
+    "Ruff passed",
+    "AST passed",
+    "git diff --check passed",
+    "generated Install bash -n passed"
+  ],
+  "remote_definition_files_exact": 8,
+  "remote_definition_actions_count": 0,
+  "actual_negative_preflight": [
+    {
+      "case": "wrong_cwd",
+      "exit": 1,
+      "status": "blocked",
+      "stage": "source_identity",
+      "error": "TaskCwdMismatch"
+    },
+    {
+      "case": "wrong_commit",
+      "exit": 1,
+      "status": "blocked",
+      "stage": "source_identity",
+      "error": "SourceCommitMismatch"
+    },
+    {
+      "case": "missing_explicit_bindings",
+      "exit": 1,
+      "status": "blocked",
+      "stage": "arguments",
+      "error": "ExplicitFullSourcePinRequired"
+    }
+  ]
+}

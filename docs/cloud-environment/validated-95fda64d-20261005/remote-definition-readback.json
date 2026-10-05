@@ -1,0 +1,17 @@
+{
+  "checked_at_utc": "2026-10-05T05:22:02.173239+00:00",
+  "commit": "ce15e7364e4fd615b47489dc493a2904af02d3f9",
+  "tree": "88ca2d9e34e58d925407146f7457c4a6c685a3ce",
+  "ref_exact": true,
+  "actions_run_count": 0,
+  "exact_utf8_file_sha256": {
+    "scripts/cloud_environment_bootstrap.py": "b824b9f5a67e688dff2fce663e396f250dddeb7c3c1ea67916583f10bc5b5b1d",
+    "tests/test_cloud_environment_bootstrap.py": "8fca260c179fba0042de580729bc6b192a52c499558311ff643d736b0a885c66",
+    "docs/cloud_environment_installation_settings.candidate.json": "614fde1357c31836e19c32038030240e70aae8d977665562148d84c4d88d16bf",
+    "docs/cloud-environment/install.sh.in": "007839cdd91cb4175044caeed68c454b540b39a380fe0c202baefebbb5a175d7",
+    "docs/cloud-environment/start.md.in": "0d329d0ee0b334656f3733744d73edea1d459d746fd4e9e9fdeae85884ccd4d9",
+    "docs/cloud-environment/README.md": "04c1328cd0c06b68dd5d8eda7dcfa1c13b5dc4a6952d38298e92e81ee87942c3",
+    "docs/CLOUD_DEVELOPMENT.md": "2971b19a2597d868380330367b030f903f0e520c6a5e9a300d8ae1a2e9a6ddeb",
+    "docs/CLOUD_DEVELOPMENT_HANDOFF.md": "700ac0e8a6992df3d15eca26788807fedd0ee168417dbab0d81388bf3c61fd54"
+  }
+}
