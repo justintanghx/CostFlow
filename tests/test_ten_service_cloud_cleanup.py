@@ -361,7 +361,7 @@ def test_build_tag_collision_prevents_any_build_or_overwrite(tmp_path):
     owner.inspect = lambda *a, **kw: image(BASE)
     owner.docker = lambda *a, **kw: pytest.fail("collision reached build")
     with pytest.raises(mod.Blocked, match="build_tag_collision"):
-        owner.build("business_api", "unused", "a" * 64)
+        owner.build("business_api", "python@" + BASE, "a" * 64)
 
 
 def test_missing_journal_cannot_report_verified_cleanup_or_hide_resource_failure(tmp_path):

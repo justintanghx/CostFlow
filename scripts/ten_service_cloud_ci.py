@@ -752,8 +752,12 @@ def recipe(raw, base, run_id):
     lines = raw.splitlines(keepends=True)
     first = next((index for index, line in enumerate(lines) if line.strip() and not line.lstrip().startswith("#")), len(lines))
     prefix, tail = "".join(lines[:first]), "".join(lines[first + 1:])
+    logical_tail = re.sub(r"(?<!\\)\\[ \t]*\r?\n", "", "\n".join(
+        line for line in tail.split("\n") if line.strip() and not line.lstrip().startswith("#")))
     require(first < len(lines) and re.fullmatch(r"FROM python:[A-Za-z0-9_.-]+\r?\n", lines[first])
             and len(re.findall(r"(?im)^[ \t]*FROM(?:[ \t]|$)", raw)) == 1
+            and re.fullmatch(r"python@sha256:[0-9a-f]{64}", base)
+            and not re.search(r"(?im)^\s*FROM(?:\s|$)", logical_tail)
             and not re.search(r"(?im)^[ \t]*#[ \t]*(?:syntax|escape|check)[ \t]*=", prefix),
             "reviewed_single_stage_recipe_required")
     return (prefix + f"FROM {base}\nLABEL {LABEL}=\"{run_id}\"\n"

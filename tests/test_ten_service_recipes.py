@@ -58,6 +58,27 @@ def test_unreviewed_frontend_or_multistage_recipe_still_refuses(raw):
         controller.recipe(raw, "python@sha256:" + "1" * 64, "2" * 32)
 
 
+@pytest.mark.parametrize("base", [
+    "python:latest", "foreign@sha256:" + "1" * 64, "python@sha256:" + "A" * 64,
+    "python@sha256:" + "1" * 63, "python@sha256:" + "1" * 65,
+    "python@sha256:" + "1" * 64 + "\nFROM foreign:latest\n",
+    "python@sha256:" + "1" * 64 + " AS other", "python@sha256:" + "1" * 64 + " ",
+])
+def test_recipe_base_requires_literal_immutable_python_digest(base):
+    with pytest.raises(controller.Blocked, match="^reviewed_single_stage_recipe_required$"):
+        controller.recipe('FROM python:3.13-slim\nCMD ["python"]\n', base, "2" * 32)
+
+
+@pytest.mark.parametrize("extra", [
+    "FR\\\nOM foreign:latest\n", "FR\\ \t\r\nOM foreign:latest\r\n",
+    "FR\\\n# continuation comment\n\nOm foreign:latest\n",
+    "\vFROM foreign:latest\n", "FROM\vforeign:latest\n",
+])
+def test_extra_from_continuation_and_special_whitespace_refuse(extra):
+    with pytest.raises(controller.Blocked, match="^reviewed_single_stage_recipe_required$"):
+        controller.recipe('FROM python:3.13-slim\nCMD ["python"]\n' + extra, "python@sha256:" + "1" * 64, "2" * 32)
+
+
 def test_all_frozen_build_results_form_exact_downstream_ten_image_and_argv_contract(ten_model):  # noqa: F811
     from copy import deepcopy
 
