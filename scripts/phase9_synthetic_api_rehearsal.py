@@ -9,9 +9,11 @@ import argparse
 import asyncio
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
@@ -19,6 +21,7 @@ import sys
 import textwrap
 import time
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
 
@@ -35,6 +38,457 @@ from costflow.services.source_delta import (  # noqa: E402
     build_source_inventory,
     normalized_source_row,
 )
+
+# A proposal for an existing two-CPU Linux CI job, not Lighthouse capacity.
+TEN_GIB = 1024**3
+TEN_PG_REF = "supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b"
+TEN_PG_ID = "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d"
+TEN_LABEL = "com.costflow.synthetic.ten-service"
+TEN_LIMITS = {
+    "db": (512, 500), "auth": (256, 200), "kong": (256, 200),
+    "rest": (128, 100), "supavisor": (512, 250), "business_api": (384, 200),
+    "admin_service": (192, 100), "ai_gateway": (384, 200),
+    "projection_job_executor": (512, 150), "diagnostics_retention": (128, 100),
+}
+TEN_VENDOR_IDS = {
+    "db": TEN_PG_ID,
+    "auth": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+    "kong": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+    "rest": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+    "supavisor": "sha256:992c366444f204bd97d05abbb0cc62d0c60bbe702dfeb2175e95cd2e46756b25",
+}
+TEN_COMMANDS = {
+    "db": ["docker-entrypoint.sh", "postgres", "-D", "/etc/postgresql"],
+    "auth": ["auth"], "rest": ["/bin/postgrest"],
+    "kong": ["/bin/sh", "/home/kong/kong-entrypoint.sh"],
+    "business_api": ["uvicorn", "business_api.app:app", "--host", "0.0.0.0", "--port", "8080"],
+    "admin_service": ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8080"],
+    "ai_gateway": ["uvicorn", "ai_gateway.app:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "2"],
+    "projection_job_executor": ["python", "-m", "business_api.compute_projection_jobs", "--loop"],
+    "supavisor": ["/usr/bin/tini", "-s", "-g", "--", "/app/limits.sh", "/bin/sh", "-c",
+                  '/app/bin/migrate && /app/bin/supavisor eval "$(cat /etc/pooler/pooler.exs)" && /app/bin/server'],
+}
+TEN_ENTRYPOINT = ["/deadline/ld-musl-x86_64.so.1", "/deadline/busybox", "sh", "-c",
+    '/deadline/ld-musl-x86_64.so.1 /deadline/busybox timeout -s TERM -k 5 600 "$@"\n'
+    'result=$?\nexit "$result"', "--"]
+
+
+def _ten_digest(value):
+    smoke.require(type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value), "ten_service_digest")
+    return value
+
+
+def _ten_age(value, *, now, maximum):
+    try:
+        observed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        raise smoke.SmokeFailure("ten_service_observation_time") from None
+    smoke.require(observed.tzinfo is not None and -5 <= (now - observed).total_seconds() <= maximum,
+                  "ten_service_stale_observation")
+
+
+def ten_service_observation(*, expected_commit, expected_tree, runner=smoke.docker_runner, environ=None):
+    """Read only the already-authorized native CI job; never pull or alter Docker."""
+    env = os.environ if environ is None else environ
+    smoke.require(sys.platform == "linux" and env.get("GITHUB_ACTIONS") == "true"
+                  and env.get("GITHUB_REPOSITORY") == "justintanghx/CostFlow"
+                  and re.fullmatch(r"[0-9]+", env.get("GITHUB_RUN_ID", ""))
+                  and env.get("GITHUB_JOB") == "postgres-linux", "ten_service_existing_ci_job")
+    smoke.require(all(type(v) is str and re.fullmatch(r"[0-9a-f]{40}", v)
+                      for v in (expected_commit, expected_tree)), "ten_service_source_identity")
+    def read(command):
+        done = runner(command, capture_output=True, text=True, timeout=20,
+                      env={"PATH": "/usr/local/bin" + os.pathsep + os.defpath, "LANG": "C.UTF-8"})
+        smoke.require(done.returncode == 0, "ten_service_read_command_failed")
+        return done.stdout
+    commit, tree, dirty = (read(["git", "-C", str(ROOT), *args]).strip()
+                           for args in (("rev-parse", "HEAD"), ("rev-parse", "HEAD^{tree}"),
+                                        ("status", "--porcelain", "--untracked-files=all")))
+    smoke.require((commit, tree, dirty) == (expected_commit, expected_tree, ""), "ten_service_source_identity")
+    info = json.loads(read(["docker", "info", "--format", "{{json .}}"] ))
+    image = json.loads(read(["docker", "image", "inspect", TEN_PG_REF, "--format", "{{json .}}"] ))
+    docker_root, scratch = Path(info["DockerRootDir"]), Path(env["RUNNER_TEMP"])
+    smoke.require(docker_root.is_absolute() and scratch.is_absolute()
+                  and docker_root.resolve() == docker_root and scratch.resolve() == scratch
+                  and ROOT not in scratch.parents and scratch != ROOT, "ten_service_storage_paths")
+    same_filesystem = os.stat(docker_root).st_dev == os.stat(scratch).st_dev == os.stat("/").st_dev
+    # Reuse the retained fresh-cluster gate; a namespace root must not hide a
+    # tighter ancestor or make host MemAvailable stand in for container limits.
+    from scripts import real_auth_recovery as recovery
+    try:
+        available = min(recovery.memory_headroom()["effective_available_bytes"], int(info["MemTotal"]))
+    except recovery.runtime.contract.RehearsalBlocked:
+        raise smoke.SmokeFailure("ten_service_memory_hierarchy_unverified") from None
+    cpus = min(len(os.sched_getaffinity(0)), int(info["NCPU"])) * 1000
+    group = next(line.split(":", 2)[2] for line in Path("/proc/self/cgroup").read_text().splitlines()
+                 if line.startswith("0::"))
+    base = next(Path(line.split(" - ", 1)[0].split()[4]) for line in
+                Path("/proc/self/mountinfo").read_text().splitlines() if " - cgroup2 " in line)
+    cgroup = base / group.lstrip("/")
+    while cgroup != base:
+        quota, period = (cgroup / "cpu.max").read_text().split()
+        smoke.require(int(period) > 0 and (quota == "max" or quota.isdigit()), "ten_service_cpu_hierarchy")
+        if quota != "max":
+            cpus = min(cpus, int(quota) * 1000 // int(period))
+        cgroup = cgroup.parent
+    return {"schema": "costflow.ten-service.observation.v1", "observed_at": datetime.now(UTC).isoformat(),
+        "repository": env["GITHUB_REPOSITORY"], "github_run_id": env["GITHUB_RUN_ID"],
+        "github_job": env["GITHUB_JOB"], "source_commit": commit, "source_tree": tree,
+        "source_dirty": False, "storage_driver": info["Driver"],
+        "snapshotter_type": dict(info.get("DriverStatus", [])).get("driver-type"),
+        "same_filesystem": same_filesystem, "root_available_bytes": shutil.disk_usage(docker_root).free,
+        "available_memory_bytes": available, "cpu_millicores": cpus,
+        "cached_pg": {"id": image["Id"], "repo_digests": image["RepoDigests"],
+            "os": image["Os"], "architecture": image["Architecture"], "size_bytes": image["Size"],
+            "declared_volumes": sorted((image.get("Config", {}).get("Volumes") or {}).keys())},
+        "registry_requests": 0, "docker_mutations": 0}
+
+
+def ten_service_plan(request, *, expected_commit, expected_tree, now=None):
+    """Admit proposed bounds only; no acquisition, Compose generation or acceptance."""
+    now = now or datetime.now(UTC)
+    smoke.require(request.get("schema") == "costflow.ten-service.admission.v1"
+                  and request.get("phase") in {"acquisition", "runtime"}, "ten_service_admission_schema")
+    obs, cost = request["observation"], request["cost"]
+    _ten_age(obs["observed_at"], now=now, maximum=120)
+    smoke.require(obs.get("schema") == "costflow.ten-service.observation.v1"
+                  and obs.get("repository") == "justintanghx/CostFlow"
+                  and obs.get("github_job") == "postgres-linux"
+                  and re.fullmatch(r"[0-9]+", obs.get("github_run_id", ""))
+                  and obs.get("source_dirty") is False
+                  and (obs.get("source_commit"), obs.get("source_tree")) == (expected_commit, expected_tree)
+                  and all(type(v) is str and re.fullmatch(r"[0-9a-f]{40}", v)
+                          for v in (expected_commit, expected_tree)), "ten_service_source_identity")
+    smoke.require(obs.get("storage_driver") == "overlay2" or (obs.get("storage_driver") == "overlayfs"
+                  and obs.get("snapshotter_type") == "io.containerd.snapshotter.v1"), "ten_service_cow_storage_required")
+    smoke.require(obs.get("same_filesystem") is True, "ten_service_filesystem_budget")
+    pg = obs["cached_pg"]
+    smoke.require(pg.get("id") == TEN_PG_ID and TEN_PG_REF in pg.get("repo_digests", [])
+                  and (pg.get("os"), pg.get("architecture")) == ("linux", "amd64"), "ten_service_exact_cached_pg")
+    _ten_age(cost["observed_at"], now=now, maximum=120)
+    _ten_digest(cost["owner_evidence_sha256"])
+    remaining = 900 if request["phase"] == "acquisition" else 690
+    smoke.require(cost.get("repository_visibility") == "private" and cost.get("existing_authorized_job") is True
+                  and cost.get("standard_runner") is True and type(cost.get("max_incremental_usd")) is int
+                  and cost.get("github_run_id") == obs["github_run_id"] and cost.get("github_job") == obs["github_job"]
+                  and cost["max_incremental_usd"] == 0 and type(cost.get("included_minutes_remaining")) is int
+                  and cost["included_minutes_remaining"] >= math.ceil(remaining / 60)
+                  and type(cost.get("job_seconds_remaining")) is int and cost["job_seconds_remaining"] >= remaining,
+                  "ten_service_zero_cost_job_margin")
+    memory = sum(mib for mib, _ in TEN_LIMITS.values()) * 1024**2
+    disk_peak = (5 if request["phase"] == "acquisition" else 1) * TEN_GIB
+    smoke.require(all(type(obs.get(k)) is int for k in
+                      ("root_available_bytes", "available_memory_bytes", "cpu_millicores"))
+                  and obs["root_available_bytes"] >= 8 * TEN_GIB + disk_peak
+                  and obs["available_memory_bytes"] >= memory + TEN_GIB + 256 * 1024**2
+                  and obs["cpu_millicores"] >= sum(cpu for _, cpu in TEN_LIMITS.values()),
+                  "ten_service_capacity_insufficient")
+    images = request.get("images")
+    run_id = request.get("run_id", "")
+    smoke.require(re.fullmatch(r"[0-9a-f]{32}", run_id) is not None, "ten_service_run_binding")
+    target_root = "/srv/costflow-staging/costflow-staging-gh-" + run_id
+    smoke.require(request.get("target_root") == target_root, "ten_service_owned_target_root")
+    if request["phase"] == "runtime":
+        acquisition = request["acquisition"]
+        smoke.require(acquisition["admission"].get("phase") == "acquisition", "ten_service_acquisition_binding")
+        acquisition_start = datetime.fromisoformat(acquisition["admission"]["observation"]["observed_at"])
+        acquired_plan = ten_service_plan(acquisition["admission"], expected_commit=expected_commit,
+                                        expected_tree=expected_tree, now=acquisition_start)
+        duration = (datetime.fromisoformat(obs["observed_at"]) - acquisition_start).total_seconds()
+        smoke.require(acquired_plan["run_id"] == run_id and acquired_plan["github_run_id"] == obs["github_run_id"]
+                      and acquisition.get("plan_sha256") == smoke.digest(acquired_plan)
+                      and 0 <= duration <= 210, "ten_service_acquisition_binding")
+        _ten_digest(acquisition.get("readback_sha256"))
+        _ten_resource_samples(acquisition["resource_samples"], acquisition["admission"]["observation"],
+                              peak=5 * TEN_GIB, last_second=duration)
+        smoke.require(type(images) is dict and set(images) == set(TEN_LIMITS), "ten_service_complete_image_set")
+        for name, image in images.items():
+            fields = {"id", "platform", "cache_readback", "declared_volumes", "size_bytes"}
+            if name not in TEN_VENDOR_IDS:
+                fields |= {"source_commit", "source_tree", "source_archive_sha256", "build_recipe_sha256",
+                           "dependency_inventory_sha256"}
+            smoke.require(type(image) is dict and re.fullmatch(r"sha256:[0-9a-f]{64}", image.get("id", ""))
+                          and set(image) <= fields and image.get("declared_volumes") == []
+                          and image.get("platform") == "linux/amd64" and image.get("cache_readback") is True,
+                          "ten_service_image_cache")
+            if name in TEN_VENDOR_IDS:
+                smoke.require(image["id"] == TEN_VENDOR_IDS[name], "ten_service_vendor_image_identity")
+            else:
+                smoke.require((image.get("source_commit"), image.get("source_tree")) == (expected_commit, expected_tree)
+                              and type(image.get("size_bytes")) is int and 0 < image["size_bytes"] <= 512 * 1024**2,
+                              "ten_service_local_build_identity")
+                for field in ("source_archive_sha256", "build_recipe_sha256", "dependency_inventory_sha256"):
+                    _ten_digest(image.get(field))
+        smoke.require(images["business_api"] == images["projection_job_executor"] == images["diagnostics_retention"],
+                      "ten_service_shared_business_image")
+        argv = request["shipping_argv"]
+        smoke.require(type(argv) is dict and set(argv) == set(TEN_LIMITS)
+                      and all(type(v) is list and v and all(type(a) is str and a and "\x00" not in a for a in v)
+                              for v in argv.values()), "ten_service_shipping_argv")
+        smoke.require(all(argv[name] == command for name, command in TEN_COMMANDS.items()),
+                      "ten_service_shipping_argv")
+        retention = argv["diagnostics_retention"]
+        smoke.require(retention[:3] == ["python", "-m", "business_api.diagnostics_retention_scheduler"]
+                      and all(retention.count(flag) == 1 for flag in ("--apply", "--loop", "--target"))
+                      and retention[retention.index("--target") + 1:retention.index("--target") + 2] == ["staging"]
+                      and "--i-understand-production" not in retention
+                      and not any(arg.startswith("--target=") for arg in retention), "ten_service_retention_scope")
+        smoke.require(retention[:7] == ["python", "-m", "business_api.diagnostics_retention_scheduler",
+                                      "--apply", "--loop", "--target", "staging"], "ten_service_retention_scope")
+        extra = retention[7:]
+        flags = {"--interval-seconds", "--retry-seconds", "--max-run-seconds", "--statement-timeout-ms"}
+        smoke.require(len(extra) % 2 == 0 and len(set(extra[::2])) == len(extra[::2])
+                      and all(flag in flags and value.isascii() and value.isdigit() and 0 < int(value) <= 55_000
+                              for flag, value in zip(extra[::2], extra[1::2], strict=True)),
+                      "ten_service_retention_scope")
+        lifetime = request["lifetime_proof"]
+        _ten_digest(lifetime.get("wrapper_sha256"))
+        smoke.require(set(lifetime) == {"wrapper_sha256", "pid1_is_supervising_parent", "ordinary_child_term_exit",
+                                       "ignoring_child_kill_exit", "detached_probe_absence_verified"}
+                      and lifetime.get("pid1_is_supervising_parent") is True
+                      and lifetime.get("ordinary_child_term_exit") == 143
+                      and lifetime.get("ignoring_child_kill_exit") == 137
+                      and lifetime.get("detached_probe_absence_verified") is True,
+                      "ten_service_intrinsic_deadline_proof")
+    return {"schema": "costflow.ten-service.plan.v1", "phase": request["phase"],
+        "source_commit": expected_commit, "source_tree": expected_tree,
+        "github_run_id": obs["github_run_id"], "github_job": obs["github_job"],
+        "admission_observed_at": obs["observed_at"],
+        "run_id": run_id, "target_root": target_root, "shipping_argv": request.get("shipping_argv"),
+        "lifetime_proof": request.get("lifetime_proof"),
+        "admission_sha256": smoke.digest(request), "observation_sha256": smoke.digest(obs),
+        "services": {name: {"memory_mib": mib, "cpu_millicores": cpu, "pids": 128}
+                     for name, (mib, cpu) in TEN_LIMITS.items()}, "images": images,
+        "root_reserve_bytes": 8 * TEN_GIB, "added_disk_peak_bytes": disk_peak,
+        "memory_reserve_bytes": TEN_GIB, "helper_reserve_bytes": 256 * 1024**2,
+        "preparation_seconds": 210, "whole_stage_seconds": 600, "cleanup_reserve_seconds": 90,
+        "builds_serial": True, "build_memory_mib": 1024, "build_cpu_millicores": 1000,
+        "container_deadline_seconds": 600, "kill_grace_seconds": 5,
+        "expected_canonical_service_count": 10, "new_spending": 0,
+        "execution_performed": False, "ten_service_qualified": False, "production_parity": "unverified"}
+
+
+def _ten_resource_samples(samples, observation, *, peak, last_second):
+    """Require bounded sampling across the entire phase, including cleanup."""
+    smoke.require(type(samples) is list and len(samples) >= 2, "ten_service_resource_reserve")
+    previous = -1
+    for sample in samples:
+        second = sample.get("elapsed_seconds")
+        smoke.require(type(second) in (int, float) and math.isfinite(second) and 0 <= second and previous < second
+                      and second <= last_second + 2 and second - previous <= 2.1
+                      and type(sample.get("root_available_bytes")) is int
+                      and sample["root_available_bytes"] >= 8 * TEN_GIB
+                      and type(sample.get("available_memory_bytes")) is int
+                      and sample["available_memory_bytes"] >= TEN_GIB, "ten_service_resource_reserve")
+        previous = second
+    smoke.require(samples[0]["elapsed_seconds"] <= 1 and last_second - previous <= 2,
+                  "ten_service_resource_sampling_gap")
+    smoke.require(observation["root_available_bytes"] - min(s["root_available_bytes"] for s in samples) <= peak,
+                  "ten_service_disk_growth_budget")
+
+
+def _ten_container_constraints(containers, plan, network_id):
+    """Validate before serializing metadata; do not echo arbitrary command/error fields."""
+    smoke.require(type(containers) is dict and set(containers) == set(TEN_LIMITS), "ten_service_common_running_window")
+    ids, starts = {}, {}
+    for name, info in containers.items():
+        config, host = info["Config"], info["HostConfig"]
+        limits = plan["services"][name]
+        identity = info.get("Id", "")
+        smoke.require(re.fullmatch(r"[0-9a-f]{64}", identity) and identity not in ids.values()
+                      and info.get("Image") == plan["images"][name]["id"]
+                      and info.get("State", {}).get("Running") is True
+                      and info["State"].get("Status") == "running" and info["State"].get("OOMKilled") is False
+                      and info["State"].get("Error") == "" and info.get("RestartCount") == 0
+                      and type(info["State"].get("StartedAt")) is str and bool(info["State"]["StartedAt"])
+                      and config.get("Labels", {}).get(TEN_LABEL) == plan["run_id"],
+                      "ten_service_container_identity")
+        ids[name] = identity
+        starts[name] = info["State"]["StartedAt"]
+        started = datetime.fromisoformat(starts[name].replace("Z", "+00:00"))
+        admitted = datetime.fromisoformat(plan["admission_observed_at"])
+        smoke.require(started.tzinfo is not None and 0 <= (started - admitted).total_seconds() <= 600,
+                      "ten_service_container_start_time")
+        smoke.require(host.get("Memory") == host.get("MemorySwap") == limits["memory_mib"] * 1024**2
+                      and host.get("NanoCpus") == limits["cpu_millicores"] * 1_000_000
+                      and host.get("PidsLimit") == limits["pids"] and host.get("Privileged") is False
+                      and host.get("ReadonlyRootfs") is True and "ALL" in host.get("CapDrop", [])
+                      and not host.get("CapAdd") and "no-new-privileges:true" in host.get("SecurityOpt", [])
+                      and host.get("RestartPolicy", {}).get("Name") == "no"
+                      and host.get("NetworkMode") == "cf-ten-" + plan["run_id"]
+                      and set(info.get("NetworkSettings", {}).get("Networks", {})) == {"cf-ten-" + plan["run_id"]}
+                      and info["NetworkSettings"]["Networks"]["cf-ten-" + plan["run_id"]].get("NetworkID") == network_id
+                      and not any(rows for rows in (info.get("NetworkSettings", {}).get("Ports") or {}).values()),
+                      "ten_service_runtime_constraints")
+        smoke.require(re.fullmatch(r"[0-9]+:[0-9]+", config.get("User", "")) is not None
+                      and all(0 < int(part) < 2**31 for part in config["User"].split(":")),
+                      "ten_service_numeric_user")
+        smoke.require(config.get("Cmd") == plan["shipping_argv"][name]
+                      and config.get("Entrypoint") == TEN_ENTRYPOINT, "ten_service_intrinsic_deadline_argv")
+        mounts = info.get("Mounts", [])
+        smoke.require(all(m.get("Type") in {"bind", "tmpfs"}
+                          and Path(m.get("Destination", "")).is_absolute()
+                          and ".." not in Path(m["Destination"]).parts
+                          and (not any(m.get("Destination", "").startswith(prefix)
+                                       for prefix in ("/proc", "/sys", "/dev", "/run", "/var/run"))
+                               or (name == "db" and m["Type"] == "tmpfs"
+                                   and m.get("Destination") == "/var/run/postgresql"))
+                          and (m["Type"] != "bind" or (m.get("Source", "").startswith(plan["target_root"] + "/")
+                               and ".." not in Path(m["Source"]).parts)) for m in mounts), "ten_service_unowned_mount")
+        smoke.require(set(plan["images"][name].get("declared_volumes", [])) <= {m["Destination"] for m in mounts},
+                      "ten_service_implicit_volume")
+    return ids, starts
+
+
+def ten_service_snapshot(request, container_ids, *, expected_commit, expected_tree, runner=smoke.docker_runner,
+                         environ=None):
+    """Collect owned Docker metadata and capacities only; no exec, data or secrets."""
+    start = datetime.fromisoformat(request["observation"]["observed_at"].replace("Z", "+00:00"))
+    plan = ten_service_plan(request, expected_commit=expected_commit, expected_tree=expected_tree, now=start)
+    smoke.require(plan["phase"] == "runtime" and type(container_ids) is dict
+                  and set(container_ids) == set(TEN_LIMITS)
+                  and len(set(container_ids.values())) == 10
+                  and all(type(v) is str and re.fullmatch(r"[0-9a-f]{64}", v) for v in container_ids.values()),
+                  "ten_service_complete_container_ids")
+    observed = ten_service_observation(expected_commit=expected_commit, expected_tree=expected_tree,
+                                       runner=runner, environ=environ)
+    smoke.require(observed["github_run_id"] == plan["github_run_id"] and observed["same_filesystem"] is True
+                  and (observed["storage_driver"], observed["snapshotter_type"]) ==
+                      (request["observation"]["storage_driver"], request["observation"]["snapshotter_type"])
+                  and observed["cached_pg"]["id"] == TEN_PG_ID and TEN_PG_REF in observed["cached_pg"]["repo_digests"],
+                  "ten_service_snapshot_job_binding")
+    def read(args):
+        done = runner(["docker", *args], capture_output=True, text=True, timeout=20,
+                      env={"PATH": "/usr/local/bin" + os.pathsep + os.defpath, "LANG": "C.UTF-8"})
+        smoke.require(done.returncode == 0, "ten_service_snapshot_read_failed")
+        return json.loads(done.stdout)
+    network_name = "cf-ten-" + plan["run_id"]
+    networks = read(["network", "inspect", network_name])
+    smoke.require(type(networks) is list and len(networks) == 1, "ten_service_private_network")
+    net = networks[0]
+    smoke.require(net.get("Internal") is True and net.get("Labels", {}).get(TEN_LABEL) == plan["run_id"]
+                  and set(net.get("Containers", {})) == set(container_ids.values()), "ten_service_private_network")
+    infos = read(["container", "inspect", *container_ids.values()])
+    smoke.require(type(infos) is list and len(infos) == 10, "ten_service_complete_container_ids")
+    reverse = {value: name for name, value in container_ids.items()}
+    containers = {}
+    for info in infos:
+        identity = info.get("Id")
+        smoke.require(identity in reverse and reverse[identity] not in containers
+                      and info.get("Config", {}).get("Labels", {}).get(TEN_LABEL) == plan["run_id"],
+                      "ten_service_container_identity")
+        # Do not retain Config.Env, proxy strings, log output or arbitrary labels.
+        config = info["Config"]
+        containers[reverse[identity]] = {key: info[key] for key in
+                                       ("Id", "Image", "State", "HostConfig", "Mounts", "NetworkSettings", "RestartCount")}
+        containers[reverse[identity]]["Config"] = {key: config[key] for key in ("User", "Entrypoint", "Cmd")}
+        containers[reverse[identity]]["Config"]["Labels"] = {TEN_LABEL: plan["run_id"]}
+        host = containers[reverse[identity]]["HostConfig"]
+        containers[reverse[identity]]["HostConfig"] = {key: host.get(key) for key in
+            ("Memory", "MemorySwap", "NanoCpus", "PidsLimit", "Privileged", "ReadonlyRootfs", "CapDrop", "CapAdd",
+             "SecurityOpt", "RestartPolicy", "NetworkMode", "Tmpfs")}
+        containers[reverse[identity]]["State"] = {key: info["State"].get(key) for key in
+                                                 ("Running", "Status", "StartedAt", "OOMKilled", "Error")}
+        containers[reverse[identity]]["NetworkSettings"] = {
+            "Ports": info["NetworkSettings"].get("Ports"),
+            "Networks": {key: {"NetworkID": value.get("NetworkID")} for key, value in
+                         info["NetworkSettings"].get("Networks", {}).items()}}
+    _ten_container_constraints(containers, plan, net["Id"])
+    elapsed = (datetime.now(UTC) - start).total_seconds()
+    smoke.require(0 <= elapsed <= 600 and observed["root_available_bytes"] >= 8 * TEN_GIB
+                  and observed["available_memory_bytes"] >= TEN_GIB, "ten_service_resource_reserve")
+    return {"schema": "costflow.ten-service.snapshot.v1", "run_id": plan["run_id"],
+        "github_run_id": plan["github_run_id"], "plan_sha256": smoke.digest(plan),
+        "network": {"name": network_name, "id": net["Id"], "internal": True, "label": plan["run_id"]},
+        "snapshot": {"elapsed_seconds": elapsed, "containers": containers},
+        "resource_sample": {"elapsed_seconds": elapsed,
+                            **{key: observed[key] for key in ("root_available_bytes", "available_memory_bytes")}},
+        "docker_mutations": 0, "registry_requests": 0}
+
+
+def ten_service_acceptance(record, *, expected_commit, expected_tree):
+    """Check one run's private native evidence, not accumulated historical success."""
+    smoke.require(record.get("schema") == "costflow.ten-service.acceptance.v1", "ten_service_acceptance_schema")
+    request = record["admission"]
+    # Admission is evaluated at its recorded start; actual lifetime is checked below.
+    start = datetime.fromisoformat(request["observation"]["observed_at"].replace("Z", "+00:00"))
+    plan = ten_service_plan(request, expected_commit=expected_commit, expected_tree=expected_tree, now=start)
+    smoke.require(plan["phase"] == "runtime" and record.get("plan_sha256") == smoke.digest(plan)
+                  and record.get("run_id") == plan["run_id"], "ten_service_run_binding")
+    run_id, network = record["run_id"], record["network"]
+    smoke.require(network.get("internal") is True and network.get("label") == run_id
+                  and network.get("name") == "cf-ten-" + run_id
+                  and re.fullmatch(r"[0-9a-f]{64}", network.get("id", "")), "ten_service_private_network")
+    snapshots = record["snapshots"]
+    smoke.require(type(snapshots) is list and len(snapshots) >= 2, "ten_service_common_running_window")
+    expected_ids, first_start = None, None
+    previous = -1
+    for snapshot in snapshots:
+        second = snapshot.get("elapsed_seconds")
+        smoke.require(type(second) in (int, float) and math.isfinite(second) and 0 <= second <= 600
+                      and previous < second, "ten_service_snapshot_time")
+        previous = second
+        containers = snapshot["containers"]
+        smoke.require(type(containers) is dict and set(containers) == set(TEN_LIMITS), "ten_service_common_running_window")
+        ids, starts = _ten_container_constraints(containers, plan, network["id"])
+        smoke.require(all((datetime.fromisoformat(value.replace("Z", "+00:00")) - start).total_seconds() <= second
+                          for value in starts.values()), "ten_service_container_start_time")
+        smoke.require(expected_ids is None or ids == expected_ids, "ten_service_container_replaced")
+        smoke.require(first_start is None or starts == first_start, "ten_service_container_restarted")
+        expected_ids = ids
+        first_start = starts
+    smoke.require(snapshots[-1]["elapsed_seconds"] - snapshots[0]["elapsed_seconds"] >= 5,
+                  "ten_service_common_running_window")
+    proofs = record["proofs"]
+    for field in ("image_inventory", "shipping_argv", "intrinsic_deadlines", "schema_oracle", "sql_readback",
+                  "auth_tls_protocol", "http_readback", "job_readback", "retention_readback", "cleanup_readback"):
+        proof = proofs[field]
+        _ten_digest(proof.get("record_sha256"))
+        smoke.require(proof.get("run_id") == run_id and proof.get("github_run_id") == plan["github_run_id"]
+                      and (proof.get("source_commit"), proof.get("source_tree")) == (expected_commit, expected_tree)
+                      and proof.get("plan_sha256") == smoke.digest(plan), "ten_service_proof_run_binding")
+    probe = record["readback"]
+    smoke.require(probe.get("postgres_version_num") == 150008 and probe.get("auth_migrations") == 69
+                  and probe.get("pooler_tenants") == 1 and probe.get("pooler_metadata_tables") == 5
+                  and probe.get("migration_ledger_rows") == 74 and probe.get("session_column_type") == "uuid"
+                  and probe.get("ai_table_count") == 5 and probe.get("ai_provider_secret_rows") == 0,
+                  "ten_service_schema_readback")
+    smoke.require(probe.get("health_statuses") == {name: 200 for name in
+                  ("auth", "kong_auth", "business_ready", "admin_service", "ai_gateway", "supavisor")}
+                  and probe.get("native_health_exit_codes") == {"db": 0, "kong": 0, "rest": 0}
+                  and probe.get("admin_boundary") == {"unauthorized": 401, "docs": 404, "openapi": 404}
+                  and probe.get("admin_workflow") == {"create": True, "reset": True, "disable": True, "role_denied": True}
+                  and probe.get("ai_workers") == 2 and probe.get("auth_session_cases") == 15
+                  and probe.get("session_sql_rows") == 17 and probe.get("tls_versions") == ["TLSv1.2", "TLSv1.3"],
+                  "ten_service_protocol_readback")
+    verify_cold_start_jobs(probe["bootstrap_jobs"])
+    verify_import_jobs(probe["import_jobs"], probe["expected_import_job_ids"])
+    smoke.require(probe.get("project_sql_total") == probe.get("project_provider_total") == "50.00"
+                  and probe.get("protected_before_sha256") == probe.get("protected_after_sha256")
+                  and probe.get("retention") == {"old_remaining": 0, "current_remaining": 1, "deleted_audit": 1,
+                                                   "target": "staging"}, "ten_service_durable_readback")
+    _ten_digest(probe.get("protected_before_sha256"))
+    smoke.require(type(record.get("elapsed_seconds")) in (int, float) and math.isfinite(record["elapsed_seconds"]),
+                  "ten_service_cleanup_or_scope")
+    _ten_resource_samples(record["resource_samples"], request["observation"],
+                          peak=plan["added_disk_peak_bytes"], last_second=record["elapsed_seconds"])
+    cleanup = record["cleanup"]
+    smoke.require(cleanup.get("complete") is True and cleanup.get("errors") == []
+                  and set(cleanup.get("absent_container_ids", [])) == set(expected_ids.values())
+                  and cleanup.get("network_absent") is True and cleanup.get("helper_processes_reaped") is True
+                  and cleanup.get("private_files_absent") is True and cleanup.get("owned_new_images_absent") is True
+                  and cleanup.get("baseline_inventory_restored") is True
+                  and type(record.get("elapsed_seconds")) in (int, float)
+                  and snapshots[-1]["elapsed_seconds"] <= record["elapsed_seconds"] <= 690
+                  and type(record.get("production_calls")) is int and type(record.get("provider_calls")) is int
+                  and record["production_calls"] == record["provider_calls"] == 0,
+                  "ten_service_cleanup_or_scope")
+    return {"schema": "costflow.ten-service.evidence-check.v1", "evidence_consistency_valid": True,
+        "canonical_service_count": 10, "run_id": run_id, "source_commit": expected_commit,
+        "source_tree": expected_tree, "plan_sha256": smoke.digest(plan),
+        "native_evidence_sha256": smoke.digest(record), "production_parity": "unverified",
+        "ten_service_qualified": False, "protocol_evidence_independently_verified": False,
+        "production_recovery_qualified": False, "execution_performed_by_checker": False}
 
 
 def verify_owned_process(process, created, run_id, *, check_resources=True):
@@ -1089,7 +1543,41 @@ def main(argv=None):
     parser.add_argument("--output", type=Path)
     parser.add_argument("--expected-commit")
     parser.add_argument("--expected-tree")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--ten-service-observe", action="store_true", help="Read-only existing Linux CI job capacity/cache")
+    modes.add_argument("--ten-service-plan", type=Path, help="Private admission JSON; no execution")
+    modes.add_argument("--ten-service-snapshot", type=Path, help="Private admission and exact IDs; read-only Docker snapshot")
+    modes.add_argument("--ten-service-check", type=Path, help="Check one run's private ten-service evidence")
+    parser.add_argument("--expected-record-sha256")
     args = parser.parse_args(argv)
+    record_path = args.ten_service_plan or args.ten_service_snapshot or args.ten_service_check
+    if args.ten_service_observe or record_path:
+        if args.execute or not all(v and re.fullmatch(r"[0-9a-f]{40}", v)
+                                  for v in (args.expected_commit, args.expected_tree)):
+            parser.error("ten-service modes require exact source identities and cannot use --execute")
+        from scripts import server_rebuild_reference as reference
+        try:
+            if args.ten_service_observe:
+                result = ten_service_observation(expected_commit=args.expected_commit, expected_tree=args.expected_tree)
+            else:
+                record = reference._private_record(record_path.absolute(), args.expected_record_sha256)
+                if args.ten_service_plan:
+                    result = ten_service_plan(record, expected_commit=args.expected_commit, expected_tree=args.expected_tree)
+                elif args.ten_service_snapshot:
+                    result = ten_service_snapshot(record["admission"], record["container_ids"],
+                        expected_commit=args.expected_commit, expected_tree=args.expected_tree)
+                else:
+                    result = ten_service_acceptance(record, expected_commit=args.expected_commit, expected_tree=args.expected_tree)
+            if args.output:
+                digest = reference._write_private_compose(args.output.absolute(), result)
+                print(json.dumps({"record_sha256": digest, "docker_mutations": 0, "registry_requests": 0}))
+            else:
+                print(json.dumps(result, sort_keys=True))
+            return 0
+        except (smoke.SmokeFailure, reference.ReferenceError, OSError, ValueError, KeyError, TypeError, StopIteration) as exc:
+            code = str(exc) if isinstance(exc, (smoke.SmokeFailure, reference.ReferenceError)) else type(exc).__name__
+            print(json.dumps({"status": "blocked", "code": code, "execution_performed": False}))
+            return 2
     if not args.execute:
         print(
             json.dumps(

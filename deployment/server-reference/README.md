@@ -63,6 +63,14 @@ no RepoDigest and was removed after checks. Full auth, simultaneous ten-service
 Compose/TLS, real-data recovery, production capacity and deploy/rollback gates
 remain unqualified; reference execution flags are unchanged.
 
+The [existing CI resource and ten-service acceptance plan](TEN_SERVICE_CI_ACCEPTANCE.md)
+now binds a successful exact PG pull in the retained Linux job to a proposed
+future serial acceptance stage. It adds read-only observation/snapshot and
+private-record consistency modes to the existing synthetic API rehearsal entry.
+The old CI job is completed/cancelled; fresh COW storage, free space, cgroup
+headroom, included minutes and current-run protocol/cleanup evidence remain
+required. No new CI stage was activated and no ten-service acceptance is claimed.
+
 ## What is defined and checked
 
 The owner-observed versions are `supabase/postgres:15.8.1.085`,

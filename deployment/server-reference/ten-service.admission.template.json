@@ -1,0 +1,247 @@
+{
+  "notice": "INCOMPLETE TEMPLATE. Copy one section to a private record and fill unknowns from fresh native readback. Never fabricate acceptance evidence.",
+  "acquisition": {
+    "schema": "costflow.ten-service.admission.v1",
+    "phase": "acquisition",
+    "observation": {
+      "observed_at": null,
+      "github_run_id": null,
+      "source_commit": null,
+      "source_tree": null,
+      "source_dirty": null,
+      "storage_driver": null,
+      "snapshotter_type": null,
+      "same_filesystem": null,
+      "root_available_bytes": null,
+      "available_memory_bytes": null,
+      "cpu_millicores": null,
+      "cached_pg": null,
+      "schema": "costflow.ten-service.observation.v1",
+      "repository": "justintanghx/CostFlow",
+      "github_job": "postgres-linux"
+    },
+    "cost": {
+      "observed_at": null,
+      "owner_evidence_sha256": null,
+      "existing_authorized_job": null,
+      "standard_runner": null,
+      "github_run_id": null,
+      "included_minutes_remaining": null,
+      "job_seconds_remaining": null,
+      "repository_visibility": "private",
+      "github_job": "postgres-linux",
+      "max_incremental_usd": 0
+    },
+    "run_id": null,
+    "target_root": null
+  },
+  "runtime": {
+    "schema": "costflow.ten-service.admission.v1",
+    "phase": "runtime",
+    "observation": {
+      "observed_at": null,
+      "github_run_id": null,
+      "source_commit": null,
+      "source_tree": null,
+      "source_dirty": null,
+      "storage_driver": null,
+      "snapshotter_type": null,
+      "same_filesystem": null,
+      "root_available_bytes": null,
+      "available_memory_bytes": null,
+      "cpu_millicores": null,
+      "cached_pg": null,
+      "schema": "costflow.ten-service.observation.v1",
+      "repository": "justintanghx/CostFlow",
+      "github_job": "postgres-linux"
+    },
+    "cost": {
+      "observed_at": null,
+      "owner_evidence_sha256": null,
+      "existing_authorized_job": null,
+      "standard_runner": null,
+      "github_run_id": null,
+      "included_minutes_remaining": null,
+      "job_seconds_remaining": null,
+      "repository_visibility": "private",
+      "github_job": "postgres-linux",
+      "max_incremental_usd": 0
+    },
+    "run_id": null,
+    "target_root": null,
+    "acquisition": {
+      "admission": null,
+      "plan_sha256": null,
+      "readback_sha256": null,
+      "resource_samples": null
+    },
+    "images": {
+      "db": {
+        "id": "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d",
+        "platform": "linux/amd64",
+        "cache_readback": null,
+        "declared_volumes": null
+      },
+      "auth": {
+        "id": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+        "platform": "linux/amd64",
+        "cache_readback": null,
+        "declared_volumes": null
+      },
+      "kong": {
+        "id": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+        "platform": "linux/amd64",
+        "cache_readback": null,
+        "declared_volumes": null
+      },
+      "rest": {
+        "id": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+        "platform": "linux/amd64",
+        "cache_readback": null,
+        "declared_volumes": null
+      },
+      "supavisor": {
+        "id": "sha256:992c366444f204bd97d05abbb0cc62d0c60bbe702dfeb2175e95cd2e46756b25",
+        "platform": "linux/amd64",
+        "cache_readback": null,
+        "declared_volumes": null
+      },
+      "business_api": {
+        "id": null,
+        "platform": "linux/amd64",
+        "cache_readback": null,
+        "declared_volumes": null,
+        "source_commit": null,
+        "source_tree": null,
+        "size_bytes": null,
+        "source_archive_sha256": null,
+        "build_recipe_sha256": null,
+        "dependency_inventory_sha256": null
+      },
+      "admin_service": {
+        "id": null,
+        "platform": "linux/amd64",
+        "cache_readback": null,
+        "declared_volumes": null,
+        "source_commit": null,
+        "source_tree": null,
+        "size_bytes": null,
+        "source_archive_sha256": null,
+        "build_recipe_sha256": null,
+        "dependency_inventory_sha256": null
+      },
+      "ai_gateway": {
+        "id": null,
+        "platform": "linux/amd64",
+        "cache_readback": null,
+        "declared_volumes": null,
+        "source_commit": null,
+        "source_tree": null,
+        "size_bytes": null,
+        "source_archive_sha256": null,
+        "build_recipe_sha256": null,
+        "dependency_inventory_sha256": null
+      },
+      "projection_job_executor": {
+        "id": null,
+        "platform": "linux/amd64",
+        "cache_readback": null,
+        "declared_volumes": null,
+        "source_commit": null,
+        "source_tree": null,
+        "size_bytes": null,
+        "source_archive_sha256": null,
+        "build_recipe_sha256": null,
+        "dependency_inventory_sha256": null
+      },
+      "diagnostics_retention": {
+        "id": null,
+        "platform": "linux/amd64",
+        "cache_readback": null,
+        "declared_volumes": null,
+        "source_commit": null,
+        "source_tree": null,
+        "size_bytes": null,
+        "source_archive_sha256": null,
+        "build_recipe_sha256": null,
+        "dependency_inventory_sha256": null
+      }
+    },
+    "shipping_argv": {
+      "db": [
+        "docker-entrypoint.sh",
+        "postgres",
+        "-D",
+        "/etc/postgresql"
+      ],
+      "auth": [
+        "auth"
+      ],
+      "rest": [
+        "/bin/postgrest"
+      ],
+      "kong": [
+        "/bin/sh",
+        "/home/kong/kong-entrypoint.sh"
+      ],
+      "business_api": [
+        "uvicorn",
+        "business_api.app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080"
+      ],
+      "admin_service": [
+        "uvicorn",
+        "app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080"
+      ],
+      "ai_gateway": [
+        "uvicorn",
+        "ai_gateway.app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080",
+        "--workers",
+        "2"
+      ],
+      "projection_job_executor": [
+        "python",
+        "-m",
+        "business_api.compute_projection_jobs",
+        "--loop"
+      ],
+      "supavisor": [
+        "/usr/bin/tini",
+        "-s",
+        "-g",
+        "--",
+        "/app/limits.sh",
+        "/bin/sh",
+        "-c",
+        "/app/bin/migrate && /app/bin/supavisor eval \"$(cat /etc/pooler/pooler.exs)\" && /app/bin/server"
+      ],
+      "diagnostics_retention": [
+        "python",
+        "-m",
+        "business_api.diagnostics_retention_scheduler",
+        "--apply",
+        "--loop",
+        "--target",
+        "staging"
+      ]
+    },
+    "lifetime_proof": {
+      "wrapper_sha256": null,
+      "pid1_is_supervising_parent": null,
+      "ordinary_child_term_exit": null,
+      "ignoring_child_kill_exit": null,
+      "detached_probe_absence_verified": null
+    }
+  }
+}
