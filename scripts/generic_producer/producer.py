@@ -26,7 +26,7 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY = "justintanghx/CostFlow"
 OWNER = "justintanghx"
-REF = "costflow-unsigned-generic-v2"
+REF = "costflow-unsigned-generic-v3"
 WORKFLOW = ".github/workflows/cloud-unsigned-generic.yml"
 CI = ".github/workflows/ci.yml"
 ARTIFACT = "costflow-unsigned-product"
@@ -315,6 +315,64 @@ def source_profile(proof, lock_files, base_profile, source_sha, ci_rule=CI_RULE)
     return result
 
 
+def metadata_endpoint(suffix):
+    """Closed literal endpoint labels; no commit, token, URL or response bytes."""
+    if suffix.startswith("git/commits/"):
+        endpoint = "COMMIT"
+    elif suffix.startswith("actions/workflows/cloud-unsigned-generic.yml/"):
+        endpoint = "PRODUCER_HISTORY"
+    elif suffix.startswith("actions/workflows/ci.yml/"):
+        endpoint = "LATEST_CI"
+    elif suffix.startswith("actions/runs/"):
+        endpoint = ("CI_JOBS" if "/attempts/1/jobs" in suffix else
+                    "ARTIFACTS" if "/artifacts" in suffix else "RUN")
+    elif suffix.startswith("pulls/"):
+        endpoint = "PR"
+    elif suffix.startswith("contents/"):
+        path = suffix.removeprefix("contents/").split("?ref=", 1)[0]
+        endpoint = {
+            CI: "CI_WORKFLOW", WORKFLOW: "PRODUCER_WORKFLOW",
+            ".python-version": "PYTHON_VERSION", "costflow/__init__.py": "PRODUCT_VERSION",
+            "requirements/cloud-locks.json": "LOCK_MANIFEST", "CostFlow.spec": "BUILD_RECIPE",
+            "scripts/cloud_dev.py": "CLOUD_DEV_RECIPE",
+            "requirements.txt": "APP_REQUIREMENTS", "requirements-dev.txt": "DEV_REQUIREMENTS",
+            "business_api/requirements.txt": "API_REQUIREMENTS",
+            "requirements/cloud-dev.in": "DEV_LOCK_INPUT", "requirements/cloud-build.in": "BUILD_LOCK_INPUT",
+            "requirements/cloud-dev.lock": "DEV_LOCK_BYTES", "requirements/cloud-build.lock": "BUILD_LOCK_BYTES",
+        }.get(path, "UNKNOWN")
+    else:
+        endpoint = "UNKNOWN"
+    return endpoint
+
+
+def metadata_failure_code(suffix, error):
+    """Only fixed endpoint/stage/kind/status labels; never exception text or URL."""
+    endpoint = metadata_endpoint(suffix)
+    stage_value = getattr(error, "stage", None)
+    stage = {"generic-metadata-get": "GET", "generic-metadata-body": "BODY",
+             "generic-metadata-decode": "DECODE", "generic-metadata-close": "CLOSE"}.get(
+                 stage_value, "UNKNOWN") if isinstance(stage_value, str) else "UNKNOWN"
+    kind = getattr(error, "kind", None)
+    kind = kind if isinstance(kind, str) else None
+    kinds = {"tls": "TLS", "timeout": "TIMEOUT", "wall-timeout": "WALL_TIMEOUT",
+             "network": "NETWORK", "transport": "TRANSPORT", "deadline": "DEADLINE",
+             "metadata-limit": "METADATA_LIMIT", "metadata-json": "METADATA_JSON",
+             "operation": "OPERATION", "response-close": "RESPONSE_CLOSE"}
+    if kind == "http":
+        status = getattr(error, "http_status", None)
+        statuses = {401: "HTTP_401", 403: "HTTP_403", 404: "HTTP_404", 429: "HTTP_429",
+                    500: "HTTP_500", 502: "HTTP_502", 503: "HTTP_503", 504: "HTTP_504"}
+        label = statuses.get(status, "HTTP_OTHER") if type(status) is int else "HTTP_OTHER"
+    else:
+        label = kinds.get(kind, "UNKNOWN")
+        if label == "UNKNOWN":
+            label = {TypeError: "TYPE", KeyError: "KEY", AttributeError: "ATTRIBUTE",
+                     ImportError: "IMPORT", ModuleNotFoundError: "IMPORT",
+                     ValueError: "VALUE", OSError: "OS", TimeoutError: "TIMEOUT"}.get(
+                         type(error), "UNEXPECTED")
+    return "GENERIC_API_" + endpoint + "_" + stage + "_" + label
+
+
 class Reader:
     """Literal same-repository GETs using the existing bounded HTTP mechanics."""
     def __init__(self, token, *, get=None, clock=time.monotonic):
@@ -322,6 +380,7 @@ class Reader:
                 and all(ord(c) >= 33 for c in token), "EPHEMERAL_READ_TOKEN")
         self.token, self.injected, self.clock = token, get, clock
         self.deadline = clock() + LIMITS["api_seconds"]
+        self.metadata_call_number = 0
 
     def get(self, suffix):
         require(self.clock() < self.deadline, "API_DEADLINE")
@@ -333,17 +392,26 @@ class Reader:
                           and hex_value(suffix[-40:], 40)
                           for path in SOURCE_PATHS | LOCK_PATHS | {CI, WORKFLOW}))
         require(bool(allowed), "LITERAL_API_ENDPOINT")
+        self.metadata_call_number += 1
+        diagnostic = {"generic_metadata": metadata_endpoint(suffix), "call": self.metadata_call_number}
+        print(encoded({**diagnostic, "state": "start"}).decode(), file=sys.stderr, flush=True)
         if self.injected is not None:
             value = self.injected(suffix)
         else:
-            from scripts import cloud_release_assets as acquisition
-            value = acquisition._json_response(acquisition.HttpTransport(),
-                    "https://api.github.com/repos/" + REPOSITORY + "/" + suffix,
-                    {"Authorization": "Bearer " + self.token, "Accept": "application/vnd.github+json",
-                     "X-GitHub-Api-Version": "2022-11-28"}, self.deadline,
-                    stage="generic-metadata", retries=[])
+            try:
+                from scripts import cloud_release_assets as acquisition
+                value = acquisition._json_response(acquisition.HttpTransport(),
+                        "https://api.github.com/repos/" + REPOSITORY + "/" + suffix,
+                        {"Authorization": "Bearer " + self.token, "Accept": "application/vnd.github+json",
+                         "X-GitHub-Api-Version": "2022-11-28"}, self.deadline,
+                        stage="generic-metadata", retries=[])
+            except Exception as error:
+                code = metadata_failure_code(suffix, error)
+                print(encoded({**diagnostic, "state": "failed", "reason_code": code}).decode(), file=sys.stderr, flush=True)
+                raise ProducerError(code) from None
         require(isinstance(value, dict) and len(encoded(value)) <= LIMITS["api_json_bytes"]
                 and self.clock() < self.deadline, "API_RESPONSE_CAP")
+        print(encoded({**diagnostic, "state": "complete"}).decode(), file=sys.stderr, flush=True)
         return value
 
     def file(self, name, commit):
