@@ -156,8 +156,8 @@ python scripts/cloud_dev.py workload --rows 30000 --output /tmp/costflow-workloa
 Windows owns desktop, DPAPI, Qt and client integration, including both independent
 Qt/SSE process tests. Linux owns server-only PostgreSQL/API tests and Linux host,
 bootstrap, Bash, filesystem, fixed-CA, migration and extractor contracts. The
-reviewed C split retains 57 Windows client tests and executes 678 server/recovery
-tests on Linux; the Linux operational A selection contains 756 parent tests and
+reviewed C split retains 63 Windows client tests and executes 672 server/recovery
+tests on Linux; the Linux operational A selection contains 757 parent tests and
 Linux B executes the one native age/PTY round-trip contract.
 The local retained full Gate keeps all tests. Hosted receipts for A/B/C on both
 platforms must prove one clean source commit/tree, Python 3.13.7, matching lock
@@ -174,11 +174,17 @@ from parent node identities; failures in either block qualification.
 
 The Linux job tests optional Tencent SDKs in an isolated runtime with exact pins
 common/lighthouse 3.1.177 and TAT 3.1.106. Application runtimes receive no Tencent
-SDK, credentials or production access. The three existing jobs retain their names
-with 60/45/5 minute caps: 110 raw job-minutes, at most 170 conservative units.
-Complete reports share the existing 20 MiB reservation (15 MiB Windows, 5 MiB
-Linux), with one MiB per artifact reserved for packaging overhead, at most 256
-files, one-day retention and no cache. Oversize evidence blocks upload rather
+SDK, credentials or production access. The final candidate runs six jobs:
+`windows-a`, `windows-b`, `windows-c`, `postgres-server`,
+`postgres-publication`, and `postgres-coverage`, with respective caps of
+25/35/40/40/25/5 minutes: 170 raw job-minutes, at most 270 conservative units.
+Each test job owns a fresh PostgreSQL instance. Linux server C retains 630
+nodes; publication C retains its complete 42-node module serially. The coverage
+job verifies all seven A/B/C receipts from the five test-job artifacts.
+Complete reports reserve 55 MiB (15 MiB per Windows artifact and 5 MiB per
+Linux artifact), with one MiB per artifact reserved for packaging overhead,
+at most 256 files per artifact, one-day retention and no cache.
+Oversize evidence blocks upload rather
 than truncating reports. A changed CI workflow hash requires a new reviewed
 immutable producer control binding and the matching signing intake binding;
 previous control tags and historical receipts remain unchanged. This candidate
