@@ -1,8 +1,8 @@
-"""Reviewed standalone installer candidate; plan by default, never publishes settings.
+"""Pinned cloud preparation and paired settings; never publishes an environment.
 
-Stage these exact bytes outside the source checkout before owner-approved use.
-The application checkout is deliberately pinned to the already published source,
-not to the later commit that packages this installer candidate.
+Execution requires explicit source and directory bindings. The reviewed defaults
+describe a candidate only. Render both settings from one clean definition commit;
+stage its SHA-bound helper without rewriting historical Python source.
 """
 
 from __future__ import annotations
@@ -11,17 +11,19 @@ import argparse
 import hashlib
 import json
 import os
+import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 REPOSITORY = "https://github.com/justintanghx/CostFlow.git"
 BRANCH = "cloud/cloud-chain-integration-20261002"
-COMMIT = "2c56322e67256647ccafb540c9e614921fdba4b3"
-TREE = "cc3b9b1dcf2fbe2cf9c9df61159754c96d8e9130"
+COMMIT = "95fda64de9e06ddd31be23edcf09319dee42740a"
+TREE = "b95947a2c40e6131159b4c882e0fb7982ac72009"
 PYTHON_VERSION = "3.13.7"
-CHECKOUT = Path("/workspace/CostFlow-Recovery-task-2c56322e")
-VENV = Path("/workspace/CostFlow-Recovery-venv")
+CHECKOUT = Path("/workspace/CostFlow-Recovery-task-95fda64d")
+VENV = Path("/workspace/CostFlow-Recovery-venv-95fda64d")
 LOCK_HASHES = {
     "requirements/cloud-locks.json": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
     "requirements/cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
@@ -119,7 +121,16 @@ def checked_path(value):
     return path
 
 
-def check_source(checkout):
+def check_pin(commit, tree):
+    require(
+        all(type(value) is str and re.fullmatch(r"[0-9a-f]{40}", value)
+            for value in (commit, tree)),
+        "ExplicitFullSourcePinRequired", "arguments",
+    )
+
+
+def check_source(checkout, *, commit=COMMIT, tree=TREE):
+    check_pin(commit, tree)
     checkout = checked_path(checkout)
     require(checkout.is_dir(), "PreparedCheckoutMissing", "source_identity")
 
@@ -131,8 +142,9 @@ def check_source(checkout):
         "CheckoutRootMismatch",
         "source_identity",
     )
-    require(git("rev-parse", "HEAD") == COMMIT, "SourceCommitMismatch", "source_identity")
-    require(git("rev-parse", "HEAD^{tree}") == TREE, "SourceTreeMismatch", "source_identity")
+    require(git("rev-parse", "HEAD") == commit, "SourceCommitMismatch", "source_identity")
+    require(git("rev-parse", "HEAD^{tree}") == tree, "SourceTreeMismatch", "source_identity")
+    require(not git("branch", "--show-current"), "DetachedSourceRequired", "source_identity")
     require(
         not git("status", "--porcelain", "--untracked-files=all"),
         "PreparedCheckoutDirty",
@@ -167,9 +179,9 @@ def check_source(checkout):
         raise BootstrapError("SourceLockReadInvalid", "source_locks") from None
     return {
         "checkout": str(checkout),
-        "commit": COMMIT,
-        "tree": TREE,
-        "branch": git("branch", "--show-current") or "detached",
+        "commit": commit,
+        "tree": tree,
+        "branch": "detached",
         "git_status": "",
         "lock_sha256": LOCK_HASHES,
     }
@@ -226,7 +238,7 @@ def check_runtime(checkout, venv):
     return dict(result, pip_check="passed", dependencies_installed=False)
 
 
-def verify(checkout, venv, *, require_cwd=True):
+def verify(checkout, venv, *, require_cwd=True, commit=COMMIT, tree=TREE):
     # Identity fails before any runtime/setup action, including on the old a32b checkout.
     if require_cwd:
         require(
@@ -234,7 +246,7 @@ def verify(checkout, venv, *, require_cwd=True):
             "TaskCwdMismatch",
             "source_identity",
         )
-    source = check_source(checkout)
+    source = check_source(checkout, commit=commit, tree=tree)
     return {
         "status": "passed",
         "mode": "verify",
@@ -255,7 +267,9 @@ def repository_marker(marker):
         raise BootstrapError("RepositoryBoundaryUnreadable", "paths") from None
 
 
-def prepare(checkout, venv, *, local_source=None, allow_locked_install=False):
+def prepare(checkout, venv, *, local_source=None, allow_locked_install=False,
+            commit=COMMIT, tree=TREE):
+    check_pin(commit, tree)
     require(
         ".".join(map(str, sys.version_info[:3])) == PYTHON_VERSION,
         "BootstrapPythonMismatch",
@@ -280,8 +294,8 @@ def prepare(checkout, venv, *, local_source=None, allow_locked_install=False):
             source = checked_path(local_source)
             require(source.is_dir(), "LocalSourceMissing", "local_source")
             require(
-                run(["git", "rev-parse", COMMIT + "^{tree}"], cwd=source, stage="local_source")
-                == TREE,
+                run(["git", "rev-parse", commit + "^{tree}"], cwd=source, stage="local_source")
+                == tree,
                 "LocalSourcePinMissing",
                 "local_source",
             )
@@ -302,12 +316,12 @@ def prepare(checkout, venv, *, local_source=None, allow_locked_install=False):
             stage="clone",
         )
         run(
-            ["git", "fetch", "--no-tags", "--depth", "1", "origin", COMMIT],
+            ["git", "fetch", "--no-tags", "--depth", "1", "origin", commit],
             cwd=checkout,
             stage="fetch_pin",
         )
-        run(["git", "checkout", "--detach", COMMIT], cwd=checkout, stage="checkout_pin")
-    check_source(checkout)  # Existing checkouts are verified, never reset or overwritten.
+        run(["git", "checkout", "--detach", commit], cwd=checkout, stage="checkout_pin")
+    check_source(checkout, commit=commit, tree=tree)
     installed = False
     if not venv.exists():
         require(allow_locked_install, "LockedInstallApprovalRequired", "setup")
@@ -326,19 +340,20 @@ def prepare(checkout, venv, *, local_source=None, allow_locked_install=False):
             timeout=1200,
         )
         installed = True
-    result = verify(checkout, venv, require_cwd=False)
+    result = verify(checkout, venv, require_cwd=False, commit=commit, tree=tree)
     result.update(mode="prepare", local_source_validation=local_source is not None)
     result["runtime"]["dependencies_installed"] = installed
     return result
 
 
-def plan():
+def plan(*, commit=COMMIT, tree=TREE, checkout=CHECKOUT, venv=VENV):
+    check_pin(commit, tree)
     return {
         "status": "candidate_not_published",
         "mode": "plan",
-        "source": {"repository": REPOSITORY, "branch_hint": BRANCH, "commit": COMMIT, "tree": TREE},
-        "checkout": str(CHECKOUT),
-        "venv": str(VENV),
+        "source": {"repository": REPOSITORY, "branch_hint": BRANCH, "commit": commit, "tree": tree},
+        "checkout": str(checkout),
+        "venv": str(venv),
         "python": PYTHON_VERSION,
         "lock_sha256": LOCK_HASHES,
         "source_checkout_is_detached_at_pin": True,
@@ -347,6 +362,42 @@ def plan():
         "network_calls": 0,
         "settings_published": False,
     }
+
+
+def render_settings(checkout, venv, *, commit, tree, helper_source_commit, helper_source_tree):
+    """Render two settings from one verified repository definition, without writes."""
+    check_pin(commit, tree)
+    check_pin(helper_source_commit, helper_source_tree)
+    checkout, venv = checked_path(checkout), checked_path(venv)
+    require(checkout != venv and checkout not in venv.parents and venv not in checkout.parents,
+            "CheckoutVenvOverlap", "paths")
+    definition = Path(__file__).resolve().parents[1]
+    require(run(["git", "rev-parse", "HEAD"], cwd=definition, stage="definition_identity")
+            == helper_source_commit, "DefinitionCommitMismatch", "definition_identity")
+    require(run(["git", "rev-parse", "HEAD^{tree}"], cwd=definition, stage="definition_identity")
+            == helper_source_tree, "DefinitionTreeMismatch", "definition_identity")
+    require(not run(["git", "status", "--porcelain", "--untracked-files=all"],
+                    cwd=definition, stage="definition_identity"),
+            "DefinitionDirty", "definition_identity")
+    helper_sha256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    helper = "/workspace/CostFlow-Recovery-bootstrap-" + helper_sha256[:12] + ".py"
+    values = {
+        "COMMIT": commit, "TREE": tree, "CHECKOUT": str(checkout), "VENV": str(venv),
+        "HELPER": helper, "HELPER_SHA256": helper_sha256,
+        "HELPER_SOURCE_COMMIT": helper_source_commit, "HELPER_SOURCE_TREE": helper_source_tree,
+    }
+    values.update({key + "_SHELL": shlex.quote(value) for key, value in list(values.items())})
+    result = plan(commit=commit, tree=tree, checkout=checkout, venv=venv)
+    result.update(mode="render-settings", helper_source_commit=helper_source_commit,
+                  helper_source_tree=helper_source_tree, helper=helper, helper_sha256=helper_sha256)
+    for field, filename in (("install_script", "install.sh.in"), ("start_skill", "start.md.in")):
+        content = (definition / "docs/cloud-environment" / filename).read_text(encoding="utf-8")
+        for key, value in values.items():
+            content = content.replace("@COSTFLOW_" + key + "@", value)
+        require("@COSTFLOW_" not in content, "UnresolvedSettingsMarker", "settings_render")
+        result[field] = content
+        result[field + "_sha256"] = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    return result
 
 
 class Parser(argparse.ArgumentParser):
@@ -358,29 +409,49 @@ def main(argv=None):
     try:
         parser = Parser(description=__doc__)
         parser.add_argument(
-            "mode", choices=("plan", "verify", "prepare"), nargs="?", default="plan"
+            "mode", choices=("plan", "verify", "prepare", "render-settings"), nargs="?", default="plan"
         )
-        parser.add_argument("--checkout", type=Path, default=CHECKOUT)
-        parser.add_argument("--venv", type=Path, default=VENV)
+        parser.add_argument("--checkout", type=Path)
+        parser.add_argument("--venv", type=Path)
+        parser.add_argument("--commit")
+        parser.add_argument("--tree")
+        parser.add_argument("--helper-source-commit")
+        parser.add_argument("--helper-source-tree")
         parser.add_argument("--local-source", type=Path)
         parser.add_argument("--allow-locked-install", action="store_true")
         args = parser.parse_args(argv)
+        if args.mode != "plan":
+            check_pin(args.commit, args.tree)
+            require(args.checkout is not None and args.venv is not None,
+                    "ExplicitTaskPathsRequired", "arguments")
+        else:
+            check_pin(args.commit or COMMIT, args.tree or TREE)
+        require(args.mode == "render-settings" or
+                (args.helper_source_commit is None and args.helper_source_tree is None),
+                "DefinitionPinsRequireSettingsRender", "arguments")
         require(
             args.mode == "prepare" or (args.local_source is None and not args.allow_locked_install),
             "PreparationFlagsRequirePrepare",
             "arguments",
         )
         result = (
-            plan()
+            plan(commit=args.commit or COMMIT, tree=args.tree or TREE,
+                 checkout=args.checkout or CHECKOUT, venv=args.venv or VENV)
             if args.mode == "plan"
             else (
-                verify(args.checkout, args.venv)
+                render_settings(args.checkout, args.venv, commit=args.commit, tree=args.tree,
+                                helper_source_commit=args.helper_source_commit,
+                                helper_source_tree=args.helper_source_tree)
+                if args.mode == "render-settings" else
+                verify(args.checkout, args.venv, commit=args.commit, tree=args.tree)
                 if args.mode == "verify"
                 else prepare(
                     args.checkout,
                     args.venv,
                     local_source=args.local_source,
                     allow_locked_install=args.allow_locked_install,
+                    commit=args.commit,
+                    tree=args.tree,
                 )
             )
         )

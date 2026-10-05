@@ -150,7 +150,7 @@ def test_existing_stale_checkout_is_not_reset_or_overwritten(tmp_path, monkeypat
     user_file = checkout / "user-file"
     user_file.write_text("preserve")
 
-    def reject(_checkout):
+    def reject(_checkout, **_binding):
         raise tool.BootstrapError("SourceCommitMismatch", "source_identity")
 
     monkeypatch.setattr(tool, "check_source", reject)
@@ -165,7 +165,7 @@ def test_existing_stale_checkout_is_not_reset_or_overwritten(tmp_path, monkeypat
 def test_missing_venv_needs_explicit_install_approval(tmp_path, monkeypatch):
     checkout = tmp_path / "checkout"
     checkout.mkdir()
-    monkeypatch.setattr(tool, "check_source", lambda _p: {})
+    monkeypatch.setattr(tool, "check_source", lambda _p, **_binding: {})
     monkeypatch.setattr(tool, "run", lambda *_a, **_kw: pytest.fail("Unapproved setup"))
     with pytest.raises(tool.BootstrapError, match="^LockedInstallApprovalRequired$"):
         tool.prepare(checkout, tmp_path / "missing-venv")
@@ -193,7 +193,8 @@ def test_subprocess_failure_diagnostics_do_not_leak(monkeypatch, capsys):
         )
 
     monkeypatch.setattr(tool.subprocess, "run", failing)
-    assert tool.main(["verify", "--checkout", str(Path.cwd())]) == 1
+    assert tool.main(["verify", "--checkout", str(Path.cwd()), "--venv", str(tool.VENV),
+                      "--commit", tool.COMMIT, "--tree", tool.TREE]) == 1
     output = capsys.readouterr().out
     assert "SYNTHETIC_SECRET" not in output
     assert json.loads(output)["error"] == "CommandFailed"
@@ -246,3 +247,67 @@ def test_incomplete_runtime_probe_reports_actual_stage(tmp_path, monkeypatch, pr
     with pytest.raises(tool.BootstrapError, match="^RuntimeProbeInvalid$") as error:
         tool.check_runtime(tmp_path / "checkout", venv)
     assert error.value.stage == "runtime"
+
+
+def test_named_branch_is_not_a_detached_source(source):
+    target, outputs, _calls = source
+    outputs[("branch", "--show-current")] = "main"
+    with pytest.raises(tool.BootstrapError, match="^DetachedSourceRequired$"):
+        tool.check_source(target)
+
+
+def test_explicit_source_pin_is_used_without_modifying_helper(source):
+    target, outputs, _calls = source
+    commit, tree = "a" * 40, "b" * 40
+    outputs[("rev-parse", "HEAD")] = commit
+    outputs[("rev-parse", "HEAD^{tree}")] = tree
+    result = tool.check_source(target, commit=commit, tree=tree)
+    assert result["commit"] == commit and result["tree"] == tree
+    assert tool.COMMIT != commit and tool.TREE != tree
+
+
+@pytest.mark.parametrize("mode", ["prepare", "verify", "render-settings"])
+@pytest.mark.parametrize("missing", ["commit", "tree", "checkout", "venv"])
+def test_execution_never_falls_back_to_implicit_pins_or_old_paths(monkeypatch, capsys, mode, missing):
+    monkeypatch.setattr(tool, "run", lambda *_a, **_kw: pytest.fail("Unbound command ran"))
+    values = {"commit": tool.COMMIT, "tree": tool.TREE,
+              "checkout": str(tool.CHECKOUT), "venv": str(tool.VENV)}
+    args = [mode]
+    for key, value in values.items():
+        if key != missing:
+            args.extend(["--" + key, value])
+    assert tool.main(args) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["error"] == ("ExplicitFullSourcePinRequired" if missing in {"commit", "tree"}
+                               else "ExplicitTaskPathsRequired")
+
+
+@pytest.mark.parametrize("commit,tree", [("main", "b" * 40), ("A" * 40, "b" * 40),
+                                        ("a" * 40, "SYNTHETIC_SECRET"), (None, "b" * 40)])
+def test_unqualified_source_pins_fail_before_source_access(commit, tree, monkeypatch):
+    monkeypatch.setattr(tool, "run", lambda *_a, **_kw: pytest.fail("Bad pin ran Git"))
+    with pytest.raises(tool.BootstrapError, match="^ExplicitFullSourcePinRequired$"):
+        tool.check_source(tool.CHECKOUT, commit=commit, tree=tree)
+
+
+def test_pair_renderer_binds_both_settings_and_requires_clean_definition(monkeypatch, tmp_path):
+    commit, tree = "a" * 40, "b" * 40
+    outputs = {("git", "rev-parse", "HEAD"): commit,
+               ("git", "rev-parse", "HEAD^{tree}"): tree,
+               ("git", "status", "--porcelain", "--untracked-files=all"): ""}
+    monkeypatch.setattr(tool, "run", lambda args, **_kw: outputs[tuple(args)])
+    pair = tool.render_settings(tool.CHECKOUT, tool.VENV, commit=tool.COMMIT, tree=tool.TREE,
+                                helper_source_commit=commit, helper_source_tree=tree)
+    for field in ("install_script", "start_skill"):
+        assert tool.COMMIT in pair[field] and tool.TREE in pair[field]
+        assert str(tool.CHECKOUT) in pair[field] and str(tool.VENV) in pair[field]
+        assert pair["helper_sha256"] in pair[field] and "@COSTFLOW_" not in pair[field]
+        assert pair[field + "_sha256"] == hashlib.sha256(pair[field].encode()).hexdigest()
+    script = tmp_path / "install.sh"
+    script.write_text(pair["install_script"])
+    subprocess.run(["bash", "-n", str(script)], check=True)
+    assert "source.decode().replace" not in pair["install_script"]
+    outputs[("git", "status", "--porcelain", "--untracked-files=all")] = " M owner-file"
+    with pytest.raises(tool.BootstrapError, match="^DefinitionDirty$"):
+        tool.render_settings(tool.CHECKOUT, tool.VENV, commit=tool.COMMIT, tree=tool.TREE,
+                             helper_source_commit=commit, helper_source_tree=tree)

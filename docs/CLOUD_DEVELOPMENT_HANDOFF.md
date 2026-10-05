@@ -56,9 +56,12 @@ Linux build 实际返回 1 且未创建输出；e7 原 helper 的只读 verify �
 
 保存的 `/workspace/CostFlow-Recovery-task-e7a82530`、runtime 和独立 helper SHA256
 `7930b5796d12243d21507a3cd5565107e37927dbc6206851eec421169d9933e9` 不改。
-仓库内 `cloud_environment_bootstrap.py` 仍是旧 `2c56322e` 候选，并非已发布 e7 helper；
-不得拿它更新快照或启动配置。复建源码交付不会自动执行 SETUP/Republish/Start skill，
-也不证明下一台机器已经继承最新准备文件。
+已固定的 `95fda64d` 应用源码中，`cloud_environment_bootstrap.py` 仍是旧 `2c56322e`
+候选，不得直接执行。后续独立的[可重建设置定义](cloud-environment/README.md)
+要求显式 commit/tree/checkout/venv，从一个干净、完整固定的定义提交生成一致的
+Install/Start pair；Install 交付该定义的原始 SHA 绑定 helper，不再替换历史 Python
+源码中的常量。此候选为 `95fda64d` 使用新的 checkout 和 venv，保留 e7 活跃任务。
+定义和 pair 交付不执行环境 SETUP/Republish，也不证明下一台机器已继承准备文件。
 
 后续只取 D `0bb8e50cf56fbae27d1b76d8dd289e560af80893` / tree
 `1d4be0c0e037a81cf0a8438fd831bf13ca28a7b1` 的既有 backup 终点修正，以及

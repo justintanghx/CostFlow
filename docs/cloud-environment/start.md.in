@@ -1,0 +1,64 @@
+Use the task-owned checkout @COSTFLOW_CHECKOUT@.
+
+Expected application source:
+Repository: https://github.com/justintanghx/CostFlow.git
+Commit: @COSTFLOW_COMMIT@
+Tree: @COSTFLOW_TREE@
+Checkout mode: detached at the exact commit.
+Branch cloud/cloud-chain-integration-20261002 is a discovery hint only; its latest HEAD must not replace the fixed commit.
+
+Use Python 3.13.7 from @COSTFLOW_VENV@/bin/python.
+The application virtual environment is @COSTFLOW_VENV@.
+
+The standalone helper is delivered unchanged from repository definition commit
+@COSTFLOW_HELPER_SOURCE_COMMIT@, tree @COSTFLOW_HELPER_SOURCE_TREE@.
+Its path is @COSTFLOW_HELPER@ and its SHA-256 is @COSTFLOW_HELPER_SHA256@.
+The helper source is a separate control definition; the application checkout remains at the application commit above.
+
+Before any task edits, run this preflight in a shell:
+
+```bash
+set -euo pipefail
+cd @COSTFLOW_CHECKOUT_SHELL@
+test -f @COSTFLOW_HELPER_SHELL@
+test ! -L @COSTFLOW_HELPER_SHELL@
+printf '%s\n' '@COSTFLOW_HELPER_SHA256@  @COSTFLOW_HELPER@' | sha256sum --check --status
+@COSTFLOW_VENV_SHELL@/bin/python -I -B @COSTFLOW_HELPER_SHELL@ verify \
+  --commit @COSTFLOW_COMMIT@ --tree @COSTFLOW_TREE@ \
+  --checkout @COSTFLOW_CHECKOUT_SHELL@ --venv @COSTFLOW_VENV_SHELL@
+```
+
+Require exit code 0 and status passed. Record the actual cwd, source commit/tree,
+clean detached Git status, Python executable/version, dependency-lock checks and
+pip-check result before beginning work.
+
+Verification requires the actual cwd to equal the pinned checkout. It checks the
+exact source commit/tree, clean detached checkout, dependency-input and lock
+hashes, required source helpers, Python 3.13.7 and virtual-environment identity,
+active locked package versions, passing pip check, and optional Tencent SDK isolation.
+
+Use only the SHA-verified standalone helper above with all four explicit binding
+arguments. Do not execute the historical scripts/cloud_environment_bootstrap.py
+inside the pinned application checkout or rewrite its embedded pins.
+
+Never fall back to /workspace/CostFlow, /workspace/CostFlow-Recovery-task,
+/workspace/CostFlow-Recovery-task-e7a82530, /workspace/CostFlow-Recovery-venv,
+a historical checkout, another interpreter or an unverified helper.
+
+If the checkout, helper, Python environment or preflight is missing or fails,
+stop dependent work. Report the failed stage and sanitized error without
+credentials. Preserve existing and partial checkout/virtual-environment contents.
+Do not delete, reset, overwrite, repair, reinstall dependencies, rerun installation,
+change security settings or repin an old task to conceal the failure.
+
+Keep Python provisioning and dependency locks unchanged. The optional Tencent
+SDK remains outside the application virtual environment; installing a separate
+SDK environment requires separate approval.
+
+Preserve existing secrets, variables, network, privacy and owner settings, old
+running tasks, checkouts and virtual environments. Start a fresh task after the
+approved environment publication; do not migrate an old running task in place.
+
+A passing preflight establishes source and dependency identity only. It does not
+establish full cloud-chain, staging, Windows, restore, performance or production
+acceptance, and grants no additional operational authority.

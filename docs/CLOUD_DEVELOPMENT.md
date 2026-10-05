@@ -114,6 +114,14 @@ snapshot, helper or Start skill. Updating those requires separately coordinated
 SETUP preparation, republishing and fresh as-found verification. Preserve existing
 work, secrets, network, privacy and owner settings; no automatic repin here.
 
+The separately prepared [repository settings definition](cloud-environment/README.md)
+can render a matched Install/Start pair for an explicitly reviewed application
+commit/tree and fresh task paths. Its helper is delivered unchanged from a
+separately fixed definition commit, with SHA-256 verification. It requires all
+four bindings at execution and does not rewrite the historical helper inside
+the pinned application source. This candidate preparation does not advance the
+published e7 snapshot or migrate any existing task.
+
 开发容器（有Docker且可拉镜像时）：
 
 ```sh

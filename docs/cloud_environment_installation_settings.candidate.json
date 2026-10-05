@@ -5,50 +5,68 @@
   "source": {
     "repository": "https://github.com/justintanghx/CostFlow.git",
     "branch_hint": "cloud/cloud-chain-integration-20261002",
-    "commit": "2c56322e67256647ccafb540c9e614921fdba4b3",
-    "tree": "cc3b9b1dcf2fbe2cf9c9df61159754c96d8e9130",
+    "commit": "95fda64de9e06ddd31be23edcf09319dee42740a",
+    "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
     "checkout_mode": "detached exact commit; mutable branch is a discovery hint only"
   },
   "python": {
     "version": "3.13.7",
     "provisioning": "retain existing approved Python provisioning unchanged",
     "bootstrap_interpreter": "/workspace/.python/cpython-3.13.7-linux-x86_64-gnu/bin/python",
-    "task_interpreter": "/workspace/CostFlow-Recovery-venv/bin/python"
+    "task_interpreter": "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python"
   },
-  "workspace_directory": "/workspace/CostFlow-Recovery-task-2c56322e",
-  "venv_directory": "/workspace/CostFlow-Recovery-venv",
+  "workspace_directory": "/workspace/CostFlow-Recovery-task-95fda64d",
+  "venv_directory": "/workspace/CostFlow-Recovery-venv-95fda64d",
   "preserve_existing_paths": [
     "/workspace/CostFlow",
     "/workspace/CostFlow-Recovery-task",
-    "/workspace/CostFlow-Recovery-venv"
+    "/workspace/CostFlow-Recovery-venv",
+    "/workspace/CostFlow-Recovery-task-e7a82530",
+    "/workspace/CostFlow-Recovery-bootstrap-e7a82530.py"
   ],
   "standalone_script": {
     "repository_path": "scripts/cloud_environment_bootstrap.py",
-    "stage_path": "/workspace/CostFlow-Recovery-bootstrap.py",
-    "sha256": "c6513488dd999875d02d7e3d615deb188017162f82cc562b80886552f0549bda",
-    "provisioning": "owner stages the exact reviewed bytes outside source checkout before activation; do not load from mutable base main or pretend this helper exists at the pinned 2c source; verify this SHA-256 before invoking the staged script in every fresh environment"
+    "stage_path": "/workspace/CostFlow-Recovery-bootstrap-b824b9f5a67e.py",
+    "sha256": "b824b9f5a67e688dff2fce663e396f250dddeb7c3c1ea67916583f10bc5b5b1d",
+    "provisioning": "render-settings binds one clean repository definition commit/tree; Install stages the exact Git blob by SHA-256 without rewriting Python source; both settings use explicit application commit/tree/checkout/venv arguments"
   },
   "installation": {
-    "working_directory": "/workspace",
+    "working_directory": "/workspace/CostFlow-Recovery-task-95fda64d",
     "argv": [
       "/workspace/.python/cpython-3.13.7-linux-x86_64-gnu/bin/python",
       "-I",
       "-B",
-      "/workspace/CostFlow-Recovery-bootstrap.py",
+      "/workspace/CostFlow-Recovery-bootstrap-b824b9f5a67e.py",
       "prepare",
+      "--commit",
+      "95fda64de9e06ddd31be23edcf09319dee42740a",
+      "--tree",
+      "b95947a2c40e6131159b4c882e0fb7982ac72009",
+      "--checkout",
+      "/workspace/CostFlow-Recovery-task-95fda64d",
+      "--venv",
+      "/workspace/CostFlow-Recovery-venv-95fda64d",
       "--allow-locked-install"
     ],
-    "effect": "fresh versioned checkout; verify/reuse compatible application venv, otherwise new hash-locked setup only when missing; refuse wrong/dirty existing state",
+    "effect": "new versioned checkout and application venv; existing matching state is verified only; wrong, dirty or partial state is preserved and refused",
     "network_policy": "existing authorized Git access and retained hash-locked package access only; no image pulls, SDK setup, cloud APIs, server or settings publication"
   },
   "task_source_preflight": {
-    "working_directory": "/workspace/CostFlow-Recovery-task-2c56322e",
+    "working_directory": "/workspace/CostFlow-Recovery-task-95fda64d",
     "argv": [
-      "/workspace/CostFlow-Recovery-venv/bin/python",
+      "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
       "-I",
       "-B",
-      "/workspace/CostFlow-Recovery-bootstrap.py",
-      "verify"
+      "/workspace/CostFlow-Recovery-bootstrap-b824b9f5a67e.py",
+      "verify",
+      "--commit",
+      "95fda64de9e06ddd31be23edcf09319dee42740a",
+      "--tree",
+      "b95947a2c40e6131159b4c882e0fb7982ac72009",
+      "--checkout",
+      "/workspace/CostFlow-Recovery-task-95fda64d",
+      "--venv",
+      "/workspace/CostFlow-Recovery-venv-95fda64d"
     ],
     "required": "run before any task edits; fail rather than fall back to old a32b or base main"
   },
@@ -64,5 +82,15 @@
   },
   "on_failure": "retain partial checkout/venv and sanitized stage/error; no delete/reset/repair/security changes",
   "migration": "fresh task after owner-approved environment publication; preserve old running task and directories; no in-place repin",
-  "operational_acceptance": false
+  "operational_acceptance": false,
+  "settings_renderer": {
+    "mode": "render-settings",
+    "templates": [
+      "docs/cloud-environment/install.sh.in",
+      "docs/cloud-environment/start.md.in"
+    ],
+    "definition_identity": "explicit --helper-source-commit and --helper-source-tree must match the clean renderer checkout; no moving-ref helper delivery",
+    "output": "JSON with exact install_script/start_skill and their SHA-256 values; publication remains manual and separately authorized",
+    "future_source_updates": "pass a newly reviewed application commit/tree and fresh task paths; do not edit or derive Python helper source"
+  }
 }
