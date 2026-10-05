@@ -1,0 +1,110 @@
+{
+  "all_three_best_possible_entry_bytes": 21179277312,
+  "all_three_vs_current5_caps_plus_512MiB_scenario_margin_bytes": -832430080,
+  "all_three_vs_tighter_pg4_plus_512MiB_scenario_margin_bytes": 241311744,
+  "conditional_tighter_pg4_all_caps_plus_512MiB_scenario_bytes": 20937965568,
+  "conditional_tighter_pg4_is_not_an_implemented_guard_change": true,
+  "cross_runner_bootstrap_attribution_valid": false,
+  "cross_runner_pre_vs_post_bootstrap_difference_bytes": 1121263616,
+  "current5_all_caps_plus_512MiB_scenario_bytes": 22011707392,
+  "current_caps": {
+    "artifact_512MiB_bootstrap_is_scenario_only": 536870912,
+    "before_pg_to_cover_both5_peaks_runtime1_cleanup1_floor8_bytes": 21474836480,
+    "before_pg_to_guarantee_runtime9_after_both5_peaks_bytes": 20401094656,
+    "bootstrap_disk_growth_proven_upper_bound_bytes": null,
+    "cached_pg_before_serial_to_cover_5_serial_1_runtime_1_cleanup_floor8_bytes": 16106127360,
+    "no_cache_before_pg_to_guarantee_serial13_bytes": 19327352832
+  },
+  "earlier_post_bootstrap_run_root_bytes": 13146099712,
+  "historical_gross_delta_scope": "whole job initial-to-latest including exact Supabase image/private fixture/OS changes, not isolated PG size or maximum transient",
+  "historical_gross_root_delta_bytes": 2337583104,
+  "historical_supabase_run": 37146137477,
+  "initial_above13_bytes": 308719616,
+  "initial_entry_already_includes_two_checkouts": true,
+  "initial_root_bytes": 14267363328,
+  "manifest_pg_compressed_bytes": 680776146,
+  "old_combined_pgdata_runtime_row_is_not_a_validated_root_bound": true,
+  "old_combined_pgdata_runtime_row_removal_is_classification_sensitivity_only": true,
+  "old_estimate_excluding_combined_pgdata_runtime_row_bytes": 4555137497,
+  "old_estimate_headroom_to5GiB_bytes": 276700711,
+  "old_estimate_total_bytes": 5092008409,
+  "pgdata_tmpfs_capacity_bytes": 268435456,
+  "physical_reclaim_not_observed": true,
+  "schema": "costflow.ten-service.resource-ledger.v1",
+  "single_ndk_scenarios": [
+    {
+      "allocated_bytes": 2076151808,
+      "allowable_pg_net_bytes_before_frozen13_gate_no_bootstrap": 2384871424,
+      "allowable_pg_net_bytes_with_512MiB_scenario": 1848000512,
+      "best_possible_entry_after_reclaim_bytes": 16343515136,
+      "entries": 9278,
+      "historical_gross_delta_margin_no_bootstrap_bytes": 47288320,
+      "historical_gross_delta_margin_with_512MiB_bytes": -489582592,
+      "revision": "27.3.13750724"
+    },
+    {
+      "allocated_bytes": 2315948032,
+      "allowable_pg_net_bytes_before_frozen13_gate_no_bootstrap": 2624667648,
+      "allowable_pg_net_bytes_with_512MiB_scenario": 2087796736,
+      "best_possible_entry_after_reclaim_bytes": 16583311360,
+      "entries": 8997,
+      "historical_gross_delta_margin_no_bootstrap_bytes": 287084544,
+      "historical_gross_delta_margin_with_512MiB_bytes": -249786368,
+      "revision": "28.2.13676358"
+    },
+    {
+      "allocated_bytes": 2519814144,
+      "allowable_pg_net_bytes_before_frozen13_gate_no_bootstrap": 2828533760,
+      "allowable_pg_net_bytes_with_512MiB_scenario": 2291662848,
+      "best_possible_entry_after_reclaim_bytes": 16787177472,
+      "entries": 10306,
+      "historical_gross_delta_margin_no_bootstrap_bytes": 490950656,
+      "historical_gross_delta_margin_with_512MiB_bytes": -45920256,
+      "revision": "29.0.14206865"
+    }
+  ],
+  "source_archives": [
+    {
+      "archive_bytes": 49100800,
+      "paths": [
+        "all_tracked"
+      ],
+      "sha256": "2a52710236eda070a06b1c81cfe0ab3b579c958ec53a800f7a2b270a24a54762"
+    },
+    {
+      "archive_bytes": 12144640,
+      "paths": [
+        "business_api",
+        "costflow"
+      ],
+      "sha256": "dd162d7773034007e500698a796b71d8c875e09407815ae2570e88fa6800be1b"
+    },
+    {
+      "archive_bytes": 174080,
+      "paths": [
+        "admin_service"
+      ],
+      "sha256": "4a75c72ef6b09b4710ca1b4d6a6dc521b82bd5cc2e6499e53e13031fa7edb7ce"
+    },
+    {
+      "archive_bytes": 61440,
+      "paths": [
+        "ai_gateway"
+      ],
+      "sha256": "ab7d880686f07c22c1ae25b1d9e5354e40aa67961b00d7b225c1f3436f3b1a7d"
+    }
+  ],
+  "source_sha256": {
+    "docs/qualification/archive/2026-10-03-fresh-cluster-qualified/records/ci-receipt.json": "71eeca532f1ce5bbb8a3b7e36dc46c884dddba7a846a625180a7839ef5991915",
+    "docs/rehearsal/same-host-native-path-attempt-20261003/receipt.json": "9938c3dc763bab5b3730e4dda57f262f8e2fe57b5291993d3b3e067177a9a602",
+    "docs/rehearsal/synthetic-staging-startup-20261005/startup.evidence.json": "26ebd3a7004a3d8377807c403b9b6b4be0bac941b8fe7c39e8a9676d21cee039",
+    "docs/rehearsal/ten-service-plan-bound-readback-20261005/observed-run-summary.json": "b8b9bf166d2ba041a4b236a8a807b1a6228bb583fc9a6fc542565018dadbfc37",
+    "docs/rehearsal/ten-service-runner-admission-20261005/budget.json": "521696998602a9af758c8ed0ef683a386188cafd3e8e35bc253614bd7332a3c0",
+    "docs/rehearsal/ten-service-runner-admission-20261005/image-metadata.json": "ac4e0d8fa568291285b95bed93267fd69e9101c54a536703b1ab0918b0346822",
+    "scripts/phase9_synthetic_api_rehearsal.py": "5d15cb9e8d2330b9264006aa35f04043fba3689b63dac8af645c47f92cb2c259",
+    "scripts/real_auth_stack.py": "883b91be2bcf67b84927d486f26e742c42b8253d5ea2b0362d6345cba8a58b95",
+    "scripts/ten_service_cloud_ci.py": "dc0920bc5eb51b2ddcfab8476044986060a9f23b3c8ae25e3b6b107c12191a8d"
+  },
+  "vendor4_compressed_sum_bytes": 469067514,
+  "vendor4_plus_python_prior_size_sum_bytes": 1745036892
+}
