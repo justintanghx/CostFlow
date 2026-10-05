@@ -1,15 +1,16 @@
 {
   "actions_dispatches": 0,
+  "actual_run_id_pending": true,
   "artifact_sha256": {
-    "README.md": "b00b96df672253492e31a2b9dd67549235ab5bbc08f32bc02aff0202aad67c05",
-    "inputs.template.json": "36597c659b6a741ed0d91805c16d369f1a75f0aba0c60db530a0eeabcb3044a7",
-    "packet.json": "9c6190b767364a44e5f2e44174b5148412ada373d7e35d03134227a32c6c051e"
+    "README.md": "c471720a9faa8dcca001eedb67dcaa9513d25a83b004ff40c6c230ff7e82c0bd",
+    "inputs.template.json": "1615bdc48f2055d8884369332f71dfc31a3df372c84335e1264ae1b3e84c7b3b",
+    "packet.json": "68cfdd9eb0269fb7be0fe6b60726a6b21fd4ab888cd8ce1cddec9aba97527e0c"
   },
-  "check_count": 66,
-  "checked_at_utc": "2026-10-05T17:35:28.260415+00:00",
+  "check_count": 68,
+  "checked_at_utc": "2026-10-05T17:46:55.709802+00:00",
   "checks": [
-    "documentation_branch_exact_code_base",
-    "no_code_workflow_or_tracked_changes",
+    "documentation_branch_descends_from_exact_code_base",
+    "documentation_only_no_code_workflow_changes",
     "exact_construction_tree",
     "actual_remote_target_HEAD",
     "independently_reviewed_base_ref_preserved",
@@ -27,7 +28,9 @@
     "immutable_template_inputs",
     "exact_parent_refreshed_official_budget_values",
     "required_included_artifact_and_zero_spend_policy",
-    "parent_snapshot_exact_diagnostic_binding_pending_not_fabricated",
+    "parent_snapshot_exact_diagnostic_binding_confirmed",
+    "parent_narrow_independent_review54_no_hash_invented",
+    "browser_request_not_actual_run_no_duplicate_dispatch",
     "full25min_freshness_formula",
     "existing_necessary_tests_authority_no_repeat_question",
     "existing_single_standard25min_read_contents_job",
@@ -75,7 +78,7 @@
     "no_new_worktree",
     "whitespace_pass"
   ],
-  "diagnostic_candidate_review_and_budget_binding_pending": true,
+  "diagnostic_candidate_review_and_budget_binding_pending": false,
   "dispatch_target_head": "d80b6f773447a98d17853aad02b76583b7bb653c",
   "dispatch_target_tree": "4ca785ed19ece6e467ed05b8515afa3485e18f08",
   "documentation_base_commit": "d80b6f773447a98d17853aad02b76583b7bb653c",
@@ -86,11 +89,11 @@
   "production_calls": 0,
   "pure_inputs_model_checks_only": true,
   "remaining_owner_work": [
-    "review narrow diagnostic diff on top of independently-approved4a2a",
-    "record reviewed diagnostic candidate construction binding against fresh official budget before selecting d80; do not silently claim base4a2a review covers it",
-    "recheck registered workflow state and exact target ref/head/tree/hash using existing route",
-    "account current25 once in unified ledger; allow full ceiling within freshness including queue",
-    "parent performs single whole-chain dispatch under existing authority; this workstream never dispatches"
+    "provide actual run ID and verify exact d80 ref/head and first attempt",
+    "confirm actual job entry before17:53UTC; if queued past deadline owner cancels it; no second dispatch",
+    "retain current25 reservation once and reconcile terminal usage in unified ledger",
+    "read terminal step outcomes and bounded sanitized summary; do not infer full chain from request submission or bootstrap",
+    "parent alone handles launch/cancellation; this workstream read-only observation only"
   ],
   "retention": "new ordinary test/temp outputs expire2026-10-12; no broad cleanup authority",
   "runtime_source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",

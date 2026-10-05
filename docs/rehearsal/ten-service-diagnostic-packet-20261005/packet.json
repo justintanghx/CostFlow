@@ -46,7 +46,7 @@
     "artifact_reservation_bytes": 2097152,
     "available_included_minutes": 378,
     "cutoff_utc": "2026-10-05T18:18:00Z",
-    "diagnostic_candidate_binding_confirmed_by_parent": false,
+    "diagnostic_candidate_binding_confirmed_by_parent": true,
     "evidence_source": "parent/integration independent official-budget review; this workstream did not access provider account",
     "freshness_seconds": 3600,
     "included_artifact_allowance_confirmed_by_parent": true,
@@ -58,11 +58,12 @@
     "parent_conservative_minutes_after_single_reservation": 353.6,
     "parent_included_storage_bytes": 486539264,
     "parent_storage_used_bytes": 340425666,
-    "private_evidence_hash": "5f15c314ed898f55ecb935d64241246ba1d3293c7be3ce5c04de7b7bb6bdb065",
+    "previous_base_bound_private_evidence_hash": "5f15c314ed898f55ecb935d64241246ba1d3293c7be3ce5c04de7b7bb6bdb065",
+    "private_evidence_hash": "dea2e6b55ae0910a78d9b4f8094e704e3ab12ced5126a74e4b2eb5c00274babf",
     "queue_latency_measured": false,
-    "reported_construction_commit": "4a2a06902356e8037548d4d7bc6a696de2236263",
-    "reported_reviewed_construction_ref": "prep/cloud-ten-sdk-scope-20261005",
-    "reported_reviewed_construction_tree": "de80bd58ada2e55d9df366baa00dde8a85db2f67",
+    "reported_construction_commit": "d80b6f773447a98d17853aad02b76583b7bb653c",
+    "reported_reviewed_construction_ref": "prep/cloud-ten-diagnostics-20261005",
+    "reported_reviewed_construction_tree": "4ca785ed19ece6e467ed05b8515afa3485e18f08",
     "required_parent_confirmations": [
       "zero-dollar hard stop; no paid overage",
       "at least2097152 included artifact bytes available",
@@ -74,7 +75,7 @@
       "included_minutes_remaining"
     ],
     "reviewed_at": "2026-10-05T17:18:00Z",
-    "state": "parent official snapshot received; diagnostic candidate narrow review and construction binding pending",
+    "state": "parent confirms narrow d80 review and fresh d80-bound official evidence; browser request submitted, actual run creation unconfirmed",
     "this_trial_reservation_minutes": 25
   },
   "construction_bindings": [
@@ -135,17 +136,26 @@
     "production_dump_or_sdk_leaf_manifest_allowed": false,
     "public_receipt_writer_bytes": 49152
   },
+  "owner_dispatch_observation": {
+    "actual_run_creation_confirmed": false,
+    "after_entry_deadline_policy": "parent cancels queued request or does not launch; this workstream observes only",
+    "latest_actual_job_entry_utc": "2026-10-05T17:53:00Z",
+    "no_second_dispatch_by_this_workstream": true,
+    "observation_route": "existing read-only GitHub run jobs, job steps and sanitized summary artifact; no raw secret/business output",
+    "parent_reports_single_browser_request_submitted": true,
+    "run_id": null
+  },
   "readback": {
     "target_read_at_utc": "2026-10-05T17:31:05.055777+00:00",
     "target_remote_head": "d80b6f773447a98d17853aad02b76583b7bb653c",
     "target_remote_readback_line": "d80b6f773447a98d17853aad02b76583b7bb653c\trefs/heads/prep/cloud-ten-diagnostics-20261005"
   },
   "remaining_owner_items": [
-    "review narrow diagnostic diff on top of independently-approved4a2a",
-    "record reviewed diagnostic candidate construction binding against fresh official budget before selecting d80; do not silently claim base4a2a review covers it",
-    "recheck registered workflow state and exact target ref/head/tree/hash using existing route",
-    "account current25 once in unified ledger; allow full ceiling within freshness including queue",
-    "parent performs single whole-chain dispatch under existing authority; this workstream never dispatches"
+    "provide actual run ID and verify exact d80 ref/head and first attempt",
+    "confirm actual job entry before17:53UTC; if queued past deadline owner cancels it; no second dispatch",
+    "retain current25 reservation once and reconcile terminal usage in unified ledger",
+    "read terminal step outcomes and bounded sanitized summary; do not infer full chain from request submission or bootstrap",
+    "parent alone handles launch/cancellation; this workstream read-only observation only"
   ],
   "review_evidence": {
     "SDK_functions_byte_identical_to_approved_base": true,
@@ -160,7 +170,9 @@
     },
     "current_target_static_checks": 88,
     "diagnostic_audit": "../ten-service-diagnostics-20261005/README.md",
-    "diagnostic_diff_independent_review": "parent reviews narrow diagnostic follow-up before selecting single construction target",
+    "diagnostic_diff_independent_review": "parent confirms d80 narrow independent review:54passed; review artifact hash not supplied",
+    "diagnostic_diff_independent_review_artifact_sha256": null,
+    "diagnostic_diff_independent_review_parent_reported_passed": 54,
     "diagnostic_validation_sha256": "d31d8a47b78625f3423c426b541553bfc7c721b189da3aed2e169d33724c1102",
     "five_reason_code_source_files_match_frozen_source": true
   },

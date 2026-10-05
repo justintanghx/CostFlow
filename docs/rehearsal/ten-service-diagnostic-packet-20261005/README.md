@@ -35,8 +35,10 @@ C's independently approved base4a2a remains unchanged. Parent reported its
 review SHA256 as `cce26b5842ed8d8d348de51dea3de6afb7ee52dbb46afcf22742964e8ce95a95`.
 The new [diagnostic diff and audit](../ten-service-diagnostics-20261005/README.md)
 preserve SDK functions byte-for-byte and all frozen runtime/permission/resource
-gates. Integration reviews this narrow follow-up before selecting its final
-construction input; no new user approval is requested. Tested current target:
+gates. Parent now confirms the narrow d80 independent review: **54 passed**. Its
+review artifact hash was not supplied, so none is invented. The approved d80
+construction and new budget binding are recorded below; no repeated user approval
+is requested. Tested current target:
 **285 passed,40 deselected,0 skipped**, Ruff/whitespace and88 static checks. Only
 adapter/workflow diagnostics and tests changed; no new runner/wrapper/framework
 or measurement-only cloud job was added.
@@ -45,23 +47,25 @@ or measurement-only cloud job was added.
 
 [inputs.template.json](inputs.template.json) contains exactly the eight existing
 keys and the parent's new official snapshot. Parent reported independent evidence
-SHA256 `5f15c314ed898f55ecb935d64241246ba1d3293c7be3ce5c04de7b7bb6bdb065`,
+SHA256 `dea2e6b55ae0910a78d9b4f8094e704e3ab12ced5126a74e4b2eb5c00274babf`,
 review time `2026-10-05T17:18:00Z`, included minutes `378`, included artifact
 allowance `2097152`, and zero-incremental-spend confirmation `true`. This workstream
 received those values from the parent and did not access the provider account.
 Parent reported storage usage340,425,666B below464MiB included and a conservative
 353.6 minutes after this run's single25-minute reservation.
 
-**Construction binding remains explicit:** that review named approved construction
-`4a2a06902356e8037548d4d7bc6a696de2236263`, not the new diagnostic candidate.
-The filled template names d80 and is ready for the parent's narrow diagnostic
-review and recorded construction selection. Do not submit it while treating C's
-base review or the base-bound budget record as approval of the new diagnostic diff.
-This is the integration owner's review, not a renewed user-permission request.
-If parent selects its already-reviewed4a2a construction instead, its dispatch ref
-is `prep/cloud-ten-sdk-scope-20261005`, tree
-`de80bd58ada2e55d9df366baa00dde8a85db2f67`, with the same workflow path and
-frozen source inputs. Only the parent chooses and launches one target.
+**Construction binding confirmed:** parent reports a completed d80 narrow
+independent review (54 passed) and this refreshed official evidence bound to
+`d80b6f773447a98d17853aad02b76583b7bb653c`, with source/tree unchanged.
+The earlier base-bound evidence `5f15c314ed898f55ecb935d64241246ba1d3293c7be3ce5c04de7b7bb6bdb065`
+is preserved as history only. This filled template is the exact parent's d80
+request; the workstream did not submit it.
+
+Parent reports handing one dispatch request to its existing cloud browser.
+**Actual run creation is not yet confirmed; run ID is pending.** No second
+request is made here. Actual job entry must be before17:53UTC. If the request
+remains queued beyond that deadline, the owner cancels it or does not launch;
+this workstream has no launch/cancellation action.
 
 The private evidence hash is the official budget hash, never the packet/review/test
 hash. Included minutes are an integer floor before the current run reservation;
@@ -138,6 +142,25 @@ full effective resource admission and full ten-service/runtime/recovery closure
 remain unqualified until the owner's existing authorized trial. Production
 recovery also remains unqualified. Synthetic source data and qualified earlier
 fresh-cluster/TLS evidence do not qualify production data or all ten containers.
+
+## Read-only observation readiness
+
+When the parent provides the actual run ID, use existing GitHub read-only run-job
+and step metadata to confirm exact d80 head, manual event/attempt1, ubuntu24.04
+job, timestamps and step outcomes. Compare actual job/entry timestamps against
+17:53UTC and report queue uncertainty explicitly. Do not infer run creation or
+qualification from the browser request.
+
+At terminal completion, inspect artifact metadata/hash and the existing bounded
+summary.json only. Verify all seven prerequisite/runtime/cleanup workflow outcomes,
+immutable construction/source/tree and fresh budget hash/time, SDK fixed reason
+and numeric readback, current-run frozen runtime oracle status, owned cleanup,
+final qualification and terminal acceptance. Failed/skipped runtime means no
+full-chain qualification. Preserve fixed stage/reason and typed numbers; do not
+copy raw logs, tokens, stderr, SDK leaf lists or business data into evidence.
+If no summary exists, report the job/step refusal and missing artifact without
+inventing a cause. No extra wrapper, cloud probe, retry, privilege repair,
+production/server action or parallel stack is introduced.
 
 Packet publication is documentation-only on a normal preparation branch.
 [validation.json](validation.json) seals the packet/template/audit bindings and
