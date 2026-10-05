@@ -832,6 +832,11 @@ def control_rebind_plan(package_path, manifest_hash, baseline_path, baseline_has
                     for path in (WORKFLOW, "scripts/Get-CostFlowFixedSigningMetadata.ps1",
                                  "scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1")),
             "INSTALL_REBIND_CURRENT_V4_CONTROL_SCOPE")
+    baseline_map = carrier._json(baseline_files["scripts/fixed_signing_runtime/source-map.json"])
+    require(all(baseline_map["files"][name]["adapted_sha256"] == sha256(
+                    baseline_files["scripts/fixed_signing_runtime/" + name])
+                for name in ("Invoke-CostFlowCurrentUserRoot.ps1", "release_signing_preflight.py")),
+            "INSTALL_REBIND_BASELINE_SOURCE_MAP_HASH")
     normalized = {}
     for path, content in baseline_files.items():
         content = content.replace(b"costflow-signing-fixed-v4", b"costflow-signing-fixed-v2")

@@ -234,6 +234,26 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
             "6" * 64, "7" * 64, 1160)
     baseline["new_tag"] = None
     baseline_path.write_bytes(installer.encoded(baseline))
+    bad_files = dict(files)
+    map_path = "scripts/fixed_signing_runtime/source-map.json"
+    bad_map = json.loads(bad_files[map_path])
+    bad_map["files"]["Invoke-CostFlowCurrentUserRoot.ps1"]["adapted_sha256"] = "f" * 64
+    bad_files[map_path] = installer.encoded(bad_map)
+    bad_baseline = json.loads(installer.encoded(baseline))
+    bad_baseline["entries"][map_path]["sha"] = installer.object_id("blob", bad_files[map_path])
+    bad_baseline["tree"] = installer.tree_id(bad_baseline["entries"])
+    bad_baseline_path = tmp_path / "stale-map-baseline.json"
+    bad_baseline_path.write_bytes(installer.encoded(bad_baseline))
+    bad_archive = tmp_path / "stale-map-baseline37.zip"
+    with zipfile.ZipFile(bad_archive, "w") as zipped:
+        for path, raw in bad_files.items():
+            member = zipfile.ZipInfo(path)
+            member.create_system, member.external_attr = 3, 0o100644 << 16
+            zipped.writestr(member, raw)
+    with pytest.raises(installer.Error, match="INSTALL_REBIND_BASELINE_SOURCE_MAP_HASH"):
+        installer.control_rebind_plan(packet["root"], installer.sha256(manifest_path.read_bytes()),
+            bad_baseline_path, installer.sha256(bad_baseline_path.read_bytes()), bad_archive,
+            tmp_path / "stale-map-plan", "6" * 64, "7" * 64, 1160)
     output = tmp_path / "plan"
     plan = installer.control_rebind_plan(packet["root"], installer.sha256(manifest_path.read_bytes()),
         baseline_path, installer.sha256(baseline_path.read_bytes()), archive, output, "6" * 64, "7" * 64, 1160)
