@@ -9,7 +9,7 @@ import json
 import stat
 import subprocess
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
 import pytest
@@ -86,6 +86,36 @@ def test_direct_entry_guards_before_nonfrozen_imports(failure, code):
 
 
 @pytest.fixture(autouse=True)
+def synthetic_posix_metadata(monkeypatch):
+    """Model the fixed Linux host boundary without using the caller's filesystem."""
+    original_base = (str(inventory.DOCKER), "--config", str(inventory.CONFIG), "--host", "unix:///run/docker.sock")
+    assert inventory.BASE == original_base
+    assert all(command[:5] == original_base for command in inventory.COMMANDS.values())
+    monkeypatch.setattr(inventory, "Path", PurePosixPath)
+    for name, path in {
+        "SCRIPT": inventory.ENTRY,
+        "APPROVAL": "/etc/costflow-host-inventory/approval.json",
+        "METADATA": "/etc/costflow-host-inventory/recovery-metadata.json",
+        "CONFIG": "/etc/costflow-host-inventory/docker",
+        "PYTHON": "/usr/bin/python3.10",
+        "DOCKER": "/usr/bin/docker",
+        "SOCKET": "/run/docker.sock",
+    }.items():
+        assert getattr(inventory, name).as_posix() == path
+        monkeypatch.setattr(inventory, name, PurePosixPath(path))
+    base = (str(inventory.DOCKER), "--config", str(inventory.CONFIG), "--host", "unix:///run/docker.sock")
+    monkeypatch.setattr(inventory, "BASE", base)
+    monkeypatch.setattr(inventory, "COMMANDS", {
+        key: (*base, *command[5:]) for key, command in inventory.COMMANDS.items()
+    })
+    # Timer wiring is a contract test, not a native alarm execution. Windows has
+    # no SIGALRM/setitimer; the alarm test below records and invokes this seam.
+    monkeypatch.setattr(inventory, "signal", SimpleNamespace(
+        SIGALRM=14, ITIMER_REAL=0, signal=lambda *_: None, setitimer=lambda *_: None,
+    ))
+
+
+@pytest.fixture(autouse=True)
 def forbid_real_processes(monkeypatch):
     def forbidden(*_args, **_kwargs):
         pytest.fail("No real process is permitted in host inventory tests")
@@ -128,8 +158,8 @@ def approved_preflight(monkeypatch):
     }
     contents = {
         inventory.APPROVAL: json.dumps(approval),
-        Path("/usr/lib/os-release"): 'ID=ubuntu\nVERSION_ID="22.04"\n',
-        Path("/proc/1/comm"): "systemd\n",
+        PurePosixPath("/usr/lib/os-release"): 'ID=ubuntu\nVERSION_ID="22.04"\n',
+        PurePosixPath("/proc/1/comm"): "systemd\n",
     }
     monkeypatch.setattr(inventory, "sys", runtime)
     monkeypatch.setattr(inventory, "os", operating)
@@ -137,20 +167,18 @@ def approved_preflight(monkeypatch):
     monkeypatch.setattr(inventory, "_trusted", lambda *_: SimpleNamespace(st_mode=0o100755))
     monkeypatch.setattr(inventory, "_hash", lambda _: "a" * 64)
     monkeypatch.setattr(inventory, "_read", lambda path, *_: contents[path])
-    original_stat, original_iterdir = Path.stat, Path.iterdir
-
     def config_stat(path, *args, **kwargs):
-        if path == inventory.CONFIG:
-            return SimpleNamespace(st_mode=0o40700)
-        return original_stat(path, *args, **kwargs)
+        assert path == inventory.CONFIG, "Unexpected synthetic filesystem stat"
+        return SimpleNamespace(st_mode=0o40700)
 
     def config_iterdir(path):
-        return iter(()) if path == inventory.CONFIG else original_iterdir(path)
+        assert path == inventory.CONFIG, "Unexpected synthetic filesystem inventory"
+        return iter(())
 
-    # Fake only the approved empty Docker config directory. Other paths retain
-    # pathlib's real signature/behavior, including Python 3.13 follow_symlinks.
-    monkeypatch.setattr(Path, "stat", config_stat)
-    monkeypatch.setattr(Path, "iterdir", config_iterdir)
+    # POSIX metadata never patches pathlib's native filesystem implementation,
+    # which pytest and actual repository-file reads still use on every platform.
+    monkeypatch.setattr(PurePosixPath, "stat", config_stat, raising=False)
+    monkeypatch.setattr(PurePosixPath, "iterdir", config_iterdir, raising=False)
     return SimpleNamespace(
         runtime=runtime,
         operating=operating,
@@ -165,6 +193,14 @@ def test_preflight_discards_environment_and_working_directory(approved_preflight
     assert inventory.preflight() == approved_preflight.approval
     assert approved_preflight.environment == {}
     assert approved_preflight.directories == ["/"]
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_native_host_execution_rejects_other_platforms_before_privileged_reads(approved_preflight, platform):
+    approved_preflight.runtime.platform = platform
+    with pytest.raises(inventory.InventoryError, match="^root_host_required$"):
+        inventory.collect()
+    assert approved_preflight.environment and not approved_preflight.directories
 
 
 @pytest.mark.parametrize("field,value,code", [
@@ -258,14 +294,14 @@ def test_startup_environment_is_rejected(approved_preflight, key):
     ],
 )
 def test_trusted_files_reject_writers_owners_symlinks_types(monkeypatch, mode, owner, code):
-    path = Path("/trusted/file")
+    path = PurePosixPath("/trusted/file")
     monkeypatch.setattr(
-        Path,
+        PurePosixPath,
         "lstat",
         lambda item: SimpleNamespace(
             st_uid=owner if item == path else 0,
             st_mode=mode if item == path else stat.S_IFDIR | 0o755,
-        ),
+        ), raising=False,
     )
     with pytest.raises(inventory.InventoryError, match=f"^{code}$"):
         inventory._trusted(path)
@@ -273,24 +309,24 @@ def test_trusted_files_reject_writers_owners_symlinks_types(monkeypatch, mode, o
 
 def test_trusted_ancestor_and_socket_modes(monkeypatch):
     monkeypatch.setattr(
-        Path, "lstat", lambda _: SimpleNamespace(st_uid=0, st_mode=stat.S_IFDIR | 0o777)
+        PurePosixPath, "lstat", lambda _: SimpleNamespace(st_uid=0, st_mode=stat.S_IFDIR | 0o777), raising=False,
     )
     with pytest.raises(inventory.InventoryError, match="writable_path"):
-        inventory._trusted(Path("/trusted/file"))
+        inventory._trusted(PurePosixPath("/trusted/file"))
     monkeypatch.setattr(
-        Path,
+        PurePosixPath,
         "lstat",
         lambda path: SimpleNamespace(
             st_uid=0,
             st_mode=stat.S_IFSOCK | 0o666 if path == inventory.SOCKET else stat.S_IFDIR | 0o755,
-        ),
+        ), raising=False,
     )
     with pytest.raises(inventory.InventoryError, match="unsafe_socket_mode"):
         inventory._trusted(inventory.SOCKET, "socket")
 
 
 def test_empty_docker_config_required(approved_preflight, monkeypatch):
-    monkeypatch.setattr(Path, "iterdir", lambda _: iter([Path("contexts")]))
+    monkeypatch.setattr(PurePosixPath, "iterdir", lambda _: iter([PurePosixPath("contexts")]), raising=False)
     with pytest.raises(inventory.InventoryError, match="docker_config_not_empty"):
         inventory.collect()
 
@@ -377,7 +413,7 @@ def test_irreversible_drop_and_capability_readback(monkeypatch, failure):
     monkeypatch.setattr(inventory, "os", operating)
     monkeypatch.setattr(inventory, "_read", lambda path, *_: (
         "\n".join(key + ":\t" + value for key, value in capabilities.items())
-        if path == Path("/proc/self/status") else pytest.fail("Unexpected privileged input")
+        if path == PurePosixPath("/proc/self/status") else pytest.fail("Unexpected privileged input")
     ))
     approval = {"report_uid": 900, "report_gid": 901}
     if failure:
@@ -529,7 +565,7 @@ def test_host_sample_allowlist(monkeypatch):
     }
     monkeypatch.setattr(inventory, "_read", lambda path, *_: contents[str(path)])
     monkeypatch.setattr(
-        inventory.os, "statvfs", lambda _: SimpleNamespace(f_blocks=100, f_frsize=4096, f_bavail=10)
+        inventory.os, "statvfs", lambda _: SimpleNamespace(f_blocks=100, f_frsize=4096, f_bavail=10), raising=False,
     )
     host = inventory._host()
     assert set(host) == {

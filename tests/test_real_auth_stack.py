@@ -633,6 +633,9 @@ def test_diagnostic_receipt_and_cleanup_never_accept_auth(monkeypatch, tmp_path,
     monkeypatch.setattr(adapter, 'local_images', lambda manifest: {})
     monkeypatch.setattr(adapter, 'OwnedStack', FakeOwned)
     monkeypatch.setattr(adapter, 'diagnose_kong', diagnose)
+    # This exercises receipt/cleanup logic with fake ownership, not a POSIX
+    # process lifetime. Native signal/relay tests retain their Linux boundary.
+    monkeypatch.setattr(adapter, 'bounded_signals', nullcontext)
     manifest = approved_manifest()
     manifest['compatibility_probe_approved'] = True
     result = adapter.execute(manifest, tmp_path / 'evidence', compatibility_probe=True,
