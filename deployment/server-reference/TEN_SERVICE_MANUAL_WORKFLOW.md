@@ -2,7 +2,7 @@
 
 Candidate: `.github/workflows/ten-service-cloud-rehearsal.yml`, controlled by
 `scripts/ten_service_cloud_ci.py`, on isolated branch
-`prep/cloud-ten-admission-diagnostics-20261005`. This candidate is manual-only; prep
+`prep/cloud-ten-sdk-boundary-20261005`. This candidate is manual-only; prep
 pushes do not activate it. No dispatch, product PR/main update, production
 runner, server/TAT call, secret, account grant, trust exception, mirror, paid
 resource or production data transfer was performed.
@@ -145,8 +145,13 @@ failure stops before dependency installation; no sudo/chmod/chown is added.
 
 The private plan stores every selected relative filename/type and device,
 inode, UID/GID, mode, size, blocks, links and mtime. Flush a pending journal
-entry before each mutation and a confirmed entry afterward. Revalidate all
-directory/leaf identities through no-follow FDs; unlink only the literal
+entry before each mutation and a confirmed entry afterward. Capture each
+ancestor's device/inode/UID/GID/mode from `/` to the package using a no-follow
+FD chain, retain those identities in the plan, and revalidate the same chain
+for inventory and every deletion. The package-root deletion also opens its
+parent from `/`; opening an absolute package/parent with only final-component
+`O_NOFOLLOW` is insufficient. Missing original ancestor identities refuse
+mutation. Revalidate internal directory/leaf identities through no-follow FDs; unlink only the literal
 inventoried regular files/symlink leaves, then empty directories child-first.
 Symlink targets remain untouched. Check8GiB reserve/time before every deletion
 and actual free bytes after each package; stop as soon as the planning target
@@ -183,6 +188,15 @@ remain live readbacks. No SDK-measurement Actions run, blind retry or new dispat
 is performed. The production Lighthouse host, user computers and current local
 VFS/hidden-cgroup environment are not admitted substitutes. All future dispatch
 remains paused pending integration review of this complete candidate.
+
+Independent review blocked historical construction `a6ad90ac` because an SDK
+ancestor alias could reach and delete the relocated original leaf. That
+candidate must not execute. The boundary repair and original review are in
+[SDK boundary evidence](../../docs/rehearsal/ten-service-sdk-boundary-20261005/README.md).
+SDK preparation tests now choose a real root-device fixture when `/tmp` is a
+different device and assert the specific terminal reason; an earlier
+same-filesystem refusal cannot be counted as successful deletion or a
+permission-denial path. Historical receipts remain unchanged.
 
 ## Actual acquisition, current oracles and failure behavior
 

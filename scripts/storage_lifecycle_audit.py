@@ -37,7 +37,33 @@ def literal_mounts() -> list[Path]:
     return [Path(re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), row.split()[4])) for row in rows]
 
 
-def literal_tree_inventory(path: Path, *, deadline: float, maximum_entries: int = 30000) -> list[list[Any]]:
+def literal_directory_fd(path: Path, identities: Mapping[str, list[int]] | None = None) -> tuple[int, dict[str, list[int]]]:
+    """Open from / one no-follow component at a time; capture/verify identities."""
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError("literal directory path rejected")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    descriptor = os.open("/", flags)
+    current, observed = Path("/"), {}
+    try:
+        for component in (None, *path.parts[1:]):
+            if component is not None:
+                nested = os.open(component, flags, dir_fd=descriptor)
+                os.close(descriptor)
+                descriptor = nested
+                current = current / component
+            info = os.fstat(descriptor)
+            identity = [info.st_dev, info.st_ino, info.st_uid, info.st_gid, info.st_mode]
+            if identities is not None and identities.get(str(current)) != identity:
+                raise ValueError("literal ancestor identity changed")
+            observed[str(current)] = identity
+        return descriptor, observed
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def literal_tree_inventory(path: Path, *, deadline: float, maximum_entries: int = 30000,
+        identities: Mapping[str, list[int]] | None = None) -> list[list[Any]]:
     """Read one same-device tree through no-follow directory FDs; never mutate it.
 
     Symlink leaves are inventoried without reading their target. Directory/mount
@@ -49,14 +75,11 @@ def literal_tree_inventory(path: Path, *, deadline: float, maximum_entries: int 
     if any(mount == path or path in mount.parents for mount in literal_mounts()):
         raise ValueError("literal inventory mount rejected")
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    initial = path.lstat()
-    descriptor = os.open(path, flags)
+    descriptor, _ = literal_directory_fd(path, identities)
     rows: list[list[Any]] = []
     pending = [(descriptor, "")]
     try:
         opened = os.fstat(descriptor)
-        if (opened.st_dev, opened.st_ino) != (initial.st_dev, initial.st_ino):
-            raise ValueError("literal inventory root changed")
         rows.append(literal_stat("", opened))
         while pending:
             directory, relative = pending.pop()

@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
@@ -17,6 +18,21 @@ import yaml
 from scripts import ten_service_cloud_ci as mod
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def root_device_fixture(tmp_path, request):
+    """Use real matching device IDs; /tmp may be a separate reviewer tmpfs."""
+    root_device, temporary_device = Path("/").stat().st_dev, tmp_path.stat().st_dev
+    fixture = tmp_path
+    if temporary_device != root_device:
+        parent = ROOT.parent
+        assert parent.stat().st_dev == root_device and os.access(parent, os.W_OK), "root-device fixture parent required"
+        # Explicit task-owned output; retained for seven days, no recursive teardown.
+        fixture = Path(tempfile.mkdtemp(prefix="costflow-sdk-root-device-fixture-", dir=parent))
+    request.node.user_properties.extend([("pytest_tmp_device", temporary_device), ("root_device", root_device),
+        ("fixture_device", fixture.stat().st_dev), ("fixture_path", str(fixture))])
+    return fixture
 
 
 @pytest.mark.parametrize("mode", ["--execute", "--prepare-capacity", "--capacity-report"])
@@ -50,7 +66,9 @@ def test_real_literal_sdk_fixture_preserves_foreign_symlink_target_and_retains_e
     foreign = tmp_path / "protected-python-fixture"
     foreign.write_bytes(b"must_be_preserved")
     (root / "outside-link").symlink_to(foreign)
-    before = mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10)
+    descriptor, ancestors = mod.storage.literal_directory_fd(root)
+    os.close(descriptor)
+    before = mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10, identities=ancestors)
     assert any(row[0] == "outside-link" and row[1] == "l" for row in before)
     assert all(row[2] == root.stat().st_dev and row[4] == os.getuid() for row in before)
     assert sum(row[8] * 512 for row in before) > 0
@@ -68,7 +86,7 @@ def test_real_literal_sdk_fixture_preserves_foreign_symlink_target_and_retains_e
     events = []
     for index in mod.sdk_order(before):
         events.append([mod.SDK_REVISIONS[0], index, "pending"])
-        mod.remove_sdk_entry(root, before[index], inventory)
+        mod.remove_sdk_entry(root, before[index], inventory, ancestors)
         events.append([mod.SDK_REVISIONS[0], index, "removed"])
     (private / "sdk-deleted.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
     assert not root.exists() and foreign.read_bytes() == b"must_be_preserved"
@@ -90,7 +108,9 @@ def test_real_sdk_fixture_refuses_changed_identity_or_escaped_parent(tmp_path, m
     root = tmp_path / "unused-sdk"
     (root / "nested").mkdir(parents=True)
     (root / "nested/leaf").write_bytes(b"synthetic")
-    rows = mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10)
+    descriptor, ancestors = mod.storage.literal_directory_fd(root)
+    os.close(descriptor)
+    rows = mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10, identities=ancestors)
     inventory = {row[0]: row for row in rows}
     if mutation == "leaf_identity":
         (root / "nested/leaf").rename(root / "nested/original")
@@ -99,8 +119,69 @@ def test_real_sdk_fixture_refuses_changed_identity_or_escaped_parent(tmp_path, m
         (root / "nested").rename(tmp_path / "protected-original")
         (root / "nested").symlink_to(tmp_path / "protected-original", target_is_directory=True)
     with pytest.raises((mod.Blocked, OSError)):
-        mod.remove_sdk_entry(root, inventory["nested/leaf"], inventory)
+        mod.remove_sdk_entry(root, inventory["nested/leaf"], inventory, ancestors)
     assert (root / "nested/leaf").exists()
+
+
+@pytest.mark.parametrize("ancestor", ["ndk", "sdk", "base"])
+@pytest.mark.parametrize("target", ["leaf", "package_root"])
+def test_sdk_ancestor_alias_refuses_relocated_inventoried_leaf_and_package_root(tmp_path, ancestor, target):
+    base = tmp_path / "ordinary-sdk-fixture"
+    root = base / "sdk" / "ndk" / mod.SDK_REVISIONS[0]
+    root.mkdir(parents=True)
+    if target == "leaf":
+        (root / "nested").mkdir()
+        (root / "nested/leaf").write_bytes(b"owned synthetic fixture")
+    descriptor, ancestors = mod.storage.literal_directory_fd(root)
+    os.close(descriptor)
+    rows = mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10, identities=ancestors)
+    inventory = {row[0]: row for row in rows}
+    replaced = {"ndk": root.parent, "sdk": base / "sdk", "base": base}[ancestor]
+    relocated = tmp_path / "outside-literal-sdk-scope"
+    suffix = root.relative_to(replaced)
+    replaced.rename(relocated)
+    replaced.symlink_to(relocated, target_is_directory=True)
+    original = relocated / suffix
+    key = "nested/leaf" if target == "leaf" else ""
+    with pytest.raises((mod.Blocked, OSError)):
+        mod.remove_sdk_entry(root, inventory[key], inventory, ancestors)
+    assert original.is_dir()
+    if target == "leaf":
+        assert (original / "nested/leaf").read_bytes() == b"owned synthetic fixture"
+    # The same stored ancestor identities also refuse a new inventory.
+    with pytest.raises((ValueError, OSError)):
+        mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10, identities=ancestors)
+
+
+def test_sdk_changed_ancestor_inode_refuses_even_when_original_package_inode_returns_to_literal_path(tmp_path):
+    root = tmp_path / "sdk" / "ndk" / mod.SDK_REVISIONS[0]
+    root.mkdir(parents=True)
+    (root / "leaf").write_bytes(b"must_remain")
+    descriptor, ancestors = mod.storage.literal_directory_fd(root)
+    os.close(descriptor)
+    rows = mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10, identities=ancestors)
+    inventory = {row[0]: row for row in rows}
+    relocated = tmp_path / "relocated-ndk"
+    root.parent.rename(relocated)
+    root.parent.mkdir()
+    (relocated / root.name).rename(root)
+    assert root.stat().st_ino == inventory[""][3]
+    with pytest.raises(mod.Blocked, match="sdk_ancestor_identity_changed"):
+        mod.remove_sdk_entry(root, inventory["leaf"], inventory, ancestors)
+    with pytest.raises(ValueError, match="literal ancestor identity changed"):
+        mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10, identities=ancestors)
+    assert (root / "leaf").read_bytes() == b"must_remain"
+
+
+def test_sdk_deletion_without_original_ancestor_identities_is_refused(tmp_path):
+    root = tmp_path / "sdk-fixture"
+    root.mkdir()
+    (root / "leaf").write_bytes(b"must_remain")
+    rows = mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10)
+    inventory = {row[0]: row for row in rows}
+    with pytest.raises(mod.Blocked, match="sdk_ancestor_identities_required"):
+        mod.remove_sdk_entry(root, inventory["leaf"], inventory)
+    assert (root / "leaf").read_bytes() == b"must_remain"
 
 
 def test_sdk_inventory_deadline_and_entry_bound_leave_all_files_intact(tmp_path):
@@ -143,8 +224,9 @@ def test_capacity_finalizer_preserves_pending_action_after_interruption_without_
 
 
 @pytest.mark.parametrize("case", ["success", "wrong_revision", "hardlink", "foreign_owner", "permission_denied"])
-def test_early_preparation_real_owned_sdk_tree_with_explicit_host_capacity_models(monkeypatch, tmp_path, case):
+def test_early_preparation_real_owned_sdk_tree_with_explicit_host_capacity_models(monkeypatch, root_device_fixture, case):
     """Real FD inventory/deletion; Docker, source identity and free bytes are models."""
+    tmp_path = root_device_fixture
     sdk = tmp_path / "sdk"
     root = sdk / "ndk" / mod.SDK_REVISIONS[0]
     (root / "nested").mkdir(parents=True)
@@ -159,6 +241,7 @@ def test_early_preparation_real_owned_sdk_tree_with_explicit_host_capacity_model
     source, control, private, public, docker_root = (tmp_path / name for name in ("source", "control", "private", "public", "docker"))
     for path in (source, control, private, public, docker_root):
         path.mkdir(mode=0o700)
+        assert path.stat().st_dev == Path("/").stat().st_dev
     (control / "scripts").mkdir()
     monkeypatch.setattr(mod, "__file__", str(control / "scripts/ten_service_cloud_ci.py"))
     monkeypatch.setattr(mod, "SDK_ROOT", sdk)
@@ -186,6 +269,7 @@ def test_early_preparation_real_owned_sdk_tree_with_explicit_host_capacity_model
     record = json.loads((public / "summary.json").read_bytes())
     assert record["native_ten_service_qualified"] is False and record["production_calls"] == 0
     assert not (private / "early-docker-config").exists()
+    assert record.get("failure") != "early_same_filesystem_required"
     if case == "success":
         assert result == 0 and record["status"] == "prepared" and not root.exists()
         assert record["capacity_preparation"]["selected"] == [mod.SDK_REVISIONS[0]]
@@ -194,6 +278,9 @@ def test_early_preparation_real_owned_sdk_tree_with_explicit_host_capacity_model
         assert record["capacity_preparation"]["effective_memory_cpu_admission"] == "deferred_to_retained_gate"
     else:
         assert result == 1 and record["status"] == "blocked" and root.exists()
+        assert record["failure"] == {"wrong_revision": "sdk_package_identity_unverified",
+            "hardlink": "sdk_owner_or_device_unverified", "foreign_owner": "sdk_owner_or_device_unverified",
+            "permission_denied": "early_capacity_permission_denied"}[case]
         assert record["capacity_preparation"]["confirmed_deleted_entries"] == 0
         if case == "permission_denied":
             (root / "nested").chmod(0o755)  # Restore only the test-owned literal directory.

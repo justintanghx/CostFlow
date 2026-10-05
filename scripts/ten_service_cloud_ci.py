@@ -141,12 +141,16 @@ def sdk_order(rows):
     return sorted(range(len(rows)), key=lambda i: (rows[i][1] == "d", -rows[i][0].count("/"), rows[i][0] == "", rows[i][0]))
 
 
-def remove_sdk_entry(root, row, inventory):
+def remove_sdk_entry(root, row, inventory, ancestor_identities=None):
     """Delete one inventoried literal through no-follow directory FDs."""
     relative = Path(row[0])
     require(not relative.is_absolute() and ".." not in relative.parts, "sdk_literal_path_rejected")
+    require(ancestor_identities is not None, "sdk_ancestor_identities_required")
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    descriptor = os.open(root.parent if row[0] == "" else root, flags)
+    try:
+        descriptor, _ = storage.literal_directory_fd(root.parent if row[0] == "" else root, ancestor_identities)
+    except ValueError:
+        raise Blocked("sdk_ancestor_identity_changed") from None
     try:
         if row[0] != "":
             require(storage.literal_stat("", os.fstat(descriptor))[:7] == inventory[""][:7], "sdk_root_identity_changed")
@@ -277,31 +281,35 @@ def prepare_capacity(source, private, public, review):
                 require(root.resolve(strict=True) == root and root.stat().st_dev == device, "sdk_candidate_rejected")
                 require(not any(p.is_relative_to(root) for p in (source, control, private, public, Path(sys.executable).resolve(),
                     Path(info["DockerRootDir"]))), "required_tool_in_sdk_candidate")
-                props = root / "source.properties"
-                with os.fdopen(os.open(props, os.O_RDONLY | os.O_NOFOLLOW)) as stream:
-                    identity = os.fstat(stream.fileno())
-                    require(stat.S_ISREG(identity.st_mode) and identity.st_uid in {0, os.getuid()} and identity.st_dev == device
-                        and identity.st_size <= 4096, "sdk_package_identity_unverified")
-                    properties = stream.read(4097)
+                descriptor, ancestors = storage.literal_directory_fd(root)
+                try:
+                    with os.fdopen(os.open("source.properties", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=descriptor)) as stream:
+                        identity = os.fstat(stream.fileno())
+                        require(stat.S_ISREG(identity.st_mode) and identity.st_uid in {0, os.getuid()} and identity.st_dev == device
+                            and identity.st_size <= 4096, "sdk_package_identity_unverified")
+                        properties = stream.read(4097)
+                finally:
+                    os.close(descriptor)
                 values = dict(line.split("=", 1) for line in properties.splitlines() if "=" in line)
                 values = {k.strip(): v.strip() for k, v in values.items()}
                 require(values.get("Pkg.Desc") == "Android NDK" and values.get("Pkg.Revision") == revision, "sdk_package_identity_unverified")
-                rows = storage.literal_tree_inventory(root, deadline=end)
-                owner_uid = root.stat().st_uid
+                rows = storage.literal_tree_inventory(root, deadline=end, identities=ancestors)
+                owner_uid = rows[0][4]
                 require(owner_uid in {0, os.getuid()} and all(row[2] == device and row[4] == owner_uid
                     and (row[1] != "f" or row[9] == 1) for row in rows),
                     "sdk_owner_or_device_unverified")
                 allocated = sum(row[8] * 512 for row in rows if row[1] != "f" or row[9] == 1)
                 candidate = {"revision": revision, "allocated_bytes": allocated, "entries": len(rows), "owner_uid": owner_uid}
                 cap["candidates"].append(candidate)
-                candidates.append(dict(candidate, rows=rows))
+                candidates.append(dict(candidate, rows=rows, ancestor_identities=ancestors))
             cap["metadata_allowance_bytes"] = SDK_METADATA_ALLOWANCE
             selected = sdk_selection(candidates, CAPACITY_TARGET - before + SDK_METADATA_ALLOWANCE)
             cap["selected"] = [c["revision"] for c in selected]
             plan = {"schema": "costflow.ten_cloud_sdk_manifest.v1", "github_run_id": os.environ["GITHUB_RUN_ID"],
                 "sdk_root": str(SDK_ROOT), "columns": storage.LITERAL_COLUMNS,
                 "planning_target_bytes": CAPACITY_TARGET, "root_before_bytes": before,
-                "selected": [{"revision": c["revision"], "rows": c["rows"]} for c in selected]}
+                "selected": [{"revision": c["revision"], "rows": c["rows"],
+                    "ancestor_identities": c["ancestor_identities"]} for c in selected]}
             raw = json.dumps(plan, separators=(",", ":")).encode()
             worst_events = [[c["revision"], index, status] for c in selected for index in sdk_order(c["rows"])
                 for status in ("pending", "removed")]
@@ -324,7 +332,8 @@ def prepare_capacity(source, private, public, review):
                             journal.write(json.dumps([candidate["revision"], index, status]) + "\n")
                             journal.flush()
                             if status == "pending":
-                                remove_sdk_entry(SDK_ROOT / "ndk" / candidate["revision"], rows[index], inventory)
+                                remove_sdk_entry(SDK_ROOT / "ndk" / candidate["revision"], rows[index], inventory,
+                                    candidate["ancestor_identities"])
                     if shutil.disk_usage("/").free >= CAPACITY_TARGET:
                         break
             require(shutil.disk_usage("/").free >= CAPACITY_TARGET, "sdk_reclaim_readback_insufficient")
