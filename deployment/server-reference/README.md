@@ -1,5 +1,15 @@
 # Parameterized server rebuild reference
 
+Latest measured server facts are in the
+[2026-10-05 fixed host report and minimum recovery-gap analysis](../../docs/rehearsal/live-host-report-20261005/README.md),
+linked from the [single operations handoff](../../docs/READ_ONLY_HOST_INVENTORY.md#latest-accepted-on-demand-observation--2026-10-05).
+The existing fixed read route succeeded at **04:26:37 UTC** with ten running
+containers. Exact image IDs and resources are now inspectable; metadata coverage,
+RepoDigests/platform, configuration, DB/migration state and restore/deployment
+parity remain unverified. No production input or execution gate in the inert
+reference is populated by this observation. Its snapshot also fails both existing
+backup precheck root floors (15 GiB free and at most 65% usage).
+
 This repository now carries the runtime definition inputs for the observed
 five-service Supabase core and CostFlow's Business, Admin, AI, projection and
 retention services. `runtime.reference.json` is an **inert definition**, not
