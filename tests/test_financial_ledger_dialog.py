@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import QMessageBox, QWidget
 
 from costflow.app.controllers.financial_ledger import FinancialLedgerMixin
 from costflow.services.business_api_client import BusinessApiUnavailable
-from costflow.services.financial_ledger import PaymentLine, group_flow_leaves
+from costflow.services.financial_ledger import RULE_VERSION, PaymentLine, group_flow_leaves
 from costflow.services.financial_ledger_draft import LedgerDraftStore
 from costflow.services.i18n import set_language
 from costflow.views.financial_ledger_dialog import LedgerAnalysisDialog, LedgerMappingDialog
@@ -849,6 +849,186 @@ def test_cross_project_flow_action_waits_for_both_live_permissions_before_freezi
         proof = _dispose_permission_window(window, qapp, release)
         assert proof["worker_count"] == (0 if boundary.endswith("_before_entry") else 1) and sip.isdeleted(old)
         request.node.user_properties.append(("cross_project_permission_cleanup", json.dumps(proof, sort_keys=True)))
+
+
+@pytest.mark.parametrize("source", ["published", "private_retry"])
+@pytest.mark.parametrize("outcome", ["same_permissions", "finish_before_attachment", "revoked", "permission_failed", "wrong_scope", "session_changed",
+                                   "account_changed", "page_changed", "closed", "selection_changed", "superseded"])
+def test_reopen_renews_expired_permission_before_any_candidate_read(
+    qtbot, qapp, tmp_path, monkeypatch, request, source, outcome,
+):
+    import time
+    from types import SimpleNamespace
+
+    from PyQt6.QtGui import QStandardItem, QStandardItemModel
+    from PyQt6.QtWidgets import QPushButton, QTableView
+
+    from costflow.services.financial_ledger_candidates import candidate_hash, candidate_request
+    from tests.test_financial_ledger_payment_dialog import _dispose_permission_window
+    from tests.test_qt_authority_lifecycle import (
+        _bind_permission_snapshot,
+        _permission_snapshot,
+        _PermissionHarness,
+    )
+
+    entered, release = threading.Event(), threading.Event()
+    calls, warnings, statuses = [], [], []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: warnings.append(str(_args[-1])))
+    permission = _permission_snapshot()
+
+    class Window(_PermissionHarness, FinancialLedgerMixin, QWidget):
+        def __init__(self):
+            QWidget.__init__(self)
+            _PermissionHarness.__init__(self)
+            self._costflow_db = object()
+            self._v2_cloud_org_id, self._v2_cloud_account_id, self._v2_cloud_project_id = "local", "user-7", "project-7"
+            self._v2_cloud_authorized_project_ids = {"project-7"}
+            self._v2_view_mode = ViewMode.COST_CODE
+            self._v2_cloud_runtime = object()
+            self.permission_workers = []
+            # Isolated persistence seam; native DPAPI remains a Windows gate.
+            self.store = LedgerDraftStore(root=tmp_path, protector=SimpleNamespace(
+                protect=lambda value: value, unprotect=lambda value: value))
+            self._v2_dyn_grid = QTableView(self)
+            model = QStandardItemModel(self)
+            model.appendRow(QStandardItem("one"))
+            model.appendRow(QStandardItem("two"))
+            self._v2_dyn_grid.setModel(model)
+            self._v2_dyn_grid.setCurrentIndex(model.index(0, 0))
+            self._v2_cloud_snapshot = SimpleNamespace(scope=SimpleNamespace(
+                org_id="local", account_id="user-7", project_id="project-7", view_key="cost_code"), state="ready",
+                event_sequence=31, content_hash="new-verified-content", revision=50,
+                presentation={"metadata": {"component_revisions": {"financial_ledger": 12}}})
+            self.reopen = QPushButton("Reopen ledger", self)
+            self.reopen.clicked.connect(self._v2_reopen_financial_ledger)
+
+        def _current_user_id(self):
+            return self._v2_cloud_account_id
+
+        def _v2_financial_ledger_store(self):
+            return self.store
+
+        def _v2_financial_ledger_client(self):
+            calls.append(("build_client", self._v2_financial_ledger_identity()))
+            return client
+
+        def _v2_retain_cloud_worker(self, worker):
+            self.permission_workers.append(worker)
+
+        def _v2_publish_permission_status(self, text, *, error):
+            if text and error:
+                statuses.append(text)
+
+        def _v2_repaint_current_authoritative_view(self):
+            self._v2_ledger_authority_displayed(self._v2_cloud_snapshot)
+            return True
+
+        def _v2_request_authoritative_view(self, mode, **_kwargs):
+            assert mode == ViewMode.COST_CODE
+            calls.append(("authoritative_readback", self._v2_financial_ledger_identity()))
+            self._v2_ledger_authority_displayed(self._v2_cloud_snapshot)
+
+    class Client:
+        def require_live_permission(self):
+            current = window._v2_permission_snapshot_request
+            assert window._v2_permission_snapshot_state == "ready"
+            assert window._v2_permission_snapshot_is_current(window._v2_permission_snapshot,
+                user_id="user-7", project_uids=current[1])
+
+        def read_published_financial_ledger(self, project):
+            self.require_live_permission()
+            calls.append(("published", window._v2_financial_ledger_identity()))
+            assert project == "project-7"
+            return {"org_id": "local", "revision": 12, "lines": _draft()["lines"],
+                    "import_context": {"original_lines": _draft()["lines"], "match_decisions": []}}
+
+        def read_financial_ledger_candidates(self, payload):
+            self.require_live_permission()
+            calls.append(("candidates", window._v2_financial_ledger_identity()))
+            value = {"schema": "ledger_candidates.v1", "complete": True, "rule_version": RULE_VERSION,
+                "scope": {"org_id": "local", "user_id": "user-7", "project_id": "project-7",
+                          "visible_project_ids": ["project-7"]},
+                "rows": [], "groups": [], "aliases": [], "flow_content_hash": "current-flow",
+                "request_hash": candidate_hash(candidate_request(payload)), "content_hash": candidate_hash([]),
+                "read_scope": {"returned_leaf_count": 0}, "ledger_revision": 12,
+                "ledger_line_revisions": {}, "source_versions": []}
+            return {**value, "candidate_revision": candidate_hash(value)}
+
+    def load(*_args, **kwargs):
+        assert kwargs == {"user_id": "user-7", "project_uids": ("project-7",)}
+        entered.set()
+        if outcome != "finish_before_attachment":
+            assert release.wait(5)
+        if outcome == "permission_failed":
+            raise BusinessApiUnavailable("Controlled permission refresh unavailable")
+        return permission
+
+    monkeypatch.setattr("costflow.services.business_api_read_models.load_business_permission_snapshot_for_desktop", load)
+    client, window = Client(), Window()
+    _bind_permission_snapshot(window, permission, expires_at=time.monotonic() - 1)
+    if outcome == "finish_before_attachment":
+        prefetch = window._v2_prefetch_business_permissions
+        def prefetch_finished(*args, **kwargs):
+            result = prefetch(*args, **kwargs)
+            worker = window._v2_permission_snapshot_worker
+            assert worker.wait(5000) and worker.isFinished()
+            return result
+        monkeypatch.setattr(window, "_v2_prefetch_business_permissions", prefetch_finished)
+    original_identity = window._v2_financial_ledger_identity()
+    private = {**_draft(), "project_id": "project-7", "candidate_revision": "old-private-candidate",
+               "accounting_command": {"idempotency_key": "unchanged-explicit-retry"}, "accounting_mutation_id": "pending"}
+    try:
+        if source == "private_retry":
+            window.store.save(org_id="local", user_id="user-7", project_id="project-7", draft=private)
+        before = window.store.load(org_id="local", user_id="user-7", project_id="project-7")
+        window.reopen.click()
+        qtbot.waitUntil(lambda: entered.is_set() or bool(warnings), timeout=5000)
+        assert entered.is_set() and not calls and not warnings
+        assert window.__dict__.get("_v2_financial_ledger_worker") is None
+        assert window.store.load(org_id="local", user_id="user-7", project_id="project-7") == before
+        window.reopen.click()  # Duplicate entry coalesces on the same permission worker.
+        assert len(window.permission_workers) == 1
+        if outcome == "revoked":
+            permission.snapshot_versions = {"": "permission_self:global:1", "project-7": "permission_self:project-7:2"}
+            permission.decisions[("project-7", "edit_business")].allowed = False
+        elif outcome == "wrong_scope":
+            permission.project_uids = ("peer",)
+        elif outcome == "session_changed":
+            window._costflow_cloud.session_id = lambda: "other-session"
+        elif outcome == "account_changed":
+            window._v2_cloud_account_id = "other-user"
+        elif outcome == "page_changed":
+            window._v2_view_mode = ViewMode.FLOW
+        elif outcome == "closed":
+            window._v2_close_requested = True
+        elif outcome == "selection_changed":
+            window._v2_dyn_grid.setCurrentIndex(window._v2_dyn_grid.model().index(1, 0))
+        elif outcome == "superseded":
+            window._v2_clear_permission_snapshot()
+        release.set()
+        qtbot.waitUntil(lambda: window.__dict__.get("_v2_pending_ledger_reopen") is None, timeout=5000)
+        if outcome in {"same_permissions", "finish_before_attachment"}:
+            qtbot.waitUntil(lambda: window.__dict__.get("_v2_financial_ledger_dialog") is not None or bool(warnings), timeout=5000)
+            assert not warnings
+            dialog = window._v2_financial_ledger_dialog
+            assert dialog.isVisible() and tuple(tuple(pair) for pair in dialog.draft["candidate_permission_revision"]) == original_identity[5]
+            assert [name for name, _identity in calls] == (["build_client", "published", "candidates", "authoritative_readback"]
+                                                         if source == "published" else ["build_client", "candidates"])
+            if source == "published":
+                assert not dialog.next_button.isEnabled()
+                saved = window.store.load(org_id="local", user_id="user-7", project_id="project-7")
+                assert saved["phase"] == "saved" and saved["published_lines"] == json.loads(json.dumps(_draft()["lines"]))
+                assert saved["displayed_content_hash"] == "new-verified-content"
+            else:
+                assert dialog.draft["accounting_command"] == private["accounting_command"]
+        else:
+            assert not calls and window.__dict__.get("_v2_financial_ledger_dialog") is None
+            assert window.store.load(org_id="local", user_id="user-7", project_id="project-7") == before
+            if outcome not in {"closed", "page_changed"}:
+                assert warnings or statuses
+    finally:
+        proof = _dispose_permission_window(window, qapp, release)
+        request.node.user_properties.append(("ledger_reopen_permission_cleanup", json.dumps(proof, sort_keys=True)))
 
 
 def _draft():

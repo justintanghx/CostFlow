@@ -1915,17 +1915,17 @@ _Project ledger entry, private local drafts and explicit cloud accounting.._
 | method | `FinancialLedgerMixin._v2_ledger_draft_from_published `(private)`` | 116 |  |
 | method | `FinancialLedgerMixin._v2_import_financial_ledger `(private)`` | 133 |  |
 | method | `FinancialLedgerMixin._v2_reopen_financial_ledger `(private)`` | 218 |  |
-| method | `FinancialLedgerMixin._v2_run_ledger_worker `(private)`` | 246 |  |
-| method | `FinancialLedgerMixin._v2_ledger_worker_finished `(private)`` | 296 |  |
-| method | `FinancialLedgerMixin._v2_ledger_local_loaded `(private)`` | 300 |  |
-| method | `FinancialLedgerMixin._v2_save_ledger_draft `(private)`` | 339 |  |
-| method | `FinancialLedgerMixin._v2_ledger_flow_action `(private)`` | 351 | Navigate by stable identity, then use the ordinary verified grid. |
-| method | `FinancialLedgerMixin._v2_ledger_failed `(private)`` | 431 |  |
-| method | `FinancialLedgerMixin._v2_account_financial_ledger `(private)`` | 462 |  |
-| method | `FinancialLedgerMixin._v2_ledger_accounting_preview `(private)`` | 502 |  |
-| method | `FinancialLedgerMixin._v2_confirm_ledger_accounting `(private)`` | 507 |  |
-| method | `FinancialLedgerMixin._v2_ledger_accounted `(private)`` | 552 |  |
-| method | `FinancialLedgerMixin._v2_ledger_authority_displayed `(private)`` | 589 | Called only after the verified matching-scope grid is installed. |
+| method | `FinancialLedgerMixin._v2_run_ledger_worker `(private)`` | 293 |  |
+| method | `FinancialLedgerMixin._v2_ledger_worker_finished `(private)`` | 343 |  |
+| method | `FinancialLedgerMixin._v2_ledger_local_loaded `(private)`` | 347 |  |
+| method | `FinancialLedgerMixin._v2_save_ledger_draft `(private)`` | 386 |  |
+| method | `FinancialLedgerMixin._v2_ledger_flow_action `(private)`` | 398 | Navigate by stable identity, then use the ordinary verified grid. |
+| method | `FinancialLedgerMixin._v2_ledger_failed `(private)`` | 478 |  |
+| method | `FinancialLedgerMixin._v2_account_financial_ledger `(private)`` | 509 |  |
+| method | `FinancialLedgerMixin._v2_ledger_accounting_preview `(private)`` | 549 |  |
+| method | `FinancialLedgerMixin._v2_confirm_ledger_accounting `(private)`` | 554 |  |
+| method | `FinancialLedgerMixin._v2_ledger_accounted `(private)`` | 599 |  |
+| method | `FinancialLedgerMixin._v2_ledger_authority_displayed `(private)`` | 636 | Called only after the verified matching-scope grid is installed. |
 
 ### `costflow/app/controllers/grid_controller.py`
 
