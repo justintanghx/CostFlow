@@ -791,6 +791,9 @@ def control_rebind_package(repo, output):
     previous_policy["producer_policy"].update(code_commit=base,
         workflow_sha256=sha256(original(workflow_path)), branches=["costflow-unsigned-generic-v1"])
     previous_policy["required_ci"][0]["workflow_sha256"] = old_policy["required_ci"]["workflow_sha256"]
+    # The installed baseline still requires the historical three CI jobs.
+    # New candidate job names must not expand its known-byte allowlist.
+    previous_policy["required_ci"][0]["required_job_names"] = old_policy["required_ci"]["required_job_names"]
     known["scripts/cloud_fixed_signing_policy.json"].add(sha256(encoded(previous_policy)))
     manifest["signing"]["reviewed_baseline_sha256"] = {path: sorted(values) for path, values in sorted(known.items())}
     old_map = carrier._json(original("scripts/fixed_signing_runtime/source-map.json"))
