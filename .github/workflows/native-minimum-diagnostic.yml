@@ -1,0 +1,189 @@
+# Manual diagnostic only; no full CI, packaging, signing, production access or qualification.
+name: Native Windows 105-case repair diagnostic
+run-name: CostFlow native 105-case diagnostic 8ba3d1c attempt ${{ github.run_attempt }}
+'on':
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: costflow-native-minimum-20261005
+  cancel-in-progress: false
+jobs:
+  native_minimum:
+    if: github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.ref == 'refs/heads/main' && github.workflow_sha == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: product-source
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONFAULTHANDLER: '1'
+      PIP_NO_CACHE_DIR: '1'
+      QT_QPA_PLATFORM: offscreen
+      PYTEST_ADDOPTS: ''
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      SOURCE_COMMIT: 8ba3d1c23b7feaae607c9e6ea5e3669d82f039a9
+      SOURCE_TREE: e272a22c905a3ec4fa6984374f3f5c0bc5733909
+      ENTRY_COMMIT: ${{ github.workflow_sha }}
+    steps:
+    - name: Checkout the registered diagnostic manifests
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      timeout-minutes: 1
+      with:
+        ref: ${{ github.workflow_sha }}
+        path: native-control
+        fetch-depth: 1
+        persist-credentials: false
+        sparse-checkout: .github/diagnostics
+        sparse-checkout-cone-mode: false
+    - name: Checkout the immutable repaired product
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      timeout-minutes: 1
+      with:
+        ref: 8ba3d1c23b7feaae607c9e6ea5e3669d82f039a9
+        path: product-source
+        fetch-depth: 1
+        persist-credentials: false
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      timeout-minutes: 2
+      with:
+        python-version: 3.13.7
+    - name: Bind native platform, source, entry and exact manifests
+      id: binding
+      timeout-minutes: 1
+      run: |
+        @'
+        import hashlib, os, sys
+        from pathlib import Path
+        from scripts.cloud_dev import check_locks, check_python, check_source, git_preflight
+        if sys.platform != "win32" or os.name != "nt":
+            raise RuntimeError("Native Windows required")
+        check_python()
+        check_locks()
+        check_source(os.environ["SOURCE_COMMIT"], os.environ["SOURCE_TREE"], os.environ["GITHUB_RUN_ATTEMPT"])
+        control = Path(os.environ["GITHUB_WORKSPACE"]) / "native-control"
+        if git_preflight(control, "rev-parse", "HEAD", phase="diagnostic.entry").strip() != os.environ["ENTRY_COMMIT"]:
+            raise RuntimeError("Diagnostic entry commit differs")
+        if git_preflight(control, "status", "--porcelain", "--untracked-files=all", phase="diagnostic.clean"):
+            raise RuntimeError("Diagnostic entry must be clean")
+        for lane, count, digest in (
+            ("a", 103, "279b16424fb2f8aada2ba94e6156feeb100835a29d6e933bb3c2b73edcb7a433"),
+            ("b", 2, "8aaa39fb6647c81867f012182fefd437c9cb0dc7c069821f617b2df5170ca689"),
+        ):
+            raw = (control / ".github/diagnostics" / f"native-minimum-{lane}-nodes.txt").read_bytes()
+            nodes = raw.decode("utf-8").splitlines()
+            if hashlib.sha256(raw).hexdigest() != digest or len(nodes) != count or len(set(nodes)) != count:
+                raise RuntimeError("Diagnostic manifest identity differs")
+        if any(os.environ.get(name) for name in ("PYTEST_ADDOPTS", "COSTFLOW_TEST_POSTGRES_DSN", "COSTFLOW_TEST_POSTGRES_ADMIN_DSN")):
+            raise RuntimeError("Focused diagnostic environment differs")
+        out = Path(os.environ["RUNNER_TEMP"]) / "costflow-native-minimum"
+        out.mkdir(exist_ok=False)
+        print("Native Windows source, entry and exact 105-node manifests verified")
+        '@ | python -
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Reuse the hash-locked dependency setup without cache
+      id: locked
+      timeout-minutes: 6
+      run: |
+        python scripts/cloud_dev.py setup --venv "$env:RUNNER_TEMP/costflow-native-venv"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Exact 103-case A diagnostic with two workers
+      id: lane_a
+      timeout-minutes: 2
+      run: |
+        & "$env:RUNNER_TEMP/costflow-native-venv/Scripts/python.exe" -m pytest -q "@${{ github.workspace }}/native-control/.github/diagnostics/native-minimum-a-nodes.txt" --strict-markers -m "gate_a and not performance_experiment" -n 2 --dist loadfile --max-worker-restart=0 --junitxml="$env:RUNNER_TEMP/costflow-native-minimum/native-minimum-a.xml"
+        exit $LASTEXITCODE
+    - name: Exact two-case B diagnostic with isolated Qt
+      id: lane_b
+      if: ${{ !cancelled() && steps.locked.outcome == 'success' }}
+      timeout-minutes: 1
+      run: |
+        & "$env:RUNNER_TEMP/costflow-native-venv/Scripts/python.exe" -m pytest -q "@${{ github.workspace }}/native-control/.github/diagnostics/native-minimum-b-nodes.txt" --strict-markers -m "gate_b and not performance_experiment" --junitxml="$env:RUNNER_TEMP/costflow-native-minimum/native-minimum-b.xml"
+        exit $LASTEXITCODE
+    - name: Strict JUnit readback and bounded sanitized reports
+      id: reports
+      if: ${{ always() && steps.binding.outcome == 'success' }}
+      timeout-minutes: 1
+      env:
+        LANE_A_OUTCOME: ${{ steps.lane_a.outcome }}
+        LANE_B_OUTCOME: ${{ steps.lane_b.outcome }}
+      run: |
+        @'
+        import hashlib, json, os, sys, zipfile
+        from pathlib import Path
+        from scripts.cloud_dev import check_python, check_source
+        from scripts.phase7s_pytest_lanes import LaneConfigurationError, _junit_counts, _sanitize_evidence_file, complete_junit
+        if sys.platform != "win32" or os.name != "nt":
+            raise RuntimeError("Native Windows required")
+        check_python()
+        binding = check_source(os.environ["SOURCE_COMMIT"], os.environ["SOURCE_TREE"], os.environ["GITHUB_RUN_ATTEMPT"])
+        out = Path(os.environ["RUNNER_TEMP"]) / "costflow-native-minimum"
+        control = Path(os.environ["GITHUB_WORKSPACE"]) / "native-control/.github/diagnostics"
+        summary = {"schema": "costflow.native_minimum_diagnostic.v1", "source": binding,
+                   "entry_commit": os.environ["ENTRY_COMMIT"], "run_id": os.environ["GITHUB_RUN_ID"],
+                   "run_attempt": 1, "platform": "win32", "python": "3.13.7", "selected_tests": 105,
+                   "full_ci": False, "release_qualified": False, "lanes": {}}
+        contents = {}
+        for lane, expected in (("a", 103), ("b", 2)):
+            name = f"native-minimum-{lane}-nodes.txt"
+            manifest = (control / name).read_bytes()
+            nodes = manifest.decode("utf-8").splitlines()
+            contents[name] = manifest
+            report = out / f"native-minimum-{lane}.xml"
+            result = {"expected_tests": expected, "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
+                      "step_outcome": os.environ[f"LANE_{lane.upper()}_OUTCOME"], "complete_junit": False}
+            if report.is_file() and not report.is_symlink() and report.stat().st_size <= 400 * 1024:
+                try:
+                    _sanitize_evidence_file(report)
+                    result["counts"] = _junit_counts(report)
+                    result["complete_junit"] = complete_junit(report, nodes)
+                except (LaneConfigurationError, ValueError):
+                    result["diagnostic"] = "Invalid JUnit report; content withheld"
+                raw = report.read_bytes()
+                if len(raw) > 400 * 1024:
+                    raise RuntimeError("Sanitized diagnostic report cap exceeded")
+                result["junit_sha256"] = hashlib.sha256(raw).hexdigest()
+                contents[report.name] = raw
+            else:
+                result["diagnostic"] = "JUnit report missing or exceeds bounded ordinary-file cap"
+            summary["lanes"][lane] = result
+        summary["passed"] = all(x["complete_junit"] and x["step_outcome"] == "success" for x in summary["lanes"].values())
+        contents["native-minimum-summary.json"] = (json.dumps(summary, indent=2) + "\n").encode("utf-8")
+        if sum(map(len, contents.values())) > 900 * 1024:
+            raise RuntimeError("Diagnostic expanded report cap exceeded")
+        archive = out / "native-minimum-reports.zip"
+        with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_STORED) as bundle:
+            for name, raw in sorted(contents.items()):
+                bundle.writestr(name, raw)
+        with zipfile.ZipFile(archive) as bundle:
+            if bundle.testzip() is not None or set(bundle.namelist()) != set(contents):
+                raise RuntimeError("Diagnostic ZIP readback failed")
+        if archive.stat().st_size > 960 * 1024:
+            raise RuntimeError("Diagnostic ZIP exceeds cap; 64 KiB reserved for upload wrapper")
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+            handle.write("passed=" + str(summary["passed"]).lower() + "\n")
+        print(json.dumps(summary, sort_keys=True))
+        '@ | python -
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Upload at most 1 MiB of new reports for one day
+      if: ${{ always() && steps.reports.outcome == 'success' }}
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      timeout-minutes: 1
+      with:
+        name: costflow-native-minimum-${{ github.run_id }}-attempt1
+        path: ${{ runner.temp }}/costflow-native-minimum/native-minimum-reports.zip
+        retention-days: 1
+        compression-level: 0
+        if-no-files-found: error
+        overwrite: false
+    - name: Require exact 105 native cases and both zero exits
+      if: ${{ always() }}
+      env:
+        NATIVE_COMPLETE: ${{ steps.reports.outputs.passed }}
+      run: |
+        if ($env:NATIVE_COMPLETE -ne "true") { throw "Native focused diagnostic incomplete; inspect bounded reports" }

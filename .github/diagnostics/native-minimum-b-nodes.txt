@@ -1,0 +1,2 @@
+tests/test_cloud_view_authority.py::test_complete_flow_reread_runs_deferred_value_enumeration_action
+tests/test_cloud_view_authority.py::test_failed_flow_reread_discards_deferred_value_enumeration_action
