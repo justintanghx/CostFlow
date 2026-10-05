@@ -135,7 +135,7 @@ print(json.dumps({'actual_producer_authority':True,'actual_shared_source_strateg
     (tmp_path / "producer-authority-receipt.json").write_bytes(installer.encoded(receipt))
 
 
-def test_actual_receiver_v4_authority_rejects_old_and_unknown_routes(prospective_job):
+def test_actual_receiver_v5_authority_rejects_old_and_unknown_routes(prospective_job):
     api = prospective_job["runner"] / "costflow-fixed-api"
     api.mkdir()
     (api / "authority.json").write_bytes(installer.encoded(prospective_job["authority"]))
@@ -147,11 +147,11 @@ api=Path(os.environ['RUNNER_TEMP'])/'costflow-fixed-api'
 policy=runtime.load(Path('scripts/cloud_fixed_signing_policy.json'));authority=runtime.load(api/'authority.json')
 context=runtime.environment_context();sha=runtime.gate._sha256(Path('scripts/cloud_fixed_signing_policy.json'))
 runtime.check_authority(policy,authority,context,sha)
-assert runtime.fixed.REF=='costflow-signing-fixed-v4'
+assert runtime.fixed.REF=='costflow-signing-fixed-v5'
 profile=runtime.load(runtime.RUNTIME/'cloud_signing_policy.json',runtime.INPUT_POLICY_SHA)
 approval={**authority['approval_template'],'implementation':authority['implementation']}
 runtime.gate.verify_owner_authority(profile,approval,context,expected_ref='refs/tags/'+runtime.fixed.REF)
-for route in ['refs/tags/costflow-signing-fixed-v1','refs/tags/costflow-signing-fixed-v2','refs/tags/costflow-signing-fixed-v3','refs/tags/costflow-signing-fixed-v5','refs/heads/costflow-signing-fixed-v4']:
+for route in ['refs/tags/costflow-signing-fixed-v1','refs/tags/costflow-signing-fixed-v2','refs/tags/costflow-signing-fixed-v3','refs/tags/costflow-signing-fixed-v4','refs/tags/costflow-signing-fixed-v6','refs/heads/costflow-signing-fixed-v5']:
  bad={**context,'ref':route}
  try:runtime.check_authority(policy,authority,bad,sha)
  except Exception:pass
@@ -159,26 +159,29 @@ for route in ['refs/tags/costflow-signing-fixed-v1','refs/tags/costflow-signing-
  try:runtime.gate.verify_owner_authority(profile,approval,bad,expected_ref='refs/tags/'+runtime.fixed.REF)
  except Exception:pass
  else:raise AssertionError('shared preflight accepted '+route)
-print(json.dumps({'actual_runtime_v4':True,'actual_shared_preflight_v4':True,'rejected_routes':5,'native_qualified':False}))
+print(json.dumps({'actual_runtime_v5':True,'actual_shared_preflight_v5':True,'rejected_routes':6,'native_qualified':False}))
 '''
     result = subprocess.run([sys.executable, "-B", "-c", code], cwd=prospective_job["entry"],
                             env=prospective_job["env"], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(packet, tmp_path):
+@pytest.mark.parametrize("historical_routes", [(4,), (3, 4)])
+def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(packet, tmp_path, historical_routes):
     files = {path: (ROOT / path).read_bytes() for path in installer.carrier.FILES}
     files[installer.WORKFLOW] = (ROOT / "scripts/fixed_signing_installation/cloud-signing-fixed.enabled.yml").read_bytes()
     for path in (installer.WORKFLOW, "scripts/Get-CostFlowFixedSigningMetadata.ps1",
                  "scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1"):
-        files[path] = files[path].replace(b"costflow-signing-fixed-v1", b"costflow-signing-fixed-v3")
+        files[path] = files[path].replace(b"costflow-signing-fixed-v1", b"costflow-signing-fixed-v4")
     files["scripts/cloud_fixed_signing.py"] = files["scripts/cloud_fixed_signing.py"].replace(
-        b'REF = "costflow-signing-fixed-v1"', b'REF = "costflow-signing-fixed-v3"')
+        b'REF = "costflow-signing-fixed-v1"', b'REF = "costflow-signing-fixed-v4"')
     gate_path = "scripts/fixed_signing_runtime/release_signing_preflight.py"
     files[gate_path] = files[gate_path].replace(b'"refs/tags/costflow-signing-fixed-v2"},',
-        b'"refs/tags/costflow-signing-fixed-v2",\n                             "refs/tags/costflow-signing-fixed-v3"},')
+        b'"refs/tags/costflow-signing-fixed-v2"' + b''.join(
+            b',\n                             "refs/tags/costflow-signing-fixed-v' + str(n).encode() + b'"'
+            for n in historical_routes) + b'},')
     policy = json.loads(files["scripts/cloud_fixed_signing_policy.json"])
-    policy.update(ref="costflow-signing-fixed-v3", execution_enabled=True)
+    policy.update(ref="costflow-signing-fixed-v4", execution_enabled=True)
     policy["authorizations"] = dict.fromkeys(policy["authorizations"], True)
     policy["producer_policy"].update(code_commit="0bb4555127f4db8ab82198854c7610a0b2261a2f",
         workflow_sha256="7a0254051916adc01458fb686dae3ca7f6d02df235e9cd5d69ef9d372c956a16")
@@ -187,10 +190,11 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
     source_map = json.loads(files["scripts/fixed_signing_runtime/source-map.json"])
     source_map["files"]["Invoke-CostFlowCurrentUserRoot.ps1"].update(
         adapted_sha256=installer.sha256(files["scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1"]),
-        policy_path_only_since_a471=False, reviewed_fixed_v3_ref_substitution=True)
+        policy_path_only_since_a471=False, reviewed_fixed_v4_ref_substitution=True)
     source_map["files"]["release_signing_preflight.py"]["adapted_sha256"] = installer.sha256(files[gate_path])
     source_map["python_predicates"]["verify_owner_authority"]["reviewed_added_routes"] = [
-        "refs/tags/costflow-signing-fixed-v2", "refs/tags/costflow-signing-fixed-v3"]
+        "refs/tags/costflow-signing-fixed-v2"] + [
+        "refs/tags/costflow-signing-fixed-v" + str(n) for n in historical_routes]
     files["scripts/fixed_signing_runtime/source-map.json"] = installer.encoded(source_map)
     owner_repo = tmp_path / "owner-repo"
     owner_repo.mkdir()
@@ -202,7 +206,7 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
     serial.git(owner_repo, "init", "-q")
     serial.git(owner_repo, "add", "--all")
     serial.git(owner_repo, "-c", "user.name=Offline owner fixture", "-c", "user.email=fixture@example.invalid",
-               "commit", "-qm", "offline v3 owner baseline")
+               "commit", "-qm", "offline v4 owner baseline")
     old_identity = {"commit": serial.git(owner_repo, "rev-parse", "HEAD"),
                     "tree": serial.git(owner_repo, "rev-parse", "HEAD^{tree}")}
     _, _, _, variables = installer.authority(files, old_identity, "6" * 64, "200", "7" * 64, 1160)
@@ -211,7 +215,7 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
     baseline = {"parent": old_identity["commit"], "tree": installer.tree_id(entries), "entries": entries,
         "workflows": [{"id": 123, "path": installer.WORKFLOW, "state": "active"}],
         "variables": variables, "new_tag": None, "preserved_tags": {
-            "costflow-signing-fixed-v" + str(n): {"type": "commit", "sha": str(n) * 40} for n in (1, 2, 3)}}
+            "costflow-signing-fixed-v" + str(n): {"type": "commit", "sha": str(n) * 40} for n in (1, 2, 3, 4)}}
     assert baseline["tree"] == old_identity["tree"]
     baseline_path = tmp_path / "baseline.json"
     baseline_path.write_bytes(installer.encoded(baseline))
@@ -222,6 +226,14 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
             member.create_system, member.external_attr = 3, 0o100644 << 16
             zipped.writestr(member, raw)
     manifest_path = packet["root"] / "control-rebind-manifest.json"
+    baseline["new_tag"] = {"type": "commit", "sha": "8" * 40}
+    baseline_path.write_bytes(installer.encoded(baseline))
+    with pytest.raises(installer.Error, match="INSTALL_REBIND_BASELINE_SCOPE"):
+        installer.control_rebind_plan(packet["root"], installer.sha256(manifest_path.read_bytes()),
+            baseline_path, installer.sha256(baseline_path.read_bytes()), archive, tmp_path / "occupied-tag-plan",
+            "6" * 64, "7" * 64, 1160)
+    baseline["new_tag"] = None
+    baseline_path.write_bytes(installer.encoded(baseline))
     output = tmp_path / "plan"
     plan = installer.control_rebind_plan(packet["root"], installer.sha256(manifest_path.read_bytes()),
         baseline_path, installer.sha256(baseline_path.read_bytes()), archive, output, "6" * 64, "7" * 64, 1160)
@@ -262,7 +274,7 @@ context={'repository':runtime.fixed.DESTINATION,'event':'workflow_dispatch','act
 runtime.check_authority(policy,authority,context,runtime.gate._sha256(Path('scripts/cloud_fixed_signing_policy.json')))
 assert runtime.gate._sha256(documents/'native-permission.json')==authority['native_rehearsal_authorization_sha256']
 assert runtime.gate._sha256(documents/'zero-spend-allocation.json')==authority['approval_template']['signing']['zero_spend_sha256']
-assert runtime.fixed.REF=='costflow-signing-fixed-v4'
+assert runtime.fixed.REF=='costflow-signing-fixed-v5'
 print(json.dumps({'actual_later_artifact_runtime_authority_passed':True,'same_frozen_commit':authority['workflow_sha'],'native_qualified':False}))
 '''
     result = subprocess.run([sys.executable, "-B", "-c", code, str(tmp_path / "artifact-authority")],

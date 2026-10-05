@@ -639,14 +639,14 @@ def install(api, package_path, manifest_hash, plan_path, plan_hash, output):
 
 
 def control_rebind_package(repo, output):
-    """Freeze the reviewed v2 producer/v4 receiver as offline bytes and objects.
+    """Freeze the reviewed v2 producer/v5 receiver as offline bytes and objects.
 
     No ref, registration, authority variable, secret, dispatch or API write. The
     enabled bytes are installation proposals; all checked-out policies stay off.
     """
     base = "0bb4555127f4db8ab82198854c7610a0b2261a2f"
     ci_sha = "429451f3d3050a08fc5dd5793b267d2b987ee804e7ddd4e769930ed8c7c2ab68"
-    producer_ref, signing_ref = "costflow-unsigned-generic-v2", "costflow-signing-fixed-v4"
+    producer_ref, signing_ref = "costflow-unsigned-generic-v2", "costflow-signing-fixed-v5"
     carrier._ordinary_path(repo)
     require(carrier._git(repo, "status", "--porcelain=v1", "--untracked-files=all") == b"",
             "INSTALL_REBIND_SOURCE_DIRTY")
@@ -665,7 +665,7 @@ def control_rebind_package(repo, output):
     source = replace_once(original(source_path), b'GENERIC_PRODUCER_BRANCH = "costflow-unsigned-generic-v1"',
                           ('GENERIC_PRODUCER_BRANCH = "' + producer_ref + '"').encode())
     gate = replace_once(original(gate_path), b'"refs/tags/costflow-signing-fixed-v2"},',
-                        b'"refs/tags/costflow-signing-fixed-v2",\n                             "refs/tags/costflow-signing-fixed-v3",\n                             "refs/tags/costflow-signing-fixed-v4"},')
+                        b'"refs/tags/costflow-signing-fixed-v2",\n                             "refs/tags/costflow-signing-fixed-v3",\n                             "refs/tags/costflow-signing-fixed-v4",\n                             "refs/tags/costflow-signing-fixed-v5"},')
     producer_path = "scripts/generic_producer/producer.py"
     policy_path = "scripts/generic_producer/policy.json"
     workflow_path = ".github/workflows/cloud-unsigned-generic.yml"
@@ -729,9 +729,9 @@ def control_rebind_package(repo, output):
     for name in ("Invoke-CostFlowCurrentUserRoot.ps1", "release_signing_preflight.py"):
         source_map["files"][name]["adapted_sha256"] = sha256(files["scripts/fixed_signing_runtime/" + name])
     source_map["files"]["Invoke-CostFlowCurrentUserRoot.ps1"].update(
-        policy_path_only_since_a471=False, reviewed_fixed_v4_ref_substitution=True)
+        policy_path_only_since_a471=False, reviewed_fixed_v5_ref_substitution=True)
     source_map["python_predicates"]["verify_owner_authority"]["reviewed_added_routes"] = [
-        "refs/tags/costflow-signing-fixed-v2", "refs/tags/costflow-signing-fixed-v3", "refs/tags/" + signing_ref]
+        "refs/tags/costflow-signing-fixed-v2", "refs/tags/costflow-signing-fixed-v3", "refs/tags/costflow-signing-fixed-v4", "refs/tags/" + signing_ref]
     files["scripts/fixed_signing_runtime/source-map.json"] = (json.dumps(source_map, indent=2) + "\n").encode()
 
     def rows(values):
@@ -759,17 +759,17 @@ def control_rebind_package(repo, output):
             "policy_sha256": sha256(files["scripts/cloud_fixed_signing_policy.json"]),
             "member_count": len(files), "files": rows(files), "archive": archive("signing-complete37.zip", files),
             "implementation": "compute from fresh owner Signing baseline while preserving unrelated entries"},
-        "preserved_refs": ["costflow-unsigned-generic-v1", "costflow-signing-fixed-v1", "costflow-signing-fixed-v2", "costflow-signing-fixed-v3"],
+        "preserved_refs": ["costflow-unsigned-generic-v1", "costflow-signing-fixed-v1", "costflow-signing-fixed-v2", "costflow-signing-fixed-v3", "costflow-signing-fixed-v4"],
         "refs_written": False, "api_calls": 0, "dispatch_requested": False,
         "native_qualified": False, "authority_is_bound": False,
         "owner_steps": ["read fresh current owner registration, all37 blobs, old tags, variables, history and billing",
             "import and read back exact producer objects; create absent v2 tag without force; preserve v1",
-            "compute Signing v4 commit/tree from current parent and exact37 bytes; create absent v4 tag; preserve v1/v2/v3 and default branch",
+            "compute Signing v5 commit/tree from current parent and exact37 bytes; create absent v5 tag; preserve v1/v2/v3/v4 and default branch",
             "use current approved batch and billing proof to bind producer authority to this identity/policy/workflow",
             "after exact product full CI passes, dispatch producer v2 once and read original six input identities",
-            "bind Signing authority/native permission/budget to real v4 identity and actual producer artifact",
+            "bind Signing authority/native permission/budget to real v5 identity and actual producer artifact",
             "run actual controller/runtime/sharedpreflight checks, read all variables and exact37 bytes back",
-            "dispatch Signing v4 once only after every exact check passes"]}
+            "dispatch Signing v5 once only after every exact check passes"]}
     known = {}
     for name in ("fixed-result-v2-update-complete-20261004/proposed-complete-overlay-manifest.json",
                  "fixed-workflow-serial-fix-20261004/serial-candidate-manifest.json"):
@@ -801,13 +801,13 @@ def control_rebind_plan(package_path, manifest_hash, baseline_path, baseline_has
     require(sha256(raw) == manifest_hash, "INSTALL_REBIND_MANIFEST_HASH")
     manifest = carrier._json(raw)
     require(manifest["schema"] == "costflow.two_sided_control_rebind.v1"
-            and manifest["signing"]["ref"] == "costflow-signing-fixed-v4", "INSTALL_REBIND_SCOPE")
+            and manifest["signing"]["ref"] == "costflow-signing-fixed-v5", "INSTALL_REBIND_SCOPE")
     raw_baseline = baseline_path.read_bytes()
     require(sha256(raw_baseline) == baseline_hash, "INSTALL_REBIND_BASELINE_HASH")
     baseline = carrier._json(raw_baseline)
     require(tree_id(baseline["entries"]) == baseline["tree"]
             and baseline["new_tag"] is None
-            and set(baseline["preserved_tags"]) == {"costflow-signing-fixed-v1", "costflow-signing-fixed-v2", "costflow-signing-fixed-v3"}
+            and set(baseline["preserved_tags"]) == {"costflow-signing-fixed-v1", "costflow-signing-fixed-v2", "costflow-signing-fixed-v3", "costflow-signing-fixed-v4"}
             and all(row["type"] == "commit" and re.fullmatch(r"[0-9a-f]{40}", row["sha"])
                     for row in baseline["preserved_tags"].values()), "INSTALL_REBIND_BASELINE_SCOPE")
     registered = [row for row in baseline["workflows"] if row["path"] == WORKFLOW]
@@ -825,14 +825,31 @@ def control_rebind_plan(package_path, manifest_hash, baseline_path, baseline_has
             baseline_files[member.filename] = content
             entry = baseline["entries"][member.filename]
             require(entry == {"mode": "100644", "sha": object_id("blob", content)}, "INSTALL_REBIND_BASELINE_BLOB")
+    require(carrier._json(baseline_files["scripts/cloud_fixed_signing_policy.json"])["ref"]
+            == "costflow-signing-fixed-v4"
+            and b'REF = "costflow-signing-fixed-v4"' in baseline_files["scripts/cloud_fixed_signing.py"]
+            and all(b"refs/tags/costflow-signing-fixed-v4" in baseline_files[path]
+                    for path in (WORKFLOW, "scripts/Get-CostFlowFixedSigningMetadata.ps1",
+                                 "scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1")),
+            "INSTALL_REBIND_CURRENT_V4_CONTROL_SCOPE")
     normalized = {}
     for path, content in baseline_files.items():
+        content = content.replace(b"costflow-signing-fixed-v4", b"costflow-signing-fixed-v2")
         content = content.replace(b"costflow-signing-fixed-v3", b"costflow-signing-fixed-v2")
         if path == "scripts/fixed_signing_runtime/release_signing_preflight.py":
-            # Only the closed route-set addition is normalized; every other
-            # security predicate still has to equal the reviewed v2 bytes.
-            content = baseline_files[path].replace(
-                b',\n                             "refs/tags/costflow-signing-fixed-v3"},', b'},')
+            # Normalize only the reviewed closed historical route-set. Other
+            # predicates must still equal the qualified v2 bytes below.
+            content = baseline_files[path]
+            old_routes = b'"refs/tags/costflow-signing-fixed-v2"},'
+            forms = [old_routes] + [
+                b'"refs/tags/costflow-signing-fixed-v2"' + b''.join(
+                    b',\n                             "refs/tags/costflow-signing-fixed-v' + str(n).encode() + b'"'
+                    for n in versions) + b'},'
+                for versions in ((3,), (4,), (3, 4))]
+            matches = [form for form in forms if form in content]
+            require(len(matches) == 1 and content.count(matches[0]) == 1,
+                    "INSTALL_REBIND_UNREVIEWED_BASELINE_ROUTES")
+            content = content.replace(matches[0], old_routes, 1)
         if path == "scripts/cloud_fixed_signing_policy.json":
             content = encoded(carrier._json(content))
         normalized[path] = content
@@ -842,6 +859,7 @@ def control_rebind_plan(package_path, manifest_hash, baseline_path, baseline_has
             root_row = value["files"]["Invoke-CostFlowCurrentUserRoot.ps1"]
             root_row["adapted_sha256"] = sha256(normalized["scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1"])
             root_row.pop("reviewed_fixed_v3_ref_substitution", None)
+            root_row.pop("reviewed_fixed_v4_ref_substitution", None)
             root_row.update(policy_path_only_since_a471=False, reviewed_fixed_v2_ref_substitution=True)
             value["files"]["release_signing_preflight.py"]["adapted_sha256"] = sha256(
                 normalized["scripts/fixed_signing_runtime/release_signing_preflight.py"])
@@ -923,7 +941,7 @@ def control_rebind_authority(package_path, plan_path, plan_hash, output, artifac
     expected_commit, expected_body = commit_identity(identity["tree"], plan["baseline"]["parent"],
                                                      plan["commit_body"]["author"]["date"])
     require(expected_commit == identity["commit"] and expected_body == plan["commit_body"]
-            and plan["tag_body"] == {"ref": "refs/tags/costflow-signing-fixed-v4", "sha": identity["commit"]},
+            and plan["tag_body"] == {"ref": "refs/tags/costflow-signing-fixed-v5", "sha": identity["commit"]},
             "INSTALL_REBIND_FROZEN_IDENTITY")
     archive = package_path / manifest["signing"]["archive"]["path"]
     require(sha256(archive.read_bytes()) == manifest["signing"]["archive"]["sha256"], "INSTALL_REBIND_ARCHIVE_HASH")
