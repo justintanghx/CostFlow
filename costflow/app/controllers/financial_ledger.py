@@ -25,8 +25,30 @@ class FinancialLedgerMixin:
             dialog.draft["complete"] = False
             dialog._recalculate()
 
-    def _v2_reset_financial_ledger(self):
-        self.__dict__.pop("_v2_ledger_flow_return", None)
+    def _v2_ledger_flow_return_identity_matches(self, returning):
+        identity = self._v2_financial_ledger_identity()
+        return bool(returning
+            and (returning.get("org"), returning.get("user")) == identity[:2]
+            and returning.get("session_id") and returning["session_id"] == self._v2_scoped_cloud_session_id()
+            and tuple(returning.get("authorized_projects") or ()) == identity[4]
+            and {returning.get("origin_project"), returning.get("project")} <= set(identity[4])
+            and identity[2] in {returning.get("origin_project"), returning.get("project")}
+            and not self.__dict__.get("_v2_close_requested")
+            and not self.__dict__.get("_v2_cloud_session_loss_applied"))
+
+    @staticmethod
+    def _v2_ledger_flow_return_permissions_match(returning, revision):
+        original = tuple(returning.get("permission_revision") or ())
+        required = {"", returning.get("origin_project"), returning.get("project")}
+        return bool(original and required <= {key for key, _value in original}
+                    and set(original) <= set(revision or ()))
+
+    def _v2_reset_financial_ledger(self, *, preserve_flow_return=False):
+        # A return-to-ledger location is not candidate/edit authority. It may
+        # survive revalidation, but cannot run until the same receipt is fresh.
+        returning = self.__dict__.get("_v2_ledger_flow_return")
+        if not preserve_flow_return or not self._v2_ledger_flow_return_identity_matches(returning):
+            self.__dict__.pop("_v2_ledger_flow_return", None)
         worker = self.__dict__.get("_v2_financial_ledger_worker")
         if worker is not None:
             worker.cancel()
@@ -256,6 +278,16 @@ class FinancialLedgerMixin:
             else:
                 completed(identity, worker.result)
         worker.finished.connect(deliver)
+        def resume_flow_return():
+            returning = self.__dict__.get("_v2_ledger_flow_return")
+            snapshot = self.__dict__.get("_v2_cloud_snapshot")
+            if (returning and returning.get("phase") == "returning" and snapshot is not None
+                    and self.__dict__.get("_v2_financial_ledger_worker") is None
+                    and not self.__dict__.get("_v2_close_requested")):
+                self._v2_ledger_authority_displayed(snapshot)
+        # Resume after the old completion callback; it must not retire or
+        # invalidate a newly started candidate read.
+        worker.finished.connect(resume_flow_return)
         self._v2_retain_cloud_worker(worker)
         progress.show()
         worker.start()
@@ -326,6 +358,8 @@ class FinancialLedgerMixin:
             snapshot = self.__dict__.get("_v2_cloud_snapshot")
             self._v2_ledger_flow_return = {"org": identity[0], "user": identity[1], "origin_project": identity[2],
                 "project": project, "leaf": leaf, "action": action, "phase": "editing",
+                "session_id": self._v2_scoped_cloud_session_id(), "authorized_projects": identity[4],
+                "permission_revision": identity[5],
                 "amount": self._v2_cloud_row_payload(leaf).get("split_amount"),
                 "event_sequence": getattr(snapshot, "event_sequence", 0)}
             if action == "delete":
@@ -506,9 +540,23 @@ class FinancialLedgerMixin:
         scope = getattr(snapshot, "scope", None)
         returning = self.__dict__.get("_v2_ledger_flow_return")
         if returning:
-            if identity[:2] != (returning["org"], returning["user"]) or self.__dict__.get("_v2_cloud_session_loss_applied"):
+            if not self._v2_ledger_flow_return_identity_matches(returning):
                 self.__dict__.pop("_v2_ledger_flow_return", None)
-            elif getattr(snapshot, "state", None) in {"ready", "verified_empty"}:
+            else:
+                request = self.__dict__.get("_v2_permission_snapshot_request") or ()
+                if (self.__dict__.get("_v2_permission_snapshot_state") != "ready" or len(request) != 4
+                        or not self._v2_permission_snapshot_is_current(self.__dict__.get("_v2_permission_snapshot"),
+                            user_id=identity[1], project_uids=request[1])):
+                    if self.__dict__.get("_v2_permission_snapshot_state") == "ready":
+                        self._v2_prefetch_business_permissions((returning["origin_project"], returning["project"]), force=True)
+                    return
+                if not self._v2_ledger_flow_return_permissions_match(returning, identity[5]):
+                    self.__dict__.pop("_v2_ledger_flow_return", None)
+                    return
+            if self.__dict__.get("_v2_ledger_flow_return") and getattr(snapshot, "state", None) in {"ready", "verified_empty"}:
+                if (getattr(scope, "org_id", None) != returning["org"]
+                        or getattr(scope, "account_id", None) != returning["user"]):
+                    return
                 if (returning["phase"] == "editing" and scope.view_key == "flow" and scope.project_id == returning["project"]
                         and snapshot.event_sequence > returning["event_sequence"]):
                     payload = self._v2_cloud_row_payload(returning["leaf"])
@@ -523,6 +571,8 @@ class FinancialLedgerMixin:
                 elif (returning["phase"] == "returning" and scope.view_key == "cost_code"
                       and scope.project_id == returning["origin_project"]
                       and snapshot.event_sequence >= returning["event_sequence"]):
+                    if self.__dict__.get("_v2_financial_ledger_worker") is not None:
+                        return
                     self.__dict__.pop("_v2_ledger_flow_return", None)
                     self._v2_reopen_financial_ledger()
         if (getattr(scope, "view_key", None) != "cost_code" or getattr(scope, "project_id", None) != identity[2]

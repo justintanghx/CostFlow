@@ -245,6 +245,243 @@ def test_real_scope_notification_invalidates_open_candidate_dialog(main_window, 
     main_window._v2_reset_financial_ledger()
 
 
+@pytest.mark.parametrize("refresh", ["reconnect", "scope_expansion"])
+@pytest.mark.parametrize("action", ["edit", "delete"])
+@pytest.mark.parametrize("retiring_worker", [False, True])
+@pytest.mark.parametrize("outcome", ["same_permissions", "permission_changed", "revoked", "session_changed",
+                                    "account_changed", "org_changed", "projects_changed", "project_changed", "closing", "unavailable"])
+def test_flow_return_survives_revalidation_only_with_matching_fresh_permission_receipt(
+    qtbot, qapp, monkeypatch, request, refresh, action, outcome, retiring_worker,
+):
+    import time
+    from types import SimpleNamespace
+
+    from PyQt6 import sip
+    from PyQt6.QtGui import QStandardItem, QStandardItemModel
+    from PyQt6.QtWidgets import QTableView
+
+    from tests.test_financial_ledger_payment_dialog import _dispose_permission_window
+    from tests.test_qt_authority_lifecycle import (
+        _bind_permission_snapshot,
+        _permission_snapshot,
+        _PermissionHarness,
+    )
+
+    class Window(_PermissionHarness, FinancialLedgerMixin, QWidget):
+        def __init__(self):
+            QWidget.__init__(self)
+            _PermissionHarness.__init__(self)
+            self._costflow_db = object()
+            self._v2_cloud_org_id, self._v2_cloud_account_id, self._v2_cloud_project_id = "local", "user-7", "project-7"
+            self._v2_cloud_authorized_project_ids = {"project-7", "peer"}
+            self._v2_view_mode = ViewMode.COST_CODE
+            self.permission_workers, self.navigations, self.reopens, self.saved = [], [], [], []
+            self.rows = {"leaf": {"split_amount": "80.00"}}
+            self._v2_dyn_grid = QTableView(self)
+            model = QStandardItemModel(self)
+            model.appendRow(QStandardItem("80.00"))
+            self._v2_dyn_grid.setModel(model)
+            self._v2_dyn_grid.setCurrentIndex(model.index(0, 0))
+            self._v2_cloud_row_metadata = {"leaf": {"field_mutations": {
+                "split_amount": {"entity_type": "split_row", "entity_id": "leaf"}}}}
+            self._v2_cloud_snapshot = self.snapshot("flow", 25)
+            self._v2_undo_stack = SimpleNamespace(identity="current", _scope=lambda: "current",
+                locator=SimpleNamespace(locate=self.locate))
+
+        @staticmethod
+        def snapshot(view, sequence):
+            return SimpleNamespace(state="ready", event_sequence=sequence, scope=SimpleNamespace(
+                view_key=view, project_id="project-7", org_id="local", account_id="user-7"))
+
+        def locate(self, _location, *, on_located):
+            self._v2_view_mode = ViewMode.FLOW
+            on_located()
+
+        def _v2_cloud_row_payload(self, leaf):
+            return self.rows.get(leaf, {})
+
+        def _v2_delete_split_row(self, leaf):
+            assert leaf == "leaf"  # The ordinary delete terminal is supplied after revalidation.
+
+        def _v2_retain_cloud_worker(self, worker):
+            self.permission_workers.append(worker)
+
+        def _v2_resume_pending_edit_authorization(self):
+            pass
+
+        def _v2_repaint_current_authoritative_view(self):
+            self._v2_ledger_authority_displayed(self._v2_cloud_snapshot)
+            return True
+
+        def _nav_apply_scoped(self, scope, view):
+            assert scope.scope_type == "project_id"
+            self.navigations.append((scope.scope_key, view))
+            self._v2_view_mode = ViewMode.COST_CODE
+            self._v2_cloud_snapshot = self.snapshot("cost_code", 31)
+            self._v2_ledger_authority_displayed(self._v2_cloud_snapshot)
+
+        def _v2_reopen_financial_ledger(self):
+            identity = self._v2_financial_ledger_project()
+            assert identity is not None
+            self.reopens.append(identity)
+            fresh = {**_draft(), "project_id": "project-7", "candidate_rows": [
+                {"row_id": "leaf", "recognized_project_id": "project-7", "split_amount": "90.00"}]
+                if action == "edit" else []}
+            self._v2_run_ledger_worker(identity, lambda _cancelled: fresh, self._v2_ledger_local_loaded)
+
+        def _v2_save_ledger_draft(self, identity, draft):
+            assert identity == self._v2_financial_ledger_identity()
+            self.saved.append(deepcopy(draft))
+            return True
+
+        def _v2_financial_ledger_store(self):
+            return SimpleNamespace(load=lambda **_kwargs: {})
+
+    window = Window()
+    permission = _permission_snapshot()
+    _bind_permission_snapshot(window, permission, expires_at=time.monotonic() + 30)
+    draft = {**_draft(), "project_id": "project-7", "candidate_rows": [
+        {"row_id": "leaf", "recognized_project_id": "project-7", "split_amount": "80.00"}]}
+    old = LedgerAnalysisDialog(draft, window)
+    window._v2_financial_ledger_dialog = old
+    old.flowActionRequested.connect(lambda leaf, value: window._v2_ledger_flow_action(window._v2_financial_ledger_identity(), leaf, value))
+    old.right.selectRow(0)
+    getattr(old, "edit_flow" if action == "edit" else "delete_flow").click()
+    returning = window.__dict__.get("_v2_ledger_flow_return")
+    assert returning and returning["event_sequence"] == 25 and not old.isVisible()
+    retiring_entered, retiring_release = threading.Event(), threading.Event()
+    previous_worker = None
+    if retiring_worker:
+        def obsolete(_cancelled):
+            retiring_entered.set()
+            assert retiring_release.wait(5)
+            return {"obsolete": True}
+        window._v2_run_ledger_worker(window._v2_financial_ledger_identity(), obsolete,
+            lambda *_args: pytest.fail("Cancelled candidate installed obsolete data"))
+        previous_worker = window._v2_financial_ledger_worker
+        qtbot.waitUntil(retiring_entered.is_set, timeout=5000)
+    old.destroyed.connect(lambda: window.navigations.append(("old-dialog-destroyed", "")))
+    if action == "edit":
+        window.rows["leaf"]["split_amount"] = "90.00"
+    else:
+        window.rows.clear()
+    window._v2_cloud_snapshot = window.snapshot("flow", 31)
+    if refresh == "reconnect":
+        # Exact permission boundary used by _v2_on_cloud_transport_disconnected.
+        window._v2_cloud_transport_epoch += 1
+        window._v2_clear_permission_snapshot()
+    else:
+        permission.project_uids = ("peer", "project-7")
+        permission.snapshot_versions = {**permission.snapshot_versions, "peer": "permission_self:peer:1"}
+    if outcome in {"permission_changed", "revoked"}:
+        permission.snapshot_versions = {**permission.snapshot_versions, "project-7": "permission_self:project-7:2"}
+        if outcome == "revoked":
+            permission.decisions[("project-7", "edit_business")].allowed = False
+    elif outcome == "session_changed":
+        window._costflow_cloud.session_id = lambda: "different-session"
+    elif outcome == "account_changed":
+        window._v2_cloud_account_id = "other-user"
+    elif outcome == "org_changed":
+        window._v2_cloud_org_id = "other-org"
+    elif outcome == "projects_changed":
+        window._v2_cloud_authorized_project_ids = {"project-7"}
+    elif outcome == "project_changed":
+        window._v2_cloud_project_id = "peer"
+    elif outcome == "closing":
+        window._v2_close_requested = True
+    entered, release = threading.Event(), threading.Event()
+
+    def load(*_args, **_kwargs):
+        entered.set()
+        assert release.wait(5)
+        if outcome == "unavailable":
+            raise RuntimeError("fixture permission unavailable")
+        return permission
+
+    monkeypatch.setattr("costflow.services.business_api_read_models.load_business_permission_snapshot_for_desktop", load)
+    try:
+        assert window._v2_prefetch_business_permissions(("project-7", "peer") if refresh == "scope_expansion" else ("project-7",), force=True)
+        qtbot.waitUntil(entered.is_set, timeout=5000)
+        assert window.__dict__.get("_v2_financial_ledger_dialog") is None
+        assert not window._v2_permission_decision("edit_business", scope={"project_id": "project-7"}).allowed
+        window._v2_ledger_authority_displayed(window._v2_cloud_snapshot)
+        assert not window.reopens and not any(v == "cost_code" for _, v in window.navigations)
+        if outcome in {"same_permissions", "permission_changed", "revoked", "unavailable"}:
+            assert window.__dict__.get("_v2_ledger_flow_return") is returning
+        else:
+            assert "_v2_ledger_flow_return" not in window.__dict__
+        release.set()
+        qtbot.waitUntil(lambda: window._v2_permission_snapshot_state != "loading", timeout=5000)
+        if outcome == "same_permissions":
+            if retiring_worker:
+                assert previous_worker.isRunning() and previous_worker.cancelled.is_set()
+                assert window._v2_ledger_flow_return["phase"] == "returning" and not window.reopens
+            retiring_release.set()
+            qtbot.waitUntil(lambda: bool(window.saved) and window._v2_financial_ledger_worker is None, timeout=5000)
+            assert len(window.reopens) == 1
+            assert [(p, v) for p, v in window.navigations if v] == [("project-7", "cost_code")]
+            dialog = window._v2_financial_ledger_dialog
+            assert dialog is not old and dialog.isVisible()
+            assert dialog.draft["candidate_rows"] == ([
+                {"row_id": "leaf", "recognized_project_id": "project-7", "split_amount": "90.00"}]
+                if action == "edit" else [])
+        else:
+            assert not window.reopens and not window.saved
+            retiring_release.set()
+            if retiring_worker:
+                qtbot.waitUntil(lambda: window._v2_financial_ledger_worker is None, timeout=5000)
+        assert "_v2_ledger_flow_return" not in window.__dict__
+    finally:
+        workers = tuple(window.permission_workers)
+        proof = _dispose_permission_window(window, qapp, release, retiring_release)
+        assert proof["worker_count"] == len(workers) and all(sip.isdeleted(worker) for worker in workers)
+        assert sip.isdeleted(old)
+        request.node.user_properties.append(("ledger_flow_return_cleanup", json.dumps(proof, sort_keys=True)))
+
+
+@pytest.mark.parametrize("gate", ["expired_lease", "loading", "unavailable", "old_event", "wrong_project",
+                                 "wrong_org", "wrong_user", "unchanged", "loading_snapshot"])
+def test_flow_return_never_uses_stale_permissions_or_unverified_business_terminal(gate):
+    import time
+    from types import SimpleNamespace
+
+    from tests.test_qt_authority_lifecycle import (
+        _bind_permission_snapshot,
+        _permission_snapshot,
+        _PermissionHarness,
+    )
+
+    class Window(_PermissionHarness, FinancialLedgerMixin):
+        def __init__(self):
+            _PermissionHarness.__init__(self)
+            self._v2_cloud_org_id, self._v2_cloud_account_id, self._v2_cloud_project_id = "local", "user-7", "project-7"
+            self._v2_cloud_authorized_project_ids = {"project-7"}
+        def _v2_cloud_row_payload(self, _leaf):
+            return {"split_amount": "80.00" if gate == "unchanged" else "90.00"}
+
+    window = Window()
+    permission = _permission_snapshot()
+    _bind_permission_snapshot(window, permission, expires_at=time.monotonic() + (-1 if gate == "expired_lease" else 30))
+    window._v2_ledger_flow_return = {"org": "local", "user": "user-7", "origin_project": "project-7",
+        "project": "project-7", "leaf": "leaf", "phase": "editing", "action": "edit", "amount": "80.00",
+        "event_sequence": 25, "session_id": "session-7", "authorized_projects": ("project-7",),
+        "permission_revision": window._v2_financial_ledger_identity()[5]}
+    returning = deepcopy(window._v2_ledger_flow_return)
+    requests = []
+    window._v2_prefetch_business_permissions = lambda projects, **kwargs: requests.append((projects, kwargs)) or True
+    window._nav_apply_scoped = lambda *_args: pytest.fail("Stale readback navigated back to ledger")
+    scope = SimpleNamespace(view_key="flow", project_id="project-7", org_id="local", account_id="user-7")
+    if gate in {"loading", "unavailable"}:
+        window._v2_permission_snapshot_state = gate
+    elif gate in {"wrong_project", "wrong_org", "wrong_user"}:
+        setattr(scope, {"wrong_project": "project_id", "wrong_org": "org_id", "wrong_user": "account_id"}[gate], "other")
+    snapshot = SimpleNamespace(scope=scope, state="loading" if gate == "loading_snapshot" else "ready",
+        event_sequence=25 if gate == "old_event" else 31)
+    window._v2_ledger_authority_displayed(snapshot)
+    assert window._v2_ledger_flow_return == returning
+    assert requests == ([(('project-7', 'project-7'), {"force": True})] if gate == "expired_lease" else [])
+
+
 def _draft():
     line = PaymentLine("one", "Details", 3, "-100", flow_no="001", payee="ABC",
                        bank_card="0011223344556677", payment_date="2026-09-01")
