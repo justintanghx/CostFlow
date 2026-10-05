@@ -206,8 +206,9 @@ def validate(value, *, root=ROOT):
     rows = migrations.get("numbered_business")
     require(isinstance(rows, list) and [row.get("version") for row in rows]
             == [f"{index:03}" for index in range(1, 87)], "migration_inventory")
-    require([row.get("path") for row in rows] == [str(path.relative_to(root)) for path
-            in sorted((root / "business_api/sql").glob("[0-9][0-9][0-9]_*.sql"))], "migration_paths")
+    # Repository manifests use POSIX separators, independent of the host OS.
+    require([row.get("path") for row in rows] == sorted(path.relative_to(root).as_posix() for path
+            in (root / "business_api/sql").glob("[0-9][0-9][0-9]_*.sql")), "migration_paths")
     require(migrations.get("empty_bootstrap_complete") is False
             and migrations.get("synthetic_fixture_is_production_baseline") is False
             and migrations.get("raw_ai_role_sql_executable") is False, "migration_boundary")

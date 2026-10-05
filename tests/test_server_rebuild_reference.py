@@ -3,7 +3,8 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
-from pathlib import Path
+import shutil
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
@@ -29,6 +30,52 @@ def test_checked_in_definition_validates_without_operational_readiness(reference
     assert result["vendor_files"] == 11
     assert result["unreferenced_inputs"] == []
     assert result["secret_values_read"] is False
+
+
+@pytest.mark.parametrize("mutation,code", [
+    (None, None), ("missing_file", "migration_paths"),
+    ("extra_file", "migration_paths"), ("backslash", "migration_paths"),
+    ("reordered_paths", "migration_paths"), ("changed_bytes", "artifact_changed"),
+])
+def test_windows_migration_paths_keep_exact_inventory_and_bytes(reference, tmp_path, monkeypatch,
+                                                              mutation, code):
+    # Real source files and hash checks; only the relative-path representation
+    # models Windows. This does not claim native Windows execution on Linux.
+    rows = reference["migrations"]["numbered_business"]
+    for row in reference["upstream"]["files"] + rows + reference["migrations"]["project_artifacts"]:
+        destination = tmp_path / row["path"]
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / row["path"], destination)
+    sql = tmp_path / "business_api/sql"
+    if mutation == "missing_file":
+        (tmp_path / rows[0]["path"]).unlink()
+    elif mutation == "extra_file":
+        (sql / "087_unlisted_fixture.sql").write_bytes(b"-- inert extra fixture\n")
+    elif mutation == "backslash":
+        rows[0]["path"] = rows[0]["path"].replace("/", "\\")
+    elif mutation == "reordered_paths":
+        rows[0]["path"], rows[1]["path"] = rows[1]["path"], rows[0]["path"]
+    elif mutation == "changed_bytes":
+        path = tmp_path / rows[0]["path"]
+        path.write_bytes(path.read_bytes() + b"\n-- fixture-only drift\n")
+    path_type = type(tmp_path)
+    native_relative, native_glob = path_type.relative_to, path_type.glob
+    def windows_relative(path, other):
+        relative = native_relative(path, other)
+        return PureWindowsPath(relative.as_posix()) if path.parent == sql and other == tmp_path else relative
+    def reversed_glob(path, pattern):
+        found = native_glob(path, pattern)
+        return iter(reversed(list(found))) if path == sql else found
+    monkeypatch.setattr(path_type, "relative_to", windows_relative)
+    monkeypatch.setattr(path_type, "glob", reversed_glob)
+    assert "\\" in str((sql / "001_probe.sql").relative_to(tmp_path))
+    if code:
+        with pytest.raises(mod.ReferenceError, match=code):
+            mod.validate(reference, root=tmp_path)
+    else:
+        result = mod.validate(reference, root=tmp_path)
+        assert result["migration_files"] == 86 and result["definition_valid"] is True
+        assert result["ready"] is False and result["execution_supported"] is False
 
 
 @pytest.mark.parametrize("field,value", [("ready", True), ("execution_supported", True),
