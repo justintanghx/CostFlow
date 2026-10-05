@@ -49,7 +49,19 @@ subsequently reached the dependency step but failed with an empty FastAPI
 candidate set. Its log does not identify an HTTP/policy/DNS/TLS cause. No retry,
 Admin process or acceptance followed; exact cleanup restored the baseline.
 The previous Tsinghua403 and this unclassified failure remain distinct. Source
-portability is implemented, while actual Admin build/startup remains unqualified.
+portability was implemented, while that attempt did not qualify Admin startup.
+
+The [bounded same-source diagnosis and corrected Admin startup](../../docs/rehearsal/admin-pypi-diagnosis-20261005/README.md)
+then identified Docker proxy-host DNS `EAI_AGAIN`, before CONNECT/TLS/HTTP.
+Per-build addressing used the normal native-resolved endpoint of that same
+approved proxy; no daemon/domain/trust policy changed. One corrected official
+PyPI build passed and the actual isolated synthetic Admin process returned
+health200, missing-authorization401 and docs/openapi404. Earlier failure records
+remain intact. Nine canonical service processes have now been observed across
+serial phases; exact Supabase PG remains unqualified. The new local image has
+no RepoDigest and was removed after checks. Full auth, simultaneous ten-service
+Compose/TLS, real-data recovery, production capacity and deploy/rollback gates
+remain unqualified; reference execution flags are unchanged.
 
 ## What is defined and checked
 

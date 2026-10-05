@@ -37,9 +37,26 @@ secret mount，不能把凭据塞进此参数。这个参数不写入运行容�
 Admin/Python3.12 的这种缓存，不宣称存在可立即替代的离线镜像构建路径。不要加
 自动镜像切换、extra-index、trusted-host 或跳过 TLS 验证来处理403。
 
-构建和启动、生产部署继续受既有门禁约束。本轮只做静态/离线验证，没有通过
-新配置访问 PyPI/Tsinghua、构建镜像或启动 Admin。基础镜像 tag 和传递依赖尚未
-完全固定；这次源参数化不改变该资格边界。
+构建和启动、生产部署继续受既有门禁约束。源参数化最初只做静态/离线验证；
+后续[有界官方源构建与真实 Admin 健康检查](../docs/rehearsal/admin-pypi-diagnosis-20261005/README.md)
+已通过。该检查只使用合成配置、无网络运行容器，不资格化完整鉴权或生产部署。
+基础镜像 tag 和传递依赖尚未完全固定。
+
+### 已批准云构建中的代理别名诊断
+
+宿主机能解析的本地代理别名，可能不在 Docker bridge 的 DNS/hosts 中。
+本次一次只读请求在 `proxy` 的 DNS 阶段返回 `EAI_AGAIN`，尚未到 CONNECT/TLS/HTTP；
+pip 的空候选结果不能据此解释为版本不存在或索引403。
+只有确认此类普通配置缺口后，才在宿主机用正常解析器解析**既有获批的无凭据代理**，
+离线核对 scheme、端口和端点身份，并在本次 build 的代理参数中使用该解析地址。
+不改 daemon、DNS/hosts、代理服务或域名授权；已有解析正常时无需此步骤。
+
+基础镜像缺少既有获批 public CA 时，只在私有构建上下文提供该 CA，并用
+`PIP_CERT` 保持证书链和主机名验证；不复制私钥。采用零自动重试、有限 timeout 和
+verbose 日志，保存脱敏的 DNS/TLS/HTTP 阶段及状态，不输出代理 URL、认证、query
+或 token。明确401/403/407或工具/策略拒绝必须停止，不能换源/路由或跳过 TLS。
+实际[环境差异 patch](../docs/rehearsal/admin-pypi-diagnosis-20261005/build-environment.patch)
+与端点身份摘要可供复核；这不是固定 IP、镜像切换或网络授权操作。
 
 官方依据：[pip 索引和离线选项](https://pip.pypa.io/en/stable/cli/pip_install/)、
 [Docker build args](https://docs.docker.com/build/building/variables/)、

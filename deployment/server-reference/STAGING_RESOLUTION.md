@@ -212,3 +212,14 @@ recorded underlying response/cause. No Admin process/health qualification or
 second request followed, and the exact six-cache-image/empty-runtime baseline
 was restored. Do not interpret execution-tool permission as package-network
 acceptance or equate this unknown failure with the earlier Tsinghua CONNECT403.
+
+The [subsequent bounded Admin diagnosis and successful startup](../../docs/rehearsal/admin-pypi-diagnosis-20261005/README.md)
+classified that official-source failure as Docker's inability to resolve the
+existing proxy hostname (`EAI_AGAIN`), before CONNECT/TLS/HTTP. The same normally
+resolved approved proxy endpoint was passed per build, with the same public CA,
+official index and zero automatic retries. One corrected build and actual
+isolated Admin health/auth-header/docs checks passed; exact cleanup restored the
+six-image baseline. This adds the ninth canonical service process across serial
+phases, not exact Supabase PG, simultaneous ten-service Compose, full auth/TLS,
+production data/capacity or deploy/rollback qualification. No reference gate was
+enabled, and original failed evidence is preserved.
