@@ -108,7 +108,15 @@ limits, PIDs128, a numeric nonroot UID:GID, read-only root, dropped capabilities
 no-new-privileges, restart=no, the owned internal network and no published ports.
 These caps need actual validation; they are not Lighthouse4GB qualification.
 Visible cgroup memory ancestors are checked by the retained fresh-cluster helper;
-hidden/unsupported hierarchies block. CPU quotas are bounded through ancestors.
+hidden/unsupported hierarchies block. CPU capacity is the minimum of actual
+process affinity, Docker's reported upper bound and every visible v2 `cpu.max`,
+including the mount root. A visible root quota is measured but identifies a
+namespace/bind view whose hidden ancestors cannot be verified; admission blocks.
+An initial hierarchy root without `cpu.max` must expose the CPU controller.
+Missing/unreadable/malformed ancestor controls, v1 CPU and ambiguous mounts block;
+host CPU count alone cannot establish container capacity. The construction
+wrapper repeats this gate before its first image pull. These are upper bounds,
+not CPU reservations. See the [kernel CPU/namespace contract](https://docs.kernel.org/admin-guide/cgroup-v2.html).
 
 The owner must provide fresh private evidence for this private repository's
 included minutes and an already authorized standard runner job, bound to its

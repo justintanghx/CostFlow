@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       source_sha:
-        description: Reviewed source commit containing the ad1f executor (40 hex)
+        description: Reviewed source with executor and complete CPU hierarchy gate (40 hex)
         required: true
         type: string
       source_tree:

@@ -90,6 +90,7 @@ def load_runtime(source):
     sys.path[:0] = [str(source), str(source / "scripts")]
     runtime = importlib.import_module("scripts.phase9_synthetic_api_rehearsal")
     require(runtime.ROOT == source and hasattr(runtime, "ten_service_execute"), "source_executor_missing")
+    require(callable(getattr(runtime, "ten_service_cpu_headroom", None)), "source_cpu_hierarchy_gate_missing")
     recovery = importlib.import_module("scripts.real_auth_recovery")
     owner_module = importlib.import_module("scripts.real_auth_stack")
     return runtime, recovery, owner_module
@@ -418,10 +419,14 @@ class Acquisition:
         require(shutil.disk_usage("/").free >= 13 * GIB and self.deadline - time.monotonic() >= 1170,
                 "initial_disk_or_time_budget_insufficient")
         require(self.recovery.memory_headroom()["effective_available_bytes"] >= 4544 * MIB, "initial_memory_insufficient")
+        cpu = self.rt.ten_service_cpu_headroom(docker_cpu_count=info["NCPU"])
+        require(cpu["hierarchy_complete"], "initial_cpu_hierarchy_unverified")
+        require(cpu["effective_millicores"] >= sum(n for _, n in self.rt.TEN_LIMITS.values()), "initial_cpu_insufficient")
         self.observations["entry"] = {"storage_driver": info["Driver"],
             "snapshotter_type": dict(info.get("DriverStatus", [])).get("driver-type"),
             "root_available_bytes": shutil.disk_usage("/").free,
-            "available_memory_bytes": self.recovery.memory_headroom()["effective_available_bytes"]}
+            "available_memory_bytes": self.recovery.memory_headroom()["effective_available_bytes"],
+            "cpu_hierarchy": cpu, "cpu_millicores": cpu["effective_millicores"]}
         self.baseline = self.inventory()
         self.baseline_images = set(self.baseline["images"])
         self.journal()

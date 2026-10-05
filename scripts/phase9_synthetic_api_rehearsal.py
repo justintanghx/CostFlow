@@ -25,7 +25,7 @@ import threading
 import time
 import uuid
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -93,6 +93,66 @@ def _ten_age(value, *, now, maximum):
                   "ten_service_stale_observation")
 
 
+def ten_service_cpu_headroom(*, docker_cpu_count, proc=Path("/proc")):
+    """Bound CPU by affinity and every visible v2 quota, including mount root.
+
+    A quota at the visible root identifies a namespace/bind view with hidden
+    ancestors. Its bound is still measured, but that view cannot admit a run.
+    An initial hierarchy root has no cpu.max; verify its CPU controller instead.
+    These are upper bounds, not reserved capacity or a host CPU-count fallback.
+    """
+    limits, levels, root_has_quota = [], 0, False
+    try:
+        smoke.require(type(docker_cpu_count) is int and docker_cpu_count > 0,
+                      "ten_service_cpu_hierarchy_unverified")
+        affinity = len(os.sched_getaffinity(0)) * 1000
+        smoke.require(affinity > 0, "ten_service_cpu_hierarchy_unverified")
+        groups = [line.split(":", 2) for line in (proc / "self/cgroup").read_text().splitlines()]
+        smoke.require(all(len(row) == 3 for row in groups)
+                      and not any("cpu" in row[1].split(",") for row in groups),
+                      "ten_service_cpu_hierarchy_unverified")
+        matches = [row[2] for row in groups if row[:2] == ["0", ""]]
+        mounts = [line.split(" - ", 1) for line in (proc / "self/mountinfo").read_text().splitlines()]
+        mounts = [before.split() for before, after in mounts if after.split()[0] == "cgroup2"]
+        smoke.require(len(matches) == len(mounts) == 1, "ten_service_cpu_hierarchy_unverified")
+        def unescape(value):
+            return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), value)
+        group, root = PurePosixPath(matches[0]), PurePosixPath(unescape(mounts[0][3]))
+        base = Path(unescape(mounts[0][4]))
+        smoke.require(root == PurePosixPath("/") and group.is_absolute() and ".." not in group.parts
+                      and base.is_absolute() and base.resolve() == base,
+                      "ten_service_cpu_hierarchy_unverified")
+        path = base / group.relative_to(root)
+        while True:
+            smoke.require(path.resolve() == path, "ten_service_cpu_hierarchy_unverified")
+            control = path / "cpu.max"
+            smoke.require(not control.is_symlink(), "ten_service_cpu_hierarchy_unverified")
+            try:
+                raw = control.read_text()
+            except FileNotFoundError:
+                smoke.require(path == base and "cpu" in (base / "cgroup.controllers").read_text().split(),
+                              "ten_service_cpu_hierarchy_unverified")
+            else:
+                quota, period = raw.split()
+                smoke.require(re.fullmatch(r"[0-9]+", period) and int(period) > 0
+                              and (quota == "max" or (re.fullmatch(r"[0-9]+", quota) and int(quota) > 0)),
+                              "ten_service_cpu_hierarchy_unverified")
+                levels += 1
+                if quota != "max":
+                    limits.append(int(quota) * 1000 // int(period))
+                if path == base:
+                    root_has_quota = True
+            if path == base:
+                break
+            path = path.parent
+    except (OSError, ValueError, IndexError, AttributeError):
+        raise smoke.SmokeFailure("ten_service_cpu_hierarchy_unverified") from None
+    return {"affinity_millicores": affinity, "docker_millicores": docker_cpu_count * 1000,
+            "bounded_quota_millicores": limits, "quota_levels_read": levels,
+            "visible_root_has_quota": root_has_quota, "hierarchy_complete": not root_has_quota,
+            "effective_millicores": min([affinity, docker_cpu_count * 1000, *limits])}
+
+
 def ten_service_observation(*, expected_commit, expected_tree, runner=smoke.docker_runner, environ=None):
     """Read only the already-authorized native CI job; never pull or alter Docker."""
     env = os.environ if environ is None else environ
@@ -125,25 +185,15 @@ def ten_service_observation(*, expected_commit, expected_tree, runner=smoke.dock
         available = min(recovery.memory_headroom()["effective_available_bytes"], int(info["MemTotal"]))
     except recovery.runtime.contract.RehearsalBlocked:
         raise smoke.SmokeFailure("ten_service_memory_hierarchy_unverified") from None
-    cpus = min(len(os.sched_getaffinity(0)), int(info["NCPU"])) * 1000
-    group = next(line.split(":", 2)[2] for line in Path("/proc/self/cgroup").read_text().splitlines()
-                 if line.startswith("0::"))
-    base = next(Path(line.split(" - ", 1)[0].split()[4]) for line in
-                Path("/proc/self/mountinfo").read_text().splitlines() if " - cgroup2 " in line)
-    cgroup = base / group.lstrip("/")
-    while cgroup != base:
-        quota, period = (cgroup / "cpu.max").read_text().split()
-        smoke.require(int(period) > 0 and (quota == "max" or quota.isdigit()), "ten_service_cpu_hierarchy")
-        if quota != "max":
-            cpus = min(cpus, int(quota) * 1000 // int(period))
-        cgroup = cgroup.parent
+    cpu = ten_service_cpu_headroom(docker_cpu_count=info["NCPU"])
+    smoke.require(cpu["hierarchy_complete"], "ten_service_cpu_hierarchy_unverified")
     return {"schema": "costflow.ten-service.observation.v1", "observed_at": datetime.now(UTC).isoformat(),
         "repository": env["GITHUB_REPOSITORY"], "github_run_id": env["GITHUB_RUN_ID"],
         "github_job": env["GITHUB_JOB"], "source_commit": commit, "source_tree": tree,
         "source_dirty": False, "storage_driver": info["Driver"],
         "snapshotter_type": dict(info.get("DriverStatus", [])).get("driver-type"),
         "same_filesystem": same_filesystem, "root_available_bytes": shutil.disk_usage(docker_root).free,
-        "available_memory_bytes": available, "cpu_millicores": cpus,
+        "available_memory_bytes": available, "cpu_millicores": cpu["effective_millicores"], "cpu_hierarchy": cpu,
         "cached_pg": {"id": image["Id"], "repo_digests": image["RepoDigests"],
             "os": image["Os"], "architecture": image["Architecture"], "size_bytes": image["Size"],
             "declared_volumes": sorted((image.get("Config", {}).get("Volumes") or {}).keys())},

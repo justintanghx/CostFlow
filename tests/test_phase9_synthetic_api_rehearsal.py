@@ -820,6 +820,8 @@ def test_ten_observer_reads_cached_metadata_only_and_omits_proxy_env(monkeypatch
     from scripts import real_auth_recovery as recovery
     calls = []
     monkeypatch.setattr(recovery, "memory_headroom", lambda: {"effective_available_bytes": 6 * mod.TEN_GIB})
+    monkeypatch.setattr(mod, "ten_service_cpu_headroom", lambda **k: {"effective_millicores": 2000,
+                        "hierarchy_complete": True})
     info = dict(DockerRootDir=str(tmp_path), MemTotal=8 * mod.TEN_GIB, NCPU=4, Driver="overlay2",
                 DriverStatus=[], HTTPProxy="secret-proxy-sentinel")
     image = dict(Id=mod.TEN_PG_ID, RepoDigests=[mod.TEN_PG_REF], Os="linux", Architecture="amd64", Size=123,

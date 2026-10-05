@@ -2,22 +2,24 @@
 
 Candidate: `.github/workflows/ten-service-cloud-rehearsal.yml`, controlled by
 `scripts/ten_service_cloud_ci.py`, on isolated branch
-`prep/cloud-ten-service-manual-20261005`. This candidate is manual-only; prep
+`prep/cloud-ten-cpu-hierarchy-20261005`. This candidate is manual-only; prep
 pushes do not activate it. No dispatch, product PR/main update, production
 runner, server/TAT call, secret, account grant, trust exception, mirror, paid
 resource or production data transfer was performed.
 
-The initial source is already published:
+The current source and construction SHA/tree are the remotely verified CPU-fix
+delivery reported with this candidate. The published ad1f source is a historical
+ancestor and must not be selected: its observer omitted the visible cgroup root.
+The updated wrapper requires the shared complete CPU-hierarchy reader before
+preparation and refuses that old API. A reviewed source must include this fix.
 
-- Source SHA: `ad1f0dbee31aff1d24df917035d5cba718fa5ec1`.
-- Source tree: `2ad75e3aa07bdbd50eb780efd7ef658a0a60caa5`.
 - Retained executor/runbook: [ten-service entry](TEN_SERVICE_CI_ACCEPTANCE.md).
 - Exact PG: `supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b`.
 - PG linux/amd64 image ID: `sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d`.
 
 The construction SHA is the remotely verified commit of this candidate,
 reported with delivery. It is a separate checkout from the immutable source.
-The source must include the ad1f ten-service API and reviewed frozen metadata;
+The source must include the retained ten-service API, complete CPU gate and reviewed frozen metadata;
 a future product candidate may be selected only after its exact tree review.
 No file or recipe is written inside the clean source checkout.
 
@@ -57,11 +59,11 @@ an authorized future CI action and may fail without relaxing TLS/index rules.
 | --- | --- |
 | Whole job |25minutes; internal absolute deadline24minutes from first gate |
 | Native dependency bootstrap |3minutes; checkout/setup time is also charged to the absolute margin |
-| Before any image acquisition | Actual COW driver, root free>=13GiB, effective memory>=4544MiB; >=1170s remaining |
+| Before any image acquisition | Actual COW driver, root free>=13GiB, effective memory>=4544MiB, verified complete CPU hierarchy>=2000millicores; >=1170s remaining |
 | Exact PG once |<=180s command, <=5GiB added peak, continuous8GiB root/1GiB memory reserve |
 | After cached PG / before remaining images | Fresh retained observer; root free>=13GiB and full acquisition/cost/source gates |
 | Remaining image acquisition/builds |<=210s total, <=5GiB added peak, serial1CPU/1024MiB equal-swap classic builds |
-| Before runtime | Fresh actual root free>=9GiB, memory>=4544MiB, >=690s runtime plus outer cleanup margin |
+| Before runtime | Fresh actual root free>=9GiB, memory>=4544MiB, verified CPU>=2000millicores, >=690s runtime plus outer cleanup margin |
 | Ten-service runtime | Retained600s work +90s cleanup; caps total3264MiB /2CPU |
 | Outer owned helpers/images/context cleanup |<=90s, no prune; remains inside job/absolute margins |
 | Public artifact | One explicit summary<=64KiB; own receipt<=48KiB before workflow additions; retention1day |
@@ -75,6 +77,11 @@ or package resolution can consume the margin and correctly block runtime.
 The controller measures0.5s samples, stops its owned command on a breached
 floor, checks COW `overlay2` or the known containerd overlayfs snapshotter, and
 does not change the current cloud VFS daemon or delete foreign caches.
+CPU readback uses affinity and all leaf/ancestor/root quotas. Docker/host CPU
+count is only an additional upper bound. A quota at a namespace-visible root is
+read even for `0::/`; hidden ancestors still prevent admission. Unsupported,
+missing or unreadable controls fail closed before image acquisition. The same
+reader is used by the retained observer before subsequent acquisition/runtime.
 
 ## Actual acquisition, current oracles and failure behavior
 
@@ -97,7 +104,7 @@ metadata-only image build. The three application image size cap is512MiB each.
 Business/projection/retention share one final image identity.
 
 The controller constructs fresh acquisition/runtime admission and calls the
-ad1f executing entry, which actually starts ten services, performs current
+retained executing entry with the corrected CPU gate, which actually starts ten services, performs current
 protocol/SQL/worker/TOTP/TLS/retention oracles, captures unchanged common-window
 IDs/StartedAt and verifies strict owned cleanup. It accepts no prebuilt runtime
 receipts or production DSNs/configuration. Both native result and outer
@@ -142,9 +149,10 @@ GitHub requires default-branch workflow registration for manual dispatch.
 also permits choosing a non-default branch after registration.
 
 Registration is the integration owner's separate action, not performed here.
-The existing product CI listens to main pushes/PRs; a registration commit can
-trigger it unless the owner chooses an appropriate reviewed registration
-window or supported metadata-only skip policy. The25minute budget here covers
+The existing product CI listens to main pushes/PRs. Registration must use the
+integration owner's explicitly approved route that avoids starting ordinary
+product CI; that route is not established by this preparation and remains a
+blocker. Do not invent a skip or bypass required acceptance. The25minute budget here covers
 only this manual job and does not cover unintended product6-job runs.
 Keep the already qualified product source SHA and its receipts distinct from
 registration-only metadata. Do not silently bypass required product acceptance.
