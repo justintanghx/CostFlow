@@ -1,0 +1,500 @@
+{
+  "api_calls": 0,
+  "authority_is_bound": false,
+  "ci_max_weighted_minutes": 270,
+  "ci_report_reservation_bytes": 57671680,
+  "ci_required_job_names": [
+    "windows-a",
+    "windows-b",
+    "windows-c",
+    "postgres-server",
+    "postgres-publication",
+    "postgres-coverage"
+  ],
+  "ci_workflow_sha256": "417acbb1db3b2aac807a9ca9ce6646ee5bf87201fbdfbdb2f23de88d72f7498f",
+  "dispatch_requested": false,
+  "native_qualified": false,
+  "owner_steps": [
+    "read fresh current owner registration, all37 blobs, old tags, variables, history and billing",
+    "import and read back exact producer objects; create absent v2 tag without force; preserve v1",
+    "compute Signing v5 commit/tree from current parent and exact37 bytes; create absent v5 tag; preserve v1/v2/v3/v4 and default branch",
+    "use current approved batch and billing proof to bind producer authority to this identity/policy/workflow",
+    "after exact product full CI passes, dispatch producer v2 once and read original six input identities",
+    "bind Signing authority/native permission/budget to real v5 identity and actual producer artifact",
+    "run actual controller/runtime/sharedpreflight checks, read all variables and exact37 bytes back",
+    "dispatch Signing v5 once only after every exact check passes"
+  ],
+  "preserved_refs": [
+    "costflow-unsigned-generic-v1",
+    "costflow-signing-fixed-v1",
+    "costflow-signing-fixed-v2",
+    "costflow-signing-fixed-v3",
+    "costflow-signing-fixed-v4"
+  ],
+  "producer": {
+    "archive": {
+      "bytes": 165098,
+      "path": "producer-overlays.zip",
+      "sha256": "a81ea2634f7bc766eb6218e6419158d1e3a3be87d75dff222f9457c7e553c94f"
+    },
+    "code_files": {
+      "costflow/__init__.py": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7",
+      "costflow/services/__init__.py": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+      "costflow/services/package_content.py": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a",
+      "scripts/cloud_dev.py": "cbc74795eda3a8bb46f2e4bea6e42daf709a06ad2e13f321f39e69826d8b10ce",
+      "scripts/cloud_release_assets.py": "029ad0fc698b610a0540afce88659658d081f27813ecd3f2dea82555bd9ee074",
+      "scripts/cloud_signing_policy.json": "a6cb3d16e8b2d0aacc4640842d68ed35d58c29802b69df7f95c9cbee7018d84b",
+      "scripts/cloud_unsigned_product.py": "ffd6b853c9a3d69e1c7381f0651e36eae688264bb541e0809d72bcac078565ab",
+      "scripts/cloud_velopack_fixture.py": "aa18686cd7bc2a54bb8f3af2e7012cae8ab9dc15910ec78f04a57e0892800cf2",
+      "scripts/cloud_velopack_tool_lock.json": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
+      "scripts/fixed_signing_runtime/release_signing_preflight.py": "0ce32663b380cef0a2f9ca15b3af115986c056787219213217e719caa659d4ee",
+      "scripts/fixed_signing_runtime/source_contract.py": "faca506e5594a14ca8895bf3482942ff1886a55e7adf2bf63320987d76da785a",
+      "scripts/generic_producer/__init__.py": "f32d815c6c906abaa4a3e1e48f14c6c41f9f1c6995961a4b666e4f1a3e541740",
+      "scripts/generic_producer/producer.py": "5f7c3d0c6257b408519e6e94635cf80ba8e682f74a443f045772e456093cf490",
+      "scripts/release_226_feed.py": "8c1b8ee4d0d5bac7ad142ed400d721e7f2cbbc927b51ab1ba7886416e3bce0c1",
+      "scripts/release_signing_preflight.py": "10550f19d8024f5164f2dba7c4055f161b2cb8427cac6d38fac131e4de7ba2e7"
+    },
+    "identity": {
+      "commit": "7afa9e889a5f98ea88b02ef747406dddd045482e",
+      "tree": "1ed43eb0fd074633eb015dd4247202eaffbbd66a"
+    },
+    "objects_pack_sha256": "ff5cd8e81e4f1201309374d26c237bb1e0ffd235ee86226b1d3669ea799bbdf4",
+    "overlays": [
+      {
+        "bytes": 7314,
+        "git_blob": "4941b3fd1e3eb7bd4d33700ee6a8dbc8d5ecb6be",
+        "mode": "100644",
+        "path": ".github/workflows/cloud-unsigned-generic.yml",
+        "sha256": "620cca3103386c8616e56185ef5f9a1be5d9ef901cde24989890cce6d494d747"
+      },
+      {
+        "bytes": 85515,
+        "git_blob": "16d18945e51dc4ff08c0ad8a03540f4743644dcf",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/release_signing_preflight.py",
+        "sha256": "0ce32663b380cef0a2f9ca15b3af115986c056787219213217e719caa659d4ee"
+      },
+      {
+        "bytes": 21241,
+        "git_blob": "1dcd794bd6fb86d10fc12f4a9b4bb83d3c669ea6",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/source_contract.py",
+        "sha256": "faca506e5594a14ca8895bf3482942ff1886a55e7adf2bf63320987d76da785a"
+      },
+      {
+        "bytes": 2863,
+        "git_blob": "d70cf092aef174301558dc54ab2b1898e2e54550",
+        "mode": "100644",
+        "path": "scripts/generic_producer/policy.json",
+        "sha256": "dc3e628f593bd941c26d918e90be5dcff301d9d948ce5d31f9f1f75e9ba8e163"
+      },
+      {
+        "bytes": 47319,
+        "git_blob": "bacc9d4d492aacf65e698910470200bbdb384ae8",
+        "mode": "100644",
+        "path": "scripts/generic_producer/producer.py",
+        "sha256": "5f7c3d0c6257b408519e6e94635cf80ba8e682f74a443f045772e456093cf490"
+      }
+    ],
+    "policy_canonical_sha256": "b82e9f07bdb96d02d9321164b651a93c917d591c850d4e1dce219ecc1dacab2e",
+    "policy_raw_sha256": "dc3e628f593bd941c26d918e90be5dcff301d9d948ce5d31f9f1f75e9ba8e163",
+    "ref": "costflow-unsigned-generic-v2",
+    "workflow_sha256": "620cca3103386c8616e56185ef5f9a1be5d9ef901cde24989890cce6d494d747"
+  },
+  "refs_written": false,
+  "schema": "costflow.two_sided_control_rebind.v1",
+  "signing": {
+    "archive": {
+      "bytes": 527332,
+      "path": "signing-complete37.zip",
+      "sha256": "73995584d27512dc4284840d6da2ca1180c748e90958a547c2c1c67fdb9a86ca"
+    },
+    "files": [
+      {
+        "bytes": 1978,
+        "git_blob": "ee25eb6fc18b258ee6f82536b7a93286bda09e94",
+        "mode": "100644",
+        "path": ".gitattributes",
+        "sha256": "0499f951c57265bda7934915e11b7a77e3bbd78cf2c57246a9a0666c29ca3f57"
+      },
+      {
+        "bytes": 105,
+        "git_blob": "2abd9a4f4c2e73a720710255e58f3efa3d956df3",
+        "mode": "100644",
+        "path": ".github/workflows/.gitattributes",
+        "sha256": "f064ff1e3b1dd7942c164d1aa15dac77a3e90a5c9b207c8fcaa54bd4173b017c"
+      },
+      {
+        "bytes": 15578,
+        "git_blob": "424ed829b1f9f1eda2183799e977e296617a5f3a",
+        "mode": "100644",
+        "path": ".github/workflows/cloud-signing-fixed.yml",
+        "sha256": "d2739f884873f3a7b7a5e271f174b5c632dae7b0666dd3f65fe35bc2a8fb0db6"
+      },
+      {
+        "bytes": 237,
+        "git_blob": "20ffe5ac9eaeea670bf0ab8d263752b246911bff",
+        "mode": "100644",
+        "path": "costflow/__init__.py",
+        "sha256": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7"
+      },
+      {
+        "bytes": 1,
+        "git_blob": "8b137891791fe96927ad78e64b0aad7bded08bdc",
+        "mode": "100644",
+        "path": "costflow/services/__init__.py",
+        "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+      },
+      {
+        "bytes": 6311,
+        "git_blob": "4d4df37f62cb97e28777ef3824a65cb6d8195f82",
+        "mode": "100644",
+        "path": "costflow/services/package_content.py",
+        "sha256": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a"
+      },
+      {
+        "bytes": 805,
+        "git_blob": "434511d591bdfa44b2ad59facca24cc8688b40ad",
+        "mode": "100644",
+        "path": "scripts/.gitattributes",
+        "sha256": "5158f5bc85322f5cc8e0592f3a8d676533a6b02f13b6f45d6a47123b8a51537b"
+      },
+      {
+        "bytes": 8042,
+        "git_blob": "9fa8f8426cfc9d2af1b471ca41e5efaf9902c972",
+        "mode": "100644",
+        "path": "scripts/CostFlowCurrentUserRoot.cs",
+        "sha256": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9"
+      },
+      {
+        "bytes": 11174,
+        "git_blob": "d1acd3d5681c6659b2a02dba1d1e2e7638588d13",
+        "mode": "100644",
+        "path": "scripts/CostFlowPublicRootConfirmation.cs",
+        "sha256": "a944fdd21bfa27a11e6c47655e150041812ad218ee7a60c0393c56b06a455c63"
+      },
+      {
+        "bytes": 5908,
+        "git_blob": "143a84d4a7fb55be10eee824f3c45afce41485dd",
+        "mode": "100644",
+        "path": "scripts/CostFlowPublicRootObserver.cs",
+        "sha256": "aa2f6547253a2c77e0497b4fe18818302fc7c3a434e2221810ccd1ab5bc10f2b"
+      },
+      {
+        "bytes": 12231,
+        "git_blob": "abc884fafa2bacb55ae113c77c075b9176dd9dc7",
+        "mode": "100644",
+        "path": "scripts/Get-CostFlowFixedSigningMetadata.ps1",
+        "sha256": "91ac1a92be4e55eed1eda1c158cad113cf24a75dc93c13a5da9d21f1bab37366"
+      },
+      {
+        "bytes": 15597,
+        "git_blob": "2637a90e225c9cf97af24005e400143309b20993",
+        "mode": "100644",
+        "path": "scripts/cloud_fixed_signing.py",
+        "sha256": "fb84bc32943ecaec737292ad4e075d2a55747431a43dda1339ec08907d729b49"
+      },
+      {
+        "bytes": 4044,
+        "git_blob": "b4b198dc7ec3fdb670205f9bd0aa51afd280a2c2",
+        "mode": "100644",
+        "path": "scripts/cloud_fixed_signing_authority.json",
+        "sha256": "156795be3204204523b0d39ea422518e4f2657ebbc8a7e29363254fa2d577e27"
+      },
+      {
+        "bytes": 661,
+        "git_blob": "134b812ddb9edd7b70acee26cd9235b934c37944",
+        "mode": "100644",
+        "path": "scripts/cloud_fixed_signing_core_readiness.json",
+        "sha256": "fe1ab7c9905928dcf750ac62689eecab2823f350a0453356e0c988d8caa2ba7f"
+      },
+      {
+        "bytes": 2251,
+        "git_blob": "e398e3cddf1205ef87ce9c5617f8c1082b0f5830",
+        "mode": "100644",
+        "path": "scripts/cloud_fixed_signing_policy.json",
+        "sha256": "82382db24045fce4b276fff99a4b59070a3a8322330749a4ff17bfffbf1db535"
+      },
+      {
+        "bytes": 40005,
+        "git_blob": "b69fa54d58c3a484502d186f12b9d501e453f696",
+        "mode": "100644",
+        "path": "scripts/cloud_fixed_signing_runtime.py",
+        "sha256": "0fd4f1ebf9ad57a4fc76ceacf272b43aa1fd59e8355b79486b70399a9b957323"
+      },
+      {
+        "bytes": 5934,
+        "git_blob": "0395645762a3a9c86946853b505bd267e782489c",
+        "mode": "100644",
+        "path": "scripts/cloud_signing_trust.py",
+        "sha256": "2a6dee4692ef166b00ff98675ebf09aa7ffc2db41210b6d60de05856aaede343"
+      },
+      {
+        "bytes": 22572,
+        "git_blob": "57723a2947340aa40d61199a2dacc99155aad30a",
+        "mode": "100644",
+        "path": "scripts/cloud_windows_signature.py",
+        "sha256": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786"
+      },
+      {
+        "bytes": 21143,
+        "git_blob": "159218a677270146f80fb9eb335c9a3603db1066",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/Invoke-BoundedPublicRootRehearsal.ps1",
+        "sha256": "ec7c47e9c3dfa74f896284ab378f8c6ca54ab756ef57a82ae353930c362299a4"
+      },
+      {
+        "bytes": 15048,
+        "git_blob": "2af641f2efb15aa71b185d60e8d618c75ea2a628",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1",
+        "sha256": "5151c0c9412f99ec1c35e439e6d399e04deab6ee2919070153e7e2bde00b37b3"
+      },
+      {
+        "bytes": 50145,
+        "git_blob": "033dcd43f21020d4c42620985a94d3d50334f70e",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/Invoke-PreparedSigning.ps1",
+        "sha256": "947d707f09b1fecc6a45c94d3cdb716a1e5da26c93137efc1e265cd731bff0d2"
+      },
+      {
+        "bytes": 17968,
+        "git_blob": "74bb2cbcb00d7dbfd8e3c205b1ba506d348e80c1",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/Observe-PublicRootDialog.ps1",
+        "sha256": "3a56f10d5180547f88b161cfd448441b43100fad864915b048ce5cb374117279"
+      },
+      {
+        "bytes": 10158,
+        "git_blob": "a624155a263b955e0a764e62d30f36bef4ae2eeb",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/PublicRootConfirmation.ps1",
+        "sha256": "ad9986e0af4473a4fc11aca3138e25ec56cae7f1f0148ae88d62864d122a2ac0"
+      },
+      {
+        "bytes": 21548,
+        "git_blob": "b5bfcc0c3192863e1d9abb636549345b53cc21bf",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/Test-PrivateLeafProfile.ps1",
+        "sha256": "c224069a8ae6c85d6c21e9e6cdc69fccadf74732f8ba25ef8122cb3a6365eb67"
+      },
+      {
+        "bytes": 289,
+        "git_blob": "bd2746d72617fe74d3427bcc0fe17a1df851b1ce",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/cloud_internal_signing.py",
+        "sha256": "cd653b1cbf96bc51a1db0b290f31c5bdbbf05bbb7cc34530ff9ebe677a77a5c4"
+      },
+      {
+        "bytes": 12500,
+        "git_blob": "168a72b24faf46c038d47ab90634b4ae467e20d3",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/cloud_signing_diagnostics.py",
+        "sha256": "dc61d90e72d6793a6569610c8bf6c0794540fc775433134770ef97ef51c6a4a6"
+      },
+      {
+        "bytes": 1755,
+        "git_blob": "af9c427f8e8ddc4275425a9f1ee1814b461d7e97",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/cloud_signing_policy.json",
+        "sha256": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75"
+      },
+      {
+        "bytes": 5548,
+        "git_blob": "64e4f2be027119d27dc4ec739f4e7fe88b16102b",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/intake_contract.py",
+        "sha256": "8c9bfb80723ed52aaab5d9fcfbed2f21574b9ee6e0977e63ee4d37ea41b85fe0"
+      },
+      {
+        "bytes": 85515,
+        "git_blob": "16d18945e51dc4ff08c0ad8a03540f4743644dcf",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/release_signing_preflight.py",
+        "sha256": "0ce32663b380cef0a2f9ca15b3af115986c056787219213217e719caa659d4ee"
+      },
+      {
+        "bytes": 12033,
+        "git_blob": "e9fc0db62d9c9a2074f3e61940c927ce9935faa5",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/source-map.json",
+        "sha256": "0e7ef43b74bc32865743990f56e7fa77f21f2f75faf4214d79a15bad63dcc98c"
+      },
+      {
+        "bytes": 21241,
+        "git_blob": "1dcd794bd6fb86d10fc12f4a9b4bb83d3c669ea6",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/source_contract.py",
+        "sha256": "faca506e5594a14ca8895bf3482942ff1886a55e7adf2bf63320987d76da785a"
+      },
+      {
+        "bytes": 1396,
+        "git_blob": "0d07014bd12c4cf5a785690c0bc06a78e324344a",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/synthetic/costflow_signer_leaf.public.cer",
+        "sha256": "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e"
+      },
+      {
+        "bytes": 1721,
+        "git_blob": "15518b5e63b488976a314078deb41f743a38d3ab",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/synthetic/legacy-leaf-check.ps1",
+        "sha256": "7c3604327b77bdde5ea4ecda6af406b31ea0379168765f2cbf7635e861a8d718"
+      },
+      {
+        "bytes": 6056,
+        "git_blob": "f69993f71c47713c4357ee2d0dbb9a67571bdce6",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/synthetic/owner-format.ps1",
+        "sha256": "a4ffa44ec1e408e4331a7b9b6a6a7ff9e3be86204f19ab3228d459528d2f0ce9"
+      },
+      {
+        "bytes": 998,
+        "git_blob": "60a6034e3ec03897b2584e0500e4729942b3691d",
+        "mode": "100644",
+        "path": "scripts/fixed_signing_runtime/synthetic/provenance.json",
+        "sha256": "a13f70b84a7748d8a726141acedb7c8ccd76b159fd39d6a5b8d9373893980a76"
+      },
+      {
+        "bytes": 1382,
+        "git_blob": "cbd01bec5cefef62ed40c509a58957a299d1745f",
+        "mode": "100644",
+        "path": "scripts/public/costflow_ca.cer",
+        "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+      },
+      {
+        "bytes": 81332,
+        "git_blob": "b1792e9e56d9780d1eeda99bcbc38f166c6f6854",
+        "mode": "100644",
+        "path": "scripts/release_signing_preflight.py",
+        "sha256": "10550f19d8024f5164f2dba7c4055f161b2cb8427cac6d38fac131e4de7ba2e7"
+      }
+    ],
+    "implementation": "compute from fresh owner Signing baseline while preserving unrelated entries",
+    "member_count": 37,
+    "policy_sha256": "82382db24045fce4b276fff99a4b59070a3a8322330749a4ff17bfffbf1db535",
+    "ref": "costflow-signing-fixed-v5",
+    "reviewed_baseline_sha256": {
+      ".gitattributes": [
+        "0499f951c57265bda7934915e11b7a77e3bbd78cf2c57246a9a0666c29ca3f57"
+      ],
+      ".github/workflows/.gitattributes": [
+        "f064ff1e3b1dd7942c164d1aa15dac77a3e90a5c9b207c8fcaa54bd4173b017c"
+      ],
+      ".github/workflows/cloud-signing-fixed.yml": [
+        "972be093bfb103654fdbb9225312b8357a20d71c3577cbb42dfcc0e90181002a",
+        "bd488510e245a5d0f2dbdafeab5139d888e8942d5791af5be9bac777f5eec27e"
+      ],
+      "costflow/__init__.py": [
+        "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7"
+      ],
+      "costflow/services/__init__.py": [
+        "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+      ],
+      "costflow/services/package_content.py": [
+        "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a"
+      ],
+      "scripts/.gitattributes": [
+        "5158f5bc85322f5cc8e0592f3a8d676533a6b02f13b6f45d6a47123b8a51537b"
+      ],
+      "scripts/CostFlowCurrentUserRoot.cs": [
+        "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9"
+      ],
+      "scripts/CostFlowPublicRootConfirmation.cs": [
+        "a944fdd21bfa27a11e6c47655e150041812ad218ee7a60c0393c56b06a455c63"
+      ],
+      "scripts/CostFlowPublicRootObserver.cs": [
+        "aa2f6547253a2c77e0497b4fe18818302fc7c3a434e2221810ccd1ab5bc10f2b"
+      ],
+      "scripts/Get-CostFlowFixedSigningMetadata.ps1": [
+        "fcb63cd40fc2c6201628bf0b438f33cb5510f7841fca3f194dc5a8f2d843f669"
+      ],
+      "scripts/cloud_fixed_signing.py": [
+        "8061639c1cb26c97cf786005fe3d704af8e604dc66b68d487f4005d7d05ed1c6"
+      ],
+      "scripts/cloud_fixed_signing_authority.json": [
+        "156795be3204204523b0d39ea422518e4f2657ebbc8a7e29363254fa2d577e27"
+      ],
+      "scripts/cloud_fixed_signing_core_readiness.json": [
+        "fe1ab7c9905928dcf750ac62689eecab2823f350a0453356e0c988d8caa2ba7f"
+      ],
+      "scripts/cloud_fixed_signing_policy.json": [
+        "27771addd3860de947cd3febebbda24f366e71a5a9253e72c2bf21df3bf48e1f",
+        "df902d965071b3b57ce62c2b14a331981eb027694b0d0d89f20f96259773b574"
+      ],
+      "scripts/cloud_fixed_signing_runtime.py": [
+        "0fd4f1ebf9ad57a4fc76ceacf272b43aa1fd59e8355b79486b70399a9b957323",
+        "7911643ba493531959e4a78aeabe7b077fec5fffaa81986360bfc7150d82bed0"
+      ],
+      "scripts/cloud_signing_trust.py": [
+        "2a6dee4692ef166b00ff98675ebf09aa7ffc2db41210b6d60de05856aaede343"
+      ],
+      "scripts/cloud_windows_signature.py": [
+        "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786"
+      ],
+      "scripts/fixed_signing_runtime/Invoke-BoundedPublicRootRehearsal.ps1": [
+        "ec7c47e9c3dfa74f896284ab378f8c6ca54ab756ef57a82ae353930c362299a4"
+      ],
+      "scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1": [
+        "46e12b43e65e0a32886783a8e36cdab42081082039b02ffb329a5fb98dc16f21"
+      ],
+      "scripts/fixed_signing_runtime/Invoke-PreparedSigning.ps1": [
+        "947d707f09b1fecc6a45c94d3cdb716a1e5da26c93137efc1e265cd731bff0d2"
+      ],
+      "scripts/fixed_signing_runtime/Observe-PublicRootDialog.ps1": [
+        "3a56f10d5180547f88b161cfd448441b43100fad864915b048ce5cb374117279"
+      ],
+      "scripts/fixed_signing_runtime/PublicRootConfirmation.ps1": [
+        "ad9986e0af4473a4fc11aca3138e25ec56cae7f1f0148ae88d62864d122a2ac0"
+      ],
+      "scripts/fixed_signing_runtime/Test-PrivateLeafProfile.ps1": [
+        "c224069a8ae6c85d6c21e9e6cdc69fccadf74732f8ba25ef8122cb3a6365eb67"
+      ],
+      "scripts/fixed_signing_runtime/cloud_internal_signing.py": [
+        "cd653b1cbf96bc51a1db0b290f31c5bdbbf05bbb7cc34530ff9ebe677a77a5c4"
+      ],
+      "scripts/fixed_signing_runtime/cloud_signing_diagnostics.py": [
+        "dc61d90e72d6793a6569610c8bf6c0794540fc775433134770ef97ef51c6a4a6"
+      ],
+      "scripts/fixed_signing_runtime/cloud_signing_policy.json": [
+        "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75"
+      ],
+      "scripts/fixed_signing_runtime/intake_contract.py": [
+        "8c9bfb80723ed52aaab5d9fcfbed2f21574b9ee6e0977e63ee4d37ea41b85fe0"
+      ],
+      "scripts/fixed_signing_runtime/release_signing_preflight.py": [
+        "390e6c78c3a8f02f9a6ecd30c585421038229849d7dab6073e548e851ab33b43"
+      ],
+      "scripts/fixed_signing_runtime/source-map.json": [
+        "9d505cccfbb61c022439e3e0fbec40246904eb41afe095e0fa800745bb633128"
+      ],
+      "scripts/fixed_signing_runtime/source_contract.py": [
+        "4312f9701281d4969dc1ad35daa07f1314bd5d6681fd44ea983577f105f66ba1"
+      ],
+      "scripts/fixed_signing_runtime/synthetic/costflow_signer_leaf.public.cer": [
+        "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e"
+      ],
+      "scripts/fixed_signing_runtime/synthetic/legacy-leaf-check.ps1": [
+        "7c3604327b77bdde5ea4ecda6af406b31ea0379168765f2cbf7635e861a8d718"
+      ],
+      "scripts/fixed_signing_runtime/synthetic/owner-format.ps1": [
+        "a4ffa44ec1e408e4331a7b9b6a6a7ff9e3be86204f19ab3228d459528d2f0ce9"
+      ],
+      "scripts/fixed_signing_runtime/synthetic/provenance.json": [
+        "a13f70b84a7748d8a726141acedb7c8ccd76b159fd39d6a5b8d9373893980a76"
+      ],
+      "scripts/public/costflow_ca.cer": [
+        "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+      ],
+      "scripts/release_signing_preflight.py": [
+        "10550f19d8024f5164f2dba7c4055f161b2cb8427cac6d38fac131e4de7ba2e7"
+      ]
+    },
+    "reviewed_v2_source_map_canonical_sha256": "72e09a3b570871d0ed3ead4fd9ec25422ba36f9bbbf552b56687b0759d80ec5a",
+    "workflow_sha256": "d2739f884873f3a7b7a5e271f174b5c632dae7b0666dd3f65fe35bc2a8fb0db6"
+  },
+  "source": {
+    "commit": "0bb4555127f4db8ab82198854c7610a0b2261a2f",
+    "tree": "775e58f8611bd3ca4da903eb73d761226c191e50"
+  }
+}

@@ -1,0 +1,6 @@
+tree 1ed43eb0fd074633eb015dd4247202eaffbbd66a
+parent 0bb4555127f4db8ab82198854c7610a0b2261a2f
+author CostFlow Owner Preparation <owner-preparation@example.invalid> 1791183600 +0000
+committer CostFlow Owner Preparation <owner-preparation@example.invalid> 1791183600 +0000
+
+[skip ci] Freeze reviewed producer v2 CI and receiver route bindings

@@ -1,0 +1,139 @@
+{
+  "schema": "costflow.v5_ci_topology_control_preparation.v1",
+  "source_code_commit": "defd7f0eb7201d30f4fba5906796b99b53bb1795",
+  "reviewed_product_ci_commit": "5713c498bd7121e0d91cc20ad2eb6eaceeb20547",
+  "ci_workflow_sha256": "417acbb1db3b2aac807a9ca9ce6646ee5bf87201fbdfbdb2f23de88d72f7498f",
+  "required_jobs": [
+    "windows-a",
+    "windows-b",
+    "windows-c",
+    "postgres-server",
+    "postgres-publication",
+    "postgres-coverage"
+  ],
+  "manifest_sha256": "fa66561c47d3a149e3084abfe7e659efe031703ff6091fbeb087712ceebdf76f",
+  "final_combo": {
+    "tests": 11,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "final_combo_seconds": 77.92,
+  "junit_sha256": "77c33e8e01828405ae0781134f3c25c1d273c35df560c6dfb32e474bf32d5595",
+  "all_six_skipped_required_jobs_rejected": true,
+  "historical_v4_three_job_policy_preserved": true,
+  "resource_capacity_319_320_419_rejected": true,
+  "required_free_capacity_minutes": 420,
+  "serial_cases": [
+    {
+      "case": "test_complete_rebind_cleanup_f0",
+      "receipt_sha256": "182e908e9198ddf6d28335df62566953ec6a127afabce97b3934e85497c817fd",
+      "failed": true,
+      "fault": "key-cleanup",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "native_qualified": false,
+      "real_network_calls": 0
+    },
+    {
+      "case": "test_complete_rebind_cleanup_f1",
+      "receipt_sha256": "05a3577c753bcf509eb1b1fbeef50916510d01fd26ac4e405968cdbb87a36ea8",
+      "failed": true,
+      "fault": "root-cleanup",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "native_qualified": false,
+      "real_network_calls": 0
+    },
+    {
+      "case": "test_complete_rebind_handoff_f0",
+      "receipt_sha256": "ad87c2b4fe356e2bfa16cc277fec5040fa69328d585cd227cfc39bd42eea96a8",
+      "failed": true,
+      "fault": "sdk-failure",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "native_qualified": false,
+      "real_network_calls": 0
+    },
+    {
+      "case": "test_complete_rebind_handoff_f1",
+      "receipt_sha256": "f080a038762f64960425c98716aeb79697aa4789f24909db2db13e96a4421cbb",
+      "failed": true,
+      "fault": "prepare-no-output",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "native_qualified": false,
+      "real_network_calls": 0
+    },
+    {
+      "case": "test_complete_rebind_handoff_f2",
+      "receipt_sha256": "88d01be8a974d6235043587c1cd45026fb11a904863e885ef09005e1eea8cdbc",
+      "failed": true,
+      "fault": "prepare-bad-hash",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "native_qualified": false,
+      "real_network_calls": 0
+    },
+    {
+      "case": "test_complete_rebind_handoff_f3",
+      "receipt_sha256": "4d902fbaf4ad88d20aa00e8961d30998510b18b471d4c3e2438c5c35b2173f26",
+      "failed": true,
+      "fault": "diagnostic-process",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "native_qualified": false,
+      "real_network_calls": 0
+    },
+    {
+      "case": "test_complete_rebind_workflow_0",
+      "receipt_sha256": "8bf36a547da557095ee6f0d87076f41b1009759117b71316c270de8e8b81474f",
+      "failed": false,
+      "fault": null,
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "native_qualified": false,
+      "real_network_calls": 0
+    }
+  ],
+  "runtime_boundaries": "actual PowerShell7.5.4 workflow bodies and CLI predicates; CI/API/SDK/PFX/native Signing/TSA/Root observations remain explicitly offline models",
+  "native_qualified": false,
+  "actual_full_product_ci_passed": false,
+  "api_writes": 0,
+  "dispatch_requested": false,
+  "billing": {
+    "observation_source": "parent authenticated native owner browser",
+    "observed_utc": "2026-10-05 08:46\u201308:47 UTC",
+    "included_used_minutes": 960.3,
+    "included_limit_minutes": 2000,
+    "free_remaining_minutes": 1039.7,
+    "billable_usd": 0,
+    "stop_usage_at_zero_budget": true,
+    "ci_reservation_minutes": 270,
+    "producer_reservation_minutes": 80,
+    "signing_reservation_minutes": 70,
+    "remaining_after_all_reservations": 619.7,
+    "additional_conservative_unbooked_current_run_buffer": 168,
+    "remaining_after_extra_buffer": 451.7,
+    "per_run_billing_cutoff_known": false,
+    "api_or_original_capture_independently_verified_by_recovery": false
+  },
+  "full_scale_positive": {
+    "counts": {
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "seconds": 76.94,
+    "junit_sha256": "13f3f58c350ade98f129946292921b34221cc3cb84f5dad54367712cc05d201a",
+    "receipt_sha256": "ce762731b4631a914519152fdbdbee77d2b341d9d4f4e2b1dadfdd2d992421e3",
+    "payload_files": 3106,
+    "unsigned_payload_bytes": 421692477,
+    "actual_controller_positive_passed": true,
+    "native_qualified": false,
+    "real_network_calls": 0
+  },
+  "historical_packet_files_modified": false,
+  "independent_review_passed": true
+}
