@@ -16,6 +16,27 @@ from scripts import install_fixed_signing_entry as installer
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.parametrize("mode,method,suffix,body", [
+    ("RebindRead", "POST", "/git/blobs", {"encoding": "base64", "content": "YQ=="}),
+    ("RebindTag", "PATCH", "/git/refs/heads/main", {"sha": "1" * 40, "force": False}),
+    ("RebindTag", "POST", "/git/refs", {"ref": "refs/tags/costflow-signing-fixed-v4", "sha": "1" * 40}),
+    ("RebindTag", "POST", "/git/refs", {"ref": "refs/heads/new", "sha": "1" * 40}),
+    ("RebindTag", "POST", "/git/refs", {"ref": "refs/tags/costflow-signing-fixed-v5", "sha": "invalid"}),
+    ("RebindVariables", "POST", "/actions/variables", {"name": installer.VARIABLES[0], "value": "1" * 40}),
+    ("RebindVariables", "PATCH", "/actions/variables/" + installer.VARIABLES[0], {"name": "renamed", "value": "1" * 40}),
+    ("RebindVariables", "PATCH", "/actions/variables/" + installer.VARIABLES[0], {"name": installer.VARIABLES[0], "value": "1", "extra": True}),
+    ("RebindVariables", "PATCH", "/actions/variables/OTHER", {"name": "OTHER", "value": "1"}),
+    ("RebindVariables", "GET", "/actions/secrets/ANY_SECRET", None),
+    ("RebindTag", "POST", "/actions/workflows/cloud-signing-fixed.yml/dispatches", {"ref": "costflow-signing-fixed-v5"}),
+])
+def test_v5_owner_transport_rejects_writes_outside_explicit_mode_before_process_start(monkeypatch, mode, method, suffix, body):
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("forbidden owner request reached gh")
+    monkeypatch.setattr(installer.subprocess, "run", forbidden)
+    with pytest.raises(installer.GhError):
+        installer.Gh(mode).call(method, suffix, body)
+
+
 def git(repo, *args, **kwargs):
     return subprocess.run(["git", "-c", "commit.gpgsign=false", "-C", str(repo), *args],
                           capture_output=True, check=True, timeout=30, **kwargs).stdout.decode().strip()

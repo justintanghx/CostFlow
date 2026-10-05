@@ -337,6 +337,22 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
     assert json.loads((tmp_path / "fresh-owner-read/baseline.json").read_bytes()) == baseline
     assert all(method == "GET" for method, _suffix, _body in api.calls)
     plan_hash, manifest_hash = installer.sha256(plan_path.read_bytes()), installer.sha256(manifest_path.read_bytes())
+    exported = installer.control_rebind_requests(packet["root"], manifest_hash, plan_path, plan_hash, tmp_path / "native-owner-requests")
+    assert exported["requests"] == 40 and exported["api_calls"] == 0
+    operations = json.loads((tmp_path / "native-owner-requests/installation-requests.json").read_bytes())["requests"]
+    assert [row["endpoint"] for row in operations[-3:]] == [installer.PREFIX + endpoint
+        for endpoint in ("/git/trees", "/git/commits", "/git/refs")]
+    assert operations[-1]["body"] == plan["tag_body"]
+    for failure in ("blob-race", "commit-race"):
+        raced = OwnerApi(baseline, files)
+        def change(_method, suffix, _body, raced=raced, failure=failure):
+            if (_method, suffix) == ("POST", "/git/blobs" if failure == "blob-race" else "/git/commits"):
+                raced.variables[installer.VARIABLES[3]] = "9" * 64
+        raced.injected = change
+        with pytest.raises(installer.Error, match="INSTALL_REBIND_BASELINE_CHANGED"):
+            installer.control_rebind_tag(raced, packet["root"], manifest_hash, plan_path, plan_hash, tmp_path / failure)
+        assert raced.new_tag is None and raced.parent == baseline["parent"]
+        assert not any(row[0] == "POST" and row[1] == "/git/refs" for row in raced.calls)
     result = installer.control_rebind_tag(api, packet["root"], manifest_hash, plan_path, plan_hash, tmp_path / "install-tag")
     assert result["candidate"] == plan["candidate"] and api.parent == old_identity["commit"]
     assert api.tags == baseline["preserved_tags"] and api.variables == baseline["variables"]
