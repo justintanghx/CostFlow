@@ -171,12 +171,29 @@ def test_missing_venv_needs_explicit_install_approval(tmp_path, monkeypatch):
         tool.prepare(checkout, tmp_path / "missing-venv")
 
 
-def test_checkout_venv_overlap_and_repository_nesting_refused(tmp_path):
-    with pytest.raises(tool.BootstrapError, match="^CheckoutVenvOverlap$"):
+def test_checkout_venv_overlap_and_repository_nesting_refused(tmp_path, monkeypatch):
+    repository = tmp_path / "existing-repository"
+    subprocess.run(["git", "init", "--quiet", str(repository)], check=True)
+    nested = repository / "nested-prepared-checkout"
+    # The CI checkout itself can be under /home/runner/work. Use a real,
+    # disposable repository so path admission reaches the intended guard.
+    assert tool.checked_path(nested) == nested
+    monkeypatch.setattr(tool, "run", lambda *_a, **_kw: pytest.fail("Rejected path ran clone/setup"))
+    with pytest.raises(tool.BootstrapError, match="^CheckoutVenvOverlap$") as overlap:
         tool.prepare(tmp_path / "target", tmp_path / "target/venv")
-    with pytest.raises(tool.BootstrapError, match="^CheckoutInsideRepository$"):
-        tool.prepare(ROOT / "nested-prepared-checkout", tmp_path / "venv")
-    assert not (ROOT / "nested-prepared-checkout").exists()
+    assert overlap.value.stage == "paths"
+    with pytest.raises(tool.BootstrapError, match="^CheckoutInsideRepository$") as nesting:
+        tool.prepare(nested, tmp_path / "venv")
+    assert nesting.value.stage == "paths"
+    assert not nested.exists() and not (tmp_path / "venv").exists()
+
+
+def test_runner_checkout_outside_disposable_roots_is_still_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(tool, "run", lambda *_a, **_kw: pytest.fail("Unapproved runner path ran a process"))
+    with pytest.raises(tool.BootstrapError, match="^DisposablePathRequired$") as raised:
+        tool.prepare(Path("/home/runner/work/CostFlow/CostFlow/nested-checkout"), tmp_path / "venv")
+    assert raised.value.stage == "paths"
+    assert not (tmp_path / "venv").exists()
 
 
 def test_prepare_only_flags_and_invalid_arguments_are_sanitized(capsys):
@@ -186,17 +203,27 @@ def test_prepare_only_flags_and_invalid_arguments_are_sanitized(capsys):
         assert "SYNTHETIC_SECRET" not in output.out + output.err
 
 
-def test_subprocess_failure_diagnostics_do_not_leak(monkeypatch, capsys):
-    def failing(*_a, **_kw):
+def test_subprocess_failure_diagnostics_do_not_leak(tmp_path, monkeypatch, capsys):
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    assert tool.checked_path(checkout) == checkout
+    monkeypatch.chdir(checkout)
+    calls = []
+
+    def failing(arguments, **kwargs):
+        assert arguments == ["git", "rev-parse", "--show-toplevel"]
+        assert kwargs["cwd"] == checkout
+        calls.append(arguments)
         raise subprocess.CalledProcessError(
             1, ["git"], output="SYNTHETIC_SECRET", stderr="SYNTHETIC_SECRET"
         )
 
     monkeypatch.setattr(tool.subprocess, "run", failing)
-    assert tool.main(["verify", "--checkout", str(Path.cwd())]) == 1
-    output = capsys.readouterr().out
-    assert "SYNTHETIC_SECRET" not in output
-    assert json.loads(output)["error"] == "CommandFailed"
+    assert tool.main(["verify", "--checkout", str(checkout), "--venv", str(tmp_path / "venv")]) == 1
+    output = capsys.readouterr()
+    assert "SYNTHETIC_SECRET" not in output.out + output.err
+    assert json.loads(output.out) == {"status": "blocked", "stage": "source_identity", "error": "CommandFailed"}
+    assert calls == [["git", "rev-parse", "--show-toplevel"]]
 
 
 def test_review_settings_bind_exact_standalone_script_and_source():
