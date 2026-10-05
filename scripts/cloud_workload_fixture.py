@@ -74,6 +74,51 @@ def cents(value):
     return int(amount)
 
 
+def edit_controls(count):
+    """Stable fixture cells/values, shared by the manifest and runtime driver."""
+    checked_size(count)
+    return [
+        {"record_key": f"load:{index:05d}", "leaf_ordinal": 1,
+         "field": "remark" if actor % 2 == 0 else "split_amount",
+         "phase_values": [f"manual-{actor}-{phase}" if actor % 2 == 0 else f"{150 + actor + phase}.00"
+                          for phase in (1, 2)]}
+        for actor, index in enumerate((0, 1, count - 2, count - 1))]
+
+
+def select_edit_targets(actual, count):
+    """Bind declared ordinals to runtime IDs; opaque ID ordering is not leaf order."""
+    groups = defaultdict(list)
+    ids = set()
+    for row in actual:
+        if row["row_id"] in ids:
+            raise AssertionError("synthetic duplicate leaf identity")
+        ids.add(row["row_id"])
+        groups[row["record_key"]].append(row)
+    targets = []
+    for control in edit_controls(count):
+        rows = sorted(groups[control["record_key"]], key=lambda r: (r["sort_order"], r["row_id"]))
+        if len(rows) < control["leaf_ordinal"]:
+            raise AssertionError("synthetic declared edit target is missing")
+        targets.append(rows[control["leaf_ordinal"] - 1])
+    return targets
+
+
+def verify_financial_readback(published, payload, total_cents):
+    """Require SQL and the shipping cost-summary payload to match one publication."""
+    if not published or type(published["output_revision"]) is not int or published["output_revision"] <= 0:
+        raise AssertionError("synthetic financial publication is missing")
+    if cents(published["values"]["summary_dynamic_cost"]) != total_cents:
+        raise AssertionError("synthetic SQL financial amount differs from independent oracle")
+    if payload["source_complete"] is not True or len(payload["rows"]) != 1:
+        raise AssertionError("synthetic financial API coverage is incomplete")
+    revision = f'cost_summary:{published["output_revision"]}'
+    if payload["projection_revision"] != revision or payload["rows"][0]["row_key"] != PROJECT_ID:
+        raise AssertionError("synthetic financial API identity/revision differs from SQL")
+    if cents(payload["rows"][0]["values"]["summary_dynamic_cost"]) != total_cents:
+        raise AssertionError("synthetic API financial amount differs from independent oracle")
+    return {"financial_sql_and_api_match": True, "financial_projection_revision": revision}
+
+
 def verify_leaf_readback(actual, count, phase=0, *, manual_amounts=None):
     """Match every leaf identity/ordinal/amount/project, including manual controls.
 
@@ -184,12 +229,7 @@ def prepare_fixture(output, count):
         "schema": "costflow.synthetic_business_fixture.v1", "mode": MODE, "source_rows": count,
         "target_leaf_rows": count * 3 // 2, "phases": summaries, "files": files,
         "project_seed": {"project_id": PROJECT_ID, "project_name": PROJECT_NAME, "cost_code": "01-01-0010"},
-        "edit_controls": [
-            {"record_key": f"load:{index:05d}", "leaf_ordinal": 1,
-             "field": "remark" if actor % 2 == 0 else "split_amount",
-             "phase_values": [f"manual-{actor}-{phase}" if actor % 2 == 0 else f"{150 + actor + phase}.00"
-                              for phase in (1, 2)]}
-            for actor, index in enumerate((0, 1, count - 2, count - 1))],
+        "edit_controls": edit_controls(count),
         "same_row_race_editors": [3, 4],
         "required_cases": ["automatic_amount_refresh", "note_only_override_keeps_new_amount",
                            "explicit_amount_override_retained", "identical_import_replay", "stale_import_409",

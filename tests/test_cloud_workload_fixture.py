@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 import threading
@@ -145,6 +146,74 @@ def test_input_tampering_does_not_change_oracle_and_source_totals_cannot_mask_it
     assert mod.phase_summary(4, 0)["automatic_total_cents"] == 25010
 
 
+@pytest.mark.parametrize("count", [4, 8])
+def test_declared_edit_targets_ignore_input_and_opaque_runtime_id_order(count):
+    _, result = projected(count, 0)
+    rows = leaf_rows(result)
+    for index, row in enumerate(rows):
+        row["row_id"] = f"runtime-{len(rows) - index:03d}"
+    targets = mod.select_edit_targets(list(reversed(rows)), count)
+    controls = mod.edit_controls(count)
+    assert [row["record_key"] for row in targets] == [row["record_key"] for row in controls]
+    for target, control in zip(targets, controls, strict=True):
+        group = [row for row in rows if row["record_key"] == control["record_key"]]
+        assert target["sort_order"] == min(row["sort_order"] for row in group)
+    first_group = [row for row in rows if row["record_key"] == "load:00000"]
+    assert targets[0]["row_id"] != min(row["row_id"] for row in first_group)
+    assert controls[1]["phase_values"] == ["152.00", "153.00"]
+    assert controls[3]["phase_values"] == ["154.00", "155.00"]
+
+
+@pytest.mark.parametrize("fault", ["missing", "duplicate"])
+def test_declared_edit_targets_reject_missing_or_duplicate_runtime_identities(fault):
+    _, result = projected(4, 0)
+    rows = leaf_rows(result)
+    if fault == "missing":
+        rows = [row for row in rows if row["record_key"] != "load:00000"]
+    else:
+        rows.append(dict(rows[0]))
+    with pytest.raises(AssertionError):
+        mod.select_edit_targets(rows, 4)
+
+
+@pytest.mark.parametrize("fault", [
+    "", "missing-sql", "zero-revision", "coerced-revision", "sql-money", "api-money",
+    "incomplete", "coerced-complete", "missing-row", "extra-row", "project", "revision", "fractional-cent",
+])
+def test_financial_readback_requires_exact_oracle_money_coverage_and_sql_api_revision(fault):
+    published = {"output_revision": 7, "values": {"summary_dynamic_cost": "250.10"}}
+    payload = {"projection_revision": "cost_summary:7", "source_complete": True,
+               "rows": [{"row_key": "project-1", "values": {"summary_dynamic_cost": "250.10"}}]}
+    if fault == "missing-sql":
+        published = None
+    elif fault == "zero-revision":
+        published["output_revision"] = 0
+    elif fault == "coerced-revision":
+        published["output_revision"] = "7"
+    elif fault == "sql-money":
+        published["values"]["summary_dynamic_cost"] = "250.11"
+    elif fault == "api-money":
+        payload["rows"][0]["values"]["summary_dynamic_cost"] = "250.09"
+    elif fault in {"incomplete", "coerced-complete"}:
+        payload["source_complete"] = False if fault == "incomplete" else "true"
+    elif fault == "missing-row":
+        payload["rows"] = []
+    elif fault == "extra-row":
+        payload["rows"].append(copy.deepcopy(payload["rows"][0]))
+    elif fault == "project":
+        payload["rows"][0]["row_key"] = "wrong-project"
+    elif fault == "revision":
+        payload["projection_revision"] = "cost_summary:6"
+    elif fault == "fractional-cent":
+        payload["rows"][0]["values"]["summary_dynamic_cost"] = "250.101"
+    if fault:
+        with pytest.raises((AssertionError, ValueError)):
+            mod.verify_financial_readback(published, payload, 25010)
+    else:
+        assert mod.verify_financial_readback(published, payload, 25010) == {
+            "financial_sql_and_api_match": True, "financial_projection_revision": "cost_summary:7"}
+
+
 def test_supported_inputs_and_exact_100_then_1000_change_sets():
     baseline = mod.source_snapshot(1200)
     previous = baseline
@@ -171,6 +240,7 @@ def test_generation_is_reproducible_and_labels_actual_execution_pending(tmp_path
         assert report["leaf_rows_generated"] == 6
         assert manifest["execution_performed"] is manifest["business_acceptance_qualified"] is False
         assert manifest["performance_qualified"] is False
+        assert manifest["edit_controls"] == mod.edit_controls(4)
         for name, row in manifest["files"].items():
             assert hashlib.sha256((output / name).read_bytes()).hexdigest() == row["sha256"]
         assert len((output / "expected-leaves.jsonl").read_text().splitlines()) == 6
@@ -183,7 +253,7 @@ def test_generation_is_reproducible_and_labels_actual_execution_pending(tmp_path
 
 
 @pytest.mark.parametrize("editors", [3, 4])
-@pytest.mark.parametrize("fault", ["", "all-success", "all-conflict", "replay-drift"])
+@pytest.mark.parametrize("fault", ["", "all-success", "all-conflict", "replay-drift", "wrong-conflict-code", "missing-conflict-code"])
 def test_same_row_request_contract_reuses_revision_and_never_retries_conflicts(editors, fault):
     lock, calls, stored = threading.Lock(), [], {}
 
@@ -201,6 +271,10 @@ def test_same_row_request_contract_reuses_revision_and_never_retries_conflicts(e
                 status = (200 if fault == "all-success" else 409 if fault == "all-conflict"
                           else 200 if len(stored) == 0 else 409)
                 payload = {"revision": 8} if status == 200 else {"code": "revision_conflict"}
+                if status == 409 and fault == "wrong-conflict-code":
+                    payload = {"code": "ledger_accounting_busy"}
+                if status == 409 and fault == "missing-conflict-code":
+                    payload = {}
                 stored[key] = status, payload
         return SimpleNamespace(status_code=status, json=lambda: payload)
 
@@ -212,6 +286,7 @@ def test_same_row_request_contract_reuses_revision_and_never_retries_conflicts(e
         note, proof = same_row_edit_race(request, object(), target, label="offline-model", editors=editors)
         assert note.startswith("same-cell-") and proof["losers_retried"] is False
         assert sorted(proof["statuses"]) == [200, *([409] * (editors - 1))]
+        assert proof["conflict_codes"] == ["revision_conflict"] * (editors - 1)
         assert len(calls) == editors + 1
 
 

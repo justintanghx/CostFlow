@@ -44,9 +44,15 @@ fixture manifest 与生成资源记录。文件可重复生成；已有输出拒
 
 原 harness 的 100/1000 变化、四编辑器、相同 key 重放、stale 导入 409 和
 新版本读回后的显式编辑保持。选定新模式另核对每个源/叶的身份、金额、项目，
-SQL 与 API 的成本摘要及其发布 revision；备注覆盖不冻结自动金额，明确金额
+SQL 与 API 的成本摘要及其发布 revision（初始阶段、两轮变化及同一行竞争后
+均读回）；声明的编辑目标按 record_key/leaf ordinal 绑定到运行时 row_id，
+不按不透明 ID 排序选叶。manifest 与实际编辑复用同一组单元格/值。
+备注覆盖不冻结自动金额，明确金额
 覆盖须保留。三/四编辑器同一行、相同 expected_revision 的步骤要求一个成功、
-其余明确 409，并重放成功请求；不静默重试失败编辑。当前仅验证了请求/模型
+其余明确 `revision_conflict` 409，并重放成功请求；source stale 请求也要求该码。
+来源发布重叠的编辑只接受已实现的 `revision_conflict` 或
+`flow_projection_revision_conflict`，其他 409 判失败；不静默重试失败编辑。
+当前仅验证了请求/模型
 和小规模纯投影/人工输入叠加，真实 PG 锁、并发、publication/readback 全链仍待验收。
 若真实运行失败，保留差异并判为待开发/待验收，不修改 oracle 迁就结果。
 

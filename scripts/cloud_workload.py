@@ -92,12 +92,16 @@ def same_row_edit_race(request, client, target, *, label, editors=4):
         results = [future.result(timeout=180) for future in futures]
     if sorted(row["status"] for row in results) != [200, *([409] * (editors - 1))]:
         raise AssertionError("synthetic same-row OCC must have one winner and explicit conflicts")
+    conflict_codes = [row["result"].get("code") for row in results if row["status"] == 409]
+    if any(code != "revision_conflict" for code in conflict_codes):
+        raise AssertionError("synthetic same-row losers must report revision_conflict")
     winner = next(row for row in results if row["status"] == 200)
     repeated = request(client, label + "-same-cell-winner-replay", "/mutations", winner["command"],
                        user=f'editor-{winner["actor"]}', key=winner["operation"])
     if repeated.status_code != 200 or repeated.json() != winner["result"]:
         raise AssertionError("synthetic mutation replay differs from the authoritative winner")
     return winner["note"], {"editors": editors, "statuses": [row["status"] for row in results],
+                          "conflict_codes": conflict_codes,
                           "identical_winner_replay": True, "losers_retried": False}
 
 
@@ -568,6 +572,29 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                     )
                 ).fetchall()
 
+        def verify_representative_readback(actual, fixture_phase, manual_amounts=None):
+            oracle = fixture.verify_leaf_readback(actual, n, fixture_phase, manual_amounts=manual_amounts)
+
+            async def financial_readback():
+                async with repo._pool.connection() as c:
+                    sources = await (await c.execute(
+                        "select record_key,amount from source_transactions where source_key='speed_lark' "
+                        "order by record_key")).fetchall()
+                    published = await (await c.execute(
+                        "select output_revision,values from business_project_financial_snapshot_read "
+                        "where project_id='project-1' order by output_revision desc limit 1")).fetchone()
+                return sources, published
+
+            stored_sources, published = client.portal.call(financial_readback)
+            source_oracle = fixture.verify_source_readback(stored_sources, n, fixture_phase)
+            response = client.get("/read-models/cost-summary?project_ids=project-1", headers={
+                "Authorization": "Bearer source", "X-CostFlow-Client-Version": RELEASE_VERSION,
+                "X-CostFlow-Actor-Session-Id": "source"})
+            assert response.status_code == 200, response.text
+            financial = fixture.verify_financial_readback(published, response.json()["payload"], oracle["total_cents"])
+            out["checks"].append({"independent_leaf_oracle": oracle, "independent_source_oracle": source_oracle,
+                                  **financial})
+
         try:
             key, body = prepare("initial")
             res = request(client, "initial-commit", "/source/delta", body, key=key)
@@ -577,8 +604,9 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
             leaf = client.portal.call(leaves)
             assert len(leaf) == n * 3 // 2, (len(leaf), n)
             if representative:
-                out["checks"].append({"independent_initial_oracle": fixture.verify_leaf_readback(leaf, n)})
-            targets = [
+                verify_representative_readback(leaf, 0)
+            controls = fixture.edit_controls(n) if representative else None
+            targets = fixture.select_edit_targets(leaf, n) if representative else [
                 next(r for r in leaf if r["record_key"] == f"load:{i:05d}")
                 for i in (0, 1, n - 2, n - 1)
             ]
@@ -617,6 +645,9 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                     t = targets[i]  # noqa: B023 - all users joined before next round
                     field = "remark" if i % 2 == 0 else "split_amount"
                     v = f"manual-{i}-{round_}" if field == "remark" else str(150 + i + round_)  # noqa: B023 - all users joined before next round  # noqa: B023 - all users joined before next round
+                    if representative:
+                        control = controls[i]
+                        field, v = control["field"], control["phase_values"][round_ - 1]  # noqa: B023 - all users joined before next round
                     op = uuid.uuid4().hex
                     cmd = {
                         "operation": "update",
@@ -687,6 +718,11 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                     stale = stale_future.result(timeout=180)
                     assert duplicated.status_code == 200 and duplicated.json() == receipt
                     assert stale.status_code == 409, stale.text
+                    if representative:
+                        assert stale.json().get("code") == "revision_conflict", stale.text
+                        assert all(status != 409 or result.get("code") in {
+                            "revision_conflict", "flow_projection_revision_conflict"}
+                                   for _i, _field, _value, status, result in edited), edited
                     out["checks"].append(
                         {
                             "round": round_,
@@ -776,32 +812,7 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
 
                 assert client.portal.call(check)["n"] == n
                 if representative:
-                    oracle = fixture.verify_leaf_readback(actual, n, round_, manual_amounts=expected_manual)
-
-                    async def financial_readback():
-                        async with repo._pool.connection() as c:
-                            sources = await (await c.execute(
-                                "select record_key,amount from source_transactions where source_key='speed_lark' "
-                                "order by record_key")).fetchall()
-                            published = await (await c.execute(
-                                "select output_revision,values from business_project_financial_snapshot_read "
-                                "where project_id='project-1' order by output_revision desc limit 1")).fetchone()
-                        return sources, published
-
-                    stored_sources, published = client.portal.call(financial_readback)
-                    source_oracle = fixture.verify_source_readback(stored_sources, n, round_)
-                    assert published and fixture.cents(published["values"]["summary_dynamic_cost"]) == oracle["total_cents"]
-                    response = client.get("/read-models/cost-summary?project_ids=project-1", headers={
-                        "Authorization": "Bearer source", "X-CostFlow-Client-Version": RELEASE_VERSION,
-                        "X-CostFlow-Actor-Session-Id": "source"})
-                    assert response.status_code == 200, response.text
-                    financial = response.json()["payload"]
-                    assert financial["source_complete"] is True and len(financial["rows"]) == 1
-                    assert financial["projection_revision"] == f'cost_summary:{published["output_revision"]}'
-                    assert financial["rows"][0]["row_key"] == "project-1"
-                    assert fixture.cents(financial["rows"][0]["values"]["summary_dynamic_cost"]) == oracle["total_cents"]
-                    out["checks"].append({"independent_leaf_oracle": oracle, "independent_source_oracle": source_oracle,
-                                          "financial_sql_and_api_match": True})
+                    verify_representative_readback(actual, round_, expected_manual)
                 targets = [next(r for r in actual if r["row_id"] == t["row_id"]) for t in targets]
             if representative:
                 for editors in (3, 4):
@@ -809,7 +820,7 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                     expected_notes[targets[0]["row_id"]] = note
                     client.portal.call(drain, f"occ-{editors}-publication")
                     actual = client.portal.call(leaves)
-                    fixture.verify_leaf_readback(actual, n, 2, manual_amounts=expected_manual)
+                    verify_representative_readback(actual, 2, expected_manual)
                     targets = [next(r for r in actual if r["row_id"] == t["row_id"]) for t in targets]
                     out["checks"].append({"same_row_occ": proof})
             out["checks"].append({"final_leaf_rows": len(actual), "source_rows": n})
