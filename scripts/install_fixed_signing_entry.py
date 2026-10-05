@@ -842,6 +842,7 @@ def control_rebind_plan(package_path, manifest_hash, baseline_path, baseline_has
     require(sha256(raw_baseline) == baseline_hash, "INSTALL_REBIND_BASELINE_HASH")
     baseline = carrier._json(raw_baseline)
     require(tree_id(baseline["entries"]) == baseline["tree"]
+            and baseline.get("installation_plan_eligible") is not False
             and baseline["new_tag"] is None
             and set(baseline["preserved_tags"]) == {"costflow-signing-fixed-v1", "costflow-signing-fixed-v2", "costflow-signing-fixed-v3", "costflow-signing-fixed-v4"}
             and all(row["type"] == "commit" and re.fullmatch(r"[0-9a-f]{40}", row["sha"])
@@ -1062,6 +1063,8 @@ def control_rebind_read(api, output, *, inspect_existing=False):
         require(entry["mode"] == "100644", "INSTALL_REBIND_BASELINE_FILE")
         files[path] = api_blob(api, entry["sha"])
     require(rebind_registration(api) == baseline, "INSTALL_REBIND_BASELINE_CHANGED")
+    if inspect_existing:
+        baseline["installation_plan_eligible"] = False
     new_directory(output)
     write(output / "baseline.json", encoded(baseline))
     with zipfile.ZipFile(output / "owner-baseline37.zip", "x", compression=zipfile.ZIP_STORED) as zipped:
@@ -1098,6 +1101,7 @@ def rebind_material(package_path, manifest_hash, plan_path, plan_hash):
             and plan["default_branch_must_remain"] == plan["baseline"]["parent"]
             and plan["reuse_existing_workflow_registration"] is True
             and plan["baseline"]["new_tag"] is None
+            and plan["baseline"].get("installation_plan_eligible") is not False
             and plan["baseline"]["default_branch"] == "main"
             and plan["preserve_tags"] == plan["baseline"]["preserved_tags"]
             and set(plan["preserve_tags"]) == set(PRESERVED_TAGS), "INSTALL_REBIND_SCOPE")

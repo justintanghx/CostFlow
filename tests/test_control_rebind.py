@@ -340,6 +340,12 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
     assert readback["original_controlled_blobs"] == 37 and readback["writes"] == 0
     assert json.loads((tmp_path / "fresh-owner-read/baseline.json").read_bytes()) == baseline
     assert all(method == "GET" for method, _suffix, _body in api.calls)
+    installer.control_rebind_read(api, tmp_path / "inspect-uninstalled", inspect_existing=True)
+    inspection = tmp_path / "inspect-uninstalled/baseline.json"
+    with pytest.raises(installer.Error, match="INSTALL_REBIND_BASELINE_SCOPE"):
+        installer.control_rebind_plan(packet["root"], installer.sha256(manifest_path.read_bytes()), inspection,
+            installer.sha256(inspection.read_bytes()), tmp_path / "inspect-uninstalled/owner-baseline37.zip",
+            tmp_path / "forbidden-inspection-plan", "6" * 64, "7" * 64, 1160)
     plan_hash, manifest_hash = installer.sha256(plan_path.read_bytes()), installer.sha256(manifest_path.read_bytes())
     exported = installer.control_rebind_requests(packet["root"], manifest_hash, plan_path, plan_hash, tmp_path / "native-owner-requests")
     assert exported["requests"] == 40 and exported["api_calls"] == 0
@@ -393,6 +399,7 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
         inspection = tmp_path / (phase + "-inspect")
         result = installer.control_rebind_read(raced, inspection, inspect_existing=True)
         assert result["writes"] == 0 and not result["installation_plan_eligible"]
+        assert json.loads((inspection / "baseline.json").read_bytes())["installation_plan_eligible"] is False
         assert json.loads((inspection / "baseline.json").read_bytes())["variables"] == raced.variables
     tag_call_count = len([row for row in api.calls if row[0] == "POST" and row[1] == "/git/refs"])
     assert tag_call_count == 1
