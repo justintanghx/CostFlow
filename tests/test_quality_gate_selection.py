@@ -1,7 +1,10 @@
 """Routine Gate selection must not execute separately authorized experiments."""
 
 import builtins
+import hashlib
+import json
 import runpy
+import shutil
 import subprocess
 import sys
 import unittest
@@ -129,6 +132,228 @@ def test_strict_lane_preserves_real_unittest_subtest_outcomes(tmp_path, failing)
         assert result["counts"] == {"tests": 3, "failures": 0, "errors": 0, "skipped": 0}
     else:
         assert result["counts"]["failures"] > 0
+
+
+@pytest.mark.parametrize("outcome", ["pass", "failure", "skip", "worker_interrupted"])
+def test_real_ci_pytest_entry_stages_and_reads_back_exact_outcomes(tmp_path, outcome):
+    """Exercise the retained subprocess runner and real report CLI without a DB."""
+    repo = tmp_path / "fixture"
+    scripts = repo / "scripts"
+    scripts.mkdir(parents=True)
+    entry = scripts / "phase7s_pytest_lanes.py"
+    shutil.copyfile(lanes.__file__, entry)
+    (repo / ".gitignore").write_text("__pycache__/\n.pytest_cache/\n")
+    (repo / "pytest.ini").write_text("[pytest]\nmarkers =\n    gate_a: retained lane\n"
+                                    "    gate_b: retained lane\n    gate_c: retained lane\n")
+    tests = repo / "tests"
+    tests.mkdir()
+    (tests / "test_contract.py").write_text(
+        "import os, unittest, pytest\npytestmark = pytest.mark.gate_a\n"
+        "class TestParent(unittest.TestCase):\n"
+        "    def test_subtests(self):\n"
+        "        for value in (0, 1):\n"
+        "            with self.subTest(value=value):\n"
+        "                self.assertLess(value, 2)\n"
+        "@pytest.mark.parametrize('value', [0, 1], "
+        "ids=['password=synthetic-secret', 'route[::1]'])\n"
+        "def test_parameters(value):\n"
+        f"    outcome = {outcome!r}\n"
+        "    if value == 0 and outcome == 'failure':\n"
+        "        pytest.fail('KEEP_SYNTHETIC_FAILURE')\n"
+        "    if value == 0 and outcome == 'skip':\n"
+        "        pytest.skip('undeclared capability absent')\n"
+        "    if value == 0 and outcome == 'worker_interrupted':\n"
+        "        os._exit(73)\n"
+        "    assert value in (0, 1)\n",
+        encoding="utf-8",
+    )
+    for module, marker in [("test_local_b.py", "b"), ("test_project_navigation_postgres.py", "c"),
+                           ("test_local_server.py", "c"), ("test_publication_flow_identity_postgres.py", "c")]:
+        (tests / module).write_text(f"import pytest\npytestmark = pytest.mark.gate_{marker}\n"
+                                    "def test_local_contract():\n    assert True\n")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=Contract fixture",
+                    "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"], check=True)
+    report_root = tmp_path / "reports"
+    report_root.mkdir()
+    output = report_root / "costflow-lane-a-linux"
+    completed = subprocess.run(
+        [sys.executable, str(entry), "--lane", "a", "--strict-coverage", "--workers", "2",
+         "--evidence-dir", str(output)],
+        cwd=repo, capture_output=True, text=True, timeout=45,
+    )
+    result = json.loads((output / "pytest-lanes.json").read_text())
+    lane = result["lanes"][0]
+    assert len(lane["collected_nodeids"]) == 3
+    assert lane["ready"] is (outcome == "pass")
+    assert (completed.returncode == 0) is (outcome == "pass")
+    assert lane["coverage_checks"]
+    if outcome == "pass":
+        assert all(lane["coverage_checks"].values())
+        assert lane["subtests_passed"] == 2
+        assert lane["counts"] == {"tests": 5, "failures": 0, "errors": 0, "skipped": 0}
+    else:
+        assert not all(lane["coverage_checks"].values())
+    junit = output / "lane-a/pytest.junit.xml"
+    assert "synthetic-secret" not in junit.read_text()
+    staged = report_root / "staged"
+    report_entry = Path(__file__).resolve().parents[1] / "scripts/ci_postgres_partition.py"
+    subprocess.run([sys.executable, str(report_entry), "--stage-report", "--platform", "linux",
+                    "--report-root", str(report_root), "--output", str(staged)],
+                   check=True, capture_output=True, timeout=15)
+    originals = [path for path in output.rglob("*") if path.is_file()]
+    assert originals
+    for original in originals:
+        readback = staged / original.relative_to(report_root)
+        assert readback.read_bytes() == original.read_bytes()
+        assert hashlib.sha256(readback.read_bytes()).digest() == hashlib.sha256(original.read_bytes()).digest()
+
+    # Real pytest outcomes feed the real aggregate CLI. OS/PG binding fields are
+    # explicit format fixtures: these local entries claim no native qualification.
+    results = {("windows", "a", "whole"): (result, lane)}
+    b_output = tmp_path / "b-entry"
+    subprocess.run([sys.executable, str(entry), "--lane", "b", "--strict-coverage",
+                    "--evidence-dir", str(b_output)], cwd=repo, capture_output=True,
+                   text=True, timeout=45, check=True)
+    b_summary = json.loads((b_output / "pytest-lanes.json").read_text())
+    results[("windows", "b", "whole")] = (b_summary, b_summary["lanes"][0])
+    c_collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "--strict-markers",
+                                  "-m", "gate_c and not performance_experiment"],
+                                 cwd=repo, capture_output=True, text=True, timeout=15, check=True)
+    c_universe = sorted(line for line in c_collected.stdout.splitlines() if line.startswith("tests/"))
+    assert len(c_universe) == 3
+    for platform, part, module in [
+        ("windows", "whole", "test_project_navigation_postgres.py"),
+        ("linux", "server", "test_local_server.py"),
+        ("linux", "publication", "test_publication_flow_identity_postgres.py"),
+    ]:
+        selected_file = tmp_path / f"{platform}-{part}-selection.txt"
+        selected_file.write_text(f"tests/{module}::test_local_contract\n")
+        c_output = tmp_path / f"{platform}-{part}-entry"
+        c_output.mkdir()
+        c_junit = c_output / "junit.xml"
+        # The retained C entry runs pytest directly; its DB preflight is outside
+        # this local pytest/report/aggregate contract fixture.
+        c_completed = subprocess.run([
+            sys.executable, "-m", "pytest", "--strict-markers", "-m", "gate_c and not performance_experiment",
+            "@" + str(selected_file), "--junitxml=" + str(c_junit), "--verbose", "--durations=10",
+        ], cwd=repo, capture_output=True, text=True, timeout=45, check=True)
+        lanes._sanitize_evidence_file(c_junit)
+        c_nodes = selected_file.read_text().splitlines()
+        c_counts = lanes._junit_counts(c_junit)
+        c_passed = (c_completed.returncode == 0 and all(lanes.junit_coverage_checks(c_junit, c_nodes).values())
+                    and not any(c_counts[key] for key in ("failures", "errors", "skipped")))
+        assert c_passed
+        results[(platform, "c", part)] = (result, {
+            "lane_universe": c_universe, "collected_nodeids": c_nodes, "counts": c_counts, "ready": c_passed,
+        })
+    receipt_paths = []
+    for platform, current_lane, part in [
+        ("windows", "a", "whole"), ("linux", "a", "whole"),
+        ("windows", "b", "whole"), ("linux", "b", "whole"),
+        ("windows", "c", "whole"), ("linux", "c", "server"), ("linux", "c", "publication"),
+    ]:
+        empty = platform == "linux" and current_lane in {"a", "b"}
+        summary, executed_lane = results[("windows", current_lane, "whole") if empty
+                                         else (platform, current_lane, part)]
+        assert summary["source_dirty"] is False
+        assert (summary["source_commit"], summary["source_tree"]) == (result["source_commit"], result["source_tree"])
+        receipt = {
+            "qualification_scope": "local_pytest_entry_contract",
+            "native_windows_execution_claimed": False, "native_postgres_execution_claimed": False,
+            "source_commit": summary["source_commit"], "source_tree": summary["source_tree"], "source_dirty": False,
+            "platform": platform, "lane": current_lane, "partition": part,
+            "all_nodeids": executed_lane["lane_universe"],
+            "selected_nodeids": [] if empty else executed_lane["collected_nodeids"],
+            "executed": not empty, "passed": False if empty else executed_lane["ready"],
+            "selection_empty": empty, "counts": {"skipped": 0} if empty else executed_lane["counts"],
+            "environment": {
+                "contract_fixture": True, "head": summary["source_commit"], "dirty": False,
+                "python": "3.13.7", "postgres_version_num": 170011 if platform == "windows" else 150008,
+                "lock_sha256": {"cloud-build.lock": "c" * 64, "cloud-dev.lock": "d" * 64},
+            },
+        }
+        receipt_path = tmp_path / f"{platform}-{current_lane}-{part}.json"
+        receipt_path.write_text(json.dumps(receipt))
+        receipt_paths.append(receipt_path)
+    aggregate = subprocess.run([sys.executable, str(report_entry), "--verify", *map(str, receipt_paths)],
+                               capture_output=True, text=True, timeout=15)
+    assert (aggregate.returncode == 0) is (outcome == "pass")
+    if outcome == "pass":
+        assert json.loads(aggregate.stdout)["passed"] is True
+    else:
+        assert "AssertionError" in aggregate.stderr
+
+
+def test_sanitized_parameter_aliases_remain_incomplete(tmp_path):
+    nodeids = ["tests/test_retained.py::test_real[password=one]",
+               "tests/test_retained.py::test_real[password=two]"]
+    report = tmp_path / "junit.xml"
+    report.write_text('<testsuite tests="2" failures="0" errors="0" skipped="0">'
+                      '<testcase classname="tests.test_retained" name="test_real[password=[redacted]]"/>'
+                      '<testcase classname="tests.test_retained" name="test_real[password=[redacted]]"/>'
+                      '</testsuite>')
+    assert not lanes.junit_coverage_checks(report, nodeids)["unique_expected_identities"]
+    assert not lanes.complete_junit(report, nodeids)
+
+
+@pytest.mark.parametrize("module,function,lane,expected", [
+    ("tests/test_real_auth_stack.py", "test_native_fixture_signal_and_port_cleanup", "a", "linux"),
+    ("tests/test_source_refresh_postgres.py", "test_source_inventory_http_requires_permission_and_valid_identity", "c", "windows"),
+    ("tests/test_read_inno_payload.py", "test_extracted_bytes_rechecked_after_final_tool_readback", "b", "linux"),
+])
+def test_parameter_separators_cannot_change_real_platform_ownership(module, function, lane, expected):
+    from scripts.ci_postgres_partition import node_platform
+
+    assert node_platform(f"{module}::{function}", lane) == expected
+    assert node_platform(f"{module}::{function}[left::right]", lane) == expected
+
+
+def test_real_pytest_junit_preserves_class_names_and_parameter_suffixes(tmp_path):
+    """Use pytest's own collection/JUnit to check eleven non-colliding identities."""
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_identity.py").write_text(
+        "import pytest\n"
+        "@pytest.mark.parametrize('value', range(9), ids=[\n"
+        "    'plain', 'left::right', 'route[::1]', 'left[right::tail]',\n"
+        "    'password=synthetic-secret', 'postgres://user:synthetic-secret@localhost/db',\n"
+        "    'quote\\\"<&>', 'spaces in id', 'TestClass::test_same',\n"
+        "])\n"
+        "def test_parameters(value):\n    assert value >= 0\n"
+        "class TestFirst:\n    def test_same(self):\n        assert True\n"
+        "class TestSecond:\n    def test_same(self):\n        assert True\n",
+        encoding="utf-8",
+    )
+    collected = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q"],
+                               cwd=tmp_path, capture_output=True, text=True, timeout=15, check=True)
+    nodeids = [line for line in collected.stdout.splitlines() if line.startswith("tests/")]
+    assert len(nodeids) == 11
+    report = tmp_path / "junit.xml"
+    subprocess.run([sys.executable, "-m", "pytest", "-q", f"--junitxml={report}"],
+                   cwd=tmp_path, capture_output=True, text=True, timeout=15, check=True)
+    lanes._sanitize_evidence_file(report)
+    assert "synthetic-secret" not in report.read_text()
+    assert len({lanes.junit_node_identity(node) for node in nodeids}) == 11
+    assert lanes.complete_junit(report, nodeids)
+    assert not lanes.complete_junit(report, nodeids + [nodeids[0]])
+
+
+@pytest.mark.parametrize("refused,timed_out", [(111, 110), (10061, 10060)])
+def test_real_collection_errno_cases_use_stable_semantic_ids(refused, timed_out):
+    """Collect the retained cases with both errno tables; no OS qualification."""
+    command = (
+        f"import errno, pytest; errno.ECONNREFUSED={refused}; errno.ETIMEDOUT={timed_out}; "
+        "raise SystemExit(pytest.main(['--collect-only', '-q', 'tests/test_real_auth_stack.py', "
+        "'-k', 'test_port_absence_requires_positive_refusal']))"
+    )
+    collected = subprocess.run([sys.executable, "-c", command], cwd=Path(__file__).resolve().parents[1],
+                               capture_output=True, text=True, timeout=15, check=True)
+    nodeids = [line for line in collected.stdout.splitlines() if line.startswith("tests/")]
+    assert nodeids == [
+        f"tests/test_real_auth_stack.py::test_port_absence_requires_positive_refusal[{name}]"
+        for name in ("connected", "connection-refused", "access-denied", "timed-out")
+    ]
 
 
 @pytest.mark.parametrize("allowed", [False, True])

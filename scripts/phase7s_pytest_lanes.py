@@ -96,35 +96,58 @@ def _junit_counts(path: Path) -> dict[str, int]:
     }
 
 
-def complete_junit(path: Path, nodeids: list[str], *, subtests_passed: int = 0,
-                   allowed_skips: frozenset[str] = frozenset()) -> bool:
+def split_pytest_nodeid(node: str) -> tuple[str, tuple[str, ...], str]:
+    """Keep the parameter suffix intact when parsing a collected pytest node."""
+    structural, bracket, parameters = node.partition("[")
+    module, *classes, name = structural.split("::")
+    return module.replace("\\", "/"), tuple(classes), name + bracket + parameters
+
+
+def junit_node_identity(node: str) -> tuple[str, str]:
+    """Match sanitized JUnit names without splitting separators in parameters."""
+    module, classes, name = split_pytest_nodeid(node)
+    return (
+        redact_postgres_userinfo(".".join([module[:-3].replace("/", "."), *classes])),
+        redact_postgres_userinfo(name),
+    )
+
+
+def junit_coverage_checks(path: Path, nodeids: list[str], *, subtests_passed: int = 0,
+                          allowed_skips: frozenset[str] = frozenset()) -> dict[str, bool]:
     """Prove exact execution, including duplicate cases and child outcomes."""
     if (not path.is_file() or not nodeids or len(set(nodeids)) != len(nodeids)
             or type(subtests_passed) is not int or subtests_passed < 0):
-        return False
+        return {"valid_report_and_selection": False}
     root = ET.parse(path).getroot()
     cases = list(root.iter("testcase"))
     expected = set()
     permitted_skips = set()
     for node in nodeids:
-        module, *classes, name = node.split("::")
-        identity = (".".join([module[:-3].replace("/", "."), *classes]), name)
+        identity = junit_node_identity(node)
         expected.add(identity)
         if node in allowed_skips:
             permitted_skips.add(identity)
     actual = {(case.get("classname"), case.get("name")) for case in cases}
     counts = _junit_counts(path)
-    return (
-        len(expected) == len(nodeids) == len(cases)
-        and counts["tests"] == len(cases) + subtests_passed
-        and actual == expected
-        and not any(counts[key] for key in ("failures", "errors"))
-        and counts["skipped"] == sum(case.find("skipped") is not None for case in cases)
-        and all(case.find("skipped") is None
-                or (case.get("classname"), case.get("name")) in permitted_skips for case in cases)
-        and not any(case.find(tag) is not None for case in cases
-                    for tag in ("failure", "error"))
-    )
+    return {
+        "unique_expected_identities": len(expected) == len(nodeids),
+        "complete_parent_count": len(nodeids) == len(cases),
+        "suite_count_with_subtests": counts["tests"] == len(cases) + subtests_passed,
+        "exact_node_identities": actual == expected,
+        "no_suite_failures_or_errors": not any(counts[key] for key in ("failures", "errors")),
+        "exact_skip_count": counts["skipped"] == sum(case.find("skipped") is not None for case in cases),
+        "only_declared_optional_skips": all(case.find("skipped") is None
+            or (case.get("classname"), case.get("name")) in permitted_skips for case in cases),
+        "no_child_failures_or_errors": not any(case.find(tag) is not None for case in cases
+            for tag in ("failure", "error")),
+    }
+
+
+def complete_junit(path: Path, nodeids: list[str], *, subtests_passed: int = 0,
+                   allowed_skips: frozenset[str] = frozenset()) -> bool:
+    """Require every exact coverage and outcome check, including alias rejection."""
+    return all(junit_coverage_checks(path, nodeids, subtests_passed=subtests_passed,
+                                    allowed_skips=allowed_skips).values())
 
 
 def _write_json(path: Path, payload: Any) -> None:
@@ -407,17 +430,19 @@ def _run_lane(
     # retaining one XML testcase per collected parent node. Preserve both counts.
     subtests_passed = sum(int(value) for value in re.findall(
         r"\b([0-9]+) subtests passed\b", "\n".join(stdout_chunks)))
-    if strict_coverage and not complete_junit(junit, nodeids, subtests_passed=subtests_passed,
-                                             allowed_skips=allowed_skips):
-        ready, status = False, "incomplete_node_coverage_or_outcome"
+    coverage_checks = {}
+    if strict_coverage:
+        coverage_checks = junit_coverage_checks(junit, nodeids, subtests_passed=subtests_passed,
+                                                allowed_skips=allowed_skips)
+        if not all(coverage_checks.values()):
+            ready, status = False, "incomplete_node_coverage_or_outcome"
     skipped_optional = []
     if junit.is_file():
         skipped_cases = {(case.get("classname"), case.get("name"))
                          for case in ET.parse(junit).getroot().iter("testcase")
                          if case.find("skipped") is not None}
         for node in nodeids:
-            module, *classes, name = node.split("::")
-            if (".".join([module[:-3].replace("/", "."), *classes]), name) in skipped_cases:
+            if junit_node_identity(node) in skipped_cases:
                 skipped_optional.append(node)
     return {
         "lane": lane.upper(),
@@ -429,6 +454,7 @@ def _run_lane(
         "ready": ready,
         "strict_coverage": strict_coverage,
         "subtests_passed": subtests_passed,
+        "coverage_checks": coverage_checks,
         "skipped_optional_nodeids": skipped_optional,
         "coverage_scope": "full_lane" if nodeids_file is None else "reviewed_node_selection",
         "full_lane": strict_coverage and set(nodeids) == set(universe),

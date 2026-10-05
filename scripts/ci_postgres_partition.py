@@ -16,7 +16,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from scripts import cloud_dev  # noqa: E402
-from scripts.phase7s_pytest_lanes import _run_lane, complete_junit  # noqa: E402
+from scripts.phase7s_pytest_lanes import (  # noqa: E402
+    _run_lane,
+    _sanitize_evidence_file,
+    junit_coverage_checks,
+    split_pytest_nodeid,
+)
 
 DOCKER_RECOVERY = "tests/test_phase9_database_recovery_postgres.py"
 PUBLICATION_MODULE = "tests/test_publication_flow_identity_postgres.py"
@@ -102,7 +107,7 @@ REPORT_INPUTS = {
 
 
 def node_platform(node: str, lane: str) -> str:
-    module, *_, function = node.split("::")
+    module, _, function = split_pytest_nodeid(node)
     function = function.split("[", 1)[0]
     if module in LINUX_OWNER_MODULES or (module, function) in LINUX_FUNCTIONS or node in LINUX_PARAMETER_NODES:
         return "linux"
@@ -301,6 +306,14 @@ def run_partition(platform: str, output: Path, *, collect_only: bool,
                    if key not in {"lane_universe", "collected_nodeids", "unexecuted_nodeids"}}
         (output / "pytest-lanes.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
         destination.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+        print(json.dumps({
+            "schema": "costflow.ci_partition_result.v1", "platform": platform, "lane": lane,
+            "partition": partition, "passed": receipt["passed"],
+            "pytest_exit_code": result["exit_code"], "status": result["status"],
+            "selected_parent_nodes": len(selected), "counts": result["counts"],
+            "subtests_passed": result["subtests_passed"],
+            "failed_checks": [name for name, passed in result["coverage_checks"].items() if not passed],
+        }), flush=True)
         return 0 if receipt["passed"] else 1
     result = subprocess.run(
         [
@@ -321,31 +334,33 @@ def run_partition(platform: str, output: Path, *, collect_only: bool,
     receipt["executed"] = True
     receipt["exit_code"] = result.returncode
     junit = output / "junit.xml"
+    coverage_checks = {"valid_report_and_selection": False}
     if junit.is_file():
+        _sanitize_evidence_file(junit)
         document = ET.parse(junit).getroot()
         suites = list(document.iter("testsuite"))
         counts = {
             key: sum(int(suite.get(key, "0")) for suite in suites)
             for key in ("tests", "failures", "errors", "skipped")
         }
-        expected_cases = set()
-        for node in selected:
-            module, *classes, name = node.split("::")
-            classname = ".".join([module[:-3].replace("/", "."), *classes])
-            expected_cases.add((classname, name))
-        actual_cases = {
-            (case.get("classname"), case.get("name")) for case in document.iter("testcase")
-        }
+        coverage_checks = junit_coverage_checks(junit, selected)
         receipt["counts"] = counts
-        receipt["executed_nodeids_match"] = actual_cases == expected_cases
+        receipt["executed_nodeids_match"] = coverage_checks["exact_node_identities"]
         receipt["passed"] = (
             result.returncode == 0
             and counts["tests"] == len(selected)
             and receipt["executed_nodeids_match"]
             and not any(counts[key] for key in ("failures", "errors", "skipped"))
-            and complete_junit(junit, selected)
+            and all(coverage_checks.values())
         )
     destination.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+    print(json.dumps({
+        "schema": "costflow.ci_partition_result.v1", "platform": platform, "lane": lane,
+        "partition": partition, "passed": receipt["passed"],
+        "pytest_exit_code": result.returncode, "selected_parent_nodes": len(selected),
+        "counts": receipt.get("counts"),
+        "failed_checks": [name for name, passed in coverage_checks.items() if not passed],
+    }), flush=True)
     return 0 if receipt["passed"] else 1
 
 

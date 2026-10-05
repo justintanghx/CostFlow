@@ -433,8 +433,12 @@ def test_kong_wiring_uses_only_synthetic_keys_and_internal_providers():
     assert {s['routes'][0]['paths'][0] for s in config['services']} == {'/auth/v1/', '/rest/v1/'}
 
 
-@pytest.mark.parametrize('error,closed', [(0, False), (errno.ECONNREFUSED, True),
-                                         (errno.EACCES, False), (errno.ETIMEDOUT, False)])
+@pytest.mark.parametrize('error,closed', [
+    pytest.param(0, False, id='connected'),
+    pytest.param(errno.ECONNREFUSED, True, id='connection-refused'),
+    pytest.param(errno.EACCES, False, id='access-denied'),
+    pytest.param(errno.ETIMEDOUT, False, id='timed-out'),
+])
 def test_port_absence_requires_positive_refusal(monkeypatch, error, closed):
     class Probe:
         def __enter__(self):
