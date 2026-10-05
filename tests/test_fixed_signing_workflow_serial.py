@@ -155,7 +155,7 @@ def dependency(mode):
 
 
 @pytest.fixture
-def serial_job(tmp_path, request):
+def serial_job(tmp_path, request, binding_packet=None):
     pwsh = os.environ.get("COSTFLOW_TEST_PWSH") or shutil.which("pwsh")
     assert pwsh, "PowerShell7 is required for the actual workflow command bodies"
     job, entry, runner = tmp_path / "job", tmp_path / "job/entry-code", tmp_path / "runner"
@@ -163,6 +163,9 @@ def serial_job(tmp_path, request):
     runner.mkdir()
     files = {name: (ROOT / name).read_bytes() for name in carrier.FILES}
     files[carrier.WORKFLOW] = (ROOT / "scripts/fixed_signing_installation/cloud-signing-fixed.enabled.yml").read_bytes()
+    if binding_packet is not None:
+        with zipfile.ZipFile(binding_packet["archive"]) as zipped:
+            files = {name: zipped.read(name) for name in carrier.FILES}
     if request.node.name == "test_old_workflow_reproduces_sdk_success_without_preparation":
         files = {name: subprocess.check_output(["git", "-C", str(ROOT), "show", "f22a498f:" + name])
                  for name in carrier.FILES}
@@ -180,16 +183,18 @@ def serial_job(tmp_path, request):
     policy.update(execution_enabled=True, ref=REF)
     policy["authorizations"] = dict.fromkeys(policy["authorizations"], True)
     files["scripts/cloud_fixed_signing_policy.json"] = installer.encoded(policy)
-    source_map = json.loads(files["scripts/fixed_signing_runtime/source-map.json"])
-    adapted = source_map["files"]["Invoke-CostFlowCurrentUserRoot.ps1"]
-    adapted.update(adapted_sha256=sha(files["scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1"]),
-                   policy_path_only_since_a471=False, reviewed_fixed_v2_ref_substitution=True)
-    files["scripts/fixed_signing_runtime/source-map.json"] = (json.dumps(source_map, indent=2) + "\n").encode()
+    if binding_packet is None:
+        source_map = json.loads(files["scripts/fixed_signing_runtime/source-map.json"])
+        adapted = source_map["files"]["Invoke-CostFlowCurrentUserRoot.ps1"]
+        adapted.update(adapted_sha256=sha(files["scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1"]),
+                       policy_path_only_since_a471=False, reviewed_fixed_v2_ref_substitution=True)
+        files["scripts/fixed_signing_runtime/source-map.json"] = (json.dumps(source_map, indent=2) + "\n").encode()
     previous = json.loads((ROOT / "docs/signing-owner-approval/fixed-result-v2-update-complete-20261004/proposed-complete-overlay-manifest.json").read_bytes())
-    expected = {row["path"]: row for row in previous["candidate_files"]}
+    expected = {row["path"]: row for row in (previous["candidate_files"] if binding_packet is None
+                                             else binding_packet["manifest"]["signing"]["files"])}
     assert set(files) == set(expected) and len(files) == 37
     changed = {name for name, data in files.items() if sha(data) != expected[name]["sha256"]}
-    assert changed <= {carrier.WORKFLOW, "scripts/cloud_fixed_signing_runtime.py"}
+    assert changed <= ({carrier.WORKFLOW, "scripts/cloud_fixed_signing_runtime.py"} if binding_packet is None else set())
     for name, data in files.items():
         path = entry / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -266,6 +271,12 @@ def serial_job(tmp_path, request):
                "status": "in_progress", "conclusion": None, "display_title": fixed.run_title(request, "6" * 64),
                "repository": {"full_name": fixed.DESTINATION, "fork": False}, "head_repository": {"full_name": fixed.DESTINATION, "fork": False}}
     ci = {**run, "id": 400, "head_sha": SOURCE, "head_branch": "main", "event": "push", "path": ".github/workflows/ci.yml", "pull_requests": []}
+    if binding_packet is not None:
+        branch = "cloud/generic-product/acceptance-48cf9d3f-d7a3afb348bc"
+        base_sha = git(ROOT, "rev-parse", "aadf87b20354c3908d648c0765de8c90a7372094")
+        ci.update(event="pull_request", head_branch=branch, head_commit={"id": SOURCE},
+                  pull_requests=[{"number": 3, "head": {"ref": branch, "sha": SOURCE},
+                                  "base": {"ref": "main", "sha": base_sha}}])
     responses = {
         "https://api.github.com/repos/" + fixed.SOURCE + "/actions/runs/100": run,
         "https://api.github.com/repos/" + fixed.SOURCE + "/actions/artifacts/200": artifact,
@@ -276,6 +287,11 @@ def serial_job(tmp_path, request):
             for i, name in enumerate(policy["required_ci"][0]["required_job_names"])]},
         "https://api.github.com/repos/" + fixed.DESTINATION + "/actions/workflows/cloud-signing-fixed.yml/runs?per_page=100&page=1": {"total_count": 1, "workflow_runs": [current]},
     }
+    if binding_packet is not None:
+        responses["https://api.github.com/repos/" + fixed.SOURCE + "/pulls/3"] = {
+            "number": 3, "state": "open", "merged": False, "user": {"login": "justintanghx"},
+            "head": {"ref": branch, "sha": SOURCE, "repo": {"full_name": fixed.SOURCE, "fork": False}},
+            "base": {"ref": "main", "sha": base_sha, "repo": {"full_name": fixed.SOURCE, "fork": False}}}
     for file, commit in [(file, SOURCE) for file in source_files] + [(blob(run["path"], PRODUCER), PRODUCER), (blob(ci["path"], SOURCE), SOURCE)]:
         responses["https://api.github.com/repos/" + fixed.SOURCE + "/contents/" + file["path"] + "?ref=" + commit] = file
     (tmp_path / "responses.json").write_text(json.dumps(responses))

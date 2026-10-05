@@ -638,9 +638,146 @@ def install(api, package_path, manifest_hash, plan_path, plan_hash, output):
     return receipt
 
 
+def control_rebind_package(repo, output):
+    """Freeze the reviewed v2 producer/v3 receiver as offline bytes and objects.
+
+    No ref, registration, authority variable, secret, dispatch or API write. The
+    enabled bytes are installation proposals; all checked-out policies stay off.
+    """
+    base = "0bb4555127f4db8ab82198854c7610a0b2261a2f"
+    ci_sha = "429451f3d3050a08fc5dd5793b267d2b987ee804e7ddd4e769930ed8c7c2ab68"
+    producer_ref, signing_ref = "costflow-unsigned-generic-v2", "costflow-signing-fixed-v3"
+    carrier._ordinary_path(repo)
+    require(carrier._git(repo, "status", "--porcelain=v1", "--untracked-files=all") == b"",
+            "INSTALL_REBIND_SOURCE_DIRTY")
+    refs_before = carrier._git(repo, "show-ref")
+    new_directory(output)
+
+    def original(path):
+        return carrier._blob(repo, base, path)
+
+    def replace_once(raw, before, after):
+        require(raw.count(before) == 1, "INSTALL_REBIND_EXACT_BASE")
+        return raw.replace(before, after, 1)
+
+    source_path = "scripts/fixed_signing_runtime/source_contract.py"
+    gate_path = "scripts/fixed_signing_runtime/release_signing_preflight.py"
+    source = replace_once(original(source_path), b'GENERIC_PRODUCER_BRANCH = "costflow-unsigned-generic-v1"',
+                          ('GENERIC_PRODUCER_BRANCH = "' + producer_ref + '"').encode())
+    gate = replace_once(original(gate_path), b'"refs/tags/costflow-signing-fixed-v2"},',
+                        b'"refs/tags/costflow-signing-fixed-v2",\n                             "refs/tags/costflow-signing-fixed-v3"},')
+    producer_path = "scripts/generic_producer/producer.py"
+    policy_path = "scripts/generic_producer/policy.json"
+    workflow_path = ".github/workflows/cloud-unsigned-generic.yml"
+    code = replace_once(original(producer_path), b'REF = "costflow-unsigned-generic-v1"',
+                        ('REF = "' + producer_ref + '"').encode())
+    old_policy = carrier._json(original(policy_path))
+    code = replace_once(code, old_policy["required_ci"]["workflow_sha256"].encode(), ci_sha.encode())
+    workflow = original(workflow_path).replace(b"costflow-unsigned-generic-v1", producer_ref.encode())
+    require(b"false &&" not in workflow and b"timeout-minutes: 40" in workflow,
+            "INSTALL_REBIND_PRODUCER_TEMPLATE")
+    overlays = {producer_path: code, source_path: source, gate_path: gate, workflow_path: workflow}
+    policy = copy.deepcopy(old_policy)
+    policy["ref"] = producer_ref
+    policy["required_ci"]["workflow_sha256"] = ci_sha
+    for path in policy["code_files"]:
+        policy["code_files"][path] = sha256(overlays.get(path, original(path)))
+    canonical = json.dumps(policy, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+    overlays[policy_path] = canonical + b"\n"
+    index = output / "producer.index"
+    env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+
+    def git(*args, raw=None, task_env=env):
+        result = subprocess.run(["git", "-c", "commit.gpgsign=false", "-C", str(repo), *args],
+                                input=raw, capture_output=True, timeout=30, env=task_env)
+        require(result.returncode == 0, "INSTALL_REBIND_GIT_OBJECT")
+        return result.stdout
+
+    git("read-tree", base)
+    for path, raw in overlays.items():
+        oid = git("hash-object", "-w", "--stdin", raw=raw).decode().strip()
+        git("update-index", "--index-info", raw=f"100644 {oid}\t{path}\n".encode())
+    tree = git("write-tree").decode().strip()
+    freeze_env = {**env, "GIT_AUTHOR_NAME": "CostFlow Owner Preparation",
+                  "GIT_AUTHOR_EMAIL": "owner-preparation@example.invalid",
+                  "GIT_COMMITTER_NAME": "CostFlow Owner Preparation",
+                  "GIT_COMMITTER_EMAIL": "owner-preparation@example.invalid",
+                  "GIT_AUTHOR_DATE": "2026-10-05T07:00:00+00:00",
+                  "GIT_COMMITTER_DATE": "2026-10-05T07:00:00+00:00"}
+    commit = git("commit-tree", tree, "-p", base, task_env=freeze_env,
+                 raw=b"[skip ci] Freeze reviewed producer v2 CI and receiver route bindings\n").decode().strip()
+    write(output / "producer.objects.pack", git("pack-objects", "--stdout", "--revs",
+                                               raw=f"{commit}\n^{base}\n".encode()))
+    write(output / "producer.commit.raw", git("cat-file", "commit", commit))
+    producer_identity = {"commit": commit, "tree": tree}
+    files = {path: original(path) for path in sorted(carrier.FILES)}
+    files[WORKFLOW] = original("scripts/fixed_signing_installation/cloud-signing-fixed.enabled.yml")
+    for path in (WORKFLOW, "scripts/Get-CostFlowFixedSigningMetadata.ps1",
+                 "scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1"):
+        require(b"refs/tags/costflow-signing-fixed-v1" in files[path], "INSTALL_REBIND_SIGNING_BASE")
+        files[path] = files[path].replace(b"refs/tags/costflow-signing-fixed-v1", ("refs/tags/" + signing_ref).encode())
+    files["scripts/cloud_fixed_signing.py"] = replace_once(files["scripts/cloud_fixed_signing.py"],
+        b'REF = "costflow-signing-fixed-v1"', ('REF = "' + signing_ref + '"').encode())
+    files[source_path], files[gate_path] = source, gate
+    signing_policy = carrier._json(files["scripts/cloud_fixed_signing_policy.json"])
+    signing_policy.update(ref=signing_ref, execution_enabled=True)
+    signing_policy["authorizations"] = dict.fromkeys(signing_policy["authorizations"], True)
+    signing_policy["producer_policy"].update(code_commit=commit, workflow_sha256=sha256(workflow), branches=[producer_ref])
+    signing_policy["required_ci"][0]["workflow_sha256"] = ci_sha
+    files["scripts/cloud_fixed_signing_policy.json"] = encoded(signing_policy)
+    source_map = carrier._json(files["scripts/fixed_signing_runtime/source-map.json"])
+    for name in ("Invoke-CostFlowCurrentUserRoot.ps1", "release_signing_preflight.py"):
+        source_map["files"][name]["adapted_sha256"] = sha256(files["scripts/fixed_signing_runtime/" + name])
+    source_map["files"]["Invoke-CostFlowCurrentUserRoot.ps1"].update(
+        policy_path_only_since_a471=False, reviewed_fixed_v3_ref_substitution=True)
+    source_map["python_predicates"]["verify_owner_authority"]["reviewed_added_routes"] = [
+        "refs/tags/costflow-signing-fixed-v2", "refs/tags/" + signing_ref]
+    files["scripts/fixed_signing_runtime/source-map.json"] = (json.dumps(source_map, indent=2) + "\n").encode()
+
+    def rows(values):
+        return [{"path": path, "bytes": len(raw), "sha256": sha256(raw),
+                 "git_blob": object_id("blob", raw), "mode": "100644"} for path, raw in sorted(values.items())]
+
+    def archive(name, values):
+        with zipfile.ZipFile(output / name, "x", compression=zipfile.ZIP_STORED) as zipped:
+            for path, raw in sorted(values.items()):
+                member = zipfile.ZipInfo(path, date_time=(1980, 1, 1, 0, 0, 0))
+                member.create_system, member.external_attr = 3, 0o100644 << 16
+                zipped.writestr(member, raw)
+        (output / name).chmod(0o600)
+        return {"path": name, "bytes": (output / name).stat().st_size,
+                "sha256": sha256((output / name).read_bytes())}
+
+    manifest = {"schema": "costflow.two_sided_control_rebind.v1", "ci_workflow_sha256": ci_sha,
+        "source": {"commit": base, "tree": carrier._git(repo, "rev-parse", base + "^{tree}").decode().strip()},
+        "producer": {"identity": producer_identity, "ref": producer_ref,
+            "workflow_sha256": sha256(workflow), "policy_canonical_sha256": sha256(canonical),
+            "policy_raw_sha256": sha256(overlays[policy_path]), "code_files": policy["code_files"],
+            "overlays": rows(overlays), "archive": archive("producer-overlays.zip", overlays),
+            "objects_pack_sha256": sha256((output / "producer.objects.pack").read_bytes())},
+        "signing": {"ref": signing_ref, "workflow_sha256": sha256(files[WORKFLOW]),
+            "policy_sha256": sha256(files["scripts/cloud_fixed_signing_policy.json"]),
+            "member_count": len(files), "files": rows(files), "archive": archive("signing-complete37.zip", files),
+            "implementation": "compute from fresh owner Signing baseline while preserving unrelated entries"},
+        "preserved_refs": ["costflow-unsigned-generic-v1", "costflow-signing-fixed-v1", "costflow-signing-fixed-v2"],
+        "refs_written": False, "api_calls": 0, "dispatch_requested": False,
+        "native_qualified": False, "authority_is_bound": False,
+        "owner_steps": ["read fresh current owner registration, all37 blobs, old tags, variables, history and billing",
+            "import and read back exact producer objects; create absent v2 tag without force; preserve v1",
+            "compute Signing v3 commit/tree from current parent and exact37 bytes; create absent v3 tag; preserve v1/v2",
+            "use current approved batch and billing proof to bind producer authority to this identity/policy/workflow",
+            "after exact product full CI passes, dispatch producer v2 once and read original six input identities",
+            "bind Signing authority/native permission/budget to real v3 identity and actual producer artifact",
+            "run actual controller/runtime/sharedpreflight checks, read all variables and exact37 bytes back",
+            "dispatch Signing v3 once only after every exact check passes"]}
+    write(output / "control-rebind-manifest.json", encoded(manifest))
+    require(carrier._git(repo, "show-ref") == refs_before, "INSTALL_REBIND_REF_WRITE")
+    return manifest
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("Package", "Check", "Install"), default="Check")
+    parser.add_argument("--mode", choices=("Package", "Check", "Install", "RebindPackage"), default="Check")
     parser.add_argument("--package", type=Path)
     parser.add_argument("--manifest-sha256")
     parser.add_argument("--output", type=Path, required=True)
@@ -655,7 +792,10 @@ def main():
     args = parser.parse_args()
     api = None
     try:
-        if args.mode == "Package":
+        if args.mode == "RebindPackage":
+            require(args.repo is not None, "INSTALL_PACKAGE_ARGUMENTS")
+            result = control_rebind_package(args.repo, args.output)
+        elif args.mode == "Package":
             require(all((args.repo, args.commit, args.tree)), "INSTALL_PACKAGE_ARGUMENTS")
             result = package(args.repo, args.commit, args.tree, args.output)
         else:
