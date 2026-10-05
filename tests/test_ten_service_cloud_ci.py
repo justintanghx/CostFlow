@@ -347,7 +347,7 @@ def test_capacity_finalizer_records_pending_child_without_resuming_cleanup(monke
     assert json.loads((public / "summary.json").read_text())["capacity_preparation"]["pending_children"] == 1
 
 
-@pytest.mark.parametrize("case", ["success", "wrong_revision", "permission_denied", "threshold_sufficient", "above_sufficient", "target_readback_failed", "rmtree_timeout", "unverified_source", "memory_insufficient", "host_cpu_insufficient", "time_insufficient"])
+@pytest.mark.parametrize("case", ["success", "wrong_revision", "permission_denied", "threshold_sufficient", "above_sufficient", "target_readback_failed", "rmtree_timeout", "unverified_source", "memory_insufficient", "host_cpu_insufficient", "time_insufficient", "inventory_entry_bound", "inventory_descriptor_bound"])
 def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(monkeypatch, root_device_fixture, case):
     tmp_path = root_device_fixture
     sdk = tmp_path / "android/sdk"
@@ -392,6 +392,10 @@ def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(
         mod.CAPACITY_TARGET + (4096 if not any(sdk.iterdir()) and case != "target_readback_failed" else -4096)))
     if sufficient:
         monkeypatch.setattr(mod, "reclaim_sdk_contents", lambda *a: pytest.fail("sufficient capacity opened SDK"))
+    if case in {"inventory_entry_bound", "inventory_descriptor_bound"}:
+        def inventory_bound(*args, **kwargs):
+            raise ValueError("literal inventory " + ("entry" if case == "inventory_entry_bound" else "descriptor") + " bound")
+        monkeypatch.setattr(mod.storage, "literal_tree_inventory", inventory_bound)
     if case == "rmtree_timeout":
         def slow_rmtree(*args, **kwargs):
             mod.signal.setitimer(mod.signal.ITIMER_REAL, 0.01)
@@ -420,6 +424,7 @@ def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(
             assert result == 1 and record["failure"] == {"unverified_source": "sdk_unused_source_unverified",
                 "memory_insufficient": "early_host_memory_insufficient", "host_cpu_insufficient": "early_host_cpu_insufficient",
                 "time_insufficient": "early_capacity_time_insufficient",
+                "inventory_entry_bound": "sdk_inventory_entry_bound", "inventory_descriptor_bound": "sdk_inventory_descriptor_bound",
                 "permission_denied": "sdk_directory_not_writable", "target_readback_failed": "sdk_reclaim_readback_insufficient", "rmtree_timeout": "early_capacity_inventory_deadline"}[case]
             assert cap["removed_children"] == (2 if case == "target_readback_failed" else 0)
             if case == "rmtree_timeout":

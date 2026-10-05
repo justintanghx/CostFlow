@@ -513,7 +513,15 @@ def prepare_capacity(source, private, public, review):
             "early_capacity_inventory_deadline" if isinstance(error, TimeoutError) else
             "early_capacity_literal_missing" if isinstance(error, FileNotFoundError) else
             "early_capacity_io_failed" if isinstance(error, OSError) else
-            "early_capacity_inventory_unverified" if isinstance(error, ValueError) else "early_capacity_failed")
+            {"literal inventory entry bound": "sdk_inventory_entry_bound",
+             "literal inventory descriptor bound": "sdk_inventory_descriptor_bound",
+             "literal inventory device or type rejected": "sdk_inventory_device_or_type_rejected",
+             "literal inventory root rejected": "sdk_inventory_root_rejected",
+             "literal inventory mount rejected": "sdk_inventory_mount_rejected",
+             "literal inventory directory changed": "sdk_inventory_directory_changed",
+             "literal ancestor identity changed": "sdk_ancestor_identity_changed",
+             "literal directory path rejected": "sdk_literal_path_rejected"}.get(str(error), "early_capacity_inventory_unverified")
+            if isinstance(error, ValueError) else "early_capacity_failed")
     finally:
         if config.exists():
             config.rmdir()

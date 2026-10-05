@@ -44,6 +44,10 @@ No argv, reference/path, stderr, environment or command output is added to
 public diagnostics. Failed phase aggregates, fixed runtime causes and cleanup
 resource counts remain visible after cleanup. Cleanup-only failure gets
 `owned_cleanup_incomplete`; an original failure remains authoritative.
+Known literal-inventory bound/device/type/mount/identity error messages map to
+fixed SDK reasons, distinguishing the30,000-entry/256-pending-FD limit from an
+unknown inventory error without changing the scanner. Incomplete scan counts
+are not fabricated; the bounded active candidate identifies the affected group.
 
 The same workflow adds identifiers to the existing checkout/Python steps and
 their four outcome values to the existing finalizer. Its fixed seven-stage
@@ -79,7 +83,7 @@ diagnostics remain private. No claim of exhaustive future-host diagnosis is made
 
 ## Verification and limits
 
-[Focused JUnit](focused-junit.xml) records **283 passed,40 deselected,0 skipped**;
+[Focused JUnit](focused-junit.xml) records **285 passed,40 deselected,0 skipped**;
 Ruff and whitespace pass. [validation.json](validation.json) seals final code and
 tests. New cases exercise known/colon/dynamic fixed reasons, rejection of private
 identifiers, missing source catalog, existing private-receipt reduction, early
