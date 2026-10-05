@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -33,7 +34,7 @@ def prospective_job(packet, tmp_path, request, monkeypatch):
 def test_complete_rebind_workflow_serial_success(prospective_job):
     serial.test_actual_complete_workflow_serial_success(prospective_job)
     receipt = json.loads((prospective_job["root"] / "serial-receipt.json").read_bytes())
-    assert receipt["workflow_sha256"] == "f12a6898a1beff14ea505dea3d7fb064aa5010fa8f9a484b0af80b830785eb6c"
+    assert receipt["workflow_sha256"] == installer.sha256((prospective_job["entry"] / installer.WORKFLOW).read_bytes())
     assert len(receipt["candidate_files"]) == 37
     assert not receipt["native_qualified"] and not receipt["real_network_calls"]
 
@@ -134,7 +135,10 @@ print(json.dumps({'actual_producer_authority':True,'actual_shared_source_strateg
     (tmp_path / "producer-authority-receipt.json").write_bytes(installer.encoded(receipt))
 
 
-def test_actual_receiver_v3_authority_rejects_old_and_unknown_routes(prospective_job):
+def test_actual_receiver_v4_authority_rejects_old_and_unknown_routes(prospective_job):
+    api = prospective_job["runner"] / "costflow-fixed-api"
+    api.mkdir()
+    (api / "authority.json").write_bytes(installer.encoded(prospective_job["authority"]))
     code = r'''
 import copy,json,os
 from pathlib import Path
@@ -143,11 +147,11 @@ api=Path(os.environ['RUNNER_TEMP'])/'costflow-fixed-api'
 policy=runtime.load(Path('scripts/cloud_fixed_signing_policy.json'));authority=runtime.load(api/'authority.json')
 context=runtime.environment_context();sha=runtime.gate._sha256(Path('scripts/cloud_fixed_signing_policy.json'))
 runtime.check_authority(policy,authority,context,sha)
-assert runtime.fixed.REF=='costflow-signing-fixed-v3'
+assert runtime.fixed.REF=='costflow-signing-fixed-v4'
 profile=runtime.load(runtime.RUNTIME/'cloud_signing_policy.json',runtime.INPUT_POLICY_SHA)
 approval={**authority['approval_template'],'implementation':authority['implementation']}
 runtime.gate.verify_owner_authority(profile,approval,context,expected_ref='refs/tags/'+runtime.fixed.REF)
-for route in ['refs/tags/costflow-signing-fixed-v1','refs/tags/costflow-signing-fixed-v2','refs/tags/costflow-signing-fixed-v4','refs/heads/costflow-signing-fixed-v3']:
+for route in ['refs/tags/costflow-signing-fixed-v1','refs/tags/costflow-signing-fixed-v2','refs/tags/costflow-signing-fixed-v3','refs/tags/costflow-signing-fixed-v5','refs/heads/costflow-signing-fixed-v4']:
  bad={**context,'ref':route}
  try:runtime.check_authority(policy,authority,bad,sha)
  except Exception:pass
@@ -155,8 +159,75 @@ for route in ['refs/tags/costflow-signing-fixed-v1','refs/tags/costflow-signing-
  try:runtime.gate.verify_owner_authority(profile,approval,bad,expected_ref='refs/tags/'+runtime.fixed.REF)
  except Exception:pass
  else:raise AssertionError('shared preflight accepted '+route)
-print(json.dumps({'actual_runtime_v3':True,'actual_shared_preflight_v3':True,'rejected_routes':4,'native_qualified':False}))
+print(json.dumps({'actual_runtime_v4':True,'actual_shared_preflight_v4':True,'rejected_routes':5,'native_qualified':False}))
 '''
     result = subprocess.run([sys.executable, "-B", "-c", code], cwd=prospective_job["entry"],
                             env=prospective_job["env"], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(packet, tmp_path):
+    files = {path: (ROOT / path).read_bytes() for path in installer.carrier.FILES}
+    files[installer.WORKFLOW] = (ROOT / "scripts/fixed_signing_installation/cloud-signing-fixed.enabled.yml").read_bytes()
+    for path in (installer.WORKFLOW, "scripts/Get-CostFlowFixedSigningMetadata.ps1",
+                 "scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1"):
+        files[path] = files[path].replace(b"costflow-signing-fixed-v1", b"costflow-signing-fixed-v3")
+    files["scripts/cloud_fixed_signing.py"] = files["scripts/cloud_fixed_signing.py"].replace(
+        b'REF = "costflow-signing-fixed-v1"', b'REF = "costflow-signing-fixed-v3"')
+    gate_path = "scripts/fixed_signing_runtime/release_signing_preflight.py"
+    files[gate_path] = files[gate_path].replace(b'"refs/tags/costflow-signing-fixed-v2"},',
+        b'"refs/tags/costflow-signing-fixed-v2",\n                             "refs/tags/costflow-signing-fixed-v3"},')
+    policy = json.loads(files["scripts/cloud_fixed_signing_policy.json"])
+    policy.update(ref="costflow-signing-fixed-v3", execution_enabled=True)
+    policy["authorizations"] = dict.fromkeys(policy["authorizations"], True)
+    policy["producer_policy"].update(code_commit="0bb4555127f4db8ab82198854c7610a0b2261a2f",
+        workflow_sha256="7a0254051916adc01458fb686dae3ca7f6d02df235e9cd5d69ef9d372c956a16")
+    policy["required_ci"][0]["workflow_sha256"] = "0e627c5138851fe4c526d5736f3d411e75ea3a5b16a376828cc65e5cdead8f26"
+    files["scripts/cloud_fixed_signing_policy.json"] = installer.encoded(policy)
+    source_map = json.loads(files["scripts/fixed_signing_runtime/source-map.json"])
+    source_map["files"]["Invoke-CostFlowCurrentUserRoot.ps1"].update(
+        adapted_sha256=installer.sha256(files["scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1"]),
+        policy_path_only_since_a471=False, reviewed_fixed_v3_ref_substitution=True)
+    source_map["files"]["release_signing_preflight.py"]["adapted_sha256"] = installer.sha256(files[gate_path])
+    source_map["python_predicates"]["verify_owner_authority"]["reviewed_added_routes"] = [
+        "refs/tags/costflow-signing-fixed-v2", "refs/tags/costflow-signing-fixed-v3"]
+    files["scripts/fixed_signing_runtime/source-map.json"] = installer.encoded(source_map)
+    old_identity = {"commit": "5" * 40, "tree": "8" * 40}
+    _, _, _, variables = installer.authority(files, old_identity, "6" * 64, "200", "7" * 64, 1160)
+    entries = {path: {"mode": "100644", "sha": installer.object_id("blob", raw)} for path, raw in files.items()}
+    entries["README.md"] = {"mode": "100644", "sha": installer.object_id("blob", b"preserve unrelated owner bytes\n")}
+    baseline = {"parent": old_identity["commit"], "tree": installer.tree_id(entries), "entries": entries,
+        "variables": variables, "new_tag": None, "preserved_tags": {
+            "costflow-signing-fixed-v" + str(n): {"type": "commit", "sha": str(n) * 40} for n in (1, 2, 3)}}
+    baseline_path = tmp_path / "baseline.json"
+    baseline_path.write_bytes(installer.encoded(baseline))
+    archive = tmp_path / "owner-baseline37.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        for path, raw in files.items():
+            member = zipfile.ZipInfo(path)
+            member.create_system, member.external_attr = 3, 0o100644 << 16
+            zipped.writestr(member, raw)
+    manifest_path = packet["root"] / "control-rebind-manifest.json"
+    output = tmp_path / "plan"
+    plan = installer.control_rebind_plan(packet["root"], installer.sha256(manifest_path.read_bytes()),
+        baseline_path, installer.sha256(baseline_path.read_bytes()), archive, output, "6" * 64, "7" * 64, 1160)
+    assert plan["commit_body"]["parents"] == [baseline["parent"]]
+    assert plan["default_ref_body"]["force"] is False
+    assert "README.md" not in {row["path"] for row in plan["tree_body"]["tree"]}
+    assert not plan["authority_bound_to_artifact"] and "variables" not in plan
+    plan_path = output / "owner-rebind-plan.json"
+    final = installer.control_rebind_authority(packet["root"], plan_path, installer.sha256(plan_path.read_bytes()),
+                                               tmp_path / "artifact-authority", "200")
+    assert final["candidate"] == plan["candidate"]
+    variables = json.loads((tmp_path / "artifact-authority/variables.json").read_bytes())
+    authority = json.loads(variables[installer.VARIABLES[1]])
+    assert authority["implementation"] == plan["candidate"]
+    assert authority["execution_scope"]["artifacts"] == ["200"]
+    assert authority["approval_template"]["custody"] == json.loads(baseline["variables"][installer.VARIABLES[1]])["approval_template"]["custody"]
+    baseline["entries"]["json.py"] = {"mode": "100644", "sha": "9" * 40}
+    baseline["tree"] = installer.tree_id(baseline["entries"])
+    baseline_path.write_bytes(installer.encoded(baseline))
+    with pytest.raises(installer.Error, match="INSTALL_IMPORT"):
+        installer.control_rebind_plan(packet["root"], installer.sha256(manifest_path.read_bytes()),
+            baseline_path, installer.sha256(baseline_path.read_bytes()), archive, tmp_path / "blocked-plan",
+            "6" * 64, "7" * 64, 1160)
