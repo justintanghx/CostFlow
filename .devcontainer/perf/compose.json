@@ -170,7 +170,8 @@
         "WORKLOAD_REMOTE_API": "http://127.0.0.1:8080",
         "WORKLOAD_SCHEMA_FILE": "/run/costflow/schema-dsn",
         "WORKLOAD_OUTPUT": "/output",
-        "WORKLOAD_ROWS": "${COSTFLOW_PERF_ROWS:-30000}"
+        "WORKLOAD_ROWS": "${COSTFLOW_PERF_ROWS:-30000}",
+        "WORKLOAD_FIXTURE_MODE": "${COSTFLOW_PERF_FIXTURE_MODE:-historical-smoke}"
       },
       "pids_limit": 128,
       "security_opt": [

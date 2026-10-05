@@ -23,6 +23,7 @@ from business_api.models import UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
 from costflow.services.source_delta import build_source_inventory
 from costflow.services.source_delta_wire import encode_compressed_source_delta
+from scripts import cloud_workload_fixture as fixture
 from scripts.cloud_dev import check_test_database
 from scripts.release_226_tail import RELEASE_VERSION
 from tests.test_business_api_contracts import FakeSessionChecker, _settings
@@ -65,6 +66,39 @@ def read_workload_snapshot(*, base_url, observer, transport, client=None, stop_e
 def remote_jobs_complete(statuses, required_types=()):
     return (set(required_types) <= {r["job_type"] for r in statuses if r["status"] in ("succeeded", "done")}
             and all(r["status"] in ("succeeded", "done", "cancelled") for r in statuses))
+
+
+def same_row_edit_race(request, client, target, *, label, editors=4):
+    """Exercise the retained row OCC boundary; this function never retries losers."""
+    if editors not in (3, 4):
+        raise ValueError("synthetic same-row race requires three or four editors")
+    barrier = threading.Barrier(editors)
+
+    def edit(index):
+        operation = uuid.uuid4().hex
+        note = f"same-cell-{index}"
+        command = {"operation": "update", "entity_type": "split_row", "entity_id": target["row_id"],
+                   "expected_revision": target["edit_revision"], "revision_scope": "row", "field_key": "remark",
+                   "client_mutation_id": operation, "payload": {"row_id": target["row_id"],
+                   "project_id": "project-1", "field_key": "remark", "new_value": note}}
+        barrier.wait(timeout=15)
+        result = request(client, label + f"-same-cell-{index}", "/mutations", command,
+                         user=f"editor-{index}", key=operation)
+        return {"actor": index, "note": note, "command": command, "operation": operation,
+                "status": result.status_code, "result": result.json()}
+
+    with ThreadPoolExecutor(max_workers=editors) as pool:
+        futures = [pool.submit(edit, index) for index in range(editors)]
+        results = [future.result(timeout=180) for future in futures]
+    if sorted(row["status"] for row in results) != [200, *([409] * (editors - 1))]:
+        raise AssertionError("synthetic same-row OCC must have one winner and explicit conflicts")
+    winner = next(row for row in results if row["status"] == 200)
+    repeated = request(client, label + "-same-cell-winner-replay", "/mutations", winner["command"],
+                       user=f'editor-{winner["actor"]}', key=winner["operation"])
+    if repeated.status_code != 200 or repeated.json() != winner["result"]:
+        raise AssertionError("synthetic mutation replay differs from the authoritative winner")
+    return winner["note"], {"editors": editors, "statuses": [row["status"] for row in results],
+                          "identical_winner_replay": True, "losers_retried": False}
 
 
 @pytest.fixture
@@ -147,6 +181,12 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
     )
     n = int(os.environ.get("WORKLOAD_ROWS", "1000"))
     assert n >= 4 and n % 2 == 0, "Need an even source count >=4 for exact 1.5x leaf accounting"
+    mode = os.environ.get("WORKLOAD_FIXTURE_MODE", "historical-smoke")
+    if mode not in {"historical-smoke", fixture.MODE}:
+        raise ValueError("Unknown synthetic business fixture mode")
+    representative = mode == fixture.MODE
+    if representative:
+        fixture.checked_size(n)
     remote = os.environ.get("WORKLOAD_REMOTE_API")
     changes = [min(100, n), min(1000, n)]
     tag = str(n)
@@ -160,6 +200,7 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
         "statement_costs": {},
         "resources": [],
         "checks": [],
+        "fixture_mode": mode,
     }
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
 
@@ -443,6 +484,10 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                 await c.execute(
                     "insert into cloud_cost_code_dict(org_id,code,description,level) values('local','01-00-0000','General',1),('local','01-01-0010','Original',3)"
                 )
+                if representative:
+                    await c.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                    "values('local','project-1','yes') on conflict(org_id,project_id) "
+                                    "do update set show_in_cost_summary=excluded.show_in_cost_summary")
                 if not remote:
                     await c.execute(
                         "insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) values(1,'workload-contracts','recalculate_contract_rollups',0)"
@@ -475,7 +520,7 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                 "recalculate_project_rollups", "recalculate_contract_rollups"))
         watch = threading.Thread(target=monitor)
         watch.start()
-        rows = [
+        rows = fixture.source_snapshot(n) if representative else [
             {
                 "record_key": f"load:{i:05d}",
                 "request_no": f"20261001{i:05d}",
@@ -519,7 +564,7 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
             async with repo._pool.connection() as c:
                 return await (
                     await c.execute(
-                        "select leaf.row_id,leaf.record_key,leaf.split_amount,leaf.output_revision,coalesce(rev.revision,leaf.output_revision) as edit_revision from business_flow_projection_leaf_rows leaf left join business_revisions rev on rev.entity_key='split_row:'||leaf.row_id where leaf.is_leaf order by leaf.record_key,leaf.row_id"
+                        "select leaf.row_id,leaf.record_key,leaf.sort_order,leaf.recognized_project_id,leaf.split_amount,leaf.output_revision,coalesce(rev.revision,leaf.output_revision) as edit_revision from business_flow_projection_leaf_rows leaf left join business_revisions rev on rev.entity_key='split_row:'||leaf.row_id where leaf.is_leaf order by leaf.record_key,leaf.row_id"
                     )
                 ).fetchall()
 
@@ -531,6 +576,8 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
             client.portal.call(drain, "initial-publication")
             leaf = client.portal.call(leaves)
             assert len(leaf) == n * 3 // 2, (len(leaf), n)
+            if representative:
+                out["checks"].append({"independent_initial_oracle": fixture.verify_leaf_readback(leaf, n)})
             targets = [
                 next(r for r in leaf if r["record_key"] == f"load:{i:05d}")
                 for i in (0, 1, n - 2, n - 1)
@@ -539,7 +586,7 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
             expected_notes = {}
             for round_, count in enumerate(changes, 1):
                 value = 100 + round_ * 2
-                rows = [
+                rows = fixture.source_snapshot(n, round_) if representative else [
                     {
                         **r,
                         "amount": str(value),
@@ -655,6 +702,9 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                 client.portal.call(drain, label + "-settle")
                 actual = client.portal.call(leaves)
                 assert len(actual) == n * 3 // 2
+                if representative:
+                    out["checks"].append({"independent_after_source_oracle": fixture.verify_leaf_readback(
+                        actual, n, round_, manual_amounts=expected_manual)})
                 for row in actual:
                     if row["row_id"] in expected_manual:
                         assert Decimal(row["split_amount"]) == expected_manual[row["row_id"]]
@@ -691,6 +741,8 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                 client.portal.call(drain, label + "-edit-publication")
                 actual = client.portal.call(leaves)
                 for row in actual:
+                    if representative:
+                        continue  # Every identity/amount is checked by the independent oracle below.
                     index = int(row["record_key"].split(":")[1])
                     expected = expected_manual.get(
                         row["row_id"], Decimal(rows[index]["amount"]) / (2 if index < n // 2 else 1)
@@ -723,7 +775,43 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                         return proof
 
                 assert client.portal.call(check)["n"] == n
+                if representative:
+                    oracle = fixture.verify_leaf_readback(actual, n, round_, manual_amounts=expected_manual)
+
+                    async def financial_readback():
+                        async with repo._pool.connection() as c:
+                            sources = await (await c.execute(
+                                "select record_key,amount from source_transactions where source_key='speed_lark' "
+                                "order by record_key")).fetchall()
+                            published = await (await c.execute(
+                                "select output_revision,values from business_project_financial_snapshot_read "
+                                "where project_id='project-1' order by output_revision desc limit 1")).fetchone()
+                        return sources, published
+
+                    stored_sources, published = client.portal.call(financial_readback)
+                    source_oracle = fixture.verify_source_readback(stored_sources, n, round_)
+                    assert published and fixture.cents(published["values"]["summary_dynamic_cost"]) == oracle["total_cents"]
+                    response = client.get("/read-models/cost-summary?project_ids=project-1", headers={
+                        "Authorization": "Bearer source", "X-CostFlow-Client-Version": RELEASE_VERSION,
+                        "X-CostFlow-Actor-Session-Id": "source"})
+                    assert response.status_code == 200, response.text
+                    financial = response.json()["payload"]
+                    assert financial["source_complete"] is True and len(financial["rows"]) == 1
+                    assert financial["projection_revision"] == f'cost_summary:{published["output_revision"]}'
+                    assert financial["rows"][0]["row_key"] == "project-1"
+                    assert fixture.cents(financial["rows"][0]["values"]["summary_dynamic_cost"]) == oracle["total_cents"]
+                    out["checks"].append({"independent_leaf_oracle": oracle, "independent_source_oracle": source_oracle,
+                                          "financial_sql_and_api_match": True})
                 targets = [next(r for r in actual if r["row_id"] == t["row_id"]) for t in targets]
+            if representative:
+                for editors in (3, 4):
+                    note, proof = same_row_edit_race(request, client, targets[0], label=f"occ-{editors}", editors=editors)
+                    expected_notes[targets[0]["row_id"]] = note
+                    client.portal.call(drain, f"occ-{editors}-publication")
+                    actual = client.portal.call(leaves)
+                    fixture.verify_leaf_readback(actual, n, 2, manual_amounts=expected_manual)
+                    targets = [next(r for r in actual if r["row_id"] == t["row_id"]) for t in targets]
+                    out["checks"].append({"same_row_occ": proof})
             out["checks"].append({"final_leaf_rows": len(actual), "source_rows": n})
             if recovered:
 

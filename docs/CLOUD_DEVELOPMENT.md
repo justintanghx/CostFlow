@@ -18,6 +18,59 @@
 先读 [当前交接与非绿门禁](CLOUD_DEVELOPMENT_HANDOFF.md) 和 `AGENTS.md`。
 本方案不依赖开发者个人电脑、某个 AI 的历史对话或专属工作目录。
 
+## 代表性合成业务 fixture：准备完成，真实执行待 D
+
+[D 的两行记录](rehearsal/synthetic-projection-fixture-20261005/README.md)
+来自 `be931ecfa0ce0bf0f67017d332d2d301544daeb6`；它保留了真实 worker 的
+4 个 bootstrap、5 个 import 终态及 50.00 金额，但不能证明 3 万行业务验收。
+新数据复用 `scripts/cloud_workload.py`，不改业务算法、迁移或 worker：
+`representative-v1` 使用 3 万合成源行，一半两叶、一半单叶，共 4.5 万叶。
+金额采用不同的 USD 分值和不等额拆分，首两笔总额仍为 32.78+17.22。
+后续分别更新 100、1000 笔，来源时间有序递增；数量保持不变。
+
+只生成文件，不启动 Docker、API、PG、worker 或外部连接：
+
+```sh
+python -B -m scripts.cloud_workload_fixture --source-rows 30000 --output <NEW_OUTPUT_OUTSIDE_CHECKOUT>
+```
+
+输出为现有 `SourceImportRequest` 可解析的初始/增量 JSON、逐叶预期 JSONL、
+fixture manifest 与生成资源记录。文件可重复生成；已有输出拒绝覆盖。
+`expected_leaves` 用独立整数分公式，不读取源输入或调用投影器；金额抵消、
+缺叶/重叶、错误项目或未知人工行都不能通过。基准金额为 **3,029,847.04**，
+两轮自动金额为 **3,030,047.04 / 3,033,847.04**；人工金额覆盖另外按明确
+成功保存的单元格叠加。这是固定合成 fixture 的 oracle，不能替代真实业务分布、
+多项目/供应商/合同、Lark/Ramp 导入语义或生产恢复 oracle。
+
+原 harness 的 100/1000 变化、四编辑器、相同 key 重放、stale 导入 409 和
+新版本读回后的显式编辑保持。选定新模式另核对每个源/叶的身份、金额、项目，
+SQL 与 API 的成本摘要及其发布 revision；备注覆盖不冻结自动金额，明确金额
+覆盖须保留。三/四编辑器同一行、相同 expected_revision 的步骤要求一个成功、
+其余明确 409，并重放成功请求；不静默重试失败编辑。当前仅验证了请求/模型
+和小规模纯投影/人工输入叠加，真实 PG 锁、并发、publication/readback 全链仍待验收。
+若真实运行失败，保留差异并判为待开发/待验收，不修改 oracle 迁就结果。
+
+最终 30k/45k 离线生成样本用 CPU **5.31s**、墙钟 **5.31s**，进程峰值 RSS
+**88.8 MiB**，全部文件 **15,882,800 bytes**。初始 delta 逻辑体
+13,995,385 bytes，复用已有压缩协议后 2,238,932 bytes；inventory
+3,300,114 bytes。均未发送请求；inventory hash 是估算占位，实际运行必须使用
+服务端 inventory 响应。这些数字不包括数据库/API/worker/桌面，不能推算 4GB
+整机容量或性能目标。manifest 明确保留所有业务/性能资格为 false。
+
+D 后续在独立批准的缓存镜像、源码、空合成 schema 和预算内，优先沿用现有
+`cloud_perf prepare --fixture-mode representative-v1 --rows <COUNT>` 后的 run/teardown。
+该路径要求原先固定的 PG/开发镜像缓存；缺少时不拉取、不换 digest、不声称可运行。
+普通 JSON 同样可进入 D 已验过的 `PostgresBusinessRepository.import_source`；
+D 如沿用 native Python/缓存 PG 控制器，需保留原身份/清理 guard 并接入同一 oracle，
+单独报告执行边界，不能称为独立 Business 容器或完整服务栈资格。
+先运行 1k 功能场景，再独立准备 30k；保留既有 3.5 CPU/3584 MiB 容器总 cap，
+不提高 worker 并发/连接池，不拉取镜像或临时构建。实际余量还需覆盖 host/daemon、
+现有及回退镜像、数据库与输出；生成文件大小不能代替数据库/镜像展开磁盘 admission。
+建议分别使用 480s/900s 外层上限；超时/OOM/业务差异均为失败，按现有确切
+owned ID 停止并保留证据。D 必须记录真实 worker 终态、import/batch/job/revision、
+独立 SQL/API/两个 observer 读回、资源峰值及正向清理。这里未启动该运行、
+GHA、性能优化或发版；历史 smoke 模式仍是默认。
+
 ## 实际架构与最小目标
 
 仓库是 Python/Qt，不是 Node 应用：桌面 PyQt6/WebEngine、Playwright、Excel COM，

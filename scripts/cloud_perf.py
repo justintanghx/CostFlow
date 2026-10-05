@@ -49,7 +49,8 @@ def environment(state: dict) -> dict:
            if key in {"PATH", "HOME", "DOCKER_CONFIG"}}
     env.update(COSTFLOW_PERF_SOURCE=str(ROOT), COSTFLOW_PERF_OUTPUT=state["driver_output"],
                COSTFLOW_PERF_IMAGE=state["image"], COSTFLOW_PERF_POSTGRES_IMAGE=state["postgres_image"],
-               COSTFLOW_PERF_ROWS=str(state["rows"]))
+               COSTFLOW_PERF_ROWS=str(state["rows"]),
+               COSTFLOW_PERF_FIXTURE_MODE=state.get("fixture_mode", "historical-smoke"))
     return env
 
 
@@ -261,10 +262,14 @@ def main() -> int:
     parser.add_argument("--postgres-image", default=POSTGRES_IMAGE)
     parser.add_argument("--rows", type=int)
     parser.add_argument("--timeout", type=int)
+    parser.add_argument("--fixture-mode", choices=("historical-smoke", "representative-v1"),
+                        default="historical-smoke")
     args = parser.parse_args()
     args.rows = args.rows if args.rows is not None else (1000 if args.command == "smoke" else 30000)
     args.timeout = args.timeout if args.timeout is not None else (480 if args.command == "smoke" else 5400)
     if args.command == "smoke":
+        if args.fixture_mode != "historical-smoke":
+            parser.error("smoke retains its historical fixture; representative data uses prepare/run")
         if not args.image or not re.fullmatch(r"sha256:[0-9a-f]{64}", args.image):
             parser.error("--image requires an already-built locked image ID")
         if args.postgres_image != POSTGRES_IMAGE or args.rows != 1000 or not 60 <= args.timeout <= 480:
@@ -312,6 +317,7 @@ def main() -> int:
                  "output_permissions": {"control_parent": "0700", "synthetic_driver_child": "01777"},
                  "source": str(ROOT), "image": args.image, "postgres_image": args.postgres_image,
                  "rows": args.rows, "identity": identity(), "status": "prepared-not-running",
+                 "fixture_mode": args.fixture_mode,
                  "resource_boundary": "4 containers total 3.5 CPU/3584 MiB; host/daemon outside cap",
                  "retention_days": 7, "verified": False}
         save(state)
