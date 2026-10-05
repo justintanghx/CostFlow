@@ -70,6 +70,7 @@ def test_permission_refresh_preserves_pending_receipt_but_not_revoked_authority(
     from PyQt6.QtWidgets import QWidget
 
     from costflow.app.controllers.financial_ledger import FinancialLedgerMixin
+    from costflow.workers.business_api_read_worker import FlowProjectionReadWorker
     from tests.test_qt_authority_lifecycle import (
         _bind_permission_snapshot,
         _permission_snapshot,
@@ -84,8 +85,9 @@ def test_permission_refresh_preserves_pending_receipt_but_not_revoked_authority(
             self._v2_cloud_org_id = "local"
             self._v2_cloud_account_id = "user-7"
             self._v2_cloud_project_id = "project-7"
+            self.permission_workers = []
         def _v2_retain_cloud_worker(self, worker):
-            pass
+            self.permission_workers.append(worker)
         def _v2_resume_pending_edit_authorization(self):
             pass
 
@@ -95,6 +97,18 @@ def test_permission_refresh_preserves_pending_receipt_but_not_revoked_authority(
     _bind_permission_snapshot(window, snapshot, expires_at=time.monotonic()+30)
     identity = window._v2_financial_ledger_identity()
     entered, release = threading.Event(), threading.Event()
+    terminal_release = threading.Event()
+    terminal_timeouts = []
+    original_run = FlowProjectionReadWorker.run
+
+    def hold_after_publication(worker):
+        original_run(worker)
+        # loaded is emitted before run returns. Force that real Qt lifetime
+        # boundary so the test cannot pass by winning a teardown race.
+        if not terminal_release.wait(30):
+            terminal_timeouts.append(worker._generation)
+
+    monkeypatch.setattr(FlowProjectionReadWorker, "run", hold_after_publication)
     def load(*_a, **_k):
         entered.set()
         assert release.wait(5)
@@ -103,27 +117,37 @@ def test_permission_refresh_preserves_pending_receipt_but_not_revoked_authority(
     cancelled = []
     window._v2_ledger_flow_return = {"pending": True}
     window._v2_financial_ledger_worker = SimpleNamespace(cancel=lambda: cancelled.append(True))
-    assert window._v2_prefetch_business_permissions(("project-7",), force=True)
     try:
-        qtbot.waitUntil(entered.is_set, timeout=5000)
-        # Consecutive SSE events request a refresh without repeating scopes.
-        assert window._v2_prefetch_business_permissions(force=True)
-        assert window._v2_permission_snapshot_request[1] == ("project-7",)
+        assert window._v2_prefetch_business_permissions(("project-7",), force=True)
+        try:
+            qtbot.waitUntil(entered.is_set, timeout=5000)
+            # Consecutive SSE events request a refresh without repeating scopes.
+            assert window._v2_prefetch_business_permissions(force=True)
+            assert window._v2_permission_snapshot_request[1] == ("project-7",)
+            assert not window._v2_permission_decision("edit_business", scope={"project_id": "project-7"}).allowed
+            assert window._v2_financial_ledger_identity() == identity
+        finally:
+            release.set()
+            qtbot.waitUntil(lambda: window._v2_permission_snapshot_state != "loading", timeout=5000)
+        assert not cancelled and window._v2_financial_ledger_identity() == identity
+        assert window._v2_ledger_flow_return == {"pending": True}
+        assert window._v2_permission_decision("edit_business", scope={"project_id": "project-7"}).allowed
+        snapshot.snapshot_versions = {"": "permission_self:global:2", "project-7": "permission_self:project-7:2"}
+        snapshot.decisions[("project-7", "edit_business")].allowed = False
+        assert window._v2_prefetch_business_permissions(("project-7",), force=True)
+        qtbot.waitUntil(lambda: window._v2_permission_snapshot_state == "ready", timeout=5000)
+        assert window.permission_workers[-1].isRunning()  # A ready snapshot is not QThread completion.
+        assert cancelled and window._v2_financial_ledger_identity() != identity
+        assert "_v2_ledger_flow_return" not in window.__dict__
         assert not window._v2_permission_decision("edit_business", scope={"project_id": "project-7"}).allowed
-        assert window._v2_financial_ledger_identity() == identity
+        window._v2_set_permission_snapshot_unavailable("disconnected")
+        assert window._v2_financial_ledger_identity()[5] is None
+        assert not window._v2_permission_decision("edit_business", scope={"project_id": "project-7"}).allowed
     finally:
         release.set()
-        qtbot.waitUntil(lambda: window._v2_permission_snapshot_state != "loading", timeout=5000)
-    assert not cancelled and window._v2_financial_ledger_identity() == identity
-    assert window._v2_ledger_flow_return == {"pending": True}
-    assert window._v2_permission_decision("edit_business", scope={"project_id": "project-7"}).allowed
-    snapshot.snapshot_versions = {"": "permission_self:global:2", "project-7": "permission_self:project-7:2"}
-    snapshot.decisions[("project-7", "edit_business")].allowed = False
-    assert window._v2_prefetch_business_permissions(("project-7",), force=True)
-    qtbot.waitUntil(lambda: window._v2_permission_snapshot_state == "ready", timeout=5000)
-    assert cancelled and window._v2_financial_ledger_identity() != identity
-    assert "_v2_ledger_flow_return" not in window.__dict__
-    assert not window._v2_permission_decision("edit_business", scope={"project_id": "project-7"}).allowed
-    window._v2_set_permission_snapshot_unavailable("disconnected")
-    assert window._v2_financial_ledger_identity()[5] is None
-    assert not window._v2_permission_decision("edit_business", scope={"project_id": "project-7"}).allowed
+        terminal_release.set()
+        for worker in window.permission_workers:
+            worker.cancel()
+        stopped = [worker.wait(5000) for worker in window.permission_workers]
+        assert all(stopped), "owned permission QThreads must stop before QWidget teardown"
+        assert not terminal_timeouts

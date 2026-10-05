@@ -2691,6 +2691,9 @@ order:
   automatically, alongside explicit modal/watchdog/TLS and tight event-loop
   timing nodes. Tests that exercise a real `QInputDialog` opt out of the global
   dialog stub and stay in this lane.
+  The real snapshot read-timeout recovery and single-write trigger-overhead
+  nodes retain their 100ms deadline, single retry and <2ms/write wall-time target
+  here; trigger CPU time is diagnostic only, never a substitute pass criterion.
 - **C / `gate_c`:** serial disposable PostgreSQL integration. With neither
   test DSN configured, every selected C node must be a reported skip; with both
   runtime and admin DSNs configured, every C node must execute and zero skips
