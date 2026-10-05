@@ -26,7 +26,7 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY = "justintanghx/CostFlow"
 OWNER = "justintanghx"
-REF = "costflow-unsigned-generic-v1"
+REF = "costflow-unsigned-generic-v2"
 WORKFLOW = ".github/workflows/cloud-unsigned-generic.yml"
 CI = ".github/workflows/ci.yml"
 ARTIFACT = "costflow-unsigned-product"
@@ -49,10 +49,10 @@ LIMITS = {"max_jobs": 1, "max_attempts": 1, "job_minutes": 40, "max_weighted_min
           "pack_calls": 1, "patch_calls": 0, "pack_timeout_seconds": 600,
           "max_incremental_usd": 0}
 CI_RULE = {"workflow_path": CI,
-           "workflow_sha256": "0e627c5138851fe4c526d5736f3d411e75ea3a5b16a376828cc65e5cdead8f26",
+           "workflow_sha256": "c32cbfbd5249841e9cf5745206c64e8e8ce2f978f08dd7c7f1e76937de678791",
            "branches": ["main", "master"], "branch_prefixes": ["cloud/generic-product/"],
            "events": ["push", "pull_request"], "actors": [OWNER],
-           "required_job_names": ["windows-checks", "postgres-linux", "postgres-coverage"],
+           "required_job_names": ["windows-a", "windows-b", "windows-c", "postgres-server", "postgres-publication", "postgres-coverage"],
            "source_route": "main-or-owner-product-pr-v1"}
 AUTHORIZATIONS = {"entry_installation", "unsigned_build_scope", "resource_budget",
                   "retained_history_integrity"}

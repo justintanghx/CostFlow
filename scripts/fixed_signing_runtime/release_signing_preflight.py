@@ -445,7 +445,10 @@ def verify_owner_authority(policy: dict, approval: dict, context: dict, *,
     _require(expected_ref in {"refs/heads/cloud/signing-owner-activation",
                              "refs/heads/cloud/signing-owner-internal-v5",
                              "refs/tags/costflow-signing-fixed-v1",
-                             "refs/tags/costflow-signing-fixed-v2"},
+                             "refs/tags/costflow-signing-fixed-v2",
+                             "refs/tags/costflow-signing-fixed-v3",
+                             "refs/tags/costflow-signing-fixed-v4",
+                             "refs/tags/costflow-signing-fixed-v5"},
              "Explicit signing route required")
     implementation = approval["implementation"]
     _require(set(implementation) == {"commit", "tree"}
