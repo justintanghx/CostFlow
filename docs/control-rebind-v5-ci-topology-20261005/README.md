@@ -57,9 +57,11 @@ See the separate full-scale JUnit and `validation.json` for the additional
 
 The parent authenticated owner browser reported 960.3/2,000 included minutes,
 1,039.7 remaining, billable $0 and Stop usage at $0 enabled at 08:46–08:47 UTC.
-The provider exposes no precise per-run accounting cutoff. Reserve 270 weighted
-minutes for CI, 80 for the producer and 70 for Signing: 420 total, leaving 619.7.
-An extra conservative 168-minute buffer for the just-finished run leaves 451.7
+The provider exposes no precise per-run accounting cutoff. CI has 170 raw job
+minutes and reserves 270 weighted allowance units (100 Windows minutes × 2,
+65 Linux minutes and five coverage minutes). Reserve another 80 weighted units
+for the producer and 70 for Signing: 420 total, leaving 619.7.
+An extra conservative 168-weighted-unit buffer for the just-finished run leaves 451.7
 and may double count usage already included. CI reserves 55 MiB of reports for
 one day; caches remain disabled. Refresh owner billing before execution and keep
 the $0 hard stop. These are owner-reported observations, not a Recovery billing
@@ -82,3 +84,119 @@ plus the actual artifact ID; it preserves the already-frozen Signing identity
 and approved custody fields. Keep the original helper's strict byte, import,
 ownership, cleanup and authority guards. Never use the earlier v5 packet's pins
 with this six-job CI topology.
+
+## Executable v5 owner route
+
+The v1 `Install` mode is a different installation path that changes the default
+branch. Use the explicit v5 modes below. Their owner transport uses an existing
+authorized `gh` session on `github.com`; it does not create credentials. Recovery
+must not use its excluded GitHub App against `CostFlow-Signing`. The same reviewed
+operations can be performed by the parent's already-authorized native owner tools:
+`RebindRequests` exports the exact 40 Git request bodies and, after artifact
+binding, four separate public-variable PATCH bodies. Export is offline and does
+not contact GitHub. Do not execute the exported requests as an unconditional
+batch; enforce their read/compare/readback conditions at each step.
+
+All paths below stand for literal absolute owner paths outside the source checkout.
+The billing hash/capacity must come from a fresh owner observation. This is an
+executable preparation and installation route, not evidence of execution.
+
+1. Read a complete fresh owner baseline, without mutations:
+
+   ```bash
+   python scripts/install_fixed_signing_entry.py --mode RebindRead \
+     --output /owner/private/v5-baseline
+   ```
+
+   This reads private repository identity, main commit and full recursive tree,
+   existing workflow registrations, exact strings of the four public variables,
+   required Secret **names only**, v1–v4 and absent v5 tags, and all five active
+   run states (`queued`, `in_progress`, `waiting`, `requested`, `pending`). It
+   reads every original controlled Git blob and verifies its Git SHA, checks
+   manual-only existing triggers, then repeats the state comparison. Output is
+   `baseline.json`, `owner-baseline37.zip`, and `readback.json` with exact hashes.
+   The consumed historical authority string has SHA-256
+   `064dc641f79595f8811d08833627c0ecf588dbb4550847af3b2c03ab8493da17`;
+   its implementation tree was owner-reported, not independently verified by
+   Recovery. Historical values cannot substitute for this fresh read.
+
+2. Bind the reviewed packet to that complete baseline, offline:
+
+   ```bash
+   python scripts/install_fixed_signing_entry.py --mode RebindPlan \
+     --package /owner/source/docs/control-rebind-v5-ci-topology-20261005 \
+     --manifest-sha256 fa66561c47d3a149e3084abfe7e659efe031703ff6091fbeb087712ceebdf76f \
+     --baseline /owner/private/v5-baseline/baseline.json \
+     --baseline-sha256 "$costflow_baseline_sha256" \
+     --baseline-archive /owner/private/v5-baseline/owner-baseline37.zip \
+     --authorization-batch d7a3afb348bc13a969d52fc81bb55073db87538d0c84e4a49a7d58d09d558053 \
+     --billing-evidence-sha256 "$costflow_billing_sha256" \
+     --owner-available-weighted-minutes "$costflow_available_weighted_units" \
+     --output /owner/private/v5-plan
+   ```
+
+   Take the baseline hash from `readback.json` and independently hash the saved
+   `owner-rebind-plan.json`. Its commit/tree/date remain frozen when the later
+   real artifact is bound. No Signing commit/tree is supplied by this document.
+
+3. Export the concrete native-owner Git operations offline, or use the explicit
+   `RebindTag` owner mode when tag installation is authorized:
+
+   ```bash
+   python scripts/install_fixed_signing_entry.py --mode RebindRequests \
+     --package /owner/source/docs/control-rebind-v5-ci-topology-20261005 \
+     --manifest-sha256 fa66561c47d3a149e3084abfe7e659efe031703ff6091fbeb087712ceebdf76f \
+     --plan /owner/private/v5-plan/owner-rebind-plan.json \
+     --plan-sha256 "$costflow_plan_sha256" --output /owner/private/v5-requests
+   ```
+
+   `RebindTag` takes the same package/manifest/plan/hash arguments and a different
+   fresh output directory. It creates 37 content-addressed blobs, one tree and
+   one commit, reads the full candidate tree/parent and all 37 bytes back, then
+   creates only the absent `refs/tags/costflow-signing-fixed-v5`. It repeats fresh
+   baseline comparisons before each write and exact readback after the tag. Main,
+   old tags, registrations, public variables and Secret names remain unchanged.
+   API writes never retry. Git objects left after an early failure are unreferenced.
+
+4. Install/read back producer v2 on `CostFlow` through the existing owner route:
+   verify `producer.objects.pack` against the manifest, import its immutable
+   objects into an ordinary owner clone, and verify the exact producer commit,
+   tree, fifteen control files and five overlays. Create only the absent v2 tag
+   with a normal no-force tag push or the exact Git-ref POST; preserve v1 and main.
+   The public `COSTFLOW_GENERIC_PRODUCER_AUTHORITY_JSON` value is the plan's
+   `producer-authority.json`, bound to this v2 implementation/policy/workflow,
+   approved batch and fresh billing. Read it and the tag back through the actual
+   owner tools. The retained product gate must pass all six required jobs before
+   the separately authorized single producer run. Read its original artifact ID,
+   run ID, source commit, artifact hash, manifest hash and inventory hash back.
+
+5. Bind that actual artifact ID with `RebindAuthority` and the saved plan/hash,
+   writing to `/owner/private/v5-authority`. Hash `variables.json`. Export the
+   native-owner request bodies again using `RebindRequests` plus
+   `--authority-directory /owner/private/v5-authority` and
+   `--variables-sha256 "$costflow_variables_sha256"`, or use `RebindVariables`
+   with those same arguments and another fresh output directory when authorized.
+   This PATCHes four existing public variables in the order workflow SHA, batch,
+   authority JSON, authority hash. Every intermediate combination fails the exact
+   authority bindings. The final hash is written last. After each PATCH, state
+   must equal the expected partial update; final readback checks all four exact
+   strings, the candidate's full tree/37 bytes, and unchanged main/old tags.
+   Custody and confirmation data are copied from the exact owner baseline.
+   These modes never change Secret values, grants, registration or dispatch state.
+
+The GitHub public-variable API has no atomic multi-variable transaction or
+conditional compare-and-set parameter. These are fresh drift checks around
+each write, not an atomic CAS guarantee; the owner must coordinate its trusted
+clients during installation. On a drift or uncertain write response, stop before
+the next mutation. Never rerun a failed write or automatically roll back. Use
+`RebindRead --inspect-existing-v5 --output /owner/private/v5-inspection` for an
+original read of the current main tree/37 blobs, tag and exact public variables.
+This read-only output is explicitly ineligible for a new installation plan.
+Compare it to the saved plan and expected partial variable order to determine
+which operation, if any, was accepted. Subsequent repair needs a concrete owner
+decision based on that readback; this helper performs no repair.
+
+Preparation tests inject the API transport. They verify exact owner-read ZIP/Git
+identities, one absent tag, unchanged main/old tags, four hash-last PATCHes,
+forbidden main/tag/Secret/dispatch/rename writes, initial and mid-operation drift,
+and read-only partial-state inspection. They are not native installation evidence.

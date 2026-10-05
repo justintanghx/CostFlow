@@ -367,12 +367,13 @@ class Gh:
                 fail("INSTALL_API_RETRY_WAIT_INTERRUPTED", "retry-wait-failed")
 
 
-def registration(api):
+def registration(api, *, require_main=False):
     repo = api.call("GET", "")
     require(repo["full_name"] == REPO and repo["private"] is True and repo["owner"]["login"] == "justintanghx",
             "INSTALL_DESTINATION_IDENTITY")
     branch = repo["default_branch"]
     require(isinstance(branch, str) and branch and ".." not in branch, "INSTALL_DEFAULT_BRANCH")
+    require(not require_main or branch == "main", "INSTALL_REBIND_DEFAULT_BRANCH")
     ref = api.call("GET", "/git/ref/heads/" + urllib.parse.quote(branch, safe=""))
     parent = ref["object"]["sha"]
     commit = api.call("GET", "/git/commits/" + parent)
@@ -553,7 +554,6 @@ def check(api, package_path, manifest_hash, output, artifact, batch, capacity_mi
             and re.fullmatch(r"[0-9a-f]{64}", batch), "INSTALL_REQUEST_SCOPE")
     require(type(capacity_minutes) is int and capacity_minutes >= 70, "INSTALL_ZERO_SPEND_CAPACITY")
     baseline = registration(api)
-    require(baseline["default_branch"] == "main", "INSTALL_REBIND_DEFAULT_BRANCH")
     require(baseline["tag"] is None and all(value is None for value in baseline["variables"].values())
             and not any(row["path"] == WORKFLOW for row in baseline["workflows"]), "INSTALL_ALREADY_REGISTERED_STOP")
     require(set(baseline["required_secret_names_present"]) == SECRETS, "INSTALL_OWNER_SECRET_NAMES_MISSING")
@@ -1012,7 +1012,7 @@ def control_rebind_authority(package_path, plan_path, plan_hash, output, artifac
 
 def rebind_registration(api):
     """Fresh owner reads, including exact public-variable bytes; never Secret values."""
-    baseline = registration(api)
+    baseline = registration(api, require_main=True)
     baseline.pop("tag")
     tags = {}
     for name in PRESERVED_TAGS:
@@ -1098,6 +1098,7 @@ def rebind_material(package_path, manifest_hash, plan_path, plan_hash):
             and plan["default_branch_must_remain"] == plan["baseline"]["parent"]
             and plan["reuse_existing_workflow_registration"] is True
             and plan["baseline"]["new_tag"] is None
+            and plan["baseline"]["default_branch"] == "main"
             and plan["preserve_tags"] == plan["baseline"]["preserved_tags"]
             and set(plan["preserve_tags"]) == set(PRESERVED_TAGS), "INSTALL_REBIND_SCOPE")
     validate_rebind_baseline(plan["baseline"])

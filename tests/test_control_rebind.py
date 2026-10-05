@@ -29,13 +29,17 @@ class OwnerApi(Api):
         self.blobs.update({installer.object_id("blob", raw): raw for raw in files.values()})
         self.blobs[installer.object_id("blob", b"preserve unrelated owner bytes\n")] = b"preserve unrelated owner bytes\n"
         self.active = False
+        self.default_branch = "main"
         self.injected = None
 
     def call(self, method, suffix, body=None, missing=False):
         if self.injected:
             self.injected(method, suffix, body)
         handled = True
-        if method == "GET" and suffix.startswith("/git/ref/tags/"):
+        if method == "GET" and suffix == "":
+            result = {"full_name": installer.REPO, "private": True, "owner": {"login": "justintanghx"},
+                      "default_branch": self.default_branch, "id": 999}
+        elif method == "GET" and suffix.startswith("/git/ref/tags/"):
             name = suffix.rsplit("/", 1)[1]
             tag = self.new_tag if name == installer.REBIND_TAG else self.tags[name]
             result = None if tag is None else {"object": tag}
@@ -403,10 +407,12 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
         installer.VARIABLES[0], installer.VARIABLES[3], installer.VARIABLES[1], installer.VARIABLES[2]]
     assert all(row[1].startswith("/actions/variables/") for row in api.calls if row[0] == "PATCH")
     assert not result["dispatch_requested"] and not result["native_qualified"]
-    for failure in ("active-run", "variable-drift", "main-drift", "tag-drift", "bad-authority-hash"):
+    for failure in ("active-run", "variable-drift", "main-drift", "branch-drift", "tag-drift", "bad-authority-hash"):
         blocked = OwnerApi(baseline, files)
         if failure == "active-run":
             blocked.active = True
+        elif failure == "branch-drift":
+            blocked.default_branch = "other"
         elif failure == "variable-drift":
             blocked.variables[installer.VARIABLES[3]] = "9" * 64
         elif failure == "tag-drift":
