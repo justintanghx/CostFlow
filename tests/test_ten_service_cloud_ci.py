@@ -1,9 +1,11 @@
 """Offline contracts and available local Docker info; no Actions/mutation."""
 import ast
+import hashlib
 import json
 import os
 import resource
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -19,6 +21,7 @@ import yaml
 from scripts import ten_service_cloud_ci as mod
 
 ROOT = Path(__file__).resolve().parents[1]
+NDK_VERSION = "27.3.13750724"
 
 
 @pytest.mark.parametrize("returncode,payload,stderr,expected", [
@@ -162,9 +165,9 @@ def test_real_cli_rejects_unapproved_local_execution_with_visible_sanitized_reas
 def sdk_tree(root_device_fixture, monkeypatch):
     tmp_path = root_device_fixture
     sdk = tmp_path / "android/sdk"
-    ndk = sdk / "ndk" / mod.SDK_REVISIONS[0]
+    ndk = sdk / "ndk" / NDK_VERSION
     (ndk / "nested").mkdir(parents=True)
-    (ndk / "source.properties").write_text("Pkg.Desc = Android NDK\nPkg.Revision = " + mod.SDK_REVISIONS[0] + "\n")
+    (ndk / "source.properties").write_text("Pkg.Desc = Android NDK\nPkg.Revision = " + NDK_VERSION + "\n")
     (ndk / "nested/payload").write_bytes(b"owned synthetic SDK" * 4096)
     tools = sdk / "cmdline-tools/latest"
     tools.mkdir(parents=True)
@@ -207,22 +210,17 @@ def test_real_unprivileged_sdk_contents_keep_nonwritable_parent_and_root_identit
 
 
 @pytest.mark.parametrize("case,code", [
-    ("unknown_child", "sdk_unknown_child_rejected"), ("wrong_revision", "sdk_package_identity_unverified"),
     ("hardlink", "sdk_owner_or_device_unverified"), ("foreign_owner", "sdk_owner_or_device_unverified"),
     ("foreign_gid", "sdk_owner_or_device_unverified"), ("nonwritable_directory", "sdk_directory_not_writable"),
-    ("sticky_root", "sdk_root_owner_unverified"), ("top_symlink", "sdk_top_child_type_rejected"),
-    ("pending_temp", "sdk_pending_download_rejected"), ("insufficient", "unused_sdk_capacity_insufficient"),
-    ("missing_marker", "sdk_package_identity_unverified"), ("unknown_package", "sdk_unknown_package_rejected"),
+    ("sticky_root", "sdk_root_owner_unverified"), ("root_permission", "sdk_directory_not_writable"),
+    ("special_file", "sdk_top_child_type_rejected"), ("pending_capture", "sdk_pending_capture_rejected"),
+    ("insufficient", "unused_sdk_capacity_insufficient"),
 ])
 def test_sdk_contents_preflight_refuses_without_any_deletion(monkeypatch, sdk_tree, case, code):
     sdk, foreign = sdk_tree
-    ndk = sdk / "ndk" / mod.SDK_REVISIONS[0]
+    ndk = sdk / "ndk" / NDK_VERSION
     permissions = None
-    if case == "unknown_child":
-        (sdk / "customer-data").mkdir()
-    elif case == "wrong_revision":
-        (ndk / "source.properties").write_text("Pkg.Desc = Android NDK\nPkg.Revision = wrong\n")
-    elif case == "hardlink":
+    if case == "hardlink":
         os.link(ndk / "nested/payload", sdk.parent.parent / "external-hardlink")
     elif case in {"foreign_owner", "foreign_gid"}:
         actual = mod.storage.literal_tree_inventory
@@ -237,17 +235,15 @@ def test_sdk_contents_preflight_refuses_without_any_deletion(monkeypatch, sdk_tr
     elif case == "sticky_root":
         permissions = sdk
         permissions.chmod(0o1755)
-    elif case == "top_symlink":
-        (sdk / "platforms").symlink_to(sdk.parent.parent, target_is_directory=True)
-    elif case == "pending_temp":
-        (sdk / ".temp").mkdir()
-        (sdk / ".temp/unknown-download").write_text("retain")
+    elif case == "root_permission":
+        permissions = sdk
+        permissions.chmod(0o555)
+    elif case == "special_file":
+        os.mkfifo(sdk / "owned-fifo")
+    elif case == "pending_capture":
+        (sdk / ".costflow-sdk-capture-999").mkdir()
     elif case == "insufficient":
         monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=8 * mod.GIB))
-    elif case == "missing_marker":
-        (sdk / "cmdline-tools/latest/source.properties").write_text("Pkg.Desc = unknown\n")
-    elif case == "unknown_package":
-        (sdk / "cmdline-tools/customer-data").mkdir()
     def forbidden(*args, **kwargs):
         pytest.fail("preflight called recursive deletion")
     forbidden.avoids_symlink_attacks = True
@@ -256,7 +252,7 @@ def test_sdk_contents_preflight_refuses_without_any_deletion(monkeypatch, sdk_tr
         with pytest.raises(mod.Blocked, match="^" + code + "$"):
             mod.reclaim_sdk_contents({}, time.monotonic() + 10, (), lambda: None)
         assert (ndk / "nested/payload").exists() and foreign.read_bytes() == b"must_be_preserved"
-        assert not any(path.name.startswith(".costflow") for path in sdk.iterdir())
+        assert not (sdk / ".costflow-sdk-capture-123").exists()
     finally:
         if permissions is not None:
             permissions.chmod(0o755)
@@ -272,7 +268,7 @@ def test_sdk_ancestor_symlink_is_refused_before_content_mutation(monkeypatch, sd
     monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=mod.CAPACITY_TARGET - 4096))
     with pytest.raises((mod.Blocked, OSError, ValueError)):
         mod.reclaim_sdk_contents({}, time.monotonic() + 10, (), lambda: None)
-    assert (sdk / "ndk" / mod.SDK_REVISIONS[0] / "nested/payload").exists()
+    assert (sdk / "ndk" / NDK_VERSION / "nested/payload").exists()
 
 
 @pytest.mark.parametrize("mutation", ["child_replacement", "ancestor_inode", "unknown_after_inventory", "captured_inventory"])
@@ -287,9 +283,9 @@ def test_sdk_contents_rebinds_capture_and_preserves_changed_payloads(monkeypatch
             return
         if mutation == "captured_inventory" and any(row["status"] == "capture_pending" for row in cap["candidates"]):
             # Change a later child before it is captured; post-capture digest must refuse it.
-            (sdk / "ndk" / mod.SDK_REVISIONS[0] / "nested/payload").write_bytes(b"changed payload remains")
+            (sdk / "ndk" / NDK_VERSION / "nested/payload").write_bytes(b"changed payload remains")
             applied = True
-        elif mutation != "captured_inventory" and not cap.get("capture_name"):
+        elif mutation != "captured_inventory" and cap.get("preflight_complete") and not cap.get("capture_name"):
             if mutation == "child_replacement":
                 (sdk / ".knownPackages").rename(original)
                 (sdk / ".knownPackages").write_text("replacement must remain")
@@ -308,9 +304,9 @@ def test_sdk_contents_rebinds_capture_and_preserves_changed_payloads(monkeypatch
         assert (sdk / cap["capture_name"] / ".knownPackages").read_text() == "replacement must remain"
         assert cap["removed_children"] == 0
     elif mutation == "captured_inventory":
-        assert (sdk / cap["capture_name"] / "ndk" / mod.SDK_REVISIONS[0] / "nested/payload").read_bytes() == b"changed payload remains"
+        assert (sdk / cap["capture_name"] / "ndk" / NDK_VERSION / "nested/payload").read_bytes() == b"changed payload remains"
     else:
-        assert (sdk / "ndk" / mod.SDK_REVISIONS[0] / "nested/payload").exists()
+        assert (sdk / "ndk" / NDK_VERSION / "nested/payload").exists()
         assert not any(path.name.startswith(".costflow") for path in sdk.iterdir())
 
 
@@ -320,7 +316,7 @@ def test_sdk_inventory_deadline_and_entry_bound_leave_all_files_intact(sdk_tree)
         mod.storage.literal_tree_inventory(sdk, deadline=time.monotonic() - 1)
     with pytest.raises(ValueError):
         mod.storage.literal_tree_inventory(sdk, deadline=time.monotonic() + 10, maximum_entries=1)
-    assert (sdk / "ndk" / mod.SDK_REVISIONS[0] / "nested/payload").exists()
+    assert (sdk / "ndk" / NDK_VERSION / "nested/payload").exists()
 
 
 def test_same_device_bind_mount_refuses_sdk_contents_before_mutation(monkeypatch, sdk_tree):
@@ -328,7 +324,7 @@ def test_same_device_bind_mount_refuses_sdk_contents_before_mutation(monkeypatch
     monkeypatch.setattr(mod.storage, "literal_mounts", lambda: [Path("/"), sdk / "ndk"])
     with pytest.raises(mod.Blocked, match="sdk_mount_rejected"):
         mod.reclaim_sdk_contents({}, time.monotonic() + 10, (), lambda: None)
-    assert (sdk / "ndk" / mod.SDK_REVISIONS[0] / "nested/payload").exists()
+    assert (sdk / "ndk" / NDK_VERSION / "nested/payload").exists()
 
 
 def test_capacity_finalizer_records_pending_child_without_resuming_cleanup(monkeypatch, sdk_tree):
@@ -351,15 +347,15 @@ def test_capacity_finalizer_records_pending_child_without_resuming_cleanup(monke
     assert json.loads((public / "summary.json").read_text())["capacity_preparation"]["pending_children"] == 1
 
 
-@pytest.mark.parametrize("case", ["success", "wrong_revision", "permission_denied", "threshold_sufficient", "above_sufficient", "target_readback_failed", "rmtree_timeout"])
+@pytest.mark.parametrize("case", ["success", "wrong_revision", "permission_denied", "threshold_sufficient", "above_sufficient", "target_readback_failed", "rmtree_timeout", "unverified_source"])
 def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(monkeypatch, root_device_fixture, case):
     tmp_path = root_device_fixture
     sdk = tmp_path / "android/sdk"
-    ndk = sdk / "ndk" / mod.SDK_REVISIONS[0]
+    ndk = sdk / "ndk" / NDK_VERSION
     (ndk / "nested").mkdir(parents=True)
     (ndk / "nested/payload").write_bytes(b"owned synthetic SDK" * 4096)
     (ndk / "source.properties").write_text("Pkg.Desc = Android NDK\nPkg.Revision = " +
-        ("wrong" if case == "wrong_revision" else mod.SDK_REVISIONS[0]) + "\n")
+        ("wrong" if case == "wrong_revision" else NDK_VERSION) + "\n")
     tools = sdk / "cmdline-tools/latest"
     tools.mkdir(parents=True)
     (tools / "source.properties").write_text("Pkg.Desc = Android SDK Command-line Tools\nPkg.Revision = 12.0\n")
@@ -399,7 +395,9 @@ def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(
             pytest.fail("recursive cleanup escaped alarm deadline")
         slow_rmtree.avoids_symlink_attacks = True
         monkeypatch.setattr(mod.shutil, "rmtree", slow_rmtree)
-    review = {"CF_SOURCE_SHA": "a" * 40, "CF_SOURCE_TREE": "b" * 40, "CF_CONSTRUCTION_SHA": "c" * 40}
+    review = {"CF_SOURCE_SHA": mod.SDK_UNUSED_SOURCE[0], "CF_SOURCE_TREE": mod.SDK_UNUSED_SOURCE[1], "CF_CONSTRUCTION_SHA": "c" * 40}
+    if case == "unverified_source":
+        review["CF_SOURCE_SHA"] = "a" * 40
     old_alarm = mod.signal.getsignal(mod.signal.SIGALRM)
     try:
         result = mod.prepare_capacity(source, private, public, review)
@@ -412,10 +410,10 @@ def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(
         assert record["production_calls"] == 0 and set(path.name for path in public.iterdir()) == {"summary.json"}
         if sufficient:
             assert result == 0 and cap["reclamation_required"] is False and cap["selected"] == []
-        elif case == "success":
+        elif case in {"success", "wrong_revision"}:
             assert result == 0 and not list(sdk.iterdir()) and cap["root_preserved"] and cap["removed_children"] == 2
         else:
-            assert result == 1 and record["failure"] == {"wrong_revision": "sdk_package_identity_unverified",
+            assert result == 1 and record["failure"] == {"unverified_source": "sdk_unused_source_unverified",
                 "permission_denied": "sdk_directory_not_writable", "target_readback_failed": "sdk_reclaim_readback_insufficient", "rmtree_timeout": "early_capacity_inventory_deadline"}[case]
             assert cap["removed_children"] == (2 if case == "target_readback_failed" else 0)
             if case == "rmtree_timeout":
@@ -425,18 +423,164 @@ def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(
             (ndk / "nested").chmod(0o755)
 
 
-def test_sdk_package_xml_marker_matches_literal_relative_path(monkeypatch, sdk_tree):
+@pytest.mark.parametrize("family", ["emulator", "tools", "other-sdk-content", ".temp", "cmake/4.1.2.7", "cmdline-tools/another-version"])
+def test_sdk_all_unused_families_are_classification_only_and_contents_are_never_read(monkeypatch, sdk_tree, family):
     sdk, foreign = sdk_tree
-    package = sdk / "platform-tools"
-    package.mkdir()
-    (package / "package.xml").write_text('<sdk:repository xmlns:sdk="urn:synthetic"><localPackage path="platform-tools"/></sdk:repository>')
-    (package / "payload").write_bytes(b"owned package contents")
-    owner = sdk.stat()
-    mod.sdk_package_marker(package, owner.st_dev, owner.st_uid)
-    (package / "package.xml").write_text('<repository><localPackage path="unknown;customer-data"/></repository>')
-    with pytest.raises(mod.Blocked, match="sdk_package_identity_unverified"):
-        mod.reclaim_sdk_contents({}, time.monotonic() + 10, (), lambda: None)
-    assert (package / "payload").is_file() and foreign.read_bytes() == b"must_be_preserved"
+    package = sdk / family
+    package.mkdir(parents=True)
+    (package / "package.xml").write_text("malformed fixture XML; no semantic gate")
+    (package / "source.properties").write_text("unknown fixture; no semantic gate")
+    outside = sdk.parent / "android-sibling"
+    outside.write_bytes(b"outside SDK scope")
+    original_open, original_read = os.open, Path.read_text
+    def metadata_open(path, flags, *args, **kwargs):
+        descriptor = original_open(path, flags, *args, **kwargs)
+        assert stat.S_ISDIR(os.fstat(descriptor).st_mode), "SDK cleanup opened file contents"
+        return descriptor
+    def metadata_read(path, *args, **kwargs):
+        assert not path.is_relative_to(sdk), "SDK cleanup read file contents"
+        return original_read(path, *args, **kwargs)
+    monkeypatch.setattr(os, "open", metadata_open)
+    monkeypatch.setattr(Path, "read_text", metadata_read)
+    cap = {}
+    mod.reclaim_sdk_contents(cap, time.monotonic() + 10, (outside,), lambda: None)
+    assert not list(sdk.iterdir()) and outside.read_bytes() == b"outside SDK scope"
+    assert foreign.read_bytes() == b"must_be_preserved" and cap["snapshot_complete"]
+    assert any(row["name"] == family.split("/")[0] for row in cap["candidates"])
+
+
+
+def test_sdk_empty_root_has_distinct_reason_and_complete_metadata(monkeypatch, root_device_fixture):
+    sdk = root_device_fixture / "android/sdk"
+    sdk.mkdir(parents=True)
+    monkeypatch.setattr(mod, "SDK_ROOT", sdk)
+    monkeypatch.setenv("GITHUB_RUN_ID", "123")
+    cap, checkpoints = {}, []
+    with pytest.raises(mod.Blocked, match="^sdk_empty$"):
+        mod.reclaim_sdk_contents(cap, time.monotonic() + 10, (), lambda: checkpoints.append(json.loads(json.dumps(cap))))
+    assert cap["snapshot_complete"] and cap["children_count_exact"] and cap["children_count"] == 0
+    assert cap["candidates"] == [] and cap["removed_children"] == 0 and cap["root_preserved"]
+    assert checkpoints[-1]["root_identity"]["inode"] == sdk.stat().st_ino and not list(sdk.iterdir())
+
+
+def test_sdk_literal_top_links_and_escaped_names_do_not_follow_targets(monkeypatch, sdk_tree, tmp_path, capsys):
+    sdk, foreign = sdk_tree
+    cross_device = tmp_path / "protected-other-device"
+    cross_device.write_bytes(b"other-device target remains")
+    link = sdk / 'unrecognized\n"literal\\name'
+    link.symlink_to(cross_device)
+    (sdk / "platforms").symlink_to(sdk.parent, target_is_directory=True)
+    (sdk / "ordinary-file").write_bytes(b"owned ordinary rebuildable contents")
+    monkeypatch.setattr(os, "readlink", lambda *a, **kw: pytest.fail("SDK cleanup read symlink targets"))
+    cap = {}
+    mod.reclaim_sdk_contents(cap, time.monotonic() + 10, (), lambda: None)
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1 and lines[0].startswith("CostFlow SDK metadata: ")
+    observed = json.loads(lines[0].removeprefix("CostFlow SDK metadata: "))
+    hashed = hashlib.sha256()
+    for row in observed["candidates"]:
+        hashed.update(json.dumps({key: value for key, value in row.items() if key != "status"},
+            sort_keys=True, separators=(",", ":")).encode() + b"\n")
+    assert observed["observed_metadata_sha256"] == hashed.hexdigest()
+    assert any(row["name"] == link.name and row["identity"][1] == "l" for row in observed["candidates"])
+    assert not list(sdk.iterdir()) and cross_device.read_bytes() == b"other-device target remains"
+    assert foreign.read_bytes() == b"must_be_preserved" and cap["removed_children"] == 7
+
+
+@pytest.mark.parametrize("bound", ["count", "serialized_metadata"])
+def test_sdk_metadata_bounds_refuse_before_capture_and_preserve_complete_literal_names(monkeypatch, sdk_tree, bound):
+    sdk, _ = sdk_tree
+    names = [f"owned-{index:02}" for index in range(mod.SDK_TOP_ENTRIES + 1)] if bound == "count" else [
+        f"{index:02}-" + "界" * 80 for index in range(24)]
+    for name in names:
+        (sdk / name).mkdir()
+    cap = {}
+    with pytest.raises(mod.Blocked, match="^sdk_metadata_bound$"):
+        mod.reclaim_sdk_contents(cap, time.monotonic() + 10, (), lambda: None)
+    assert cap["snapshot_complete"] is False and cap["removed_children"] == 0
+    assert len(json.dumps(cap, ensure_ascii=True).encode()) < mod.SDK_METADATA_LIMIT
+    assert all((sdk / name).is_dir() for name in names) and not cap.get("capture_name")
+    assert all(row["name"] in names + ["ndk", "cmdline-tools", "licenses", ".knownPackages"] for row in cap["candidates"])
+    assert cap["children_count_exact"] == (bound != "count")
+
+
+def test_sdk_real_other_device_root_is_refused_without_mutation(monkeypatch, tmp_path, request):
+    fixture = tmp_path
+    if fixture.stat().st_dev == Path("/").stat().st_dev and Path("/tmp").stat().st_dev != Path("/").stat().st_dev:
+        fixture = Path(tempfile.mkdtemp(prefix="costflow-sdk-other-device-fixture-", dir="/tmp"))
+    sdk = fixture / "android/sdk"
+    sdk.mkdir(parents=True)
+    payload = sdk / "owned-payload"
+    payload.write_bytes(b"retain different-device SDK")
+    if sdk.stat().st_dev == Path("/").stat().st_dev:
+        pytest.skip("no existing writable other-device fixture root")
+    monkeypatch.setattr(mod, "SDK_ROOT", sdk)
+    monkeypatch.setenv("GITHUB_RUN_ID", "123")
+    cap = {}
+    with pytest.raises(mod.Blocked, match="^sdk_root_rejected$"):
+        mod.reclaim_sdk_contents(cap, time.monotonic() + 10, (), lambda: None)
+    assert payload.read_bytes() == b"retain different-device SDK" and cap["removed_children"] == 0
+    request.node.user_properties.append(("real_other_device_refusal", json.dumps({
+        "root_device": Path("/").stat().st_dev, "fixture_device": sdk.stat().st_dev, "mutation": False})))
+
+
+def test_sdk_descendant_other_device_metadata_is_refused_before_mutation(monkeypatch, sdk_tree):
+    sdk, _ = sdk_tree
+    actual = mod.storage.literal_tree_inventory
+    def changed(*args, **kwargs):
+        rows = actual(*args, **kwargs)
+        rows[-1][2] += 1
+        return rows
+    monkeypatch.setattr(mod.storage, "literal_tree_inventory", changed)
+    cap = {}
+    with pytest.raises(mod.Blocked, match="^sdk_owner_or_device_unverified$"):
+        mod.reclaim_sdk_contents(cap, time.monotonic() + 10, (), lambda: None)
+    assert cap["blocked_entry"]["device"] != sdk.stat().st_dev and cap["removed_children"] == 0
+    assert not cap.get("capture_name")
+
+
+@pytest.mark.parametrize("mutation", ["mode", "inode", "symlink"])
+def test_sdk_capture_full_identity_rebind_refuses_changed_private_bucket(monkeypatch, sdk_tree, mutation):
+    sdk, foreign = sdk_tree
+    cap, applied = {}, False
+    def checkpoint():
+        nonlocal applied
+        if applied or not cap.get("capture_name"):
+            return
+        bucket = sdk / cap["capture_name"]
+        if mutation == "mode":
+            bucket.chmod(0o755)
+        else:
+            bucket.rename(sdk / "protected-capture-original")
+            if mutation == "inode":
+                bucket.mkdir(mode=0o700)
+            else:
+                bucket.symlink_to(sdk.parent, target_is_directory=True)
+        applied = True
+    with pytest.raises(mod.Blocked, match="^sdk_capture_identity_changed$"):
+        mod.reclaim_sdk_contents(cap, time.monotonic() + 10, (), checkpoint)
+    assert applied and cap["removed_children"] == 0 and (sdk / "ndk" / NDK_VERSION / "nested/payload").exists()
+    assert foreign.read_bytes() == b"must_be_preserved"
+
+
+def test_sdk_insufficient_credit_records_snapshot_and_preflight_without_mutation(monkeypatch, sdk_tree):
+    sdk, _ = sdk_tree
+    monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=8 * mod.GIB))
+    cap, snapshots = {}, []
+    with pytest.raises(mod.Blocked, match="^unused_sdk_capacity_insufficient$"):
+        mod.reclaim_sdk_contents(cap, time.monotonic() + 10, (), lambda: snapshots.append(json.loads(json.dumps(cap))))
+    assert snapshots[-1]["preflight_complete"] and cap["snapshot_complete"]
+    assert cap["conservative_reclaim_bytes"] > 0 and cap["removed_children"] == 0 and not cap.get("capture_name")
+
+
+def test_sdk_deadline_before_capture_preserves_payloads_and_roots(sdk_tree):
+    sdk, _ = sdk_tree
+    cap = {}
+    with pytest.raises(mod.Blocked, match="^sdk_cleanup_deadline_or_reserve$"):
+        mod.reclaim_sdk_contents(cap, time.monotonic() - 1, (), lambda: None)
+    assert cap["root_identity"]["inode"] == sdk.stat().st_ino and cap["removed_children"] == 0
+    assert (sdk / "ndk" / NDK_VERSION / "nested/payload").exists() and not cap.get("capture_name")
+
 
 
 def test_capacity_requires_successful_bootstrap_marker_before_any_Docker_or_SDK_read(monkeypatch, tmp_path):
