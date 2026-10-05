@@ -24,6 +24,196 @@ ROOT = Path(__file__).resolve().parents[1]
 NDK_VERSION = "27.3.13750724"
 
 
+@pytest.mark.parametrize("shape", ["wide", "actual_eleven_large", "depth128", "depth129"])
+def test_sdk_streaming_native_scale_fd_memory_and_time(root_device_fixture, shape, request):
+    """Real owned SDK contents, stdlib walks/deletion, hard256MiB/256FD/60s limits."""
+    base = root_device_fixture
+    sdk = base / "android/sdk"
+    sdk.mkdir(parents=True, mode=0o777)
+    sdk.chmod(0o777)
+    foreign = base / "protected-target"
+    foreign.write_bytes(b"outside target remains")
+    platforms = sdk / "platforms"
+    platforms.mkdir(mode=0o777)
+    if shape == "actual_eleven_large":
+        # Exact observed prefix counts, with >30k platform entries and >256 sibling dirs.
+        for name, count in {".temp": 1, "build-tools": 1184, "cmake": 7854,
+                            "cmdline-tools": 295, "extras": 20073, "licenses": 2,
+                            "ndk": 28582, "platform-tools": 15}.items():
+            folder = sdk / name
+            folder.mkdir(mode=0o777)
+            for index in range(count - 1):
+                (folder / f"leaf{index:05}").touch(mode=0o444)
+        (sdk / ".knownPackages").touch(mode=0o444)
+        (sdk / "packages-list.txt").touch(mode=0o444)
+    if shape in {"wide", "actual_eleven_large"}:
+        for index in range(1024 if shape == "wide" else 512):
+            folder = platforms / f"directory{index:04}"
+            folder.mkdir(mode=0o777)
+            for leaf in range(1 if shape == "wide" else 80):
+                (folder / f"leaf{leaf:03}").touch(mode=0o444)
+        (platforms / "outside-link").symlink_to(foreign)
+    else:
+        folder = platforms
+        for _ in range(int(shape.removeprefix("depth"))):
+            folder = folder / "d"
+            folder.mkdir(mode=0o777)
+        (folder / "leaf").touch(mode=0o444)
+    # Set only owned test fixture permissions; the SDK implementation never repairs modes.
+    sdk.parent.chmod(0o555)
+    code = r'''
+import json,os,resource,signal,stat,sys,time
+from pathlib import Path
+from types import SimpleNamespace
+from scripts import ten_service_cloud_ci as mod
+sdk=Path(sys.argv[1]);shape=sys.argv[2];mod.SDK_ROOT=sdk
+os.environ["GITHUB_RUN_ID"]="123"
+assert os.geteuid()!=0 and not os.access(sdk.parent,os.W_OK,effective_ids=True)
+descriptor,before=mod.storage.literal_directory_fd(sdk);os.close(descriptor)
+resource.setrlimit(resource.RLIMIT_AS,(256*mod.MIB,256*mod.MIB))
+resource.setrlimit(resource.RLIMIT_NOFILE,(256,256))
+baseline=len(os.listdir("/proc/self/fd"));peak=baseline
+original_open,original_dup=os.open,os.dup
+def measured_open(*args,**kwargs):
+    global peak
+    descriptor=original_open(*args,**kwargs)
+    assert stat.S_ISDIR(os.fstat(descriptor).st_mode),"SDK file contents opened"
+    peak=max(peak,len(os.listdir("/proc/self/fd")))
+    return descriptor
+def measured_dup(*args,**kwargs):
+    global peak
+    descriptor=original_dup(*args,**kwargs)
+    peak=max(peak,len(os.listdir("/proc/self/fd")))
+    return descriptor
+os.open,os.dup=measured_open,measured_dup
+def forbidden_inventory(*args,**kwargs):
+    raise AssertionError("whole-tree identity inventory used")
+mod.storage.literal_tree_inventory=forbidden_inventory
+mod.shutil.disk_usage=lambda _:SimpleNamespace(free=mod.CAPACITY_TARGET+(4096 if not os.listdir(sdk) else -4096))
+def timeout(*args):
+    raise TimeoutError("owned scale fixture exceeded60s")
+signal.signal(signal.SIGALRM,timeout);signal.setitimer(signal.ITIMER_REAL,60)
+started=time.monotonic();cap={};reason=None
+try:
+    mod.reclaim_sdk_contents(cap,started+60,(),lambda:None)
+except mod.Blocked as error:
+    reason=str(error)
+finally:
+    signal.setitimer(signal.ITIMER_REAL,0)
+elapsed=time.monotonic()-started
+descriptor,after=mod.storage.literal_directory_fd(sdk,before);os.close(descriptor)
+rss=int(next(line.split()[1] for line in Path('/proc/self/status').read_text().splitlines() if line.startswith('VmHWM:')))*1024
+result={"shape":shape,"euid":os.geteuid(),"reason":reason,"elapsed_seconds":elapsed,
+    "peak_open_fds":peak,"final_open_fds":len(os.listdir("/proc/self/fd")),"baseline_open_fds":baseline,
+    "maximum_rss_bytes":rss,"hard_address_space_bytes":256*mod.MIB,"hard_open_fd_limit":256,
+    "root_and_ancestor_identities_preserved":before==after,"removed_children":cap["removed_children"],
+    "entries":cap.get("entries"),"maximum_depth":max((c.get("maximum_depth",0) for c in cap["candidates"]),default=0),
+    "candidate_names":[c["name"] for c in cap["candidates"]],"SDK_contents_empty":not os.listdir(sdk),
+    "outside_target_preserved":(sdk.parent.parent/"protected-target").read_bytes()==b"outside target remains",
+    "host_capacity_is_model":True,"native_ten_service_qualified":False,"production_calls":0}
+assert result["final_open_fds"]==baseline and result["root_and_ancestor_identities_preserved"]
+assert result["outside_target_preserved"] and elapsed<60 and rss<128*mod.MIB
+if shape=="depth129":
+    assert reason=="sdk_scan_depth_bound" and cap["removed_children"]==0 and not cap.get("capture_name")
+else:
+    assert reason is None and not os.listdir(sdk) and cap["capture_removed"]
+    assert all(c["metadata_rechecked_after_capture"] and "inventory_sha256" not in c for c in cap["candidates"])
+    assert peak<160 if shape=="depth128" else peak<32
+if shape=="actual_eleven_large":
+    assert len(cap["candidates"])==11 and cap["entries"]>99000
+print(json.dumps(result,sort_keys=True))
+'''
+    try:
+        result = subprocess.run([sys.executable, "-B", "-c", code, str(sdk), shape], cwd=ROOT,
+            text=True, capture_output=True, timeout=70)
+        assert result.returncode == 0, result.stderr
+        record = json.loads(result.stdout.splitlines()[-1])
+        request.node.user_properties.append(("native_streaming_sdk_scale", json.dumps(record, sort_keys=True)))
+    finally:
+        sdk.parent.chmod(0o755)
+
+
+def test_sdk_stdlib_deletion_refuses_captured_root_replacement(sdk_tree):
+    sdk, foreign = sdk_tree
+    cap, applied = {}, False
+    protected = sdk.parent / "protected-before-replacement"
+    def checkpoint():
+        nonlocal applied
+        if applied or not any(c["status"] == "removal_pending" for c in cap.get("candidates", [])):
+            return
+        candidate = next(c for c in cap["candidates"] if c["status"] == "removal_pending")
+        captured = sdk / cap["capture_name"] / candidate["name"]
+        captured.rename(protected)
+        captured.symlink_to(foreign)
+        applied = True
+    with pytest.raises(mod.Blocked, match="^sdk_child_identity_changed$"):
+        mod.reclaim_sdk_contents(cap, time.monotonic() + 10, (), checkpoint)
+    assert applied and cap["removed_children"] == 0 and protected.exists()
+    assert foreign.read_bytes() == b"must_be_preserved"
+
+
+def test_sdk_stdlib_deletion_unlinks_nested_symlink_replacement_without_following(sdk_tree):
+    sdk, foreign = sdk_tree
+    cap, applied = {}, False
+    protected = sdk.parent / "protected-nested-original"
+    def checkpoint():
+        nonlocal applied
+        if applied or not any(c["name"] == "ndk" and c["status"] == "removal_pending" for c in cap.get("candidates", [])):
+            return
+        nested = sdk / cap["capture_name"] / "ndk" / NDK_VERSION / "nested"
+        nested.rename(protected)
+        nested.symlink_to(protected, target_is_directory=True)
+        applied = True
+    mod.reclaim_sdk_contents(cap, time.monotonic() + 10, (), checkpoint)
+    assert applied and not list(sdk.iterdir()) and (protected / "payload").exists()
+    assert foreign.read_bytes() == b"must_be_preserved"
+
+
+@pytest.mark.parametrize("boundary,code", [
+    ("owner", "sdk_owner_or_device_unverified"), ("group", "sdk_owner_or_device_unverified"),
+    ("device", "sdk_owner_or_device_unverified"), ("hardlink", "sdk_owner_or_device_unverified"),
+    ("permissions", "sdk_directory_not_writable"), ("sticky", "sdk_sticky_directory_rejected"),
+    ("mount", "sdk_mount_rejected"),
+])
+def test_sdk_capture_recheck_preserves_new_boundary_violation(monkeypatch, sdk_tree, boundary, code):
+    sdk, foreign = sdk_tree
+    cap, applied = {}, False
+    actual_stat = mod.os.stat
+    def changed_stat(*args, **kwargs):
+        info = actual_stat(*args, **kwargs)
+        if applied and boundary in {"owner", "group", "device"} and args[0] == "payload" and kwargs.get("dir_fd") is not None:
+            fields = {key: getattr(info, key) for key in dir(info) if key.startswith("st_")}
+            fields[{"owner": "st_uid", "group": "st_gid", "device": "st_dev"}[boundary]] += 100
+            return SimpleNamespace(**fields)
+        return info
+    monkeypatch.setattr(mod.os, "stat", changed_stat)
+    def checkpoint():
+        nonlocal applied
+        if applied or not any(c["name"] == "ndk" and c["status"] == "capture_pending" for c in cap.get("candidates", [])):
+            return
+        nested = sdk / "ndk" / NDK_VERSION / "nested"
+        if boundary == "hardlink":
+            os.link(nested / "payload", sdk.parent / "outside-hardlink")
+        elif boundary in {"permissions", "sticky"}:
+            nested.chmod(0o555 if boundary == "permissions" else 0o1777)
+        elif boundary == "mount":
+            monkeypatch.setattr(mod.storage, "literal_mounts", lambda: [sdk / "ndk"])
+        applied = True
+    try:
+        with pytest.raises(mod.Blocked, match="^" + code + "$"):
+            mod.reclaim_sdk_contents(cap, time.monotonic() + 10, (), checkpoint)
+        payloads = [sdk / "ndk" / NDK_VERSION / "nested/payload",
+                    sdk / cap["capture_name"] / "ndk" / NDK_VERSION / "nested/payload"]
+        assert applied and any(path.exists() for path in payloads)
+        assert not any(c["name"] == "ndk" and c["status"] == "removed" for c in cap["candidates"])
+        assert foreign.read_bytes() == b"must_be_preserved"
+    finally:
+        for path in (sdk / "ndk" / NDK_VERSION / "nested",
+                     sdk / cap.get("capture_name", "unused") / "ndk" / NDK_VERSION / "nested"):
+            if path.is_dir():
+                path.chmod(0o755)  # Restore only the newly owned fixture setup.
+
+
 @pytest.mark.parametrize("returncode,payload,stderr,expected", [
     (2, b"", b"fatal error: failed to reserve page summary memory\n", "early_docker_cli_address_space_failed"),
     (1, b"", b"permission denied connecting to /var/run/docker.sock\n", "early_docker_socket_permission_denied"),
@@ -223,12 +413,15 @@ def test_sdk_contents_preflight_refuses_without_any_deletion(monkeypatch, sdk_tr
     if case == "hardlink":
         os.link(ndk / "nested/payload", sdk.parent.parent / "external-hardlink")
     elif case in {"foreign_owner", "foreign_gid"}:
-        actual = mod.storage.literal_tree_inventory
+        actual = mod.os.stat
         def changed(*args, **kwargs):
-            rows = actual(*args, **kwargs)
-            rows[-1][4 if case == "foreign_owner" else 5] += 100
-            return rows
-        monkeypatch.setattr(mod.storage, "literal_tree_inventory", changed)
+            info = actual(*args, **kwargs)
+            if args[0] == "payload" and kwargs.get("dir_fd") is not None:
+                fields = {key: getattr(info, key) for key in dir(info) if key.startswith("st_")}
+                fields["st_uid" if case == "foreign_owner" else "st_gid"] += 100
+                return SimpleNamespace(**fields)
+            return info
+        monkeypatch.setattr(mod.os, "stat", changed)
     elif case == "nonwritable_directory":
         permissions = ndk / "nested"
         permissions.chmod(0o555)
@@ -282,7 +475,7 @@ def test_sdk_contents_rebinds_capture_and_preserves_changed_payloads(monkeypatch
         if applied:
             return
         if mutation == "captured_inventory" and any(row["status"] == "capture_pending" for row in cap["candidates"]):
-            # Change a later child before it is captured; post-capture digest must refuse it.
+            # Change later capacity before capture; streamed aggregate recheck must refuse it.
             (sdk / "ndk" / NDK_VERSION / "nested/payload").write_bytes(b"changed payload remains")
             applied = True
         elif mutation != "captured_inventory" and cap.get("preflight_complete") and not cap.get("capture_name"):
@@ -347,7 +540,7 @@ def test_capacity_finalizer_records_pending_child_without_resuming_cleanup(monke
     assert json.loads((public / "summary.json").read_text())["capacity_preparation"]["pending_children"] == 1
 
 
-@pytest.mark.parametrize("case", ["success", "wrong_revision", "permission_denied", "threshold_sufficient", "above_sufficient", "target_readback_failed", "rmtree_timeout", "unverified_source", "memory_insufficient", "host_cpu_insufficient", "time_insufficient", "inventory_entry_bound", "inventory_descriptor_bound"])
+@pytest.mark.parametrize("case", ["success", "wrong_revision", "permission_denied", "threshold_sufficient", "above_sufficient", "target_readback_failed", "rmtree_timeout", "unverified_source", "memory_insufficient", "host_cpu_insufficient", "time_insufficient", "scan_depth_bound"])
 def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(monkeypatch, root_device_fixture, case):
     tmp_path = root_device_fixture
     sdk = tmp_path / "android/sdk"
@@ -392,10 +585,8 @@ def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(
         mod.CAPACITY_TARGET + (4096 if not any(sdk.iterdir()) and case != "target_readback_failed" else -4096)))
     if sufficient:
         monkeypatch.setattr(mod, "reclaim_sdk_contents", lambda *a: pytest.fail("sufficient capacity opened SDK"))
-    if case in {"inventory_entry_bound", "inventory_descriptor_bound"}:
-        def inventory_bound(*args, **kwargs):
-            raise ValueError("literal inventory " + ("entry" if case == "inventory_entry_bound" else "descriptor") + " bound")
-        monkeypatch.setattr(mod.storage, "literal_tree_inventory", inventory_bound)
+    if case == "scan_depth_bound":
+        monkeypatch.setattr(mod, "SDK_SCAN_MAX_DEPTH", 0)
     if case == "rmtree_timeout":
         def slow_rmtree(*args, **kwargs):
             mod.signal.setitimer(mod.signal.ITIMER_REAL, 0.01)
@@ -424,7 +615,7 @@ def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(
             assert result == 1 and record["failure"] == {"unverified_source": "sdk_unused_source_unverified",
                 "memory_insufficient": "early_host_memory_insufficient", "host_cpu_insufficient": "early_host_cpu_insufficient",
                 "time_insufficient": "early_capacity_time_insufficient",
-                "inventory_entry_bound": "sdk_inventory_entry_bound", "inventory_descriptor_bound": "sdk_inventory_descriptor_bound",
+                "scan_depth_bound": "sdk_scan_depth_bound",
                 "permission_denied": "sdk_directory_not_writable", "target_readback_failed": "sdk_reclaim_readback_insufficient", "rmtree_timeout": "early_capacity_inventory_deadline"}[case]
             assert cap["removed_children"] == (2 if case == "target_readback_failed" else 0)
             if case == "rmtree_timeout":
@@ -544,16 +735,19 @@ def test_sdk_real_other_device_root_is_refused_without_mutation(monkeypatch, tmp
 
 def test_sdk_descendant_other_device_metadata_is_refused_before_mutation(monkeypatch, sdk_tree):
     sdk, _ = sdk_tree
-    actual = mod.storage.literal_tree_inventory
+    actual = mod.os.stat
     def changed(*args, **kwargs):
-        rows = actual(*args, **kwargs)
-        rows[-1][2] += 1
-        return rows
-    monkeypatch.setattr(mod.storage, "literal_tree_inventory", changed)
+        info = actual(*args, **kwargs)
+        if args[0] == "payload" and kwargs.get("dir_fd") is not None:
+            fields = {key: getattr(info, key) for key in dir(info) if key.startswith("st_")}
+            fields["st_dev"] += 1
+            return SimpleNamespace(**fields)
+        return info
+    monkeypatch.setattr(mod.os, "stat", changed)
     cap = {}
     with pytest.raises(mod.Blocked, match="^sdk_owner_or_device_unverified$"):
         mod.reclaim_sdk_contents(cap, time.monotonic() + 10, (), lambda: None)
-    assert cap["blocked_entry"]["device"] != sdk.stat().st_dev and cap["removed_children"] == 0
+    assert cap["scan_failure"]["device"] != sdk.stat().st_dev and cap["removed_children"] == 0
     assert not cap.get("capture_name")
 
 

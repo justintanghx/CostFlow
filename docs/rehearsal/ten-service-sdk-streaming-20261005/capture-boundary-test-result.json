@@ -1,0 +1,16 @@
+{
+  "actions_dispatches": 0,
+  "command": "/workspace/CostFlow-Recovery-venv/bin/python -B -m pytest -q tests/test_ten_service_cloud_ci.py -k 'capture_recheck_preserves_new_boundary_violation' --basetemp=/workspace/costflow-sdk-streaming-capture-guards-20261005",
+  "controller_changed_after_main_suite": false,
+  "deselected": 128,
+  "elapsed_seconds": 0.4,
+  "errors": 0,
+  "exit_code": 0,
+  "failures": 0,
+  "observed_tool_chunk": "c3a188",
+  "passed": 7,
+  "production_calls": 0,
+  "schema": "costflow.sdk_streaming.supplemental_tests.v1",
+  "skipped": 0,
+  "source": "executed local pytest command; observed tool output; JUnit not requested for this supplemental subset"
+}

@@ -25,7 +25,9 @@ import tempfile
 import threading
 import time
 import uuid
+from contextlib import closing
 from datetime import UTC, datetime
+from itertools import chain
 from pathlib import Path
 
 if __package__:
@@ -46,6 +48,7 @@ SDK_ROOT = Path("/usr/local/lib/android/sdk")
 CAPACITY_TARGET = 20 * GIB + 64 * MIB  # Entire remaining chain plus bounded preparation metadata.
 SDK_UNUSED_SOURCE = ("ff1d62e24aefba6628045578da85ff3fa3c32a06", "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a")
 SDK_METADATA_LIMIT, SDK_TOP_ENTRIES = 16 * 1024, 64
+SDK_SCAN_MAX_DEPTH = 128  # Both stdlib walks retain directory FDs by depth, never by sibling count.
 SDK_FAMILIES = frozenset({"build-tools", "cmdline-tools", "cmake", "extras", "licenses", "ndk", "platform-tools",
     "platforms", "emulator", "tools", "sources", "system-images", ".temp", ".knownPackages"})  # Classification only.
 PUBLIC_EXCEPTION_TYPES = frozenset({"Blocked", "SmokeFailure", "RehearsalBlocked", "PermissionError", "FileNotFoundError",
@@ -189,39 +192,60 @@ def verify_source(source, sha, tree):
 
 
 def sdk_tree_metadata(root, deadline, owner, ancestors, cap):
-    """Reuse bounded no-follow inventory; read stat metadata, never SDK contents."""
+    """Stream metadata with stdlib fwalk; retain no leaf identities or inventory."""
     parent_fd, _ = storage.literal_directory_fd(root.parent, ancestors)
+    descriptor = None
     try:
         info = os.stat(root.name, dir_fd=parent_fd, follow_symlinks=False)
+        if stat.S_ISDIR(info.st_mode):
+            descriptor = os.open(root.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+            require(storage.literal_stat("", os.fstat(descriptor))[:7] == storage.literal_stat("", info)[:7],
+                "sdk_child_identity_changed")
+    except BaseException:
+        if descriptor is not None:
+            os.close(descriptor)
+        raise
     finally:
         os.close(parent_fd)
-    expected = dict(ancestors)
-    expected[str(root)] = [info.st_dev, info.st_ino, info.st_uid, info.st_gid, info.st_mode]
-    rows = (storage.literal_tree_inventory(root, deadline=deadline, identities=expected)
-        if stat.S_ISDIR(info.st_mode) else [storage.literal_stat("", info)])
-    # Bind every opened directory to the inventory's metadata, including modes.
-    expected.update({str(root / row[0]): [row[2], row[3], row[4], row[5], row[6]] for row in rows if row[1] == "d"})
-    hashed = hashlib.sha256()
-    for row in rows:
+    entries, allocated, maximum_depth = 1, info.st_blocks * 512, 0
+    def validate(observed, depth):
         require(time.monotonic() < deadline, "sdk_cleanup_deadline_or_reserve")
-        relative = str(root.relative_to(SDK_ROOT) / row[0])
-        require(len(json.dumps(relative, ensure_ascii=True).encode()) <= 1024, "sdk_metadata_bound")
-        cap["blocked_entry"] = {"relative_path": relative,
-            "type": row[1], "device": row[2], "uid": row[4], "gid": row[5], "mode": oct(row[6])}
-        require(row[1] in {"d", "f", "l"}, "sdk_top_child_type_rejected")
-        require(row[2] == owner.st_dev and (row[4], row[5]) == (owner.st_uid, owner.st_gid)
-            and (row[1] not in {"f", "l"} or row[9] == 1), "sdk_owner_or_device_unverified")
-        if row[1] == "d":
-            require(not row[6] & stat.S_ISVTX, "sdk_sticky_directory_rejected")
-            directory, _ = storage.literal_directory_fd(root / row[0], expected)
-            try:
-                require(os.access(".", os.W_OK | os.X_OK, dir_fd=directory, effective_ids=True), "sdk_directory_not_writable")
-            finally:
-                os.close(directory)
-        hashed.update(json.dumps(row, separators=(",", ":")).encode() + b"\n")
-    cap.pop("blocked_entry", None)
-    return {"identity": rows[0][:7], "inventory_sha256": hashed.hexdigest(),
-        "allocated_bytes": sum(row[8] * 512 for row in rows), "entries": len(rows)}
+        kind = "d" if stat.S_ISDIR(observed.st_mode) else "f" if stat.S_ISREG(observed.st_mode) else "l" if stat.S_ISLNK(observed.st_mode) else "other"
+        code = "sdk_top_child_type_rejected" if kind == "other" else (
+            "sdk_owner_or_device_unverified" if observed.st_dev != owner.st_dev
+            or (observed.st_uid, observed.st_gid) != (owner.st_uid, owner.st_gid)
+            or (kind in {"f", "l"} and observed.st_nlink != 1) else
+            "sdk_sticky_directory_rejected" if kind == "d" and observed.st_mode & stat.S_ISVTX else None)
+        if code:
+            cap["scan_failure"] = {"type": kind, "device": observed.st_dev, "uid": observed.st_uid,
+                "gid": observed.st_gid, "mode": oct(observed.st_mode), "depth": depth}
+            raise Blocked(code)
+        return kind
+    def walk_error(error):
+        raise error
+    try:
+        validate(info, 0)
+        if descriptor is not None:
+            require(hasattr(os, "fwalk"), "sdk_safe_stdlib_unavailable")
+            with closing(os.fwalk(".", dir_fd=descriptor, follow_symlinks=False, onerror=walk_error)) as walk:
+                for relative, directories, files, directory in walk:
+                    depth = relative.count(os.sep)
+                    maximum_depth = max(maximum_depth, depth)
+                    require(depth <= SDK_SCAN_MAX_DEPTH, "sdk_scan_depth_bound")
+                    validate(os.fstat(directory), depth)
+                    require(os.access(".", os.W_OK | os.X_OK, dir_fd=directory, effective_ids=True), "sdk_directory_not_writable")
+                    for name in chain(directories, files):
+                        observed = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                        kind = validate(observed, depth + 1)
+                        require(kind != "d" or depth < SDK_SCAN_MAX_DEPTH, "sdk_scan_depth_bound")
+                        entries += 1
+                        allocated += observed.st_blocks * 512
+        require(entries <= 2**60 and allocated <= 2**60, "sdk_scan_numeric_bound")
+        return {"identity": storage.literal_stat("", info)[:7], "allocated_bytes": allocated, "entries": entries,
+            "scan_mode": "stdlib_fwalk_metadata_only", "maximum_depth": maximum_depth}
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
 
 
 def sdk_metadata_snapshot(sdk_fd, cap, deadline, checkpoint):
@@ -241,9 +265,11 @@ def sdk_metadata_snapshot(sdk_fd, cap, deadline, checkpoint):
         candidate = {"name": name, "status": "observed", "classification": "vendor_family" if name in SDK_FAMILIES else "other_sdk_content",
             "identity": row[:7], "mode": oct(row[6]), "size": row[7], "entry_allocated_bytes": row[8] * 512, "links": row[9]}
         cap["candidates"].append(candidate)
-        projected = dict(cap, candidates=[dict(row, allocated_bytes=2**60, inventory_sha256="0" * 64, entries=30000, status="removal_pending")
+        projected = dict(cap, candidates=[dict(row, allocated_bytes=2**60, entries=2**60,
+            scan_mode="stdlib_fwalk_metadata_only", maximum_depth=SDK_SCAN_MAX_DEPTH,
+            metadata_rechecked_after_capture=True, status="removal_pending")
             for row in cap["candidates"]], selected=[row["name"] for row in cap["candidates"]],
-            conservative_reclaim_bytes=2**60, allocated_bytes=2**60, entries=SDK_TOP_ENTRIES * 30000)
+            conservative_reclaim_bytes=2**60, allocated_bytes=2**60, entries=2**60)
         if len(json.dumps(projected, ensure_ascii=True).encode()) > SDK_METADATA_LIMIT - 2048:
             cap["candidates"].pop()
             cap["snapshot_complete"] = False
@@ -272,7 +298,8 @@ def reclaim_sdk_contents(cap, deadline, protected, checkpoint):
         cap.update(sdk_root=str(SDK_ROOT), root_ancestor_identities=ancestors, root_preserved=True,
             root_identity={"device": owner.st_dev, "inode": owner.st_ino, "uid": owner.st_uid, "gid": owner.st_gid,
                 "mode": oct(owner.st_mode), "type": "d", "effective_write_search": writable},
-            candidates=[], selected=[], removed_children=0, preflight_complete=False)
+            candidates=[], selected=[], removed_children=0, preflight_complete=False,
+            metadata_scope="direct_child_identity_and_streamed_capacity", scan_maximum_depth=SDK_SCAN_MAX_DEPTH)
         checkpoint()
         require(owner.st_dev == Path("/").stat().st_dev, "sdk_root_rejected")
         require(owner.st_uid in {0, os.getuid()} and not owner.st_mode & stat.S_ISVTX, "sdk_root_owner_unverified")
@@ -323,6 +350,7 @@ def reclaim_sdk_contents(cap, deadline, protected, checkpoint):
             observed = storage.literal_stat("", os.stat(capture_name, dir_fd=sdk_fd, follow_symlinks=False))
             require([observed[2], observed[3], observed[4], observed[5], observed[6]] == capture_identity,
                 "sdk_capture_identity_changed")
+            require(not any(mount == SDK_ROOT or SDK_ROOT in mount.parents for mount in storage.literal_mounts()), "sdk_mount_rejected")
         for candidate in candidates:
             require(time.monotonic() < deadline and shutil.disk_usage("/").free >= 8 * GIB, "sdk_cleanup_deadline_or_reserve")
             rebind_capture()
@@ -337,10 +365,14 @@ def reclaim_sdk_contents(cap, deadline, protected, checkpoint):
             expected = dict(ancestors)
             expected[str(SDK_ROOT / capture_name)] = capture_identity
             observed = sdk_tree_metadata(SDK_ROOT / capture_name / candidate["name"], deadline, owner, expected, cap)
-            require(observed["inventory_sha256"] == candidate["inventory_sha256"], "sdk_child_inventory_changed")
+            require(all(observed[key] == candidate[key] for key in ("allocated_bytes", "entries", "maximum_depth")),
+                "sdk_child_capacity_changed")
+            candidate["metadata_rechecked_after_capture"] = True
             candidate["status"] = "removal_pending"
             checkpoint()
             rebind_capture()
+            require(storage.literal_stat("", os.stat(candidate["name"], dir_fd=capture_fd, follow_symlinks=False))[:7]
+                == candidate["identity"], "sdk_child_identity_changed")
             require(time.monotonic() < deadline and shutil.disk_usage("/").free >= 8 * GIB, "sdk_cleanup_deadline_or_reserve")
             if candidate["identity"][1] == "d":
                 shutil.rmtree(candidate["name"], dir_fd=capture_fd)
@@ -448,8 +480,10 @@ def prepare_capacity(source, private, public, review):
             "effective_memory_cpu_admission": "deferred_to_retained_gate"}}
     config = private / "early-docker-config"
     try:
+        record["capacity_preparation"]["sdk_preparation_budget_seconds"] = max(0, math.floor(end - time.monotonic()))
         record["capacity_observations"] = {"entry": {"root_available_bytes": shutil.disk_usage("/").free,
-            "root_required_bytes": CAPACITY_TARGET, "seconds_remaining": math.floor(end - time.monotonic()), "seconds_required": 1170}}
+            "root_required_bytes": CAPACITY_TARGET,
+            "seconds_remaining": math.floor(float(os.environ["CF_TEN_ABSOLUTE_DEADLINE"]) - time.monotonic()), "seconds_required": 1170}}
         require(time.monotonic() + 5 < end, "early_capacity_time_insufficient")
         config.mkdir(mode=0o700)
         info = early_docker_info(config, record["capacity_preparation"].setdefault("docker_info", {}))
@@ -478,7 +512,8 @@ def prepare_capacity(source, private, public, review):
         require(host_cpu >= 2, "early_host_cpu_insufficient")
         before = shutil.disk_usage("/").free
         record["capacity_observations"]["entry"].update(root_available_bytes=before,
-            root_deficit_bytes=max(0, CAPACITY_TARGET - before), seconds_remaining=math.floor(end - time.monotonic()))
+            root_deficit_bytes=max(0, CAPACITY_TARGET - before),
+            seconds_remaining=math.floor(float(os.environ["CF_TEN_ABSOLUTE_DEADLINE"]) - time.monotonic()))
         cap = record["capacity_preparation"]
         cap.update(root_before_bytes=before, host_memory_upper_bound_bytes=host_memory,
             effective_memory_cpu_admission="deferred_to_retained_gate", reclamation_required=before < CAPACITY_TARGET,
