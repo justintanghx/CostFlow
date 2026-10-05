@@ -196,6 +196,8 @@ def _checked_digest(value):
 
 def validate_fixture(directory, expected_manifest_sha256):
     """Read-only intake: require a trusted pin, then check every payload against the oracle."""
+    if not __debug__:
+        raise ValueError("synthetic verification requires Python assertions enabled")
     from business_api.models import SourceImportRequest
 
     expected_digest = _checked_digest(expected_manifest_sha256)
@@ -245,6 +247,8 @@ def validate_fixture(directory, expected_manifest_sha256):
 
 def verify_final_readback(observed, count):
     """Match final supplied SQL/API excerpts; this never witnesses their execution."""
+    if not __debug__:
+        raise ValueError("synthetic verification requires Python assertions enabled")
     checked_size(count)
     assert isinstance(observed, dict)
     assert observed["schema"] == "costflow.synthetic_business_readback.v1" and observed["fixture_mode"] == MODE

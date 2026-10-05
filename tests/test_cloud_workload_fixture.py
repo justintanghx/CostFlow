@@ -6,6 +6,8 @@ import copy
 import hashlib
 import json
 import socket
+import subprocess
+import sys
 import threading
 from collections import Counter
 from dataclasses import asdict
@@ -485,6 +487,18 @@ def test_readonly_cli_uses_pinned_size_and_sanitizes_invalid_readback(tmp_path, 
     with pytest.raises(SystemExit) as invalid:
         mod.main(["--output", str(unused), "--expected-manifest-sha256", pin])
     assert invalid.value.code == 2 and not unused.exists()
+
+
+def test_optimized_python_cannot_bypass_readonly_intake_or_readback_assertions(tmp_path):
+    output, pin = pinned_fixture(tmp_path)
+    result = subprocess.run([sys.executable, "-O", "-B", "-m", "scripts.cloud_workload_fixture",
+        "--verify-fixture", str(output), "--expected-manifest-sha256", pin],
+        cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=10)
+    assert result.returncode == 2 and json.loads(result.stdout) == {"status": "blocked", "error_type": "ValueError"}
+    result = subprocess.run([sys.executable, "-O", "-B", "-c",
+        "from scripts.cloud_workload_fixture import verify_final_readback; verify_final_readback({}, 4)"],
+        cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=10)
+    assert result.returncode != 0 and "requires Python assertions enabled" in result.stderr
 
 
 @pytest.mark.parametrize("editors", [3, 4])
