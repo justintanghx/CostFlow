@@ -255,6 +255,16 @@ def test_platform_union_executes_linux_ops_and_retains_desktop_clients(tmp_path)
     verify(paths)
 
 
+@pytest.mark.parametrize("row_count", [201, 400, 401, 775, 1001, 45945])
+def test_real_encrypted_runtime_flow_pages_stay_on_windows_c(row_count):
+    node = ("tests/test_runtime_query_flow_postgres.py::"
+            f"test_cold_flow_pages_keep_one_authoritative_identity[{row_count}]")
+    assert partition.node_platform(node, "c") == "windows"
+    assert partition.node_platform(
+        "tests/test_source_inventory_cold.py::test_server", "c"
+    ) == "linux"
+
+
 @pytest.mark.parametrize("defect", ["lost_host", "wrong_os", "missing_collection", "duplicate",
                                    "empty_execution", "candidate", "extra_lane"])
 def test_all_lane_union_rejects_missing_misrouted_or_false_execution(tmp_path, defect):

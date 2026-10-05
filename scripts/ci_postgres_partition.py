@@ -74,6 +74,9 @@ WINDOWS_C_MODULES = frozenset({
     "tests/test_project_facts_client_postgres.py",
     "tests/test_project_navigation_postgres.py",
     "tests/test_project_profile_edit_navigation_postgres.py",
+    # This real desktop runtime uses the default encrypted snapshot store.
+    # Its six FLOW page cases require native DPAPI, including cross-cache reads.
+    "tests/test_runtime_query_flow_postgres.py",
     "tests/test_source_import_lifecycle_ui.py",
     "tests/test_source_status_network_postgres.py",
 })

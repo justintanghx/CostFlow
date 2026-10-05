@@ -2702,7 +2702,10 @@ order:
 `powershell -File scripts/check.ps1` remains the only composite full-repo gate;
 the same marker partition is used by `.github/workflows/ci.yml`. Hosted CI runs
 all A/B tests and C's desktop/API tests on Windows with real DPAPI, a real
-headless browser and disposable loopback PostgreSQL. Hosted shell-contract tests
+headless browser and disposable loopback PostgreSQL. This includes the six cold
+FLOW page cases using the native encrypted snapshot store
+in Windows C; their real API, PostgreSQL, worker and cross-cache assertions stay
+unchanged. Hosted shell-contract tests
 use the runner's actual Git Bash via `COSTFLOW_TEST_BASH`; the local default
 remains WSL. CI verifies Bash and its Python command before running tests, and
 installs the real COS SDK required by the retained release-transport contracts.
