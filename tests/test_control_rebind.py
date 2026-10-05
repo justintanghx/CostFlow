@@ -356,6 +356,34 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
     result = installer.control_rebind_tag(api, packet["root"], manifest_hash, plan_path, plan_hash, tmp_path / "install-tag")
     assert result["candidate"] == plan["candidate"] and api.parent == old_identity["commit"]
     assert api.tags == baseline["preserved_tags"] and api.variables == baseline["variables"]
+    for phase in ("tag-readback", *installer.VARIABLES):
+        raced = copy.deepcopy(api)
+        if phase == "tag-readback":
+            raced = OwnerApi(baseline, files)
+            def drift(method, suffix, _body, raced=raced):
+                if (method, suffix) == ("POST", "/git/refs"):
+                    raced.tags[installer.PRESERVED_TAGS[0]]["sha"] = "9" * 40
+            raced.injected = drift
+            with pytest.raises(installer.Error, match="INSTALL_REBIND_BASELINE_CHANGED"):
+                installer.control_rebind_tag(raced, packet["root"], manifest_hash, plan_path, plan_hash, tmp_path / phase)
+            assert raced.variables == baseline["variables"]
+        else:
+            def drift(method, suffix, _body, raced=raced, phase=phase):
+                if (method, suffix) == ("PATCH", "/actions/variables/" + phase):
+                    raced.tags[installer.PRESERVED_TAGS[0]]["sha"] = "9" * 40
+            raced.injected = drift
+            with pytest.raises(installer.Error, match="INSTALL_REBIND_BASELINE_CHANGED"):
+                installer.control_rebind_variables(raced, packet["root"], manifest_hash, plan_path, plan_hash,
+                    tmp_path / "artifact-authority", installer.sha256((tmp_path / "artifact-authority/variables.json").read_bytes()),
+                    tmp_path / phase)
+            patch_names = [row[2]["name"] for row in raced.calls if row[0] == "PATCH"]
+            order = [installer.VARIABLES[0], installer.VARIABLES[3], installer.VARIABLES[1], installer.VARIABLES[2]]
+            assert patch_names == order[:order.index(phase) + 1]
+        raced.injected = None
+        inspection = tmp_path / (phase + "-inspect")
+        result = installer.control_rebind_read(raced, inspection, inspect_existing=True)
+        assert result["writes"] == 0 and not result["installation_plan_eligible"]
+        assert json.loads((inspection / "baseline.json").read_bytes())["variables"] == raced.variables
     tag_call_count = len([row for row in api.calls if row[0] == "POST" and row[1] == "/git/refs"])
     assert tag_call_count == 1
     with pytest.raises(installer.Error, match="INSTALL_REBIND_BASELINE_CHANGED"):

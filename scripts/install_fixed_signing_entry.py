@@ -1049,11 +1049,12 @@ def validate_rebind_baseline(baseline):
     return old
 
 
-def control_rebind_read(api, output):
+def control_rebind_read(api, output, *, inspect_existing=False):
     """Owner-only read route producing the complete input for the offline v5 plan."""
     baseline = rebind_registration(api)
-    require(baseline["new_tag"] is None, "INSTALL_REBIND_TAG_EXISTS")
-    validate_rebind_baseline(baseline)
+    if not inspect_existing:
+        require(baseline["new_tag"] is None, "INSTALL_REBIND_TAG_EXISTS")
+        validate_rebind_baseline(baseline)
     guard_existing_triggers(api, baseline)
     files = {}
     for path in sorted(carrier.FILES):
@@ -1072,6 +1073,7 @@ def control_rebind_read(api, output):
     result = {"baseline_sha256": sha256(encoded(baseline)),
               "archive_sha256": sha256((output / "owner-baseline37.zip").read_bytes()),
               "observed_at": dt.datetime.now(dt.UTC).isoformat(), "original_controlled_blobs": 37,
+              "controlled_blobs_source": "unchanged main", "installation_plan_eligible": not inspect_existing,
               "public_variable_sha256": {name: sha256(value.encode())
                                          for name, value in baseline["variables"].items()},
               "writes": 0, "dispatch_requested": False, "native_qualified": False}
@@ -1276,15 +1278,18 @@ def main():
     parser.add_argument("--billing-evidence-sha256")
     parser.add_argument("--authority-directory", type=Path)
     parser.add_argument("--variables-sha256")
+    parser.add_argument("--inspect-existing-v5", action="store_true",
+                        help="RebindRead only: inspect current public state after an uncertain write; no repair")
     args = parser.parse_args()
     api = None
     try:
+        require(not args.inspect_existing_v5 or args.mode == "RebindRead", "INSTALL_REBIND_ARGUMENTS")
         if args.mode == "RebindRequests":
             require(all((args.package, args.manifest_sha256, args.plan, args.plan_sha256)), "INSTALL_REBIND_ARGUMENTS")
             result = control_rebind_requests(args.package, args.manifest_sha256, args.plan, args.plan_sha256, args.output)
         elif args.mode == "RebindRead":
             api = Gh(args.mode)
-            result = control_rebind_read(api, args.output)
+            result = control_rebind_read(api, args.output, inspect_existing=args.inspect_existing_v5)
         elif args.mode in {"RebindTag", "RebindVariables"}:
             require(all((args.package, args.manifest_sha256, args.plan, args.plan_sha256)), "INSTALL_REBIND_ARGUMENTS")
             api = Gh(args.mode)
