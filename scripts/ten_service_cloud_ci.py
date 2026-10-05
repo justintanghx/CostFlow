@@ -29,6 +29,8 @@ GIB, MIB = 1024**3, 1024**2
 PUBLIC_LIMIT = 64 * 1024
 LABEL = "com.costflow.synthetic.cloud-run"
 SOURCE_EXECUTOR = "scripts/phase9_synthetic_api_rehearsal.py"
+ENTRY_NUMBERS = ("root_available_bytes", "root_required_bytes", "root_deficit_bytes", "seconds_remaining",
+    "seconds_required", "available_memory_bytes", "required_memory_bytes", "cpu_millicores", "required_cpu_millicores")
 
 
 class Blocked(ValueError):
@@ -69,12 +71,33 @@ def inputs(env=None, *, now=None):
         "CF_ZERO_SPEND_EVIDENCE_SHA256", "CF_BUDGET_REVIEWED_AT", "CF_INCLUDED_MINUTES", "CF_INCLUDED_ARTIFACT_BYTES")}
 
 
+def public_code(value, fallback="unavailable"):
+    return value if type(value) is str and re.fullmatch(r"[a-z_]{1,80}", value) else fallback
+
+
+def entry_numbers(record):
+    entry = record.get("capacity_observations", {}).get("entry", {})
+    return {key: entry[key] for key in ENTRY_NUMBERS
+            if type(entry.get(key)) is int and -86400 <= entry[key] <= 2**60}
+
+
+def public_diagnostic(record):
+    # Never echo exception text, environment, private paths or provider output.
+    fields = ["status=" + public_code(record.get("status")),
+        "stage=" + public_code(record.get("failed_stage")),
+        "reason=" + public_code(record.get("failure", record.get("code", "none"))),
+        "cleanup=" + public_code(record.get("cleanup", {}).get("status"))]
+    fields.extend(f"{key}={value}" for key, value in entry_numbers(record).items())
+    print("CostFlow ten-service: " + "; ".join(fields), flush=True)
+
+
 def public_receipt(path, record):
     # Only controller-created typed metadata reaches the one-day artifact.
     raw = (json.dumps(record, indent=2, sort_keys=True) + "\n").encode()
     require(len(raw) <= 48 * 1024, "public_receipt_bound")
     path.write_bytes(raw)
     path.chmod(0o600)
+    public_diagnostic(record)
 
 
 def verify_source(source, sha, tree):
@@ -496,19 +519,26 @@ class Acquisition:
 
     def execute(self):
         info = json.loads(self.docker("info", "--format", "{{json .}}"))
-        require(info["Driver"] == "overlay2" or (info["Driver"] == "overlayfs" and
-                dict(info.get("DriverStatus", [])).get("driver-type") == "io.containerd.snapshotter.v1"), "cow_driver_required")
-        require(shutil.disk_usage("/").free >= 13 * GIB and self.deadline - time.monotonic() >= 1170,
-                "initial_disk_or_time_budget_insufficient")
-        require(self.recovery.memory_headroom()["effective_available_bytes"] >= 4544 * MIB, "initial_memory_insufficient")
-        cpu = self.rt.ten_service_cpu_headroom(docker_cpu_count=info["NCPU"])
-        require(cpu["hierarchy_complete"], "initial_cpu_hierarchy_unverified")
-        require(cpu["effective_millicores"] >= sum(n for _, n in self.rt.TEN_LIMITS.values()), "initial_cpu_insufficient")
+        root_free = shutil.disk_usage("/").free
+        remaining = math.floor(self.deadline - time.monotonic())
         self.observations["entry"] = {"storage_driver": info["Driver"],
             "snapshotter_type": dict(info.get("DriverStatus", [])).get("driver-type"),
-            "root_available_bytes": shutil.disk_usage("/").free,
-            "available_memory_bytes": self.recovery.memory_headroom()["effective_available_bytes"],
-            "cpu_hierarchy": cpu, "cpu_millicores": cpu["effective_millicores"]}
+            "root_available_bytes": root_free, "root_required_bytes": 13 * GIB,
+            "root_deficit_bytes": max(0, 13 * GIB - root_free),
+            "seconds_remaining": remaining, "seconds_required": 1170}
+        require(info["Driver"] == "overlay2" or (info["Driver"] == "overlayfs" and
+                dict(info.get("DriverStatus", [])).get("driver-type") == "io.containerd.snapshotter.v1"), "cow_driver_required")
+        require(root_free >= 13 * GIB, "initial_root_disk_insufficient")
+        require(remaining >= 1170, "initial_time_budget_insufficient")
+        memory = self.recovery.memory_headroom()["effective_available_bytes"]
+        self.observations["entry"].update(available_memory_bytes=memory, required_memory_bytes=4544 * MIB)
+        require(memory >= 4544 * MIB, "initial_memory_insufficient")
+        cpu = self.rt.ten_service_cpu_headroom(docker_cpu_count=info["NCPU"])
+        required_cpu = sum(n for _, n in self.rt.TEN_LIMITS.values())
+        self.observations["entry"].update(cpu_hierarchy=cpu, cpu_millicores=cpu["effective_millicores"],
+            required_cpu_millicores=required_cpu)
+        require(cpu["hierarchy_complete"], "initial_cpu_hierarchy_unverified")
+        require(cpu["effective_millicores"] >= required_cpu, "initial_cpu_insufficient")
         self.baseline = self.inventory()
         self.baseline_images = set(self.baseline["images"])
         self.journal()
@@ -797,19 +827,23 @@ def recover(source, private, public, review):
     if summary.exists():
         record = json.loads(summary.read_bytes())
         if record.get("cleanup", {}).get("complete") is True:
+            public_diagnostic(record)
             return 0  # The executing controller already positively closed its owner.
         previous_record = record
     previous_errors = [*previous_record.get("cleanup", {}).get("errors", []),
                        *previous_record.get("previous_cleanup_errors", [])]
     previous_errors = sorted({code for code in previous_errors[:64]
         if type(code) is str and re.fullmatch(r"[a-z_]{1,80}", code)})
+    previous_diagnostics = {key: public_code(previous_record[key]) for key in ("failure", "failed_stage")
+        if key in previous_record}
+    previous_diagnostics["capacity_observations"] = {"entry": entry_numbers(previous_record)}
     paths = sorted(private.glob("state-*.json"))
     if not paths:
         public_receipt(summary, {"schema": "costflow.ten_cloud_public.v1", "status": "failed",
             "code": "no_acquisition_journal", "native_ten_service_qualified": False,
             "cleanup": {"complete": False, "status": "cleanup_incomplete", "errors": ["cleanup_journal_missing"],
                 "scope": "no Docker mutation admitted before first journal; full owner closure unverified"},
-            "previous_cleanup_errors": previous_errors})
+            "previous_cleanup_errors": previous_errors, **previous_diagnostics})
         return 1
     verify_source(source, review["CF_SOURCE_SHA"], review["CF_SOURCE_TREE"])
     rt, recovery, owners = load_runtime(source)
@@ -904,7 +938,7 @@ def recover(source, private, public, review):
         "code": "always_step_owned_recovery", "native_ten_service_qualified": False,
         "run_id": run_id, "source_commit": review["CF_SOURCE_SHA"], "source_tree": review["CF_SOURCE_TREE"],
         "construction_commit": review["CF_CONSTRUCTION_SHA"], "cleanup": result,
-        "previous_cleanup_errors": previous_errors})
+        "previous_cleanup_errors": previous_errors, **previous_diagnostics})
     return 0 if result["complete"] else 1
 
 

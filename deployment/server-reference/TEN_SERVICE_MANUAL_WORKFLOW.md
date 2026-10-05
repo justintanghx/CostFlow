@@ -2,14 +2,14 @@
 
 Candidate: `.github/workflows/ten-service-cloud-rehearsal.yml`, controlled by
 `scripts/ten_service_cloud_ci.py`, on isolated branch
-`prep/cloud-ten-cleanup-20261005`. This candidate is manual-only; prep
+`prep/cloud-ten-admission-diagnostics-20261005`. This candidate is manual-only; prep
 pushes do not activate it. No dispatch, product PR/main update, production
 runner, server/TAT call, secret, account grant, trust exception, mirror, paid
 resource or production data transfer was performed.
 
 Use the published CPU-fixed source SHA `ff1d62e24aefba6628045578da85ff3fa3c32a06`,
 tree `1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a`. The construction SHA/tree are
-reported with this cleanup delivery. The published ad1f source is a historical
+reported with this diagnostic delivery. The published ad1f source is a historical
 ancestor and must not be selected: its observer omitted the visible cgroup root.
 The updated wrapper requires the shared complete CPU-hierarchy reader before
 preparation and refuses that old API. A reviewed source must include this fix.
@@ -83,6 +83,71 @@ count is only an additional upper bound. A quota at a namespace-visible root is
 read even for `0::/`; hidden ancestors still prevent admission. Unsupported,
 missing or unreadable controls fail closed before image acquisition. The same
 reader is used by the retained observer before subsequent acquisition/runtime.
+
+Entry observations are saved before rejecting admission. Disk and time use
+separate `initial_root_disk_insufficient` / `initial_time_budget_insufficient`
+codes. The summary and stdout show measured root bytes, required bytes,
+deficit and remaining/required seconds. Memory/CPU fields appear only after
+their actual reads; an early disk refusal does not establish those gates.
+Stdout contains only sanitized fixed codes and bounded numeric fields, never
+exception text, environment, private paths or provider output. Always recovery
+preserves the original failure/stage and numeric entry observations even when
+it must replace an incomplete cleanup report.
+
+## Observed refusal and existing zero-spend capacity route
+
+The owner's first real manual [run37307320026](https://github.com/justintanghx/CostFlow/actions/runs/37307320026)
+used source `ff1d62e24aefba6628045578da85ff3fa3c32a06`, construction
+`6e8f65b53411866f60542ac697e3e0ad36a58b96`, and Ubuntu24.04 image
+`20260927.320.1`. Artifact11344641124 is888bytes; its ZIP SHA-256 is
+`2c427fc072e175c1c401b30214caa2d2e724cbfef31e36aebcfd6710b9da3081`.
+The old controller reported `initial_disk_or_time_budget_insufficient` at
+preflight. Its cleanup sampled root free13,146,099,712bytes (12.243GiB),
+812,544,000bytes below13GiB. Disk independently justifies refusal. The old
+receipt did not preserve exact entry bytes/seconds, so these are explicitly
+cleanup observations, not invented entry measurements. No image acquisition
+was admitted, zero images were removed, runtime was absent, cleanup completed
+and native qualification was false. The diagnostic patch does not change a
+resource threshold or turn this attempt into qualification.
+
+The existing standard hosted VM has a candidate route to reclaim unused Android SDK files without
+creating a runner, disk or paid resource. The actual runner image's
+[official installation source](https://github.com/actions/runner-images/blob/ubuntu24/20260927.320/images/ubuntu/scripts/build/install-android-sdk.sh)
+places that SDK at `/usr/local/lib/android/sdk`; this rehearsal uses Python,
+Docker and Git and does not consume Android tooling. This is a candidate
+reclaimable path, not proof of its current allocated size. Before a separately
+approved future run, use bounded read-only inventory on that same ephemeral VM:
+
+```sh
+timeout 30s readlink -e -- /usr/local/lib/android/sdk
+timeout 30s stat -c '%d %F' -- / /usr/local/lib/android/sdk
+timeout 30s du -x -B1 -s -- /usr/local/lib/android/sdk
+timeout 10s df -B1 --output=size,avail -- /
+```
+
+The owner must confirm a real directory on the root filesystem, absence of
+symlink/mount escapes, no required rehearsal tool beneath it, and select an
+explicit literal file/empty-directory deletion manifest. Inventory-only
+`scripts/storage_lifecycle_audit.py` remains inventory-only. A subsequent
+reviewed prep patch may delete only those enumerated files and then empty
+directories child-first within a bounded setup window. Do not add recursive
+root deletion, a glob, Docker prune, a third-party cleanup action, a daemon
+change or a new cleanup framework. No SDK deletion or inventory on that VM
+was performed by this diagnostic preparation.
+
+Recovering only812,544,000bytes addresses the initial13GiB gate but gives no
+post-PG margin. Plan for at least18GiB free after native bootstrap, plus setup
+margin:13GiB post-PG floor + the existing5GiB PG acquisition ceiling. Relative
+to the observed sample,18GiB needs6,181,253,120additional bytes (5.757GiB).
+This is a planning target, not a new admission threshold or guaranteed fit.
+Fresh actual13GiB post-PG,8GiB continuous reserve, memory/CPU hierarchy,
+time/source/cost gates all remain mandatory. Reclamation consumes the same
+24minute deadline; if setup leaves less than1170s, admission still refuses.
+Current SDK allocation, literal manifest, reclaim time and post-PG headroom
+remain owner readbacks. If they cannot meet the retained gates, stop; the
+production Lighthouse host and the current local VFS/hidden-cgroup environment
+are not admitted substitutes. No rerun, SDK removal, larger runner or new
+resource is automatically requested.
 
 ## Actual acquisition, current oracles and failure behavior
 
@@ -170,16 +235,20 @@ GitHub requires default-branch workflow registration for manual dispatch.
 also permits choosing a non-default branch after registration.
 
 Registration is the integration owner's separate action, not performed here.
+The later observed manual run above records main head
+`916c85b88e7fe1d364d134a846fb624272cb1c58`; registration has therefore occurred
+outside this prep. Its historical preparation constraints remain:
 The existing product CI listens to main pushes/PRs. Registration must use the
 integration owner's explicitly approved route that avoids starting ordinary
-product CI; that route is not established by this preparation and remains a
-blocker. Do not invent a skip or bypass required acceptance. The25minute budget here covers
+product CI; that route is not established by this preparation.
+Do not invent a skip or bypass required acceptance. The25minute budget here covers
 only this manual job and does not cover unintended product6-job runs.
 Keep the already qualified product source SHA and its receipts distinct from
 registration-only metadata. Do not silently bypass required product acceptance.
 
 After registration, the owner may fill the eight inputs using the delivered
 construction SHA and source SHA/tree above, fresh included allowance evidence
-and zero-overage confirmation. This prep performed zero dispatch. First native
-execution, real COW/free/cgroup readbacks, package/build timing and actual
-nonroot PG/Supavisor compatibility remain unqualified until that run succeeds.
+and zero-overage confirmation. This prep performed zero dispatch. The observed
+first attempt stopped at preflight; full admission, acquisition/build timing,
+native ten-service runtime and actual nonroot PG/Supavisor compatibility remain
+unqualified until a separately authorized admitted run succeeds.

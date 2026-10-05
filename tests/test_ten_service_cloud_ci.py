@@ -1,5 +1,7 @@
 """Offline manual-workflow/build/cleanup contracts; no Actions or Docker run."""
 import json
+import subprocess
+import sys
 import time
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
@@ -12,6 +14,30 @@ import yaml
 from scripts import ten_service_cloud_ci as mod
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_real_cli_rejects_unapproved_local_execution_with_visible_sanitized_reason(tmp_path):
+    private, public = tmp_path / "private", tmp_path / "public"
+    private.mkdir(mode=0o700)
+    public.mkdir(mode=0o700)
+    result = subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts/ten_service_cloud_ci.py"),
+        "--source-dir", str(ROOT), "--private-dir", str(private), "--public-dir", str(public), "--execute"],
+        env={}, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 2 and result.stderr == ""
+    assert "reason=existing_manual_hosted_job_required" in result.stdout
+    assert str(tmp_path) not in result.stdout
+    record = json.loads((public / "summary.json").read_bytes())
+    assert record["code"] == "existing_manual_hosted_job_required" and record["native_ten_service_qualified"] is False
+
+
+def test_public_diagnostic_does_not_echo_arbitrary_text_paths_or_non_numeric_values(capsys):
+    mod.public_diagnostic({"status": "failed", "failure": "private://fixture-secret\nraw output",
+        "failed_stage": "preflight\nprivate_output", "cleanup": {"status": "complete"},
+        "capacity_observations": {"entry": {"root_available_bytes": 13146099712,
+            "root_deficit_bytes": "fixture_secret", "seconds_remaining": True, "cpu_hierarchy": "raw_output"}}})
+    output = capsys.readouterr().out
+    assert "root_available_bytes=13146099712" in output and "reason=unavailable" in output
+    assert "fixture" not in output and "raw" not in output and output.count("\n") == 1
 
 
 @pytest.fixture

@@ -132,6 +132,60 @@ class ModelDocker:
         return subprocess.CompletedProcess(argv, 0, raw, "")
 
 
+@pytest.mark.parametrize("root,seconds,memory,cpu,verified,driver,reason", [
+    (13146099712, 1300, 6 * mod.GIB, 2000, True, "overlay2", "initial_root_disk_insufficient"),
+    (13 * mod.GIB - 1, 1169, 6 * mod.GIB, 2000, True, "overlay2", "initial_root_disk_insufficient"),
+    (13 * mod.GIB, 1169, 6 * mod.GIB, 2000, True, "overlay2", "initial_time_budget_insufficient"),
+    (13 * mod.GIB, 1300, 4544 * mod.MIB - 1, 2000, True, "overlay2", "initial_memory_insufficient"),
+    (13 * mod.GIB, 1300, 6 * mod.GIB, None, False, "overlay2", "initial_cpu_hierarchy_unverified"),
+    (13 * mod.GIB, 1300, 6 * mod.GIB, 1999, True, "overlay2", "initial_cpu_insufficient"),
+    (13 * mod.GIB, 1300, 6 * mod.GIB, 2000, True, "vfs", "cow_driver_required"),
+])
+def test_preflight_failure_records_actual_limits_and_prints_reason_before_acquisition(
+        monkeypatch, tmp_path, capsys, root, seconds, memory, cpu, verified, driver, reason):
+    engine = ModelDocker({"images": [], "python_base_images": []}, None)
+    recovery = SimpleNamespace(memory_headroom=lambda: {"effective_available_bytes": memory})
+    monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=root))
+    monkeypatch.setattr(rt, "ten_service_cpu_headroom", lambda **kw: {
+        "effective_millicores": cpu, "hierarchy_complete": verified})
+    monkeypatch.setattr(mod, "verify_source", lambda *a: None)
+    monkeypatch.setattr(mod, "load_runtime", lambda *a: (rt, recovery, owners))
+    monkeypatch.setenv("GITHUB_RUN_ID", "123")
+    monkeypatch.setenv("CF_TEN_ABSOLUTE_DEADLINE", str(time.monotonic() + seconds))
+    review = {"CF_SOURCE_SHA": "a" * 40, "CF_SOURCE_TREE": "b" * 40, "CF_CONSTRUCTION_SHA": "c" * 40}
+    actual = mod.Acquisition
+    def construct(*args):
+        owner = actual(*args)
+        engine.owner = owner
+        def command(argv, **kw):
+            result = engine.command(argv, **kw)
+            if "info" in argv:
+                result.stdout = json.dumps({"Driver": driver, "DriverStatus": [], "NCPU": 2})
+            return result
+        owner.command = owner.owner.runner = command
+        owner.runtime_metadata = lambda: None
+        return owner
+    monkeypatch.setattr(mod, "Acquisition", construct)
+    private, public = tmp_path / "private", tmp_path / "public"
+    private.mkdir(mode=0o700)
+    public.mkdir(mode=0o700)
+    assert mod.run(rt.ROOT, private, public, review) == 1
+    record = json.loads((public / "summary.json").read_bytes())
+    entry = record["capacity_observations"]["entry"]
+    output = capsys.readouterr().out
+    assert record["failure"] == reason and record["failed_stage"] == "preflight"
+    assert entry["root_available_bytes"] == root and entry["root_required_bytes"] == 13 * mod.GIB
+    assert entry["root_deficit_bytes"] == max(0, 13 * mod.GIB - root)
+    assert entry["seconds_remaining"] <= seconds and entry["seconds_required"] == 1170
+    assert "reason=" + reason in output and "root_available_bytes=" + str(root) in output
+    assert record["cleanup"]["complete"] is True and record["cleanup"]["images"]["removed_count"] == 0
+    assert record["native_ten_service_qualified"] is False and record["runtime"] is None
+    assert engine.events == [("info", "--format", "{{json .}}")]
+    assert not engine.owner.cleanup_monitor.thread.is_alive()
+    if reason in {"initial_root_disk_insufficient", "initial_time_budget_insufficient", "cow_driver_required"}:
+        assert "available_memory_bytes" not in entry and "cpu_millicores" not in entry
+
+
 @pytest.mark.parametrize("failure", [None, "pg_pull", "auth_pull", "helpers", "source_archive", "build",
     "post_pg_observation", "runtime_observation", "runtime_exception", "runtime_failed", "runtime_unqualified",
     "post_runtime_journal", "cleanup_reserve", "cleanup_gap", "cleanup_deadline", "cleanup_exception", "pending_signal"])
@@ -256,12 +310,18 @@ def test_missing_journal_cannot_report_verified_cleanup_or_hide_resource_failure
     private, public = tmp_path / "private", tmp_path / "public"
     private.mkdir()
     public.mkdir()
-    (public / "summary.json").write_text(json.dumps({"cleanup": {"complete": False,
-        "errors": ["cleanup_memory_reserve_breached"]}}))
+    (public / "summary.json").write_text(json.dumps({"failure": "initial_root_disk_insufficient",
+        "failed_stage": "preflight", "capacity_observations": {"entry": {
+            "root_available_bytes": 13146099712, "root_required_bytes": 13 * mod.GIB,
+            "root_deficit_bytes": 812544000, "untrusted": "private_fixture_value"}},
+        "cleanup": {"complete": False, "errors": ["cleanup_memory_reserve_breached"]}}))
     assert mod.recover(tmp_path, private, public, {}) == 1
     value = json.loads((public / "summary.json").read_bytes())
     assert value["cleanup"]["status"] == "cleanup_incomplete" and value["cleanup"]["complete"] is False
     assert value["previous_cleanup_errors"] == ["cleanup_memory_reserve_breached"]
+    assert value["failure"] == "initial_root_disk_insufficient" and value["failed_stage"] == "preflight"
+    assert value["capacity_observations"]["entry"]["root_deficit_bytes"] == 812544000
+    assert "private_fixture_value" not in json.dumps(value)
 
 
 def test_recovery_monitors_core_and_outer_under_one_deadline_and_preserves_prior_errors(monkeypatch, tmp_path):
@@ -282,8 +342,9 @@ def test_recovery_monitors_core_and_outer_under_one_deadline_and_preserves_prior
     core = dict(snapshot, owned_private_directory=str(expected_core), network="cf-ten-" + RUN)
     (private / "runtime/owned-000.json").write_text(json.dumps(core))
     (private / "runtime/owned-000.json").chmod(0o600)
-    (public / "summary.json").write_text(json.dumps({"cleanup": {"complete": False,
-        "errors": ["cleanup_memory_reserve_breached"]}}))
+    (public / "summary.json").write_text(json.dumps({"failure": "fixture_original_failure", "failed_stage": "serial_images",
+        "capacity_observations": {"entry": {"root_available_bytes": 15 * mod.GIB}},
+        "cleanup": {"complete": False, "errors": ["cleanup_memory_reserve_breached"]}}))
     monkeypatch.setenv("GITHUB_RUN_ID", "123")
     end = time.monotonic() + 60
     monkeypatch.setenv("CF_TEN_ABSOLUTE_DEADLINE", str(end))
@@ -323,6 +384,8 @@ def test_recovery_monitors_core_and_outer_under_one_deadline_and_preserves_prior
     assert second["cleanup"]["complete"] is True and second["native_ten_service_qualified"] is False
     assert "cleanup_memory_reserve_breached" in second["previous_cleanup_errors"]
     assert "cleanup_resource_readback_unverified" in second["previous_cleanup_errors"]
+    assert second["failure"] == "fixture_original_failure" and second["failed_stage"] == "serial_images"
+    assert second["capacity_observations"]["entry"]["root_available_bytes"] == 15 * mod.GIB
 
 
 @pytest.mark.skipif(shutil.which("cc") is None, reason="existing C compiler required; do not install")
