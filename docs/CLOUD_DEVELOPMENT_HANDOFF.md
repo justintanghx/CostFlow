@@ -84,10 +84,26 @@ B/D 原始 archive hashes 复核一致，四个记录资产通过共享 validato
 本轮新增 metadata 网络读取和原生备份操作为零。Bash/Ruff/定向编译通过，offline recovery audit 保持
 `ready=false execution_supported=false`。详见[整合证据](rehearsal/independent-terminal-integration-20261004/validation.json)。
 
+2026-10-05 再只取 D `25aaf10b9bd309e1052664950133f777de7f9a86` / tree
+`ffc5ec6811599b4f8c368ac59d6f630e634f5a67` 的既有 Compose 渲染修正。
+effective argv 的原始哈希保持；只在 Compose 输出双写 `$`，保留 Supavisor
+`$(cat ...)` 容器内求值并阻止 caller-env 插值。声明为 RW 的 PGDATA/custom
+挂载不能误配 RO，模板直接推导 RO/RW。canonical runtime/vendor/migration、既有
+备份和复建入口不变；本轮不导入 C producer 或 signing activation 身份。
+整合复核 **134 passed，零失败/错误/跳过，3.055 秒**，另明确排除三个需缓存 Ubuntu
+镜像的 shell case；当前 Docker 缓存为空，不拉取/构建镜像或启动容器。实际编译入口
+和两条 native Compose config 路径返回 0，十服务、八个源命令和 PGDATA/custom RW
+读回一致。D 原始 **137 passed**、两次 config 和 shell **0/7/9** 保留独立源身份；
+本轮只核对公共 archive hashes，不把不可用的原始私有 JUnit 当作当前复跑。
+首次手动无 env 解析漏 `--no-interpolate`，失败回执保留，按既有完整参数补齐后通过；
+Compose 省略默认 `read_only=false` 的规范化字段也已正确核对，无需改实现。
+详见[本次整合证据](rehearsal/compose-startup-integration-20261005/validation.json)。
+
 | 独立链路 | 成熟源码/已完成证据 | 仍需真实终点 |
 | --- | --- | --- |
 | Linux auth/session 与合成冷恢复 | [现有完整方案资格表](CLOUD_FULL_PLAN_STATUS.md)；保留 cache-independent native、四容器及 fresh-cluster 原始回执 | 当前十服务配置/资源、TLS 边缘、生产权限与应用恢复；本轮不再触发 CI |
 | D components | [run37198736182 原始交付](rehearsal/components-delivery-native-attempt-20261004/README.md)，源 `917d4520`；两库/globals/sequence/六文件/反例及 owned cleanup | [既有 owner recovery setup](../deployment/server-reference/OWNER_RECOVERY_SETUP.md) 中的真实覆盖、独立 oracle、私有捕获/存储及生产恢复 |
+| Compose 启动边界 | [渲染修复与原始实测](rehearsal/compose-startup-repair-20261005/README.md)、[既有操作定义](../deployment/server-reference/STAGING_RESOLUTION.md)；argv 转义、必需 RW、十服务 current/rollback 映射负例通过 | 十个正式服务、真实 GoTrue/Supavisor、SQL/Ecto/tenant 初始化、物理 bind 权限、health/readiness 和 rollback 尚未闭合；生成 Compose 无 healthcheck/depends_on/rollback 集合，不能由语法或 shell fixture 推断完成 |
 | 既有 legacy backup 终点 | [终点修正与原始检查](rehearsal/backup-terminal-repair-20261004/README.md)、[操作边界](../deployment/server-reference/BACKUP_TERMINAL.md)；缺 rclone/复制失败退出 5，保留本地备份并停止轮转；TOC、partial/发布冲突和目录锁 guard | 当前 server 安装/调度/配置/资源事实、源 oracle、完整数据库/globals/files 覆盖及加密目标实际字节读回；legacy 仍是单 `postgres`/plaintext daily-copy，exit 0 不证明完整或安全异地恢复 |
 | 原始 Windows 资产可用性 | [独立 metadata 审计](qualification/windows-asset-metadata-20261004/audit.json)，connector 四资产/两 tag 绑定匹配；新增只读 CLI 复用既有 validator，显式凭据选项，不下载 binary | 直接 CLI 的官方 JSON GET 网络路径尚未通过；metadata 不能证明完整下载/hash/Authenticode、tag 签名、origin freshness、自动更新或当前产品资格；不扩展原禁用升级输入 |
 | Host inventory/read-client | [当前待办表](CLOUD_CHAIN_PENDING_20261003.md) 中的已安装 helper 与保存 command 报告 | `cmd-im4yg8hw` API exact body/settings 读回、已批准 read-grant 关联；TAT/grants/backup coverage 仍 false，不能由截图推断通过 |
