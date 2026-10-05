@@ -36,10 +36,12 @@ The closed `costflow.staging_resolution.v1` record requires:
 | --- | --- |
 | `reference_sha256` | Exact canonical reference-file bytes; every referenced repository/vendor artifact is validated first. |
 | `target` | `environment=staging`, `existing_nonproduction_host=true`, distinct source/target64-hex fingerprints, ID `costflow-staging-` plus8–40 lowercase alphanumeric/hyphen characters. Root exactly `/srv/costflow-staging/<id>` or `/var/lib/costflow-staging/<id>`. This is an attestation, not independent proof of isolation. |
+| `startup` | Scope `database`, `application` or `retention`, exact target fingerprint and reference hash, and a closed map of accepted phase evidence hashes. `database` requires only `preflight` and renders only DB. `application` additionally requires `database_restore_or_empty_init_accepted`, `application_schema_accepted` and `pooler_metadata_accepted`, and omits retention. `retention` additionally requires `retention_policy_approved`. Unknown, missing, extra or hashless phases block rendering. These supplied assertions are not independently verified by the compiler. |
 | `images` | Exactly the eight canonical input names, each with immutable `repository@sha256:<64hex>`, captured `sha256:<64hex>` image ID and `linux/amd64`. All ten services use those references; Business/Projection/Retention share one image. A future authorized live inspect must compare cached ID/platform/RepoDigest and source/dependency provenance. `pull_policy=never` is not a cache proof. |
 | `services` | Exactly ten names, explicit effective entrypoint/command arrays with canonical argv SHA, numeric UID:GID, root-read-only flag, target env-file path/hash/full unique name inventory and `target_only=true`. Required env names cannot vanish; non-ASCII, NUL and line breaks in argv are rejected. Hash **effective container argv**, with single `$` shell substitutions, as UTF-8 JSON `{command,entrypoint}` with sorted keys and separators `,` and `:`. The compiler doubles each `$` only in Compose output, preserving container-shell substitution and preventing caller-env interpolation. Do not supply already-escaped Compose argv or embed passwords/DSNs/tokens. Empty array clears that image default; capture actual effective arrays. |
 | `mounts` | Explicit private target source, absolute container destination and read-only flag; all canonical input labels required, no duplicate minimum input. Fixed destinations remain exact; declared read-only mounts stay RO and declared read-write mounts stay RW. PGDATA and PostgreSQL custom paths therefore cannot silently become read-only. Reviewed additional mounts use `input=captured_extra`. Bind sources and env-file locators must be descendants of target root without traversal. `/proc`, `/sys`, `/dev`, `/var/run`, `/run` destinations are rejected; host source paths are rejected. Future live readback must prove no symlinks, sockets/devices, shared production paths or unreviewed mount content. |
 | `limits` | Each service: memory32–8192MiB, CPU1–16000millicores, PIDs16–1024, stop grace1–120s and measured writable peak0–2^50bytes. Writable root **or any RW bind** requires a positive peak. Syntax ranges are not recommended service capacities. No service cap is derived from a guessed production tag. |
+| `healthcheck` | Eight services require explicit `CMD` argv, a reviewed probe-evidence hash, interval1–60s, timeout1–10s not exceeding the interval, start period0–120s and retries1–10. Template candidates reuse five vendor probes and derive three Python stdlib loopback HTTP probes from known endpoint/port facts; they remain unverified until tested in the selected image/target. Projection and retention require `null` and render `disable:true`; durable worker/policy readback is a separate gate. No secret values belong in probe argv. |
 | `budget` | One fresh timezone-aware measurement≤300s old and≤60s in future; exact nonnegative byte/millicore numbers, positive host/root reserves, helper reserve≥128MiB, positive measured additional disk peak, swap floor, verified single-filesystem scope, measurement SHA and `max_incremental_usd=0`. Unknown or multi-filesystem accounting blocks this narrow renderer; review the actual filesystem-specific plan instead of claiming one filesystem. |
 | `review` | Exact source configuration, target adaptation, image inventory, coverage manifest, independent oracle, owner-decision and retention-policy SHA values; `unsupported_source_features=[]`. Missing source settings, additional source services, aliases/ports/egress, tmpfs or other unrepresentable requirements must block this definition or have an explicit reviewed target adaptation. The tool does not verify those private artifacts or assertions. |
 
@@ -67,12 +69,15 @@ paths/argv/env values.
 Generated Compose fixes an internal network, no host ports/namespaces/devices,
 no build/pull, cap-drop ALL, no-new-privileges, no implicit bind-directory creation,
 no restart, no container logs and equal memory/swap limits. Target env files use
-`format: raw`; the compiler does not open them. Each service has a separate
-`owner-approved-staging-<service>` profile. Profiles are convenience switches:
-explicit service selection bypasses them, and wildcard profiles select all ten.
-They grant no authority and do not enforce restore/migration phase barriers.
-No aggregate start command is prescribed. Auth/pooler startup writes remain
-declared. Retention requires exactly one `--target staging` (or `--target=staging`),
+`format: raw`; the compiler does not open them. Included services share
+`owner-approved-staging`; dependencies cannot become invalid because another
+service's profile is inactive. The canonical service edges use
+`depends_on.condition=service_healthy`, with DB also required by every DB-backed
+service. Manual phase nodes never become fictional Compose services. Scope
+filtering removes unaccepted services, so explicit selection or wildcard profiles
+cannot start them from that rendered file. Profiles still grant no authority.
+Auth/pooler startup writes remain declared. Retention requires exactly one
+`--target staging` (or `--target=staging`),
 the `PHASE9_STAGING_DB_DSN` key and a reviewed policy hash; production target and
 `--i-understand-production` are rejected. Even accepted metadata grants no
 deletion permission. Env values and actual command behavior remain unverified.
@@ -85,9 +90,11 @@ profiles **only to parse** the synthetic configuration. [`compose config`](https
 and [`env_file`/profiles/resource fields](https://docs.docker.com/reference/compose-file/services/)
 are the native definitions. Do not run config with actual secret resolution or
 publish its expanded output. The parser test creates no container. The optional
-2026-10-05 test in that same retained test module additionally runs one serial
-cached-Ubuntu **shell fixture**, not the ten services or real Supavisor migrations;
-see the [actual local evidence](../../docs/rehearsal/compose-startup-repair-20261005/README.md).
+2026-10-05 tests in that same retained module run serial cached-Ubuntu shell
+fixtures for pooler command short-circuiting and healthy dependency ordering.
+They do not start the ten services or run vendor migrations; see the
+[startup command evidence](../../docs/rehearsal/compose-startup-repair-20261005/README.md)
+and [health/bootstrap evidence](../../docs/rehearsal/compose-health-bootstrap-20261005/README.md).
 
 ## What is already derivable and what is not closed
 
@@ -100,7 +107,7 @@ supports the escaping; actual owned-container argv readback checks it.
 | Concern | Automatically available from the current repository/environment | Minimum real-target fact or remaining implementation |
 | --- | --- | --- |
 | Compose/config | Ten service names, eight shared image inputs, pinned vendor bytes, required env-name inventories, known candidate commands and mounts; installed Compose parser and local cached image IDs/digests can be inspected without production access. | Actual deployed overrides, effective image entrypoint/argv and private env/config locators; no secret value is needed in public metadata. Observed tags do not prove currently running image IDs. |
-| Health/dependencies | The canonical `startup_after` graph, six phase contracts and candidate DB/Auth/Kong/REST/pooler probes are already in `runtime.reference.json`. | Generated Compose currently has **no `healthcheck` or `depends_on`**. It does not enforce readiness or migration completion. A future operator must accept phases before individual starts; automatically adding dependencies would also start services and bypass those gates. [Compose distinguishes running from healthy](https://docs.docker.com/compose/how-tos/startup-order/). |
+| Health/dependencies | The compiler now derives bounded probe candidates and healthy service edges from the retained graph, preserving manual phase acceptance through target/reference-bound scopes. Actual shell fixtures prove delayed health waits and unhealthy/exited dependencies block downstream startup. | Selected-image probes and real application readiness still require readback. [Compose distinguishes running from healthy](https://docs.docker.com/compose/how-tos/startup-order/). A health result cannot accept a restore, migration or durable-worker phase. PostgREST14's [`--ready`](https://docs.postgrest.org/en/v14/references/cli.html#ready-flag) depends on the configured admin listener; a documented flag does not verify the deployed v14.12 image/settings. |
 | Migrations | Supavisor's migrate→tenant eval→server argv, all86 migration paths/hashes, established-baseline requirement and retained013–086 engine are known. | Actual DB role/schema/extension/ledger state and exact version-compatible Auth/pooler migration results. Repo001–086 is not an empty-target bootstrap. A shell-fixture pass does not run Ecto/SQL or initialize tenants. |
 | Volumes/backup | Declared PGDATA/custom/config/TLS/pooler mounts and the existing DB/globals/files coverage contract can be derived; the legacy backup remains one `postgres` export. | Actual extra mounts/attachments or their independently verified absence, every real database and consistent source oracle. Required RW syntax now blocks RO inputs, but ownership/content/size require target readback. |
 | Rollback | Existing `production_deploy_gate.py` validates exact current/rollback sets and per-service references; a new synthetic ten-service test includes the three services sharing the Business image and rejects one missing pooler rollback binding. | The staging binding itself has one image set and no executable rollback transaction. Current plus verified rollback IDs, installed set and DB migration reversibility are target state; existing deploy/maintenance entries must consume a fresh gate. |
@@ -114,6 +121,21 @@ Formal vendor image acquisition and builds from the existing CostFlow Dockerfile
 are environment work, not missing owner configuration. Those images are absent
 from this local cache; this bounded check performs no pull or build and does not
 qualify their current-version runtime compatibility.
+
+The next source discovery needs only deltas against the four existing bundles:
+
+| Existing bundle | Exact future owner-side readback | Why repository facts are insufficient |
+| --- | --- | --- |
+| `deployed_configuration` | Active Compose/override file identities; each container's actual image ID/RepoDigest/platform, effective entrypoint/argv, UID:GID, health command, environment **names** and private locators, nonsecret setting deltas, and current/rollback source provenance. | Tags and candidate commands cannot prove deployed overrides or cached-image contents. Verify probe binaries and result in each selected image; never emit expanded secret environment values. |
+| `database_recovery` | Every actual DB name/owner; role attributes/membership, extensions and schema identities; session ID types; exact migration filename/SHA ledger; reviewed Auth/pooler metadata identities and independent recovery oracle. | The synthetic UUID baseline and 74-row013–086 ledger qualify the retained test path only. They are never copied into production or accepted as its baseline. No business rows/provider secrets are required for this metadata step. |
+| `persistence_and_custody` | Effective mounts including image-declared volumes, target path ownership/filesystem/size and configuration/TLS hashes; attachments or verified absence; network/binding deltas and references to already-held secrets/keys. | Minimum repository mounts cannot prove hidden volumes, attachment coverage, private config or decryption custody. |
+| `approved_target_and_policy` | Existing target identity, fresh load/free-space and measured stage peaks; accepted current/rollback identities; selected already-operated encrypted destination and retention/decryption responsibility; explicit retention approval only if that scope is needed. | Runtime admission and destination/custody decisions cannot be inferred from a stale host sample. No new key, grant, storage, host or paid resource is proposed. |
+
+These future reads require the existing authorized administrator/DB channel.
+The UID/GID998 host report tool and `cmd-im4yg8hw` report-only scope do not grant
+Docker, DB, backup-file or production access. This preparation invokes neither
+channel. Reuse [OWNER_RECOVERY_SETUP.md](OWNER_RECOVERY_SETUP.md) for the private
+destination and execution decisions, rather than issuing another full inventory form.
 
 ## Minimum admission without added infrastructure
 
@@ -133,6 +155,11 @@ test/implementation bounds, not a production data-size rule. Real production
 budgets use fresh measured PGDATA/WAL/index/temp/files and stage growth;
 review any required change within the existing helper before execution.
 
+Startup scopes deliberately retain the complete ten-service metadata and
+conservative aggregate budget validation before filtering emitted services.
+They are phase controls, not a newly relaxed single-DB resource admission route;
+use the retained diagnostic helper and its measured budget for that route.
+
 The previous production sample (2026-10-03 05:38:28UTC) has MemAvailable
 1,774,362,624bytes, root free13,866,549,248bytes and swap free204,800bytes.
 It is stale and fails the15GiB deployment floor. It neither admits nor disproves
@@ -145,7 +172,8 @@ Before any future detached service starts, an authorized operator must establish
 intrinsic deadlines, controller-loss stop/cleanup, exact identity readback and
 runtime capacity monitoring for **all** processes. `restart:no`, stop grace,
 profiles and `finally` do not supply that guarantee. Rendered configuration
-does not execute recovery or enforce migration order. Reuse the
+does not execute recovery or migrations; only accepted phase hashes admit later
+startup scopes. Reuse the
 [owner setup sequence](OWNER_RECOVERY_SETUP.md), [bounded component mode](RECOVERY_COMPONENTS.md) and retained current
 deploy/maintenance-rollback tools; do not run archived upstream bootstrap SQL
 over restored data or replace the existing backup/restore framework.

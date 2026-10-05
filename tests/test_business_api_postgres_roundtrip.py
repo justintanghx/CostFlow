@@ -711,6 +711,46 @@ def postgres_dsn(request):
         admin.close()
 
 
+@pytest.mark.parametrize("postgres_dsn", ["086_uuid"], indirect=True)
+def test_postgres_canonical_admin_baseline_preserves_uuid_data_and_session_acl(postgres_dsn):
+    from psycopg import Connection, conninfo
+
+    schema = conninfo.conninfo_to_dict(postgres_dsn)["options"].split("search_path=", 1)[1]
+    admin_dsn = conninfo.make_conninfo(os.environ[_ADMIN_DSN_ENV], options=f"-c search_path={schema}")
+    with Connection.connect(admin_dsn) as admin:
+        before = admin.execute("select session_id,user_id,login_at from cloud_sessions order by session_id").fetchall()
+        schema_sql = Path("admin_service/schema.sql").read_text(encoding="utf-8").replace("public.", f'"{schema}".')
+        admin.execute(schema_sql)
+        admin.execute(schema_sql)
+        assert admin.execute("select session_id,user_id,login_at from cloud_sessions order by session_id").fetchall() == before
+        assert len(before) == 2 and all(isinstance(value, uuid.UUID) for row in before for value in row[:2])
+        assert admin.execute("select relrowsecurity from pg_class where oid='cloud_sessions'::regclass").fetchone() == (True,)
+        assert admin.execute("select has_table_privilege('costflow_business','cloud_sessions','INSERT'),"
+            "has_table_privilege('costflow_business','cloud_sessions','DELETE'),"
+            "has_column_privilege('costflow_business','cloud_sessions','user_id','UPDATE'),"
+            "has_column_privilege('costflow_business','cloud_sessions','revoked_at','UPDATE')").fetchone() == (False, False, False, True)
+    with Connection.connect(postgres_dsn) as runtime:
+        assert runtime.execute("select session_id,user_id,login_at,revoked_at from cloud_sessions").fetchall()
+        runtime.execute("update cloud_sessions set revoked_at=now() where session_id=%s", (before[0][0],))
+    with Connection.connect(admin_dsn) as admin:
+        assert admin.execute("select revoked_at is not null from cloud_sessions where session_id=%s", (before[0][0],)).fetchone() == (True,)
+
+
+@pytest.mark.parametrize("postgres_dsn", ["060"], indirect=True)
+def test_postgres_admin_baseline_rejects_legacy_text_ids_before_setup(postgres_dsn):
+    from psycopg import Connection, conninfo, errors
+
+    schema = conninfo.conninfo_to_dict(postgres_dsn)["options"].split("search_path=", 1)[1]
+    admin_dsn = conninfo.make_conninfo(os.environ[_ADMIN_DSN_ENV], options=f"-c search_path={schema}")
+    with Connection.connect(admin_dsn, autocommit=True) as admin:
+        before = admin.execute("select session_id,user_id from cloud_sessions order by session_id").fetchall()
+        assert admin.execute("select to_regclass(%s)", (f"{schema}.cloud_account_requests",)).fetchone() == (None,)
+        with pytest.raises(errors.DatatypeMismatch, match="Admin session baseline requires UUID"):
+            admin.execute(Path("admin_service/schema.sql").read_text(encoding="utf-8").replace("public.", f'"{schema}".'))
+        assert admin.execute("select to_regclass(%s)", (f"{schema}.cloud_account_requests",)).fetchone() == (None,)
+        assert admin.execute("select session_id,user_id from cloud_sessions order by session_id").fetchall() == before
+
+
 def test_project_profile_roundtrip_and_logout_are_cloud_authoritative(postgres_dsn: str) -> None:
     _run_async(_assert_project_profile_roundtrip_and_logout(postgres_dsn))
 
