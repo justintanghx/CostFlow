@@ -1,0 +1,87 @@
+{
+  "cached_native_parser_succeeded": false,
+  "config_bytes": 20164,
+  "config_digest": "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d",
+  "deadline_helpers": {
+    "busybox": "f3547b3d78d08a028a4833ddb83b77cf012838c078bfd2b76355f53d1d8bba62",
+    "ld-musl-x86_64.so.1": "99eab0629ed5e6bc258bea735a128d1de30c5a8b52f39eed4919452d03c6c4ee"
+  },
+  "deadline_wrapper": [
+    "/deadline/ld-musl-x86_64.so.1",
+    "/deadline/busybox",
+    "sh",
+    "-c",
+    "/deadline/ld-musl-x86_64.so.1 /deadline/busybox timeout -s TERM -k 5 600 \"$@\"\nresult=$?\nexit \"$result\"",
+    "--"
+  ],
+  "entrypoint_in_public_defaults_mounts": false,
+  "evidence_scope": "metadata_and_exact_source_only_no_image_layers",
+  "generated_primary_included_by_vendor_primary": false,
+  "generated_primary_selected_by_shipping_D": true,
+  "generated_routes": {
+    "logging.conf": "/etc/postgresql/logging.conf",
+    "pg_hba.conf": "/etc/postgresql/pg_hba.conf",
+    "pg_ident.conf": "/etc/postgresql/pg_ident.conf",
+    "postgresql.conf": "/etc/postgresql/postgresql.conf"
+  },
+  "generated_settings_active_by_route": true,
+  "generated_shared_buffers": "32MB",
+  "hba_image_path": "/etc/postgresql/pg_hba.conf",
+  "ident_image_path": "/etc/postgresql/pg_ident.conf",
+  "image_config": {
+    "Cmd": [
+      "postgres",
+      "-D",
+      "/etc/postgresql"
+    ],
+    "Entrypoint": [
+      "docker-entrypoint.sh"
+    ],
+    "User": null,
+    "Volumes": null,
+    "WorkingDir": "/"
+  },
+  "image_reference": "supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b",
+  "interpretation": "Source and exact config/Cmd contract now agree for primary, HBA, ident, logging and PGDATA; exact-image process startup remains unqualified.",
+  "large_image_pull_performed": false,
+  "logging_image_path": "/etc/postgresql/logging.conf",
+  "minimal_reviewable_followup": "Independently review this S/T/K. No diagnostic-only launch with the old routing candidate; no runtime, resource, permission or image-pin override is included.",
+  "native_exact_image_test_performed": false,
+  "payload_matches_exact_image": true,
+  "permissions_evidence": {
+    "config_blob_cannot_prove_layer_file_modes_or_passwd_uids": true,
+    "helpers_individually_bound_not_parent_directory": true,
+    "source_config_mode": "0444",
+    "source_helper_mode": "0555",
+    "working_directory_root_hypothesis_excluded": true
+  },
+  "pgdata_env_matches": true,
+  "platform_manifest_digest": "sha256:caae3d066f437332d593011e3e7ecf78ab005ce9b89378efd53f97f0410563ad",
+  "platform_manifest_sha256_verified": true,
+  "platform_manifest_verified_bytes": 9392,
+  "production_access_performed": false,
+  "public_defaults_count": 14,
+  "public_defaults_hashes_verified": true,
+  "resource_limits": {
+    "cap_drop_all": true,
+    "cpu_millicores": 500,
+    "memory_mib": 512,
+    "memory_swap_mib": 512,
+    "no_new_privileges": true,
+    "nofile": 1024,
+    "pids": 128,
+    "read_only": true,
+    "tmpfs_mib": {
+      "PGDATA": 256,
+      "custom_config": 16,
+      "socket": 8,
+      "tmp": 32
+    },
+    "uid_gid": "105:106"
+  },
+  "route_gap_closed": true,
+  "running_server_settings_observed": false,
+  "source_S": "6cc0adcbb0135deb140d10f3490452a23a0b8b99",
+  "source_tree_T": "389d3c894cd4ca0f7762b8e20934735b05466270",
+  "vendor_shared_buffers": "128MB"
+}

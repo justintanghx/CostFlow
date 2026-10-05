@@ -1,0 +1,131 @@
+{
+  "HBA_rules_native_loaded": false,
+  "budget": {
+    "copied_files_max_bytes": 67108864,
+    "native_address_space_bytes": 268435456,
+    "native_cpu_seconds": 5,
+    "network": "none",
+    "ports": 0,
+    "seconds": 60
+  },
+  "cleanup": {
+    "complete": true,
+    "errors": []
+  },
+  "copied_files": {
+    "lib/postgresql/15/bin/postgres": {
+      "bytes": 8887976,
+      "sha256": "69a1b8fda153358312fd02ad034d75882f7fa123b966688c2b2ef8dd0c4ab8ea"
+    },
+    "libicudata.so.72": {
+      "bytes": 31262256,
+      "sha256": "b9574df8f21b38490cbd5829c0273f08d89252ef7edf0440f4cc89137f57db6d"
+    },
+    "libicui18n.so.72": {
+      "bytes": 3307688,
+      "sha256": "f5aeecb98673108afd7720560315839ad9000b603a8e0870f9e048659b269ec2"
+    },
+    "libicuuc.so.72": {
+      "bytes": 2078888,
+      "sha256": "1b87b33099db47a35b50f918ae86800247acc9f3f6d2fbe449aea3ce83ab9cf1"
+    },
+    "liblber-2.5.so.0": {
+      "bytes": 63832,
+      "sha256": "64f183c14330855843841747ff1975ed87e767de2e2f1b1cc4d7abd2302cb7a9"
+    },
+    "libldap-2.5.so.0": {
+      "bytes": 380432,
+      "sha256": "062bb940f27b45cdcac5d3d66a727f441755b17f59842641ceaebaf990e1634d"
+    },
+    "share/postgresql/15/timezonesets/Default": {
+      "bytes": 27250,
+      "sha256": "0dc2e6da53d499aa94eb147bb1d44c276c11b0ced6269969415d6d40bb62712c"
+    }
+  },
+  "diagnostic": {
+    "exception_type": "AssertionError",
+    "reason": "python_exception",
+    "source_frames": [],
+    "stage": "db_files"
+  },
+  "docker_start_called": false,
+  "elapsed_seconds": 3.281,
+  "exact_supabase_startup_qualified": false,
+  "failed_point": "data_directory",
+  "image_id": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d",
+  "large_image_pull": false,
+  "native_commands": [
+    {
+      "classification_limit_bytes": 16384,
+      "classification_truncated": false,
+      "classified_bytes": 1833,
+      "codes": [
+        "unclassified_output"
+      ],
+      "exit_code": 0,
+      "os_error_numbers": [],
+      "point": "native_dependencies",
+      "safe_support_markers": []
+    },
+    {
+      "classification_limit_bytes": 16384,
+      "classification_truncated": false,
+      "classified_bytes": 3076,
+      "codes": [
+        "unclassified_output"
+      ],
+      "exit_code": 0,
+      "os_error_numbers": [],
+      "point": "native_dependencies",
+      "safe_support_markers": []
+    },
+    {
+      "classification_limit_bytes": 16384,
+      "classification_truncated": false,
+      "classified_bytes": 3254,
+      "codes": [
+        "unclassified_output"
+      ],
+      "exit_code": 0,
+      "os_error_numbers": [],
+      "point": "native_dependencies",
+      "safe_support_markers": []
+    },
+    {
+      "classification_limit_bytes": 16384,
+      "classification_truncated": false,
+      "classified_bytes": 53,
+      "codes": [
+        "unclassified_output"
+      ],
+      "exit_code": 0,
+      "os_error_numbers": [],
+      "point": "native_version",
+      "safe_support_markers": []
+    },
+    {
+      "classification_limit_bytes": 16384,
+      "classification_truncated": false,
+      "classified_bytes": 424,
+      "codes": [
+        "file_not_found",
+        "path:temporary_directory",
+        "postgres_fatal"
+      ],
+      "exit_code": 1,
+      "os_error_numbers": [],
+      "point": "data_directory",
+      "safe_support_markers": []
+    }
+  ],
+  "native_config_results": {},
+  "ordinary_pg_server_started": false,
+  "postgres_version": "15.8",
+  "runtime_source_blobs": {
+    "scripts/phase9_synthetic_api_rehearsal.py": "392b129427922b5dd3f2df078e3d64ec3bde065e60afa19d0a0d77493a5a62fe",
+    "scripts/real_auth_stack.py": "b123eab9994e287f7081c3c9216ffaaf79f7fa887be7ee9cb65222cd5caca416",
+    "scripts/ten_service_cloud_ci.py": "e92e389ed3d25967c87e2432fad21b38fe821099c910cee868ff4a114d0dbba8"
+  },
+  "scope": "cached_ordinary_PG15_native_config_parser_only",
+  "status": "blocked"
+}
