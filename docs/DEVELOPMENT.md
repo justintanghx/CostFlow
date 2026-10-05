@@ -1232,6 +1232,14 @@ Native-finished candidate delivery also rechecks the live originating scope,
 session and permission lease before saving or opening a comparison. Closed windows,
 other pages, stale/loading permissions and failed fresh reads cannot restore an
 old comparison or replace its private draft.
+Reopening first renews an expired or unavailable originating-project permission
+lease before creating a client or reading published/private candidates. Repeated
+clicks share that permission worker. Its native completion resumes the read once,
+only with a fresh same-session scope, unchanged actor/project/selection and
+unchanged original permission versions. Failed or superseded refreshes leave the
+private draft intact and expose the failure. Reopening neither submits accounting
+nor changes an uncertain command's exact explicit-retry identity; the existing
+server read permissions and candidate-delivery lease fence remain authoritative.
 Focused Qt tests exercise this path and bounded worker destruction; the retained
 Windows PostgreSQL/two-client SSE case remains the real network qualification.
 

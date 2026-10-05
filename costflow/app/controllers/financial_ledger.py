@@ -216,8 +216,55 @@ class FinancialLedgerMixin:
         self._v2_run_ledger_worker(identity, analyze, self._v2_ledger_local_loaded)
 
     def _v2_reopen_financial_ledger(self):
+        if self.__dict__.get("_v2_close_requested") or self.__dict__.get("_v2_cloud_session_loss_applied"):
+            return
         identity = self._v2_financial_ledger_project()
         if identity is None:
+            return
+        permission_state = self.__dict__.get("_v2_permission_snapshot_state")
+        request = self.__dict__.get("_v2_permission_snapshot_request") or ()
+        if permission_state is not None and (permission_state != "ready" or len(request) != 4
+                or identity[2] not in request[1]
+                or not self._v2_permission_snapshot_is_current(self.__dict__.get("_v2_permission_snapshot"),
+                    user_id=identity[1], project_uids=request[1])):
+            # Renew before building a client or reading candidates. The delivery
+            # fence remains strict if the renewed lease expires during the read.
+            binding = self._v2_edit_intent_binding()
+            self._v2_prefetch_business_permissions((identity[2],), force=permission_state != "loading")
+            worker = self.__dict__.get("_v2_permission_snapshot_worker")
+            if self.__dict__.get("_v2_permission_snapshot_state") != "loading" or worker is None:
+                self._v2_ledger_failed(self._v2_financial_ledger_identity(),
+                    ValueError("Ledger permissions unavailable; reopen and review"))
+                return
+            intent = (worker, binding, identity)
+            if self.__dict__.get("_v2_pending_ledger_reopen") == intent:
+                return
+            self._v2_pending_ledger_reopen = intent
+            def resume():
+                if self.__dict__.get("_v2_pending_ledger_reopen") != intent:
+                    return
+                self.__dict__.pop("_v2_pending_ledger_reopen", None)
+                if self.__dict__.get("_v2_close_requested") or self.__dict__.get("_v2_view_mode") != ViewMode.COST_CODE:
+                    return
+                current = self._v2_financial_ledger_identity()
+                if (binding != self._v2_edit_intent_binding() or current[:5] != identity[:5]
+                        or self.__dict__.get("_v2_permission_snapshot_worker") is not worker or not worker._may_publish()
+                        or self.__dict__.get("_v2_cloud_session_loss_applied")):
+                    self._v2_publish_permission_status(t("status.cloud.snapshot_edit_rejected"), error=True)
+                    return
+                loaded_request = self.__dict__.get("_v2_permission_snapshot_request") or ()
+                if (self.__dict__.get("_v2_permission_snapshot_state") != "ready" or len(loaded_request) != 4
+                        or identity[2] not in loaded_request[1]
+                        or not self._v2_permission_snapshot_is_current(self.__dict__.get("_v2_permission_snapshot"),
+                            user_id=identity[1], project_uids=loaded_request[1])
+                        or identity[5] and not set(identity[5]) <= set(current[5] or ())):
+                    self._v2_ledger_failed(current, ValueError("Ledger permissions changed; reopen and review"))
+                    return
+                self._v2_reopen_financial_ledger()
+            worker.finished.connect(resume)
+            if worker.isFinished():
+                from PyQt6.QtCore import QTimer
+                QTimer.singleShot(0, resume)  # Idempotent if native finish raced signal attachment.
             return
         store = self._v2_financial_ledger_store()
         try:
