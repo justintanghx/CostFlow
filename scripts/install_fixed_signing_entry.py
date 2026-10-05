@@ -29,6 +29,8 @@ import build_fixed_signing_installation as carrier
 REPO = "justintanghx/CostFlow-Signing"
 PREFIX = "repos/" + REPO
 TAG = "costflow-signing-fixed-v1"
+REBIND_TAG = "costflow-signing-fixed-v5"
+PRESERVED_TAGS = tuple("costflow-signing-fixed-v" + str(n) for n in range(1, 5))
 WORKFLOW = carrier.WORKFLOW
 VARIABLES = ("COSTFLOW_FIXED_WORKFLOW_SHA", "COSTFLOW_FIXED_AUTHORITY_JSON",
              "COSTFLOW_FIXED_AUTHORITY_SHA256", "COSTFLOW_FIXED_AUTHORIZATION_BATCH")
@@ -165,7 +167,7 @@ class Gh:
     header requiring more than 60 seconds stops rather than retrying too early.
     """
     def __init__(self, mode="Check"):
-        self.mode = mode if mode in {"Check", "Install"} else "Owner"
+        self.mode = mode if mode in {"Check", "Install", "RebindRead", "RebindTag", "RebindVariables"} else "Owner"
         self.sequence = 0
         self.last_api = None
 
@@ -177,6 +179,9 @@ class Gh:
                     "/git/trees": "create-tree", "/git/commits": "create-commit",
                     "/actions/variables": "create-variable", "/git/refs": "create-ref"}
         literals.update({"/actions/variables/" + name: "fixed-variable" for name in VARIABLES})
+        literals.update({"/git/ref/tags/" + name: "fixed-tag" for name in (*PRESERVED_TAGS, REBIND_TAG)})
+        literals.update({"/actions/runs?status=" + state + "&per_page=100": "active-run-inventory"
+                         for state in ("queued", "in_progress", "waiting", "requested", "pending")})
         if suffix in literals:
             return PREFIX + suffix, literals[suffix]
         for pattern, stage in ((r"/git/ref/heads/[A-Za-z0-9_%./-]+", "default-branch-ref"),
@@ -274,6 +279,18 @@ class Gh:
             fail("INSTALL_API_PATH", "request-scope-invalid")
         if method == "GET" and body is not None:
             fail("INSTALL_API_PATH", "get-body-forbidden")
+        if stage == "unsupported-endpoint":
+            fail("INSTALL_API_PATH", "endpoint-forbidden")
+        if self.mode in {"RebindRead", "RebindTag", "RebindVariables"} and method != "GET":
+            allowed = (self.mode == "RebindTag" and method == "POST"
+                       and suffix in {"/git/blobs", "/git/trees", "/git/commits", "/git/refs"})
+            allowed |= (self.mode == "RebindVariables" and method == "PATCH"
+                        and suffix in {"/actions/variables/" + name for name in VARIABLES})
+            if not allowed:
+                fail("INSTALL_REBIND_WRITE_SCOPE", "write-forbidden")
+            if suffix == "/git/refs" and (not isinstance(body, dict)
+                    or set(body) != {"ref", "sha"} or body["ref"] != "refs/tags/" + REBIND_TAG):
+                fail("INSTALL_REBIND_WRITE_SCOPE", "ref-forbidden")
         args = ["gh", "api", "--hostname", "github.com", "--method", method, "--include",
                 "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2026-03-10", PREFIX + suffix]
         try:
@@ -987,9 +1004,216 @@ def control_rebind_authority(package_path, plan_path, plan_hash, output, artifac
     return {"candidate": identity, "authority_sha256": variables[VARIABLES[2]]}
 
 
+def rebind_registration(api):
+    """Fresh owner reads, including exact public-variable bytes; never Secret values."""
+    baseline = registration(api)
+    baseline.pop("tag")
+    tags = {}
+    for name in PRESERVED_TAGS:
+        value = api.call("GET", "/git/ref/tags/" + name)
+        tags[name] = {key: value["object"][key] for key in ("type", "sha")}
+    new_tag = api.call("GET", "/git/ref/tags/" + REBIND_TAG, missing=True)
+    baseline.update(preserved_tags=tags, new_tag=None if new_tag is None else {
+        key: new_tag["object"][key] for key in ("type", "sha")})
+    require(all(row["type"] == "commit" and re.fullmatch(r"[0-9a-f]{40}", row["sha"])
+                for row in tags.values()) and tags[PRESERVED_TAGS[-1]]["sha"] == baseline["parent"],
+            "INSTALL_REBIND_PRESERVED_TAGS")
+    require(baseline["required_secret_names_present"] == sorted(SECRETS), "INSTALL_REBIND_SECRET_NAMES")
+    for state in ("queued", "in_progress", "waiting", "requested", "pending"):
+        runs = api.call("GET", "/actions/runs?status=" + state + "&per_page=100")
+        require(runs["total_count"] == 0 and runs["workflow_runs"] == [], "INSTALL_REBIND_ACTIVE_RUNS")
+    baseline["active_runs"] = []
+    require(all(type(value) is str and 0 < len(value.encode()) <= 8192
+                for value in baseline["variables"].values()), "INSTALL_REBIND_EXISTING_VARIABLES")
+    return baseline
+
+
+def validate_rebind_baseline(baseline):
+    variables = baseline["variables"]
+    authority_raw = variables[VARIABLES[1]].encode()
+    old = carrier._json(authority_raw)
+    require(sha256(authority_raw) == variables[VARIABLES[2]]
+            and variables[VARIABLES[0]] == old["workflow_sha"] == baseline["parent"]
+            and old["implementation"] == {"commit": baseline["parent"], "tree": baseline["tree"]}
+            and old["authorization_batch"] == variables[VARIABLES[3]]
+            and old["schema"] == "costflow.fixed_signing_authority.v1" and old["enabled"] is True,
+            "INSTALL_REBIND_BASELINE_VARIABLE_BINDING")
+    require(all(old["approval_template"][key]["approved"] is True
+                for key in ("custody", "signing", "confirmation")), "INSTALL_REBIND_OWNER_AUTHORITY")
+    return old
+
+
+def control_rebind_read(api, output):
+    """Owner-only read route producing the complete input for the offline v5 plan."""
+    baseline = rebind_registration(api)
+    require(baseline["new_tag"] is None, "INSTALL_REBIND_TAG_EXISTS")
+    validate_rebind_baseline(baseline)
+    guard_existing_triggers(api, baseline)
+    files = {}
+    for path in sorted(carrier.FILES):
+        entry = baseline["entries"][path]
+        require(entry["mode"] == "100644", "INSTALL_REBIND_BASELINE_FILE")
+        files[path] = api_blob(api, entry["sha"])
+    require(rebind_registration(api) == baseline, "INSTALL_REBIND_BASELINE_CHANGED")
+    new_directory(output)
+    write(output / "baseline.json", encoded(baseline))
+    with zipfile.ZipFile(output / "owner-baseline37.zip", "x", compression=zipfile.ZIP_STORED) as zipped:
+        for path, raw in files.items():
+            member = zipfile.ZipInfo(path, date_time=(1980, 1, 1, 0, 0, 0))
+            member.create_system, member.external_attr = 3, 0o100644 << 16
+            zipped.writestr(member, raw)
+    (output / "owner-baseline37.zip").chmod(0o600)
+    result = {"baseline_sha256": sha256(encoded(baseline)),
+              "archive_sha256": sha256((output / "owner-baseline37.zip").read_bytes()),
+              "observed_at": dt.datetime.now(dt.UTC).isoformat(), "original_controlled_blobs": 37,
+              "public_variable_sha256": {name: sha256(value.encode())
+                                         for name, value in baseline["variables"].items()},
+              "writes": 0, "dispatch_requested": False, "native_qualified": False}
+    write(output / "readback.json", encoded(result))
+    return result
+
+
+def rebind_material(package_path, manifest_hash, plan_path, plan_hash):
+    raw = plan_path.read_bytes()
+    require(sha256(raw) == plan_hash, "INSTALL_REBIND_PLAN_HASH")
+    plan = carrier._json(raw)
+    manifest_raw = (package_path / "control-rebind-manifest.json").read_bytes()
+    require(sha256(manifest_raw) == manifest_hash == plan["manifest_sha256"], "INSTALL_REBIND_MANIFEST_HASH")
+    manifest = carrier._json(manifest_raw)
+    require(plan["schema"] == "costflow.owner_two_sided_rebind_plan.v1"
+            and manifest["schema"] == "costflow.two_sided_control_rebind.v1"
+            and manifest["signing"]["ref"] == REBIND_TAG
+            and manifest["signing"]["archive"]["path"] == "signing-complete37.zip"
+            and plan["default_branch_must_remain"] == plan["baseline"]["parent"]
+            and plan["reuse_existing_workflow_registration"] is True
+            and plan["baseline"]["new_tag"] is None
+            and plan["preserve_tags"] == plan["baseline"]["preserved_tags"]
+            and set(plan["preserve_tags"]) == set(PRESERVED_TAGS), "INSTALL_REBIND_SCOPE")
+    validate_rebind_baseline(plan["baseline"])
+    require(plan["producer_authority"]["authorization_batch"] != plan["baseline"]["variables"][VARIABLES[3]],
+            "INSTALL_REBIND_CONSUMED_BATCH")
+    archive = package_path / "signing-complete37.zip"
+    require(sha256(archive.read_bytes()) == manifest["signing"]["archive"]["sha256"], "INSTALL_REBIND_ARCHIVE_HASH")
+    with zipfile.ZipFile(archive) as zipped:
+        require(len(zipped.infolist()) == 37 and set(zipped.namelist()) == set(carrier.FILES)
+                and all(not row.is_dir() and row.file_size <= 1024 * 1024
+                        and row.external_attr >> 16 == 0o100644 for row in zipped.infolist()), "INSTALL_REBIND_37")
+        files = {path: zipped.read(path) for path in sorted(carrier.FILES)}
+    rows = [{"path": path, "bytes": len(raw), "sha256": sha256(raw),
+             "git_blob": object_id("blob", raw), "mode": "100644"} for path, raw in files.items()]
+    require(manifest["signing"]["files"] == rows, "INSTALL_REBIND_FILE_HASH")
+    guard_import_closure(plan["baseline"], files)
+    entries = copy.deepcopy(plan["baseline"]["entries"])
+    entries.update({path: {"mode": "100644", "sha": object_id("blob", raw)} for path, raw in files.items()})
+    tree = tree_id(entries)
+    commit, body = commit_identity(tree, plan["baseline"]["parent"], plan["commit_body"]["author"]["date"])
+    require(plan["candidate"] == {"commit": commit, "tree": tree} and plan["commit_body"] == body
+            and plan["tag_body"] == {"ref": "refs/tags/" + REBIND_TAG, "sha": commit}
+            and plan["tree_body"] == {"base_tree": plan["baseline"]["tree"], "tree": [
+                {"path": path, "mode": "100644", "type": "blob", "sha": object_id("blob", raw)}
+                for path, raw in files.items()]}, "INSTALL_REBIND_FROZEN_IDENTITY")
+    return plan, files, entries
+
+
+def rebind_same(api, expected):
+    require(rebind_registration(api) == expected, "INSTALL_REBIND_BASELINE_CHANGED")
+
+
+def rebind_candidate_readback(api, plan, files, entries):
+    commit = api.call("GET", "/git/commits/" + plan["candidate"]["commit"])
+    require(commit["sha"] == plan["candidate"]["commit"] and commit["tree"]["sha"] == plan["candidate"]["tree"]
+            and [row["sha"] for row in commit["parents"]] == [plan["baseline"]["parent"]],
+            "INSTALL_REBIND_COMMIT_READBACK")
+    tree = api.call("GET", "/git/trees/" + plan["candidate"]["tree"] + "?recursive=1")
+    leaves = [row for row in tree["tree"] if row["type"] != "tree"]
+    actual = {row["path"]: {key: row[key] for key in ("mode", "sha")} for row in leaves}
+    require(tree.get("truncated") is False and len(actual) == len(leaves) and actual == entries
+            and tree_id(actual) == plan["candidate"]["tree"], "INSTALL_REBIND_TREE_READBACK")
+    for path, raw in files.items():
+        require(api_blob(api, entries[path]["sha"]) == raw, "INSTALL_REBIND_37_READBACK")
+
+
+def control_rebind_tag(api, package_path, manifest_hash, plan_path, plan_hash, output):
+    """Explicit owner installation: exact objects and one absent v5 tag, no branch/variable writes."""
+    plan, files, entries = rebind_material(package_path, manifest_hash, plan_path, plan_hash)
+    rebind_same(api, plan["baseline"])
+    guard_existing_triggers(api, plan["baseline"])
+    new_directory(output)
+    for path, raw in files.items():
+        rebind_same(api, plan["baseline"])
+        blob = api.call("POST", "/git/blobs", {"encoding": "base64", "content": base64.b64encode(raw).decode()})
+        require(blob["sha"] == entries[path]["sha"], "INSTALL_REBIND_BLOB_WRITE")
+    rebind_same(api, plan["baseline"])
+    tree = api.call("POST", "/git/trees", plan["tree_body"])
+    require(tree["sha"] == plan["candidate"]["tree"], "INSTALL_REBIND_TREE_WRITE")
+    rebind_same(api, plan["baseline"])
+    commit = api.call("POST", "/git/commits", plan["commit_body"])
+    require(commit["sha"] == plan["candidate"]["commit"], "INSTALL_REBIND_COMMIT_WRITE")
+    rebind_candidate_readback(api, plan, files, entries)
+    rebind_same(api, plan["baseline"])
+    api.call("POST", "/git/refs", plan["tag_body"])
+    expected = copy.deepcopy(plan["baseline"])
+    expected["new_tag"] = {"type": "commit", "sha": plan["candidate"]["commit"]}
+    rebind_same(api, expected)
+    rebind_candidate_readback(api, plan, files, entries)
+    rebind_same(api, expected)
+    result = {"candidate": plan["candidate"], "default_branch": expected["parent"],
+              "preserved_tags": expected["preserved_tags"], "controlled_blobs_read_back": 37,
+              "public_variables_changed": False, "dispatch_requested": False, "native_qualified": False}
+    write(output / "tag-readback.json", encoded(result))
+    return result
+
+
+def control_rebind_variables(api, package_path, manifest_hash, plan_path, plan_hash,
+                             authority_path, variables_hash, output):
+    """Explicit later owner operation; four existing public variables, authority hash last."""
+    plan, files, entries = rebind_material(package_path, manifest_hash, plan_path, plan_hash)
+    raw = (authority_path / "variables.json").read_bytes()
+    require(sha256(raw) == variables_hash, "INSTALL_REBIND_VARIABLES_HASH")
+    variables = carrier._json(raw)
+    binding = carrier._json((authority_path / "request-binding.json").read_bytes())
+    require(binding["implementation"] == plan["candidate"] and binding["new_tag"] == REBIND_TAG
+            and binding["policy_sha256"] == sha256(files["scripts/cloud_fixed_signing_policy.json"]),
+            "INSTALL_REBIND_AUTHORITY_SCOPE")
+    artifact = binding["artifact_id"]
+    require(re.fullmatch(r"[1-9][0-9]{0,18}", artifact or "") and int(artifact) <= 2**63 - 1,
+            "INSTALL_REBIND_ARTIFACT_INPUT")
+    packet, permission, budget, exact = authority(files, plan["candidate"],
+        plan["producer_authority"]["authorization_batch"], artifact, plan["baseline_sha256"],
+        plan["owner_available_weighted_minutes"])
+    existing = validate_rebind_baseline(plan["baseline"])
+    for key in ("custody", "confirmation"):
+        packet["approval_template"][key] = copy.deepcopy(existing["approval_template"][key])
+    exact[VARIABLES[1]], exact[VARIABLES[2]] = encoded(packet).decode(), sha256(encoded(packet))
+    require(variables == exact and set(variables) == set(VARIABLES)
+            and (authority_path / "authority.json").read_bytes() == encoded(packet)
+            and (authority_path / "native-permission.json").read_bytes() == encoded(permission)
+            and (authority_path / "zero-spend-allocation.json").read_bytes() == encoded(budget),
+            "INSTALL_REBIND_EXACT_AUTHORITY")
+    expected = copy.deepcopy(plan["baseline"])
+    expected["new_tag"] = {"type": "commit", "sha": plan["candidate"]["commit"]}
+    rebind_same(api, expected)
+    rebind_candidate_readback(api, plan, files, entries)
+    new_directory(output)
+    # Every intermediate combination fails the authority's exact workflow/batch/hash checks.
+    for name in (VARIABLES[0], VARIABLES[3], VARIABLES[1], VARIABLES[2]):
+        rebind_same(api, expected)
+        api.call("PATCH", "/actions/variables/" + name, {"name": name, "value": variables[name]})
+        expected["variables"][name] = variables[name]
+        rebind_same(api, expected)
+    rebind_candidate_readback(api, plan, files, entries)
+    rebind_same(api, expected)
+    result = {"candidate": plan["candidate"], "artifact_id": artifact,
+              "authority_sha256": variables[VARIABLES[2]], "public_variables_read_back": 4,
+              "controlled_blobs_read_back": 37, "dispatch_requested": False, "native_qualified": False}
+    write(output / "variables-readback.json", encoded(result))
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("Package", "Check", "Install", "RebindPackage", "RebindPlan", "RebindAuthority"), default="Check")
+    parser.add_argument("--mode", choices=("Package", "Check", "Install", "RebindPackage", "RebindPlan", "RebindAuthority",
+                                         "RebindRead", "RebindTag", "RebindVariables"), default="Check")
     parser.add_argument("--package", type=Path)
     parser.add_argument("--manifest-sha256")
     parser.add_argument("--output", type=Path, required=True)
@@ -1005,10 +1229,24 @@ def main():
     parser.add_argument("--baseline-sha256")
     parser.add_argument("--baseline-archive", type=Path)
     parser.add_argument("--billing-evidence-sha256")
+    parser.add_argument("--authority-directory", type=Path)
+    parser.add_argument("--variables-sha256")
     args = parser.parse_args()
     api = None
     try:
-        if args.mode == "RebindAuthority":
+        if args.mode == "RebindRead":
+            api = Gh(args.mode)
+            result = control_rebind_read(api, args.output)
+        elif args.mode in {"RebindTag", "RebindVariables"}:
+            require(all((args.package, args.manifest_sha256, args.plan, args.plan_sha256)), "INSTALL_REBIND_ARGUMENTS")
+            api = Gh(args.mode)
+            if args.mode == "RebindTag":
+                result = control_rebind_tag(api, args.package, args.manifest_sha256, args.plan, args.plan_sha256, args.output)
+            else:
+                require(all((args.authority_directory, args.variables_sha256)), "INSTALL_REBIND_ARGUMENTS")
+                result = control_rebind_variables(api, args.package, args.manifest_sha256, args.plan, args.plan_sha256,
+                    args.authority_directory, args.variables_sha256, args.output)
+        elif args.mode == "RebindAuthority":
             require(all((args.package, args.plan, args.plan_sha256, args.artifact_id)), "INSTALL_REBIND_ARGUMENTS")
             result = control_rebind_authority(args.package, args.plan, args.plan_sha256, args.output, args.artifact_id)
         elif args.mode == "RebindPlan":

@@ -1,5 +1,6 @@
 """Real versioned controller closures with explicitly offline CI/native records."""
 
+import copy
 import json
 import os
 import subprocess
@@ -9,11 +10,59 @@ from pathlib import Path
 
 import pytest
 import test_fixed_signing_workflow_serial as serial
+from test_fixed_signing_owner_installation import Api
 
 from scripts import install_fixed_signing_entry as installer
 
 ROOT = Path(__file__).resolve().parents[1]
 PRODUCT = "5713c498bd7121e0d91cc20ad2eb6eaceeb20547"
+
+
+class OwnerApi(Api):
+    """Original owner blobs/Git objects with an injected transport, no network."""
+    def __init__(self, baseline, files):
+        super().__init__()
+        self.parent, self.tree = baseline["parent"], baseline["tree"]
+        self.entries, self.variables = copy.deepcopy(baseline["entries"]), copy.deepcopy(baseline["variables"])
+        self.workflows = copy.deepcopy(baseline["workflows"])
+        self.tags, self.new_tag = copy.deepcopy(baseline["preserved_tags"]), None
+        self.blobs.update({installer.object_id("blob", raw): raw for raw in files.values()})
+        self.blobs[installer.object_id("blob", b"preserve unrelated owner bytes\n")] = b"preserve unrelated owner bytes\n"
+        self.active = False
+        self.injected = None
+
+    def call(self, method, suffix, body=None, missing=False):
+        if self.injected:
+            self.injected(method, suffix, body)
+        handled = True
+        if method == "GET" and suffix.startswith("/git/ref/tags/"):
+            name = suffix.rsplit("/", 1)[1]
+            tag = self.new_tag if name == installer.REBIND_TAG else self.tags[name]
+            result = None if tag is None else {"object": tag}
+        elif method == "GET" and suffix.startswith("/actions/runs?"):
+            result = {"total_count": int(self.active), "workflow_runs": [{"id": 900}] if self.active else []}
+        elif method == "GET" and suffix.startswith("/git/commits/"):
+            oid = suffix.rsplit("/", 1)[1]
+            result = {"sha": oid, "tree": {"sha": self.tree if oid == self.parent else self.target_tree},
+                      "parents": [] if oid == self.parent else [{"sha": self.parent}]}
+        elif method == "GET" and suffix.startswith("/git/trees/"):
+            oid = suffix.rsplit("/", 1)[1].split("?")[0]
+            entries = self.entries if oid == self.tree else self.target_entries
+            result = {"truncated": False, "tree": [{"path": p, "type": "blob", **row} for p, row in entries.items()]}
+        elif method == "POST" and suffix == "/git/refs":
+            assert body["ref"] == "refs/tags/" + installer.REBIND_TAG and self.new_tag is None
+            self.new_tag = {"type": "commit", "sha": body["sha"]}
+            result = {}
+        elif method == "PATCH" and suffix.startswith("/actions/variables/"):
+            assert body["name"] == suffix.rsplit("/", 1)[1]
+            self.variables[body["name"]] = body["value"]
+            result = {}
+        else:
+            handled = False
+            result = super().call(method, suffix, body, missing)
+        if handled:
+            self.calls.append((method, suffix, copy.deepcopy(body)))
+        return result
 
 
 @pytest.fixture(scope="module")
@@ -212,13 +261,15 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
                "commit", "-qm", "offline v4 owner baseline")
     old_identity = {"commit": serial.git(owner_repo, "rev-parse", "HEAD"),
                     "tree": serial.git(owner_repo, "rev-parse", "HEAD^{tree}")}
-    _, _, _, variables = installer.authority(files, old_identity, "6" * 64, "200", "7" * 64, 1160)
+    _, _, _, variables = installer.authority(files, old_identity, "5" * 64, "200", "7" * 64, 1160)
     entries = {path: {"mode": "100644", "sha": installer.object_id("blob", raw)} for path, raw in files.items()}
     entries["README.md"] = {"mode": "100644", "sha": installer.object_id("blob", b"preserve unrelated owner bytes\n")}
     baseline = {"parent": old_identity["commit"], "tree": installer.tree_id(entries), "entries": entries,
         "workflows": [{"id": 123, "path": installer.WORKFLOW, "state": "active"}],
         "variables": variables, "new_tag": None, "preserved_tags": {
-            "costflow-signing-fixed-v" + str(n): {"type": "commit", "sha": str(n) * 40} for n in (1, 2, 3, 4)}}
+            "costflow-signing-fixed-v" + str(n): {"type": "commit", "sha": str(n) * 40 if n != 4 else old_identity["commit"]}
+            for n in (1, 2, 3, 4)}, "repository_id": 999, "default_branch": "main",
+        "required_secret_names_present": sorted(installer.SECRETS), "active_runs": []}
     assert baseline["tree"] == old_identity["tree"]
     baseline_path = tmp_path / "baseline.json"
     baseline_path.write_bytes(installer.encoded(baseline))
@@ -280,6 +331,44 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
     assert authority["implementation"] == plan["candidate"]
     assert authority["execution_scope"]["artifacts"] == ["200"]
     assert authority["approval_template"]["custody"] == json.loads(baseline["variables"][installer.VARIABLES[1]])["approval_template"]["custody"]
+    api = OwnerApi(baseline, files)
+    readback = installer.control_rebind_read(api, tmp_path / "fresh-owner-read")
+    assert readback["original_controlled_blobs"] == 37 and readback["writes"] == 0
+    assert json.loads((tmp_path / "fresh-owner-read/baseline.json").read_bytes()) == baseline
+    assert all(method == "GET" for method, _suffix, _body in api.calls)
+    plan_hash, manifest_hash = installer.sha256(plan_path.read_bytes()), installer.sha256(manifest_path.read_bytes())
+    result = installer.control_rebind_tag(api, packet["root"], manifest_hash, plan_path, plan_hash, tmp_path / "install-tag")
+    assert result["candidate"] == plan["candidate"] and api.parent == old_identity["commit"]
+    assert api.tags == baseline["preserved_tags"] and api.variables == baseline["variables"]
+    tag_call_count = len([row for row in api.calls if row[0] == "POST" and row[1] == "/git/refs"])
+    assert tag_call_count == 1
+    with pytest.raises(installer.Error, match="INSTALL_REBIND_BASELINE_CHANGED"):
+        installer.control_rebind_tag(api, packet["root"], manifest_hash, plan_path, plan_hash, tmp_path / "repeat-tag")
+    assert len([row for row in api.calls if row[0] == "POST" and row[1] == "/git/refs"]) == 1
+    documents = tmp_path / "artifact-authority"
+    result = installer.control_rebind_variables(api, packet["root"], manifest_hash, plan_path, plan_hash,
+        documents, installer.sha256((documents / "variables.json").read_bytes()), tmp_path / "install-variables")
+    assert result["public_variables_read_back"] == 4 and api.variables == variables
+    assert [row[2]["name"] for row in api.calls if row[0] == "PATCH"] == [
+        installer.VARIABLES[0], installer.VARIABLES[3], installer.VARIABLES[1], installer.VARIABLES[2]]
+    assert all(row[1].startswith("/actions/variables/") for row in api.calls if row[0] == "PATCH")
+    assert not result["dispatch_requested"] and not result["native_qualified"]
+    for failure in ("active-run", "variable-drift", "main-drift", "tag-drift", "bad-authority-hash"):
+        blocked = OwnerApi(baseline, files)
+        if failure == "active-run":
+            blocked.active = True
+        elif failure == "variable-drift":
+            blocked.variables[installer.VARIABLES[3]] = "9" * 64
+        elif failure == "tag-drift":
+            blocked.tags[installer.PRESERVED_TAGS[0]]["sha"] = "9" * 40
+        elif failure == "main-drift":
+            blocked.injected = lambda method, suffix, _body, blocked=blocked: setattr(blocked, "tree", "9" * 40) if suffix == "/git/ref/heads/main" else None
+        else:
+            blocked.variables[installer.VARIABLES[2]] = "9" * 64
+        with pytest.raises(installer.Error):
+            installer.control_rebind_tag(blocked, packet["root"], manifest_hash, plan_path, plan_hash, tmp_path / failure)
+        assert all(method == "GET" for method, _suffix, _body in blocked.calls)
+        assert not (tmp_path / failure).exists()
     with zipfile.ZipFile(packet["archive"]) as zipped:
         for path in installer.carrier.FILES:
             (owner_repo / path).write_bytes(zipped.read(path))
