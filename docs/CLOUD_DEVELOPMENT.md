@@ -36,6 +36,18 @@ python -B -m scripts.cloud_workload_fixture --source-rows 30000 --output <NEW_OU
 
 输出为现有 `SourceImportRequest` 可解析的初始/增量 JSON、逐叶预期 JSONL、
 fixture manifest 与生成资源记录。文件可重复生成；已有输出拒绝覆盖。
+接收已有文件后，复用同一脚本做只读 intake；预期哈希须来自已接受的生成记录，
+不能临时从待接收 manifest 自己计算并当成可信来源：
+
+```sh
+python -B -m scripts.cloud_workload_fixture --verify-fixture <FIXTURE_DIR> \
+  --expected-manifest-sha256 <ACCEPTED_MANIFEST_SHA256>
+```
+
+入口先核对固定 manifest 哈希及六个输入/oracle 文件的大小与哈希，再按独立整数
+公式重算初始、100/1000 变化及声明的人工目标。每个文件只读一次；缺失、增减叶、
+改写后重新计算的错误 oracle、错误模式/数量/人工控制或虚假资格标志均失败。
+文件必须有界且为普通文件，拒绝符号链接；不会写入输入、联网或启动运行时。
 `expected_leaves` 用独立整数分公式，不读取源输入或调用投影器；金额抵消、
 缺叶/重叶、错误项目或未知人工行都不能通过。基准金额为 **3,029,847.04**，
 两轮自动金额为 **3,030,047.04 / 3,033,847.04**；人工金额覆盖另外按明确
@@ -55,6 +67,22 @@ SQL 与 API 的成本摘要及其发布 revision（初始阶段、两轮变化�
 当前仅验证了请求/模型
 和小规模纯投影/人工输入叠加，真实 PG 锁、并发、publication/readback 全链仍待验收。
 若真实运行失败，保留差异并判为待开发/待验收，不修改 oracle 迁就结果。
+
+现有 harness 在代表性模式完成末轮 SQL/API 及两个 observer 后，另存不覆盖的
+`representative-final-readback.json`，在原 metrics 记录它的大小、SHA256 和核对结果。
+它复用已完成查询，保存末轮源/叶、成本摘要、人工金额、备注、导入重放/409、
+三/四编辑器 OCC 以及 observer 金额/备注摘录。接收后可离线复核同一份输入和读回：
+
+```sh
+python -B -m scripts.cloud_workload_fixture --verify-fixture <FIXTURE_DIR> \
+  --expected-manifest-sha256 <ACCEPTED_MANIFEST_SHA256> \
+  --readback <RETAINED_OUTPUT>/representative-final-readback.json
+```
+
+成功只表示摘录与此固定 oracle 匹配；摘录不足以重算完整 snapshot content hash，
+也不见证 HTTP/PG/worker 执行、job 终态、两个独立进程、源码身份或正向清理。
+这些资格始终保持 false，必须与实际 harness 的源码/runtime/JUnit/终态和清理证据
+一起审查。失败返回 2，仅输出错误类型，不回显输入或私密值。
 
 最终 30k/45k 离线生成样本用 CPU **5.31s**、墙钟 **5.31s**，进程峰值 RSS
 **88.8 MiB**，全部文件 **15,882,800 bytes**。初始 delta 逻辑体

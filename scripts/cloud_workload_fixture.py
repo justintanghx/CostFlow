@@ -11,7 +11,7 @@ import json
 import sys
 import time
 from collections import defaultdict
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 MODE = "representative-v1"
@@ -68,7 +68,10 @@ def expected_leaves(count, phase=0):
 
 
 def cents(value):
-    amount = Decimal(str(value)) * 100
+    try:
+        amount = Decimal(str(value)) * 100
+    except InvalidOperation as exc:
+        raise ValueError("synthetic money readback must contain exact finite cents") from exc
     if not amount.is_finite() or amount != amount.to_integral_value():
         raise ValueError("synthetic money readback must contain exact finite cents")
     return int(amount)
@@ -175,6 +178,121 @@ def verify_source_readback(actual, count, phase=0):
     return {"source_rows": len(observed), "source_total_cents": sum(observed.values()), "phase": phase}
 
 
+def _read_fixture_file(path, limit):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
+        raise ValueError("synthetic input must be a bounded regular file without a symlink")
+    with path.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("synthetic input exceeds its byte limit")
+    return raw
+
+
+def _checked_digest(value):
+    if not isinstance(value, str) or len(value) != 64 or any(c not in "0123456789abcdef" for c in value.lower()):
+        raise ValueError("expected synthetic manifest SHA256 must contain 64 hex characters")
+    return value.lower()
+
+
+def validate_fixture(directory, expected_manifest_sha256):
+    """Read-only intake: require a trusted pin, then check every payload against the oracle."""
+    from business_api.models import SourceImportRequest
+
+    expected_digest = _checked_digest(expected_manifest_sha256)
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError("synthetic fixture intake must be a regular directory")
+    raw = _read_fixture_file(directory / "fixture-manifest.json", 64 * 1024)
+    if hashlib.sha256(raw).hexdigest() != expected_digest:
+        raise ValueError("synthetic manifest does not match the supplied immutable pin")
+    manifest = json.loads(raw)
+    assert isinstance(manifest, dict)
+    count = checked_size(manifest["source_rows"])
+    names = {"initial-source.json", "expected-leaves.jsonl", "delta-1.json", "expected-delta-1.jsonl",
+             "delta-2.json", "expected-delta-2.jsonl"}
+    assert manifest["schema"] == "costflow.synthetic_business_fixture.v1" and manifest["mode"] == MODE
+    assert manifest["target_leaf_rows"] == count * 3 // 2
+    assert manifest["phases"] == [phase_summary(count, phase) for phase in (0, 1, 2)]
+    assert manifest["edit_controls"] == edit_controls(count) and manifest["same_row_race_editors"] == [3, 4]
+    assert all(manifest[key] is False for key in (
+        "execution_performed", "business_acceptance_qualified", "performance_qualified"))
+    assert set(manifest["files"]) == names
+    payloads = {}
+    for name in names:
+        payload = _read_fixture_file(directory / name, 32 * 1024 * 1024)
+        info = manifest["files"][name]
+        assert len(payload) == info["bytes"] and hashlib.sha256(payload).hexdigest() == info["sha256"]
+        payloads[name] = payload
+    for phase in (0, 1, 2):
+        source_name = "initial-source.json" if phase == 0 else f"delta-{phase}.json"
+        oracle_name = "expected-leaves.jsonl" if phase == 0 else f"expected-delta-{phase}.jsonl"
+        body = json.loads(payloads[source_name])
+        checked = SourceImportRequest.model_validate(body)
+        changed = count if phase == 0 else min((0, 100, 1000)[phase], count)
+        assert body == {"source_kind": "source_rows", "source_key": "speed_lark", "base_revision": phase,
+                        "import_mode": "incremental", "rows": source_snapshot(count, phase)[:changed]}
+        expected = (row for row in expected_leaves(count, phase)
+                    if int(row["record_key"].split(":")[1]) < changed)
+        expected_source = defaultdict(int)
+        for line, oracle in zip(payloads[oracle_name].splitlines(), expected, strict=True):
+            assert json.loads(line) == oracle, "synthetic stored oracle differs from independent integer formula"
+            expected_source[oracle["record_key"]] += oracle["amount_cents"]
+        observed_source = {row["record_key"]: cents(row["amount"]) for row in checked.rows}
+        assert len(observed_source) == len(checked.rows) and observed_source == expected_source
+    return {"fixture_validated": True, "manifest_sha256": expected_digest, "source_rows": count,
+            "leaf_rows": count * 3 // 2, "phases": manifest["phases"], "network_requests": 0,
+            "business_acceptance_qualified": False, "performance_qualified": False}
+
+
+def verify_final_readback(observed, count):
+    """Match final supplied SQL/API excerpts; this never witnesses their execution."""
+    checked_size(count)
+    assert isinstance(observed, dict)
+    assert observed["schema"] == "costflow.synthetic_business_readback.v1" and observed["fixture_mode"] == MODE
+    assert observed["source_rows"] == count and type(observed["phase"]) is int and observed["phase"] == 2
+    sources = verify_source_readback(observed["sources"], count, 2)
+    controls = edit_controls(count)
+    targets = select_edit_targets(observed["leaves"], count)
+    required_amounts = {target["row_id"]: control["phase_values"][1]
+                        for target, control in zip(targets, controls, strict=True) if control["field"] == "split_amount"}
+    amounts = observed["manual_amounts"]
+    assert set(amounts) == set(required_amounts), "synthetic final amount controls must match declared cells"
+    assert all(cents(amounts[key]) == cents(value) for key, value in required_amounts.items())
+    leaves = verify_leaf_readback(observed["leaves"], count, 2, manual_amounts=required_amounts)
+    financial = verify_financial_readback(observed["financial_sql"], observed["financial_api_payload"], leaves["total_cents"])
+    replays = observed["import_replay_checks"]
+    assert len(replays) == 2 and [row["round"] for row in replays] == [1, 2]
+    assert all(row["same_key_identical"] is True and row["overlap_stale_code"] == "revision_conflict" for row in replays)
+    races = observed["same_row_occ"]
+    assert len(races) == 2 and [row["editors"] for row in races] == [3, 4]
+    for race in races:
+        assert sorted(race["statuses"]) == [200, *([409] * (race["editors"] - 1))]
+        assert race["conflict_codes"] == ["revision_conflict"] * (race["editors"] - 1)
+        assert race["identical_winner_replay"] is True and race["losers_retried"] is False
+    notes = {target["row_id"]: control["phase_values"][1]
+             for target, control in zip(targets, controls, strict=True) if control["field"] == "remark"}
+    notes[targets[0]["row_id"]] = f'same-cell-{races[-1]["statuses"].index(200)}'
+    sql_amounts = {row["row_id"]: cents(row["split_amount"]) for row in observed["leaves"]}
+    observers = observed["observers"]
+    assert isinstance(observers, dict)
+    assert set(observers) == {"observer-a", "observer-b"}
+    identities = []
+    for observer in observers.values():
+        assert isinstance(observer["revision"], str) and observer["revision"]
+        digest = _checked_digest(observer["content_hash"])
+        assert observer["transport"] in {"compatibility-json", "default-bundle-v6"}
+        identities.append((observer["revision"], digest, observer["transport"]))
+        by_id = {row["row_key"]: row["values"] for row in observer["rows"]}
+        assert len(by_id) == len(observer["rows"]) and set(by_id) == set(sql_amounts)
+        assert all(cents(by_id[key]["split_amount"]) == amount for key, amount in sql_amounts.items())
+        assert all(by_id[key]["remark"] == value for key, value in notes.items())
+    assert identities[0] == identities[1], "synthetic independent observers did not converge"
+    return {"readback_matches_oracle": True, "source_oracle": sources, "leaf_oracle": leaves, **financial,
+            "verified_observers": 2, "verified_note_controls": len(notes), "verified_import_replays": 2,
+            "verified_occ_editor_counts": [3, 4], "execution_witnessed": False,
+            "snapshot_hash_verified_from_excerpts": False, "job_terminals_verified": False,
+            "business_acceptance_qualified": False, "performance_qualified": False}
+
+
 def prepare_fixture(output, count):
     checked_size(count)
     root = Path(__file__).resolve().parents[1]
@@ -261,10 +379,29 @@ def prepare_fixture(output, count):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source-rows", type=int, default=1000)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--source-rows", type=int)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--output", type=Path)
+    mode.add_argument("--verify-fixture", type=Path)
+    parser.add_argument("--expected-manifest-sha256")
+    parser.add_argument("--readback", type=Path, help="Final synthetic readback excerpts, not execution authority")
     args = parser.parse_args(argv)
-    print(json.dumps(prepare_fixture(args.output, args.source_rows), sort_keys=True))
+    if args.verify_fixture is None and (args.expected_manifest_sha256 or args.readback):
+        parser.error("--expected-manifest-sha256/--readback require --verify-fixture")
+    if args.verify_fixture is not None and (not args.expected_manifest_sha256 or args.source_rows is not None):
+        parser.error("fixture verification requires its expected manifest SHA256; size comes from that manifest")
+    try:
+        if args.verify_fixture is not None:
+            result = validate_fixture(args.verify_fixture, args.expected_manifest_sha256)
+            if args.readback is not None:
+                observed = json.loads(_read_fixture_file(args.readback, 64 * 1024 * 1024))
+                result["readback"] = verify_final_readback(observed, result["source_rows"])
+        else:
+            result = prepare_fixture(args.output, args.source_rows if args.source_rows is not None else 1000)
+    except (AssertionError, KeyError, TypeError, ValueError, OSError) as exc:
+        print(json.dumps({"status": "blocked", "error_type": type(exc).__name__}, sort_keys=True))
+        return 2
+    print(json.dumps(result, sort_keys=True))
     return 0
 
 

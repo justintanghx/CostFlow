@@ -5,8 +5,11 @@ import asyncio
 import copy
 import hashlib
 import json
+import socket
 import threading
+from collections import Counter
 from dataclasses import asdict
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -229,8 +232,6 @@ def test_supported_inputs_and_exact_100_then_1000_change_sets():
 
 
 def test_generation_is_reproducible_and_labels_actual_execution_pending(tmp_path, monkeypatch):
-    import socket
-
     monkeypatch.setattr(socket, "socket", lambda *a, **kw: pytest.fail("Fixture preparation opened a network socket"))
     outputs = [tmp_path / "a", tmp_path / "b"]
     manifests = []
@@ -250,6 +251,240 @@ def test_generation_is_reproducible_and_labels_actual_execution_pending(tmp_path
     with pytest.raises(FileExistsError):
         mod.prepare_fixture(outputs[0], 4)
     assert (outputs[0] / "initial-source.json").read_bytes() == before
+
+
+def pinned_fixture(tmp_path):
+    output = tmp_path / "fixture"
+    report = mod.prepare_fixture(output, 4)
+    return output, report["manifest"]["sha256"]
+
+
+def repin_fixture(output):
+    """Tamper-test pin, never an authority to qualify the rewritten contents."""
+    path = output / "fixture-manifest.json"
+    manifest = json.loads(path.read_bytes())
+    for name in manifest["files"]:
+        raw = (output / name).read_bytes()
+        manifest["files"][name] = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+    raw = json.dumps(manifest).encode()
+    path.write_bytes(raw)
+    return hashlib.sha256(raw).hexdigest()
+
+
+def test_pinned_fixture_intake_reads_each_payload_once_without_network_or_mutation(tmp_path, monkeypatch):
+    output, pin = pinned_fixture(tmp_path)
+    before = {p.name: p.read_bytes() for p in output.iterdir()}
+    reads = Counter()
+    original = mod._read_fixture_file
+
+    def read(path, limit):
+        reads[path.name] += 1
+        return original(path, limit)
+
+    monkeypatch.setattr(mod, "_read_fixture_file", read)
+    monkeypatch.setattr(socket, "socket", lambda *a, **kw: pytest.fail("Read-only intake opened a socket"))
+    proof = mod.validate_fixture(output, pin.upper())
+    assert proof["fixture_validated"] and proof["manifest_sha256"] == pin
+    assert proof["source_rows"] == 4 and proof["leaf_rows"] == 6 and proof["network_requests"] == 0
+    assert proof["business_acceptance_qualified"] is proof["performance_qualified"] is False
+    assert reads == Counter({name: 1 for name in before if name != "generation.json"})
+    assert {p.name: p.read_bytes() for p in output.iterdir()} == before
+
+
+@pytest.mark.parametrize("fault", [
+    "pin", "invalid-pin", "payload-hash", "missing-file", "source-money", "source-base",
+    "source-kind", "oracle-money", "oracle-missing", "oracle-extra", "schema", "mode", "size",
+    "leaf-count", "phases", "edit-controls", "races", "execution", "business", "performance", "file-list",
+])
+def test_pinned_intake_rejects_byte_and_semantic_tampering_even_with_recomputed_pin(tmp_path, fault):
+    output, pin = pinned_fixture(tmp_path)
+    manifest_path = output / "fixture-manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    if fault == "pin":
+        pin = "0" * 64
+    elif fault == "invalid-pin":
+        pin = "owner-private-value"
+    elif fault == "payload-hash":
+        with (output / "initial-source.json").open("ab") as stream:
+            stream.write(b" ")
+    elif fault == "missing-file":
+        (output / "expected-leaves.jsonl").rename(output / "removed-oracle.jsonl")
+    elif fault.startswith("source-"):
+        path = output / "delta-2.json"
+        body = json.loads(path.read_bytes())
+        if fault == "source-money":
+            body["rows"][0]["amount"] = "0.00"
+        else:
+            body["base_revision" if fault == "source-base" else "source_kind"] = 1 if fault == "source-base" else "wrong"
+        path.write_text(json.dumps(body), encoding="utf-8")
+        pin = repin_fixture(output)
+    elif fault.startswith("oracle-"):
+        path = output / "expected-delta-2.jsonl"
+        rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+        if fault == "oracle-money":
+            rows[0]["amount_cents"] += 1
+        elif fault == "oracle-missing":
+            rows.pop()
+        else:
+            rows.append(rows[0])
+        path.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+        pin = repin_fixture(output)
+    else:
+        fields = {"schema": ("schema", "wrong"), "mode": ("mode", "historical-smoke"),
+                  "size": ("source_rows", True), "leaf-count": ("target_leaf_rows", 5),
+                  "phases": ("phases", []), "edit-controls": ("edit_controls", []),
+                  "races": ("same_row_race_editors", [2, 4]), "execution": ("execution_performed", True),
+                  "business": ("business_acceptance_qualified", True), "performance": ("performance_qualified", True),
+                  "file-list": ("files", {})}
+        key, value = fields[fault]
+        manifest[key] = value
+        raw = json.dumps(manifest).encode()
+        manifest_path.write_bytes(raw)
+        pin = hashlib.sha256(raw).hexdigest()
+    with pytest.raises((AssertionError, KeyError, ValueError, OSError)):
+        mod.validate_fixture(output, pin)
+
+
+def test_intake_file_guard_rejects_oversize_directory_and_symlink_before_read(tmp_path, monkeypatch):
+    path = tmp_path / "bounded.json"
+    path.write_bytes(b"abcd")
+    with pytest.raises(ValueError):
+        mod._read_fixture_file(path, 3)
+    with pytest.raises(ValueError):
+        mod._read_fixture_file(tmp_path, 10)
+    monkeypatch.setattr(Path, "is_symlink", lambda _path: True)
+    with pytest.raises(ValueError):
+        mod._read_fixture_file(path, 10)
+    with pytest.raises(ValueError):
+        mod.validate_fixture(tmp_path, "0" * 64)
+
+
+def simulated_final_readback():
+    """Pure projection plus supplied excerpts; no API/PG/thread execution claim."""
+    sources, result = projected(4, 2)
+    leaves = leaf_rows(result)
+    targets = mod.select_edit_targets(leaves, 4)
+    amounts = {targets[1]["row_id"]: "153.00", targets[3]["row_id"]: "155.00"}
+    notes = {targets[0]["row_id"]: "same-cell-2", targets[2]["row_id"]: "manual-2-2"}
+    for row in leaves:
+        if row["row_id"] in amounts:
+            row["split_amount"] = amounts[row["row_id"]]
+    observer = {"revision": "flow:7", "content_hash": "a" * 64, "transport": "compatibility-json",
+                "rows": [{"row_key": row["row_id"], "values": {"split_amount": row["split_amount"],
+                         "remark": notes.get(row["row_id"], "")}} for row in leaves]}
+    return {"schema": "costflow.synthetic_business_readback.v1", "fixture_mode": mod.MODE,
+            "source_rows": 4, "phase": 2, "sources": sources, "leaves": leaves, "manual_amounts": amounts,
+            "financial_sql": {"output_revision": 7, "values": {"summary_dynamic_cost": "462.97"}},
+            "financial_api_payload": {"projection_revision": "cost_summary:7", "source_complete": True,
+                "rows": [{"row_key": "project-1", "values": {"summary_dynamic_cost": "462.97"}}]},
+            "import_replay_checks": [{"round": phase, "same_key_identical": True,
+                                       "overlap_stale_code": "revision_conflict"} for phase in (1, 2)],
+            "same_row_occ": [{"editors": editors, "statuses": [409, 409, 200, *([409] if editors == 4 else [])],
+                "conflict_codes": ["revision_conflict"] * (editors - 1),
+                "identical_winner_replay": True, "losers_retried": False} for editors in (3, 4)],
+            "observers": {"observer-a": copy.deepcopy(observer), "observer-b": copy.deepcopy(observer)}}
+
+
+@pytest.mark.parametrize("transport", ["compatibility-json", "default-bundle-v6"])
+def test_final_readback_matches_independent_money_but_never_qualifies_execution(transport):
+    observed = simulated_final_readback()
+    for observer in observed["observers"].values():
+        observer["transport"] = transport
+    proof = mod.verify_final_readback(observed, 4)
+    assert proof["readback_matches_oracle"] and proof["financial_sql_and_api_match"]
+    assert proof["leaf_oracle"]["total_cents"] == 46297
+    assert proof["verified_occ_editor_counts"] == [3, 4] and proof["verified_import_replays"] == 2
+    assert proof["verified_observers"] == 2 and proof["verified_note_controls"] == 2
+    assert all(proof[key] is False for key in ("execution_witnessed", "snapshot_hash_verified_from_excerpts",
+               "job_terminals_verified", "business_acceptance_qualified", "performance_qualified"))
+
+
+@pytest.mark.parametrize("fault", [
+    "schema", "mode", "count", "phase", "source-money", "leaf-offsetting", "manual-value", "manual-extra",
+    "note-amount", "sql-money", "api-money", "api-revision", "replay-false", "stale-code", "replay-missing",
+    "occ-extra-winner", "occ-code", "winner-replay", "loser-retry", "occ-missing", "observer-missing",
+    "observer-duplicate", "observer-money", "note-value", "race-note", "revision", "hash", "bad-hash", "transport",
+])
+def test_final_readback_rejects_control_and_convergence_gaps(fault):
+    observed = simulated_final_readback()
+    other = observed["observers"]["observer-b"]
+    if fault in {"schema", "mode", "count", "phase"}:
+        key = {"mode": "fixture_mode", "count": "source_rows"}.get(fault, fault)
+        observed[key] = "wrong" if fault in {"schema", "mode"} else 6 if fault == "count" else 1
+    elif fault == "source-money":
+        observed["sources"][0]["amount"] = "0.00"
+    elif fault == "leaf-offsetting":
+        observed["leaves"][0]["split_amount"] += 1
+        observed["leaves"][1]["split_amount"] -= 1
+    elif fault == "manual-value":
+        observed["manual_amounts"][next(iter(observed["manual_amounts"]))] = "999.00"
+    elif fault in {"manual-extra", "note-amount"}:
+        observed["manual_amounts"][observed["leaves"][0]["row_id"]] = "999.00"
+        if fault == "note-amount":
+            observed["leaves"][0]["split_amount"] = "999.00"
+    elif fault in {"sql-money", "api-money", "api-revision"}:
+        if fault == "sql-money":
+            observed["financial_sql"]["values"]["summary_dynamic_cost"] = "462.96"
+        elif fault == "api-money":
+            observed["financial_api_payload"]["rows"][0]["values"]["summary_dynamic_cost"] = "462.98"
+        else:
+            observed["financial_api_payload"]["projection_revision"] = "cost_summary:6"
+    elif fault in {"replay-false", "stale-code", "replay-missing"}:
+        if fault == "replay-missing":
+            observed["import_replay_checks"].pop()
+        else:
+            key = "same_key_identical" if fault == "replay-false" else "overlap_stale_code"
+            observed["import_replay_checks"][0][key] = False if fault == "replay-false" else "unauthorized"
+    elif fault.startswith("occ-") or fault in {"winner-replay", "loser-retry"}:
+        race = observed["same_row_occ"][1]
+        if fault == "occ-missing":
+            observed["same_row_occ"].pop()
+        elif fault == "occ-extra-winner":
+            race["statuses"][0] = 200
+        elif fault == "occ-code":
+            race["conflict_codes"][0] = "ledger_accounting_busy"
+        else:
+            race["identical_winner_replay" if fault == "winner-replay" else "losers_retried"] = fault == "loser-retry"
+    elif fault == "observer-missing":
+        observed["observers"].pop("observer-b")
+    elif fault == "observer-duplicate":
+        other["rows"].append(copy.deepcopy(other["rows"][0]))
+    elif fault == "observer-money":
+        other["rows"][0]["values"]["split_amount"] = "0.00"
+    elif fault in {"note-value", "race-note"}:
+        target = mod.select_edit_targets(observed["leaves"], 4)[2 if fault == "note-value" else 0]["row_id"]
+        next(row for row in other["rows"] if row["row_key"] == target)["values"]["remark"] = "wrong-note"
+    else:
+        key = "content_hash" if fault in {"hash", "bad-hash"} else fault
+        other[key] = "b" * 64 if fault == "hash" else "invalid" if fault == "bad-hash" else "different"
+    with pytest.raises((AssertionError, ValueError)):
+        mod.verify_final_readback(observed, 4)
+
+
+def test_readonly_cli_uses_pinned_size_and_sanitizes_invalid_readback(tmp_path, capsys):
+    output, pin = pinned_fixture(tmp_path)
+    args = ["--verify-fixture", str(output), "--expected-manifest-sha256", pin]
+    assert mod.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["fixture_validated"]
+    readback = tmp_path / "supplied-readback.json"
+    observed = simulated_final_readback()
+    readback.write_text(json.dumps(observed, default=str), encoding="utf-8")
+    assert mod.main([*args, "--readback", str(readback)]) == 0
+    assert json.loads(capsys.readouterr().out)["readback"]["execution_witnessed"] is False
+    observed["sources"][0]["amount"] = "owner-private-value"
+    readback.write_text(json.dumps(observed, default=str), encoding="utf-8")
+    assert mod.main([*args, "--readback", str(readback)]) == 2
+    result = capsys.readouterr()
+    assert json.loads(result.out) == {"status": "blocked", "error_type": "ValueError"}
+    assert "owner-private-value" not in result.out + result.err
+    with pytest.raises(SystemExit) as invalid:
+        mod.main([*args, "--source-rows", "4"])
+    assert invalid.value.code == 2
+    capsys.readouterr()
+    unused = tmp_path / "must-not-exist"
+    with pytest.raises(SystemExit) as invalid:
+        mod.main(["--output", str(unused), "--expected-manifest-sha256", pin])
+    assert invalid.value.code == 2 and not unused.exists()
 
 
 @pytest.mark.parametrize("editors", [3, 4])

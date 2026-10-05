@@ -572,6 +572,8 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                     )
                 ).fetchall()
 
+        latest_readback = {}
+
         def verify_representative_readback(actual, fixture_phase, manual_amounts=None):
             oracle = fixture.verify_leaf_readback(actual, n, fixture_phase, manual_amounts=manual_amounts)
 
@@ -592,6 +594,8 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                 "X-CostFlow-Actor-Session-Id": "source"})
             assert response.status_code == 200, response.text
             financial = fixture.verify_financial_readback(published, response.json()["payload"], oracle["total_cents"])
+            latest_readback.update(sources=stored_sources, leaves=actual, financial_sql=published,
+                                   financial_api_payload=response.json()["payload"])
             out["checks"].append({"independent_leaf_oracle": oracle, "independent_source_oracle": source_oracle,
                                   **financial})
 
@@ -854,6 +858,7 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                 "not_executed_reason": "" if remote else "In-process TestClient is not a raw bundle-network qualification",
             }
             reference_snapshot = None
+            observer_excerpts = {}
             for transport, observer in ((path, actor) for path in transports for actor in ("observer-a", "observer-b")):
                 out["observer_transport_scope"]["attempted_reads"].append({"transport": transport, "observer": observer})
                 t = time.perf_counter()
@@ -881,6 +886,11 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
                     assert by_key[row_id]["remark"] == note
                 for row_id, amount in expected_manual.items():
                     assert Decimal(str(by_key[row_id]["split_amount"])) == amount
+                if representative:
+                    observer_excerpts[observer] = {"revision": manifest.revision, "content_hash": manifest.content_hash,
+                        "transport": transport, "rows": [{"row_key": row["row_key"], "values": {
+                            "split_amount": row["values"]["split_amount"], "remark": row["values"].get("remark", "")}}
+                            for row in snapshot.payload["rows"]]}
                 out["checks"].append(
                     {
                         "observer": observer,
@@ -900,6 +910,23 @@ def test_publication_with_four_editors(postgres_dsn, monkeypatch):
             out["observer_transport_scope"]["default_bundle_network_verified"] = sum(
                 item["transport"] == "default-bundle-v6" for item in out["observer_transport_scope"]["completed_reads"]
             ) == 2
+            if representative:
+                observed = {"schema": "costflow.synthetic_business_readback.v1", "fixture_mode": fixture.MODE,
+                            "source_rows": n, "phase": 2, **latest_readback, "manual_amounts": expected_manual,
+                            "observers": observer_excerpts,
+                            "same_row_occ": [row["same_row_occ"] for row in out["checks"] if "same_row_occ" in row],
+                            "import_replay_checks": [row for row in out["checks"] if "overlap_stale_code" in row]}
+                proof = fixture.verify_final_readback(observed, n)
+                path = ROOT / "representative-final-readback.json"
+                with path.open("x", encoding="utf-8") as stream:
+                    json.dump(observed, stream, default=str, separators=(",", ":"))
+                    stream.write("\n")
+                import hashlib
+
+                with path.open("rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                out["representative_readback"] = {"file": path.name, "bytes": path.stat().st_size,
+                                                   "sha256": digest, "verification": proof}
         finally:
             stop.set()
             watch.join(5)
