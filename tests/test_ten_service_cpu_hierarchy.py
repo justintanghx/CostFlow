@@ -150,7 +150,7 @@ def test_cloud_cpu_guard_blocks_before_baseline_journal_or_first_image_pull(hier
         quotas=("100000 100000",) if namespace_root else (None, "100000 100000", "max 100000"))
     reader = rt.ten_service_cpu_headroom
     monkeypatch.setattr(rt, "ten_service_cpu_headroom", lambda **kw: reader(proc=proc, **kw))
-    monkeypatch.setattr(cloud.shutil, "disk_usage", lambda _: SimpleNamespace(free=14 * cloud.GIB))
+    monkeypatch.setattr(cloud.shutil, "disk_usage", lambda _: SimpleNamespace(free=cloud.CAPACITY_TARGET))
     owner = cloud.Acquisition.__new__(cloud.Acquisition)
     owner.rt, owner.deadline, owner.observations = rt, time.monotonic() + 1200, {}
     owner.recovery = SimpleNamespace(memory_headroom=lambda: {"effective_available_bytes": 6 * cloud.GIB})

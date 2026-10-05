@@ -136,11 +136,12 @@ class ModelDocker:
 @pytest.mark.parametrize("root,seconds,memory,cpu,verified,driver,reason", [
     (13146099712, 1300, 6 * mod.GIB, 2000, True, "overlay2", "initial_root_disk_insufficient"),
     (13 * mod.GIB - 1, 1169, 6 * mod.GIB, 2000, True, "overlay2", "initial_root_disk_insufficient"),
-    (13 * mod.GIB, 1169, 6 * mod.GIB, 2000, True, "overlay2", "initial_time_budget_insufficient"),
-    (13 * mod.GIB, 1300, 4544 * mod.MIB - 1, 2000, True, "overlay2", "initial_memory_insufficient"),
-    (13 * mod.GIB, 1300, 6 * mod.GIB, None, False, "overlay2", "initial_cpu_hierarchy_unverified"),
-    (13 * mod.GIB, 1300, 6 * mod.GIB, 1999, True, "overlay2", "initial_cpu_insufficient"),
-    (13 * mod.GIB, 1300, 6 * mod.GIB, 2000, True, "vfs", "cow_driver_required"),
+    (20 * mod.GIB - 1, 1300, 6 * mod.GIB, 2000, True, "overlay2", "complete_chain_root_disk_insufficient"),
+    (20 * mod.GIB, 1169, 6 * mod.GIB, 2000, True, "overlay2", "initial_time_budget_insufficient"),
+    (20 * mod.GIB, 1300, 4544 * mod.MIB - 1, 2000, True, "overlay2", "initial_memory_insufficient"),
+    (20 * mod.GIB, 1300, 6 * mod.GIB, None, False, "overlay2", "initial_cpu_hierarchy_unverified"),
+    (20 * mod.GIB, 1300, 6 * mod.GIB, 1999, True, "overlay2", "initial_cpu_insufficient"),
+    (20 * mod.GIB, 1300, 6 * mod.GIB, 2000, True, "vfs", "cow_driver_required"),
 ])
 def test_preflight_failure_records_actual_limits_and_prints_reason_before_acquisition(
         monkeypatch, tmp_path, capsys, root, seconds, memory, cpu, verified, driver, reason):
@@ -175,8 +176,8 @@ def test_preflight_failure_records_actual_limits_and_prints_reason_before_acquis
     entry = record["capacity_observations"]["entry"]
     output = capsys.readouterr().out
     assert record["failure"] == reason and record["failed_stage"] == "preflight"
-    assert entry["root_available_bytes"] == root and entry["root_required_bytes"] == 13 * mod.GIB
-    assert entry["root_deficit_bytes"] == max(0, 13 * mod.GIB - root)
+    assert entry["root_available_bytes"] == root and entry["root_required_bytes"] == 20 * mod.GIB
+    assert entry["root_deficit_bytes"] == max(0, 20 * mod.GIB - root)
     assert entry["seconds_remaining"] <= seconds and entry["seconds_required"] == 1170
     assert "reason=" + reason in output and "root_available_bytes=" + str(root) in output
     assert record["cleanup"]["complete"] is True and record["cleanup"]["images"]["removed_count"] == 0
@@ -190,9 +191,9 @@ def test_preflight_failure_records_actual_limits_and_prints_reason_before_acquis
 @pytest.mark.parametrize("failure", [None, "pg_pull", "auth_pull", "helpers", "source_archive", "build",
     "post_pg_observation", "runtime_observation", "runtime_exception", "runtime_failed", "runtime_unqualified",
     "post_runtime_journal", "cleanup_reserve", "cleanup_gap", "cleanup_deadline", "cleanup_exception", "pending_signal",
-    "pg_cache_hit", "post_pg_capacity"])
+    "pg_cache_hit", "post_pg_growth"])
 def test_actual_controller_routes_close_owned_images_and_never_promote_failure(monkeypatch, tmp_path, failure, request):
-    capacity_path = failure in {"pg_cache_hit", "post_pg_capacity"}
+    capacity_path = failure in {"pg_cache_hit", "post_pg_growth"}
     if capacity_path and tmp_path.stat().st_dev != Path("/").stat().st_dev:
         tmp_path = Path(tempfile.mkdtemp(prefix="costflow-capacity-chain-fixture-", dir=rt.ROOT.parent))
     metadata = json.loads((rt.ROOT / "docs/rehearsal/ten-service-runner-admission-20261005/image-metadata.json").read_bytes())
@@ -200,12 +201,12 @@ def test_actual_controller_routes_close_owned_images_and_never_promote_failure(m
     if failure == "pg_cache_hit":
         engine.images[rt.TEN_PG_ID] = image(rt.TEN_PG_ID)
         engine.images[rt.TEN_PG_ID]["RepoDigests"] = [rt.TEN_PG_REF]
-    space = {"free": 14267363328 if capacity_path else 15 * mod.GIB}
+    space = {"free": mod.CAPACITY_TARGET}
     original_command = engine.command
     def command(argv, **kwargs):
         result = original_command(argv, **kwargs)
-        if failure == "post_pg_capacity" and argv[1:2] == ["pull"] and argv[-1] == rt.TEN_PG_REF:
-            space["free"] -= 3 * mod.GIB  # Model a real next-phase deficit; remain above8GiB reserve.
+        if failure == "post_pg_growth" and argv[1:2] == ["pull"] and argv[-1] == rt.TEN_PG_REF:
+            space["free"] -= 8 * mod.GIB  # Modeled external/cold-pull growth violates the retained5GiB guard.
         return result
     engine.command = command
     recovery = SimpleNamespace(memory_headroom=lambda: {"effective_available_bytes": 6 * mod.GIB})
@@ -277,6 +278,7 @@ def test_actual_controller_routes_close_owned_images_and_never_promote_failure(m
         (tmp_path / "control/scripts").mkdir(parents=True)
         with monkeypatch.context() as early:
             early.setenv("GITHUB_WORKSPACE", str(tmp_path))
+            early.setenv("CF_BOOTSTRAP_COMPLETED", "true")
             early.setattr(mod, "__file__", str(tmp_path / "control/scripts/ten_service_cloud_ci.py"))
             early.setattr(mod.subprocess, "check_output", lambda *a, **k: "e" * 40)
             early.setattr(mod.resource, "setrlimit", lambda *a: None)  # Isolate pytest's process; real limit cases retained.
@@ -318,15 +320,16 @@ def test_actual_controller_routes_close_owned_images_and_never_promote_failure(m
     if failure == "pg_cache_hit":
         assert not any(event[0] == "pull" and event[-1] == rt.TEN_PG_REF for event in engine.events)
         assert record["cleanup"]["complete"] is True
-    if failure == "post_pg_capacity":
-        assert record["failure"] == "ten_service_capacity_insufficient" and record["runtime"] is None
-        assert record["failed_stage"] == "exact_pg_acquisition" and record["cleanup"]["complete"] is True
+    if failure == "post_pg_growth":
+        assert record["failure"] in {"live_reserve_breached", "live_sampler_or_reserve_failed"} and record["runtime"] is None
+        assert record["failed_stage"] == "exact_pg_acquisition" and record["cleanup"]["complete"] is False
+        assert "previous_phase_resource_guard_failed" in record["cleanup"]["errors"]
         assert [event[-1] for event in engine.events if event[0] == "pull"] == [rt.TEN_PG_REF]
         assert record["cleanup"]["images"]["removed_count"] == 1
     if capacity_path:
         request.node.user_properties.append(("capacity_flow_model", json.dumps({
             "fixture_path": str(tmp_path), "model_terminal_status": record["status"], "failure": record.get("failure"),
-            "entry_bytes": 14267363328, "post_pg_bytes": space["free"], "sdk_reclamation": False,
+            "entry_bytes": mod.CAPACITY_TARGET, "post_pg_bytes": space["free"], "sdk_reclamation": False,
             "pg_pulls": sum(event[0] == "pull" and event[-1] == rt.TEN_PG_REF for event in engine.events),
             "removed_images": record["cleanup"]["images"]["removed_count"], "cleanup_complete": record["cleanup"]["complete"],
             "qualification": False, "docker_and_runtime_are_models": True}, sort_keys=True)))

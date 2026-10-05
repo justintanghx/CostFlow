@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       construction_sha:
-        description: Reviewed immutable construction and bounded unused NDK reclamation (40 hex)
+        description: Reviewed immutable construction and unprivileged unused SDK-content preparation (40 hex)
         required: true
         type: string
       source_sha:
@@ -110,15 +110,6 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Early resource check and bounded unused NDK reclamation before dependencies
-        id: capacity
-        timeout-minutes: 2
-        shell: bash
-        run: |
-          python3 -B "$GITHUB_WORKSPACE/control/scripts/ten_service_cloud_ci.py" --prepare-capacity \
-            --source-dir "$GITHUB_WORKSPACE/source" \
-            --private-dir "$CF_PRIVATE_DIR" --public-dir "$CF_PUBLIC_DIR"
-
       - name: Canonical Python 3.13.7 without dependency cache
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
@@ -140,6 +131,16 @@ jobs:
           python -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: \
             --index-url https://pypi.org/simple --retries 0 --timeout 15 \
             -r "$GITHUB_WORKSPACE/source/business_api/requirements.txt" pytest==8.4.2 psutil==7.0.0 packaging==25.0
+          echo 'CF_BOOTSTRAP_COMPLETED=true' >> "$GITHUB_ENV"
+
+      - name: Post-bootstrap capacity and unprivileged unused SDK contents
+        id: capacity
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          python -B "$GITHUB_WORKSPACE/control/scripts/ten_service_cloud_ci.py" --prepare-capacity \
+            --source-dir "$GITHUB_WORKSPACE/source" \
+            --private-dir "$CF_PRIVATE_DIR" --public-dir "$CF_PUBLIC_DIR"
 
       - name: Serial exact-image acquisition and current-run ten-service closed loop
         id: rehearsal
@@ -187,16 +188,11 @@ jobs:
               record['native_ten_service_qualified'] = False
               record['status'] = 'failed'
           path.write_text(json.dumps(record,indent=2,sort_keys=True)+'\n')
-          assert set(p.name for p in public.iterdir()) <= {'summary.json','sdk-deletion-manifest.json.gz'}
+          assert set(p.name for p in public.iterdir()) <= {'summary.json'}
           assert path.stat().st_size <= 65536
-          manifest = public/'sdk-deletion-manifest.json.gz'
-          if manifest.exists():
-              import hashlib
-              assert manifest.stat().st_size <= 524288
-              assert hashlib.sha256(manifest.read_bytes()).hexdigest() == record['capacity_preparation']['manifest_sha256']
           PY
 
-      - name: Preserve explicit sanitized summary and SDK deletion manifest for one day
+      - name: Preserve explicit sanitized summary for one day
         if: always() && steps.evidence.outcome == 'success'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
@@ -206,7 +202,6 @@ jobs:
           if-no-files-found: error
           path: |
             ${{ runner.temp }}/costflow-ten-public/summary.json
-            ${{ runner.temp }}/costflow-ten-public/sdk-deletion-manifest.json.gz
 
       - name: Require terminal success after preserving diagnostics
         if: always() && steps.evidence.outcome == 'success'
@@ -218,5 +213,9 @@ jobs:
           assert record.get('status') == 'passed' and record.get('native_ten_service_qualified') is True
           assert record.get('cleanup',{}).get('complete') is True
           assert set(record['workflow_outcomes'].values()) == {'success'}
-          assert record['capacity_preparation'].get('pending_entries',0) == 0
+          cap = record['capacity_preparation']
+          assert cap['bootstrap_completed'] is True and cap['root_after_bytes'] >= 20*1024**3+64*1024**2
+          assert cap.get('pending_children',0) == 0
+          if cap['reclamation_required']:
+              assert cap['root_preserved'] is True and cap['capture_removed'] is True
           PY

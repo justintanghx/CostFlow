@@ -1,6 +1,5 @@
 """Offline contracts and available local Docker info; no Actions/mutation."""
 import ast
-import gzip
 import json
 import os
 import resource
@@ -95,7 +94,7 @@ else:
     module.__file__=str(base/"control"/"scripts"/"ten_service_cloud_ci.py")
     module.verify_source=lambda *args: None
     module.subprocess.check_output=lambda *args,**kwargs: "e"*40
-    os.environ.update(GITHUB_WORKSPACE=str(base),GITHUB_RUN_ID="123",CF_TEN_ABSOLUTE_DEADLINE=str(time.monotonic()+1440))
+    os.environ.update(GITHUB_WORKSPACE=str(base),GITHUB_RUN_ID="123",CF_BOOTSTRAP_COMPLETED="true",CF_TEN_ABSOLUTE_DEADLINE=str(time.monotonic()+1440))
     original=resource.setrlimit
     def boundary(kind,pair):
         original(kind,pair)
@@ -110,7 +109,7 @@ else:
     assert record["capacity_preparation"]["docker_info"]["returncode"] == 0
     assert record["capacity_preparation"]["docker_info"]["json_object_verified"] is True
     assert resource.getrlimit(resource.RLIMIT_AS) == (256*module.MIB,256*module.MIB)
-    assert record["capacity_preparation"]["selected"] == [] and record["capacity_preparation"]["confirmed_deleted_entries"] == 0
+    assert record["capacity_preparation"]["selected"] == [] and record["capacity_preparation"]["removed_children"] == 0
     assert record["native_ten_service_qualified"] is False and record["production_calls"] == 0
     assert record["cleanup"]["complete"] is True and not (base/"private"/"early-docker-config").exists()
     print(json.dumps({"failure":record["failure"],"docker_info":record["capacity_preparation"]["docker_info"],
@@ -159,271 +158,292 @@ def test_real_cli_rejects_unapproved_local_execution_with_visible_sanitized_reas
     assert record["code"] == "existing_manual_hosted_job_required" and record["native_ten_service_qualified"] is False
 
 
-def test_sdk_selection_is_smallest_sufficient_set_and_never_accepts_insufficient_capacity():
-    candidates = [{"revision": str(i), "allocated_bytes": size} for i, size in enumerate((100, 200, 400))]
-    assert [c["allocated_bytes"] for c in mod.sdk_selection(candidates, 300)] == [100, 200]
-    assert [c["allocated_bytes"] for c in mod.sdk_selection(candidates, 350)] == [400]
-    with pytest.raises(mod.Blocked, match="unused_sdk_capacity_insufficient"):
-        mod.sdk_selection(candidates, 701)
-
-
-def test_real_literal_sdk_fixture_preserves_foreign_symlink_target_and_retains_exact_deletion_list(monkeypatch, tmp_path):
-    sdk = tmp_path / "sdk"
-    root = sdk / "ndk" / mod.SDK_REVISIONS[0]
-    (root / "nested").mkdir(parents=True)
-    (root / "nested/payload").write_bytes(b"synthetic_unused_tool" * 4096)
+@pytest.fixture
+def sdk_tree(root_device_fixture, monkeypatch):
+    tmp_path = root_device_fixture
+    sdk = tmp_path / "android/sdk"
+    ndk = sdk / "ndk" / mod.SDK_REVISIONS[0]
+    (ndk / "nested").mkdir(parents=True)
+    (ndk / "source.properties").write_text("Pkg.Desc = Android NDK\nPkg.Revision = " + mod.SDK_REVISIONS[0] + "\n")
+    (ndk / "nested/payload").write_bytes(b"owned synthetic SDK" * 4096)
+    tools = sdk / "cmdline-tools/latest"
+    tools.mkdir(parents=True)
+    (tools / "source.properties").write_text("Pkg.Desc = Android SDK Command-line Tools\nPkg.Revision = 12.0\n")
+    (sdk / "licenses").mkdir()
+    (sdk / "licenses/synthetic").write_text("owned fixture license")
+    (sdk / ".knownPackages").write_text("owned SDK metadata")
     foreign = tmp_path / "protected-python-fixture"
     foreign.write_bytes(b"must_be_preserved")
-    (root / "outside-link").symlink_to(foreign)
-    descriptor, ancestors = mod.storage.literal_directory_fd(root)
-    os.close(descriptor)
-    before = mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10, identities=ancestors)
-    assert any(row[0] == "outside-link" and row[1] == "l" for row in before)
-    assert all(row[2] == root.stat().st_dev and row[4] == os.getuid() for row in before)
-    assert sum(row[8] * 512 for row in before) > 0
-    inventory = {row[0]: row for row in before}
-    private, public = tmp_path / "private", tmp_path / "public"
-    private.mkdir(mode=0o700)
-    public.mkdir(mode=0o700)
+    (ndk / "outside-link").symlink_to(foreign)
     monkeypatch.setattr(mod, "SDK_ROOT", sdk)
     monkeypatch.setenv("GITHUB_RUN_ID", "123")
-    plan = {"schema": "costflow.ten_cloud_sdk_manifest.v1", "github_run_id": "123", "sdk_root": str(sdk),
-        "columns": mod.storage.LITERAL_COLUMNS, "selected": [{"revision": mod.SDK_REVISIONS[0], "rows": before}]}
-    (private / "sdk-plan.json").write_text(json.dumps(plan))
-    (public / "summary.json").write_text(json.dumps({"status": "prepared", "native_ten_service_qualified": False,
-        "capacity_preparation": {"schema": "costflow.ten_cloud_sdk_capacity.v1"}}))
-    events = []
-    for index in mod.sdk_order(before):
-        events.append([mod.SDK_REVISIONS[0], index, "pending"])
-        mod.remove_sdk_entry(root, before[index], inventory, ancestors)
-        events.append([mod.SDK_REVISIONS[0], index, "removed"])
-    (private / "sdk-deleted.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
-    assert not root.exists() and foreign.read_bytes() == b"must_be_preserved"
-    assert mod.capacity_evidence(private, public) == 0
-    packed = (public / "sdk-deletion-manifest.json.gz").read_bytes()
-    proof = json.loads(gzip.decompress(packed))
-    assert proof["selected"][0]["rows"] == before and proof["deletion_events"] == events
-    record = json.loads((public / "summary.json").read_bytes())
-    assert record["capacity_preparation"]["confirmed_deleted_entries"] == len(before)
-    assert record["capacity_preparation"]["pending_entries"] == 0
-    assert record["capacity_preparation"]["manifest_sha256"] == mod.digest(packed)
-    assert record["native_ten_service_qualified"] is False
-    mod.public_receipt(public / "summary.json", {"status": "failed", "failure": "synthetic_runtime_failed"})
-    assert json.loads((public / "summary.json").read_bytes())["capacity_preparation"]["manifest_sha256"] == mod.digest(packed)
+    monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=mod.CAPACITY_TARGET +
+        (4096 if not any(sdk.iterdir()) else -4096)))
+    return sdk, foreign
 
 
-@pytest.mark.parametrize("mutation", ["leaf_identity", "parent_symlink"])
-def test_real_sdk_fixture_refuses_changed_identity_or_escaped_parent(tmp_path, mutation):
-    root = tmp_path / "unused-sdk"
-    (root / "nested").mkdir(parents=True)
-    (root / "nested/leaf").write_bytes(b"synthetic")
-    descriptor, ancestors = mod.storage.literal_directory_fd(root)
+def test_real_unprivileged_sdk_contents_keep_nonwritable_parent_and_root_identities(sdk_tree, request):
+    sdk, foreign = sdk_tree
+    sdk.parent.chmod(0o555)  # Arrange only this newly owned test fixture.
+    descriptor, before = mod.storage.literal_directory_fd(sdk)
     os.close(descriptor)
-    rows = mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10, identities=ancestors)
-    inventory = {row[0]: row for row in rows}
-    if mutation == "leaf_identity":
-        (root / "nested/leaf").rename(root / "nested/original")
-        (root / "nested/leaf").write_bytes(b"replacement_must_remain")
+    cap = {}
+    try:
+        assert not os.access(sdk.parent, os.W_OK, effective_ids=True)
+        assert os.access(sdk, os.W_OK | os.X_OK, effective_ids=True)
+        mod.reclaim_sdk_contents(cap, time.monotonic() + 10, (), lambda: None)
+        descriptor, after = mod.storage.literal_directory_fd(sdk, before)
+        os.close(descriptor)
+        assert before == after and not list(sdk.iterdir()) and foreign.read_bytes() == b"must_be_preserved"
+        assert cap["root_preserved"] and cap["removed_children"] == 4 and cap["capture_removed"]
+        assert all(row["status"] == "removed" for row in cap["candidates"])
+        assert all("rows" not in row for row in cap["candidates"])
+        request.node.user_properties.append(("real_sdk_contents_permission", json.dumps({
+            "euid": os.geteuid(), "parent_writable": False, "sdk_writable": True, "root_identities_preserved": True,
+            "removed_children": cap["removed_children"], "foreign_target_preserved": True,
+            "host_capacity_is_model": True, "qualification": False}, sort_keys=True)))
+    finally:
+        sdk.parent.chmod(0o755)  # Test-owned permission setup only; SDK code never changes modes.
+
+
+@pytest.mark.parametrize("case,code", [
+    ("unknown_child", "sdk_unknown_child_rejected"), ("wrong_revision", "sdk_package_identity_unverified"),
+    ("hardlink", "sdk_owner_or_device_unverified"), ("foreign_owner", "sdk_owner_or_device_unverified"),
+    ("foreign_gid", "sdk_owner_or_device_unverified"), ("nonwritable_directory", "sdk_directory_not_writable"),
+    ("sticky_root", "sdk_root_owner_unverified"), ("top_symlink", "sdk_top_child_type_rejected"),
+    ("pending_temp", "sdk_pending_download_rejected"), ("insufficient", "unused_sdk_capacity_insufficient"),
+    ("missing_marker", "sdk_package_identity_unverified"), ("unknown_package", "sdk_unknown_package_rejected"),
+])
+def test_sdk_contents_preflight_refuses_without_any_deletion(monkeypatch, sdk_tree, case, code):
+    sdk, foreign = sdk_tree
+    ndk = sdk / "ndk" / mod.SDK_REVISIONS[0]
+    permissions = None
+    if case == "unknown_child":
+        (sdk / "customer-data").mkdir()
+    elif case == "wrong_revision":
+        (ndk / "source.properties").write_text("Pkg.Desc = Android NDK\nPkg.Revision = wrong\n")
+    elif case == "hardlink":
+        os.link(ndk / "nested/payload", sdk.parent.parent / "external-hardlink")
+    elif case in {"foreign_owner", "foreign_gid"}:
+        actual = mod.storage.literal_tree_inventory
+        def changed(*args, **kwargs):
+            rows = actual(*args, **kwargs)
+            rows[-1][4 if case == "foreign_owner" else 5] += 100
+            return rows
+        monkeypatch.setattr(mod.storage, "literal_tree_inventory", changed)
+    elif case == "nonwritable_directory":
+        permissions = ndk / "nested"
+        permissions.chmod(0o555)
+    elif case == "sticky_root":
+        permissions = sdk
+        permissions.chmod(0o1755)
+    elif case == "top_symlink":
+        (sdk / "platforms").symlink_to(sdk.parent.parent, target_is_directory=True)
+    elif case == "pending_temp":
+        (sdk / ".temp").mkdir()
+        (sdk / ".temp/unknown-download").write_text("retain")
+    elif case == "insufficient":
+        monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=8 * mod.GIB))
+    elif case == "missing_marker":
+        (sdk / "cmdline-tools/latest/source.properties").write_text("Pkg.Desc = unknown\n")
+    elif case == "unknown_package":
+        (sdk / "cmdline-tools/customer-data").mkdir()
+    def forbidden(*args, **kwargs):
+        pytest.fail("preflight called recursive deletion")
+    forbidden.avoids_symlink_attacks = True
+    monkeypatch.setattr(mod.shutil, "rmtree", forbidden)
+    try:
+        with pytest.raises(mod.Blocked, match="^" + code + "$"):
+            mod.reclaim_sdk_contents({}, time.monotonic() + 10, (), lambda: None)
+        assert (ndk / "nested/payload").exists() and foreign.read_bytes() == b"must_be_preserved"
+        assert not any(path.name.startswith(".costflow") for path in sdk.iterdir())
+    finally:
+        if permissions is not None:
+            permissions.chmod(0o755)
+
+
+@pytest.mark.parametrize("ancestor", ["sdk", "android", "base"])
+def test_sdk_ancestor_symlink_is_refused_before_content_mutation(monkeypatch, sdk_tree, ancestor):
+    sdk, foreign = sdk_tree
+    target = {"sdk": sdk, "android": sdk.parent, "base": sdk.parent.parent}[ancestor]
+    relocated = target.with_name(target.name + "-relocated")
+    target.rename(relocated)
+    target.symlink_to(relocated, target_is_directory=True)
+    monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=mod.CAPACITY_TARGET - 4096))
+    with pytest.raises((mod.Blocked, OSError, ValueError)):
+        mod.reclaim_sdk_contents({}, time.monotonic() + 10, (), lambda: None)
+    assert (sdk / "ndk" / mod.SDK_REVISIONS[0] / "nested/payload").exists()
+
+
+@pytest.mark.parametrize("mutation", ["child_replacement", "ancestor_inode", "unknown_after_inventory", "captured_inventory"])
+def test_sdk_contents_rebinds_capture_and_preserves_changed_payloads(monkeypatch, sdk_tree, mutation):
+    sdk, foreign = sdk_tree
+    cap = {}
+    applied = False
+    original = sdk.parent.parent / "protected-original"
+    def checkpoint():
+        nonlocal applied
+        if applied:
+            return
+        if mutation == "captured_inventory" and any(row["status"] == "capture_pending" for row in cap["candidates"]):
+            # Change a later child before it is captured; post-capture digest must refuse it.
+            (sdk / "ndk" / mod.SDK_REVISIONS[0] / "nested/payload").write_bytes(b"changed payload remains")
+            applied = True
+        elif mutation != "captured_inventory" and not cap.get("capture_name"):
+            if mutation == "child_replacement":
+                (sdk / ".knownPackages").rename(original)
+                (sdk / ".knownPackages").write_text("replacement must remain")
+            elif mutation == "ancestor_inode":
+                sdk.parent.rename(original)
+                sdk.parent.mkdir()
+                (original / "sdk").rename(sdk)
+            else:
+                (sdk / "customer-data").mkdir()
+            applied = True
+    with pytest.raises((mod.Blocked, OSError, ValueError)):
+        mod.reclaim_sdk_contents(cap, time.monotonic() + 10, (), checkpoint)
+    assert applied and sdk.exists() and foreign.read_bytes() == b"must_be_preserved"
+    if mutation == "child_replacement":
+        assert original.is_file()
+        assert (sdk / cap["capture_name"] / ".knownPackages").read_text() == "replacement must remain"
+        assert cap["removed_children"] == 0
+    elif mutation == "captured_inventory":
+        assert (sdk / cap["capture_name"] / "ndk" / mod.SDK_REVISIONS[0] / "nested/payload").read_bytes() == b"changed payload remains"
     else:
-        (root / "nested").rename(tmp_path / "protected-original")
-        (root / "nested").symlink_to(tmp_path / "protected-original", target_is_directory=True)
-    with pytest.raises((mod.Blocked, OSError)):
-        mod.remove_sdk_entry(root, inventory["nested/leaf"], inventory, ancestors)
-    assert (root / "nested/leaf").exists()
+        assert (sdk / "ndk" / mod.SDK_REVISIONS[0] / "nested/payload").exists()
+        assert not any(path.name.startswith(".costflow") for path in sdk.iterdir())
 
 
-@pytest.mark.parametrize("ancestor", ["ndk", "sdk", "base"])
-@pytest.mark.parametrize("target", ["leaf", "package_root"])
-def test_sdk_ancestor_alias_refuses_relocated_inventoried_leaf_and_package_root(tmp_path, ancestor, target):
-    base = tmp_path / "ordinary-sdk-fixture"
-    root = base / "sdk" / "ndk" / mod.SDK_REVISIONS[0]
-    root.mkdir(parents=True)
-    if target == "leaf":
-        (root / "nested").mkdir()
-        (root / "nested/leaf").write_bytes(b"owned synthetic fixture")
-    descriptor, ancestors = mod.storage.literal_directory_fd(root)
-    os.close(descriptor)
-    rows = mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10, identities=ancestors)
-    inventory = {row[0]: row for row in rows}
-    replaced = {"ndk": root.parent, "sdk": base / "sdk", "base": base}[ancestor]
-    relocated = tmp_path / "outside-literal-sdk-scope"
-    suffix = root.relative_to(replaced)
-    replaced.rename(relocated)
-    replaced.symlink_to(relocated, target_is_directory=True)
-    original = relocated / suffix
-    key = "nested/leaf" if target == "leaf" else ""
-    with pytest.raises((mod.Blocked, OSError)):
-        mod.remove_sdk_entry(root, inventory[key], inventory, ancestors)
-    assert original.is_dir()
-    if target == "leaf":
-        assert (original / "nested/leaf").read_bytes() == b"owned synthetic fixture"
-    # The same stored ancestor identities also refuse a new inventory.
-    with pytest.raises((ValueError, OSError)):
-        mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10, identities=ancestors)
-
-
-def test_sdk_changed_ancestor_inode_refuses_even_when_original_package_inode_returns_to_literal_path(tmp_path):
-    root = tmp_path / "sdk" / "ndk" / mod.SDK_REVISIONS[0]
-    root.mkdir(parents=True)
-    (root / "leaf").write_bytes(b"must_remain")
-    descriptor, ancestors = mod.storage.literal_directory_fd(root)
-    os.close(descriptor)
-    rows = mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10, identities=ancestors)
-    inventory = {row[0]: row for row in rows}
-    relocated = tmp_path / "relocated-ndk"
-    root.parent.rename(relocated)
-    root.parent.mkdir()
-    (relocated / root.name).rename(root)
-    assert root.stat().st_ino == inventory[""][3]
-    with pytest.raises(mod.Blocked, match="sdk_ancestor_identity_changed"):
-        mod.remove_sdk_entry(root, inventory["leaf"], inventory, ancestors)
-    with pytest.raises(ValueError, match="literal ancestor identity changed"):
-        mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10, identities=ancestors)
-    assert (root / "leaf").read_bytes() == b"must_remain"
-
-
-def test_sdk_deletion_without_original_ancestor_identities_is_refused(tmp_path):
-    root = tmp_path / "sdk-fixture"
-    root.mkdir()
-    (root / "leaf").write_bytes(b"must_remain")
-    rows = mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10)
-    inventory = {row[0]: row for row in rows}
-    with pytest.raises(mod.Blocked, match="sdk_ancestor_identities_required"):
-        mod.remove_sdk_entry(root, inventory["leaf"], inventory)
-    assert (root / "leaf").read_bytes() == b"must_remain"
-
-
-def test_sdk_inventory_deadline_and_entry_bound_leave_all_files_intact(tmp_path):
-    root = tmp_path / "sdk-fixture"
-    root.mkdir()
-    (root / "leaf").write_bytes(b"preserved")
+def test_sdk_inventory_deadline_and_entry_bound_leave_all_files_intact(sdk_tree):
+    sdk, _ = sdk_tree
     with pytest.raises(TimeoutError):
-        mod.storage.literal_tree_inventory(root, deadline=time.monotonic() - 1)
+        mod.storage.literal_tree_inventory(sdk, deadline=time.monotonic() - 1)
     with pytest.raises(ValueError):
-        mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10, maximum_entries=1)
-    assert (root / "leaf").read_bytes() == b"preserved"
+        mod.storage.literal_tree_inventory(sdk, deadline=time.monotonic() + 10, maximum_entries=1)
+    assert (sdk / "ndk" / mod.SDK_REVISIONS[0] / "nested/payload").exists()
 
 
-def test_same_device_bind_mount_is_refused_before_inventory_or_deletion(monkeypatch, tmp_path):
-    root = tmp_path / "sdk-fixture"
-    (root / "nested").mkdir(parents=True)
-    (root / "nested/protected").write_bytes(b"must_remain")
-    monkeypatch.setattr(mod.storage, "literal_mounts", lambda: [Path("/"), root / "nested"])
-    with pytest.raises(ValueError, match="literal inventory mount rejected"):
-        mod.storage.literal_tree_inventory(root, deadline=time.monotonic() + 10)
-    assert (root / "nested/protected").read_bytes() == b"must_remain"
+def test_same_device_bind_mount_refuses_sdk_contents_before_mutation(monkeypatch, sdk_tree):
+    sdk, _ = sdk_tree
+    monkeypatch.setattr(mod.storage, "literal_mounts", lambda: [Path("/"), sdk / "ndk"])
+    with pytest.raises(mod.Blocked, match="sdk_mount_rejected"):
+        mod.reclaim_sdk_contents({}, time.monotonic() + 10, (), lambda: None)
+    assert (sdk / "ndk" / mod.SDK_REVISIONS[0] / "nested/payload").exists()
 
 
-def test_capacity_finalizer_preserves_pending_action_after_interruption_without_deleting(monkeypatch, tmp_path):
-    private, public = tmp_path / "private", tmp_path / "public"
-    private.mkdir()
+def test_capacity_finalizer_records_pending_child_without_resuming_cleanup(monkeypatch, sdk_tree):
+    sdk, foreign = sdk_tree
+    public = sdk.parent.parent / "public"
     public.mkdir()
-    monkeypatch.setenv("GITHUB_RUN_ID", "123")
-    (private / "sdk-plan.json").write_text(json.dumps({"schema": "costflow.ten_cloud_sdk_manifest.v1",
-        "github_run_id": "123", "sdk_root": str(mod.SDK_ROOT), "selected": [{"revision": mod.SDK_REVISIONS[0],
-            "rows": [["", "d", 1, 2, 0, 0, 0, 0, 0, 1, 0]]}]}))
-    (private / "sdk-deleted.jsonl").write_bytes((json.dumps([mod.SDK_REVISIONS[0], 0, "pending"]) + '\n["truncated').encode())
-    (public / "summary.json").write_text(json.dumps({"status": "failed", "failure": "controller_interrupted",
-        "native_ten_service_qualified": False, "capacity_preparation": {"schema": "costflow.ten_cloud_sdk_capacity.v1"}}))
-    monkeypatch.setattr(mod, "remove_sdk_entry", lambda *a: pytest.fail("finalizer attempted deletion"))
-    assert mod.capacity_evidence(private, public) == 0
-    record = json.loads((public / "summary.json").read_bytes())
-    assert record["failure"] == "controller_interrupted" and record["capacity_preparation"]["pending_entries"] == 1
-    assert record["native_ten_service_qualified"] is False
+    descriptor, identities = mod.storage.literal_directory_fd(sdk)
+    os.close(descriptor)
+    record = {"status": "blocked", "failure": "controller_interrupted", "native_ten_service_qualified": False,
+        "capacity_preparation": {"schema": "costflow.ten_cloud_sdk_capacity.v2", "root_ancestor_identities": identities,
+            "candidates": [{"name": "ndk", "status": "removal_pending"}]}}
+    (public / "summary.json").write_text(json.dumps(record))
+    monkeypatch.setattr(mod, "reclaim_sdk_contents", lambda *a: pytest.fail("finalizer resumed deletion"))
+    assert mod.capacity_evidence(sdk.parent.parent / "private", public) == 0
+    after = json.loads((public / "summary.json").read_text())
+    assert after["capacity_preparation"]["pending_children"] == 1 and after["capacity_preparation"]["root_preserved"]
+    assert after["failure"] == "controller_interrupted" and foreign.read_bytes() == b"must_be_preserved"
+    assert set(path.name for path in public.iterdir()) == {"summary.json"}
+    mod.public_receipt(public / "summary.json", {"status": "failed", "native_ten_service_qualified": False})
+    assert json.loads((public / "summary.json").read_text())["capacity_preparation"]["pending_children"] == 1
 
 
-@pytest.mark.parametrize("case", ["success", "wrong_revision", "hardlink", "foreign_owner", "permission_denied",
-    "observed_sufficient", "threshold_sufficient"])
-def test_early_preparation_real_owned_sdk_tree_with_explicit_host_capacity_models(monkeypatch, root_device_fixture, case):
-    """Real FD inventory/deletion; Docker, source identity and free bytes are models."""
+@pytest.mark.parametrize("case", ["success", "wrong_revision", "permission_denied", "threshold_sufficient", "above_sufficient", "target_readback_failed", "rmtree_timeout"])
+def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(monkeypatch, root_device_fixture, case):
     tmp_path = root_device_fixture
-    sdk = tmp_path / "sdk"
-    root = sdk / "ndk" / mod.SDK_REVISIONS[0]
-    (root / "nested").mkdir(parents=True)
-    for index in range(32):
-        (root / "nested" / str(index)).write_bytes(b"synthetic_unused_sdk" * (128 * 1024 if case in {"success", "permission_denied"} else 256))
-    revision = "wrong" if case == "wrong_revision" else mod.SDK_REVISIONS[0]
-    (root / "source.properties").write_text("Pkg.Desc = Android NDK\nPkg.Revision = " + revision + "\n")
-    if case == "hardlink":
-        os.link(root / "nested/0", tmp_path / "protected-linked-file")
+    sdk = tmp_path / "android/sdk"
+    ndk = sdk / "ndk" / mod.SDK_REVISIONS[0]
+    (ndk / "nested").mkdir(parents=True)
+    (ndk / "nested/payload").write_bytes(b"owned synthetic SDK" * 4096)
+    (ndk / "source.properties").write_text("Pkg.Desc = Android NDK\nPkg.Revision = " +
+        ("wrong" if case == "wrong_revision" else mod.SDK_REVISIONS[0]) + "\n")
+    tools = sdk / "cmdline-tools/latest"
+    tools.mkdir(parents=True)
+    (tools / "source.properties").write_text("Pkg.Desc = Android SDK Command-line Tools\nPkg.Revision = 12.0\n")
     if case == "permission_denied":
-        (root / "nested").chmod(0o555)
+        (ndk / "nested").chmod(0o555)
     source, control, private, public, docker_root = (tmp_path / name for name in ("source", "control", "private", "public", "docker"))
     for path in (source, control, private, public, docker_root):
         path.mkdir(mode=0o700)
-        assert path.stat().st_dev == Path("/").stat().st_dev
     (control / "scripts").mkdir()
     monkeypatch.setattr(mod, "__file__", str(control / "scripts/ten_service_cloud_ci.py"))
     monkeypatch.setattr(mod, "SDK_ROOT", sdk)
     monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path))
     monkeypatch.setenv("GITHUB_RUN_ID", "123")
-    monkeypatch.setenv("CF_TEN_ABSOLUTE_DEADLINE", str(time.monotonic() + 1440))
+    monkeypatch.setenv("CF_BOOTSTRAP_COMPLETED", "true")
+    monkeypatch.setenv("ImageOS", "ubuntu24")
+    monkeypatch.setenv("ImageVersion", "20260927.320.1")
+    monkeypatch.setenv("CF_TEN_ABSOLUTE_DEADLINE", str(time.monotonic() + 1300))
     monkeypatch.setattr(mod, "verify_source", lambda *a: None)
     monkeypatch.setattr(mod.subprocess, "check_output", lambda *a, **kw: "e" * 40)
     def docker_info(argv, **kw):
-        assert argv[-3:] == ["info", "--format", "{{json .}}"]
         kw["stdout"].write(json.dumps({"Driver": "overlay2", "NCPU": 2, "MemTotal": 6 * mod.GIB,
             "DockerRootDir": str(docker_root)}).encode())
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(mod.subprocess, "run", docker_info)
     limits = []
     monkeypatch.setattr(mod.resource, "setrlimit", lambda kind, pair: limits.append((kind, pair)))
-    sufficient = case in {"observed_sufficient", "threshold_sufficient"}
-    free = 14267363328 if case == "observed_sufficient" else 13 * mod.GIB
+    sufficient = case in {"threshold_sufficient", "above_sufficient"}
+    free = mod.CAPACITY_TARGET + (4096 if case == "above_sufficient" else 0)
     monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=free if sufficient else
-        mod.CAPACITY_TARGET + (4096 if not root.exists() else -4096)))
+        mod.CAPACITY_TARGET + (4096 if not any(sdk.iterdir()) and case != "target_readback_failed" else -4096)))
     if sufficient:
-        (root / "source.properties").write_text("must_not_read_or_validate_sdk\n")
-        def forbidden(*args, **kwargs):
-            pytest.fail("sufficient entry capacity reached SDK inventory/deletion")
-        monkeypatch.setattr(mod.storage, "literal_tree_inventory", forbidden)
-        monkeypatch.setattr(mod.storage, "literal_mounts", forbidden)
-        monkeypatch.setattr(mod, "remove_sdk_entry", forbidden)
-    if case == "foreign_owner":
-        actual = mod.storage.literal_tree_inventory
-        def foreign(*a, **kw):
-            rows = actual(*a, **kw)
-            rows[-1][4] = os.getuid() + 100
-            return rows
-        monkeypatch.setattr(mod.storage, "literal_tree_inventory", foreign)
+        monkeypatch.setattr(mod, "reclaim_sdk_contents", lambda *a: pytest.fail("sufficient capacity opened SDK"))
+    if case == "rmtree_timeout":
+        def slow_rmtree(*args, **kwargs):
+            mod.signal.setitimer(mod.signal.ITIMER_REAL, 0.01)
+            time.sleep(0.05)
+            pytest.fail("recursive cleanup escaped alarm deadline")
+        slow_rmtree.avoids_symlink_attacks = True
+        monkeypatch.setattr(mod.shutil, "rmtree", slow_rmtree)
     review = {"CF_SOURCE_SHA": "a" * 40, "CF_SOURCE_TREE": "b" * 40, "CF_CONSTRUCTION_SHA": "c" * 40}
-    result = mod.prepare_capacity(source, private, public, review)
-    assert limits == [(resource.RLIMIT_AS, (256 * mod.MIB, 256 * mod.MIB))]
-    record = json.loads((public / "summary.json").read_bytes())
-    assert record["native_ten_service_qualified"] is False and record["production_calls"] == 0
-    assert not (private / "early-docker-config").exists()
-    assert record.get("failure") != "early_same_filesystem_required"
-    if sufficient:
-        assert result == 0 and record["status"] == "prepared" and root.exists()
-        assert record["capacity_preparation"]["reclamation_required"] is False
-        assert record["capacity_preparation"]["reclamation_reason"] == "entry_capacity_sufficient"
-        assert record["capacity_preparation"]["planning_target_bytes"] == 13 * mod.GIB
-        assert record["capacity_preparation"]["candidates"] == record["capacity_preparation"]["selected"] == []
-        assert record["capacity_preparation"]["confirmed_deleted_entries"] == 0
-        assert record["capacity_preparation"]["root_after_bytes"] == free
-        assert not (private / "sdk-plan.json").exists() and not (private / "sdk-deleted.jsonl").exists()
-        assert not (public / "sdk-deletion-manifest.json.gz").exists()
-        assert (root / "nested/0").read_bytes() == b"synthetic_unused_sdk" * 256
-        assert (root / "source.properties").read_text() == "must_not_read_or_validate_sdk\n"
-    elif case == "success":
-        assert result == 0 and record["status"] == "prepared" and not root.exists()
-        assert record["capacity_preparation"]["selected"] == [mod.SDK_REVISIONS[0]]
-        assert record["capacity_preparation"]["confirmed_deleted_entries"] == 35
-        assert record["capacity_preparation"]["root_after_bytes"] >= mod.CAPACITY_TARGET
-        assert record["capacity_preparation"]["effective_memory_cpu_admission"] == "deferred_to_retained_gate"
-    else:
-        assert result == 1 and record["status"] == "blocked" and root.exists()
-        assert record["failure"] == {"wrong_revision": "sdk_package_identity_unverified",
-            "hardlink": "sdk_owner_or_device_unverified", "foreign_owner": "sdk_owner_or_device_unverified",
-            "permission_denied": "early_capacity_permission_denied"}[case]
-        assert record["capacity_preparation"]["confirmed_deleted_entries"] == 0
-        if case == "permission_denied":
-            (root / "nested").chmod(0o755)  # Restore only the test-owned literal directory.
-            assert record["failure"] == "early_capacity_permission_denied"
-            assert record["capacity_preparation"]["pending_entries"] == 1
-            assert (public / "sdk-deletion-manifest.json.gz").exists()
+    old_alarm = mod.signal.getsignal(mod.signal.SIGALRM)
+    try:
+        result = mod.prepare_capacity(source, private, public, review)
+        record = json.loads((public / "summary.json").read_text())
+        cap = record["capacity_preparation"]
+        assert limits == [(resource.RLIMIT_AS, (256 * mod.MIB, 256 * mod.MIB))]
+        assert mod.signal.getsignal(mod.signal.SIGALRM) == old_alarm and mod.signal.getitimer(mod.signal.ITIMER_REAL) == (0.0, 0.0)
+        assert not (private / "early-docker-config").exists() and not record["native_ten_service_qualified"]
+        assert cap["bootstrap_completed"] and cap["planning_target_bytes"] == 20 * mod.GIB + 64 * mod.MIB
+        assert record["production_calls"] == 0 and set(path.name for path in public.iterdir()) == {"summary.json"}
+        if sufficient:
+            assert result == 0 and cap["reclamation_required"] is False and cap["selected"] == []
+        elif case == "success":
+            assert result == 0 and not list(sdk.iterdir()) and cap["root_preserved"] and cap["removed_children"] == 2
         else:
-            assert not (private / "sdk-plan.json").exists()
+            assert result == 1 and record["failure"] == {"wrong_revision": "sdk_package_identity_unverified",
+                "permission_denied": "sdk_directory_not_writable", "target_readback_failed": "sdk_reclaim_readback_insufficient", "rmtree_timeout": "early_capacity_inventory_deadline"}[case]
+            assert cap["removed_children"] == (2 if case == "target_readback_failed" else 0)
+            if case == "rmtree_timeout":
+                assert cap["pending_children"] == 1 and cap["root_preserved"] and cap["error_class"] == "TimeoutError"
+    finally:
+        if case == "permission_denied":
+            (ndk / "nested").chmod(0o755)
+
+
+def test_sdk_package_xml_marker_matches_literal_relative_path(monkeypatch, sdk_tree):
+    sdk, foreign = sdk_tree
+    package = sdk / "platform-tools"
+    package.mkdir()
+    (package / "package.xml").write_text('<sdk:repository xmlns:sdk="urn:synthetic"><localPackage path="platform-tools"/></sdk:repository>')
+    (package / "payload").write_bytes(b"owned package contents")
+    owner = sdk.stat()
+    mod.sdk_package_marker(package, owner.st_dev, owner.st_uid)
+    (package / "package.xml").write_text('<repository><localPackage path="unknown;customer-data"/></repository>')
+    with pytest.raises(mod.Blocked, match="sdk_package_identity_unverified"):
+        mod.reclaim_sdk_contents({}, time.monotonic() + 10, (), lambda: None)
+    assert (package / "payload").is_file() and foreign.read_bytes() == b"must_be_preserved"
+
+
+def test_capacity_requires_successful_bootstrap_marker_before_any_Docker_or_SDK_read(monkeypatch, tmp_path):
+    monkeypatch.delenv("CF_BOOTSTRAP_COMPLETED", raising=False)
+    monkeypatch.setattr(mod, "early_docker_info", lambda *a: pytest.fail("missing bootstrap reached Docker"))
+    with pytest.raises(mod.Blocked, match="post_bootstrap_capacity_required"):
+        mod.prepare_capacity(tmp_path, tmp_path, tmp_path, {})
 
 
 def test_public_diagnostic_does_not_echo_arbitrary_text_paths_or_non_numeric_values(capsys):
@@ -523,15 +543,18 @@ def test_workflow_is_manual_single_hosted_job_and_bounded_public_only():
     assert all(s["with"]["persist-credentials"] == "false" for s in checks)
     upload = next(s for s in steps if s.get("uses", "").startswith("actions/upload"))
     assert upload["with"]["retention-days"] == "1"
-    assert upload["with"]["path"].splitlines() == ["${{ runner.temp }}/costflow-ten-public/summary.json",
-        "${{ runner.temp }}/costflow-ten-public/sdk-deletion-manifest.json.gz"]
+    assert upload["with"]["path"].splitlines() == ["${{ runner.temp }}/costflow-ten-public/summary.json"]
     early = next(s for s in steps if s.get("id") == "capacity")
     assert "--prepare-capacity" in early["run"] and early["timeout-minutes"] == "2"
-    assert steps.index(early) < next(i for i, s in enumerate(steps) if s.get("uses", "").startswith("actions/setup-python"))
-    assert steps.index(early) < next(i for i, s in enumerate(steps) if s.get("id") == "bootstrap")
+    assert steps.index(early) > next(i for i, s in enumerate(steps) if s.get("uses", "").startswith("actions/setup-python"))
+    assert steps.index(early) > next(i for i, s in enumerate(steps) if s.get("id") == "bootstrap")
+    assert "sudo" not in early["run"]
     assert "--capacity-report" in next(s for s in steps if s.get("id") == "evidence")["run"]
     assert "--recover" in next(s for s in steps if s.get("id") == "evidence")["run"]
     assert steps[-1]["name"].startswith("Require terminal success")
+    assert "cap.get('pending_children',0) == 0" in steps[-1]["run"]
+    assert "cap['root_after_bytes'] >= 20*1024**3+64*1024**2" in steps[-1]["run"]
+    assert "cap['root_preserved'] is True and cap['capture_removed'] is True" in steps[-1]["run"]
     text = (ROOT / ".github/workflows/ten-service-cloud-rehearsal.yml").read_text()
     assert "secrets." not in text and "workflow_dispatch" in text and "self-hosted" not in text
 
