@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import copy
 import json
-from pathlib import Path
+import os
+import sys
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from types import SimpleNamespace
 
 import pytest
 
@@ -199,22 +202,31 @@ def test_postgres_exception_cannot_admit_malicious_metadata(mutation, reason):
     assert sentinel not in str(caught.value)
 
 
-def test_driver_waits_for_guards_before_exact_pytest_process(monkeypatch):
+@pytest.mark.parametrize("path_type", [PurePosixPath, PureWindowsPath], ids=["posix", "windows"])
+def test_driver_waits_for_guards_before_exact_pytest_process(monkeypatch, tmp_path, path_type):
     from scripts import cloud_perf_service as service
-    monkeypatch.setenv("COSTFLOW_SYNTHETIC_STACK", "1")
     monkeypatch.setattr("sys.argv", ["cloud_perf_service", "driver"])
     ready = iter([False, True])
     paths = []
-    monkeypatch.setattr(service.Path, "exists", lambda path: paths.append(str(path)) or next(ready))
+    class GuardPath(path_type):
+        def exists(self):
+            paths.append(self.as_posix())
+            return next(ready)
+    monkeypatch.setattr(service, "Path", GuardPath)
     sleeps = []
-    monkeypatch.setattr(service.time, "sleep", lambda delay: sleeps.append(delay))
+    monkeypatch.setattr(service, "time", SimpleNamespace(monotonic=lambda: 0.0, sleep=sleeps.append))
     calls = []
     class Replaced(Exception):
         pass
     def replace(binary, args):
         calls.append((binary, args))
         raise Replaced
-    monkeypatch.setattr(service.os, "execv", replace)
+    monkeypatch.setattr(service, "os", SimpleNamespace(
+        environ={"COSTFLOW_SYNTHETIC_STACK": "1"}, sys=SimpleNamespace(executable=sys.executable), execv=replace,
+    ))
+    ordinary = tmp_path / "ordinary.txt"
+    ordinary.write_text("unrelated filesystem checks keep their real semantics")
+    assert ordinary.exists() and not (tmp_path / "missing.txt").exists()
     with pytest.raises(Replaced):
         service.main()
     assert paths == ["/run/costflow/resources-verified"] * 2
@@ -224,18 +236,25 @@ def test_driver_waits_for_guards_before_exact_pytest_process(monkeypatch):
                                                "--junitxml=/output/junit.xml"])]
 
 
-def test_driver_missing_guard_marker_times_out_without_pytest(monkeypatch):
+@pytest.mark.parametrize("path_type", [PurePosixPath, PureWindowsPath], ids=["posix", "windows"])
+def test_driver_missing_guard_marker_times_out_without_pytest(monkeypatch, path_type):
     from scripts import cloud_perf_service as service
-    monkeypatch.setenv("COSTFLOW_SYNTHETIC_STACK", "1")
     monkeypatch.setattr("sys.argv", ["cloud_perf_service", "driver"])
-    monkeypatch.setattr(service.Path, "exists", lambda path: False)
+    class GuardPath(path_type):
+        def exists(self):
+            return False
+    monkeypatch.setattr(service, "Path", GuardPath)
     times = iter([0, 181])
-    monkeypatch.setattr(service.time, "monotonic", lambda: next(times))
-    monkeypatch.setattr(service.os, "execv", lambda *args: pytest.fail("unverified driver started"))
+    monkeypatch.setattr(service, "time", SimpleNamespace(monotonic=lambda: next(times)))
+    monkeypatch.setattr(service, "os", SimpleNamespace(
+        environ={"COSTFLOW_SYNTHETIC_STACK": "1"},
+        execv=lambda *args: pytest.fail("unverified driver started"),
+    ))
     with pytest.raises(RuntimeError, match="Runtime guards timed out"):
         service.main()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Linux container handoff requires POSIX ownership and mode bits")
 def test_only_new_synthetic_child_is_cross_uid_writable(tmp_path):
     from scripts.cloud_perf import prepare_driver_output
     control = tmp_path / "owned"
@@ -248,6 +267,7 @@ def test_only_new_synthetic_child_is_cross_uid_writable(tmp_path):
         prepare_driver_output(control)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Linux container handoff requires POSIX ownership and mode bits")
 def test_output_handoff_refuses_symlink_and_existing_files(tmp_path):
     from scripts.cloud_perf import prepare_driver_output
     other = tmp_path / "other"
@@ -264,14 +284,19 @@ def test_output_handoff_refuses_symlink_and_existing_files(tmp_path):
     assert (other / "retained.txt").read_text() == "retained"
 
 
-def test_worker_seed_wait_honors_failure_shutdown(monkeypatch):
+@pytest.mark.parametrize("path_type", [PurePosixPath, PureWindowsPath], ids=["posix", "windows"])
+def test_worker_seed_wait_honors_failure_shutdown(monkeypatch, path_type):
     from scripts import cloud_perf_service as service
-    monkeypatch.setenv("COSTFLOW_SYNTHETIC_STACK", "1")
     monkeypatch.setattr("sys.argv", ["cloud_perf_service", "worker"])
-    monkeypatch.setattr(service.Path, "exists", lambda path: path.name in {"schema-dsn", "stop"})
-    monkeypatch.setattr(service, "checked_dsn", lambda path: "synthetic-unused-binding")
     touched = []
-    monkeypatch.setattr(service.Path, "touch", lambda path: touched.append(str(path)))
+    class GuardPath(path_type):
+        def exists(self):
+            return self.name in {"schema-dsn", "stop"}
+        def touch(self):
+            touched.append(self.as_posix())
+    monkeypatch.setattr(service, "Path", GuardPath)
+    monkeypatch.setattr(service, "os", SimpleNamespace(environ={"COSTFLOW_SYNTHETIC_STACK": "1"}))
+    monkeypatch.setattr(service, "checked_dsn", lambda path: "synthetic-unused-binding")
     service.main()
     assert touched == ["/run/costflow/worker-stopped"]
 

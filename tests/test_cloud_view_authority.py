@@ -3501,6 +3501,8 @@ def test_complete_flow_reread_runs_deferred_value_enumeration_action(
     state = window._v2_cloud_authority_state
     actions = []
     assert window._v2_flow_base_is_complete()
+    assert not window._v2_require_complete_flow(lambda: actions.append("premature"))
+    assert window._v2_cloud_flow_complete_action is None
     window._v2_cloud_loading_scope = scope
     assert window._v2_require_complete_flow(lambda: actions.append("opened"))
     assert actions == []
