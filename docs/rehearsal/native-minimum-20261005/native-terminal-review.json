@@ -1,0 +1,34 @@
+{
+  "run_id": 37264209681,
+  "job_id": 111617479343,
+  "entry_commit": "aadf87b20354c3908d648c0765de8c90a7372094",
+  "source_commit": "8ba3d1c23b7feaae607c9e6ea5e3669d82f039a9",
+  "source_tree": "e272a22c905a3ec4fa6984374f3f5c0bc5733909",
+  "native_windows": true,
+  "python": "3.13.7",
+  "tests": 105,
+  "counts": {
+    "a": {
+      "tests": 103,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "b": {
+      "tests": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  },
+  "artifact_id": 11325672046,
+  "artifact_bytes": 28736,
+  "artifact_sha256": "10181866f33a202c0369f70196e11d78c34cc7783909ac208700f419a46daf15",
+  "inner_zip_bytes": 28570,
+  "raw_job_seconds": 148.0,
+  "ceil_job_minutes": 3,
+  "conservative_units": 6,
+  "full_ci": false,
+  "release_qualified": false,
+  "passed": true
+}
