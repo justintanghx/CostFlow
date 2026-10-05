@@ -192,13 +192,26 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
     source_map["python_predicates"]["verify_owner_authority"]["reviewed_added_routes"] = [
         "refs/tags/costflow-signing-fixed-v2", "refs/tags/costflow-signing-fixed-v3"]
     files["scripts/fixed_signing_runtime/source-map.json"] = installer.encoded(source_map)
-    old_identity = {"commit": "5" * 40, "tree": "8" * 40}
+    owner_repo = tmp_path / "owner-repo"
+    owner_repo.mkdir()
+    for path, raw in files.items():
+        target = owner_repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw)
+    (owner_repo / "README.md").write_bytes(b"preserve unrelated owner bytes\n")
+    serial.git(owner_repo, "init", "-q")
+    serial.git(owner_repo, "add", "--all")
+    serial.git(owner_repo, "-c", "user.name=Offline owner fixture", "-c", "user.email=fixture@example.invalid",
+               "commit", "-qm", "offline v3 owner baseline")
+    old_identity = {"commit": serial.git(owner_repo, "rev-parse", "HEAD"),
+                    "tree": serial.git(owner_repo, "rev-parse", "HEAD^{tree}")}
     _, _, _, variables = installer.authority(files, old_identity, "6" * 64, "200", "7" * 64, 1160)
     entries = {path: {"mode": "100644", "sha": installer.object_id("blob", raw)} for path, raw in files.items()}
     entries["README.md"] = {"mode": "100644", "sha": installer.object_id("blob", b"preserve unrelated owner bytes\n")}
     baseline = {"parent": old_identity["commit"], "tree": installer.tree_id(entries), "entries": entries,
         "variables": variables, "new_tag": None, "preserved_tags": {
             "costflow-signing-fixed-v" + str(n): {"type": "commit", "sha": str(n) * 40} for n in (1, 2, 3)}}
+    assert baseline["tree"] == old_identity["tree"]
     baseline_path = tmp_path / "baseline.json"
     baseline_path.write_bytes(installer.encoded(baseline))
     archive = tmp_path / "owner-baseline37.zip"
@@ -224,6 +237,38 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
     assert authority["implementation"] == plan["candidate"]
     assert authority["execution_scope"]["artifacts"] == ["200"]
     assert authority["approval_template"]["custody"] == json.loads(baseline["variables"][installer.VARIABLES[1]])["approval_template"]["custody"]
+    with zipfile.ZipFile(packet["archive"]) as zipped:
+        for path in installer.carrier.FILES:
+            (owner_repo / path).write_bytes(zipped.read(path))
+    serial.git(owner_repo, "add", "--all")
+    date = plan["commit_body"]["author"]["date"]
+    env = {**os.environ, "GIT_AUTHOR_NAME": "CostFlow owner", "GIT_COMMITTER_NAME": "CostFlow owner",
+        "GIT_AUTHOR_EMAIL": "justintanghx@users.noreply.github.com",
+        "GIT_COMMITTER_EMAIL": "justintanghx@users.noreply.github.com",
+        "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
+    subprocess.run(["git", "-c", "commit.gpgsign=false", "commit", "-qm", "Install reviewed fixed internal signing entry"],
+                   cwd=owner_repo, env=env, check=True, timeout=30)
+    assert serial.git(owner_repo, "rev-parse", "HEAD") == plan["candidate"]["commit"]
+    assert not serial.git(owner_repo, "status", "--porcelain")
+    code = r'''
+import json,sys
+from pathlib import Path
+from scripts import cloud_fixed_signing_runtime as runtime
+documents=Path(sys.argv[1]);authority=runtime.load(documents/'authority.json');policy=runtime.load(Path('scripts/cloud_fixed_signing_policy.json'))
+context={'repository':runtime.fixed.DESTINATION,'event':'workflow_dispatch','actor':'justintanghx','triggering_actor':'justintanghx',
+ 'attempt':1,'workflow_sha':authority['workflow_sha'],'approved_workflow_sha':authority['workflow_sha'],
+ 'ref':'refs/tags/'+runtime.fixed.REF,'implementation':runtime.git_identity(Path.cwd())}
+runtime.check_authority(policy,authority,context,runtime.gate._sha256(Path('scripts/cloud_fixed_signing_policy.json')))
+assert runtime.gate._sha256(documents/'native-permission.json')==authority['native_rehearsal_authorization_sha256']
+assert runtime.gate._sha256(documents/'zero-spend-allocation.json')==authority['approval_template']['signing']['zero_spend_sha256']
+assert runtime.fixed.REF=='costflow-signing-fixed-v4'
+print(json.dumps({'actual_later_artifact_runtime_authority_passed':True,'same_frozen_commit':authority['workflow_sha'],'native_qualified':False}))
+'''
+    result = subprocess.run([sys.executable, "-B", "-c", code, str(tmp_path / "artifact-authority")],
+        cwd=owner_repo, env={**os.environ, "APPROVED_FIXED_AUTHORIZATION_BATCH": "6" * 64},
+        capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    (tmp_path / "later-artifact-runtime-receipt.json").write_text(result.stdout)
     baseline["entries"]["json.py"] = {"mode": "100644", "sha": "9" * 40}
     baseline["tree"] = installer.tree_id(baseline["entries"])
     baseline_path.write_bytes(installer.encoded(baseline))
