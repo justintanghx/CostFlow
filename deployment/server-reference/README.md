@@ -7,8 +7,11 @@ The existing fixed read route succeeded at **04:26:37 UTC** with ten running
 containers. Exact image IDs and resources are now inspectable; metadata coverage,
 RepoDigests/platform, configuration, DB/migration state and restore/deployment
 parity remain unverified. No production input or execution gate in the inert
-reference is populated by this observation. Its snapshot also fails both existing
-backup precheck root floors (15 GiB free and at most 65% usage).
+reference is populated by this observation. Its snapshot fails the existing full
+ten-service deployment floors (15 GiB free and at most 65% usage). Those floors
+do not gate read-only metadata or decide bounded single-database restore
+feasibility; that path uses measured decode/PGDATA peaks and memory load with
+accepted per-operation reserves, unchanged isolation and $0 new resource spend.
 
 This repository now carries the runtime definition inputs for the observed
 five-service Supabase core and CostFlow's Business, Admin, AI, projection and
