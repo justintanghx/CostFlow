@@ -2,8 +2,8 @@
 
 Candidate: `.github/workflows/ten-service-cloud-rehearsal.yml`, controlled by
 `scripts/ten_service_cloud_ci.py`, on isolated branch
-`prep/cloud-ten-sdk-boundary-20261005`. This candidate is manual-only; prep
-pushes do not activate it. No dispatch, product PR/main update, production
+`prep/cloud-ten-docker-entry-20261005`. This candidate is manual-only; prep
+pushes do not activate it. This preparation performs no dispatch, product PR/main update, production
 runner, server/TAT call, secret, account grant, trust exception, mirror, paid
 resource or production data transfer was performed.
 
@@ -59,7 +59,7 @@ an authorized future CI action and may fail without relaxing TLS/index rules.
 | Phase | Ceiling / gate |
 | --- | --- |
 | Whole job |25minutes; internal absolute deadline24minutes from first gate |
-| Before Python setup/pip | Stdlib-only COW/root/same-device/host upper-bound check; <=60s capacity preparation,256MiB address-space ceiling,8GiB root reserve; no image mutation |
+| Before Python setup/pip | Stdlib-only COW/root/same-device/host upper-bound check; <=60s capacity preparation,8GiB root reserve; Docker info<=10s/64KiB per output; SDK controller hard256MiB after info exits; no image mutation |
 | Native dependency bootstrap |3minutes; checkout/setup time is also charged to the absolute margin |
 | Before any image acquisition | Actual COW driver, root free>=13GiB, effective memory>=4544MiB, verified complete CPU hierarchy>=2000millicores; >=1170s remaining |
 | Exact PG once |<=180s command, <=5GiB added peak, continuous8GiB root/1GiB memory reserve |
@@ -110,6 +110,42 @@ cleanup observations, not invented entry measurements. No image acquisition
 was admitted, zero images were removed, runtime was absent, cleanup completed
 and native qualification was false. The diagnostic patch does not change a
 resource threshold or turn this attempt into qualification.
+
+The separately owner-approved [run37320176980](https://github.com/justintanghx/CostFlow/actions/runs/37320176980)
+used construction `3688e9ef862593bcb1cfe9c807faf6e61633e24b` and the same
+frozen source/tree. It failed at `capacity_preparation / early_docker_info_failed`
+before SDK inventory. Artifact11349094307 is665bytes; ZIP SHA-256 is
+`06aa168ab5d088b0a4f6e455e01a78644929c70525888770a885b621beeef195`.
+Its only member is987byte `summary.json`, SHA-256
+`efbe69ed6e25501bb674b56b08df45dfd4a3fd760f6ac85713d7b3cd70c46794`.
+SDK candidates/selected are empty and confirmed deletion is0. Bootstrap and
+rehearsal were skipped; ten services/SQL/worker/TLS were not executed.
+Cleanup complete means only "no image or container mutation admitted".
+The14,267,441,152root-free bytes are a final observation, not entry admission.
+The original controller discarded CLI stderr/returncode, so the run itself
+cannot establish its specific underlying Docker error.
+
+Real local read-only Docker28.4.0 reproduces the relevant wrapper difference:
+the fixed PATH/private empty config/socket/info argv returns valid JSON with
+the inherited environment's address-space limit; applying the new controller's
+hard256MiB limit before launching Docker exits2 with the Go runtime's
+`failed to reserve page summary memory`. The old successful wrapper never set
+`RLIMIT_AS`; its fixed environment adds LANG/bytecode controls, not HOME or a
+different daemon. This mechanism is reproducible locally; it is not a recovered
+cloud stderr or a hosted Docker28.0.4 qualification. See the
+[readback and isolated real-CLI evidence](../../docs/rehearsal/ten-service-docker-entry-20261005/README.md).
+
+The repair retains the controller's soft/hard256MiB ceiling, applying it after
+the read-only CLI exits and before all SDK inventory/planning/deletion. Git
+identity reads already precede this limit; no later child CLI runs in capacity
+preparation. Docker info retains the host's existing address-space/cgroup
+limits, private empty config, fixed socket/PATH,10s timeout,64KiB output bounds
+and disabled core dumps. It has no pull/build/mutation path. Fixed diagnostics
+record inherited limits, exit code/output sizes, JSON verification and errno;
+CLI absence, execution/socket permission, daemon connection, address-space,
+timeout, output and JSON/schema failures are distinct. Raw stdout/stderr and
+provider text never enter public diagnostics. No SDK guard or resource floor
+is relaxed. The failed run is not retried automatically.
 
 The complete candidate checks resources before Python setup or pip. It reuses
 the canonical inventory-only `scripts/storage_lifecycle_audit.py` for bounded

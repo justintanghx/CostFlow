@@ -1,0 +1,45 @@
+{
+  "authority_and_source_identity": "explicit_models",
+  "cases": [
+    {
+      "mode": "inherited_256MiB",
+      "observed": {
+        "docker_info": {
+          "address_space_hard_bytes": 268435456,
+          "address_space_soft_bytes": 268435456,
+          "output_limit_bytes": 65536,
+          "returncode": 2,
+          "stderr_bytes": 993,
+          "stdout_bytes": 0,
+          "timeout_seconds": 10
+        },
+        "failure": "early_docker_cli_address_space_failed"
+      }
+    },
+    {
+      "mode": "fixed_prepare_boundary",
+      "observed": {
+        "controller_address_space": [
+          268435456,
+          268435456
+        ],
+        "docker_info": {
+          "address_space_hard_bytes": null,
+          "address_space_soft_bytes": null,
+          "json_object_verified": true,
+          "output_limit_bytes": 65536,
+          "returncode": 0,
+          "stderr_bytes": 0,
+          "stdout_bytes": 9464,
+          "timeout_seconds": 10
+        },
+        "failure": "read_only_regression_boundary"
+      }
+    }
+  ],
+  "docker_mutation": false,
+  "docker_version": "Docker version 28.4.0, build d8eb465",
+  "expiry_date": "2026-10-12",
+  "python_version": "Python 3.13.5",
+  "sdk_access": false
+}

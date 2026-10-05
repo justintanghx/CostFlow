@@ -221,6 +221,47 @@ def capacity_evidence(private, public):
     return 0
 
 
+def early_docker_info(config, observation):
+    """Bounded read-only CLI entry; expose fixed diagnostics, never raw stderr."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    observation.update(address_space_soft_bytes=None if soft == resource.RLIM_INFINITY else soft,
+        address_space_hard_bytes=None if hard == resource.RLIM_INFINITY else hard,
+        timeout_seconds=10, output_limit_bytes=PUBLIC_LIMIT)
+    def limits():
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (PUBLIC_LIMIT, PUBLIC_LIMIT))
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as error_output:
+        try:
+            result = subprocess.run(["docker", "--config", str(config), "--host", "unix:///var/run/docker.sock",
+                "info", "--format", "{{json .}}"], stdin=subprocess.DEVNULL, stdout=output, stderr=error_output,
+                timeout=10, env={"PATH": "/usr/local/bin:/usr/bin:/bin"}, preexec_fn=limits)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            observation["exec_errno"] = error.errno if isinstance(error, OSError) else None
+            raise Blocked("early_docker_info_timeout" if isinstance(error, subprocess.TimeoutExpired) else
+                "early_docker_cli_missing" if isinstance(error, FileNotFoundError) else
+                "early_docker_exec_permission_denied" if isinstance(error, PermissionError) else "early_docker_exec_failed") from None
+        output.seek(0)
+        raw = output.read(PUBLIC_LIMIT)
+        error_output.seek(0)
+        diagnostic = error_output.read(PUBLIC_LIMIT).lower()
+        observation.update(returncode=result.returncode, stdout_bytes=len(raw), stderr_bytes=len(diagnostic))
+        require(len(raw) < PUBLIC_LIMIT and len(diagnostic) < PUBLIC_LIMIT and result.returncode != -signal.SIGXFSZ,
+            "early_docker_info_output_bound")
+        if result.returncode:
+            raise Blocked("early_docker_cli_address_space_failed" if b"failed to reserve page summary memory" in diagnostic else
+                "early_docker_socket_permission_denied" if b"permission denied" in diagnostic and b"docker.sock" in diagnostic else
+                "early_docker_daemon_unavailable" if (b"cannot connect to the docker daemon" in diagnostic
+                    or b"failed to connect to the docker api" in diagnostic) else "early_docker_info_failed")
+        try:
+            info = json.loads(raw)
+        except (ValueError, UnicodeError):
+            raise Blocked("early_docker_info_json_invalid") from None
+        require(type(info) is dict and type(info.get("Driver")) is str and type(info.get("DockerRootDir")) is str
+            and all(type(info.get(key)) is int and info[key] > 0 for key in ("NCPU", "MemTotal")), "early_docker_info_schema_invalid")
+        observation["json_object_verified"] = True
+        return info
+
+
 def prepare_capacity(source, private, public, review):
     """Stdlib-only early check/reclamation on this once-only hosted VM."""
     verify_source(source, review["CF_SOURCE_SHA"], review["CF_SOURCE_TREE"])
@@ -240,14 +281,12 @@ def prepare_capacity(source, private, public, review):
     config = private / "early-docker-config"
     try:
         config.mkdir(mode=0o700)
-        with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as error_output:
-            result = subprocess.run(["docker", "--config", str(config), "--host", "unix:///var/run/docker.sock",
-                "info", "--format", "{{json .}}"], stdout=output, stderr=error_output, timeout=10,
-                env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
-                preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024, 64 * 1024)))
-            require(result.returncode == 0, "early_docker_info_failed")
-            output.seek(0)
-            info = json.loads(output.read(64 * 1024))
+        info = early_docker_info(config, record["capacity_preparation"].setdefault("docker_info", {}))
+        # Docker's Go runtime reserves virtual address space before any daemon read.
+        # Keep the SDK controller's hard256MiB bound, applied after this read-only
+        # CLI exits and before all inventory/planning/deletion; no later child CLI.
+        resource.setrlimit(resource.RLIMIT_AS, (256 * MIB, 256 * MIB))
+        record["capacity_preparation"]["controller_address_space_bytes"] = 256 * MIB
         require(info["Driver"] == "overlay2" or (info["Driver"] == "overlayfs"
             and dict(info.get("DriverStatus", [])).get("driver-type") == "io.containerd.snapshotter.v1"), "cow_driver_required")
         device = Path("/").stat().st_dev
@@ -1211,7 +1250,6 @@ def main(argv=None):
         require(sum((args.execute, args.recover, args.prepare_capacity, args.capacity_report)) <= 1, "cloud_mode_rejected")
         if args.prepare_capacity:
             require(args.source_dir is not None, "source_path_required")
-            resource.setrlimit(resource.RLIMIT_AS, (256 * MIB, 256 * MIB))
             return prepare_capacity(args.source_dir.absolute(), args.private_dir.absolute(), args.public_dir.absolute(), review)
         if args.capacity_report:
             return capacity_evidence(args.private_dir.absolute(), args.public_dir.absolute())

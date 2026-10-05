@@ -1,8 +1,10 @@
-"""Offline manual-workflow/build/cleanup contracts; no Actions or Docker run."""
+"""Offline contracts and available local Docker info; no Actions/mutation."""
 import ast
 import gzip
 import json
 import os
+import resource
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +20,113 @@ import yaml
 from scripts import ten_service_cloud_ci as mod
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.parametrize("returncode,payload,stderr,expected", [
+    (2, b"", b"fatal error: failed to reserve page summary memory\n", "early_docker_cli_address_space_failed"),
+    (1, b"", b"permission denied connecting to /var/run/docker.sock\n", "early_docker_socket_permission_denied"),
+    (1, b"", b"Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n", "early_docker_daemon_unavailable"),
+    (1, b"", b"private-token-provider-message", "early_docker_info_failed"),
+    (0, b"private-token-invalid-json", b"", "early_docker_info_json_invalid"),
+    (0, b"[]", b"", "early_docker_info_schema_invalid"),
+    (0, b"x" * mod.PUBLIC_LIMIT, b"", "early_docker_info_output_bound"),
+])
+def test_early_docker_diagnostics_are_bounded_fixed_codes(monkeypatch, tmp_path, returncode, payload, stderr, expected):
+    def run(argv, **kwargs):
+        assert argv == ["docker", "--config", str(tmp_path), "--host", "unix:///var/run/docker.sock",
+            "info", "--format", "{{json .}}"]
+        assert kwargs["env"] == {"PATH": "/usr/local/bin:/usr/bin:/bin"} and kwargs["timeout"] == 10
+        assert kwargs["stdin"] == subprocess.DEVNULL
+        kwargs["stdout"].write(payload)
+        kwargs["stderr"].write(stderr)
+        return SimpleNamespace(returncode=returncode)
+    monkeypatch.setattr(mod.subprocess, "run", run)
+    observation = {}
+    with pytest.raises(mod.Blocked, match="^" + expected + "$"):
+        mod.early_docker_info(tmp_path, observation)
+    assert observation["returncode"] == returncode and observation["stdout_bytes"] == len(payload)
+    assert "private-token" not in json.dumps(observation)
+
+
+@pytest.mark.parametrize("error,expected", [
+    (FileNotFoundError(2, "private-token"), "early_docker_cli_missing"),
+    (PermissionError(13, "private-token"), "early_docker_exec_permission_denied"),
+    (OSError(5, "private-token"), "early_docker_exec_failed"),
+    (subprocess.TimeoutExpired("private-token", 10), "early_docker_info_timeout"),
+])
+def test_early_docker_exec_failures_do_not_copy_raw_diagnostic(monkeypatch, tmp_path, error, expected):
+    def fail(*args, **kwargs):
+        raise error
+    monkeypatch.setattr(mod.subprocess, "run", fail)
+    observation = {}
+    with pytest.raises(mod.Blocked, match="^" + expected + "$"):
+        mod.early_docker_info(tmp_path, observation)
+    assert observation["exec_errno"] == (error.errno if isinstance(error, OSError) else None)
+    assert "private-token" not in json.dumps(observation)
+
+
+@pytest.mark.parametrize("mode", ["inherited_256MiB", "fixed_prepare_boundary"])
+def test_real_readonly_docker_cli_address_space_boundary(tmp_path, mode, request):
+    """Real CLI/socket/JSON/rlimit; source/hosted identity modeled, stop before SDK."""
+    if not shutil.which("docker", path="/usr/local/bin:/usr/bin:/bin") or not Path("/var/run/docker.sock").is_socket():
+        pytest.skip("existing local Docker CLI/socket required; no daemon creation")
+    if os.geteuid() == 0:
+        pytest.skip("ordinary-user early entry required")
+    control = tmp_path / "control"
+    for path in (control / "scripts", tmp_path / "source", tmp_path / "private", tmp_path / "public"):
+        path.mkdir(mode=0o700, parents=True)
+    code = '''
+import importlib.util,json,os,resource,sys,time
+from pathlib import Path
+spec=importlib.util.spec_from_file_location("early_entry",sys.argv[1])
+module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+base=Path(sys.argv[2]); mode=sys.argv[3]
+if mode == "inherited_256MiB":
+    config=base/"private"/"config"; config.mkdir(mode=0o700)
+    resource.setrlimit(resource.RLIMIT_AS,(256*module.MIB,256*module.MIB))
+    observation={}
+    try:
+        module.early_docker_info(config,observation)
+    except module.Blocked as error:
+        print(json.dumps({"failure":str(error),"docker_info":observation}))
+    else:
+        raise AssertionError("Go CLI unexpectedly accepted inherited256MiB")
+else:
+    module.__file__=str(base/"control"/"scripts"/"ten_service_cloud_ci.py")
+    module.verify_source=lambda *args: None
+    module.subprocess.check_output=lambda *args,**kwargs: "e"*40
+    os.environ.update(GITHUB_WORKSPACE=str(base),GITHUB_RUN_ID="123",CF_TEN_ABSOLUTE_DEADLINE=str(time.monotonic()+1440))
+    original=resource.setrlimit
+    def boundary(kind,pair):
+        original(kind,pair)
+        if kind == resource.RLIMIT_AS:
+            assert pair == (256*module.MIB,256*module.MIB)
+            raise module.Blocked("read_only_regression_boundary")
+    resource.setrlimit=boundary
+    review={"CF_SOURCE_SHA":"a"*40,"CF_SOURCE_TREE":"b"*40,"CF_CONSTRUCTION_SHA":"c"*40}
+    assert module.prepare_capacity(base/"source",base/"private",base/"public",review) == 1
+    record=json.loads((base/"public"/"summary.json").read_bytes())
+    assert record["failure"] == "read_only_regression_boundary"
+    assert record["capacity_preparation"]["docker_info"]["returncode"] == 0
+    assert record["capacity_preparation"]["docker_info"]["json_object_verified"] is True
+    assert resource.getrlimit(resource.RLIMIT_AS) == (256*module.MIB,256*module.MIB)
+    assert record["capacity_preparation"]["selected"] == [] and record["capacity_preparation"]["confirmed_deleted_entries"] == 0
+    assert record["native_ten_service_qualified"] is False and record["production_calls"] == 0
+    assert record["cleanup"]["complete"] is True and not (base/"private"/"early-docker-config").exists()
+    print(json.dumps({"failure":record["failure"],"docker_info":record["capacity_preparation"]["docker_info"],
+        "controller_address_space":resource.getrlimit(resource.RLIMIT_AS)}))
+'''
+    result = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", code,
+        str(ROOT / "scripts/ten_service_cloud_ci.py"), str(tmp_path), mode],
+        capture_output=True, text=True, timeout=20, env={})
+    assert result.returncode == 0 and result.stderr == "", result.stderr[:500]
+    observation = json.loads(result.stdout.splitlines()[-1])
+    request.node.user_properties.append(("real_readonly_docker_boundary", json.dumps(observation, sort_keys=True)))
+    if mode == "inherited_256MiB":
+        assert observation["failure"] == "early_docker_cli_address_space_failed"
+        assert observation["docker_info"]["returncode"] == 2
+    else:
+        assert observation["controller_address_space"] == [256 * mod.MIB, 256 * mod.MIB]
 
 
 @pytest.fixture
@@ -256,6 +365,8 @@ def test_early_preparation_real_owned_sdk_tree_with_explicit_host_capacity_model
             "DockerRootDir": str(docker_root)}).encode())
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(mod.subprocess, "run", docker_info)
+    limits = []
+    monkeypatch.setattr(mod.resource, "setrlimit", lambda kind, pair: limits.append((kind, pair)))
     monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=mod.CAPACITY_TARGET + (4096 if not root.exists() else -4096)))
     if case == "foreign_owner":
         actual = mod.storage.literal_tree_inventory
@@ -266,6 +377,7 @@ def test_early_preparation_real_owned_sdk_tree_with_explicit_host_capacity_model
         monkeypatch.setattr(mod.storage, "literal_tree_inventory", foreign)
     review = {"CF_SOURCE_SHA": "a" * 40, "CF_SOURCE_TREE": "b" * 40, "CF_CONSTRUCTION_SHA": "c" * 40}
     result = mod.prepare_capacity(source, private, public, review)
+    assert limits == [(resource.RLIMIT_AS, (256 * mod.MIB, 256 * mod.MIB))]
     record = json.loads((public / "summary.json").read_bytes())
     assert record["native_ten_service_qualified"] is False and record["production_calls"] == 0
     assert not (private / "early-docker-config").exists()

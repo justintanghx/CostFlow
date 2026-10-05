@@ -1,0 +1,31 @@
+{
+  "capacity_preparation": {
+    "candidates": [],
+    "confirmed_deleted_entries": 0,
+    "planning_target_bytes": 19864223744,
+    "root_final_bytes": 14267441152,
+    "schema": "costflow.ten_cloud_sdk_capacity.v1",
+    "selected": []
+  },
+  "cleanup": {
+    "complete": true,
+    "scope": "no image or container mutation admitted",
+    "status": "complete"
+  },
+  "construction_commit": "3688e9ef862593bcb1cfe9c807faf6e61633e24b",
+  "failed_stage": "capacity_preparation",
+  "failure": "early_docker_info_failed",
+  "github_run_id": "37320176980",
+  "native_ten_service_qualified": false,
+  "production_calls": 0,
+  "production_recovery_qualified": false,
+  "schema": "costflow.ten_cloud_public.v1",
+  "source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a",
+  "status": "failed",
+  "workflow_outcomes": {
+    "BOOTSTRAP_OUTCOME": "skipped",
+    "CAPACITY_OUTCOME": "failure",
+    "REHEARSAL_OUTCOME": "skipped"
+  }
+}
