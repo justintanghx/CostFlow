@@ -54,3 +54,33 @@ authority, manifest approval and batch-state readbacks remain separate gates;
 CI consumption does not establish Signing batch consumption. No D SDK adapter,
 activation ref, main change, release, server, grant, secret or Signing operation
 is included in this product preparation.
+
+## Current-main merge and unified CI admission checklist
+
+The approved256 PR update did not create a CI run: current main916 and the
+candidate both added `native-minimum-diagnostic.yml` after their shared
+ancestor. The earlier preflight verified source, collection, allowance and
+refs, but omitted current-target mergeability. That omission is corrected here.
+
+A normal merge includes current main history. Its sole add/add resolution keeps
+the candidate diagnostic workflow: retained cleanup/startup contract tests read
+its qualified steps. Choosing the older main workflow would remove those steps
+and break11 retained native-workflow cases; the3 product-CI stop cases remain unchanged. Product CI, its shared cleanup helper, parser,
+product implementation and all test bytes remain unchanged. The main-only
+manual registrations are retained; this preparation starts no workflow.
+
+Use one admission checklist for each final candidate:
+
+- Read exact candidate head/tree, clean state and the current main head/tree.
+- Run real `git merge-tree --write-tree` for that candidate against that exact
+  target; require exit0 and no unmerged entries before updating the PR source.
+- Compare all product, CI, helper and test blobs with the reviewed baseline;
+  account for every difference and recheck the actual collection/partition union.
+- Independently review the exact candidate and check fresh included units,
+  pending usage, report size/retention and the unchanged0USD hard stop.
+- After an authorized normal PR update, read back its exact head and require
+  GitHub `mergeable=true`; an unknown result must resolve before admission.
+- Discover exactly one new six-job run on that head, attempt1. Do not infer
+  execution from a ref update, reuse an older run or dispatch an alternate gate.
+- Require all six terminal jobs and seven disjoint same-candidate receipts;
+  replace the held cap once with measured per-job rounded usage.
