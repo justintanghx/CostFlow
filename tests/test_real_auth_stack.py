@@ -595,6 +595,79 @@ def test_startup_codes_never_export_private_output():
     assert adapter.startup_codes(b'') == ['unclassified_output']
 
 
+@pytest.mark.parametrize('error,expected', [
+    ('OCI runtime create failed: error mounting /private: not a directory',
+     {'oci_runtime_create_failed', 'mount_failed', 'mount_type_mismatch'}),
+    ('unable to apply cgroup configuration: permission denied (os error 13)',
+     {'cgroup_failed', 'permission_denied'}),
+    ('failed to bind host port: port is already allocated',
+     {'port_binding_failed', 'port_allocation_failed'}),
+    ('no space left on device: disk quota exceeded: input/output error',
+     {'no_space', 'storage_quota_exceeded', 'storage_io_failed'}),
+    ('failed to create shim task: unable to start container process: exec format error',
+     {'runtime_shim_failed', 'container_process_start_failed', 'executable_format_invalid'}),
+    ('executable file not found: unable to find user: operation not permitted',
+     {'executable_not_found', 'container_user_not_found', 'operation_not_permitted'}),
+    ('unknown or invalid runtime name: error loading seccomp filter: cannot allocate memory',
+     {'runtime_unavailable', 'seccomp_failed', 'resource_allocation_failed'}),
+    ('failed to start shim: unsupported shim version (3): not implemented',
+     {'runtime_shim_start_failed', 'runtime_shim_version_unsupported', 'runtime_not_implemented'}),
+    ('failed to resolve runtime path: unknown flag: no address for task',
+     {'runtime_path_resolution_failed', 'runtime_flag_invalid', 'runtime_task_address_missing'}),
+])
+def test_original_docker_error_classifications_are_fixed_and_private_text_is_discarded(error, expected):
+    result = adapter.docker_error_diagnostic('Authorization: Bearer private-token',
+        error + ' password=private-secret postgresql://u:private-secret@host/db')
+    assert set(result['codes']) == expected
+    assert result['os_error_numbers'] == ([13] if 'os error 13' in error else [])
+    assert not result['classification_truncated']
+    assert 'private' not in json.dumps(result) and 'Authorization' not in json.dumps(result)
+
+
+def test_original_docker_error_classification_is_bounded_and_prioritizes_stderr():
+    result = adapter.docker_error_diagnostic('private-token' * 10000,
+        'permission denied errno=13 errno: 1 (os error 13) errno=4096 errno=12345')
+    assert result['codes'] == ['permission_denied']
+    assert result['os_error_numbers'] == [1, 13]
+    assert result['classified_bytes'] == result['classification_limit_bytes'] == 16384
+    assert result['classification_truncated']
+    unicode_result = adapter.docker_error_diagnostic(None, '密' * 10000)
+    assert unicode_result['classified_bytes'] == 16384 and unicode_result['classification_truncated']
+    assert adapter.docker_error_diagnostic(None, None)['codes'] == ['unclassified_output']
+    cut_number = adapter.docker_error_diagnostic(None, 'x' * (16384 - len(' errno=1')) + ' errno=13)')
+    assert cut_number['classification_truncated'] and cut_number['os_error_numbers'] == []
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='POSIX observer fixture only')
+def test_observer_access_denied_preserves_safe_capture_without_bypassing_ownership(monkeypatch):
+    stack, _ = fake_stack(monkeypatch)
+    process = subprocess.Popen([sys.executable, '-I', '-B', '-c',
+        'import os,time;os.write(1,b"permission denied password=private-secret");time.sleep(30)'],
+        env=adapter.clean_env() | {'COSTFLOW_AUTH_RUN_ID': stack.run_id},
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    created = psutil.Process(process.pid).create_time()
+    stack.startup_observers.append((process, created))
+    original_environ = psutil.Process.environ
+    def environ(identity):
+        if identity.pid == process.pid:
+            raise psutil.AccessDenied(process.pid)
+        return original_environ(identity)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(psutil.Process, 'environ', environ)
+            with pytest.raises(psutil.AccessDenied) as caught:
+                adapter.collect_startup(process, maximum_seconds=0.2,
+                    stop=lambda: stack.stop_startup_observer(process, created))
+        partial = caught.value.costflow_startup_summary
+        assert partial['codes'] == ['permission_denied'] and partial['observer_pid'] == process.pid
+        assert partial['capture_limit'] == 'deadline' and partial['captured_bytes'] > 0
+        assert 'private-secret' not in json.dumps(partial)
+        assert process.poll() is None  # No unverifiable process was killed.
+    finally:
+        assert stack.cleanup()['complete']
+    assert not psutil.pid_exists(process.pid)
+
+
 @pytest.mark.skipif(sys.platform != 'linux', reason='POSIX observer fixture only')
 @pytest.mark.parametrize('child,limit', [
     ('import os;os.write(1,b"permission denied sentinel-password");os.write(2,b" [emerg] ")', None),

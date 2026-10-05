@@ -633,7 +633,8 @@ class TenServiceStack(auth_stack.OwnedStack):
             if result.returncode:
                 self.last_command_failure = {"operation": operation, "exit_code": result.returncode,
                     "captured_bytes": sum(len(v.encode() if isinstance(v, str) else v or b"")
-                        for v in (result.stdout, result.stderr))}
+                        for v in (result.stdout, result.stderr)),
+                    **auth_stack.docker_error_diagnostic(result.stdout, result.stderr)}
             return result
         super().__init__({name: image["id"] for name, image in plan["images"].items()}, runner=observed)
         self.plan, self.check = plan, check
@@ -754,6 +755,9 @@ class TenServiceStack(auth_stack.OwnedStack):
                 record["log_summary"] = {key: logs[key] for key in
                     ("codes", "captured_bytes", "capture_limit", "observer_returncode")}
             except BaseException as error:
+                partial = getattr(error, "costflow_startup_summary", None)
+                if type(partial) is dict:
+                    record["log_summary"] = partial
                 record["diagnostic_failure"] = _ten_failure(error, self.stage)
             records.append(record)
         return records

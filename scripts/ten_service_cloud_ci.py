@@ -142,9 +142,13 @@ def source_reason_code(source, value, fallback="runtime_contract_failure_unavail
                 and type(node.value) is str and len(node.value) <= 80 and public_code(node.value.replace(":", "_"), None) is not None)
     except (OSError, ValueError, SyntaxError, MemoryError, RecursionError):
         return "runtime_reason_source_unavailable"
-    known = value in codes or any(value.startswith(prefix) and value.removeprefix(prefix) in codes
+    normalized = value.replace(":", "_")
+    normalized_codes = {code.replace(":", "_") for code in codes}
+    known = normalized in normalized_codes or any(
+        normalized.startswith(prefix.replace(":", "_"))
+        and normalized.removeprefix(prefix.replace(":", "_")) in normalized_codes
         for prefix in codes if prefix.endswith(("_", ":")))
-    return value.replace(":", "_") if known else fallback
+    return normalized if known else fallback
 
 
 def entry_numbers(record):
@@ -198,6 +202,16 @@ def runtime_failure_metadata(source, value):
         for key, low, high in (("exit_code", -128, 255), ("errno", 0, 4095), ("captured_bytes", 0, 2**30)):
             if type(command.get(key)) is int and low <= command[key] <= high:
                 safe[key] = command[key]
+        if type(command.get("codes")) is list:
+            safe["codes"] = [source_reason_code(source, code) for code in command["codes"][:32]]
+        if type(command.get("os_error_numbers")) is list:
+            safe["os_error_numbers"] = sorted({number for number in command["os_error_numbers"][:8]
+                if type(number) is int and 0 <= number <= 4095})
+        for key in ("classified_bytes", "classification_limit_bytes"):
+            if type(command.get(key)) is int and 0 <= command[key] <= 16384:
+                safe[key] = command[key]
+        if type(command.get("classification_truncated")) is bool:
+            safe["classification_truncated"] = command["classification_truncated"]
         result["command"] = safe
     return result
 
@@ -225,6 +239,8 @@ def runtime_container_metadata(source, rows):
             for key, maximum in (("captured_bytes", 16384), ("observer_returncode", 255)):
                 if type(logs.get(key)) is int and -128 <= logs[key] <= maximum:
                     item["log_summary"][key] = logs[key]
+            if type(logs.get("observer_pid")) is int and 0 < logs["observer_pid"] <= 2**31 - 1:
+                item["log_summary"]["observer_pid"] = logs["observer_pid"]
             if logs.get("capture_limit") is None or logs.get("capture_limit") in ("deadline", "byte_ceiling"):
                 item["log_summary"]["capture_limit"] = logs.get("capture_limit")
         if type(row.get("diagnostic_failure")) is dict:
@@ -283,6 +299,14 @@ def public_diagnostic(record):
             for field in ("errno", "exit_code", "http_status"):
                 if type(diagnostic.get(field)) is int:
                     fields.append("runtime_" + key + "_" + field + "=" + str(diagnostic[field]))
+            command = diagnostic.get("command", {})
+            for field in ("operation", "exit_code"):
+                if field in command:
+                    fields.append("runtime_" + key + "_command_" + field + "=" + str(command[field]))
+            for code in command.get("codes", []):
+                fields.append("runtime_" + key + "_command_code=" + code)
+            for number in command.get("os_error_numbers", []):
+                fields.append("runtime_" + key + "_command_os_error=" + str(number))
     errors = record.get("cleanup", {}).get("errors", [])
     fields.extend("cleanup_reason=" + public_code(code) for code in errors[:8])
     if "exception_type" in record:

@@ -68,6 +68,35 @@ def startup_codes(raw):
         "declarative_config_open_failed": b"could not open declarative config file",
         "lmdb_error": b"mdb_",
         "docker_start_rejected": b"error response from daemon:",
+        "oci_runtime_create_failed": b"oci runtime create failed",
+        "container_task_create_failed": b"failed to create task for container",
+        "container_process_start_failed": b"unable to start container process",
+        "mount_failed": b"error mounting",
+        "mount_configuration_invalid": b"invalid mount config",
+        "mount_type_mismatch": b"not a directory",
+        "cgroup_failed": b"cgroup",
+        "runtime_shim_failed": b"failed to create shim task",
+        "runtime_shim_start_failed": b"failed to start shim",
+        "runtime_shim_version_unsupported": b"unsupported shim version",
+        "runtime_path_resolution_failed": b"failed to resolve runtime path",
+        "runtime_not_implemented": b"not implemented",
+        "runtime_flag_invalid": b"unknown flag",
+        "runtime_task_address_missing": b"no address for task",
+        "namespace_create_failed": b"failed to create namespace",
+        "namespace_entry_failed": b"failed to enter namespace",
+        "runtime_unavailable": b"unknown or invalid runtime name",
+        "port_allocation_failed": b"port is already allocated",
+        "port_binding_failed": b"failed to bind host port",
+        "executable_format_invalid": b"exec format error",
+        "executable_not_found": b"executable file not found",
+        "container_user_not_found": b"unable to find user",
+        "seccomp_failed": b"error loading seccomp filter",
+        "resource_allocation_failed": b"cannot allocate memory",
+        "resource_temporarily_unavailable": b"resource temporarily unavailable",
+        "storage_io_failed": b"input/output error",
+        "storage_quota_exceeded": b"disk quota exceeded",
+        "device_not_found": b"no such device",
+        "invalid_argument": b"invalid argument",
         "file_not_found": b"no such file or directory",
         "ssl_certificate_load_failed": b"cannot load certificate",
         "ssl_key_load_failed": b"cannot load certificate key",
@@ -97,6 +126,29 @@ def startup_codes(raw):
         if any(marker in line for marker in markers.values()):
             result.extend("path:" + code for code, path in paths.items() if path in line)
     return sorted(set(result)) or ["unclassified_output"]
+
+
+def docker_error_diagnostic(stdout, stderr):
+    """Classify the original failed CLI result before its private text is lost."""
+    maximum = 16 * 1024
+    raw = bytearray()
+    truncated = False
+    # Docker's causal error is normally on stderr; a noisy stdout cannot hide it.
+    for output in (stderr, stdout):
+        if not isinstance(output, (str, bytes)):
+            continue
+        remaining = maximum - len(raw)
+        sample = output[:remaining + 1]
+        if isinstance(sample, str):
+            sample = sample.encode("utf-8", errors="replace")
+        raw.extend(sample[:remaining])
+        truncated |= len(sample) > remaining or len(output) > remaining + 1
+    numbers = sorted({int(match[1]) for match in re.finditer(
+        rb"(?i)\b(?:os error|errno)\s*(?:[:=]\s*)?\(?(\d{1,4})(?=[\s),;:]|$)", raw)
+        if not (truncated and match.end() == len(raw)) and 0 <= int(match[1]) <= 4095})[:8]
+    return {"codes": startup_codes(raw), "os_error_numbers": numbers,
+            "classified_bytes": len(raw), "classification_limit_bytes": maximum,
+            "classification_truncated": truncated}
 
 
 def startup_cause(raw, *, redactions, truncated=False):
@@ -191,6 +243,13 @@ def collect_startup(process, *, stop, redactions=(), maximum_seconds=None, maxim
         with deferred_signals():
             try:
                 stop()
+            except BaseException as error:
+                # Preserve only fixed classifications if ownership verification
+                # fails. The observer still must be handled by retained cleanup.
+                error.costflow_startup_summary = {"codes": startup_codes(raw),
+                    "captured_bytes": len(raw), "capture_limit": limited,
+                    "observer_returncode": process.returncode, "observer_pid": process.pid}
+                raise
             finally:
                 for stream in (process.stdout, process.stderr):
                     stream.close()

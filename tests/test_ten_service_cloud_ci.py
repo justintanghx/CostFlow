@@ -956,6 +956,56 @@ def test_runtime_reason_must_be_fixed_reviewed_source_identifier(reason, expecte
     assert mod.source_reason_code(ROOT, reason) == expected
 
 
+def test_every_fixed_runtime_reason_is_idempotent_across_two_reductions(monkeypatch):
+    codes = set()
+    for relative in (mod.SOURCE_EXECUTOR, 'scripts/real_auth_recovery.py', 'scripts/real_auth_stack.py',
+        'scripts/real_auth_rehearsal.py', 'scripts/phase9_synthetic_migration_rehearsal.py', 'scripts/ten_service_cloud_ci.py'):
+        codes.update(node.value for node in ast.walk(ast.parse((ROOT / relative).read_bytes()))
+            if isinstance(node, ast.Constant) and type(node.value) is str and len(node.value) <= 80
+            and mod.public_code(node.value.replace(':', '_'), None) is not None)
+    assert 'docker:command_rejected' in codes and len(codes) > 100
+    # AST parsing is pure and its trees are read-only here. Cache just the parser
+    # in this exhaustive test; every reduction still reads/verifies real files.
+    parse, walk, parsed, walked = mod.ast.parse, mod.ast.walk, {}, {}
+    def cached_parse(raw):
+        if raw not in parsed:
+            parsed[raw] = parse(raw)
+        return parsed[raw]
+    def cached_walk(tree):
+        if tree not in walked:
+            walked[tree] = tuple(walk(tree))
+        return iter(walked[tree])
+    monkeypatch.setattr(mod.ast, 'parse', cached_parse)
+    monkeypatch.setattr(mod.ast, 'walk', cached_walk)
+    for code in sorted(codes):
+        first = mod.source_reason_code(ROOT, code)
+        assert first == code.replace(':', '_'), code
+        assert mod.source_reason_code(ROOT, first) == first, code
+    for code in ('ten_service_health_timeout_kong', 'path:declarative_file'):
+        first = mod.source_reason_code(ROOT, code)
+        assert first != 'runtime_contract_failure_unavailable'
+        assert mod.source_reason_code(ROOT, first) == first
+
+
+def test_original_start_classifications_survive_receipt_recovery_and_public_reductions(capsys):
+    value = {'stage': 'db_start', 'exception_type': 'RehearsalBlocked', 'reason': 'docker:command_rejected',
+        'command': {'operation': 'start', 'exit_code': 1, 'captured_bytes': 257,
+            'codes': ['oci_runtime_create_failed', 'permission_denied'], 'os_error_numbers': [13, True, -1, 9999],
+            'classified_bytes': 257, 'classification_limit_bytes': 16384, 'classification_truncated': False,
+            'stderr': 'password=private-secret /private/path'}}
+    first = mod.runtime_failure_metadata(ROOT, value)
+    second = mod.runtime_evidence_diagnostics(ROOT, {'failure_diagnostic': first})
+    third = mod.runtime_evidence_diagnostics(ROOT, second)
+    assert third['failure_diagnostic'] == first
+    assert first['reason'] == 'docker_command_rejected'
+    assert first['command']['codes'] == ['oci_runtime_create_failed', 'permission_denied']
+    assert first['command']['os_error_numbers'] == [13]
+    mod.public_diagnostic({'status': 'failed', 'runtime_evidence': third})
+    output = capsys.readouterr().out
+    assert 'command_exit_code=1' in output and 'command_code=oci_runtime_create_failed' in output
+    assert 'command_os_error=13' in output and 'private' not in output and 'private' not in json.dumps(third)
+
+
 def test_runtime_reason_catalog_missing_source_stays_fixed_without_echoing_paths(tmp_path):
     assert mod.source_reason_code(tmp_path, "ten_service_stage_deadline") == "runtime_reason_source_unavailable"
 
@@ -1023,6 +1073,9 @@ def test_runtime_structured_diagnostics_reduce_all_private_fields_and_keep_offic
 @pytest.mark.parametrize("field,value", [("stage", ["private-secret"]), ("stage", "private_secret"),
     ("exception_type", ["private-secret"]), ("exception_type", "PrivateSecret"), ("sqlstate", "private-secret"),
     ("errno", True), ("exit_code", 1000000), ("command", {"operation": ["private-secret"]}),
+    ("command", {"operation": "start", "codes": ["private-secret", None, ["private-secret"]],
+        "os_error_numbers": ["private-secret", True, -13, 9999], "classification_truncated": "private-secret",
+        "classified_bytes": -1, "classification_limit_bytes": 1000000}),
     ("source_frames", [{"file": ["private-secret"], "line": 1}])])
 def test_runtime_diagnostic_malformed_types_fail_closed_without_echo(field, value):
     diagnostic = {"stage": "db_ready", "exception_type": "OperationalError", "reason": "database_exception"}

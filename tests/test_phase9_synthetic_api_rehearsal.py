@@ -615,15 +615,17 @@ def test_ten_real_TLS_callback_branches_keep_failure_phase(monkeypatch, target):
     assert "private-secret" not in json.dumps(diagnostic)
 
 
-@pytest.mark.parametrize("wrong_owner", [False, True])
-def test_ten_container_logs_are_bounded_fixed_classifications_and_owned_only(monkeypatch, ten_model, wrong_owner):
+@pytest.mark.parametrize("wrong_owner,observer_denied", [(False, False), (True, False), (False, True)])
+def test_ten_container_logs_are_bounded_fixed_classifications_and_owned_only(monkeypatch, ten_model, wrong_owner, observer_denied):
     import subprocess
     import sys
     import time
     from copy import deepcopy
 
     from scripts.ten_service_cloud_ci import runtime_container_metadata
-    owner = mod.TenServiceStack(ten_plan(ten_model))
+    def failed_start(*args, **kwargs):
+        return subprocess.CompletedProcess(args[0], 1, "", "OCI runtime create failed: permission denied (os error 13) /private")
+    owner = mod.TenServiceStack(ten_plan(ten_model), **({"runner": failed_start} if observer_denied else {}))
     owner.deadline = time.monotonic() + 5
     owner.stage = "db_start"
     owner.containers = [(owner.network + "-db", owner.image_ids["db"])]
@@ -631,6 +633,15 @@ def test_ten_container_logs_are_bounded_fixed_classifications_and_owned_only(mon
     info["Config"]["Labels"][mod.auth_stack.LABEL] = "foreign" if wrong_owner else owner.run_id
     info["State"]["ExitCode"] = 1
     monkeypatch.setattr(owner, "inspect", lambda *args, **kwargs: info)
+    primary = None
+    original_stop = owner.stop_startup_observer
+    if observer_denied:
+        with pytest.raises(mod.auth_stack.contract.RehearsalBlocked) as caught:
+            owner.docker("start", info["Id"])
+        primary = mod._ten_failure(caught.value, owner.stage, owner)
+        def denied(process, created):
+            raise mod.psutil.AccessDenied(process.pid)
+        monkeypatch.setattr(owner, "stop_startup_observer", denied)
     original_popen = subprocess.Popen
     calls = []
     def popen(argv, **kwargs):
@@ -640,7 +651,12 @@ def test_ten_container_logs_are_bounded_fixed_classifications_and_owned_only(mon
         calls.append(argv)
         return original_popen([sys.executable, "-I", "-c", "import sys;sys.stdout.write('FATAL: password authentication failed Authorization: Bearer private-secret postgresql://u:private-secret@host/db '+ 'private-token'*4000)"], **kwargs)
     monkeypatch.setattr(mod.subprocess, "Popen", popen)
-    records = runtime_container_metadata(mod.ROOT, owner.failure_containers())
+    try:
+        records = runtime_container_metadata(mod.ROOT, owner.failure_containers())
+    finally:
+        monkeypatch.setattr(owner, "stop_startup_observer", original_stop)
+        for process, created in owner.startup_observers:
+            original_stop(process, created)
     assert "private-secret" not in json.dumps(records) and "private-token" not in json.dumps(records)
     assert "postgresql://" not in json.dumps(records) and "Authorization" not in json.dumps(records)
     if wrong_owner:
@@ -650,6 +666,17 @@ def test_ten_container_logs_are_bounded_fixed_classifications_and_owned_only(mon
         assert len(calls) == 1 and 0 < logs["captured_bytes"] <= 16384
         assert "postgres_fatal" in logs["codes"] and "postgres_authentication_failed" in logs["codes"]
         assert logs["capture_limit"] == "byte_ceiling"
+        if observer_denied:
+            assert records[0]["diagnostic_failure"]["exception_type"] == "AccessDenied"
+            assert logs["observer_pid"] == owner.startup_observers[0][0].pid
+            from scripts.ten_service_cloud_ci import runtime_evidence_diagnostics
+            evidence = {"failure_diagnostic": primary, "container_diagnostics": records}
+            for _ in range(3):
+                evidence = runtime_evidence_diagnostics(mod.ROOT, evidence)
+            assert evidence["failure_diagnostic"] == primary
+            assert primary["reason"] == "docker_command_rejected"
+            assert primary["command"]["codes"] == ["oci_runtime_create_failed", "permission_denied"]
+            assert primary["command"]["os_error_numbers"] == [13]
         assert all(not mod.psutil.pid_exists(process.pid) for process, _ in owner.startup_observers)
 
 
@@ -699,11 +726,12 @@ def test_ten_checker_rejects_old_seventeen_rows_claim(ten_model):
         ten_check(ten_model)
 
 
-@pytest.mark.parametrize("partial_failure", [False, True])
-def test_ten_actual_create_adapter_and_retained_partial_cleanup(ten_model, tmp_path, partial_failure):
+@pytest.mark.parametrize("failure_stage", [None, "create", "start"])
+def test_ten_actual_create_adapter_and_retained_partial_cleanup(ten_model, tmp_path, failure_stage):
     import subprocess
     from copy import deepcopy
     plan = ten_plan(ten_model)
+    service = "db" if failure_stage == "start" else "auth"
     plan["target_root"] = str(tmp_path / "owned")
     state = SimpleNamespace(containers={"foreign": {"Id": "f" * 64}}, network=None, commands=[])
     def docker(command, **kwargs):
@@ -730,8 +758,8 @@ def test_ten_actual_create_adapter_and_retained_partial_cleanup(ten_model, tmp_p
             assert opt("--restart") == "no" and opt("--log-driver") == "local"
             assert args.count("--log-opt") == 2 and "max-size=16k" in args and "max-file=1" in args
             assert "--publish" not in args and "--volume" not in args
-            image = plan["images"]["auth"]["id"]
-            info = deepcopy(ten_model.containers["auth"])
+            image = plan["images"][service]["id"]
+            info = deepcopy(ten_model.containers[service])
             info["Id"] = "a" * 64
             info["Config"].update(User=opt("--user"), Entrypoint=[opt("--entrypoint")], Cmd=args[args.index(image) + 1:],
                 Labels=dict(args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "--label"))
@@ -739,11 +767,15 @@ def test_ten_actual_create_adapter_and_retained_partial_cleanup(ten_model, tmp_p
             info["State"]["Running"] = False
             state.containers[opt("--name")] = info
             state.network["Containers"][info["Id"]] = {}
-            if partial_failure:
+            if failure_stage == "create":
                 raise subprocess.TimeoutExpired(command, 1)
             return SimpleNamespace(returncode=0, stdout=info["Id"], stderr="")
         elif args[0] == "start":
             info = next(v for v in state.containers.values() if v["Id"] == args[1])
+            if failure_stage == "start":
+                info["State"].update(Running=False, ExitCode=128, OOMKilled=False)
+                error = "Error response from daemon: OCI runtime create failed: error mounting /private: permission denied (os error 13) "
+                return SimpleNamespace(returncode=1, stdout="", stderr=error + "x" * (257 - len(error)))
             info["State"]["Running"] = True
             return SimpleNamespace(returncode=0, stdout=info["Id"], stderr="")
         elif args[0] == "rm":
@@ -760,12 +792,22 @@ def test_ten_actual_create_adapter_and_retained_partial_cleanup(ten_model, tmp_p
     owner.private.mkdir(mode=0o700)
     owner.create_network()
     try:
-        if partial_failure:
+        if failure_stage == "create":
             with pytest.raises(mod.auth_stack.contract.RehearsalBlocked, match="command_failed"):
-                owner.create_service("auth", {"SYNTHETIC_TOKEN": "private_fixture_value"})
+                owner.create_service(service, {"SYNTHETIC_TOKEN": "private_fixture_value"})
+        elif failure_stage == "start":
+            with pytest.raises(mod.auth_stack.contract.RehearsalBlocked, match="command_rejected") as caught:
+                owner.create_service(service, {"SYNTHETIC_TOKEN": "private_fixture_value"})
+            diagnostic = mod._ten_failure(caught.value, owner.stage, owner)
+            assert diagnostic["stage"] == "db_start" and diagnostic["reason"] == "docker_command_rejected"
+            assert diagnostic["command"]["exit_code"] == 1 and diagnostic["command"]["captured_bytes"] == 257
+            assert diagnostic["command"]["codes"] == ['docker_start_rejected', 'mount_failed', 'oci_runtime_create_failed', 'permission_denied']
+            assert diagnostic["command"]["os_error_numbers"] == [13]
+            container = next(v for n, v in state.containers.items() if n != "foreign")
+            assert container["State"]["ExitCode"] == 128 and not container["State"]["OOMKilled"]
         else:
-            identity = owner.create_service("auth", {"SYNTHETIC_TOKEN": "private_fixture_value"})
-            assert owner.container_ids == {"auth": identity}
+            identity = owner.create_service(service, {"SYNTHETIC_TOKEN": "private_fixture_value"})
+            assert owner.container_ids == {service: identity}
         assert len(owner.containers) == 1  # Registered even on ambiguous create failure.
         command = next(c for c in state.commands if c[0] == "create")
         assert "private_fixture_value" not in " ".join(command)
