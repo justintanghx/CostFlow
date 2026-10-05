@@ -10,7 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from scripts import fresh_cluster_ci as ci
+if sys.platform != "linux":
+    pytest.skip("fresh-cluster Docker owner requires Linux signals and rlimits", allow_module_level=True)
+
+from scripts import fresh_cluster_ci as ci  # noqa: E402 -- Linux-only owner APIs
 
 
 def manifest():

@@ -6,12 +6,16 @@ import hashlib
 import json
 import stat
 import subprocess
+import sys
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
 import pytest
 
-from scripts import ops_host_inventory_install as installer
+if sys.platform != "linux":
+    pytest.skip("sealed Ubuntu host installer requires Linux accounts and memfd", allow_module_level=True)
+
+from scripts import ops_host_inventory_install as installer  # noqa: E402 -- Linux-only owner APIs
 
 
 @pytest.fixture(autouse=True)

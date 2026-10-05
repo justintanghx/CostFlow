@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import sys
+
 import pytest
 
-from scripts import native_auth_integration as mod
+if sys.platform != "linux":
+    pytest.skip("pinned native auth artifacts and process owner target Linux", allow_module_level=True)
+
+from scripts import native_auth_integration as mod  # noqa: E402 -- Linux-only owner APIs
 
 
 def test_wrong_binary_is_rejected_before_execution(tmp_path, monkeypatch):

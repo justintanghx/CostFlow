@@ -15,7 +15,10 @@ import psutil
 import pytest
 import yaml
 
-from scripts import native_auth_source_postgres as mod
+if sys.platform != "linux":
+    pytest.skip("source PostgreSQL supervisor requires Linux pipes and signals", allow_module_level=True)
+
+from scripts import native_auth_source_postgres as mod  # noqa: E402 -- Linux-only owner APIs
 
 
 def arguments(tmp_path):

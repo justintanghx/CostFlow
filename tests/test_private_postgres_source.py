@@ -16,7 +16,10 @@ from textwrap import dedent
 
 import pytest
 
-from scripts import private_postgres_source as pg
+if sys.platform != "linux":
+    pytest.skip("private source PostgreSQL owner requires Linux pidfds and rlimits", allow_module_level=True)
+
+from scripts import private_postgres_source as pg  # noqa: E402 -- Linux-only owner APIs
 
 
 def budget():

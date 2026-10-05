@@ -1,13 +1,43 @@
 """Routine Gate selection must not execute separately authorized experiments."""
 
+import builtins
+import runpy
 import subprocess
 import sys
+import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from scripts import phase7s_pytest_lanes as lanes
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+@pytest.mark.parametrize("module", [
+    "test_fresh_cluster_ci.py",
+    "test_native_auth_integration.py",
+    "test_native_auth_source_postgres.py",
+    "test_ops_backup_metadata_delivery.py",
+    "test_ops_host_inventory_install.py",
+    "test_private_postgres_source.py",
+    "test_real_auth_recovery.py",
+])
+def test_linux_owner_modules_skip_before_native_imports(monkeypatch, platform, module):
+    path = Path(__file__).with_name(module)
+    real_import = builtins.__import__
+
+    def importing(name, globals=None, locals=None, fromlist=(), level=0):
+        if globals and globals.get("__file__") == str(path):
+            if name == "sys":
+                return SimpleNamespace(platform=platform)
+            if name in {"scripts", "resource", "fcntl"}:
+                pytest.fail("non-Linux collection reached Linux owner imports")
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", importing)
+    with pytest.raises((pytest.skip.Exception, unittest.SkipTest), match="Linux"):
+        runpy.run_path(str(path))
 
 
 @pytest.mark.parametrize("lane", ["a", "b", "c"])

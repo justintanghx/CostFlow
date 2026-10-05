@@ -6,7 +6,6 @@ OrcaTerm, production data and authenticated remote operations are not qualified.
 
 import ast
 import contextlib
-import fcntl
 import hashlib
 import io
 import json
@@ -20,8 +19,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from scripts import ops_backup_metadata as probe
-from scripts import ops_backup_metadata_delivery as delivery
+if sys.platform != "linux":
+    raise unittest.SkipTest("sealed backup metadata delivery requires Linux memfd and fcntl")
+
+import fcntl  # noqa: E402 -- Linux-only sealing API
+
+from scripts import ops_backup_metadata as probe  # noqa: E402
+from scripts import ops_backup_metadata_delivery as delivery  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 SOURCE = (REPO / "scripts/ops_backup_metadata.py").read_bytes()

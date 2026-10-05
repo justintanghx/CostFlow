@@ -13,9 +13,12 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from scripts import real_auth_recovery as recovery
-from scripts import real_auth_rehearsal as contract
-from scripts import real_auth_stack as runtime
+if sys.platform != "linux":
+    pytest.skip("owned Docker auth recovery requires Linux signals and rlimits", allow_module_level=True)
+
+from scripts import real_auth_recovery as recovery  # noqa: E402 -- Linux-only owner APIs
+from scripts import real_auth_rehearsal as contract  # noqa: E402
+from scripts import real_auth_stack as runtime  # noqa: E402
 
 
 @pytest.mark.parametrize('probe,diagnostic,approval', [
