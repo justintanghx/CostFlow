@@ -1,0 +1,547 @@
+{
+  "junit": {
+    "tests": 203,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "junit_sha256": "82d6af5836976f8f0e93f4395aa24d4c77dffd4a1762a6f7de460f55ead15e83",
+  "new_v4_serial_receipts": [
+    {
+      "path": "/workspace/costflow-control-version-bindings-20261005-evidence/final-combo-material/test_complete_rebind_cleanup_f1/serial-receipt.json",
+      "sha256": "e0497abf0e0eed08cd4c6f9f4a211305394dabd373a0dd1e654b5ae9845efd09",
+      "failed": true,
+      "fault": "root-cleanup",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "workflow_sha256": "036b8943a75f46cb929e72114f8ae2928cac55b0ed5537d6d5e1d5df1436f817",
+      "native_qualified": false,
+      "real_network_calls": 0,
+      "steps": [
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/setup-python",
+          "exit_code": 0
+        },
+        {
+          "name": "Secret-free public leaf and in-memory PFX profile before custody",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "Authenticate producer and retain complete workflow history",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/download-artifact",
+          "exit_code": 0
+        },
+        {
+          "name": "Reconstruct and approve this request before PFX exposure",
+          "exit_code": 0
+        },
+        {
+          "name": "Sign within owned Root and key scopes; require positive cleanup",
+          "exit_code": 0
+        },
+        {
+          "name": "Fresh producer and history readback before publication",
+          "exit_code": 0
+        },
+        {
+          "name": "Validate every signed byte, native cleanup and Root supervisor",
+          "exit_code": 2
+        },
+        {
+          "name": "Stage hash-bound public receipts and signed payload",
+          "skipped": true
+        },
+        {
+          "name": "Upload qualified internal bytes only; no release or deploy",
+          "skipped": true
+        },
+        {
+          "name": "Sanitized signing and Root cleanup evidence only",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/upload-artifact",
+          "exit_code": 0
+        }
+      ]
+    },
+    {
+      "path": "/workspace/costflow-control-version-bindings-20261005-evidence/final-combo-material/test_complete_rebind_handoff_f1/serial-receipt.json",
+      "sha256": "b2ad993c2344edd8ed499ed3a02bca531b183a3e29d12a97edd763851885a0fd",
+      "failed": true,
+      "fault": "prepare-no-output",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "workflow_sha256": "036b8943a75f46cb929e72114f8ae2928cac55b0ed5537d6d5e1d5df1436f817",
+      "native_qualified": false,
+      "real_network_calls": 0,
+      "steps": [
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/setup-python",
+          "exit_code": 0
+        },
+        {
+          "name": "Secret-free public leaf and in-memory PFX profile before custody",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "Authenticate producer and retain complete workflow history",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/download-artifact",
+          "exit_code": 0
+        },
+        {
+          "name": "Reconstruct and approve this request before PFX exposure",
+          "exit_code": 1
+        },
+        {
+          "name": "Sign within owned Root and key scopes; require positive cleanup",
+          "skipped": true
+        },
+        {
+          "name": "Fresh producer and history readback before publication",
+          "skipped": true
+        },
+        {
+          "name": "Validate every signed byte, native cleanup and Root supervisor",
+          "skipped": true
+        },
+        {
+          "name": "Stage hash-bound public receipts and signed payload",
+          "skipped": true
+        },
+        {
+          "name": "Upload qualified internal bytes only; no release or deploy",
+          "skipped": true
+        },
+        {
+          "name": "Sanitized signing and Root cleanup evidence only",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/upload-artifact",
+          "exit_code": 0
+        }
+      ]
+    },
+    {
+      "path": "/workspace/costflow-control-version-bindings-20261005-evidence/final-combo-material/test_complete_rebind_handoff_f3/serial-receipt.json",
+      "sha256": "7d789fa916eb9dd806a3681bd695b7ddc2ac7fc106927b1695a6647aba19b4c6",
+      "failed": true,
+      "fault": "diagnostic-process",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "workflow_sha256": "036b8943a75f46cb929e72114f8ae2928cac55b0ed5537d6d5e1d5df1436f817",
+      "native_qualified": false,
+      "real_network_calls": 0,
+      "steps": [
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/setup-python",
+          "exit_code": 0
+        },
+        {
+          "name": "Secret-free public leaf and in-memory PFX profile before custody",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "Authenticate producer and retain complete workflow history",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/download-artifact",
+          "exit_code": 0
+        },
+        {
+          "name": "Reconstruct and approve this request before PFX exposure",
+          "exit_code": 1
+        },
+        {
+          "name": "Sign within owned Root and key scopes; require positive cleanup",
+          "skipped": true
+        },
+        {
+          "name": "Fresh producer and history readback before publication",
+          "skipped": true
+        },
+        {
+          "name": "Validate every signed byte, native cleanup and Root supervisor",
+          "skipped": true
+        },
+        {
+          "name": "Stage hash-bound public receipts and signed payload",
+          "skipped": true
+        },
+        {
+          "name": "Upload qualified internal bytes only; no release or deploy",
+          "skipped": true
+        },
+        {
+          "name": "Sanitized signing and Root cleanup evidence only",
+          "exit_code": 2
+        },
+        {
+          "name": "actions/upload-artifact",
+          "exit_code": 0
+        }
+      ]
+    },
+    {
+      "path": "/workspace/costflow-control-version-bindings-20261005-evidence/final-combo-material/test_complete_rebind_cleanup_f0/serial-receipt.json",
+      "sha256": "40392fca8931b020c11fecbc882924fa35f72b555eeb195da9dc28331a1451f5",
+      "failed": true,
+      "fault": "key-cleanup",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "workflow_sha256": "036b8943a75f46cb929e72114f8ae2928cac55b0ed5537d6d5e1d5df1436f817",
+      "native_qualified": false,
+      "real_network_calls": 0,
+      "steps": [
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/setup-python",
+          "exit_code": 0
+        },
+        {
+          "name": "Secret-free public leaf and in-memory PFX profile before custody",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "Authenticate producer and retain complete workflow history",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/download-artifact",
+          "exit_code": 0
+        },
+        {
+          "name": "Reconstruct and approve this request before PFX exposure",
+          "exit_code": 0
+        },
+        {
+          "name": "Sign within owned Root and key scopes; require positive cleanup",
+          "exit_code": 0
+        },
+        {
+          "name": "Fresh producer and history readback before publication",
+          "exit_code": 0
+        },
+        {
+          "name": "Validate every signed byte, native cleanup and Root supervisor",
+          "exit_code": 2
+        },
+        {
+          "name": "Stage hash-bound public receipts and signed payload",
+          "skipped": true
+        },
+        {
+          "name": "Upload qualified internal bytes only; no release or deploy",
+          "skipped": true
+        },
+        {
+          "name": "Sanitized signing and Root cleanup evidence only",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/upload-artifact",
+          "exit_code": 0
+        }
+      ]
+    },
+    {
+      "path": "/workspace/costflow-control-version-bindings-20261005-evidence/final-combo-material/test_complete_rebind_handoff_f2/serial-receipt.json",
+      "sha256": "9b16f60a5582ee964ebcdb65ac2b1973726b5151aa0b46ff182dc78d113b4fb3",
+      "failed": true,
+      "fault": "prepare-bad-hash",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "workflow_sha256": "036b8943a75f46cb929e72114f8ae2928cac55b0ed5537d6d5e1d5df1436f817",
+      "native_qualified": false,
+      "real_network_calls": 0,
+      "steps": [
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/setup-python",
+          "exit_code": 0
+        },
+        {
+          "name": "Secret-free public leaf and in-memory PFX profile before custody",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "Authenticate producer and retain complete workflow history",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/download-artifact",
+          "exit_code": 0
+        },
+        {
+          "name": "Reconstruct and approve this request before PFX exposure",
+          "exit_code": 1
+        },
+        {
+          "name": "Sign within owned Root and key scopes; require positive cleanup",
+          "skipped": true
+        },
+        {
+          "name": "Fresh producer and history readback before publication",
+          "skipped": true
+        },
+        {
+          "name": "Validate every signed byte, native cleanup and Root supervisor",
+          "skipped": true
+        },
+        {
+          "name": "Stage hash-bound public receipts and signed payload",
+          "skipped": true
+        },
+        {
+          "name": "Upload qualified internal bytes only; no release or deploy",
+          "skipped": true
+        },
+        {
+          "name": "Sanitized signing and Root cleanup evidence only",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/upload-artifact",
+          "exit_code": 0
+        }
+      ]
+    },
+    {
+      "path": "/workspace/costflow-control-version-bindings-20261005-evidence/final-combo-material/test_complete_rebind_handoff_f0/serial-receipt.json",
+      "sha256": "a482049f18a7cba5960100e7114d44c0982809e3e6d0dbe73acdf6b01c1b607c",
+      "failed": true,
+      "fault": "sdk-failure",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "workflow_sha256": "036b8943a75f46cb929e72114f8ae2928cac55b0ed5537d6d5e1d5df1436f817",
+      "native_qualified": false,
+      "real_network_calls": 0,
+      "steps": [
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/setup-python",
+          "exit_code": 0
+        },
+        {
+          "name": "Secret-free public leaf and in-memory PFX profile before custody",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "Authenticate producer and retain complete workflow history",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/download-artifact",
+          "exit_code": 0
+        },
+        {
+          "name": "Reconstruct and approve this request before PFX exposure",
+          "exit_code": 1
+        },
+        {
+          "name": "Sign within owned Root and key scopes; require positive cleanup",
+          "skipped": true
+        },
+        {
+          "name": "Fresh producer and history readback before publication",
+          "skipped": true
+        },
+        {
+          "name": "Validate every signed byte, native cleanup and Root supervisor",
+          "skipped": true
+        },
+        {
+          "name": "Stage hash-bound public receipts and signed payload",
+          "skipped": true
+        },
+        {
+          "name": "Upload qualified internal bytes only; no release or deploy",
+          "skipped": true
+        },
+        {
+          "name": "Sanitized signing and Root cleanup evidence only",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/upload-artifact",
+          "exit_code": 0
+        }
+      ]
+    },
+    {
+      "path": "/workspace/costflow-control-version-bindings-20261005-evidence/final-combo-material/test_complete_rebind_workflow_0/serial-receipt.json",
+      "sha256": "42f57bae99924ee6f6ac0fc6e26195145f16d5051919a4e8defbb4f6170fab5a",
+      "failed": false,
+      "fault": null,
+      "payload_files": 3106,
+      "payload_bytes": 421692477,
+      "workflow_sha256": "036b8943a75f46cb929e72114f8ae2928cac55b0ed5537d6d5e1d5df1436f817",
+      "native_qualified": false,
+      "real_network_calls": 0,
+      "steps": [
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/setup-python",
+          "exit_code": 0
+        },
+        {
+          "name": "Secret-free public leaf and in-memory PFX profile before custody",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "exit_code": 0
+        },
+        {
+          "name": "Authenticate producer and retain complete workflow history",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/download-artifact",
+          "exit_code": 0
+        },
+        {
+          "name": "Reconstruct and approve this request before PFX exposure",
+          "exit_code": 0
+        },
+        {
+          "name": "Sign within owned Root and key scopes; require positive cleanup",
+          "exit_code": 0
+        },
+        {
+          "name": "Fresh producer and history readback before publication",
+          "exit_code": 0
+        },
+        {
+          "name": "Validate every signed byte, native cleanup and Root supervisor",
+          "exit_code": 0
+        },
+        {
+          "name": "Stage hash-bound public receipts and signed payload",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/upload-artifact",
+          "exit_code": 0
+        },
+        {
+          "name": "Sanitized signing and Root cleanup evidence only",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/upload-artifact",
+          "skipped": true
+        }
+      ]
+    }
+  ],
+  "source_head": "d9af35db8da3e95c1f418a400c6f81c0e2472513",
+  "real_hosted_ci": false,
+  "native_signing_qualified": false,
+  "initial_v3_fixture_failure_preserved": true,
+  "last_owner_plan_check": {
+    "tests": 1,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "junit_sha256": "3b5929e1623a1f918cb29af8e6b7d36e3026bfffc94669e4097a5a8b4436cc10"
+  },
+  "independent_byte_review": {
+    "producer_changes": [
+      "REF v1 -> v2",
+      "CI hash 0e627c51 -> 429451f3",
+      "shared producer branch v1 -> v2",
+      "explicit shared authority routes v3/v4",
+      "control file hashes recomputed"
+    ],
+    "native_signer_guard_changes": "explicit route literals only; expected_ref remains mandatory and exact",
+    "unchanged_native_signer": true,
+    "all37_source_rows_verified": true,
+    "default_branches_preserved": true,
+    "parent_must_read_fresh_private_baseline": true
+  }
+}
