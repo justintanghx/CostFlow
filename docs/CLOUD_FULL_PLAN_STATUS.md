@@ -1,5 +1,56 @@
 # Cloud-chain development status — 2026-10-02
 
+## 当前协调与可恢复交接 — 2026-10-05
+
+本节是云端建设的唯一当前协调记录；下文和各专项 handoff 保留原始证据与验收细节。
+dot 统一调度、收取交接和更新进度，用户不负责在 workers 之间手动转发。
+集成 owner 负责维护本节；workers 的文档修改也先交独立 prep，避免多人写集成 ref。
+
+### 最小协调约定
+
+1. **一个集成 owner。** task `01a1012e-82c7-7237-9fc5-085cac23f01f`
+   独占集成目标分支的写入，负责已批准 PR 的 head/base、冲突处理和最终回读。
+   当前 PR 已由用户直接批准、正在处理中；由该 owner 完成，不要求用户重复手动发起。
+2. **workers 只交 prep。** 每项交接给出 repo、prep branch、远端完整 commit/tree SHA、
+   实际变更、真实 run/attempt/结果、证据位置与哈希、未覆盖范围、阻塞和下一步。
+   本地/model 通过不能冒充 hosted/native 资格；未执行明确写未执行，失败原件保留。
+3. **dot 派发并核实终态。** 每个范围只指定一个实现 task，明确输入 SHA、目标、
+   允许动作和负责 task；独审通过后交集成 owner。写入前回读远端 branch/PR/run，
+   对照已记录的目标和 SHA：已完成不重做，进行中不重复创建，状态不明先回读。
+   目标或授权范围改变时先核对；一次性许可已消耗不能因断线、失败或换 task 重用。
+4. **沿现有授权完成普通工作。** 只读排查、同范围必要代码/文档修复、针对性验证、
+   普通 prep push、冲突解决与交接由 dot 接续。已批精确验收范围内的修复/复测按
+   用户原文条件推进；CI、额度、次数、对象和副作用不能凭本节扩大或绕过 review。
+5. **只为新增权限集中请求人类。** 准备好具体文件/哈希、对象、动作、费用与恢复路径
+   后一次说明真实缺口。新增账户/App 权限、凭据/密钥传输、超范围信任目标、付费资源、
+   main/发布/生产变更需要相应原文授权；已有批准不用再问。若一次 owner 的安全本地/UI
+   动作更快，dot 准备好该步骤，用户只执行确实需要其身份或私密输入的一次动作。
+6. **Signing 保持专门边界。** 按既有特定验收授权的精确源、目标、操作和次数推进；
+   保持 Codex App 排除 `CostFlow-Signing`，不经 Codex、聊天、Git 或公开 artifact
+   传递 PFX、私钥、密码或 secret。需要 owner 私密输入时沿
+   [现有安全交接](CLOUD_SIGNING_HANDOFF.md) 执行。内部 CA 的新增信任目标须在授权内；
+   合成 ownership/临时 Root 通过不证明真实签名、公网 SmartScreen 信誉或生产发布资格。
+
+### 当前状态记录（dot 回读后交集成 owner 更新）
+
+| 字段 | 当前记录 |
+| --- | --- |
+| 目标 | 完成 CostFlow 云端开发链，新增费用 USD 0；保留冻结 `e7a82530ea6c2cbd1a886192da50636cb5bc23d9`。 |
+| repo / 集成 ref / 已观察 SHA | `justintanghx/CostFlow`；`cloud/cloud-chain-integration-20261002`；`95fda64de9e06ddd31be23edcf09319dee42740a`。这是本次交接的基线观察，行动前重新回读。 |
+| PR | 用户已直接批准，由上述集成 owner 处理中。PR 编号、实际 head/base 与最新 SHA 由 owner 从正在处理的 PR 回填；不猜 base，不重复创建。 |
+| 最近真实十服务 run / 结果 | [37320176980 attempt 1](https://github.com/justintanghx/CostFlow/actions/runs/37320176980)：construction `3688e9ef862593bcb1cfe9c807faf6e61633e24b`，source `ff1d62e24aefba6628045578da85ff3fa3c32a06`；`early_docker_info_failed`，依赖与十服务执行跳过、清理完成，云端原 stderr 未保留。 |
+| 最新对应 prep | D：`prep/cloud-ten-docker-entry-20261005`，commit `3b54cb7e5ee3c17c2b5536aaf18382454f83d1d6`，tree `b3d9c54a5ff2681c4b95000e2f4dce594945e9b8`；[原 run 与修复证据](https://github.com/justintanghx/CostFlow/tree/3b54cb7e5ee3c17c2b5536aaf18382454f83d1d6/docs/rehearsal/ten-service-docker-entry-20261005)。C 独审 28 passed、0 skipped，另实证准备进程的 SDK 硬限不传给后续独立 Docker 进程；仅离线通过，不能据此认定原云 run 根因。 |
+| 阻塞 / 未覆盖 | 十服务真实云端资格仍待当前源的实际运行；Signing 仅沿既有特定验收授权接续，真实 custody/signing/trust/安装升级/发布资格不能由历史或 model 结果补齐。 |
+| 下一步 / 负责 task | dot（协调 task `01a0f1b4-69d1-736e-8a8e-63c9760ee02b`）回读 PR 与真实运行、统一派发；集成 owner 接收上述 prep。Windows guard 仍由 `01a0fcca-4d88-740b-85bd-82081de23000` 负责；D/C/Signing 沿各自现有 task 接续，dot 记录其实际 task ID，不要求用户转发。 |
+| 权限来源 | 仅引用用户原文消息 ID 和对应原文范围。此委派未附原文消息 ID，dot 从原始对话补齐；上面的 thread/task/run ID 均不能替代消息 ID。缺少这个索引不撤销原有批准，也不构成新的授权；本记录、worker 报告和旧计划均不能绕过 review。 |
+
+断线或切换执行器时，先只读确认 cwd、repo、branch、HEAD/tree 和脏状态，再回读本节、
+原文授权、远端 prep/PR/run 与已有证据。工具仍可用则继续，确实不可用才报告错误和最后
+保存的远端 SHA/证据；不自动重初始化、不丢弃脏工作、不重放已完成动作。工具持续运行
+不能保证永久后台：dot 在有工具的当前会话主动接续，以远端提交和本记录支持恢复，
+不新增管理平台、自动化工作流、凭据或永久后台承诺。本次变更仅文档 prep，不运行
+Actions、不操作 Signing 私密仓库、不改权限/main/发布/生产。
+
 ## Current Linux milestone and remaining gates
 
 The cache-independent Linux native service chain passed on a clean standard
