@@ -95,6 +95,7 @@ jobs:
           PY
 
       - name: Check out immutable cloud construction code
+        id: control_checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ inputs.construction_sha }}
@@ -103,6 +104,7 @@ jobs:
           persist-credentials: false
 
       - name: Check out immutable source separately
+        id: source_checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ inputs.source_sha }}
@@ -111,6 +113,7 @@ jobs:
           persist-credentials: false
 
       - name: Canonical Python 3.13.7 without dependency cache
+        id: python_setup
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.13.7'
@@ -157,6 +160,10 @@ jobs:
         timeout-minutes: 2
         shell: bash
         env:
+          GATE_OUTCOME: ${{ steps.gate.outcome }}
+          CONTROL_CHECKOUT_OUTCOME: ${{ steps.control_checkout.outcome }}
+          SOURCE_CHECKOUT_OUTCOME: ${{ steps.source_checkout.outcome }}
+          PYTHON_SETUP_OUTCOME: ${{ steps.python_setup.outcome }}
           CAPACITY_OUTCOME: ${{ steps.capacity.outcome }}
           BOOTSTRAP_OUTCOME: ${{ steps.bootstrap.outcome }}
           REHEARSAL_OUTCOME: ${{ steps.rehearsal.outcome }}
@@ -181,9 +188,18 @@ jobs:
                 'code':'checkout_or_bootstrap_failed','native_ten_service_qualified':False})+'\n')
           record = json.loads(path.read_bytes())
           allowed = {'success','failure','cancelled','skipped',''}
-          outcomes = {k:os.environ[k] for k in ('CAPACITY_OUTCOME','BOOTSTRAP_OUTCOME','REHEARSAL_OUTCOME')}
+          outcomes = {k:os.environ[k] for k in ('GATE_OUTCOME','CONTROL_CHECKOUT_OUTCOME','SOURCE_CHECKOUT_OUTCOME',
+            'PYTHON_SETUP_OUTCOME','BOOTSTRAP_OUTCOME','CAPACITY_OUTCOME','REHEARSAL_OUTCOME')}
           assert all(v in allowed for v in outcomes.values())
           record['workflow_outcomes'] = outcomes
+          if record.get('code') in {'preflight_incomplete','checkout_or_bootstrap_failed'}:
+              phases = (('GATE_OUTCOME','hosted_and_budget_gate'),('CONTROL_CHECKOUT_OUTCOME','construction_checkout'),
+                ('SOURCE_CHECKOUT_OUTCOME','source_checkout'),('PYTHON_SETUP_OUTCOME','python_setup'),
+                ('BOOTSTRAP_OUTCOME','bootstrap'),('CAPACITY_OUTCOME','capacity_preparation'),
+                ('REHEARSAL_OUTCOME','current_ten_service_runtime'))
+              stage = next((stage for key,stage in phases if outcomes[key] != 'success'), 'workflow_finalization')
+              record['failed_stage'] = stage
+              record['code'] = stage + '_failed'
           if outcomes['REHEARSAL_OUTCOME'] != 'success':
               record['native_ten_service_qualified'] = False
               record['status'] = 'failed'

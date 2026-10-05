@@ -6,6 +6,7 @@ The workflow checks out this construction code and an immutable source separatel
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import importlib
 import importlib.util
@@ -39,13 +40,17 @@ PUBLIC_LIMIT = 64 * 1024
 LABEL = "com.costflow.synthetic.cloud-run"
 SOURCE_EXECUTOR = "scripts/phase9_synthetic_api_rehearsal.py"
 ENTRY_NUMBERS = ("root_available_bytes", "root_required_bytes", "root_deficit_bytes", "seconds_remaining",
-    "seconds_required", "available_memory_bytes", "required_memory_bytes", "cpu_millicores", "required_cpu_millicores")
+    "seconds_required", "available_memory_bytes", "required_memory_bytes", "cpu_millicores", "required_cpu_millicores",
+    "host_cpu_millicores", "host_cpu_required_millicores")
 SDK_ROOT = Path("/usr/local/lib/android/sdk")
 CAPACITY_TARGET = 20 * GIB + 64 * MIB  # Entire remaining chain plus bounded preparation metadata.
 SDK_UNUSED_SOURCE = ("ff1d62e24aefba6628045578da85ff3fa3c32a06", "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a")
 SDK_METADATA_LIMIT, SDK_TOP_ENTRIES = 16 * 1024, 64
 SDK_FAMILIES = frozenset({"build-tools", "cmdline-tools", "cmake", "extras", "licenses", "ndk", "platform-tools",
     "platforms", "emulator", "tools", "sources", "system-images", ".temp", ".knownPackages"})  # Classification only.
+PUBLIC_EXCEPTION_TYPES = frozenset({"Blocked", "SmokeFailure", "RehearsalBlocked", "PermissionError", "FileNotFoundError",
+    "TimeoutError", "OSError", "OperationalError", "ProgrammingError", "IntegrityError", "InvalidPassword", "UndefinedTable",
+    "ValueError", "RuntimeError", "TypeError", "KeyError", "AssertionError", "MemoryError"})
 
 
 class Blocked(ValueError):
@@ -90,6 +95,26 @@ def public_code(value, fallback="unavailable"):
     return value if type(value) is str and re.fullmatch(r"[a-z_]{1,80}", value) else fallback
 
 
+def source_reason_code(source, value, fallback="runtime_contract_failure_unavailable"):
+    """Allow only fixed identifiers from reviewed code, never private free text."""
+    if type(value) is not str or len(value) > 80 or public_code(value.replace(":", "_"), None) is None:
+        return fallback
+    codes = set()
+    try:
+        for relative in (SOURCE_EXECUTOR, "scripts/real_auth_recovery.py", "scripts/real_auth_stack.py",
+                         "scripts/real_auth_rehearsal.py", "scripts/phase9_synthetic_migration_rehearsal.py"):
+            path = source / relative
+            require(not path.is_symlink() and path.resolve() == path and path.stat().st_size <= 512 * 1024,
+                "runtime_code_source_unverified")
+            codes.update(node.value for node in ast.walk(ast.parse(path.read_bytes())) if isinstance(node, ast.Constant)
+                and type(node.value) is str and len(node.value) <= 80 and public_code(node.value.replace(":", "_"), None) is not None)
+    except (OSError, ValueError, SyntaxError, MemoryError, RecursionError):
+        return "runtime_reason_source_unavailable"
+    known = value in codes or any(value.startswith(prefix) and value.removeprefix(prefix) in codes
+        for prefix in codes if prefix.endswith(("_", ":")))
+    return value.replace(":", "_") if known else fallback
+
+
 def entry_numbers(record):
     entry = record.get("capacity_observations", {}).get("entry", {})
     return {key: entry[key] for key in ENTRY_NUMBERS
@@ -102,16 +127,51 @@ def public_diagnostic(record):
         "stage=" + public_code(record.get("failed_stage")),
         "reason=" + public_code(record.get("failure", record.get("code", "none"))),
         "cleanup=" + public_code(record.get("cleanup", {}).get("status"))]
+    runtime = record.get("runtime_evidence")
+    runtime = runtime if type(runtime) is dict else {}
+    for key in ("failed_substage", "runtime_failure", "runtime_terminal_failure"):
+        value = record.get(key) if key == "failed_substage" else runtime.get(key.removeprefix("runtime_"))
+        if value is not None:
+            fields.append(key + "=" + public_code(value))
+    errors = record.get("cleanup", {}).get("errors", [])
+    fields.extend("cleanup_reason=" + public_code(code) for code in errors[:8])
+    if "exception_type" in record:
+        value = record["exception_type"]
+        fields.append("exception_type=" + (value if type(value) is str and value in PUBLIC_EXCEPTION_TYPES else "exception_unavailable"))
+    if type(record.get("errno")) is int and 0 <= record["errno"] <= 4095:
+        fields.append("errno=" + str(record["errno"]))
     fields.extend(f"{key}={value}" for key, value in entry_numbers(record).items())
+    sampling = {phase: record.get("capacity_observations", {}).get(phase, {}) for phase in ("pg_acquisition", "serial_acquisition")}
+    sampling.update(runtime=runtime.get("resource_sampling", {}), cleanup=record.get("cleanup", {}).get("resource_sampling", {}))
+    for phase, values in sampling.items():
+        for key in ("count", "minimum_root_available_bytes", "minimum_available_memory_bytes"):
+            value = values.get(key)
+            if type(value) is int and 0 <= value <= 2**60:
+                fields.append(f"{phase}_{key}={value}")
+        for key in ("elapsed_seconds", "maximum_sample_gap_seconds"):
+            value = values.get(key)
+            if type(value) in {int, float} and math.isfinite(value) and 0 <= value <= 86400:
+                fields.append(f"{phase}_{key}={value:.3f}")
+    for phase in ("acquisition_command_failure", "cleanup_command_failure"):
+        metadata = record.get("capacity_observations", {}).get(phase, {})
+        if metadata:
+            fields.append(phase + "=" + public_code(metadata.get("operation")))
+            for key in ("returncode", "captured_bytes", "output_limit_bytes", "errno"):
+                value = metadata.get(key)
+                if type(value) is int and -128 <= value <= 64 * MIB + 1:
+                    fields.append(f"{phase}_{key}={value}")
     print("CostFlow ten-service: " + "; ".join(fields), flush=True)
 
 
 def public_receipt(path, record):
     # Only controller-created typed metadata reaches the one-day artifact.
     if path.exists() and path.stat().st_size <= PUBLIC_LIMIT and "capacity_preparation" not in record:
-        previous = json.loads(path.read_bytes()).get("capacity_preparation")
+        prior = json.loads(path.read_bytes())
+        previous = prior.get("capacity_preparation")
         if type(previous) is dict and previous.get("schema") == "costflow.ten_cloud_sdk_capacity.v2":
             record["capacity_preparation"] = previous
+        if "capacity_observations" not in record:
+            record["capacity_observations"] = {"entry": entry_numbers(prior)}
     raw = (json.dumps(record, indent=2, sort_keys=True) + "\n").encode()
     require(len(raw) <= 48 * 1024, "public_receipt_bound")
     path.write_bytes(raw)
@@ -379,15 +439,18 @@ def prepare_capacity(source, private, public, review):
     tree = subprocess.check_output(["git", "-C", str(control), "rev-parse", "HEAD^{tree}"], text=True, timeout=10).strip()
     verify_source(control, review["CF_CONSTRUCTION_SHA"], tree)
     end = min(time.monotonic() + 60, float(os.environ["CF_TEN_ABSOLUTE_DEADLINE"]) - 1170)
-    require(time.monotonic() + 5 < end, "early_capacity_time_insufficient")
     record = {"schema": "costflow.ten_cloud_public.v1", "status": "blocked", "failed_stage": "capacity_preparation",
         "native_ten_service_qualified": False, "production_recovery_qualified": False, "production_calls": 0,
         "source_commit": review["CF_SOURCE_SHA"], "source_tree": review["CF_SOURCE_TREE"],
         "construction_commit": review["CF_CONSTRUCTION_SHA"], "github_run_id": os.environ["GITHUB_RUN_ID"],
         "capacity_preparation": {"schema": "costflow.ten_cloud_sdk_capacity.v2", "planning_target_bytes": CAPACITY_TARGET,
-            "candidates": [], "selected": [], "removed_children": 0, "bootstrap_completed": True}}
+            "candidates": [], "selected": [], "removed_children": 0, "bootstrap_completed": True,
+            "effective_memory_cpu_admission": "deferred_to_retained_gate"}}
     config = private / "early-docker-config"
     try:
+        record["capacity_observations"] = {"entry": {"root_available_bytes": shutil.disk_usage("/").free,
+            "root_required_bytes": CAPACITY_TARGET, "seconds_remaining": math.floor(end - time.monotonic()), "seconds_required": 1170}}
+        require(time.monotonic() + 5 < end, "early_capacity_time_insufficient")
         config.mkdir(mode=0o700)
         info = early_docker_info(config, record["capacity_preparation"].setdefault("docker_info", {}))
         # Docker's Go runtime reserves virtual address space before any daemon read.
@@ -407,11 +470,15 @@ def prepare_capacity(source, private, public, review):
         # These are cheap host upper bounds, not effective cgroup admission.
         host_memory = next(int(line.split()[1]) * 1024 for line in Path("/proc/meminfo").read_text().splitlines()
             if line.startswith("MemAvailable:"))
+        record["capacity_observations"]["entry"].update(available_memory_bytes=min(host_memory, info["MemTotal"]),
+            required_memory_bytes=4544 * MIB)
         require(min(host_memory, info["MemTotal"]) >= 4544 * MIB, "early_host_memory_insufficient")
-        require(min(len(os.sched_getaffinity(0)), info["NCPU"]) >= 2, "early_host_cpu_insufficient")
+        host_cpu = min(len(os.sched_getaffinity(0)), info["NCPU"])
+        record["capacity_observations"]["entry"].update(host_cpu_millicores=host_cpu * 1000, host_cpu_required_millicores=2000)
+        require(host_cpu >= 2, "early_host_cpu_insufficient")
         before = shutil.disk_usage("/").free
-        record["capacity_observations"] = {"entry": {"root_available_bytes": before, "root_required_bytes": CAPACITY_TARGET,
-            "root_deficit_bytes": max(0, CAPACITY_TARGET - before), "seconds_remaining": math.floor(end - time.monotonic())}}
+        record["capacity_observations"]["entry"].update(root_available_bytes=before,
+            root_deficit_bytes=max(0, CAPACITY_TARGET - before), seconds_remaining=math.floor(end - time.monotonic()))
         cap = record["capacity_preparation"]
         cap.update(root_before_bytes=before, host_memory_upper_bound_bytes=host_memory,
             effective_memory_cpu_admission="deferred_to_retained_gate", reclamation_required=before < CAPACITY_TARGET,
@@ -605,6 +672,7 @@ class Acquisition:
         self.active_created = None
         self.baseline, self.baseline_images, self.runtime_result = None, set(), None
         self.observations = {}
+        self.substage = "runner_admission"
         self.cleanup_monitor, self.image_plan = None, None
         self.owner = owners.OwnedStack({}, runner=self.command)
         self.owner.run_id = self.run_id
@@ -675,10 +743,20 @@ class Acquisition:
             signal.pthread_sigmask(signal.SIG_SETMASK, set())
         finish = min(self.deadline - 4, time.monotonic() + kwargs.get("timeout", 30))
         self.owner.deadline = self.deadline
+        operation = argv[5] if docker else "archive"
+        operation = operation if operation in {"info", "pull", "build", "cp", "create", "start", "wait", "rm", "exec",
+            "image", "container", "network", "volume", "archive"} else "operation"
+        slot = "cleanup_command_failure" if cleanup else "acquisition_command_failure"
+        metadata = {"operation": ("docker_" if docker else "git_") + operation,
+            "output_limit_bytes": 64 * MIB if argv[0] == "git" else 64 * 1024}
         with tempfile.TemporaryFile() as capture:
             with self.owners.deferred_signals():
-                proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=capture, stderr=capture,
-                    env=env, start_new_session=True, preexec_fn=limits)
+                try:
+                    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=capture, stderr=capture,
+                        env=env, start_new_session=True, preexec_fn=limits)
+                except OSError as error:
+                    self.observations[slot] = dict(metadata, errno=error.errno)
+                    raise
                 self.owner.processes.append((proc, None))
                 self.active = proc
                 self.active_created = None
@@ -697,6 +775,8 @@ class Acquisition:
                     time.sleep(0.1)
                 capture.seek(0)
                 raw = capture.read(64 * MIB + 1 if argv[0] == "git" else 64 * 1024 + 1)
+                if proc.returncode or len(raw) >= metadata["output_limit_bytes"]:
+                    self.observations[slot] = dict(metadata, returncode=proc.returncode, captured_bytes=len(raw))
                 require(len(raw) < (64 * MIB if argv[0] == "git" else 64 * 1024), "acquisition_output_bound")
                 output = raw if argv[0] == "git" else raw.decode("utf-8", errors="replace")
                 error = "" if proc.returncode == 0 else output
@@ -892,10 +972,12 @@ class Acquisition:
         self.baseline_images = set(self.baseline["images"])
         self.journal()
         self.stage = "exact_pg_acquisition"
+        self.substage = "postgres_pull_and_identity"
         self.phase = Samples(self.recovery, peak=5 * GIB).begin()
         self.pull(self.rt.TEN_PG_REF, self.rt.TEN_PG_ID)
         self.phase.end()
         self.observations["pg_acquisition"] = self.sample_metadata(self.phase.values)
+        self.substage = "postgres_observation_and_plan"
         initial = self.rt.ten_service_observation(expected_commit=self.review["CF_SOURCE_SHA"], expected_tree=self.review["CF_SOURCE_TREE"])
         acquired = {"schema": "costflow.ten-service.admission.v1", "phase": "acquisition", "observation": initial,
             "cost": self.cost(), "run_id": self.run_id, "target_root": "/srv/costflow-staging/costflow-staging-gh-" + self.run_id}
@@ -910,21 +992,27 @@ class Acquisition:
         metadata = json.loads((self.source / "docs/rehearsal/ten-service-runner-admission-20261005/image-metadata.json").read_text())
         for vendor in metadata["images"]:
             if vendor["service"] != "db":
+                self.substage = "external_image_" + vendor["service"] if vendor["service"] in self.rt.TEN_VENDOR_IDS else "external_image"
                 self.pull(vendor["frozen_ref"], "sha256:" + vendor["config_sha256"])
         bases = metadata["python_base_images"]
         for base in bases:
+            self.substage = "python_base_pull_and_identity"
             self.pull(base["immutable_ref"], base["image_id"])
+        self.substage = "copy_helper_bytes"
         helpers = self.helpers()
+        self.substage = "source_archive"
         archive = self.command(["git", "-C", str(self.source), "archive", "--format=tar", "HEAD"], timeout=20)
         require(archive.returncode == 0, "source_archive_failed")
         archive_path = self.file(self.private / "source.tar", archive.stdout)
         images = {name: {"id": identity, "platform": "linux/amd64", "cache_readback": True,
             "declared_volumes": []} for name, identity in self.rt.TEN_VENDOR_IDS.items()}
         for service in ("business_api", "admin_service", "ai_gateway"):
+            self.substage = "build_" + service
             images[service] = self.build(service, bases[0 if service == "business_api" else 1]["immutable_ref"],
                                          digest(archive_path.read_bytes()))
         for service in ("projection_job_executor", "diagnostics_retention"):
             images[service] = dict(images["business_api"])
+        self.substage = "runtime_observation_and_plan"
         observed = self.rt.ten_service_observation(expected_commit=self.review["CF_SOURCE_SHA"], expected_tree=self.review["CF_SOURCE_TREE"])
         self.phase.end()
         self.observations["serial_acquisition"] = self.sample_metadata(self.phase.values)
@@ -940,6 +1028,7 @@ class Acquisition:
                 "pid1_is_supervising_parent": True, "ordinary_child_term_exit": 143, "ignoring_child_kill_exit": 137,
                 "detached_probe_absence_verified": True})
         self.stage = "current_ten_service_runtime"
+        self.substage = "frozen_executor"
         self.phase = None
         self.journal()
         self.runtime_result = self.rt.ten_service_execute({"admission": admission, "deadline_helpers": helpers},
@@ -969,6 +1058,11 @@ class Acquisition:
         record = json.loads(path.read_bytes())
         value = {"status": record["status"], "receipt_sha256": digest(path.read_bytes()),
                  "elapsed_seconds": record.get("elapsed_seconds"), "cleanup_complete": record["cleanup"]["complete"]}
+        for key in ("failure", "terminal_failure"):
+            if key in record:
+                value[key] = source_reason_code(self.source, record[key])
+        if "exception_type" in record:
+            value["exception_type"] = record["exception_type"] if type(record["exception_type"]) is str and record["exception_type"] in PUBLIC_EXCEPTION_TYPES else "exception_unavailable"
         acceptance = record.get("acceptance")
         if acceptance is not None:
             keys = ("postgres_version_num", "auth_migrations", "pooler_tenants", "pooler_metadata_tables",
@@ -990,9 +1084,7 @@ class Acquisition:
             value["proof_sha256"] = {name: binding["record_sha256"] for name, binding in acceptance["proofs"].items()}
         samples = record.get("resource_samples") or []
         if samples:
-            value["resource_sampling"] = {"count": len(samples),
-                "minimum_root_available_bytes": min(s["root_available_bytes"] for s in samples),
-                "minimum_available_memory_bytes": min(s["available_memory_bytes"] for s in samples)}
+            value["resource_sampling"] = self.sample_metadata(samples)
         return value
 
     def image_metadata(self, identity, *, absent=False):
@@ -1139,9 +1231,17 @@ def run(source, private, public, review):
     try:
         owner.execute()
     except BaseException as error:
-        report["failure"] = str(error) if isinstance(error, (Blocked, rt.smoke.SmokeFailure, owners.contract.RehearsalBlocked)) else "cloud_execution_failed"
+        report["failure"] = public_code(str(error), "cloud_contract_failure_unavailable") if isinstance(error, Blocked) else (
+            source_reason_code(source, str(error), "cloud_contract_failure_unavailable")
+            if isinstance(error, (rt.smoke.SmokeFailure, owners.contract.RehearsalBlocked)) else
+            "cloud_permission_denied" if isinstance(error, PermissionError) else
+            "cloud_literal_missing" if isinstance(error, FileNotFoundError) else
+            "cloud_timeout" if isinstance(error, TimeoutError) else
+            "cloud_io_failed" if isinstance(error, OSError) else "cloud_execution_failed")
         report["failed_stage"] = owner.stage
+        report["failed_substage"] = public_code(getattr(owner, "substage", None), "controller_operation")
         report["exception_type"] = type(error).__name__
+        report["errno"] = error.errno if isinstance(error, OSError) else None
     finally:
         with owners.deferred_signals():
             try:
@@ -1152,6 +1252,8 @@ def run(source, private, public, review):
                         "errors": ["cleanup_controller_failed"]}
                 report["runtime"] = owner.runtime_result
                 report["capacity_observations"] = getattr(owner, "observations", {})
+                if getattr(owner, "phase", None) is not None:
+                    report["capacity_observations"]["serial_acquisition" if owner.stage == "serial_images" else "pg_acquisition"] = owner.sample_metadata(owner.phase.values)
                 try:
                     report["runtime_evidence"] = owner.runtime_metadata()
                 except Exception:
@@ -1161,6 +1263,8 @@ def run(source, private, public, review):
                 passed = ("failure" not in report and owner.runtime_result is not None and owner.runtime_result["status"] == "passed"
                           and owner.runtime_result.get("ten_service_qualified") is True and report["cleanup"]["complete"])
                 report["status"] = "passed" if passed else "failed"
+                if not passed and "failure" not in report:
+                    report.update(failure="owned_cleanup_incomplete", failed_stage="owned_cleanup")
                 report["native_ten_service_qualified"] = passed
                 public_receipt(public / "summary.json", report)
             finally:
@@ -1183,9 +1287,13 @@ def recover(source, private, public, review):
                        *previous_record.get("previous_cleanup_errors", [])]
     previous_errors = sorted({code for code in previous_errors[:64]
         if type(code) is str and re.fullmatch(r"[a-z_]{1,80}", code)})
-    previous_diagnostics = {key: public_code(previous_record[key]) for key in ("failure", "failed_stage")
+    previous_diagnostics = {key: public_code(previous_record[key]) for key in ("failure", "failed_stage", "failed_substage")
         if key in previous_record}
     previous_diagnostics["capacity_observations"] = {"entry": entry_numbers(previous_record)}
+    previous_runtime = previous_record.get("runtime_evidence")
+    if type(previous_runtime) is dict:
+        previous_diagnostics["runtime_evidence"] = {key: public_code(previous_runtime[key], "runtime_contract_failure_unavailable")
+            for key in ("failure", "terminal_failure") if key in previous_runtime}
     paths = sorted(private.glob("state-*.json"))
     if not paths:
         public_receipt(summary, {"schema": "costflow.ten_cloud_public.v1", "status": "failed",
@@ -1260,6 +1368,7 @@ def recover(source, private, public, review):
     owner = Acquisition.__new__(Acquisition)
     owner.rt, owner.recovery, owner.owners, owner.source = rt, recovery, owners, source
     owner.private, owner.review, owner.run_id, owner.stage = private, review, run_id, "always_step_recovery"
+    owner.substage, owner.observations = "owned_cleanup", previous_diagnostics["capacity_observations"]
     owner.deadline, owner.phase, owner.active = time.monotonic() + 90, None, None
     owner.active_created = None
     owner.baseline, owner.baseline_images, owner.pulls = state["baseline"], set(state["baseline_images"]), state["pulls"]
@@ -1301,6 +1410,7 @@ def main(argv=None):
     parser.add_argument("--prepare-capacity", action="store_true")
     parser.add_argument("--capacity-report", action="store_true")
     args = parser.parse_args(argv)
+    stage = "controller_entry"
     try:
         review = inputs()
         require(args.private_dir.is_dir() and args.public_dir.is_dir(), "existing_private_directories_required")
@@ -1310,22 +1420,34 @@ def main(argv=None):
                 "hosted_private_root_required")
         require(sum((args.execute, args.recover, args.prepare_capacity, args.capacity_report)) <= 1, "cloud_mode_rejected")
         if args.prepare_capacity:
+            stage = "capacity_preparation"
             require(args.source_dir is not None, "source_path_required")
             return prepare_capacity(args.source_dir.absolute(), args.private_dir.absolute(), args.public_dir.absolute(), review)
         if args.capacity_report:
+            stage = "capacity_finalization"
             return capacity_evidence(args.private_dir.absolute(), args.public_dir.absolute())
         if args.recover:
+            stage = "owned_recovery"
             require(not args.execute and args.source_dir is not None, "recovery_mode_rejected")
             return recover(args.source_dir.absolute(), args.private_dir.absolute(), args.public_dir.absolute(), review)
         if not args.execute:
             public_receipt(args.public_dir / "summary.json", {"schema": "costflow.ten_cloud_public.v1", "status": "blocked",
-                "code": "explicit_execute_required", "native_ten_service_qualified": False})
+                "code": "explicit_execute_required", "failed_stage": stage, "native_ten_service_qualified": False})
             return 2
         require(args.source_dir is not None, "source_path_required")
+        stage = "runtime_entry"
         return run(args.source_dir.absolute(), args.private_dir.absolute(), args.public_dir.absolute(), review)
     except Exception as error:
         public_receipt(args.public_dir / "summary.json", {"schema": "costflow.ten_cloud_public.v1", "status": "blocked",
-            "code": str(error) if isinstance(error, Blocked) else "cloud_prerequisite_failed", "native_ten_service_qualified": False})
+            "code": public_code(str(error), "cloud_contract_failure_unavailable") if isinstance(error, Blocked) else (
+                "cloud_prerequisite_permission_denied" if isinstance(error, PermissionError) else
+                "cloud_prerequisite_literal_missing" if isinstance(error, FileNotFoundError) else
+                "cloud_prerequisite_timeout" if isinstance(error, TimeoutError) else
+                "cloud_prerequisite_io_failed" if isinstance(error, OSError) else
+                "cloud_prerequisite_missing_field" if isinstance(error, KeyError) else
+                "cloud_prerequisite_record_invalid" if isinstance(error, ValueError) else "cloud_prerequisite_failed"),
+            "failed_stage": stage, "exception_type": type(error).__name__, "errno": error.errno if isinstance(error, OSError) else None,
+            "native_ten_service_qualified": False})
         return 2
 
 

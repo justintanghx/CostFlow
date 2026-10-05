@@ -347,7 +347,7 @@ def test_capacity_finalizer_records_pending_child_without_resuming_cleanup(monke
     assert json.loads((public / "summary.json").read_text())["capacity_preparation"]["pending_children"] == 1
 
 
-@pytest.mark.parametrize("case", ["success", "wrong_revision", "permission_denied", "threshold_sufficient", "above_sufficient", "target_readback_failed", "rmtree_timeout", "unverified_source"])
+@pytest.mark.parametrize("case", ["success", "wrong_revision", "permission_denied", "threshold_sufficient", "above_sufficient", "target_readback_failed", "rmtree_timeout", "unverified_source", "memory_insufficient", "host_cpu_insufficient", "time_insufficient"])
 def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(monkeypatch, root_device_fixture, case):
     tmp_path = root_device_fixture
     sdk = tmp_path / "android/sdk"
@@ -373,10 +373,14 @@ def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(
     monkeypatch.setenv("ImageOS", "ubuntu24")
     monkeypatch.setenv("ImageVersion", "20260927.320.1")
     monkeypatch.setenv("CF_TEN_ABSOLUTE_DEADLINE", str(time.monotonic() + 1300))
+    if case == "time_insufficient":
+        monkeypatch.setenv("CF_TEN_ABSOLUTE_DEADLINE", str(time.monotonic() + 1160))
     monkeypatch.setattr(mod, "verify_source", lambda *a: None)
     monkeypatch.setattr(mod.subprocess, "check_output", lambda *a, **kw: "e" * 40)
     def docker_info(argv, **kw):
-        kw["stdout"].write(json.dumps({"Driver": "overlay2", "NCPU": 2, "MemTotal": 6 * mod.GIB,
+        assert case != "time_insufficient", "time refusal reached Docker"
+        kw["stdout"].write(json.dumps({"Driver": "overlay2", "NCPU": 1 if case == "host_cpu_insufficient" else 2,
+            "MemTotal": 3 * mod.GIB if case == "memory_insufficient" else 6 * mod.GIB,
             "DockerRootDir": str(docker_root)}).encode())
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(mod.subprocess, "run", docker_info)
@@ -403,7 +407,7 @@ def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(
         result = mod.prepare_capacity(source, private, public, review)
         record = json.loads((public / "summary.json").read_text())
         cap = record["capacity_preparation"]
-        assert limits == [(resource.RLIMIT_AS, (256 * mod.MIB, 256 * mod.MIB))]
+        assert limits == ([] if case == "time_insufficient" else [(resource.RLIMIT_AS, (256 * mod.MIB, 256 * mod.MIB))])
         assert mod.signal.getsignal(mod.signal.SIGALRM) == old_alarm and mod.signal.getitimer(mod.signal.ITIMER_REAL) == (0.0, 0.0)
         assert not (private / "early-docker-config").exists() and not record["native_ten_service_qualified"]
         assert cap["bootstrap_completed"] and cap["planning_target_bytes"] == 20 * mod.GIB + 64 * mod.MIB
@@ -414,10 +418,19 @@ def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(
             assert result == 0 and not list(sdk.iterdir()) and cap["root_preserved"] and cap["removed_children"] == 2
         else:
             assert result == 1 and record["failure"] == {"unverified_source": "sdk_unused_source_unverified",
+                "memory_insufficient": "early_host_memory_insufficient", "host_cpu_insufficient": "early_host_cpu_insufficient",
+                "time_insufficient": "early_capacity_time_insufficient",
                 "permission_denied": "sdk_directory_not_writable", "target_readback_failed": "sdk_reclaim_readback_insufficient", "rmtree_timeout": "early_capacity_inventory_deadline"}[case]
             assert cap["removed_children"] == (2 if case == "target_readback_failed" else 0)
             if case == "rmtree_timeout":
                 assert cap["pending_children"] == 1 and cap["root_preserved"] and cap["error_class"] == "TimeoutError"
+            entry = record["capacity_observations"]["entry"]
+            assert record["failed_stage"] == "capacity_preparation" and type(entry["root_available_bytes"]) is int
+            assert entry["root_required_bytes"] == mod.CAPACITY_TARGET and entry["seconds_required"] == 1170
+            if case == "memory_insufficient":
+                assert entry["available_memory_bytes"] == 3 * mod.GIB and entry["required_memory_bytes"] == 4544 * mod.MIB
+            if case == "host_cpu_insufficient":
+                assert entry["host_cpu_millicores"] == 1000 and entry["host_cpu_required_millicores"] == 2000
     finally:
         if case == "permission_denied":
             (ndk / "nested").chmod(0o755)
@@ -598,6 +611,152 @@ def test_public_diagnostic_does_not_echo_arbitrary_text_paths_or_non_numeric_val
     output = capsys.readouterr().out
     assert "root_available_bytes=13146099712" in output and "reason=unavailable" in output
     assert "fixture" not in output and "raw" not in output and output.count("\n") == 1
+
+
+@pytest.mark.parametrize("reason,expected", [
+    ("ten_service_stage_deadline", "ten_service_stage_deadline"),
+    ("docker:command_rejected", "docker_command_rejected"),
+    ("ten_service_health_timeout_kong", "ten_service_health_timeout_kong"),
+    ("private_identifier_token", "runtime_contract_failure_unavailable"),
+    ("ten_service_private_identifier_token", "runtime_contract_failure_unavailable"),
+    ("private://business-token\nraw exception", "runtime_contract_failure_unavailable"),
+])
+def test_runtime_reason_must_be_fixed_reviewed_source_identifier(reason, expected):
+    assert mod.source_reason_code(ROOT, reason) == expected
+
+
+def test_runtime_reason_catalog_missing_source_stays_fixed_without_echoing_paths(tmp_path):
+    assert mod.source_reason_code(tmp_path, "ten_service_stage_deadline") == "runtime_reason_source_unavailable"
+
+
+def test_runtime_failure_and_terminal_codes_survive_private_receipt_reduction_without_secrets(tmp_path, capsys):
+    owner = mod.Acquisition.__new__(mod.Acquisition)
+    owner.private, owner.source = tmp_path, ROOT
+    (tmp_path / "runtime").mkdir(mode=0o700)
+    path = tmp_path / "runtime/receipt.json"
+    path.write_text(json.dumps({"status": "failed", "failure": "docker:command_rejected",
+        "terminal_failure": "ten_service_sampler_terminal", "exception_type": "OperationalError",
+        "elapsed_seconds": 4.0, "cleanup": {"complete": False},
+        "private_password": "private_identifier_token", "readback": {"business_row": "never_publish"},
+        "resource_samples": [{"elapsed_seconds": 0, "root_available_bytes": 13 * mod.GIB, "available_memory_bytes": 6 * mod.GIB},
+            {"elapsed_seconds": 1, "root_available_bytes": 12 * mod.GIB, "available_memory_bytes": 5 * mod.GIB}]}))
+    metadata = owner.runtime_metadata()
+    assert metadata["failure"] == "docker_command_rejected" and metadata["terminal_failure"] == "ten_service_sampler_terminal"
+    assert metadata["exception_type"] == "OperationalError" and metadata["resource_sampling"]["count"] == 2
+    assert metadata["resource_sampling"]["minimum_root_available_bytes"] == 12 * mod.GIB
+    mod.public_diagnostic({"status": "failed", "failure": "ten_service_runtime_failed", "failed_stage": "current_ten_service_runtime",
+        "failed_substage": "frozen_executor", "runtime_evidence": metadata, "cleanup": {"status": "cleanup_incomplete", "errors": ["cleanup_deadline"]}})
+    output = capsys.readouterr().out
+    assert "runtime_failure=docker_command_rejected" in output and "runtime_terminal_failure=ten_service_sampler_terminal" in output
+    assert "cleanup_reason=cleanup_deadline" in output and "failed_substage=frozen_executor" in output
+    assert "private_identifier" not in json.dumps(metadata) and "never_publish" not in json.dumps(metadata) and str(tmp_path) not in output
+    record = json.loads(path.read_text())
+    record["failure"] = "ten_service_private_identifier_token"
+    record["terminal_failure"] = "private_identifier_token"
+    record["exception_type"] = ["private_identifier_token"]
+    path.write_text(json.dumps(record))
+    after = owner.runtime_metadata()
+    assert after["failure"] == after["terminal_failure"] == "runtime_contract_failure_unavailable"
+    assert after["exception_type"] == "exception_unavailable" and "private_identifier_token" not in json.dumps(after)
+
+
+def test_public_phase_resource_numbers_survive_failed_acquisition_and_omit_arbitrary_text(capsys):
+    record = {"status": "failed", "failed_stage": "serial_images", "failure": "docker_pull_failed", "failed_substage": "external_image_auth",
+        "cleanup": {"status": "cleanup_incomplete", "errors": ["partial_pull_cleanup_unverifiable", "private://raw-token"]},
+        "capacity_observations": {"entry": {"root_available_bytes": mod.CAPACITY_TARGET, "host_cpu_millicores": 1000},
+            "pg_acquisition": {"count": 2, "minimum_root_available_bytes": 20 * mod.GIB, "minimum_available_memory_bytes": 5 * mod.GIB},
+            "serial_acquisition": {"count": 3, "minimum_root_available_bytes": 13 * mod.GIB, "minimum_available_memory_bytes": "private-token"}}}
+    mod.public_diagnostic(record)
+    output = capsys.readouterr().out
+    assert "pg_acquisition_count=2" in output and "serial_acquisition_minimum_root_available_bytes=" + str(13 * mod.GIB) in output
+    assert "host_cpu_millicores=1000" in output and "private" not in output and "raw-token" not in output
+
+
+@pytest.mark.parametrize("elapsed,expected", [(0.25, "serial_acquisition_elapsed_seconds=0.250"),
+    (-1, None), (True, None), (float("nan"), None), (float("inf"), None), ("private_identifier_token", None)])
+def test_public_phase_time_accepts_only_finite_numeric_readback(capsys, elapsed, expected):
+    mod.public_diagnostic({"status": "failed", "capacity_observations": {"serial_acquisition": {"elapsed_seconds": elapsed}}})
+    output = capsys.readouterr().out
+    assert (expected in output) if expected else "serial_acquisition_elapsed_seconds" not in output
+    assert "private_identifier" not in output and "nan" not in output and "inf" not in output
+
+
+@pytest.mark.parametrize("case", ["exit_failure", "output_bound", "permission", "missing"])
+def test_real_owned_cli_fixture_records_only_safe_command_failure_numbers(monkeypatch, tmp_path, capsys, case, request):
+    from scripts import real_auth_stack as owners
+    binary = tmp_path / "docker"
+    if case != "missing":
+        binary.write_text("#!" + sys.executable + "\nimport sys\n" + (
+            "sys.stdout.write('x'*65536)\n" if case == "output_bound" else
+            "sys.stderr.write('private_identifier_token\\n');sys.exit(7)\n"))
+        binary.chmod(0o400 if case == "permission" else 0o755)
+    original = owners.clean_env()
+    monkeypatch.setattr(owners, "clean_env", lambda: original | {"PATH": str(tmp_path)})
+    owner = mod.Acquisition.__new__(mod.Acquisition)
+    owner.run_id, owner.phase, owner.deadline = "e" * 32, None, time.monotonic() + 10
+    owner.owners, owner.docker_config, owner.observations = owners, tmp_path, {}
+    owner.owner = owners.OwnedStack({})
+    owner.owner.run_id = owner.run_id
+    owner.journal = lambda: None
+    if case == "output_bound":
+        with pytest.raises(mod.Blocked, match="acquisition_output_bound"):
+            owner.command(["docker", "pull", "synthetic-fixture"], timeout=5)
+    elif case in {"permission", "missing"}:
+        with pytest.raises(PermissionError if case == "permission" else FileNotFoundError):
+            owner.command(["docker", "pull", "synthetic-fixture"], timeout=5)
+    else:
+        result = owner.command(["docker", "pull", "synthetic-fixture"], timeout=5)
+        assert result.returncode == 7
+    metadata = owner.observations["acquisition_command_failure"]
+    assert metadata["operation"] == "docker_pull" and metadata["output_limit_bytes"] == 65536
+    if case in {"permission", "missing"}:
+        assert metadata["errno"] == (13 if case == "permission" else 2)
+    else:
+        assert metadata["captured_bytes"] == (65536 if case == "output_bound" else len(b"private_identifier_token\n"))
+    mod.public_diagnostic({"status": "failed", "failed_stage": "serial_images", "failure": "docker_pull_failed",
+        "capacity_observations": owner.observations})
+    assert "private_identifier" not in capsys.readouterr().out and "private_identifier" not in json.dumps(owner.observations)
+    assert all(process.poll() is not None for process, _ in owner.owner.processes)
+    request.node.user_properties.append(("real_owned_cli_diagnostics", json.dumps({"case": case, "metadata": metadata,
+        "real_docker_invocations": 0, "owned_children_reaped": True})))
+
+
+def test_outer_entry_failure_preserves_typed_previous_capacity_and_fixed_stage(monkeypatch, tmp_path, capsys):
+    public, private = tmp_path / "public", tmp_path / "private"
+    public.mkdir(mode=0o700)
+    private.mkdir(mode=0o700)
+    (public / "summary.json").write_text(json.dumps({"capacity_preparation": {"schema": "costflow.ten_cloud_sdk_capacity.v2"},
+        "capacity_observations": {"entry": {"root_available_bytes": mod.CAPACITY_TARGET, "seconds_remaining": 1200,
+            "private_field": "private_token"}}}))
+    monkeypatch.setattr(mod, "inputs", lambda: {})
+    monkeypatch.setenv("GITHUB_RUN_ID", "123")
+    assert mod.main(["--execute", "--source-dir", str(tmp_path), "--private-dir", str(private), "--public-dir", str(public)]) == 2
+    record = json.loads((public / "summary.json").read_text())
+    assert record["failed_stage"] == "controller_entry" and record["code"] == "hosted_private_root_required"
+    assert record["capacity_observations"]["entry"] == {"root_available_bytes": mod.CAPACITY_TARGET, "seconds_remaining": 1200}
+    assert "private_token" not in json.dumps(record) and "stage=controller_entry" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("failed_key,stage", [("GATE_OUTCOME", "hosted_and_budget_gate"),
+    ("CONTROL_CHECKOUT_OUTCOME", "construction_checkout"), ("SOURCE_CHECKOUT_OUTCOME", "source_checkout"),
+    ("PYTHON_SETUP_OUTCOME", "python_setup"), ("BOOTSTRAP_OUTCOME", "bootstrap")])
+def test_existing_workflow_finalizer_identifies_prerequisite_failure_without_new_wrapper(monkeypatch, tmp_path, failed_key, stage):
+    workflow = yaml.load((ROOT / ".github/workflows/ten-service-cloud-rehearsal.yml").read_text(), Loader=yaml.BaseLoader)
+    step = next(step for step in workflow["jobs"]["postgres-linux"]["steps"] if step.get("id") == "evidence")
+    code = step["run"].split(" <<'PY'\n", 1)[1].split("\nPY", 1)[0]
+    public = tmp_path / "costflow-ten-public"
+    public.mkdir(mode=0o700)
+    (public / "summary.json").write_text(json.dumps({"status": "blocked", "code": "preflight_incomplete", "native_ten_service_qualified": False}))
+    keys = ("GATE_OUTCOME", "CONTROL_CHECKOUT_OUTCOME", "SOURCE_CHECKOUT_OUTCOME", "PYTHON_SETUP_OUTCOME",
+        "BOOTSTRAP_OUTCOME", "CAPACITY_OUTCOME", "REHEARSAL_OUTCOME")
+    for index, key in enumerate(keys):
+        monkeypatch.setenv(key, "success" if index < keys.index(failed_key) else "failure" if key == failed_key else "skipped")
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    exec(compile(code, "existing_evidence_step", "exec"), {})
+    record = json.loads((public / "summary.json").read_text())
+    assert record["failed_stage"] == stage and record["code"] == stage + "_failed"
+    assert record["status"] == "failed" and record["native_ten_service_qualified"] is False
+    assert set(path.name for path in public.iterdir()) == {"summary.json"} and (public / "summary.json").stat().st_size <= mod.PUBLIC_LIMIT
 
 
 def test_stdlib_only_early_module_starts_under_isolated_no_site_python_and_312_syntax():
