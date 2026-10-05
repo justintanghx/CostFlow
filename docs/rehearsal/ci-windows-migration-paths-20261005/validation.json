@@ -1,0 +1,84 @@
+{
+  "schema": "costflow.windows-migration-paths.v1",
+  "status": "passed_linux_model_native_windows_unverified",
+  "branch": "prep/ci-windows-migration-paths-20261005",
+  "source_base_commit": "496184e3c614a442a3ec4809786f1a1796b07a9d",
+  "source_base_tree": "56ca922373ab5cd1bfb504f86f1d367ca4e03a17",
+  "tested_dirty_paths": [
+    "scripts/server_rebuild_reference.py",
+    "tests/test_server_rebuild_reference.py"
+  ],
+  "tested_file_sha256": {
+    "scripts/server_rebuild_reference.py": "1d49a6c77046749d1346c0bc27f0a0275b342cf81a84b5097b08c4b013b02aba",
+    "tests/test_server_rebuild_reference.py": "e7642fa256ea2e35718a3cbd322f0a38ced3e9a6aab4e72408065295dc64fd9e",
+    "deployment/server-reference/runtime.reference.json": "5d64702e4dd0c9a78f428dc803195cbd30cb4b67a01bffc217cc314efb8cbfdc"
+  },
+  "formal_failure": {
+    "run_id": 37277861168,
+    "job_id": 111658825071,
+    "step": 9,
+    "reported_failed_tests_with_same_cause": 25,
+    "source": "owner browser report of formal log step9:164\u2013173",
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37277861168/job/111658825071#step:9:164",
+    "location": "scripts/server_rebuild_reference.py:209",
+    "reason": "str(relative Windows path) uses backslash but repository manifest uses slash"
+  },
+  "method": "real copied source files and full native validator; only relative-path representation is modeled with PureWindowsPath, glob iteration reversed",
+  "baseline_model": {
+    "counts": {
+      "tests": 6,
+      "failures": 2,
+      "errors": 0,
+      "skipped": 0
+    },
+    "exit_code": 1,
+    "expected_failure": "legal inventory and real content-drift cases blocked early by migration_paths"
+  },
+  "fixed_module": {
+    "counts": {
+      "tests": 48,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "exit_code": 0,
+    "python": "3.13.7",
+    "command": "python -I -B -m pytest -q tests/test_server_rebuild_reference.py --strict-markers --junitxml=/tmp/costflow-d-win-migration-fixed-20261005.xml"
+  },
+  "negative_guards": [
+    "missing physical migration file",
+    "extra physical numbered migration",
+    "backslash manifest path",
+    "manifest path reorder",
+    "real migration byte drift: artifact_changed"
+  ],
+  "manifest_coverage": 86,
+  "hash_guard": "unchanged exact read_bytes SHA256; no byte normalization or skip",
+  "LF_byte_preservation_patch": "retain independent1c8fde90517effc149b8c5ee3ef305d823401d1b during integration",
+  "ruff_exit_code": 0,
+  "diff_check_exit_code": 0,
+  "inert_validator": {
+    "definition_valid": true,
+    "ready": false,
+    "execution_supported": false,
+    "production_parity": "unverified",
+    "secret_values_read": false
+  },
+  "native_windows_execution": false,
+  "full_lane_rerun": false,
+  "production_access": false,
+  "docker_created_or_pulled": false,
+  "ci_triggered": false,
+  "new_spending": 0,
+  "expires": "2026-10-12",
+  "artifacts": {
+    "module-fixed.xml": {
+      "sha256": "66298f53a845d95ac8db4076352401dfa081a7f352f64a5d8adff3759808f735",
+      "bytes": 8079
+    },
+    "baseline-model.xml": {
+      "sha256": "2c5f58a29d1e344bb6f2417d9db8cf29e7d5d1877f8be2471c3a23de9f304cc3",
+      "bytes": 8103
+    }
+  }
+}
