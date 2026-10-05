@@ -538,7 +538,7 @@ def resolve_staging(definition, binding, *, reference_sha256, now=None):
         digest(review[key], "resolution_review_hash")
     startup = binding["startup"]
     closed(startup, {"scope", "target_fingerprint_sha256", "reference_sha256", "accepted_phases"}, "resolution_startup")
-    require(startup["scope"] in {"database", "application", "retention"}
+    require(type(startup["scope"]) is str and startup["scope"] in {"database", "application", "retention"}
             and startup["target_fingerprint_sha256"] == target["fingerprint_sha256"]
             and startup["reference_sha256"] == reference_sha256, "resolution_startup_identity")
     phases = {"preflight"}
@@ -701,6 +701,16 @@ def resolve_staging(definition, binding, *, reference_sha256, now=None):
 def staging_resolution_template(definition, reference_sha256):
     """Derive a deliberately incomplete private binding from the retained inventory."""
     validate(definition)
+    def probe(source):
+        health = source["health"]
+        if health.get("candidate_command"):
+            return ["CMD", *health["candidate_command"]]
+        if "http_path" in health and "port" in health:
+            return ["CMD", "python", "-c", "import http.client,sys; "
+                    f"c=http.client.HTTPConnection('127.0.0.1',{health['port']!r},timeout=3); "
+                    f"c.request('GET',{health['http_path']!r}); "
+                    "r=c.getresponse(); c.close(); sys.exit(0 if r.status==200 else 1)"]
+        return None
     return {"schema": "costflow.staging_resolution.v1", "reference_sha256": reference_sha256,
         "startup": {"scope": "database", "target_fingerprint_sha256": None, "reference_sha256": reference_sha256,
                     "accepted_phases": {"preflight": None}},
@@ -711,7 +721,7 @@ def staging_resolution_template(definition, reference_sha256):
         "services": {name: {"entrypoint": None, "command": None, "argv_sha256": None,
             "user": None, "read_only": None,
             "healthcheck": None if name in {"projection_job_executor", "diagnostics_retention"} else
-                {"test": ["CMD", *source["health"]["candidate_command"]] if source["health"].get("candidate_command") else None,
+                {"test": probe(source),
                  "interval_seconds": 10, "timeout_seconds": 5, "start_period_seconds": 30,
                  "retries": 5, "evidence_sha256": None},
             "env_file": {"path": None, "sha256": None,

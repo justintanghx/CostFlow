@@ -9,7 +9,9 @@ import shutil
 import subprocess
 import uuid
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 
 import pytest
 
@@ -306,25 +308,79 @@ def test_healthy_edges_preserve_manual_phase_acceptance_and_do_not_invent_worker
     assert services["projection_job_executor"]["healthcheck"] == services["diagnostics_retention"]["healthcheck"] == {"disable": True}
 
 
+def test_health_template_derives_candidates_without_claiming_image_verification(reference):
+    template = mod.staging_resolution_template(reference, "1" * 64)
+    for name, service in template["services"].items():
+        if name in {"projection_job_executor", "diagnostics_retention"}:
+            assert service["healthcheck"] is None
+        else:
+            assert service["healthcheck"]["test"][0] == "CMD"
+            assert service["healthcheck"]["evidence_sha256"] is None
+            if name in {"business_api", "admin_service", "ai_gateway"}:
+                test = service["healthcheck"]["test"]
+                assert test[1:3] == ["python", "-c"]
+                assert repr(reference["services"][name]["health"]["http_path"]) in test[3]
+                assert "timeout=3" in test[3]
+
+
+@pytest.mark.parametrize("status,expected", [(200, 0), (503, 1)])
+def test_derived_http_probe_rejects_failure_even_with_python_optimization(reference, status, expected):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(status)
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            reference["services"]["business_api"]["health"]["port"] = server.server_port
+            probe = mod.staging_resolution_template(reference, "1" * 64)["services"]["business_api"]["healthcheck"]["test"]
+            result = subprocess.run([mod.sys.executable, *probe[2:]], capture_output=True, timeout=5,
+                                    env={**os.environ, "PYTHONOPTIMIZE": "1"})
+            assert result.returncode == expected and not result.stdout and not result.stderr
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+            assert not thread.is_alive()
+
+
 @pytest.mark.parametrize("mutation,code", [("missing_phase", "resolution_startup_phases"),
     ("wrong_target", "resolution_startup_identity"), ("wrong_reference", "resolution_startup_identity"),
     ("missing_evidence", "resolution_startup_evidence"), ("invalid_scope", "resolution_startup_identity"),
+    ("unhashable_scope", "resolution_startup_identity"),
     ("shell_probe", "resolution_health_test"), ("unbounded_probe", "resolution_health_bounds"),
     ("bool_probe", "resolution_health_bounds"), ("unreviewed_probe", "resolution_health_evidence"),
     ("worker_probe", "resolution_worker_health")])
 def test_startup_and_health_binding_rejects_unaccepted_or_unbounded_configuration(reference, resolution, mutation, code):
     startup, probe = resolution["startup"], resolution["services"]["db"]["healthcheck"]
-    if mutation == "missing_phase": del startup["accepted_phases"]["application_schema_accepted"]
-    elif mutation == "wrong_target": startup["target_fingerprint_sha256"] = "0" * 64
-    elif mutation == "wrong_reference": startup["reference_sha256"] = "0" * 64
-    elif mutation == "missing_evidence": startup["accepted_phases"]["pooler_metadata_accepted"] = None
-    elif mutation == "invalid_scope": startup["scope"] = "all"
-    elif mutation == "shell_probe": probe["test"][0] = "CMD-SHELL"
-    elif mutation == "unbounded_probe": probe["retries"] = 11
-    elif mutation == "bool_probe": probe["timeout_seconds"] = True
-    elif mutation == "unreviewed_probe": probe["evidence_sha256"] = None
-    elif mutation == "worker_probe": resolution["services"]["projection_job_executor"]["healthcheck"] = probe
-    with pytest.raises(mod.ReferenceError, match=code): _resolve(reference, resolution)
+    if mutation == "missing_phase":
+        del startup["accepted_phases"]["application_schema_accepted"]
+    elif mutation == "wrong_target":
+        startup["target_fingerprint_sha256"] = "0" * 64
+    elif mutation == "wrong_reference":
+        startup["reference_sha256"] = "0" * 64
+    elif mutation == "missing_evidence":
+        startup["accepted_phases"]["pooler_metadata_accepted"] = None
+    elif mutation == "invalid_scope":
+        startup["scope"] = "all"
+    elif mutation == "unhashable_scope":
+        startup["scope"] = []
+    elif mutation == "shell_probe":
+        probe["test"][0] = "CMD-SHELL"
+    elif mutation == "unbounded_probe":
+        probe["retries"] = 11
+    elif mutation == "bool_probe":
+        probe["timeout_seconds"] = True
+    elif mutation == "unreviewed_probe":
+        probe["evidence_sha256"] = None
+    elif mutation == "worker_probe":
+        resolution["services"]["projection_job_executor"]["healthcheck"] = probe
+    with pytest.raises(mod.ReferenceError, match=code):
+        _resolve(reference, resolution)
 
 
 @pytest.mark.parametrize("mutation,code", [
@@ -653,6 +709,7 @@ def test_native_compose_preserves_pooler_shell_and_stops_failed_stages(
                                 "EVAL_RC": str(eval_rc)},
                    tmpfs=["/app:rw,exec,nosuid,size=1m,mode=1777", "/etc/pooler:rw,noexec,nosuid,size=1m,mode=1777"])
     fixture.pop("networks")
+    fixture.pop("depends_on", None)  # This translates one isolated shell, not its DB dependency.
     bootstrap = r'''set -eu
 mkdir -p /app/bin
 printf '%s\n' '#!/bin/sh' 'printf "MIGRATE\n"; exit "${MIGRATION_RC:-0}"' > /app/bin/migrate
@@ -718,6 +775,104 @@ exec "$@"
         assert gone.returncode == 0 and gone.stdout.strip() == ""
         observation["owned_container_absent"] = True
         observation["successful_filtered_absence_readback"] = True
+        destination = os.environ.get("COSTFLOW_TEST_COMPOSE_EVIDENCE")
+        if destination:
+            with open(destination, "a", encoding="utf-8") as stream:
+                stream.write(json.dumps(observation, sort_keys=True) + "\n")
+
+
+@pytest.mark.parametrize("mode", ["delayed", "unhealthy", "exited"])
+def test_native_compose_waits_for_health_and_blocks_dependents_on_failure(
+        tmp_path, reference, resolution, mode):
+    """Cached shell probes exercise Compose ordering; no vendor/application startup."""
+    image = os.environ.get("COSTFLOW_TEST_COMPOSE_IMAGE")
+    if not image:
+        pytest.skip("existing cached synthetic image not explicitly selected")
+    assert "@sha256:" in image
+    docker = shutil.which("docker")
+    assert docker is not None
+    environment = {"PATH": "/usr/local/bin:/usr/bin:/bin", "DOCKER_HOST": "unix:///var/run/docker.sock"}
+    def invoke(argv, timeout=15):
+        return subprocess.run([docker, *argv], capture_output=True, text=True, timeout=timeout, env=environment)
+    identity = invoke(["image", "inspect", image])
+    assert identity.returncode == 0, "selected cached image unavailable; no pull allowed"
+    identity = json.loads(identity.stdout)[0]
+    assert image in identity["RepoDigests"] and identity["Architecture"] == "amd64"
+    generated = _resolve(reference, resolution)
+    project = "costflow-compose-health-" + uuid.uuid4().hex[:12]
+    services = {name: copy.deepcopy(generated["services"][name]) for name in ("db", "auth")}
+    for service in services.values():
+        service.update(image=image, user=f"{os.geteuid()}:{os.getegid()}", env_file=[], volumes=[],
+            network_mode="none", mem_limit=64 * 1024**2, memswap_limit=64 * 1024**2,
+            cpus=0.25, pids_limit=32, stop_grace_period="2s",
+            entrypoint=["/usr/bin/timeout", "--signal=TERM", "--kill-after=2s", "20s"],
+            command=["/bin/sh", "-c", "sleep 18"],
+            healthcheck={"test": ["CMD", "/bin/true"], "interval": "1s", "timeout": "1s", "retries": 3})
+        service.pop("networks")
+    services["db"]["tmpfs"] = ["/ready:rw,noexec,nosuid,size=1m,mode=1777"]
+    services["db"]["healthcheck"]["test"] = ["CMD", "/usr/bin/test", "-f", "/ready/accepted"]
+    if mode == "delayed":
+        services["db"]["command"][-1] = "sleep 2; touch /ready/accepted; sleep 16"
+    elif mode == "exited":
+        services["db"]["command"][-1] = "exit 7"
+    path = tmp_path / "native-health-compose.json"
+    path.write_text(json.dumps({"name": project, "services": services}))
+    path.chmod(0o600)
+    select = ["container", "ls", "--all", "--filter", "label=com.docker.compose.project=" + project,
+              "--format", "{{.ID}}"]
+    before = invoke(select)
+    assert before.returncode == 0 and not before.stdout.strip()
+    observation = {"case": mode, "image_reference": image, "image_id": identity["Id"],
+                   "vendor_health_or_application_readiness_qualified": False}
+    states = []
+    try:
+        run = invoke(["compose", "--env-file", "/dev/null", "-f", str(path),
+                      "--profile", "owner-approved-staging", "up", "-d", "--pull", "never",
+                      "--wait", "--wait-timeout", "8"], timeout=20)
+        listed = invoke(select)
+        assert listed.returncode == 0 and listed.stdout.strip()
+        inspected = invoke(["container", "inspect", *listed.stdout.split()])
+        assert inspected.returncode == 0
+        states = json.loads(inspected.stdout)
+        by_service = {state["Config"]["Labels"]["com.docker.compose.service"]: state for state in states}
+        assert set(by_service) <= {"db", "auth"} and "db" in by_service
+        for state in states:
+            assert state["Config"]["Labels"]["com.docker.compose.project"] == project
+            assert state["Image"] == identity["Id"]
+            assert state["HostConfig"]["NetworkMode"] == "none" and not state["HostConfig"]["PortBindings"]
+            assert state["HostConfig"]["Memory"] == state["HostConfig"]["MemorySwap"] == 64 * 1024**2
+            assert state["HostConfig"]["ReadonlyRootfs"] is True and not state["HostConfig"]["Binds"]
+        db = by_service["db"]["State"]
+        if mode == "delayed":
+            assert run.returncode == 0 and db["Health"]["Status"] == "healthy"
+            auth = by_service["auth"]["State"]
+            first_healthy = next(row["End"] for row in db["Health"]["Log"] if row["ExitCode"] == 0)
+            assert auth["Running"] and auth["Health"]["Status"] == "healthy"
+            assert datetime.fromisoformat(auth["StartedAt"]) >= datetime.fromisoformat(first_healthy)
+            observation.update(dependent_started_after_healthy=True)
+        else:
+            assert run.returncode != 0
+            if "auth" in by_service:
+                auth = by_service["auth"]["State"]
+                assert not auth["Running"] and auth["StartedAt"].startswith("0001-")
+            assert db["Health"]["Status"] == "unhealthy" if mode == "unhealthy" else db["ExitCode"] == 7
+            observation.update(dependent_never_started=True)
+        observation.update(actual_returncode=run.returncode,
+                           container_ids=[state["Id"] for state in states], intrinsic_timeout_seconds=20)
+    finally:
+        listed = invoke(select)
+        assert listed.returncode == 0
+        if listed.stdout.strip():
+            inspected = invoke(["container", "inspect", *listed.stdout.split()])
+            assert inspected.returncode == 0
+            owned = json.loads(inspected.stdout)
+            assert all(state["Config"]["Labels"]["com.docker.compose.project"] == project
+                       and state["Image"] == identity["Id"] for state in owned)
+            removed = invoke(["container", "rm", "--force", *[state["Id"] for state in owned]])
+            assert removed.returncode == 0
+        gone = invoke(select)
+        assert gone.returncode == 0 and not gone.stdout.strip()
+        observation["owned_container_absent"] = True
         destination = os.environ.get("COSTFLOW_TEST_COMPOSE_EVIDENCE")
         if destination:
             with open(destination, "a", encoding="utf-8") as stream:

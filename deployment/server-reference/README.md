@@ -136,8 +136,15 @@ an established domain baseline. Restore that independently reviewed baseline or
 supply a reviewed definition before applying pending ascending migrations. Never
 substitute the synthetic 086 fixture, manufacture a ledger or replay changed
 already-applied SQL. On empty bootstrap, canonical Admin `schema.sql` creates
-UUID session/user IDs before 032 closes ACL/RLS; an incompatible restored table
-shape blocks rather than being dropped or recreated. FLOW cold initialization is
+UUID session/user IDs before 032 closes ACL/RLS. Existing non-UUID session/user
+IDs now fail the first Admin schema statement with SQLSTATE42804 before any
+setup DDL, rather than being dropped or recreated. Other restored columns,
+constraints and semantics still require the independent schema oracle.
+Actual local synthetic PG15.8
+checks confirm UUID preservation, session permissions, pending migrations through
+086 and unchanged checksum-drift rejection; see the
+[health/bootstrap preparation](../../docs/rehearsal/compose-health-bootstrap-20261005/README.md).
+This does not establish a production baseline. FLOW cold initialization is
 restricted to independently verified owned empty state.
 
 `ai_gateway_role.sql` is an inert source input containing a password placeholder;
