@@ -225,7 +225,8 @@ def _version_key(value: object, *, label: str) -> tuple[int, int, int]:
     return tuple(int(part) for part in match.groups())  # type: ignore[return-value]
 
 
-def _load_feed_rows(path: Path, *, label: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def _load_feed_rows(path: Path, *, label: str,
+                    candidate_prerelease: bool = False) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     resolved = Path(path).resolve()
     try:
         payload = json.loads(resolved.read_text(encoding="utf-8-sig"))
@@ -243,7 +244,12 @@ def _load_feed_rows(path: Path, *, label: str) -> tuple[list[dict[str, Any]], li
         sha1 = str(row.get("SHA1") or "").strip().upper()
         sha256 = str(row.get("SHA256") or "").strip().upper()
         size = row.get("Size")
-        _version_key(version, label=f"{label}.Assets[{index}]")
+        if candidate_prerelease:
+            from scripts.release_226_feed import _validate_asset
+
+            _validate_asset(row, label=f"{label}.Assets[{index}]", candidate_prerelease=True)
+        else:
+            _version_key(version, label=f"{label}.Assets[{index}]")
         if (
             row.get("PackageId") != "CostFlow"
             or package_type not in {"Full", "Delta"}
@@ -307,12 +313,14 @@ def _asset_set_identity(assets: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _validate_signed_build(
     path: Path, *, release_version: str | None = None, previous_version: str | None = None,
+    candidate_prerelease: bool = False,
 ) -> tuple[dict[str, Any], dict[str, str], list[dict[str, Any]], str]:
     try:
         from scripts.release_226_feed import release_versions
     except ImportError:
         from release_226_feed import release_versions
-    release_version, previous_version = release_versions(release_version, previous_version)
+    release_version, previous_version = release_versions(
+        release_version, previous_version, candidate_prerelease=candidate_prerelease)
     resolved, payload = _load_json(path, label="signed build manifest")
     if payload.get("schema") != SIGNED_BUILD_SCHEMA:
         raise ValueError(f"signed build schema must equal {SIGNED_BUILD_SCHEMA}")
@@ -408,7 +416,8 @@ def _validate_signed_build(
         raise ValueError("signed build baseline bytes do not match the previous feed")
 
     current_raw, current_rows = _load_feed_rows(
-        Path(by_label["feed"]["path"]), label="signed build release feed"
+        Path(by_label["feed"]["path"]), label="signed build release feed",
+        candidate_prerelease=candidate_prerelease,
     )
     if current_raw[2:] != previous_raw:
         raise ValueError("signed build release feed does not preserve the prior feed history")
@@ -456,14 +465,30 @@ def _validate_phase(
     phase: str,
     binding: Mapping[str, str],
     asset_set_sha256: str,
+    release_version: str | None = None,
+    target: str = "prod",
 ) -> dict[str, Any]:
+    selected_version = RELEASE_VERSION if release_version is None else release_version
+    if target not in {"prod", "staging"} or (target == "staging" and release_version is None):
+        raise ValueError("explicit selected release required for staging evidence")
+    if release_version is not None:
+        if phase not in {"deploy", "smoke"}:
+            raise ValueError("selected source reader is limited to deploy and smoke evidence")
+        from scripts.release_226_feed import release_versions
+
+        release_versions(selected_version, "0.0.0", candidate_prerelease=target == "staging")
+    expected_schema = _PHASE_SCHEMAS[phase]
+    if target == "staging" and phase == "smoke":
+        expected_schema = "costflow.product_recovery_staging_smoke.v1"
     resolved, payload = _load_json(path, label=f"{phase} evidence")
-    if payload.get("schema") != _PHASE_SCHEMAS[phase]:
+    if payload.get("schema") != expected_schema:
         raise ValueError(f"{phase} evidence schema is invalid")
     if payload.get("ready") is not True or payload.get("terminal_status") != "passed":
         raise ValueError(f"{phase} evidence is not terminal passed")
-    if payload.get("release_version") != RELEASE_VERSION:
-        raise ValueError(f"{phase} evidence release_version must equal {RELEASE_VERSION}")
+    if payload.get("release_version") != selected_version:
+        raise ValueError(f"{phase} evidence release_version must equal {selected_version}")
+    if release_version is not None and payload.get("target") != target:
+        raise ValueError(f"{phase} evidence target must equal {target}")
     if _normalize_binding(payload.get("binding"), label=phase) != dict(binding):
         raise ValueError(f"{phase} evidence release binding mismatch")
     if (
@@ -477,8 +502,8 @@ def _validate_phase(
         raise ValueError(f"{phase} evidence asset-set binding mismatch")
     descriptor: dict[str, Any] = {
         **_file_descriptor(resolved),
-        "schema": _PHASE_SCHEMAS[phase],
-        "release_version": RELEASE_VERSION,
+        "schema": expected_schema,
+        "release_version": selected_version,
     }
     return descriptor
 

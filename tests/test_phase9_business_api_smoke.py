@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
+import subprocess
 import sys
+import zipfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -14,6 +17,12 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import phase9_business_api_smoke as mod  # noqa: E402
 
 from costflow import __version__  # noqa: E402
+from tests.test_prepared_signing import (  # noqa: E402, F401
+    assembled_release,
+    bundle,
+    package_handoff,
+    publication,
+)
 
 SUCCESSOR_ASSET_SET_SHA256 = "8" * 64
 RECOVERY_RELEASE_VERSION = mod.release_226_tail.RELEASE_VERSION
@@ -211,6 +220,451 @@ def test_default_smoke_client_version_matches_application_runtime() -> None:
 def test_recovery_release_contract_keeps_its_historical_versions() -> None:
     assert RECOVERY_RELEASE_VERSION == "2.4.6"
     assert PREVIOUS_VERSION == "2.4.5"
+
+
+@pytest.fixture
+def selected_release(tmp_path, monkeypatch, request):
+    """Reuse synthetic packaging receipts with real local Git objects; no live qualification."""
+    fixture = request.getfixturevalue("assembled_release")
+    version, target = getattr(request, "param", ("2.4.7-rc.1", "staging"))
+    handoff = fixture["handoff"]
+    context = json.loads(handoff.read_text())
+    records = {name: json.loads(Path(context[name]["path"]).read_text())
+               for name in ("policy", "unsigned", "readback", "result")}
+    source = Path(context["source_archive"]["path"])
+    repository = tmp_path / "selected-source"
+    repository.mkdir()
+    with zipfile.ZipFile(source) as archive:
+        for name in archive.namelist():
+            path = repository / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(archive.read(name))
+    (repository / "costflow/__init__.py").write_text(f'__version__ = "{version}"\n')
+
+    def git(*args):
+        return subprocess.check_output([
+            "git", "-c", "core.autocrlf=false", "-c", "user.name=Synthetic fixture",
+            "-c", "user.email=fixture@example.invalid", "-C", str(repository), *args,
+        ])
+
+    git("init", "--quiet")
+    git("add", ".")
+    git("commit", "--quiet", "-m", "Synthetic selected source; not a release")
+    commit, tree = git("rev-parse", "HEAD").decode().strip(), git("rev-parse", "HEAD^{tree}").decode().strip()
+    source.write_bytes(git("archive", "--format=zip", "HEAD"))
+    monkeypatch.setattr(mod, "ROOT", repository)
+    records["policy"]["source"].update(commit=commit, tree=tree, release_version=version)
+    for name in ("unsigned", "readback", "result"):
+        records[name]["source"] = copy.deepcopy(records["policy"]["source"])
+    (fixture["payload"] / "_internal/_baked_version.txt").write_text(version)
+    rows = mod.signing.inventory_rows(fixture["payload"])
+    records["unsigned"]["files"] = copy.deepcopy(rows)
+    records["readback"]["files"] = copy.deepcopy(rows)
+    records["unsigned"]["source_archive"] = {
+        "bytes": source.stat().st_size, "sha256": mod.signing._sha256(source)}
+    context["source_archive"]["sha256"] = mod.signing._sha256(source)
+    for name in ("policy", "unsigned", "readback", "result"):
+        if name == "readback":
+            records[name]["unsigned_manifest_sha256"] = context["unsigned"]["sha256"]
+        elif name == "result":
+            records[name].update(unsigned_manifest_sha256=context["unsigned"]["sha256"],
+                                 readback_sha256=context["readback"]["sha256"])
+        path = Path(context[name]["path"])
+        path.write_text(json.dumps(records[name]))
+        context[name]["sha256"] = mod.signing._sha256(path)
+    handoff.write_text(json.dumps(context))
+    build = fixture["build"]
+    paths = {}
+    for label, old in fixture["assets"].items():
+        if label in {"feed", "baseline_full_nupkg"}:
+            paths[label] = old
+            continue
+        path = tmp_path / ("selected-" + label)
+        if label in {"full_nupkg", "portable"}:
+            with zipfile.ZipFile(old) as archive, zipfile.ZipFile(path, "w") as output:
+                for info in archive.infolist():
+                    raw = archive.read(info)
+                    if info.filename.endswith("_baked_version.txt") or info.filename.endswith(".nuspec"):
+                        raw = raw.replace(b"2.4.7", version.encode())
+                    output.writestr(info, raw)
+        else:
+            path.write_bytes(old.read_bytes())
+        digest = mod.signing._sha256(path)
+        names = {"setup": f"CostFlow-win-Setup-{version}.exe",
+                 "full_setup": f"CostFlow-Full-Setup-{version}.exe",
+                 "portable": f"CostFlow-win-Portable-{version}.zip",
+                 "full_nupkg": f"CostFlow-{version}-{digest[:12]}-full.nupkg",
+                 "delta_nupkg": f"CostFlow-{version}-{digest[:12]}-delta.nupkg"}
+        destination = tmp_path / names[label]
+        if destination == old:
+            destination = tmp_path / "selected-assets" / names[label]
+            destination.parent.mkdir(exist_ok=True)
+        path.rename(destination)
+        paths[label] = destination
+    previous_rows = json.loads(Path(build["previous_feed"]["path"]).read_text())["Assets"]
+    feed_rows = [_release_feed_row(version=version, package_type=kind,
+                                  name=paths[label].name, content=paths[label].read_bytes())
+                 for label, kind in (("full_nupkg", "Full"), ("delta_nupkg", "Delta"))]
+    paths["feed"].write_text(json.dumps({"Assets": [*feed_rows, *previous_rows]}))
+    build.update(release_version=version,
+                 binding={"commit": commit, "tree": tree, "source_archive_path": str(source),
+                          "source_archive_sha256": mod.signing._sha256(source)},
+                 assets=[{"label": label, "path": str(path), "bytes": path.stat().st_size,
+                          "sha256": mod.signing._sha256(path)} for label, path in paths.items()])
+    gate = Path(build["full_gate"]["path"])
+    gate.write_text(json.dumps({"schema": "costflow.quality_gate.v2", "terminal_status": "passed",
+                               "source_commit": commit, "source_tree": tree, "synthetic": True}))
+    build["full_gate"]["sha256"] = mod.signing._sha256(gate)
+    fixture["manifest"].write_text(json.dumps(build))
+    _, binding, _, asset_set = mod.release_226_tail._validate_signed_build(
+        fixture["manifest"], release_version=version, previous_version="2.4.6",
+        candidate_prerelease=target == "staging")
+    deploy = tmp_path / "selected-deploy.json"
+    deploy.write_text(json.dumps({"schema": "costflow.product_recovery_deploy.v1",
+                                 "ready": True, "terminal_status": "passed", "target": target,
+                                 "release_version": version, "binding": binding,
+                                 "asset_set_sha256": asset_set, "synthetic": True}))
+    return {"version": version, "target": target, "paths": paths, "repository": repository,
+            "load": {"signed_build_manifest_path": fixture["manifest"], "deploy_receipt_path": deploy,
+                     "selected_handoff_path": handoff,
+                     "selected_handoff_sha256": mod.signing._sha256(handoff),
+                     "selected_artifact_root": fixture["payload"]}}
+
+
+def _selected_formal_report(fixture):
+    base_url = ("https://api.costflowx.com/business-api" if fixture["target"] == "prod"
+                else "https://staging.costflow.invalid/business-api")
+    report = _formal_report()
+    entry = copy.deepcopy(report.full_entry_smoke)
+    entry["urls"] = mod._public_health_urls(base_url)
+    for name, row in entry["results"].items():
+        row["url"] = entry["urls"][name]
+    return replace(report, target=fixture["target"], base_url=base_url, full_entry_smoke=entry)
+
+
+@pytest.mark.parametrize("selected_release", [
+    ("2.4.7-rc.1", "staging"), ("2.4.7", "staging"), ("2.4.7", "prod"),
+    ("3.0.0", "prod"), ("3.0.0-rc.2", "staging"),
+], indirect=True)
+def test_selected_smoke_derives_version_and_preserves_history(selected_release, tmp_path):
+    fixture = selected_release
+    before = {str(path): path.read_bytes() for path in fixture["paths"].values()}
+    inputs = mod._load_product_recovery_inputs(**fixture["load"], target=fixture["target"])
+    assert inputs["release_version"] == fixture["version"] and inputs["previous_version"] == "2.4.6"
+    output = mod.write_product_recovery_report(
+        _selected_formal_report(fixture), output_path=tmp_path / "selected-smoke.json",
+        expected_inputs=inputs, **fixture["load"])
+    payload = json.loads(output.read_text())
+    assert payload["release_version"] == fixture["version"]
+    assert payload["target"] == fixture["target"] and payload["ready"] is True
+    assert payload["receipt_authenticated"] is payload["native_signing_qualified"] is False
+    descriptor = mod.release_226_tail._validate_phase(
+        output, phase="smoke", binding=inputs["binding"], asset_set_sha256=inputs["asset_set_sha256"],
+        release_version=fixture["version"], target=fixture["target"])
+    assert descriptor["release_version"] == fixture["version"]
+    if fixture["target"] == "staging":
+        with pytest.raises(ValueError):
+            mod.release_226_tail._validate_phase(
+                output, phase="smoke", binding=inputs["binding"], asset_set_sha256=inputs["asset_set_sha256"],
+                release_version=fixture["version"], target="prod")
+    for path, raw in before.items():
+        assert Path(path).read_bytes() == raw
+
+
+def test_selected_rc_cannot_be_used_for_production(selected_release):
+    with pytest.raises(ValueError, match="stable production"):
+        mod._load_product_recovery_inputs(**selected_release["load"], target="prod")
+
+
+@pytest.mark.parametrize("selected_release", [("02.4.7", "staging")], indirect=True)
+def test_selected_version_rejects_noncanonical_numeric_identity(selected_release):
+    with pytest.raises(ValueError, match="stable production version or staging stable/rc version"):
+        mod._load_product_recovery_inputs(**selected_release["load"], target="staging")
+
+
+@pytest.mark.parametrize("oversize", ["bytes", "members"])
+def test_selected_git_archive_is_bounded_before_generation(selected_release, monkeypatch, oversize):
+    original = mod.cloud_dev.git_preflight
+
+    def git(repository, *args, phase, **kwargs):
+        if phase == "smoke.source.inventory":
+            row = "100644 blob " + "a" * 40 + " "
+            return (row + str(mod.signing.MAX_BYTES + 1) + "\toversize\n" if oversize == "bytes"
+                    else (row + "1\tmember\n") * (mod.signing.MAX_FILES + 1))
+        if phase == "smoke.source.archive":
+            pytest.fail("Oversized source generated an archive")
+        return original(repository, *args, phase=phase, **kwargs)
+
+    monkeypatch.setattr(mod.cloud_dev, "git_preflight", git)
+    with pytest.raises(ValueError, match="exceeds the archive bound"):
+        mod._load_product_recovery_inputs(**selected_release["load"], target="staging")
+
+
+def test_selected_phase_reader_does_not_enable_other_release_phases(tmp_path):
+    with pytest.raises(ValueError, match="limited to deploy and smoke"):
+        mod.release_226_tail._validate_phase(
+            tmp_path / "must-not-read.json", phase="canary", binding={}, asset_set_sha256="0" * 64,
+            release_version="2.4.7", target="prod")
+
+
+@pytest.mark.parametrize("change,error", [
+    ("archive-member", "archive differs from the retained Git commit"),
+    ("tree", "tree differs from the retained Git commit"),
+    ("missing-commit", "Local Git preflight failed: smoke.source.commit"),
+    ("tree-as-commit", "Local Git preflight failed: smoke.source.commit"),
+    ("tag-as-commit", "requires an exact retained Git commit"),
+])
+def test_selected_self_consistent_handoff_still_requires_retained_git(selected_release, change, error):
+    args = dict(selected_release["load"])
+    handoff = args["selected_handoff_path"]
+    context = json.loads(handoff.read_text())
+    records = {name: json.loads(Path(context[name]["path"]).read_text())
+               for name in ("policy", "unsigned", "readback", "result")}
+    source = Path(context["source_archive"]["path"])
+    if change == "archive-member":
+        with zipfile.ZipFile(source, "a") as archive:
+            archive.writestr("costflow/unreviewed.py", "# Synthetic foreign source, never executed\n")
+    elif change == "tree":
+        records["policy"]["source"]["tree"] = "0" * 40
+    else:
+        records["policy"]["source"]["commit"] = (
+            records["policy"]["source"]["tree"] if change == "tree-as-commit" else "0" * 40)
+        if change == "tag-as-commit":
+            repository = selected_release["repository"]
+            subprocess.check_call([
+                "git", "-c", "user.name=Synthetic fixture", "-c", "user.email=fixture@example.invalid",
+                "-C", str(repository), "tag", "-a", "synthetic-only", "-m", "Synthetic tag"])
+            records["policy"]["source"]["commit"] = subprocess.check_output(
+                ["git", "-C", str(repository), "rev-parse", "synthetic-only"]).decode().strip()
+        with zipfile.ZipFile(source, "a") as archive:
+            archive.comment = records["policy"]["source"]["commit"].encode()
+    context["source_archive"]["sha256"] = mod.signing._sha256(source)
+    records["unsigned"]["source_archive"] = {
+        "bytes": source.stat().st_size, "sha256": context["source_archive"]["sha256"]}
+    for name in ("policy", "unsigned", "readback", "result"):
+        if name != "policy":
+            records[name]["source"] = copy.deepcopy(records["policy"]["source"])
+        if name == "readback":
+            records[name]["unsigned_manifest_sha256"] = context["unsigned"]["sha256"]
+        elif name == "result":
+            records[name].update(unsigned_manifest_sha256=context["unsigned"]["sha256"],
+                                 readback_sha256=context["readback"]["sha256"])
+        path = Path(context[name]["path"])
+        path.write_text(json.dumps(records[name]))
+        context[name]["sha256"] = mod.signing._sha256(path)
+    handoff.write_text(json.dumps(context))
+    args["selected_handoff_sha256"] = mod.signing._sha256(handoff)
+    # Prove this reaches the independent Git guard after public receipt consistency passes.
+    mod.signing.verify_prepared_handoff(handoff, args["selected_handoff_sha256"], args["selected_artifact_root"])
+    with pytest.raises((ValueError, RuntimeError), match=error):
+        mod._load_product_recovery_inputs(**args, target=selected_release["target"])
+
+
+def test_selected_source_ignores_local_git_replace_objects(selected_release):
+    repository = selected_release["repository"]
+    initial = subprocess.check_output(["git", "-C", str(repository), "rev-parse", "HEAD"]).decode().strip()
+    (repository / "costflow/__init__.py").write_text('__version__ = "9.9.9"\n')
+    subprocess.check_call(["git", "-C", str(repository), "add", "costflow/__init__.py"])
+    subprocess.check_call([
+        "git", "-c", "user.name=Synthetic fixture", "-c", "user.email=fixture@example.invalid",
+        "-C", str(repository), "commit", "--quiet", "-m", "Synthetic replacement, never executed"])
+    replacement = subprocess.check_output(["git", "-C", str(repository), "rev-parse", "HEAD"]).decode().strip()
+    subprocess.check_call(["git", "-C", str(repository), "replace", initial, replacement])
+    loaded = mod._load_product_recovery_inputs(**selected_release["load"], target="staging")
+    assert loaded["binding"]["commit"] == initial and loaded["release_version"] == "2.4.7-rc.1"
+
+
+@pytest.mark.parametrize("change", ["hash", "tree", "source", "signer", "deploy-target", "deploy-source",
+                                   "baked-version", "package-row", "gate-waiver", "gate-source"])
+def test_selected_smoke_rejects_cross_source_artifact_or_scope(selected_release, change):
+    fixture = selected_release
+    args = dict(fixture["load"])
+    if change == "hash":
+        args["selected_handoff_sha256"] = "0" * 64
+    else:
+        path = args["deploy_receipt_path"] if change.startswith("deploy-") else args["signed_build_manifest_path"]
+        payload = json.loads(path.read_text())
+        if change == "tree":
+            payload["binding"]["tree"] = "0" * 40
+        elif change == "source":
+            payload["binding"]["commit"] = "0" * 40
+        elif change == "signer":
+            payload["signer_thumbprint"] = "0" * 40
+        elif change == "deploy-target":
+            payload["target"] = "prod"
+        elif change == "deploy-source":
+            payload["binding"]["commit"] = "0" * 40
+        elif change == "gate-waiver":
+            payload["full_gate"] = {"status": "waived", "authority": "explicit_product_owner_instruction",
+                                    "reason": "Synthetic waiver must not admit selected smoke"}
+        elif change == "gate-source":
+            gate = Path(payload["full_gate"]["path"])
+            receipt = json.loads(gate.read_text())
+            receipt["source_commit"] = "0" * 40
+            gate.write_text(json.dumps(receipt))
+            payload["full_gate"]["sha256"] = mod.signing._sha256(gate)
+        else:
+            package = fixture["paths"]["full_nupkg"]
+            with zipfile.ZipFile(package) as archive:
+                members = {row.filename: archive.read(row) for row in archive.infolist()}
+            name = "lib/app/_internal/_baked_version.txt" if change == "baked-version" else "lib/app/CostFlow.exe"
+            members[name] = b"2.4.8" if change == "baked-version" else b"wrong source executable; never executed"
+            with zipfile.ZipFile(package, "w") as archive:
+                for name, raw in members.items():
+                    archive.writestr(name, raw)
+            # Even a self-consistent substituted manifest/feed must not bypass the handoff tree.
+            row = next(row for row in payload["assets"] if row["label"] == "full_nupkg")
+            digest = mod.signing._sha256(package)
+            renamed = package.with_name(f'CostFlow-{fixture["version"]}-{digest[:12]}-full.nupkg')
+            package.rename(renamed)
+            row.update(path=str(renamed), bytes=renamed.stat().st_size, sha256=digest)
+            feed = fixture["paths"]["feed"]
+            data = json.loads(feed.read_text())
+            data["Assets"][0] = _release_feed_row(version=fixture["version"], package_type="Full",
+                                                  name=renamed.name, content=renamed.read_bytes())
+            feed.write_text(json.dumps(data))
+            row = next(row for row in payload["assets"] if row["label"] == "feed")
+            row.update(bytes=feed.stat().st_size, sha256=mod.signing._sha256(feed))
+        path.write_text(json.dumps(payload))
+        if change in {"baked-version", "package-row"}:
+            _, _, _, asset_set = mod.release_226_tail._validate_signed_build(
+                path, release_version=fixture["version"], previous_version="2.4.6", candidate_prerelease=True)
+            deploy = args["deploy_receipt_path"]
+            deployment = json.loads(deploy.read_text())
+            deployment["asset_set_sha256"] = asset_set
+            deploy.write_text(json.dumps(deployment))
+    with pytest.raises((ValueError, RuntimeError)):
+        mod._load_product_recovery_inputs(**args, target=fixture["target"])
+
+
+@pytest.mark.parametrize("selected_release", [
+    ("2.4.7-rc.1", "staging"), ("3.0.0", "prod"),
+], indirect=True)
+def test_selected_cli_binds_request_header_to_selected_source(selected_release, tmp_path, monkeypatch):
+    fixture = selected_release
+    captured = []
+    monkeypatch.setattr(mod, "_parse_env", lambda _path: {
+        "PHASE9_ADMIN_USERNAME": "admin", "PHASE9_ADMIN_RESET_PASSWORD": "synthetic-admin",
+        "PHASE9_TEST_EDITOR_USERNAME": "editor", "PHASE9_TEST_EDITOR_PASSWORD": "synthetic-editor"})
+
+    class Context:
+        check_hostname = True
+
+    monkeypatch.setattr(mod, "_cloud_ssl_context", Context)
+    report = _selected_formal_report(fixture)
+    monkeypatch.setattr(mod, "build_smoke_report", lambda **kwargs: captured.append(kwargs) or report)
+    args = fixture["load"]
+    output = tmp_path / "cli-selected-smoke.json"
+    assert mod.main([
+        "--target", fixture["target"], "--base-url", report.base_url,
+        "--selected-handoff", str(args["selected_handoff_path"]),
+        "--selected-handoff-sha256", args["selected_handoff_sha256"],
+        "--selected-artifact-root", str(args["selected_artifact_root"]),
+        "--signed-build-manifest", str(args["signed_build_manifest_path"]),
+        "--deploy-receipt", str(args["deploy_receipt_path"]), "--json-out", str(output),
+    ]) == 0
+    assert [call["client_version"] for call in captured] == [fixture["version"]]
+    assert json.loads(output.read_text())["release_version"] == fixture["version"]
+
+
+def test_selected_writer_rejects_drift_after_network_before_any_output(selected_release, tmp_path):
+    fixture = selected_release
+    expected = mod._load_product_recovery_inputs(**fixture["load"], target=fixture["target"])
+    deploy = fixture["load"]["deploy_receipt_path"]
+    payload = json.loads(deploy.read_text())
+    payload["synthetic_drift_after_network"] = True
+    deploy.write_text(json.dumps(payload))
+    output = tmp_path / "drift-smoke.json"
+    with pytest.raises(ValueError, match="changed after network"):
+        mod.write_product_recovery_report(_selected_formal_report(fixture), output_path=output,
+                                         expected_inputs=expected, **fixture["load"])
+    assert not output.exists() and not output.with_suffix(".machine.json").exists()
+
+
+def test_selected_readback_rejects_transport_drift_even_with_identical_members(selected_release, monkeypatch):
+    original = mod.signing.verify_packaged_tree
+
+    def readback(receipt, package, layout, *args, **kwargs):
+        if layout == "full_nupkg":
+            with zipfile.ZipFile(package, "a") as archive:
+                archive.comment = b"Synthetic transport drift after manifest validation"
+        return original(receipt, package, layout, *args, **kwargs)
+
+    monkeypatch.setattr(mod.signing, "verify_packaged_tree", readback)
+    with pytest.raises(ValueError, match="package bytes changed after manifest validation"):
+        mod._load_product_recovery_inputs(**selected_release["load"], target="staging")
+
+
+def test_selected_writer_cannot_add_outputs_to_signed_tree(selected_release):
+    fixture = selected_release
+    output = fixture["load"]["selected_artifact_root"] / "smoke.json"
+    with pytest.raises(ValueError, match="outside the signed artifact root"):
+        mod.write_product_recovery_report(_selected_formal_report(fixture), output_path=output, **fixture["load"])
+    assert not output.exists() and not output.with_suffix(".machine.json").exists()
+
+
+def test_selected_staging_required_skip_stays_red(selected_release, tmp_path):
+    fixture = selected_release
+    report = _selected_formal_report(fixture)
+    checks = tuple(replace(check, status="skip") if check.name == "write:diagnostics" else check
+                   for check in report.checks)
+    output = mod.write_product_recovery_report(
+        replace(report, checks=checks), output_path=tmp_path / "red.json", **fixture["load"])
+    payload = json.loads(output.read_text())
+    assert payload["ready"] is False and payload["terminal_status"] == "failed"
+    with pytest.raises(ValueError, match="not terminal passed"):
+        mod.release_226_tail._validate_phase(
+            output, phase="smoke", binding=payload["binding"], asset_set_sha256=payload["asset_set_sha256"],
+            release_version=fixture["version"], target="staging")
+
+
+@pytest.mark.parametrize("override", [["--client-version", "2.4.6"], ["--client-version=2.4.6"]])
+def test_selected_cli_cannot_override_source_version_before_network(selected_release, tmp_path, monkeypatch, override):
+    args = selected_release["load"]
+    monkeypatch.setattr(mod, "_parse_env", lambda _path: {})
+    monkeypatch.setattr(mod, "_cloud_ssl_context", lambda: pytest.fail("Version override set up TLS"))
+    monkeypatch.setattr(mod, "build_smoke_report", lambda **_kwargs: pytest.fail("Version override reached network"))
+    output = tmp_path / "override.json"
+    with pytest.raises(SystemExit) as raised:
+        mod.main([
+            "--target", "staging", "--base-url", "https://staging.costflow.invalid/business-api",
+            "--selected-handoff", str(args["selected_handoff_path"]),
+            "--selected-handoff-sha256", args["selected_handoff_sha256"],
+            "--selected-artifact-root", str(args["selected_artifact_root"]),
+            "--signed-build-manifest", str(args["signed_build_manifest_path"]),
+            "--deploy-receipt", str(args["deploy_receipt_path"]), "--json-out", str(output), *override,
+        ])
+    assert raised.value.code == 2 and not output.exists()
+
+
+def test_selected_result_cannot_claim_a_different_route(selected_release):
+    report = _selected_formal_report(selected_release)
+    report.full_entry_smoke["results"]["business_api"]["url"] = mod.DOMAIN_HEALTH_URLS["business_api"]
+    with pytest.raises(ValueError, match="result route differs"):
+        mod._validate_selected_smoke_route(report)
+
+
+@pytest.mark.parametrize("target,url", [
+    ("staging", "https://api.costflowx.com/business-api"),
+    ("staging", "https://api.costflowx.com./business-api"),
+    ("prod", "https://staging.costflow.invalid/business-api"),
+    ("staging", "http://staging.costflow.invalid/business-api"),
+    ("staging", "https://@staging.costflow.invalid/business-api"),
+])
+def test_selected_route_cannot_relabel_production_or_disable_https(target, url):
+    report = replace(_formal_report(), target=target, base_url=url,
+                     full_entry_smoke={"urls": mod._public_health_urls(url),
+                                       "system_public_ca": True, "hostname_verified": True})
+    with pytest.raises(ValueError):
+        mod._validate_selected_smoke_route(report)
+
+
+def test_selected_cli_partial_selector_fails_before_environment_or_tls(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "_parse_env", lambda _path: pytest.fail("Partial selector read environment"))
+    monkeypatch.setattr(mod, "_cloud_ssl_context", lambda: pytest.fail("Partial selector set up TLS"))
+    with pytest.raises(SystemExit) as raised:
+        mod.main(["--selected-handoff", str(tmp_path / "handoff.json")])
+    assert raised.value.code == 2
 
 
 @pytest.mark.parametrize("start,status,body", [

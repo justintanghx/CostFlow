@@ -103,11 +103,15 @@ def _version_key(value: str) -> tuple[int, int, int]:
 
 
 def release_versions(release_version: str | None = None,
-                     previous_version: str | None = None) -> tuple[str, str]:
+                     previous_version: str | None = None, *,
+                     candidate_prerelease: bool = False) -> tuple[str, str]:
     """Explicit local preparation versions; historical promotion stays frozen."""
     current = RELEASE_VERSION if release_version is None else release_version
     previous = PREVIOUS_VERSION if previous_version is None else previous_version
-    if _version_key(current) <= _version_key(previous):
+    comparison = current
+    if candidate_prerelease and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*", current):
+        comparison = current.split("-rc.", 1)[0]
+    if _version_key(comparison) <= _version_key(previous):
         raise ValueError("release version must be greater than the baseline version")
     return current, previous
 

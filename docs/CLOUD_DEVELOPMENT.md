@@ -557,6 +557,65 @@ skip steps or modify the bootstrap to call the original installer accepted.
 Uninstall cases use the actual registered Velopack uninstall entry, not a
 guessed Inno unins executable. No bootstrap file is changed by this plan.
 
+### Phase9 smoke from a selected current source
+
+The historical `2.4.5` → `2.4.6` recovery defaults and `2.2.2` BUSINESS
+entry remain unchanged. The existing `phase9_business_api_smoke.py` additionally
+accepts an owner-reviewed `costflow.prepared_package_handoff.v1` path, its exact
+SHA-256 and the signed artifact root together. Select the hash from independently
+reviewed pipeline evidence, never a moving `latest` reference or an unreviewed
+receipt. The hash selects bytes; it does not authenticate a signing claim.
+
+The selected version comes from the retained Git commit and must match the
+policy, source archive, baked package version, NuGet identity, signed manifest,
+feed and deploy receipt. Every archived source member is compared with a fresh
+local Git archive; every full/portable payload member is compared with the
+existing signed-tree readback. The source tree, recipe/lock pins, signer,
+passed full-Gate source and artifact-set identity also remain required. Missing
+local Git commit objects fail closed without fetching; local replace objects
+cannot substitute another source. Source inventory and existing
+archive/member bounds apply before comparison. Inputs are reread after network
+checks; drift prevents a success receipt. Outputs must be new paths outside
+the signed artifact root.
+
+Staging accepts canonical `MAJOR.MINOR.PATCH` or `MAJOR.MINOR.PATCH-rc.N`
+(`N` positive), including `2.4.7-rc.1`. Production accepts stable versions only
+at `https://api.costflowx.com/business-api`. Both require a version greater than
+the stable baseline derived from the bound preceding feed, a deploy receipt
+with the same explicit target, verified HTTPS and all retained formal smoke
+checks. Staging rejects the production hostname and emits
+`costflow.product_recovery_staging_smoke.v1`; it cannot serve as production
+smoke evidence. Endpoint checks do not establish DNS/infrastructure, proxy or
+redirect isolation, or test-data isolation; those require independent approval
+and execution evidence. `/meta/version` exposes API configuration, not a
+cryptographic identity of the running product source. The selected source is
+bound through the independently reviewed deploy receipt. The existing deploy
+producer still retains its historical contract;
+this reader does not manufacture a current-source deploy receipt.
+
+After separate approval for actual endpoint execution, the existing CLI uses:
+
+```text
+python scripts/phase9_business_api_smoke.py
+  --target staging --base-url <APPROVED_STAGING_HTTPS_BUSINESS_API>
+  --selected-handoff <REVIEWED_PREPARED_PACKAGE_HANDOFF>
+  --selected-handoff-sha256 <REVIEWED_HANDOFF_SHA256>
+  --selected-artifact-root <EXACT_SIGNED_TREE>
+  --signed-build-manifest <MATCHING_SIGNED_BUILD_MANIFEST>
+  --deploy-receipt <MATCHING_EXECUTED_DEPLOY_RECEIPT>
+  --env-file <EXISTING_PRIVATE_ENV_FILE> --json-out <NEW_SMOKE_OUTPUT>
+```
+
+This is an argument inventory, not execution authority. Do not supply
+`--release-version` or a BUSINESS scenario with the selector; an optional
+`--client-version` must match the derived source version. Credentials stay in
+the existing private env mechanism. No caller-authored replacement receipts,
+skip flags or full-Gate waiver qualify the selected path. The report explicitly
+retains `receipt_authenticated=false` and `native_signing_qualified=false`:
+offline fixture/model checks do not qualify real signing, installation,
+current-version deployment or a live smoke. Historical upload/promotion,
+canary, version-floor and finalization writers remain unchanged.
+
 ### Exact manual Windows terminal matrix (all unverified)
 
 Use separate reviewed VM/fixture checkpoints for fresh install, baseline

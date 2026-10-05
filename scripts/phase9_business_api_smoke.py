@@ -16,12 +16,16 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import re
 import ssl
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import zipfile
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,6 +41,7 @@ from costflow import __version__  # noqa: E402
 from costflow.services.cloud import _cloud_ssl_context  # noqa: E402
 from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
 import release_226_tail  # noqa: E402
+from scripts import cloud_dev, release_signing_preflight as signing  # noqa: E402
 from release_promotion_manifest import _normalized_release_binding  # noqa: E402
 
 DEFAULT_PLAN_DIR = ROOT / ".planning" / "2026-07-07-cloud-deploy-cutover"
@@ -795,10 +800,10 @@ def build_smoke_report(
     )
 
 
-def _formal_smoke_failures(report: SmokeReport) -> tuple[str, ...]:
+def _formal_smoke_failures(report: SmokeReport, *, target: str = "prod") -> tuple[str, ...]:
     failures: list[str] = []
-    if report.target != "prod":
-        failures.append("formal smoke target must equal prod")
+    if report.target != target:
+        failures.append(f"formal smoke target must equal {target}")
     if not report.admin_username or not report.editor_username:
         failures.append("formal smoke must identify both credentialed accounts")
     required = {
@@ -911,24 +916,169 @@ def _load_product_recovery_inputs(
     *,
     signed_build_manifest_path: Path,
     deploy_receipt_path: Path,
+    selected_handoff_path: Path | None = None,
+    selected_handoff_sha256: str | None = None,
+    selected_artifact_root: Path | None = None,
+    target: str = "prod",
 ) -> dict[str, Any]:
     """Validate the signed current build and matching deploy terminal receipt."""
 
-    signed, binding, _assets, asset_set_sha256 = release_226_tail._validate_signed_build(
-        signed_build_manifest_path
-    )
+    selection = (selected_handoff_path, selected_handoff_sha256, selected_artifact_root)
+    selected = any(value is not None for value in selection)
+    if selected and not all(value is not None for value in selection):
+        raise ValueError("selected handoff, SHA-256 and artifact root are all required")
+    version_options = {}
+    phase_options = {}
+    if selected:
+        context, loaded = signing.verify_prepared_handoff(*selection)
+        source = loaded["policy"]["source"]
+        version = source["release_version"]
+        number = r"(?:0|[1-9][0-9]*)"
+        if target not in {"prod", "staging"} or re.fullmatch(
+            rf"{number}\.{number}\.{number}(?:-rc\.[1-9][0-9]*)?", version
+        ) is None or (target == "prod" and "-rc." in version):
+            raise ValueError("selected source requires a stable production version or staging stable/rc version")
+        source_env = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}
+        actual_commit = cloud_dev.git_preflight(
+            ROOT, "rev-parse", f'{source["commit"]}^{{commit}}', env=source_env,
+            phase="smoke.source.commit").strip()
+        if actual_commit != source["commit"]:
+            raise ValueError("selected source requires an exact retained Git commit")
+        actual_tree = cloud_dev.git_preflight(
+            ROOT, "rev-parse", f'{source["commit"]}^{{tree}}', env=source_env, phase="smoke.source.tree").strip()
+        if actual_tree != source["tree"]:
+            raise ValueError("selected source tree differs from the retained Git commit")
+        from costflow.services.package_content import package_content_digest
+
+        inventory = cloud_dev.git_preflight(
+            ROOT, "ls-tree", "-rl", "--full-tree", source["commit"], env=source_env,
+            phase="smoke.source.inventory").splitlines()
+        sizes = []
+        for row in inventory:
+            fields = row.partition("\t")[0].split()
+            if len(fields) != 4 or fields[1] != "blob" or not fields[3].isdigit():
+                raise ValueError("selected Git source contains an unsupported entry")
+            sizes.append(int(fields[3]))
+        if not 0 < len(sizes) <= signing.MAX_FILES or sum(sizes) > signing.MAX_BYTES:
+            raise ValueError("selected Git source exceeds the archive bound")
+        # Compare every archived source member; Git's ZIP compression may differ
+        # between platforms, so its transport hash is not the content identity.
+        with tempfile.TemporaryDirectory(prefix="costflow-smoke-source-") as directory:
+            retained = Path(directory) / "source.zip"
+            cloud_dev.git_preflight(ROOT, "archive", "--format=zip", f"--output={retained}",
+                                    source["commit"], env=source_env, phase="smoke.source.archive")
+            if package_content_digest(retained) != package_content_digest(Path(context["source_archive"]["path"])):
+                raise ValueError("selected source archive differs from the retained Git commit")
+        code = cloud_dev.git_preflight(ROOT, "show", f'{source["commit"]}:costflow/__init__.py',
+                                      env=source_env, phase="smoke.source.version")
+        matches = re.findall(r'^__version__\s*=\s*"([^"]+)"\s*$', code, re.MULTILINE)
+        if matches != [version]:
+            raise ValueError("selected source version differs from the retained Git commit")
+        version = matches[0]
+        signing._ordinary(signed_build_manifest_path)
+        signing._ordinary(deploy_receipt_path)
+        signed_pin = signing._sha256(signed_build_manifest_path)
+        deploy_pin = signing._sha256(deploy_receipt_path)
+        raw_signed = signing._json(signed_build_manifest_path, signed_pin)
+        previous_path = signing._bound_public_file(raw_signed["previous_feed"])
+        _, previous_rows = release_226_tail._load_feed_rows(previous_path, label="selected previous feed")
+        previous = max(previous_rows, key=lambda row: release_226_tail._version_key(
+            row["version"], label="selected baseline"))["version"]
+        version_options = {"release_version": version, "previous_version": previous,
+                           "candidate_prerelease": target == "staging"}
+        phase_options = {"release_version": version, "target": target}
+    signed, binding, assets, asset_set_sha256 = release_226_tail._validate_signed_build(
+        signed_build_manifest_path, **version_options)
     deploy = release_226_tail._validate_phase(
         deploy_receipt_path,
         phase="deploy",
         binding=binding,
         asset_set_sha256=asset_set_sha256,
+        **phase_options,
     )
-    return {
+    result = {
         "signed_build": signed,
         "deploy": deploy,
         "binding": binding,
         "asset_set_sha256": asset_set_sha256,
     }
+    if selected:
+        expected_binding = {key: source[key] for key in ("commit", "tree")}
+        expected_binding.update(source_archive_path=str(Path(context["source_archive"]["path"]).resolve()),
+                                source_archive_sha256=context["source_archive"]["sha256"])
+        if binding != expected_binding or signed["signer_thumbprint"] != loaded["policy"]["signer"]["thumbprint"]:
+            raise ValueError("selected source/archive/signer differs from the signed artifact")
+        if signed["full_gate"]["status"] != "passed":
+            raise ValueError("selected smoke requires a passed full gate")
+        gate = signing._json(Path(signed["full_gate"]["path"]), signed["full_gate"]["sha256"])
+        if (gate.get("schema") != "costflow.quality_gate.v2" or gate.get("terminal_status") != "passed"
+                or gate.get("source_commit") != source["commit"] or gate.get("source_tree") != source["tree"]):
+            raise ValueError("selected full gate source/terminal differs")
+        by_label = {row["label"]: row for row in assets}
+        full = Path(by_label["full_nupkg"]["path"])
+        import xml.etree.ElementTree as ET
+
+        package_content_digest(full)
+        with zipfile.ZipFile(full) as archive:
+            additions = []
+            nuspecs = []
+            for info in archive.infolist():
+                if info.is_dir() or info.filename.startswith("lib/app/"):
+                    continue
+                if not 0 < info.file_size <= signing.MAX_JSON:
+                    raise ValueError("selected package metadata exceeds its bound")
+                raw = archive.read(info)
+                additions.append({"path": info.filename, "bytes": len(raw),
+                                  "sha256": hashlib.sha256(raw).hexdigest()})
+                if "/" not in info.filename and info.filename.endswith(".nuspec"):
+                    nuspecs.append(raw)
+            if len(nuspecs) != 1 or archive.read("lib/app/_internal/_baked_version.txt").decode().strip() != version:
+                raise ValueError("selected package baked version or NuGet identity differs")
+            metadata = ET.fromstring(nuspecs[0]).find("{*}metadata")
+            if metadata is None or [node.text for node in metadata.findall("{*}id")] != ["CostFlow"] or [
+                node.text for node in metadata.findall("{*}version")
+            ] != [version]:
+                raise ValueError("selected package NuGet identity differs")
+        receipt = loaded["readback"]
+        full_readback = signing.verify_packaged_tree(receipt, full, "full_nupkg", additions)
+        layout = "velopack_portable" if {"Squirrel.exe", "CostFlow_ExecutionStub.exe", "sq.version"} <= {
+            row["path"] for row in receipt["files"]} else "portable"
+        portable_readback = signing.verify_packaged_tree(
+            receipt, Path(by_label["portable"]["path"]), layout)
+        if (full_readback["sha256"] != by_label["full_nupkg"]["sha256"]
+                or portable_readback["sha256"] != by_label["portable"]["sha256"]):
+            raise ValueError("selected package bytes changed after manifest validation")
+        signing._json(signed_build_manifest_path, signed_pin)
+        signing._json(deploy_receipt_path, deploy_pin)
+        signing.verify_prepared_handoff(*selection)
+        result.update(release_version=version, previous_version=previous, target=target,
+                      selected_source={"handoff_path": str(selected_handoff_path.resolve()),
+                                       "handoff_sha256": selected_handoff_sha256,
+                                       "artifact_root": str(selected_artifact_root.resolve())},
+                      full_package=full_readback, portable_package=portable_readback)
+    return result
+
+
+def _validate_selected_smoke_route(report: SmokeReport) -> None:
+    parsed = urllib.parse.urlsplit(report.base_url)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.port == 0
+            or parsed.username is not None or parsed.password is not None
+            or parsed.path != "/business-api" or parsed.query or parsed.fragment):
+        raise ValueError("selected smoke requires an explicit HTTPS business-api endpoint")
+    if report.target == "prod":
+        if report.base_url != "https://api.costflowx.com/business-api":
+            raise ValueError("selected production smoke requires the production endpoint")
+    elif parsed.hostname.casefold().rstrip(".") == "api.costflowx.com":
+        raise ValueError("selected staging smoke must not use the production endpoint")
+    entry = report.full_entry_smoke
+    if (entry.get("urls") != _public_health_urls(report.base_url)
+            or entry.get("system_public_ca") is not True or entry.get("hostname_verified") is not True):
+        raise ValueError("selected smoke entry/TLS route differs")
+    if not isinstance(entry.get("results", {}), dict):
+        raise ValueError("selected smoke result route differs")
+    if any(not isinstance(row, dict) or row.get("url") != entry["urls"].get(name)
+           for name, row in entry.get("results", {}).items()):
+        raise ValueError("selected smoke result route differs")
 
 
 def write_product_recovery_report(
@@ -937,21 +1087,36 @@ def write_product_recovery_report(
     output_path: Path,
     signed_build_manifest_path: Path,
     deploy_receipt_path: Path,
+    selected_handoff_path: Path | None = None,
+    selected_handoff_sha256: str | None = None,
+    selected_artifact_root: Path | None = None,
+    expected_inputs: dict[str, Any] | None = None,
 ) -> Path:
     """Write a detailed smoke receipt accepted directly by the current release tail."""
 
-    if report.target != "prod":
+    selected = selected_handoff_path is not None
+    if not selected and report.target != "prod":
         raise ValueError("product recovery smoke evidence requires target=prod")
     release_inputs = _load_product_recovery_inputs(
         signed_build_manifest_path=signed_build_manifest_path,
         deploy_receipt_path=deploy_receipt_path,
+        selected_handoff_path=selected_handoff_path,
+        selected_handoff_sha256=selected_handoff_sha256,
+        selected_artifact_root=selected_artifact_root,
+        target=report.target,
     )
+    if selected:
+        _validate_selected_smoke_route(report)
+        if expected_inputs is not None and release_inputs != expected_inputs:
+            raise ValueError("selected smoke inputs changed after network checks")
     output = output_path.resolve()
     machine = output.with_name(f"{output.stem}.machine.json")
+    if selected and output.is_relative_to(selected_artifact_root.resolve()):
+        raise ValueError("selected smoke outputs must be outside the signed artifact root")
     if output.exists() or machine.exists():
         raise ValueError("production smoke evidence outputs must not already exist")
     machine.parent.mkdir(parents=True, exist_ok=True)
-    formal_failures = _formal_smoke_failures(report)
+    formal_failures = _formal_smoke_failures(report, target=report.target if selected else "prod")
     machine_payload = report.to_dict()
     machine_payload["formal_validation"] = {
         "schema": "costflow.production_smoke_machine.v1",
@@ -972,8 +1137,9 @@ def write_product_recovery_report(
         "sha256": hashlib.sha256(machine.read_bytes()).hexdigest(),
     }
     payload = {
-        "schema": "costflow.product_recovery_smoke.v1",
-        "release_version": release_226_tail.RELEASE_VERSION,
+        "schema": ("costflow.product_recovery_staging_smoke.v1"
+                   if selected and report.target == "staging" else "costflow.product_recovery_smoke.v1"),
+        "release_version": release_inputs.get("release_version", release_226_tail.RELEASE_VERSION),
         "binding": dict(release_inputs["binding"]),
         "asset_set_sha256": release_inputs["asset_set_sha256"],
         "terminal_status": "passed" if machine_payload["ready"] else "failed",
@@ -991,6 +1157,14 @@ def write_product_recovery_report(
             }
         ],
     }
+    if selected:
+        payload.update(target=report.target,
+                       claim_scope="staging_smoke" if report.target == "staging" else "production_smoke",
+                       selected_source=release_inputs["selected_source"],
+                       previous_version=release_inputs["previous_version"],
+                       packaged_source_readback={key: release_inputs[key]
+                                                for key in ("full_package", "portable_package")},
+                       receipt_authenticated=False, native_signing_qualified=False)
     with output.open("x", encoding="utf-8", newline="\n") as handle:
         json.dump(payload, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
@@ -1002,7 +1176,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--release-version",
         choices=("2.2.2", release_226_tail.RELEASE_VERSION),
-        default="2.2.2",
+        default=None,
     )
     parser.add_argument(
         "--target", default="current", help="Label for the current route under test."
@@ -1020,7 +1194,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--client-version",
-        default=DEFAULT_CLIENT_VERSION,
+        default=None,
         help="Client version header used for smoke requests.",
     )
     parser.add_argument(
@@ -1056,7 +1230,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--signed-build-manifest", type=Path, default=None)
     parser.add_argument("--deploy-receipt", type=Path, default=None)
+    parser.add_argument("--selected-handoff", type=Path, default=None)
+    parser.add_argument("--selected-handoff-sha256", default=None)
+    parser.add_argument("--selected-artifact-root", type=Path, default=None)
     args = parser.parse_args(argv)
+
+    selection = (args.selected_handoff, args.selected_handoff_sha256, args.selected_artifact_root)
+    selected = any(value is not None for value in selection)
+    if selected and (not all(value is not None for value in selection)
+                     or args.release_version is not None or args.business_scenario is not None):
+        parser.error("selected handoff/hash/root are required together; release version derives from that source")
+    client_version_override = args.client_version
+    args.release_version = args.release_version or "2.2.2"
+    args.client_version = args.client_version or DEFAULT_CLIENT_VERSION
 
     env_values = _parse_env(Path(args.env_file))
     base_url = _base_url(env_values, args.base_url)
@@ -1073,7 +1259,18 @@ def main(argv: list[str] | None = None) -> int:
         env_values.get("PHASE9_TEST_EDITOR_PASSWORD") or ""
     ).strip()
     product_recovery_inputs: dict[str, Any] | None = None
-    if args.release_version == release_226_tail.RELEASE_VERSION:
+    if selected:
+        if args.signed_build_manifest is None or args.deploy_receipt is None:
+            parser.error("selected smoke requires --signed-build-manifest and --deploy-receipt")
+        product_recovery_inputs = _load_product_recovery_inputs(
+            signed_build_manifest_path=args.signed_build_manifest, deploy_receipt_path=args.deploy_receipt,
+            selected_handoff_path=args.selected_handoff, selected_handoff_sha256=args.selected_handoff_sha256,
+            selected_artifact_root=args.selected_artifact_root, target=args.target)
+        # A helper's own application version is not the selected deployed version.
+        if client_version_override is not None and client_version_override != product_recovery_inputs["release_version"]:
+            parser.error("client version must equal the selected source version")
+        args.client_version = product_recovery_inputs["release_version"]
+    elif args.release_version == release_226_tail.RELEASE_VERSION:
         if args.signed_build_manifest is None or args.deploy_receipt is None:
             parser.error(
                 f"release {release_226_tail.RELEASE_VERSION} requires --signed-build-manifest and --deploy-receipt"
@@ -1086,7 +1283,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"current release inputs require --release-version {release_226_tail.RELEASE_VERSION}")
     if args.business_scenario is not None or product_recovery_inputs is not None:
         formal_input_failures = []
-        if args.target != "prod":
+        if args.target != "prod" and not (selected and args.target == "staging"):
             formal_input_failures.append("--target must equal prod")
         if args.skip_credentialed or args.skip_lockout_check:
             formal_input_failures.append("formal smoke does not allow skip flags")
@@ -1097,6 +1294,12 @@ def main(argv: list[str] | None = None) -> int:
         if formal_input_failures:
             parser.error("; ".join(formal_input_failures))
     ssl_context = _cloud_ssl_context()
+    if selected:
+        _validate_selected_smoke_route(SmokeReport(
+            generated_at="", target=args.target, base_url=base_url, checks=(), blocking_failures=(),
+            ready=False, admin_username=admin_username, editor_username=editor_username,
+            full_entry_smoke={"urls": _public_health_urls(base_url, args.public_origin),
+                              "system_public_ca": True, "hostname_verified": bool(ssl_context.check_hostname)}))
     report = build_smoke_report(
         base_url=base_url,
         public_origin=args.public_origin,
@@ -1123,11 +1326,18 @@ def main(argv: list[str] | None = None) -> int:
     if product_recovery_inputs is not None:
         assert args.signed_build_manifest is not None
         assert args.deploy_receipt is not None
+        selected_options = {}
+        if selected:
+            selected_options = {"selected_handoff_path": args.selected_handoff,
+                                "selected_handoff_sha256": args.selected_handoff_sha256,
+                                "selected_artifact_root": args.selected_artifact_root,
+                                "expected_inputs": product_recovery_inputs}
         release_output = write_product_recovery_report(
             report,
             output_path=output_path,
             signed_build_manifest_path=args.signed_build_manifest,
             deploy_receipt_path=args.deploy_receipt,
+            **selected_options,
         )
         release_payload = json.loads(release_output.read_text(encoding="utf-8"))
         ready = release_payload.get("ready") is True
