@@ -27,6 +27,16 @@ private offline resolver writes reviewed staging Compose without reading target
 env/config contents or invoking Docker, DB, credential stores or the server.
 Filling inputs or placing the output on a server grants no execution authority.
 
+The later [actual synthetic cloud startup record](../../docs/rehearsal/synthetic-staging-startup-20261005/README.md)
+qualifies eight canonical service processes across serial phases, using an
+explicitly different ordinary PG15.8 support DB. Supabase PG image acquisition
+and Admin's fixed package index remain blocked. It records real health, strict
+API readiness, Auth/pooler migrations, retention and partial projection results,
+plus exact cleanup and failed disk/PID1 deadline assumptions. Separate corrected
+deadline probes do not retroactively qualify the earlier service lifetimes or
+make the ten-service target ready. Production gates and reference flags remain
+unchanged.
+
 ## What is defined and checked
 
 The owner-observed versions are `supabase/postgres:15.8.1.085`,
@@ -51,7 +61,7 @@ from [Supabase commit 43ffe6b](https://github.com/supabase/supabase/tree/43ffe6b
 They supply reviewable DB role/settings and pooler initialization, pooler tenant
 configuration, Kong declarations/entrypoint, and Compose service/health examples.
 That upstream commit defaults to PG17/Envoy and newer Auth/REST/Kong/Supavisor;
-only its PG15 override matches the observed PostgreSQL tag. Compatibility of the
+only its PG15 override matches the observed PostgreSQL tag. Production compatibility of the
 other templates with the observed versions is unverified. **Do not run the
 archived Compose, initialization SQL, pooler eval or gateway entrypoint.** Its
 additional Studio/Storage/Realtime routes are examples, not a claim that those

@@ -13,6 +13,17 @@ that run is retained without repetition. The [backup terminal repair](BACKUP_TER
 closes a separate script false-success gap. Neither accepts real source data,
 ten-service startup, container migrations or the external staging assertions.
 
+Subsequent [actual synthetic startup](../../docs/rehearsal/synthetic-staging-startup-20261005/README.md)
+on the existing cloud Docker daemon reached eight canonical service processes
+across serial phases, using ordinary PG15.8 as an explicitly different support
+DB. Exact Supabase PG acquisition failed for vfs disk space and Admin's fixed
+index was denied. The record includes real health/strict readiness, Auth/pooler
+migrations, retention readback, partial projection results, build adaptations
+and exact cleanup. It also preserves failed disk/deadline forecasts: a corrected
+shell/timeout helper passed separate native probes, but the earlier service
+lifetimes and full ten-service Compose target remain unqualified. Compiler
+flags and admission requirements below are unchanged.
+
 Use the existing Python3.13.7 environment. In an existing private0700 directory
 **outside this checkout**, derive an intentionally incomplete binding:
 
