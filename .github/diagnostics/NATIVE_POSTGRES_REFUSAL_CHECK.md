@@ -41,3 +41,38 @@ allowance at least 2097152 bytes, and zero incremental spend confirmation true.
 The single JSON report is at most 32KiB; reserve 64KiB upload for one day, no
 caches. Native socket qualification, full product qualification and actual PG
 cleanup are distinct fields. A full product gate needs a separate fresh decision.
+
+Run [37307399111](https://github.com/justintanghx/CostFlow/actions/runs/37307399111)
+passed on native Windows/Python 3.13.7. Its actual owned listener returned 0 and
+was rejected. After closure the two-second observation returned 10035 after
+2.000704 seconds; the ten-second observation returned exact 10061 after
+2.012593 seconds. Eight return/exception models and PID/failed-stop models
+passed. Artifact 11344396590 is 1533 bytes, ZIP SHA256
+`f19a4f7b04639fb6c5bfea0cd1ea1f5e33e9d93dbd88ae02235469fb27c9bd2f`;
+its JSON SHA256 is
+`4b0a61437596f758efb1d5318cdf641b486093c6c70e4f6fda97ef187de7db46`.
+This demonstrates the short-window failure on that actual run; the missing
+original return remains unknown, and original run 37302128717 remains failed.
+
+The new preparation ref **`prep/native-postgres-cleanup-integration-20261005`**
+uses the same registered filename for a short real PG 17.11 start/stop check,
+without dependencies, migrations or product tests. It starts only a new owned
+loopback instance, checks its PID, exact version and successful connection, then
+uses the shared cleanup CLI after pg_ctl's bounded 30-second shutdown. The CLI
+preserves shutdown status, PID absence, actual socket return/timing and source
+identity before returning failure. Only exact refusal within ten seconds passes;
+PID presence, nonzero stop, occupied listener, timeout and other errors fail.
+Both callers publish an ownership marker only after successful new initdb,
+before pg_ctl start. Cleanup stops only data acquired by that same run, including
+failed starts; rejected pre-existing directories are never stopped.
+The retained Windows CI stop calls that same CLI and stages its exact JSON.
+
+The short entry requires a separately reviewed budget, the exact published
+head/tree, five inputs, one owner dispatch and actual same-run PG cleanup
+receipt. It reserves at most eight Windows minutes/16 standard units and 64KiB
+upload for one day inside the existing 2MiB storage floor. Its single summary is
+at most 32KiB and preserves failures before the strict gate. No dispatch or PG
+cleanup qualification is implied by this preparation. The complete product CI
+and v5 control packet remain frozen pending their separate qualification and
+binding decisions; original product assertions and the two passing cases are
+unchanged.

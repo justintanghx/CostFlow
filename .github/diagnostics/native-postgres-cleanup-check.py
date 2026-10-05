@@ -47,10 +47,13 @@ def main() -> int:
             if os.name == "nt":
                 listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             listener.bind(("127.0.0.1", 55439))
-            listener.listen(1)
+            listener.listen(2)
             occupied = helper.probe_loopback_refusal(55439)
             record["cases"]["actual_owned_listener"] = occupied
             assert occupied["connect_ex_return"] == 0 and occupied["positive_refusal"] is False
+            occupied_cleanup = helper.postgres_cleanup_readback(pid_file, stop_exit_code=0)
+            record["cases"]["actual_other_listener_cleanup_rejected"] = occupied_cleanup
+            assert occupied_cleanup["complete"] is False and occupied_cleanup["probe"]["connect_ex_return"] == 0
         assert listener.fileno() == -1
         record["owned_listener_closed"] = True
         short = helper.probe_loopback_refusal(55439, timeout_seconds=2.0)

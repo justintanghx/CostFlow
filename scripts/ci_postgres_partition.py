@@ -100,7 +100,7 @@ LINUX_EXTRACTOR_FUNCTIONS = frozenset({
 REPORT_LIMITS = {"windows": 15 * 1024 * 1024, "linux": 5 * 1024 * 1024}
 REPORT_INPUTS = {
     "windows": ("costflow-lane-a", "costflow-lane-b", "costflow-c-windows",
-                "touched-source-ruff.json", "costflow-ci-postgres.log"),
+                "touched-source-ruff.json", "costflow-ci-postgres.log", "costflow-ci-postgres-cleanup.json"),
     "linux": ("costflow-c-linux", "costflow-lane-a-linux", "costflow-lane-b-linux",
               "linux-test-prerequisites.json"),
 }
