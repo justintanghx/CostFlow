@@ -2307,7 +2307,7 @@
       },
       {
         "path": "admin_service/Dockerfile",
-        "sha256": "074014d184cf423bf53bb64ff9ec06f347b7b6c94ec5891f9c2cba7bf8d331e6"
+        "sha256": "57525b19ae5249b2527b9988269e44b8462d950b5d5b27870528214b2f11487c"
       },
       {
         "path": "ai_gateway/Dockerfile",
