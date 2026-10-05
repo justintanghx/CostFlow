@@ -1,5 +1,28 @@
 # Server operations connection preparation
 
+## Latest accepted on-demand observation — 2026-10-05
+
+The current explicit delegation successfully used the existing credential and
+network route for one `cmd-im4yg8hw` invocation on Shanghai `lhins-aj1j9uqu`.
+The [published nonsecret report and exact audit evidence](rehearsal/live-host-report-20261005/README.md)
+bind **2026-10-05T04:26:37Z**, invocation **inv-u9h4ru0nx7** and task
+**invt-u9h4ru0nx8**. Ten containers were running, five healthy and five without
+healthcheck; available memory was 1,743,695,872 bytes, root free space
+13,888,229,376 bytes and swap free 266,240 bytes. Recovery metadata remained
+`not_supplied`, `coverage_verified=false`. This closes actual usability of this
+fixed read-only path in that environment; it is not recovery/deployment or
+future state-continuity acceptance. No command, grant or security setting changed.
+
+The same packet explains the minimum remaining recovery fields, the existing
+Content-only backup diagnostic proposal and why its consumed old ledger cannot
+be replayed. The **15 GiB / 65%** existing root floors both fail when applied
+to this report's snapshot. No new host report or backup command was called while
+preparing this publication. Later sections preserve dated historical preparation
+and approval facts; their earlier unavailable-route statements do not override
+this new measured result or grant broader access.
+
+## Historical preparation scope
+
 Prepared from `justintanghx/CostFlow` integration commit
 `d9098f39bfea8bb916124c33cff1c2b5cf06080a`, tree
 `6568c90afd373315abcfa48ede656534a3696234`. The streamlined follow-up is based on

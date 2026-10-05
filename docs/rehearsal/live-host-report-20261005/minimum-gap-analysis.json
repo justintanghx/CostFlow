@@ -1,0 +1,95 @@
+{
+  "schema": "costflow.fixed_report_minimum_gap_analysis.v1",
+  "analysis_mode": "offline_repository_and_saved_nonsecret_receipts_only",
+  "additional_cloud_calls": 0,
+  "command_or_grant_modifications": 0,
+  "resource_snapshot": {
+    "observed_at": "2026-10-05T04:26:37Z",
+    "minimum_free_bytes": 16106127360,
+    "maximum_usage_percent": 65,
+    "available_bytes": 13888229376,
+    "usage_percent": 67.06,
+    "free_floor_passed": false,
+    "usage_floor_passed": false,
+    "free_floor_shortfall_bytes": 2217897984,
+    "current_fresh_preflight": false
+  },
+  "inventory_missing_minimum_recovery_fields": [
+    "source_database_scope_and_fingerprint",
+    "current_provider_and_application_migration_ledger_identity",
+    "completed_backup_capture_epoch_bytes_hash_and_source_binding",
+    "independent_archive_and_destination_readback",
+    "coverage_all_databases_globals_files_configuration_and_decryption_custody",
+    "current_and_verified_rollback_image_RepoDigest_platform_source_and_config_binding",
+    "independent_business_expected_manifest_and_approved_distinct_recovery_target"
+  ],
+  "deferred_Content_update": {
+    "command_id": "cmd-580w5nc8",
+    "action": "ModifyCommand",
+    "request_specific_fields": [
+      "CommandId",
+      "Content"
+    ],
+    "bytes": 20497,
+    "base64_bytes": 27332,
+    "sha256": "76849a4fe0258864f7c1212287f05782b9bf22b3b15cdb2179910cc68073fc5a",
+    "old_expected_wire_bytes": 11668,
+    "old_expected_wire_sha256": "9e7f628b321a0ba327cc132834de88cbdbde973fe6b7bff4a169261c5d8f5066",
+    "server_settings_preserved": {
+      "Username": "root",
+      "WorkingDirectory": "/",
+      "Timeout": 50,
+      "EnableParameter": false,
+      "parameters": "empty",
+      "COS_output": "empty"
+    },
+    "adds": "bounded_today_or_explicitly_absent_today_previous_Shanghai_daily_file_selection_stat_hash_format_age_and_precise_failure",
+    "does_not_add": [
+      "hourly_backup_metadata",
+      "backup_completed_at_or_completion_proof",
+      "archive_decode_or_restore",
+      "globals_attachments_config_or_key_coverage",
+      "remote_copy_or_retention_readback",
+      "optional_inventory_metadata_publication"
+    ],
+    "directory_entry_limit": 16,
+    "maximum_selected_bytes": 268435456,
+    "maximum_output_bytes": 8192,
+    "restore_admitted": false,
+    "new_body_already_on_server": "not_read_in_this_followup",
+    "execution_authorized_by_this_followup": false
+  },
+  "consumed_old_ledger": {
+    "schema": "costflow.fixed_backup_check_attempt.v1",
+    "submitted_at": 1791045692,
+    "submitted_at_UTC": "2026-10-03T16:41:32+00:00",
+    "invocation_id": "inv-w9f5wwgcvf",
+    "task_id": "invt-w9f5wwgcvg",
+    "terminal": true,
+    "blocked": false,
+    "sha256": "284c73d0bc5bc2fb8eeef620a94b8d97d76b48a632144ee53dc51787d8f01ab6",
+    "source_read_only": true,
+    "why_not_reusable": "OneShotGuard rejects any non-null submitted_at even with terminal=true and blocked=false; Content edits and content rollback do not renew an approved launch"
+  },
+  "separate_future_version_state": {
+    "seed": "../daily-diagnostic-owner-update-proposal-20261003/new-execution-ledger.seed.json",
+    "ledger_filename": "backup-check-76849a4fe0258864f7c1212287f05782b9bf22b3b15cdb2179910cc68073fc5a.state.json",
+    "schema": "costflow.fixed_backup_check_attempt.daily.76849a4fe0258864f7c1212287f05782b9bf22b3b15cdb2179910cc68073fc5a",
+    "shared_existing_lock": "backup-check.lock",
+    "allow_initialize": false,
+    "requires_new_explicit_body_and_operation_acceptance": true,
+    "requires_existing_consumed_successfully_terminal_old_ledger": true,
+    "requires_exact_directory_and_new_ledger_device_inode_acceptance": true,
+    "already_provisioned_here": false,
+    "historical_old_body_approval_rejected": true,
+    "uncertain_submission_is_consumed_without_retry": true
+  },
+  "official_ModifyCommand_reference": "https://cloud.tencent.com/document/api/1340/52677",
+  "official_document_checked_on": "2026-10-05",
+  "future_minimum_window": [
+    "describe_old_body_and_settings_stop_on_unknown_drift",
+    "owner_Content_only_update_then_exact_readback_no_auto_invoke",
+    "separate_body_operation_acceptance_and_exclusive_version_ledger_and_private_activation_binding_using_existing_grant_route_lock",
+    "one_bounded_daily_observation_with_existing_profile_only_after_acceptance_no_repair_decode_restore_or_retry"
+  ]
+}
