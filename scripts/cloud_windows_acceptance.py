@@ -257,7 +257,8 @@ def extract_app(package: Path, destination: Path) -> Path:
             if not entry.filename.startswith("lib/app/") or entry.is_dir():
                 continue
             name = PurePosixPath(entry.filename.removeprefix("lib/app/"))
-            if (name.is_absolute() or ".." in name.parts or "\\" in entry.filename
+            if (entry.orig_filename != entry.filename or name.is_absolute()
+                    or ".." in name.parts or "\\" in entry.filename
                     or ":" in entry.filename or not name.parts
                     or (entry.external_attr >> 16) & 0o170000 == 0o120000):
                 raise RuntimeError("Unsafe frozen package path")

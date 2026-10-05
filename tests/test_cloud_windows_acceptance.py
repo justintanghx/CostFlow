@@ -159,11 +159,64 @@ def test_extra_feed_rows_never_exposed_locally(freeze):
 def test_package_traversal_rejected_before_extraction(tmp_path, name):
     path = tmp_path / "package.nupkg"
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr(name, b"bad")
+        entry = zipfile.ZipInfo(name)
+        entry.filename = name  # Keep the malformed wire path on Windows too.
+        archive.writestr(entry, b"bad")
     destination = tmp_path / "app"
     with pytest.raises(RuntimeError, match="Unsafe"):
         acceptance.extract_app(path, destination)
     assert not destination.exists()
+
+
+@pytest.fixture
+def windows_zip_separators(monkeypatch):
+    real_os = zipfile.os
+
+    class WindowsSeparators:
+        sep = chr(92)
+        altsep = "/"
+
+        def __getattr__(self, attribute):
+            return getattr(real_os, attribute)
+
+    monkeypatch.setattr(zipfile, "os", WindowsSeparators())
+
+
+@pytest.mark.parametrize("name", [
+    'lib/app/bad\\file.exe', 'lib\\app\\CostFlow.exe', 'lib/app/CostFlow.exe\x00foreign',
+], ids=["relative-backslash", "prefix-backslash", "nul"])
+def test_raw_archive_path_rejected_before_windows_normalization(tmp_path, windows_zip_separators, name):
+    path = tmp_path / "package.nupkg"
+    with zipfile.ZipFile(path, "w") as archive:
+        entry = zipfile.ZipInfo(name)
+        entry.filename = name
+        archive.writestr(entry, b"bad")
+    with zipfile.ZipFile(path) as archive:
+        entry = archive.infolist()[0]
+        assert entry.orig_filename == name
+        assert entry.filename != name
+    destination = tmp_path / "app"
+    with pytest.raises(RuntimeError, match="Unsafe"):
+        acceptance.extract_app(path, destination)
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("name", ['lib/app/CostFlow.exe', 'lib\\app\\CostFlow.exe'],
+                         ids=["forward-slash-writer", "windows-separator-writer"])
+def test_valid_windows_written_package_keeps_raw_forward_slashes(
+        tmp_path, windows_zip_separators, name):
+    path = tmp_path / "package.nupkg"
+    payload = b"synthetic never executed package image"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(name, payload)
+        archive.writestr("lib/app/_internal/fixture.txt", b"dependency")
+    with zipfile.ZipFile(path) as archive:
+        assert all(entry.orig_filename == entry.filename for entry in archive.infolist())
+        assert archive.infolist()[0].orig_filename == "lib/app/CostFlow.exe"
+    destination = tmp_path / "app"
+    assert acceptance.extract_app(path, destination) == destination / "CostFlow.exe"
+    assert (destination / "CostFlow.exe").read_bytes() == payload
+    assert (destination / "_internal/fixture.txt").read_bytes() == b"dependency"
 
 
 def test_package_extracts_only_app_files(freeze, tmp_path):
