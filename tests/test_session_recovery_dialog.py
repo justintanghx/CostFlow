@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -17,6 +20,7 @@ from costflow.db import open_db
 from costflow.services.business_api_client import build_business_api_client_from_cloud
 from costflow.services.cloud import CloudClient, CloudSessionReadyError
 from costflow.services.cloud_runtime import VerifiedSnapshotStore, build_cloud_runtime
+from scripts.phase7s_pytest_lanes import complete_junit
 
 
 class _SessionWindow(CloudAuthorityMixin, QMainWindow):
@@ -38,6 +42,19 @@ class _SessionWindow(CloudAuthorityMixin, QMainWindow):
     def close(self):
         self.closed_by_session = True
         return super().close()
+
+
+def test_revoked_refresh_handles_first_sdk_import(tmp_path):
+    node = ("tests/test_session_recovery_dialog.py::"
+            "test_server_rejected_access_token_renews_once_before_session_loss[revoked-business]")
+    report = tmp_path / "first-sdk-import.xml"
+    completed = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-o", "addopts=",
+         node, f"--junitxml={report}"],
+        cwd=Path(__file__).resolve().parents[1], capture_output=True, timeout=30,
+    )
+    assert completed.returncode == 0
+    assert complete_junit(report, [node])
 
 
 @pytest.mark.parametrize("entry", ["heartbeat", "business", "runtime", "sse", "upload"])
@@ -64,6 +81,14 @@ def test_server_rejected_access_token_renews_once_before_session_loss(
     cloud._business_refresh_token = "refresh-1"
     refreshes, requests, dialogs = [], [], []
 
+    # SDK clients subclass httpx.Client during their first import. Load the
+    # real error class before replacing HTTP transports with fixture doubles.
+    if outcome == "revoked":
+        try:
+            from supabase_auth.errors import AuthApiError
+        except ImportError:
+            from gotrue.errors import AuthApiError
+
     class Auth:
         def get_session(self):
             return SimpleNamespace(access_token=cloud._business_access_token,
@@ -75,11 +100,6 @@ def test_server_rejected_access_token_renews_once_before_session_loss(
             if outcome == "outage":
                 raise OSError("temporary refresh outage")
             if outcome == "revoked":
-                try:
-                    from supabase_auth.errors import AuthApiError
-                except ImportError:
-                    from gotrue.errors import AuthApiError
-
                 raise AuthApiError("refresh was revoked", 400, "refresh_token_not_found")
             return SimpleNamespace(access_token=renewed_token, refresh_token="refresh-2",
                                    user=SimpleNamespace(id="user"))
