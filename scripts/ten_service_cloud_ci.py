@@ -749,9 +749,14 @@ class Samples:
 
 
 def recipe(raw, base, run_id):
-    require(raw.startswith("FROM python:") and raw.count("\nFROM ") == 0, "reviewed_single_stage_recipe_required")
-    _, tail = raw.split("\n", 1)
-    return (f"FROM {base}\nLABEL {LABEL}=\"{run_id}\"\n"
+    lines = raw.splitlines(keepends=True)
+    first = next((index for index, line in enumerate(lines) if line.strip() and not line.lstrip().startswith("#")), len(lines))
+    prefix, tail = "".join(lines[:first]), "".join(lines[first + 1:])
+    require(first < len(lines) and re.fullmatch(r"FROM python:[A-Za-z0-9_.-]+\r?\n", lines[first])
+            and len(re.findall(r"(?im)^[ \t]*FROM(?:[ \t]|$)", raw)) == 1
+            and not re.search(r"(?im)^[ \t]*#[ \t]*(?:syntax|escape|check)[ \t]*=", prefix),
+            "reviewed_single_stage_recipe_required")
+    return (prefix + f"FROM {base}\nLABEL {LABEL}=\"{run_id}\"\n"
             "ENV PIP_INDEX_URL=https://pypi.org/simple PIP_EXTRA_INDEX_URL=\"\" "
             "PIP_ONLY_BINARY=:all: PIP_RETRIES=0 PIP_DEFAULT_TIMEOUT=15 PIP_DISABLE_PIP_VERSION_CHECK=1\n" + tail)
 

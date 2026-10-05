@@ -1223,12 +1223,15 @@ def test_owned_image_graph_deletes_children_and_preserves_baseline():
         mod.image_removal_order({"a": {"Parent": "foreign"}}, set())
 
 
-def test_actual_build_adapter_emits_bounded_shipping_recipe_and_current_labels(tmp_path, env):
+@pytest.mark.parametrize("service", ["business_api", "admin_service", "ai_gateway"])
+def test_actual_build_adapter_emits_bounded_shipping_recipe_and_current_labels(tmp_path, env, service):
     from scripts import phase9_synthetic_api_rehearsal as rt
     owner = mod.Acquisition.__new__(mod.Acquisition)
     owner.source, owner.review, owner.rt, owner.run_id = ROOT, mod.inputs(env), rt, "e" * 32
     context = tmp_path / "context"
     context.mkdir()
+    if service != "business_api":
+        (context / service).mkdir()
     calls = []
     owner.context = lambda *a: context
     def file(path, raw):
@@ -1240,15 +1243,20 @@ def test_actual_build_adapter_emits_bounded_shipping_recipe_and_current_labels(t
     owner.inspect = lambda kind, target, absent=False: None if absent else image if kind == "image" else {"State": {"Running": False, "ExitCode": 0, "OOMKilled": False}}
     owner.helper = lambda *a, **k: ("0" * 64, '[["fastapi", "0.115.6"]]')
     owner.remove_helper = lambda *a: calls.append(("helper_removed", {}))
-    result = owner.build("business_api", "python@sha256:" + "1" * 64, "2" * 64)
+    result = owner.build(service, "python@sha256:" + "1" * 64, "2" * 64)
     build = calls[0][0]
     assert build[0] == "build" and "--memory" in build and build[build.index("--memory") + 1] == "1024m"
     assert "--memory-swap" in build and "--cpu-quota" in build and "--pull=false" in build
     assert "--no-cache" in build and "--quiet" in build and "--force-rm" in build
     assert result["source_commit"] == env["CF_SOURCE_SHA"] and result["declared_volumes"] == []
     assert result["dependency_inventory_sha256"] == rt.smoke.digest([["fastapi", "0.115.6"]])
+    raw = (ROOT / service / "Dockerfile").read_text()
+    assert result["build_recipe_sha256"] == hashlib.sha256((context / "Dockerfile.bound").read_bytes()).hexdigest()
+    assert raw[raw.index("\n", raw.index("FROM python:")) + 1:] in (context / "Dockerfile.bound").read_text()
     final = (context / "Dockerfile.identity").read_text()
     assert "com.costflow.synthetic.dependency-inventory-sha256" in final
+    for key in ("source_commit", "source_tree", "source_archive_sha256", "build_recipe_sha256", "dependency_inventory_sha256"):
+        assert f'LABEL com.costflow.synthetic.{key.replace("_", "-")}="{result[key]}"\n' in final
     assert final.startswith("FROM sha256:") and "RUN " not in final
 
 
