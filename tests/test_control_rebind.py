@@ -209,6 +209,7 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
     entries = {path: {"mode": "100644", "sha": installer.object_id("blob", raw)} for path, raw in files.items()}
     entries["README.md"] = {"mode": "100644", "sha": installer.object_id("blob", b"preserve unrelated owner bytes\n")}
     baseline = {"parent": old_identity["commit"], "tree": installer.tree_id(entries), "entries": entries,
+        "workflows": [{"id": 123, "path": installer.WORKFLOW, "state": "active"}],
         "variables": variables, "new_tag": None, "preserved_tags": {
             "costflow-signing-fixed-v" + str(n): {"type": "commit", "sha": str(n) * 40} for n in (1, 2, 3)}}
     assert baseline["tree"] == old_identity["tree"]
@@ -225,7 +226,7 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
     plan = installer.control_rebind_plan(packet["root"], installer.sha256(manifest_path.read_bytes()),
         baseline_path, installer.sha256(baseline_path.read_bytes()), archive, output, "6" * 64, "7" * 64, 1160)
     assert plan["commit_body"]["parents"] == [baseline["parent"]]
-    assert plan["default_ref_body"]["force"] is False
+    assert plan["default_branch_must_remain"] == baseline["parent"] and "default_ref_body" not in plan
     assert "README.md" not in {row["path"] for row in plan["tree_body"]["tree"]}
     assert not plan["authority_bound_to_artifact"] and "variables" not in plan
     plan_path = output / "owner-rebind-plan.json"

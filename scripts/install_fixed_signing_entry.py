@@ -764,7 +764,7 @@ def control_rebind_package(repo, output):
         "native_qualified": False, "authority_is_bound": False,
         "owner_steps": ["read fresh current owner registration, all37 blobs, old tags, variables, history and billing",
             "import and read back exact producer objects; create absent v2 tag without force; preserve v1",
-            "compute Signing v4 commit/tree from current parent and exact37 bytes; create absent v4 tag; preserve v1/v2/v3",
+            "compute Signing v4 commit/tree from current parent and exact37 bytes; create absent v4 tag; preserve v1/v2/v3 and default branch",
             "use current approved batch and billing proof to bind producer authority to this identity/policy/workflow",
             "after exact product full CI passes, dispatch producer v2 once and read original six input identities",
             "bind Signing authority/native permission/budget to real v4 identity and actual producer artifact",
@@ -810,6 +810,8 @@ def control_rebind_plan(package_path, manifest_hash, baseline_path, baseline_has
             and set(baseline["preserved_tags"]) == {"costflow-signing-fixed-v1", "costflow-signing-fixed-v2", "costflow-signing-fixed-v3"}
             and all(row["type"] == "commit" and re.fullmatch(r"[0-9a-f]{40}", row["sha"])
                     for row in baseline["preserved_tags"].values()), "INSTALL_REBIND_BASELINE_SCOPE")
+    registered = [row for row in baseline["workflows"] if row["path"] == WORKFLOW]
+    require(len(registered) == 1 and registered[0]["state"] == "active", "INSTALL_REBIND_EXISTING_REGISTRATION")
     require(re.fullmatch(r"[0-9a-f]{64}", batch or "") and re.fullmatch(r"[0-9a-f]{64}", billing_hash or "")
             and type(capacity) is int and capacity >= 320, "INSTALL_REBIND_RESOURCE_INPUT")
     baseline_files = {}
@@ -879,7 +881,8 @@ def control_rebind_plan(package_path, manifest_hash, baseline_path, baseline_has
         "tree_body": {"base_tree": baseline["tree"], "tree": [{"path": path, "mode": "100644",
             "type": "blob", "sha": object_id("blob", content)} for path, content in sorted(files.items())]},
         "tag_body": {"ref": "refs/tags/" + manifest["signing"]["ref"], "sha": commit},
-        "default_ref_body": {"sha": commit, "force": False}, "producer_authority": producer_authority,
+        "default_branch_must_remain": baseline["parent"], "reuse_existing_workflow_registration": True,
+        "producer_authority": producer_authority,
         "owner_available_weighted_minutes": capacity,
         "preserve_tags": baseline["preserved_tags"], "authority_bound_to_artifact": artifact is not None,
         "api_calls": 0, "dispatch_requested": False, "native_qualified": False}
