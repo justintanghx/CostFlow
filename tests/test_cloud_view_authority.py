@@ -3549,6 +3549,37 @@ def test_failed_flow_reread_discards_deferred_value_enumeration_action(
     assert window._v2_cloud_flow_complete_action is None
 
 
+@pytest.mark.parametrize("last_known,pending_project,deferred", [
+    (False, "project", True),
+    (True, "project", False),
+    (True, "other-project", True),
+])
+def test_complete_flow_local_value_reads_keep_pending_authority_scope_fenced(
+        loaded_window, qapp, last_known, pending_project, deferred):
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope)})
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
+        authorized_project_ids=("project", "other-project"), scope_factory=_Scope)
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, window._v2_flow_base_is_complete)
+    snapshot = window._v2_cloud_snapshot
+    if last_known:
+        window._v2_cloud_authority_state.invalidate(scope)
+        window._v2_cloud_showing_last_known = True
+    window._v2_cloud_loading_scope = _Scope("acct", "org", pending_project, "flow")
+    actions = []
+    assert window._v2_require_complete_flow(lambda: actions.append("opened")) is deferred
+    assert actions == []
+    assert bool(window._v2_cloud_flow_complete_action) is deferred
+    assert window._v2_cloud_snapshot is snapshot
+    assert not window._v2_dispatch_authoritative_mutation(object())
+    assert not runtime.mutations
+    if last_known:
+        assert window._v2_cloud_authority_state.current(scope) is None
+
+
 @pytest.mark.parametrize("query_active", [False, True])
 def test_preference_sse_retires_old_prefetch_without_revision_regression(
     loaded_window,
@@ -10316,7 +10347,8 @@ def test_cloud_recalc_retains_verified_bytes_while_reloading_online(
     window._v2_recalc_and_refresh()
 
     assert runtime.discarded == []
-    assert _wait_until(qapp, lambda: len(runtime.scopes) == 2)
+    assert _wait_until(qapp, lambda: len(_business_scopes(runtime)) == 2)
+    assert [scope.view_key for scope in runtime.scopes].count("source_metadata") == 1
 
 
 def test_failed_cross_view_load_clears_old_rows_and_rejects_create(loaded_window, qapp) -> None:

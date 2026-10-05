@@ -969,136 +969,136 @@ _CostFlow desktop application window and entry point.._
 | method | `MainWindow._v2_logout `(private)`` | 1357 |  |
 | method | `MainWindow._v2_perf `(private)`` | 1396 |  |
 | method | `MainWindow.closeEvent` | 1412 |  |
-| method | `MainWindow.script_dir` | 1488 |  |
-| method | `MainWindow.initUI` | 1491 |  |
-| method | `MainWindow.apply_branding` | 2498 |  |
-| method | `MainWindow.add_combo_condition_row` | 2503 |  |
-| method | `MainWindow.remove_combo_condition_row` | 2506 |  |
-| method | `MainWindow.combo_conditions` | 2509 |  |
-| method | `MainWindow._v2_on_project_filter_expand `(private)`` | 2512 | 项目筛选浮层下拉开/关时, 抑制/恢复 ribbon "点外部自动收起"。 |
-| method | `MainWindow.adjust_controls_splitter_height` | 2523 |  |
-| method | `MainWindow.show_detached_table` | 2539 |  |
-| method | `MainWindow._toggle_row_height `(private)`` | 2568 |  |
-| method | `MainWindow.apply_auto_row_height` | 2578 |  |
-| method | `MainWindow.reset_row_height` | 2593 |  |
-| method | `MainWindow.set_table_sorting_enabled` | 2610 |  |
-| method | `MainWindow.refresh_table_row_heights` | 2615 |  |
-| method | `MainWindow._v2_wire_widget_tables `(private)`` | 2650 | owner 2026-06-26 (560 后续): 给 widget 视图(付款/项目预算/指标)内所有 QTableView 接选区合计。 |
-| method | `MainWindow._v2_wire_selection_stats `(private)`` | 2662 | owner 2026-06-26 (560 后续): 给任意 QTableView 接选区合计 —— 选区变化即更新底部 |
-| method | `MainWindow._selection_amount_values `(private)`` | 2679 | Return the literal sum inputs for selected visible numeric cells. |
-| method | `MainWindow._v2_update_selection_stats `(private)`` | 2773 | Recompute and display selection-amount statistics for ``grid`` (默认主网格)。 |
-| method | `MainWindow._apply_default_combo_conditions `(private)`` | 2813 | Seed the v2 ComboFilterPanel with the user's preferred defaults. |
-| method | `MainWindow._scope_bar_action `(private)`` | 2852 | Open the Excel file backing the clicked scope-bar button. |
-| method | `MainWindow._show_scope_file_menu `(private)`` | 2892 |  |
-| method | `MainWindow._v2_build_contracts_by_row `(private)`` | 2906 | Return a ``row_id -> contract dict`` mapping the presenter accepts. |
-| method | `MainWindow._v2_commitment_by_code `(private)`` | 2976 | v18 承诺口径(owner 2026-06-20): 当前范围每叶子码「已签合同承诺额」, 供 presenter 各视角逐码 |
-| method | `MainWindow._v2_on_zoom_changed `(private)`` | 2999 | 主网格缩放倍率变化 → 状态栏显示 %(Excel 式)。 |
-| method | `MainWindow._v2_reset_zoom `(private)`` | 3008 | 点状态栏缩放标签 / 工具菜单 → 主网格复位 100%。 |
-| method | `MainWindow._v2_toggle_frameless `(private)`` | 3017 | 切换无边框窗口(owner 2026-06-20, **默认关**)。开 → 既有深色顶栏(menuWidget)当标题栏 |
-| method | `MainWindow._v2_scoped_contract_maps `(private)`` | 3030 | 本批5: 把合同匹配结果的「按(项目,码)」聚合, 收敛成当前在册项目的「按码」聚合。 |
-| method | `MainWindow._v2_contract_match_fingerprint `(private)`` | 3081 | 修#1 (卡顿·合同匹配缓存·2026-06-24): match_contracts 全部输入的廉价指纹。 |
-| method | `MainWindow._v2_compute_contract_match `(private)`` | 3129 | 重算合同匹配(重活, 仅缓存失效时调用)。取全部叶子 + 全部合同 → match_contracts。 |
-| method | `MainWindow._v2_on_row_clicked `(private)`` | 3247 |  |
-| method | `MainWindow._v2_on_row_double_clicked `(private)`` | 3250 | Open cached links from the grid that received the user gesture. |
-| method | `MainWindow._v2_grid_row_by_id `(private)`` | 3310 |  |
-| method | `MainWindow._v2_open_cost_summary_project `(private)`` | 3319 | 双击成本汇总某行 → 严格按照该 bucket 的 record_ids 钻取展示。 |
-| method | `MainWindow._v2_grid_row_values_for_context `(private)`` | 3366 |  |
-| method | `MainWindow._v2_record_id_for_grid_row `(private)`` | 3381 |  |
-| method | `MainWindow._v2_selection_context_for_action_service `(private)`` | 3391 |  |
-| method | `MainWindow._v2_right_click_service_actions `(private)`` | 3447 |  |
-| method | `MainWindow._v2_show_right_click_details `(private)`` | 3472 |  |
-| method | `MainWindow._v2_format_modify_details_payload `(private)`` | 3513 |  |
-| method | `MainWindow._v2_show_cost_code_explanation_for_grid `(private)`` | 3627 |  |
-| method | `MainWindow._v2_show_contract_for_row `(private)`` | 3655 | 第二验收批·本批5: 科目视角右键「查看该笔合同」→ 弹只读窗看该合同台账内容。 |
-| method | `MainWindow._v2_show_budget_detail_for_code `(private)`` | 3681 | 科目视角重做 Step 3: 右键「查看该码预算明细」→ 只读弹窗。 |
-| method | `MainWindow._v2_main_grid_cost_summary_rows_for_scope `(private)`` | 3707 |  |
-| method | `MainWindow._v2_record_ids_matching_scope `(private)`` | 3756 |  |
-| method | `MainWindow._v2_resolve_project_id_for_token `(private)`` | 3826 |  |
-| method | `MainWindow._v2_record_ids_from_engine_for_scope `(private)`` | 3843 |  |
-| method | `MainWindow._v2_sync_flow_recognition_for_scope `(private)`` | 3891 |  |
-| method | `MainWindow._v2_prepare_scoped_workbench_data `(private)`` | 3916 | Persist in-memory split rows so scoped analysis presenters can read SQLite. |
-| method | `MainWindow._v2_hide_selected_columns `(private)`` | 3988 |  |
-| method | `MainWindow._v2_show_cost_code_explanation `(private)`` | 4010 | Popup the English + Chinese explanation for the cell's cost code. |
-| method | `MainWindow._v2_show_parent_row_content `(private)`` | 4039 | 条 1/15: 「上级行完整内容」弹窗——流程(父)行排第一, 其下按 cost code 顺序排各拆分 |
-| method | `MainWindow._v2_open_rowset_dialog `(private)`` | 4143 | 条 1/5/15: 可复用「行集」弹窗。``build_rows_fn(show_all_columns)`` 返回 |
-| method | `MainWindow._v2_show_contract_processes `(private)`` | 4320 | 条 5: 弹窗展示某合同涉及的全部流程(及其拆分行), 按 流程→cost code 顺序平铺, |
-| method | `MainWindow.refresh_door_filter_options` | 4442 |  |
-| method | `MainWindow.selected_sources` | 4445 |  |
-| method | `MainWindow.selected_statuses` | 4450 |  |
-| method | `MainWindow._v2_capture_source_filter_selection `(private)`` | 4455 |  |
-| method | `MainWindow._checked_or_unrestricted `(private)`` | 4466 | 勾选的数据集; 全部勾选 → 空集(accepts_primary_filters 视空集为不过滤)。 |
-| method | `MainWindow.selected_combo_fields` | 4477 |  |
-| method | `MainWindow.clear_combo_filter` | 4481 |  |
-| method | `MainWindow.on_project_filter_changed` | 4491 |  |
-| method | `MainWindow.reset_dependent_filters` | 4497 |  |
-| method | `MainWindow.apply_filters_from_user` | 4509 |  |
-| method | `MainWindow._on_source_filter_pending `(private)`` | 4519 | 勾选数据源/状态时只显示“有待确认改动”，不立即重新筛选。 |
-| method | `MainWindow._on_source_filter_confirmed `(private)`` | 4528 | 点击数据源/状态的『确认筛选』后真正应用筛选。 |
-| method | `MainWindow.records_with_cost_subtotals` | 4537 |  |
-| method | `MainWindow.cost_subtotal_record` | 4560 |  |
-| method | `MainWindow.sort_value_for_record` | 4590 |  |
-| method | `MainWindow.apply_sort_columns` | 4600 |  |
-| method | `MainWindow.current_filter_context` | 4608 |  |
-| method | `MainWindow.accepts_primary_filters` | 4614 |  |
-| method | `MainWindow.record_matches_combo_condition` | 4635 |  |
-| method | `MainWindow.record_matches_date_condition` | 4655 |  |
-| method | `MainWindow.accepts_column_filters` | 4674 |  |
-| method | `MainWindow.header_filter_source_records` | 4704 |  |
-| method | `MainWindow._v2_header_filter_blank_label `(private)`` | 4713 |  |
-| method | `MainWindow._v2_header_filter_blank_variants `(private)`` | 4717 |  |
-| method | `MainWindow._v2_header_filter_payload_value `(private)`` | 4727 |  |
-| method | `MainWindow._v2_normalize_header_filter_payload `(private)`` | 4731 |  |
-| method | `MainWindow.update_selected_doors_label` | 4745 |  |
-| method | `MainWindow.refresh_header_filter_styles` | 4747 |  |
-| method | `MainWindow._v2_widget_view_summary_bar `(private)`` | 4752 | Clear the main-grid "当前展示" text for widget-backed views. |
-| method | `MainWindow._v2_update_metric_strip `(private)`` | 4773 | Phase6: 成本汇总顶部 KPI 指标卡条。数值取自合计行(footer)口径, 与表底合计一致。 |
-| method | `MainWindow._v2_scope_cost_totals `(private)`` | 4824 | F2改(#18, owner 2026-06-18): 当前范围(nav 级联范围; 全局=全部项目)的 预算/已发生/待发生/动态 |
-| method | `MainWindow._v2_cost_totals_note_from_footer `(private)`` | 4880 | 科目/费用类别视角状态栏直接取已经绑定权威范围的固定合计行。 |
-| method | `MainWindow._v2_cost_totals_note `(private)`` | 4942 | 状态栏「当前展示」尾部的 预算/已发生/待发生/动态 文本(取不到则空串)。 |
-| method | `MainWindow._v2_update_grid_summary_bar `(private)`` | 4955 |  |
-| method | `MainWindow.update_data_stats` | 5101 |  |
-| method | `MainWindow.update_selection_stats` | 5177 |  |
-| method | `MainWindow.selection_stats_text` | 5182 |  |
-| method | `MainWindow.show_column_menu` | 5210 |  |
-| method | `MainWindow.toggle_cost_grouping` | 5221 |  |
-| method | `MainWindow.record_at_model_row` | 5230 |  |
-| method | `MainWindow.open_scope_excel` | 5238 |  |
-| method | `MainWindow.show_header_menu` | 5245 |  |
-| method | `MainWindow.sort_table_by_column` | 5287 |  |
-| method | `MainWindow.clear_sort_for_column` | 5295 |  |
-| method | `MainWindow.clear_all_sorts` | 5301 |  |
-| method | `MainWindow.refresh_sort_indicators` | 5306 |  |
-| method | `MainWindow.show_header_filter_dialog` | 5323 |  |
-| method | `MainWindow.column_filter_is_active` | 5391 |  |
-| method | `MainWindow.handle_table_double_click` | 5400 |  |
-| method | `MainWindow.show_table_context_menu` | 5409 |  |
-| method | `MainWindow.copy_selection` | 5438 |  |
-| method | `MainWindow.copy_selection_from_table` | 5441 |  |
-| method | `MainWindow._v2_current_view_label `(private)`` | 5462 | 当前视图的中文名(给导出 sheet 命名); 取不到时回退"数据"。 |
-| method | `MainWindow._v2_export_project_profiles_for_picker `(private)`` | 5489 | [{pid,name,project_type,cost_owner}] 供 ProjectPickerDialog(它按类型/经办人二级筛选)。 |
-| method | `MainWindow._v2_export_resolve_pids `(private)`` | 5511 | 解析要导出的项目: 'selected'=弹 ProjectPickerDialog 让用户选(预选当前筛选的项目); |
-| method | `MainWindow._v2_export_grid_view_specs `(private)`` | 5587 | 供选列对话框/测试: 走主 grid 的视角 (ViewMode, 名)。 |
-| method | `MainWindow._v2_pick_export_language `(private)`` | 5603 |  |
-| method | `MainWindow._v2_apply_export_ui_language `(private)`` | 5623 |  |
-| method | `MainWindow._v2_restore_export_ui_language `(private)`` | 5633 |  |
-| method | `MainWindow._v2_export_project_hierarchy `(private)`` | 5640 | #15: 每个选中项目导出一个多-sheet Excel(各视角, **所见即所得**)。mode='selected'\|'all'。 |
-| method | `MainWindow._v2_export_write_workbook `(private)`` | 5808 | 写一个项目的多-sheet xlsx; 同名文件被占用(多半在 Excel 里开着)→ 自动加 (1)/(2)… 后缀重试, |
-| method | `MainWindow._v2_export_capture_state `(private)`` | 5827 |  |
-| method | `MainWindow._v2_export_restore_state `(private)`` | 5843 |  |
-| method | `MainWindow._v2_export_scope_to_project `(private)`` | 5881 | 把 live grid scope 到单个项目(与级联下钻同一口径): nav_scope + 项目筛选 + 成本汇总维度。 |
-| method | `MainWindow._v2_export_render_view `(private)`` | 5903 | 切到该视角并渲染进 live grid(供 export_snapshot 读真实合并/样式)。``drop_columns`` = 本视角 |
-| method | `MainWindow._v2_export_budget_sheet `(private)`` | 5922 | 项目预算 sheet(所见即所得): 把预算工作簿 scope 到该项目、重载, 取当前预算版本表(BudgetSheetWidget |
-| method | `MainWindow._v2_export_payment_sheet `(private)`` | 5959 | 付款视角 sheet(所见即所得): 已 scope 到该项目, 切到付款视角(载入付款控件)再用其自身 |
-| method | `MainWindow._v2_current_project_budget_export_sheet `(private)`` | 5993 | Snapshot the visible Project Budget tab without consulting the hidden grid. |
-| method | `MainWindow._v2_export_pick_columns `(private)`` | 6014 | owner #4(2026-06-19): 导出前按视角选列(默认全选, 取消勾选=不导该列, 尤其科目视角)。 |
-| method | `MainWindow.export_data` | 6079 |  |
-| method | `MainWindow._v2_grid_export_rows `(private)`` | 6320 | Build dict-rows for a WYSIWYG export from the active v2 grid. |
-| method | `MainWindow.export_rows` | 6377 |  |
-| method | `MainWindow.show_about` | 6406 |  |
-| function | `_write_boot_log `(private)`` | 6441 | 每次启动写一行到 %APPDATA%\CostFlow\boot.log: 时间+版本+sys.executable+install_dir+ |
-| function | `_close_splash `(private)`` | 6519 | 关闭 PyInstaller 启动闪屏 (pyi_splash). 永不抛 — 源码运行/无闪屏时静默跳过。 |
-| function | `_run_startup_login_gate `(private)`` | 6534 | Delegate startup admission to the cloud-authority controller. |
-| function | `main` | 6550 |  |
+| method | `MainWindow.script_dir` | 1491 |  |
+| method | `MainWindow.initUI` | 1494 |  |
+| method | `MainWindow.apply_branding` | 2501 |  |
+| method | `MainWindow.add_combo_condition_row` | 2506 |  |
+| method | `MainWindow.remove_combo_condition_row` | 2509 |  |
+| method | `MainWindow.combo_conditions` | 2512 |  |
+| method | `MainWindow._v2_on_project_filter_expand `(private)`` | 2515 | 项目筛选浮层下拉开/关时, 抑制/恢复 ribbon "点外部自动收起"。 |
+| method | `MainWindow.adjust_controls_splitter_height` | 2526 |  |
+| method | `MainWindow.show_detached_table` | 2542 |  |
+| method | `MainWindow._toggle_row_height `(private)`` | 2571 |  |
+| method | `MainWindow.apply_auto_row_height` | 2581 |  |
+| method | `MainWindow.reset_row_height` | 2596 |  |
+| method | `MainWindow.set_table_sorting_enabled` | 2613 |  |
+| method | `MainWindow.refresh_table_row_heights` | 2618 |  |
+| method | `MainWindow._v2_wire_widget_tables `(private)`` | 2653 | owner 2026-06-26 (560 后续): 给 widget 视图(付款/项目预算/指标)内所有 QTableView 接选区合计。 |
+| method | `MainWindow._v2_wire_selection_stats `(private)`` | 2665 | owner 2026-06-26 (560 后续): 给任意 QTableView 接选区合计 —— 选区变化即更新底部 |
+| method | `MainWindow._selection_amount_values `(private)`` | 2682 | Return the literal sum inputs for selected visible numeric cells. |
+| method | `MainWindow._v2_update_selection_stats `(private)`` | 2776 | Recompute and display selection-amount statistics for ``grid`` (默认主网格)。 |
+| method | `MainWindow._apply_default_combo_conditions `(private)`` | 2816 | Seed the v2 ComboFilterPanel with the user's preferred defaults. |
+| method | `MainWindow._scope_bar_action `(private)`` | 2855 | Open the Excel file backing the clicked scope-bar button. |
+| method | `MainWindow._show_scope_file_menu `(private)`` | 2895 |  |
+| method | `MainWindow._v2_build_contracts_by_row `(private)`` | 2909 | Return a ``row_id -> contract dict`` mapping the presenter accepts. |
+| method | `MainWindow._v2_commitment_by_code `(private)`` | 2979 | v18 承诺口径(owner 2026-06-20): 当前范围每叶子码「已签合同承诺额」, 供 presenter 各视角逐码 |
+| method | `MainWindow._v2_on_zoom_changed `(private)`` | 3002 | 主网格缩放倍率变化 → 状态栏显示 %(Excel 式)。 |
+| method | `MainWindow._v2_reset_zoom `(private)`` | 3011 | 点状态栏缩放标签 / 工具菜单 → 主网格复位 100%。 |
+| method | `MainWindow._v2_toggle_frameless `(private)`` | 3020 | 切换无边框窗口(owner 2026-06-20, **默认关**)。开 → 既有深色顶栏(menuWidget)当标题栏 |
+| method | `MainWindow._v2_scoped_contract_maps `(private)`` | 3033 | 本批5: 把合同匹配结果的「按(项目,码)」聚合, 收敛成当前在册项目的「按码」聚合。 |
+| method | `MainWindow._v2_contract_match_fingerprint `(private)`` | 3084 | 修#1 (卡顿·合同匹配缓存·2026-06-24): match_contracts 全部输入的廉价指纹。 |
+| method | `MainWindow._v2_compute_contract_match `(private)`` | 3132 | 重算合同匹配(重活, 仅缓存失效时调用)。取全部叶子 + 全部合同 → match_contracts。 |
+| method | `MainWindow._v2_on_row_clicked `(private)`` | 3250 |  |
+| method | `MainWindow._v2_on_row_double_clicked `(private)`` | 3253 | Open cached links from the grid that received the user gesture. |
+| method | `MainWindow._v2_grid_row_by_id `(private)`` | 3313 |  |
+| method | `MainWindow._v2_open_cost_summary_project `(private)`` | 3322 | 双击成本汇总某行 → 严格按照该 bucket 的 record_ids 钻取展示。 |
+| method | `MainWindow._v2_grid_row_values_for_context `(private)`` | 3369 |  |
+| method | `MainWindow._v2_record_id_for_grid_row `(private)`` | 3384 |  |
+| method | `MainWindow._v2_selection_context_for_action_service `(private)`` | 3394 |  |
+| method | `MainWindow._v2_right_click_service_actions `(private)`` | 3450 |  |
+| method | `MainWindow._v2_show_right_click_details `(private)`` | 3475 |  |
+| method | `MainWindow._v2_format_modify_details_payload `(private)`` | 3516 |  |
+| method | `MainWindow._v2_show_cost_code_explanation_for_grid `(private)`` | 3630 |  |
+| method | `MainWindow._v2_show_contract_for_row `(private)`` | 3658 | 第二验收批·本批5: 科目视角右键「查看该笔合同」→ 弹只读窗看该合同台账内容。 |
+| method | `MainWindow._v2_show_budget_detail_for_code `(private)`` | 3684 | 科目视角重做 Step 3: 右键「查看该码预算明细」→ 只读弹窗。 |
+| method | `MainWindow._v2_main_grid_cost_summary_rows_for_scope `(private)`` | 3710 |  |
+| method | `MainWindow._v2_record_ids_matching_scope `(private)`` | 3759 |  |
+| method | `MainWindow._v2_resolve_project_id_for_token `(private)`` | 3829 |  |
+| method | `MainWindow._v2_record_ids_from_engine_for_scope `(private)`` | 3846 |  |
+| method | `MainWindow._v2_sync_flow_recognition_for_scope `(private)`` | 3894 |  |
+| method | `MainWindow._v2_prepare_scoped_workbench_data `(private)`` | 3919 | Persist in-memory split rows so scoped analysis presenters can read SQLite. |
+| method | `MainWindow._v2_hide_selected_columns `(private)`` | 3991 |  |
+| method | `MainWindow._v2_show_cost_code_explanation `(private)`` | 4013 | Popup the English + Chinese explanation for the cell's cost code. |
+| method | `MainWindow._v2_show_parent_row_content `(private)`` | 4042 | 条 1/15: 「上级行完整内容」弹窗——流程(父)行排第一, 其下按 cost code 顺序排各拆分 |
+| method | `MainWindow._v2_open_rowset_dialog `(private)`` | 4146 | 条 1/5/15: 可复用「行集」弹窗。``build_rows_fn(show_all_columns)`` 返回 |
+| method | `MainWindow._v2_show_contract_processes `(private)`` | 4323 | 条 5: 弹窗展示某合同涉及的全部流程(及其拆分行), 按 流程→cost code 顺序平铺, |
+| method | `MainWindow.refresh_door_filter_options` | 4445 |  |
+| method | `MainWindow.selected_sources` | 4448 |  |
+| method | `MainWindow.selected_statuses` | 4453 |  |
+| method | `MainWindow._v2_capture_source_filter_selection `(private)`` | 4458 |  |
+| method | `MainWindow._checked_or_unrestricted `(private)`` | 4469 | 勾选的数据集; 全部勾选 → 空集(accepts_primary_filters 视空集为不过滤)。 |
+| method | `MainWindow.selected_combo_fields` | 4480 |  |
+| method | `MainWindow.clear_combo_filter` | 4484 |  |
+| method | `MainWindow.on_project_filter_changed` | 4494 |  |
+| method | `MainWindow.reset_dependent_filters` | 4500 |  |
+| method | `MainWindow.apply_filters_from_user` | 4512 |  |
+| method | `MainWindow._on_source_filter_pending `(private)`` | 4522 | 勾选数据源/状态时只显示“有待确认改动”，不立即重新筛选。 |
+| method | `MainWindow._on_source_filter_confirmed `(private)`` | 4531 | 点击数据源/状态的『确认筛选』后真正应用筛选。 |
+| method | `MainWindow.records_with_cost_subtotals` | 4540 |  |
+| method | `MainWindow.cost_subtotal_record` | 4563 |  |
+| method | `MainWindow.sort_value_for_record` | 4593 |  |
+| method | `MainWindow.apply_sort_columns` | 4603 |  |
+| method | `MainWindow.current_filter_context` | 4611 |  |
+| method | `MainWindow.accepts_primary_filters` | 4617 |  |
+| method | `MainWindow.record_matches_combo_condition` | 4638 |  |
+| method | `MainWindow.record_matches_date_condition` | 4658 |  |
+| method | `MainWindow.accepts_column_filters` | 4677 |  |
+| method | `MainWindow.header_filter_source_records` | 4707 |  |
+| method | `MainWindow._v2_header_filter_blank_label `(private)`` | 4716 |  |
+| method | `MainWindow._v2_header_filter_blank_variants `(private)`` | 4720 |  |
+| method | `MainWindow._v2_header_filter_payload_value `(private)`` | 4730 |  |
+| method | `MainWindow._v2_normalize_header_filter_payload `(private)`` | 4734 |  |
+| method | `MainWindow.update_selected_doors_label` | 4748 |  |
+| method | `MainWindow.refresh_header_filter_styles` | 4750 |  |
+| method | `MainWindow._v2_widget_view_summary_bar `(private)`` | 4755 | Clear the main-grid "当前展示" text for widget-backed views. |
+| method | `MainWindow._v2_update_metric_strip `(private)`` | 4776 | Phase6: 成本汇总顶部 KPI 指标卡条。数值取自合计行(footer)口径, 与表底合计一致。 |
+| method | `MainWindow._v2_scope_cost_totals `(private)`` | 4827 | F2改(#18, owner 2026-06-18): 当前范围(nav 级联范围; 全局=全部项目)的 预算/已发生/待发生/动态 |
+| method | `MainWindow._v2_cost_totals_note_from_footer `(private)`` | 4883 | 科目/费用类别视角状态栏直接取已经绑定权威范围的固定合计行。 |
+| method | `MainWindow._v2_cost_totals_note `(private)`` | 4945 | 状态栏「当前展示」尾部的 预算/已发生/待发生/动态 文本(取不到则空串)。 |
+| method | `MainWindow._v2_update_grid_summary_bar `(private)`` | 4958 |  |
+| method | `MainWindow.update_data_stats` | 5104 |  |
+| method | `MainWindow.update_selection_stats` | 5180 |  |
+| method | `MainWindow.selection_stats_text` | 5185 |  |
+| method | `MainWindow.show_column_menu` | 5213 |  |
+| method | `MainWindow.toggle_cost_grouping` | 5224 |  |
+| method | `MainWindow.record_at_model_row` | 5233 |  |
+| method | `MainWindow.open_scope_excel` | 5241 |  |
+| method | `MainWindow.show_header_menu` | 5248 |  |
+| method | `MainWindow.sort_table_by_column` | 5290 |  |
+| method | `MainWindow.clear_sort_for_column` | 5298 |  |
+| method | `MainWindow.clear_all_sorts` | 5304 |  |
+| method | `MainWindow.refresh_sort_indicators` | 5309 |  |
+| method | `MainWindow.show_header_filter_dialog` | 5326 |  |
+| method | `MainWindow.column_filter_is_active` | 5394 |  |
+| method | `MainWindow.handle_table_double_click` | 5403 |  |
+| method | `MainWindow.show_table_context_menu` | 5412 |  |
+| method | `MainWindow.copy_selection` | 5441 |  |
+| method | `MainWindow.copy_selection_from_table` | 5444 |  |
+| method | `MainWindow._v2_current_view_label `(private)`` | 5465 | 当前视图的中文名(给导出 sheet 命名); 取不到时回退"数据"。 |
+| method | `MainWindow._v2_export_project_profiles_for_picker `(private)`` | 5492 | [{pid,name,project_type,cost_owner}] 供 ProjectPickerDialog(它按类型/经办人二级筛选)。 |
+| method | `MainWindow._v2_export_resolve_pids `(private)`` | 5514 | 解析要导出的项目: 'selected'=弹 ProjectPickerDialog 让用户选(预选当前筛选的项目); |
+| method | `MainWindow._v2_export_grid_view_specs `(private)`` | 5590 | 供选列对话框/测试: 走主 grid 的视角 (ViewMode, 名)。 |
+| method | `MainWindow._v2_pick_export_language `(private)`` | 5606 |  |
+| method | `MainWindow._v2_apply_export_ui_language `(private)`` | 5626 |  |
+| method | `MainWindow._v2_restore_export_ui_language `(private)`` | 5636 |  |
+| method | `MainWindow._v2_export_project_hierarchy `(private)`` | 5643 | #15: 每个选中项目导出一个多-sheet Excel(各视角, **所见即所得**)。mode='selected'\|'all'。 |
+| method | `MainWindow._v2_export_write_workbook `(private)`` | 5811 | 写一个项目的多-sheet xlsx; 同名文件被占用(多半在 Excel 里开着)→ 自动加 (1)/(2)… 后缀重试, |
+| method | `MainWindow._v2_export_capture_state `(private)`` | 5830 |  |
+| method | `MainWindow._v2_export_restore_state `(private)`` | 5846 |  |
+| method | `MainWindow._v2_export_scope_to_project `(private)`` | 5884 | 把 live grid scope 到单个项目(与级联下钻同一口径): nav_scope + 项目筛选 + 成本汇总维度。 |
+| method | `MainWindow._v2_export_render_view `(private)`` | 5906 | 切到该视角并渲染进 live grid(供 export_snapshot 读真实合并/样式)。``drop_columns`` = 本视角 |
+| method | `MainWindow._v2_export_budget_sheet `(private)`` | 5925 | 项目预算 sheet(所见即所得): 把预算工作簿 scope 到该项目、重载, 取当前预算版本表(BudgetSheetWidget |
+| method | `MainWindow._v2_export_payment_sheet `(private)`` | 5962 | 付款视角 sheet(所见即所得): 已 scope 到该项目, 切到付款视角(载入付款控件)再用其自身 |
+| method | `MainWindow._v2_current_project_budget_export_sheet `(private)`` | 5996 | Snapshot the visible Project Budget tab without consulting the hidden grid. |
+| method | `MainWindow._v2_export_pick_columns `(private)`` | 6017 | owner #4(2026-06-19): 导出前按视角选列(默认全选, 取消勾选=不导该列, 尤其科目视角)。 |
+| method | `MainWindow.export_data` | 6082 |  |
+| method | `MainWindow._v2_grid_export_rows `(private)`` | 6323 | Build dict-rows for a WYSIWYG export from the active v2 grid. |
+| method | `MainWindow.export_rows` | 6380 |  |
+| method | `MainWindow.show_about` | 6409 |  |
+| function | `_write_boot_log `(private)`` | 6444 | 每次启动写一行到 %APPDATA%\CostFlow\boot.log: 时间+版本+sys.executable+install_dir+ |
+| function | `_close_splash `(private)`` | 6522 | 关闭 PyInstaller 启动闪屏 (pyi_splash). 永不抛 — 源码运行/无闪屏时静默跳过。 |
+| function | `_run_startup_login_gate `(private)`` | 6537 | Delegate startup admission to the cloud-authority controller. |
+| function | `main` | 6553 |  |
 
 ### `costflow/app/signed_gui_acceptance.py`
 
@@ -1457,156 +1457,156 @@ _Main-window orchestration for fail-closed cloud business authority.._
 | method | `CloudAuthorityMixin._v2_on_flow_page_request_loaded `(private)`` | 2658 |  |
 | method | `CloudAuthorityMixin._v2_on_flow_page_request_failed `(private)`` | 2681 |  |
 | method | `CloudAuthorityMixin._v2_require_complete_flow `(private)`` | 2712 | Defer value-enumerating UI until all FLOW filter candidates exist. |
-| method | `CloudAuthorityMixin._v2_run_flow_complete_action `(private)`` | 2746 |  |
-| method | `CloudAuthorityMixin._v2_show_grid_header_menu `(private)`` | 2754 |  |
-| method | `CloudAuthorityMixin.show_search_dialog` | 2757 |  |
-| method | `CloudAuthorityMixin._v2_flow_base_is_complete `(private)`` | 2760 |  |
-| method | `CloudAuthorityMixin._v2_request_flow_query `(private)`` | 2771 |  |
-| method | `CloudAuthorityMixin._v2_prepare_search_rows `(private)`` | 2895 | Never report a local-page miss as an authoritative FLOW miss. |
-| method | `CloudAuthorityMixin._v2_flow_query_request_is_current `(private)`` | 2958 | Admit a query terminal only while that exact request owns the UI. |
-| method | `CloudAuthorityMixin._v2_on_flow_query_request_loaded `(private)`` | 2994 |  |
-| method | `CloudAuthorityMixin._v2_on_flow_query_request_failed `(private)`` | 3017 |  |
-| method | `CloudAuthorityMixin._v2_on_flow_query_continuation_failed `(private)`` | 3066 | Finish a multi-page query without scanning its partial first page. |
-| method | `CloudAuthorityMixin._v2_retire_flow_query_for_authority_failure `(private)`` | 3100 | Terminate pending query UI before a prefetch failure closes authority. |
-| method | `CloudAuthorityMixin._v2_defer_flow_search_for_reload `(private)`` | 3116 | Preserve a pending free-text search across one mandatory reread. |
-| method | `CloudAuthorityMixin._v2_resume_deferred_flow_search `(private)`` | 3133 | Resume a deferred search only against the replacement authority. |
-| method | `CloudAuthorityMixin._v2_finish_flow_query_search_failure `(private)`` | 3159 | Make a failed authoritative FLOW search explicit and retryable. |
-| method | `CloudAuthorityMixin._v2_finish_flow_query_from_complete_base `(private)`` | 3195 | Finish a late failed query from the now-complete verified base. |
-| method | `CloudAuthorityMixin._v2_restore_complete_flow_base_for_local_action `(private)`` | 3207 | Retire a query subset and expose the verified full FLOW base. |
-| method | `CloudAuthorityMixin._v2_restore_flow_base_page `(private)`` | 3220 |  |
-| method | `CloudAuthorityMixin._v2_request_authoritative_view `(private)`` | 3323 |  |
-| method | `CloudAuthorityMixin._v2_on_project_preparation `(private)`` | 3512 |  |
-| method | `CloudAuthorityMixin._v2_load_authoritative_view_for_export `(private)`` | 3534 | Synchronously bind the exact verified cloud scope before taking an export snapshot. |
-| method | `CloudAuthorityMixin._v2_repaint_current_authoritative_view `(private)`` | 3588 | Republish the verified current scope without issuing business HTTP. |
-| method | `CloudAuthorityMixin._v2_restore_cached_authoritative_view `(private)`` | 3616 | Show a previously verified view without downloading it again. |
-| method | `CloudAuthorityMixin._v2_retire_authoritative_view_request `(private)`` | 3683 | Cancel one superseded view request without starting another read. |
-| method | `CloudAuthorityMixin._v2_on_cloud_grid_prepared `(private)`` | 3703 |  |
-| method | `CloudAuthorityMixin._v2_flow_projection_reuse_key `(private)`` | 3713 | Bind one untouched display to complete facts and applied local filters. |
-| method | `CloudAuthorityMixin._v2_retain_flow_display_projection `(private)`` | 3753 |  |
-| method | `CloudAuthorityMixin._v2_invalidate_flow_display_projection `(private)`` | 3778 |  |
-| method | `CloudAuthorityMixin._v2_on_last_known_view_loaded `(private)`` | 3782 |  |
-| method | `CloudAuthorityMixin._v2_on_authoritative_view_loaded `(private)`` | 3802 |  |
-| method | `CloudAuthorityMixin._v2_publish_flow_query_candidate_error `(private)`` | 4367 | Fail closed and terminate every query-owned SearchDialog state. |
-| method | `CloudAuthorityMixin._v2_on_authoritative_flow_query_loaded `(private)`` | 4373 | Publish a server query first page, then fill its verified cursor chain. |
-| method | `CloudAuthorityMixin._v2_publish_flow_page_candidate_error `(private)`` | 4477 | Reject a bad continuation and finish any query-owned search UI. |
-| method | `CloudAuthorityMixin._v2_on_authoritative_flow_page_loaded `(private)`` | 4485 | Append one verified same-revision flow page without recomputing prior rows. |
-| method | `CloudAuthorityMixin._v2_cloud_financial_binding `(private)`` | 4670 | Bind one verified snapshot to footer/status/cards/export surfaces. |
-| method | `CloudAuthorityMixin._v2_cost_code_external_filter_active `(private)`` | 4738 | Return whether a non-header detail filter owns the current result. |
-| method | `CloudAuthorityMixin._v2_cloud_filtered_rows_and_footer_scope `(private)`` | 4782 | Apply cloud header state and retain its explicit financial scope. |
-| method | `CloudAuthorityMixin._v2_bind_download_scope `(private)`` | 4828 |  |
-| method | `CloudAuthorityMixin._v2_snapshot_is_locally_complete `(private)`` | 4846 | Return whether the snapshot rows are a complete verified working set. |
-| method | `CloudAuthorityMixin._v2_cloud_leaf_identities `(private)`` | 4865 |  |
-| method | `CloudAuthorityMixin._v2_cloud_cost_totals_note `(private)`` | 4878 | Return totals only from the verified contract for this cloud view. |
-| method | `CloudAuthorityMixin._v2_publish_cloud_financial_surfaces `(private)`` | 4897 | Publish only values already present in ``display``; never recalculate. |
-| method | `CloudAuthorityMixin._v2_apply_header_filters `(private)`` | 4950 | Filter verified cloud rows without re-entering legacy presenters/DAO. |
-| method | `CloudAuthorityMixin._v2_ensure_cloud_change_listener `(private)`` | 4993 |  |
-| method | `CloudAuthorityMixin._v2_cancel_cloud_change_listener `(private)`` | 5027 |  |
-| method | `CloudAuthorityMixin._v2_prepare_indexed_flow_grid_updates `(private)`` | 5037 | Preflight changed positions in both complete mutable display bases. |
-| method | `CloudAuthorityMixin._v2_on_cloud_scope_changed `(private)`` | 5059 |  |
-| method | `CloudAuthorityMixin._v2_on_cloud_transport_disconnected `(private)`` | 5471 | Hide stale authority immediately while the runtime reconnects. |
-| method | `CloudAuthorityMixin._v2_on_cloud_change_listener_failed `(private)`` | 5536 |  |
-| method | `CloudAuthorityMixin._v2_publish_authoritative_composite `(private)`` | 5580 | Publish composite views only from their explicit server presentation. |
-| method | `CloudAuthorityMixin._v2_publish_cloud_cost_report `(private)`` | 5612 |  |
-| method | `CloudAuthorityMixin._v2_publish_cloud_payment `(private)`` | 5739 |  |
-| method | `CloudAuthorityMixin._v2_on_payment_granularity_changed `(private)`` | 5813 | Reload payment authority; never aggregate business rows locally in cloud mode. |
-| method | `CloudAuthorityMixin._v2_publish_cloud_metrics `(private)`` | 5825 |  |
-| method | `CloudAuthorityMixin._v2_publish_cloud_project_budget `(private)`` | 5894 |  |
-| method | `CloudAuthorityMixin._v2_submit_cloud_descriptor_action `(private)`` | 5948 | Submit one server-supplied row action without deriving local authority. |
-| method | `CloudAuthorityMixin._v2_submit_cloud_field_descriptor `(private)`` | 5991 | Submit one composite-widget field descriptor through cloud authority. |
-| method | `CloudAuthorityMixin._v2_on_authoritative_view_failed `(private)`` | 6027 |  |
-| method | `CloudAuthorityMixin._v2_schedule_cloud_read_recovery `(private)`` | 6204 | Recover the current read; an initial uncached load gets three retries. |
-| method | `CloudAuthorityMixin._v2_publish_cloud_candidate_error `(private)`` | 6257 | Reject an unverified candidate and remove every prior business surface. |
-| method | `CloudAuthorityMixin._v2_publish_local_presentation_error `(private)`` | 6278 | Report a local rendering failure without discarding verified data. |
-| method | `CloudAuthorityMixin._v2_clear_local_presentation_error `(private)`` | 6294 | Clear only a recovered local display error, preserving cloud state. |
-| method | `CloudAuthorityMixin._v2_publish_cloud_empty_state `(private)`` | 6316 |  |
-| method | `CloudAuthorityMixin._v2_data_state_warning_is_dismissed `(private)`` | 6368 | Return whether the current user dismissed this warning category/scope. |
-| method | `CloudAuthorityMixin._v2_dismiss_data_state_banner `(private)`` | 6383 | Dismiss this warning category and scope for the current user. |
-| method | `CloudAuthorityMixin._v2_set_data_state_banner `(private)`` | 6412 | Publish loading, empty, or failure state inside the data card. |
-| method | `CloudAuthorityMixin._v2_clear_cloud_publication_state `(private)`` | 6490 | Remove every UI-side reference to the rejected or stale revision. |
-| method | `CloudAuthorityMixin._v2_cloud_grid_rows `(private)`` | 6532 |  |
-| method | `CloudAuthorityMixin._v2_cloud_flow_local_presentation_active `(private)`` | 6549 |  |
-| method | `CloudAuthorityMixin._v2_set_cloud_flow_presentation_source `(private)`` | 6555 | Remember the current canonical FLOW working set for local controls. |
-| method | `CloudAuthorityMixin._v2_cloud_local_display_rows `(private)`` | 6577 | Derive this device's display without changing canonical authority. |
-| method | `CloudAuthorityMixin._v2_apply_current_cloud_flow_presentation `(private)`` | 6594 | Repaint current verified FLOW rows locally; never request authority. |
-| method | `CloudAuthorityMixin._v2_apply_current_cloud_rows_locally `(private)`` | 6705 | Repaint local display state without issuing a business request. |
-| method | `CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata `(private)`` | 6909 |  |
-| method | `CloudAuthorityMixin._v2_retranslate_loaded_cloud_rows `(private)`` | 7161 | Re-render system semantics from authoritative raw cells in memory. |
-| method | `CloudAuthorityMixin._v2_submit_authoritative_cell_edit `(private)`` | 7362 |  |
-| method | `CloudAuthorityMixin._v2_submit_authoritative_cell_edits `(private)`` | 7606 |  |
-| method | `CloudAuthorityMixin._v2_submit_scoped_authoritative_cell_edit `(private)`` | 7629 | Submit a scoped-grid edit from that dialog's verified snapshot only. |
-| method | `CloudAuthorityMixin._v2_cloud_preferences `(private)`` | 7653 | Return only preferences carried by the currently verified snapshot. |
-| method | `CloudAuthorityMixin._v2_submit_cloud_preference_patch `(private)`` | 7664 | Serialize display-preference edits without invalidating verified rows. |
-| method | `CloudAuthorityMixin._v2_finish_cloud_preference_refresh `(private)`` | 7705 | Flush the last coalesced preference after its fresh revision is verified. |
-| method | `CloudAuthorityMixin._v2_cloud_hidden_keys `(private)`` | 7735 |  |
-| method | `CloudAuthorityMixin._v2_submit_cloud_preferences `(private)`` | 7746 | Persist a complete per-user view preference blob through cloud authority. |
-| method | `CloudAuthorityMixin._v2_submit_authoritative_action `(private)`` | 7791 | Submit one structural UI action without touching local business state. |
-| method | `CloudAuthorityMixin._v2_cloud_row_payload `(private)`` | 7848 | Return raw values from the currently verified row, never a local DAO. |
-| method | `CloudAuthorityMixin._v2_cloud_metadata_row_id `(private)`` | 7863 |  |
-| method | `CloudAuthorityMixin._v2_submit_authoritative_action_batch `(private)`` | 7869 | Submit one atomic typed batch from the background worker. |
-| method | `CloudAuthorityMixin._v2_dispatch_authoritative_mutation `(private)`` | 7943 |  |
-| method | `CloudAuthorityMixin._v2_start_next_authoritative_mutation `(private)`` | 7990 |  |
-| method | `CloudAuthorityMixin._v2_update_cloud_mutation_pending_hint `(private)`` | 8029 |  |
-| method | `CloudAuthorityMixin._v2_take_active_mutation `(private)`` | 8048 |  |
-| method | `CloudAuthorityMixin._v2_continue_authoritative_mutations `(private)`` | 8056 |  |
-| method | `CloudAuthorityMixin._v2_apply_completed_cloud_preference `(private)`` | 8074 | Apply a preference mutation acknowledgement without reloading rows. |
-| method | `CloudAuthorityMixin._v2_rebase_queued_entity_mutations `(private)`` | 8115 | Advance queued edits that share the completed revision authority. |
-| method | `CloudAuthorityMixin._v2_amount_ack_contract `(private)`` | 8161 | Return the explicit local-ACK contract for supported amount fields. |
-| method | `CloudAuthorityMixin._v2_cloud_raw_cell_value `(private)`` | 8190 |  |
-| method | `CloudAuthorityMixin._v2_patch_cloud_grid_field `(private)`` | 8202 | Patch one confirmed grid field without changing projection identity. |
-| method | `CloudAuthorityMixin._v2_apply_completed_amount_mutation `(private)`` | 8285 | Apply a verified supported amount receipt while projection catches up. |
-| method | `CloudAuthorityMixin._v2_restore_invalid_amount_ack `(private)`` | 8438 |  |
-| method | `CloudAuthorityMixin._v2_apply_committed_flow_display `(private)`` | 8508 |  |
-| method | `CloudAuthorityMixin._v2_request_committed_project_display `(private)`` | 8534 |  |
-| method | `CloudAuthorityMixin._v2_on_authoritative_mutation_completed `(private)`` | 8561 |  |
-| method | `CloudAuthorityMixin._v2_on_authoritative_mutation_failed `(private)`` | 8615 |  |
-| method | `CloudAuthorityMixin._v2_retain_failed_leaf_input `(private)`` | 8727 |  |
-| method | `CloudAuthorityMixin._v2_notify_mutation_dialog `(private)`` | 8739 |  |
-| method | `CloudAuthorityMixin._v2_refresh_scoped_dialog_after_mutation `(private)`` | 8747 |  |
-| method | `CloudAuthorityMixin._v2_restore_cloud_mutation_failure_hint `(private)`` | 8759 |  |
-| method | `CloudAuthorityMixin._v2_start_authoritative_job `(private)`` | 8775 |  |
-| method | `CloudAuthorityMixin._v2_start_authoritative_job_type `(private)`` | 8828 | Build one idempotent server job for the active authoritative scope. |
-| method | `CloudAuthorityMixin._v2_on_authoritative_job_progress `(private)`` | 8859 |  |
-| method | `CloudAuthorityMixin._v2_on_authoritative_job_completed `(private)`` | 8870 |  |
-| method | `CloudAuthorityMixin._v2_on_authoritative_job_failed `(private)`` | 8878 |  |
-| method | `CloudAuthorityMixin._v2_finish_authoritative_job `(private)`` | 8895 |  |
-| method | `CloudAuthorityMixin._v2_retain_cloud_worker `(private)`` | 8909 | Keep Qt threads alive until their terminal signal; never block the UI. |
-| method | `CloudAuthorityMixin._v2_queue_finished_cloud_worker_release `(private)`` | 8919 | Release a finished worker on the next owner-thread event-loop turn. |
-| method | `CloudAuthorityMixin._v2_release_finished_cloud_worker `(private)`` | 8928 |  |
-| function | `_missing_presentation_value `(private)`` | 8938 |  |
-| function | `_cloud_display_values `(private)`` | 8942 | Resolve canonical visible fields without translating business values. |
-| function | `_display_value `(private)`` | 8982 |  |
-| function | `_canonical_flow_query_request `(private)`` | 9180 | Mirror server normalization so its response hash is predictable. |
-| function | `_flow_query_hash `(private)`` | 9226 |  |
-| function | `_flow_download_filter_key `(private)`` | 9236 | Separate verified query filters from sorting and arriving page rows. |
-| function | `_flow_query_request_cursor `(private)`` | 9255 |  |
-| function | `_flow_prefetch_snapshot_identity `(private)`` | 9265 | Identity that must remain stable for an in-flight FLOW prefetch. |
-| function | `_flow_snapshot_with_preference_authority `(private)`` | 9291 | Apply one validated preference revision to the independent FLOW base. |
-| function | `_cloud_scope_identity `(private)`` | 9315 |  |
-| function | `_cloud_grid_row_identity_candidates `(private)`` | 9324 | Return every canonical identity candidate carried by one cloud row. |
-| function | `_capture_cloud_grid_repaint_state `(private)`` | 9341 | Capture FLOW selection before a fail-closed model reset. |
-| function | `_restore_cloud_grid_repaint_state `(private)`` | 9357 | Restore selection and scroll after a device-local model reset. |
-| function | `_safe_int `(private)`` | 9379 |  |
-| function | `_is_revision_conflict `(private)`` | 9386 |  |
-| function | `_localized_mutation_field `(private)`` | 9395 | Translate a system field label without translating business values. |
-| function | `_mutation_error_state `(private)`` | 9405 | Return a language-neutral mutation failure suitable for later repaint. |
-| function | `_localized_mutation_error `(private)`` | 9421 | Map server failures to stable UI text while retaining diagnostic identity. |
-| function | `_require_mapping_keys `(private)`` | 9427 |  |
-| function | `_payment_timelines_from_payload `(private)`` | 9440 |  |
-| function | `_canonical_payment_period `(private)`` | 9504 |  |
-| function | `_payment_amounts_from_payload `(private)`` | 9513 |  |
-| function | `_payment_timeline_payload_map `(private)`` | 9535 |  |
-| function | `_valid_cost_report_capture_action `(private)`` | 9546 |  |
-| function | `_valid_cost_report_history_action `(private)`` | 9557 |  |
-| function | `_valid_cost_report_lifecycle_action `(private)`` | 9566 |  |
-| function | `_metric_table_from_payload `(private)`` | 9586 |  |
-| function | `_valid_metric_mutation_descriptor `(private)`` | 9727 |  |
-| function | `_is_cloud_auth_failure `(private)`` | 9741 |  |
-| function | `_is_cloud_permission_failure `(private)`` | 9747 | Return true when the server conclusively denied this business read. |
-| function | `_flow_query_failure_requires_fail_closed `(private)`` | 9753 | Classify query failures that revoke or invalidate visible authority. |
-| function | `_is_terminal_cloud_session_error `(private)`` | 9763 | Return true only when the server conclusively rejected live credentials. |
-| function | `_snapshot_has_complete_last_known_view `(private)`` | 9774 |  |
-| function | `_is_cloud_transport_failure `(private)`` | 9785 | A pending publication or service response does not prove a broken connection. |
-| function | `_is_transient_cloud_read_failure `(private)`` | 9799 | Return true only when a verified cached scope remains safe to display. |
+| method | `CloudAuthorityMixin._v2_run_flow_complete_action `(private)`` | 2754 |  |
+| method | `CloudAuthorityMixin._v2_show_grid_header_menu `(private)`` | 2762 |  |
+| method | `CloudAuthorityMixin.show_search_dialog` | 2765 |  |
+| method | `CloudAuthorityMixin._v2_flow_base_is_complete `(private)`` | 2768 |  |
+| method | `CloudAuthorityMixin._v2_request_flow_query `(private)`` | 2779 |  |
+| method | `CloudAuthorityMixin._v2_prepare_search_rows `(private)`` | 2903 | Never report a local-page miss as an authoritative FLOW miss. |
+| method | `CloudAuthorityMixin._v2_flow_query_request_is_current `(private)`` | 2966 | Admit a query terminal only while that exact request owns the UI. |
+| method | `CloudAuthorityMixin._v2_on_flow_query_request_loaded `(private)`` | 3002 |  |
+| method | `CloudAuthorityMixin._v2_on_flow_query_request_failed `(private)`` | 3025 |  |
+| method | `CloudAuthorityMixin._v2_on_flow_query_continuation_failed `(private)`` | 3074 | Finish a multi-page query without scanning its partial first page. |
+| method | `CloudAuthorityMixin._v2_retire_flow_query_for_authority_failure `(private)`` | 3108 | Terminate pending query UI before a prefetch failure closes authority. |
+| method | `CloudAuthorityMixin._v2_defer_flow_search_for_reload `(private)`` | 3124 | Preserve a pending free-text search across one mandatory reread. |
+| method | `CloudAuthorityMixin._v2_resume_deferred_flow_search `(private)`` | 3141 | Resume a deferred search only against the replacement authority. |
+| method | `CloudAuthorityMixin._v2_finish_flow_query_search_failure `(private)`` | 3167 | Make a failed authoritative FLOW search explicit and retryable. |
+| method | `CloudAuthorityMixin._v2_finish_flow_query_from_complete_base `(private)`` | 3203 | Finish a late failed query from the now-complete verified base. |
+| method | `CloudAuthorityMixin._v2_restore_complete_flow_base_for_local_action `(private)`` | 3215 | Retire a query subset and expose the verified full FLOW base. |
+| method | `CloudAuthorityMixin._v2_restore_flow_base_page `(private)`` | 3228 |  |
+| method | `CloudAuthorityMixin._v2_request_authoritative_view `(private)`` | 3331 |  |
+| method | `CloudAuthorityMixin._v2_on_project_preparation `(private)`` | 3520 |  |
+| method | `CloudAuthorityMixin._v2_load_authoritative_view_for_export `(private)`` | 3542 | Synchronously bind the exact verified cloud scope before taking an export snapshot. |
+| method | `CloudAuthorityMixin._v2_repaint_current_authoritative_view `(private)`` | 3596 | Republish the verified current scope without issuing business HTTP. |
+| method | `CloudAuthorityMixin._v2_restore_cached_authoritative_view `(private)`` | 3624 | Show a previously verified view without downloading it again. |
+| method | `CloudAuthorityMixin._v2_retire_authoritative_view_request `(private)`` | 3691 | Cancel one superseded view request without starting another read. |
+| method | `CloudAuthorityMixin._v2_on_cloud_grid_prepared `(private)`` | 3711 |  |
+| method | `CloudAuthorityMixin._v2_flow_projection_reuse_key `(private)`` | 3721 | Bind one untouched display to complete facts and applied local filters. |
+| method | `CloudAuthorityMixin._v2_retain_flow_display_projection `(private)`` | 3761 |  |
+| method | `CloudAuthorityMixin._v2_invalidate_flow_display_projection `(private)`` | 3786 |  |
+| method | `CloudAuthorityMixin._v2_on_last_known_view_loaded `(private)`` | 3790 |  |
+| method | `CloudAuthorityMixin._v2_on_authoritative_view_loaded `(private)`` | 3810 |  |
+| method | `CloudAuthorityMixin._v2_publish_flow_query_candidate_error `(private)`` | 4375 | Fail closed and terminate every query-owned SearchDialog state. |
+| method | `CloudAuthorityMixin._v2_on_authoritative_flow_query_loaded `(private)`` | 4381 | Publish a server query first page, then fill its verified cursor chain. |
+| method | `CloudAuthorityMixin._v2_publish_flow_page_candidate_error `(private)`` | 4485 | Reject a bad continuation and finish any query-owned search UI. |
+| method | `CloudAuthorityMixin._v2_on_authoritative_flow_page_loaded `(private)`` | 4493 | Append one verified same-revision flow page without recomputing prior rows. |
+| method | `CloudAuthorityMixin._v2_cloud_financial_binding `(private)`` | 4678 | Bind one verified snapshot to footer/status/cards/export surfaces. |
+| method | `CloudAuthorityMixin._v2_cost_code_external_filter_active `(private)`` | 4746 | Return whether a non-header detail filter owns the current result. |
+| method | `CloudAuthorityMixin._v2_cloud_filtered_rows_and_footer_scope `(private)`` | 4790 | Apply cloud header state and retain its explicit financial scope. |
+| method | `CloudAuthorityMixin._v2_bind_download_scope `(private)`` | 4836 |  |
+| method | `CloudAuthorityMixin._v2_snapshot_is_locally_complete `(private)`` | 4854 | Return whether the snapshot rows are a complete verified working set. |
+| method | `CloudAuthorityMixin._v2_cloud_leaf_identities `(private)`` | 4873 |  |
+| method | `CloudAuthorityMixin._v2_cloud_cost_totals_note `(private)`` | 4886 | Return totals only from the verified contract for this cloud view. |
+| method | `CloudAuthorityMixin._v2_publish_cloud_financial_surfaces `(private)`` | 4905 | Publish only values already present in ``display``; never recalculate. |
+| method | `CloudAuthorityMixin._v2_apply_header_filters `(private)`` | 4958 | Filter verified cloud rows without re-entering legacy presenters/DAO. |
+| method | `CloudAuthorityMixin._v2_ensure_cloud_change_listener `(private)`` | 5001 |  |
+| method | `CloudAuthorityMixin._v2_cancel_cloud_change_listener `(private)`` | 5035 |  |
+| method | `CloudAuthorityMixin._v2_prepare_indexed_flow_grid_updates `(private)`` | 5045 | Preflight changed positions in both complete mutable display bases. |
+| method | `CloudAuthorityMixin._v2_on_cloud_scope_changed `(private)`` | 5067 |  |
+| method | `CloudAuthorityMixin._v2_on_cloud_transport_disconnected `(private)`` | 5479 | Hide stale authority immediately while the runtime reconnects. |
+| method | `CloudAuthorityMixin._v2_on_cloud_change_listener_failed `(private)`` | 5544 |  |
+| method | `CloudAuthorityMixin._v2_publish_authoritative_composite `(private)`` | 5588 | Publish composite views only from their explicit server presentation. |
+| method | `CloudAuthorityMixin._v2_publish_cloud_cost_report `(private)`` | 5620 |  |
+| method | `CloudAuthorityMixin._v2_publish_cloud_payment `(private)`` | 5747 |  |
+| method | `CloudAuthorityMixin._v2_on_payment_granularity_changed `(private)`` | 5821 | Reload payment authority; never aggregate business rows locally in cloud mode. |
+| method | `CloudAuthorityMixin._v2_publish_cloud_metrics `(private)`` | 5833 |  |
+| method | `CloudAuthorityMixin._v2_publish_cloud_project_budget `(private)`` | 5902 |  |
+| method | `CloudAuthorityMixin._v2_submit_cloud_descriptor_action `(private)`` | 5956 | Submit one server-supplied row action without deriving local authority. |
+| method | `CloudAuthorityMixin._v2_submit_cloud_field_descriptor `(private)`` | 5999 | Submit one composite-widget field descriptor through cloud authority. |
+| method | `CloudAuthorityMixin._v2_on_authoritative_view_failed `(private)`` | 6035 |  |
+| method | `CloudAuthorityMixin._v2_schedule_cloud_read_recovery `(private)`` | 6212 | Recover the current read; an initial uncached load gets three retries. |
+| method | `CloudAuthorityMixin._v2_publish_cloud_candidate_error `(private)`` | 6265 | Reject an unverified candidate and remove every prior business surface. |
+| method | `CloudAuthorityMixin._v2_publish_local_presentation_error `(private)`` | 6286 | Report a local rendering failure without discarding verified data. |
+| method | `CloudAuthorityMixin._v2_clear_local_presentation_error `(private)`` | 6302 | Clear only a recovered local display error, preserving cloud state. |
+| method | `CloudAuthorityMixin._v2_publish_cloud_empty_state `(private)`` | 6324 |  |
+| method | `CloudAuthorityMixin._v2_data_state_warning_is_dismissed `(private)`` | 6376 | Return whether the current user dismissed this warning category/scope. |
+| method | `CloudAuthorityMixin._v2_dismiss_data_state_banner `(private)`` | 6391 | Dismiss this warning category and scope for the current user. |
+| method | `CloudAuthorityMixin._v2_set_data_state_banner `(private)`` | 6420 | Publish loading, empty, or failure state inside the data card. |
+| method | `CloudAuthorityMixin._v2_clear_cloud_publication_state `(private)`` | 6498 | Remove every UI-side reference to the rejected or stale revision. |
+| method | `CloudAuthorityMixin._v2_cloud_grid_rows `(private)`` | 6540 |  |
+| method | `CloudAuthorityMixin._v2_cloud_flow_local_presentation_active `(private)`` | 6557 |  |
+| method | `CloudAuthorityMixin._v2_set_cloud_flow_presentation_source `(private)`` | 6563 | Remember the current canonical FLOW working set for local controls. |
+| method | `CloudAuthorityMixin._v2_cloud_local_display_rows `(private)`` | 6585 | Derive this device's display without changing canonical authority. |
+| method | `CloudAuthorityMixin._v2_apply_current_cloud_flow_presentation `(private)`` | 6602 | Repaint current verified FLOW rows locally; never request authority. |
+| method | `CloudAuthorityMixin._v2_apply_current_cloud_rows_locally `(private)`` | 6713 | Repaint local display state without issuing a business request. |
+| method | `CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata `(private)`` | 6917 |  |
+| method | `CloudAuthorityMixin._v2_retranslate_loaded_cloud_rows `(private)`` | 7169 | Re-render system semantics from authoritative raw cells in memory. |
+| method | `CloudAuthorityMixin._v2_submit_authoritative_cell_edit `(private)`` | 7370 |  |
+| method | `CloudAuthorityMixin._v2_submit_authoritative_cell_edits `(private)`` | 7614 |  |
+| method | `CloudAuthorityMixin._v2_submit_scoped_authoritative_cell_edit `(private)`` | 7637 | Submit a scoped-grid edit from that dialog's verified snapshot only. |
+| method | `CloudAuthorityMixin._v2_cloud_preferences `(private)`` | 7661 | Return only preferences carried by the currently verified snapshot. |
+| method | `CloudAuthorityMixin._v2_submit_cloud_preference_patch `(private)`` | 7672 | Serialize display-preference edits without invalidating verified rows. |
+| method | `CloudAuthorityMixin._v2_finish_cloud_preference_refresh `(private)`` | 7713 | Flush the last coalesced preference after its fresh revision is verified. |
+| method | `CloudAuthorityMixin._v2_cloud_hidden_keys `(private)`` | 7743 |  |
+| method | `CloudAuthorityMixin._v2_submit_cloud_preferences `(private)`` | 7754 | Persist a complete per-user view preference blob through cloud authority. |
+| method | `CloudAuthorityMixin._v2_submit_authoritative_action `(private)`` | 7799 | Submit one structural UI action without touching local business state. |
+| method | `CloudAuthorityMixin._v2_cloud_row_payload `(private)`` | 7856 | Return raw values from the currently verified row, never a local DAO. |
+| method | `CloudAuthorityMixin._v2_cloud_metadata_row_id `(private)`` | 7871 |  |
+| method | `CloudAuthorityMixin._v2_submit_authoritative_action_batch `(private)`` | 7877 | Submit one atomic typed batch from the background worker. |
+| method | `CloudAuthorityMixin._v2_dispatch_authoritative_mutation `(private)`` | 7951 |  |
+| method | `CloudAuthorityMixin._v2_start_next_authoritative_mutation `(private)`` | 7998 |  |
+| method | `CloudAuthorityMixin._v2_update_cloud_mutation_pending_hint `(private)`` | 8037 |  |
+| method | `CloudAuthorityMixin._v2_take_active_mutation `(private)`` | 8056 |  |
+| method | `CloudAuthorityMixin._v2_continue_authoritative_mutations `(private)`` | 8064 |  |
+| method | `CloudAuthorityMixin._v2_apply_completed_cloud_preference `(private)`` | 8082 | Apply a preference mutation acknowledgement without reloading rows. |
+| method | `CloudAuthorityMixin._v2_rebase_queued_entity_mutations `(private)`` | 8123 | Advance queued edits that share the completed revision authority. |
+| method | `CloudAuthorityMixin._v2_amount_ack_contract `(private)`` | 8169 | Return the explicit local-ACK contract for supported amount fields. |
+| method | `CloudAuthorityMixin._v2_cloud_raw_cell_value `(private)`` | 8198 |  |
+| method | `CloudAuthorityMixin._v2_patch_cloud_grid_field `(private)`` | 8210 | Patch one confirmed grid field without changing projection identity. |
+| method | `CloudAuthorityMixin._v2_apply_completed_amount_mutation `(private)`` | 8293 | Apply a verified supported amount receipt while projection catches up. |
+| method | `CloudAuthorityMixin._v2_restore_invalid_amount_ack `(private)`` | 8446 |  |
+| method | `CloudAuthorityMixin._v2_apply_committed_flow_display `(private)`` | 8516 |  |
+| method | `CloudAuthorityMixin._v2_request_committed_project_display `(private)`` | 8542 |  |
+| method | `CloudAuthorityMixin._v2_on_authoritative_mutation_completed `(private)`` | 8569 |  |
+| method | `CloudAuthorityMixin._v2_on_authoritative_mutation_failed `(private)`` | 8623 |  |
+| method | `CloudAuthorityMixin._v2_retain_failed_leaf_input `(private)`` | 8735 |  |
+| method | `CloudAuthorityMixin._v2_notify_mutation_dialog `(private)`` | 8747 |  |
+| method | `CloudAuthorityMixin._v2_refresh_scoped_dialog_after_mutation `(private)`` | 8755 |  |
+| method | `CloudAuthorityMixin._v2_restore_cloud_mutation_failure_hint `(private)`` | 8767 |  |
+| method | `CloudAuthorityMixin._v2_start_authoritative_job `(private)`` | 8783 |  |
+| method | `CloudAuthorityMixin._v2_start_authoritative_job_type `(private)`` | 8836 | Build one idempotent server job for the active authoritative scope. |
+| method | `CloudAuthorityMixin._v2_on_authoritative_job_progress `(private)`` | 8867 |  |
+| method | `CloudAuthorityMixin._v2_on_authoritative_job_completed `(private)`` | 8878 |  |
+| method | `CloudAuthorityMixin._v2_on_authoritative_job_failed `(private)`` | 8886 |  |
+| method | `CloudAuthorityMixin._v2_finish_authoritative_job `(private)`` | 8903 |  |
+| method | `CloudAuthorityMixin._v2_retain_cloud_worker `(private)`` | 8917 | Keep Qt threads alive until their terminal signal; never block the UI. |
+| method | `CloudAuthorityMixin._v2_queue_finished_cloud_worker_release `(private)`` | 8927 | Release a finished worker on the next owner-thread event-loop turn. |
+| method | `CloudAuthorityMixin._v2_release_finished_cloud_worker `(private)`` | 8936 |  |
+| function | `_missing_presentation_value `(private)`` | 8946 |  |
+| function | `_cloud_display_values `(private)`` | 8950 | Resolve canonical visible fields without translating business values. |
+| function | `_display_value `(private)`` | 8990 |  |
+| function | `_canonical_flow_query_request `(private)`` | 9188 | Mirror server normalization so its response hash is predictable. |
+| function | `_flow_query_hash `(private)`` | 9234 |  |
+| function | `_flow_download_filter_key `(private)`` | 9244 | Separate verified query filters from sorting and arriving page rows. |
+| function | `_flow_query_request_cursor `(private)`` | 9263 |  |
+| function | `_flow_prefetch_snapshot_identity `(private)`` | 9273 | Identity that must remain stable for an in-flight FLOW prefetch. |
+| function | `_flow_snapshot_with_preference_authority `(private)`` | 9299 | Apply one validated preference revision to the independent FLOW base. |
+| function | `_cloud_scope_identity `(private)`` | 9323 |  |
+| function | `_cloud_grid_row_identity_candidates `(private)`` | 9332 | Return every canonical identity candidate carried by one cloud row. |
+| function | `_capture_cloud_grid_repaint_state `(private)`` | 9349 | Capture FLOW selection before a fail-closed model reset. |
+| function | `_restore_cloud_grid_repaint_state `(private)`` | 9365 | Restore selection and scroll after a device-local model reset. |
+| function | `_safe_int `(private)`` | 9387 |  |
+| function | `_is_revision_conflict `(private)`` | 9394 |  |
+| function | `_localized_mutation_field `(private)`` | 9403 | Translate a system field label without translating business values. |
+| function | `_mutation_error_state `(private)`` | 9413 | Return a language-neutral mutation failure suitable for later repaint. |
+| function | `_localized_mutation_error `(private)`` | 9429 | Map server failures to stable UI text while retaining diagnostic identity. |
+| function | `_require_mapping_keys `(private)`` | 9435 |  |
+| function | `_payment_timelines_from_payload `(private)`` | 9448 |  |
+| function | `_canonical_payment_period `(private)`` | 9512 |  |
+| function | `_payment_amounts_from_payload `(private)`` | 9521 |  |
+| function | `_payment_timeline_payload_map `(private)`` | 9543 |  |
+| function | `_valid_cost_report_capture_action `(private)`` | 9554 |  |
+| function | `_valid_cost_report_history_action `(private)`` | 9565 |  |
+| function | `_valid_cost_report_lifecycle_action `(private)`` | 9574 |  |
+| function | `_metric_table_from_payload `(private)`` | 9594 |  |
+| function | `_valid_metric_mutation_descriptor `(private)`` | 9735 |  |
+| function | `_is_cloud_auth_failure `(private)`` | 9749 |  |
+| function | `_is_cloud_permission_failure `(private)`` | 9755 | Return true when the server conclusively denied this business read. |
+| function | `_flow_query_failure_requires_fail_closed `(private)`` | 9761 | Classify query failures that revoke or invalidate visible authority. |
+| function | `_is_terminal_cloud_session_error `(private)`` | 9771 | Return true only when the server conclusively rejected live credentials. |
+| function | `_snapshot_has_complete_last_known_view `(private)`` | 9782 |  |
+| function | `_is_cloud_transport_failure `(private)`` | 9793 | A pending publication or service response does not prove a broken connection. |
+| function | `_is_transient_cloud_read_failure `(private)`` | 9807 | Return true only when a verified cached scope remains safe to display. |
 
 ### `costflow/app/controllers/download_controller.py`
 
