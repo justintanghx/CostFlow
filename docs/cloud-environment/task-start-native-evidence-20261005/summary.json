@@ -1,0 +1,125 @@
+{
+  "result": "passed",
+  "scope": "fresh cloud-task initialization and exact repeated verify/doctor",
+  "observed_date_utc": "2026-10-05",
+  "platform_auto_install_unverified": true,
+  "platform_install_behavior": "unverified",
+  "published_environment_version_reported_by_parent": "6ac33e6cf75c81a08911a170496290a7",
+  "initialization_source": {
+    "delivery": "complete pinned Start text explicitly forwarded by coordinating parent in task prompt",
+    "start_source_commit_reported_by_parent": "6cdc60dd7c90bd8f7f88c8952d311102d6dd5f5a",
+    "start_source_path": "docs/cloud-environment/task-start-95fda64d-20261005/Start.md",
+    "start_sha256_reported_by_parent": "f413b15c6c55f0fef7d8a074255917b8f857814234b0009d6d59490b9fb64b61",
+    "start_blob_independently_fetched": false,
+    "startup_shell_sha256": "932251506b29b4b62720f9f5c06dc92f612dc0d72cc598a909ec93a25bb15207",
+    "shell_encoding_note": "HTML display entities for shell redirection decoded to > and &; saved shell block executed twice without edits",
+    "installer_commit": "74ba3e166dfc19c18bacaf181fc160ddd8bbb912",
+    "installer_repository_path": "docs/cloud-environment/validated-95fda64d-20261005/Install.sh",
+    "installer_sha256": "14b74e11dc39b66305f2563fef3159d27b3d92fc67bbf5e2a4b4943aa1ac42e6",
+    "installer_blob_matches_fetched_commit": true,
+    "helper_commit": "ce15e7364e4fd615b47489dc493a2904af02d3f9",
+    "helper_tree": "88ca2d9e34e58d925407146f7457c4a6c685a3ce",
+    "helper_sha256": "b824b9f5a67e688dff2fce663e396f250dddeb7c3c1ea67916583f10bc5b5b1d",
+    "helper_blob_matches_fetched_commit": true,
+    "local_assistance_used": false
+  },
+  "first_execution": {
+    "exit": 0,
+    "mode": "initialized_in_task",
+    "helper_modes": [
+      "prepare",
+      "verify",
+      "verify"
+    ],
+    "helper_statuses": [
+      "passed",
+      "passed",
+      "passed"
+    ],
+    "dependencies_installed": [
+      true,
+      false,
+      false
+    ],
+    "doctor_count": 2,
+    "doctor_exit": 0,
+    "active_locked_requirements": 113,
+    "lock_mismatches": 0,
+    "pip_check": "passed",
+    "python_version": "3.13.7",
+    "optional_tencent_sdk_in_application_venv": false
+  },
+  "second_execution": {
+    "exit": 0,
+    "mode": "verified_existing",
+    "helper_modes": [
+      "verify"
+    ],
+    "helper_statuses": [
+      "passed"
+    ],
+    "dependencies_installed": [
+      false
+    ],
+    "doctor_count": 1,
+    "doctor_exit": 0,
+    "active_locked_requirements": 113,
+    "lock_mismatches": 0,
+    "pip_check": "passed",
+    "python_version": "3.13.7",
+    "optional_tencent_sdk_in_application_venv": false
+  },
+  "source": {
+    "checkout": "/workspace/CostFlow-Recovery-task-95fda64d",
+    "commit": "95fda64de9e06ddd31be23edcf09319dee42740a",
+    "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
+    "branch": "detached",
+    "git_status": "",
+    "lock_sha256": {
+      "requirements/cloud-locks.json": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+      "requirements/cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+      "requirements/cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+    }
+  },
+  "runtime": {
+    "python_version": "3.13.7",
+    "prefix": "/workspace/CostFlow-Recovery-venv-95fda64d",
+    "executable": "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
+    "active_locked_requirements": 113,
+    "lock_mismatches": 0,
+    "optional_tencent_sdk_in_application_venv": false,
+    "pip_check": "passed",
+    "dependencies_installed": false
+  },
+  "doctor_source_content_sha256": "f8adf73564e876160d9cf08ea9c8626cd834009d0f0a1506e57167388d4497fd",
+  "doctor_source_file_count": 2213,
+  "repeat_verification_only": true,
+  "original_stdout_sha256": {
+    "first-run.log": "769241313652320b0db9ab2c313b1d1161e2ea2012160c79350fba1f3f35e0b5",
+    "second-run.log": "1a9426cd59ed1ca71df87a4c0dc8601a75a7a939c776acc73ac6bd646091f1e4"
+  },
+  "stdout_export": "whitelisted helper/doctor results summarized here; no raw log upload",
+  "sensitive_content_review": {
+    "result": "passed",
+    "method": "reviewed task stdout and protocol; no credential/private-key/auth header/secret assignment patterns or sensitive existing environment values matched; export limited to whitelisted non-secret fields",
+    "raw_environment_values_exported": false
+  },
+  "preserved": {
+    "canonical_checkout_clean": true,
+    "old_e7_fingerprints_identical": true
+  },
+  "business_secrets_network_permissions_gha_production_signing_changes_during_initialization": false,
+  "acceptance_not_established": [
+    "platform automatic Install",
+    "platform injected Start",
+    "published filesystem inheritance",
+    "reusable environment updated",
+    "product",
+    "Windows",
+    "signing",
+    "restore",
+    "staging",
+    "full cloud chain",
+    "production"
+  ]
+}

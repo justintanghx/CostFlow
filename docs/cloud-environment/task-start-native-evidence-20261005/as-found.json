@@ -1,0 +1,20 @@
+{
+  "as_found": "dedicated_paths_absent",
+  "inheritance": "unverified",
+  "dedicated_paths": [
+    {
+      "path": "/workspace/CostFlow-Recovery-task-95fda64d",
+      "state": "absent"
+    },
+    {
+      "path": "/workspace/CostFlow-Recovery-venv-95fda64d",
+      "state": "absent"
+    },
+    {
+      "path": "/workspace/CostFlow-Recovery-bootstrap-b824b9f5a67e.py",
+      "state": "absent"
+    }
+  ],
+  "initialization_authority": "complete explicit startup protocol supplied in new cloud-task prompt",
+  "platform_auto_install_unverified": true
+}

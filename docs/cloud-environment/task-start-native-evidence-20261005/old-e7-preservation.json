@@ -1,0 +1,72 @@
+{
+  "unchanged": true,
+  "before": {
+    "paths": [
+      {
+        "bytes": 14001,
+        "entries": 1,
+        "path": "/workspace/CostFlow-Recovery-bootstrap-e7a82530.py",
+        "sha256_inventory": "37e4ca135aa1f7a4de044b483d8ca35ad7ec0080384c8059b8f4620c3be90335",
+        "state": "present"
+      },
+      {
+        "bytes": 47824410,
+        "entries": 1740,
+        "path": "/workspace/CostFlow-Recovery-task-e7a82530",
+        "sha256_inventory": "2c2e5b95c4ca210a7090f352f2d69c878fe178383d8e209ab668895f85e3ca0d",
+        "state": "present"
+      },
+      {
+        "path": "/workspace/CostFlow-Recovery-venv-e7a82530",
+        "state": "absent"
+      }
+    ],
+    "git": {
+      "branch": "",
+      "branch_exit": 1,
+      "dirty": "",
+      "dirty_exit": 0,
+      "head": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+      "head_exit": 0,
+      "path": "/workspace/CostFlow-Recovery-task-e7a82530",
+      "tree": "936007bd3197e0a53a49f9a8c580b6f67262cc17",
+      "tree_exit": 0
+    }
+  },
+  "after": {
+    "paths": [
+      {
+        "bytes": 14001,
+        "entries": 1,
+        "path": "/workspace/CostFlow-Recovery-bootstrap-e7a82530.py",
+        "sha256_inventory": "37e4ca135aa1f7a4de044b483d8ca35ad7ec0080384c8059b8f4620c3be90335",
+        "state": "present"
+      },
+      {
+        "bytes": 47824410,
+        "entries": 1740,
+        "path": "/workspace/CostFlow-Recovery-task-e7a82530",
+        "sha256_inventory": "2c2e5b95c4ca210a7090f352f2d69c878fe178383d8e209ab668895f85e3ca0d",
+        "state": "present"
+      },
+      {
+        "path": "/workspace/CostFlow-Recovery-venv-e7a82530",
+        "state": "absent"
+      }
+    ],
+    "git": {
+      "branch": "",
+      "branch_exit": 1,
+      "dirty": "",
+      "dirty_exit": 0,
+      "head": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+      "head_exit": 0,
+      "path": "/workspace/CostFlow-Recovery-task-e7a82530",
+      "tree": "936007bd3197e0a53a49f9a8c580b6f67262cc17",
+      "tree_exit": 0
+    }
+  },
+  "fingerprint_method": "SHA-256 of sorted recursive entry records: relative path, mode, uid, gid, size, mtime_ns, symlink target or regular-file SHA-256; includes .git; excludes atime",
+  "historical_e7_helper_or_checkout_executed": false,
+  "dedicated_e7_venv_remained_absent": true
+}
