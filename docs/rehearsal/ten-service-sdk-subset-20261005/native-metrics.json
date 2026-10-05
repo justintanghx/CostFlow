@@ -1,0 +1,139 @@
+[
+  {
+    "property": "native_streaming_sdk_scale",
+    "record": {
+      "SDK_contents_empty": true,
+      "baseline_open_fds": 5,
+      "candidate_names": [
+        "platforms"
+      ],
+      "elapsed_seconds": 0.10176269800285809,
+      "entries": 2050,
+      "euid": 1000,
+      "final_open_fds": 5,
+      "hard_address_space_bytes": 268435456,
+      "hard_open_fd_limit": 256,
+      "host_capacity_is_model": true,
+      "maximum_depth": 1,
+      "maximum_rss_bytes": 19726336,
+      "native_ten_service_qualified": false,
+      "outside_target_preserved": true,
+      "peak_open_fds": 10,
+      "production_calls": 0,
+      "reason": null,
+      "removed_children": 1,
+      "root_and_ancestor_identities_preserved": true,
+      "shape": "wide"
+    }
+  },
+  {
+    "property": "native_streaming_sdk_scale",
+    "record": {
+      "SDK_contents_empty": true,
+      "baseline_open_fds": 5,
+      "candidate_names": [
+        ".knownPackages",
+        ".temp",
+        "build-tools",
+        "cmake",
+        "cmdline-tools",
+        "extras",
+        "licenses",
+        "ndk",
+        "packages-list.txt",
+        "platform-tools",
+        "platforms"
+      ],
+      "elapsed_seconds": 1.4200249679852277,
+      "entries": 99482,
+      "euid": 1000,
+      "final_open_fds": 5,
+      "hard_address_space_bytes": 268435456,
+      "hard_open_fd_limit": 256,
+      "host_capacity_is_model": true,
+      "maximum_depth": 1,
+      "maximum_rss_bytes": 27066368,
+      "native_ten_service_qualified": false,
+      "outside_target_preserved": true,
+      "peak_open_fds": 10,
+      "production_calls": 0,
+      "reason": null,
+      "removed_children": 11,
+      "root_and_ancestor_identities_preserved": true,
+      "shape": "actual_eleven_large"
+    }
+  },
+  {
+    "property": "native_streaming_sdk_scale",
+    "record": {
+      "SDK_contents_empty": true,
+      "baseline_open_fds": 5,
+      "candidate_names": [
+        "platforms"
+      ],
+      "elapsed_seconds": 0.018261941004311666,
+      "entries": 130,
+      "euid": 1000,
+      "final_open_fds": 5,
+      "hard_address_space_bytes": 268435456,
+      "hard_open_fd_limit": 256,
+      "host_capacity_is_model": true,
+      "maximum_depth": 128,
+      "maximum_rss_bytes": 19427328,
+      "native_ten_service_qualified": false,
+      "outside_target_preserved": true,
+      "peak_open_fds": 137,
+      "production_calls": 0,
+      "reason": null,
+      "removed_children": 1,
+      "root_and_ancestor_identities_preserved": true,
+      "shape": "depth128"
+    }
+  },
+  {
+    "property": "native_streaming_sdk_scale",
+    "record": {
+      "SDK_contents_empty": false,
+      "baseline_open_fds": 5,
+      "candidate_names": [
+        "platforms"
+      ],
+      "elapsed_seconds": 0.005740651016822085,
+      "entries": null,
+      "euid": 1000,
+      "final_open_fds": 5,
+      "hard_address_space_bytes": 268435456,
+      "hard_open_fd_limit": 256,
+      "host_capacity_is_model": true,
+      "maximum_depth": 0,
+      "maximum_rss_bytes": 19292160,
+      "native_ten_service_qualified": false,
+      "outside_target_preserved": true,
+      "peak_open_fds": 136,
+      "production_calls": 0,
+      "reason": "sdk_scan_depth_bound",
+      "removed_children": 0,
+      "root_and_ancestor_identities_preserved": true,
+      "shape": "depth129"
+    }
+  },
+  {
+    "property": "native_sdk_subset",
+    "record": {
+      "elapsed_seconds": 0.6859954630199354,
+      "fresh_selected_entries": 49839,
+      "historical_total_entries": 311347,
+      "host_capacity_is_model": true,
+      "native_ten_service_qualified": false,
+      "production_calls": 0,
+      "removed": 3,
+      "selected": [
+        "ndk",
+        "build-tools",
+        "extras"
+      ],
+      "unselected_direct_identities_preserved": true,
+      "unselected_subtree_open_enumeration": 0
+    }
+  }
+]

@@ -24,6 +24,21 @@ ROOT = Path(__file__).resolve().parents[1]
 NDK_VERSION = "27.3.13750724"
 
 
+def sdk_fixture_capacity(sdk, *, fail_readback=False):
+    """Explicit host-capacity model based on test-owned lstat allocation, no payload reads."""
+    credit = 0
+    for child in sdk.iterdir():
+        info = child.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            for directory, _, files in os.walk(child, followlinks=False):
+                if Path(directory) != child:
+                    credit += Path(directory).lstat().st_blocks * 512
+                credit += sum((Path(directory) / name).lstat().st_blocks * 512 for name in files)
+        else:
+            credit += info.st_blocks * 512
+    return SimpleNamespace(free=mod.CAPACITY_TARGET - credit - (1 if fail_readback and credit == 0 else 0))
+
+
 @pytest.mark.parametrize("phase", ["preflight", "capture"])
 def test_sdk_fwalk_classification_error_refuses_without_deletion(root_device_fixture, monkeypatch, phase):
     """Inject a stdlib classification error over real owned files, with modelled capacity."""
@@ -481,8 +496,7 @@ def sdk_tree(root_device_fixture, monkeypatch):
     (ndk / "outside-link").symlink_to(foreign)
     monkeypatch.setattr(mod, "SDK_ROOT", sdk)
     monkeypatch.setenv("GITHUB_RUN_ID", "123")
-    monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=mod.CAPACITY_TARGET +
-        (4096 if not any(sdk.iterdir()) else -4096)))
+    monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: sdk_fixture_capacity(sdk))
     return sdk, foreign
 
 
@@ -605,7 +619,8 @@ def test_sdk_contents_rebinds_capture_and_preserves_changed_payloads(monkeypatch
     assert applied and sdk.exists() and foreign.read_bytes() == b"must_be_preserved"
     if mutation == "child_replacement":
         assert original.is_file()
-        assert (sdk / cap["capture_name"] / ".knownPackages").read_text() == "replacement must remain"
+        assert (sdk / ".knownPackages").read_text() == "replacement must remain"
+        assert not cap.get("capture_name")
         assert cap["removed_children"] == 0
     elif mutation == "captured_inventory":
         assert (sdk / cap["capture_name"] / "ndk" / NDK_VERSION / "nested/payload").read_bytes() == b"changed payload remains"
@@ -651,7 +666,7 @@ def test_capacity_finalizer_records_pending_child_without_resuming_cleanup(monke
     assert json.loads((public / "summary.json").read_text())["capacity_preparation"]["pending_children"] == 1
 
 
-@pytest.mark.parametrize("case", ["success", "wrong_revision", "permission_denied", "threshold_sufficient", "above_sufficient", "target_readback_failed", "rmtree_timeout", "unverified_source", "memory_insufficient", "host_cpu_insufficient", "time_insufficient", "scan_depth_bound"])
+@pytest.mark.parametrize("case", ["success", "wrong_revision", "permission_denied", "threshold_sufficient", "above_sufficient", "target_readback_failed", "rmtree_timeout", "unverified_source", "memory_insufficient", "host_cpu_insufficient", "time_insufficient", "time_narrow", "scan_depth_bound"])
 def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(monkeypatch, root_device_fixture, case):
     tmp_path = root_device_fixture
     sdk = tmp_path / "android/sdk"
@@ -679,6 +694,8 @@ def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(
     monkeypatch.setenv("CF_TEN_ABSOLUTE_DEADLINE", str(time.monotonic() + 1300))
     if case == "time_insufficient":
         monkeypatch.setenv("CF_TEN_ABSOLUTE_DEADLINE", str(time.monotonic() + 1160))
+    elif case == "time_narrow":
+        monkeypatch.setenv("CF_TEN_ABSOLUTE_DEADLINE", str(time.monotonic() + 1195))
     monkeypatch.setattr(mod, "verify_source", lambda *a: None)
     monkeypatch.setattr(mod.subprocess, "check_output", lambda *a, **kw: "e" * 40)
     def docker_info(argv, **kw):
@@ -692,8 +709,8 @@ def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(
     monkeypatch.setattr(mod.resource, "setrlimit", lambda kind, pair: limits.append((kind, pair)))
     sufficient = case in {"threshold_sufficient", "above_sufficient"}
     free = mod.CAPACITY_TARGET + (4096 if case == "above_sufficient" else 0)
-    monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=free if sufficient else
-        mod.CAPACITY_TARGET + (4096 if not any(sdk.iterdir()) and case != "target_readback_failed" else -4096)))
+    monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=free) if sufficient else
+        sdk_fixture_capacity(sdk, fail_readback=case == "target_readback_failed"))
     if sufficient:
         monkeypatch.setattr(mod, "reclaim_sdk_contents", lambda *a: pytest.fail("sufficient capacity opened SDK"))
     if case == "scan_depth_bound":
@@ -720,8 +737,9 @@ def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(
         assert record["production_calls"] == 0 and set(path.name for path in public.iterdir()) == {"summary.json"}
         if sufficient:
             assert result == 0 and cap["reclamation_required"] is False and cap["selected"] == []
-        elif case in {"success", "wrong_revision"}:
+        elif case in {"success", "wrong_revision", "time_narrow"}:
             assert result == 0 and not list(sdk.iterdir()) and cap["root_preserved"] and cap["removed_children"] == 2
+            assert 0 < cap["sdk_preparation_budget_seconds"] <= (14 if case == "time_narrow" else 109)
         else:
             assert result == 1 and record["failure"] == {"unverified_source": "sdk_unused_source_unverified",
                 "memory_insufficient": "early_host_memory_insufficient", "host_cpu_insufficient": "early_host_cpu_insufficient",
@@ -731,6 +749,9 @@ def test_post_bootstrap_preparation_real_tree_and_explicit_host_capacity_models(
             assert cap["removed_children"] == (2 if case == "target_readback_failed" else 0)
             if case == "rmtree_timeout":
                 assert cap["pending_children"] == 1 and cap["root_preserved"] and cap["error_class"] == "TimeoutError"
+                assert cap["failed_operation"] == "delete" and cap["sdk_cleanup"]["complete"] is False
+                assert record["cleanup"]["complete"] is False
+                assert record["cleanup"]["stages"]["images_containers"]["complete"] is True
             entry = record["capacity_observations"]["entry"]
             assert record["failed_stage"] == "capacity_preparation" and type(entry["root_available_bytes"]) is int
             assert entry["root_required_bytes"] == mod.CAPACITY_TARGET and entry["seconds_required"] == 1170
@@ -1291,7 +1312,8 @@ def test_public_summary_bound_cannot_upload_unbounded_content(tmp_path):
 
 
 @pytest.mark.parametrize("failure", [True, False])
-def test_current_controller_or_failure_always_runs_cleanup_and_sanitizes(monkeypatch, tmp_path, env, failure):
+@pytest.mark.parametrize("sdk_incomplete", [True, False])
+def test_current_controller_or_failure_always_runs_cleanup_and_sanitizes(monkeypatch, tmp_path, env, failure, sdk_incomplete):
     import signal
     state = {"cleanup": False}
     monkeypatch.setattr(mod, "verify_source", lambda *a: None)
@@ -1313,11 +1335,14 @@ def test_current_controller_or_failure_always_runs_cleanup_and_sanitizes(monkeyp
     monkeypatch.setattr(mod, "Acquisition", Fake)
     monkeypatch.setenv("CF_TEN_ABSOLUTE_DEADLINE", str(time.monotonic() + 1200))
     monkeypatch.setenv("GITHUB_RUN_ID", env["GITHUB_RUN_ID"])
+    if sdk_incomplete:
+        (tmp_path / "summary.json").write_text(json.dumps({"capacity_preparation": {
+            "schema": "costflow.ten_cloud_sdk_capacity.v2", "sdk_cleanup": {"complete": False}}}))
     old = signal.getsignal(signal.SIGTERM)
     result = mod.run(tmp_path, tmp_path, tmp_path, mod.inputs(env))
-    assert state["cleanup"] is True and result == int(failure)
+    assert state["cleanup"] is True and result == int(failure or sdk_incomplete)
     receipt = json.loads((tmp_path / "summary.json").read_text())
-    assert receipt["native_ten_service_qualified"] is (not failure)
+    assert receipt["native_ten_service_qualified"] is (not failure and not sdk_incomplete)
     assert "private_fixture" not in (tmp_path / "summary.json").read_text()
     assert signal.getsignal(signal.SIGTERM) == old
 

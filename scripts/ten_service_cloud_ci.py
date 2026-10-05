@@ -27,7 +27,7 @@ import time
 import uuid
 from contextlib import closing
 from datetime import UTC, datetime
-from itertools import chain
+from itertools import chain, islice
 from pathlib import Path
 
 if __package__:
@@ -130,6 +130,9 @@ def public_diagnostic(record):
         "stage=" + public_code(record.get("failed_stage")),
         "reason=" + public_code(record.get("failure", record.get("code", "none"))),
         "cleanup=" + public_code(record.get("cleanup", {}).get("status"))]
+    sdk = record.get("capacity_preparation", {})
+    if sdk.get("failed_operation"):
+        fields.append("sdk_operation=" + public_code(sdk["failed_operation"]))
     runtime = record.get("runtime_evidence")
     runtime = runtime if type(runtime) is dict else {}
     for key in ("failed_substage", "runtime_failure", "runtime_terminal_failure"):
@@ -175,6 +178,20 @@ def public_receipt(path, record):
             record["capacity_preparation"] = previous
         if "capacity_observations" not in record:
             record["capacity_observations"] = {"entry": entry_numbers(prior)}
+    sdk = record.get("capacity_preparation", {}).get("sdk_cleanup")
+    if isinstance(sdk, dict):
+        cleanup = record.setdefault("cleanup", {"complete": False, "status": "unavailable"})
+        stages = cleanup.setdefault("stages", {})
+        stages.setdefault("images_containers", {"complete": cleanup.get("complete") is True,
+            "scope": cleanup.get("scope", "owned images and containers")})
+        stages["sdk"] = sdk
+        cleanup["complete"] = stages["images_containers"]["complete"] and sdk.get("complete") is True
+        cleanup["status"] = "complete" if cleanup["complete"] else "cleanup_incomplete"
+        if sdk.get("complete") is not True:
+            cleanup.update(complete=False, status="cleanup_incomplete")
+            if record.get("status") in {"passed", "prepared"}:
+                record.update(status="failed", native_ten_service_qualified=False,
+                    failure="sdk_cleanup_readback_unverified", failed_stage="sdk_finalization")
     raw = (json.dumps(record, indent=2, sort_keys=True) + "\n").encode()
     require(len(raw) <= 48 * 1024, "public_receipt_bound")
     path.write_bytes(raw)
@@ -278,6 +295,7 @@ def sdk_metadata_snapshot(sdk_fd, cap, deadline, checkpoint):
         cap["candidates"].append(candidate)
         projected = dict(cap, candidates=[dict(row, allocated_bytes=2**60, entries=2**60,
             scan_mode="stdlib_fwalk_metadata_only", maximum_depth=SDK_SCAN_MAX_DEPTH,
+            preflight_seconds=999.999, capture_recheck_seconds=999.999, deletion_seconds=999.999,
             metadata_rechecked_after_capture=True, status="removal_pending")
             for row in cap["candidates"]], selected=[row["name"] for row in cap["candidates"]],
             conservative_reclaim_bytes=2**60, allocated_bytes=2**60, entries=2**60)
@@ -300,6 +318,7 @@ def sdk_metadata_snapshot(sdk_fd, cap, deadline, checkpoint):
 def reclaim_sdk_contents(cap, deadline, protected, checkpoint):
     """One authorized unused SDK subtree; preserve roots, ancestors and permissions."""
     require(shutil.rmtree.avoids_symlink_attacks and os.access in os.supports_effective_ids, "sdk_safe_stdlib_unavailable")
+    started = time.monotonic()
     sdk_fd, ancestors = storage.literal_directory_fd(SDK_ROOT)
     capture_fd = None
     capture_name = ".costflow-sdk-capture-" + os.environ["GITHUB_RUN_ID"]
@@ -309,7 +328,7 @@ def reclaim_sdk_contents(cap, deadline, protected, checkpoint):
         cap.update(sdk_root=str(SDK_ROOT), root_ancestor_identities=ancestors, root_preserved=True,
             root_identity={"device": owner.st_dev, "inode": owner.st_ino, "uid": owner.st_uid, "gid": owner.st_gid,
                 "mode": oct(owner.st_mode), "type": "d", "effective_write_search": writable},
-            candidates=[], selected=[], removed_children=0, preflight_complete=False,
+            candidates=[], selected=[], removed_children=0, preflight_complete=False, operation="snapshot",
             metadata_scope="direct_child_identity_and_streamed_capacity", scan_maximum_depth=SDK_SCAN_MAX_DEPTH)
         checkpoint()
         require(owner.st_dev == Path("/").stat().st_dev, "sdk_root_rejected")
@@ -317,27 +336,53 @@ def reclaim_sdk_contents(cap, deadline, protected, checkpoint):
         require(writable, "sdk_directory_not_writable")
         require(not any(mount == SDK_ROOT or SDK_ROOT in mount.parents for mount in storage.literal_mounts()), "sdk_mount_rejected")
         require(not any(path.is_relative_to(SDK_ROOT) for path in protected), "required_tool_in_sdk_candidate")
-        names = sdk_metadata_snapshot(sdk_fd, cap, deadline, checkpoint)
+        sdk_metadata_snapshot(sdk_fd, cap, deadline, checkpoint)
         candidates = cap["candidates"]
+        # Check every direct identity, but never enumerate an unselected subtree.
         for candidate in candidates:
             name, identity = candidate["name"], candidate["identity"]
-            cap["active_candidate"] = name
-            checkpoint()
             require(not name.startswith(".costflow-sdk-capture-"), "sdk_pending_capture_rejected")
             require(identity[1] in {"d", "f", "l"}, "sdk_top_child_type_rejected")
             require(identity[2] == owner.st_dev and (identity[4], identity[5]) == (owner.st_uid, owner.st_gid)
                 and (identity[1] not in {"f", "l"} or candidate["links"] == 1), "sdk_owner_or_device_unverified")
+        def namespace(*, captured=None, capture_present=False):
+            require(time.monotonic() < deadline, "sdk_cleanup_deadline_or_reserve")
+            check_fd, _ = storage.literal_directory_fd(SDK_ROOT, ancestors)
+            os.close(check_fd)
+            require(not any(mount == SDK_ROOT or SDK_ROOT in mount.parents for mount in storage.literal_mounts()), "sdk_mount_rejected")
+            remaining = [row for row in candidates if row["status"] != "removed" and row["name"] != captured]
+            with os.scandir(sdk_fd) as iterator:
+                observed_names = {entry.name for entry in islice(iterator, SDK_TOP_ENTRIES + 2)}
+            require(len(observed_names) <= SDK_TOP_ENTRIES + 1, "sdk_child_list_changed")
+            require(observed_names == {*(row["name"] for row in remaining),
+                *([capture_name] if capture_present else [])}, "sdk_child_list_changed")
+            for row in remaining:
+                observed = storage.literal_stat("", os.stat(row["name"], dir_fd=sdk_fd, follow_symlinks=False))
+                require(observed[:7] == row["identity"] and observed[9] == row["links"], "sdk_child_identity_changed")
+        selected = []
+        cap["conservative_reclaim_bytes"] = 0
+        priority = {name: index for index, name in enumerate(("ndk", "build-tools", "extras"))}
+        for candidate in sorted(candidates, key=lambda row: (priority.get(row["name"], 3), row["name"])):
+            name, identity = candidate["name"], candidate["identity"]
+            cap.update(operation="preflight", active_candidate=name)
+            checkpoint()
             expected = dict(ancestors)
-            metadata = sdk_tree_metadata(SDK_ROOT / name, deadline, owner, expected, cap)
+            scan_started = time.monotonic()
+            try:
+                metadata = sdk_tree_metadata(SDK_ROOT / name, deadline, owner, expected, cap)
+            finally:
+                candidate["preflight_seconds"] = round(time.monotonic() - scan_started, 3)
             require(metadata["identity"] == identity, "sdk_child_identity_changed")
             candidate.update(metadata, status="verified")
+            selected.append(candidate)
+            # Old observations only order scans; credit is this run's validated stat data.
+            cap["conservative_reclaim_bytes"] += metadata["allocated_bytes"] - (
+                os.stat(name, dir_fd=sdk_fd, follow_symlinks=False).st_blocks * 512 if identity[1] == "d" else 0)
+            if shutil.disk_usage("/").free + cap["conservative_reclaim_bytes"] >= CAPACITY_TARGET:
+                break
         cap.pop("active_candidate", None)
-        cap.update(preflight_complete=True, selected=names, allocated_bytes=sum(row["allocated_bytes"] for row in candidates),
-            entries=sum(row["entries"] for row in candidates))
-        # Exclude direct directory blocks and capture scratch from reclaim credit.
-        cap["conservative_reclaim_bytes"] = sum(row["allocated_bytes"] - (
-            os.stat(row["name"], dir_fd=sdk_fd, follow_symlinks=False).st_blocks * 512 if row["identity"][1] == "d" else 0)
-            for row in candidates)
+        cap.update(preflight_complete=True, operation="planned", selected=[row["name"] for row in selected],
+            allocated_bytes=sum(row["allocated_bytes"] for row in selected), entries=sum(row["entries"] for row in selected))
         # Reserve worst-case statuses/failure/final fields before the first mutation.
         require(len(json.dumps(cap, ensure_ascii=True).encode()) <= SDK_METADATA_LIMIT - 2048, "sdk_metadata_bound")
         checkpoint()
@@ -345,16 +390,17 @@ def reclaim_sdk_contents(cap, deadline, protected, checkpoint):
             "unused_sdk_capacity_insufficient")
         require(re.fullmatch(r"[0-9]{1,20}", os.environ["GITHUB_RUN_ID"]), "sdk_run_identity_rejected")
         require(time.monotonic() < deadline and shutil.disk_usage("/").free >= 8 * GIB, "sdk_cleanup_deadline_or_reserve")
-        require(sorted(os.listdir(sdk_fd)) == names, "sdk_child_list_changed")
+        namespace()
         check_fd, _ = storage.literal_directory_fd(SDK_ROOT, ancestors)
         os.close(check_fd)
+        cap["capture_name"] = capture_name
         os.mkdir(capture_name, mode=0o700, dir_fd=sdk_fd)
         capture_fd = os.open(capture_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=sdk_fd)
         capture = os.fstat(capture_fd)
         capture_identity = [capture.st_dev, capture.st_ino, capture.st_uid, capture.st_gid, capture.st_mode]
         require(capture.st_dev == owner.st_dev and capture.st_uid == os.getuid() and stat.S_IMODE(capture.st_mode) == 0o700,
             "sdk_capture_owner_unverified")
-        cap["capture_name"] = capture_name
+        cap["capture_identity"] = capture_identity
         def rebind_capture():
             check_fd, _ = storage.literal_directory_fd(SDK_ROOT, ancestors)
             os.close(check_fd)
@@ -362,46 +408,62 @@ def reclaim_sdk_contents(cap, deadline, protected, checkpoint):
             require([observed[2], observed[3], observed[4], observed[5], observed[6]] == capture_identity,
                 "sdk_capture_identity_changed")
             require(not any(mount == SDK_ROOT or SDK_ROOT in mount.parents for mount in storage.literal_mounts()), "sdk_mount_rejected")
-        for candidate in candidates:
+        for candidate in selected:
+            cap.update(operation="capture", active_candidate=candidate["name"])
             require(time.monotonic() < deadline and shutil.disk_usage("/").free >= 8 * GIB, "sdk_cleanup_deadline_or_reserve")
             rebind_capture()
             candidate["status"] = "capture_pending"
             checkpoint()
             rebind_capture()
-            require(set(os.listdir(sdk_fd)) == {capture_name, *(row["name"] for row in candidates if row["status"] != "removed")},
-                "sdk_child_list_changed")
+            namespace(capture_present=True)
             os.rename(candidate["name"], candidate["name"], src_dir_fd=sdk_fd, dst_dir_fd=capture_fd)
             captured = storage.literal_stat("", os.stat(candidate["name"], dir_fd=capture_fd, follow_symlinks=False))
             require(captured[:7] == candidate["identity"], "sdk_child_identity_changed")
             expected = dict(ancestors)
             expected[str(SDK_ROOT / capture_name)] = capture_identity
-            observed = sdk_tree_metadata(SDK_ROOT / capture_name / candidate["name"], deadline, owner, expected, cap)
+            cap["operation"] = "capture_recheck"
+            scan_started = time.monotonic()
+            try:
+                observed = sdk_tree_metadata(SDK_ROOT / capture_name / candidate["name"], deadline, owner, expected, cap)
+            finally:
+                candidate["capture_recheck_seconds"] = round(time.monotonic() - scan_started, 3)
             require(all(observed[key] == candidate[key] for key in ("allocated_bytes", "entries", "maximum_depth")),
                 "sdk_child_capacity_changed")
             candidate["metadata_rechecked_after_capture"] = True
             candidate["status"] = "removal_pending"
+            cap["operation"] = "delete"
             checkpoint()
             rebind_capture()
+            namespace(captured=candidate["name"], capture_present=True)
             require(storage.literal_stat("", os.stat(candidate["name"], dir_fd=capture_fd, follow_symlinks=False))[:7]
                 == candidate["identity"], "sdk_child_identity_changed")
             require(time.monotonic() < deadline and shutil.disk_usage("/").free >= 8 * GIB, "sdk_cleanup_deadline_or_reserve")
-            if candidate["identity"][1] == "d":
-                shutil.rmtree(candidate["name"], dir_fd=capture_fd)
-            else:
-                os.unlink(candidate["name"], dir_fd=capture_fd)
+            delete_started = time.monotonic()
+            try:
+                if candidate["identity"][1] == "d":
+                    shutil.rmtree(candidate["name"], dir_fd=capture_fd)
+                else:
+                    os.unlink(candidate["name"], dir_fd=capture_fd)
+            finally:
+                candidate["deletion_seconds"] = round(time.monotonic() - delete_started, 3)
             require(candidate["name"] not in os.listdir(capture_fd), "sdk_child_remains")
             candidate["status"] = "removed"
             cap["removed_children"] += 1
             checkpoint()
+        cap.update(operation="finalize")
+        cap.pop("active_candidate", None)
         rebind_capture()
         os.rmdir(capture_name, dir_fd=sdk_fd)
         cap["capture_removed"] = True
         check_fd, _ = storage.literal_directory_fd(SDK_ROOT, ancestors)
         os.close(check_fd)
-        require(not os.listdir(sdk_fd), "sdk_unexpected_content_remains")
+        namespace()
+        cap["remaining_children"] = sum(row["status"] != "removed" for row in candidates)
+        cap["remaining_namespace_verified"] = True
         cap["root_preserved"] = True
         require(shutil.disk_usage("/").free >= CAPACITY_TARGET, "sdk_reclaim_readback_insufficient")
     finally:
+        cap["elapsed_seconds"] = round(time.monotonic() - started, 3)
         if capture_fd is not None:
             os.close(capture_fd)
         os.close(sdk_fd)
@@ -418,14 +480,35 @@ def capacity_evidence(private, public):
     if cap.get("schema") != "costflow.ten_cloud_sdk_capacity.v2":
         return 0
     cap["root_final_bytes"] = shutil.disk_usage("/").free
+    capture_absent, namespace_verified = "capture_name" not in cap, "root_ancestor_identities" not in cap
     if "root_ancestor_identities" in cap:
+        descriptor = None
         try:
             descriptor, _ = storage.literal_directory_fd(SDK_ROOT, cap["root_ancestor_identities"])
-            os.close(descriptor)
             cap["root_preserved"] = True
+            with os.scandir(descriptor) as iterator:
+                names = {entry.name for entry in islice(iterator, SDK_TOP_ENTRIES + 2)}
+            require(len(names) <= SDK_TOP_ENTRIES + 1, "sdk_metadata_bound")
+            capture_absent = cap.get("capture_name") not in names
+            remaining = [row for row in cap.get("candidates", []) if row["status"] != "removed"]
+            namespace_verified = set(names) == {row["name"] for row in remaining}
+            for row in remaining:
+                observed = storage.literal_stat("", os.stat(row["name"], dir_fd=descriptor, follow_symlinks=False))
+                namespace_verified &= observed[:7] == row.get("identity") and observed[9] == row.get("links")
+            namespace_verified &= not any(mount == SDK_ROOT or SDK_ROOT in mount.parents for mount in storage.literal_mounts())
         except (OSError, ValueError):
-            cap["root_preserved"] = False
+            if descriptor is None:
+                cap["root_preserved"] = False
+            namespace_verified = False
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
     cap["pending_children"] = sum(row["status"] in {"capture_pending", "removal_pending"} for row in cap.get("candidates", []))
+    complete = capture_absent and namespace_verified and cap["pending_children"] == 0
+    cap["sdk_cleanup"] = {"complete": complete, "status": "complete" if complete else "cleanup_incomplete",
+        "scope": "selected SDK candidates and owned capture; unselected direct identities preserved",
+        "capture_absent": capture_absent, "remaining_namespace_verified": namespace_verified,
+        "pending_children": cap["pending_children"], "recovery_boundary": "read_only_report_no_resume_or_unverified_deletion"}
     public_receipt(path, record)
     return 0
 
@@ -473,6 +556,7 @@ def early_docker_info(config, observation):
 
 def prepare_capacity(source, private, public, review):
     """Post-bootstrap capacity preparation; unprivileged fixed SDK contents only."""
+    capacity_started = time.monotonic()
     require(os.environ.get("CF_BOOTSTRAP_COMPLETED") == "true" and sys.version.split()[0] == "3.13.7",
         "post_bootstrap_capacity_required")
     verify_source(source, review["CF_SOURCE_SHA"], review["CF_SOURCE_TREE"])
@@ -481,7 +565,7 @@ def prepare_capacity(source, private, public, review):
     require(control == Path(os.environ["GITHUB_WORKSPACE"]) / "control", "capacity_control_path_rejected")
     tree = subprocess.check_output(["git", "-C", str(control), "rev-parse", "HEAD^{tree}"], text=True, timeout=10).strip()
     verify_source(control, review["CF_CONSTRUCTION_SHA"], tree)
-    end = min(time.monotonic() + 60, float(os.environ["CF_TEN_ABSOLUTE_DEADLINE"]) - 1170)
+    end = min(capacity_started + 110, float(os.environ["CF_TEN_ABSOLUTE_DEADLINE"]) - 1170 - 10)
     record = {"schema": "costflow.ten_cloud_public.v1", "status": "blocked", "failed_stage": "capacity_preparation",
         "native_ten_service_qualified": False, "production_recovery_qualified": False, "production_calls": 0,
         "source_commit": review["CF_SOURCE_SHA"], "source_tree": review["CF_SOURCE_TREE"],
@@ -552,6 +636,7 @@ def prepare_capacity(source, private, public, review):
         record["capacity_observations"]["entry"].update(root_available_bytes=cap["root_after_bytes"], root_deficit_bytes=0)
         record["status"] = "prepared"
     except BaseException as error:
+        record["capacity_preparation"]["failed_operation"] = record["capacity_preparation"].get("operation", "entry")
         record["capacity_preparation"]["error_class"] = type(error).__name__
         record["capacity_preparation"]["errno"] = error.errno if isinstance(error, OSError) else None
         record["failure"] = str(error) if isinstance(error, Blocked) else (
@@ -571,11 +656,16 @@ def prepare_capacity(source, private, public, review):
     finally:
         if config.exists():
             config.rmdir()
+        cap = record["capacity_preparation"]
+        if cap.get("capture_name") and not cap.get("capture_removed"):
+            cap["sdk_cleanup"] = {"complete": False, "status": "cleanup_incomplete",
+                "scope": "owned SDK capture awaiting read-only final report", "capture_absent": False}
         record["cleanup"] = {"complete": True, "status": "complete", "scope": "no image or container mutation admitted"}
         record["capacity_preparation"]["root_final_bytes"] = shutil.disk_usage("/").free
         public_receipt(public / "summary.json", record)
         capacity_evidence(private, public)
-    return 0 if record["status"] == "prepared" else 1
+    final = json.loads((public / "summary.json").read_bytes())
+    return 0 if final["status"] == "prepared" and final["capacity_preparation"]["sdk_cleanup"]["complete"] else 1
 
 
 def load_runtime(source):
@@ -1321,6 +1411,7 @@ def run(source, private, public, review):
                     report.update(failure="owned_cleanup_incomplete", failed_stage="owned_cleanup")
                 report["native_ten_service_qualified"] = passed
                 public_receipt(public / "summary.json", report)
+                passed = report["status"] == "passed" and report["native_ten_service_qualified"] is True
             finally:
                 for sig, handler in previous.items():
                     signal.signal(sig, handler)

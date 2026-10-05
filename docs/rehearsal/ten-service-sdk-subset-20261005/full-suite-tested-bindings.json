@@ -1,0 +1,14 @@
+{
+  "bindings": {
+    ".github/workflows/ten-service-cloud-rehearsal.yml": "c5768603ca46a399dfbdb565b737646b781883d607c4e7081d34e7da3fe5f4c7",
+    "scripts/ten_service_cloud_ci.py": "8c8a9c5840558c2cefe5d16943ce044ff26271206609afba5a738831a4fd5cd7",
+    "tests/test_ten_service_cloud_ci.py": "6cdd250a4f37029ae41a8430924882faf613fd9918a8046f515b487e2d136b45",
+    "tests/test_ten_service_sdk_subset.py": "51d26c388910f7d4deca319b591e41828fa0adf148a5055a25c42ea3ceb0b9bb"
+  },
+  "deselected": 40,
+  "elapsed_seconds": "35.680",
+  "note": "Full focused suite; final SDK-stage aggregation return-value alignment is separately verified without another native fixture rerun.",
+  "schema": "costflow.sdk_subset.full_suite_snapshot.v1",
+  "skipped": 0,
+  "tests": 327
+}

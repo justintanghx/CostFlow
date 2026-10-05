@@ -150,6 +150,17 @@ jobs:
         timeout-minutes: 20
         shell: bash
         run: |
+          python - <<'PY'
+          import json,os,pathlib
+          record=json.loads((pathlib.Path(os.environ['CF_PUBLIC_DIR'])/'summary.json').read_bytes())
+          assert record['status'] == 'prepared' and record['github_run_id'] == os.environ['GITHUB_RUN_ID']
+          cap=record['capacity_preparation']
+          assert cap['sdk_cleanup']['complete'] is True and cap.get('pending_children',0) == 0
+          assert cap['root_after_bytes'] >= 20*1024**3+64*1024**2
+          if cap['reclamation_required']:
+              assert cap['root_preserved'] is True and cap['capture_removed'] is True
+              assert cap['sdk_cleanup']['capture_absent'] is True
+          PY
           python -B "$GITHUB_WORKSPACE/control/scripts/ten_service_cloud_ci.py" --execute \
             --source-dir "$GITHUB_WORKSPACE/source" \
             --private-dir "$CF_PRIVATE_DIR" --public-dir "$CF_PUBLIC_DIR"
@@ -230,6 +241,7 @@ jobs:
           assert record.get('cleanup',{}).get('complete') is True
           assert set(record['workflow_outcomes'].values()) == {'success'}
           cap = record['capacity_preparation']
+          assert cap['sdk_cleanup']['complete'] is True
           assert cap['bootstrap_completed'] is True and cap['root_after_bytes'] >= 20*1024**3+64*1024**2
           assert cap.get('pending_children',0) == 0
           if cap['reclamation_required']:
