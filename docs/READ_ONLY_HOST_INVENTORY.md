@@ -15,9 +15,13 @@ future state-continuity acceptance. No command, grant or security setting change
 
 The same packet explains the minimum remaining recovery fields, the existing
 Content-only backup diagnostic proposal and why its consumed old ledger cannot
-be replayed. The **15 GiB / 65%** existing root floors both fail when applied
-to this report's snapshot. No new host report or backup command was called while
-preparing this publication. Later sections preserve dated historical preparation
+be replayed. The **15 GiB / 65% full ten-service deployment** floors both fail
+when applied to this report's snapshot. They do not gate read-only metadata or
+decide bounded single-database restore feasibility. That path requires measured
+decode/PGDATA peaks, memory load and per-operation reserves under the existing
+$0 budget; unknown measurements do not imply a need to buy resources. No new
+host report or backup command was called while preparing this publication.
+Later sections preserve dated historical preparation
 and approval facts; their earlier unavailable-route statements do not override
 this new measured result or grant broader access.
 

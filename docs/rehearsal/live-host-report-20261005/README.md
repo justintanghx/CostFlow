@@ -61,12 +61,29 @@ package version, deployed source or configuration provenance. A process health
 state is not application, migration or restore acceptance.
 
 The observed root free space is **12.934422 GiB**, usage **67.06%**. Comparison
-with the existing backup precheck's **15 GiB minimum free / 65% maximum usage**
-fails both floors; the free-space shortfall is **2,217,897,984 bytes**. This is
-a calculation from this timestamped snapshot, not a fresh action-time preflight.
-The report does not approve another staging stack, parallel production load,
-decode, restore, migration or deployment. No threshold is relaxed and no cleanup
-is performed by this evidence package.
+with the existing **full ten-service deployment** floors of **15 GiB minimum
+free / 65% maximum usage** fails both; the deployment-floor shortfall is
+**2,217,897,984 bytes**. This is a calculation from this timestamped snapshot,
+not a fresh action-time preflight. These deployment floors do **not** gate a
+read-only metadata observation or determine whether a bounded single-database
+restore can fit. The successful report itself was a read-only observation.
+
+A single-database decode/temporary restore uses the existing
+[measured resource worksheet](../daily-diagnostic-owner-update-proposal-20261003/resource-model.json)
+and [bounded diagnostic budget](../../SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md):
+actual compressed and decoded sizes, retained live artifacts, PGDATA/WAL/index
+peak, cached image/writable/config overhead, measured host memory load and
+accepted production reserves. Exclusive sequential stages may use the maximum
+of measured stage peaks; retained artifacts still count, and an existing source
+already reflected in free space is not counted twice. Tmpfs PGDATA counts within
+the container memory cap. Synthetic reserve examples and maximum allowed sizes
+are not measured production needs. Fresh resources, unchanged isolation/caps
+and the accepted per-operation budget must pass before mutation and throughout
+execution. Missing measurements leave feasibility undetermined; neither this
+snapshot nor the deployment floors imply that the single-database path is
+impossible or that new resources must be purchased. Incremental resource spend
+remains zero. No deployment threshold is relaxed, cleanup performed or restore
+authorized by this evidence package.
 
 ## Minimum missing facts and the already-prepared Content update
 
@@ -142,8 +159,10 @@ version record or activation was provisioned in this follow-up.
    existing private directory and bind the private activation to the existing
    route/grant/shared lock and actual directory/ledger identity. Preserve old state.
 3. After those gates, use the existing daily-diagnostic profile for one
-   observation. Treat partial_observation and failed resource floors as blocked
-   diagnostics. No repair, transfer, decode, restore, deployment or retry follows.
+   observation. Treat partial_observation as incomplete file evidence. Report
+   deployment-floor results separately; a failed deployment floor does not
+   block this read-only metadata observation or reject a single-database budget.
+   No repair, transfer, decode, restore, deployment or retry follows.
 
 This is a recommendation for a consolidated later decision, not authorization
 to perform those steps now. Existing encrypted private transfer/retention and
