@@ -37,6 +37,13 @@ deadline probes do not retroactively qualify the earlier service lifetimes or
 make the ten-service target ready. Production gates and reference flags remain
 unchanged.
 
+The separate [bounded projection fixture follow-up](../../docs/rehearsal/synthetic-projection-fixture-20261005/README.md)
+uses one cached ordinary PG15.8 and preserved native Python3.13.7. The retained
+empty-FLOW builder, four-job bootstrap and five real import jobs now complete;
+SQL and provider project-summary readback agree on50.00. This closes the fixture
+prerequisite only. Original image identities, Supabase/Admin blockers and failed
+deadline/disk assumptions remain distinct. All temporary resources were removed.
+
 ## What is defined and checked
 
 The owner-observed versions are `supabase/postgres:15.8.1.085`,

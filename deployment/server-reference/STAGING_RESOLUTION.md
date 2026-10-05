@@ -195,3 +195,12 @@ terminal and exact owned cleanup/readback. Future live inspect must account for
 all effective mounts, including image-declared anonymous volumes. This compiler
 does not inspect image `Config.Volumes`; omitted or unbudgeted implicit volumes
 block execution even when JSON syntax/resource arithmetic passes.
+
+The [2026-10-05 bounded projection fixture follow-up](../../docs/rehearsal/synthetic-projection-fixture-20261005/README.md)
+closed the earlier empty-FLOW fixture prerequisite using retained initializer,
+import, worker and provider paths, one cached ordinary PG15.8 and native
+Python3.13.7. Four bootstrap and five import jobs succeeded; SQL/provider summary
+matched50.00 and protected ledger/role/owner/ACL/RLS state did not drift. Positive
+cleanup restored zero containers/volumes and the original five-image/network
+inventory. This does not qualify the previous Business image, exact Supabase PG,
+Admin, simultaneous ten-service Compose, production capacity or deploy/rollback.
