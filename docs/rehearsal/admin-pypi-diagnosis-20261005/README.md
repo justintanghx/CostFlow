@@ -16,6 +16,10 @@ index, public CA, hostname/chain verification and zero automatic retries stayed
 in place. There was one diagnostic read and one corrected build, not a full
 stack rerun. Earlier failed records and raw logs remain unchanged.
 
+[Exact actions, authorization and portable prerequisites](AUTHORIZATION_AND_PORTABILITY.md)
+make the temporary same-endpoint addressing explicit: no Docker host mapping,
+fixed repository IP, network-policy change or universal host dependency claim.
+
 ## Source, environment and actual result
 
 Execution source was clean `3d810bc7bdf9b287e3812a9e800162094468a43a`, tree
