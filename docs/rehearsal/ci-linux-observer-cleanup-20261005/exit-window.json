@@ -1,0 +1,31 @@
+{
+  "source": "496184e3c614a442a3ec4809786f1a1796b07a9d",
+  "mode": "controlled scheduling with actual owned native child, no ownership bypass",
+  "records": [
+    {
+      "at": "stop_result",
+      "error_class": "AccessDenied",
+      "stage": "native_process_inspection"
+    },
+    {
+      "at": "final_cleanup",
+      "result": {
+        "complete": true,
+        "errors": [],
+        "resources": {
+          "processes": [
+            {
+              "pid": 153998,
+              "create_time": 1791186743.77,
+              "kind": "startup_observer",
+              "absent": true
+            }
+          ],
+          "containers": [],
+          "network": null,
+          "ports": []
+        }
+      }
+    }
+  ]
+}

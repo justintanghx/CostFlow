@@ -6,6 +6,7 @@ without starting an API or provider. Container/image operations use the fake bel
 import errno
 import hashlib
 import json
+import select
 import signal
 import socket
 import subprocess
@@ -649,25 +650,49 @@ def test_diagnostic_receipt_and_cleanup_never_accept_auth(monkeypatch, tmp_path,
 @pytest.mark.skipif(sys.platform != 'linux', reason='POSIX observer fixture only')
 def test_observer_cleanup_after_capture_failure_and_foreign_identity(monkeypatch):
     stack = adapter.OwnedStack({})
-    command = [sys.executable, '-I', '-B', '-c', 'import time;time.sleep(30)']
+    command = [sys.executable, '-I', '-B', '-c',
+               'import os,time;os.write(1,b"ready");time.sleep(30)']
     process = subprocess.Popen(command, env=adapter.clean_env() | {'COSTFLOW_AUTH_RUN_ID': stack.run_id},
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     created = psutil.Process(process.pid).create_time()
     stack.startup_observers.append((process, created))
     try:
+        # A readable pipe proves the owned interpreter is running. Killing it
+        # before capture races live-process identity reads with exit/zombie state.
+        assert select.select([process.stdout], [], [], 5)[0] == [process.stdout]
+        identity = psutil.Process(process.pid)
+        assert identity.create_time() == created
+        assert identity.environ()['COSTFLOW_AUTH_RUN_ID'] == stack.run_id
+        assert identity.cmdline() == command
         with pytest.raises(contract.RehearsalBlocked, match='startup_observer_ownership'):
             stack.stop_startup_observer(process, created + 1)
         assert process.poll() is None
-        monkeypatch.setattr(adapter.os, 'read', lambda *args: (_ for _ in ()).throw(OSError('private-sentinel')))
         monkeypatch.setattr(adapter, 'STARTUP_SECONDS', 0.3)
-        # Deadline cleanup is independently safe even after capture faults. Force
-        # a readable child pipe so os.read fails inside the capture loop.
-        process.kill()
-        with pytest.raises(OSError, match='private-sentinel'):
-            adapter.collect_startup(process, stop=lambda: stack.stop_startup_observer(process, created))
+        capture_faults = []
+        real_read = adapter.os.read
+        capture_fds = {process.stdout.fileno(), process.stderr.fileno()}
+        def fail_capture(fd, size):
+            if fd not in capture_fds:
+                return real_read(fd, size)
+            assert process.poll() is None
+            capture_faults.append(fd)
+            raise OSError('private-sentinel')
+        # Fault only the live observer's capture; its real ownership-checked stop
+        # must kill/reap it and close both pipes before returning the read error.
+        with monkeypatch.context() as capture:
+            capture.setattr(adapter.os, 'read', fail_capture)
+            with pytest.raises(OSError, match='private-sentinel'):
+                adapter.collect_startup(process, stop=lambda: stack.stop_startup_observer(process, created))
+        assert len(capture_faults) == 1
+        assert process.returncode == -signal.SIGKILL
         assert not psutil.pid_exists(process.pid)
+        assert process.stdout.closed and process.stderr.closed
     finally:
-        assert stack.cleanup()['complete']
+        result = stack.cleanup()
+        assert result['complete'], result
+        assert result['errors'] == []
+        assert result['resources']['processes'] == [{'pid': process.pid,
+            'create_time': created, 'kind': 'startup_observer', 'absent': True}]
 
 
 def test_diagnostic_rejects_foreign_container_before_attach(monkeypatch):
