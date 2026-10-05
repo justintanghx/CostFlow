@@ -401,6 +401,9 @@ async def _assert_postgres_ramp_idempotent_receipt(postgres_dsn: str) -> None:
 @pytest.fixture
 def postgres_dsn(request):
     migration_ceiling = getattr(request, "param", "077")
+    canonical_sessions = migration_ceiling.endswith("_uuid")
+    if canonical_sessions:
+        migration_ceiling = migration_ceiling.removesuffix("_uuid")
     production_occ = migration_ceiling in {"production_occ", "060_production_occ", "086_production_occ"}
     if production_occ:
         migration_ceiling = "077" if migration_ceiling == "production_occ" else migration_ceiling.split("_", 1)[0]
@@ -438,6 +441,9 @@ def postgres_dsn(request):
             conn.execute("set lock_timeout = '2s'")
             conn.execute("set statement_timeout = '15s'")
             conn.execute("set application_name = 'costflow-lane-a-tests'")
+            if canonical_sessions:
+                conn.execute(Path("admin_service/schema.sql").read_text(encoding="utf-8")
+                             .replace("public.", f'"{schema}".'))
             conn.execute(Path("business_api/sql/001_phase1_schema.sql").read_text(encoding="utf-8"))
             conn.execute(
                 Path("business_api/sql/003_data_source_meta.sql").read_text(encoding="utf-8")
@@ -491,7 +497,7 @@ def postgres_dsn(request):
                     is_deleted integer not null default 0,deleted_at text,raw_json text,
                     primary key(org_id,source_project_token)
                 );
-                create table cloud_sessions(
+                create table if not exists cloud_sessions(
                     session_id text primary key, user_id text not null, revoked_at timestamptz
                 );
                 -- Retained desktop/cloud schema from costflow/db.py.
@@ -612,11 +618,16 @@ def postgres_dsn(request):
                   execute function cf_reject_stale_write();
                 insert into cloud_project_master(org_id, project_id) values ('local', 'project-1');
                 insert into cloud_vendor_master(org_id, vendor_id, vendor_name) values ('local', 'vendor-1', 'Acme');
-                insert into cloud_sessions(session_id, user_id) values
-                  ('session-1', 'user-1'),
-                  ('session-other', 'user-1');
                 """
             )
+            # UUID mode exercises the canonical Admin baseline. Existing tests
+            # retain their explicitly synthetic text IDs and session assertions.
+            sessions = [("session-1", "user-1"), ("session-other", "user-1")]
+            if canonical_sessions:
+                sessions = [("10000000-0000-0000-0000-000000000001", "20000000-0000-0000-0000-000000000001"),
+                            ("10000000-0000-0000-0000-000000000002", "20000000-0000-0000-0000-000000000001")]
+            for session_id, user_id in sessions:
+                conn.execute("insert into cloud_sessions(session_id,user_id) values (%s,%s)", (session_id, user_id))
             # Retained cutover tables predate the numbered business migrations.
             # Use their checked-in definitions so the schema-matrix Gate checks
             # the same baseline inside this disposable schema, never public.

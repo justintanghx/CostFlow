@@ -237,7 +237,7 @@ def snapshot(dsn, spec):
     }
 
 
-def seed_database(admin_dsn, runtime_dsn, declarations):
+def seed_database(admin_dsn, runtime_dsn, declarations, *, canonical_sessions=False):
     """Reuse the retained CI fixture sequence with the helper's actual admin role."""
     from unittest.mock import patch
 
@@ -264,7 +264,7 @@ def seed_database(admin_dsn, runtime_dsn, declarations):
         COSTFLOW_TEST_POSTGRES_TARGET="shadow",
     ):
         with patch.object(seed, "_postgres_test_target", return_value=("public", True)):
-            lifecycle = seed.postgres_dsn.__wrapped__(SimpleNamespace(param="060"))
+            lifecycle = seed.postgres_dsn.__wrapped__(SimpleNamespace(param="060_uuid" if canonical_sessions else "060"))
             try:
                 next(lifecycle)
                 with psycopg.connect(admin_dsn) as connection:
