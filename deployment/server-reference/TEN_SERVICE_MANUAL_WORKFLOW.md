@@ -2,7 +2,7 @@
 
 Candidate: `.github/workflows/ten-service-cloud-rehearsal.yml`, controlled by
 `scripts/ten_service_cloud_ci.py`, on isolated branch
-`prep/cloud-ten-docker-entry-20261005`. This candidate is manual-only; prep
+`prep/cloud-ten-capacity-noop-20261005`. This candidate is manual-only; prep
 pushes do not activate it. This preparation performs no dispatch, product PR/main update, production
 runner, server/TAT call, secret, account grant, trust exception, mirror, paid
 resource or production data transfer was performed.
@@ -59,7 +59,7 @@ an authorized future CI action and may fail without relaxing TLS/index rules.
 | Phase | Ceiling / gate |
 | --- | --- |
 | Whole job |25minutes; internal absolute deadline24minutes from first gate |
-| Before Python setup/pip | Stdlib-only COW/root/same-device/host upper-bound check; <=60s capacity preparation,8GiB root reserve; Docker info<=10s/64KiB per output; SDK controller hard256MiB after info exits; no image mutation |
+| Before Python setup/pip | Stdlib-only COW/root/same-device/host upper-bound check; root>=13GiB is an SDK no-op; otherwise measured entry deficit only; <=60s/8GiB reserve; Docker info<=10s/64KiB per output; SDK controller hard256MiB after info exits |
 | Native dependency bootstrap |3minutes; checkout/setup time is also charged to the absolute margin |
 | Before any image acquisition | Actual COW driver, root free>=13GiB, effective memory>=4544MiB, verified complete CPU hierarchy>=2000millicores; >=1170s remaining |
 | Exact PG once |<=180s command, <=5GiB added peak, continuous8GiB root/1GiB memory reserve |
@@ -149,7 +149,9 @@ is relaxed. The failed run is not retried automatically.
 
 The complete candidate checks resources before Python setup or pip. It reuses
 the canonical inventory-only `scripts/storage_lifecycle_audit.py` for bounded
-FD-based allocated-byte inventory. No separate Actions inventory run is needed.
+FD-based allocated-byte inventory only for a measured entry deficit below13GiB.
+At or above13GiB it does not open the SDK, validate packages, inventory rows,
+select candidates, serialize a plan or delete anything. No separate Actions inventory run is needed.
 Only after independent review may the owner select the immutable construction
 SHA for one execution on the existing once-only hosted VM. Its literal SDK
 allowlist is the three NDK revisions27.3.13750724,28.2.13676358,29.0.14206865
@@ -170,7 +172,7 @@ An existing `/mnt` is observed with its device/free bytes; it is never summed
 with root, mounted or used to redirect Docker, PG, source or evidence around
 the same-filesystem gate.
 
-Inventory all present allowlisted packages before deletion; verify exact
+Only for that measured deficit, inventory all present allowlisted packages before deletion; verify exact
 `source.properties` revision/description, real directory, same root device and
 consistent UID belonging to root or the current hosted runner. Reject regular
 hardlinks, special files, mount escapes and required Python/source/Docker/
@@ -194,13 +196,35 @@ and actual free bytes after each package; stop as soon as the planning target
 is reached. No recursive delete, glob, whole-disk/Docker prune, new grant,
 daemon change or production/user-computer path exists in this mode.
 
-The preparation target is18.5GiB:13GiB post-PG floor + existing5GiB PG ceiling
-+512MiB native/setup buffer. Against the observed12.243GiB sample that needs
-6,718,124,032additional bytes. This is a planning margin, not a replacement
-for the original13/8GiB admission/reserve. A fresh root readback must confirm
-it after reclamation. The selector includes another64MiB allowance for the
-bounded private plan/journal and public proof writes, preventing those writes
-from consuming an exactly sufficient selected set. All retained post-bootstrap/post-PG/runtime/source/
+The owner-approved [run37324072993](https://github.com/justintanghx/CostFlow/actions/runs/37324072993)
+had14,267,363,328entry-free bytes, above13GiB, and passed Docker info. The
+previous18.5GiB target (13GiB later gate +5GiB possible PG growth +512MiB setup
+buffer) nevertheless inventoried/selected all three NDKs and failed
+`sdk_plan_bound` before deletion. That speculative future margin was not an
+observed entry deficit. No evidence in that run established a need to delete
+SDK packages. Its [unchanged receipt and size-diagnostic limits](../../docs/rehearsal/ten-service-plan-bound-readback-20261005/README.md)
+are preserved; all new hosted experiments remain paused.
+
+The target now equals the actual13GiB entry gate. The summary explicitly
+records `reclamation_required=false / entry_capacity_sufficient` for a no-op.
+If entry is below13GiB, the unchanged literal/size/ownership guards apply to
+that measured deficit; the selector includes the existing64MiB allowance for
+bounded plan/journal/proof writes. No scan/size ceiling is raised.
+
+These gates protect successive phases, not an additive26GiB reservation.
+Before PG,13GiB admits at most5GiB measured growth while keeping8GiB reserve.
+`pull()` first inspects the exact immutable PG reference and returns without
+pulling when its image ID matches; cache hits do not spend another5GiB.
+After PG, a fresh retained observation must still satisfy13GiB for the next
+serial vendor/build phase's separate5GiB budget. If actual PG growth leaves
+less, stop before remaining pulls and clean the owned PG. There is no automatic
+late SDK deletion. Removing this assertion would change the frozen source
+contract and require a reviewed replacement budget; this repair leaves it intact.
+After serial acquisition, runtime still requires9GiB for its1GiB growth and
+8GiB reserve. Cleanup retains its independent live reserve/peak/deadline gates.
+
+A successful early no-op does not guarantee capacity after Python setup,
+PG or builds. All retained post-bootstrap/post-PG/runtime/source/
 memory/CPU/time/cost gates still apply. Capacity work is bounded by60seconds
 and the same24minute deadline, with180seconds reserved for native bootstrap;
 if setup leaves less than1170seconds, no image acquisition is admitted.

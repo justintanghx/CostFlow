@@ -44,7 +44,7 @@ ENTRY_NUMBERS = ("root_available_bytes", "root_required_bytes", "root_deficit_by
     "seconds_required", "available_memory_bytes", "required_memory_bytes", "cpu_millicores", "required_cpu_millicores")
 SDK_ROOT = Path("/usr/local/lib/android/sdk")
 SDK_REVISIONS = ("27.3.13750724", "28.2.13676358", "29.0.14206865")
-CAPACITY_TARGET = 18 * GIB + 512 * MIB  # Planning margin; retained admission remains13/8GiB.
+CAPACITY_TARGET = 13 * GIB  # Measured entry gate; future worst-case peaks do not trigger cleanup.
 SDK_PUBLIC_LIMIT = 512 * 1024
 SDK_METADATA_ALLOWANCE = 64 * MIB  # Covers bounded private plan/journal and public proof writes.
 
@@ -306,7 +306,8 @@ def prepare_capacity(source, private, public, review):
             "root_deficit_bytes": max(0, 13 * GIB - before), "seconds_remaining": math.floor(end - time.monotonic())}}
         cap = record["capacity_preparation"]
         cap.update(root_before_bytes=before, host_memory_upper_bound_bytes=host_memory,
-            effective_memory_cpu_admission="deferred_to_retained_gate")
+            effective_memory_cpu_admission="deferred_to_retained_gate", reclamation_required=before < CAPACITY_TARGET,
+            reclamation_reason="measured_entry_deficit" if before < CAPACITY_TARGET else "entry_capacity_sufficient")
         require(before >= 8 * GIB, "early_root_reserve_insufficient")
         if before < CAPACITY_TARGET:
             require(SDK_ROOT.resolve(strict=True) == SDK_ROOT and SDK_ROOT.stat().st_dev == device, "sdk_root_rejected")

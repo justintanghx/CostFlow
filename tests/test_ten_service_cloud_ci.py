@@ -332,7 +332,8 @@ def test_capacity_finalizer_preserves_pending_action_after_interruption_without_
     assert record["native_ten_service_qualified"] is False
 
 
-@pytest.mark.parametrize("case", ["success", "wrong_revision", "hardlink", "foreign_owner", "permission_denied"])
+@pytest.mark.parametrize("case", ["success", "wrong_revision", "hardlink", "foreign_owner", "permission_denied",
+    "observed_sufficient", "threshold_sufficient"])
 def test_early_preparation_real_owned_sdk_tree_with_explicit_host_capacity_models(monkeypatch, root_device_fixture, case):
     """Real FD inventory/deletion; Docker, source identity and free bytes are models."""
     tmp_path = root_device_fixture
@@ -367,7 +368,17 @@ def test_early_preparation_real_owned_sdk_tree_with_explicit_host_capacity_model
     monkeypatch.setattr(mod.subprocess, "run", docker_info)
     limits = []
     monkeypatch.setattr(mod.resource, "setrlimit", lambda kind, pair: limits.append((kind, pair)))
-    monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=mod.CAPACITY_TARGET + (4096 if not root.exists() else -4096)))
+    sufficient = case in {"observed_sufficient", "threshold_sufficient"}
+    free = 14267363328 if case == "observed_sufficient" else 13 * mod.GIB
+    monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=free if sufficient else
+        mod.CAPACITY_TARGET + (4096 if not root.exists() else -4096)))
+    if sufficient:
+        (root / "source.properties").write_text("must_not_read_or_validate_sdk\n")
+        def forbidden(*args, **kwargs):
+            pytest.fail("sufficient entry capacity reached SDK inventory/deletion")
+        monkeypatch.setattr(mod.storage, "literal_tree_inventory", forbidden)
+        monkeypatch.setattr(mod.storage, "literal_mounts", forbidden)
+        monkeypatch.setattr(mod, "remove_sdk_entry", forbidden)
     if case == "foreign_owner":
         actual = mod.storage.literal_tree_inventory
         def foreign(*a, **kw):
@@ -382,7 +393,19 @@ def test_early_preparation_real_owned_sdk_tree_with_explicit_host_capacity_model
     assert record["native_ten_service_qualified"] is False and record["production_calls"] == 0
     assert not (private / "early-docker-config").exists()
     assert record.get("failure") != "early_same_filesystem_required"
-    if case == "success":
+    if sufficient:
+        assert result == 0 and record["status"] == "prepared" and root.exists()
+        assert record["capacity_preparation"]["reclamation_required"] is False
+        assert record["capacity_preparation"]["reclamation_reason"] == "entry_capacity_sufficient"
+        assert record["capacity_preparation"]["planning_target_bytes"] == 13 * mod.GIB
+        assert record["capacity_preparation"]["candidates"] == record["capacity_preparation"]["selected"] == []
+        assert record["capacity_preparation"]["confirmed_deleted_entries"] == 0
+        assert record["capacity_preparation"]["root_after_bytes"] == free
+        assert not (private / "sdk-plan.json").exists() and not (private / "sdk-deleted.jsonl").exists()
+        assert not (public / "sdk-deletion-manifest.json.gz").exists()
+        assert (root / "nested/0").read_bytes() == b"synthetic_unused_sdk" * 256
+        assert (root / "source.properties").read_text() == "must_not_read_or_validate_sdk\n"
+    elif case == "success":
         assert result == 0 and record["status"] == "prepared" and not root.exists()
         assert record["capacity_preparation"]["selected"] == [mod.SDK_REVISIONS[0]]
         assert record["capacity_preparation"]["confirmed_deleted_entries"] == 35

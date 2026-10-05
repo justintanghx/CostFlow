@@ -4,6 +4,7 @@ import os
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -188,17 +189,32 @@ def test_preflight_failure_records_actual_limits_and_prints_reason_before_acquis
 
 @pytest.mark.parametrize("failure", [None, "pg_pull", "auth_pull", "helpers", "source_archive", "build",
     "post_pg_observation", "runtime_observation", "runtime_exception", "runtime_failed", "runtime_unqualified",
-    "post_runtime_journal", "cleanup_reserve", "cleanup_gap", "cleanup_deadline", "cleanup_exception", "pending_signal"])
-def test_actual_controller_routes_close_owned_images_and_never_promote_failure(monkeypatch, tmp_path, failure):
+    "post_runtime_journal", "cleanup_reserve", "cleanup_gap", "cleanup_deadline", "cleanup_exception", "pending_signal",
+    "pg_cache_hit", "post_pg_capacity"])
+def test_actual_controller_routes_close_owned_images_and_never_promote_failure(monkeypatch, tmp_path, failure, request):
+    capacity_path = failure in {"pg_cache_hit", "post_pg_capacity"}
+    if capacity_path and tmp_path.stat().st_dev != Path("/").stat().st_dev:
+        tmp_path = Path(tempfile.mkdtemp(prefix="costflow-capacity-chain-fixture-", dir=rt.ROOT.parent))
     metadata = json.loads((rt.ROOT / "docs/rehearsal/ten-service-runner-admission-20261005/image-metadata.json").read_bytes())
     engine = ModelDocker(metadata, failure)
+    if failure == "pg_cache_hit":
+        engine.images[rt.TEN_PG_ID] = image(rt.TEN_PG_ID)
+        engine.images[rt.TEN_PG_ID]["RepoDigests"] = [rt.TEN_PG_REF]
+    space = {"free": 14267363328 if capacity_path else 15 * mod.GIB}
+    original_command = engine.command
+    def command(argv, **kwargs):
+        result = original_command(argv, **kwargs)
+        if failure == "post_pg_capacity" and argv[1:2] == ["pull"] and argv[-1] == rt.TEN_PG_REF:
+            space["free"] -= 3 * mod.GIB  # Model a real next-phase deficit; remain above8GiB reserve.
+        return result
+    engine.command = command
     recovery = SimpleNamespace(memory_headroom=lambda: {"effective_available_bytes": 6 * mod.GIB})
-    monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=15 * mod.GIB))
+    monkeypatch.setattr(mod.shutil, "disk_usage", lambda _: SimpleNamespace(free=space["free"]))
     monkeypatch.setattr(rt, "ten_service_cpu_headroom", lambda **kw: {"effective_millicores": 2000, "hierarchy_complete": True})
     monkeypatch.setattr(mod, "verify_source", lambda *a: None)
     monkeypatch.setattr(mod, "load_runtime", lambda *a: (rt, recovery, owners))
     monkeypatch.setenv("GITHUB_RUN_ID", "123")
-    monkeypatch.setenv("CF_TEN_ABSOLUTE_DEADLINE", str(time.monotonic() + 1300))
+    monkeypatch.setenv("CF_TEN_ABSOLUTE_DEADLINE", str(time.monotonic() + (1440 if capacity_path else 1300)))
     monkeypatch.setattr(mod.signal, "sigpending", lambda: {signal.SIGTERM} if failure == "pending_signal" else set())
     review = {"CF_SOURCE_SHA": "a" * 40, "CF_SOURCE_TREE": "b" * 40, "CF_CONSTRUCTION_SHA": "c" * 40,
         "CF_ZERO_SPEND_EVIDENCE_SHA256": "d" * 64, "CF_INCLUDED_MINUTES": "25"}
@@ -211,7 +227,7 @@ def test_actual_controller_routes_close_owned_images_and_never_promote_failure(m
         return dict(schema="costflow.ten-service.observation.v1", observed_at=datetime.now(UTC).isoformat(),
             repository="justintanghx/CostFlow", github_run_id="123", github_job="postgres-linux", source_dirty=False,
             source_commit="a" * 40, source_tree="b" * 40, storage_driver="overlay2", snapshotter_type=None,
-            same_filesystem=True, root_available_bytes=15 * mod.GIB, available_memory_bytes=6 * mod.GIB,
+            same_filesystem=True, root_available_bytes=space["free"], available_memory_bytes=6 * mod.GIB,
             cpu_millicores=2000, cached_pg=dict(id=rt.TEN_PG_ID, repo_digests=[rt.TEN_PG_REF], os="linux", architecture="amd64"))
     monkeypatch.setattr(rt, "ten_service_observation", observe)
     def runtime(request, *a, **kw):
@@ -257,14 +273,35 @@ def test_actual_controller_routes_close_owned_images_and_never_promote_failure(m
     private, public = tmp_path / "private", tmp_path / "public"
     private.mkdir(mode=0o700)
     public.mkdir(mode=0o700)
+    if capacity_path:
+        (tmp_path / "control/scripts").mkdir(parents=True)
+        with monkeypatch.context() as early:
+            early.setenv("GITHUB_WORKSPACE", str(tmp_path))
+            early.setattr(mod, "__file__", str(tmp_path / "control/scripts/ten_service_cloud_ci.py"))
+            early.setattr(mod.subprocess, "check_output", lambda *a, **k: "e" * 40)
+            early.setattr(mod.resource, "setrlimit", lambda *a: None)  # Isolate pytest's process; real limit cases retained.
+            def info(argv, **kwargs):
+                assert argv[-3:] == ["info", "--format", "{{json .}}"]
+                kwargs["stdout"].write(json.dumps({"Driver": "overlay2", "NCPU": 2, "MemTotal": 6 * mod.GIB,
+                    "DockerRootDir": str(tmp_path)}).encode())
+                return SimpleNamespace(returncode=0)
+            early.setattr(mod.subprocess, "run", info)
+            early.setattr(mod.storage, "literal_tree_inventory", lambda *a, **k: pytest.fail("no-op reached SDK"))
+            early.setattr(mod, "SDK_ROOT", tmp_path / "sdk-must-not-open")
+            assert mod.prepare_capacity(rt.ROOT, private, public, review) == 0
+        prepared = json.loads((public / "summary.json").read_bytes())
+        assert prepared["capacity_preparation"]["reclamation_required"] is False
+        assert prepared["capacity_preparation"]["selected"] == [] and prepared["native_ten_service_qualified"] is False
     old_handler = signal.getsignal(signal.SIGTERM)
     code = mod.run(rt.ROOT, private, public, review)
     record = json.loads((public / "summary.json").read_bytes())
-    assert code == int(failure is not None) and record["native_ten_service_qualified"] is (failure is None)
+    passed = failure in {None, "pg_cache_hit"}
+    assert code == int(not passed) and record["native_ten_service_qualified"] is passed
     assert signal.getsignal(signal.SIGTERM) == old_handler
     assert "private_fixture_exception" not in (public / "summary.json").read_text()
     if failure != "cleanup_exception":
-        assert set(engine.images) == {BASE} and record["cleanup"]["images"]["baseline_preserved_count"] == 1
+        baseline = {BASE, rt.TEN_PG_ID} if failure == "pg_cache_hit" else {BASE}
+        assert set(engine.images) == baseline and record["cleanup"]["images"]["baseline_preserved_count"] == len(baseline)
         assert not engine.owner.cleanup_monitor.thread.is_alive()
         assert record["cleanup"]["resource_sampling"]["count"] >= 2
     if failure == "cleanup_reserve":
@@ -275,6 +312,24 @@ def test_actual_controller_routes_close_owned_images_and_never_promote_failure(m
         assert "cleanup_deadline" in record["cleanup"]["errors"]
     if failure in {"pg_pull", "auth_pull"}:
         assert "partial_pull_cleanup_unverifiable" in record["cleanup"]["errors"]
+    if capacity_path:
+        assert record["capacity_preparation"]["reclamation_required"] is False
+        assert not (private / "sdk-plan.json").exists() and not (public / "sdk-deletion-manifest.json.gz").exists()
+    if failure == "pg_cache_hit":
+        assert not any(event[0] == "pull" and event[-1] == rt.TEN_PG_REF for event in engine.events)
+        assert record["cleanup"]["complete"] is True
+    if failure == "post_pg_capacity":
+        assert record["failure"] == "ten_service_capacity_insufficient" and record["runtime"] is None
+        assert record["failed_stage"] == "exact_pg_acquisition" and record["cleanup"]["complete"] is True
+        assert [event[-1] for event in engine.events if event[0] == "pull"] == [rt.TEN_PG_REF]
+        assert record["cleanup"]["images"]["removed_count"] == 1
+    if capacity_path:
+        request.node.user_properties.append(("capacity_flow_model", json.dumps({
+            "fixture_path": str(tmp_path), "model_terminal_status": record["status"], "failure": record.get("failure"),
+            "entry_bytes": 14267363328, "post_pg_bytes": space["free"], "sdk_reclamation": False,
+            "pg_pulls": sum(event[0] == "pull" and event[-1] == rt.TEN_PG_REF for event in engine.events),
+            "removed_images": record["cleanup"]["images"]["removed_count"], "cleanup_complete": record["cleanup"]["complete"],
+            "qualification": False, "docker_and_runtime_are_models": True}, sort_keys=True)))
 
 
 def test_cleanup_sampler_continues_after_read_failure_until_bounded_terminal(monkeypatch):
