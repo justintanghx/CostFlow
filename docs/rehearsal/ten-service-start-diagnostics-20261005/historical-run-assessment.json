@@ -1,0 +1,111 @@
+{
+  "DB_bootstrap_SQL_reached": false,
+  "VM_teardown_observed": false,
+  "actual_entry_before_cutoff": true,
+  "actual_job_start_utc": "2026-10-05T21:55:41Z",
+  "actual_setup_entry_utc": "2026-10-05T21:55:42Z",
+  "artifact_id": 11373014050,
+  "artifact_zip_bytes": 3130,
+  "artifact_zip_sha256": "900df3e4b4c03d10c38438eee5334ad890de6a926dae76b848f3fc79e5f7b27f",
+  "attempt": 1,
+  "baseline_images_preserved": 6,
+  "capacity_step_seconds": 11,
+  "charge_units": "not yet confirmed by owner;375seconds does not independently establish provider billing units",
+  "cleanup_complete": true,
+  "closed_loop_step_seconds": 287,
+  "construction": "4e345e8e35461290ef3a35ea44bb84bed2222692",
+  "db_state": {
+    "exit_code": 128,
+    "oom_killed": false,
+    "running": false
+  },
+  "direct_failure": {
+    "command": {
+      "captured_bytes": 257,
+      "exit_code": 1,
+      "operation": "start"
+    },
+    "exception_type": "RehearsalBlocked",
+    "reason": "runtime_contract_failure_unavailable",
+    "source_frames": [
+      {
+        "file": "scripts/phase9_synthetic_api_rehearsal.py",
+        "line": 1422
+      },
+      {
+        "file": "scripts/phase9_synthetic_api_rehearsal.py",
+        "line": 711
+      },
+      {
+        "file": "scripts/phase9_synthetic_api_rehearsal.py",
+        "line": 648
+      },
+      {
+        "file": "scripts/real_auth_stack.py",
+        "line": 335
+      }
+    ],
+    "stage": "db_start"
+  },
+  "full25_entry_cutoff_utc": "2026-10-05T22:22:03Z",
+  "historical_observer_pid": "unknown_not_recorded",
+  "job_end_utc": "2026-10-05T22:01:56Z",
+  "job_id": 111996073775,
+  "job_seconds": 375,
+  "lower_level_Docker_or_OCI_cause": "unavailable:257B private output was not exported; bounded log collection failed in ownership check",
+  "native_ten_service_qualified": false,
+  "new_images_removed": 52,
+  "next_readonly_limit": "exact daemon cause cannot be reconstructed from exported final evidence; classify owned start output and retain log-collection outcomes before any further owner-selected run",
+  "prior_cleanup_errors_are_historical": [
+    "baseline_inventory_changed",
+    "cleanup_command_timeout"
+  ],
+  "production_recovery_qualified": false,
+  "reason_reduction_pure_readback": {
+    "first": "docker_command_rejected",
+    "idempotent": false,
+    "no_Docker_or_tests_run": true,
+    "second": "runtime_contract_failure_unavailable"
+  },
+  "recovery_step_seconds": 36,
+  "repair_note": "Original fixed reason is now idempotent; future original start errors classify before later logs. Historical raw 257B remains unavailable.",
+  "run_id": 37379103533,
+  "schema": "costflow.ten_cloud.readonly_terminal_assessment.v1",
+  "scope": {
+    "D_Actions_mutations": 0,
+    "D_Docker_calls": 0,
+    "D_server_calls": 0,
+    "code_changes": 0,
+    "full_test_reruns": 0,
+    "repository_writes": 0
+  },
+  "secondary_log_collection_failure": {
+    "exception_type": "AccessDenied",
+    "reason": "python_exception",
+    "source_frames": [
+      {
+        "file": "scripts/phase9_synthetic_api_rehearsal.py",
+        "line": 752
+      },
+      {
+        "file": "scripts/real_auth_stack.py",
+        "line": 193
+      },
+      {
+        "file": "scripts/phase9_synthetic_api_rehearsal.py",
+        "line": 752
+      },
+      {
+        "file": "scripts/real_auth_stack.py",
+        "line": 479
+      }
+    ],
+    "stage": "db_start"
+  },
+  "source": "5f3e795c74d1c204962a1bcda9ef5355370b24f9",
+  "source_tree": "d21f0ee058cd90bd3e2e12f04b772c1b24f4579a",
+  "summary_bytes": 13288,
+  "summary_sha256": "498438151cc8d12e612ebdf5aae2841c08a92a968a301fa1d83663c9b25340e1",
+  "terminal": "failure",
+  "worktree_clean": true
+}
