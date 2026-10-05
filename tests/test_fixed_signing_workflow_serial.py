@@ -226,7 +226,8 @@ def serial_job(tmp_path, request, binding_packet=None):
     struct.pack_into("<HHIIIHH", pe, 68, 0x8664, 1, 0, 0, 0, 240, 2)
     struct.pack_into("<H", pe, 88, 0x20B)
     struct.pack_into("<I", pe, 196, 16)
-    scale = (os.environ.get("COSTFLOW_SERIAL_SCALE") == "1" and request.node.name == "test_actual_complete_workflow_serial_success"
+    scale = (os.environ.get("COSTFLOW_SERIAL_SCALE") == "1" and request.node.name in {
+                 "test_actual_complete_workflow_serial_success", "test_complete_rebind_workflow_serial_success"}
              or request.node.name == "test_old_publication_raw_upload_gate_rejects_full_serial_scale")
     count, total = (3106, 421692477) if scale else (3, 2048)
     payload = {"CostFlow.exe": bytes(pe), "_internal/empty/py.typed": b""}
