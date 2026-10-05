@@ -44,7 +44,11 @@ _POSTGRES_USERINFO_RE = re.compile(
     re.IGNORECASE,
 )
 _LIBPQ_PASSWORD_RE = re.compile(
-    r"(?P<key>\bpassword\s*=\s*)(?:'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|[^\s\"'<>]+)",
+    r"(?P<key>\bpassword\s*=\s*)(?:"
+    # Keep redacted parameter suffixes stable, without trusting a secret that
+    # merely starts with the marker (for example '[redacted]]still-secret').
+    r"\[redacted\](?=$|\s|[\]),;]+(?:$|\s))"
+    r"|'(?:\\[\s\S]|[^'\\])*(?:'|\\?$)|\"(?:\\[\s\S]|[^\"\\])*(?:\"|\\?$)|[^\s\"'<>]+)",
     re.IGNORECASE,
 )
 
@@ -122,19 +126,53 @@ def _write_json(path: Path, payload: Any) -> None:
 
 
 def redact_postgres_userinfo(text: str) -> str:
-    """Remove PostgreSQL credentials from captured Gate evidence."""
+    """Remove PostgreSQL credentials from one captured text value, not XML markup."""
 
     sanitized = _POSTGRES_USERINFO_RE.sub(r"\g<scheme>[redacted]@", text)
     return _LIBPQ_PASSWORD_RE.sub(r"\g<key>[redacted]", sanitized)
 
 
+class _JUnitTreeBuilder(ET.TreeBuilder):
+    def doctype(self, name: str, pubid: str | None, system: str | None) -> None:
+        raise ValueError("JUnit document declarations are not permitted")
+
+
 def _sanitize_evidence_file(path: Path) -> None:
+    """Redact parsed JUnit values without consuming another case or outcome.
+
+    Invalid input stays invalid and cannot become a successful replacement
+    report. Withhold its content so the always-run artifact step cannot upload
+    unparsed credentials; report only a fixed, safe diagnostic.
+    """
     if not path.is_file():
         return
-    original = path.read_text(encoding="utf-8", errors="replace")
-    sanitized = redact_postgres_userinfo(original)
-    if sanitized != original:
-        path.write_text(sanitized, encoding="utf-8", newline="\n")
+    parser = ET.XMLParser(target=_JUnitTreeBuilder(insert_comments=True, insert_pis=True))
+    try:
+        tree = ET.parse(path, parser=parser)
+    except (ET.ParseError, ValueError, LookupError):
+        path.write_text("Invalid JUnit report; content withheld.\n", encoding="utf-8")
+        raise LaneConfigurationError("invalid JUnit report; content withheld") from None
+
+    changed = False
+    for element in tree.iter():
+        for key, value in element.attrib.items():
+            password_field = key.casefold() == "password" or (
+                element.tag == "property" and key == "value"
+                and element.get("name", "").casefold() == "password"
+            )
+            sanitized = "[redacted]" if password_field else redact_postgres_userinfo(value)
+            if sanitized != value:
+                element.set(key, sanitized)
+                changed = True
+        for field in ("text", "tail"):
+            value = getattr(element, field)
+            if value is not None:
+                sanitized = redact_postgres_userinfo(value)
+                if sanitized != value:
+                    setattr(element, field, sanitized)
+                    changed = True
+    if changed:
+        tree.write(path, encoding="utf-8", xml_declaration=True)
 
 
 def _merge_junit_reports(paths: list[Path], destination: Path) -> None:
