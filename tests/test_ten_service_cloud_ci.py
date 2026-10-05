@@ -991,6 +991,81 @@ def test_runtime_failure_and_terminal_codes_survive_private_receipt_reduction_wi
     assert after["exception_type"] == "exception_unavailable" and "private_identifier_token" not in json.dumps(after)
 
 
+def test_runtime_structured_diagnostics_reduce_all_private_fields_and_keep_official_exception_types(tmp_path, capsys):
+    value = {"stage": "db_seed_schema", "exception_type": "DuplicateFunction", "reason": "database_exception",
+        "sqlstate": "42723", "errno": 13, "exit_code": 1, "http_status": 403,
+        "message": "postgresql://synthetic:private-secret@127.0.0.1/db", "Authorization": "Bearer private-token",
+        "source_frames": [{"file": "phase9_synthetic_api_rehearsal.py", "line": 812, "private": "private-token"},
+            {"file": "/workspace/private-secret.py", "line": 1}],
+        "command": {"operation": "exec", "exit_code": 1, "captured_bytes": 123, "argv": ["private-secret"]}}
+    reduced = mod.runtime_failure_metadata(ROOT, value)
+    assert reduced["stage"] == "db_seed_schema" and reduced["exception_type"] == "DuplicateFunction"
+    assert reduced["sqlstate"] == "42723" and reduced["errno"] == 13 and reduced["exit_code"] == 1
+    assert reduced["source_frames"] == [{"file": "phase9_synthetic_api_rehearsal.py", "line": 812}]
+    assert reduced["command"] == {"operation": "exec", "exit_code": 1, "captured_bytes": 123}
+    assert "private" not in json.dumps(reduced)
+    owner = mod.Acquisition.__new__(mod.Acquisition)
+    owner.private, owner.source = tmp_path, ROOT
+    (tmp_path / "runtime").mkdir(mode=0o700)
+    record = {"status": "failed", "cleanup": {"complete": False}, "failure_diagnostic": value,
+        "container_diagnostics": [{"service": "db", "scope": "owned_synthetic_only", "exit_code": 1,
+            "log_summary": {"codes": ["permission_denied"], "captured_bytes": 120, "capture_limit": None,
+                "message": "password=private-secret Authorization: Bearer private-token"}}]}
+    (tmp_path / "runtime/receipt.json").write_text(json.dumps(record))
+    metadata = owner.runtime_metadata()
+    assert metadata["failure_diagnostic"] == reduced and "private" not in json.dumps(metadata)
+    mod.public_diagnostic({"status": "failed", "runtime_evidence": metadata})
+    output = capsys.readouterr().out
+    assert "runtime_failure_diagnostic_stage=db_seed_schema" in output and "exception_type=DuplicateFunction" in output
+    assert "sqlstate=42723" in output and "private" not in output
+
+
+@pytest.mark.parametrize("field,value", [("stage", ["private-secret"]), ("stage", "private_secret"),
+    ("exception_type", ["private-secret"]), ("exception_type", "PrivateSecret"), ("sqlstate", "private-secret"),
+    ("errno", True), ("exit_code", 1000000), ("command", {"operation": ["private-secret"]}),
+    ("source_frames", [{"file": ["private-secret"], "line": 1}])])
+def test_runtime_diagnostic_malformed_types_fail_closed_without_echo(field, value):
+    diagnostic = {"stage": "db_ready", "exception_type": "OperationalError", "reason": "database_exception"}
+    diagnostic[field] = value
+    reduced = mod.runtime_failure_metadata(ROOT, diagnostic)
+    assert "private" not in json.dumps(reduced) and "1000000" not in json.dumps(reduced)
+
+
+def test_runtime_source_frame_read_failure_never_masks_original_diagnostic(monkeypatch):
+    monkeypatch.setattr(mod.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(PermissionError(13, "private-secret")))
+    value = {"stage": "worker_import", "exception_type": "IntegrityError", "reason": "database_exception",
+        "sqlstate": "23505", "source_frames": [{"file": "business_api/postgres_repository.py", "line": 123}]}
+    result = mod.runtime_failure_metadata(ROOT, value)
+    assert result["sqlstate"] == "23505" and result["exception_type"] == "IntegrityError"
+    assert result["source_frames"] == [] and "private-secret" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("error", [PermissionError(13, "private-secret"), KeyError("private-secret"), ValueError("private-secret")])
+def test_recovery_entry_failure_keeps_original_runtime_cause_and_recovery_exception(monkeypatch, tmp_path, error):
+    private, public = tmp_path / "private", tmp_path / "public"
+    private.mkdir(mode=0o700)
+    public.mkdir(mode=0o700)
+    previous = {"stage": "db_seed_schema", "exception_type": "UndefinedTable", "reason": "database_exception", "sqlstate": "42P01"}
+    (public / "summary.json").write_text(json.dumps({"failure": "ten_service_runtime_failed", "runtime_evidence": {
+        "failure_diagnostic": previous, "private": "private-secret"}}))
+    original_require = mod.require
+    def modeled_host_guard(condition, code):
+        if code != "hosted_private_root_required":
+            original_require(condition, code)
+    monkeypatch.setattr(mod, "require", modeled_host_guard)  # No actual hosted or Docker execution.
+    monkeypatch.setattr(mod, "inputs", lambda: {})
+    monkeypatch.setenv("GITHUB_RUN_ID", "123")
+    monkeypatch.setattr(mod, "recover", lambda *a: (_ for _ in ()).throw(error))
+    assert mod.main(["--recover", "--source-dir", str(ROOT), "--private-dir", str(private), "--public-dir", str(public)]) == 2
+    record = json.loads((public / "summary.json").read_text())
+    assert record["runtime_evidence"]["failure_diagnostic"]["sqlstate"] == "42P01"
+    diagnostic = record["runtime_evidence"]["recovery_diagnostic"]
+    assert diagnostic["stage"] == "owned_recovery" and diagnostic["exception_type"] == type(error).__name__
+    if isinstance(error, OSError):
+        assert diagnostic["errno"] == 13
+    assert record["native_ten_service_qualified"] is False and "private-secret" not in json.dumps(record)
+
+
 def test_public_phase_resource_numbers_survive_failed_acquisition_and_omit_arbitrary_text(capsys):
     record = {"status": "failed", "failed_stage": "serial_images", "failure": "docker_pull_failed", "failed_substage": "external_image_auth",
         "cleanup": {"status": "cleanup_incomplete", "errors": ["partial_pull_cleanup_unverifiable", "private://raw-token"]},

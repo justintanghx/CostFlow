@@ -191,7 +191,7 @@ def test_preflight_failure_records_actual_limits_and_prints_reason_before_acquis
 @pytest.mark.parametrize("failure", [None, "pg_pull", "auth_pull", "helpers", "source_archive", "build",
     "post_pg_observation", "runtime_observation", "runtime_exception", "runtime_failed", "runtime_unqualified",
     "post_runtime_journal", "cleanup_reserve", "cleanup_gap", "cleanup_deadline", "cleanup_exception", "pending_signal",
-    "pg_cache_hit", "post_pg_growth"])
+    "pg_cache_hit", "post_pg_growth", "runtime_metadata_exception"])
 def test_actual_controller_routes_close_owned_images_and_never_promote_failure(monkeypatch, tmp_path, failure, request):
     capacity_path = failure in {"pg_cache_hit", "post_pg_growth"}
     if capacity_path and tmp_path.stat().st_dev != Path("/").stat().st_dev:
@@ -243,6 +243,8 @@ def test_actual_controller_routes_close_owned_images_and_never_promote_failure(m
         owner = actual(*args)
         engine.owner, owner.command, owner.owner.runner = owner, engine.command, engine.command
         owner.runtime_metadata = lambda: None
+        if failure == "runtime_metadata_exception":
+            owner.runtime_metadata = lambda: (_ for _ in ()).throw(ValueError("private_metadata_exception"))
         def helpers():
             if failure == "helpers":
                 raise mod.Blocked("fixture_helper_failed")
@@ -306,6 +308,14 @@ def test_actual_controller_routes_close_owned_images_and_never_promote_failure(m
         assert set(engine.images) == baseline and record["cleanup"]["images"]["baseline_preserved_count"] == len(baseline)
         assert not engine.owner.cleanup_monitor.thread.is_alive()
         assert record["cleanup"]["resource_sampling"]["count"] >= 2
+    if failure == "cleanup_exception":
+        diagnostic = record["runtime_evidence"]["outer_cleanup_diagnostic"]
+        assert diagnostic["stage"] == "outer_cleanup" and diagnostic["exception_type"] == "RuntimeError"
+    if failure == "runtime_metadata_exception":
+        assert record["failure"] == "runtime_evidence_readback_failed"
+        assert record["runtime_evidence"]["metadata_diagnostic"]["stage"] == "runtime_metadata"
+        assert record["runtime_evidence"]["metadata_diagnostic"]["exception_type"] == "ValueError"
+        assert "private_metadata_exception" not in json.dumps(record)
     if failure == "cleanup_reserve":
         assert record["cleanup"]["status"] == "cleanup_incomplete" and "cleanup_root_reserve_breached" in record["cleanup"]["errors"]
     if failure == "cleanup_gap":
@@ -402,6 +412,10 @@ def test_recovery_monitors_core_and_outer_under_one_deadline_and_preserves_prior
     (private / "runtime/owned-000.json").chmod(0o600)
     (public / "summary.json").write_text(json.dumps({"failure": "fixture_original_failure", "failed_stage": "serial_images",
         "capacity_observations": {"entry": {"root_available_bytes": 15 * mod.GIB}},
+        "runtime_evidence": {"exception_type": "OperationalError", "failure_diagnostic": {
+            "stage": "db_bootstrap_identity", "exception_type": "OperationalError", "reason": "database_exception",
+            "sqlstate": "28P01", "errno": 13, "exit_code": 1, "message": "private-secret",
+            "source_frames": [{"file": "phase9_synthetic_api_rehearsal.py", "line": 810}]}},
         "cleanup": {"complete": False, "errors": ["cleanup_memory_reserve_breached"]}}))
     monkeypatch.setenv("GITHUB_RUN_ID", "123")
     end = time.monotonic() + 60
@@ -444,6 +458,11 @@ def test_recovery_monitors_core_and_outer_under_one_deadline_and_preserves_prior
     assert "cleanup_resource_readback_unverified" in second["previous_cleanup_errors"]
     assert second["failure"] == "fixture_original_failure" and second["failed_stage"] == "serial_images"
     assert second["capacity_observations"]["entry"]["root_available_bytes"] == 15 * mod.GIB
+    for record in (first, second):
+        diagnostic = record["runtime_evidence"]["failure_diagnostic"]
+        assert diagnostic["stage"] == "db_bootstrap_identity" and diagnostic["exception_type"] == "OperationalError"
+        assert diagnostic["sqlstate"] == "28P01" and diagnostic["errno"] == 13 and diagnostic["exit_code"] == 1
+        assert record["runtime_evidence"]["exception_type"] == "OperationalError" and "private-secret" not in json.dumps(record)
 
 
 @pytest.mark.skipif(shutil.which("cc") is None, reason="existing C compiler required; do not install")

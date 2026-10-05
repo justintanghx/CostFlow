@@ -76,6 +76,15 @@ def startup_codes(raw):
         "upstream_dns_failed": b"host not found in upstream",
         "dns_resolution_failed": b"dns resolution failed",
         "name_resolution_failed": b"name or service not known",
+        "postgres_fatal": b"fatal:",
+        "postgres_panic": b"panic:",
+        "postgres_authentication_failed": b"password authentication failed",
+        "postgres_hba_rejected": b"no pg_hba.conf entry",
+        "postgres_connection_refused": b"connection refused",
+        "postgres_object_missing": b"does not exist",
+        "postgres_initdb_failed": b"initdb: error:",
+        "postgres_configuration_failed": b"configuration file contains errors",
+        "postgres_shutdown": b"database system is shut down",
     }
     result = [code for code, marker in markers.items() if marker in value]
     # A path is useful only on a line with a recognized error marker. Neither
@@ -148,11 +157,15 @@ def startup_cause(raw, *, redactions, truncated=False):
             "module_locations": modules, "scope": "redacted_synthetic_lua_startup_only"}
 
 
-def collect_startup(process, *, stop, redactions=()):
+def collect_startup(process, *, stop, redactions=(), maximum_seconds=None, maximum_bytes=None):
     """Bound an owned observer's private pipes; kill the CLI, never forward signals."""
+    maximum_seconds = STARTUP_SECONDS if maximum_seconds is None else maximum_seconds
+    maximum_bytes = STARTUP_BYTES if maximum_bytes is None else maximum_bytes
+    require(type(maximum_seconds) in (int, float) and 0 < maximum_seconds <= STARTUP_SECONDS
+            and type(maximum_bytes) is int and 0 < maximum_bytes <= STARTUP_BYTES, "startup:observer_limits")
     raw = bytearray()
     limited = None
-    deadline = time.monotonic() + STARTUP_SECONDS
+    deadline = time.monotonic() + maximum_seconds
     try:
         with selectors.DefaultSelector() as selector:
             for stream in (process.stdout, process.stderr):
@@ -164,12 +177,12 @@ def collect_startup(process, *, stop, redactions=()):
                     limited = "deadline"
                     break
                 for key, _ in selector.select(min(remaining, 0.1)):
-                    chunk = os.read(key.fd, min(4096, STARTUP_BYTES - len(raw)))
+                    chunk = os.read(key.fd, min(4096, maximum_bytes - len(raw)))
                     if not chunk:
                         selector.unregister(key.fileobj)
                     else:
                         raw.extend(chunk)
-                    if len(raw) == STARTUP_BYTES:
+                    if len(raw) == maximum_bytes:
                         limited = "byte_ceiling"
                         break
                 if limited:
@@ -657,13 +670,23 @@ class OwnedStack:
                 "startup_diagnostics": self.startup_diagnostics}
 
     def cleanup(self):
-        errors = []
+        errors, diagnostics = [], []
+        def note(error):
+            callback = getattr(self, "on_cleanup_failure", None)
+            if callable(callback) and len(diagnostics) < 16:
+                try:
+                    diagnostic = callback(error)
+                    if type(diagnostic) is dict:
+                        diagnostics.append(diagnostic)
+                except Exception:
+                    pass
         resources = {"processes": [], "containers": [], "network": None, "ports": []}
         with deferred_signals():
             for process, created in reversed(self.startup_observers):
                 try:
                     self.stop_startup_observer(process, created)
-                except Exception:
+                except Exception as error:
+                    note(error)
                     errors.append("startup_observer_cleanup_failed")
                 finally:
                     for stream in (process.stdout, process.stderr):
@@ -673,7 +696,8 @@ class OwnedStack:
             for process, created in reversed(self.processes):
                 try:
                     self.stop_native(process, created)
-                except Exception:
+                except Exception as error:
+                    note(error)
                     errors.append("process_cleanup_failed")
                 resources["processes"].append({"pid": process.pid, "create_time": created,
                     "port": self.process_ports.get(process.pid), "absent": not psutil.pid_exists(process.pid)})
@@ -699,7 +723,8 @@ class OwnedStack:
                     require(self.inspect("container", name, absent_ok=True) is None,
                             "cleanup:container_remains")
                     record["absent"] = True
-                except Exception:
+                except Exception as error:
+                    note(error)
                     errors.append("container_cleanup_failed")
             if self.network_pending:
                 resources["network"] = {"name": self.network, "absent": False}
@@ -715,18 +740,21 @@ class OwnedStack:
                     require(self.inspect("network", self.network, absent_ok=True) is None,
                             "cleanup:network_remains")
                     resources["network"]["absent"] = True
-                except Exception:
+                except Exception as error:
+                    note(error)
                     errors.append("network_cleanup_failed")
             # Exact task-generated private files only, never a recursive delete.
             for path in reversed(self.files):
                 try:
                     path.unlink()
-                except OSError:
+                except OSError as error:
+                    note(error)
                     errors.append("configuration_cleanup_failed")
             if self.private is not None:
                 try:
                     self.private.rmdir()
-                except OSError:
+                except OSError as error:
+                    note(error)
                     errors.append("configuration_directory_cleanup_failed")
             for service, port in sorted(set(self.ports)):
                 closed = port_closed(port)
@@ -734,7 +762,10 @@ class OwnedStack:
                                             "closed": closed})
                 if not closed:
                     errors.append("loopback_port_remains")
-        return {"complete": not errors, "errors": errors, "resources": resources}
+        result = {"complete": not errors, "errors": errors, "resources": resources}
+        if diagnostics:
+            result["failure_diagnostics"] = diagnostics
+        return result
 
 
 def port_closed(port):

@@ -23,6 +23,7 @@ import sys
 import textwrap
 import threading
 import time
+import traceback
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -77,6 +78,48 @@ TEN_ENTRYPOINT = ["/deadline/ld-musl-x86_64.so.1", "/deadline/busybox", "sh", "-
     'result=$?\nexit "$result"', "--"]
 TEN_HELPERS = {"busybox": "f3547b3d78d08a028a4833ddb83b77cf012838c078bfd2b76355f53d1d8bba62",
                "ld-musl-x86_64.so.1": "99eab0629ed5e6bc258bea735a128d1de30c5a8b52f39eed4919452d03c6c4ee"}
+TEN_RUNTIME_STAGES = (
+    "runtime_admission", "runtime_observation", "runtime_evidence_directory", "runtime_owner", "resource_admission", "runtime_target",
+    "image_inventory", "deadline_helpers", "deadline_probes", "private_network", "db_files", "db_create", "db_start",
+    "db_relay", "db_ready", "db_bootstrap_identity", "db_login_roles", "db_owner_roles", "db_role_passwords",
+    "db_shadow_create", "db_seed_schema", "db_auth_schema", "db_pooler_database", "db_pooler_schema", "db_initializer",
+    "auth_create", "auth_start", "rest_create", "rest_start", "kong_create", "kong_start", "supavisor_create", "supavisor_start",
+    "business_api_create", "business_api_start", "admin_service_create", "admin_service_start", "ai_gateway_create", "ai_gateway_start",
+    "projection_job_executor_create", "projection_job_executor_start", "diagnostics_retention_create", "diagnostics_retention_start",
+    "health_native", "health_http", "schema_sql", "pooler_sql", "ai_worker_count", "snapshot_first", "snapshot_second",
+    "auth_relays", "auth_health", "admin_boundary", "auth_protocol", "auth_session_sql", "tls_material", "tls_relays",
+    "tls_health", "tls_rejections", "tls_protocol", "admin_workflow", "admin_totp", "admin_sql", "worker_bootstrap",
+    "worker_protected_before", "worker_import", "worker_jobs", "worker_sql", "worker_provider", "worker_protected_after",
+    "retention_sql", "common_running_window", "runtime_cleanup", "cleanup_inventory", "cleanup_sampler",
+    "cleanup_proof", "acceptance_check", "proof_readback", "receipt_write", "core_cleanup", "helper_cleanup",
+    "image_cleanup", "outer_cleanup", "cleanup_monitor", "owned_recovery", "runtime_metadata")
+
+
+def _ten_stage(owner, stage):
+    smoke.require(stage in TEN_RUNTIME_STAGES, "ten_service_diagnostic_stage")
+    owner.stage = stage
+
+
+def _ten_failure(error, stage, owner=None):
+    from scripts.ten_service_cloud_ci import runtime_failure_metadata
+    value = {"stage": stage, "exception_type": type(error).__name__,
+        "reason": str(error) if isinstance(error, (smoke.SmokeFailure, auth_stack.contract.RehearsalBlocked))
+            else "ten_service_execution_failed",
+        "errno": getattr(error, "errno", None), "exit_code": getattr(error, "returncode", None),
+        "sqlstate": getattr(error, "sqlstate", None)}
+    if isinstance(error, httpx.HTTPStatusError):
+        value["http_status"] = error.response.status_code
+    if not isinstance(error, (smoke.SmokeFailure, auth_stack.contract.RehearsalBlocked)):
+        value["reason"] = ("database_exception" if isinstance(error, psycopg.Error) else
+            "http_exception" if isinstance(error, httpx.HTTPError) else
+            "os_exception" if isinstance(error, OSError) else "python_exception")
+    frames = traceback.extract_tb(error.__traceback__)
+    value["source_frames"] = [{"file": Path(f.filename).resolve().relative_to(ROOT).as_posix(), "line": f.lineno}
+        for f in frames if Path(f.filename).suffix == ".py" and Path(f.filename).resolve().is_relative_to(ROOT)][-4:]
+    if owner is not None and isinstance(error, auth_stack.contract.RehearsalBlocked) and str(error) in {
+            "docker:command_failed", "docker:command_rejected"}:
+        value["command"] = getattr(owner, "last_command_failure", None)
+    return runtime_failure_metadata(ROOT, value)
 
 
 def _ten_digest(value):
@@ -381,6 +424,9 @@ def _ten_container_constraints(containers, plan, network_id, *, complete=True):
                       and info["NetworkSettings"]["Networks"]["cf-ten-" + plan["run_id"]].get("NetworkID") == network_id
                       and not any(rows for rows in (info.get("NetworkSettings", {}).get("Ports") or {}).values()),
                       "ten_service_runtime_constraints")
+        logs = host.get("LogConfig", {})
+        smoke.require(logs.get("Type") == "local" and logs.get("Config", {}).get("max-size") == "16k"
+                      and logs.get("Config", {}).get("max-file") == "1", "ten_service_diagnostic_log_bound")
         smoke.require(re.fullmatch(r"[0-9]+:[0-9]+", config.get("User", "")) is not None
                       and all(0 < int(part) < 2**31 for part in config["User"].split(":")),
                       "ten_service_numeric_user")
@@ -454,6 +500,9 @@ def ten_service_snapshot(request, container_ids, *, expected_commit, expected_tr
         containers[reverse[identity]]["HostConfig"] = {key: host.get(key) for key in
             ("Memory", "MemorySwap", "NanoCpus", "PidsLimit", "Privileged", "ReadonlyRootfs", "CapDrop", "CapAdd",
              "SecurityOpt", "RestartPolicy", "NetworkMode", "Tmpfs")}
+        logging = host.get("LogConfig", {})
+        containers[reverse[identity]]["HostConfig"]["LogConfig"] = {"Type": logging.get("Type"),
+            "Config": {key: logging.get("Config", {}).get(key) for key in ("max-size", "max-file")}}
         containers[reverse[identity]]["State"] = {key: info["State"].get(key) for key in
                                                  ("Running", "Status", "StartedAt", "OOMKilled", "Error")}
         containers[reverse[identity]]["NetworkSettings"] = {
@@ -572,11 +621,26 @@ class TenServiceStack(auth_stack.OwnedStack):
     users = {"db": "105:106", "kong": "1000:1000"}
 
     def __init__(self, plan, *, runner=subprocess.run, check=lambda: None):
-        super().__init__({name: image["id"] for name, image in plan["images"].items()}, runner=runner)
+        self.last_command_failure = None
+        def observed(command, **kwargs):
+            operation = command[3] if len(command) > 3 else "operation_unavailable"
+            try:
+                result = runner(command, **kwargs)
+            except (OSError, subprocess.SubprocessError) as error:
+                self.last_command_failure = {"operation": operation, "errno": getattr(error, "errno", None),
+                    "exit_code": getattr(error, "returncode", None)}
+                raise
+            if result.returncode:
+                self.last_command_failure = {"operation": operation, "exit_code": result.returncode,
+                    "captured_bytes": sum(len(v.encode() if isinstance(v, str) else v or b"")
+                        for v in (result.stdout, result.stderr))}
+            return result
+        super().__init__({name: image["id"] for name, image in plan["images"].items()}, runner=observed)
         self.plan, self.check = plan, check
         self.run_id, self.network = plan["run_id"], "cf-ten-" + plan["run_id"]
         self.container_ids = {}
         self.deadline_files = {}
+        self.on_cleanup_failure = lambda error: _ten_failure(error, "runtime_cleanup", self)
 
     def docker(self, *args, **kwargs):
         if not self.cleanup_mode:
@@ -605,6 +669,7 @@ class TenServiceStack(auth_stack.OwnedStack):
 
     def create_service(self, service, env, *, mounts=(), tmpfs=(), command=None):
         smoke.require(service in TEN_LIMITS and service not in self.container_ids, "ten_service_duplicate_service")
+        _ten_stage(self, service + "_create")
         image, name = self.image_ids[service], self.network + "-" + service
         smoke.require(self.inspect("container", name, absent_ok=True) is None, "ten_service_container_collision")
         self.containers.append((name, image))  # Before create can partially succeed.
@@ -621,7 +686,8 @@ class TenServiceStack(auth_stack.OwnedStack):
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--restart", "no",
                 "--memory", str(limits["memory_mib"]) + "m", "--memory-swap", str(limits["memory_mib"]) + "m",
                 "--cpus", str(limits["cpu_millicores"] / 1000), "--pids-limit", "128", "--ulimit", "nofile=1024:1024",
-                "--log-driver", "none", "--health-cmd", "none", "--env-file", str(private_env),
+                "--log-driver", "local", "--log-opt", "max-size=16k", "--log-opt", "max-file=1",
+                "--health-cmd", "none", "--env-file", str(private_env),
                 "--tmpfs", "/tmp:rw,nosuid,nodev,size=32m,mode=1777"]
         for alias in {"db": ("postgres",), "auth": ("gotrue",), "rest": ("postgrest",),
                       "business_api": ("business-api",)}.get(service, ()):
@@ -641,9 +707,56 @@ class TenServiceStack(auth_stack.OwnedStack):
         before = self.inspect("container", created)
         smoke.require(before["Image"] == image and before["Config"]["Labels"].get(TEN_LABEL) == self.run_id,
                       "ten_service_created_identity")
+        _ten_stage(self, service + "_start")
         self.docker("start", created)
         self.require_container(self.inspect("container", created), service)
         return created
+
+    def failure_containers(self):
+        """Read only this synthetic owner's containers; export fixed classifications, never log text."""
+        records = []
+        finish = min(self.deadline, time.monotonic() + 10)
+        for name, image in self.containers[:10]:
+            service = name.removeprefix(self.network + "-")
+            if service not in TEN_LIMITS or time.monotonic() >= finish:
+                continue
+            record = {"service": service, "scope": "owned_synthetic_only"}
+            try:
+                info = self.inspect("container", name, absent_ok=True)
+                if info is None:
+                    record["absent"] = True
+                    records.append(record)
+                    continue
+                smoke.require(info["Image"] == image and info["Config"]["Labels"].get(TEN_LABEL) == self.run_id
+                    and info["Config"]["Labels"].get(auth_stack.LABEL) == self.run_id,
+                    "ten_service_diagnostic_owner")
+                state = info["State"]
+                record.update(running=state["Running"] is True, oom_killed=state.get("OOMKilled") is True,
+                    exit_code=state.get("ExitCode") if type(state.get("ExitCode")) is int else None)
+                logging = info["HostConfig"].get("LogConfig", {})
+                smoke.require(logging.get("Type") == "local" and logging.get("Config", {}).get("max-size") == "16k"
+                    and logging.get("Config", {}).get("max-file") == "1", "ten_service_diagnostic_log_bound")
+                seconds = min(2, finish - time.monotonic())
+                smoke.require(seconds > 0, "ten_service_diagnostic_deadline")
+                with auth_stack.deferred_signals():
+                    process = subprocess.Popen(["docker", "--host", "unix:///var/run/docker.sock", "logs", "--tail", "40", info["Id"]],
+                        env=auth_stack.clean_env() | {"COSTFLOW_AUTH_RUN_ID": self.run_id}, stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+                        preexec_fn=auth_stack.clear_child_signals)
+                    self.startup_observers.append((process, None))
+                    try:
+                        created = psutil.Process(process.pid).create_time()
+                    except psutil.NoSuchProcess:
+                        created = None
+                    self.startup_observers[-1] = (process, created)
+                logs = auth_stack.collect_startup(process, stop=lambda proc=process, stamp=created: self.stop_startup_observer(proc, stamp),
+                    maximum_seconds=seconds, maximum_bytes=16384)
+                record["log_summary"] = {key: logs[key] for key in
+                    ("codes", "captured_bytes", "capture_limit", "observer_returncode")}
+            except BaseException as error:
+                record["diagnostic_failure"] = _ten_failure(error, self.stage)
+            records.append(record)
+        return records
 
     def exec_owned(self, service, *argv):
         identity = self.container_ids[service]
@@ -743,9 +856,11 @@ def _ten_database_files(owner):
 
 def _ten_seed(owner, port, passwords):
     from scripts import phase9_local_dump_restore as restore
+    _ten_stage(owner, "db_ready")
     owner.wait_exec("db", ["pg_isready", "-U", "supabase_admin", "-h", "127.0.0.1", "-t", "1"])
     owner.verify_relays()
     admin = f"postgresql://supabase_admin:{quote(passwords['supabase_admin'], safe='')}@127.0.0.1:{port}/postgres?connect_timeout=3"
+    _ten_stage(owner, "db_bootstrap_identity")
     with psycopg.connect(admin, autocommit=True) as connection:
         smoke.require(connection.execute("select current_database(),current_user,current_setting('server_version_num')").fetchone()
                       == ("postgres", "supabase_admin", "150008"), "ten_service_bootstrap_identity")
@@ -756,18 +871,24 @@ def _ten_seed(owner, port, passwords):
         text = owner.exec_owned("db", *command[3:])
         return subprocess.CompletedProcess(command, 0, text, "")
     roles = ("costflow_business", "supabase_auth_admin", "authenticator", "ai_gw", "pgbouncer")
+    _ten_stage(owner, "db_login_roles")
     restore._ensure_login_least_privilege_roles(runner=owned_runner, container_id=owner.container_ids["db"], roles=roles, timeout=20)
+    _ten_stage(owner, "db_owner_roles")
     restore._ensure_nologin_owner_roles(runner=owned_runner, container_id=owner.container_ids["db"],
                                        roles=("anon", "authenticated", "service_role"), timeout=20)
+    _ten_stage(owner, "db_role_passwords")
     with psycopg.connect(admin, autocommit=True) as connection:
         for role in roles:
             connection.execute(sql.SQL("alter role {} password {}").format(sql.Identifier(role), sql.Literal(passwords[role])))
         connection.execute("alter role authenticator noinherit")
+        _ten_stage(owner, "db_shadow_create")
         connection.execute("create database costflow_shadow template template0 owner supabase_admin")
     shadow = admin.replace("/postgres?", "/costflow_shadow?")
     business = shadow.replace("supabase_admin:" + quote(passwords["supabase_admin"], safe=""),
                               "costflow_business:" + quote(passwords["costflow_business"], safe=""))
+    _ten_stage(owner, "db_seed_schema")
     seeded = smoke.seed_database(shadow, business, smoke.baseline_declarations(), canonical_sessions=True)
+    _ten_stage(owner, "db_auth_schema")
     with psycopg.connect(shadow) as connection:
         connection.execute("create schema auth authorization supabase_auth_admin")
         connection.execute("alter role supabase_auth_admin set search_path=auth,public")
@@ -780,6 +901,7 @@ def _ten_seed(owner, port, passwords):
         connection.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) values('local','project-1','yes')")
         connection.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values('local','01-00-0000','Synthetic General',1),('local','01-01-0010','Synthetic Cost',3)")
         connection.execute("insert into business_diagnostics_events(diagnostics_id,event_type,severity,message,created_at) values('synthetic-old','test','info','synthetic old fixture',now()-interval '181 days'),('synthetic-current','test','info','synthetic current fixture',now())")
+    _ten_stage(owner, "db_pooler_database")
     with psycopg.connect(admin, autocommit=True) as connection:
         # The fresh image can already carry its metadata DB; reuse only that
         # owned bootstrap DB after checking its schema is absent, never a table.
@@ -787,19 +909,24 @@ def _ten_seed(owner, port, passwords):
         if not exists:
             connection.execute("create database _supabase owner supabase_admin")
     pooler = admin.replace("/postgres?", "/_supabase?")
+    _ten_stage(owner, "db_pooler_schema")
     with psycopg.connect(pooler) as connection:
         smoke.require(connection.execute("select count(*) from pg_namespace where nspname='_supavisor'").fetchone()[0] == 0,
                       "ten_service_existing_pooler_schema")
         connection.execute("create schema _supavisor authorization supabase_admin")
+    _ten_stage(owner, "db_initializer")
     asyncio.run(initialize_owned_empty_flow(business, port))
     return shadow, business, pooler, seeded
 
 
 def _ten_start_services(owner, passwords, secret, anon, service):
-    shadow, business, pooler, seeded = _ten_seed(owner, owner.owned_loopback_port("db", 5432), passwords)
+    _ten_stage(owner, "db_relay")
+    port = owner.owned_loopback_port("db", 5432)
+    shadow, business, pooler, seeded = _ten_seed(owner, port, passwords)
     common = {"SUPABASE_URL": "http://kong:8000", "INTERNAL_EMAIL_DOMAIN": "costflow.local"}
     def dsn(role, db="costflow_shadow"):
         return f"postgresql://{role}:{quote(passwords[role], safe='')}@db:5432/{db}"
+    _ten_stage(owner, "auth_create")
     owner.create_service("auth", {"GOTRUE_API_HOST": "0.0.0.0", "GOTRUE_API_PORT": "9999",
         "API_EXTERNAL_URL": "http://127.0.0.1/auth/v1", "GOTRUE_SITE_URL": "http://127.0.0.1",
         "GOTRUE_DB_DRIVER": "postgres", "GOTRUE_DB_NAMESPACE": "auth", "GOTRUE_DB_DATABASE_URL": dsn("supabase_auth_admin"),
@@ -807,13 +934,16 @@ def _ten_start_services(owner, passwords, secret, anon, service):
         "GOTRUE_JWT_DEFAULT_GROUP_NAME": "authenticated", "GOTRUE_JWT_EXP": "900", "GOTRUE_DISABLE_SIGNUP": "true",
         "GOTRUE_MFA_TOTP_ENROLL_ENABLED": "true", "GOTRUE_MFA_TOTP_VERIFY_ENABLED": "true",
         "GOTRUE_EXTERNAL_EMAIL_ENABLED": "true", "GOTRUE_MAILER_AUTOCONFIRM": "true"})
+    _ten_stage(owner, "rest_create")
     owner.create_service("rest", {"PGRST_DB_URI": dsn("authenticator"), "PGRST_DB_SCHEMAS": "public",
         "PGRST_DB_ANON_ROLE": "anon", "PGRST_JWT_SECRET": secret, "PGRST_DB_POOL": "2",
         "PGRST_SERVER_HOST": "0.0.0.0", "PGRST_SERVER_PORT": "3000", "PGRST_ADMIN_SERVER_PORT": "3001"})
     config = owner.private_file("kong.json", auth_stack.kong_config(anon, service), 0o444)
+    _ten_stage(owner, "kong_create")
     owner.create_service("kong", auth_stack.kong_environment(), mounts=[(config, "/etc/kong/rehearsal.json")],
         tmpfs=[(auth_stack.KONG_RUNTIME_PREFIX, auth_stack.KONG_RUNTIME_TMPFS)])
     pooler_file = owner.private_file("pooler.exs", (ROOT / "deployment/server-reference/vendor/supabase/docker/volumes/pooler/pooler.exs").read_text(), 0o444)
+    _ten_stage(owner, "supavisor_create")
     owner.create_service("supavisor", {"PORT": "4000", "POSTGRES_PORT": "5432", "POSTGRES_HOST": "db",
         "POSTGRES_DB": "costflow_shadow", "POSTGRES_PASSWORD": passwords["pgbouncer"], "DATABASE_URL": dsn("supabase_admin", "_supabase").replace("postgresql://", "ecto://"),
         "CLUSTER_POSTGRES": "true", "SECRET_KEY_BASE": secrets.token_hex(32), "VAULT_ENC_KEY": secrets.token_hex(16),
@@ -824,13 +954,18 @@ def _ten_start_services(owner, passwords, secret, anon, service):
     pool = {"BUSINESS_DB_DSN": dsn("costflow_business"), "BUSINESS_API_POSTGRES_ASYNC_POOL_MIN_SIZE": "1",
             "BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE": "2", "BUSINESS_API_POSTGRES_ASYNC_POOL_TIMEOUT_SECONDS": "5",
             "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"}
+    _ten_stage(owner, "business_api_create")
     owner.create_service("business_api", common | pool | {"SUPABASE_ANON_KEY": anon, "BUSINESS_API_ENVIRONMENT": "development",
         "BUSINESS_API_ACTIVE_SESSION_ENFORCEMENT_ENABLED": "true", "MIN_CLIENT_VERSION": auth_stack.contract.CLIENT_VERSION})
+    _ten_stage(owner, "admin_service_create")
     owner.create_service("admin_service", common | {"SERVICE_ROLE_KEY": service})
+    _ten_stage(owner, "ai_gateway_create")
     owner.create_service("ai_gateway", {"GOTRUE_URL": "http://kong:8000/auth/v1", "SUPABASE_ANON_KEY": anon,
         "AI_GW_DSN": dsn("ai_gw"), "ADMIN_USER_IDS": "20000000-0000-0000-0000-000000000001",
         "ZHIPU_API_KEY": "", "DASHSCOPE_API_KEY": "", "DEEPSEEK_API_KEY": "", "TENCENT_SECRET_ID": "", "TENCENT_SECRET_KEY": ""})
+    _ten_stage(owner, "projection_job_executor_create")
     owner.create_service("projection_job_executor", pool | {"BUSINESS_COMPUTE_CONCURRENCY": "1"})
+    _ten_stage(owner, "diagnostics_retention_create")
     owner.create_service("diagnostics_retention", {"PHASE9_STAGING_DB_DSN": dsn("costflow_business")})
     return shadow, business, pooler, seeded
 
@@ -871,7 +1006,9 @@ def _ten_worker_flow(owner, admin_dsn, runtime_dsn):
     from business_api.models import SourceImportRequest, UserContext
     from business_api.postgres_read_models import PostgresReadModelProvider
     from business_api.postgres_repository import PostgresBusinessRepository
+    _ten_stage(owner, "worker_bootstrap")
     bootstrap = _ten_jobs(owner, runtime_dsn)
+    _ten_stage(owner, "worker_protected_before")
     protected_before = _ten_protected(admin_dsn)
     rows = [normalized_source_row({"record_key": "synthetic-ten:" + str(i), "request_no": "SYNTHETIC-TEN-" + str(i),
         "amount": amount, "flow_split_amount": amount, "flow_type": "Speed Lark", "payee": "Synthetic Ten Vendor",
@@ -888,9 +1025,12 @@ def _ten_worker_flow(owner, admin_dsn, runtime_dsn):
             return result.model_dump(mode="json")
         finally:
             await repository._pool.close()
+    _ten_stage(owner, "worker_import")
     committed = asyncio.run(commit())
     ids = [row["job_id"] for row in committed["queued_jobs"]]
+    _ten_stage(owner, "worker_jobs")
     jobs = _ten_jobs(owner, runtime_dsn, ids)
+    _ten_stage(owner, "worker_sql")
     with psycopg.connect(runtime_dsn, row_factory=psycopg.rows.dict_row) as connection:
         connection.execute("set transaction read only")
         source = connection.execute("select record_key,amount from source_transactions order by record_key").fetchall()
@@ -907,6 +1047,7 @@ def _ten_worker_flow(owner, admin_dsn, runtime_dsn):
         and flow and flow["output_revision"] == flow_job["output_revision"] and flow["source_batch_id"] == committed["source_batch_id"]
         and flow["leaf_rows"] == 2 and published and published["output_revision"] == project_job["output_revision"],
         "ten_service_publication_identity")
+    _ten_stage(owner, "worker_provider")
     provider = PostgresReadModelProvider(runtime_dsn, pool_max_size=2)
     try:
         summary = provider.cost_summary(user=user, project_ids=("project-1",))
@@ -917,6 +1058,7 @@ def _ten_worker_flow(owner, admin_dsn, runtime_dsn):
         smoke.require(total == sql_total == Decimal("50.00"), "ten_service_provider_total")
     finally:
         provider.close()
+    _ten_stage(owner, "worker_protected_after")
     protected_after = _ten_protected(admin_dsn)
     smoke.require(protected_before == protected_after, "ten_service_protected_drift")
     return {"bootstrap_jobs": bootstrap, "import_jobs": jobs, "expected_import_job_ids": ids,
@@ -932,7 +1074,7 @@ def _ten_totp(secret, when):
     return f"{(struct.unpack('>I', raw[offset:offset + 4])[0] & 0x7fffffff) % 1_000_000:06d}"
 
 
-async def _ten_admin_workflow(gateway, admin, anon, service):
+async def _ten_admin_workflow(gateway, admin, anon, service, *, owner=None):
     svc = {"apikey": service, "Authorization": "Bearer " + service}
     async def accepted(client, method, path, expected=200, **kwargs):
         response = await client.request(method, path, follow_redirects=False, **kwargs)
@@ -948,6 +1090,8 @@ async def _ten_admin_workflow(gateway, admin, anon, service):
     auth = {"apikey": anon, "Authorization": "Bearer " + login["access_token"]}
     # Same enrolled/challenge/verify API as the retained official GoTrue client;
     # no synthesized AAL2 claims or MFA gate bypass.
+    if owner is not None:
+        _ten_stage(owner, "admin_totp")
     enrolled = await accepted(gateway, "POST", "/auth/v1/factors", headers=auth,
         json={"factor_type": "totp", "friendly_name": "synthetic-ten", "issuer": "CostFlow"})
     factor = str(uuid.UUID(enrolled["id"]))
@@ -985,6 +1129,7 @@ async def _ten_protocol(owner, admin_dsn, anon, service):
     from contextlib import AsyncExitStack
 
     from scripts import real_auth_recovery as recovery
+    _ten_stage(owner, "auth_relays")
     gateway_port = owner.owned_loopback_port("kong", 8000)
     business_port = owner.owned_loopback_port("business_api", 8080)
     admin_port = owner.owned_loopback_port("admin_service", 8080)
@@ -993,35 +1138,44 @@ async def _ten_protocol(owner, admin_dsn, anon, service):
         nonlocal reads
         owner.check()
         owner.verify_relays()
+        _ten_stage(owner, "auth_session_sql")
         with psycopg.connect(admin_dsn) as connection:
             connection.execute("set transaction read only")
             row = connection.execute("select user_id::text,revoked_at is not null from cloud_sessions where user_id=%s and session_id=%s", (uid, sid)).fetchone()
         reads += 1
+        _ten_stage(owner, "auth_protocol")
         return None if row is None else {"user_id": row[0], "revoked": row[1]}
     tls_result = {}
     async with AsyncExitStack() as clients:
         gateway = await clients.enter_async_context(httpx.AsyncClient(base_url=f"http://127.0.0.1:{gateway_port}", trust_env=False, timeout=5))
         business = await clients.enter_async_context(httpx.AsyncClient(base_url=f"http://127.0.0.1:{business_port}", trust_env=False, timeout=5))
         admin = await clients.enter_async_context(httpx.AsyncClient(base_url=f"http://127.0.0.1:{admin_port}", trust_env=False, timeout=5))
+        _ten_stage(owner, "auth_health")
         for client, path, headers in ((gateway, "/auth/v1/health", {"apikey": anon}), (business, "/ready", {}), (admin, "/health", {})):
             await auth_stack.wait_http(client, path, headers=headers)
+        _ten_stage(owner, "admin_boundary")
         for path, status in (("/admin/users", 401), ("/docs", 404), ("/openapi.json", 404)):
             response = await admin.get(path)
             smoke.require(response.status_code == status, "ten_service_admin_boundary")
         async def active(uid, identity, token):
+            _ten_stage(owner, "tls_material")
             cert, key = recovery.tls_material(owner)
+            _ten_stage(owner, "tls_relays")
             tls_ports = {name: owner.owned_loopback_port(name, 8080, tls=(cert, key))
                          for name in ("business_api", "admin_service")}
             targets = {}
+            _ten_stage(owner, "tls_health")
             for name, port in tls_ports.items():
                 target = await clients.enter_async_context(httpx.AsyncClient(base_url=f"https://127.0.0.1:{port}",
                     verify=recovery.verified_context(cert), trust_env=False, timeout=5))
                 await auth_stack.wait_http(target, "/health")
+                _ten_stage(owner, "tls_rejections")
                 recovery.tls_rejections(port, cert)
                 targets[name] = target
             headers = {"Authorization": "Bearer " + token, "X-CostFlow-Actor-Session-Id": identity.session_id,
                        "X-CostFlow-Client-Version": auth_stack.contract.CLIENT_VERSION}
             import ssl
+            _ten_stage(owner, "tls_protocol")
             for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
                 for name, port in tls_ports.items():
                     async with httpx.AsyncClient(base_url=f"https://127.0.0.1:{port}", trust_env=False,
@@ -1032,13 +1186,17 @@ async def _ten_protocol(owner, admin_dsn, anon, service):
             tls_result.update(tls_versions=["TLSv1.2", "TLSv1.3"], certificate_sha256=hashlib.sha256(cert.read_bytes()).hexdigest(),
                 container_ids={name: owner.container_ids[name] for name in tls_ports}, native_duplicate_apps_started=False,
                 untrusted_wrong_host_plaintext_rejected=True)
+            _ten_stage(owner, "auth_protocol")
             return targets["business_api"], targets["admin_service"]
+        _ten_stage(owner, "auth_protocol")
         result = await auth_stack.contract.protocol(gateway, anon_key=anon, service_key=service,
             identity=auth_stack.contract.SyntheticIdentity(), read_session=session, business_client=business,
             admin_client=admin, invalid_token_contract=auth_stack.contract.CONTAINER_INVALID_TOKEN_CONTRACT,
             on_active_session=active)
         smoke.require(len(result["protocol_checks"]) == 15, "ten_service_auth_protocol_count")
-        workflow = await _ten_admin_workflow(gateway, admin, anon, service)
+        _ten_stage(owner, "admin_workflow")
+        workflow = await _ten_admin_workflow(gateway, admin, anon, service, owner=owner)
+    _ten_stage(owner, "admin_sql")
     with psycopg.connect(admin_dsn) as connection:
         connection.execute("set transaction read only")
         rows, revoked = connection.execute("select count(*),bool_and(revoked_at is not null) from cloud_sessions").fetchone()
@@ -1055,11 +1213,13 @@ async def _ten_protocol(owner, admin_dsn, anon, service):
 def _ten_health_schema(owner, admin_dsn, pooler_dsn, anon):
     native = {"db": ["pg_isready", "-U", "supabase_admin", "-h", "127.0.0.1", "-t", "1"],
               "rest": ["/bin/postgrest", "--ready"], "kong": ["kong", "health"]}
+    _ten_stage(owner, "health_native")
     native_result = {name: owner.wait_exec(name, args) for name, args in native.items()}
     statuses = {}
     endpoints = {"auth": (9999, "/health"), "kong_auth": (8000, "/auth/v1/health"),
                  "business_ready": (8080, "/ready"), "admin_service": (8080, "/health"),
                  "ai_gateway": (8080, "/ai/health"), "supavisor": (4000, "/api/health")}
+    _ten_stage(owner, "health_http")
     for name, (port, path) in endpoints.items():
         actual = {"kong_auth": "kong", "business_ready": "business_api"}.get(name, name)
         destination = owner.owned_endpoint(actual)
@@ -1080,6 +1240,7 @@ def _ten_health_schema(owner, admin_dsn, pooler_dsn, anon):
                     pass
                 smoke.require(time.monotonic() < finish, "ten_service_http_health_timeout")
                 time.sleep(0.2)
+    _ten_stage(owner, "schema_sql")
     with psycopg.connect(admin_dsn) as connection:
         connection.execute("set transaction read only")
         data = {"postgres_version_num": int(connection.execute("show server_version_num").fetchone()[0]),
@@ -1088,10 +1249,12 @@ def _ten_health_schema(owner, admin_dsn, pooler_dsn, anon):
             "session_column_type": connection.execute("select data_type from information_schema.columns where table_schema='public' and table_name='cloud_sessions' and column_name='session_id'").fetchone()[0],
             "ai_table_count": connection.execute("select count(*) from pg_tables where schemaname='ai_gateway'").fetchone()[0],
             "ai_provider_secret_rows": connection.execute("select count(*) from ai_gateway.provider_secrets").fetchone()[0]}
+    _ten_stage(owner, "pooler_sql")
     with psycopg.connect(pooler_dsn) as connection:
         connection.execute("set transaction read only")
         data |= {"pooler_tenants": connection.execute("select count(*) from _supavisor.tenants where external_id='synthetic-ten'").fetchone()[0],
                  "pooler_metadata_tables": connection.execute("select count(*) from pg_tables where schemaname='_supavisor'").fetchone()[0]}
+    _ten_stage(owner, "ai_worker_count")
     top = owner.docker("top", owner.container_ids["ai_gateway"], "-eo", "args")
     workers = sum("multiprocessing.spawn" in line and "spawn_main" in line for line in top.splitlines())
     smoke.require(workers == 2, "ten_service_actual_ai_worker_count")
@@ -1100,6 +1263,7 @@ def _ten_health_schema(owner, admin_dsn, pooler_dsn, anon):
 
 
 def _ten_retention(owner, dsn):
+    _ten_stage(owner, "retention_sql")
     finish = min(owner.deadline, time.monotonic() + 60)
     while True:
         owner.check()
@@ -1114,34 +1278,49 @@ def _ten_retention(owner, dsn):
         time.sleep(0.2)
 
 
+def _ten_runtime_admission(request, output, expected_commit, expected_tree):
+    from scripts import server_rebuild_reference as reference
+    stage = "runtime_admission"
+    try:
+        smoke.require(type(request) is dict and set(request) == {"admission", "deadline_helpers"}, "ten_service_execution_inputs")
+        admission = request["admission"]
+        stage = "runtime_admission"
+        plan = ten_service_plan(admission, expected_commit=expected_commit, expected_tree=expected_tree)
+        smoke.require(plan["phase"] == "runtime", "ten_service_runtime_admission_required")
+        stage = "runtime_observation"
+        observed = ten_service_observation(expected_commit=expected_commit, expected_tree=expected_tree)
+        smoke.require((observed["github_run_id"], observed["storage_driver"], observed["snapshotter_type"]) ==
+                      (plan["github_run_id"], admission["observation"]["storage_driver"], admission["observation"]["snapshotter_type"])
+                      and observed["same_filesystem"] is True and observed["root_available_bytes"] >= 9 * TEN_GIB
+                      and observed["available_memory_bytes"] >= 4544 * 1024**2 and observed["cpu_millicores"] >= 2000
+                      and observed["cached_pg"]["id"] == TEN_PG_ID
+                      and TEN_PG_REF in observed["cached_pg"]["repo_digests"], "ten_service_runtime_capacity_changed")
+        cost_age = (datetime.now(UTC) - datetime.fromisoformat(admission["cost"]["observed_at"])).total_seconds()
+        smoke.require(admission["cost"]["job_seconds_remaining"] - max(0, cost_age) >= 690,
+                      "ten_service_zero_cost_job_margin")
+        stage = "runtime_evidence_directory"
+        output = Path(output).absolute()
+        smoke.require(output != Path(plan["target_root"]) and not output.is_relative_to(ROOT)
+                      and not output.is_relative_to(Path(plan["target_root"])), "ten_service_evidence_directory")
+        with reference._private_parent(output) as (parent_fd, check):
+            check()
+            os.mkdir(output.name, mode=0o700, dir_fd=parent_fd)
+            check()
+        with reference._private_parent(output / "receipt.json") as (_, check):
+            check()
+    except BaseException as error:
+        error.costflow_ten_diagnostic = _ten_failure(error, stage)
+        raise
+    return plan, observed, output
+
+
 def ten_service_execute(request, output, *, expected_commit, expected_tree, runner=subprocess.run):
     """Run only the admitted CI synthetic stack; always attempt retained cleanup."""
     from scripts import real_auth_recovery as recovery
     from scripts import server_rebuild_reference as reference
-    smoke.require(type(request) is dict and set(request) == {"admission", "deadline_helpers"}, "ten_service_execution_inputs")
+    plan, observed, output = _ten_runtime_admission(request, output, expected_commit, expected_tree)
     admission = request["admission"]
-    plan = ten_service_plan(admission, expected_commit=expected_commit, expected_tree=expected_tree)
-    smoke.require(plan["phase"] == "runtime", "ten_service_runtime_admission_required")
-    observed = ten_service_observation(expected_commit=expected_commit, expected_tree=expected_tree)
-    smoke.require((observed["github_run_id"], observed["storage_driver"], observed["snapshotter_type"]) ==
-                  (plan["github_run_id"], admission["observation"]["storage_driver"], admission["observation"]["snapshotter_type"])
-                  and observed["same_filesystem"] is True and observed["root_available_bytes"] >= 9 * TEN_GIB
-                  and observed["available_memory_bytes"] >= 4544 * 1024**2 and observed["cpu_millicores"] >= 2000
-                  and observed["cached_pg"]["id"] == TEN_PG_ID
-                  and TEN_PG_REF in observed["cached_pg"]["repo_digests"], "ten_service_runtime_capacity_changed")
-    cost_age = (datetime.now(UTC) - datetime.fromisoformat(admission["cost"]["observed_at"])).total_seconds()
-    smoke.require(admission["cost"]["job_seconds_remaining"] - max(0, cost_age) >= 690,
-                  "ten_service_zero_cost_job_margin")
-    output = Path(output).absolute()
-    smoke.require(output != Path(plan["target_root"]) and not output.is_relative_to(ROOT)
-                  and not output.is_relative_to(Path(plan["target_root"])), "ten_service_evidence_directory")
-    with reference._private_parent(output) as (parent_fd, check):
-        check()
-        os.mkdir(output.name, mode=0o700, dir_fd=parent_fd)
-        check()
-    with reference._private_parent(output / "receipt.json") as (_, check):
-        check()
-    stop, samples, faults = threading.Event(), [], []
+    stop, samples, faults, sampler_diagnostics = threading.Event(), [], [], []
     # Admission freshness and the runtime clock are separate: supplied metadata
     # can be up to120s old; live samples start here before the first mutation.
     phase_start = datetime.now(UTC)
@@ -1162,13 +1341,20 @@ def ten_service_execute(request, output, *, expected_commit, expected_tree, runn
         while not stop.wait(0.5):
             try:
                 resource_sample()
-            except BaseException:
+            except BaseException as error:
+                if not sampler_diagnostics:
+                    sampler_diagnostics.append(_ten_failure(error, "resource_admission"))
                 faults.append("ten_service_live_sampler_failed_or_reserve")
                 # The next bounded command/protocol boundary stops work. Never
                 # inject SIGALRM after fresh_signals restores the caller handler.
                 return
-    owner = TenServiceStack(plan, runner=runner, check=guard)
+    try:
+        owner = TenServiceStack(plan, runner=runner, check=guard)
+    except BaseException as error:
+        error.costflow_ten_diagnostic = _ten_failure(error, "runtime_owner")
+        raise
     owner.deadline = time.monotonic() + max(0, 600 - (datetime.now(UTC) - phase_start).total_seconds())
+    _ten_stage(owner, "resource_admission")
     report = {"schema": "costflow.ten-service.runtime-receipt.v1", "status": "running", "run_id": owner.run_id,
         "source_commit": expected_commit, "source_tree": expected_tree, "plan_sha256": smoke.digest(plan),
         "ten_service_qualified": False, "production_recovery_qualified": False, "production_parity": "unverified",
@@ -1195,6 +1381,7 @@ def ten_service_execute(request, output, *, expected_commit, expected_tree, runn
         # the retained600s work alarm while cleanup gets its separate90s bound.
         with recovery.fresh_signals(owner.deadline + 120):
             resource_sample()
+            _ten_stage(owner, "runtime_target")
             baseline = _ten_inventory(owner)
             target = Path(plan["target_root"])
             with reference._private_parent(target) as (parent_fd, check):
@@ -1207,6 +1394,7 @@ def ten_service_execute(request, output, *, expected_commit, expected_tree, runn
             smoke.require(os.stat(target).st_dev == os.stat("/").st_dev, "ten_service_target_filesystem")
             thread.start()
             journal()
+            _ten_stage(owner, "image_inventory")
             for name, image in plan["images"].items():
                 actual = owner.inspect("image", image["id"])
                 smoke.require(actual["Id"] == image["id"] and (actual["Os"], actual["Architecture"]) == ("linux", "amd64")
@@ -1218,38 +1406,52 @@ def ten_service_execute(request, output, *, expected_commit, expected_tree, runn
                         for key in ("source_commit", "source_tree", "source_archive_sha256", "build_recipe_sha256",
                                     "dependency_inventory_sha256")), "ten_service_live_source_binding")
             proof("image_inventory", plan["images"])
+            _ten_stage(owner, "deadline_helpers")
             _ten_copy_helpers(owner, request["deadline_helpers"])
+            _ten_stage(owner, "deadline_probes")
             proof("intrinsic_deadlines", _ten_deadline_probes(owner))
+            _ten_stage(owner, "private_network")
             owner.create_network()
             passwords = {role: secrets.token_hex(24) for role in
                          ("supabase_admin", "costflow_business", "supabase_auth_admin", "authenticator", "ai_gw", "pgbouncer")}
             secret = secrets.token_hex(32)
             anon, service = auth_stack.jwt(secret, "anon"), auth_stack.jwt(secret, "service_role")
+            _ten_stage(owner, "db_files")
+            db_files = _ten_database_files(owner)
+            _ten_stage(owner, "db_create")
             owner.create_service("db", {"POSTGRES_USER": "supabase_admin", "POSTGRES_DB": "postgres",
                 "POSTGRES_PASSWORD": passwords["supabase_admin"], "PGPASSWORD": passwords["supabase_admin"],
                 "PGDATA": "/var/lib/postgresql/data", "JWT_SECRET": secret, "JWT_EXP": "900"},
-                mounts=_ten_database_files(owner), tmpfs=[("/var/lib/postgresql/data", "rw,nosuid,nodev,size=256m,mode=0700,uid=105,gid=106"),
+                mounts=db_files, tmpfs=[("/var/lib/postgresql/data", "rw,nosuid,nodev,size=256m,mode=0700,uid=105,gid=106"),
                     ("/etc/postgresql-custom", "rw,nosuid,nodev,size=16m,mode=0755,uid=105,gid=106"),
                     ("/var/run/postgresql", "rw,nosuid,nodev,size=8m,uid=105,gid=106")])
+            _ten_stage(owner, "db_relay")
             admin_dsn, runtime_dsn, pooler_dsn, seeded = _ten_start_services(owner, passwords, secret, anon, service)
             proof("schema_oracle", seeded)
+            _ten_stage(owner, "health_native")
             data = _ten_health_schema(owner, admin_dsn, pooler_dsn, anon)
             proof("http_readback", data)
+            _ten_stage(owner, "snapshot_first")
             first = ten_service_snapshot(admission, owner.container_ids, expected_commit=expected_commit,
                                          expected_tree=expected_tree, runtime_started_at=phase_start.isoformat())
+            _ten_stage(owner, "auth_protocol")
             protocol = asyncio.run(_ten_protocol(owner, admin_dsn, anon, service))
             proof("auth_tls_protocol", protocol["details"])
             data |= {key: value for key, value in protocol.items() if key != "details"}
+            _ten_stage(owner, "worker_bootstrap")
             flow = _ten_worker_flow(owner, admin_dsn, runtime_dsn)
             proof("job_readback", flow)
             data |= flow
+            _ten_stage(owner, "retention_sql")
             data["retention"] = _ten_retention(owner, admin_dsn)
             proof("retention_readback", data["retention"])
             proof("sql_readback", data)
             proof("shipping_argv", {"argv": plan["shipping_argv"], "container_ids": owner.container_ids})
+            _ten_stage(owner, "common_running_window")
             while (datetime.now(UTC) - phase_start).total_seconds() - first["snapshot"]["elapsed_seconds"] < 5:
                 guard()
                 time.sleep(0.1)
+            _ten_stage(owner, "snapshot_second")
             second = ten_service_snapshot(admission, owner.container_ids, expected_commit=expected_commit,
                                           expected_tree=expected_tree, runtime_started_at=phase_start.isoformat())
             smoke.require(first["network"] == second["network"], "ten_service_network_replaced")
@@ -1260,14 +1462,23 @@ def ten_service_execute(request, output, *, expected_commit, expected_tree, runn
             report["status"] = "protocol_and_worker_passed_pending_cleanup"
     except BaseException as error:
         report.update(status="failed", failure=str(error) if isinstance(error, (smoke.SmokeFailure, auth_stack.contract.RehearsalBlocked))
-                      else "ten_service_execution_failed", exception_type=type(error).__name__)
+                      else "ten_service_execution_failed", exception_type=type(error).__name__,
+                      failure_diagnostic=_ten_failure(error, owner.stage, owner))
+        diagnostic_reader = getattr(owner, "failure_containers", None)
+        if diagnostic_reader is not None:
+            try:
+                report["container_diagnostics"] = diagnostic_reader()
+            except BaseException as diagnostic_error:
+                report["diagnostic_collection_failure"] = _ten_failure(diagnostic_error, owner.stage)
     finally:
+        _ten_stage(owner, "runtime_cleanup")
         owner.cleanup_mode = True
         owner.deadline = time.monotonic() + min(90, max(0.001, 690 - (datetime.now(UTC) - phase_start).total_seconds()))
         try:
             with auth_stack.deferred_signals():
                 cleanup = owner.cleanup()
                 cleanup["private_files_absent"] = owner.private is None or not owner.private.exists()
+                _ten_stage(owner, "cleanup_inventory")
                 cleanup["baseline_inventory_restored"] = baseline is not None and _ten_inventory(owner) == baseline
                 cleanup["owned_new_images_absent"] = True  # This entry never builds/pulls/creates an image.
                 cleanup["helper_processes_reaped"] = all(not psutil.pid_exists(proc.pid) for proc, _ in owner.processes)
@@ -1275,23 +1486,28 @@ def ten_service_execute(request, output, *, expected_commit, expected_tree, runn
                 cleanup["network_absent"] = (cleanup.get("resources", {}).get("network") or {}).get("absent", not owner.network_pending)
                 cleanup["complete"] = cleanup["complete"] and all(cleanup.get(k) is True for k in
                     ("private_files_absent", "baseline_inventory_restored", "helper_processes_reaped", "network_absent"))
-        except BaseException:
+        except BaseException as error:
+            report["cleanup_diagnostic"] = _ten_failure(error, owner.stage, owner)
             cleanup = {"complete": False, "errors": ["ten_service_retained_cleanup_failed"]}
         report["cleanup"] = cleanup
         stop.set()
         if thread.is_alive():
             thread.join(timeout=2)
         try:
+            _ten_stage(owner, "cleanup_sampler")
             resource_sample()
             smoke.require(not faults and not thread.is_alive(), "ten_service_sampler_terminal")
+            _ten_stage(owner, "cleanup_proof")
             proof("cleanup_readback", cleanup)
             if report["status"] == "protocol_and_worker_passed_pending_cleanup" and cleanup.get("complete") is True:
                 record = report["acceptance"]
                 record.update(proofs=proof_paths, cleanup=cleanup, resource_samples=samples,
                               elapsed_seconds=(datetime.now(UTC) - phase_start).total_seconds())
+                _ten_stage(owner, "acceptance_check")
                 checked = ten_service_acceptance(record, expected_commit=expected_commit, expected_tree=expected_tree)
                 # Verify every proof from this exclusive run directory, not just
                 # the supplied format/hash string accepted by the offline checker.
+                _ten_stage(owner, "proof_readback")
                 for name, binding in proof_paths.items():
                     smoke.require(hashlib.sha256((output / (name + ".json")).read_bytes()).hexdigest() == binding["record_sha256"],
                                   "ten_service_native_proof_changed")
@@ -1299,12 +1515,20 @@ def ten_service_execute(request, output, *, expected_commit, expected_tree, runn
                               evidence_check=checked)
         except BaseException as error:
             report.update(status="failed", ten_service_qualified=False, terminal_failure=str(error)
-                          if isinstance(error, smoke.SmokeFailure) else "ten_service_terminal_failed")
+                          if isinstance(error, smoke.SmokeFailure) else "ten_service_terminal_failed",
+                          terminal_diagnostic=_ten_failure(error, owner.stage, owner))
         report["resource_samples"] = samples
+        if sampler_diagnostics:
+            report["sampler_diagnostic"] = sampler_diagnostics[0]
         report["elapsed_seconds"] = (datetime.now(UTC) - phase_start).total_seconds()
         if not cleanup.get("complete"):
             report.update(status="cleanup_incomplete", ten_service_qualified=False)
-        digest = write("receipt.json", report)
+        _ten_stage(owner, "receipt_write")
+        try:
+            digest = write("receipt.json", report)
+        except BaseException as error:
+            error.costflow_ten_diagnostic = _ten_failure(error, owner.stage, owner)
+            raise
     return {"status": report["status"], "run_id": owner.run_id, "receipt_sha256": digest,
             "ten_service_qualified": report["ten_service_qualified"], "production_recovery_qualified": False}
 

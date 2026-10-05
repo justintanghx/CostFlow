@@ -319,7 +319,8 @@ def ten_model():
             HostConfig=dict(Memory=limits["memory_mib"] * 1024**2, MemorySwap=limits["memory_mib"] * 1024**2,
                 NanoCpus=limits["cpu_millicores"] * 1_000_000, PidsLimit=128, Privileged=False, ReadonlyRootfs=True,
                 CapDrop=["ALL"], CapAdd=None, SecurityOpt=["no-new-privileges:true"],
-                RestartPolicy={"Name": "no"}, NetworkMode=network["name"], Tmpfs={}),
+                RestartPolicy={"Name": "no"}, NetworkMode=network["name"], Tmpfs={},
+                LogConfig={"Type": "local", "Config": {"max-size": "16k", "max-file": "1"}}),
             NetworkSettings=dict(Ports={"8080/tcp": None}, Networks={network["name"]: {"NetworkID": network["id"]}}),
             Mounts=[dict(Type="bind", Source=plan["target_root"] + "/deadline/busybox", Destination="/deadline/busybox")])
     proof = dict(run_id=run, github_run_id=obs["github_run_id"], source_commit=commit, source_tree=tree,
@@ -371,11 +372,11 @@ def ten_execution(monkeypatch, tmp_path, ten_model):
     plan = ten_plan(ten_model)
     plan["target_root"] = str(tmp_path / "owned")
     ten_model.admission["cost"]["job_seconds_remaining"] = 900
-    state = SimpleNamespace(events=[], fail=None, cleanup_fails=False, model=ten_model, plan=plan)
+    state = SimpleNamespace(events=[], fail=None, error=None, cleanup_fails=False, model=ten_model, plan=plan)
     def step(name):
         state.events.append(name)
         if state.fail == name:
-            raise mod.smoke.SmokeFailure("ten_service_test_failure_" + name)
+            raise state.error or mod.smoke.SmokeFailure("ten_service_test_failure_" + name)
     class Owner:
         def __init__(self, plan, **kwargs):
             self.plan = plan
@@ -399,6 +400,7 @@ def ten_execution(monkeypatch, tmp_path, ten_model):
             self.network_pending = True
             step("network")
         def create_service(self, name, *a, **k):
+            mod._ten_stage(self, name + "_create")
             self.container_ids[name] = f"{len(self.container_ids) + 1:064x}"
             step("create_" + name)
         def cleanup(self):
@@ -482,6 +484,173 @@ def test_ten_executor_uncertain_cleanup_cannot_pass(ten_execution):
     assert "receipt_check" not in ten_execution.events
 
 
+@pytest.mark.parametrize("failure,stage", [("helpers", "deadline_helpers"), ("deadlines", "deadline_probes"),
+    ("network", "private_network"), ("create_db", "db_create"), ("seed", "db_relay"), ("create_auth", "auth_create"),
+    ("create_diagnostics_retention", "diagnostics_retention_create"), ("health_sql", "health_native"),
+    ("snapshot", "snapshot_first"), ("auth_sql_tls", "auth_protocol"), ("worker_sql_provider", "worker_bootstrap"),
+    ("retention_sql", "retention_sql")])
+@pytest.mark.parametrize("error", [KeyError("private-secret-never-export"),
+    mod.psycopg.errors.UndefinedTable("postgresql://synthetic:private-secret-never-export@127.0.0.1/db")])
+def test_ten_unexpected_exceptions_keep_exact_phase_type_and_source_without_private_text(ten_execution, failure, stage, error):
+    state = ten_execution
+    state.fail, state.error = failure, error
+    result = state.run()
+    receipt = json.loads((state.output / "receipt.json").read_text())
+    diagnostic = receipt["failure_diagnostic"]
+    assert result["ten_service_qualified"] is False and receipt["cleanup"]["complete"] is True
+    assert diagnostic["stage"] == stage and diagnostic["exception_type"] == type(error).__name__
+    assert diagnostic["reason"] == ("database_exception" if isinstance(error, mod.psycopg.Error) else "python_exception")
+    assert diagnostic["source_frames"] and all(f["file"] == "scripts/phase9_synthetic_api_rehearsal.py" for f in diagnostic["source_frames"])
+    assert "private-secret" not in json.dumps(diagnostic) and "postgresql://" not in json.dumps(diagnostic)
+    if isinstance(error, mod.psycopg.Error):
+        assert diagnostic["sqlstate"] == "42P01"
+
+
+def test_ten_cleanup_exception_preserves_primary_runtime_diagnostic(ten_execution):
+    state = ten_execution
+    state.fail, state.error = "cleanup", PermissionError(13, "private-secret")
+    result = state.run()
+    receipt = json.loads((state.output / "receipt.json").read_text())
+    assert result["ten_service_qualified"] is False
+    assert receipt["cleanup_diagnostic"]["stage"] == "runtime_cleanup"
+    assert receipt["cleanup_diagnostic"]["exception_type"] == "PermissionError"
+    assert receipt["cleanup_diagnostic"]["errno"] == 13
+    assert "private-secret" not in json.dumps(receipt["cleanup_diagnostic"])
+
+
+def test_ten_admission_exception_attaches_diagnostic_before_any_owner_or_mutation(ten_execution, monkeypatch):
+    monkeypatch.setattr(mod, "ten_service_observation", lambda **kwargs: (_ for _ in ()).throw(KeyError("private-secret")))
+    with pytest.raises(KeyError) as caught:
+        ten_execution.run()
+    assert caught.value.costflow_ten_diagnostic["stage"] == "runtime_observation"
+    assert caught.value.costflow_ten_diagnostic["exception_type"] == "KeyError"
+    assert ten_execution.events == [] and not ten_execution.output.exists()
+
+
+@pytest.mark.parametrize("field,value", [("Type", "none"), ("max-size", "1g"), ("max-file", "10")])
+def test_ten_container_diagnostics_refuse_unbounded_logging(ten_model, field, value):
+    logs = ten_model.record["snapshots"][0]["containers"]["db"]["HostConfig"]["LogConfig"]
+    (logs if field == "Type" else logs["Config"])[field] = value
+    with pytest.raises(mod.smoke.SmokeFailure, match="diagnostic_log_bound"):
+        ten_check(ten_model)
+
+
+@pytest.mark.parametrize("target", ["db_ready", "db_bootstrap_identity", "db_login_roles", "db_owner_roles",
+    "db_role_passwords", "db_shadow_create", "db_seed_schema", "db_auth_schema", "db_pooler_database",
+    "db_pooler_schema", "db_initializer"])
+def test_ten_each_real_DB_prelude_branch_preserves_failure_phase(monkeypatch, target):
+    from scripts import phase9_local_dump_restore as restore
+    owner = SimpleNamespace(container_ids={"db": "a" * 64}, verify_relays=lambda: None)
+    def boundary(*args, **kwargs):
+        if owner.stage == target:
+            raise mod.psycopg.OperationalError("password=private-secret DSN=postgresql://private-secret")
+    owner.wait_exec = boundary
+    class Cursor:
+        def __init__(self, row):
+            self.row = row
+        def fetchone(self):
+            return self.row
+    class Connection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+        def execute(self, query):
+            boundary()
+            return Cursor(("postgres", "supabase_admin", "150008") if str(query).startswith("select current_database") else (0,))
+    monkeypatch.setattr(mod.psycopg, "connect", lambda *args, **kwargs: Connection())
+    monkeypatch.setattr(restore, "_ensure_login_least_privilege_roles", boundary)
+    monkeypatch.setattr(restore, "_ensure_nologin_owner_roles", boundary)
+    monkeypatch.setattr(mod.smoke, "seed_database", boundary)
+    async def initialize(*args):
+        boundary()
+    monkeypatch.setattr(mod, "initialize_owned_empty_flow", initialize)
+    passwords = {role: "private-secret" for role in ("supabase_admin", "costflow_business", "supabase_auth_admin",
+        "authenticator", "ai_gw", "pgbouncer")}
+    with pytest.raises(mod.psycopg.OperationalError) as caught:
+        mod._ten_seed(owner, 5432, passwords)
+    diagnostic = mod._ten_failure(caught.value, owner.stage, owner)
+    assert diagnostic["stage"] == target and diagnostic["exception_type"] == "OperationalError"
+    assert diagnostic["source_frames"] and "private-secret" not in json.dumps(diagnostic)
+
+
+@pytest.mark.parametrize("target", ["tls_material", "tls_relays", "tls_health", "tls_rejections", "tls_protocol"])
+def test_ten_real_TLS_callback_branches_keep_failure_phase(monkeypatch, target):
+    import asyncio
+    import ssl
+
+    import httpx
+
+    from scripts import real_auth_recovery as recovery
+    owner = SimpleNamespace(check=lambda: None, container_ids={"business_api": "a" * 64, "admin_service": "b" * 64})
+    def boundary():
+        if owner.stage == target:
+            raise ssl.SSLError("Authorization: Bearer private-secret")
+    def relay(*args, **kwargs):
+        boundary()
+        return 12345
+    owner.owned_loopback_port = relay
+    def material(*args):
+        boundary()
+        return Path("synthetic-cert"), Path("synthetic-key")
+    monkeypatch.setattr(recovery, "tls_material", material)
+    monkeypatch.setattr(recovery, "verified_context", lambda *args: True)
+    monkeypatch.setattr(recovery, "tls_rejections", lambda *args: boundary())
+    async def wait(*args, **kwargs):
+        boundary()
+    monkeypatch.setattr(mod.auth_stack, "wait_http", wait)
+    async def protocol(*args, **kwargs):
+        await kwargs["on_active_session"]("synthetic-user", SimpleNamespace(session_id="synthetic-session"), "private-secret")
+    monkeypatch.setattr(mod.auth_stack.contract, "protocol", protocol)
+    original_client = httpx.AsyncClient
+    def handler(request):
+        if request.url.scheme == "https":
+            boundary()
+        return httpx.Response(401 if request.url.path == "/admin/users" else 404, json={})
+    monkeypatch.setattr(mod.httpx, "AsyncClient", lambda **kwargs: original_client(**kwargs, transport=httpx.MockTransport(handler)))
+    with pytest.raises(ssl.SSLError) as caught:
+        asyncio.run(mod._ten_protocol(owner, "private-dsn", "private-anon", "private-service"))
+    diagnostic = mod._ten_failure(caught.value, owner.stage, owner)
+    assert diagnostic["stage"] == target and diagnostic["exception_type"] == "SSLError"
+    assert "private-secret" not in json.dumps(diagnostic)
+
+
+@pytest.mark.parametrize("wrong_owner", [False, True])
+def test_ten_container_logs_are_bounded_fixed_classifications_and_owned_only(monkeypatch, ten_model, wrong_owner):
+    import subprocess
+    import sys
+    import time
+    from copy import deepcopy
+
+    from scripts.ten_service_cloud_ci import runtime_container_metadata
+    owner = mod.TenServiceStack(ten_plan(ten_model))
+    owner.deadline = time.monotonic() + 5
+    owner.stage = "db_start"
+    owner.containers = [(owner.network + "-db", owner.image_ids["db"])]
+    info = deepcopy(ten_model.containers["db"])
+    info["Config"]["Labels"][mod.auth_stack.LABEL] = "foreign" if wrong_owner else owner.run_id
+    info["State"]["ExitCode"] = 1
+    monkeypatch.setattr(owner, "inspect", lambda *args, **kwargs: info)
+    original_popen = subprocess.Popen
+    calls = []
+    def popen(argv, **kwargs):
+        assert argv[:5] == ["docker", "--host", "unix:///var/run/docker.sock", "logs", "--tail"]
+        calls.append(argv)
+        return original_popen([sys.executable, "-I", "-c", "import sys;sys.stdout.write('FATAL: password authentication failed Authorization: Bearer private-secret postgresql://u:private-secret@host/db '+ 'private-token'*4000)"], **kwargs)
+    monkeypatch.setattr(mod.subprocess, "Popen", popen)
+    records = runtime_container_metadata(mod.ROOT, owner.failure_containers())
+    assert "private-secret" not in json.dumps(records) and "private-token" not in json.dumps(records)
+    assert "postgresql://" not in json.dumps(records) and "Authorization" not in json.dumps(records)
+    if wrong_owner:
+        assert calls == [] and records[0]["diagnostic_failure"]["reason"] == "ten_service_diagnostic_owner"
+    else:
+        logs = records[0]["log_summary"]
+        assert len(calls) == 1 and 0 < logs["captured_bytes"] <= 16384
+        assert "postgres_fatal" in logs["codes"] and "postgres_authentication_failed" in logs["codes"]
+        assert logs["capture_limit"] == "byte_ceiling"
+        assert all(not mod.psutil.pid_exists(process.pid) for process, _ in owner.startup_observers)
+
+
 def test_ten_execution_does_not_accept_supplied_receipts(ten_execution):
     request = {"admission": ten_execution.model.admission, "deadline_helpers": {}, "proofs": {"forged": True}}
     with pytest.raises(mod.smoke.SmokeFailure, match="execution_inputs"):
@@ -556,7 +725,8 @@ def test_ten_actual_create_adapter_and_retained_partial_cleanup(ten_model, tmp_p
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         elif args[0] == "create":
             assert "--pull=never" in args and opt("--platform") == "linux/amd64"
-            assert opt("--restart") == "no" and opt("--log-driver") == "none"
+            assert opt("--restart") == "no" and opt("--log-driver") == "local"
+            assert args.count("--log-opt") == 2 and "max-size=16k" in args and "max-file=1" in args
             assert "--publish" not in args and "--volume" not in args
             image = plan["images"]["auth"]["id"]
             info = deepcopy(ten_model.containers["auth"])

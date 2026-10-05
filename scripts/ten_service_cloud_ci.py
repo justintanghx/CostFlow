@@ -53,7 +53,36 @@ SDK_FAMILIES = frozenset({"build-tools", "cmdline-tools", "cmake", "extras", "li
     "platforms", "emulator", "tools", "sources", "system-images", ".temp", ".knownPackages"})  # Classification only.
 PUBLIC_EXCEPTION_TYPES = frozenset({"Blocked", "SmokeFailure", "RehearsalBlocked", "PermissionError", "FileNotFoundError",
     "TimeoutError", "OSError", "OperationalError", "ProgrammingError", "IntegrityError", "InvalidPassword", "UndefinedTable",
-    "ValueError", "RuntimeError", "TypeError", "KeyError", "AssertionError", "MemoryError"})
+    "ValueError", "RuntimeError", "TypeError", "KeyError", "AssertionError", "MemoryError", "AttributeError", "NameError",
+    "IndexError", "LookupError", "NotImplementedError", "ZeroDivisionError", "UnicodeDecodeError", "JSONDecodeError",
+    "CalledProcessError", "TimeoutExpired", "InterruptedError", "ConnectionError", "ConnectionRefusedError",
+    "BrokenPipeError", "CancelledError", "KeyboardInterrupt", "SystemExit", "SSLError", "SSLCertVerificationError",
+    "HTTPError", "HTTPStatusError", "RequestError", "TransportError", "ConnectError", "ConnectTimeout", "ReadError",
+    "ReadTimeout", "WriteError", "WriteTimeout", "PoolTimeout", "RemoteProtocolError", "LocalProtocolError",
+    "Error", "DatabaseError", "InterfaceError", "DataError", "InternalError", "NotSupportedError", "UndefinedColumn",
+    "UndefinedFunction", "UndefinedObject", "InvalidCatalogName", "InvalidSchemaName", "InsufficientPrivilege",
+    "DuplicateTable", "DuplicateObject", "DuplicateDatabase", "UniqueViolation", "ForeignKeyViolation",
+    "NotNullViolation", "CheckViolation", "SerializationFailure", "DeadlockDetected", "QueryCanceled"})
+RUNTIME_FRAME_FILES = frozenset({"phase9_synthetic_api_rehearsal.py", "phase9_local_dump_restore.py",
+    "phase9_synthetic_migration_rehearsal.py", "real_auth_stack.py", "real_auth_recovery.py",
+    "real_auth_rehearsal.py", "server_rebuild_reference.py"})
+
+
+def public_exception_type(value):
+    if type(value) is not str or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", value):
+        return "exception_unavailable"
+    if value in PUBLIC_EXCEPTION_TYPES:
+        return value
+    # Loaded only for runtime diagnostics after the dependency bootstrap. Accept
+    # official library exception classes, never a class name from private text.
+    for module_name in ("builtins", "psycopg.errors", "psycopg_pool", "httpx", "ssl", "asyncio", "psutil", "pydantic"):
+        try:
+            candidate = getattr(importlib.import_module(module_name), value, None)
+            if isinstance(candidate, type) and issubclass(candidate, BaseException):
+                return value
+        except ImportError:
+            continue
+    return "exception_unavailable"
 
 
 class Blocked(ValueError):
@@ -105,7 +134,7 @@ def source_reason_code(source, value, fallback="runtime_contract_failure_unavail
     codes = set()
     try:
         for relative in (SOURCE_EXECUTOR, "scripts/real_auth_recovery.py", "scripts/real_auth_stack.py",
-                         "scripts/real_auth_rehearsal.py", "scripts/phase9_synthetic_migration_rehearsal.py"):
+                         "scripts/real_auth_rehearsal.py", "scripts/phase9_synthetic_migration_rehearsal.py", "scripts/ten_service_cloud_ci.py"):
             path = source / relative
             require(not path.is_symlink() and path.resolve() == path and path.stat().st_size <= 512 * 1024,
                 "runtime_code_source_unverified")
@@ -124,6 +153,111 @@ def entry_numbers(record):
             if type(entry.get(key)) is int and -86400 <= entry[key] <= 2**60}
 
 
+def runtime_failure_metadata(source, value):
+    """Reduce one synthetic runtime failure without forwarding exception or log text."""
+    if type(value) is not dict:
+        return None
+    try:
+        path = source / SOURCE_EXECUTOR
+        require(not path.is_symlink() and path.resolve() == path and path.stat().st_size <= 512 * 1024,
+                "runtime_code_source_unverified")
+        stages = next(ast.literal_eval(node.value) for node in ast.parse(path.read_bytes()).body
+            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "TEN_RUNTIME_STAGES" for t in node.targets))
+    except (OSError, ValueError, SyntaxError, StopIteration, MemoryError, RecursionError):
+        stages = ()
+    result = {"stage": value.get("stage") if type(value.get("stage")) is str and value["stage"] in stages else "runtime_stage_unavailable",
+        "exception_type": public_exception_type(value.get("exception_type")),
+        "reason": source_reason_code(source, value.get("reason"))}
+    for key, low, high in (("errno", 0, 4095), ("exit_code", -128, 255), ("http_status", 100, 599)):
+        if type(value.get(key)) is int and low <= value[key] <= high:
+            result[key] = value[key]
+    if type(value.get("sqlstate")) is str and re.fullmatch(r"[A-Z0-9]{5}", value["sqlstate"]):
+        result["sqlstate"] = value["sqlstate"]
+    frames = value.get("source_frames")
+    if type(frames) is list:
+        result["source_frames"] = []
+        for frame in frames[:4]:
+            if type(frame) is not dict or type(frame.get("file")) is not str or type(frame.get("line")) is not int or not 0 < frame["line"] <= 1000000:
+                continue
+            name = frame["file"]
+            allowed = name in RUNTIME_FRAME_FILES
+            if not allowed and re.fullmatch(r"(?:scripts|business_api|admin_service|ai_gateway|costflow)/(?:[A-Za-z0-9_]+/){0,7}[A-Za-z0-9_]+\.py", name):
+                path = source / name
+                try:
+                    allowed = path.is_file() and path.resolve() == path and subprocess.run(
+                        ["git", "-C", str(source), "ls-files", "--error-unmatch", "--", name],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2).returncode == 0
+                except (OSError, RuntimeError, subprocess.SubprocessError):
+                    allowed = False
+            if allowed:
+                result["source_frames"].append({"file": name, "line": frame["line"]})
+    command = value.get("command")
+    if type(command) is dict:
+        safe = {"operation": command.get("operation") if type(command.get("operation")) is str and command["operation"] in {
+            "create", "start", "exec", "inspect", "network", "rm", "wait", "top", "logs", "image", "container", "volume"} else "operation_unavailable"}
+        for key, low, high in (("exit_code", -128, 255), ("errno", 0, 4095), ("captured_bytes", 0, 2**30)):
+            if type(command.get(key)) is int and low <= command[key] <= high:
+                safe[key] = command[key]
+        result["command"] = safe
+    return result
+
+
+def runtime_container_metadata(source, rows):
+    if type(rows) is not list:
+        return []
+    result = []
+    for row in rows[:10]:
+        if type(row) is not dict or type(row.get("service")) is not str or row["service"] not in {
+            "db", "auth", "kong", "rest", "supavisor", "business_api", "admin_service", "ai_gateway",
+            "projection_job_executor", "diagnostics_retention"} or row.get("scope") != "owned_synthetic_only":
+            continue
+        item = {"service": row["service"], "scope": "owned_synthetic_only"}
+        for key in ("absent", "running", "oom_killed"):
+            if type(row.get(key)) is bool:
+                item[key] = row[key]
+        if type(row.get("exit_code")) is int and -128 <= row["exit_code"] <= 255:
+            item["exit_code"] = row["exit_code"]
+        logs = row.get("log_summary")
+        if type(logs) is dict:
+            codes = logs.get("codes")
+            item["log_summary"] = {"codes": [source_reason_code(source, code) for code in codes[:32]]
+                if type(codes) is list else []}
+            for key, maximum in (("captured_bytes", 16384), ("observer_returncode", 255)):
+                if type(logs.get(key)) is int and -128 <= logs[key] <= maximum:
+                    item["log_summary"][key] = logs[key]
+            if logs.get("capture_limit") is None or logs.get("capture_limit") in ("deadline", "byte_ceiling"):
+                item["log_summary"]["capture_limit"] = logs.get("capture_limit")
+        if type(row.get("diagnostic_failure")) is dict:
+            item["diagnostic_failure"] = runtime_failure_metadata(source, row["diagnostic_failure"])
+        result.append(item)
+    return result
+
+
+def runtime_evidence_diagnostics(source, record):
+    """One reduction path shared by execution, recovery and recovery failure."""
+    if type(record) is not dict:
+        return {}
+    value = {}
+    for key in ("failure", "terminal_failure"):
+        if key in record:
+            value[key] = source_reason_code(source, record[key])
+    for key in ("failure_diagnostic", "cleanup_diagnostic", "terminal_diagnostic", "sampler_diagnostic",
+                "diagnostic_collection_failure", "recovery_diagnostic", "outer_cleanup_diagnostic", "metadata_diagnostic"):
+        if type(record.get(key)) is dict:
+            value[key] = runtime_failure_metadata(source, record[key])
+    if type(record.get("container_diagnostics")) is list:
+        value["container_diagnostics"] = runtime_container_metadata(source, record["container_diagnostics"])
+    cleanup = record.get("cleanup")
+    failures = record.get("cleanup_failures")
+    if failures is None and type(cleanup) is dict:
+        failures = cleanup.get("failure_diagnostics")
+    if type(failures) is list:
+        value["cleanup_failures"] = [runtime_failure_metadata(source, item) for item in failures[:16] if type(item) is dict]
+    if "exception_type" in record:
+        value["exception_type"] = public_exception_type(record["exception_type"])
+    return value
+
+
 def public_diagnostic(record):
     # Never echo exception text, environment, private paths or provider output.
     fields = ["status=" + public_code(record.get("status")),
@@ -139,6 +273,16 @@ def public_diagnostic(record):
         value = record.get(key) if key == "failed_substage" else runtime.get(key.removeprefix("runtime_"))
         if value is not None:
             fields.append(key + "=" + public_code(value))
+    for key in ("failure_diagnostic", "cleanup_diagnostic", "terminal_diagnostic", "sampler_diagnostic", "recovery_diagnostic", "outer_cleanup_diagnostic", "metadata_diagnostic"):
+        diagnostic = runtime_failure_metadata(Path(__file__).resolve().parents[1], runtime.get(key))
+        if type(diagnostic) is dict:
+            for field in ("stage", "exception_type", "reason", "sqlstate"):
+                value = diagnostic.get(field)
+                if type(value) is str and re.fullmatch(r"[A-Za-z0-9_]{1,80}", value):
+                    fields.append("runtime_" + key + "_" + field + "=" + value)
+            for field in ("errno", "exit_code", "http_status"):
+                if type(diagnostic.get(field)) is int:
+                    fields.append("runtime_" + key + "_" + field + "=" + str(diagnostic[field]))
     errors = record.get("cleanup", {}).get("errors", [])
     fields.extend("cleanup_reason=" + public_code(code) for code in errors[:8])
     if "exception_type" in record:
@@ -673,6 +817,8 @@ def load_runtime(source):
     runtime = importlib.import_module("scripts.phase9_synthetic_api_rehearsal")
     require(runtime.ROOT == source and hasattr(runtime, "ten_service_execute"), "source_executor_missing")
     require(callable(getattr(runtime, "ten_service_cpu_headroom", None)), "source_cpu_hierarchy_gate_missing")
+    require(callable(getattr(runtime, "_ten_failure", None)) and hasattr(runtime, "TEN_RUNTIME_STAGES"),
+            "source_runtime_diagnostics_required")
     recovery = importlib.import_module("scripts.real_auth_recovery")
     owner_module = importlib.import_module("scripts.real_auth_stack")
     return runtime, recovery, owner_module
@@ -830,6 +976,8 @@ class Acquisition:
         self.owner = owners.OwnedStack({}, runner=self.command)
         self.owner.run_id = self.run_id
         self.owner.on_change = self.journal
+        if callable(getattr(self.rt, "_ten_failure", None)):
+            self.owner.on_cleanup_failure = lambda error: self.rt._ten_failure(error, "helper_cleanup")
         self.owner.private = self.mkdir(private / "inputs")
         self.docker_config = self.mkdir(private / "docker-config")
         self.journal_index = 0
@@ -1211,11 +1359,7 @@ class Acquisition:
         record = json.loads(path.read_bytes())
         value = {"status": record["status"], "receipt_sha256": digest(path.read_bytes()),
                  "elapsed_seconds": record.get("elapsed_seconds"), "cleanup_complete": record["cleanup"]["complete"]}
-        for key in ("failure", "terminal_failure"):
-            if key in record:
-                value[key] = source_reason_code(self.source, record[key])
-        if "exception_type" in record:
-            value["exception_type"] = record["exception_type"] if type(record["exception_type"]) is str and record["exception_type"] in PUBLIC_EXCEPTION_TYPES else "exception_unavailable"
+        value.update(runtime_evidence_diagnostics(self.source, record))
         acceptance = record.get("acceptance")
         if acceptance is not None:
             keys = ("postgres_version_num", "auth_migrations", "pooler_tenants", "pooler_metadata_tables",
@@ -1293,7 +1437,16 @@ class Acquisition:
         self.owner.cleanup_mode = True
         self.deadline = min(float(os.environ["CF_TEN_ABSOLUTE_DEADLINE"]), time.monotonic() + 90)
         self.owner.deadline = self.deadline
-        errors, image_result, core_result = [], None, None
+        errors, image_result, core_result, diagnostics = [], None, None, []
+        def note(error, phase):
+            callback = getattr(self.rt, "_ten_failure", None)
+            if callable(callback) and len(diagnostics) < 16:
+                try:
+                    diagnostics.append(callback(error, phase))
+                except BaseException:
+                    diagnostics.append({"stage": phase, "exception_type": type(error).__name__
+                        if type(error).__name__ in PUBLIC_EXCEPTION_TYPES else "exception_unavailable",
+                        "reason": "runtime_diagnostic_unavailable"})
         monitor = Samples(self.recovery, peak=GIB, continue_after_fault=True)
         self.cleanup_monitor = monitor
         try:
@@ -1308,14 +1461,17 @@ class Acquisition:
                 core_owner.cleanup_mode, core_owner.deadline, core_owner.runner = True, self.deadline, self.command
                 try:
                     core_result = core_owner.cleanup()
-                except Exception:
+                except Exception as error:
+                    note(error, "core_cleanup")
                     core_result = {"complete": False, "errors": ["runtime_retained_cleanup_unverified"]}
                 errors.extend(core_result["errors"])
             try:
                 self.owner.files = [path for path in self.owner.files if path.exists() or path.is_symlink()]
                 result = self.owner.cleanup()
                 errors.extend(result["errors"])
-            except Exception:
+                diagnostics.extend(result.get("failure_diagnostics", [])[:max(0, 16 - len(diagnostics))])
+            except Exception as error:
+                note(error, "helper_cleanup")
                 errors.append("retained_helper_cleanup_unverified")
             try:
                 if self.baseline is None:
@@ -1326,6 +1482,7 @@ class Acquisition:
                     image_result = self.cleanup_images()
                 errors.extend(image_result["errors"])
             except Exception as error:
+                note(error, "image_cleanup")
                 errors.append(str(error) if isinstance(error, Blocked) else "owned_image_cleanup_unverified")
             # Only literal tracked files/dirs; private journals remain outside the public artifact.
             for path in reversed(self.files):
@@ -1349,11 +1506,13 @@ class Acquisition:
                 errors.append("baseline_inventory_changed")
             self.docker_config.rmdir()
         except BaseException as error:
+            note(error, "outer_cleanup")
             errors.append(str(error) if isinstance(error, Blocked) else "cleanup_controller_failed")
         finally:
             try:
                 monitor.end()
-            except Exception:
+            except Exception as error:
+                note(error, "cleanup_monitor")
                 errors.append("cleanup_resource_guard_failed")
             errors.extend("cleanup_" + code for code in monitor.errors)
             if monitor.thread.is_alive():
@@ -1365,7 +1524,8 @@ class Acquisition:
             errors.append("cleanup_deadline")
         return {"complete": not errors, "status": "cleanup_incomplete" if errors else "complete",
             "errors": sorted(set(errors)), "resource_sampling": resources, "images": image_result,
-            "runtime_cleanup": core_result, "ephemeral_vm_teardown_observed": False}
+            "runtime_cleanup": core_result, "ephemeral_vm_teardown_observed": False,
+            "failure_diagnostics": diagnostics}
 
 
 def run(source, private, public, review):
@@ -1384,6 +1544,8 @@ def run(source, private, public, review):
     try:
         owner.execute()
     except BaseException as error:
+        if type(getattr(error, "costflow_ten_diagnostic", None)) is dict:
+            report["runtime_evidence"] = {"failure_diagnostic": runtime_failure_metadata(source, error.costflow_ten_diagnostic)}
         report["failure"] = public_code(str(error), "cloud_contract_failure_unavailable") if isinstance(error, Blocked) else (
             source_reason_code(source, str(error), "cloud_contract_failure_unavailable")
             if isinstance(error, (rt.smoke.SmokeFailure, owners.contract.RehearsalBlocked)) else
@@ -1400,17 +1562,22 @@ def run(source, private, public, review):
             try:
                 try:
                     report["cleanup"] = owner.cleanup()
-                except BaseException:
+                except BaseException as cleanup_error:
                     report["cleanup"] = {"complete": False, "status": "cleanup_incomplete",
                         "errors": ["cleanup_controller_failed"]}
+                    report.setdefault("runtime_evidence", {})["outer_cleanup_diagnostic"] = rt._ten_failure(cleanup_error, "outer_cleanup")
                 report["runtime"] = owner.runtime_result
                 report["capacity_observations"] = getattr(owner, "observations", {})
                 if getattr(owner, "phase", None) is not None:
                     report["capacity_observations"]["serial_acquisition" if owner.stage == "serial_images" else "pg_acquisition"] = owner.sample_metadata(owner.phase.values)
                 try:
-                    report["runtime_evidence"] = owner.runtime_metadata()
-                except Exception:
-                    report["runtime_evidence"] = {"status": "unavailable"}
+                    runtime_evidence = owner.runtime_metadata()
+                    if runtime_evidence is not None:
+                        report.setdefault("runtime_evidence", {}).update(runtime_evidence)
+                except Exception as metadata_error:
+                    report.setdefault("runtime_evidence", {})["metadata_diagnostic"] = rt._ten_failure(metadata_error, "runtime_metadata")
+                    report.setdefault("failure", "runtime_evidence_readback_failed")
+                    report.setdefault("failed_stage", "runtime_metadata")
                 if signal.sigpending() & {signal.SIGINT, signal.SIGTERM, signal.SIGALRM}:
                     report["failure"] = "controller_interrupted"
                 passed = ("failure" not in report and owner.runtime_result is not None and owner.runtime_result["status"] == "passed"
@@ -1446,8 +1613,7 @@ def recover(source, private, public, review):
     previous_diagnostics["capacity_observations"] = {"entry": entry_numbers(previous_record)}
     previous_runtime = previous_record.get("runtime_evidence")
     if type(previous_runtime) is dict:
-        previous_diagnostics["runtime_evidence"] = {key: public_code(previous_runtime[key], "runtime_contract_failure_unavailable")
-            for key in ("failure", "terminal_failure") if key in previous_runtime}
+        previous_diagnostics["runtime_evidence"] = runtime_evidence_diagnostics(source, previous_runtime)
     paths = sorted(private.glob("state-*.json"))
     if not paths:
         public_receipt(summary, {"schema": "costflow.ten_cloud_public.v1", "status": "failed",
@@ -1491,6 +1657,8 @@ def recover(source, private, public, review):
                 "recovery_private_binding_changed")
         owner = owners.OwnedStack({})
         owner.run_id, owner.cleanup_mode = run_id, True
+        if callable(getattr(rt, "_ten_failure", None)):
+            owner.on_cleanup_failure = lambda error: rt._ten_failure(error, "runtime_cleanup" if core else "helper_cleanup")
         owner.deadline = time.monotonic() + 60
         owner.network = snapshot["network"]
         owner.network_pending = snapshot["network_creation_attempted"]
@@ -1592,6 +1760,23 @@ def main(argv=None):
         stage = "runtime_entry"
         return run(args.source_dir.absolute(), args.private_dir.absolute(), args.public_dir.absolute(), review)
     except Exception as error:
+        retained = {}
+        if stage == "owned_recovery" and args.source_dir is not None:
+            previous = args.public_dir / "summary.json"
+            try:
+                require(not previous.is_symlink() and previous.resolve() == previous.absolute()
+                        and previous.stat().st_size <= PUBLIC_LIMIT, "recovery_summary_unverified")
+                record = json.loads(previous.read_bytes())
+                runtime = record.get("runtime_evidence", {})
+                if type(runtime) is dict:
+                    retained["runtime_evidence"] = runtime_evidence_diagnostics(args.source_dir.absolute(), runtime)
+                retained["previous_failure"] = public_code(record.get("failure"))
+            except (OSError, ValueError, TypeError, Blocked):
+                pass
+            retained.setdefault("runtime_evidence", {})["recovery_diagnostic"] = runtime_failure_metadata(args.source_dir.absolute(), {
+                "stage": "owned_recovery", "exception_type": type(error).__name__,
+                "reason": str(error) if isinstance(error, Blocked) else "python_exception",
+                "errno": getattr(error, "errno", None), "exit_code": getattr(error, "returncode", None)})
         public_receipt(args.public_dir / "summary.json", {"schema": "costflow.ten_cloud_public.v1", "status": "blocked",
             "code": public_code(str(error), "cloud_contract_failure_unavailable") if isinstance(error, Blocked) else (
                 "cloud_prerequisite_permission_denied" if isinstance(error, PermissionError) else
@@ -1601,7 +1786,7 @@ def main(argv=None):
                 "cloud_prerequisite_missing_field" if isinstance(error, KeyError) else
                 "cloud_prerequisite_record_invalid" if isinstance(error, ValueError) else "cloud_prerequisite_failed"),
             "failed_stage": stage, "exception_type": type(error).__name__, "errno": error.errno if isinstance(error, OSError) else None,
-            "native_ten_service_qualified": False})
+            "native_ten_service_qualified": False, **retained})
         return 2
 
 
