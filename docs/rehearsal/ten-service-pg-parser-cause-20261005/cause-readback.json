@@ -1,0 +1,113 @@
+{
+  "budget": {
+    "copy_bytes_max": 67108864,
+    "native_address_space_bytes": 268435456,
+    "native_cpu_seconds": 5,
+    "seconds": 60
+  },
+  "cleanup": {
+    "complete": true,
+    "errors": []
+  },
+  "docker_start_called": false,
+  "elapsed_seconds": 1.374,
+  "exact_image_startup_claimed": false,
+  "fixed_error_features": {
+    "cannot_access_file": false,
+    "cannot_load_library": false,
+    "cannot_open_file": false,
+    "invalid_parameter": false,
+    "library_mentioned": false,
+    "permission_denied": false,
+    "preload_mentioned": false,
+    "syntax_error": false,
+    "timezone_mentioned": false,
+    "unrecognized_parameter": false
+  },
+  "generated_files": {
+    "all_exist": true,
+    "all_mode_0444": true,
+    "count": 18
+  },
+  "image_id": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d",
+  "image_pull": false,
+  "native_commands": [
+    {
+      "classification_limit_bytes": 16384,
+      "classification_truncated": false,
+      "classified_bytes": 1833,
+      "codes": [
+        "unclassified_output"
+      ],
+      "exit_code": 0,
+      "os_error_numbers": [],
+      "point": "dependencies"
+    },
+    {
+      "classification_limit_bytes": 16384,
+      "classification_truncated": false,
+      "classified_bytes": 3076,
+      "codes": [
+        "unclassified_output"
+      ],
+      "exit_code": 0,
+      "os_error_numbers": [],
+      "point": "dependencies"
+    },
+    {
+      "classification_limit_bytes": 16384,
+      "classification_truncated": false,
+      "classified_bytes": 3254,
+      "codes": [
+        "unclassified_output"
+      ],
+      "exit_code": 0,
+      "os_error_numbers": [],
+      "point": "dependencies"
+    },
+    {
+      "classification_limit_bytes": 16384,
+      "classification_truncated": false,
+      "classified_bytes": 53,
+      "codes": [
+        "unclassified_output"
+      ],
+      "exit_code": 0,
+      "os_error_numbers": [],
+      "point": "version"
+    },
+    {
+      "classification_limit_bytes": 16384,
+      "classification_truncated": false,
+      "classified_bytes": 424,
+      "codes": [
+        "file_not_found",
+        "path:temporary_directory",
+        "postgres_fatal"
+      ],
+      "exit_code": 1,
+      "os_error_numbers": [],
+      "point": "data_directory"
+    }
+  ],
+  "native_server_started": false,
+  "parser_exit_code": 1,
+  "postgres_version": "15.8",
+  "production_access": false,
+  "required_references": [
+    {
+      "cached_package_relative_reference": "lib/postgresql/15/lib",
+      "exists": false,
+      "generated_config_destination": null,
+      "scope": "owned_model"
+    },
+    {
+      "cached_package_relative_reference": "lib/postgresql/15/bin/postgres",
+      "exists": true,
+      "generated_config_destination": null,
+      "scope": "owned_model"
+    }
+  ],
+  "scope": "bounded_cached_ordinary_parser_cause_readback",
+  "status": "returned"
+}
