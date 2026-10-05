@@ -1,0 +1,78 @@
+{
+  "construction_branch": "prep/cloud-ten-runtime-diagnostics-20261005",
+  "construction_code_difference_from_source": "SDK_UNUSED_SOURCE exact source/tree tuple only",
+  "construction_commit_binding": "Read exact published preparation HEAD from completion report; this document is included in that commit.",
+  "construction_controller_sha256": "f000a64f8564f66012655e32e19f464a5f81303a1e582b7e65f20bb90feba5df",
+  "construction_parent": "18693877414f60f5cc6b7ef64c67fd53c8ea371d",
+  "critical_unchanged_files": [
+    {
+      "path": ".github/workflows/ten-service-cloud-rehearsal.yml",
+      "sha256": "c5768603ca46a399dfbdb565b737646b781883d607c4e7081d34e7da3fe5f4c7"
+    },
+    {
+      "path": "scripts/storage_lifecycle_audit.py",
+      "sha256": "b9a43c05e9d8736d7f8072f12901a7351e9b523b21148a65b550c44e69520c30"
+    },
+    {
+      "path": "business_api/requirements.txt",
+      "sha256": "bc800778d7fd3dbbbf7d534428e6dc4f5696a2072ed5a0e5616691c7f9e5c1b1"
+    },
+    {
+      "path": "admin_service/requirements.txt",
+      "sha256": "9dfee7d27d7dfe892158abb5f1bb793151559e20a3b10edc5a641b4a85e269cd"
+    },
+    {
+      "path": "ai_gateway/requirements.txt",
+      "sha256": "c19cb9a5f1cb05eecfcace94864ec4f25d3178a7dde6bbe933c85e8a596252ce"
+    }
+  ],
+  "dispatch_ready": false,
+  "fixed_stage_count": 86,
+  "fresh_zero_spend_packet_created": false,
+  "independent_review": "pending_parent_C_exact_source_and_construction",
+  "native_ten_service_qualified": false,
+  "production_recovery_qualified": false,
+  "schema": "costflow.ten_cloud.runtime_diagnostic_bindings.v1",
+  "scope": {
+    "Actions_mutations": 0,
+    "image_pulls": 0,
+    "integration_ref_changes": 0,
+    "new_worktrees": 0,
+    "production_calls": 0
+  },
+  "source_commit": "18693877414f60f5cc6b7ef64c67fd53c8ea371d",
+  "source_files": [
+    {
+      "git_blob": "782a1ff54a21de05dcd3bfb14683036518ff8409",
+      "path": "scripts/phase9_synthetic_api_rehearsal.py",
+      "sha256": "a381c166ded02c654daf235dbb940298d1d2e784fcaf1412259de81e45340b51"
+    },
+    {
+      "git_blob": "8eb767c71c79325abdfcc65cc5db474f33aabc99",
+      "path": "scripts/real_auth_stack.py",
+      "sha256": "b197b2a10c5b0e4cf6f473e5bbe4e055475013b4ed6fdd4a119556bf449c0aeb"
+    },
+    {
+      "git_blob": "47996bf045478bd04ab23816089045df81a5ce61",
+      "path": "scripts/ten_service_cloud_ci.py",
+      "sha256": "74cc5e90501a66f5143296a38ab225f9e43c7f7d5e57b7696bfcd5d5aef77e62"
+    },
+    {
+      "git_blob": "e30a3aca985814c537ea6803e97868ab77968888",
+      "path": "tests/test_phase9_synthetic_api_rehearsal.py",
+      "sha256": "7c1a99060de6ec160a50d7035ffff7ccf0937dd0746f3532e2c4e1698a00008c"
+    },
+    {
+      "git_blob": "225eea8a6989d52c3f60941f18268abf162f9c7d",
+      "path": "tests/test_ten_service_cloud_ci.py",
+      "sha256": "cb70c1b71823bb930b59d2a6572543e1ad1a52b32a90fec723c2756c4e3e7bc8"
+    },
+    {
+      "git_blob": "c438148603aae6b000b0b789d90bb16e483427c9",
+      "path": "tests/test_ten_service_cloud_cleanup.py",
+      "sha256": "46b418c39c1b42ee9363e7d94a60b89d7fa5bf83e8d5c1722d5e6d5cac6a2cc2"
+    }
+  ],
+  "source_parent": "66ba891081efe84907db7410e830e4de41afd060",
+  "source_tree": "5c5b819451643017c605a65b6d6ca28c27b925bd"
+}

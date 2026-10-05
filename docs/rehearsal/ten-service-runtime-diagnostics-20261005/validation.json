@@ -1,0 +1,100 @@
+{
+  "check_count": 27,
+  "checks": [
+    "source_commit_tree_exact",
+    "source_six_blob_hashes_exact",
+    "construction_only_SDK_tuple_code_change",
+    "SDK_tuple_exact_new_source_tree",
+    "unchanged_.github/workflows/ten-service-cloud-rehearsal.yml",
+    "unchanged_scripts/storage_lifecycle_audit.py",
+    "unchanged_business_api/requirements.txt",
+    "unchanged_admin_service/requirements.txt",
+    "unchanged_ai_gateway/requirements.txt",
+    "unchanged_TEN_PG_REF",
+    "unchanged_TEN_PG_ID",
+    "unchanged_TEN_VENDOR_IDS",
+    "unchanged_TEN_LIMITS",
+    "unchanged_TEN_HELPERS",
+    "unchanged_TEN_ENTRYPOINT",
+    "unchanged_TEN_COMMANDS",
+    "fixed_stage_enum_unique",
+    "evidence_exact_source-validation.json",
+    "evidence_exact_cached-pg-prelude.json",
+    "evidence_exact_earlier-five-suite-junit.xml",
+    "evidence_exact_final-source-focused-junit.xml",
+    "evidence_exact_construction-binding-junit.xml",
+    "zero_skip_JUnit_earlier-five-suite-junit.xml",
+    "zero_skip_JUnit_final-source-focused-junit.xml",
+    "zero_skip_JUnit_construction-binding-junit.xml",
+    "native_cached_PG_exact_source_module_bytes_cleaned_unqualified",
+    "five_worktrees_saved_e7_clean_Python3137_preserved"
+  ],
+  "construction_controller_sha256": "f000a64f8564f66012655e32e19f464a5f81303a1e582b7e65f20bb90feba5df",
+  "construction_parent": "18693877414f60f5cc6b7ef64c67fd53c8ea371d",
+  "files": {
+    "README.md": {
+      "bytes": 5699,
+      "sha256": "eb08412cda6d87e26a4a0d9176c468a255c45d946fb61b4fc309f70ff286b044"
+    },
+    "cached-pg-prelude.json": {
+      "bytes": 2357,
+      "sha256": "7981bd34c7d22d43a1e94e31a8f06a281ccdf1165eb56e71f18e1078409a52a2"
+    },
+    "candidate-bindings.json": {
+      "bytes": 3213,
+      "sha256": "841c9c50853540bf6c14b802861892fb58831ab515b3a361487e3018b72afbe3"
+    },
+    "construction-binding-junit.xml": {
+      "bytes": 5868,
+      "sha256": "d8797b7381fdee1f17b5e3dfce664d35a6e263bc8ff27479f7e5e74c395b7473"
+    },
+    "earlier-five-suite-junit.xml": {
+      "bytes": 183800,
+      "sha256": "96290ceff7a72e36a37f8c522c97c43b84fa923af12b23908a2a8057089f7008"
+    },
+    "final-source-focused-junit.xml": {
+      "bytes": 22293,
+      "sha256": "5e46a9a7533076376a97875a95a552eb78c708564808c8591bd1a68e30f00a85"
+    },
+    "source-validation.json": {
+      "bytes": 6820,
+      "sha256": "5c1b931166ac656ea5ea803f9b1a0dc4d67d5b32a9acf17ab28966d4a0d37ab4"
+    }
+  },
+  "full574_suite_repeated_after_final_changes": false,
+  "historical_run_root_cause": "unresolved_original_exception_not_exported",
+  "independent_review_pending": true,
+  "native_cached_PG_limit": "ordinary_15_8_not_exact_Supabase_or_ten_services",
+  "schema": "costflow.ten_cloud.runtime_diagnostic_validation.v1",
+  "source_commit": "18693877414f60f5cc6b7ef64c67fd53c8ea371d",
+  "source_tree": "5c5b819451643017c605a65b6d6ca28c27b925bd",
+  "test_snapshots": [
+    {
+      "deselected": 0,
+      "errors": 0,
+      "failures": 0,
+      "file": "earlier-five-suite-junit.xml",
+      "scope": "earlier_byte_snapshot_before_final_repairs",
+      "skipped": 0,
+      "tests": 574
+    },
+    {
+      "deselected": 256,
+      "errors": 0,
+      "failures": 0,
+      "file": "final-source-focused-junit.xml",
+      "scope": "exact_source_six_file_hashes",
+      "skipped": 0,
+      "tests": 121
+    },
+    {
+      "deselected": 147,
+      "errors": 0,
+      "failures": 0,
+      "file": "construction-binding-junit.xml",
+      "scope": "construction_only_SDK_tuple_change",
+      "skipped": 0,
+      "tests": 13
+    }
+  ]
+}
