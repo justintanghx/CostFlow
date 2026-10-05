@@ -6,16 +6,19 @@ unchanged as history. Actual owner-installed v4 and historical v1/v2/v3 tags mus
 remain unchanged. Recovery has created no tag, authority variable, dispatch,
 Secret, access grant, default-branch change, or production mutation.
 
-The reviewed product prep is `5713c498bd7121e0d91cc20ad2eb6eaceeb20547`, tree
-`1a60bf006d5d4f3232cb1f382115fe13fa9b09ad`. Its CI workflow SHA-256 is
+The reviewed final product candidate is `9c1c54f687b8742997753512ccbb5b7d5f1597f6`, tree
+`373b0f801bd29d4194030b5def4b3c64a6322f14`. Its CI workflow SHA-256 is
 `417acbb1db3b2aac807a9ca9ce6646ee5bf87201fbdfbdb2f23de88d72f7498f`.
 Both producer and receiver require all six successful job names:
 `windows-a`, `windows-b`, `windows-c`, `postgres-server`,
-`postgres-publication`, and `postgres-coverage`. The exact 11,423-node collection
+`postgres-publication`, and `postgres-coverage`. The exact 11,580-node collection
 assigns every retained node once; all 735 C nodes remain required. This local
 collection and the offline models do not establish a passing native product CI.
-The ledger terminal failure from run 37277861168 remains to be fixed and verified
-before the next authorized formal gate.
+The ledger permission-return repair and bounded worker cleanup passed independent
+review and 158 focused checks with zero failures, errors or skips. The real
+two-process Qt/API/PostgreSQL/SSE terminal remains a required Windows CI check.
+This replaces the earlier 5713c498 preparation source; the CI workflow bytes,
+producer and receiver packet, and manifest identities below remain unchanged.
 
 The producer proposal is `costflow-unsigned-generic-v2`, commit
 `7afa9e889a5f98ea88b02ef747406dddd045482e`, tree
