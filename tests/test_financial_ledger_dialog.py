@@ -339,6 +339,8 @@ def test_flow_return_survives_revalidation_only_with_matching_fresh_permission_r
 
     window = Window()
     permission = _permission_snapshot()
+    from costflow.services.permission_contract import ACTION_EDIT_BUSINESS
+    permission.decisions[("project-7", ACTION_EDIT_BUSINESS)] = permission.decisions[("project-7", "edit_business")]
     _bind_permission_snapshot(window, permission, expires_at=time.monotonic() + 30)
     draft = {**_draft(), "project_id": "project-7", "candidate_rows": [
         {"row_id": "leaf", "recognized_project_id": "project-7", "split_amount": "80.00"}]}
@@ -456,6 +458,7 @@ def test_flow_return_never_uses_stale_permissions_or_unverified_business_termina
             _PermissionHarness.__init__(self)
             self._v2_cloud_org_id, self._v2_cloud_account_id, self._v2_cloud_project_id = "local", "user-7", "project-7"
             self._v2_cloud_authorized_project_ids = {"project-7"}
+            self._v2_view_mode = ViewMode.FLOW
         def _v2_cloud_row_payload(self, _leaf):
             return {"split_amount": "80.00" if gate == "unchanged" else "90.00"}
 
@@ -480,6 +483,372 @@ def test_flow_return_never_uses_stale_permissions_or_unverified_business_termina
     window._v2_ledger_authority_displayed(snapshot)
     assert window._v2_ledger_flow_return == returning
     assert requests == ([(('project-7', 'project-7'), {"force": True})] if gate == "expired_lease" else [])
+
+
+@pytest.mark.parametrize("boundary", ["valid", "closed", "page_changed", "permission_loading", "lease_expired",
+                                    "revoked", "identity_changed", "session_changed", "permission_scope_missing",
+                                    "wrong_permission_scope", "cancelled", "readback_failed", "readback_empty"])
+def test_native_finished_candidate_cannot_restore_old_dialog_across_authority_boundary(
+    qtbot, qapp, monkeypatch, request, boundary,
+):
+    import time
+
+    from PyQt6 import sip
+
+    from tests.test_financial_ledger_payment_dialog import _dispose_permission_window
+    from tests.test_qt_authority_lifecycle import (
+        _bind_permission_snapshot,
+        _permission_snapshot,
+        _PermissionHarness,
+    )
+
+    class Store:
+        def __init__(self):
+            self.retained = {**_draft(), "project_id": "project-7", "candidate_revision": "old-private-candidate"}
+            self.writes = []
+        def load(self, **_kwargs):
+            return deepcopy(self.retained)
+        def save(self, *, draft, **_kwargs):
+            self.writes.append(deepcopy(draft))
+            self.retained = deepcopy(draft)
+
+    class Window(_PermissionHarness, FinancialLedgerMixin, QWidget):
+        def __init__(self):
+            QWidget.__init__(self)
+            _PermissionHarness.__init__(self)
+            self._v2_cloud_org_id, self._v2_cloud_account_id, self._v2_cloud_project_id = "local", "user-7", "project-7"
+            self._v2_cloud_authorized_project_ids = {"project-7"}
+            self._v2_view_mode = ViewMode.COST_CODE
+            self.store, self.permission_workers = Store(), []
+            self.prefetches = []
+        def _v2_financial_ledger_store(self):
+            return self.store
+        def _v2_retain_cloud_worker(self, worker):
+            self.permission_workers.append(worker)
+        def _v2_prefetch_business_permissions(self, projects, **kwargs):
+            self.prefetches.append((projects, kwargs))
+            return True
+
+    messages = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: messages.append("warning"))
+    monkeypatch.setattr(QMessageBox, "information", lambda *_args: messages.append("information"))
+    window = Window()
+    permission = _permission_snapshot()
+    if boundary in {"permission_scope_missing", "wrong_permission_scope"}:
+        permission.project_uids = () if boundary == "permission_scope_missing" else ("peer",)
+        permission.snapshot_versions = {"": "permission_self:global:1",
+            **({"peer": "permission_self:peer:1"} if boundary == "wrong_permission_scope" else {})}
+    _bind_permission_snapshot(window, permission, expires_at=time.monotonic() + 30)
+    current_request = window._v2_permission_request_identity("user-7", permission.project_uids)
+    window._v2_permission_snapshot_request = current_request
+    window._v2_permission_snapshot_binding["request_identity"] = current_request
+    old = LedgerAnalysisDialog(window.store.load(), window)
+    window._v2_financial_ledger_dialog = old
+    old.show()
+    before = deepcopy(window.store.retained)
+    window._v2_reset_financial_ledger()
+    assert window.__dict__.get("_v2_financial_ledger_dialog") is None and not old.isVisible()
+    entered, release = threading.Event(), threading.Event()
+    fresh = {**_draft(), "project_id": "project-7", "candidate_revision": "new-verified-candidate"}
+
+    def read(_cancelled):
+        entered.set()
+        assert release.wait(5)
+        if boundary == "readback_failed":
+            raise BusinessApiUnavailable("Controlled fresh candidate read failed")
+        return None if boundary == "readback_empty" else fresh
+
+    processed = []
+    try:
+        window._v2_run_ledger_worker(window._v2_financial_ledger_identity(), read, window._v2_ledger_local_loaded)
+        worker = window._v2_financial_ledger_worker
+        worker.finished.connect(lambda: processed.append(True))
+        qtbot.waitUntil(entered.is_set, timeout=5000)
+        release.set()
+        assert worker.wait(5000) and not worker.isRunning()
+        # Native completion precedes the queued GUI callback. Change the live
+        # boundary in that exact interval; cancellation of running workers alone
+        # cannot catch this already-finished result.
+        if boundary == "closed":
+            window._v2_close_requested = True
+        elif boundary == "page_changed":
+            window._v2_view_mode = ViewMode.PROJECT_INFO
+        elif boundary == "permission_loading":
+            window._v2_permission_snapshot_state = "loading"
+            window._v2_permission_snapshot = None
+        elif boundary == "lease_expired":
+            window._v2_permission_snapshot_binding["expires_at"] = time.monotonic() - 1
+        elif boundary == "revoked":
+            permission.decisions[("project-7", "edit_business")].allowed = False
+            permission.snapshot_versions = {"": "permission_self:global:1", "project-7": "permission_self:project-7:2"}
+            window._v2_permission_snapshot_binding["permission_revision"] = tuple(sorted(permission.snapshot_versions.items()))
+        elif boundary == "identity_changed":
+            window._v2_cloud_account_id = "other-user"
+        elif boundary == "session_changed":
+            window._costflow_cloud.session_id = lambda: "different-session"
+        elif boundary == "cancelled":
+            worker.cancel()
+        qtbot.waitUntil(lambda: bool(processed), timeout=5000)
+        assert window._v2_financial_ledger_worker is None
+        assert window.prefetches == ([(('project-7',), {"force": True})]
+                                   if boundary in {"lease_expired", "session_changed", "permission_scope_missing", "wrong_permission_scope"} else [])
+        if boundary == "valid":
+            dialog = window._v2_financial_ledger_dialog
+            assert dialog is not old and dialog.isVisible() and dialog.draft["candidate_revision"] == "new-verified-candidate"
+            assert window.store.writes == [fresh]
+        else:
+            assert window.__dict__.get("_v2_financial_ledger_dialog") is None
+            assert window.store.retained == before and not window.store.writes
+            if boundary in {"readback_failed", "readback_empty", "permission_loading", "lease_expired", "session_changed",
+                            "permission_scope_missing", "wrong_permission_scope"}:
+                assert messages  # Active-page failures stay visible; no cached-authority fallback.
+    finally:
+        proof = _dispose_permission_window(window, qapp, release)
+        assert proof["worker_count"] == 1 and sip.isdeleted(old)
+        request.node.user_properties.append(("late_candidate_cleanup", json.dumps(proof, sort_keys=True)))
+
+
+@pytest.mark.parametrize("view", [ViewMode.FLOW, ViewMode.COST_CODE, ViewMode.PROJECT_INFO, ViewMode.COST_SUMMARY])
+def test_flow_return_location_cannot_survive_switch_to_another_page(view):
+    from tests.test_qt_authority_lifecycle import _PermissionHarness
+
+    class Window(_PermissionHarness, FinancialLedgerMixin):
+        pass
+
+    window = Window()
+    window._v2_cloud_org_id, window._v2_cloud_account_id, window._v2_cloud_project_id = "local", "user-7", "project-7"
+    window._v2_cloud_authorized_project_ids = {"project-7"}
+    window._v2_view_mode = view
+    returning = {"org": "local", "user": "user-7", "origin_project": "project-7", "project": "project-7",
+                 "authorized_projects": ("project-7",), "session_id": "session-7"}
+    assert window._v2_ledger_flow_return_identity_matches(returning) is (view in {ViewMode.FLOW, ViewMode.COST_CODE})
+
+
+@pytest.mark.parametrize("action", ["edit", "delete"])
+@pytest.mark.parametrize("boundary", ["allowed", "origin_readonly", "target_denied", "origin_revoked", "global_changed",
+    "load_failed", "missing_target", "wrong_actor", "session_changed", "epoch_changed", "account_changed",
+    "projects_changed", "project_changed", "org_changed", "page_changed", "closed", "snapshot_changed", "selection_changed",
+    "session_readonly", "lease_expired_after_guard", "target_scope_lost_after_guard", "session_changed_before_entry",
+    "origin_lease_expired_before_entry", "origin_scope_missing_before_entry"])
+def test_cross_project_flow_action_waits_for_both_live_permissions_before_freezing_receipt(
+    qtbot, qapp, monkeypatch, request, action, boundary,
+):
+    import time
+    from types import SimpleNamespace
+
+    from PyQt6 import sip
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtGui import QStandardItem, QStandardItemModel
+    from PyQt6.QtWidgets import QLineEdit, QTableView
+
+    from costflow.app.controllers.editing import EditingMixin
+    from costflow.services.permission_contract import ACTION_EDIT_BUSINESS
+    from tests.test_financial_ledger_payment_dialog import _dispose_permission_window
+    from tests.test_qt_authority_lifecycle import (
+        _bind_permission_snapshot,
+        _permission_snapshot,
+        _PermissionHarness,
+    )
+
+    origin, target = "project-7", "target-9"
+    entered, release = threading.Event(), threading.Event()
+    messages, loaded_scopes, settled = [], [], []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: messages.append(str(_args[-1])))
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
+
+    class Window(_PermissionHarness, FinancialLedgerMixin, QWidget):
+        def __init__(self):
+            QWidget.__init__(self)
+            _PermissionHarness.__init__(self)
+            self._costflow_db = object()
+            self._v2_cloud_org_id, self._v2_cloud_account_id, self._v2_cloud_project_id = "local", "user-7", origin
+            self._v2_cloud_authorized_project_ids = {origin, target}
+            self._v2_view_mode = ViewMode.COST_CODE
+            self.permission_workers, self.submitted, self.guard_scopes, self.reopens = [], [], [], []
+            self.rows = {"leaf": {"split_amount": "80.00", "recognized_project_id": target, "record_id": 5}}
+            self._v2_dyn_grid = QTableView(self)
+            model = QStandardItemModel(self)
+            model.appendRow(QStandardItem("80.00"))
+            model.appendRow(QStandardItem("other row"))
+            self._v2_dyn_grid.setModel(model)
+            self._v2_dyn_grid.setCurrentIndex(model.index(0, 0))
+            self._v2_cloud_row_metadata = {"leaf": {"field_mutations": {
+                "split_amount": {"entity_type": "split_row", "entity_id": "leaf"}}}}
+            self._v2_cloud_snapshot = self.snapshot(origin, "cost_code", 20)
+            self._v2_undo_stack = SimpleNamespace(identity="current", _scope=lambda: "current",
+                locator=SimpleNamespace(locate=self.locate))
+
+        def _current_user_id(self):
+            return self._v2_cloud_account_id
+
+        @staticmethod
+        def snapshot(project, view, sequence):
+            return SimpleNamespace(state="ready", event_sequence=sequence, scope=SimpleNamespace(
+                view_key=view, project_id=project, org_id="local", account_id="user-7"))
+
+        def locate(self, location, *, on_located):
+            assert location["project_ids"] == [target]
+            assert location["location"]["entity_id"] == "leaf"
+            self._v2_cloud_project_id, self._v2_view_mode = target, ViewMode.FLOW
+            self._v2_cloud_snapshot = self.snapshot(target, "flow", 25)
+            on_located()  # Target snapshot precedes the real asynchronous permission response.
+
+        def _v2_cloud_row_payload(self, leaf):
+            return self.rows.get(leaf, {})
+
+        def _v2_cloud_authority_active(self):
+            return True
+
+        def _v2_edit_scope_for_row(self, leaf):
+            assert leaf == "leaf"
+            return {"project_id": target}
+
+        def _v2_delete_split_row(self, leaf):
+            EditingMixin._v2_delete_split_row(self, leaf)  # Keep the shipping guard, confirmation and command builder.
+
+        def _v2_submit_authoritative_action(self, **command):
+            self.submitted.append(command)
+
+        def _v2_guard_edit(self, title, *, scope=None, action=None, on_allowed=None):
+            allowed = super()._v2_guard_edit(title, scope=scope, action=action, on_allowed=on_allowed)
+            self.guard_scopes.append((title, dict(scope or {}), allowed))
+            if allowed and on_allowed is not None:
+                if boundary == "lease_expired_after_guard":
+                    self._v2_permission_snapshot_binding["expires_at"] = time.monotonic() - 1
+                elif boundary == "target_scope_lost_after_guard":
+                    self._v2_permission_snapshot.project_uids = (origin,)
+            return allowed
+
+        def _v2_retain_cloud_worker(self, worker):
+            self.permission_workers.append(worker)
+
+        def _v2_publish_permission_status(self, text, *, error):
+            if text and error:
+                messages.append(text)
+
+        def _v2_repaint_current_authoritative_view(self):
+            return True
+
+        def _nav_apply_scoped(self, scope, view):
+            assert scope.scope_type == "project_id" and scope.scope_key == origin and view == ViewMode.COST_CODE
+            self._v2_cloud_project_id, self._v2_view_mode = origin, view
+            self._v2_cloud_snapshot = self.snapshot(origin, "cost_code", 31)
+            self._v2_ledger_authority_displayed(self._v2_cloud_snapshot)
+
+        def _v2_reopen_financial_ledger(self):
+            self.reopens.append(self._v2_financial_ledger_project())
+
+        def _v2_financial_ledger_store(self):
+            return SimpleNamespace(load=lambda **_kwargs: {})
+
+    def load(*_args, **kwargs):
+        loaded_scopes.append(kwargs)
+        entered.set()
+        assert release.wait(5)
+        if boundary == "load_failed":
+            raise BusinessApiUnavailable("Target permission read failed")
+        versions = {"": "permission_self:global:1", origin: "permission_self:project-7:1", target: "permission_self:target-9:1"}
+        if boundary == "origin_revoked":
+            versions[origin] = "permission_self:project-7:2"
+        elif boundary == "global_changed":
+            versions[""] = "permission_self:global:2"
+        return SimpleNamespace(source="api_live", user_id="wrong-user" if boundary == "wrong_actor" else "user-7",
+            project_uids=(origin,) if boundary == "missing_target" else (origin, target), snapshot_versions=versions,
+            decisions={(origin, ACTION_EDIT_BUSINESS): SimpleNamespace(allowed=boundary not in {"origin_revoked", "origin_readonly"}, reason="origin policy"),
+                       (target, ACTION_EDIT_BUSINESS): SimpleNamespace(allowed=boundary != "target_denied", reason="target policy")})
+
+    monkeypatch.setattr("costflow.services.business_api_read_models.load_business_permission_snapshot_for_desktop", load)
+    window = Window()
+    window.show()
+    permission = _permission_snapshot(allowed=boundary != "origin_readonly")
+    _bind_permission_snapshot(window, permission, expires_at=time.monotonic() + 30)
+    identity = window._v2_financial_ledger_identity()
+    draft = {**_draft(), "project_id": origin, "candidate_rows": [
+        {"row_id": "leaf", "recognized_project_id": target, "split_amount": "80.00"}]}
+    old = window._v2_financial_ledger_dialog = LedgerAnalysisDialog(draft, window)
+    old.flowActionRequested.connect(lambda leaf, value: window._v2_ledger_flow_action(identity, leaf, value))
+    old.show()
+    old.right.selectRow(0)
+    try:
+        if boundary.endswith("_before_entry"):
+            if boundary == "session_changed_before_entry":
+                window._costflow_cloud.session_id = lambda: "new-session"
+            elif boundary == "origin_lease_expired_before_entry":
+                window._v2_permission_snapshot_binding["expires_at"] = time.monotonic() - 1
+            else:
+                permission.project_uids = ()
+            getattr(old, "edit_flow" if action == "edit" else "delete_flow").click()
+            qapp.processEvents()
+            assert messages and not window.permission_workers and not window.submitted
+            assert not window.__dict__.get("_v2_ledger_flow_return")
+            assert window._v2_view_mode == ViewMode.COST_CODE and window._v2_cloud_project_id == origin
+            assert not any(editor.isVisible() for editor in window._v2_dyn_grid.findChildren(QLineEdit))
+            return
+        getattr(old, "edit_flow" if action == "edit" else "delete_flow").click()
+        qtbot.waitUntil(entered.is_set, timeout=5000)
+        worker = window._v2_permission_snapshot_worker
+        worker.finished.connect(lambda: QTimer.singleShot(0, lambda: settled.append(True)))
+        assert window._v2_permission_snapshot_state == "loading"
+        assert not window.__dict__.get("_v2_ledger_flow_return") and not window.submitted
+        assert not any(editor.isVisible() for editor in window._v2_dyn_grid.findChildren(QLineEdit))
+        assert window.__dict__.get("_v2_financial_ledger_dialog") is None
+        assert loaded_scopes == [{"user_id": "user-7", "project_uids": (origin, target)}]
+        if boundary == "session_changed":
+            window._costflow_cloud.session_id = lambda: "new-session"
+        elif boundary == "epoch_changed":
+            window._v2_cloud_transport_epoch += 1
+        elif boundary == "account_changed":
+            window._v2_cloud_account_id = "other-user"
+        elif boundary == "projects_changed":
+            window._v2_cloud_authorized_project_ids = {target}
+        elif boundary == "project_changed":
+            window._v2_cloud_project_id = "another-project"
+        elif boundary == "org_changed":
+            window._v2_cloud_org_id = "other-org"
+        elif boundary == "page_changed":
+            window._v2_view_mode = ViewMode.PROJECT_INFO
+        elif boundary == "closed":
+            window._v2_close_requested = True
+        elif boundary == "snapshot_changed":
+            window._v2_cloud_snapshot = window.snapshot(target, "flow", 26)
+        elif boundary == "selection_changed":
+            window._v2_dyn_grid.setCurrentIndex(window._v2_dyn_grid.model().index(1, 0))
+        elif boundary == "session_readonly":
+            window._costflow_session_readonly_reason = "session lost"
+        release.set()
+        qtbot.waitUntil(lambda: bool(settled), timeout=5000)
+        qapp.processEvents()
+        returning = window.__dict__.get("_v2_ledger_flow_return")
+        editors = [editor for editor in window._v2_dyn_grid.findChildren(QLineEdit) if editor.isVisible()]
+        if boundary in {"allowed", "origin_readonly"}:
+            assert returning and returning["origin_project"] == origin and returning["project"] == target
+            assert returning["session_id"] == "session-7" and returning["event_sequence"] == 25
+            assert returning["permission_revision"] == window._v2_permission_snapshot_binding["permission_revision"]
+            assert {key for key, _value in returning["permission_revision"]} == {"", origin, target}
+            assert returning["permission_revision"] != identity[5]  # Target receipt was absent at dialog entry.
+            assert not messages
+            if action == "edit":
+                assert len(editors) == 1 and editors[0].text() == "80.00" and not window.submitted
+                window.rows["leaf"]["split_amount"] = "90.00"
+            else:
+                assert not editors and len(window.submitted) == 1
+                assert window.submitted[0]["entity_id"] == "leaf" and window.submitted[0]["payload"]["recognized_project_id"] == target
+                assert ("split row deletion", {"project_id": target}, True) in window.guard_scopes
+                window.rows.clear()
+            # Only a newer target-authority terminal returns to the original project's ledger.
+            window._v2_cloud_snapshot = window.snapshot(target, "flow", 31)
+            window._v2_ledger_authority_displayed(window._v2_cloud_snapshot)
+            assert len(window.reopens) == 1 and window.reopens[0][2] == origin
+            assert not window.__dict__.get("_v2_ledger_flow_return")
+        else:
+            assert returning is None and not editors and not window.submitted and not window.reopens
+            if boundary != "closed":
+                assert messages
+        assert not window.__dict__.get("_v2_pending_edit_authorization")
+    finally:
+        proof = _dispose_permission_window(window, qapp, release)
+        assert proof["worker_count"] == (0 if boundary.endswith("_before_entry") else 1) and sip.isdeleted(old)
+        request.node.user_properties.append(("cross_project_permission_cleanup", json.dumps(proof, sort_keys=True)))
 
 
 def _draft():

@@ -33,6 +33,7 @@ class FinancialLedgerMixin:
             and tuple(returning.get("authorized_projects") or ()) == identity[4]
             and {returning.get("origin_project"), returning.get("project")} <= set(identity[4])
             and identity[2] in {returning.get("origin_project"), returning.get("project")}
+            and self.__dict__.get("_v2_view_mode") in {ViewMode.FLOW, ViewMode.COST_CODE}
             and not self.__dict__.get("_v2_close_requested")
             and not self.__dict__.get("_v2_cloud_session_loss_applied"))
 
@@ -299,8 +300,20 @@ class FinancialLedgerMixin:
     def _v2_ledger_local_loaded(self, identity, draft):
         worker = self.__dict__.get("_v2_financial_ledger_worker")
         if (identity != self._v2_financial_ledger_identity()
-                or worker is not None and worker.cancelled.is_set()):
+                or worker is not None and worker.cancelled.is_set()
+                or self.__dict__.get("_v2_close_requested")
+                or self.__dict__.get("_v2_view_mode") not in {None, ViewMode.COST_CODE}):
             return
+        permission_state = self.__dict__.get("_v2_permission_snapshot_state")
+        if permission_state is not None:
+            request = self.__dict__.get("_v2_permission_snapshot_request") or ()
+            if (permission_state != "ready" or len(request) != 4 or identity[2] not in request[1]
+                    or not self._v2_permission_snapshot_is_current(self.__dict__.get("_v2_permission_snapshot"),
+                        user_id=identity[1], project_uids=request[1])):
+                self._v2_ledger_failed(identity, ValueError("Ledger permissions changed; reopen and review"))
+                if permission_state == "ready":
+                    self._v2_prefetch_business_permissions((identity[2],), force=True)
+                return
         if not draft:
             QMessageBox.information(self, t("ledger.title"), t("ledger.no_draft"))
             return
@@ -342,35 +355,74 @@ class FinancialLedgerMixin:
         dialog = self.__dict__.get("_v2_financial_ledger_dialog")
         if dialog is None or not dialog.draft.get("complete") or dialog.draft.get("accounting_command"):
             return
+        request = self.__dict__.get("_v2_permission_snapshot_request") or ()
+        if (self.__dict__.get("_v2_permission_snapshot_state") != "ready" or len(request) != 4
+                or identity[2] not in request[1]
+                or not self._v2_permission_snapshot_is_current(self.__dict__.get("_v2_permission_snapshot"),
+                    user_id=identity[1], project_uids=request[1])):
+            QMessageBox.warning(self, t("ledger.title"), t("ledger.flow_unavailable"))
+            return
         row = next((r for r in dialog.draft.get("candidate_rows", []) if r["row_id"] == leaf), None)
         history = self.__dict__.get("_v2_undo_stack")
         if not row or not row.get("recognized_project_id") or history is None or history.identity != history._scope():
             QMessageBox.warning(self, t("ledger.title"), t("ledger.flow_unavailable"))
             return
         project = row["recognized_project_id"]
+        context = {"org": identity[0], "user": identity[1], "origin_project": identity[2], "project": project,
+                   "session_id": self._v2_scoped_cloud_session_id(), "authorized_projects": identity[4]}
+        original_scopes = {"", identity[2]}
+        original_receipt = {key: value for key, value in (identity[5] or ()) if key in original_scopes}
+        if set(original_receipt) != original_scopes:
+            QMessageBox.warning(self, t("ledger.title"), t("ledger.flow_unavailable"))
+            return
+        self.__dict__.pop("_v2_ledger_flow_return", None)
         def open_action():
+            if self.__dict__.get("_v2_close_requested"):
+                return
+            if (not self._v2_ledger_flow_return_identity_matches(context)
+                    or self.__dict__.get("_v2_view_mode") != ViewMode.FLOW
+                    or self._v2_financial_ledger_identity()[3] != identity[3]):
+                QMessageBox.warning(self, t("ledger.title"), t("ledger.flow_unavailable"))
+                return
+            # The locator proves the target FLOW snapshot, not its permission
+            # lease. Reuse the normal pending-edit path until both scopes are live.
+            self._v2_prefetch_business_permissions((identity[2], project))
+            if not self._v2_guard_edit(t("ledger.title"), scope={"project_id": project}, on_allowed=open_action):
+                return
+            current = self._v2_financial_ledger_identity()
+            request = self.__dict__.get("_v2_permission_snapshot_request") or ()
+            snapshot = self.__dict__.get("_v2_cloud_snapshot")
+            scope = getattr(snapshot, "scope", None)
+            if (not self._v2_ledger_flow_return_identity_matches(context) or current[3] != identity[3]
+                    or len(request) != 4 or not {identity[2], project} <= set(request[1])
+                    or not self._v2_permission_snapshot_is_current(self.__dict__.get("_v2_permission_snapshot"),
+                        user_id=identity[1], project_uids=request[1])
+                    or any(dict(current[5] or ()).get(key) != value for key, value in original_receipt.items())
+                    or getattr(snapshot, "state", None) not in {"ready", "verified_empty"}
+                    or (getattr(scope, "org_id", None), getattr(scope, "account_id", None),
+                        getattr(scope, "project_id", None), getattr(scope, "view_key", None))
+                    != (identity[0], identity[1], project, "flow")):
+                QMessageBox.warning(self, t("ledger.title"), t("ledger.flow_unavailable"))
+                return
             metadata = (self.__dict__.get("_v2_cloud_row_metadata") or {}).get(leaf) or {}
             descriptor = (metadata.get("field_mutations") or {}).get("split_amount") or {}
             if (self.__dict__.get("_v2_cloud_project_id") != project
                     or descriptor.get("entity_id") != leaf or descriptor.get("entity_type") != "split_row"):
                 QMessageBox.warning(self, t("ledger.title"), t("ledger.flow_unavailable"))
                 return
-            snapshot = self.__dict__.get("_v2_cloud_snapshot")
-            self._v2_ledger_flow_return = {"org": identity[0], "user": identity[1], "origin_project": identity[2],
-                "project": project, "leaf": leaf, "action": action, "phase": "editing",
-                "session_id": self._v2_scoped_cloud_session_id(), "authorized_projects": identity[4],
-                "permission_revision": identity[5],
+            grid = self._v2_dyn_grid
+            index = grid.currentIndex()
+            if action == "edit" and (not index.isValid() or not grid.model().flags(index) & Qt.ItemFlag.ItemIsEditable):
+                QMessageBox.warning(self, t("ledger.title"), t("ledger.flow_unavailable"))
+                return
+            self._v2_ledger_flow_return = {**context, "leaf": leaf, "action": action, "phase": "editing",
+                "permission_revision": current[5],
                 "amount": self._v2_cloud_row_payload(leaf).get("split_amount"),
                 "event_sequence": getattr(snapshot, "event_sequence", 0)}
             if action == "delete":
                 self._v2_delete_split_row(leaf)
             else:
-                grid = self._v2_dyn_grid
-                index = grid.currentIndex()
-                if index.isValid() and grid.model().flags(index) & Qt.ItemFlag.ItemIsEditable:
-                    grid.edit(index)
-                else:
-                    QMessageBox.warning(self, t("ledger.title"), t("ledger.flow_unavailable"))
+                grid.edit(index)
         dialog.hide()
         history.locator.locate({"project_ids": [project], "location": {
             "project_id": project, "view_key": "flow", "entity_type": "split_row", "entity_id": leaf,

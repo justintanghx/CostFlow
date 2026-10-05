@@ -1211,15 +1211,27 @@ costs. Deleting an off-process source removes its derived subject cost. The
 comparison column participates in export. Limits are 20,000 retained payments,
 200,000 scanned source rows, 64 ranges and 16 MiB accounting requests.
 
-Editing/deleting a FLOW leaf from the ledger keeps only its return location
-across same-session permission revalidation. The old candidate worker/dialog is
-still cancelled/closed. Return requires a fresh online permission receipt with
+Editing/deleting a FLOW leaf from the ledger first requires the originating
+project's live permission lease. The locator verifies the target FLOW snapshot;
+it does not verify target permissions. Cross-project actions therefore use the
+ordinary pending-edit authorization to obtain both origin and target scopes,
+recheck the unchanged origin/global receipt, identity, selection and target
+snapshot, and retain the ordinary target edit/delete guards. Only then is the
+complete current permission receipt frozen for return. A stable read-only origin
+does not confer or remove the target project's independently checked edit right.
+The action keeps only its return location across same-session permission
+revalidation. The old candidate worker/dialog is still cancelled/closed.
+Return requires a fresh online permission receipt with
 every original scope/version unchanged, the same user/org/session and authorized
 projects, plus the verified newer matching-scope FLOW terminal. Extra requested
 permission scopes do not invalidate unchanged original scopes. Changed permission
 versions, failed permission loads, identity/project changes or confirmed exit
 discard the return. A retiring candidate must complete its native thread and GUI
 completion callback before the fresh candidate read starts; no write is replayed.
+Native-finished candidate delivery also rechecks the live originating scope,
+session and permission lease before saving or opening a comparison. Closed windows,
+other pages, stale/loading permissions and failed fresh reads cannot restore an
+old comparison or replace its private draft.
 Focused Qt tests exercise this path and bounded worker destruction; the retained
 Windows PostgreSQL/two-client SSE case remains the real network qualification.
 
