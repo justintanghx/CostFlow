@@ -4,6 +4,7 @@ import copy
 import queue
 import threading
 import time
+from collections import Counter
 from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
@@ -113,6 +114,39 @@ class _Envelope:
 def _business_scopes(runtime):
     """Count business loads separately from source freshness initialization."""
     return [scope for scope in runtime.scopes if scope.view_key != "source_metadata"]
+
+
+def _assert_scope_calls_once(actual, expected):
+    """Independent workers may race; scope identity and multiplicity may not."""
+    assert len(expected) == len(set(expected)), "expected scopes must be unique"
+    assert Counter(actual) == Counter(expected), actual
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_scope_request_counts_accept_either_initial_worker_order(reverse):
+    from costflow.services.cloud_runtime import CloudScope
+
+    expected = [CloudScope("acct", "org", "__org__", "source_metadata"),
+                _Scope("acct", "org", "project-1", "flow")]
+    _assert_scope_calls_once(list(reversed(expected)) if reverse else list(expected), expected)
+
+
+@pytest.mark.parametrize("fault", ["duplicate", "missing", "account", "org", "project", "view"])
+def test_scope_request_counts_reject_duplicates_and_wrong_authority(fault):
+    from costflow.services.cloud_runtime import CloudScope
+
+    expected = [CloudScope("acct", "org", "__org__", "source_metadata"),
+                _Scope("acct", "org", "project-1", "flow")]
+    actual = list(expected)
+    if fault == "duplicate":
+        actual.append(expected[0])
+    elif fault == "missing":
+        actual.pop()
+    else:
+        field = {"account": "account_id", "org": "org_id", "project": "project_id", "view": "view_key"}[fault]
+        actual[1] = replace(actual[1], **{field: "wrong"})
+    with pytest.raises(AssertionError):
+        _assert_scope_calls_once(actual, expected)
 
 
 class _Runtime:
@@ -1963,6 +1997,7 @@ def test_paged_cloud_flow_presentation_is_local_but_filter_search_request_server
         lambda: visible_leaf_ids() == ["flow-visible", "flow-stable"],
         timeout=8.0,
     )
+    assert _wait_until(qapp, lambda: window.__dict__.get("_v2_source_status_worker") is None)
     initial_snapshot = window._v2_cloud_snapshot
     initial_scope_calls = list(runtime.scopes)
     initial_session_calls = runtime.session_calls
@@ -2111,8 +2146,9 @@ def test_paged_cloud_flow_presentation_is_local_but_filter_search_request_server
 
     # Initialization restores the persistent source timestamps once. Local
     # presentation actions still must not start any further runtime request.
-    assert runtime.scopes == initial_scope_calls == [
-        CloudScope("acct", "org", "__org__", "source_metadata"), scope]
+    assert runtime.scopes == initial_scope_calls
+    _assert_scope_calls_once(runtime.scopes, [
+        CloudScope("acct", "org", "__org__", "source_metadata"), scope])
     assert runtime.session_calls == initial_session_calls
     assert runtime.mutations == []
     assert window._v2_cloud_snapshot is initial_snapshot
@@ -4192,7 +4228,9 @@ def test_same_view_project_scope_uses_exact_cache_or_loads_once(
         qapp,
         lambda: getattr(window._v2_cloud_snapshot, "scope", None) == first_scope,
     )
-    assert runtime.scopes == [metadata_scope, first_scope]
+    assert _wait_until(qapp, lambda: window.__dict__.get("_v2_source_status_worker") is None)
+    _assert_scope_calls_once(runtime.scopes, [metadata_scope, first_scope])
+    initial_scope_calls = list(runtime.scopes)
 
     window._v2_cloud_project_id = "project-2"
     window._v2_cloud_selected_project_ids = ("project-2",)
@@ -4201,7 +4239,10 @@ def test_same_view_project_scope_uses_exact_cache_or_loads_once(
         qapp,
         lambda: getattr(window._v2_cloud_snapshot, "scope", None) == second_scope,
     )
-    assert runtime.scopes == [metadata_scope, first_scope, second_scope]
+    _assert_scope_calls_once(runtime.scopes, [metadata_scope, first_scope, second_scope])
+    assert runtime.scopes[:len(initial_scope_calls)] == initial_scope_calls
+    assert runtime.scopes[len(initial_scope_calls):] == [second_scope]
+    after_second_scope_calls = list(runtime.scopes)
     visible = window._v2_dyn_grid.grid_model().rows()
     assert next(row for row in visible if not row.is_group).raw_cells["flow_detail"] == (
         "project-2"
@@ -4215,7 +4256,7 @@ def test_same_view_project_scope_uses_exact_cache_or_loads_once(
     assert next(
         row for row in window._v2_dyn_grid.grid_model().rows() if not row.is_group
     ).raw_cells["flow_detail"] == "project-1"
-    assert runtime.scopes == [metadata_scope, first_scope, second_scope]
+    assert runtime.scopes == after_second_scope_calls
 
 
 def test_retired_project_failure_cannot_replace_verified_empty_scope(
