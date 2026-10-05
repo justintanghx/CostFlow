@@ -1141,7 +1141,8 @@ def rebind_same(api, expected):
     require(rebind_registration(api) == expected, "INSTALL_REBIND_BASELINE_CHANGED")
 
 
-def control_rebind_requests(package_path, manifest_hash, plan_path, plan_hash, output):
+def control_rebind_requests(package_path, manifest_hash, plan_path, plan_hash, output,
+                            authority_path=None, variables_hash=None):
     """Portable exact bodies for existing owner-native API tools; no authentication or writes."""
     plan, files, entries = rebind_material(package_path, manifest_hash, plan_path, plan_hash)
     requests = [{"method": "POST", "endpoint": PREFIX + "/git/blobs",
@@ -1158,6 +1159,13 @@ def control_rebind_requests(package_path, manifest_hash, plan_path, plan_hash, o
               "before_tag": "read candidate commit/full recursive tree and all37 original blobs back before creating absent tag",
               "after_tag": "only new_tag may differ; main, v1-v4, registrations, public variables and Secret names remain exact",
               "api_calls": 0, "dispatch_requested": False, "native_qualified": False}
+    if authority_path is not None:
+        variables, artifact = rebind_exact_variables(plan, files, authority_path, variables_hash)
+        result["artifact_id"] = artifact
+        result["variable_requests"] = [{"method": "PATCH", "endpoint": PREFIX + "/actions/variables/" + name,
+            "body": {"name": name, "value": variables[name]}, "expected_value_sha256": sha256(variables[name].encode())}
+            for name in (VARIABLES[0], VARIABLES[3], VARIABLES[1], VARIABLES[2])]
+        result["before_variable_requests"] = "tag already read back at frozen identity; fresh baseline plus that tag; compare after each PATCH"
     new_directory(output)
     write(output / "installation-requests.json", encoded(result))
     return {"candidate": plan["candidate"], "requests": len(requests), "api_calls": 0}
@@ -1208,10 +1216,8 @@ def control_rebind_tag(api, package_path, manifest_hash, plan_path, plan_hash, o
     return result
 
 
-def control_rebind_variables(api, package_path, manifest_hash, plan_path, plan_hash,
-                             authority_path, variables_hash, output):
-    """Explicit later owner operation; four existing public variables, authority hash last."""
-    plan, files, entries = rebind_material(package_path, manifest_hash, plan_path, plan_hash)
+def rebind_exact_variables(plan, files, authority_path, variables_hash):
+    """Verify the existing offline authority output before either owner transport uses it."""
     for name in ("variables.json", "request-binding.json", "authority.json", "native-permission.json",
                  "zero-spend-allocation.json"):
         carrier._ordinary_path(authority_path / name)
@@ -1237,6 +1243,14 @@ def control_rebind_variables(api, package_path, manifest_hash, plan_path, plan_h
             and (authority_path / "native-permission.json").read_bytes() == encoded(permission)
             and (authority_path / "zero-spend-allocation.json").read_bytes() == encoded(budget),
             "INSTALL_REBIND_EXACT_AUTHORITY")
+    return variables, artifact
+
+
+def control_rebind_variables(api, package_path, manifest_hash, plan_path, plan_hash,
+                             authority_path, variables_hash, output):
+    """Explicit later owner operation; four existing public variables, authority hash last."""
+    plan, files, entries = rebind_material(package_path, manifest_hash, plan_path, plan_hash)
+    variables, artifact = rebind_exact_variables(plan, files, authority_path, variables_hash)
     expected = copy.deepcopy(plan["baseline"])
     expected["new_tag"] = {"type": "commit", "sha": plan["candidate"]["commit"]}
     rebind_same(api, expected)
@@ -1286,7 +1300,9 @@ def main():
         require(not args.inspect_existing_v5 or args.mode == "RebindRead", "INSTALL_REBIND_ARGUMENTS")
         if args.mode == "RebindRequests":
             require(all((args.package, args.manifest_sha256, args.plan, args.plan_sha256)), "INSTALL_REBIND_ARGUMENTS")
-            result = control_rebind_requests(args.package, args.manifest_sha256, args.plan, args.plan_sha256, args.output)
+            require(bool(args.authority_directory) == bool(args.variables_sha256), "INSTALL_REBIND_ARGUMENTS")
+            result = control_rebind_requests(args.package, args.manifest_sha256, args.plan, args.plan_sha256, args.output,
+                                            args.authority_directory, args.variables_sha256)
         elif args.mode == "RebindRead":
             api = Gh(args.mode)
             result = control_rebind_read(api, args.output, inspect_existing=args.inspect_existing_v5)

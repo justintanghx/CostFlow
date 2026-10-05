@@ -343,6 +343,12 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
     assert [row["endpoint"] for row in operations[-3:]] == [installer.PREFIX + endpoint
         for endpoint in ("/git/trees", "/git/commits", "/git/refs")]
     assert operations[-1]["body"] == plan["tag_body"]
+    installer.control_rebind_requests(packet["root"], manifest_hash, plan_path, plan_hash, tmp_path / "native-owner-later-requests",
+        tmp_path / "artifact-authority", installer.sha256((tmp_path / "artifact-authority/variables.json").read_bytes()))
+    later = json.loads((tmp_path / "native-owner-later-requests/installation-requests.json").read_bytes())["variable_requests"]
+    assert [row["body"]["name"] for row in later] == [installer.VARIABLES[0], installer.VARIABLES[3],
+                                                     installer.VARIABLES[1], installer.VARIABLES[2]]
+    assert {row["body"]["name"]: row["body"]["value"] for row in later} == variables
     for failure in ("blob-race", "commit-race"):
         raced = OwnerApi(baseline, files)
         def change(_method, suffix, _body, raced=raced, failure=failure):
