@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -52,6 +53,31 @@ collect_ignore = [
     "test_semantic_parity_actual_producers.py",
     "test_semantic_parity_evidence.py",
 ]
+
+
+def _non_linux_owner_collect_ignore(platform: str) -> list[str]:
+    """Exclude declared Linux owner modules before they emit collection skips.
+
+    These modules already refuse non-Linux imports. A module-level skip adds a
+    JUnit placeholder even when none of its tests belongs to the selected lane,
+    violating C's exact-node/no-skip contract. Keep every module on Linux.
+    """
+    if platform == "linux":
+        return []
+    return [
+        "test_fresh_cluster_ci.py",
+        "test_native_auth_integration.py",
+        "test_native_auth_source_postgres.py",
+        "test_ops_backup_metadata.py",
+        "test_ops_backup_metadata_delivery.py",
+        "test_ops_host_inventory_install.py",
+        "test_private_postgres_source.py",
+        "test_real_auth_recovery.py",
+        "test_tencent_tat_report.py",
+    ]
+
+
+collect_ignore.extend(_non_linux_owner_collect_ignore(sys.platform))
 
 # Must be set before the first QApplication is instantiated anywhere.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
