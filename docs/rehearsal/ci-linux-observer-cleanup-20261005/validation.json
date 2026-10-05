@@ -1,0 +1,80 @@
+{
+  "schema": "costflow.ci-linux-observer-fixture.v1",
+  "status": "passed",
+  "branch": "prep/ci-linux-observer-cleanup-20261005",
+  "source_base_commit": "496184e3c614a442a3ec4809786f1a1796b07a9d",
+  "source_base_tree": "56ca922373ab5cd1bfb504f86f1d367ca4e03a17",
+  "tested_change": "tests/test_real_auth_stack.py, native fixture only; script and fake signal-isolation unchanged",
+  "tested_file_sha256": "76804131364c7ab5b1ae9d330dfe365284a5b427adf8e63ab80699113958dfba",
+  "test_source_sha256": "5cd4a99e3abe760692d1ec09be41fc097b35a27300131e9bc3820cfe790660a7",
+  "execution_source_dirty": true,
+  "dirty_execution_paths": [
+    "tests/test_real_auth_stack.py"
+  ],
+  "ci_failure": {
+    "run_id": 37277861168,
+    "job_id": 111658824844,
+    "step": 11,
+    "source": "owner native-browser report of formal log",
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37277861168/job/111658824844#step:11:171",
+    "frames": [
+      "tests/test_real_auth_stack.py:667",
+      "scripts/real_auth_stack.py:180",
+      "scripts/real_auth_stack.py:465",
+      "tests/test_real_auth_stack.py:670"
+    ],
+    "cause": "fixture kills child before capture; ownership read of exited/transitional /proc process environ raises EACCES/psutil.AccessDenied; cleanup complete=False",
+    "global_injected_read_fault": "OSError(private-sentinel), distinct from actual lifecycle AccessDenied"
+  },
+  "root_cause_evidence": {
+    "unmodified_single_test": "1 passed",
+    "unmodified_module": "83 passed",
+    "bounded_unmodified_probe": "20 actual-child attempts passed; not a reproduction claim",
+    "controlled_actual_child_exit_window": "AccessDenied reproduced during identity read after live poll; later actual owned cleanup passed",
+    "raw_hashes": {
+      "/tmp/costflow-d-ci-observer-baseline-20261005.xml": "00d73867879b39c97542c338f70e0a21c8db1a4efeb9986d2ec537df3f45266c",
+      "/tmp/costflow-d-ci-observer-module-baseline-20261005.xml": "5a6bb243312ace5058db5a27d8f31cd7d57f722ce3b5923072f5316308a68329",
+      "/tmp/costflow-d-observer-race-probe-20261005.json": "e254dad91fc1d740c946d128cd54d5dc7dbe1d4a413b65049fc0fd7a134aabc5",
+      "/tmp/costflow-d-observer-exit-window-20261005.json": "9ff13b422b942dd10efbf69075bc45fa614088057403e1e2173030ffc4032fc0"
+    }
+  },
+  "verification": {
+    "python": "3.13.7",
+    "psutil": "7.2.2",
+    "command": "/workspace/CostFlow-Recovery-venv/bin/python -I -B -m pytest -q tests/test_real_auth_stack.py -n 2 --dist loadfile --max-worker-restart=0 --strict-markers --junitxml=/tmp/costflow-d-ci-observer-fixed-module-20261005.xml",
+    "exit_code": 0,
+    "counts": {
+      "tests": 83,
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0
+    },
+    "ruff_exit_code": 0,
+    "git_diff_check_exit_code": 0,
+    "full_linux_lane_rerun": false
+  },
+  "assertions_preserved_or_strengthened": [
+    "real child environment/create-time/cmdline identity",
+    "foreign creation-time rejection without killing child",
+    "capture fault occurs on live owned observer pipe",
+    "original ownership-checked stop kills/reaps child",
+    "SIGKILL return code and closed pipes",
+    "complete=True, empty errors and exact absent process resource record"
+  ],
+  "production_access": false,
+  "docker_resources_created": false,
+  "ci_triggered": false,
+  "incremental_spending": 0,
+  "expires": "2026-10-12",
+  "saved_e7_and_python_preserved": true,
+  "artifacts": {
+    "module-fixed.xml": {
+      "sha256": "ef61170acb40a00411b18ff7312a0aef253ef369e3fa1c5cf84436ce89d12290",
+      "bytes": 11708
+    },
+    "exit-window.json": {
+      "sha256": "9ff13b422b942dd10efbf69075bc45fa614088057403e1e2173030ffc4032fc0",
+      "bytes": 721
+    }
+  }
+}
