@@ -76,3 +76,33 @@ cleanup qualification is implied by this preparation. The complete product CI
 and v5 control packet remain frozen pending their separate qualification and
 binding decisions; original product assertions and the two passing cases are
 unchanged.
+
+Run **37310094860** on `a3bcc27fd2af165a055a907b8ca8ecd402881a83`
+finished failed. `initdb` succeeded, then `pg_ctl start` reported `Access is
+denied` and exited 1. Its preserved summary has PostgreSQL startup false and
+unknown server version. Cleanup records the acquired data directory, absent PID
+and actual refusal 10061 in 2.037 seconds, but stop-attempted false. That cleanup
+readback does not establish a running server or a same-run shutdown. Native
+PostgreSQL cleanup qualification and the full product gate remain false.
+Original artifact 11344879404 is 1,914 bytes; ZIP SHA-256 is
+`daf098adfc11fc24c5383d2a9da7d17dab3ceaff0214d1829727e289bddab9ff`.
+
+The exact successful startup body from diagnostic commit `d1410b38` used
+`costflow-native-minimum/postgres.log`, whose directory was created with default
+`Path.mkdir(exist_ok=False)`. The failed entry moved the log into the private
+socket-report directory created with `mkdir(mode=0o700)`. CPython 3.13.7 gives
+that Windows mode a protected DACL; PostgreSQL 17.11 uses a restricted CMD
+process to create/append its log. Those implementation sources and the launch
+diff support log redirection denial, but the failed run captured no actual ACL
+or restricted-token effective-access readback, so the mechanism remains
+unproven. See [CPython source](https://github.com/python/cpython/blob/v3.13.7/Modules/posixmodule.c#L5284)
+and [PostgreSQL source](https://github.com/postgres/postgres/blob/REL_17_11/src/bin/pg_ctl/pg_ctl.c#L483).
+
+The separate preparation `prep/native-postgres-cleanup-log-layout-20261005`
+restores that exact default-created log directory and log destination. It leaves
+the private report directory, shared helper, owned data/stop markers, strict
+refusal, time/resource limits and product CI bytes unchanged. No ACL/security
+settings are rewritten and no log is pre-created. All new dispatches are paused
+pending an owner-local native paired directory/token model and review. Local
+cleanup tests and syntax checks do not replace that model or a later actual
+PostgreSQL startup/shutdown receipt.
