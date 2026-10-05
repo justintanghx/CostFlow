@@ -3,7 +3,7 @@
   "branch": "prep/ten-service-runner-admission-20261005",
   "base_commit": "4e3f9080c2b05183a0d8157db88a496800efaced",
   "base_tree": "389a3a8b22815b450b47a29e80aa790f3ffb21b0",
-  "source_state_at_test": "candidate files in owned preparation worktree; exact bytes below, not a prior clean-commit runtime claim",
+  "source_state_at_test": "Final added-contract source bytes below; earlier full-module/reference evidence retains its own prior candidate hashes.",
   "candidate_file_sha256": {
     "deployment/server-reference/README.md": "6bd702495c480bff6e29f62be2c5255144357735aeacb33e58997e07364ed951",
     "deployment/server-reference/TEN_SERVICE_CI_ACCEPTANCE.md": "2fa3e6036b3b72ffd3664c41c0b4a900af3e283ddd7d8b0ea4dfc2dee7256060",
@@ -12,17 +12,19 @@
     "docs/rehearsal/ten-service-runner-admission-20261005/budget.json": "521696998602a9af758c8ed0ef683a386188cafd3e8e35bc253614bd7332a3c0",
     "docs/rehearsal/ten-service-runner-admission-20261005/ci-readback.json": "4fb6039f0c2dc49656bd0dc686d8e8fe13770606a79cb155dd91652207d417a7",
     "docs/rehearsal/ten-service-runner-admission-20261005/focused-junit.xml": "55a83ce1741a0dc292e4f9c7e1e09008a346949d1cb5eaef0b64c76b826a87b0",
-    "docs/rehearsal/ten-service-runner-admission-20261005/image-metadata.json": "8ad46e870622b4c561f2feec1f6c2d1d3bb16147f4a1bcd368fc515ada833e31",
+    "docs/rehearsal/ten-service-runner-admission-20261005/image-metadata.json": "ac4e0d8fa568291285b95bed93267fd69e9101c54a536703b1ab0918b0346822",
+    "docs/rehearsal/ten-service-runner-admission-20261005/new-contracts-junit.xml": "601fea30a06a5734579a05ed43d73ed957bcff7dea498da910d7f9b9cba7bc82",
     "docs/rehearsal/ten-service-runner-admission-20261005/reference-compatibility-junit.xml": "47173fc8e753dab318d4b49979573a1446424a99f0186bd346a4fcbcbce24402",
-    "scripts/phase9_synthetic_api_rehearsal.py": "e628d0ae0a0a863b5c43e7fe00eca57a8a6b4a004a2272bfee9564174266020c",
-    "tests/test_phase9_synthetic_api_rehearsal.py": "54239072195f5bd33b864563f7c79064846a17decf960e0a2786247e0806695b"
+    "scripts/phase9_synthetic_api_rehearsal.py": "fe7ff7e0d9aa4d0aa2e23232b929040f87378fcd5e07a55bc60111a306a0b9d2",
+    "tests/test_phase9_synthetic_api_rehearsal.py": "b2fa1ad0a520c6b1777977f4206817c757919732d87c2faf634a993f6475736d"
   },
   "focused": {
     "tests": 99,
     "errors": 0,
     "failures": 0,
     "skipped": 0,
-    "passed": 99
+    "passed": 99,
+    "scope": "Earlier full API rehearsal module candidate: 99 passed, including retained checks. Final added admission-field guard validated by new-contracts selection below."
   },
   "reference_compatibility": {
     "tests": 225,
@@ -82,5 +84,29 @@
     "one current ten-service common window and real protocol/durable readbacks",
     "identity-bound owned cleanup",
     "complete real production backup/destination/recovery/deploy/rollback qualification"
-  ]
+  ],
+  "prior_candidate_file_sha256": {
+    "deployment/server-reference/README.md": "6bd702495c480bff6e29f62be2c5255144357735aeacb33e58997e07364ed951",
+    "deployment/server-reference/TEN_SERVICE_CI_ACCEPTANCE.md": "2fa3e6036b3b72ffd3664c41c0b4a900af3e283ddd7d8b0ea4dfc2dee7256060",
+    "deployment/server-reference/ten-service.admission.template.json": "309ffab1c9dbb1546fa151e363e8795c20f0e9921f41f32f2b27962dd9dea32b",
+    "docs/rehearsal/ten-service-runner-admission-20261005/README.md": "5ce83275ceab3bf985a7951c369a76e7b9ae1570e857b637400e479672dd8ada",
+    "docs/rehearsal/ten-service-runner-admission-20261005/budget.json": "521696998602a9af758c8ed0ef683a386188cafd3e8e35bc253614bd7332a3c0",
+    "docs/rehearsal/ten-service-runner-admission-20261005/ci-readback.json": "4fb6039f0c2dc49656bd0dc686d8e8fe13770606a79cb155dd91652207d417a7",
+    "docs/rehearsal/ten-service-runner-admission-20261005/focused-junit.xml": "55a83ce1741a0dc292e4f9c7e1e09008a346949d1cb5eaef0b64c76b826a87b0",
+    "docs/rehearsal/ten-service-runner-admission-20261005/image-metadata.json": "8ad46e870622b4c561f2feec1f6c2d1d3bb16147f4a1bcd368fc515ada833e31",
+    "docs/rehearsal/ten-service-runner-admission-20261005/reference-compatibility-junit.xml": "47173fc8e753dab318d4b49979573a1446424a99f0186bd346a4fcbcbce24402",
+    "scripts/phase9_synthetic_api_rehearsal.py": "e628d0ae0a0a863b5c43e7fe00eca57a8a6b4a004a2272bfee9564174266020c",
+    "tests/test_phase9_synthetic_api_rehearsal.py": "54239072195f5bd33b864563f7c79064846a17decf960e0a2786247e0806695b"
+  },
+  "final_new_contracts": {
+    "tests": 62,
+    "errors": 0,
+    "failures": 0,
+    "skipped": 0,
+    "passed": 62,
+    "deselected": 40,
+    "scope": "Final candidate -k ten_; only new admission/snapshot/consistency contracts rerun, no retained historical runtime tests."
+  },
+  "preceding_published_checkpoint": "aff3a6fd720674521d380cdb332e2377c82250b0",
+  "examined_ci_source_bytes_verified_against_git_object": true
 }

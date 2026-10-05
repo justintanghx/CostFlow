@@ -605,3 +605,10 @@ def test_ten_runtime_cost_margin_is_rechecked_after_preparation(ten_model):
     ten_model.acquisition["cost"]["included_minutes_remaining"] = 14
     with pytest.raises(mod.smoke.SmokeFailure, match="zero_cost_job_margin"):
         ten_plan(ten_model, ten_model.acquisition)
+
+
+@pytest.mark.parametrize("field", ["images", "shipping_argv", "lifetime_proof"])
+def test_ten_acquisition_cannot_echo_unvalidated_runtime_fields(ten_model, field):
+    ten_model.acquisition[field] = {"secret": "PRIVATE_SENTINEL"}
+    with pytest.raises(mod.smoke.SmokeFailure, match="acquisition_metadata_only"):
+        ten_plan(ten_model, ten_model.acquisition)

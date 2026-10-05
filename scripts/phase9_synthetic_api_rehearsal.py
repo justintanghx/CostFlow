@@ -188,6 +188,10 @@ def ten_service_plan(request, *, expected_commit, expected_tree, now=None):
     smoke.require(re.fullmatch(r"[0-9a-f]{32}", run_id) is not None, "ten_service_run_binding")
     target_root = "/srv/costflow-staging/costflow-staging-gh-" + run_id
     smoke.require(request.get("target_root") == target_root, "ten_service_owned_target_root")
+    if request["phase"] == "acquisition":
+        smoke.require(all(request.get(field) is None for field in
+                          ("images", "shipping_argv", "lifetime_proof", "acquisition")),
+                      "ten_service_acquisition_metadata_only")
     if request["phase"] == "runtime":
         acquisition = request["acquisition"]
         smoke.require(acquisition["admission"].get("phase") == "acquisition", "ten_service_acquisition_binding")
