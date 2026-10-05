@@ -645,7 +645,9 @@ def control_rebind_package(repo, output):
     enabled bytes are installation proposals; all checked-out policies stay off.
     """
     base = "0bb4555127f4db8ab82198854c7610a0b2261a2f"
-    ci_sha = "429451f3d3050a08fc5dd5793b267d2b987ee804e7ddd4e769930ed8c7c2ab68"
+    ci_sha = "417acbb1db3b2aac807a9ca9ce6646ee5bf87201fbdfbdb2f23de88d72f7498f"
+    ci_jobs = ["windows-a", "windows-b", "windows-c", "postgres-server",
+               "postgres-publication", "postgres-coverage"]
     producer_ref, signing_ref = "costflow-unsigned-generic-v2", "costflow-signing-fixed-v5"
     carrier._ordinary_path(repo)
     require(carrier._git(repo, "status", "--porcelain=v1", "--untracked-files=all") == b"",
@@ -664,6 +666,8 @@ def control_rebind_package(repo, output):
     gate_path = "scripts/fixed_signing_runtime/release_signing_preflight.py"
     source = replace_once(original(source_path), b'GENERIC_PRODUCER_BRANCH = "costflow-unsigned-generic-v1"',
                           ('GENERIC_PRODUCER_BRANCH = "' + producer_ref + '"').encode())
+    source = replace_once(source, b'CI_JOBS = ["windows-checks", "postgres-linux", "postgres-coverage"]',
+                          ("CI_JOBS = " + json.dumps(ci_jobs)).encode())
     gate = replace_once(original(gate_path), b'"refs/tags/costflow-signing-fixed-v2"},',
                         b'"refs/tags/costflow-signing-fixed-v2",\n                             "refs/tags/costflow-signing-fixed-v3",\n                             "refs/tags/costflow-signing-fixed-v4",\n                             "refs/tags/costflow-signing-fixed-v5"},')
     producer_path = "scripts/generic_producer/producer.py"
@@ -673,6 +677,8 @@ def control_rebind_package(repo, output):
                         ('REF = "' + producer_ref + '"').encode())
     old_policy = carrier._json(original(policy_path))
     code = replace_once(code, old_policy["required_ci"]["workflow_sha256"].encode(), ci_sha.encode())
+    code = replace_once(code, b'"required_job_names": ["windows-checks", "postgres-linux", "postgres-coverage"]',
+                        ('"required_job_names": ' + json.dumps(ci_jobs)).encode())
     workflow = original(workflow_path).replace(b"costflow-unsigned-generic-v1", producer_ref.encode())
     require(b"false &&" not in workflow and b"timeout-minutes: 40" in workflow,
             "INSTALL_REBIND_PRODUCER_TEMPLATE")
@@ -680,6 +686,7 @@ def control_rebind_package(repo, output):
     policy = copy.deepcopy(old_policy)
     policy["ref"] = producer_ref
     policy["required_ci"]["workflow_sha256"] = ci_sha
+    policy["required_ci"]["required_job_names"] = ci_jobs
     for path in policy["code_files"]:
         policy["code_files"][path] = sha256(overlays.get(path, original(path)))
     canonical = json.dumps(policy, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
@@ -724,6 +731,7 @@ def control_rebind_package(repo, output):
     signing_policy["authorizations"] = dict.fromkeys(signing_policy["authorizations"], True)
     signing_policy["producer_policy"].update(code_commit=commit, workflow_sha256=sha256(workflow), branches=[producer_ref])
     signing_policy["required_ci"][0]["workflow_sha256"] = ci_sha
+    signing_policy["required_ci"][0]["required_job_names"] = ci_jobs
     files["scripts/cloud_fixed_signing_policy.json"] = encoded(signing_policy)
     source_map = carrier._json(files["scripts/fixed_signing_runtime/source-map.json"])
     for name in ("Invoke-CostFlowCurrentUserRoot.ps1", "release_signing_preflight.py"):
@@ -749,6 +757,8 @@ def control_rebind_package(repo, output):
                 "sha256": sha256((output / name).read_bytes())}
 
     manifest = {"schema": "costflow.two_sided_control_rebind.v1", "ci_workflow_sha256": ci_sha,
+        "ci_required_job_names": ci_jobs, "ci_max_weighted_minutes": 270,
+        "ci_report_reservation_bytes": 55 * 1024 * 1024,
         "source": {"commit": base, "tree": carrier._git(repo, "rev-parse", base + "^{tree}").decode().strip()},
         "producer": {"identity": producer_identity, "ref": producer_ref,
             "workflow_sha256": sha256(workflow), "policy_canonical_sha256": sha256(canonical),
@@ -813,7 +823,7 @@ def control_rebind_plan(package_path, manifest_hash, baseline_path, baseline_has
     registered = [row for row in baseline["workflows"] if row["path"] == WORKFLOW]
     require(len(registered) == 1 and registered[0]["state"] == "active", "INSTALL_REBIND_EXISTING_REGISTRATION")
     require(re.fullmatch(r"[0-9a-f]{64}", batch or "") and re.fullmatch(r"[0-9a-f]{64}", billing_hash or "")
-            and type(capacity) is int and capacity >= 320, "INSTALL_REBIND_RESOURCE_INPUT")
+            and type(capacity) is int and capacity >= 420, "INSTALL_REBIND_RESOURCE_INPUT")
     baseline_files = {}
     with zipfile.ZipFile(baseline_archive) as zipped:
         require(set(zipped.namelist()) == set(carrier.FILES) and len(zipped.infolist()) == 37,
@@ -907,6 +917,7 @@ def control_rebind_plan(package_path, manifest_hash, baseline_path, baseline_has
         "default_branch_must_remain": baseline["parent"], "reuse_existing_workflow_registration": True,
         "producer_authority": producer_authority,
         "owner_available_weighted_minutes": capacity,
+        "reserved_weighted_minutes": {"ci": 270, "producer": 80, "signing": 70, "total": 420},
         "preserve_tags": baseline["preserved_tags"], "authority_bound_to_artifact": artifact is not None,
         "api_calls": 0, "dispatch_requested": False, "native_qualified": False}
     new_directory(output)

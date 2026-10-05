@@ -13,7 +13,7 @@ import test_fixed_signing_workflow_serial as serial
 from scripts import install_fixed_signing_entry as installer
 
 ROOT = Path(__file__).resolve().parents[1]
-PRODUCT = "496184e3c614a442a3ec4809786f1a1796b07a9d"
+PRODUCT = "5713c498bd7121e0d91cc20ad2eb6eaceeb20547"
 
 
 @pytest.fixture(scope="module")
@@ -77,7 +77,9 @@ context={'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':p.REPOSITORY,'GITHUB_EVENT_
 p.verify_authority(policy,authority,request,context,platform='win32')
 _,_,contract=p.controls()
 assert p.REF==contract.GENERIC_PRODUCER_BRANCH=='costflow-unsigned-generic-v2'
-assert policy['required_ci']['workflow_sha256']=='429451f3d3050a08fc5dd5793b267d2b987ee804e7ddd4e769930ed8c7c2ab68'
+assert policy['required_ci']['workflow_sha256']=='417acbb1db3b2aac807a9ca9ce6646ee5bf87201fbdfbdb2f23de88d72f7498f'
+assert p.CI_RULE['required_job_names']==contract.CI_JOBS==[
+ 'windows-a','windows-b','windows-c','postgres-server','postgres-publication','postgres-coverage']
 rejected=[]
 def reject(name,call):
  try:call()
@@ -108,7 +110,7 @@ run={'id':400,'run_attempt':1,'event':'pull_request','head_sha':product,'head_co
 pr={'number':3,'state':'open','merged':False,'user':{'login':p.OWNER},
  'head':{'ref':branch,'sha':product,'repo':{'full_name':p.REPOSITORY,'fork':False}},
  'base':{'ref':'main','sha':main,'repo':{'full_name':p.REPOSITORY,'fork':False}}}
-jobs={'attempt':1,'total_count':3,'jobs':[{'id':401+i,'run_id':400,'run_attempt':1,'head_sha':product,
+jobs={'attempt':1,'total_count':len(p.CI_RULE['required_job_names']),'jobs':[{'id':401+i,'run_id':400,'run_attempt':1,'head_sha':product,
  'name':name,'status':'completed','conclusion':'success'} for i,name in enumerate(p.CI_RULE['required_job_names'])]}
 proof={'schema':'costflow.fixed_source_proof.v1','source_commit':{'sha':product,'tree':{'sha':subprocess.check_output(
  ['git','rev-parse',product+'^{tree}'],text=True).strip()}},'source_files':[git_blob(name,product) for name in sorted(p.SOURCE_PATHS)],
@@ -117,8 +119,9 @@ proof={'schema':'costflow.fixed_source_proof.v1','source_commit':{'sha':product,
 locks=[git_blob(name,product) for name in sorted(p.LOCK_PATHS)]
 profile=p.source_profile(proof,locks,p.load(root/'scripts/cloud_signing_policy.json'),product)
 assert profile['source']['commit']==product
-bad=copy.deepcopy(proof);bad['required_ci'][0]['runs'][0]['jobs']['jobs'][2]['conclusion']='skipped'
-reject('missing required CI execution',lambda:p.source_profile(bad,locks,p.load(root/'scripts/cloud_signing_policy.json'),product))
+for index,name in enumerate(p.CI_RULE['required_job_names']):
+ bad=copy.deepcopy(proof);bad['required_ci'][0]['runs'][0]['jobs']['jobs'][index]['conclusion']='skipped'
+ reject('missing required CI execution '+name,lambda bad=bad:p.source_profile(bad,locks,p.load(root/'scripts/cloud_signing_policy.json'),product))
 bad=copy.deepcopy(proof);bad['required_ci'][0]['runs'][0]['workflow']=git_blob(p.CI,'0bb4555127f4db8ab82198854c7610a0b2261a2f')
 reject('old CI bytes',lambda:p.source_profile(bad,locks,p.load(root/'scripts/cloud_signing_policy.json'),product))
 bad=copy.deepcopy(rule);bad['producer_policy']['workflow_sha256']='f'*64
@@ -131,7 +134,7 @@ print(json.dumps({'actual_producer_authority':True,'actual_shared_source_strateg
                             cwd=checkout, env=env, capture_output=True, text=True, timeout=90)
     assert result.returncode == 0, result.stdout + result.stderr
     receipt = json.loads(result.stdout)
-    assert len(receipt["rejected"]) == 8
+    assert len(receipt["rejected"]) == 13
     (tmp_path / "producer-authority-receipt.json").write_bytes(installer.encoded(receipt))
 
 
@@ -255,9 +258,16 @@ def test_owner_plan_preserves_files_and_later_artifact_keeps_frozen_identity(pac
             bad_baseline_path, installer.sha256(bad_baseline_path.read_bytes()), bad_archive,
             tmp_path / "stale-map-plan", "6" * 64, "7" * 64, 1160)
     output = tmp_path / "plan"
+    for insufficient in (319, 320, 419):
+        with pytest.raises(installer.Error, match="INSTALL_REBIND_RESOURCE_INPUT"):
+            installer.control_rebind_plan(packet["root"], installer.sha256(manifest_path.read_bytes()),
+                baseline_path, installer.sha256(baseline_path.read_bytes()), archive,
+                tmp_path / f"insufficient-{insufficient}", "6" * 64, "7" * 64, insufficient)
+        assert not (tmp_path / f"insufficient-{insufficient}").exists()
     plan = installer.control_rebind_plan(packet["root"], installer.sha256(manifest_path.read_bytes()),
         baseline_path, installer.sha256(baseline_path.read_bytes()), archive, output, "6" * 64, "7" * 64, 1160)
     assert plan["commit_body"]["parents"] == [baseline["parent"]]
+    assert plan["reserved_weighted_minutes"] == {"ci": 270, "producer": 80, "signing": 70, "total": 420}
     assert plan["default_branch_must_remain"] == baseline["parent"] and "default_ref_body" not in plan
     assert "README.md" not in {row["path"] for row in plan["tree_body"]["tree"]}
     assert not plan["authority_bound_to_artifact"] and "variables" not in plan

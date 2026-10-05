@@ -283,7 +283,7 @@ def serial_job(tmp_path, request, binding_packet=None):
         "https://api.github.com/repos/" + fixed.SOURCE + "/actions/artifacts/200": artifact,
         "https://api.github.com/repos/" + fixed.SOURCE + "/git/commits/" + SOURCE: {"sha": SOURCE, "tree": {"sha": source_tree}},
         "https://api.github.com/repos/" + fixed.SOURCE + "/actions/workflows/ci.yml/runs?head_sha=" + SOURCE + "&per_page=100&page=1": {"total_count": 1, "workflow_runs": [ci]},
-        "https://api.github.com/repos/" + fixed.SOURCE + "/actions/runs/400/attempts/1/jobs?per_page=100&page=1": {"total_count": 3, "jobs": [
+        "https://api.github.com/repos/" + fixed.SOURCE + "/actions/runs/400/attempts/1/jobs?per_page=100&page=1": {"total_count": len(policy["required_ci"][0]["required_job_names"]), "jobs": [
             {"id": 401 + i, "run_id": 400, "run_attempt": 1, "head_sha": SOURCE, "name": name, "status": "completed", "conclusion": "success"}
             for i, name in enumerate(policy["required_ci"][0]["required_job_names"])]},
         "https://api.github.com/repos/" + fixed.DESTINATION + "/actions/workflows/cloud-signing-fixed.yml/runs?per_page=100&page=1": {"total_count": 1, "workflow_runs": [current]},
