@@ -1,0 +1,159 @@
+{
+  "SDK": {
+    "allocated_bytes": 8604323840,
+    "capacity_step_seconds": 8,
+    "capture_absent": true,
+    "conservative_reclaim_bytes": 8604311552,
+    "elapsed_seconds": 6.378,
+    "entries": 49839,
+    "pending_children": 0,
+    "remaining_children": 8,
+    "remaining_namespace_verified": true,
+    "removed_children": 3,
+    "root_preserved": true,
+    "scope": "selected SDK candidates and owned capture; unselected direct identities preserved",
+    "selected": [
+      "ndk",
+      "build-tools",
+      "extras"
+    ],
+    "shared_remaining_budget_seconds": 109,
+    "unselected_recursive_manifest_or_trace_exported": false
+  },
+  "billing": {
+    "artifact_bytes": 2870,
+    "charge_units": null,
+    "charge_units_source": "Await parent official accounting; never infer exact billable units from runtime alone.",
+    "job_seconds": 288,
+    "new_reservation_rows_created_by_D": 0,
+    "reconciliation_owner": "Parent replaces single25units/2MiB reservation with actual once after confirmation; no new run or repeated deduction here.",
+    "run_wall_seconds_including_queue": 616
+  },
+  "capacity": {
+    "entry": {
+      "available_memory_bytes": 7231864832,
+      "cpu_millicores": 2000,
+      "required_cpu_millicores": 2000,
+      "required_memory_bytes": 4764729344,
+      "root_available_bytes": 21747453952,
+      "root_deficit_bytes": 0,
+      "root_required_bytes": 21474836480,
+      "seconds_remaining": 1399,
+      "seconds_required": 1170
+    },
+    "initial_fixed_diagnostic_samples": {
+      "PG": {
+        "count": 140,
+        "elapsed_seconds": 69.487,
+        "minimum_available_memory_bytes": 7142125568,
+        "minimum_root_available_bytes": 19405430784
+      },
+      "runtime": {
+        "count": 26,
+        "elapsed_seconds": 12.475,
+        "minimum_available_memory_bytes": 6990319616,
+        "minimum_root_available_bytes": 17171529728
+      },
+      "serial_acquisition": {
+        "count": 220,
+        "elapsed_seconds": 109.705,
+        "minimum_available_memory_bytes": 7043424256,
+        "minimum_root_available_bytes": 17069568000
+      }
+    },
+    "planning_target_bytes": 21541945344,
+    "post_recovery_full_root_bytes": null,
+    "pre_recovery_capacity_report_root_bytes": 19635265536,
+    "prepared_margin_bytes": 205520896,
+    "root_after_preparation_bytes": 21747466240,
+    "root_before_bytes": 13143183360,
+    "root_final_field_is_post_recovery_job_terminal_disk_readback": false,
+    "root_readback_order": "Always step --capacity-report precedes --recover; summary retains that earlier disk readback.",
+    "samples_are_earlier_fixed_log_evidence_not_final_summary_fields": true,
+    "sampling_does_not_establish_specific_failure_cause": true
+  },
+  "cleanup": {
+    "DB_bootstrap_or_health_proven_by_cleanup": false,
+    "SDK_complete": true,
+    "baseline_images_preserved": 6,
+    "complete": true,
+    "ephemeral_VM_teardown_observed": false,
+    "errors": [],
+    "full_filesystem_or_build_cache_rollback_proven": false,
+    "images_containers_complete": true,
+    "images_removed": 51,
+    "only_DB_appears_in_final_owned_runtime_container_cleanup": true,
+    "previous_errors": [
+      "baseline_inventory_changed",
+      "cleanup_command_timeout"
+    ],
+    "previous_errors_are_final_failure": false,
+    "runtime_owned_resources": {
+      "complete": true,
+      "errors": [],
+      "resources": {
+        "containers": [
+          {
+            "absent": true,
+            "image_id": "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d",
+            "name": "cf-ten-5a632eec35db4b29b16d3fe91e77568f-db"
+          }
+        ],
+        "network": {
+          "absent": true,
+          "name": "cf-ten-5a632eec35db4b29b16d3fe91e77568f"
+        },
+        "ports": [
+          {
+            "closed": true,
+            "host": "127.0.0.1",
+            "port": 48675,
+            "service": "db-relay"
+          }
+        ],
+        "processes": []
+      }
+    }
+  },
+  "failure": {
+    "acquisition_docker_container_returncode1_is_established_runtime_root_cause": false,
+    "command_metadata_limit": "Initial fixed diagnostics carry docker_container returncode1/111 captured bytes and docker_image returncode1/116 bytes; raw output is private and absent. These operation families do not identify a runtime failing argv or cause.",
+    "current_run_full_image_inventory_proof_exported": false,
+    "frozen_executor_reached": true,
+    "inference_basis": "Immutable Acquisition.execute completes all three build calls and runtime plan before setting current_ten_service_runtime/frozen_executor and calling ten_service_execute.",
+    "outer_reason": "ten_service_runtime_failed",
+    "runtime_reason": "ten_service_execution_failed",
+    "specific_root_cause_established": false,
+    "stage": "current_ten_service_runtime",
+    "substage": "frozen_executor",
+    "three_application_builds_completed_is_code_path_inference": true,
+    "visibility_limit": "Final exported recovery summary retains generic ten_service_execution_failed only; no inner exception class, failing operation/substage, private command output or detailed runtime receipt is exported. Fixed logs contain no traceback. No specific DB, permission, schema, resource or image cause is established."
+  },
+  "job_id": 111968655718,
+  "minimal_followup": {
+    "dispatch_retry_rerun_or_cancel_performed": false,
+    "implementation_changed": false,
+    "needed_for_specific_diagnosis": "Bounded inner exception class and fixed operation/substage in the existing synthetic runtime/public diagnostic path; preserve private exception text, command argv/output, DSNs and credentials. Requires scoped reviewed code change before any new launch.",
+    "new_launch_requires_fresh_exact_same_ledger_evidence": true
+  },
+  "qualified_scope": {
+    "SDK_selected_cleanup": true,
+    "complete_ten_service_runtime": false,
+    "current_ten_snapshots_exported": false,
+    "frozen_ten_executor_entered": true,
+    "owned_image_container_cleanup": true,
+    "production_parity": "unverified",
+    "real_production_restore_qualified": false,
+    "runtime_oracles_exported": false,
+    "schema_SQL_auth15_TLS_admin_projection_retention_qualified": false
+  },
+  "run_id": 37371247898,
+  "schema": "costflow.ten_cloud.terminal_evidence_assessment.v1",
+  "scope": {
+    "D_Actions_mutations": 0,
+    "D_production_calls": 0,
+    "full_suite_repeated": false,
+    "private_journal_or_command_output_exported": false,
+    "production_credentials_business_data_dump_or_raw_job_log_exported": false
+  }
+}
