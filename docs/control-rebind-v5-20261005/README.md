@@ -39,7 +39,7 @@ The historical v4 proposal at `docs/control-rebind-20261005` and preparation
 head `12d316826e2a919a17d837dbefee1dc0acfd1ae1` remains unexecuted and
 superseded. The actual installed v4 is a different owner-confirmed implementation;
 its tag must never be moved or occupied by the old proposal. Recovery has not
-read the private owner baseline; final Signing v5 commit/tree remains pending
+obtained the complete private owner baseline; final Signing v5 commit/tree remains pending
 fresh registration and all37 original bytes. Offline v4 fixtures test the
 planner but do not establish the actual private repository state.
 
@@ -50,11 +50,21 @@ the existing Python/Git/owner tools. No Secret creation, access expansion, token
 transfer, main update, activation-ref merge, or production operation is needed.
 Both existing workflow registrations must already be active manual entries;
 registration and default-branch contents remain unchanged. New tag names must
-be absent. Preserve the approved, unconsumed batch and all existing histories.
+be absent. Use the new reserved batch
+`d7a3afb348bc13a969d52fc81bb55073db87538d0c84e4a49a7d58d09d558053`
+and preserve all historical batches and receipts. The old batch
+`316ecbe0fb56c7bfb89b7d62426400053f3738ca04b25324181cb83cc9a05e81`
+is consumed and artifact `11285802911` is expired; neither may be reused.
 
-The parent owner tool first freshly confirms current main/tag v4 commit
-`181cc0703fece4a6dbe187c068a3945497b437bc` (owner-reported installed identity),
-then reads the current Signing registration with the existing
+The parent authenticated native owner browser freshly confirmed main/tag v4
+commit `181cc0703fece4a6dbe187c068a3945497b437bc` and the absence of v5
+at07:54UTC. The four preserved tags were v1=`5d2967db2e70b2f89f5381554409a691b757a5e5`,
+v2=`a7086a9305e18471a106773bd97844c955284cee`,
+v3=`e0d180838acc7c4504d7a6c2e9ceb22ddc271290`, and v4 as above.
+At07:57UTC, the existing authority variable reported implementation tree
+`7e41ee01d2d6cf33d8513e2038b8bdfe5fd8d9ae`; this is not yet independent
+Git-object verification. No active Signing runs were observed. The parent
+owner tool must now obtain the complete current Signing registration with the existing
 `registration` helper, then reads the v1/v2/v3/v4 tags and confirms v5 is absent.
 Save that registration JSON with `preserved_tags` containing the four exact
 `{type: commit, sha: ...}` objects and `new_tag: null`. Fetch all 37 controlled
@@ -99,7 +109,7 @@ python -I -B scripts/install_fixed_signing_entry.py --mode RebindPlan \
   --baseline /absolute/fresh-owner-registration.json \
   --baseline-sha256 CURRENT_REGISTRATION_SHA256 \
   --baseline-archive /absolute/fresh-owner-controlled37.zip \
-  --authorization-batch APPROVED_UNCONSUMED_BATCH_SHA256 \
+  --authorization-batch d7a3afb348bc13a969d52fc81bb55073db87538d0c84e4a49a7d58d09d558053 \
   --billing-evidence-sha256 CURRENT_ZERO_SPEND_BILLING_SHA256 \
   --owner-available-weighted-minutes CURRENT_FREE_UNITS \
   --output /absolute/fresh/owner-rebind-plan
@@ -138,7 +148,7 @@ python -I -B scripts/install_fixed_signing_entry.py --mode RebindAuthority \
 ```
 
 Patch/read back the existing four `COSTFLOW_FIXED_*` variables from `variables.json`,
-using the original approved batch. Verify the emitted native-permission and
+using the new reserved batch above. Binding waits for the new original build artifact. Verify the emitted native-permission and
 zero-spend hashes, full authority SHA256, exact implementation, and real artifact
 scope together. The existing controller's `validate_authority`, actual runtime's
 `check_authority`, and shared `verify_owner_authority(expected_ref=refs/tags/costflow-signing-fixed-v5)`

@@ -820,8 +820,10 @@
   },
   "installed_v4": {
     "commit": "181cc0703fece4a6dbe187c068a3945497b437bc",
-    "observation_source": "parent owner report; fresh owner original37 baseline pending",
-    "tag_preserved": true
+    "observation_source": "parent authenticated native owner browser fresh readback07:54UTC",
+    "tag_preserved": true,
+    "tree_from_authority_variable": "7e41ee01d2d6cf33d8513e2038b8bdfe5fd8d9ae",
+    "tree_independently_git_verified": false
   },
   "old_v4_proposal": {
     "head": "12d316826e2a919a17d837dbefee1dc0acfd1ae1",
@@ -849,5 +851,10 @@
     "controller positive readback",
     "fresh Git owner fixture commit/tree",
     "later artifact authority preserving frozen identity"
-  ]
+  ],
+  "new_reserved_batch": "d7a3afb348bc13a969d52fc81bb55073db87538d0c84e4a49a7d58d09d558053",
+  "expired_artifact_must_not_be_reused": 11285802911,
+  "old_batch_consumed": true,
+  "fresh_original37_baseline_pending": true,
+  "no_active_signing_runs_observed_by_parent": "2026-10-05T07:57:00Z"
 }
