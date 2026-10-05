@@ -1,0 +1,168 @@
+{
+  "source_commit": "496184e3c614a442a3ec4809786f1a1796b07a9d",
+  "source_tree": "56ca922373ab5cd1bfb504f86f1d367ca4e03a17",
+  "branch": "prep/nginx-nine-verification-20261005",
+  "clean_before": true,
+  "python": "3.13.7",
+  "image_digest": "nginx@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10",
+  "image_id": "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea",
+  "run_id": "nginx-nine-3a2fb8a95d5947a49705dba67002178a",
+  "output": "/tmp/costflow-d-nginx-platform-20261005-y8nacvkr",
+  "incremental_spending": 0,
+  "fixture_source_sha256": "4b11178e316640c7b59587a6b26f2c7f5ccb82dcbdd82c8c8fbbfb2871f39cc9",
+  "snippet_sha256": "034421453b27876cb4c71c1d1501f2506a05e1b0f0d4fa6cc4f6785f0863902b",
+  "baseline": {
+    "containers": [],
+    "volumes": [],
+    "networks": [
+      "a9a20e4ef01a bridge",
+      "c3c1536815b2 none",
+      "eaf600180d35 host"
+    ],
+    "images": [
+      "sha256:4292a4659d2a2f4727a87965f471a91eee916d2613db6cf32b7cb4fb0868e069",
+      "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea",
+      "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+      "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+      "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+      "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+    ]
+  },
+  "expires": "2026-10-12",
+  "pytest_argv": [
+    "/workspace/CostFlow-Recovery-venv/bin/python",
+    "-I",
+    "-B",
+    "-m",
+    "pytest",
+    "-q",
+    "tests/test_source_ingress.py",
+    "--strict-markers",
+    "--junitxml=/tmp/costflow-d-nginx-platform-20261005-y8nacvkr/nginx-nine.xml"
+  ],
+  "exit_code": 0,
+  "seconds": 4.139804735983489,
+  "junit_counts": {
+    "tests": 9,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "junit_parent_names": [
+    "test_source_inventory_and_delta_reach_upstream[False-inventory]",
+    "test_source_inventory_and_delta_reach_upstream[False-delta]",
+    "test_source_inventory_and_delta_reach_upstream[True-inventory]",
+    "test_source_inventory_and_delta_reach_upstream[True-delta]",
+    "test_source_limit_is_still_bounded[8388608-200]",
+    "test_source_limit_is_still_bounded[8388609-413]",
+    "test_other_routes_retain_original_limit[mutations]",
+    "test_other_routes_retain_original_limit[source/delta/result]",
+    "test_other_routes_retain_original_limit[source/inventory/other]"
+  ],
+  "status": "passed",
+  "cleanup": {
+    "baseline_restored": true,
+    "containers": 0,
+    "volumes": 0,
+    "owned_network_absent": true,
+    "after": {
+      "containers": [],
+      "volumes": [],
+      "networks": [
+        "a9a20e4ef01a bridge",
+        "c3c1536815b2 none",
+        "eaf600180d35 host"
+      ],
+      "images": [
+        "sha256:4292a4659d2a2f4727a87965f471a91eee916d2613db6cf32b7cb4fb0868e069",
+        "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea",
+        "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+        "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+        "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+        "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+      ]
+    }
+  },
+  "clean_after": true,
+  "container_events": [
+    {
+      "action": "start",
+      "id": "35ee2583471c0a95c1ca365c15a34aebc60665431db6370f56b75ccf41ffe933",
+      "exit_code": null
+    },
+    {
+      "action": "die",
+      "id": "35ee2583471c0a95c1ca365c15a34aebc60665431db6370f56b75ccf41ffe933",
+      "exit_code": "137"
+    },
+    {
+      "action": "destroy",
+      "id": "35ee2583471c0a95c1ca365c15a34aebc60665431db6370f56b75ccf41ffe933",
+      "exit_code": null
+    }
+  ],
+  "original_junit_sha256": "23271697cde717da39ccf238908994d961dee42b9ed7481b56b6ff7a0ed1da51",
+  "wrapper_sha256": "21aee2bf7bd73476d38c1a1063cfeb98629134b66c4c8a2aee322f7b7ba04159",
+  "root_available_after_bytes": 21820321792,
+  "container_resource_contract": {
+    "memory_mib": 256,
+    "swap_mib": 256,
+    "cpus": 0.5,
+    "pids": 128,
+    "read_only": true,
+    "user": "101:101",
+    "cap_drop": [
+      "ALL"
+    ],
+    "security_opt": [
+      "no-new-privileges"
+    ],
+    "tmpfs": {
+      "/tmp": "rw,nosuid,nodev,noexec,size=16m,mode=1777",
+      "/var/cache/nginx": "rw,nosuid,nodev,noexec,size=32m,uid=101,gid=101",
+      "/var/run": "rw,nosuid,nodev,noexec,size=16m,uid=101,gid=101"
+    },
+    "network_ip_masquerade": false,
+    "published_loopback_only": true,
+    "deadline_seconds": 90,
+    "kill_grace_seconds": 5,
+    "pytest_deadline_seconds": 120,
+    "controller_deadline_seconds": 150,
+    "original_nginx_argv": [
+      "/docker-entrypoint.sh",
+      "nginx",
+      "-g",
+      "daemon off;"
+    ]
+  },
+  "prior_failed_setup": {
+    "original_junit_sha256": "88e5d1daae6eb65610fc888222e0284c71015e17f1d25a56305d92b788a032ed",
+    "output": "/tmp/costflow-d-nginx-platform-20261005-e4zb_d4j",
+    "errors": 9,
+    "skipped": 0,
+    "reason": "private umask produced synthetic config0600, incompatible with UID101; made only owned temporary config0644 within private0700 parent, then real original assertions passed",
+    "containers_volumes_network_cleaned": true,
+    "source_test_assertions_changed": false
+  },
+  "boundaries": {
+    "new_github_actions_runs_requested": false,
+    "workflow_changes": false,
+    "production_operations": false,
+    "full_linux_ab_qualified": false,
+    "image_pull_attempts": 1,
+    "alternate_registry_or_denial_bypass": false,
+    "new_accounts_resources": false,
+    "nginx_image_cache_expiry": "2026-10-12",
+    "nginx_fixture_stop_exit_code": 137,
+    "stop_explanation": "fixture 2s stop reached SIGKILL; positive die/destroy/absence, not graceful-stop qualification",
+    "old_five_images_preserved": true
+  },
+  "private_file_hashes": {
+    "result.json": "a00082f40f112e7bbebba9f5716d67359c5d0bba435dcec08aef63834f01ccd0",
+    "cleanup-events.jsonl": "1f7bfb56fd4278cab2a5b017965ee95d40c7e8873d064edee3f1d66689c8a920",
+    "nginx-nine.xml": "23271697cde717da39ccf238908994d961dee42b9ed7481b56b6ff7a0ed1da51",
+    "container-contract.json": "ad6384ffae734b71786c322b462aec90927ab360872e1a469b06b1b2b0a86944",
+    "pytest.log": "3a5eefdbbc9cdb4b5d64460227f63bb4ecd9ca163258c61adfc154de24585f46",
+    "journal.json": "ebf0132f85f2085133af92ccc88184f490b63877ca99911a6177e014fd8db8a5"
+  }
+}
