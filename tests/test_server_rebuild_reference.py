@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -222,10 +223,11 @@ def resolution(reference):
         service["argv_sha256"] = _argv_hash(service)
         service["env_file"].update(path=root + "/env/" + name + ".env", sha256="3" * 64, target_only=True)
         for mount in service["mounts"]:
-            mount.update(source=root + "/mounts/" + mount["input"], read_only=True)
+            mount.update(source=root + "/mounts/" + mount["input"],
+                         read_only=False if name == "db" and mount["input"] in {"pgdata_path", "postgres_custom_config_path"} else True)
             mount["target"] = mount["target"] or "/synthetic/" + mount["input"]
         service["limits"].update(memory_mib=64, cpu_millicores=100, pids=64,
-                                  stop_grace_seconds=5, writable_peak_bytes=0)
+                                  stop_grace_seconds=5, writable_peak_bytes=1024**2 if name == "db" else 0)
     binding["budget"].update(observed_at=datetime.now(UTC).isoformat(), cpu_allocation_millicores=1000,
         memory_available_bytes=1024**3, memory_reserve_bytes=128 * 1024**2, helper_reserve_bytes=128 * 1024**2,
         root_available_bytes=5 * 1024**3, root_reserve_bytes=3 * 1024**3, additional_disk_peak_bytes=1024**3,
@@ -247,6 +249,8 @@ def test_generated_template_is_complete_inventory_but_cannot_resolve(reference):
     assert template["budget"]["memory_available_bytes"] is None
     assert template["review"]["unsupported_source_features"] is None
     assert template["services"]["db"]["mounts"][0]["target"] == "/var/lib/postgresql/data"
+    assert template["services"]["db"]["mounts"][0]["read_only"] is False
+    assert template["services"]["db"]["mounts"][1]["read_only"] is False
     with pytest.raises(mod.ReferenceError, match="resolution_target"):
         _resolve(reference, template)
 
@@ -280,12 +284,13 @@ def test_resolver_preserves_closed_ten_service_isolation_and_inert_scope(referen
     ("wrong_platform", "resolution_image_identity"), ("reference_mismatch", "resolution_reference"),
     ("production", "resolution_target"), ("same_host", "resolution_distinct_target"),
     ("paid_target", "resolution_target"), ("arbitrary_compose", "resolution_service"),
-    ("argv_interpolation", "resolution_argv"), ("argv_hash", "resolution_argv_hash"),
+    ("argv_control_character", "resolution_argv"), ("argv_hash", "resolution_argv_hash"),
     ("missing_env", "resolution_environment_inventory"), ("source_env", "resolution_target_path"),
     ("env_escape", "resolution_target_path"), ("env_not_target", "resolution_environment_inventory"),
     ("missing_mount", "resolution_required_mounts"), ("wrong_mount", "resolution_required_mount_target"),
     ("duplicate_mount_input", "resolution_duplicate_mount_input"), ("host_socket", "resolution_target_path"),
     ("unsafe_mount_target", "resolution_mount_target"), ("mount_write", "resolution_mount_access"),
+    ("required_writable_mount_readonly", "resolution_mount_access"),
     ("writable_no_budget", "resolution_writable_budget"), ("writable_mount_no_budget", "resolution_writable_budget"),
     ("production_retention", "resolution_retention_target"), ("duplicate_retention_target", "resolution_retention_target"),
     ("missing_retention_env", "resolution_retention_environment"),
@@ -321,8 +326,8 @@ def test_resolution_rejects_incomplete_unsafe_or_unadmitted_binding(reference, r
         target["existing_nonproduction_host"] = False
     elif mutation == "arbitrary_compose":
         auth["privileged"] = True
-    elif mutation == "argv_interpolation":
-        auth["command"] = ["$PRODUCTION_DSN"]
+    elif mutation == "argv_control_character":
+        auth["command"] = ["\x00SENTINEL_SECRET"]
     elif mutation == "argv_hash":
         auth["argv_sha256"] = "0" * 64
     elif mutation == "missing_env":
@@ -347,10 +352,12 @@ def test_resolution_rejects_incomplete_unsafe_or_unadmitted_binding(reference, r
         db["mounts"][0]["target"] = "/run/docker.sock"
     elif mutation == "mount_write":
         services["supavisor"]["mounts"][0]["read_only"] = False
+    elif mutation == "required_writable_mount_readonly":
+        db["mounts"][0]["read_only"] = True
     elif mutation == "writable_no_budget":
         auth["read_only"] = False
     elif mutation == "writable_mount_no_budget":
-        db["mounts"][0]["read_only"] = False
+        db["limits"]["writable_peak_bytes"] = 0
     elif mutation in {"production_retention", "duplicate_retention_target"}:
         retention = services["diagnostics_retention"]
         if mutation == "production_retention":
@@ -550,3 +557,119 @@ def test_compose_native_parser_accepts_generated_synthetic_config_without_daemon
     assert parsed["networks"]["isolated"]["internal"] is True
     assert parsed["services"]["db"]["mem_limit"] == parsed["services"]["db"]["memswap_limit"]
     assert parsed["services"]["auth"]["env_file"][0]["format"] == "raw"
+
+
+def test_resolver_escapes_effective_shell_argv_without_changing_hash_bound_input(reference, resolution):
+    service = resolution["services"]["supavisor"]
+    service["command"] = reference["services"]["supavisor"]["candidate_command"]
+    service["entrypoint"] = ["/literal/$PATH/${HOME}/$$"]
+    service["argv_sha256"] = _argv_hash(service)
+    original = copy.deepcopy(resolution)
+    rendered = _resolve(reference, resolution)["services"]["supavisor"]
+    assert resolution == original
+    assert rendered["command"] == [x.replace("$", "$$") for x in service["command"]]
+    assert rendered["entrypoint"] == ["/literal/$$PATH/$${HOME}/$$$$"]
+    assert '"$$(cat /etc/pooler/pooler.exs)"' in rendered["command"][-1]
+
+
+@pytest.mark.parametrize("migration_rc,eval_rc,expected_rc", [(0, 0, 0), (7, 0, 7), (0, 9, 9)])
+def test_native_compose_preserves_pooler_shell_and_stops_failed_stages(
+        tmp_path, reference, resolution, migration_rc, eval_rc, expected_rc):
+    """One cached Ubuntu shell fixture per case; not a Supavisor/DB migration."""
+    image = os.environ.get("COSTFLOW_TEST_COMPOSE_IMAGE")
+    if not image:
+        pytest.skip("existing cached synthetic image not explicitly selected")
+    assert "@sha256:" in image
+    docker = shutil.which("docker")
+    assert docker is not None
+    environment = {"PATH": "/usr/local/bin:/usr/bin:/bin", "DOCKER_HOST": "unix:///var/run/docker.sock",
+                   "POOLER_TENANT_ID": "HOST-MUST-NOT-BE-INTERPOLATED"}
+    inspected = subprocess.run([docker, "image", "inspect", image], capture_output=True, text=True,
+                               timeout=10, env=environment)
+    assert inspected.returncode == 0, "selected cached image unavailable; no pull allowed"
+    identity = json.loads(inspected.stdout)[0]
+    assert image in identity["RepoDigests"] and identity["Architecture"] == "amd64" and identity["Os"] == "linux"
+    service = resolution["services"]["supavisor"]
+    service["command"] = reference["services"]["supavisor"]["candidate_command"]
+    service["argv_sha256"] = _argv_hash(service)
+    rendered = _resolve(reference, resolution)
+    # Translate only this one service into the selected public shell fixture.
+    # All ten canonical services are separately tested by the native parser.
+    fixture = copy.deepcopy(rendered["services"]["supavisor"])
+    project = "costflow-compose-shell-" + uuid.uuid4().hex[:12]
+    fixture.update(image=image, user=f"{os.geteuid()}:{os.getegid()}", env_file=[], volumes=[],
+                   network_mode="none", mem_limit=64 * 1024**2, memswap_limit=64 * 1024**2,
+                   cpus=0.25, pids_limit=32, stop_grace_period="2s",
+                   environment={"POOLER_TENANT_ID": "synthetic-target", "MIGRATION_RC": str(migration_rc),
+                                "EVAL_RC": str(eval_rc)},
+                   tmpfs=["/app:rw,exec,nosuid,size=1m,mode=1777", "/etc/pooler:rw,noexec,nosuid,size=1m,mode=1777"])
+    fixture.pop("networks")
+    bootstrap = r'''set -eu
+mkdir -p /app/bin
+printf '%s\n' '#!/bin/sh' 'printf "MIGRATE\n"; exit "${MIGRATION_RC:-0}"' > /app/bin/migrate
+printf '%s\n' '#!/bin/sh' 'test "$1" = eval; printf "EVAL:%s:%s\n" "$2" "$POOLER_TENANT_ID"; exit "${EVAL_RC:-0}"' > /app/bin/supavisor
+printf '%s\n' '#!/bin/sh' 'printf "SERVER\n"' > /app/bin/server
+printf '%s' 'SYNTHETIC-POOLER-CONTENT' > /etc/pooler/pooler.exs
+chmod 700 /app/bin/migrate /app/bin/supavisor /app/bin/server
+exec "$@"
+'''
+    fixture["entrypoint"] = ["/usr/bin/timeout", "--signal=TERM", "--kill-after=2s", "20s",
+                             "/bin/sh", "-c", bootstrap.replace("$", "$$"), "fixture"]
+    path = tmp_path / "native-shell-compose.json"
+    path.write_text(json.dumps({"name": project, "services": {"supavisor": fixture}}))
+    path.chmod(0o600)
+    command = [docker, "compose", "--env-file", "/dev/null", "-f", str(path), "run", "--no-deps",
+               "--pull", "never", "--name", project, "-T", "supavisor"]
+    list_owned = [docker, "container", "ls", "--all", "--filter", "name=^/" + project + "$", "--format", "{{.ID}}"]
+    absent = subprocess.run(list_owned, capture_output=True, text=True, timeout=10, env=environment)
+    assert absent.returncode == 0 and absent.stdout.strip() == ""
+    observation = {"case": [migration_rc, eval_rc], "image_id": identity["Id"], "image_reference": image,
+                   "supavisor_or_database_migrations_qualified": False}
+    try:
+        run = subprocess.run(command, capture_output=True, text=True, timeout=30, env=environment)
+        observation.update(actual_returncode=run.returncode, stdout_lines=run.stdout.splitlines(),
+                           stderr_bytes=len(run.stderr.encode()))
+        assert run.returncode == expected_rc, run.stderr
+        expected = ["MIGRATE"]
+        if migration_rc == 0:
+            expected.append("EVAL:SYNTHETIC-POOLER-CONTENT:synthetic-target")
+            if eval_rc == 0:
+                expected.append("SERVER")
+        assert run.stdout.splitlines() == expected
+        readback = subprocess.run([docker, "container", "inspect", project], capture_output=True,
+                                 text=True, timeout=10, env=environment)
+        assert readback.returncode == 0
+        state = json.loads(readback.stdout)[0]
+        assert state["Config"]["Cmd"] == service["command"]
+        assert state["State"]["Running"] is False and state["State"]["ExitCode"] == expected_rc
+        assert state["HostConfig"]["NetworkMode"] == "none" and state["HostConfig"]["ReadonlyRootfs"] is True
+        assert state["HostConfig"]["Memory"] == state["HostConfig"]["MemorySwap"] == 64 * 1024**2
+        assert state["Image"] == identity["Id"]
+        assert state["HostConfig"]["NanoCpus"] == 250_000_000 and state["HostConfig"]["PidsLimit"] == 32
+        assert state["HostConfig"]["CapDrop"] == ["ALL"]
+        assert state["HostConfig"]["SecurityOpt"] == ["no-new-privileges:true"]
+        assert state["HostConfig"]["Tmpfs"] == {
+            "/app": "rw,exec,nosuid,size=1m,mode=1777", "/etc/pooler": "rw,noexec,nosuid,size=1m,mode=1777"}
+        assert not state["HostConfig"]["Binds"] and not state["HostConfig"]["PortBindings"]
+        observation.update(container_id=state["Id"], effective_command_matches=True,
+                           read_only_root=True, network="none", memory_bytes=state["HostConfig"]["Memory"],
+                           intrinsic_timeout_seconds=20, nano_cpus=state["HostConfig"]["NanoCpus"],
+                           pids_limit=state["HostConfig"]["PidsLimit"], tmpfs=state["HostConfig"]["Tmpfs"],
+                           cap_drop=state["HostConfig"]["CapDrop"], security_opt=state["HostConfig"]["SecurityOpt"])
+    finally:
+        readback = subprocess.run([docker, "container", "inspect", project], capture_output=True,
+                                 text=True, timeout=10, env=environment)
+        if readback.returncode == 0:
+            state = json.loads(readback.stdout)[0]
+            assert state["Config"]["Labels"]["com.docker.compose.project"] == project
+            removed = subprocess.run([docker, "container", "rm", "--force", state["Id"]], capture_output=True,
+                                     timeout=10, env=environment)
+            assert removed.returncode == 0
+        gone = subprocess.run(list_owned, capture_output=True, text=True, timeout=10, env=environment)
+        assert gone.returncode == 0 and gone.stdout.strip() == ""
+        observation["owned_container_absent"] = True
+        observation["successful_filtered_absence_readback"] = True
+        destination = os.environ.get("COSTFLOW_TEST_COMPOSE_EVIDENCE")
+        if destination:
+            with open(destination, "a", encoding="utf-8") as stream:
+                stream.write(json.dumps(observation, sort_keys=True) + "\n")
