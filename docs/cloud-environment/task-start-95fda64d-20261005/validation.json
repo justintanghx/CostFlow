@@ -1,0 +1,173 @@
+{
+  "scope": "Explicit task-prompt initialization validation only. No environment editor operation, publication, CI activation or claim of platform automatic Install/Start delivery.",
+  "base_definition_commit": "74ba3e166dfc19c18bacaf181fc160ddd8bbb912",
+  "protocol_file": "docs/cloud-environment/task-start-95fda64d-20261005/Start.md",
+  "protocol_sha256": "f413b15c6c55f0fef7d8a074255917b8f857814234b0009d6d59490b9fb64b61",
+  "shell_block_sha256": "932251506b29b4b62720f9f5c06dc92f612dc0d72cc598a909ec93a25bb15207",
+  "unchanged_bindings": {
+    "install_commit": "74ba3e166dfc19c18bacaf181fc160ddd8bbb912",
+    "install_path": "docs/cloud-environment/validated-95fda64d-20261005/Install.sh",
+    "install_sha256": "14b74e11dc39b66305f2563fef3159d27b3d92fc67bbf5e2a4b4943aa1ac42e6",
+    "archived_start_sha256": "6fbe0bee996097a057eddd3bc243bf34815ba94e81a2f7b466c7c85b57efb668",
+    "helper_definition_commit": "ce15e7364e4fd615b47489dc493a2904af02d3f9",
+    "helper_sha256": "b824b9f5a67e688dff2fce663e396f250dddeb7c3c1ea67916583f10bc5b5b1d",
+    "application_commit": "95fda64de9e06ddd31be23edcf09319dee42740a",
+    "application_tree": "b95947a2c40e6131159b4c882e0fb7982ac72009"
+  },
+  "as_found": {
+    "dedicated_paths_as_found": {
+      "/workspace/CostFlow-Recovery-task-95fda64d": "absent",
+      "/workspace/CostFlow-Recovery-venv-95fda64d": "absent",
+      "/workspace/CostFlow-Recovery-bootstrap-b824b9f5a67e.py": "absent"
+    },
+    "old_checkout_head": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+    "old_checkout_tree": "936007bd3197e0a53a49f9a8c580b6f67262cc17",
+    "old_checkout_status": "",
+    "old_helper_sha256": "7930b5796d12243d21507a3cd5565107e37927dbc6206851eec421169d9933e9",
+    "old_venv_cfg_sha256": "d1bbeea67b3b91909da4c416258d2f329dd77d88a842f59f670648e9d9c02a3d",
+    "old_package_inventory_sha256": "66b5263a1e612133d892fa1581f437d2785adb3db2fd298969ec3c7d24ccb9c8"
+  },
+  "cold_execution": {
+    "exit": 0,
+    "mode": "initialized_in_task",
+    "install_executed": true,
+    "dependencies_installed": true,
+    "stdout_sha256": "f1d486784596e01593dbdbce5f4e9131e1c5ea97d28c54900640a37036c30a1a",
+    "stderr_bytes": 888,
+    "post_install_strict_preflight": {
+      "status": "passed",
+      "mode": "verify",
+      "source": {
+        "checkout": "/workspace/CostFlow-Recovery-task-95fda64d",
+        "commit": "95fda64de9e06ddd31be23edcf09319dee42740a",
+        "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
+        "branch": "detached",
+        "git_status": "",
+        "lock_sha256": {
+          "requirements/cloud-locks.json": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+          "requirements/cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+          "requirements/cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+        }
+      },
+      "runtime": {
+        "python_version": "3.13.7",
+        "prefix": "/workspace/CostFlow-Recovery-venv-95fda64d",
+        "executable": "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
+        "active_locked_requirements": 113,
+        "lock_mismatches": 0,
+        "optional_tencent_sdk_in_application_venv": false,
+        "pip_check": "passed",
+        "dependencies_installed": false
+      }
+    },
+    "doctor": {
+      "python": "3.13.7",
+      "platform": "linux",
+      "required_python": "3.13.7",
+      "lock_sha256": {
+        "cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+        "cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+      },
+      "source_content_sha256": "f8adf73564e876160d9cf08ea9c8626cd834009d0f0a1506e57167388d4497fd",
+      "source_file_count": 2213,
+      "scripts_sha256": {
+        "cloud_dev.py": "5eb10d026aaf1ee1aa85416834092f3bc3ef7718a88b81e65e86bbf1bd7bb964",
+        "cloud_workload.py": "128c876441ef4652543db352c9bc0dcb58c0fc35785da5be8f57e81d464e0bd5"
+      },
+      "head": "95fda64de9e06ddd31be23edcf09319dee42740a",
+      "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
+      "dirty": false,
+      "packages": {
+        "psycopg": "3.2.3",
+        "psycopg-pool": "3.3.3",
+        "fastapi": "0.115.6",
+        "starlette": "0.41.3",
+        "anyio": "4.15.1",
+        "pytest": "9.1.1"
+      },
+      "release_qualified": false,
+      "runtime": {
+        "active_locked_requirements": 113,
+        "lock_mismatches": 0,
+        "optional_tencent_sdk_in_application_venv": false,
+        "pip_check": "passed"
+      }
+    }
+  },
+  "repeated_execution": {
+    "exit": 0,
+    "mode": "verified_existing",
+    "install_executed": false,
+    "dependencies_installed": false,
+    "stdout_sha256": "8d38b3d41005cf3e14b2f9d1574fbf8064efa3adec6194d6f791c441e99fc213",
+    "stderr_bytes": 444,
+    "status": "passed",
+    "active_locked_requirements": 113,
+    "pip_check": "passed",
+    "doctor_source_head": "95fda64de9e06ddd31be23edcf09319dee42740a",
+    "doctor_dirty": false
+  },
+  "actual_negative_source_checks": [
+    {
+      "case": "wrong-commit",
+      "exit": 1,
+      "expected_error": "SourceCommitMismatch",
+      "original_state_preserved": true,
+      "install_executed": false
+    },
+    {
+      "case": "named-branch",
+      "exit": 1,
+      "expected_error": "DetachedSourceRequired",
+      "original_state_preserved": true,
+      "install_executed": false
+    },
+    {
+      "case": "dirty-checkout",
+      "exit": 1,
+      "expected_error": "PreparedCheckoutDirty",
+      "original_state_preserved": true,
+      "install_executed": false
+    }
+  ],
+  "old_state_after": {
+    "old_checkout_head": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+    "old_checkout_tree": "936007bd3197e0a53a49f9a8c580b6f67262cc17",
+    "old_checkout_status": "",
+    "old_helper_sha256": "7930b5796d12243d21507a3cd5565107e37927dbc6206851eec421169d9933e9",
+    "old_venv_cfg_sha256": "d1bbeea67b3b91909da4c416258d2f329dd77d88a842f59f670648e9d9c02a3d",
+    "old_package_inventory_sha256": "66b5263a1e612133d892fa1581f437d2785adb3db2fd298969ec3c7d24ccb9c8"
+  },
+  "old_state_preserved": true,
+  "contract_tests": {
+    "counts": {
+      "tests": 57,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "junit_sha256": "37bd959741706b5128a0bff049d6fbe3f472c426266092c9fe90cd4aa97417d3",
+    "new_cases": 10,
+    "existing_cases": 47,
+    "new_boundaries": [
+      "unchanged archived Install/Start/helper bindings",
+      "partial paths",
+      "dangling symlinks",
+      "wrong helper bytes",
+      "missing dedicated Python",
+      "changed fetched Install rejected before execution"
+    ],
+    "platform_scope": "Linux /workspace startup profile; only these ten new profile tests are excluded on Windows, existing 47 contracts are unchanged."
+  },
+  "static_checks": [
+    "bash -n exact shell block",
+    "maintained tests Ruff",
+    "generated documentation check",
+    "git diff --check"
+  ],
+  "platform_install_behavior": "unverified",
+  "platform_start_skill_injection": "unverified",
+  "task_prompt_delivery": "The coordinating parent must fetch the complete Start.md from an immutable preparation commit and include it in each new task input. This local run validates the exact shell block, not cloud_threads.create delivery or environment inheritance.",
+  "official_lifecycle_reference": "https://learn.chatgpt.com/docs/environments/cloud-environments",
+  "official_lifecycle_boundary": "The current guide says publication captures the prepared filesystem for new tasks and repository refresh does not rerun installation/startup. This protocol is explicit task execution and does not assert a new automatic platform lifecycle."
+}

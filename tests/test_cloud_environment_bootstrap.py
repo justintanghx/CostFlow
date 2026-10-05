@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -311,3 +313,100 @@ def test_pair_renderer_binds_both_settings_and_requires_clean_definition(monkeyp
     with pytest.raises(tool.BootstrapError, match="^DefinitionDirty$"):
         tool.render_settings(tool.CHECKOUT, tool.VENV, commit=tool.COMMIT, tree=tool.TREE,
                              helper_source_commit=commit, helper_source_tree=tree)
+
+
+def _explicit_task_start(paths):
+    text = (ROOT / "docs/cloud-environment/task-start-95fda64d-20261005/Start.md").read_text()
+    blocks = re.findall(r"```bash\n(.*?)\n```", text, re.S)
+    assert len(blocks) == 1
+    script = blocks[0]
+    for original, replacement in zip(
+            [str(tool.CHECKOUT), str(tool.VENV),
+             "/workspace/CostFlow-Recovery-bootstrap-b824b9f5a67e.py"], paths, strict=True):
+        script = script.replace(original, str(replacement))
+    return script
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Explicit startup profile uses Linux /workspace paths and raw LF blobs")
+def test_explicit_task_start_retains_original_install_and_helper_bindings():
+    archive = ROOT / "docs/cloud-environment/validated-95fda64d-20261005"
+    assert hashlib.sha256((archive / "Install.sh").read_bytes()).hexdigest() == (
+        "14b74e11dc39b66305f2563fef3159d27b3d92fc67bbf5e2a4b4943aa1ac42e6")
+    assert hashlib.sha256((archive / "Start.md").read_bytes()).hexdigest() == (
+        "6fbe0bee996097a057eddd3bc243bf34815ba94e81a2f7b466c7c85b57efb668")
+    script = _explicit_task_start([tool.CHECKOUT, tool.VENV,
+                                 Path("/workspace/CostFlow-Recovery-bootstrap-b824b9f5a67e.py")])
+    assert "74ba3e166dfc19c18bacaf181fc160ddd8bbb912" in script
+    assert hashlib.sha256(Path(tool.__file__).read_bytes()).hexdigest() in script
+    subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+
+
+@pytest.mark.parametrize("present", [0, 1, 2])
+@pytest.mark.parametrize("symlink", [False, True])
+@pytest.mark.skipif(os.name == "nt", reason="Explicit startup profile executes Linux /workspace paths")
+def test_explicit_task_start_preserves_partial_and_dangling_paths(tmp_path, present, symlink):
+    paths = [tmp_path / "checkout", tmp_path / "venv", tmp_path / "helper.py"]
+    if symlink:
+        paths[present].symlink_to(tmp_path / "absent-target")
+    else:
+        paths[present].write_bytes(b"preserve existing owner bytes")
+    result = subprocess.run(["bash"], input=_explicit_task_start(paths), text=True,
+                            capture_output=True, cwd=tmp_path)
+    assert result.returncode == 1
+    assert ("DedicatedPathSymlinkRefused" if symlink else "ExistingPartialState") in result.stderr
+    assert "initialized_in_task" not in result.stdout
+    assert paths[present].is_symlink() if symlink else (
+        paths[present].read_bytes() == b"preserve existing owner bytes")
+    assert all(not path.exists() and not path.is_symlink()
+               for index, path in enumerate(paths) if index != present)
+
+
+@pytest.mark.parametrize("failure", ["helper-drift", "missing-python"])
+@pytest.mark.skipif(os.name == "nt", reason="Explicit startup profile executes Linux /workspace paths")
+def test_explicit_task_start_never_repairs_complete_invalid_state(tmp_path, failure):
+    checkout, venv, helper = tmp_path / "checkout", tmp_path / "venv", tmp_path / "helper.py"
+    checkout.mkdir()
+    venv.mkdir()
+    helper.write_bytes(b"preserve wrong helper" if failure == "helper-drift"
+                       else Path(tool.__file__).read_bytes())
+    before = helper.read_bytes()
+    if failure == "helper-drift":
+        (venv / "bin").mkdir()
+        python = venv / "bin/python"
+        python.write_text("#!/usr/bin/env bash\nexit 93\n")
+        python.chmod(0o700)
+    result = subprocess.run(["bash"], input=_explicit_task_start([checkout, venv, helper]),
+                            text=True, capture_output=True, cwd=tmp_path)
+    assert result.returncode == 1
+    assert ("HelperHashMismatch" if failure == "helper-drift" else "DedicatedPythonMissing") in result.stderr
+    assert "result=passed" not in result.stdout and "initialized_in_task" not in result.stdout
+    assert helper.read_bytes() == before
+    assert not list(checkout.iterdir())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Explicit startup profile executes Linux /workspace paths")
+def test_explicit_task_start_refuses_changed_install_before_execution(tmp_path):
+    paths = [tmp_path / "checkout", tmp_path / "venv", tmp_path / "helper.py"]
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    git = tools / "git"
+    git.write_text('''#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  init) exit 0 ;;
+  -C)
+    case "$3" in
+      fetch) exit 0 ;;
+      show) printf '#!/usr/bin/env bash\\nexit 93\\n' ;;
+      *) exit 92 ;;
+    esac ;;
+  *) exit 92 ;;
+esac
+''')
+    git.chmod(0o700)
+    result = subprocess.run(["bash"], input=_explicit_task_start(paths), text=True,
+                            capture_output=True, cwd=tmp_path,
+                            env=dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"]))
+    assert result.returncode == 1 and "InstallHashMismatch" in result.stderr
+    assert "result=passed" not in result.stdout
+    assert all(not path.exists() for path in paths)

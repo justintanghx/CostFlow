@@ -49,3 +49,13 @@ A successful local fresh setup/preflight/doctor validates only that task's
 source and dependencies. Environment SETUP/publication and a subsequent fresh
 task's as-found preflight remain separately coordinated steps. Product, Windows,
 restore, full cloud-chain and production acceptance are not established here.
+
+For the reviewed `95fda64d` source, the [explicit new-task startup protocol](task-start-95fda64d-20261005/Start.md)
+can be supplied in full by the coordinating parent in every new cloud task
+prompt when Start injection is unobservable. It fetches the unchanged archived
+Install from fixed definition `74ba3e16`, verifies its SHA-256, and executes it
+only when all three dedicated paths are absent. Complete state is strictly
+verified; partial, dirty, symlinked or mismatched state is refused. This profile
+extends the task prompt, not the generic renderer or the historical archived
+pair. Task-local initialization is not evidence that platform Install or Start
+delivery was fixed, and does not republish the reusable environment.
