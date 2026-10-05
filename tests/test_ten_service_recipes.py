@@ -106,4 +106,4 @@ def test_all_frozen_build_results_form_exact_downstream_ten_image_and_argv_contr
     assert result["shipping_argv"]["ai_gateway"][-2:] == ["--workers", "2"]
     assert result["shipping_argv"]["diagnostics_retention"][-2:] == ["--target", "staging"]
     assert result["execution_performed"] is False and result["ten_service_qualified"] is False
-    assert tree == '1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a'
+    assert tree == subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", source + "^{tree}"], timeout=10).decode().strip()

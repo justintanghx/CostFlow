@@ -1527,7 +1527,11 @@ def ten_service_execute(request, output, *, expected_commit, expected_tree, runn
         try:
             digest = write("receipt.json", report)
         except BaseException as error:
-            error.costflow_ten_diagnostic = _ten_failure(error, owner.stage, owner)
+            from scripts.ten_service_cloud_ci import runtime_evidence_diagnostics
+            error.costflow_ten_evidence = runtime_evidence_diagnostics(ROOT, report)
+            error.costflow_ten_evidence["receipt_diagnostic"] = _ten_failure(error, owner.stage, owner)
+            error.costflow_ten_diagnostic = (report.get("failure_diagnostic") or report.get("terminal_diagnostic")
+                or error.costflow_ten_evidence["receipt_diagnostic"])
             raise
     return {"status": report["status"], "run_id": owner.run_id, "receipt_sha256": digest,
             "ten_service_qualified": report["ten_service_qualified"], "production_recovery_qualified": False}

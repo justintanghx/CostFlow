@@ -242,7 +242,7 @@ def runtime_evidence_diagnostics(source, record):
         if key in record:
             value[key] = source_reason_code(source, record[key])
     for key in ("failure_diagnostic", "cleanup_diagnostic", "terminal_diagnostic", "sampler_diagnostic",
-                "diagnostic_collection_failure", "recovery_diagnostic", "outer_cleanup_diagnostic", "metadata_diagnostic"):
+                "diagnostic_collection_failure", "recovery_diagnostic", "outer_cleanup_diagnostic", "metadata_diagnostic", "receipt_diagnostic"):
         if type(record.get(key)) is dict:
             value[key] = runtime_failure_metadata(source, record[key])
     if type(record.get("container_diagnostics")) is list:
@@ -273,7 +273,7 @@ def public_diagnostic(record):
         value = record.get(key) if key == "failed_substage" else runtime.get(key.removeprefix("runtime_"))
         if value is not None:
             fields.append(key + "=" + public_code(value))
-    for key in ("failure_diagnostic", "cleanup_diagnostic", "terminal_diagnostic", "sampler_diagnostic", "recovery_diagnostic", "outer_cleanup_diagnostic", "metadata_diagnostic"):
+    for key in ("failure_diagnostic", "cleanup_diagnostic", "terminal_diagnostic", "sampler_diagnostic", "recovery_diagnostic", "outer_cleanup_diagnostic", "metadata_diagnostic", "receipt_diagnostic"):
         diagnostic = runtime_failure_metadata(Path(__file__).resolve().parents[1], runtime.get(key))
         if type(diagnostic) is dict:
             for field in ("stage", "exception_type", "reason", "sqlstate"):
@@ -1544,7 +1544,9 @@ def run(source, private, public, review):
     try:
         owner.execute()
     except BaseException as error:
-        if type(getattr(error, "costflow_ten_diagnostic", None)) is dict:
+        if type(getattr(error, "costflow_ten_evidence", None)) is dict:
+            report["runtime_evidence"] = runtime_evidence_diagnostics(source, error.costflow_ten_evidence)
+        elif type(getattr(error, "costflow_ten_diagnostic", None)) is dict:
             report["runtime_evidence"] = {"failure_diagnostic": runtime_failure_metadata(source, error.costflow_ten_diagnostic)}
         report["failure"] = public_code(str(error), "cloud_contract_failure_unavailable") if isinstance(error, Blocked) else (
             source_reason_code(source, str(error), "cloud_contract_failure_unavailable")

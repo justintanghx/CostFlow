@@ -634,6 +634,8 @@ def test_ten_container_logs_are_bounded_fixed_classifications_and_owned_only(mon
     original_popen = subprocess.Popen
     calls = []
     def popen(argv, **kwargs):
+        if argv[0] == "git":
+            return original_popen(argv, **kwargs)
         assert argv[:5] == ["docker", "--host", "unix:///var/run/docker.sock", "logs", "--tail"]
         calls.append(argv)
         return original_popen([sys.executable, "-I", "-c", "import sys;sys.stdout.write('FATAL: password authentication failed Authorization: Bearer private-secret postgresql://u:private-secret@host/db '+ 'private-token'*4000)"], **kwargs)
