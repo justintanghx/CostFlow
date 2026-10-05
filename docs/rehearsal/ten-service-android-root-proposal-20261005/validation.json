@@ -1,0 +1,196 @@
+{
+  "actual_filesystem_cases": 5,
+  "artifact_sha256": {
+    "README.md": "b5a917f4c9e45222507fc6519f65d236c58b4fb5a02c4bc774968ad504e84eb1",
+    "bootstrap-dryrun.json": "c86b38bd0b39137c04252ac828be7a7b656976afce76223eb5408795a24aab88",
+    "official-source.json": "516cb54db5ac31419875dca2047487d85813be41024cc976200ebb476052a1a1",
+    "owned-example.json": "2875855ce5d116ee957a4a9fa1a01f7f3c11faa500705a43c4839a55d890cc53"
+  },
+  "base_commit": "02c5298a0758ec6fb2a45050a28d8069bfb3f0b1",
+  "base_tree": "0520c93fdb9e9ed28d647ce66696906fef1d2f93",
+  "branch": "prep/cloud-ten-android-root-proposal-20261005",
+  "check_count": 51,
+  "checked_at_utc": "2026-10-05T15:16:52.195997+00:00",
+  "checks": [
+    "post_bootstrap_remaining_B_is_zero_by_proposed_order",
+    "whole_path_capacity_target_arithmetic",
+    "reference_reclaim_and_hypothetical_margin_arithmetic",
+    "full_phase_ceilings_keep_all_frozen_next_gates",
+    "official_fixed_root_and_installer_permission_scope",
+    "reviewed_release_identity_and_floating_main_drift",
+    "official_source_seals_well_formed",
+    "frozen_runtime_and_build_inputs_do_not_reference_SDK",
+    "binary_bootstrap_dry_run_is_not_install_or_peak_bound",
+    "bootstrap_exact_direct_requirements_and_archive_hashes",
+    "six_case_scope_five_filesystem_one_model",
+    "actual_top_directory_removal_and_capacity_record",
+    "ordinary_replacement_payloads_preserved",
+    "unknown_top_directory_preserved",
+    "actual_symlink_parent_refused",
+    "actual_nonroot_EACCES_no_permission_bypass",
+    "insufficient_capacity_model_refused_before_delete",
+    "owned_preservation_cases_still_exist",
+    "saved_python_and_stdlib_source_hash",
+    "all_relative_document_links_resolve",
+    "proposal_states_privilege_capacity_and_no_actual_execution",
+    "unchanged_vs_base_scripts",
+    "unchanged_vs_base_tests",
+    "unchanged_vs_base_.github",
+    "unchanged_vs_base_business_api",
+    "unchanged_vs_base_costflow",
+    "unchanged_vs_base_admin_service",
+    "unchanged_vs_base_ai_gateway",
+    "unchanged_vs_base_docs/rehearsal/ten-service-resource-ledger-20261005",
+    "frozen_source_tree",
+    "frozen_source_bytes_scripts/phase9_synthetic_api_rehearsal.py",
+    "frozen_source_bytes_scripts/real_auth_stack.py",
+    "frozen_source_bytes_docs/rehearsal/ten-service-runner-admission-20261005/image-metadata.json",
+    "saved_e7_clean",
+    "normal_prep_branch_and_base",
+    "prep_push_excluded_ci.yml",
+    "prep_push_excluded_cloud-foundation-first-run.yml",
+    "prep_push_excluded_cloud-foundation.yml",
+    "prep_push_excluded_cloud-perf-foundation-smoke.yml",
+    "prep_push_excluded_cloud-signing-native-rehearsal.yml",
+    "prep_push_excluded_cloud-signing-root-rehearsal.yml",
+    "prep_push_excluded_cloud-unsigned-product.yml",
+    "prep_push_excluded_cloud-velopack-fixture.yml",
+    "prep_push_excluded_cloud-windows-acceptance.yml",
+    "prep_push_excluded_cloud-windows-historical-diagnostic.yml",
+    "prep_push_excluded_cloud-windows-targeted-diagnostic.yml",
+    "prep_push_excluded_native-source-auth.yml",
+    "prep_push_excluded_private-postgres-source.yml",
+    "prep_push_excluded_same-host-components-synthetic.yml",
+    "prep_push_excluded_same-host-recovery-synthetic.yml",
+    "prep_push_excluded_synthetic-fresh-cluster.yml"
+  ],
+  "future_execution_gaps": [
+    "fresh read-only identity/mount/package/permission/allocated-size readback on the future official hosted VM",
+    "reviewed minimal workflow ordering and fixed SDK-only privileged operation if parent write permission requires it",
+    "fresh included-spend and remaining-time admission",
+    "actual post-cleanup20GiB+64MiB and PG-entry20GiB acceptance",
+    "unchanged full runtime qualification outcome"
+  ],
+  "modeled_capacity_cases": 1,
+  "push_branch_checks": [
+    {
+      "branches": [
+        "main",
+        "master"
+      ],
+      "path": ".github/workflows/ci.yml"
+    },
+    {
+      "branches": [
+        "cloud/costflow-foundation-20261001"
+      ],
+      "path": ".github/workflows/cloud-foundation-first-run.yml"
+    },
+    {
+      "branches": [
+        "cloud/windows-unsigned-activation-20261002"
+      ],
+      "path": ".github/workflows/cloud-foundation.yml"
+    },
+    {
+      "branches": [
+        "cloud/costflow-foundation-20261001"
+      ],
+      "path": ".github/workflows/cloud-perf-foundation-smoke.yml"
+    },
+    {
+      "branches": [
+        "cloud/signing-native-ownership-activation-v4"
+      ],
+      "path": ".github/workflows/cloud-signing-native-rehearsal.yml"
+    },
+    {
+      "branches": [
+        "cloud/signing-root-rehearsal-activation-v7"
+      ],
+      "path": ".github/workflows/cloud-signing-root-rehearsal.yml"
+    },
+    {
+      "branches": [
+        "cloud/unsigned-product-activation-v5"
+      ],
+      "path": ".github/workflows/cloud-unsigned-product.yml"
+    },
+    {
+      "branches": [
+        "cloud/velopack-fixture-activation-v3"
+      ],
+      "path": ".github/workflows/cloud-velopack-fixture.yml"
+    },
+    {
+      "branches": [
+        "cloud/windows-unified-activation-20261002"
+      ],
+      "path": ".github/workflows/cloud-windows-acceptance.yml"
+    },
+    {
+      "branches": [
+        "cloud/windows-coherent-guard-activation-20261003"
+      ],
+      "path": ".github/workflows/cloud-windows-historical-diagnostic.yml"
+    },
+    {
+      "branches": [
+        "cloud/windows-targeted-guard-activation-20261003"
+      ],
+      "path": ".github/workflows/cloud-windows-targeted-diagnostic.yml"
+    },
+    {
+      "branches": [
+        "cloud/native-source-auth-qualify-20261002"
+      ],
+      "path": ".github/workflows/native-source-auth.yml"
+    },
+    {
+      "branches": [
+        "cloud/private-postgres-qualify-20261002"
+      ],
+      "path": ".github/workflows/private-postgres-source.yml"
+    },
+    {
+      "branches": [
+        "cloud/same-host-components-delivery-20261004"
+      ],
+      "path": ".github/workflows/same-host-components-synthetic.yml"
+    },
+    {
+      "branches": [
+        "cloud/same-host-recovery-path-qualify-20261003"
+      ],
+      "path": ".github/workflows/same-host-recovery-synthetic.yml"
+    },
+    {
+      "branches": [
+        "cloud/synthetic-fresh-cluster-qualify-20261002"
+      ],
+      "path": ".github/workflows/synthetic-fresh-cluster.yml"
+    }
+  ],
+  "python": "3.13.7",
+  "result": "passed",
+  "schema": "costflow.android-root.proposal-validation.v1",
+  "scope": {
+    "actions_dispatches": 0,
+    "actual_sdk_access_or_deletion": false,
+    "docker_mutations": 0,
+    "documents_and_synthetic_evidence_only": true,
+    "full_suite_or_native_chain_rerun": false,
+    "native_ten_service_qualified": false,
+    "operational_code_workflow_tests_and_images_changed": false,
+    "pip_packages_installed": 0,
+    "production_calls": 0,
+    "sudo_invocations": 0
+  },
+  "source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a",
+  "temporary_fixture": {
+    "cleanup": "separate reviewed literal list",
+    "expiry_date": "2026-10-12",
+    "path": "/workspace/costflow-android-root-owned-example-drx2r_qn"
+  }
+}
