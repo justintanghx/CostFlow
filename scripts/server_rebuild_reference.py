@@ -510,7 +510,7 @@ def resolve_staging(definition, binding, *, reference_sha256, now=None):
     def digest(value, field):
         require(type(value) is str and bool(re.fullmatch(r"[0-9a-f]{64}", value)), field)
     digest(reference_sha256, "resolution_reference_hash")
-    closed(binding, {"schema", "reference_sha256", "target", "images", "services", "budget", "review"}, "resolution_fields")
+    closed(binding, {"schema", "reference_sha256", "target", "images", "services", "budget", "review", "startup"}, "resolution_fields")
     require(binding["schema"] == "costflow.staging_resolution.v1"
             and binding["reference_sha256"] == reference_sha256, "resolution_reference")
     target = binding["target"]
@@ -536,6 +536,19 @@ def resolve_staging(definition, binding, *, reference_sha256, now=None):
     require(review["unsupported_source_features"] == [], "resolution_unsupported_source_features")
     for key in set(review) - {"unsupported_source_features"}:
         digest(review[key], "resolution_review_hash")
+    startup = binding["startup"]
+    closed(startup, {"scope", "target_fingerprint_sha256", "reference_sha256", "accepted_phases"}, "resolution_startup")
+    require(startup["scope"] in {"database", "application", "retention"}
+            and startup["target_fingerprint_sha256"] == target["fingerprint_sha256"]
+            and startup["reference_sha256"] == reference_sha256, "resolution_startup_identity")
+    phases = {"preflight"}
+    if startup["scope"] != "database":
+        phases |= {"database_restore_or_empty_init_accepted", "application_schema_accepted", "pooler_metadata_accepted"}
+    if startup["scope"] == "retention":
+        phases.add("retention_policy_approved")
+    closed(startup["accepted_phases"], phases, "resolution_startup_phases")
+    for evidence in startup["accepted_phases"].values():
+        digest(evidence, "resolution_startup_evidence")
     image_inputs = {service["image"]["input"] for service in definition["services"].values()}
     closed(binding["images"], image_inputs, "resolution_images")
     for image in binding["images"].values():
@@ -548,7 +561,7 @@ def resolve_staging(definition, binding, *, reference_sha256, now=None):
     memory_total, cpu_total, disk_total = 0, 0, 0
     for name, source in definition["services"].items():
         service = binding["services"][name]
-        closed(service, {"entrypoint", "command", "argv_sha256", "user", "env_file", "mounts", "read_only", "limits"}, "resolution_service")
+        closed(service, {"entrypoint", "command", "argv_sha256", "user", "env_file", "mounts", "read_only", "limits", "healthcheck"}, "resolution_service")
         for key in ("entrypoint", "command"):
             argv = service[key]
             require(type(argv) is list and len(argv) <= 64 and all(type(item) is str and 0 < len(item) <= 4096
@@ -617,10 +630,28 @@ def resolve_staging(definition, binding, *, reference_sha256, now=None):
             "command": [item.replace("$", "$$") for item in service["command"]], "user": service["user"],
             "env_file": [{"path": env["path"], "required": True, "format": "raw"}], "volumes": volumes,
             "read_only": service["read_only"], "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
-            "networks": ["isolated"], "profiles": ["owner-approved-staging-" + name.replace("_", "-")],
+            "networks": ["isolated"], "profiles": ["owner-approved-staging"],
             "restart": "no", "logging": {"driver": "none"},
             "mem_limit": limits["memory_mib"] * 1024**2, "memswap_limit": limits["memory_mib"] * 1024**2,
             "cpus": limits["cpu_millicores"] / 1000, "pids_limit": limits["pids"], "stop_grace_period": str(limits["stop_grace_seconds"]) + "s"}
+        probe = service["healthcheck"]
+        if name in {"projection_job_executor", "diagnostics_retention"}:
+            require(probe is None, "resolution_worker_health")
+            compose["services"][name]["healthcheck"] = {"disable": True}
+        else:
+            closed(probe, {"test", "interval_seconds", "timeout_seconds", "start_period_seconds", "retries", "evidence_sha256"}, "resolution_healthcheck")
+            test = probe["test"]
+            require(type(test) is list and 2 <= len(test) <= 64 and test[0] == "CMD"
+                    and all(type(item) is str and 0 < len(item) <= 4096 and item.isascii()
+                            and not any(char in item for char in "\n\r\x00") for item in test), "resolution_health_test")
+            for key, low, high in (("interval_seconds", 1, 60), ("timeout_seconds", 1, 10),
+                                   ("start_period_seconds", 0, 120), ("retries", 1, 10)):
+                require(type(probe[key]) is int and low <= probe[key] <= high, "resolution_health_bounds")
+            require(probe["timeout_seconds"] <= probe["interval_seconds"], "resolution_health_bounds")
+            digest(probe["evidence_sha256"], "resolution_health_evidence")
+            compose["services"][name]["healthcheck"] = {"test": [item.replace("$", "$$") for item in test],
+                "interval": str(probe["interval_seconds"]) + "s", "timeout": str(probe["timeout_seconds"]) + "s",
+                "start_period": str(probe["start_period_seconds"]) + "s", "retries": probe["retries"]}
     budget = binding["budget"]
     budget_keys = {"observed_at", "cpu_allocation_millicores", "memory_available_bytes", "memory_reserve_bytes",
                    "helper_reserve_bytes", "root_available_bytes", "root_reserve_bytes", "additional_disk_peak_bytes",
@@ -644,8 +675,21 @@ def resolve_staging(definition, binding, *, reference_sha256, now=None):
             and memory_total + budget["memory_reserve_bytes"] + budget["helper_reserve_bytes"] <= budget["memory_available_bytes"]
             and budget["root_reserve_bytes"] + budget["additional_disk_peak_bytes"] <= budget["root_available_bytes"]
             and budget["swap_free_bytes"] >= budget["swap_floor_bytes"], "resolution_capacity_insufficient")
+    included = {"db"} if startup["scope"] == "database" else SERVICES - {"diagnostics_retention"}
+    if startup["scope"] == "retention":
+        included = SERVICES
+    compose["services"] = {name: service for name, service in compose["services"].items() if name in included}
+    for name, service in compose["services"].items():
+        dependencies = set(definition["services"][name]["startup_after"]) & included
+        if name not in {"db", "kong"}:
+            dependencies.add("db")
+        if dependencies:
+            service["depends_on"] = {dependency: {"condition": "service_healthy", "required": True}
+                                      for dependency in sorted(dependencies)}
     compose["x-costflow"] = {"execution_supported": False, "production_parity": "unverified",
         "external_assertions_verified": False, "reference_sha256": reference_sha256,
+        "startup_scope": startup["scope"], "accepted_phase_evidence": startup["accepted_phases"],
+        "healthchecks_prove_bootstrap_or_application_semantics": False,
         "image_ids": {name: image["image_id"] for name, image in binding["images"].items()},
         "owner_phase_barriers": [phase["id"] for phase in definition["startup_phases"]],
         "startup_can_write_auth_and_pooler_migrations": True,
@@ -658,12 +702,18 @@ def staging_resolution_template(definition, reference_sha256):
     """Derive a deliberately incomplete private binding from the retained inventory."""
     validate(definition)
     return {"schema": "costflow.staging_resolution.v1", "reference_sha256": reference_sha256,
+        "startup": {"scope": "database", "target_fingerprint_sha256": None, "reference_sha256": reference_sha256,
+                    "accepted_phases": {"preflight": None}},
         "target": {"id": None, "environment": "staging", "private_root": None,
                    "source_fingerprint_sha256": None, "fingerprint_sha256": None, "existing_nonproduction_host": None},
         "images": {name: {"reference": None, "image_id": None, "platform": "linux/amd64"}
                    for name in sorted({service["image"]["input"] for service in definition["services"].values()})},
         "services": {name: {"entrypoint": None, "command": None, "argv_sha256": None,
             "user": None, "read_only": None,
+            "healthcheck": None if name in {"projection_job_executor", "diagnostics_retention"} else
+                {"test": ["CMD", *source["health"]["candidate_command"]] if source["health"].get("candidate_command") else None,
+                 "interval_seconds": 10, "timeout_seconds": 5, "start_period_seconds": 30,
+                 "retries": 5, "evidence_sha256": None},
             "env_file": {"path": None, "sha256": None,
                          "names": sorted(set(source["environment"]) | ({"PHASE9_STAGING_DB_DSN"} if name == "diagnostics_retention" else set())),
                          "target_only": None},

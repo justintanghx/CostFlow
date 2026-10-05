@@ -221,6 +221,8 @@ def resolution(reference):
         if name == "diagnostics_retention":
             service["command"].extend(["--target", "staging"])
         service["argv_sha256"] = _argv_hash(service)
+        if service["healthcheck"] is not None:
+            service["healthcheck"].update(test=["CMD", "/synthetic/never-executed", name], evidence_sha256="6" * 64)
         service["env_file"].update(path=root + "/env/" + name + ".env", sha256="3" * 64, target_only=True)
         for mount in service["mounts"]:
             mount.update(source=root + "/mounts/" + mount["input"],
@@ -235,6 +237,9 @@ def resolution(reference):
         measurement_sha256="4" * 64, max_incremental_usd=0)
     for key in binding["review"]:
         binding["review"][key] = [] if key == "unsupported_source_features" else "5" * 64
+    binding["startup"].update(scope="retention", target_fingerprint_sha256="2" * 64,
+        accepted_phases={phase: "7" * 64 for phase in ("preflight", "database_restore_or_empty_init_accepted",
+            "application_schema_accepted", "pooler_metadata_accepted", "retention_policy_approved")})
     return binding
 
 
@@ -260,11 +265,11 @@ def test_resolver_preserves_closed_ten_service_isolation_and_inert_scope(referen
     assert set(compose["services"]) == mod.SERVICES
     assert compose["networks"] == {"isolated": {"internal": True}}
     for name, service in compose["services"].items():
-        assert not set(service).intersection({"build", "ports", "privileged", "devices", "network_mode", "depends_on", "environment"})
+        assert not set(service).intersection({"build", "ports", "privileged", "devices", "network_mode", "environment"})
         assert service["pull_policy"] == "never"
         assert service["mem_limit"] == service["memswap_limit"] == 64 * 1024**2
         assert service["cap_drop"] == ["ALL"] and service["security_opt"] == ["no-new-privileges:true"]
-        assert service["profiles"] == ["owner-approved-staging-" + name.replace("_", "-")]
+        assert service["profiles"] == ["owner-approved-staging"]
         assert service["restart"] == "no"
         assert service["env_file"][0]["format"] == "raw"
         assert service["command"] == resolution["services"][name]["command"]
@@ -276,6 +281,50 @@ def test_resolver_preserves_closed_ten_service_isolation_and_inert_scope(referen
     assert compose["x-costflow"]["detached_lifetime_and_controller_loss_not_qualified"] is True
     assert compose["x-costflow"]["multi_component_restore_requires_explicit_hash_bound_component_plan"] is True
     assert compose["x-costflow"]["owner_phase_barriers"] == [phase["id"] for phase in reference["startup_phases"]]
+
+
+@pytest.mark.parametrize("scope,expected", [("database", {"db"}), ("application", mod.SERVICES - {"diagnostics_retention"})])
+def test_startup_scope_omits_unaccepted_services_even_with_wildcard_profiles(reference, resolution, scope, expected):
+    startup = resolution["startup"]
+    startup["scope"] = scope
+    startup["accepted_phases"].pop("retention_policy_approved")
+    if scope == "database":
+        startup["accepted_phases"] = {"preflight": "7" * 64}
+    compose = _resolve(reference, resolution)
+    assert set(compose["services"]) == expected
+    assert all(set(s.get("depends_on", {})) <= expected for s in compose["services"].values())
+
+
+def test_healthy_edges_preserve_manual_phase_acceptance_and_do_not_invent_worker_health(reference, resolution):
+    services = _resolve(reference, resolution)["services"]
+    assert services["auth"]["depends_on"] == {"db": {"condition": "service_healthy", "required": True}}
+    assert set(services["kong"]["depends_on"]) == {"auth", "rest"}
+    assert set(services["business_api"]["depends_on"]) == {"db", "auth", "rest", "kong"}
+    assert set(services["projection_job_executor"]["depends_on"]) == {"db", "business_api"}
+    for service in services.values():
+        assert all(edge == {"condition": "service_healthy", "required": True} for edge in service.get("depends_on", {}).values())
+    assert services["projection_job_executor"]["healthcheck"] == services["diagnostics_retention"]["healthcheck"] == {"disable": True}
+
+
+@pytest.mark.parametrize("mutation,code", [("missing_phase", "resolution_startup_phases"),
+    ("wrong_target", "resolution_startup_identity"), ("wrong_reference", "resolution_startup_identity"),
+    ("missing_evidence", "resolution_startup_evidence"), ("invalid_scope", "resolution_startup_identity"),
+    ("shell_probe", "resolution_health_test"), ("unbounded_probe", "resolution_health_bounds"),
+    ("bool_probe", "resolution_health_bounds"), ("unreviewed_probe", "resolution_health_evidence"),
+    ("worker_probe", "resolution_worker_health")])
+def test_startup_and_health_binding_rejects_unaccepted_or_unbounded_configuration(reference, resolution, mutation, code):
+    startup, probe = resolution["startup"], resolution["services"]["db"]["healthcheck"]
+    if mutation == "missing_phase": del startup["accepted_phases"]["application_schema_accepted"]
+    elif mutation == "wrong_target": startup["target_fingerprint_sha256"] = "0" * 64
+    elif mutation == "wrong_reference": startup["reference_sha256"] = "0" * 64
+    elif mutation == "missing_evidence": startup["accepted_phases"]["pooler_metadata_accepted"] = None
+    elif mutation == "invalid_scope": startup["scope"] = "all"
+    elif mutation == "shell_probe": probe["test"][0] = "CMD-SHELL"
+    elif mutation == "unbounded_probe": probe["retries"] = 11
+    elif mutation == "bool_probe": probe["timeout_seconds"] = True
+    elif mutation == "unreviewed_probe": probe["evidence_sha256"] = None
+    elif mutation == "worker_probe": resolution["services"]["projection_job_executor"]["healthcheck"] = probe
+    with pytest.raises(mod.ReferenceError, match=code): _resolve(reference, resolution)
 
 
 @pytest.mark.parametrize("mutation,code", [

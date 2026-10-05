@@ -2259,7 +2259,7 @@
     "project_artifacts": [
       {
         "path": "admin_service/schema.sql",
-        "sha256": "fcaa72ab8122e49753ad745c557bd1a0b3248c2bdd065e2349a749b13e2647f9"
+        "sha256": "bf984548c8e92107e24340672d341b8d29c4d4befa512e5d10b1cfa0f6357bcb"
       },
       {
         "path": "business_api/sql/032_runtime_role_acl_closure.sql",
