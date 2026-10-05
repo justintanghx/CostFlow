@@ -1,0 +1,853 @@
+{
+  "schema": "costflow.v5_complete_control_preparation_validation.v1",
+  "full_combo": {
+    "tests": 204,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "full_combo_seconds": 304.81,
+  "full_combo_junit_sha256": "e8af804766159757930d8887047337ae39dfd106e477d898b5bd4463a21642b5",
+  "final_source_map_owner_plan_check": {
+    "tests": 2,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "final_source_map_owner_plan_junit_sha256": "43aff2e16b6fbb4429cd88abb80a02e4367aa68a0973ec918cada79ca31d395f",
+  "new_v5_serial_cases": [
+    {
+      "case": "test_complete_rebind_cleanup_f0",
+      "receipt_sha256": "46605665517a4cb43c11b9e7f0a4b11970c972c9f8b949f2ff8141057d752664",
+      "failed": true,
+      "fault": "key-cleanup",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "steps": [
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/setup-python",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "Secret-free public leaf and in-memory PFX profile before custody",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_cleanup_f0/job/entry-code",
+          "command_sha256": "9f4d33d8fe7943ad24de55489d6f6984770fe56bcbf586eb19e14958db79a5f2",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "Authenticate producer and retain complete workflow history",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_cleanup_f0/job/entry-code",
+          "command_sha256": "5a28efe9a89816a055621099c770a3477dfcc987b13803a8c957a573d4c1a115",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "actions/download-artifact",
+          "dependency": "original artifact download MODEL",
+          "exit_code": 0
+        },
+        {
+          "name": "Reconstruct and approve this request before PFX exposure",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_cleanup_f0/job/entry-code",
+          "command_sha256": "99102a739bdef8af3457e3450b46d80d391b186fd5f5d10968420e900ad6636c",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "{\"fixed_approval_consistent\": true, \"execution_enabled\": false, \"signing_allowed\": false, \"promotion_allowed\": false, \"release_qualified\": false, \"native_verification_performed\": false}\n",
+          "stderr": ""
+        },
+        {
+          "name": "Sign within owned Root and key scopes; require positive cleanup",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_cleanup_f0/job/entry-code",
+          "command_sha256": "48eba834db884db1c7c7530c1e516da4ccfbb6370d0d999b216bd2f39872896b",
+          "substitutions": [
+            {
+              "command": "./scripts/fixed_signing_runtime/Invoke-BoundedPublicRootRehearsal.ps1",
+              "dependency": "PFX/native Root/key/signing/TSA/cleanup MODEL; same parameters"
+            }
+          ],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "Fresh producer and history readback before publication",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_cleanup_f0/job/entry-code",
+          "command_sha256": "fa6f8472862b970b530f8893dd12ce29f815d31a95de9232ba10e770e743ed7b",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "{\"schema\": \"costflow.fixed_signing_dispatch_plan.v1\", \"method\": \"POST\", \"url\": \"https://api.github.com/repos/justintanghx/CostFlow-Signing/actions/workflows/cloud-signing-fixed.yml/dispatches\", \"body\": {\"ref\": \"costflow-signing-fixed-v5\", \"inputs\": {\"source_commit\": \"496184e3c614a442a3ec4809786f1a1796b07a9d\", \"artifact_sha256\": \"b9e9f45e2aece14ac3e98e3a2dba5887a6dae438cf36fe04cfdd3097d610a165\", \"build_run_id\": \"100\", \"manifest_sha256\": \"f931afcfcb40e578b9cba331dea76a0d6137b0d9ea71dbe8fc577406e1b7d90b\", \"artifact_id\": \"200\", \"inventory_sha256\": \"18b534bdb824a243b0c7cdb7a7038970d2df1be4225514fea2113ec6aa49bb28\"}}, \"request_sent\": false, \"api_version\": \"2026-03-10\", \"execution_allowed\": false, \"signing_allowed\": false, \"release_allowed\": false, \"deploy_allowed\": false, \"missing_authorizations\": [], \"request_fingerprint\": \"602acf2bf4e6e8754b3b083dfa91889f177a88e65fe1e950a4a9deecc53d74b6\", \"display_title\": null}\n{\"fixed_request_authority_consistent\": true, \"execution_enabled\": false, \"signing_allowed\": false, \"promotion_allowed\": false, \"release_qualified\": false, \"native_verification_performed\": false}\nFixed public API metadata captured; no signing/release authority inferred\n",
+          "stderr": ""
+        },
+        {
+          "name": "Validate every signed byte, native cleanup and Root supervisor",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_cleanup_f0/job/entry-code",
+          "command_sha256": "9406538024bda56e02e0862c481ae764df26758d9c4fc111408f311d80af7a26",
+          "substitutions": [],
+          "exit_code": 2,
+          "stdout": "{\"input_consistent\": false, \"signing_allowed\": false, \"release_allowed\": false, \"deploy_allowed\": false, \"reason_code\": \"FIXED_ADAPTER_REJECTED\"}\n",
+          "stderr": ""
+        },
+        {
+          "name": "Stage hash-bound public receipts and signed payload",
+          "skipped": true
+        },
+        {
+          "name": "Upload qualified internal bytes only; no release or deploy",
+          "skipped": true
+        },
+        {
+          "name": "Sanitized signing and Root cleanup evidence only",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_cleanup_f0/job",
+          "command_sha256": "56ca6d138fbe2b7fb6fed774862abda88248db13057d9f6d4d402ef5ba96da53",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "{\"authenticated\":false,\"automatic_retry\":false,\"native_receipt_before_override\":{\"status\":\"invalid\",\"value\":null},\"native_result\":{\"status\":\"available\",\"value\":{\"attempts\":[{\"endpoint\":\"http://timestamp.digicert.com\",\"exit_code\":0}],\"cleanup\":{\"abrupt_termination_proved\":false,\"buffer_clear_attempted\":true,\"certificate_absent\":true,\"certificate_context_delete_succeeded\":true,\"certificate_creation_confirmed\":true,\"key_container_absent\":false,\"key_creation_confirmed\":true,\"key_finalized\":true,\"key_handle_delete_succeeded\":true,\"mutation_outcome_known\":true,\"ownership_identity_verified\":true,\"provider_release_succeeded\":true,\"script_private_blob_file_created\":false,\"secret_references_released\":true},\"native_codes\":{\"CertificateAdd\":true,\"CertificateAddError\":\"0x00000000\",\"CertificateDelete\":true,\"CertificateDeleteError\":\"0x00000000\",\"Create\":\"0x00000000\",\"ExceptionOperations\":[],\"ExportPolicy\":\"0x00000000\",\"Finalize\":\"0x00000000\",\"KeyDelete\":\"0x00000000\",\"KeyFree\":null,\"LoadPrivateBlob\":\"0x00000000\",\"NativeCreate\":\"0x00000000\",\"ProviderFree\":\"0x00000000\",\"ProviderOpen\":\"0x00000000\"},\"stage\":\"complete\",\"succeeded\":true}},\"private_validation\":{\"status\":\"available\",\"value\":{\"cleanup_errors\":[],\"cleanup_errors_truncated\":false,\"primary_failure\":null}},\"promotion_allowed\":false,\"release_qualified\":false,\"root_final\":{\"status\":\"available\",\"value\":{\"baseline_preserved\":true,\"cleanup_confirmed\":true,\"core_exit_code\":0,\"created\":true,\"introduced_absent\":true,\"mutation_known\":true,\"native_codes\":{\"add\":true,\"add_error\":0,\"delete\":true,\"delete_error\":0},\"passed\":true,\"preexisting\":false,\"store_closed\":true}},\"schema\":\"costflow.signing_failure_evidence.v1\"}\n",
+          "stderr": ""
+        },
+        {
+          "name": "actions/upload-artifact",
+          "dependency": "Actions upload wrapper MODEL",
+          "members": [
+            "costflow-signing-diagnostic.zip"
+          ],
+          "actual_archive_bytes": 1799,
+          "actual_uploaded_bytes": 1964,
+          "exit_code": 0
+        }
+      ]
+    },
+    {
+      "case": "test_complete_rebind_cleanup_f1",
+      "receipt_sha256": "9ea0ab1a8df1b0d55f0a219e9391370522885375356d66e5b5b848f463053bb8",
+      "failed": true,
+      "fault": "root-cleanup",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "steps": [
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/setup-python",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "Secret-free public leaf and in-memory PFX profile before custody",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_cleanup_f1/job/entry-code",
+          "command_sha256": "9f4d33d8fe7943ad24de55489d6f6984770fe56bcbf586eb19e14958db79a5f2",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "Authenticate producer and retain complete workflow history",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_cleanup_f1/job/entry-code",
+          "command_sha256": "5a28efe9a89816a055621099c770a3477dfcc987b13803a8c957a573d4c1a115",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "actions/download-artifact",
+          "dependency": "original artifact download MODEL",
+          "exit_code": 0
+        },
+        {
+          "name": "Reconstruct and approve this request before PFX exposure",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_cleanup_f1/job/entry-code",
+          "command_sha256": "99102a739bdef8af3457e3450b46d80d391b186fd5f5d10968420e900ad6636c",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "{\"fixed_approval_consistent\": true, \"execution_enabled\": false, \"signing_allowed\": false, \"promotion_allowed\": false, \"release_qualified\": false, \"native_verification_performed\": false}\n",
+          "stderr": ""
+        },
+        {
+          "name": "Sign within owned Root and key scopes; require positive cleanup",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_cleanup_f1/job/entry-code",
+          "command_sha256": "48eba834db884db1c7c7530c1e516da4ccfbb6370d0d999b216bd2f39872896b",
+          "substitutions": [
+            {
+              "command": "./scripts/fixed_signing_runtime/Invoke-BoundedPublicRootRehearsal.ps1",
+              "dependency": "PFX/native Root/key/signing/TSA/cleanup MODEL; same parameters"
+            }
+          ],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "Fresh producer and history readback before publication",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_cleanup_f1/job/entry-code",
+          "command_sha256": "fa6f8472862b970b530f8893dd12ce29f815d31a95de9232ba10e770e743ed7b",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "{\"schema\": \"costflow.fixed_signing_dispatch_plan.v1\", \"method\": \"POST\", \"url\": \"https://api.github.com/repos/justintanghx/CostFlow-Signing/actions/workflows/cloud-signing-fixed.yml/dispatches\", \"body\": {\"ref\": \"costflow-signing-fixed-v5\", \"inputs\": {\"inventory_sha256\": \"18b534bdb824a243b0c7cdb7a7038970d2df1be4225514fea2113ec6aa49bb28\", \"source_commit\": \"496184e3c614a442a3ec4809786f1a1796b07a9d\", \"artifact_sha256\": \"907e6e7717e7d4f7b680bb85a8ebd9718a5d80d91439c5d1d84a6ccb5c880344\", \"artifact_id\": \"200\", \"manifest_sha256\": \"86404e2b8211af1a497fcce47b46c8f0d9f7eedbf952b876998187f2a1392798\", \"build_run_id\": \"100\"}}, \"request_sent\": false, \"api_version\": \"2026-03-10\", \"execution_allowed\": false, \"signing_allowed\": false, \"release_allowed\": false, \"deploy_allowed\": false, \"missing_authorizations\": [], \"request_fingerprint\": \"90dfb8ba94e1cdaafb1b5e15e1e1f0bc1fa4a17746c1b8234e96a59eac3934aa\", \"display_title\": null}\n{\"fixed_request_authority_consistent\": true, \"execution_enabled\": false, \"signing_allowed\": false, \"promotion_allowed\": false, \"release_qualified\": false, \"native_verification_performed\": false}\nFixed public API metadata captured; no signing/release authority inferred\n",
+          "stderr": ""
+        },
+        {
+          "name": "Validate every signed byte, native cleanup and Root supervisor",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_cleanup_f1/job/entry-code",
+          "command_sha256": "9406538024bda56e02e0862c481ae764df26758d9c4fc111408f311d80af7a26",
+          "substitutions": [],
+          "exit_code": 2,
+          "stdout": "{\"input_consistent\": false, \"signing_allowed\": false, \"release_allowed\": false, \"deploy_allowed\": false, \"reason_code\": \"FIXED_ADAPTER_REJECTED\"}\n",
+          "stderr": ""
+        },
+        {
+          "name": "Stage hash-bound public receipts and signed payload",
+          "skipped": true
+        },
+        {
+          "name": "Upload qualified internal bytes only; no release or deploy",
+          "skipped": true
+        },
+        {
+          "name": "Sanitized signing and Root cleanup evidence only",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_cleanup_f1/job",
+          "command_sha256": "56ca6d138fbe2b7fb6fed774862abda88248db13057d9f6d4d402ef5ba96da53",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "{\"authenticated\":false,\"automatic_retry\":false,\"native_receipt_before_override\":{\"status\":\"invalid\",\"value\":null},\"native_result\":{\"status\":\"available\",\"value\":{\"attempts\":[{\"endpoint\":\"http://timestamp.digicert.com\",\"exit_code\":0}],\"cleanup\":{\"abrupt_termination_proved\":false,\"buffer_clear_attempted\":true,\"certificate_absent\":true,\"certificate_context_delete_succeeded\":true,\"certificate_creation_confirmed\":true,\"key_container_absent\":true,\"key_creation_confirmed\":true,\"key_finalized\":true,\"key_handle_delete_succeeded\":true,\"mutation_outcome_known\":true,\"ownership_identity_verified\":true,\"provider_release_succeeded\":true,\"script_private_blob_file_created\":false,\"secret_references_released\":true},\"native_codes\":{\"CertificateAdd\":true,\"CertificateAddError\":\"0x00000000\",\"CertificateDelete\":true,\"CertificateDeleteError\":\"0x00000000\",\"Create\":\"0x00000000\",\"ExceptionOperations\":[],\"ExportPolicy\":\"0x00000000\",\"Finalize\":\"0x00000000\",\"KeyDelete\":\"0x00000000\",\"KeyFree\":null,\"LoadPrivateBlob\":\"0x00000000\",\"NativeCreate\":\"0x00000000\",\"ProviderFree\":\"0x00000000\",\"ProviderOpen\":\"0x00000000\"},\"stage\":\"complete\",\"succeeded\":true}},\"private_validation\":{\"status\":\"available\",\"value\":{\"cleanup_errors\":[],\"cleanup_errors_truncated\":false,\"primary_failure\":null}},\"promotion_allowed\":false,\"release_qualified\":false,\"root_final\":{\"status\":\"available\",\"value\":{\"baseline_preserved\":true,\"cleanup_confirmed\":true,\"core_exit_code\":0,\"created\":true,\"introduced_absent\":false,\"mutation_known\":true,\"native_codes\":{\"add\":true,\"add_error\":0,\"delete\":true,\"delete_error\":0},\"passed\":true,\"preexisting\":false,\"store_closed\":true}},\"schema\":\"costflow.signing_failure_evidence.v1\"}\n",
+          "stderr": ""
+        },
+        {
+          "name": "actions/upload-artifact",
+          "dependency": "Actions upload wrapper MODEL",
+          "members": [
+            "costflow-signing-diagnostic.zip"
+          ],
+          "actual_archive_bytes": 1799,
+          "actual_uploaded_bytes": 1964,
+          "exit_code": 0
+        }
+      ]
+    },
+    {
+      "case": "test_complete_rebind_handoff_f0",
+      "receipt_sha256": "48404f97e2e06633fe492a5b16097dace30a8f935b4fe23852721f65f407e7bd",
+      "failed": true,
+      "fault": "sdk-failure",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "steps": [
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/setup-python",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "Secret-free public leaf and in-memory PFX profile before custody",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f0/job/entry-code",
+          "command_sha256": "9f4d33d8fe7943ad24de55489d6f6984770fe56bcbf586eb19e14958db79a5f2",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "Authenticate producer and retain complete workflow history",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f0/job/entry-code",
+          "command_sha256": "5a28efe9a89816a055621099c770a3477dfcc987b13803a8c957a573d4c1a115",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "actions/download-artifact",
+          "dependency": "original artifact download MODEL",
+          "exit_code": 0
+        },
+        {
+          "name": "Reconstruct and approve this request before PFX exposure",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f0/job/entry-code",
+          "command_sha256": "99102a739bdef8af3457e3450b46d80d391b186fd5f5d10968420e900ad6636c",
+          "substitutions": [],
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "Sign within owned Root and key scopes; require positive cleanup",
+          "skipped": true
+        },
+        {
+          "name": "Fresh producer and history readback before publication",
+          "skipped": true
+        },
+        {
+          "name": "Validate every signed byte, native cleanup and Root supervisor",
+          "skipped": true
+        },
+        {
+          "name": "Stage hash-bound public receipts and signed payload",
+          "skipped": true
+        },
+        {
+          "name": "Upload qualified internal bytes only; no release or deploy",
+          "skipped": true
+        },
+        {
+          "name": "Sanitized signing and Root cleanup evidence only",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f0/job",
+          "command_sha256": "56ca6d138fbe2b7fb6fed774862abda88248db13057d9f6d4d402ef5ba96da53",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "{\"authenticated\":false,\"automatic_retry\":false,\"native_receipt_before_override\":{\"status\":\"missing\",\"value\":null},\"native_result\":{\"status\":\"missing\",\"value\":null},\"private_validation\":{\"status\":\"missing\",\"value\":null},\"promotion_allowed\":false,\"release_qualified\":false,\"root_final\":{\"status\":\"missing\",\"value\":null},\"schema\":\"costflow.signing_failure_evidence.v1\"}\n",
+          "stderr": ""
+        },
+        {
+          "name": "actions/upload-artifact",
+          "dependency": "Actions upload wrapper MODEL",
+          "members": [
+            "costflow-signing-diagnostic.zip"
+          ],
+          "actual_archive_bytes": 495,
+          "actual_uploaded_bytes": 660,
+          "exit_code": 0
+        }
+      ]
+    },
+    {
+      "case": "test_complete_rebind_handoff_f1",
+      "receipt_sha256": "862d5c09a7aec0ab0e4e8a88a8b06fdfc0aa27cd66235f25fb5968b121e84b95",
+      "failed": true,
+      "fault": "prepare-no-output",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "steps": [
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/setup-python",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "Secret-free public leaf and in-memory PFX profile before custody",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f1/job/entry-code",
+          "command_sha256": "9f4d33d8fe7943ad24de55489d6f6984770fe56bcbf586eb19e14958db79a5f2",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "Authenticate producer and retain complete workflow history",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f1/job/entry-code",
+          "command_sha256": "5a28efe9a89816a055621099c770a3477dfcc987b13803a8c957a573d4c1a115",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "actions/download-artifact",
+          "dependency": "original artifact download MODEL",
+          "exit_code": 0
+        },
+        {
+          "name": "Reconstruct and approve this request before PFX exposure",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f1/job/entry-code",
+          "command_sha256": "99102a739bdef8af3457e3450b46d80d391b186fd5f5d10968420e900ad6636c",
+          "substitutions": [],
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "Exception: /workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f1/step-07.ps1:19\nLine |\n  19 |  \u2026 () -cne $binding.sha){throw 'Preparation output binding unavailable'}\n     |                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n     | Preparation output binding unavailable\n"
+        },
+        {
+          "name": "Sign within owned Root and key scopes; require positive cleanup",
+          "skipped": true
+        },
+        {
+          "name": "Fresh producer and history readback before publication",
+          "skipped": true
+        },
+        {
+          "name": "Validate every signed byte, native cleanup and Root supervisor",
+          "skipped": true
+        },
+        {
+          "name": "Stage hash-bound public receipts and signed payload",
+          "skipped": true
+        },
+        {
+          "name": "Upload qualified internal bytes only; no release or deploy",
+          "skipped": true
+        },
+        {
+          "name": "Sanitized signing and Root cleanup evidence only",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f1/job",
+          "command_sha256": "56ca6d138fbe2b7fb6fed774862abda88248db13057d9f6d4d402ef5ba96da53",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "{\"authenticated\":false,\"automatic_retry\":false,\"native_receipt_before_override\":{\"status\":\"missing\",\"value\":null},\"native_result\":{\"status\":\"missing\",\"value\":null},\"private_validation\":{\"status\":\"missing\",\"value\":null},\"promotion_allowed\":false,\"release_qualified\":false,\"root_final\":{\"status\":\"missing\",\"value\":null},\"schema\":\"costflow.signing_failure_evidence.v1\"}\n",
+          "stderr": ""
+        },
+        {
+          "name": "actions/upload-artifact",
+          "dependency": "Actions upload wrapper MODEL",
+          "members": [
+            "costflow-signing-diagnostic.zip"
+          ],
+          "actual_archive_bytes": 495,
+          "actual_uploaded_bytes": 660,
+          "exit_code": 0
+        }
+      ]
+    },
+    {
+      "case": "test_complete_rebind_handoff_f2",
+      "receipt_sha256": "075d0dd77bf7dca233ec64d28af6ff762ab13185844385634104377562f31ef7",
+      "failed": true,
+      "fault": "prepare-bad-hash",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "steps": [
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/setup-python",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "Secret-free public leaf and in-memory PFX profile before custody",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f2/job/entry-code",
+          "command_sha256": "9f4d33d8fe7943ad24de55489d6f6984770fe56bcbf586eb19e14958db79a5f2",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "Authenticate producer and retain complete workflow history",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f2/job/entry-code",
+          "command_sha256": "5a28efe9a89816a055621099c770a3477dfcc987b13803a8c957a573d4c1a115",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "actions/download-artifact",
+          "dependency": "original artifact download MODEL",
+          "exit_code": 0
+        },
+        {
+          "name": "Reconstruct and approve this request before PFX exposure",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f2/job/entry-code",
+          "command_sha256": "99102a739bdef8af3457e3450b46d80d391b186fd5f5d10968420e900ad6636c",
+          "substitutions": [],
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "Exception: /workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f2/step-07.ps1:19\nLine |\n  19 |  \u2026 () -cne $binding.sha){throw 'Preparation output binding unavailable'}\n     |                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n     | Preparation output binding unavailable\n"
+        },
+        {
+          "name": "Sign within owned Root and key scopes; require positive cleanup",
+          "skipped": true
+        },
+        {
+          "name": "Fresh producer and history readback before publication",
+          "skipped": true
+        },
+        {
+          "name": "Validate every signed byte, native cleanup and Root supervisor",
+          "skipped": true
+        },
+        {
+          "name": "Stage hash-bound public receipts and signed payload",
+          "skipped": true
+        },
+        {
+          "name": "Upload qualified internal bytes only; no release or deploy",
+          "skipped": true
+        },
+        {
+          "name": "Sanitized signing and Root cleanup evidence only",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f2/job",
+          "command_sha256": "56ca6d138fbe2b7fb6fed774862abda88248db13057d9f6d4d402ef5ba96da53",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "{\"authenticated\":false,\"automatic_retry\":false,\"native_receipt_before_override\":{\"status\":\"missing\",\"value\":null},\"native_result\":{\"status\":\"missing\",\"value\":null},\"private_validation\":{\"status\":\"missing\",\"value\":null},\"promotion_allowed\":false,\"release_qualified\":false,\"root_final\":{\"status\":\"missing\",\"value\":null},\"schema\":\"costflow.signing_failure_evidence.v1\"}\n",
+          "stderr": ""
+        },
+        {
+          "name": "actions/upload-artifact",
+          "dependency": "Actions upload wrapper MODEL",
+          "members": [
+            "costflow-signing-diagnostic.zip"
+          ],
+          "actual_archive_bytes": 495,
+          "actual_uploaded_bytes": 660,
+          "exit_code": 0
+        }
+      ]
+    },
+    {
+      "case": "test_complete_rebind_handoff_f3",
+      "receipt_sha256": "c706eed7dc22273e36c9ddb1753f57f35ddc0a5d37cf4626b38c06a464fabb76",
+      "failed": true,
+      "fault": "diagnostic-process",
+      "payload_files": 3,
+      "payload_bytes": 2048,
+      "steps": [
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/setup-python",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "Secret-free public leaf and in-memory PFX profile before custody",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f3/job/entry-code",
+          "command_sha256": "9f4d33d8fe7943ad24de55489d6f6984770fe56bcbf586eb19e14958db79a5f2",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "Authenticate producer and retain complete workflow history",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f3/job/entry-code",
+          "command_sha256": "5a28efe9a89816a055621099c770a3477dfcc987b13803a8c957a573d4c1a115",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "actions/download-artifact",
+          "dependency": "original artifact download MODEL",
+          "exit_code": 0
+        },
+        {
+          "name": "Reconstruct and approve this request before PFX exposure",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f3/job/entry-code",
+          "command_sha256": "99102a739bdef8af3457e3450b46d80d391b186fd5f5d10968420e900ad6636c",
+          "substitutions": [],
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "Exception: /workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f3/step-07.ps1:19\nLine |\n  19 |  \u2026 () -cne $binding.sha){throw 'Preparation output binding unavailable'}\n     |                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n     | Preparation output binding unavailable\n"
+        },
+        {
+          "name": "Sign within owned Root and key scopes; require positive cleanup",
+          "skipped": true
+        },
+        {
+          "name": "Fresh producer and history readback before publication",
+          "skipped": true
+        },
+        {
+          "name": "Validate every signed byte, native cleanup and Root supervisor",
+          "skipped": true
+        },
+        {
+          "name": "Stage hash-bound public receipts and signed payload",
+          "skipped": true
+        },
+        {
+          "name": "Upload qualified internal bytes only; no release or deploy",
+          "skipped": true
+        },
+        {
+          "name": "Sanitized signing and Root cleanup evidence only",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_handoff_f3/job",
+          "command_sha256": "56ca6d138fbe2b7fb6fed774862abda88248db13057d9f6d4d402ef5ba96da53",
+          "substitutions": [],
+          "exit_code": 2,
+          "stdout": "{\"schema\":\"explicit_diagnostic_process_fault\"}\n{\"schema\":\"costflow.signing_failure_evidence_unavailable.v1\",\"automatic_retry\":false,\"promotion_allowed\":false,\"reject_code\":\"PUBLIC_DIAGNOSTIC_PROCESS_FAILED\",\"release_qualified\":false}\n",
+          "stderr": ""
+        },
+        {
+          "name": "actions/upload-artifact",
+          "dependency": "Actions upload wrapper MODEL",
+          "members": [
+            "costflow-signing-diagnostic-failure.json"
+          ],
+          "actual_archive_bytes": 186,
+          "actual_uploaded_bytes": 369,
+          "exit_code": 0
+        }
+      ]
+    },
+    {
+      "case": "test_complete_rebind_workflow_0",
+      "receipt_sha256": "8fc54d9d46167984f506222541e3333417a513ffc16cec74a276441953f2dcae",
+      "failed": false,
+      "fault": null,
+      "payload_files": 3106,
+      "payload_bytes": 421692477,
+      "steps": [
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/setup-python",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "Secret-free public leaf and in-memory PFX profile before custody",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_workflow_0/job/entry-code",
+          "command_sha256": "9f4d33d8fe7943ad24de55489d6f6984770fe56bcbf586eb19e14958db79a5f2",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "actions/checkout",
+          "dependency": "local exact Git checkout / interpreter",
+          "exit_code": 0
+        },
+        {
+          "name": "Authenticate producer and retain complete workflow history",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_workflow_0/job/entry-code",
+          "command_sha256": "5a28efe9a89816a055621099c770a3477dfcc987b13803a8c957a573d4c1a115",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "actions/download-artifact",
+          "dependency": "original artifact download MODEL",
+          "exit_code": 0
+        },
+        {
+          "name": "Reconstruct and approve this request before PFX exposure",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_workflow_0/job/entry-code",
+          "command_sha256": "99102a739bdef8af3457e3450b46d80d391b186fd5f5d10968420e900ad6636c",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "{\"fixed_approval_consistent\": true, \"execution_enabled\": false, \"signing_allowed\": false, \"promotion_allowed\": false, \"release_qualified\": false, \"native_verification_performed\": false}\n",
+          "stderr": ""
+        },
+        {
+          "name": "Sign within owned Root and key scopes; require positive cleanup",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_workflow_0/job/entry-code",
+          "command_sha256": "48eba834db884db1c7c7530c1e516da4ccfbb6370d0d999b216bd2f39872896b",
+          "substitutions": [
+            {
+              "command": "./scripts/fixed_signing_runtime/Invoke-BoundedPublicRootRehearsal.ps1",
+              "dependency": "PFX/native Root/key/signing/TSA/cleanup MODEL; same parameters"
+            }
+          ],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        {
+          "name": "Fresh producer and history readback before publication",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_workflow_0/job/entry-code",
+          "command_sha256": "fa6f8472862b970b530f8893dd12ce29f815d31a95de9232ba10e770e743ed7b",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "{\"schema\": \"costflow.fixed_signing_dispatch_plan.v1\", \"method\": \"POST\", \"url\": \"https://api.github.com/repos/justintanghx/CostFlow-Signing/actions/workflows/cloud-signing-fixed.yml/dispatches\", \"body\": {\"ref\": \"costflow-signing-fixed-v5\", \"inputs\": {\"inventory_sha256\": \"f6d53eabbd4ff4e458147b8fcbfca70b04d967a79ddde504711c53ee59425859\", \"artifact_id\": \"200\", \"source_commit\": \"496184e3c614a442a3ec4809786f1a1796b07a9d\", \"build_run_id\": \"100\", \"artifact_sha256\": \"fd764a4020f211539c6f24a3a8aa7c953a0bdf60a30b6060a24fdfe1274dcda6\", \"manifest_sha256\": \"3d9e5ecffacc5147dc9ba15eef6517529a9a77d1a67f44ee188b30586c98bce1\"}}, \"request_sent\": false, \"api_version\": \"2026-03-10\", \"execution_allowed\": false, \"signing_allowed\": false, \"release_allowed\": false, \"deploy_allowed\": false, \"missing_authorizations\": [], \"request_fingerprint\": \"44320d34c2e3014c9d3eb460604fbc236afa47cb4b3b02ffda1416ff7d561f11\", \"display_title\": null}\n{\"fixed_request_authority_consistent\": true, \"execution_enabled\": false, \"signing_allowed\": false, \"promotion_allowed\": false, \"release_qualified\": false, \"native_verification_performed\": false}\nFixed public API metadata captured; no signing/release authority inferred\n",
+          "stderr": ""
+        },
+        {
+          "name": "Validate every signed byte, native cleanup and Root supervisor",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_workflow_0/job/entry-code",
+          "command_sha256": "9406538024bda56e02e0862c481ae764df26758d9c4fc111408f311d80af7a26",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "{\"publication_receipt_consistent\": true, \"receipt_authenticated\": false, \"execution_enabled\": false, \"signing_allowed\": false, \"promotion_allowed\": false, \"release_qualified\": false, \"native_verification_performed\": false}\n{\"temporary_root_cleanup_consistent\": true, \"receipt_authenticated\": false, \"execution_enabled\": false, \"signing_allowed\": false, \"promotion_allowed\": false, \"release_qualified\": false, \"native_verification_performed\": false}\n",
+          "stderr": ""
+        },
+        {
+          "name": "Stage hash-bound public receipts and signed payload",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_workflow_0/job/entry-code",
+          "command_sha256": "1ce8596dc02b051d267330f9c7aee34bf486300835a4bd2cd30e4bb73f08a970",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "{\"schema\": \"costflow.fixed_signing_result_archive.v1\", \"archive\": \"costflow-fixed-result.zip\", \"bytes\": 1670098, \"sha256\": \"3e98ab73801c086d380d08a4e0a520008cd48498c23fbefca3f6f81c695c2811\", \"unpacked_bytes\": 422978579, \"member_count\": 3119, \"upload_bytes_limit\": 251658240, \"wrapper_reserve_bytes\": 1048576, \"diagnostic_reserve_bytes\": 131072, \"retention_days\": 1, \"promotion_allowed\": false}\n",
+          "stderr": ""
+        },
+        {
+          "name": "actions/upload-artifact",
+          "dependency": "Actions upload wrapper MODEL",
+          "members": [
+            "costflow-fixed-result.zip"
+          ],
+          "actual_archive_bytes": 1670098,
+          "actual_uploaded_bytes": 1670501,
+          "exit_code": 0
+        },
+        {
+          "name": "Sanitized signing and Root cleanup evidence only",
+          "cwd": "/workspace/costflow-control-version-bindings-v5-20261005-evidence/full-combo-material/test_complete_rebind_workflow_0/job",
+          "command_sha256": "56ca6d138fbe2b7fb6fed774862abda88248db13057d9f6d4d402ef5ba96da53",
+          "substitutions": [],
+          "exit_code": 0,
+          "stdout": "{\"authenticated\":false,\"automatic_retry\":false,\"native_receipt_before_override\":{\"status\":\"invalid\",\"value\":null},\"native_result\":{\"status\":\"available\",\"value\":{\"attempts\":[{\"endpoint\":\"http://timestamp.digicert.com\",\"exit_code\":0}],\"cleanup\":{\"abrupt_termination_proved\":false,\"buffer_clear_attempted\":true,\"certificate_absent\":true,\"certificate_context_delete_succeeded\":true,\"certificate_creation_confirmed\":true,\"key_container_absent\":true,\"key_creation_confirmed\":true,\"key_finalized\":true,\"key_handle_delete_succeeded\":true,\"mutation_outcome_known\":true,\"ownership_identity_verified\":true,\"provider_release_succeeded\":true,\"script_private_blob_file_created\":false,\"secret_references_released\":true},\"native_codes\":{\"CertificateAdd\":true,\"CertificateAddError\":\"0x00000000\",\"CertificateDelete\":true,\"CertificateDeleteError\":\"0x00000000\",\"Create\":\"0x00000000\",\"ExceptionOperations\":[],\"ExportPolicy\":\"0x00000000\",\"Finalize\":\"0x00000000\",\"KeyDelete\":\"0x00000000\",\"KeyFree\":null,\"LoadPrivateBlob\":\"0x00000000\",\"NativeCreate\":\"0x00000000\",\"ProviderFree\":\"0x00000000\",\"ProviderOpen\":\"0x00000000\"},\"stage\":\"complete\",\"succeeded\":true}},\"private_validation\":{\"status\":\"available\",\"value\":{\"cleanup_errors\":[],\"cleanup_errors_truncated\":false,\"primary_failure\":null}},\"promotion_allowed\":false,\"release_qualified\":false,\"root_final\":{\"status\":\"available\",\"value\":{\"baseline_preserved\":true,\"cleanup_confirmed\":true,\"core_exit_code\":0,\"created\":true,\"introduced_absent\":true,\"mutation_known\":true,\"native_codes\":{\"add\":true,\"add_error\":0,\"delete\":true,\"delete_error\":0},\"passed\":true,\"preexisting\":false,\"store_closed\":true}},\"schema\":\"costflow.signing_failure_evidence.v1\"}\n",
+          "stderr": ""
+        },
+        {
+          "name": "actions/upload-artifact",
+          "skipped": true
+        }
+      ]
+    }
+  ],
+  "independent_byte_review": {
+    "exact_signing_members": 37,
+    "regular_modes_and_crc_checked": true,
+    "changed_from_unexecuted_v4_proposal": [
+      ".github/workflows/cloud-signing-fixed.yml",
+      "scripts/Get-CostFlowFixedSigningMetadata.ps1",
+      "scripts/cloud_fixed_signing.py",
+      "scripts/cloud_fixed_signing_policy.json",
+      "scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1",
+      "scripts/fixed_signing_runtime/release_signing_preflight.py",
+      "scripts/fixed_signing_runtime/source-map.json"
+    ],
+    "exact_producer_code_file_hashes": 15,
+    "producer_identity": {
+      "commit": "859230873644f553745bf83efc204dd605796d66",
+      "tree": "b3616d1ed48a4a31eec1f6c507b0b6813dca1299"
+    },
+    "producer_policy_hashes_reconstructed": true,
+    "core_metadata_root_and_authority_ref": "costflow-signing-fixed-v5",
+    "shared_preflight_only_changes_closed_route_set": true,
+    "source_map_actual_hashes_checked": true,
+    "old_v4_packet_manifest_sha256": "86d05778aefdb486d247affe71ed1e8f9765c094bb10b4637ce6bd213cc06db4",
+    "new_manifest_sha256": "e786270de8cc2478ebdfa97c0fbd71c6ccd44a970455dab30d76c0aceb1f6e0a",
+    "checkout_policies_disabled": true,
+    "actual_owner_baseline_pending": true,
+    "tags_written": false,
+    "dispatch_requested": false,
+    "native_qualified": false
+  },
+  "installed_v4": {
+    "commit": "181cc0703fece4a6dbe187c068a3945497b437bc",
+    "observation_source": "parent owner report; fresh owner original37 baseline pending",
+    "tag_preserved": true
+  },
+  "old_v4_proposal": {
+    "head": "12d316826e2a919a17d837dbefee1dc0acfd1ae1",
+    "executed": false,
+    "superseded": true,
+    "original_files_unchanged": true
+  },
+  "main_written": false,
+  "refs_written": false,
+  "variables_written": false,
+  "secrets_changed": false,
+  "native_qualified": false,
+  "ci_qualified": false,
+  "ci_run_pending_terminal": 37277861168,
+  "synthetic_observations": [
+    "CI/API/SDK/PFX/native signing/TSA/Root"
+  ],
+  "real_executed_layers": [
+    "actual YAML PowerShell/Python CLIs",
+    "producer authority",
+    "source strategy and source profile",
+    "runtime/shared authority preflight",
+    "private adapter authorization",
+    "archives and publication gates",
+    "controller positive readback",
+    "fresh Git owner fixture commit/tree",
+    "later artifact authority preserving frozen identity"
+  ]
+}
