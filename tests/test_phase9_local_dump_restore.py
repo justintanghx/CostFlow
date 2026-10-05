@@ -451,7 +451,8 @@ def test_staging_wrong_postgres_version_fails_and_cleans_owned_container(tmp_pat
     assert not any("pg_restore" in command for command, _ in fake.calls)
 
 
-def test_staging_mocked_apply_retains_gate_and_owner_cleanup(tmp_path):
+@pytest.mark.parametrize("artifact_newlines,expected_code", [("lf", 0), ("crlf", 2)])
+def test_staging_mocked_apply_retains_gate_and_owner_cleanup(tmp_path, artifact_newlines, expected_code):
     args, _, _ = _staging_request(tmp_path)
     args.insert(0, "--apply")
     digest = hashlib.sha256((tmp_path / "production.dump").read_bytes()).hexdigest()
@@ -465,13 +466,21 @@ def test_staging_mocked_apply_retains_gate_and_owner_cleanup(tmp_path):
             return fake(["docker", *command[3:]], **kwargs)
         assert command[1] == str(ROOT / "scripts/phase9_application_restore_gate.py")
         assert kwargs["env"]["PGDATABASE"] == "costflow_staging_unit0001"
-        (tmp_path / "application.json").write_text(APPLICATION_RESTORE_OUTPUT)
+        artifact = APPLICATION_RESTORE_OUTPUT.encode("utf-8")
+        if artifact_newlines == "crlf":
+            artifact = artifact.replace(b"\n", b"\r\n")
+        (tmp_path / "application.json").write_bytes(artifact)
         return _completed(command, APPLICATION_RESTORE_OUTPUT)
 
-    assert mod.main(args, runner=runner, run_id_factory=lambda: RUN_ID,
-                    sleeper=lambda _: None, stdout=StringIO(), environ={}) == 0
+    code = mod.main(args, runner=runner, run_id_factory=lambda: RUN_ID,
+                    sleeper=lambda _: None, stdout=StringIO(), environ={})
     result = json.loads((tmp_path / "restore.json").read_text())
-    assert result["verification"]["status"] == "passed"
+    assert code == expected_code, result.get("error_code")
+    if expected_code == 0:
+        assert result["verification"]["status"] == "passed"
+    else:
+        assert result["status"] == "failed"
+        assert result["error_code"] == "application_restore_evidence_mismatch"
     assert result["cleanup"]["status"] == "passed"
     assert result["restore"]["preserve_owner"] is True
     assert result["restore"]["preserve_acl"] is True
