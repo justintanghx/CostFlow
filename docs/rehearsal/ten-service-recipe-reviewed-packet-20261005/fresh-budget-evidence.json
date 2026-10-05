@@ -1,0 +1,127 @@
+{
+  "binding": {
+    "construction_sha": "66ba891081efe84907db7410e830e4de41afd060",
+    "construction_tree": "65c146bb2f5af4101adbce3025c5bca2d94f2952",
+    "dispatch_ref": "prep/cloud-ten-recipe-boundaries-20261005",
+    "source_sha": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+    "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a"
+  },
+  "ledger_observation": {
+    "earlier_D_actuals_not_resubtracted": [
+      {
+        "actual_already_replaced_old_reservation": true,
+        "artifact_bytes": 2429,
+        "charge_units": 2,
+        "deducted_again": false,
+        "job_id": 111901489319,
+        "job_seconds": 62,
+        "run_id": 37350993621
+      },
+      {
+        "actual_already_replaced_old_reservation": true,
+        "artifact_bytes": 2199,
+        "charge_units": 2,
+        "deducted_again": false,
+        "job_id": 111931863465,
+        "job_seconds": 99,
+        "run_id": 37359979149
+      }
+    ],
+    "is_current_complete_repository_artifact_reread": false,
+    "phase_artifact_bytes": 47812990,
+    "previous_D_actual": {
+      "actual_charge_units_source": "parent confirmed; D does not infer billing units from runtime alone",
+      "artifact_bytes": 2685,
+      "charge_units": 5,
+      "current_ledger_status": "actual",
+      "job_id": 111950101858,
+      "job_seconds": 252,
+      "old_reservation_still_deducted": false,
+      "old_reserved_artifact_bytes": 2097152,
+      "old_reserved_units": 25,
+      "posted_in_new_provider_snapshot": null,
+      "posting_resolution": "not independently attributed; no repeated deduction under parent conservative cap",
+      "release_is_not_provider_credit": true,
+      "replace_not_append": true,
+      "reservation_release_artifact_bytes": 2094467,
+      "reservation_release_units": 20,
+      "run_id": 37365674103
+    },
+    "previous_actual_units_not_deducted_again": [
+      202,
+      4,
+      2,
+      2,
+      5
+    ],
+    "rolling_active_artifact_bytes": 56928515
+  },
+  "official_observations": [
+    {
+      "at_utc": "2026-10-05T20:33:15Z",
+      "billable_usd_decimal": "0",
+      "consumed_usd_decimal": "8.08",
+      "discounts_usd_decimal": "8.08",
+      "included_units_limit_decimal": "2000",
+      "included_units_remaining_decimal": "653.3",
+      "included_units_used_decimal": "1346.7",
+      "parent_reported_detail": "billable0 consumed/discounts8.08",
+      "source": "https://github.com/settings/billing"
+    },
+    {
+      "alarm_observed": false,
+      "all_SKUs_billed_usd_decimal": "0",
+      "at_utc": "2026-10-05T20:33:34Z",
+      "linux_units": 245,
+      "source": "https://github.com/settings/billing",
+      "storage_gb_hours_is_not_current_bytes": true,
+      "storage_usage_gb_hours_decimal": "5.83",
+      "windows_units": 661
+    },
+    {
+      "actions_budget_usd_decimal": "0",
+      "at_utc": "2026-10-05T20:33:48Z",
+      "source": "https://github.com/settings/billing/budgets",
+      "spent_usd_decimal": "0",
+      "stop_usage": true
+    }
+  ],
+  "parent_allocation_decision": {
+    "allocation_method": "conservative_ceiling_directly_authorized_by_parent",
+    "ceiling_is_official_balance": false,
+    "included_artifact_allowance_bytes": 2097152,
+    "included_units_ceiling_decimal": "290",
+    "new_D_artifact_bytes_to_reserve_once": 2097152,
+    "new_D_units_to_reserve_once": 25,
+    "no_historical_balance_arithmetic": true,
+    "old_D25_or_2MiB_reservation_deducted_again": false,
+    "ordinary_new_user_approval_required": false,
+    "previous_actuals_deducted_again": false,
+    "reason": "Below previous320 and current official653.3; retain producer80/sign70 and further safety margin for uncertain posting; parent direct conservative allocation, no repeated actual or reservation deduction",
+    "retained_producer_units": 80,
+    "retained_sign_units": 70,
+    "source_mode": "parent_consolidated_available_before_new_run"
+  },
+  "provenance": {
+    "D_independent_provider_read": false,
+    "evidence_hash_scope": "byte hash of this parent-reported observation/binding/allocation receipt; not a raw provider page or screenshot hash",
+    "private_screenshot_hash_available_to_D": false,
+    "provider_reads_performed_by": "owner/parent via cloud browser read-only",
+    "raw_private_pages_included": false,
+    "reported_to_D_at": "2026-10-05",
+    "source_thread": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b"
+  },
+  "schema": "costflow.ten_reviewed.parent_fresh_official_evidence.v1",
+  "scope": {
+    "D_cloud_actions": 0,
+    "D_production_calls": 0,
+    "one_dispatch_by_parent_only": true,
+    "raw_page_private_credentials_or_business_data": false
+  },
+  "time_gate": {
+    "budget_reviewed_at_utc": "2026-10-05T20:33:15Z",
+    "freshness_cutoff_utc": "2026-10-05T21:33:15Z",
+    "latest_full25minute_actual_job_entry_utc": "2026-10-05T21:08:15Z",
+    "submission_is_not_actual_job_entry": true
+  }
+}

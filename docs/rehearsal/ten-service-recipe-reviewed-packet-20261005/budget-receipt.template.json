@@ -1,0 +1,99 @@
+{
+  "allowed_source_modes": [
+    "parent_consolidated_available_before_new_run",
+    "raw_same_snapshot_plus_reconciled_ledger"
+  ],
+  "calculation_source_mode": null,
+  "construction_commit": "66ba891081efe84907db7410e830e4de41afd060",
+  "earlier_D_actuals_not_resubtracted": [
+    {
+      "actual_already_replaced_old_reservation": true,
+      "artifact_bytes": 2429,
+      "charge_units": 2,
+      "deducted_again": false,
+      "job_id": 111901489319,
+      "job_seconds": 62,
+      "run_id": 37350993621
+    },
+    {
+      "actual_already_replaced_old_reservation": true,
+      "artifact_bytes": 2199,
+      "charge_units": 2,
+      "deducted_again": false,
+      "job_id": 111931863465,
+      "job_seconds": 99,
+      "run_id": 37359979149
+    }
+  ],
+  "formulas": {
+    "consolidated_mode_units": "available_pre = exact parent consolidated units; do not subtract any ledger row again",
+    "dispatch_minutes_input": "floor(available_pre) before current new reservation",
+    "new_reservation": "available_after = available_pre -25; artifact_available_after = artifact_available_pre -2097152; once only",
+    "posted_previous_D": "latest previousD contributes0 unposted if reflected in snapshot; otherwise5units/2685B once in aggregate totals; old25/2MiB contributes0; consolidated mode never resubtracts it",
+    "raw_mode_artifacts": "available_artifact_pre = included_limit - official_used - unposted_actual_bytes - other_pending_reserved_bytes",
+    "raw_mode_units": "available_pre = official_remaining_after_posted_usage - unposted_actual_total - other_pending_reservations"
+  },
+  "official_snapshot": {
+    "billing_period": null,
+    "included_artifact_bytes_limit": null,
+    "included_units_remaining_after_posted_usage": null,
+    "official_artifact_bytes_used": null,
+    "private_evidence_sha256": null,
+    "reviewed_at_utc": null,
+    "snapshot_identifier": null,
+    "zero_dollar_hard_stop_confirmed": null
+  },
+  "parent_consolidated_available_before_new_run": {
+    "artifact_bytes": null,
+    "includes_other_pending_usage_and_reservations": null,
+    "includes_previous_D_actual_and_released_reservation": null,
+    "units_decimal": null
+  },
+  "prior_D_reconciliation": {
+    "actual_charge_units_source": "parent confirmed; D does not infer billing units from runtime alone",
+    "artifact_bytes": 2685,
+    "charge_units": 5,
+    "current_ledger_status": "actual",
+    "job_id": 111950101858,
+    "job_seconds": 252,
+    "old_reservation_still_deducted": false,
+    "old_reserved_artifact_bytes": 2097152,
+    "old_reserved_units": 25,
+    "posted_in_new_provider_snapshot": null,
+    "posting_resolution": "not independently attributed; no repeated deduction under parent conservative cap",
+    "release_is_not_provider_credit": true,
+    "replace_not_append": true,
+    "reservation_release_artifact_bytes": 2094467,
+    "reservation_release_units": 20,
+    "run_id": 37365674103
+  },
+  "raw_same_snapshot_plus_reconciled_ledger": {
+    "other_pending_reservation_artifact_bytes": null,
+    "other_pending_reservation_units_decimal": null,
+    "previous_D_actual_is_posted": null,
+    "previous_D_in_unposted_totals_artifact_bytes": null,
+    "previous_D_in_unposted_totals_units": null,
+    "unposted_actual_artifact_bytes": null,
+    "unposted_actual_charge_units_decimal": null
+  },
+  "result": {
+    "available_artifact_bytes_after_single_new_reservation": null,
+    "available_artifact_bytes_pre_new_run": null,
+    "available_units_after_single_new_reservation_decimal": null,
+    "available_units_pre_new_run_decimal": null,
+    "dispatch_ready": false,
+    "freshness_cutoff_utc": null,
+    "included_minutes_remaining_input": null,
+    "latest_full_ceiling_actual_job_entry_utc": null,
+    "new_reservation_applied_in_this_document": false
+  },
+  "schema": "costflow.ten_reviewed.budget_receipt_template.v1",
+  "scope": {
+    "cloud_actions": 0,
+    "new_user_permission_requested": false,
+    "provider_account_read_by_this_workstream": false
+  },
+  "source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a",
+  "state": "pending official snapshot; no quota value fabricated"
+}
