@@ -97,31 +97,59 @@ def load_runtime(source):
 
 
 class Samples:
-    def __init__(self, recovery, *, peak, floor=8 * GIB):
+    def __init__(self, recovery, *, peak, floor=8 * GIB, continue_after_fault=False):
         self.recovery, self.peak, self.floor = recovery, peak, floor
+        self.continue_after_fault = continue_after_fault
         self.started = datetime.now(UTC)
-        self.root_baseline = shutil.disk_usage("/").free
         self.values, self.errors, self.stop = [], [], threading.Event()
+        try:
+            self.root_baseline = shutil.disk_usage("/").free
+        except OSError:
+            self.root_baseline = None
+            self.errors.append("resource_readback_unverified")
         self.thread = threading.Thread(target=self.watch, daemon=True)
 
     def sample(self):
         value = {"elapsed_seconds": (datetime.now(UTC) - self.started).total_seconds(),
-                 "root_available_bytes": shutil.disk_usage("/").free,
-                 "available_memory_bytes": self.recovery.memory_headroom()["effective_available_bytes"]}
+                 "root_available_bytes": None, "available_memory_bytes": None}
+        faults = []
+        for key, read in (("root_available_bytes", lambda: shutil.disk_usage("/").free),
+                          ("available_memory_bytes", lambda: self.recovery.memory_headroom()["effective_available_bytes"])):
+            try:
+                value[key] = read()
+                require(type(value[key]) is int and value[key] >= 0, "resource_readback_unverified")
+            except Exception:
+                value[key] = None
+                faults.append("resource_readback_unverified")
         self.values.append(value)
-        require(value["root_available_bytes"] >= self.floor and value["available_memory_bytes"] >= GIB
-                and self.root_baseline - value["root_available_bytes"] <= self.peak, "live_reserve_breached")
+        if value["root_available_bytes"] is not None:
+            if value["root_available_bytes"] < self.floor:
+                faults.append("root_reserve_breached")
+            if self.root_baseline is None:
+                faults.append("resource_readback_unverified")
+            elif self.root_baseline - value["root_available_bytes"] > self.peak:
+                faults.append("disk_growth_breached")
+        if value["available_memory_bytes"] is not None and value["available_memory_bytes"] < GIB:
+            faults.append("memory_reserve_breached")
+        self.errors.extend(code for code in faults if code not in self.errors)
+        require(not faults, "live_reserve_breached" if "resource_readback_unverified" not in faults else "live_sampler_readback_failed")
 
     def watch(self):
         while not self.stop.wait(0.5):
             try:
                 self.sample()
             except BaseException:
-                self.errors.append("live_sampler_or_reserve_failed")
-                return
+                if not self.errors:
+                    self.errors.append("live_sampler_or_reserve_failed")
+                if not self.continue_after_fault:
+                    return
 
     def begin(self):
-        self.sample()
+        try:
+            self.sample()
+        except Blocked:
+            if not self.continue_after_fault:
+                raise
         self.thread.start()
         return self
 
@@ -131,8 +159,10 @@ class Samples:
     def end(self):
         self.stop.set()
         self.thread.join(timeout=2)
-        self.sample()
-        self.check()
+        try:
+            self.sample()
+        finally:
+            self.check()
         require(not self.thread.is_alive(), "sampler_not_reaped")
 
 
@@ -160,6 +190,41 @@ def image_removal_order(images, baseline):
     return result
 
 
+def image_cleanup_plan(images, baseline, pulls, run_id, container_images=()):
+    """Include registered new bases; preserve foreign references and their ancestors."""
+    require(len(images) <= 256 and all(re.fullmatch(r"sha256:[0-9a-f]{64}", i) for i in images), "image_inventory_bound")
+    require(all(type(entry["reference"]) is str and 0 < len(entry["reference"]) < 512
+                and re.fullmatch(r"sha256:[0-9a-f]{64}", entry["image_id"])
+                and type(entry["completed"]) is bool for entry in pulls), "pull_manifest_unverified")
+    labeled = {i for i, row in images.items() if (row.get("Config", {}).get("Labels") or {}).get(LABEL) == run_id}
+    require(not labeled & baseline, "baseline_image_deletion_refused")
+    acquired = {entry["image_id"] for entry in pulls}
+    require(not acquired & baseline, "baseline_image_deletion_refused")
+    candidates = labeled | (acquired & images.keys())
+    allowed_refs = {i: {entry["reference"] for entry in pulls if entry["image_id"] == i} for i in candidates}
+    tags = {"costflow-ten-" + run_id + "-" + service + ":synthetic" for service in ("business_api", "admin_service", "ai_gateway")}
+    for identity in labeled:
+        allowed_refs[identity].update(tags)
+    shared = set(container_images) | (images.keys() - candidates)
+    for identity in candidates:
+        row = images[identity]
+        refs = set(row.get("RepoTags") or []) | set(row.get("RepoDigests") or [])
+        if refs - allowed_refs[identity]:
+            shared.add(identity)
+    protected = set()
+    for identity in shared:
+        seen = set()
+        while identity in images:
+            require(identity not in seen, "owned_image_graph_cycle")
+            seen.add(identity)
+            if identity in candidates:
+                protected.add(identity)
+            identity = images[identity].get("Parent")
+    removable = candidates - protected
+    order = image_removal_order({i: images[i] for i in removable}, set(images) - removable | baseline)
+    return {"order": order, "protected": sorted(protected), "allowed_refs": allowed_refs}
+
+
 class Acquisition:
     def __init__(self, runtime, recovery, owners, source, private, deadline, review):
         self.rt, self.recovery, self.owners, self.source = runtime, recovery, owners, source
@@ -169,6 +234,7 @@ class Acquisition:
         self.active_created = None
         self.baseline, self.baseline_images, self.runtime_result = None, set(), None
         self.observations = {}
+        self.cleanup_monitor, self.image_plan = None, None
         self.owner = owners.OwnedStack({}, runner=self.command)
         self.owner.run_id = self.run_id
         self.owner.on_change = self.journal
@@ -198,6 +264,7 @@ class Acquisition:
             "active": None if self.active is None else {"pid": self.active.pid, "args": self.active.args,
                 "created": self.active_created},
             "runtime_result": self.runtime_result}
+        value["image_cleanup_plan"] = getattr(self, "image_plan", None)
         require(self.journal_index < 512, "journal_bound")
         path = self.private / f"state-{self.journal_index:03d}.json"
         self.journal_index += 1
@@ -213,12 +280,20 @@ class Acquisition:
         cleanup = self.owner.cleanup_mode
         if not cleanup:
             self.check()
+        else:
+            require(time.monotonic() + 4 < self.deadline, "cleanup_deadline")
         docker = argv[0] == "docker"
         if docker:
             argv = ["docker", "--config", str(self.docker_config), "--host", "unix:///var/run/docker.sock",
                     *argv[3:]] if argv[1:3] == ["--host", "unix:///var/run/docker.sock"] else [
                         "docker", "--config", str(self.docker_config), "--host", "unix:///var/run/docker.sock", *argv[1:]]
         require(argv[0] in {"docker", "git"}, "command_scope_rejected")
+        if cleanup:
+            tail = argv[5:]
+            operations = {"image": {"ls", "inspect", "rm"}, "container": {"ls", "inspect"},
+                          "network": {"ls", "inspect", "rm"}, "volume": {"ls"}}
+            require(docker and (tail[:1] == ["rm"] or (len(tail) >= 2 and tail[1] in operations.get(tail[0], set()))),
+                    "cleanup_command_scope_rejected")
         env = self.owners.clean_env() | {"COSTFLOW_AUTH_RUN_ID": self.run_id}
         if docker and "build" in argv:
             env["DOCKER_BUILDKIT"] = "0"  # Classic builder honors the explicit memory/CPU flags.
@@ -227,19 +302,25 @@ class Acquisition:
             file_limit = 64 * MIB if argv[0] == "git" else (2 * MIB if docker and argv[5:6] == ["cp"] else 64 * 1024)
             resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))
             signal.pthread_sigmask(signal.SIG_SETMASK, set())
-        finish = min(self.deadline, time.monotonic() + kwargs.get("timeout", 30))
+        finish = min(self.deadline - 4, time.monotonic() + kwargs.get("timeout", 30))
+        self.owner.deadline = self.deadline
         with tempfile.TemporaryFile() as capture:
             with self.owners.deferred_signals():
                 proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=capture, stderr=capture,
                     env=env, start_new_session=True, preexec_fn=limits)
-                created = self.owners.psutil.Process(proc.pid).create_time()
-                self.owner.processes.append((proc, created))
+                self.owner.processes.append((proc, None))
                 self.active = proc
-                self.active_created = created
+                self.active_created = None
             try:
+                try:
+                    created = self.owners.psutil.Process(proc.pid).create_time()
+                except self.owners.psutil.NoSuchProcess:
+                    created = None
+                self.owner.processes[-1] = (proc, created)
+                self.active_created = created
                 self.journal()
                 while proc.poll() is None:
-                    require(time.monotonic() < finish, "acquisition_command_timeout")
+                    require(time.monotonic() < finish, "cleanup_command_timeout" if cleanup else "acquisition_command_timeout")
                     if not cleanup:
                         self.check()
                     time.sleep(0.1)
@@ -252,7 +333,7 @@ class Acquisition:
                     error = output.removeprefix("[]\n").strip()
                 return subprocess.CompletedProcess(argv, proc.returncode, output, error)
             finally:
-                self.owner.stop_native(proc, created)
+                self.owner.stop_native(proc, self.active_created)
                 self.active = None
 
     def docker(self, *args, seconds=30, absent=False):
@@ -370,6 +451,7 @@ class Acquisition:
         adapted = recipe(raw, base, self.run_id).encode()
         dockerfile = self.file(context / "Dockerfile.bound", adapted)
         tag = "costflow-ten-" + self.run_id + "-" + service + ":synthetic"
+        require(self.inspect("image", tag, absent=True) is None, "build_tag_collision")
         self.docker("build", "--quiet", "--no-cache", "--rm", "--force-rm", "--pull=false", "--platform", "linux/amd64",
             "--memory", "1024m", "--memory-swap", "1024m", "--cpu-period", "100000", "--cpu-quota", "100000",
             "--build-arg", "COSTFLOW_SOURCE_COMMIT=" + self.review["CF_SOURCE_SHA"],
@@ -484,13 +566,22 @@ class Acquisition:
         self.runtime_result = self.rt.ten_service_execute({"admission": admission, "deadline_helpers": helpers},
             self.private / "runtime", expected_commit=self.review["CF_SOURCE_SHA"], expected_tree=self.review["CF_SOURCE_TREE"])
         self.journal()
-        require(self.runtime_result["status"] == "passed", "ten_service_runtime_failed")
+        require(self.runtime_result["status"] == "passed" and self.runtime_result.get("ten_service_qualified") is True,
+                "ten_service_runtime_failed")
 
     @staticmethod
     def sample_metadata(samples):
-        return {"count": len(samples), "elapsed_seconds": samples[-1]["elapsed_seconds"],
-            "minimum_root_available_bytes": min(s["root_available_bytes"] for s in samples),
-            "minimum_available_memory_bytes": min(s["available_memory_bytes"] for s in samples)}
+        def minimum(key):
+            values = [s[key] for s in samples if type(s[key]) is int]
+            return min(values) if values else None
+        gaps = [b["elapsed_seconds"] - a["elapsed_seconds"] for a, b in zip(samples, samples[1:], strict=False)]
+        return {"count": len(samples), "elapsed_seconds": samples[-1]["elapsed_seconds"] if samples else 0,
+            "minimum_root_available_bytes": minimum("root_available_bytes"),
+            "minimum_available_memory_bytes": minimum("available_memory_bytes"),
+            "maximum_sample_gap_seconds": max(gaps, default=0),
+            "sample_clock_order_valid": all(s["elapsed_seconds"] >= 0 for s in samples) and all(g >= 0 for g in gaps),
+            "sample_readbacks_complete": bool(samples) and all(type(s[k]) is int for s in samples for k in
+                ("root_available_bytes", "available_memory_bytes"))}
 
     def runtime_metadata(self):
         path = self.private / "runtime/receipt.json"
@@ -525,69 +616,132 @@ class Acquisition:
                 "minimum_available_memory_bytes": min(s["available_memory_bytes"] for s in samples)}
         return value
 
-    def cleanup(self):
+    def image_metadata(self, identity, *, absent=False):
+        # Read only identity/ancestry/reference/owner metadata, never image Env.
+        template = ('{"Id":{{json .Id}},"Parent":{{json .Parent}},"RepoTags":{{json .RepoTags}},'
+            '"RepoDigests":{{json .RepoDigests}},"Config":{"Labels":{"' + LABEL + '":'
+            '{{with .Config.Labels}}{{json (index . "' + LABEL + '")}}{{else}}null{{end}}}}}')
+        raw = self.docker("image", "inspect", "--format", template, identity, absent=absent)
+        if raw is None:
+            return None
+        row = json.loads(raw)
+        require(re.fullmatch(r"sha256:[0-9a-f]{64}", row["Id"]), "image_identity_unverified")
+        require(not identity.startswith("sha256:") or row["Id"] == identity, "image_identity_changed")
+        return row
+
+    def cleanup_images(self):
+        ids = set(self.docker("image", "ls", "-aq", "--no-trunc").splitlines())
+        require(len(ids) <= 256, "image_inventory_bound")
+        images = {i: self.image_metadata(i) for i in ids}
+        containers = self.docker("container", "ls", "-aq", "--no-trunc").splitlines()
+        require(len(containers) <= 32, "cleanup_container_inventory_bound")
+        container_images = {self.docker("container", "inspect", "--format", "{{.Image}}", i) for i in containers}
+        require(all(re.fullmatch(r"sha256:[0-9a-f]{64}", i) for i in container_images), "container_image_unverified")
+        for entry in self.pulls:
+            row = self.image_metadata(entry["reference"], absent=True)
+            require(row is None or row["Id"] == entry["image_id"], "pull_owner_changed")
+        plan = image_cleanup_plan(images, self.baseline_images, self.pulls, self.run_id, container_images)
+        self.image_plan = {"order": plan["order"], "protected": plan["protected"],
+            "parents": {i: row.get("Parent") for i, row in images.items()},
+            "literal_refs": {i: sorted(refs) for i, refs in plan["allowed_refs"].items()}}
+        self.journal()
+        removed, errors = [], []
+        for identity in plan["order"]:
+            require(self.image_metadata(identity) == images[identity], "image_owner_or_reference_changed")
+            # No force: a concurrent foreign container/child/reference must block deletion.
+            self.docker("image", "rm", "--no-prune", identity, seconds=5)
+            require(self.image_metadata(identity, absent=True) is None, "owned_image_remains")
+            removed.append(identity)
+        if plan["protected"]:
+            errors.append("owned_images_shared_reference")
+        for entry in self.pulls:
+            if not entry["completed"]:
+                errors.append("partial_pull_cleanup_unverifiable")
+            if entry["image_id"] not in plan["protected"]:
+                require(self.image_metadata(entry["reference"], absent=True) is None
+                        and self.image_metadata(entry["image_id"], absent=True) is None, "pulled_image_remains")
+        require(all(self.image_metadata(i, absent=True) is not None for i in self.baseline_images), "baseline_image_missing")
+        return {"errors": errors, "removed_count": len(removed), "protected_shared_count": len(plan["protected"]),
+            "baseline_preserved_count": len(self.baseline_images),
+            "plan_sha256": digest(json.dumps(self.image_plan, sort_keys=True).encode())}
+
+    def cleanup(self, *, core_owner=None):
         self.owner.cleanup_mode = True
-        self.deadline = min(float(os.environ["CF_TEN_ABSOLUTE_DEADLINE"]) + 30, time.monotonic() + 90)
+        self.deadline = min(float(os.environ["CF_TEN_ABSOLUTE_DEADLINE"]), time.monotonic() + 90)
         self.owner.deadline = self.deadline
-        errors = []
-        if self.phase is not None:
-            self.phase.stop.set()
-            if self.phase.thread.is_alive():
-                self.phase.thread.join(timeout=2)
-        for proc, created in reversed(self.owner.processes):
+        errors, image_result, core_result = [], None, None
+        monitor = Samples(self.recovery, peak=GIB, continue_after_fault=True)
+        self.cleanup_monitor = monitor
+        try:
+            monitor.begin()  # Sampling survives faults; only bounded release/readback is permitted.
+            if self.phase is not None:
+                self.phase.stop.set()
+                if self.phase.thread.is_alive():
+                    self.phase.thread.join(timeout=2)
+                if self.phase.errors or self.phase.thread.is_alive():
+                    errors.append("previous_phase_resource_guard_failed")
+            if core_owner is not None:
+                core_owner.cleanup_mode, core_owner.deadline, core_owner.runner = True, self.deadline, self.command
+                try:
+                    core_result = core_owner.cleanup()
+                except Exception:
+                    core_result = {"complete": False, "errors": ["runtime_retained_cleanup_unverified"]}
+                errors.extend(core_result["errors"])
             try:
-                self.owner.stop_native(proc, created)
+                self.owner.files = [path for path in self.owner.files if path.exists() or path.is_symlink()]
+                result = self.owner.cleanup()
+                errors.extend(result["errors"])
             except Exception:
-                errors.append("owned_command_cleanup_unverified")
-        # Remove registered helpers before deleting any image they can reference.
-        try:
-            self.owner.files = [path for path in self.owner.files if path.exists() or path.is_symlink()]
-            result = self.owner.cleanup()
-            errors.extend(result["errors"])
-        except Exception:
-            errors.append("retained_helper_cleanup_unverified")
-        try:
-            ids = self.docker("image", "ls", "-aq", "--no-trunc", "--filter", "label=" + LABEL + "=" + self.run_id).splitlines()
-            owned = {identity: self.inspect("image", identity) for identity in set(ids)}
-            require(all(row["Config"]["Labels"].get(LABEL) == self.run_id for row in owned.values()), "image_owner_changed")
-            for identity in image_removal_order(owned, self.baseline_images):
-                self.docker("image", "rm", "--no-prune", "--force", identity, seconds=5)
-                require(self.inspect("image", identity, absent=True) is None, "owned_image_remains")
-            for entry in reversed(self.pulls):
-                if not entry["completed"]:
-                    errors.append("partial_pull_cleanup_unverifiable")
-                row = self.inspect("image", entry["reference"], absent=True)
-                if row is not None:
-                    require(row["Id"] == entry["image_id"] and row["Id"] not in self.baseline_images, "pull_owner_changed")
-                    self.docker("image", "rm", "--no-prune", entry["reference"], seconds=5)
-                require(self.inspect("image", entry["reference"], absent=True) is None
-                        and self.inspect("image", entry["image_id"], absent=True) is None, "pulled_image_remains")
-        except Exception:
-            errors.append("owned_image_cleanup_unverified")
-        # Exact tracked source/context files and directories only. Private runtime
-        # evidence/journals remain private on the ephemeral VM; never upload them.
-        for path in reversed(self.files):
-            if path.name.startswith("state-"):
-                continue
+                errors.append("retained_helper_cleanup_unverified")
             try:
-                path.unlink()
-            except OSError:
-                errors.append("context_file_cleanup_unverified")
-        for path in reversed(self.dirs):
-            if path in {self.owner.private, self.docker_config}:
-                continue
-            try:
-                path.rmdir()
-            except OSError:
-                errors.append("context_directory_cleanup_unverified")
-        try:
+                if self.baseline is None:
+                    require(not self.pulls, "cleanup_baseline_missing")
+                    image_result = {"errors": [], "removed_count": 0, "protected_shared_count": 0,
+                        "baseline_preserved_count": None, "scope": "no image mutation admitted"}
+                else:
+                    image_result = self.cleanup_images()
+                errors.extend(image_result["errors"])
+            except Exception as error:
+                errors.append(str(error) if isinstance(error, Blocked) else "owned_image_cleanup_unverified")
+            # Only literal tracked files/dirs; private journals remain outside the public artifact.
+            for path in reversed(self.files):
+                require(time.monotonic() < self.deadline, "cleanup_deadline")
+                if path.parent == self.private and re.fullmatch(r"state-[0-9]{3}\.json", path.name):
+                    continue
+                try:
+                    path.unlink()
+                except OSError:
+                    errors.append("context_file_cleanup_unverified")
+            for path in reversed(self.dirs):
+                require(time.monotonic() < self.deadline, "cleanup_deadline")
+                if path in {self.owner.private, self.docker_config}:
+                    continue
+                try:
+                    path.rmdir()
+                except OSError:
+                    errors.append("context_directory_cleanup_unverified")
             restored = (self.inventory() == self.baseline) if self.baseline is not None else not self.pulls
             if not restored:
                 errors.append("baseline_inventory_changed")
             self.docker_config.rmdir()
-        except Exception:
-            errors.append("retained_cleanup_or_inventory_unverified")
-        return {"complete": not errors, "errors": sorted(set(errors)), "ephemeral_vm_teardown_observed": False}
+        except BaseException as error:
+            errors.append(str(error) if isinstance(error, Blocked) else "cleanup_controller_failed")
+        finally:
+            try:
+                monitor.end()
+            except Exception:
+                errors.append("cleanup_resource_guard_failed")
+            errors.extend("cleanup_" + code for code in monitor.errors)
+            if monitor.thread.is_alive():
+                errors.append("cleanup_sampler_not_reaped")
+        resources = self.sample_metadata(monitor.values)
+        if resources["maximum_sample_gap_seconds"] > 2.1 or not resources["sample_readbacks_complete"] or not resources["sample_clock_order_valid"]:
+            errors.append("cleanup_resource_coverage_unverified")
+        if time.monotonic() > self.deadline:
+            errors.append("cleanup_deadline")
+        return {"complete": not errors, "status": "cleanup_incomplete" if errors else "complete",
+            "errors": sorted(set(errors)), "resource_sampling": resources, "images": image_result,
+            "runtime_cleanup": core_result, "ephemeral_vm_teardown_observed": False}
 
 
 def run(source, private, public, review):
@@ -611,35 +765,52 @@ def run(source, private, public, review):
         report["exception_type"] = type(error).__name__
     finally:
         with owners.deferred_signals():
-            report["cleanup"] = owner.cleanup()
-            for sig, handler in previous.items():
-                signal.signal(sig, handler)
-        report["runtime"] = owner.runtime_result
-        report["capacity_observations"] = getattr(owner, "observations", {})
-        try:
-            report["runtime_evidence"] = owner.runtime_metadata()
-        except Exception:
-            report["runtime_evidence"] = {"status": "unavailable"}
-        passed = owner.runtime_result is not None and owner.runtime_result["status"] == "passed" and report["cleanup"]["complete"]
-        report["status"] = "passed" if passed else "failed"
-        report["native_ten_service_qualified"] = passed
-        public_receipt(public / "summary.json", report)
+            try:
+                try:
+                    report["cleanup"] = owner.cleanup()
+                except BaseException:
+                    report["cleanup"] = {"complete": False, "status": "cleanup_incomplete",
+                        "errors": ["cleanup_controller_failed"]}
+                report["runtime"] = owner.runtime_result
+                report["capacity_observations"] = getattr(owner, "observations", {})
+                try:
+                    report["runtime_evidence"] = owner.runtime_metadata()
+                except Exception:
+                    report["runtime_evidence"] = {"status": "unavailable"}
+                if signal.sigpending() & {signal.SIGINT, signal.SIGTERM, signal.SIGALRM}:
+                    report["failure"] = "controller_interrupted"
+                passed = ("failure" not in report and owner.runtime_result is not None and owner.runtime_result["status"] == "passed"
+                          and owner.runtime_result.get("ten_service_qualified") is True and report["cleanup"]["complete"])
+                report["status"] = "passed" if passed else "failed"
+                report["native_ten_service_qualified"] = passed
+                public_receipt(public / "summary.json", report)
+            finally:
+                for sig, handler in previous.items():
+                    signal.signal(sig, handler)
     return 0 if passed else 1
 
 
 def recover(source, private, public, review):
     """Always-step recovery of literal journals; no rerun, retry pull or prune."""
     summary = public / "summary.json"
+    previous_record = {}
     if summary.exists():
         record = json.loads(summary.read_bytes())
         if record.get("cleanup", {}).get("complete") is True:
             return 0  # The executing controller already positively closed its owner.
+        previous_record = record
+    previous_errors = [*previous_record.get("cleanup", {}).get("errors", []),
+                       *previous_record.get("previous_cleanup_errors", [])]
+    previous_errors = sorted({code for code in previous_errors[:64]
+        if type(code) is str and re.fullmatch(r"[a-z_]{1,80}", code)})
     paths = sorted(private.glob("state-*.json"))
     if not paths:
         public_receipt(summary, {"schema": "costflow.ten_cloud_public.v1", "status": "failed",
             "code": "no_acquisition_journal", "native_ten_service_qualified": False,
-            "cleanup": {"complete": True, "scope": "no Docker mutation reached before first journal"}})
-        return 0
+            "cleanup": {"complete": False, "status": "cleanup_incomplete", "errors": ["cleanup_journal_missing"],
+                "scope": "no Docker mutation admitted before first journal; full owner closure unverified"},
+            "previous_cleanup_errors": previous_errors})
+        return 1
     verify_source(source, review["CF_SOURCE_SHA"], review["CF_SOURCE_TREE"])
     rt, recovery, owners = load_runtime(source)
     reference = importlib.import_module("scripts.server_rebuild_reference")
@@ -669,7 +840,9 @@ def recover(source, private, public, review):
                 self.returncode = 0
             return self.returncode
     def restored(snapshot, expected_private, *, core=False):
-        require(snapshot["run_id"] == run_id and snapshot["owned_private_directory"] == str(expected_private),
+        private_binding = snapshot["owned_private_directory"]
+        require(snapshot["run_id"] == run_id and (private_binding == str(expected_private)
+                or (private_binding is None and not expected_private.exists())),
                 "recovery_private_binding_changed")
         owner = owners.OwnedStack({})
         owner.run_id, owner.cleanup_mode = run_id, True
@@ -695,12 +868,12 @@ def recover(source, private, public, review):
                 args = [sys.executable, "-I", "-B", "-c", owners.LOOPBACK_RELAY_CHILD]
                 owner.processes.append((Handle(process["pid"], process["create_time"], args), process["create_time"]))
         return owner
-    core_result = {"complete": True}
+    core_owner = None
     runtime_journals = sorted((private / "runtime").glob("owned-*.json"))
     if runtime_journals:
         snapshot = read(runtime_journals[-1])
         expected = Path("/srv/costflow-staging/costflow-staging-gh-" + run_id)
-        core_result = restored(snapshot, expected, core=True).cleanup()
+        core_owner = restored(snapshot, expected, core=True)
     owner = Acquisition.__new__(Acquisition)
     owner.rt, owner.recovery, owner.owners, owner.source = rt, recovery, owners, source
     owner.private, owner.review, owner.run_id, owner.stage = private, review, run_id, "always_step_recovery"
@@ -708,7 +881,7 @@ def recover(source, private, public, review):
     owner.active_created = None
     owner.baseline, owner.baseline_images, owner.pulls = state["baseline"], set(state["baseline_images"]), state["pulls"]
     owner.files, owner.dirs = [Path(p) for p in state["files"]], [Path(p) for p in state["dirs"]]
-    require(all(p.is_relative_to(private) and ".." not in p.parts and not p.is_symlink()
+    require(all(p.is_relative_to(private) and ".." not in p.parts and p.resolve() == p and not p.is_symlink()
                 for p in [*owner.files, *owner.dirs]), "recovery_context_path_rejected")
     # Skip already positively absent literal files/dirs on a partially completed cleanup.
     owner.files = [p for p in owner.files if p.exists()]
@@ -725,12 +898,13 @@ def recover(source, private, public, review):
         owner.owner.processes.append((Handle(active["pid"], active["created"], active["args"]), active["created"]))
     owner.runtime_result = state["runtime_result"]
     owner.journal_index = int(paths[-1].stem.split("-")[1]) + 1
-    result = owner.cleanup()
-    result["complete"] = result["complete"] and core_result["complete"]
+    owner.image_plan, owner.cleanup_monitor = None, None
+    result = owner.cleanup(core_owner=core_owner) if core_owner is not None else owner.cleanup()
     public_receipt(summary, {"schema": "costflow.ten_cloud_public.v1", "status": "failed",
         "code": "always_step_owned_recovery", "native_ten_service_qualified": False,
         "run_id": run_id, "source_commit": review["CF_SOURCE_SHA"], "source_tree": review["CF_SOURCE_TREE"],
-        "construction_commit": review["CF_CONSTRUCTION_SHA"], "cleanup": result, "runtime_cleanup": core_result})
+        "construction_commit": review["CF_CONSTRUCTION_SHA"], "cleanup": result,
+        "previous_cleanup_errors": previous_errors})
     return 0 if result["complete"] else 1
 
 
@@ -745,6 +919,8 @@ def main(argv=None):
     try:
         review = inputs()
         require(args.private_dir.is_dir() and args.public_dir.is_dir(), "existing_private_directories_required")
+        require(args.private_dir.resolve() == args.private_dir.absolute()
+                and args.public_dir.resolve() == args.public_dir.absolute(), "private_or_public_symlink_rejected")
         require(args.private_dir.absolute() == Path("/srv/costflow-ten-ci-" + os.environ["GITHUB_RUN_ID"]),
                 "hosted_private_root_required")
         if args.recover:

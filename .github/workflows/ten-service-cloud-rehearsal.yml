@@ -144,7 +144,7 @@ jobs:
       - name: Preserve bounded diagnostics after every outcome
         id: evidence
         if: always()
-        timeout-minutes: 1
+        timeout-minutes: 2
         shell: bash
         env:
           BOOTSTRAP_OUTCOME: ${{ steps.bootstrap.outcome }}

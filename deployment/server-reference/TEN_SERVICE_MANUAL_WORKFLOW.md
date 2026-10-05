@@ -2,13 +2,14 @@
 
 Candidate: `.github/workflows/ten-service-cloud-rehearsal.yml`, controlled by
 `scripts/ten_service_cloud_ci.py`, on isolated branch
-`prep/cloud-ten-cpu-hierarchy-20261005`. This candidate is manual-only; prep
+`prep/cloud-ten-cleanup-20261005`. This candidate is manual-only; prep
 pushes do not activate it. No dispatch, product PR/main update, production
 runner, server/TAT call, secret, account grant, trust exception, mirror, paid
 resource or production data transfer was performed.
 
-The current source and construction SHA/tree are the remotely verified CPU-fix
-delivery reported with this candidate. The published ad1f source is a historical
+Use the published CPU-fixed source SHA `ff1d62e24aefba6628045578da85ff3fa3c32a06`,
+tree `1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a`. The construction SHA/tree are
+reported with this cleanup delivery. The published ad1f source is a historical
 ancestor and must not be selected: its observer omitted the visible cgroup root.
 The updated wrapper requires the shared complete CPU-hierarchy reader before
 preparation and refuses that old API. A reviewed source must include this fix.
@@ -65,7 +66,7 @@ an authorized future CI action and may fail without relaxing TLS/index rules.
 | Remaining image acquisition/builds |<=210s total, <=5GiB added peak, serial1CPU/1024MiB equal-swap classic builds |
 | Before runtime | Fresh actual root free>=9GiB, memory>=4544MiB, verified CPU>=2000millicores, >=690s runtime plus outer cleanup margin |
 | Ten-service runtime | Retained600s work +90s cleanup; caps total3264MiB /2CPU |
-| Outer owned helpers/images/context cleanup |<=90s, no prune; remains inside job/absolute margins |
+| Outer cleanup / always recovery | One shared<=90s deadline for core and outer owner; never beyond the24minute absolute cutoff; always step timeout2minutes |
 | Public artifact | One explicit summary<=64KiB; own receipt<=48KiB before workflow additions; retention1day |
 
 These maxima are conditional, not a guaranteed fit or reserved host capacity.
@@ -111,10 +112,13 @@ receipts or production DSNs/configuration. Both native result and outer
 cleanup/baseline restoration must pass for the job's terminal success.
 
 Every exception/SIGINT/SIGTERM enters cleanup. Helpers register before an
-ambiguous create; image ancestry deletion is limited to actual same-run
-labels, excludes baseline IDs and proceeds children before parents with
-`--no-prune`. Newly pulled exact refs/IDs are individually bound and removed;
-pre-existing images are preserved. Literal source/context manifests drive
+ambiguous create. The deletion graph includes both actual same-run labeled
+images and individually registered newly acquired base/provider IDs. All
+visible image parents are read; baseline IDs, foreign tags/digests, foreign
+children and container references protect their shared ancestors. Validate
+ownership/references again before each removal. Delete explicit IDs children
+before parents using `--no-prune` without force, so new foreign references also
+block at the daemon. Build-tag collisions block before overwrite. Literal source/context manifests drive
 file/dir cleanup. No global kill, prune or recursive deletion exists.
 Incomplete daemon pulls are reported unverified even if visible image IDs
 are absent; hosted VM teardown is not independently observed or called success.
@@ -123,8 +127,25 @@ An always step reads the same-run private journals after controller interruption
 and reconstructs only literal owner cleanup through the retained lifecycle.
 PID creation time, exact argv/marker, image/label/ID, private root, current
 GitHub run and source review are checked before deletion/termination.
-Unjournaled partial files or unverifiable state remain failures. A recovery
-operation cannot convert an interrupted run into qualification.
+Unjournaled partial files or unverifiable state remain failures. Missing journals
+cannot certify owner closure. Repeated recovery accepts a positively absent
+private directory and preserves prior resource errors; recovery never promotes
+an interrupted run to qualification.
+
+A fresh0.5s sampler covers the whole outer cleanup, including old-sampler
+shutdown, native/helper release, image deletion, literal files/dirs and final
+inventory. Always recovery uses the same sampler/deadline for its core and
+outer owners. Keep8GiB root and1GiB effective-memory reserves with<=1GiB added
+cleanup peak. Latch faults and continue only bounded release/readback; absence
+of objects cannot hide insufficient/unreadable resources, clock disorder or
+coverage gaps>2.1s. Any fault reports `cleanup_incomplete`. Commands reserve
+four seconds for owned TERM/KILL/reap; no pull/build/create/start is permitted
+in cleanup. The90s/absolute deadline remains a gate and a missed deadline fails.
+
+Runtime `status=passed` alone is insufficient: require its qualification flag,
+no controller exception/pending interruption, successful resource coverage and
+complete cleanup. Preserve diagnostics and restore signal handlers even if
+cleanup raises; a late journal failure cannot turn into success.
 
 The always step preserves a small sanitized summary after success/failure,
 including source/control SHA, fixed failure stage/code, actual capacity minima,

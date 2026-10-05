@@ -112,7 +112,7 @@ def test_actual_build_adapter_emits_bounded_shipping_recipe_and_current_labels(t
     owner.file = file
     owner.docker = lambda *a, **k: calls.append((a, k)) or ""
     image = {"Id": "sha256:" + "f" * 64, "Size": 200 * mod.MIB, "Config": {"Labels": {mod.LABEL: owner.run_id}}}
-    owner.inspect = lambda kind, target: image if kind == "image" else {"State": {"Running": False, "ExitCode": 0, "OOMKilled": False}}
+    owner.inspect = lambda kind, target, absent=False: None if absent else image if kind == "image" else {"State": {"Running": False, "ExitCode": 0, "OOMKilled": False}}
     owner.helper = lambda *a, **k: ("0" * 64, '[["fastapi", "0.115.6"]]')
     owner.remove_helper = lambda *a: calls.append(("helper_removed", {}))
     result = owner.build("business_api", "python@sha256:" + "1" * 64, "2" * 64)
@@ -200,7 +200,7 @@ def test_current_controller_or_failure_always_runs_cleanup_and_sanitizes(monkeyp
         def execute(self):
             if failure:
                 raise RuntimeError("private_fixture_never_publish")
-            self.runtime_result = {"status": "passed"}
+            self.runtime_result = {"status": "passed", "ten_service_qualified": True}
         def cleanup(self):
             state["cleanup"] = True
             return {"complete": True}

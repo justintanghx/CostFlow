@@ -1,0 +1,540 @@
+{
+  "after_final_teardown": {
+    "containers": [],
+    "images": [
+      "sha256:4292a4659d2a2f4727a87965f471a91eee916d2613db6cf32b7cb4fb0868e069",
+      "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea",
+      "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+      "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+      "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+      "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+    ],
+    "networks": [
+      "a9a20e4ef01a bridge",
+      "c3c1536815b2 none",
+      "eaf600180d35 host"
+    ],
+    "volumes": []
+  },
+  "before": {
+    "containers": [],
+    "images": [
+      "sha256:4292a4659d2a2f4727a87965f471a91eee916d2613db6cf32b7cb4fb0868e069",
+      "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea",
+      "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+      "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+      "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+      "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+    ],
+    "networks": [
+      "a9a20e4ef01a bridge",
+      "c3c1536815b2 none",
+      "eaf600180d35 host"
+    ],
+    "volumes": []
+  },
+  "cases": [
+    {
+      "after": {
+        "containers": [],
+        "images": [
+          "sha256:2394fb92db4fb4b5ec997a5d2fc2b3ec8ce55dc9f3b07f518bc26fd4ca0caa39",
+          "sha256:4292a4659d2a2f4727a87965f471a91eee916d2613db6cf32b7cb4fb0868e069",
+          "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea",
+          "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+          "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+          "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+          "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+        ],
+        "networks": [
+          "a9a20e4ef01a bridge",
+          "c3c1536815b2 none",
+          "eaf600180d35 host"
+        ],
+        "volumes": []
+      },
+      "ancestry": {
+        "sha256:2394fb92db4fb4b5ec997a5d2fc2b3ec8ce55dc9f3b07f518bc26fd4ca0caa39": {
+          "Id": "sha256:2394fb92db4fb4b5ec997a5d2fc2b3ec8ce55dc9f3b07f518bc26fd4ca0caa39",
+          "Labels": {
+            "com.costflow.synthetic.cleanup-fixture": "ffdc2b02d9934efe9f4a6b9f039897fc"
+          },
+          "Layers": [
+            "sha256:781fdd1fe1c0f430e80298aaa8279fecffd14c24ea42b2dec5ac07602c8487ca"
+          ],
+          "Parent": "",
+          "RepoDigests": [],
+          "RepoTags": [
+            "costflow-cleanup-fixture-ffdc2b02d9934efe9f4a6b9f039897fc:shared"
+          ]
+        },
+        "sha256:57d3f4945f10c1c5d9f7a279e1e41edc732561a31a04e33adb8ab0f5054c385a": {
+          "Id": "sha256:57d3f4945f10c1c5d9f7a279e1e41edc732561a31a04e33adb8ab0f5054c385a",
+          "Labels": {
+            "com.costflow.synthetic.cleanup-fixture": "ffdc2b02d9934efe9f4a6b9f039897fc",
+            "com.costflow.synthetic.fixture-acquired": "b8c4ad30ddbc4dcd8521297f62f7a2af"
+          },
+          "Layers": [
+            "sha256:781fdd1fe1c0f430e80298aaa8279fecffd14c24ea42b2dec5ac07602c8487ca"
+          ],
+          "Parent": "sha256:2394fb92db4fb4b5ec997a5d2fc2b3ec8ce55dc9f3b07f518bc26fd4ca0caa39",
+          "RepoDigests": [],
+          "RepoTags": [
+            "costflow-cleanup-fixture-ffdc2b02d9934efe9f4a6b9f039897fc:closed-acquired"
+          ]
+        },
+        "sha256:8ae2fe231ff3df2e5e3576614fc3cb779000a10dde1512b52e79e13c4a960183": {
+          "Id": "sha256:8ae2fe231ff3df2e5e3576614fc3cb779000a10dde1512b52e79e13c4a960183",
+          "Labels": {
+            "com.costflow.synthetic.cleanup-fixture": "ffdc2b02d9934efe9f4a6b9f039897fc",
+            "com.costflow.synthetic.cloud-run": "b8c4ad30ddbc4dcd8521297f62f7a2af",
+            "com.costflow.synthetic.fixture-acquired": "b8c4ad30ddbc4dcd8521297f62f7a2af",
+            "com.costflow.synthetic.fixture-branch": "business_api"
+          },
+          "Layers": [
+            "sha256:781fdd1fe1c0f430e80298aaa8279fecffd14c24ea42b2dec5ac07602c8487ca"
+          ],
+          "Parent": "sha256:e83534e03a9dc866c297ba39a48111f74fa1e6a37a106a142e9d619005be9a4a",
+          "RepoDigests": [],
+          "RepoTags": [
+            "costflow-ten-b8c4ad30ddbc4dcd8521297f62f7a2af-business_api:synthetic"
+          ]
+        },
+        "sha256:b1b99022e3e05b25fb0840e731f13cdbc05cc3a04f58f9f15f9fd312bc36e147": {
+          "Id": "sha256:b1b99022e3e05b25fb0840e731f13cdbc05cc3a04f58f9f15f9fd312bc36e147",
+          "Labels": {
+            "com.costflow.synthetic.cleanup-fixture": "ffdc2b02d9934efe9f4a6b9f039897fc",
+            "com.costflow.synthetic.cloud-run": "b8c4ad30ddbc4dcd8521297f62f7a2af",
+            "com.costflow.synthetic.fixture-acquired": "b8c4ad30ddbc4dcd8521297f62f7a2af",
+            "com.costflow.synthetic.fixture-branch": "admin_service"
+          },
+          "Layers": [
+            "sha256:781fdd1fe1c0f430e80298aaa8279fecffd14c24ea42b2dec5ac07602c8487ca"
+          ],
+          "Parent": "sha256:cd06dafa4ae77835bb15ad8c0ee846652ffe192c17f3041d92f76eab5231d0c0",
+          "RepoDigests": [],
+          "RepoTags": [
+            "costflow-ten-b8c4ad30ddbc4dcd8521297f62f7a2af-admin_service:synthetic"
+          ]
+        },
+        "sha256:cd06dafa4ae77835bb15ad8c0ee846652ffe192c17f3041d92f76eab5231d0c0": {
+          "Id": "sha256:cd06dafa4ae77835bb15ad8c0ee846652ffe192c17f3041d92f76eab5231d0c0",
+          "Labels": {
+            "com.costflow.synthetic.cleanup-fixture": "ffdc2b02d9934efe9f4a6b9f039897fc",
+            "com.costflow.synthetic.cloud-run": "b8c4ad30ddbc4dcd8521297f62f7a2af",
+            "com.costflow.synthetic.fixture-acquired": "b8c4ad30ddbc4dcd8521297f62f7a2af"
+          },
+          "Layers": [
+            "sha256:781fdd1fe1c0f430e80298aaa8279fecffd14c24ea42b2dec5ac07602c8487ca"
+          ],
+          "Parent": "sha256:57d3f4945f10c1c5d9f7a279e1e41edc732561a31a04e33adb8ab0f5054c385a",
+          "RepoDigests": [],
+          "RepoTags": []
+        },
+        "sha256:e83534e03a9dc866c297ba39a48111f74fa1e6a37a106a142e9d619005be9a4a": {
+          "Id": "sha256:e83534e03a9dc866c297ba39a48111f74fa1e6a37a106a142e9d619005be9a4a",
+          "Labels": {
+            "com.costflow.synthetic.cleanup-fixture": "ffdc2b02d9934efe9f4a6b9f039897fc",
+            "com.costflow.synthetic.cloud-run": "b8c4ad30ddbc4dcd8521297f62f7a2af",
+            "com.costflow.synthetic.fixture-acquired": "b8c4ad30ddbc4dcd8521297f62f7a2af"
+          },
+          "Layers": [
+            "sha256:781fdd1fe1c0f430e80298aaa8279fecffd14c24ea42b2dec5ac07602c8487ca"
+          ],
+          "Parent": "sha256:57d3f4945f10c1c5d9f7a279e1e41edc732561a31a04e33adb8ab0f5054c385a",
+          "RepoDigests": [],
+          "RepoTags": []
+        }
+      },
+      "baseline": {
+        "containers": [],
+        "images": [
+          "sha256:2394fb92db4fb4b5ec997a5d2fc2b3ec8ce55dc9f3b07f518bc26fd4ca0caa39",
+          "sha256:4292a4659d2a2f4727a87965f471a91eee916d2613db6cf32b7cb4fb0868e069",
+          "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea",
+          "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+          "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+          "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+          "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+        ],
+        "networks": [
+          "a9a20e4ef01a bridge",
+          "c3c1536815b2 none",
+          "eaf600180d35 host"
+        ],
+        "volumes": []
+      },
+      "baseline_and_shared_layers_preserved": true,
+      "case": "closed",
+      "cleanup": {
+        "complete": false,
+        "ephemeral_vm_teardown_observed": false,
+        "errors": [
+          "cleanup_resource_coverage_unverified",
+          "cleanup_resource_guard_failed",
+          "cleanup_resource_readback_unverified"
+        ],
+        "images": {
+          "baseline_preserved_count": 7,
+          "errors": [],
+          "plan_sha256": "4c99e44208860a18567c481c8aaedf08a0540db8dd9d5bfc0e8b18ea025f516f",
+          "protected_shared_count": 0,
+          "removed_count": 5
+        },
+        "resource_sampling": {
+          "count": 10,
+          "elapsed_seconds": 4.461612,
+          "maximum_sample_gap_seconds": 0.5043420000000003,
+          "minimum_available_memory_bytes": null,
+          "minimum_root_available_bytes": 21787295744,
+          "sample_clock_order_valid": true,
+          "sample_readbacks_complete": false
+        },
+        "runtime_cleanup": null,
+        "status": "cleanup_incomplete"
+      },
+      "during": {
+        "containers": [],
+        "images": [
+          "sha256:2394fb92db4fb4b5ec997a5d2fc2b3ec8ce55dc9f3b07f518bc26fd4ca0caa39",
+          "sha256:4292a4659d2a2f4727a87965f471a91eee916d2613db6cf32b7cb4fb0868e069",
+          "sha256:57d3f4945f10c1c5d9f7a279e1e41edc732561a31a04e33adb8ab0f5054c385a",
+          "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea",
+          "sha256:8ae2fe231ff3df2e5e3576614fc3cb779000a10dde1512b52e79e13c4a960183",
+          "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+          "sha256:b1b99022e3e05b25fb0840e731f13cdbc05cc3a04f58f9f15f9fd312bc36e147",
+          "sha256:cd06dafa4ae77835bb15ad8c0ee846652ffe192c17f3041d92f76eab5231d0c0",
+          "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+          "sha256:e83534e03a9dc866c297ba39a48111f74fa1e6a37a106a142e9d619005be9a4a",
+          "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+          "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+        ],
+        "networks": [
+          "a9a20e4ef01a bridge",
+          "c3c1536815b2 none",
+          "eaf600180d35 host"
+        ],
+        "volumes": []
+      }
+    },
+    {
+      "after": {
+        "containers": [],
+        "images": [
+          "sha256:13ee09caab129148f087a6bb65ddb4ab403c0c9da1f3f8f2017273dcf2ec1113",
+          "sha256:2394fb92db4fb4b5ec997a5d2fc2b3ec8ce55dc9f3b07f518bc26fd4ca0caa39",
+          "sha256:4292a4659d2a2f4727a87965f471a91eee916d2613db6cf32b7cb4fb0868e069",
+          "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea",
+          "sha256:9867525e20b3d2f47b3c0e58257eff98dddd5a2716b38d7f4a68894ca86fe42e",
+          "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+          "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+          "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+          "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+        ],
+        "networks": [
+          "a9a20e4ef01a bridge",
+          "c3c1536815b2 none",
+          "eaf600180d35 host"
+        ],
+        "volumes": []
+      },
+      "ancestry": {
+        "sha256:13ee09caab129148f087a6bb65ddb4ab403c0c9da1f3f8f2017273dcf2ec1113": {
+          "Id": "sha256:13ee09caab129148f087a6bb65ddb4ab403c0c9da1f3f8f2017273dcf2ec1113",
+          "Labels": {
+            "com.costflow.synthetic.cleanup-fixture": "ffdc2b02d9934efe9f4a6b9f039897fc",
+            "com.costflow.synthetic.fixture-acquired": "71bfb1f5141d4e438162fc95c4d088a7"
+          },
+          "Layers": [
+            "sha256:781fdd1fe1c0f430e80298aaa8279fecffd14c24ea42b2dec5ac07602c8487ca"
+          ],
+          "Parent": "sha256:2394fb92db4fb4b5ec997a5d2fc2b3ec8ce55dc9f3b07f518bc26fd4ca0caa39",
+          "RepoDigests": [],
+          "RepoTags": [
+            "costflow-cleanup-fixture-ffdc2b02d9934efe9f4a6b9f039897fc:shared_foreign_child-acquired"
+          ]
+        },
+        "sha256:2394fb92db4fb4b5ec997a5d2fc2b3ec8ce55dc9f3b07f518bc26fd4ca0caa39": {
+          "Id": "sha256:2394fb92db4fb4b5ec997a5d2fc2b3ec8ce55dc9f3b07f518bc26fd4ca0caa39",
+          "Labels": {
+            "com.costflow.synthetic.cleanup-fixture": "ffdc2b02d9934efe9f4a6b9f039897fc"
+          },
+          "Layers": [
+            "sha256:781fdd1fe1c0f430e80298aaa8279fecffd14c24ea42b2dec5ac07602c8487ca"
+          ],
+          "Parent": "",
+          "RepoDigests": [],
+          "RepoTags": [
+            "costflow-cleanup-fixture-ffdc2b02d9934efe9f4a6b9f039897fc:shared"
+          ]
+        },
+        "sha256:79f341e962827257324edeeb648a820ca6fec43cef091d5c068689bac7229f79": {
+          "Id": "sha256:79f341e962827257324edeeb648a820ca6fec43cef091d5c068689bac7229f79",
+          "Labels": {
+            "com.costflow.synthetic.cleanup-fixture": "ffdc2b02d9934efe9f4a6b9f039897fc",
+            "com.costflow.synthetic.cloud-run": "71bfb1f5141d4e438162fc95c4d088a7",
+            "com.costflow.synthetic.fixture-acquired": "71bfb1f5141d4e438162fc95c4d088a7",
+            "com.costflow.synthetic.fixture-branch": "business_api"
+          },
+          "Layers": [
+            "sha256:781fdd1fe1c0f430e80298aaa8279fecffd14c24ea42b2dec5ac07602c8487ca"
+          ],
+          "Parent": "sha256:da6e90469b82c054a8fcde84b2346d5d5cdb87920f39e3ffb1c182d794c65ea2",
+          "RepoDigests": [],
+          "RepoTags": [
+            "costflow-ten-71bfb1f5141d4e438162fc95c4d088a7-business_api:synthetic"
+          ]
+        },
+        "sha256:9867525e20b3d2f47b3c0e58257eff98dddd5a2716b38d7f4a68894ca86fe42e": {
+          "Id": "sha256:9867525e20b3d2f47b3c0e58257eff98dddd5a2716b38d7f4a68894ca86fe42e",
+          "Labels": {
+            "com.costflow.synthetic.cleanup-fixture": "ffdc2b02d9934efe9f4a6b9f039897fc",
+            "com.costflow.synthetic.fixture-acquired": "71bfb1f5141d4e438162fc95c4d088a7",
+            "com.costflow.synthetic.fixture-foreign": "71bfb1f5141d4e438162fc95c4d088a7"
+          },
+          "Layers": [
+            "sha256:781fdd1fe1c0f430e80298aaa8279fecffd14c24ea42b2dec5ac07602c8487ca"
+          ],
+          "Parent": "sha256:13ee09caab129148f087a6bb65ddb4ab403c0c9da1f3f8f2017273dcf2ec1113",
+          "RepoDigests": [],
+          "RepoTags": [
+            "costflow-cleanup-fixture-ffdc2b02d9934efe9f4a6b9f039897fc:foreign"
+          ]
+        },
+        "sha256:9a997e338a0c6ef818a2c9b42511977ac443f16d101aa9f2aeb4935c7c91282b": {
+          "Id": "sha256:9a997e338a0c6ef818a2c9b42511977ac443f16d101aa9f2aeb4935c7c91282b",
+          "Labels": {
+            "com.costflow.synthetic.cleanup-fixture": "ffdc2b02d9934efe9f4a6b9f039897fc",
+            "com.costflow.synthetic.cloud-run": "71bfb1f5141d4e438162fc95c4d088a7",
+            "com.costflow.synthetic.fixture-acquired": "71bfb1f5141d4e438162fc95c4d088a7"
+          },
+          "Layers": [
+            "sha256:781fdd1fe1c0f430e80298aaa8279fecffd14c24ea42b2dec5ac07602c8487ca"
+          ],
+          "Parent": "sha256:13ee09caab129148f087a6bb65ddb4ab403c0c9da1f3f8f2017273dcf2ec1113",
+          "RepoDigests": [],
+          "RepoTags": []
+        },
+        "sha256:a9335fe7fa7c91bb55d61b9284d880f17b07770a8755fede72843834c33ecd78": {
+          "Id": "sha256:a9335fe7fa7c91bb55d61b9284d880f17b07770a8755fede72843834c33ecd78",
+          "Labels": {
+            "com.costflow.synthetic.cleanup-fixture": "ffdc2b02d9934efe9f4a6b9f039897fc",
+            "com.costflow.synthetic.cloud-run": "71bfb1f5141d4e438162fc95c4d088a7",
+            "com.costflow.synthetic.fixture-acquired": "71bfb1f5141d4e438162fc95c4d088a7",
+            "com.costflow.synthetic.fixture-branch": "admin_service"
+          },
+          "Layers": [
+            "sha256:781fdd1fe1c0f430e80298aaa8279fecffd14c24ea42b2dec5ac07602c8487ca"
+          ],
+          "Parent": "sha256:9a997e338a0c6ef818a2c9b42511977ac443f16d101aa9f2aeb4935c7c91282b",
+          "RepoDigests": [],
+          "RepoTags": [
+            "costflow-ten-71bfb1f5141d4e438162fc95c4d088a7-admin_service:synthetic"
+          ]
+        },
+        "sha256:da6e90469b82c054a8fcde84b2346d5d5cdb87920f39e3ffb1c182d794c65ea2": {
+          "Id": "sha256:da6e90469b82c054a8fcde84b2346d5d5cdb87920f39e3ffb1c182d794c65ea2",
+          "Labels": {
+            "com.costflow.synthetic.cleanup-fixture": "ffdc2b02d9934efe9f4a6b9f039897fc",
+            "com.costflow.synthetic.cloud-run": "71bfb1f5141d4e438162fc95c4d088a7",
+            "com.costflow.synthetic.fixture-acquired": "71bfb1f5141d4e438162fc95c4d088a7"
+          },
+          "Layers": [
+            "sha256:781fdd1fe1c0f430e80298aaa8279fecffd14c24ea42b2dec5ac07602c8487ca"
+          ],
+          "Parent": "sha256:13ee09caab129148f087a6bb65ddb4ab403c0c9da1f3f8f2017273dcf2ec1113",
+          "RepoDigests": [],
+          "RepoTags": []
+        }
+      },
+      "baseline": {
+        "containers": [],
+        "images": [
+          "sha256:2394fb92db4fb4b5ec997a5d2fc2b3ec8ce55dc9f3b07f518bc26fd4ca0caa39",
+          "sha256:4292a4659d2a2f4727a87965f471a91eee916d2613db6cf32b7cb4fb0868e069",
+          "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea",
+          "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+          "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+          "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+          "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+        ],
+        "networks": [
+          "a9a20e4ef01a bridge",
+          "c3c1536815b2 none",
+          "eaf600180d35 host"
+        ],
+        "volumes": []
+      },
+      "baseline_and_shared_layers_preserved": true,
+      "case": "shared_foreign_child",
+      "cleanup": {
+        "complete": false,
+        "ephemeral_vm_teardown_observed": false,
+        "errors": [
+          "baseline_inventory_changed",
+          "cleanup_resource_coverage_unverified",
+          "cleanup_resource_guard_failed",
+          "cleanup_resource_readback_unverified",
+          "owned_images_shared_reference"
+        ],
+        "images": {
+          "baseline_preserved_count": 7,
+          "errors": [
+            "owned_images_shared_reference"
+          ],
+          "plan_sha256": "b7c848876bf27649f31a56976828b01b17531f94ac87ae26d08ecc03b39671bb",
+          "protected_shared_count": 1,
+          "removed_count": 4
+        },
+        "resource_sampling": {
+          "count": 10,
+          "elapsed_seconds": 4.042153,
+          "maximum_sample_gap_seconds": 0.502249,
+          "minimum_available_memory_bytes": null,
+          "minimum_root_available_bytes": 21786759168,
+          "sample_clock_order_valid": true,
+          "sample_readbacks_complete": false
+        },
+        "runtime_cleanup": null,
+        "status": "cleanup_incomplete"
+      },
+      "during": {
+        "containers": [],
+        "images": [
+          "sha256:13ee09caab129148f087a6bb65ddb4ab403c0c9da1f3f8f2017273dcf2ec1113",
+          "sha256:2394fb92db4fb4b5ec997a5d2fc2b3ec8ce55dc9f3b07f518bc26fd4ca0caa39",
+          "sha256:4292a4659d2a2f4727a87965f471a91eee916d2613db6cf32b7cb4fb0868e069",
+          "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea",
+          "sha256:79f341e962827257324edeeb648a820ca6fec43cef091d5c068689bac7229f79",
+          "sha256:9867525e20b3d2f47b3c0e58257eff98dddd5a2716b38d7f4a68894ca86fe42e",
+          "sha256:9a997e338a0c6ef818a2c9b42511977ac443f16d101aa9f2aeb4935c7c91282b",
+          "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+          "sha256:a9335fe7fa7c91bb55d61b9284d880f17b07770a8755fede72843834c33ecd78",
+          "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+          "sha256:da6e90469b82c054a8fcde84b2346d5d5cdb87920f39e3ffb1c182d794c65ea2",
+          "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+          "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+        ],
+        "networks": [
+          "a9a20e4ef01a bridge",
+          "c3c1536815b2 none",
+          "eaf600180d35 host"
+        ],
+        "volumes": []
+      }
+    }
+  ],
+  "fixture_label": "ffdc2b02d9934efe9f4a6b9f039897fc",
+  "fixture_script_sha256": "75272b09ed84a9fd72d2b44e511d95d10e5c305e95307cb5c7d07d3858c54632",
+  "mutations": [
+    {
+      "force_image_removal": false,
+      "no_prune": false,
+      "operation": "import --change"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": false,
+      "operation": "build --quiet"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": false,
+      "operation": "build --quiet"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": false,
+      "operation": "build --quiet"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": true,
+      "operation": "image rm"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": true,
+      "operation": "image rm"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": true,
+      "operation": "image rm"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": true,
+      "operation": "image rm"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": true,
+      "operation": "image rm"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": false,
+      "operation": "build --quiet"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": false,
+      "operation": "build --quiet"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": false,
+      "operation": "build --quiet"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": false,
+      "operation": "build --quiet"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": true,
+      "operation": "image rm"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": true,
+      "operation": "image rm"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": true,
+      "operation": "image rm"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": true,
+      "operation": "image rm"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": true,
+      "operation": "image rm"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": true,
+      "operation": "image rm"
+    },
+    {
+      "force_image_removal": false,
+      "no_prune": true,
+      "operation": "image rm"
+    }
+  ],
+  "native_ten_service_qualified": false,
+  "new_running_containers": 0,
+  "original_baseline_restored": true,
+  "production_calls": 0,
+  "recorded_at": "2026-10-05T11:17:42.094850+00:00",
+  "registry_requests": 0,
+  "schema": "costflow.tiny_cleanup_fixture.v1",
+  "scope": "local_vfs_only_not_CI_or_Lighthouse",
+  "wrapper_sha256": "1af24733c17935e2c7055a894e36e35064635dc6fb9d078acf606ba1b88b3d39"
+}
