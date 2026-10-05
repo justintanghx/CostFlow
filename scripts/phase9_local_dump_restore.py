@@ -1727,6 +1727,110 @@ DIAGNOSTIC_BUDGET_FIELDS = {"schema", "instance_id", "accepted_decision_referenc
             "controller_loss_cleanup_qualification_reference", "image_startup_sha256"}
 
 
+def single_db_resource_plan(record: dict, *, now=None) -> dict:
+    """Offline worksheet for the retained decoder/single-DB diagnostic.
+
+    An object length is never a compression ratio, PGDATA estimate or permission
+    to retrieve it. This entry opens no backup, DSN, Docker or network connection.
+    """
+    keys = {"schema", "metadata_sha256", "source_bytes", "source_present_on_target",
+            "observed_at", "memory_available_bytes", "root_available_bytes", "swap_free_bytes",
+            "swap_free_floor_bytes", "production_memory_reserve_bytes", "production_root_reserve_bytes",
+            "helper_memory_reserve_bytes", "maximum_decoded_bytes", "decoded_bytes",
+            "postgres_memory_mib", "pgdata_tmpfs_mib", "heap_bytes", "wal_bytes", "index_bytes", "temp_bytes"}
+    if type(record) is not dict or set(record) != keys or record["schema"] != "costflow.single_db_resource_request.v1":
+        raise RestoreFailure("single_db_resource_request_rejected")
+    if (type(record["metadata_sha256"]) is not str
+            or not re.fullmatch(r"[0-9a-f]{64}", record["metadata_sha256"])
+            or type(record["source_present_on_target"]) is not bool):
+        raise RestoreFailure("single_db_resource_request_rejected")
+    optional = {"decoded_bytes", "heap_bytes", "wal_bytes", "index_bytes", "temp_bytes"}
+    numbers = keys - {"schema", "metadata_sha256", "source_present_on_target", "observed_at"}
+    for key in numbers:
+        value = record[key]
+        if key in optional and value is None:
+            continue
+        if type(value) is not int or not 0 <= value <= 2**60:
+            raise RestoreFailure("single_db_resource_request_rejected")
+    mib = 1024**2
+    if (not 0 < record["source_bytes"] <= 256 * mib
+            or not 0 < record["maximum_decoded_bytes"] <= 4 * 1024**3
+            or not 512 <= record["postgres_memory_mib"] <= 1024
+            or not 128 <= record["pgdata_tmpfs_mib"] <= min(512, record["postgres_memory_mib"] - 256)
+            or record["helper_memory_reserve_bytes"] < 128 * mib
+            or min(record["production_memory_reserve_bytes"], record["production_root_reserve_bytes"]) <= 0
+            or (record["decoded_bytes"] is not None and record["decoded_bytes"] > record["maximum_decoded_bytes"])):
+        raise RestoreFailure("single_db_retained_limits_rejected")
+    try:
+        observed = datetime.fromisoformat(record["observed_at"].replace("Z", "+00:00"))
+        if observed.tzinfo is None:
+            raise ValueError
+        fresh = -60 <= ((now or datetime.now(UTC)) - observed).total_seconds() <= 300
+    except (AttributeError, TypeError, ValueError):
+        raise RestoreFailure("single_db_observation_time_rejected") from None
+    source_added = 0 if record["source_present_on_target"] else record["source_bytes"]
+    decoded = record["decoded_bytes"] if record["decoded_bytes"] is not None else record["maximum_decoded_bytes"]
+    spool = 4 * mib
+    helper = record["helper_memory_reserve_bytes"]
+    memory_reserve, root_reserve = record["production_memory_reserve_bytes"], record["production_root_reserve_bytes"]
+    phases = {
+        "retrieve_if_separately_authorized": (source_added + spool, helper),
+        "decode_existing_private_source": (source_added + record["maximum_decoded_bytes"] + spool, 256 * mib + helper),
+        "restore_one_db_and_read_only_oracles": (source_added + decoded + spool, record["postgres_memory_mib"] * mib + helper),
+    }
+    phase_reports = {}
+    for name, (disk, memory) in phases.items():
+        phase_reports[name] = {"additional_root_peak_bytes": disk, "additional_memory_peak_bytes": memory,
+            "root_required_with_production_reserve_bytes": disk + root_reserve,
+            "memory_required_with_production_reserve_bytes": memory + memory_reserve,
+            "fits_observed_root": disk + root_reserve <= record["root_available_bytes"],
+            "fits_observed_memory": memory + memory_reserve <= record["memory_available_bytes"]}
+    components = {key: record[key] for key in ("heap_bytes", "wal_bytes", "index_bytes", "temp_bytes")}
+    measured = all(value is not None for value in components.values())
+    pgdata = sum(components.values()) if measured else None
+    reasons = []
+    if not fresh:
+        reasons.append("fresh_owner_resource_observation_required")
+    if record["decoded_bytes"] is None:
+        reasons.append("decoded_length_unmeasured")
+    if not measured:
+        reasons.append("heap_wal_index_temp_peaks_unmeasured")
+    elif pgdata > record["pgdata_tmpfs_mib"] * mib:
+        reasons.append("pgdata_peak_exceeds_retained_tmpfs_cap")
+    if any(not p["fits_observed_root"] or not p["fits_observed_memory"] for p in phase_reports.values()):
+        reasons.append("phase_exceeds_selected_production_reserve")
+    if record["swap_free_bytes"] < record["swap_free_floor_bytes"]:
+        reasons.append("swap_below_owner_selected_floor")
+    return {"schema": "costflow.single_db_resource_plan.v1", "mode": "offline_resource_worksheet",
+        "metadata_sha256": record["metadata_sha256"], "source_object_bytes": record["source_bytes"],
+        "source_added_to_root_bytes": source_added, "maximum_decoded_bytes": record["maximum_decoded_bytes"],
+        "decoded_bytes": record["decoded_bytes"], "pgdata_components": components,
+        "combined_pgdata_peak_bytes": pgdata, "pgdata_tmpfs_cap_bytes": record["pgdata_tmpfs_mib"] * mib,
+        "postgres_cgroup_cap_bytes": record["postgres_memory_mib"] * mib, "phases": phase_reports,
+        "observed_resource_numbers_fresh": fresh, "resource_blockers": reasons,
+        "tmpfs_is_inside_postgres_cap": True, "tmpfs_counted_as_root_disk": False,
+        "resident_source_counted_as_additional_disk": False, "decoded_length_inferred_from_object": False,
+        "images_must_already_be_cached": True, "deployment_floors_used_as_restore_gate": False,
+        "transfer_performed": False, "execution_performed": False, "restore_admitted": False,
+        "remaining_authority": ["exact_source_custody_and_format", "existing_private_target_and_local_dump_read",
+            "current_single_db_owner_decision_and_precheck", "exact_image_startup_and_controller_loss_cleanup",
+            "coverage_and_independent_restore_oracles"]}
+
+
+def _single_db_resource_main(argv, *, stdout):
+    parser = argparse.ArgumentParser(description="Offline single-DB resource worksheet; no transfer or restore")
+    parser.add_argument("--request-json", type=Path, required=True)
+    parser.add_argument("--expected-request-sha256", required=True)
+    args = parser.parse_args(argv)
+    try:
+        record = _diagnostic_record(args.request_json, args.expected_request_sha256)
+        stdout.write(json.dumps(single_db_resource_plan(record), sort_keys=True) + "\n")
+        return 0
+    except (RestoreFailure, OSError, ValueError, TypeError, KeyError):
+        stdout.write('{"status":"blocked","code":"single_db_resource_request_rejected","execution_performed":false}\n')
+        return 2
+
+
 def _diagnostic_budget(budget: dict, precheck: dict, *, now: datetime) -> dict:
     component_budget = budget.get("schema") == "costflow.same_host_components_budget.v1"
     keys = DIAGNOSTIC_BUDGET_FIELDS | ({"components_plan_sha256"} if component_budget else set())
@@ -3209,6 +3313,8 @@ def main(
     synthetic_component_observer=None,
 ) -> int:
     arguments = sys.argv[1:] if argv is None else argv
+    if arguments and arguments[0] == "--single-db-resource-plan":
+        return _single_db_resource_main(arguments[1:], stdout=stdout or sys.stdout)
     if arguments and arguments[0] == "--same-host-cleanup":
         return _diagnostic_cleanup_main(arguments[1:], runner=runner, stdout=stdout or sys.stdout)
     if arguments and arguments[0] == "--same-host-decode":

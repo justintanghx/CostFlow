@@ -66,7 +66,11 @@ remain unqualified; reference execution flags are unchanged.
 The [existing CI resource and ten-service acceptance plan](TEN_SERVICE_CI_ACCEPTANCE.md)
 now binds a successful exact PG pull in the retained Linux job to a proposed
 future serial acceptance stage. It adds read-only observation/snapshot and
-private-record consistency modes to the existing synthetic API rehearsal entry.
+private-record consistency modes and an explicit current-run ten-service
+executor to the existing synthetic API rehearsal entry. The executor performs
+protocol/SQL/worker checks and retained owned cleanup; its native CI run remains
+pending. The [single-DB worksheet](SINGLE_DB_RESOURCE_PLAN.md) separately budgets
+the existing175MB object's retrieval, decode and one-DB diagnostic phases.
 The old CI job is completed/cancelled; fresh COW storage, free space, cgroup
 headroom, included minutes and current-run protocol/cleanup evidence remain
 required. No new CI stage was activated and no ten-service acceptance is claimed.

@@ -181,8 +181,9 @@
         "/bin/postgrest"
       ],
       "kong": [
-        "/bin/sh",
-        "/home/kong/kong-entrypoint.sh"
+        "/entrypoint.sh",
+        "kong",
+        "docker-start"
       ],
       "business_api": [
         "uvicorn",
@@ -237,7 +238,7 @@
       ]
     },
     "lifetime_proof": {
-      "wrapper_sha256": null,
+      "wrapper_sha256": "adb8b4aa75ced9893dd64f87467baa861bc46fa7ece556b1340e6b954aa9ecea",
       "pid1_is_supervising_parent": null,
       "ordinary_child_term_exit": null,
       "ignoring_child_kill_exit": null,

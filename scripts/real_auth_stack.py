@@ -275,6 +275,7 @@ def bounded_signals():
 
 
 class OwnedStack:
+    relay_endpoints = {("postgres", 5432), ("kong", 8000)}
     def __init__(self, image_ids, *, runner=subprocess.run):
         self.run_id = uuid4().hex
         self.network = "cf-auth-" + self.run_id
@@ -558,8 +559,12 @@ class OwnedStack:
             require(bool(listeners) and all(row.ip == "127.0.0.1" and row.port == relay["port"]
                     for row in listeners), "relay:owned_loopback_listener")
 
-    def owned_loopback_port(self, service, container_port):
-        require((service, container_port) in {("postgres", 5432), ("kong", 8000)}, "relay:service_port")
+    def owned_loopback_port(self, service, container_port, *, tls=None):
+        require((service, container_port) in self.relay_endpoints, "relay:service_port")
+        if tls is not None:
+            require(len(tls) == 2 and all(path in self.files and path.parent == self.private
+                    and path.is_file() and not path.is_symlink() and path.stat().st_mode & 0o777 == 0o600
+                    for path in tls), "tls:owned_private_files")
         destination = self.owned_endpoint(service)
         sock = socket.socket()
         self.sockets.append(sock)
@@ -570,6 +575,8 @@ class OwnedStack:
         self.on_change()
         env = clean_env() | {"COSTFLOW_AUTH_RUN_ID": self.run_id, "COSTFLOW_AUTH_FD": str(sock.fileno()),
             "COSTFLOW_RELAY_IP": destination["ip"], "COSTFLOW_RELAY_PORT": str(container_port)}
+        if tls is not None:
+            env |= {"COSTFLOW_AUTH_TLS_CERT": str(tls[0]), "COSTFLOW_AUTH_TLS_KEY": str(tls[1])}
         with deferred_signals():
             process = subprocess.Popen([sys.executable, "-I", "-B", "-c", LOOPBACK_RELAY_CHILD], env=env,
                 cwd=ROOT, pass_fds=(sock.fileno(),), start_new_session=True,
@@ -781,7 +788,15 @@ async def relay(reader,writer):
                     pass
         active.discard(task)
 async def main():
-    server=await asyncio.start_server(relay,sock=socket.socket(fileno=int(os.environ['COSTFLOW_AUTH_FD'])))
+    options={}
+    if 'COSTFLOW_AUTH_TLS_CERT' in os.environ:
+        import ssl
+        context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version=ssl.TLSVersion.TLSv1_2
+        context.maximum_version=ssl.TLSVersion.TLSv1_3
+        context.load_cert_chain(os.environ['COSTFLOW_AUTH_TLS_CERT'],os.environ['COSTFLOW_AUTH_TLS_KEY'])
+        options={'ssl':context,'ssl_handshake_timeout':3,'ssl_shutdown_timeout':3}
+    server=await asyncio.start_server(relay,sock=socket.socket(fileno=int(os.environ['COSTFLOW_AUTH_FD'])),**options)
     async with server:
         await server.serve_forever()
 asyncio.run(main())

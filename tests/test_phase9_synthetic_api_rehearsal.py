@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -333,7 +334,8 @@ def ten_model():
             ("auth", "kong_auth", "business_ready", "admin_service", "ai_gateway", "supavisor")},
         native_health_exit_codes=dict(db=0, kong=0, rest=0), admin_boundary=dict(unauthorized=401, docs=404, openapi=404),
         admin_workflow=dict(create=True, reset=True, disable=True, role_denied=True), ai_workers=2,
-        auth_session_cases=15, session_sql_rows=17, tls_versions=["TLSv1.2", "TLSv1.3"], bootstrap_jobs=bootstrap,
+        auth_session_cases=15, session_sql_readbacks=5, session_rows=1, session_revoked=True,
+        tls_versions=["TLSv1.2", "TLSv1.3"], bootstrap_jobs=bootstrap,
         import_jobs=successful_jobs(), expected_import_job_ids=[str(i) for i in range(5)],
         project_sql_total="50.00", project_provider_total="50.00", protected_before_sha256="5" * 64,
         protected_after_sha256="5" * 64, retention=dict(old_remaining=0, current_remaining=1, deleted_audit=1, target="staging"))
@@ -358,6 +360,303 @@ def ten_plan(model, request=None):
 
 def ten_check(model):
     return mod.ten_service_acceptance(model.record, expected_commit=model.commit, expected_tree=model.tree)
+
+
+@pytest.fixture
+def ten_execution(monkeypatch, tmp_path, ten_model):
+    """Execution orchestration fixture. No provider/Docker qualification."""
+    from copy import deepcopy
+
+    from scripts import real_auth_recovery as recovery
+    plan = ten_plan(ten_model)
+    plan["target_root"] = str(tmp_path / "owned")
+    ten_model.admission["cost"]["job_seconds_remaining"] = 900
+    state = SimpleNamespace(events=[], fail=None, cleanup_fails=False, model=ten_model, plan=plan)
+    def step(name):
+        state.events.append(name)
+        if state.fail == name:
+            raise mod.smoke.SmokeFailure("ten_service_test_failure_" + name)
+    class Owner:
+        def __init__(self, plan, **kwargs):
+            self.plan = plan
+            self.run_id = plan["run_id"]
+            self.private, self.processes, self.container_ids = None, [], {}
+            self.network_pending, self.cleanup_mode = False, False
+            self.check = kwargs["check"]
+            state.owner = self
+        def snapshot(self):
+            return {"run_id": self.run_id, "containers": dict(self.container_ids)}
+        def inspect(self, kind, image):
+            assert kind == "image"
+            name = next(n for n, i in plan["images"].items() if i["id"] == image)
+            data = plan["images"][name]
+            labels = {"com.costflow.synthetic." + key.replace("_", "-"): data[key] for key in
+                      ("source_commit", "source_tree", "source_archive_sha256", "build_recipe_sha256",
+                       "dependency_inventory_sha256")} if name not in mod.TEN_VENDOR_IDS else {}
+            return {"Id": image, "Os": "linux", "Architecture": "amd64", "Size": data.get("size_bytes"),
+                    "Config": {"Labels": labels}}
+        def create_network(self):
+            self.network_pending = True
+            step("network")
+        def create_service(self, name, *a, **k):
+            self.container_ids[name] = f"{len(self.container_ids) + 1:064x}"
+            step("create_" + name)
+        def cleanup(self):
+            step("cleanup")
+            if self.private is not None:
+                self.private.rmdir()
+            return {"complete": not state.cleanup_fails, "errors": ["owned_cleanup_failed"] if state.cleanup_fails else [],
+                    "resources": {"network": {"absent": not state.cleanup_fails}}}
+    monkeypatch.setattr(mod, "TenServiceStack", Owner)
+    monkeypatch.setattr(mod, "ten_service_plan", lambda *a, **k: deepcopy(plan))
+    monkeypatch.setattr(mod, "ten_service_observation", lambda **k: deepcopy(ten_model.admission["observation"]))
+    monkeypatch.setattr(mod, "_ten_inventory", lambda owner: {"foreign": ["preserved"]})
+    monkeypatch.setattr(mod.shutil, "disk_usage", lambda p: SimpleNamespace(free=13 * mod.TEN_GIB))
+    monkeypatch.setattr(recovery, "memory_headroom", lambda: {"effective_available_bytes": 6 * mod.TEN_GIB})
+    monkeypatch.setattr(mod, "_ten_copy_helpers", lambda *a: step("helpers"))
+    monkeypatch.setattr(mod, "_ten_deadline_probes", lambda *a: step("deadlines") or {"actual_probes": True})
+    monkeypatch.setattr(mod, "_ten_database_files", lambda *a: [])
+    def startup(owner, *args):
+        step("seed")
+        for name in mod.TEN_LIMITS:
+            if name != "db":
+                owner.create_service(name, {})
+        return "synthetic-admin", "synthetic-business", "synthetic-pooler", {"seed": "current"}
+    monkeypatch.setattr(mod, "_ten_start_services", startup)
+    monkeypatch.setattr(mod, "_ten_health_schema", lambda *a: step("health_sql") or {})
+    async def protocol(*args):
+        step("auth_sql_tls")
+        return {"details": {"current_protocol": True}}
+    monkeypatch.setattr(mod, "_ten_protocol", protocol)
+    monkeypatch.setattr(mod, "_ten_worker_flow", lambda *a: step("worker_sql_provider") or {})
+    monkeypatch.setattr(mod, "_ten_retention", lambda *a: step("retention_sql") or {})
+    def snapshot(*a, **k):
+        step("snapshot")
+        # A negative first epoch avoids waiting in this orchestration-only fixture.
+        return {"network": deepcopy(ten_model.record["network"]),
+                "snapshot": {"elapsed_seconds": -5, "containers": dict(state.owner.container_ids)}}
+    monkeypatch.setattr(mod, "ten_service_snapshot", snapshot)
+    def checker(record, **kwargs):
+        step("receipt_check")
+        assert record["cleanup"]["complete"] is True
+        assert len(record["snapshots"]) == 2 and len(record["snapshots"][1]["containers"]) == 10
+        assert record["readback"] == {"retention": {}}
+        assert set(record["proofs"]) == set(ten_model.record["proofs"])
+        assert all(proof["run_id"] == record["run_id"] for proof in record["proofs"].values())
+        return {"execution_performed_by_checker": False}
+    monkeypatch.setattr(mod, "ten_service_acceptance", checker)
+    state.output = tmp_path / "private-receipt"
+    state.run = lambda: mod.ten_service_execute({"admission": ten_model.admission, "deadline_helpers": {}},
+        state.output, expected_commit=ten_model.commit, expected_tree=ten_model.tree)
+    return state
+
+
+def test_ten_executor_calls_current_oracles_and_cleanup(ten_execution):
+    state = ten_execution
+    result = state.run()
+    assert result["status"] == "passed"
+    assert [e.removeprefix("create_") for e in state.events if e.startswith("create_")] == list(mod.TEN_LIMITS)
+    assert state.events.index("auth_sql_tls") < state.events.index("worker_sql_provider") < state.events.index("cleanup")
+    assert state.events[-1] == "receipt_check" and state.events.count("snapshot") == 2
+    assert not state.owner.private.exists()
+    receipt = json.loads((state.output / "receipt.json").read_text())
+    assert receipt["execution_performed"] is True and receipt["production_recovery_qualified"] is False
+    assert receipt["runtime_started_at"] != state.model.admission["observation"]["observed_at"]
+
+
+@pytest.mark.parametrize("failure", ["helpers", "deadlines", "network", "create_db", "seed", "create_auth",
+    "create_diagnostics_retention", "health_sql", "snapshot", "auth_sql_tls", "worker_sql_provider", "retention_sql"])
+def test_ten_executor_failures_always_cleanup_and_never_qualify(ten_execution, failure):
+    state = ten_execution
+    state.fail = failure
+    result = state.run()
+    assert result["status"] == "failed" and result["ten_service_qualified"] is False
+    assert state.events[-1] == "cleanup" and not state.owner.private.exists()
+    assert "receipt_check" not in state.events
+
+
+def test_ten_executor_uncertain_cleanup_cannot_pass(ten_execution):
+    ten_execution.cleanup_fails = True
+    result = ten_execution.run()
+    assert result["status"] == "cleanup_incomplete" and result["ten_service_qualified"] is False
+    assert "receipt_check" not in ten_execution.events
+
+
+def test_ten_execution_does_not_accept_supplied_receipts(ten_execution):
+    request = {"admission": ten_execution.model.admission, "deadline_helpers": {}, "proofs": {"forged": True}}
+    with pytest.raises(mod.smoke.SmokeFailure, match="execution_inputs"):
+        mod.ten_service_execute(request, ten_execution.output, expected_commit=ten_execution.model.commit,
+                                expected_tree=ten_execution.model.tree)
+    assert ten_execution.events == [] and not ten_execution.output.exists()
+
+
+def test_ten_executor_cloud_guard_precedes_all_mutation(monkeypatch, tmp_path, ten_model):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(mod, "TenServiceStack", lambda *a, **k: pytest.fail("CI guard reached owner"))
+    with pytest.raises(mod.smoke.SmokeFailure, match="existing_ci_job"):
+        mod.ten_service_execute({"admission": ten_model.admission, "deadline_helpers": {}}, tmp_path / "unused",
+            expected_commit=ten_model.commit, expected_tree=ten_model.tree)
+    assert not (tmp_path / "unused").exists()
+
+
+@pytest.mark.parametrize("field,value", [("cpu_millicores", 1999), ("available_memory_bytes", 4544 * 1024**2 - 1),
+                                      ("root_available_bytes", 9 * mod.TEN_GIB - 1)])
+def test_ten_executor_capacity_drift_refuses_before_mutation(ten_execution, field, value):
+    ten_execution.model.admission["observation"][field] = value
+    with pytest.raises(mod.smoke.SmokeFailure, match="capacity_changed"):
+        ten_execution.run()
+    assert ten_execution.events == [] and not ten_execution.output.exists()
+
+
+def test_ten_executor_requires_explicit_cli_apply(monkeypatch, tmp_path):
+    monkeypatch.setattr(mod, "ten_service_execute", lambda *a, **k: pytest.fail("missing --execute reached runtime"))
+    with pytest.raises(SystemExit):
+        mod.main(["--ten-service-run", str(tmp_path / "input"), "--expected-commit", "a" * 40,
+                  "--expected-tree", "b" * 40, "--output", str(tmp_path / "output")])
+
+
+def test_ten_totp_standard_sha1_vector():
+    # RFC6238 SHA1 example at59s, retaining its final six decimal digits.
+    assert mod._ten_totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59) == "287082"
+
+
+def test_ten_checker_rejects_old_seventeen_rows_claim(ten_model):
+    readback = ten_model.record["readback"]
+    readback.pop("session_sql_readbacks")
+    readback["session_sql_rows"] = 17
+    with pytest.raises(mod.smoke.SmokeFailure, match="protocol_readback"):
+        ten_check(ten_model)
+
+
+@pytest.mark.parametrize("partial_failure", [False, True])
+def test_ten_actual_create_adapter_and_retained_partial_cleanup(ten_model, tmp_path, partial_failure):
+    import subprocess
+    from copy import deepcopy
+    plan = ten_plan(ten_model)
+    plan["target_root"] = str(tmp_path / "owned")
+    state = SimpleNamespace(containers={"foreign": {"Id": "f" * 64}}, network=None, commands=[])
+    def docker(command, **kwargs):
+        args = command[3:]
+        state.commands.append(args)
+        assert kwargs["env"] == mod.auth_stack.clean_env()
+        def opt(key):
+            return args[args.index(key) + 1]
+        found = None
+        if args[:2] == ["network", "inspect"]:
+            found = state.network
+        elif args[:2] == ["container", "inspect"]:
+            found = next((v for n, v in state.containers.items() if args[2] in {n, v["Id"]}), None)
+        elif args[:2] == ["network", "create"]:
+            state.network = {"Id": "3" * 64, "Internal": True, "Containers": {}, "Labels":
+                dict(args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "--label")}
+            return SimpleNamespace(returncode=0, stdout=state.network["Id"], stderr="")
+        elif args[:2] == ["network", "rm"]:
+            assert args[-1] == state.network["Id"] and not state.network["Containers"]
+            state.network = None
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        elif args[0] == "create":
+            assert "--pull=never" in args and opt("--platform") == "linux/amd64"
+            assert opt("--restart") == "no" and opt("--log-driver") == "none"
+            assert "--publish" not in args and "--volume" not in args
+            image = plan["images"]["auth"]["id"]
+            info = deepcopy(ten_model.containers["auth"])
+            info["Id"] = "a" * 64
+            info["Config"].update(User=opt("--user"), Entrypoint=[opt("--entrypoint")], Cmd=args[args.index(image) + 1:],
+                Labels=dict(args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "--label"))
+            info["Mounts"] = []
+            info["State"]["Running"] = False
+            state.containers[opt("--name")] = info
+            state.network["Containers"][info["Id"]] = {}
+            if partial_failure:
+                raise subprocess.TimeoutExpired(command, 1)
+            return SimpleNamespace(returncode=0, stdout=info["Id"], stderr="")
+        elif args[0] == "start":
+            info = next(v for v in state.containers.values() if v["Id"] == args[1])
+            info["State"]["Running"] = True
+            return SimpleNamespace(returncode=0, stdout=info["Id"], stderr="")
+        elif args[0] == "rm":
+            assert args[1:3] == ["--force", "--volumes"] and args[-1] != "f" * 64
+            key = next(n for n, v in state.containers.items() if v["Id"] == args[-1])
+            state.network["Containers"].pop(state.containers.pop(key)["Id"])
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        else:
+            pytest.fail("unexpected mutation " + args[0])
+        return SimpleNamespace(returncode=0 if found else 1, stdout=json.dumps([found]) if found else "",
+                               stderr="" if found else "Error: No such object: " + args[-1])
+    owner = mod.TenServiceStack(plan, runner=docker)
+    owner.private = tmp_path / "owned"
+    owner.private.mkdir(mode=0o700)
+    owner.create_network()
+    try:
+        if partial_failure:
+            with pytest.raises(mod.auth_stack.contract.RehearsalBlocked, match="command_failed"):
+                owner.create_service("auth", {"SYNTHETIC_TOKEN": "private_fixture_value"})
+        else:
+            identity = owner.create_service("auth", {"SYNTHETIC_TOKEN": "private_fixture_value"})
+            assert owner.container_ids == {"auth": identity}
+        assert len(owner.containers) == 1  # Registered even on ambiguous create failure.
+        command = next(c for c in state.commands if c[0] == "create")
+        assert "private_fixture_value" not in " ".join(command)
+        assert Path(command[command.index("--env-file") + 1]).stat().st_mode & 0o777 == 0o600
+    finally:
+        result = owner.cleanup()
+    assert result["complete"] is True
+    assert set(state.containers) == {"foreign"} and state.network is None and not owner.private.exists()
+
+
+@pytest.mark.parametrize("role_status", [403, 401])
+def test_ten_admin_role_oracle_runs_before_disable(role_status):
+    import asyncio
+    import base64
+
+    import httpx
+    state = {"disabled": False, "operator": "11111111-1111-1111-1111-111111111111",
+             "target": "22222222-2222-2222-2222-222222222222"}
+    def handler(request):
+        path, method = request.url.path, request.method
+        body = json.loads(request.content) if request.content else {}
+        if path == "/auth/v1/admin/users" and method == "POST":
+            state["operator_email"] = body["email"]
+            return httpx.Response(200, json={"id": state["operator"]})
+        if path == "/admin/users" and method == "POST":
+            state["old_password"] = body["password"]
+            return httpx.Response(200, json={"user_id": state["target"]})
+        if path == "/auth/v1/token":
+            if body["email"] == state["operator_email"]:
+                return httpx.Response(200, json={"access_token": "synthetic-operator-token"})
+            if body["password"] == state["old_password"]:
+                return httpx.Response(400, json={})
+            return httpx.Response(400 if state["disabled"] else 200, json={"access_token": "synthetic-editor-token"})
+        if path == "/auth/v1/factors":
+            return httpx.Response(200, json={"id": state["target"], "totp": {"secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"}})
+        if path.endswith("/challenge"):
+            return httpx.Response(200, json={"id": "synthetic-challenge"})
+        if path.endswith("/verify"):
+            claims = base64.urlsafe_b64encode(json.dumps({"sub": state["operator"], "aal": "aal2"}).encode()).decode().rstrip("=")
+            return httpx.Response(200, json={"access_token": "fixture." + claims + ".signature"})
+        if path.endswith("/password"):
+            return httpx.Response(200, json={})
+        if path == "/admin/users" and method == "GET":
+            assert state["disabled"] is False
+            state["role_checked"] = True
+            return httpx.Response(role_status, json={})
+        if path.endswith("/active"):
+            assert state["role_checked"] is True
+            state["disabled"] = True
+            return httpx.Response(200, json={})
+        if path == "/auth/v1/admin/users/" + state["target"]:
+            return httpx.Response(200, json={"banned_until": "synthetic-ban", "app_metadata": {"role": "editor"}})
+        pytest.fail("unexpected HTTP workflow " + path)
+    async def run():
+        async with httpx.AsyncClient(base_url="http://fixture", transport=httpx.MockTransport(handler)) as client:
+            return await mod._ten_admin_workflow(client, client, "synthetic-anon", "synthetic-service")
+    if role_status == 403:
+        result = asyncio.run(run())
+        assert all(result.values()) and state["disabled"] is True
+    else:
+        with pytest.raises(mod.smoke.SmokeFailure, match="non_admin_accepted"):
+            asyncio.run(run())
+        assert state["disabled"] is False
 
 
 def test_ten_service_budget_and_success_do_not_qualify_runtime(ten_model):

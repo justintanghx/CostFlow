@@ -1,0 +1,15 @@
+{
+  "admission": null,
+  "deadline_helpers": {
+    "busybox": {
+      "path": null,
+      "sha256": "f3547b3d78d08a028a4833ddb83b77cf012838c078bfd2b76355f53d1d8bba62",
+      "bytes": 804616
+    },
+    "ld-musl-x86_64.so.1": {
+      "path": null,
+      "sha256": "99eab0629ed5e6bc258bea735a128d1de30c5a8b52f39eed4919452d03c6c4ee",
+      "bytes": 666216
+    }
+  }
+}

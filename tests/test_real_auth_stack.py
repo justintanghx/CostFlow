@@ -332,6 +332,65 @@ def test_relay_cannot_target_an_unlisted_service_port(monkeypatch):
     assert stack.cleanup()['complete']
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Owned POSIX TLS relay fixture")
+def test_owned_tls_relay_forwards_to_same_endpoint_and_reaps(monkeypatch):
+    import ssl
+
+    from scripts import real_auth_recovery as recovery
+    stack = adapter.OwnedStack({})
+    destination = {"container_id": "b" * 64, "endpoint_id": "c" * 64, "network_id": "d" * 64,
+                   "ip": "127.0.0.1", "service": "postgres"}
+    monkeypatch.setattr(stack, "owned_endpoint", lambda service: dict(destination))
+    upstream = socket.socket()
+    upstream.bind(("127.0.0.1", 0))
+    upstream.listen(8)
+    upstream.settimeout(0.1)
+    stop = threading.Event()
+    def http_fixture():
+        while not stop.is_set():
+            try:
+                connection, _ = upstream.accept()
+            except TimeoutError:
+                continue
+            with connection:
+                connection.settimeout(2)
+                data = b""
+                while b"\r\n\r\n" not in data:
+                    chunk = connection.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                if data:
+                    connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK")
+    worker = threading.Thread(target=http_fixture)
+    worker.start()
+    stack.relay_endpoints = {("postgres", upstream.getsockname()[1])}
+    try:
+        cert, key = recovery.tls_material(stack)
+        port = stack.owned_loopback_port("postgres", upstream.getsockname()[1], tls=(cert, key))
+        until = time.monotonic() + 5
+        for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
+            while True:
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=1) as plain:
+                        with recovery.verified_context(cert, version).wrap_socket(plain, server_hostname="127.0.0.1") as client:
+                            client.sendall(b"GET /current-container HTTP/1.1\r\nHost: fixture\r\nConnection: close\r\n\r\n")
+                            assert b"200 OK" in client.recv(4096)
+                    break
+                except (OSError, ssl.SSLError):
+                    assert time.monotonic() < until
+                    time.sleep(0.05)
+        stack.verify_relays()
+        owned = stack.snapshot()["loopback_relays"][0]
+        assert owned["destination"] == destination
+        result = stack.cleanup()
+        assert result["complete"] and not psutil.pid_exists(owned["pid"]) and adapter.port_closed(port)
+        assert not cert.exists() and not key.exists()
+    finally:
+        stack.cleanup()
+        stop.set()
+        worker.join(timeout=3)
+        upstream.close()
 @pytest.mark.parametrize('partial', ['network', 'container'])
 def test_partial_creation_cleanup(monkeypatch, partial):
     stack, docker = fake_stack(monkeypatch)

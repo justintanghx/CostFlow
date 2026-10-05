@@ -46,6 +46,10 @@ readback accepts this synthetic component route. Real production extension and
 coverage mapping, host resource fit, offhost custody and application startup
 remain unqualified. Its single activation is consumed; preparation stays disabled.
 
+The [existing175MB object resource worksheet](SINGLE_DB_RESOURCE_PLAN.md)
+separates decoded/heap/WAL/index/temp peaks and the minimal future owner actions.
+It performs no transfer or restore and supplies no execution authority.
+
 Evaluate one real isolated single-DB restore on Lighthouse first with fresh
 scope-specific capacity evidence. Neither a second host nor15GiB root free is a
 single-DB requirement. Admit the larger component scope only when measured
