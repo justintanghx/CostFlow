@@ -850,11 +850,13 @@ def _ten_database_files(owner):
     # Keep the exact image's extension/bootstrap settings, bound in the proof;
     # append explicit synthetic resource limits rather than changing the image.
     config = raw + "\nshared_buffers=32MB\nmax_connections=60\nwork_mem=1MB\nmaintenance_work_mem=32MB\nmax_wal_size=128MB\nmin_wal_size=32MB\ntemp_file_limit=16384\nlogging_collector=off\n"
-    mounts += [(owner.private_file("postgresql.conf", config, 0o444), "/etc/postgresql-custom/postgresql.conf"),
+    # The exact image executes postgres -D /etc/postgresql. Its primary file
+    # refers to HBA, ident and logging here; custom extension defaults stay above.
+    mounts += [(owner.private_file("postgresql.conf", config, 0o444), "/etc/postgresql/postgresql.conf"),
                (owner.private_file("pg_hba.conf", "local all all trust\nhost all all 0.0.0.0/0 scram-sha-256\n", 0o444),
-                "/etc/postgresql-custom/pg_hba.conf"),
-               (owner.private_file("pg_ident.conf", "", 0o444), "/etc/postgresql-custom/pg_ident.conf"),
-               (owner.private_file("logging.conf", "logging_collector=off\n", 0o444), "/etc/postgresql-custom/logging.conf")]
+                "/etc/postgresql/pg_hba.conf"),
+               (owner.private_file("pg_ident.conf", "", 0o444), "/etc/postgresql/pg_ident.conf"),
+               (owner.private_file("logging.conf", "logging_collector=off\n", 0o444), "/etc/postgresql/logging.conf")]
     return mounts
 
 

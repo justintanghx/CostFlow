@@ -363,6 +363,43 @@ def ten_check(model):
     return mod.ten_service_acceptance(model.record, expected_commit=model.commit, expected_tree=model.tree)
 
 
+def test_ten_generated_database_config_matches_image_command_and_all_paths(ten_model, tmp_path):
+    import re
+
+    from scripts import phase9_local_dump_restore as restore
+    owner = mod.TenServiceStack(ten_plan(ten_model), runner=lambda *a, **k: pytest.fail('configuration used Docker'))
+    owner.private = tmp_path / 'owned'
+    owner.private.mkdir(mode=0o700)
+    try:
+        mounts = mod._ten_database_files(owner)
+        destinations = {destination: source for source, destination in mounts}
+        assert len(destinations) == len(mounts) == len(restore.SUPABASE_IMAGE_DEFAULTS) + 4
+        assert owner.plan['shipping_argv']['db'] == ['docker-entrypoint.sh', 'postgres', '-D', '/etc/postgresql']
+        directory = owner.plan['shipping_argv']['db'][-1]
+        primary = destinations[directory + '/postgresql.conf'].read_text()
+        def setting(key):
+            return re.findall(r'^' + re.escape(key) + r"\s*=\s*'([^']+)'", primary, re.MULTILINE)
+        assert setting('data_directory') == ['/var/lib/postgresql/data']
+        assert setting('hba_file') == [directory + '/pg_hba.conf']
+        assert setting('ident_file') == [directory + '/pg_ident.conf']
+        assert setting('unix_socket_directories') == ['/var/run/postgresql']
+        includes = setting('include')
+        assert includes == [directory + '/logging.conf', '/etc/postgresql-custom/wal-g.conf',
+            '/etc/postgresql-custom/read-replica.conf', '/etc/postgresql-custom/supautils.conf']
+        assert all(path in destinations for path in includes)
+        assert destinations[setting('hba_file')[0]].read_text() == 'local all all trust\nhost all all 0.0.0.0/0 scram-sha-256\n'
+        assert destinations[setting('ident_file')[0]].read_text() == ''
+        assert destinations[directory + '/logging.conf'].read_text() == 'logging_collector=off\n'
+        assert re.findall(r'^shared_buffers\s*=\s*(\S+)', primary, re.MULTILINE)[-1] == '32MB'
+        assert all(path.stat().st_mode & 0o777 == 0o444 for path, _ in mounts)
+        assert all('/etc/postgresql-custom/' + name in destinations for name in restore.SUPABASE_IMAGE_DEFAULTS)
+        assert '/etc/postgresql-custom/postgresql.conf' not in destinations
+    finally:
+        # No container/process mutation occurred; retained explicit file cleanup.
+        assert owner.cleanup()['complete']
+    assert not owner.private.exists()
+
+
 @pytest.fixture
 def ten_execution(monkeypatch, tmp_path, ten_model):
     """Execution orchestration fixture. No provider/Docker qualification."""
@@ -372,7 +409,7 @@ def ten_execution(monkeypatch, tmp_path, ten_model):
     plan = ten_plan(ten_model)
     plan["target_root"] = str(tmp_path / "owned")
     ten_model.admission["cost"]["job_seconds_remaining"] = 900
-    state = SimpleNamespace(events=[], fail=None, error=None, cleanup_fails=False, model=ten_model, plan=plan)
+    state = SimpleNamespace(events=[], fail=None, error=None, cleanup_fails=False, model=ten_model, plan=plan, created_inputs={})
     def step(name):
         state.events.append(name)
         if state.fail == name:
@@ -401,6 +438,7 @@ def ten_execution(monkeypatch, tmp_path, ten_model):
             step("network")
         def create_service(self, name, *a, **k):
             mod._ten_stage(self, name + "_create")
+            state.created_inputs[name] = {"PGDATA": a[0].get("PGDATA"), "tmpfs": k.get("tmpfs", [])}
             self.container_ids[name] = f"{len(self.container_ids) + 1:064x}"
             step("create_" + name)
         def cleanup(self):
@@ -457,6 +495,13 @@ def test_ten_executor_calls_current_oracles_and_cleanup(ten_execution):
     state = ten_execution
     result = state.run()
     assert result["status"] == "passed"
+    db = state.created_inputs['db']
+    assert state.plan['shipping_argv']['db'][-2:] == ['-D', '/etc/postgresql']
+    assert db['PGDATA'] == '/var/lib/postgresql/data'
+    tmpfs = dict(db['tmpfs'])
+    assert tmpfs[db['PGDATA']] == 'rw,nosuid,nodev,size=256m,mode=0700,uid=105,gid=106'
+    assert tmpfs['/etc/postgresql-custom'] == 'rw,nosuid,nodev,size=16m,mode=0755,uid=105,gid=106'
+    assert tmpfs['/var/run/postgresql'] == 'rw,nosuid,nodev,size=8m,uid=105,gid=106'
     assert [e.removeprefix("create_") for e in state.events if e.startswith("create_")] == list(mod.TEN_LIMITS)
     assert state.events.index("auth_sql_tls") < state.events.index("worker_sql_provider") < state.events.index("cleanup")
     assert state.events[-1] == "receipt_check" and state.events.count("snapshot") == 2
@@ -791,13 +836,14 @@ def test_ten_actual_create_adapter_and_retained_partial_cleanup(ten_model, tmp_p
     owner.private = tmp_path / "owned"
     owner.private.mkdir(mode=0o700)
     owner.create_network()
+    mounts = mod._ten_database_files(owner) if service == 'db' else ()
     try:
         if failure_stage == "create":
             with pytest.raises(mod.auth_stack.contract.RehearsalBlocked, match="command_failed"):
-                owner.create_service(service, {"SYNTHETIC_TOKEN": "private_fixture_value"})
+                owner.create_service(service, {"SYNTHETIC_TOKEN": "private_fixture_value"}, mounts=mounts)
         elif failure_stage == "start":
             with pytest.raises(mod.auth_stack.contract.RehearsalBlocked, match="command_rejected") as caught:
-                owner.create_service(service, {"SYNTHETIC_TOKEN": "private_fixture_value"})
+                owner.create_service(service, {"SYNTHETIC_TOKEN": "private_fixture_value"}, mounts=mounts)
             diagnostic = mod._ten_failure(caught.value, owner.stage, owner)
             assert diagnostic["stage"] == "db_start" and diagnostic["reason"] == "docker_command_rejected"
             assert diagnostic["command"]["exit_code"] == 1 and diagnostic["command"]["captured_bytes"] == 257
@@ -806,10 +852,17 @@ def test_ten_actual_create_adapter_and_retained_partial_cleanup(ten_model, tmp_p
             container = next(v for n, v in state.containers.items() if n != "foreign")
             assert container["State"]["ExitCode"] == 128 and not container["State"]["OOMKilled"]
         else:
-            identity = owner.create_service(service, {"SYNTHETIC_TOKEN": "private_fixture_value"})
+            identity = owner.create_service(service, {"SYNTHETIC_TOKEN": "private_fixture_value"}, mounts=mounts)
             assert owner.container_ids == {service: identity}
         assert len(owner.containers) == 1  # Registered even on ambiguous create failure.
         command = next(c for c in state.commands if c[0] == "create")
+        if service == 'db':
+            bind_options = [command[i + 1] for i, arg in enumerate(command) if arg == '--mount']
+            assert len(bind_options) == len(mounts)
+            assert all('dst=/etc/postgresql/' + name + ',readonly' in ' '.join(bind_options)
+                for name in ('postgresql.conf', 'pg_hba.conf', 'pg_ident.conf', 'logging.conf'))
+            image = plan['images']['db']['id']
+            assert command[command.index(image) + 1:] == mod.TEN_ENTRYPOINT[1:] + plan['shipping_argv']['db']
         assert "private_fixture_value" not in " ".join(command)
         assert Path(command[command.index("--env-file") + 1]).stat().st_mode & 0o777 == 0o600
     finally:
