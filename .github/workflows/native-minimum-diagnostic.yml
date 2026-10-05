@@ -1,0 +1,303 @@
+# Manual directed product integration validation; no full/cloud final acceptance.
+name: Native Windows ledger reopen two-case validation
+run-name: CostFlow ledger reopen two cases 5a1548a attempt ${{ github.run_attempt }}
+'on':
+  workflow_dispatch:
+    inputs:
+      zero_spend_evidence_sha256:
+        description: SHA256 of fresh owner-reviewed included-minutes/storage evidence
+        required: true
+        type: string
+      budget_reviewed_at:
+        description: UTC review timestamp, at most one hour old
+        required: true
+        type: string
+      included_standard_minutes_remaining:
+        description: Included standard minutes remaining, at least 40 for this 20-minute Windows ceiling
+        required: true
+        type: string
+      included_artifact_bytes_remaining:
+        description: Included storage allowance remaining, at least 2097152 bytes
+        required: true
+        type: string
+      confirm_zero_incremental_spend:
+        description: Owner verified included allowance and no paid overage
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+concurrency:
+  group: costflow-native-minimum-20261005
+  cancel-in-progress: false
+jobs:
+  native_minimum:
+    if: github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx'
+      && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.ref == 'refs/heads/prep/product-native-reopen-directed-20261005'
+      && github.workflow_sha == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: product-source
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONFAULTHANDLER: '1'
+      PIP_NO_CACHE_DIR: '1'
+      QT_QPA_PLATFORM: offscreen
+      PYTEST_ADDOPTS: ''
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      SOURCE_COMMIT: 5a1548a0ffa903d6ea7ef8a6637cc9e63a2cbf64
+      SOURCE_TREE: 495a21abfdc6e36146d1edfb74e498aa1af9aa48
+      ENTRY_COMMIT: ${{ github.workflow_sha }}
+      COSTFLOW_TEST_BASH: C:\Program Files\Git\bin\bash.exe
+      COSTFLOW_TEST_POSTGRES_DSN: postgresql://costflow_business@127.0.0.1:55439/costflow_shadow
+      COSTFLOW_TEST_POSTGRES_ADMIN_DSN: postgresql://postgres@127.0.0.1:55439/costflow_shadow
+      CF_ZERO_SPEND_SHA256: ${{ inputs.zero_spend_evidence_sha256 }}
+      CF_BUDGET_REVIEWED_AT: ${{ inputs.budget_reviewed_at }}
+      CF_INCLUDED_MINUTES: ${{ inputs.included_standard_minutes_remaining }}
+      CF_INCLUDED_ARTIFACT_BYTES: ${{ inputs.included_artifact_bytes_remaining }}
+      CF_ZERO_INCREMENTAL_SPEND: ${{ inputs.confirm_zero_incremental_spend }}
+    steps:
+    - name: Verify fresh owner budget before checkouts or dependencies
+      timeout-minutes: 1
+      working-directory: ${{ github.workspace }}
+      run: |
+        @'
+        import datetime, os, re
+        e = os.environ
+        assert e["RUNNER_ENVIRONMENT"] == "github-hosted" and e["RUNNER_OS"] == "Windows" and e["RUNNER_ARCH"] == "X64"
+        assert e["CF_ZERO_INCREMENTAL_SPEND"] == "true" and re.fullmatch("[0-9a-f]{64}", e["CF_ZERO_SPEND_SHA256"])
+        stamp = datetime.datetime.fromisoformat(e["CF_BUDGET_REVIEWED_AT"].replace("Z", "+00:00"))
+        assert stamp.tzinfo is not None and 0 <= (datetime.datetime.now(datetime.timezone.utc) - stamp).total_seconds() <= 3600
+        assert all(re.fullmatch("[0-9]+", e[k]) for k in ("CF_INCLUDED_MINUTES", "CF_INCLUDED_ARTIFACT_BYTES"))
+        assert int(e["CF_INCLUDED_MINUTES"]) >= 40 and int(e["CF_INCLUDED_ARTIFACT_BYTES"]) >= 2097152
+        with open(e["GITHUB_ENV"], "a", encoding="utf-8") as target:
+            target.write("CF_NATIVE_DEADLINE=" + str(datetime.datetime.now(datetime.timezone.utc).timestamp() + 18 * 60) + "\n")
+        print("Fresh owner allowance: at most 40 standard minutes and 2 MiB for one day")
+        '@ | python -
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Checkout the registered diagnostic manifests
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      timeout-minutes: 1
+      with:
+        ref: ${{ github.workflow_sha }}
+        path: native-control
+        fetch-depth: 1
+        persist-credentials: false
+        sparse-checkout: .github/diagnostics
+        sparse-checkout-cone-mode: false
+    - name: Checkout the immutable repaired product
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      timeout-minutes: 1
+      with:
+        ref: 5a1548a0ffa903d6ea7ef8a6637cc9e63a2cbf64
+        path: product-source
+        fetch-depth: 1
+        persist-credentials: false
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      timeout-minutes: 2
+      with:
+        python-version: 3.13.7
+    - name: Bind native Windows, repaired source and original two-node manifest
+      id: binding
+      timeout-minutes: 1
+      run: |
+        @'
+        import hashlib, os, sys
+        from pathlib import Path
+        from scripts.cloud_dev import check_locks, check_python, check_source, git_preflight
+        if sys.platform != "win32" or os.name != "nt":
+            raise RuntimeError("Native Windows required")
+        check_python()
+        check_locks()
+        check_source(os.environ["SOURCE_COMMIT"], os.environ["SOURCE_TREE"], os.environ["GITHUB_RUN_ATTEMPT"])
+        control = Path(os.environ["GITHUB_WORKSPACE"]) / "native-control"
+        if git_preflight(control, "rev-parse", "HEAD", phase="diagnostic.entry").strip() != os.environ["ENTRY_COMMIT"]:
+            raise RuntimeError("Diagnostic entry commit differs")
+        if git_preflight(control, "status", "--porcelain", "--untracked-files=all", phase="diagnostic.clean"):
+            raise RuntimeError("Diagnostic entry must be clean")
+        for lane, count, digest in (("c", 2, "54096f67c57c6716140344527a8b7f63915b6b59be305b2c8e2a7a2c512ec352"),):
+            raw = (control / ".github/diagnostics" / "native-reopen-two-nodes.txt").read_bytes()
+            nodes = raw.decode("utf-8").splitlines()
+            if hashlib.sha256(raw).hexdigest() != digest or len(nodes) != count or len(set(nodes)) != count:
+                raise RuntimeError("Diagnostic manifest identity differs")
+        if any(os.environ.get(name) for name in ("PYTEST_ADDOPTS",)):
+            raise RuntimeError("Focused diagnostic environment differs")
+        out = Path(os.environ["RUNNER_TEMP"]) / "costflow-native-minimum"
+        out.mkdir(exist_ok=False)
+        assert hashlib.sha256(Path(".github/workflows/ci.yml").read_bytes()).hexdigest() == "417acbb1db3b2aac807a9ca9ce6646ee5bf87201fbdfbdb2f23de88d72f7498f"
+        assert (Path(os.environ["PGBIN"]) / "initdb.exe").is_file()
+        print("Native Windows source, entry and exact two original cases verified")
+        '@ | python -
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Reuse the hash-locked dependency setup without cache
+      id: locked
+      timeout-minutes: 6
+      run: |
+        python scripts/cloud_dev.py setup --venv "$env:RUNNER_TEMP/costflow-native-venv"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Start disposable loopback PostgreSQL
+      id: postgres
+      timeout-minutes: 2
+      run: |
+        $pgTask = Join-Path $env:RUNNER_TEMP 'costflow-native-reopen-postgres'
+        if (Test-Path -LiteralPath $pgTask) { throw 'Unexpected existing directed database directory' }
+        & "$env:PGBIN/initdb.exe" -D $pgTask -U postgres --auth=trust --encoding=UTF8 --locale=C
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & "$env:PGBIN/pg_ctl.exe" -D $pgTask -l "$env:RUNNER_TEMP/costflow-native-minimum/postgres.log" -o '-h 127.0.0.1 -p 55439' -w start
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & "$env:PGBIN/psql.exe" -X -h 127.0.0.1 -p 55439 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE ROLE costflow_business LOGIN NOSUPERUSER NOBYPASSRLS'
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & "$env:PGBIN/createdb.exe" -h 127.0.0.1 -p 55439 -U postgres -O costflow_business costflow_shadow
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Prepare same synthetic baseline, real migrations and PG17 binding
+      id: baseline
+      timeout-minutes: 2
+      run: |
+        & "$env:RUNNER_TEMP/costflow-native-venv/Scripts/python.exe" scripts/prepare_ci_postgres.py
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & "$env:RUNNER_TEMP/costflow-native-venv/Scripts/python.exe" -c "from scripts.ci_postgres_partition import execution_environment; execution_environment('windows')"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Original two real Qt DPAPI API PostgreSQL cases
+      id: lane_c
+      timeout-minutes: 8
+      run: |
+        @'
+        import datetime, os
+        remaining = float(os.environ["CF_NATIVE_DEADLINE"]) - datetime.datetime.now(datetime.timezone.utc).timestamp()
+        assert remaining >= 11 * 60, "Insufficient time for eight-minute test step and three-minute cleanup/report reserve"
+        '@ | python -
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & "$env:RUNNER_TEMP/costflow-native-venv/Scripts/python.exe" -m pytest --strict-markers -m "gate_c and not performance_experiment" "@${{ github.workspace }}/native-control/.github/diagnostics/native-reopen-two-nodes.txt" --verbose --durations=10 --junitxml="$env:RUNNER_TEMP/costflow-native-minimum/native-minimum-c.xml" *> "$env:RUNNER_TEMP/costflow-native-minimum/pytest.log"
+        $pytestExit = $LASTEXITCODE
+        Set-Content -LiteralPath "$env:RUNNER_TEMP/costflow-native-minimum/pytest-exit-code.txt" -Value $pytestExit -Encoding utf8NoBOM
+        Get-Content -LiteralPath "$env:RUNNER_TEMP/costflow-native-minimum/pytest.log"
+        exit $pytestExit
+    - name: Stop owned PostgreSQL and require positive absence
+      id: stop
+      if: ${{ always() && steps.binding.outcome == 'success' }}
+      timeout-minutes: 1
+      run: |
+        $pgTask = Join-Path $env:RUNNER_TEMP 'costflow-native-reopen-postgres'
+        if (Test-Path -LiteralPath (Join-Path $pgTask 'postmaster.pid')) {
+          & "$env:PGBIN/pg_ctl.exe" -D $pgTask -m fast -w stop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+        @'
+        import errno, os, socket
+        from pathlib import Path
+        assert not (Path(os.environ["RUNNER_TEMP"]) / "costflow-native-reopen-postgres/postmaster.pid").exists()
+        with socket.socket() as connection:
+            connection.settimeout(2)
+            assert connection.connect_ex(("127.0.0.1", 55439)) == errno.ECONNREFUSED
+        print("Owned PostgreSQL stopped; PID absent and loopback port positively refused")
+        '@ | python -
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Strict JUnit readback and bounded sanitized reports
+      id: reports
+      if: ${{ always() && steps.binding.outcome == 'success' }}
+      timeout-minutes: 1
+      env:
+        LANE_C_OUTCOME: ${{ steps.lane_c.outcome }}
+        BASELINE_OUTCOME: ${{ steps.baseline.outcome }}
+        STOP_OUTCOME: ${{ steps.stop.outcome }}
+      run: |
+        @'
+        import hashlib, json, os, sys, zipfile
+        from pathlib import Path
+        from scripts.cloud_dev import check_python, check_source
+        from scripts.phase7s_pytest_lanes import LaneConfigurationError, _junit_counts, _sanitize_evidence_file, complete_junit, redact_postgres_userinfo
+        if sys.platform != "win32" or os.name != "nt":
+            raise RuntimeError("Native Windows required")
+        check_python()
+        binding = check_source(os.environ["SOURCE_COMMIT"], os.environ["SOURCE_TREE"], os.environ["GITHUB_RUN_ATTEMPT"])
+        out = Path(os.environ["RUNNER_TEMP"]) / "costflow-native-minimum"
+        control = Path(os.environ["GITHUB_WORKSPACE"]) / "native-control/.github/diagnostics"
+        summary = {"schema": "costflow.native_reopen_directed.v1", "source": binding,
+                   "entry_commit": os.environ["ENTRY_COMMIT"], "run_id": os.environ["GITHUB_RUN_ID"],
+                   "run_attempt": 1, "platform": "win32", "python": "3.13.7", "selected_tests": 2,
+                   "full_product_gate": False, "cloud_final_acceptance": False, "lanes": {}}
+        contents = {}
+        for lane, expected in (("c", 2),):
+            name = "native-reopen-two-nodes.txt"
+            manifest = (control / name).read_bytes()
+            nodes = manifest.decode("utf-8").splitlines()
+            assert hashlib.sha256(manifest).hexdigest() == "54096f67c57c6716140344527a8b7f63915b6b59be305b2c8e2a7a2c512ec352" and len(nodes) == len(set(nodes)) == 2
+            contents[name] = manifest
+            report = out / f"native-minimum-{lane}.xml"
+            if report.exists():
+                assert report.is_file() and not report.is_symlink() and not report.is_junction() and report.stat().st_size <= 400 * 1024
+            result = {"expected_tests": expected, "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
+                      "step_outcome": os.environ[f"LANE_{lane.upper()}_OUTCOME"], "complete_junit": False}
+            if report.is_file() and not report.is_symlink() and report.stat().st_size <= 400 * 1024:
+                try:
+                    _sanitize_evidence_file(report)
+                    result["counts"] = _junit_counts(report)
+                    result["complete_junit"] = complete_junit(report, nodes)
+                except (LaneConfigurationError, ValueError):
+                    result["diagnostic"] = "Invalid JUnit report; content withheld"
+                raw = report.read_bytes()
+                if len(raw) > 400 * 1024:
+                    raise RuntimeError("Sanitized diagnostic report cap exceeded")
+                result["junit_sha256"] = hashlib.sha256(raw).hexdigest()
+                contents[report.name] = raw
+            else:
+                result["diagnostic"] = "JUnit report missing or exceeds bounded ordinary-file cap"
+            summary["lanes"][lane] = result
+        for name in ("pytest.log", "postgres.log", "pytest-exit-code.txt"):
+            path = out / name
+            if path.exists():
+                assert path.is_file() and not path.is_symlink() and not path.is_junction() and path.stat().st_size <= 700 * 1024
+                with path.open("rb") as stream:
+                    raw = stream.read(700 * 1024 + 1)
+                assert len(raw) <= 700 * 1024
+                if name != "pytest-exit-code.txt":
+                    raw = redact_postgres_userinfo(raw.decode("utf-8-sig")).encode("utf-8")
+                assert len(raw) <= 700 * 1024
+                contents[name] = raw
+        exit_path = out / "pytest-exit-code.txt"
+        summary["pytest_exit_code"] = int(exit_path.read_text(encoding="utf-8-sig").strip()) if exit_path.is_file() else None
+        summary["baseline_outcome"] = os.environ["BASELINE_OUTCOME"]
+        summary["cleanup_outcome"] = os.environ["STOP_OUTCOME"]
+        summary["postgres_version_num"] = 170011 if summary["baseline_outcome"] == "success" else None
+        summary["passed"] = (all(x["complete_junit"] and x["step_outcome"] == "success" for x in summary["lanes"].values())
+            and summary["pytest_exit_code"] == 0 and summary["baseline_outcome"] == summary["cleanup_outcome"] == "success")
+        contents["native-minimum-summary.json"] = (json.dumps(summary, indent=2) + "\n").encode("utf-8")
+        if sum(map(len, contents.values())) > 900 * 1024:
+            raise RuntimeError("Diagnostic expanded report cap exceeded")
+        archive = out / "native-minimum-reports.zip"
+        with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_STORED) as bundle:
+            for name, raw in sorted(contents.items()):
+                bundle.writestr(name, raw)
+        with zipfile.ZipFile(archive) as bundle:
+            if bundle.testzip() is not None or set(bundle.namelist()) != set(contents) or any(bundle.read(name) != raw for name, raw in contents.items()):
+                raise RuntimeError("Diagnostic ZIP readback failed")
+        if archive.stat().st_size > 960 * 1024:
+            raise RuntimeError("Diagnostic ZIP exceeds cap; 64 KiB reserved for upload wrapper")
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+            handle.write("passed=" + str(summary["passed"]).lower() + "\n")
+        print(json.dumps(summary, sort_keys=True))
+        '@ | python -
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Upload at most 1 MiB of new reports for one day
+      if: ${{ always() && steps.reports.outcome == 'success' }}
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      timeout-minutes: 1
+      with:
+        name: costflow-native-reopen-${{ github.run_id }}-attempt1
+        path: ${{ runner.temp }}/costflow-native-minimum/native-minimum-reports.zip
+        retention-days: 1
+        compression-level: 0
+        if-no-files-found: error
+        overwrite: false
+    - name: Require original two passing cases and positive owned cleanup
+      if: ${{ always() }}
+      env:
+        NATIVE_COMPLETE: ${{ steps.reports.outputs.passed }}
+      run: |
+        if ($env:NATIVE_COMPLETE -ne "true") { throw "Directed product integration validation incomplete; inspect bounded reports" }
