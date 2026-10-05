@@ -1,0 +1,46 @@
+{
+  "actionlint": "not_installed_not_run",
+  "branch": "prep/cloud-ten-service-manual-20261005",
+  "diff_check": "passed",
+  "dispatches": 0,
+  "docker_baseline_readback": {
+    "containers": [],
+    "images": [
+      "sha256:4292a4659d2a2f4727a87965f471a91eee916d2613db6cf32b7cb4fb0868e069",
+      "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea",
+      "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+      "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+      "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+      "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+    ],
+    "volumes": []
+  },
+  "existing_product_ci_changed": false,
+  "file_sha256": {
+    ".github/workflows/ten-service-cloud-rehearsal.yml": "efdf332e813ddc514203f0bd5b321c3521eba70106084b8f3cf079d3bf012345",
+    "deployment/server-reference/TEN_SERVICE_MANUAL_WORKFLOW.md": "3f99a6f2c6f3807235aaf6bc45d646a1660f2ac6da9202bcf7eaaa3e10ba7e6c",
+    "docs/rehearsal/ten-service-manual-workflow-prep-20261005/README.md": "98db9db0ba44f4bdff3b438238d15e51cf15719501135179a9ccd290560e0815",
+    "docs/rehearsal/ten-service-manual-workflow-prep-20261005/focused-junit.xml": "7b83e2a4f97c57601b3346e399a846a97e270dea9573ba5775ab045cde9ce4b2",
+    "scripts/ten_service_cloud_ci.py": "8b02e49423af97422fe68399e6c0283f34a5e0e2e5d9c134845fb414304c8a7e",
+    "tests/test_ten_service_cloud_ci.py": "170dba14eb5a05104e299855ab7544b8f0839ee48fbd950143d1561d1ded38e2"
+  },
+  "local_dependency_installs": 0,
+  "main_or_product_pr_changed": false,
+  "minimum_main_registration_files": [
+    ".github/workflows/ten-service-cloud-rehearsal.yml"
+  ],
+  "native_python": "3.13.7",
+  "native_ten_service_execution": false,
+  "native_ten_service_qualified": false,
+  "new_focused_tests_passed": 28,
+  "new_spending": 0,
+  "production_calls": 0,
+  "recorded_at": "2026-10-05T10:21:23.629108+00:00",
+  "ruff": "passed",
+  "saved_e7_clean": true,
+  "saved_e7_head": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+  "schema": "costflow.ten_manual_workflow_preparation.v1",
+  "source_commit": "ad1f0dbee31aff1d24df917035d5cba718fa5ec1",
+  "source_tree": "2ad75e3aa07bdbd50eb780efd7ef658a0a60caa5",
+  "yaml_parse_and_embedded_python_compile": "passed"
+}

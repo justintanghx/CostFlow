@@ -1,0 +1,156 @@
+# Independent manual cloud construction workflow
+
+Candidate: `.github/workflows/ten-service-cloud-rehearsal.yml`, controlled by
+`scripts/ten_service_cloud_ci.py`, on isolated branch
+`prep/cloud-ten-service-manual-20261005`. This candidate is manual-only; prep
+pushes do not activate it. No dispatch, product PR/main update, production
+runner, server/TAT call, secret, account grant, trust exception, mirror, paid
+resource or production data transfer was performed.
+
+The initial source is already published:
+
+- Source SHA: `ad1f0dbee31aff1d24df917035d5cba718fa5ec1`.
+- Source tree: `2ad75e3aa07bdbd50eb780efd7ef658a0a60caa5`.
+- Retained executor/runbook: [ten-service entry](TEN_SERVICE_CI_ACCEPTANCE.md).
+- Exact PG: `supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b`.
+- PG linux/amd64 image ID: `sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d`.
+
+The construction SHA is the remotely verified commit of this candidate,
+reported with delivery. It is a separate checkout from the immutable source.
+The source must include the ad1f ten-service API and reviewed frozen metadata;
+a future product candidate may be selected only after its exact tree review.
+No file or recipe is written inside the clean source checkout.
+
+## Native path and bounded admission
+
+One `postgres-linux` job uses `ubuntu-24.04`, fixed x64 hosted Linux, no service
+container, matrix or production/self-hosted runner. The workflow has
+`contents: read`, no secret inputs and fixed SHA-pinned existing checkout,
+Python and upload actions. Both checkouts disable credential persistence.
+The job timeout is25minutes. One-attempt guard rejects reruns; dispatches are
+serialized by a separate concurrency group with no cancellation of an active
+run. Product `ci.yml` is unchanged.
+
+Eight typed manual inputs bind construction/source/tree, the hash/timestamp of
+the owner's private account allowance review, existing included minutes/bytes,
+and confirmation of zero incremental spend. Require review<=1hour old, >=25
+included standard-Linux minutes and >=2MiB existing artifact allowance.
+The account's existing no-paid-overage/stop-usage control must be confirmed in
+that review. The workflow neither creates such a control nor reads billing via
+a new permission. These input claims are owner evidence, not an independent
+billing query; missing or unverified allowance blocks dispatch.
+
+The first gate creates only unique private fixture directories on the
+ephemeral hosted VM, using its existing noninteractive sudo to create owned
+0700 directories under `/srv`. Existing collisions block rather than chown,
+chmod or overwrite another directory. This is local fixture preparation and
+creates no production/remote access grant. The native interpreter is3.13.7,
+with Business's source requirements plus fixed pytest/psutil/packaging support.
+No Qt/browser/full product dependency setup, cache, apt install or daemon
+configuration is required. The support releases were verified at
+[pytest8.4.2](https://pypi.org/project/pytest/8.4.2/),
+[psutil7.0.0](https://pypi.org/project/psutil/7.0.0/) and
+[packaging25.0](https://pypi.org/project/packaging/25.0/); actual install remains
+an authorized future CI action and may fail without relaxing TLS/index rules.
+
+| Phase | Ceiling / gate |
+| --- | --- |
+| Whole job |25minutes; internal absolute deadline24minutes from first gate |
+| Native dependency bootstrap |3minutes; checkout/setup time is also charged to the absolute margin |
+| Before any image acquisition | Actual COW driver, root free>=13GiB, effective memory>=4544MiB; >=1170s remaining |
+| Exact PG once |<=180s command, <=5GiB added peak, continuous8GiB root/1GiB memory reserve |
+| After cached PG / before remaining images | Fresh retained observer; root free>=13GiB and full acquisition/cost/source gates |
+| Remaining image acquisition/builds |<=210s total, <=5GiB added peak, serial1CPU/1024MiB equal-swap classic builds |
+| Before runtime | Fresh actual root free>=9GiB, memory>=4544MiB, >=690s runtime plus outer cleanup margin |
+| Ten-service runtime | Retained600s work +90s cleanup; caps total3264MiB /2CPU |
+| Outer owned helpers/images/context cleanup |<=90s, no prune; remains inside job/absolute margins |
+| Public artifact | One explicit summary<=64KiB; own receipt<=48KiB before workflow additions; retention1day |
+
+These maxima are conditional, not a guaranteed fit or reserved host capacity.
+The initial13GiB gate alone cannot promise13GiB remains after PG. The second
+13GiB gate must pass on actual bytes, otherwise the run stops and cleans owned
+resources. Nominal SSD, compressed layer descriptors, image virtual sizes and
+historical runner results are not resource admission. Native setup, slow pulls
+or package resolution can consume the margin and correctly block runtime.
+The controller measures0.5s samples, stops its owned command on a breached
+floor, checks COW `overlay2` or the known containerd overlayfs snapshotter, and
+does not change the current cloud VFS daemon or delete foreign caches.
+
+## Actual acquisition, current oracles and failure behavior
+
+Acquire exact PG once; then the four frozen vendor images and two pinned Python
+bases from the reviewed metadata, with actual cache ID/platform readback.
+Extract BusyBox/musl from a stopped, constrained, labeled copy container using
+the exact Auth ID; verify both pinned byte hashes and positively remove the
+copy container. No separate helper download/package/replacement is accepted.
+
+Create bounded contexts using tracked git archives only. Reject symlinks and
+traversal; keep the ancestor private while preserving readable/executable
+tracked source modes for nonroot container processes. Adapt only the base,
+ownership label and normal official-PyPI binary-wheel install environment;
+shipping code, requirements and payload remain source-backed. Classic builder
+flags enforce1CPU/1024MiB/no added swap; builds are quiet, no-cache and serial.
+Normal public CA verification remains enabled. Each built image's actual
+distribution/version inventory is collected by a bounded network-none helper,
+hashed, then attached along with source/tree/archive/recipe labels through a
+metadata-only image build. The three application image size cap is512MiB each.
+Business/projection/retention share one final image identity.
+
+The controller constructs fresh acquisition/runtime admission and calls the
+ad1f executing entry, which actually starts ten services, performs current
+protocol/SQL/worker/TOTP/TLS/retention oracles, captures unchanged common-window
+IDs/StartedAt and verifies strict owned cleanup. It accepts no prebuilt runtime
+receipts or production DSNs/configuration. Both native result and outer
+cleanup/baseline restoration must pass for the job's terminal success.
+
+Every exception/SIGINT/SIGTERM enters cleanup. Helpers register before an
+ambiguous create; image ancestry deletion is limited to actual same-run
+labels, excludes baseline IDs and proceeds children before parents with
+`--no-prune`. Newly pulled exact refs/IDs are individually bound and removed;
+pre-existing images are preserved. Literal source/context manifests drive
+file/dir cleanup. No global kill, prune or recursive deletion exists.
+Incomplete daemon pulls are reported unverified even if visible image IDs
+are absent; hosted VM teardown is not independently observed or called success.
+
+An always step reads the same-run private journals after controller interruption
+and reconstructs only literal owner cleanup through the retained lifecycle.
+PID creation time, exact argv/marker, image/label/ID, private root, current
+GitHub run and source review are checked before deletion/termination.
+Unjournaled partial files or unverifiable state remain failures. A recovery
+operation cannot convert an interrupted run into qualification.
+
+The always step preserves a small sanitized summary after success/failure,
+including source/control SHA, fixed failure stage/code, actual capacity minima,
+current oracle counts/totals, two container-ID/image/start/cap snapshots,
+proof byte hashes and cleanup verdict. Raw env/config, tokens, cert/key,
+build/provider output, SQL rows, git archives, private journals and runtime
+receipts are not artifact paths. The final gate runs after artifact preservation.
+The2MiB owner storage allowance is a conservative proposal above the64KiB text
+cap for upload/provider overhead; it is not a provider storage measurement.
+One-day retention is the action's configured minimum.
+[Official artifact retention](https://github.com/actions/upload-artifact#retention-period)
+describes the action setting.
+
+## Minimum default-branch registration
+
+Only add this exact new file on main/default branch:
+`.github/workflows/ten-service-cloud-rehearsal.yml`. Its two immutable checkouts
+keep the construction script/tests and source on their separately reviewed
+published commits; no existing product workflow or product PR change is needed.
+GitHub requires default-branch workflow registration for manual dispatch.
+[GitHub manual-workflow documentation](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+also permits choosing a non-default branch after registration.
+
+Registration is the integration owner's separate action, not performed here.
+The existing product CI listens to main pushes/PRs; a registration commit can
+trigger it unless the owner chooses an appropriate reviewed registration
+window or supported metadata-only skip policy. The25minute budget here covers
+only this manual job and does not cover unintended product6-job runs.
+Keep the already qualified product source SHA and its receipts distinct from
+registration-only metadata. Do not silently bypass required product acceptance.
+
+After registration, the owner may fill the eight inputs using the delivered
+construction SHA and source SHA/tree above, fresh included allowance evidence
+and zero-overage confirmation. This prep performed zero dispatch. First native
+execution, real COW/free/cgroup readbacks, package/build timing and actual
+nonroot PG/Supavisor compatibility remain unqualified until that run succeeds.
