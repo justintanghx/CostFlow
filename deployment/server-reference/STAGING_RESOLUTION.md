@@ -204,3 +204,11 @@ matched50.00 and protected ledger/role/owner/ACL/RLS state did not drift. Positi
 cleanup restored zero containers/volumes and the original five-image/network
 inventory. This does not qualify the previous Business image, exact Supabase PG,
 Admin, simultaneous ten-service Compose, production capacity or deploy/rollback.
+
+The [later one-attempt official-PyPI Admin build](../../docs/rehearsal/admin-pypi-startup-20261005/README.md)
+used clean dbc01f7 source, existing public CA/proxy, zero retries and bounded
+resources. Base acquisition succeeded; pip failed with no candidates and no
+recorded underlying response/cause. No Admin process/health qualification or
+second request followed, and the exact six-cache-image/empty-runtime baseline
+was restored. Do not interpret execution-tool permission as package-network
+acceptance or equate this unknown failure with the earlier Tsinghua CONNECT403.

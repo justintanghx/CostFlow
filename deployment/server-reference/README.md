@@ -44,6 +44,13 @@ SQL and provider project-summary readback agree on50.00. This closes the fixture
 prerequisite only. Original image identities, Supabase/Admin blockers and failed
 deadline/disk assumptions remain distinct. All temporary resources were removed.
 
+An [authorized one-attempt Admin build using the portable official-PyPI default](../../docs/rehearsal/admin-pypi-startup-20261005/README.md)
+subsequently reached the dependency step but failed with an empty FastAPI
+candidate set. Its log does not identify an HTTP/policy/DNS/TLS cause. No retry,
+Admin process or acceptance followed; exact cleanup restored the baseline.
+The previous Tsinghua403 and this unclassified failure remain distinct. Source
+portability is implemented, while actual Admin build/startup remains unqualified.
+
 ## What is defined and checked
 
 The owner-observed versions are `supabase/postgres:15.8.1.085`,
