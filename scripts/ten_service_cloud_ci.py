@@ -6,8 +6,11 @@ The workflow checks out this construction code and an immutable source separatel
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import importlib
+import importlib.util
+import itertools
 import json
 import math
 import os
@@ -15,6 +18,7 @@ import re
 import resource
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -25,12 +29,24 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
+if __package__:
+    from . import storage_lifecycle_audit as storage
+else:
+    _storage_spec = importlib.util.spec_from_file_location("costflow_storage_inventory", Path(__file__).with_name("storage_lifecycle_audit.py"))
+    storage = importlib.util.module_from_spec(_storage_spec)
+    _storage_spec.loader.exec_module(storage)
+
 GIB, MIB = 1024**3, 1024**2
 PUBLIC_LIMIT = 64 * 1024
 LABEL = "com.costflow.synthetic.cloud-run"
 SOURCE_EXECUTOR = "scripts/phase9_synthetic_api_rehearsal.py"
 ENTRY_NUMBERS = ("root_available_bytes", "root_required_bytes", "root_deficit_bytes", "seconds_remaining",
     "seconds_required", "available_memory_bytes", "required_memory_bytes", "cpu_millicores", "required_cpu_millicores")
+SDK_ROOT = Path("/usr/local/lib/android/sdk")
+SDK_REVISIONS = ("27.3.13750724", "28.2.13676358", "29.0.14206865")
+CAPACITY_TARGET = 18 * GIB + 512 * MIB  # Planning margin; retained admission remains13/8GiB.
+SDK_PUBLIC_LIMIT = 512 * 1024
+SDK_METADATA_ALLOWANCE = 64 * MIB  # Covers bounded private plan/journal and public proof writes.
 
 
 class Blocked(ValueError):
@@ -93,6 +109,10 @@ def public_diagnostic(record):
 
 def public_receipt(path, record):
     # Only controller-created typed metadata reaches the one-day artifact.
+    if path.exists() and path.stat().st_size <= PUBLIC_LIMIT and "capacity_preparation" not in record:
+        previous = json.loads(path.read_bytes()).get("capacity_preparation")
+        if type(previous) is dict and previous.get("schema") == "costflow.ten_cloud_sdk_capacity.v1":
+            record["capacity_preparation"] = previous
     raw = (json.dumps(record, indent=2, sort_keys=True) + "\n").encode()
     require(len(raw) <= 48 * 1024, "public_receipt_bound")
     path.write_bytes(raw)
@@ -107,6 +127,226 @@ def verify_source(source, sha, tree):
     require((git("rev-parse", "HEAD"), git("rev-parse", "HEAD^{tree}"),
              git("status", "--porcelain", "--untracked-files=all")) == (sha, tree, ""), "source_identity_changed")
     require((source / SOURCE_EXECUTOR).is_file(), "source_executor_missing")
+
+
+def sdk_selection(candidates, needed):
+    """Smallest allocated-byte package subset that covers the measured deficit."""
+    choices = [group for width in range(1, len(candidates) + 1)
+        for group in itertools.combinations(candidates, width) if sum(c["allocated_bytes"] for c in group) >= needed]
+    require(choices, "unused_sdk_capacity_insufficient")
+    return min(choices, key=lambda group: (sum(c["allocated_bytes"] for c in group), len(group), tuple(c["revision"] for c in group)))
+
+
+def sdk_order(rows):
+    return sorted(range(len(rows)), key=lambda i: (rows[i][1] == "d", -rows[i][0].count("/"), rows[i][0] == "", rows[i][0]))
+
+
+def remove_sdk_entry(root, row, inventory):
+    """Delete one inventoried literal through no-follow directory FDs."""
+    relative = Path(row[0])
+    require(not relative.is_absolute() and ".." not in relative.parts, "sdk_literal_path_rejected")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    descriptor = os.open(root.parent if row[0] == "" else root, flags)
+    try:
+        if row[0] != "":
+            require(storage.literal_stat("", os.fstat(descriptor))[:7] == inventory[""][:7], "sdk_root_identity_changed")
+        parts = [root.name] if row[0] == "" else list(relative.parts)
+        parent = []
+        for component in parts[:-1]:
+            nested = os.open(component, flags, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = nested
+            parent.append(component)
+            key = "/".join(parent)
+            require(storage.literal_stat(key, os.fstat(descriptor))[:7] == inventory[key][:7], "sdk_directory_identity_changed")
+        current = storage.literal_stat(row[0], os.stat(parts[-1], dir_fd=descriptor, follow_symlinks=False))
+        require(current[:7] == row[:7] and (row[1] == "d" or current == row), "sdk_entry_identity_changed")
+        if row[1] == "d":
+            os.rmdir(parts[-1], dir_fd=descriptor)
+        else:
+            require(row[1] in {"f", "l"}, "sdk_entry_type_rejected")
+            os.unlink(parts[-1], dir_fd=descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def capacity_evidence(private, public):
+    """Read-only finalization after any outcome; never resume SDK deletion."""
+    plan_path, journal_path = private / "sdk-plan.json", private / "sdk-deleted.jsonl"
+    if not plan_path.exists():
+        return 0
+    require(plan_path.stat().st_size <= 24 * MIB and not plan_path.is_symlink(), "sdk_plan_bound")
+    plan = json.loads(plan_path.read_bytes())
+    require(plan["schema"] == "costflow.ten_cloud_sdk_manifest.v1"
+        and plan["github_run_id"] == os.environ["GITHUB_RUN_ID"]
+        and plan["sdk_root"] == str(SDK_ROOT), "sdk_manifest_binding_changed")
+    sizes = {c["revision"]: len(c["rows"]) for c in plan["selected"]}
+    require(len(sizes) == len(plan["selected"]) <= len(SDK_REVISIONS)
+        and all(revision in SDK_REVISIONS and 0 < count <= 30000 for revision, count in sizes.items()), "sdk_manifest_selection_rejected")
+    events = []
+    states = {}
+    if journal_path.exists():
+        require(journal_path.stat().st_size <= 8 * MIB and not journal_path.is_symlink(), "sdk_journal_bound")
+        # A kill may leave one trailing partial JSON line; its action stays unknown.
+        for raw in journal_path.read_bytes().splitlines(keepends=True):
+            if raw.endswith(b"\n"):
+                event = json.loads(raw)
+                require(type(event) is list and len(event) == 3 and event[0] in SDK_REVISIONS
+                    and type(event[1]) is int and 0 <= event[1] < sizes.get(event[0], 0)
+                    and event[2] in {"pending", "removed"}, "sdk_journal_rejected")
+                key = (event[0], event[1])
+                require((key not in states and event[2] == "pending") or (states.get(key) == "pending" and event[2] == "removed"),
+                    "sdk_journal_order_rejected")
+                states[key] = event[2]
+                events.append(event)
+    proof = dict(plan, deletion_events=events)
+    packed = gzip.compress(json.dumps(proof, separators=(",", ":"), sort_keys=True).encode(), mtime=0)
+    require(len(packed) <= SDK_PUBLIC_LIMIT, "sdk_public_manifest_bound")
+    path = public / "sdk-deletion-manifest.json.gz"
+    path.write_bytes(packed)
+    path.chmod(0o600)
+    summary = public / "summary.json"
+    record = json.loads(summary.read_bytes())
+    record.setdefault("capacity_preparation", {"schema": "costflow.ten_cloud_sdk_capacity.v1"})
+    record["capacity_preparation"]["manifest_sha256"] = digest(packed)
+    record["capacity_preparation"]["manifest_bytes"] = len(packed)
+    record["capacity_preparation"]["confirmed_deleted_entries"] = sum(e[2] == "removed" for e in events)
+    record["capacity_preparation"]["pending_entries"] = len({(e[0], e[1]) for e in events if e[2] == "pending"}
+        - {(e[0], e[1]) for e in events if e[2] == "removed"})
+    public_receipt(summary, record)
+    return 0
+
+
+def prepare_capacity(source, private, public, review):
+    """Stdlib-only early check/reclamation on this once-only hosted VM."""
+    verify_source(source, review["CF_SOURCE_SHA"], review["CF_SOURCE_TREE"])
+    require(os.geteuid() != 0, "nonroot_hosted_capacity_required")
+    control = Path(__file__).resolve().parents[1]
+    require(control == Path(os.environ["GITHUB_WORKSPACE"]) / "control", "capacity_control_path_rejected")
+    tree = subprocess.check_output(["git", "-C", str(control), "rev-parse", "HEAD^{tree}"], text=True, timeout=10).strip()
+    verify_source(control, review["CF_CONSTRUCTION_SHA"], tree)
+    end = min(time.monotonic() + 60, float(os.environ["CF_TEN_ABSOLUTE_DEADLINE"]) - 1170 - 180)
+    require(time.monotonic() + 5 < end, "early_capacity_time_insufficient")
+    record = {"schema": "costflow.ten_cloud_public.v1", "status": "blocked", "failed_stage": "capacity_preparation",
+        "native_ten_service_qualified": False, "production_recovery_qualified": False, "production_calls": 0,
+        "source_commit": review["CF_SOURCE_SHA"], "source_tree": review["CF_SOURCE_TREE"],
+        "construction_commit": review["CF_CONSTRUCTION_SHA"], "github_run_id": os.environ["GITHUB_RUN_ID"],
+        "capacity_preparation": {"schema": "costflow.ten_cloud_sdk_capacity.v1", "planning_target_bytes": CAPACITY_TARGET,
+            "candidates": [], "selected": [], "confirmed_deleted_entries": 0}}
+    config = private / "early-docker-config"
+    try:
+        config.mkdir(mode=0o700)
+        with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as error_output:
+            result = subprocess.run(["docker", "--config", str(config), "--host", "unix:///var/run/docker.sock",
+                "info", "--format", "{{json .}}"], stdout=output, stderr=error_output, timeout=10,
+                env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
+                preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024, 64 * 1024)))
+            require(result.returncode == 0, "early_docker_info_failed")
+            output.seek(0)
+            info = json.loads(output.read(64 * 1024))
+        require(info["Driver"] == "overlay2" or (info["Driver"] == "overlayfs"
+            and dict(info.get("DriverStatus", [])).get("driver-type") == "io.containerd.snapshotter.v1"), "cow_driver_required")
+        device = Path("/").stat().st_dev
+        for path in (private, public, source, Path("/srv"), Path(info["DockerRootDir"])):
+            require(path.resolve() == path and path.stat().st_dev == device, "early_same_filesystem_required")
+        auxiliary = Path("/mnt")
+        if auxiliary.is_dir() and auxiliary.resolve() == auxiliary:
+            record["capacity_preparation"]["existing_mnt"] = {"same_root_device": auxiliary.stat().st_dev == device,
+                "available_bytes": shutil.disk_usage(auxiliary).free, "used_for_root_admission": False}
+        # These are cheap host upper bounds, not effective cgroup admission.
+        host_memory = next(int(line.split()[1]) * 1024 for line in Path("/proc/meminfo").read_text().splitlines()
+            if line.startswith("MemAvailable:"))
+        require(min(host_memory, info["MemTotal"]) >= 4544 * MIB, "early_host_memory_insufficient")
+        require(min(len(os.sched_getaffinity(0)), info["NCPU"]) >= 2, "early_host_cpu_insufficient")
+        before = shutil.disk_usage("/").free
+        record["capacity_observations"] = {"entry": {"root_available_bytes": before, "root_required_bytes": 13 * GIB,
+            "root_deficit_bytes": max(0, 13 * GIB - before), "seconds_remaining": math.floor(end - time.monotonic())}}
+        cap = record["capacity_preparation"]
+        cap.update(root_before_bytes=before, host_memory_upper_bound_bytes=host_memory,
+            effective_memory_cpu_admission="deferred_to_retained_gate")
+        require(before >= 8 * GIB, "early_root_reserve_insufficient")
+        if before < CAPACITY_TARGET:
+            require(SDK_ROOT.resolve(strict=True) == SDK_ROOT and SDK_ROOT.stat().st_dev == device, "sdk_root_rejected")
+            require(not any(mount == SDK_ROOT or SDK_ROOT in mount.parents for mount in storage.literal_mounts()), "sdk_mount_rejected")
+            candidates = []
+            for revision in SDK_REVISIONS:
+                root = SDK_ROOT / "ndk" / revision
+                if not root.exists() and not root.is_symlink():
+                    cap["candidates"].append({"revision": revision, "present": False})
+                    continue
+                require(root.resolve(strict=True) == root and root.stat().st_dev == device, "sdk_candidate_rejected")
+                require(not any(p.is_relative_to(root) for p in (source, control, private, public, Path(sys.executable).resolve(),
+                    Path(info["DockerRootDir"]))), "required_tool_in_sdk_candidate")
+                props = root / "source.properties"
+                with os.fdopen(os.open(props, os.O_RDONLY | os.O_NOFOLLOW)) as stream:
+                    identity = os.fstat(stream.fileno())
+                    require(stat.S_ISREG(identity.st_mode) and identity.st_uid in {0, os.getuid()} and identity.st_dev == device
+                        and identity.st_size <= 4096, "sdk_package_identity_unverified")
+                    properties = stream.read(4097)
+                values = dict(line.split("=", 1) for line in properties.splitlines() if "=" in line)
+                values = {k.strip(): v.strip() for k, v in values.items()}
+                require(values.get("Pkg.Desc") == "Android NDK" and values.get("Pkg.Revision") == revision, "sdk_package_identity_unverified")
+                rows = storage.literal_tree_inventory(root, deadline=end)
+                owner_uid = root.stat().st_uid
+                require(owner_uid in {0, os.getuid()} and all(row[2] == device and row[4] == owner_uid
+                    and (row[1] != "f" or row[9] == 1) for row in rows),
+                    "sdk_owner_or_device_unverified")
+                allocated = sum(row[8] * 512 for row in rows if row[1] != "f" or row[9] == 1)
+                candidate = {"revision": revision, "allocated_bytes": allocated, "entries": len(rows), "owner_uid": owner_uid}
+                cap["candidates"].append(candidate)
+                candidates.append(dict(candidate, rows=rows))
+            cap["metadata_allowance_bytes"] = SDK_METADATA_ALLOWANCE
+            selected = sdk_selection(candidates, CAPACITY_TARGET - before + SDK_METADATA_ALLOWANCE)
+            cap["selected"] = [c["revision"] for c in selected]
+            plan = {"schema": "costflow.ten_cloud_sdk_manifest.v1", "github_run_id": os.environ["GITHUB_RUN_ID"],
+                "sdk_root": str(SDK_ROOT), "columns": storage.LITERAL_COLUMNS,
+                "planning_target_bytes": CAPACITY_TARGET, "root_before_bytes": before,
+                "selected": [{"revision": c["revision"], "rows": c["rows"]} for c in selected]}
+            raw = json.dumps(plan, separators=(",", ":")).encode()
+            worst_events = [[c["revision"], index, status] for c in selected for index in sdk_order(c["rows"])
+                for status in ("pending", "removed")]
+            worst = dict(plan, deletion_events=worst_events)
+            require(len(raw) <= 24 * MIB and len(gzip.compress(json.dumps(worst, separators=(",", ":"), sort_keys=True).encode(),
+                mtime=0)) <= SDK_PUBLIC_LIMIT - 4096, "sdk_plan_bound")
+            public_receipt(public / "summary.json", record)  # Inventory/manifest metadata precedes all deletion.
+            with (private / "sdk-plan.json").open("xb") as stream:
+                (private / "sdk-plan.json").chmod(0o600)
+                stream.write(raw)
+            with (private / "sdk-deleted.jsonl").open("x") as journal:
+                (private / "sdk-deleted.jsonl").chmod(0o600)
+                for candidate in selected:
+                    rows = candidate["rows"]
+                    inventory = {row[0]: row for row in rows}
+                    order = sdk_order(rows)
+                    for index in order:
+                        require(time.monotonic() < end and shutil.disk_usage("/").free >= 8 * GIB, "sdk_cleanup_deadline_or_reserve")
+                        for status in ("pending", "removed"):
+                            journal.write(json.dumps([candidate["revision"], index, status]) + "\n")
+                            journal.flush()
+                            if status == "pending":
+                                remove_sdk_entry(SDK_ROOT / "ndk" / candidate["revision"], rows[index], inventory)
+                    if shutil.disk_usage("/").free >= CAPACITY_TARGET:
+                        break
+            require(shutil.disk_usage("/").free >= CAPACITY_TARGET, "sdk_reclaim_readback_insufficient")
+        cap["root_after_bytes"] = shutil.disk_usage("/").free
+        require(cap["root_after_bytes"] >= 13 * GIB, "early_root_disk_insufficient")
+        record["capacity_observations"]["entry"].update(root_available_bytes=cap["root_after_bytes"], root_deficit_bytes=0)
+        record["status"] = "prepared"
+    except BaseException as error:
+        record["failure"] = str(error) if isinstance(error, Blocked) else (
+            "early_capacity_permission_denied" if isinstance(error, PermissionError) else
+            "early_capacity_inventory_deadline" if isinstance(error, TimeoutError) else
+            "early_capacity_literal_missing" if isinstance(error, FileNotFoundError) else
+            "early_capacity_io_failed" if isinstance(error, OSError) else
+            "early_capacity_inventory_unverified" if isinstance(error, ValueError) else "early_capacity_failed")
+    finally:
+        if config.exists():
+            config.rmdir()
+        record["cleanup"] = {"complete": True, "status": "complete", "scope": "no image or container mutation admitted"}
+        record["capacity_preparation"]["root_final_bytes"] = shutil.disk_usage("/").free
+        public_receipt(public / "summary.json", record)
+        capacity_evidence(private, public)
+    return 0 if record["status"] == "prepared" else 1
 
 
 def load_runtime(source):
@@ -949,6 +1189,8 @@ def main(argv=None):
     parser.add_argument("--public-dir", type=Path, required=True)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--recover", action="store_true")
+    parser.add_argument("--prepare-capacity", action="store_true")
+    parser.add_argument("--capacity-report", action="store_true")
     args = parser.parse_args(argv)
     try:
         review = inputs()
@@ -957,6 +1199,13 @@ def main(argv=None):
                 and args.public_dir.resolve() == args.public_dir.absolute(), "private_or_public_symlink_rejected")
         require(args.private_dir.absolute() == Path("/srv/costflow-ten-ci-" + os.environ["GITHUB_RUN_ID"]),
                 "hosted_private_root_required")
+        require(sum((args.execute, args.recover, args.prepare_capacity, args.capacity_report)) <= 1, "cloud_mode_rejected")
+        if args.prepare_capacity:
+            require(args.source_dir is not None, "source_path_required")
+            resource.setrlimit(resource.RLIMIT_AS, (256 * MIB, 256 * MIB))
+            return prepare_capacity(args.source_dir.absolute(), args.private_dir.absolute(), args.public_dir.absolute(), review)
+        if args.capacity_report:
+            return capacity_evidence(args.private_dir.absolute(), args.public_dir.absolute())
         if args.recover:
             require(not args.execute and args.source_dir is not None, "recovery_mode_rejected")
             return recover(args.source_dir.absolute(), args.private_dir.absolute(), args.public_dir.absolute(), review)

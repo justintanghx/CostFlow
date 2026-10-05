@@ -59,6 +59,7 @@ an authorized future CI action and may fail without relaxing TLS/index rules.
 | Phase | Ceiling / gate |
 | --- | --- |
 | Whole job |25minutes; internal absolute deadline24minutes from first gate |
+| Before Python setup/pip | Stdlib-only COW/root/same-device/host upper-bound check; <=60s capacity preparation,256MiB address-space ceiling,8GiB root reserve; no image mutation |
 | Native dependency bootstrap |3minutes; checkout/setup time is also charged to the absolute margin |
 | Before any image acquisition | Actual COW driver, root free>=13GiB, effective memory>=4544MiB, verified complete CPU hierarchy>=2000millicores; >=1170s remaining |
 | Exact PG once |<=180s command, <=5GiB added peak, continuous8GiB root/1GiB memory reserve |
@@ -67,7 +68,7 @@ an authorized future CI action and may fail without relaxing TLS/index rules.
 | Before runtime | Fresh actual root free>=9GiB, memory>=4544MiB, verified CPU>=2000millicores, >=690s runtime plus outer cleanup margin |
 | Ten-service runtime | Retained600s work +90s cleanup; caps total3264MiB /2CPU |
 | Outer cleanup / always recovery | One shared<=90s deadline for core and outer owner; never beyond the24minute absolute cutoff; always step timeout2minutes |
-| Public artifact | One explicit summary<=64KiB; own receipt<=48KiB before workflow additions; retention1day |
+| Public artifact | Explicit summary<=64KiB (own receipt<=48KiB) plus safe SDK literal-manifest gzip<=512KiB; retention1day, existing>=2MiB allowance |
 
 These maxima are conditional, not a guaranteed fit or reserved host capacity.
 The initial13GiB gate alone cannot promise13GiB remains after PG. The second
@@ -110,44 +111,78 @@ was admitted, zero images were removed, runtime was absent, cleanup completed
 and native qualification was false. The diagnostic patch does not change a
 resource threshold or turn this attempt into qualification.
 
-The existing standard hosted VM has a candidate route to reclaim unused Android SDK files without
-creating a runner, disk or paid resource. The actual runner image's
+The complete candidate checks resources before Python setup or pip. It reuses
+the canonical inventory-only `scripts/storage_lifecycle_audit.py` for bounded
+FD-based allocated-byte inventory. No separate Actions inventory run is needed.
+Only after independent review may the owner select the immutable construction
+SHA for one execution on the existing once-only hosted VM. Its literal SDK
+allowlist is the three NDK revisions27.3.13750724,28.2.13676358,29.0.14206865
+under `/usr/local/lib/android/sdk/ndk`. The actual runner image's
 [official installation source](https://github.com/actions/runner-images/blob/ubuntu24/20260927.320/images/ubuntu/scripts/build/install-android-sdk.sh)
-places that SDK at `/usr/local/lib/android/sdk`; this rehearsal uses Python,
-Docker and Git and does not consume Android tooling. This is a candidate
-reclaimable path, not proof of its current allocated size. Before a separately
-approved future run, use bounded read-only inventory on that same ephemeral VM:
+installs those tools and grants local SDK directory access; this rehearsal
+uses binary wheels, Git/Docker and the source-backed Auth helper, not NDK tools.
+The [matching image inventory](https://github.com/actions/runner-images/blob/ubuntu24/20260927.320/images/ubuntu/Ubuntu2404-Readme.md#android)
+supports those literal versions; actual allocation/permissions are not assumed.
 
-```sh
-timeout 30s readlink -e -- /usr/local/lib/android/sdk
-timeout 30s stat -c '%d %F' -- / /usr/local/lib/android/sdk
-timeout 30s du -x -B1 -s -- /usr/local/lib/android/sdk
-timeout 10s df -B1 --output=size,avail -- /
-```
+The same hosted/manual/repository/run-attempt/allowance guards apply. Source
+HEAD/tree/cleanliness and construction HEAD/path are checked before SDK access.
+The early entry loads only stdlib plus the adjacent reviewed inventory module,
+not the HTTP/Postgres/runtime dependency chain. It checks actual COW and root
+device, all required paths, cheap host memory/CPU upper bounds and time. Those
+upper bounds cannot replace the later effective-memory/complete-CPU gates.
+An existing `/mnt` is observed with its device/free bytes; it is never summed
+with root, mounted or used to redirect Docker, PG, source or evidence around
+the same-filesystem gate.
 
-The owner must confirm a real directory on the root filesystem, absence of
-symlink/mount escapes, no required rehearsal tool beneath it, and select an
-explicit literal file/empty-directory deletion manifest. Inventory-only
-`scripts/storage_lifecycle_audit.py` remains inventory-only. A subsequent
-reviewed prep patch may delete only those enumerated files and then empty
-directories child-first within a bounded setup window. Do not add recursive
-root deletion, a glob, Docker prune, a third-party cleanup action, a daemon
-change or a new cleanup framework. No SDK deletion or inventory on that VM
-was performed by this diagnostic preparation.
+Inventory all present allowlisted packages before deletion; verify exact
+`source.properties` revision/description, real directory, same root device and
+consistent UID belonging to root or the current hosted runner. Reject regular
+hardlinks, special files, mount escapes and required Python/source/Docker/
+evidence paths. Count actual512byte allocated blocks, not compressed download
+or apparent/virtual sizes. Select the smallest sufficient package subset by
+allocated bytes. Unknown ownership, insufficient measured capacity or permission
+failure stops before dependency installation; no sudo/chmod/chown is added.
 
-Recovering only812,544,000bytes addresses the initial13GiB gate but gives no
-post-PG margin. Plan for at least18GiB free after native bootstrap, plus setup
-margin:13GiB post-PG floor + the existing5GiB PG acquisition ceiling. Relative
-to the observed sample,18GiB needs6,181,253,120additional bytes (5.757GiB).
-This is a planning target, not a new admission threshold or guaranteed fit.
-Fresh actual13GiB post-PG,8GiB continuous reserve, memory/CPU hierarchy,
-time/source/cost gates all remain mandatory. Reclamation consumes the same
-24minute deadline; if setup leaves less than1170s, admission still refuses.
-Current SDK allocation, literal manifest, reclaim time and post-PG headroom
-remain owner readbacks. If they cannot meet the retained gates, stop; the
-production Lighthouse host and the current local VFS/hidden-cgroup environment
-are not admitted substitutes. No rerun, SDK removal, larger runner or new
-resource is automatically requested.
+The private plan stores every selected relative filename/type and device,
+inode, UID/GID, mode, size, blocks, links and mtime. Flush a pending journal
+entry before each mutation and a confirmed entry afterward. Revalidate all
+directory/leaf identities through no-follow FDs; unlink only the literal
+inventoried regular files/symlink leaves, then empty directories child-first.
+Symlink targets remain untouched. Check8GiB reserve/time before every deletion
+and actual free bytes after each package; stop as soon as the planning target
+is reached. No recursive delete, glob, whole-disk/Docker prune, new grant,
+daemon change or production/user-computer path exists in this mode.
+
+The preparation target is18.5GiB:13GiB post-PG floor + existing5GiB PG ceiling
++512MiB native/setup buffer. Against the observed12.243GiB sample that needs
+6,718,124,032additional bytes. This is a planning margin, not a replacement
+for the original13/8GiB admission/reserve. A fresh root readback must confirm
+it after reclamation. The selector includes another64MiB allowance for the
+bounded private plan/journal and public proof writes, preventing those writes
+from consuming an exactly sufficient selected set. All retained post-bootstrap/post-PG/runtime/source/
+memory/CPU/time/cost gates still apply. Capacity work is bounded by60seconds
+and the same24minute deadline, with180seconds reserved for native bootstrap;
+if setup leaves less than1170seconds, no image acquisition is admitted.
+
+Always finalization is read-only and never resumes SDK deletion. It publishes
+`sdk-deletion-manifest.json.gz` with the exact plan plus ordered pending/
+confirmed events, and binds its byte hash/counts into `summary.json`. A trailing
+partial journal line stays unconfirmed; recovery never invents completed work.
+Both size ceilings are checked before mutation using the worst planned event
+list, and again before artifact upload. SDK filename/stat metadata contains no
+file contents, business data, environment, credentials or production dump.
+The two explicit artifacts total<=576KiB before provider overhead and fit the
+existing2MiB owner allowance; no new storage or paid resource is created.
+
+Offline actual owned-file fixtures cover FD deletion, protected symlink target,
+changed identity/path, normal-user permission denial, hardlink/owner/revision
+refusal and interruption evidence. The observed hosted VM has not been
+inventoried or cleaned by this prep; exact future UID/size/free bytes,3.12
+system-interpreter execution, reclaim time and full native ten-service behavior
+remain live readbacks. No SDK-measurement Actions run, blind retry or new dispatch
+is performed. The production Lighthouse host, user computers and current local
+VFS/hidden-cgroup environment are not admitted substitutes. All future dispatch
+remains paused pending integration review of this complete candidate.
 
 ## Actual acquisition, current oracles and failure behavior
 
@@ -217,9 +252,12 @@ including source/control SHA, fixed failure stage/code, actual capacity minima,
 current oracle counts/totals, two container-ID/image/start/cap snapshots,
 proof byte hashes and cleanup verdict. Raw env/config, tokens, cert/key,
 build/provider output, SQL rows, git archives, private journals and runtime
-receipts are not artifact paths. The final gate runs after artifact preservation.
-The2MiB owner storage allowance is a conservative proposal above the64KiB text
-cap for upload/provider overhead; it is not a provider storage measurement.
+receipts are not artifact paths. Only the bounded SDK literal-manifest gzip is
+an additional explicit artifact. The final gate requires all three capacity/
+bootstrap/rehearsal outcomes to succeed and no pending SDK actions after artifact
+preservation. The2MiB owner storage allowance includes the64KiB summary,
+512KiB SDK metadata and conservative upload overhead; it is not a provider
+storage measurement.
 One-day retention is the action's configured minimum.
 [Official artifact retention](https://github.com/actions/upload-artifact#retention-period)
 describes the action setting.
