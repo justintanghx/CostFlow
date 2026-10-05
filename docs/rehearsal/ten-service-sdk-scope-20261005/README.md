@@ -138,7 +138,7 @@ all ten services, common running window, SQL/projection/workers, protocol/TLS,
 migration/restore and final full cleanup remain unqualified on the actual
 hosted runner. Production data recovery is also unqualified. Any future cloud
 trial needs owner's separate authorization, independent candidate review and
-fresh unified minutes/storage evidence; do not reuse the expired16:22:09 review
+fresh unified minutes/storage evidence; do not reuse that run's16:22:09 review
 or retry run37341060200. No Tencent invocation, production dump/transfer,
 destination selection, key/grant or added-cost resource is authorized here.
 

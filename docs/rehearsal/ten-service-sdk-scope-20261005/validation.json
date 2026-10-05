@@ -1,7 +1,7 @@
 {
   "actions_dispatches": 0,
   "artifact_sha256": {
-    "README.md": "5d8940eb7b6e3844c653a34c91ddd85dd3557734ea9a2da7cc71c2daadf50fc4",
+    "README.md": "649f9c908aa026d59f071f23286f7567090f6cc26961459f1392bf7f4ab92dfd",
     "focused-junit.xml": "51aea54dc7920a9d1219d04d443f4d34ee59e6112fe97a8b33e0b4b107754eb6",
     "initial-tmpfs-junit.xml": "4db6b83392528929a9d89b1493f0fbfa1378cf9caa15be581f8c0fc5d67f0fd4",
     "native-readback.json": "b8ca0633098aa26b469440e66355eae62fcfa992f4bd9e6bea5080b82d700ace"
@@ -10,7 +10,7 @@
   "base_tree": "35bfb46784469c8c8747eb9cc1c9aa558be87a23",
   "branch": "prep/cloud-ten-sdk-scope-20261005",
   "check_count": 96,
-  "checked_at_utc": "2026-10-05T17:06:58.994242+00:00",
+  "checked_at_utc": "2026-10-05T17:07:33.380593+00:00",
   "checks": [
     "normal_preparation_branch",
     "normal_preparation_base_ancestry",
