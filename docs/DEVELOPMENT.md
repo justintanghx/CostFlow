@@ -2716,6 +2716,17 @@ entire C lane exactly once on the same candidate commit/tree. PR checks use the
 actual head commit. These platform checks are not a composite Gate receipt;
 release still requires unchanged `check.ps1` on the final candidate with all
 tests, real PostgreSQL 15 and Docker recovery. Failed evidence is retained.
+
+Hosted CI executes Windows A/B/C in three independent jobs, each with its own
+loopback PostgreSQL instance. Linux host A/B and server C share one job; the 42
+Linux publication C nodes run serially in a second job with its own instance.
+The seven receipts must prove every retained node belongs to exactly one job
+at the same clean commit/tree; partial execution cannot pass. Matrix failures
+do not cancel the other jobs. The caps reserve at most 270 weighted minutes
+(Windows 25/35/40 at weight two, Linux 40/25 and coverage 5 at weight one),
+55 MiB of reports for one day, and no caches. The original 2026-10-05 CI run
+37277861168 exceeded both cumulative platform job caps; this topology preserves
+all tests and assertions while giving each serial partition its own budget.
 The empty loopback databases receive the retained synthetic baseline and actual
 migrations before public-schema probes run. CI uses the composite Gate's existing
 advisory formatting-debt policy; maintained checks and source-delta Ruff still block.

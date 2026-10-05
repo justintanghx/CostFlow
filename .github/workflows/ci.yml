@@ -14,8 +14,19 @@ env:
 jobs:
   windows-checks:
     # Desktop persistence and lifecycle terminals require real Windows DPAPI.
+    name: windows-${{ matrix.lane }}
     runs-on: windows-2025
-    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: a
+            timeout: 25
+          - lane: b
+            timeout: 35
+          - lane: c
+            timeout: 40
+    timeout-minutes: ${{ matrix.timeout }}
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONFAULTHANDLER: "1"
@@ -59,6 +70,7 @@ jobs:
       - name: Prepare synthetic public baseline and real migrations
         run: python scripts/prepare_ci_postgres.py
       - name: Compile, maintained Ruff and generated documentation
+        if: ${{ matrix.lane == 'a' }}
         run: |
           python -m compileall -q business_api costflow scripts tests CostFlow.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -70,13 +82,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/gen_docs.py --check
       - name: Retained lane A
+        if: ${{ !cancelled() && matrix.lane == 'a' }}
         shell: pwsh
         run: python scripts/ci_postgres_partition.py --lane a --workers 2 --platform windows --output "$env:RUNNER_TEMP/costflow-lane-a"
       - name: Retained lane B with module isolation
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.lane == 'b' }}
         run: python scripts/ci_postgres_partition.py --lane b --platform windows --output "$env:RUNNER_TEMP/costflow-lane-b"
       - name: C desktop and client PostgreSQL partition
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.lane == 'c' }}
         run: python scripts/ci_postgres_partition.py --platform windows --output "$env:RUNNER_TEMP/costflow-c-windows"
       - name: Stop task PostgreSQL
         if: always()
@@ -97,7 +110,7 @@ jobs:
         if: ${{ always() && steps.report.outcome == 'success' }}
         uses: actions/upload-artifact@v6
         with:
-          name: costflow-windows-checks
+          name: costflow-windows-${{ matrix.lane }}
           path: ${{ runner.temp }}/costflow-ci-report
           if-no-files-found: error
           compression-level: 0
@@ -106,8 +119,17 @@ jobs:
 
   postgres-linux:
     # Server PostgreSQL and Linux host/process contracts execute on their real OS.
+    name: postgres-${{ matrix.partition }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - partition: server
+            timeout: 40
+          - partition: publication
+            timeout: 25
+    timeout-minutes: ${{ matrix.timeout }}
     services:
       postgres:
         image: postgres:15.8-alpine
@@ -138,6 +160,7 @@ jobs:
           sudo apt-get install -y libegl1 libgl1 libglib2.0-0 libxkbcommon-x11-0 libxcb-cursor0 rclone
           pip install -r requirements-dev.txt -r business_api/requirements.txt
       - name: Prepare isolated pinned Tencent SDK test runtime
+        if: ${{ matrix.partition == 'server' }}
         run: |
           python -m venv --system-site-packages "$RUNNER_TEMP/costflow-ci-sdk"
           "$RUNNER_TEMP/costflow-ci-sdk/bin/python" -m pip install --no-cache-dir --no-deps tencentcloud-sdk-python-common==3.1.177 tencentcloud-sdk-python-lighthouse==3.1.177 tencentcloud-sdk-python-tat==3.1.106
@@ -148,8 +171,10 @@ jobs:
       - name: Prepare synthetic public baseline and real migrations
         run: python scripts/prepare_ci_postgres.py
       - name: Pull the recovery test's fixed PostgreSQL image
+        if: ${{ matrix.partition == 'server' }}
         run: docker pull supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b
       - name: Prepare checksum-bound Linux boundary fixtures
+        if: ${{ matrix.partition == 'server' }}
         run: |
           docker pull nginx:1.27.5-alpine
           python - <<'PY'
@@ -180,18 +205,20 @@ jobs:
           (root / "linux-test-prerequisites.json").write_text(json.dumps({"age_binary_sha256": age_sha, "age_archive_sha256": hashlib.sha256(archive).hexdigest(), "nginx_version_tag": "nginx:1.27.5-alpine", "nginx_immutable_digest": digests[0]}))
           PY
       - name: A Linux host and operational contracts
+        if: ${{ !cancelled() && matrix.partition == 'server' }}
         run: >-
           "$RUNNER_TEMP/costflow-ci-sdk/bin/python" scripts/ci_postgres_partition.py
           --lane a --workers 2 --platform linux --output "$RUNNER_TEMP/costflow-lane-a-linux"
       - name: B Linux native encryption
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.partition == 'server' }}
         run: >-
           "$RUNNER_TEMP/costflow-ci-sdk/bin/python" scripts/ci_postgres_partition.py
           --lane b --platform linux --output "$RUNNER_TEMP/costflow-lane-b-linux"
-      - name: C Linux server and Docker recovery partition
+      - name: C Linux serial PostgreSQL partition
         if: ${{ !cancelled() }}
         run: >-
           python scripts/ci_postgres_partition.py --platform linux
+          --partition "${{ matrix.partition }}"
           --output "$RUNNER_TEMP/costflow-c-linux"
       - name: Bound and read back complete PostgreSQL evidence
         id: report
@@ -204,7 +231,7 @@ jobs:
         if: ${{ always() && steps.report.outcome == 'success' }}
         uses: actions/upload-artifact@v6
         with:
-          name: costflow-linux-recovery
+          name: costflow-linux-${{ matrix.partition }}
           path: ${{ runner.temp }}/costflow-ci-report
           if-no-files-found: error
           compression-level: 0
@@ -224,17 +251,30 @@ jobs:
           python-version: '3.13.7'
       - uses: actions/download-artifact@v6
         with:
-          name: costflow-windows-checks
-          path: windows-checks
+          name: costflow-windows-a
+          path: windows-a
       - uses: actions/download-artifact@v6
         with:
-          name: costflow-linux-recovery
-          path: linux-recovery
+          name: costflow-windows-b
+          path: windows-b
+      - uses: actions/download-artifact@v6
+        with:
+          name: costflow-windows-c
+          path: windows-c
+      - uses: actions/download-artifact@v6
+        with:
+          name: costflow-linux-server
+          path: linux-server
+      - uses: actions/download-artifact@v6
+        with:
+          name: costflow-linux-publication
+          path: linux-publication
       - name: Prove every retained node executed exactly once on the same candidate
         run: >-
           python scripts/ci_postgres_partition.py --verify
-          windows-checks/costflow-lane-a/partition.json
-          linux-recovery/costflow-lane-a-linux/partition.json
-          windows-checks/costflow-lane-b/partition.json
-          linux-recovery/costflow-lane-b-linux/partition.json
-          windows-checks/costflow-c-windows/partition.json linux-recovery/partition.json
+          windows-a/costflow-lane-a/partition.json
+          linux-server/costflow-lane-a-linux/partition.json
+          windows-b/costflow-lane-b/partition.json
+          linux-server/costflow-lane-b-linux/partition.json
+          windows-c/costflow-c-windows/partition.json
+          linux-server/partition.json linux-publication/partition.json

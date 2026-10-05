@@ -209,8 +209,24 @@ def test_ci_has_one_controlled_attempt_without_new_caches_or_unbounded_reports()
     workflow = yaml.safe_load((partition.ROOT / ".github/workflows/ci.yml").read_bytes())
     jobs = workflow["jobs"]
     assert set(jobs) == {"windows-checks", "postgres-linux", "postgres-coverage"}
-    assert {name: job["timeout-minutes"] for name, job in jobs.items()} == {
-        "windows-checks": 60, "postgres-linux": 45, "postgres-coverage": 5}
+    windows = jobs["windows-checks"]
+    linux = jobs["postgres-linux"]
+    assert windows["strategy"] == {"fail-fast": False, "matrix": {"include": [
+        {"lane": "a", "timeout": 25}, {"lane": "b", "timeout": 35}, {"lane": "c", "timeout": 40}]}}
+    assert linux["strategy"] == {"fail-fast": False, "matrix": {"include": [
+        {"partition": "server", "timeout": 40}, {"partition": "publication", "timeout": 25}]}}
+    assert windows["name"] == "windows-${{ matrix.lane }}"
+    assert linux["name"] == "postgres-${{ matrix.partition }}"
+    assert windows["timeout-minutes"] == linux["timeout-minutes"] == "${{ matrix.timeout }}"
+    assert jobs["postgres-coverage"]["timeout-minutes"] == 5
+    assert (2 * sum(row["timeout"] for row in windows["strategy"]["matrix"]["include"])
+            + sum(row["timeout"] for row in linux["strategy"]["matrix"]["include"]) + 5) == 270
+    assert jobs["postgres-coverage"]["needs"] == ["windows-checks", "postgres-linux"]
+    downloads = [step["with"]["name"] for step in jobs["postgres-coverage"]["steps"]
+                 if step.get("uses", "").startswith("actions/download-artifact@")]
+    assert downloads == ["costflow-windows-a", "costflow-windows-b", "costflow-windows-c",
+                         "costflow-linux-server", "costflow-linux-publication"]
+    assert 3 * partition.REPORT_LIMITS["windows"] + 2 * partition.REPORT_LIMITS["linux"] == 55 * 1024 * 1024
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["env"]["PIP_NO_CACHE_DIR"] == "1"
     for name, job in jobs.items():
@@ -233,7 +249,8 @@ def _full_receipts(tmp_path):
     nodes = {
         "a": ["tests/test_cloud_paths.py::test_client", "tests/test_cloud_environment_bootstrap.py::test_host"],
         "b": ["tests/test_cloud_view_authority.py::test_desktop"],
-        "c": ["tests/test_project_navigation_postgres.py::test_qt", "tests/test_source_inventory_cold.py::test_server"],
+        "c": ["tests/test_project_navigation_postgres.py::test_qt", "tests/test_source_inventory_cold.py::test_server",
+              "tests/test_publication_flow_identity_postgres.py::test_publication"],
     }
     values, paths = [], []
     for lane, universe in nodes.items():
@@ -263,6 +280,61 @@ def test_real_encrypted_runtime_flow_pages_stay_on_windows_c(row_count):
     assert partition.node_platform(
         "tests/test_source_inventory_cold.py::test_server", "c"
     ) == "linux"
+
+
+def _split_receipts(tmp_path):
+    values, paths = _full_receipts(tmp_path)
+    original = values.pop()
+    paths.pop()
+    assert (original["platform"], original["lane"]) == ("linux", "c")
+    for part in ("server", "publication"):
+        selected = [node for node in original["selected_nodeids"]
+                    if partition.node_partition(node, "linux", "c") == part]
+        assert selected
+        values.append({**original, "partition": part, "selected_nodeids": selected})
+        paths.append(tmp_path / f"linux-c-{part}.json")
+    return values, paths
+
+
+def test_independent_serial_postgres_jobs_preserve_exact_full_lane_union(tmp_path):
+    values, paths = _split_receipts(tmp_path)
+    _write(values, paths)
+    verify(paths)
+
+
+@pytest.mark.parametrize("defect", ["missing", "wrong_partition", "duplicate_node", "collection",
+                                   "candidate", "failed", "unexecuted", "unknown"])
+def test_split_postgres_jobs_refuse_incomplete_or_wrong_evidence(tmp_path, defect):
+    values, paths = _split_receipts(tmp_path)
+    if defect == "missing":
+        values.pop()
+        paths.pop()
+    elif defect == "wrong_partition":
+        values[-1]["selected_nodeids"], values[-2]["selected_nodeids"] = (
+            values[-2]["selected_nodeids"], values[-1]["selected_nodeids"])
+    elif defect == "duplicate_node":
+        values[-1]["selected_nodeids"] += values[-2]["selected_nodeids"]
+    elif defect == "collection":
+        values[-1]["all_nodeids"] = values[-1]["all_nodeids"][:-1]
+    elif defect == "candidate":
+        values[-1]["source_commit"] = "f" * 40
+    elif defect == "failed":
+        values[-1]["passed"] = False
+    elif defect == "unexecuted":
+        values[-1]["executed"] = False
+    else:
+        values[-1]["partition"] = "unknown"
+    _write(values, paths)
+    with pytest.raises(AssertionError):
+        verify(paths)
+
+
+@pytest.mark.parametrize(("platform", "lane"), [("windows", "c"), ("linux", "a"), ("linux", "b")])
+def test_split_partition_cannot_be_used_for_other_platforms_or_lanes(tmp_path, platform, lane):
+    with pytest.raises(ValueError, match="Only Linux C"):
+        partition.run_partition(platform, tmp_path / "never-created", collect_only=True,
+                                lane=lane, partition="publication")
+    assert not (tmp_path / "never-created").exists()
 
 
 @pytest.mark.parametrize("defect", ["lost_host", "wrong_os", "missing_collection", "duplicate",

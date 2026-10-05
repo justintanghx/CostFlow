@@ -19,6 +19,7 @@ from scripts import cloud_dev  # noqa: E402
 from scripts.phase7s_pytest_lanes import _run_lane, complete_junit  # noqa: E402
 
 DOCKER_RECOVERY = "tests/test_phase9_database_recovery_postgres.py"
+PUBLICATION_MODULE = "tests/test_publication_flow_identity_postgres.py"
 # These process, filesystem, CA and host contracts belong to the Linux server.
 # conftest excludes them before Windows imports; Linux receipts retain every node.
 LINUX_OWNER_MODULES = frozenset({
@@ -110,6 +111,13 @@ def node_platform(node: str, lane: str) -> str:
     if lane != "c" or module in WINDOWS_C_MODULES or (module, function) in WINDOWS_C_FUNCTIONS:
         return "windows"
     return "linux"
+
+
+def node_partition(node: str, platform: str, lane: str) -> str:
+    """Keep serial C tests in independent PostgreSQL jobs, by whole module."""
+    if (platform, lane) == ("linux", "c"):
+        return "publication" if node.split("::", 1)[0] == PUBLICATION_MODULE else "server"
+    return "whole"
 
 
 def stage_report(platform: str, root: Path, destination: Path) -> dict:
@@ -208,7 +216,11 @@ def execution_environment(platform: str) -> dict:
 
 
 def run_partition(platform: str, output: Path, *, collect_only: bool,
-                  lane: str = "c", workers: int = 2) -> int:
+                  lane: str = "c", workers: int = 2, partition: str = "whole") -> int:
+    if partition != "whole" and (platform, lane) != ("linux", "c"):
+        raise ValueError("Only Linux C has separate server/publication jobs")
+    if partition not in {"whole", "server", "publication"}:
+        raise ValueError("Unknown CI partition")
     if os.environ.get("PYTEST_ADDOPTS", "").strip():
         raise ValueError("Remove PYTEST_ADDOPTS for complete qualification")
     environment = None if collect_only else execution_environment(platform)
@@ -241,7 +253,8 @@ def run_partition(platform: str, output: Path, *, collect_only: bool,
         ]
     )
     assert universe and len(universe) == len(set(universe)), "Retained lane collection is empty or duplicated"
-    selected = [node for node in universe if node_platform(node, lane) == platform]
+    selected = [node for node in universe if node_platform(node, lane) == platform
+                and (partition == "whole" or node_partition(node, platform, lane) == partition)]
     receipt = {
         "source_commit": git("rev-parse", "HEAD"),
         "source_tree": git("rev-parse", "HEAD^{tree}"),
@@ -249,6 +262,7 @@ def run_partition(platform: str, output: Path, *, collect_only: bool,
         "environment": environment,
         "platform": platform,
         "lane": lane,
+        "partition": partition,
         "all_nodeids": universe,
         "selected_nodeids": selected,
         "executed": False,
@@ -298,6 +312,8 @@ def run_partition(platform: str, output: Path, *, collect_only: bool,
             "gate_c and not performance_experiment",
             "@" + str(selection_file.resolve()),
             "--junitxml=" + str(output.resolve() / "junit.xml"),
+            # Retain each active node in the original log if CI interrupts pytest.
+            "--verbose",
             "--durations=10",
         ],
         cwd=ROOT,
@@ -336,9 +352,12 @@ def run_partition(platform: str, output: Path, *, collect_only: bool,
 def verify(paths: list[Path]) -> None:
     receipts = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
     lanes = {"c"} if len(receipts) == 2 else {"a", "b", "c"}
-    keys = [(r["platform"], r.get("lane", "c")) for r in receipts]
-    assert len(keys) == len(set(keys)) == 2 * len(lanes)
-    assert set(keys) == {(platform, lane) for platform in ("windows", "linux") for lane in lanes}
+    keys = [(r["platform"], r.get("lane", "c"), r.get("partition", "whole")) for r in receipts]
+    whole = {(platform, lane, "whole") for platform in ("windows", "linux") for lane in lanes}
+    split = (whole - {("linux", "c", "whole")}) | {
+        ("linux", "c", "server"), ("linux", "c", "publication")}
+    assert len(keys) == len(set(keys)), "Duplicated CI job receipt"
+    assert set(keys) == (split if len(receipts) == 7 else whole), "Missing or unknown CI partition"
     first = receipts[0]
     assert all(r.get("source_dirty") is False for r in receipts), "Missing or dirty CI identity"
     for receipt in receipts:
@@ -362,23 +381,29 @@ def verify(paths: list[Path]) -> None:
         if receipt["selected_nodeids"]:
             assert receipt["executed"] and receipt["passed"], "Selected tests did not all pass"
         else:
-            assert len(receipts) == 6 and receipt.get("selection_empty") is True
+            assert len(receipts) in {6, 7} and receipt.get("selection_empty") is True
             assert receipt["executed"] is False and receipt["passed"] is False
     counts = {}
     for lane in sorted(lanes):
         windows = next(r for r in receipts if (r["platform"], r.get("lane", "c")) == ("windows", lane))
-        linux = next(r for r in receipts if (r["platform"], r.get("lane", "c")) == ("linux", lane))
-        universe = set(linux["all_nodeids"])
+        linux_jobs = [r for r in receipts if (r["platform"], r.get("lane", "c")) == ("linux", lane)]
+        universe = set(linux_jobs[0]["all_nodeids"])
+        assert all(r["all_nodeids"] == linux_jobs[0]["all_nodeids"] for r in linux_jobs), "Different Linux C collections"
         if len(receipts) == 2:
-            assert windows["all_nodeids"] == linux["all_nodeids"], "Different C collections"
+            assert windows["all_nodeids"] == linux_jobs[0]["all_nodeids"], "Different C collections"
         else:
             expected_windows_collection = {
                 node for node in universe if node.split("::", 1)[0] not in LINUX_OWNER_MODULES}
             assert set(windows["all_nodeids"]) == expected_windows_collection, "Platform collection lost nodes"
-            for receipt in (windows, linux):
+            for receipt in (windows, *linux_jobs):
                 expected = {node for node in universe if node_platform(node, lane) == receipt["platform"]}
+                part = receipt.get("partition", "whole")
+                if part != "whole":
+                    expected = {node for node in expected if node_partition(node, receipt["platform"], lane) == part}
                 assert set(receipt["selected_nodeids"]) == expected, "Wrong platform dependency selection"
-        a, b = set(windows["selected_nodeids"]), set(linux["selected_nodeids"])
+        linux_nodes = [node for receipt in linux_jobs for node in receipt["selected_nodeids"]]
+        assert len(linux_nodes) == len(set(linux_nodes)), "Linux C nodes allocated twice"
+        a, b = set(windows["selected_nodeids"]), set(linux_nodes)
         assert not a & b and a | b == universe, "Retained tests missing or allocated twice"
         counts[lane] = {"total": len(universe), "windows": len(a), "linux": len(b),
                         "optional_unexecuted": len(windows.get("skipped_optional_nodeids", []))}
@@ -401,6 +426,7 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path)
     parser.add_argument("--collect-only", action="store_true")
     parser.add_argument("--lane", choices=("a", "b", "c"), default="c")
+    parser.add_argument("--partition", choices=("whole", "server", "publication"), default="whole")
     parser.add_argument("--workers", type=int, choices=(2, 4, 8), default=2)
     parser.add_argument("--verify", nargs="+", type=Path)
     parser.add_argument("--stage-report", action="store_true")
@@ -414,4 +440,4 @@ if __name__ == "__main__":
     else:
         assert args.platform and args.output
         raise SystemExit(run_partition(args.platform, args.output, collect_only=args.collect_only,
-                                       lane=args.lane, workers=args.workers))
+                                       lane=args.lane, workers=args.workers, partition=args.partition))
