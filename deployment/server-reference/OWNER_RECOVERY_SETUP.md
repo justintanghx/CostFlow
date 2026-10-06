@@ -112,6 +112,112 @@ writes reopen; afterward preserve current DB and accept forward repair/reconcili
 No production mutation or new grant, credential, storage or paid resource is
 performed or created by these preparations.
 
+### Complete rebuild coverage checklist — offline closeout
+
+2026-10-06 bounded source review at `f482dcc4`, without environment files,
+real archives, credentials, private cloud responses or any server call. The
+existing ten-container/mount snapshots establish point-in-time topology; they
+do not enumerate file contents, database scope, writable-layer state or external
+object/key custody. The [public gap inventory](../../docs/rehearsal/ten-service-cleanup-wait-20261006/production-recovery-gap-audit.json)
+and [forwarded backup metadata](../../docs/rehearsal/owner-backup-metadata-v3-result-20261003/owner-forwarded-receipt.json)
+remain partial historical evidence. **No production row below is closed.**
+`unknown` means missing independently bound actual evidence, not absent state.
+
+| Persistent state or dependency | Repository reconstruction route | Private recovery/handoff and required readback | Actual closure |
+| --- | --- | --- | --- |
+| All database scope | [Full component mode](RECOVERY_COMPONENTS.md) restores every declared discovered DB, including `postgres`, `_supabase` and additional non-template DBs. | Complete catalog inventory; full logical dumps including schema/data/large objects/owners/ACLs, database settings and fenced sequence values; independent per-DB oracle. A live PGDATA copy or one `.dump` is insufficient. | Actual DB set, capture epoch and full payload coverage: **unknown**. |
+| Cluster globals | Raw globals are preserved/hash-bound; only privately reconciled bootstrap-compatible SQL is applied. | Role attributes, memberships, login custody, role settings, ownership and tablespace inventory/mapping; independent globals oracle. Unsupported tablespace/path/SQL features block the retained route. Per-DB default ACL/RLS facts also belong to DB readback. | Captured globals and reviewed mappings: **unknown**. |
+| Business authority and migration history | [Current BUSINESS contract](../../scripts/phase9_capture_business_restore_expected.py) derives119 public tables through086 for2.4.6, including source/manual/split/budget/contract/revision/audit/report/recovery state. | Full independent table/content/security expectations, canonical BUSINESS identity and actual ledger/checksums/baseline; preserve source image/release identity. Repository SQL and the synthetic baseline cannot replace the actual ledger. | Real independent capture and baseline/ledger: **unknown**. |
+| Auth persistence | Full source DB scope must include `auth` schema; exact GoTrue startup is a later gate. | Users/identities/password hashes, MFA, refresh/session/token state and provider migration ledger; existing JWT/API-key/DB-role/SMTP/OAuth/hook/redirect custody and relationships. BUSINESS users/MFA probes alone are not a full Auth oracle. Privately prove key usability and approved session behavior without exposing tokens. | Auth schema/data/config/key parity: **unknown**. |
+| Pooler metadata | The `_supabase` DB plus actual `_supavisor` schema/tenant metadata and reviewed pooler configuration are restored before Supavisor startup. | Independent tenant/settings/role/ACL oracle, exact version-specific ledger and effective pooler config/mode. Default vendor tenant eval is not the source tenant backup. | Actual metadata, migrations and tenant parity: **unknown**. |
+| AI gateway durable state | [Gateway store](../../ai_gateway/store.py) declares `ai_gateway.usage_daily`, `result_cache`, `user_quota`, `runtime_config` and `provider_secrets` in PostgreSQL. A full dump of the actual DB includes them. | Independent non-public schema/content/ACL oracle; retain usage/quota/runtime overrides and cache or explicitly approved cache-loss policy. Source stores `provider_secrets.api_key` as secret-bearing DB data; additionally preserve existing configured provider/DB/auth credential custody. No key values or paid provider calls in public evidence. | Actual placement/content/privileges/key usability: **unknown**. The public BUSINESS table oracle does not cover these five tables. |
+| Worker queues, leases and event delivery | Durable state is in public `business_compute_jobs`, projection outputs/revisions, diagnostics and event/outbox/receipt/counter/scope-head tables. These are in the2.4.6 BUSINESS catalog; no separate broker appears in the declared ten-service definition. | Independent contents including status/attempts/cancel/deadline/lease owner/token/expiry and delivery/revision state; source writers fenced/drained at capture. Keep target workers off until oracle acceptance; then use the existing one-worker expired-lease/retry/idempotency behavior and verify one accepted job terminal. Never resume a copied source lease blindly. Additional deployed brokers/schedulers remain inventory questions. | Durable source contents and real worker restart/readback: **unknown**; table coverage exists in code. |
+| Files and all persistent mounts | Existing `files`/`configuration` archives and exact tree oracle stage private files, modes/owners and hashes in disposable tmpfs. | Complete bind/named/anonymous mount and any required writable-layer inventory; PostgreSQL custom config/pgsodium material, extension dependencies and any non-DB AI/service state. Classify each as restored, safely regenerated or independently absent. Image-declared mounts must also be budgeted. Logical DB data and custom key/config files are distinct; do not substitute an unfenced live PGDATA tar. | Source mount contents, required key files and target path/UID mapping: **unknown**. |
+| Attachments and external objects | `attachments` descriptor/archive is mandatory; reviewed absence needs an independent inventory and valid empty archive. | Reconcile DB references, including imported attachment indicators, large objects, filesystem/object keys and actual bytes/hashes/ownership or version IDs. Verify referenced objects are recoverable and handle any orphan/missing references under the accepted policy. Missing Storage/Realtime containers does not establish absence or an external object backend. | Payload existence, backend/scope and DB-to-object closure: **unknown**. |
+| Effective deployment/configuration | Inert [runtime definition](runtime.reference.json), archived vendor inputs and project snippets describe commands/config relationships, not production parity. | Active Compose/overlays, argv, approved settings, private secret locators, Kong routes/plugins, pooler config, TLS certificate/private-key custody, DNS/proxy/firewall/network/egress and host startup policy. Bind current plus one verified rollback configuration. Definitions with unresolved inputs stay non-executable. | Effective source/target configuration and external routing/custody: **unknown**. |
+| Images and runtime/bootstrap | Ten exact image identities and the retained public PG15 bootstrap are supported; projection/retention share the Business image. | Current/candidate/rollback ID plus RepoDigest/platform/source/dependency/configuration identity, cached exact startup files and image-specific extension support. Floating Python base/unlocked dependencies make source Dockerfiles insufficient to reproduce an accepted product image; deploy prebuilt hash-bound images only. | Actual immutable pins, rollback availability and platform/config parity: **unknown**. |
+| Backup/operations custody | Existing fixed observer, private transfer and durable shared lock/attempt records remain the only prepared routes. | Installed backup/uploader/effective cron/timer/user/timezone/completion, exact case-sensitive destination/prefix, full ciphertext readback, existing separate decryption custody and quota/retention decision. Preserve consumed/uncertain ledgers; never reset them to obtain a new attempt. Repository defaults capture only `postgres`, not globals/`_supabase`/files/config/attachments/images. | Installed-route parity, completed consistent bundle, custody and fresh$0 quota/retention: **unknown**. Historical object/stat metadata cannot close them. |
+| Signing, release and update assets | [Current release record](../../docs/RELEASE_2_4_6.md), [signing preflight](../../scripts/release_signing_preflight.py) and existing release controllers bind public policies/hashes. | Existing signing-repository/key-store authority and private-key custody, public trust root/signer identity, current and verified rollback packages/Setup/feed, exact existing COS/release route and authorized publisher custody. Backend DB restoration neither reconstructs the signing key nor proves feed/assets remain accessible. Preserve immutable existing assets; do not issue a new key or republish during recovery. | Future signing/publishing custody and asset availability: **unknown** from this audit; historical release hashes are retained evidence. |
+| Desktop/external client dependencies | Desktop credentials, browser profiles and Windows DPAPI/user/OS-bound state stay on their established desktop; no backend migration path imports them. | Separate existing client/trust/update recovery and minimum-client compatibility decisions. Preserve desktop authority boundaries; do not place browser profiles or client secrets into the server bundle. | Backend rebuild does not qualify desktop recovery; live continuity: **unknown**. |
+
+The existing [coverage manifest](../../docs/recovery_coverage_manifest.template.json)
+already requires all discovered DBs plus globals/files/configuration/attachments/
+image inventory/BUSINESS oracle, capture scope/consistency and private transfer/
+retention. Its scope-inventory hash must bind the complete checklist above,
+including external dependencies and positive absence decisions. The retained
+[source-oracle binding](../../scripts/staging_restore_binding.py) requires exact
+DB/component sets, actual artifact hashes and independent globals/per-DB SQL
+expectations. A syntactically valid manifest still reports external authenticity
+and complete production recovery as unverified. Non-public Auth/AI/pooler facts
+must enter the reviewed per-DB oracle; the BUSINESS manifest is not an all-schema
+or external-dependency oracle. No additional execution-code omission was found;
+the missing facts require private source evidence, not a new backup framework.
+
+Source-only `server_rebuild_reference.py --recovery-audit` passed; it retains
+`ready=false`, `execution_supported=false`,86 migration files and ten services.
+Its nonsecret JSON SHA256 is
+`f80ee8569ecdd7448cbfee68bde71e87a81d1cbfd709aa1ea40d8f5d3ece85e6`.
+The two related offline modules passed310 tests in4.16seconds; the six opt-in
+native Compose cases were skipped without selecting an image or running Compose.
+JUnit SHA256 is
+`6a9182e20597475f8fd7716fe9738f626ae2aefbaced65161109eabf71f87523`.
+No ten-service run, production oracle capture, environment-file/credential read,
+real archive access or performance implementation occurred.
+
+#### Minimum inputs for one future real isolated restore
+
+1. **One actual completed source capture and independently reviewed scope.**
+   Privately supply every required DB/global/file/config/attachment artifact or
+   positive absence, source fingerprint, capture UTC/consistency epoch, exact
+   bytes/hash/format and independent source BUSINESS plus non-public per-DB/global
+   oracles. Supply actual baseline/migration ledger/checksums and sequence policy.
+   File mtime, a restored-target-derived oracle and old synthetic inputs do not
+   qualify; the coverage contract requires completed capture freshness≤26h.
+2. **Private custody and target mapping.** Select the already-operated$0 private
+   destination/exclusive object key/retention with fresh quota and existing
+   decryption custody. Bind complete ciphertext readback and artifact descriptors,
+   reconciled role/DB/file mappings and required key/config handoff. Keep real
+   archives, SQL, keys and raw inventories outside Git/CI/TAT public output.
+3. **One admitted existing isolated target.** Fresh≤5minute resources, actual
+   compressed/decoded/PGDATA/WAL/index/temp/file peaks, production/helper reserves,
+   exact cached PG15 image/startup identity, complete effective mounts, no network/
+   ports/production volumes and owned paths. Use the measured budget; the bounded
+   diagnostic ceilings are not production-size estimates. Unknown/oversize or
+   unsupported state blocks this scope, without buying a target or relaxing caps.
+4. **One reviewed executable packet and existing administrative route.** Bind the
+   retained component/batch entry, exact source/tree/policy/coverage/plan hashes,
+   unused durable attempt, whole-stage/child deadlines, expiry/controller-loss
+   behavior and literal cleanup. The old report/Timeout50 metadata command cannot
+   execute this restore; a future GitHub token alone grants no host/DB authority.
+   Do not invoke until the existing private operator has accepted this concrete
+   scope and the fresh gates pass. No new grants or generic root interface here.
+5. **Explicit test and rollback boundaries.** Keep Auth/Supavisor/Kong/APIs/AI/
+   projection/retention services and ingress off while isolated PG/global/file
+   oracles run.
+   Define RPO/RTO and success/failure stop conditions; preserve source production,
+   current backup and rollback identities. App/migration/key activation and
+   deployment remain later separately accepted layers.
+
+The one isolated component operation ends successfully only when **every scoped
+artifact matches**, mapped globals/all discovered DBs/settings/sequences and all
+files/config/attachments pass independent final oracles, resource/time bounds
+hold, and exact owned processes/containers/groups/temporary state are absent with
+the receipt bound to source/target/plan. Its terminal is
+`components_restored_and_oracles_matched`; complete/application recovery flags
+remain false. A one-DB pass is explicitly only a one-DB result. Missing coverage,
+oracle, custody, resource or carrier inputs ends **blocked before mutation**;
+execution drift/failure stops later stages, preserves uncertain evidence and
+uses only the reviewed exact cleanup, without automatic retry.
+
+Complete new-server recovery closes only after a later accepted configuration/
+key activation and baseline/checksum-bound domain plus exact provider/pooler
+migration gates, renewed auth/pooler/schema/security/BUSINESS oracles, Kong/API/
+TLS readback, one durable worker job and negative permissions, accepted retention
+policy and current-release deploy/maintenance-rollback gates. Measure the chosen
+RPO/RTO and verify external attachment/asset/key usability. Do not reopen public
+writes on a component receipt alone; retain forward-repair/reconciliation rules
+once writes resume. Performance development waits for that complete cloud chain.
+
 ## Verified existing operations routes — 2026-10-06
 
 The available path is **broader than host inventory**, but still insufficient
