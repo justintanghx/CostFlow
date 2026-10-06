@@ -37,7 +37,7 @@ RULE_FIELDS = {
     "actors",
 }
 GENERIC_PRODUCER_PATH = ".github/workflows/cloud-unsigned-generic.yml"
-GENERIC_PRODUCER_BRANCH = "costflow-unsigned-generic-v4"
+GENERIC_PRODUCER_BRANCH = "costflow-unsigned-generic-v5"
 CI_SOURCE_ROUTE = "main-or-owner-product-pr-v1"
 CI_JOBS = ["windows-a", "windows-b", "windows-c", "postgres-server", "postgres-publication", "postgres-coverage"]
 MAX_PROOF_BYTES = 4 * 1024 * 1024

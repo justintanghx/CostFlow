@@ -19,6 +19,7 @@ import tempfile
 import time
 import zipfile
 from contextlib import contextmanager
+from itertools import zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote
@@ -26,7 +27,7 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY = "justintanghx/CostFlow"
 OWNER = "justintanghx"
-REF = "costflow-unsigned-generic-v4"
+REF = "costflow-unsigned-generic-v5"
 WORKFLOW = ".github/workflows/cloud-unsigned-generic.yml"
 CI = ".github/workflows/ci.yml"
 ARTIFACT = "costflow-unsigned-product"
@@ -594,7 +595,24 @@ def measure_transport(transport, source, payload_rows):
                 row = {"path": info.filename.removeprefix("payload/"), "bytes": info.file_size,
                        "sha256": hashlib.file_digest(member, "sha256").hexdigest()}
             (actual if info.filename.startswith("payload/") else metadata).append(row)
-    require(actual == payload_rows, "PAYLOAD_INVENTORY_CHANGED")
+    # Compare complete rows in literal, case-sensitive POSIX relative path order.
+    expected = sorted(payload_rows, key=lambda row: row["path"])
+    actual.sort(key=lambda row: row["path"])
+    if actual != expected:
+        wanted, observed = next((a, b) for a, b in zip_longest(expected, actual) if a != b)
+
+        def descriptor(row):
+            if row is None:
+                return None
+            name = row.get("path")
+            relative = gate._inventory_diagnostic(name, "payload_inventory_changed")["relative_path"]
+            return {"relative_path": relative if gate._inventory_path_reason(name) is None else None,
+                    "bytes": row.get("bytes") if type(row.get("bytes")) is int and 0 <= row["bytes"] <= LIMITS["payload_bytes"] else None,
+                    "sha256": row.get("sha256") if hex_value(row.get("sha256")) else None}
+
+        error = ProducerError("GENERIC_PAYLOAD_INVENTORY_CHANGED")
+        error.inventory_mismatch = {"expected": descriptor(wanted), "observed": descriptor(observed)}
+        raise error
     gate._declared_inventory(actual)
     gate._declared_inventory(metadata, generated=True)
     require({row["path"] for row in metadata} == {"source.zip", "experiment.json", "policy.json",
@@ -827,11 +845,18 @@ def main(argv=None):
     return 0
 
 
+def public_failure(error):
+    code = getattr(error, "code", "")
+    code = code if isinstance(code, str) and re.fullmatch(r"(?:GENERIC|FIXED_SOURCE)_[A-Z0-9_]{1,80}", code) else "GENERIC_PRODUCER_REJECTED"
+    result = {"passed": False, "reason_code": code, **FALSE}
+    if isinstance(error, ProducerError) and hasattr(error, "inventory_mismatch"):
+        result["inventory_mismatch"] = error.inventory_mismatch
+    return result
+
+
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as error:
-        code = getattr(error, "code", "")
-        code = code if isinstance(code, str) and re.fullmatch(r"(?:GENERIC|FIXED_SOURCE)_[A-Z0-9_]{1,80}", code) else "GENERIC_PRODUCER_REJECTED"
-        print(encoded({"passed": False, "reason_code": code, **FALSE}).decode())
+        print(encoded(public_failure(error)).decode())
         raise SystemExit(2) from None

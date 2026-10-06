@@ -387,7 +387,7 @@ def inventory_rows(root: Path) -> list[dict]:
                      "sha256": _sha256(path)})
         _require(len(rows) <= MAX_FILES, "Artifact file limit exceeded", "INVENTORY_COUNT_CAP")
     _inventory(rows, root)
-    return rows
+    return sorted(rows, key=lambda row: row["path"])
 
 
 def verify_build_provenance(manifest: dict, build: dict, run: dict, artifact: dict) -> None:

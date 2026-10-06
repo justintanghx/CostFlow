@@ -17,7 +17,7 @@ import subprocess
 import sys
 import venv
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 import yaml
@@ -85,10 +85,11 @@ def product(tmp_path):
     git(root, "commit", "-m", "Inert current-source archive fixture")
     source, tree = git(root, "rev-parse", "HEAD"), git(root, "rev-parse", "HEAD^{tree}")
     ci = run(source, 300, "push", "main", p.CI)
-    jobs = {"attempt": 1, "total_count": 3, "jobs": [{"id": 301 + n, "run_id": 300,
+    jobs = {"attempt": 1, "total_count": len(p.CI_RULE["required_job_names"]), "jobs": [{"id": 301 + n, "run_id": 300,
             "run_attempt": 1, "head_sha": source, "name": name, "status": "completed", "conclusion": "success"}
             for n, name in enumerate(p.CI_RULE["required_job_names"])]}
-    ci_bytes = (ROOT / p.CI).read_bytes()
+    # Product CI is authenticated data, separate from this control checkout's CI.
+    ci_bytes = (ROOT / "tests/fixtures/generic-product-retained-ci.yml").read_bytes()
     assert p.sha(ci_bytes) == p.CI_RULE["workflow_sha256"]
     proof = {"schema": "costflow.fixed_source_proof.v1", "source_commit": {"sha": source, "tree": {"sha": tree}},
              "source_files": [blob(name, files[name]) for name in sorted(p.SOURCE_PATHS)],
@@ -113,17 +114,20 @@ def as_pr(proof):
     return proof
 
 
-def test_disabled_workflow_and_policy_have_only_fixed_read_scope():
+def test_installation_workflow_and_policy_have_only_fixed_read_scope():
     policy = p.load(ROOT / p.POLICY_PATH)
-    assert policy == p.policy_template()
+    expected = p.policy_template()
+    expected.update(enabled=True, authorizations=dict.fromkeys(p.AUTHORIZATIONS, True))
+    assert policy == expected
     p.check_policy(policy)
     p.verify_control_files(policy)
     workflow = yaml.safe_load((ROOT / p.WORKFLOW).read_bytes())
     assert list(workflow["on"]) == ["workflow_dispatch"]
     assert set(workflow["on"]["workflow_dispatch"]["inputs"]) == {"source_commit", "authorization_batch"}
-    assert workflow["permissions"] == {"contents": "read", "actions": "read"}
+    assert workflow["permissions"] == {"contents": "read", "actions": "read", "pull-requests": "read"}
     job = workflow["jobs"]["unsigned_product"]
-    assert job["if"].strip().startswith("false &&")
+    assert not job["if"].strip().startswith("false &&")
+    assert "github.ref == 'refs/tags/" + p.REF + "'" in job["if"]
     assert job["timeout-minutes"] == 40 and job["runs-on"] == "windows-2025"
     assert job["env"]["GIT_CONFIG_KEY_0"] == "core.autocrlf" and job["env"]["GIT_CONFIG_VALUE_0"] == "false"
     uploads = [step for step in job["steps"] if step.get("uses", "").startswith("actions/upload-artifact@")]
@@ -143,8 +147,13 @@ def test_disabled_workflow_and_policy_have_only_fixed_read_scope():
 
 @pytest.mark.parametrize("phase", ["inspect", "readback", "handoff-readback"])
 def test_disabled_cli_stops_before_token_or_network(tmp_path, phase):
+    # Test the disabled template explicitly, independent of owner installation.
+    trusted = tmp_path / "trusted/scripts/generic_producer"
+    trusted.mkdir(parents=True)
+    (trusted / "producer.py").write_bytes((ROOT / "scripts/generic_producer/producer.py").read_bytes())
+    (trusted / "policy.json").write_bytes(p.encoded(p.policy_template()))
     state = tmp_path / "state.json"
-    result = subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts/generic_producer/producer.py"),
+    result = subprocess.run([sys.executable, "-I", "-B", str(trusted / "producer.py"),
                              phase, "--state", str(state)], capture_output=True, text=True, timeout=10)
     assert result.returncode == 2 and not state.exists()
     public = json.loads(result.stdout)
@@ -279,7 +288,14 @@ def transport(product, tmp_path):
     public, payload = output / "public", tmp_path / "payload"
     public.mkdir(parents=True)
     payload.mkdir()
-    files = {"CostFlow.exe": pe(), "icons/logo@2x.png": b"inert resource", "_internal/py.typed": b""}
+    # Inert bytes with Windows PyInstaller destination spellings: mixed case,
+    # Pythonwin from CostFlow.spec, and Qt/base_library names from the build.
+    files = {"CostFlow.exe": pe(), "icons/logo@2x.png": b"inert resource", "_internal/py.typed": b"",
+             "_internal/base_library.zip": b"public inert library archive resource",
+             "_internal/python313.dll": pe(), "_internal/VCRUNTIME140.dll": pe(),
+             "_internal/Pythonwin/win32ui.pyd": pe(), "_internal/PyQt6/QtCore.pyd": pe(),
+             "_internal/PyQt6/QtWidgets.pyd": pe(), "_internal/PyQt6/Qt6/bin/Qt6Core.dll": pe(),
+             "_internal/PyQt6/Qt6/plugins/platforms/qwindows.dll": pe()}
     for name, raw in files.items():
         path = payload / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -317,36 +333,29 @@ def transport(product, tmp_path):
 
 def test_actual_format_transport_reaches_fixed_intake_without_candidate_execution(transport, tmp_path, monkeypatch):
     output, outer, measurement, handoff, artifact, current, product = transport
-    spec = importlib.util.spec_from_file_location("inert_patch_test_helpers", ROOT / "tests/test_generic_signing_integration.py")
-    helpers = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(helpers)
-    generator = helpers.patched.__wrapped__(tmp_path, monkeypatch)
-    contract, fixed, _ = next(generator)
-    try:
-        from scripts import cloud_fixed_signing_runtime as runtime
-        from scripts.fixed_signing_runtime import intake_contract
-        monkeypatch.setattr(runtime, "source_contract", contract)
-        monkeypatch.setattr(runtime, "fixed", fixed)
-        policy = json.loads((ROOT / "scripts/cloud_fixed_signing_policy.json").read_bytes())
-        policy["producer_policy"] = {"workflow_path": p.WORKFLOW, "workflow_sha256": p.sha((ROOT / p.WORKFLOW).read_bytes()),
-            "code_commit": CODE, "branches": [p.REF], "branch_prefixes": [], "events": ["workflow_dispatch"],
-            "actors": [p.OWNER], "artifact_name": p.ARTIFACT}
-        policy["required_ci"] = [p.CI_RULE]
-        request = {key: handoff[key] for key in fixed.FIELDS}
-        proof = product[2]
-        profile = runtime.derived_profile(request, policy, current, proof, {})
-        assert profile == product[4]["profile"]
-        scratch = tmp_path / "fixed-intake"
-        manifest = runtime.reconstruct(request, policy, current, artifact, outer, scratch, intake_contract, proof, {})
-        assert manifest["source"]["commit"] != manifest["producer"]["workflow_commit"]
-        assert manifest["source"] == product[4]["profile"]["source"]
-        assert manifest["files"] == measurement["manifest"]["files"]
-        assert runtime.verify_input(profile, manifest, scratch / "payload", scratch / "source.zip", request)["internal_input_consistent"] is True
-        assert (output / "public/unsigned-product.zip").is_file()
-        assert not manifest["qualification"]["signing_qualified"]
-    finally:
-        with pytest.raises(StopIteration):
-            next(generator)
+    from scripts import cloud_fixed_signing as fixed
+    from scripts import cloud_fixed_signing_runtime as runtime
+    from scripts.fixed_signing_runtime import intake_contract
+    from scripts.fixed_signing_runtime import source_contract as contract
+    monkeypatch.setattr(runtime, "source_contract", contract)
+    monkeypatch.setattr(runtime, "fixed", fixed)
+    policy = json.loads((ROOT / "scripts/cloud_fixed_signing_policy.json").read_bytes())
+    policy["producer_policy"] = {"workflow_path": p.WORKFLOW, "workflow_sha256": p.sha((ROOT / p.WORKFLOW).read_bytes()),
+        "code_commit": CODE, "branches": [p.REF], "branch_prefixes": [], "events": ["workflow_dispatch"],
+        "actors": [p.OWNER], "artifact_name": p.ARTIFACT}
+    policy["required_ci"] = [p.CI_RULE]
+    request = {key: handoff[key] for key in fixed.FIELDS}
+    proof = product[2]
+    profile = runtime.derived_profile(request, policy, current, proof, {})
+    assert profile == product[4]["profile"]
+    scratch = tmp_path / "fixed-intake"
+    manifest = runtime.reconstruct(request, policy, current, artifact, outer, scratch, intake_contract, proof, {})
+    assert manifest["source"]["commit"] != manifest["producer"]["workflow_commit"]
+    assert manifest["source"] == product[4]["profile"]["source"]
+    assert manifest["files"] == measurement["manifest"]["files"]
+    assert runtime.verify_input(profile, manifest, scratch / "payload", scratch / "source.zip", request)["internal_input_consistent"] is True
+    assert (output / "public/unsigned-product.zip").is_file()
+    assert not manifest["qualification"]["signing_qualified"]
 
 
 @pytest.mark.parametrize("change", ["extra_artifact", "expired", "outer_cap", "inner_as_outer", "wrong_run", "fork_sha", "name", "upload_digest", "incomplete"])
@@ -454,7 +463,8 @@ def test_serial_cli_delivers_exact_request_and_complete_fixed_inventory(transpor
     assert set(request) == fixed.FIELDS
     fixed.check_request(request)
     assert manifest == measurement["manifest"]
-    assert len(manifest["files"]) == 3 and len(manifest["transport_metadata"]) == 7
+    assert manifest["files"] == gate.inventory_rows(output.parent / "payload")
+    assert len(manifest["transport_metadata"]) == 7
     fixed.verify_bytes(request, {}, artifact, directory / "normalized-input.json",
                        outer, output / "public/unsigned-product.zip")
     assert original_bytes == (outer.read_bytes(), (output / "public/unsigned-product.zip").read_bytes())
@@ -557,6 +567,185 @@ def test_final_delivery_rejects_unrequested_or_unbound_artifacts(transport, tmp_
     with pytest.raises(p.ProducerError):
         p.verify_delivery_readback(collection, uploaded, secondary, measurement,
                                   {"source_commit": handoff["source_commit"], "authorization_batch": BATCH}, current)
+
+
+@pytest.mark.parametrize("order", ["windows", "reversed"])
+def test_transport_accepts_unchanged_inventory_in_host_path_order(transport, order):
+    output, _, measurement, _, _, _, product = transport
+    rows = copy.deepcopy(measurement["manifest"]["files"])
+    rows = sorted(rows, key=lambda row: PureWindowsPath(row["path"])) if order == "windows" else rows[::-1]
+    assert rows != measurement["manifest"]["files"]
+    assert p.measure_transport(output / "public/unsigned-product.zip", product[4]["profile"], rows) == measurement
+
+
+def test_frozen_inventory_uses_literal_POSIX_path_order(transport):
+    output, _, measurement, _, _, _, _ = transport
+    rows = measurement["manifest"]["files"]
+    assert gate.inventory_rows(output.parent / "payload") == rows
+    assert [row["path"] for row in rows] == sorted(row["path"] for row in rows)
+    assert sorted(rows, key=lambda row: PureWindowsPath(row["path"])) != rows
+
+
+def test_inventory_literal_order_also_handles_POSIX_Path_component_order(tmp_path):
+    root = tmp_path / "payload"
+    (root / "assets").mkdir(parents=True)
+    (root / "assets/a.dat").write_bytes(b"a")
+    (root / "assets.txt").write_bytes(b"b")
+    host_paths = [path.relative_to(root).as_posix() for path in sorted(root.rglob("*")) if path.is_file()]
+    assert host_paths == ["assets/a.dat", "assets.txt"]
+    assert [row["path"] for row in gate.inventory_rows(root)] == ["assets.txt", "assets/a.dat"]
+
+
+def test_original_and_V5_comparator_replay_same_ZIP_with_locked_Qt_destination_tree(transport, tmp_path):
+    output, _, _, _, _, _, product = transport
+    fixture = json.loads((ROOT / "tests/fixtures/generic-pyinstaller-qt-paths.json").read_bytes())
+    assert fixture["version"] == "6.11.2" and not fixture["native_Windows_inventory_proof"]
+    assert len(fixture["paths"]) == 686
+    payload = output.parent / "payload"
+    for name in fixture["paths"]:
+        path = payload / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(("public inert Qt resource: " + name).encode())
+    rows = gate.inventory_rows(payload)
+    assert len(rows) == 697 and [row["path"] for row in rows] == sorted(row["path"] for row in rows)
+    windows_rows = sorted(rows, key=lambda row: PureWindowsPath(row["path"]))
+    assert windows_rows != rows
+    with zipfile.ZipFile(output / "public/unsigned-product.zip") as archive:
+        metadata = {name: archive.read(name) for name in archive.namelist()
+                    if not name.startswith("payload/") and name != "source.zip"}
+    inner = output / "public/qt-tree-replay.zip"
+    cloud_unsigned_product.make_transport(inner, payload, output / "source.zip", metadata, rows)
+    before = inner.read_bytes()
+    original = tmp_path / "original/scripts/generic_producer/producer.py"
+    original.parent.mkdir(parents=True)
+    result = subprocess.run(["git", "-C", str(ROOT), "show",
+                             "12e94ca2c1b8c074be6cd732980a1d1ffe17e412:scripts/generic_producer/producer.py"],
+                            capture_output=True, timeout=10)
+    assert result.returncode == 0
+    assert p.sha(result.stdout) == "32f5d10dee16e556c64a3d0d98465a58f073de1c977f41e3efb83c8c36194415"
+    original.write_bytes(result.stdout)
+    spec = importlib.util.spec_from_file_location("original_V4_inventory_comparator", original)
+    old = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(old)
+    with pytest.raises(old.ProducerError, match="GENERIC_PAYLOAD_INVENTORY_CHANGED"):
+        old.measure_transport(inner, product[4]["profile"], windows_rows)
+    canonical = old.measure_transport(inner, product[4]["profile"], rows)
+    assert p.measure_transport(inner, product[4]["profile"], windows_rows) == canonical
+    assert canonical["manifest"]["files"] == rows and inner.read_bytes() == before
+
+
+@pytest.mark.parametrize("change", ["path_case", "bytes", "sha256", "missing", "duplicate", "case_collision", "extra"])
+def test_windows_order_still_rejects_inventory_descriptor_drift(transport, change):
+    output, _, measurement, _, _, _, product = transport
+    rows = sorted(copy.deepcopy(measurement["manifest"]["files"]),
+                  key=lambda row: PureWindowsPath(row["path"]))
+    if change == "path_case":
+        rows[0]["path"] = rows[0]["path"].upper()
+    elif change == "bytes":
+        rows[0]["bytes"] += 1
+    elif change == "sha256":
+        rows[0]["sha256"] = "f" * 64
+    elif change == "missing":
+        rows.pop()
+    elif change == "duplicate":
+        rows.append(copy.deepcopy(rows[0]))
+    elif change == "case_collision":
+        row = copy.deepcopy(rows[0])
+        row["path"] = row["path"].upper()
+        rows.append(row)
+    else:
+        rows.append({"path": "_internal/extra.dat", "bytes": 1, "sha256": p.sha(b"x")})
+    with pytest.raises(p.ProducerError, match="GENERIC_PAYLOAD_INVENTORY_CHANGED") as caught:
+        p.measure_transport(output / "public/unsigned-product.zip", product[4]["profile"], rows)
+    public = p.public_failure(caught.value)
+    assert public["reason_code"] == "GENERIC_PAYLOAD_INVENTORY_CHANGED"
+    assert set(public["inventory_mismatch"]) == {"expected", "observed"}
+    assert all(row is None or set(row) == {"relative_path", "bytes", "sha256"}
+               for row in public["inventory_mismatch"].values())
+
+
+@pytest.mark.parametrize("change", ["same_length_bytes", "different_length", "missing", "extra", "path_case"])
+def test_windows_order_still_rejects_actual_transport_payload_drift(transport, change):
+    output, _, measurement, _, _, _, product = transport
+    inner = output / "public/unsigned-product.zip"
+    rows = sorted(copy.deepcopy(measurement["manifest"]["files"]),
+                  key=lambda row: PureWindowsPath(row["path"]))
+    with zipfile.ZipFile(inner) as archive:
+        values = {name: archive.read(name) for name in archive.namelist()}
+    name = "payload/CostFlow.exe"
+    if change == "same_length_bytes":
+        raw = values[name]
+        values[name] = raw[:-1] + bytes([raw[-1] ^ 1])
+    elif change == "different_length":
+        values[name] += b"changed"
+    elif change == "missing":
+        del values[name]
+    elif change == "extra":
+        values["payload/_internal/extra.txt"] = b"extra public fixture resource"
+    else:
+        values["payload/costflow.exe"] = values.pop(name)
+    with zipfile.ZipFile(inner, "w") as archive:
+        for member, raw in values.items():
+            archive.writestr(member, raw)
+    with pytest.raises(p.ProducerError, match="GENERIC_PAYLOAD_INVENTORY_CHANGED") as caught:
+        p.measure_transport(inner, product[4]["profile"], rows)
+    mismatch = p.public_failure(caught.value)["inventory_mismatch"]
+    expected = next(row for row in rows if row["path"] == "CostFlow.exe")
+    if change in {"same_length_bytes", "different_length"}:
+        assert mismatch["expected"] == {"relative_path": expected["path"], "bytes": expected["bytes"],
+                                        "sha256": expected["sha256"]}
+        assert mismatch["observed"] == {"relative_path": "CostFlow.exe", "bytes": len(values[name]),
+                                        "sha256": p.sha(values[name])}
+
+
+@pytest.mark.parametrize("unsafe_path", ["C:/private/secret.txt", "../private.txt", "bad\npath", "bad\\path", "CON", "dir/NUL.txt"])
+def test_inventory_mismatch_diagnostic_never_prints_unsafe_paths_or_invalid_values(transport, unsafe_path):
+    output, _, measurement, _, _, _, product = transport
+    rows = copy.deepcopy(measurement["manifest"]["files"])
+    rows.append({"path": unsafe_path, "bytes": "private-size-text", "sha256": "private-hash-text"})
+    with pytest.raises(p.ProducerError, match="GENERIC_PAYLOAD_INVENTORY_CHANGED") as caught:
+        p.measure_transport(output / "public/unsigned-product.zip", product[4]["profile"], rows)
+    raw = p.encoded(p.public_failure(caught.value)).decode()
+    assert unsafe_path not in raw and "private-size-text" not in raw and "private-hash-text" not in raw
+    mismatch = caught.value.inventory_mismatch
+    assert mismatch["expected"] == {"relative_path": None, "bytes": None, "sha256": None}
+
+
+def test_transport_rejects_Windows_case_collision_even_with_matching_descriptors(transport):
+    from costflow.services.package_content import PackageContentError
+    output, _, measurement, _, _, _, product = transport
+    inner = output / "public/unsigned-product.zip"
+    rows = copy.deepcopy(measurement["manifest"]["files"])
+    rows.append({"path": "costflow.exe", "bytes": len(pe()), "sha256": p.sha(pe())})
+    with zipfile.ZipFile(inner, "a") as archive:
+        archive.writestr("payload/costflow.exe", pe())
+    with pytest.raises(PackageContentError) as caught:
+        p.measure_transport(inner, product[4]["profile"], rows)
+    assert caught.value.code == "PACKAGE_PATH_COLLISION"
+
+
+def test_first_inventory_mismatch_is_bounded_public_CLI_failure_with_exit2(transport, capsys):
+    import ast
+    output, _, measurement, _, _, _, product = transport
+    rows = copy.deepcopy(measurement["manifest"]["files"])
+    rows[0]["sha256"], rows[1]["sha256"] = "f" * 64, "0" * 64
+    with pytest.raises(p.ProducerError) as caught:
+        p.measure_transport(output / "public/unsigned-product.zip", product[4]["profile"], rows)
+    error = caught.value
+    mismatch = p.public_failure(error)["inventory_mismatch"]
+    assert mismatch == {"expected": {"relative_path": "CostFlow.exe", "bytes": len(pe()), "sha256": "f" * 64},
+                        "observed": {"relative_path": "CostFlow.exe", "bytes": len(pe()), "sha256": p.sha(pe())}}
+    def failed_main():
+        raise error
+    terminal = ast.parse((ROOT / "scripts/generic_producer/producer.py").read_bytes()).body[-1]
+    assert isinstance(terminal, ast.If)
+    with pytest.raises(SystemExit) as terminal_error:
+        exec(compile(ast.Module(body=[terminal], type_ignores=[]), "exact-public-CLI-terminal", "exec"),
+             {"__name__": "__main__", "main": failed_main, "encoded": p.encoded, "public_failure": p.public_failure})
+    assert terminal_error.value.code == 2
+    streams = capsys.readouterr()
+    assert json.loads(streams.out) == p.public_failure(error) and streams.err == ""
+    assert len(streams.out.encode()) < 2048 and "0" * 64 not in streams.out
 
 
 @pytest.mark.parametrize("change", ["archive_digest", "archive_recipe", "inventory", "inner_cap", "missing_metadata"])
@@ -748,7 +937,7 @@ def authenticated(product, tmp_path, monkeypatch):
                  "actions/runs/100": current,
                  "actions/workflows/cloud-unsigned-generic.yml/runs?per_page=20&page=1": {"total_count": 1, "workflow_runs": [copy.deepcopy(current)]},
                  "actions/workflows/ci.yml/runs?head_sha=" + request["source_commit"] + "&per_page=20&page=1": {"total_count": 1, "workflow_runs": [item["run"]]},
-                 "actions/runs/300/attempts/1/jobs?per_page=20&page=1": {"total_count": 3, "jobs": item["jobs"]["jobs"]}}
+                 "actions/runs/300/attempts/1/jobs?per_page=20&page=1": {"total_count": len(item["jobs"]["jobs"]), "jobs": item["jobs"]["jobs"]}}
     for file in proof["source_files"] + locks:
         responses["contents/" + file["path"] + "?ref=" + request["source_commit"]] = file
     responses["contents/" + p.CI + "?ref=" + request["source_commit"]] = item["workflow"]
