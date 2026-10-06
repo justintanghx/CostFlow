@@ -46,7 +46,7 @@ ENTRY_NUMBERS = ("root_available_bytes", "root_required_bytes", "root_deficit_by
     "host_cpu_millicores", "host_cpu_required_millicores")
 SDK_ROOT = Path("/usr/local/lib/android/sdk")
 CAPACITY_TARGET = 20 * GIB + 64 * MIB  # Entire remaining chain plus bounded preparation metadata.
-SDK_UNUSED_SOURCE = ("a52d9a58a1aaabda60d3baecd1ee683e9a98545b", "ddee455387315abc0f05b19237259abe5997b13e")
+SDK_UNUSED_SOURCE = ("53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2", "30918ba1fef008d296b4b1c761b3034cabc52230")
 SDK_METADATA_LIMIT, SDK_TOP_ENTRIES = 16 * 1024, 64
 SDK_SCAN_MAX_DEPTH = 128  # Both stdlib walks retain directory FDs by depth, never by sibling count.
 SDK_FAMILIES = frozenset({"build-tools", "cmdline-tools", "cmake", "extras", "licenses", "ndk", "platform-tools",
