@@ -1,0 +1,845 @@
+{
+  "capacity_observations": {
+    "cleanup_command_failure": {
+      "captured_bytes": 116,
+      "operation": "docker_image",
+      "output_limit_bytes": 65536,
+      "returncode": 1
+    },
+    "entry": {
+      "available_memory_bytes": 7249457152,
+      "cpu_millicores": 2000,
+      "required_cpu_millicores": 2000,
+      "required_memory_bytes": 4764729344,
+      "root_available_bytes": 21740273664,
+      "root_deficit_bytes": 0,
+      "root_required_bytes": 21474836480,
+      "seconds_remaining": 1392,
+      "seconds_required": 1170
+    }
+  },
+  "capacity_preparation": {
+    "allocated_bytes": 8604323840,
+    "bootstrap_completed": true,
+    "candidates": [
+      {
+        "classification": "vendor_family",
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "f",
+          2049,
+          342215,
+          0,
+          0,
+          33188
+        ],
+        "links": 1,
+        "mode": "0o100644",
+        "name": ".knownPackages",
+        "size": 16,
+        "status": "observed"
+      },
+      {
+        "classification": "vendor_family",
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341873,
+          0,
+          0,
+          16895
+        ],
+        "links": 2,
+        "mode": "0o40777",
+        "name": ".temp",
+        "size": 4096,
+        "status": "observed"
+      },
+      {
+        "allocated_bytes": 934473728,
+        "capture_recheck_seconds": 0.012,
+        "classification": "vendor_family",
+        "deletion_seconds": 0.087,
+        "entries": 1184,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341872,
+          0,
+          0,
+          16895
+        ],
+        "links": 8,
+        "maximum_depth": 5,
+        "metadata_rechecked_after_capture": true,
+        "mode": "0o40777",
+        "name": "build-tools",
+        "preflight_seconds": 0.175,
+        "scan_mode": "stdlib_fwalk_metadata_only",
+        "size": 4096,
+        "status": "removed"
+      },
+      {
+        "classification": "vendor_family",
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341892,
+          0,
+          0,
+          16895
+        ],
+        "links": 4,
+        "mode": "0o40777",
+        "name": "cmake",
+        "size": 4096,
+        "status": "observed"
+      },
+      {
+        "classification": "vendor_family",
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341573,
+          0,
+          0,
+          16895
+        ],
+        "links": 3,
+        "mode": "0o40777",
+        "name": "cmdline-tools",
+        "size": 4096,
+        "status": "observed"
+      },
+      {
+        "allocated_bytes": 757932032,
+        "capture_recheck_seconds": 0.182,
+        "classification": "vendor_family",
+        "deletion_seconds": 1.561,
+        "entries": 20073,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341893,
+          0,
+          0,
+          16895
+        ],
+        "links": 4,
+        "maximum_depth": 14,
+        "metadata_rechecked_after_capture": true,
+        "mode": "0o40777",
+        "name": "extras",
+        "preflight_seconds": 3.011,
+        "scan_mode": "stdlib_fwalk_metadata_only",
+        "size": 4096,
+        "status": "removed"
+      },
+      {
+        "classification": "vendor_family",
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341869,
+          0,
+          0,
+          16895
+        ],
+        "links": 2,
+        "mode": "0o40777",
+        "name": "licenses",
+        "size": 4096,
+        "status": "observed"
+      },
+      {
+        "allocated_bytes": 6911918080,
+        "capture_recheck_seconds": 0.199,
+        "classification": "vendor_family",
+        "deletion_seconds": 2.291,
+        "entries": 28582,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341877,
+          0,
+          0,
+          16895
+        ],
+        "links": 5,
+        "maximum_depth": 14,
+        "metadata_rechecked_after_capture": true,
+        "mode": "0o40777",
+        "name": "ndk",
+        "preflight_seconds": 0.963,
+        "scan_mode": "stdlib_fwalk_metadata_only",
+        "size": 4096,
+        "status": "removed"
+      },
+      {
+        "classification": "other_sdk_content",
+        "entry_allocated_bytes": 24576,
+        "identity": [
+          "",
+          "f",
+          2049,
+          341868,
+          0,
+          0,
+          33188
+        ],
+        "links": 1,
+        "mode": "0o100644",
+        "name": "packages-list.txt",
+        "size": 21987,
+        "status": "observed"
+      },
+      {
+        "classification": "vendor_family",
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341878,
+          0,
+          0,
+          16895
+        ],
+        "links": 3,
+        "mode": "0o40777",
+        "name": "platform-tools",
+        "size": 4096,
+        "status": "observed"
+      },
+      {
+        "classification": "vendor_family",
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341876,
+          0,
+          0,
+          16895
+        ],
+        "links": 20,
+        "mode": "0o40777",
+        "name": "platforms",
+        "size": 4096,
+        "status": "observed"
+      }
+    ],
+    "capture_identity": [
+      2049,
+      324930,
+      1001,
+      1001,
+      16832
+    ],
+    "capture_name": ".costflow-sdk-capture-37405593456",
+    "capture_removed": true,
+    "children_count": 11,
+    "children_count_exact": true,
+    "conservative_reclaim_bytes": 8604311552,
+    "controller_address_space_bytes": 268435456,
+    "docker_info": {
+      "address_space_hard_bytes": null,
+      "address_space_soft_bytes": null,
+      "json_object_verified": true,
+      "output_limit_bytes": 65536,
+      "returncode": 0,
+      "stderr_bytes": 0,
+      "stdout_bytes": 9763,
+      "timeout_seconds": 10
+    },
+    "effective_memory_cpu_admission": "deferred_to_retained_gate",
+    "elapsed_seconds": 8.516,
+    "entries": 49839,
+    "existing_mnt": {
+      "available_bytes": 13135933440,
+      "same_root_device": true,
+      "used_for_root_admission": false
+    },
+    "host_memory_upper_bound_bytes": 7274364928,
+    "identity_columns": [
+      "relative_path",
+      "kind",
+      "device",
+      "inode",
+      "uid",
+      "gid",
+      "mode"
+    ],
+    "image_os": "ubuntu24",
+    "image_version": "20260927.320.1",
+    "metadata_scope": "direct_child_identity_and_streamed_capacity",
+    "observed_children": 11,
+    "observed_metadata_sha256": "9c646313de67957c9d42ca854bb4df027f28422fd2c4d7dc9e32f1bbb3d7c4f3",
+    "operation": "finalize",
+    "pending_children": 0,
+    "planning_target_bytes": 21541945344,
+    "preflight_complete": true,
+    "reclamation_reason": "measured_entry_deficit",
+    "reclamation_required": true,
+    "remaining_children": 8,
+    "remaining_namespace_verified": true,
+    "removed_children": 3,
+    "root_after_bytes": 21740281856,
+    "root_ancestor_identities": {
+      "/": [
+        2049,
+        2,
+        0,
+        0,
+        16877
+      ],
+      "/usr": [
+        2049,
+        1703,
+        0,
+        0,
+        16877
+      ],
+      "/usr/local": [
+        2049,
+        50775,
+        0,
+        0,
+        16877
+      ],
+      "/usr/local/lib": [
+        2049,
+        50793,
+        0,
+        0,
+        16877
+      ],
+      "/usr/local/lib/android": [
+        2049,
+        341564,
+        0,
+        0,
+        16877
+      ],
+      "/usr/local/lib/android/sdk": [
+        2049,
+        341566,
+        0,
+        0,
+        16895
+      ]
+    },
+    "root_before_bytes": 13135933440,
+    "root_final_bytes": 19627651072,
+    "root_identity": {
+      "device": 2049,
+      "effective_write_search": true,
+      "gid": 0,
+      "inode": 341566,
+      "mode": "0o40777",
+      "type": "d",
+      "uid": 0
+    },
+    "root_preserved": true,
+    "scan_maximum_depth": 128,
+    "schema": "costflow.ten_cloud_sdk_capacity.v2",
+    "sdk_cleanup": {
+      "capture_absent": true,
+      "complete": true,
+      "pending_children": 0,
+      "recovery_boundary": "read_only_report_no_resume_or_unverified_deletion",
+      "remaining_namespace_verified": true,
+      "scope": "selected SDK candidates and owned capture; unselected direct identities preserved",
+      "status": "complete"
+    },
+    "sdk_preparation_budget_seconds": 109,
+    "sdk_root": "/usr/local/lib/android/sdk",
+    "selected": [
+      "ndk",
+      "build-tools",
+      "extras"
+    ],
+    "snapshot_complete": true,
+    "snapshot_hash_scope": "recorded_direct_child_metadata"
+  },
+  "cleanup": {
+    "complete": true,
+    "ephemeral_vm_teardown_observed": false,
+    "errors": [],
+    "failure_diagnostics": [],
+    "images": {
+      "baseline_preserved_count": 6,
+      "errors": [],
+      "plan_sha256": "a928a0a79bc93f7f356eb036a69739b213c65e72635add199bd306692f8f4248",
+      "protected_shared_count": 0,
+      "removed_count": 52
+    },
+    "resource_sampling": {
+      "count": 68,
+      "elapsed_seconds": 33.470047,
+      "maximum_sample_gap_seconds": 0.5025459999999988,
+      "minimum_available_memory_bytes": 7064690688,
+      "minimum_root_available_bytes": 19625721856,
+      "sample_clock_order_valid": true,
+      "sample_readbacks_complete": true
+    },
+    "runtime_cleanup": {
+      "complete": true,
+      "errors": [],
+      "resources": {
+        "containers": [
+          {
+            "absent": true,
+            "image_id": "sha256:0fd1dd03ce5f936c4faf11634fbfd8930547f266c74dc2578bfa0740bffb181a",
+            "name": "cf-ten-81edc95353494a54af95a6e17847c81b-diagnostics_retention"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:0fd1dd03ce5f936c4faf11634fbfd8930547f266c74dc2578bfa0740bffb181a",
+            "name": "cf-ten-81edc95353494a54af95a6e17847c81b-projection_job_executor"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:b91c4134e12f5de95b108d061510c3c667ea0946f2df596e9e3130578f1e633a",
+            "name": "cf-ten-81edc95353494a54af95a6e17847c81b-ai_gateway"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:ed6ba4ed20c3cad84c9a78269b80fc46364c238429880832d29d0f1589bc0e88",
+            "name": "cf-ten-81edc95353494a54af95a6e17847c81b-admin_service"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:0fd1dd03ce5f936c4faf11634fbfd8930547f266c74dc2578bfa0740bffb181a",
+            "name": "cf-ten-81edc95353494a54af95a6e17847c81b-business_api"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:992c366444f204bd97d05abbb0cc62d0c60bbe702dfeb2175e95cd2e46756b25",
+            "name": "cf-ten-81edc95353494a54af95a6e17847c81b-supavisor"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+            "name": "cf-ten-81edc95353494a54af95a6e17847c81b-kong"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+            "name": "cf-ten-81edc95353494a54af95a6e17847c81b-rest"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+            "name": "cf-ten-81edc95353494a54af95a6e17847c81b-auth"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d",
+            "name": "cf-ten-81edc95353494a54af95a6e17847c81b-db"
+          }
+        ],
+        "network": {
+          "absent": true,
+          "name": "cf-ten-81edc95353494a54af95a6e17847c81b"
+        },
+        "ports": [
+          {
+            "closed": true,
+            "host": "127.0.0.1",
+            "port": 36089,
+            "service": "admin_service-relay"
+          },
+          {
+            "closed": true,
+            "host": "127.0.0.1",
+            "port": 52313,
+            "service": "admin_service-relay"
+          },
+          {
+            "closed": true,
+            "host": "127.0.0.1",
+            "port": 51585,
+            "service": "business_api-relay"
+          },
+          {
+            "closed": true,
+            "host": "127.0.0.1",
+            "port": 53583,
+            "service": "business_api-relay"
+          },
+          {
+            "closed": true,
+            "host": "127.0.0.1",
+            "port": 46255,
+            "service": "db-relay"
+          },
+          {
+            "closed": true,
+            "host": "127.0.0.1",
+            "port": 41685,
+            "service": "kong-relay"
+          }
+        ],
+        "processes": []
+      }
+    },
+    "stages": {
+      "images_containers": {
+        "complete": true,
+        "scope": "owned images and containers"
+      },
+      "sdk": {
+        "capture_absent": true,
+        "complete": true,
+        "pending_children": 0,
+        "recovery_boundary": "read_only_report_no_resume_or_unverified_deletion",
+        "remaining_namespace_verified": true,
+        "scope": "selected SDK candidates and owned capture; unselected direct identities preserved",
+        "status": "complete"
+      }
+    },
+    "status": "complete"
+  },
+  "code": "always_step_owned_recovery",
+  "construction_commit": "c29c461784be536569f352e2334c09ed3b5c8810",
+  "failed_stage": "current_ten_service_runtime",
+  "failed_substage": "frozen_executor",
+  "failure": "ten_service_runtime_failed",
+  "native_ten_service_qualified": false,
+  "previous_cleanup_errors": [
+    "baseline_inventory_changed",
+    "cleanup_command_timeout"
+  ],
+  "run_id": "81edc95353494a54af95a6e17847c81b",
+  "runtime_evidence": {
+    "container_diagnostics": [
+      {
+        "diagnostic_failure": {
+          "exception_type": "AccessDenied",
+          "reason": "python_exception",
+          "source_frames": [
+            {
+              "file": "scripts/phase9_synthetic_api_rehearsal.py",
+              "line": 782
+            },
+            {
+              "file": "scripts/real_auth_stack.py",
+              "line": 256
+            },
+            {
+              "file": "scripts/phase9_synthetic_api_rehearsal.py",
+              "line": 782
+            },
+            {
+              "file": "scripts/real_auth_stack.py",
+              "line": 549
+            }
+          ],
+          "stage": "admin_sql"
+        },
+        "exit_code": 0,
+        "log_summary": {
+          "capture_limit": null,
+          "captured_bytes": 1912,
+          "codes": [
+            "unclassified_output"
+          ],
+          "observer_pid": 17934
+        },
+        "oom_killed": false,
+        "running": true,
+        "scope": "owned_synthetic_only",
+        "service": "db",
+        "state_error": {
+          "limit_characters": 1024,
+          "scope": "owned_synthetic_docker_error",
+          "text": "",
+          "truncated": false
+        },
+        "state_pid": 4586,
+        "state_status": "running"
+      },
+      {
+        "diagnostic_failure": {
+          "exception_type": "AccessDenied",
+          "reason": "python_exception",
+          "source_frames": [
+            {
+              "file": "scripts/phase9_synthetic_api_rehearsal.py",
+              "line": 782
+            },
+            {
+              "file": "scripts/real_auth_stack.py",
+              "line": 256
+            },
+            {
+              "file": "scripts/phase9_synthetic_api_rehearsal.py",
+              "line": 782
+            },
+            {
+              "file": "scripts/real_auth_stack.py",
+              "line": 549
+            }
+          ],
+          "stage": "admin_sql"
+        },
+        "exit_code": 0,
+        "log_summary": {
+          "capture_limit": null,
+          "captured_bytes": 1036,
+          "codes": [
+            "unclassified_output"
+          ],
+          "observer_pid": 17952
+        },
+        "oom_killed": false,
+        "running": true,
+        "scope": "owned_synthetic_only",
+        "service": "auth",
+        "state_error": {
+          "limit_characters": 1024,
+          "scope": "owned_synthetic_docker_error",
+          "text": "",
+          "truncated": false
+        },
+        "state_pid": 5875,
+        "state_status": "running"
+      },
+      {
+        "exit_code": 0,
+        "log_summary": {
+          "capture_limit": null,
+          "captured_bytes": 953,
+          "codes": [
+            "unclassified_output"
+          ],
+          "observer_returncode": 0
+        },
+        "oom_killed": false,
+        "running": true,
+        "scope": "owned_synthetic_only",
+        "service": "rest",
+        "state_error": {
+          "limit_characters": 1024,
+          "scope": "owned_synthetic_docker_error",
+          "text": "",
+          "truncated": false
+        },
+        "state_pid": 5999,
+        "state_status": "running"
+      },
+      {
+        "exit_code": 0,
+        "log_summary": {
+          "capture_limit": null,
+          "captured_bytes": 584,
+          "codes": [
+            "unclassified_output"
+          ],
+          "observer_returncode": 0
+        },
+        "oom_killed": false,
+        "running": true,
+        "scope": "owned_synthetic_only",
+        "service": "kong",
+        "state_error": {
+          "limit_characters": 1024,
+          "scope": "owned_synthetic_docker_error",
+          "text": "",
+          "truncated": false
+        },
+        "state_pid": 6136,
+        "state_status": "running"
+      },
+      {
+        "exit_code": 0,
+        "log_summary": {
+          "capture_limit": null,
+          "captured_bytes": 3728,
+          "codes": [
+            "unclassified_output"
+          ],
+          "observer_returncode": 0
+        },
+        "oom_killed": false,
+        "running": true,
+        "scope": "owned_synthetic_only",
+        "service": "supavisor",
+        "state_error": {
+          "limit_characters": 1024,
+          "scope": "owned_synthetic_docker_error",
+          "text": "",
+          "truncated": false
+        },
+        "state_pid": 6304,
+        "state_status": "running"
+      },
+      {
+        "exit_code": 0,
+        "log_summary": {
+          "capture_limit": null,
+          "captured_bytes": 1030,
+          "codes": [
+            "unclassified_output"
+          ],
+          "observer_returncode": 0
+        },
+        "oom_killed": false,
+        "running": true,
+        "scope": "owned_synthetic_only",
+        "service": "business_api",
+        "state_error": {
+          "limit_characters": 1024,
+          "scope": "owned_synthetic_docker_error",
+          "text": "",
+          "truncated": false
+        },
+        "state_pid": 6503,
+        "state_status": "running"
+      },
+      {
+        "exit_code": 0,
+        "log_summary": {
+          "capture_limit": null,
+          "captured_bytes": 1230,
+          "codes": [
+            "unclassified_output"
+          ],
+          "observer_returncode": 0
+        },
+        "oom_killed": false,
+        "running": true,
+        "scope": "owned_synthetic_only",
+        "service": "admin_service",
+        "state_error": {
+          "limit_characters": 1024,
+          "scope": "owned_synthetic_docker_error",
+          "text": "",
+          "truncated": false
+        },
+        "state_pid": 6666,
+        "state_status": "running"
+      },
+      {
+        "exit_code": 0,
+        "log_summary": {
+          "capture_limit": null,
+          "captured_bytes": 413,
+          "codes": [
+            "unclassified_output"
+          ],
+          "observer_returncode": 0
+        },
+        "oom_killed": false,
+        "running": true,
+        "scope": "owned_synthetic_only",
+        "service": "ai_gateway",
+        "state_error": {
+          "limit_characters": 1024,
+          "scope": "owned_synthetic_docker_error",
+          "text": "",
+          "truncated": false
+        },
+        "state_pid": 6855,
+        "state_status": "running"
+      },
+      {
+        "exit_code": 0,
+        "log_summary": {
+          "capture_limit": null,
+          "captured_bytes": 1093,
+          "codes": [
+            "unclassified_output"
+          ],
+          "observer_returncode": 0
+        },
+        "oom_killed": false,
+        "running": true,
+        "scope": "owned_synthetic_only",
+        "service": "projection_job_executor",
+        "state_error": {
+          "limit_characters": 1024,
+          "scope": "owned_synthetic_docker_error",
+          "text": "",
+          "truncated": false
+        },
+        "state_pid": 7071,
+        "state_status": "running"
+      },
+      {
+        "exit_code": 0,
+        "log_summary": {
+          "capture_limit": null,
+          "captured_bytes": 234,
+          "codes": [
+            "unclassified_output"
+          ],
+          "observer_returncode": 0
+        },
+        "oom_killed": false,
+        "running": true,
+        "scope": "owned_synthetic_only",
+        "service": "diagnostics_retention",
+        "state_error": {
+          "limit_characters": 1024,
+          "scope": "owned_synthetic_docker_error",
+          "text": "",
+          "truncated": false
+        },
+        "state_pid": 7267,
+        "state_status": "running"
+      }
+    ],
+    "exception_type": "SmokeFailure",
+    "failure": "ten_service_session_and_mfa_sql",
+    "failure_diagnostic": {
+      "exception_type": "SmokeFailure",
+      "reason": "ten_service_session_and_mfa_sql",
+      "source_frames": [
+        {
+          "file": "scripts/phase9_synthetic_api_rehearsal.py",
+          "line": 1483
+        },
+        {
+          "file": "scripts/phase9_synthetic_api_rehearsal.py",
+          "line": 1240
+        },
+        {
+          "file": "scripts/phase9_synthetic_migration_rehearsal.py",
+          "line": 45
+        }
+      ],
+      "stage": "admin_sql"
+    }
+  },
+  "schema": "costflow.ten_cloud_public.v1",
+  "source_commit": "4dac4b1f12c56360b63e0e4c78af70c384ac231c",
+  "source_tree": "e9b6f6cac40dfe64f395359c14418d9c6c4aefcb",
+  "status": "failed",
+  "workflow_outcomes": {
+    "BOOTSTRAP_OUTCOME": "success",
+    "CAPACITY_OUTCOME": "success",
+    "CONTROL_CHECKOUT_OUTCOME": "success",
+    "GATE_OUTCOME": "success",
+    "PYTHON_SETUP_OUTCOME": "success",
+    "REHEARSAL_OUTCOME": "failure",
+    "SOURCE_CHECKOUT_OUTCOME": "success"
+  }
+}

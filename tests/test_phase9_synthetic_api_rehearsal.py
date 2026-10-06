@@ -336,6 +336,8 @@ def ten_model():
         native_health_exit_codes=dict(db=0, kong=0, rest=0), admin_boundary=dict(unauthorized=401, docs=404, openapi=404),
         admin_workflow=dict(create=True, reset=True, disable=True, role_denied=True), ai_workers=2,
         auth_session_cases=15, session_sql_readbacks=5, session_rows=1, session_revoked=True,
+        session_scope="current_protocol", seed_session_rows=2, seed_sessions_unchanged=True,
+        total_session_rows=3, session_acl_verified=True, operator_users=2, verified_totp_factors=1,
         tls_versions=["TLSv1.2", "TLSv1.3"], bootstrap_jobs=bootstrap,
         import_jobs=successful_jobs(), expected_import_job_ids=[str(i) for i in range(5)],
         project_sql_total="50.00", project_provider_total="50.00", protected_before_sha256="5" * 64,
@@ -609,6 +611,8 @@ def test_ten_each_real_DB_prelude_branch_preserves_failure_phase(monkeypatch, ta
     monkeypatch.setattr(restore, "_ensure_login_least_privilege_roles", boundary)
     monkeypatch.setattr(restore, "_ensure_nologin_owner_roles", boundary)
     monkeypatch.setattr(mod.smoke, "seed_database", boundary)
+    monkeypatch.setattr(mod, "_ten_session_state", lambda *args: ([tuple([None] * 11)] * 2,
+        {"session_acl_verified": True}))
     async def initialize(*args):
         boundary()
     monkeypatch.setattr(mod, "initialize_owned_empty_flow", initialize)

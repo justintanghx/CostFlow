@@ -1,0 +1,649 @@
+{
+  "schema": "costflow.cached_pg_session_scope_control.v1",
+  "cached_image_id": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d",
+  "maximum_containers": 1,
+  "memory_mib": 768,
+  "cpu_millicores": 1000,
+  "data_tmpfs_mib": 512,
+  "maximum_seconds": 300,
+  "controller_address_space_bytes": 1073741824,
+  "pulls": 0,
+  "published_ports": 0,
+  "production_calls": 0,
+  "provider_calls": 0,
+  "native_ten_service_qualified": false,
+  "production_recovery_qualified": false,
+  "exact_GoTrue_MFA_API_qualified_by_this_control": false,
+  "full_ancestor_memory_admission_unverified": true,
+  "source_script_sha256": {
+    "scripts/phase9_synthetic_api_rehearsal.py": "695f061bf242e165de32c910a44d41ac6e8c2022e5063bcec7a5f64d1d44d55e",
+    "scripts/phase9_synthetic_migration_rehearsal.py": "6b1abea07d94aba0af5434a03066db5c81191a846366a36b8163cf372da441b2",
+    "tests/test_business_api_postgres_roundtrip.py": "2e75ee7faa841f6d3bfa8b1038742396184a9b5b2213f127310f99d3a875c5d9"
+  },
+  "same_ten_seed_and_all_74_migrations_executed": true,
+  "seed_migration_result": {
+    "already_applied": [
+      "013",
+      "015",
+      "016",
+      "017",
+      "019",
+      "025",
+      "026",
+      "027",
+      "028",
+      "031",
+      "032",
+      "033",
+      "034",
+      "035",
+      "036",
+      "037",
+      "038",
+      "039",
+      "040",
+      "041",
+      "042",
+      "043",
+      "044",
+      "045",
+      "046",
+      "047",
+      "048",
+      "049",
+      "050",
+      "051",
+      "052",
+      "053",
+      "054",
+      "055",
+      "056",
+      "057",
+      "058",
+      "059",
+      "060"
+    ]
+  },
+  "seed_sessions": {
+    "rows": 2,
+    "unrevoked_rows": 2,
+    "UUID_ID_columns": 2,
+    "nonnull_login_times": 2,
+    "ledger_rows": 74
+  },
+  "original_global_admin_SQL": {
+    "session_rows": 3,
+    "all_sessions_revoked": false,
+    "operator_users": 2,
+    "verified_totp_factors": 1,
+    "original_assertion_passed": false,
+    "failing_clauses": [
+      "session_rows_equals_1",
+      "all_sessions_revoked_true"
+    ]
+  },
+  "protocol_session_scope": {
+    "rows": 1,
+    "all_revoked": true
+  },
+  "retained_seed_sessions_after_protocol": {
+    "rows": 2,
+    "unrevoked_rows": 2
+  },
+  "session_time_and_type_checks": {
+    "nonnull_login_at": 3,
+    "nonnull_last_seen_at": 3,
+    "revocation_not_before_login": true,
+    "revocation_type": "timestamp with time zone"
+  },
+  "runtime_session_permissions": {
+    "select_session_id": true,
+    "select_user_id": true,
+    "select_login_at": true,
+    "update_revoked_at": true,
+    "insert": false,
+    "delete": false
+  },
+  "root_cause_reproduced": true,
+  "scoped_admin_SQL": {
+    "session_scope": "current_protocol",
+    "session_rows": 1,
+    "session_revoked": true,
+    "seed_session_rows": 2,
+    "seed_sessions_unchanged": true,
+    "total_session_rows": 3,
+    "operator_users": 2,
+    "verified_totp_factors": 1,
+    "runtime_insert_allowed": false,
+    "runtime_delete_allowed": false,
+    "runtime_identity_update_allowed": false,
+    "runtime_revocation_update_allowed": true,
+    "runtime_session_read_allowed": true,
+    "session_rls_enabled": true,
+    "session_policies_expected": true,
+    "session_acl_verified": true
+  },
+  "actual_runtime_session_INSERT_denied_SQLSTATE": "42501",
+  "native_negative_controls": [
+    {
+      "case": "current_protocol_not_revoked",
+      "reason": "ten_service_session_and_mfa_sql",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 1,
+        "session_revoked": false,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": true,
+        "total_session_rows": 3,
+        "operator_users": 2,
+        "verified_totp_factors": 1,
+        "runtime_insert_allowed": false,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": true,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": true,
+        "session_policies_expected": true,
+        "session_acl_verified": true
+      }
+    },
+    {
+      "case": "seed_session_revoked",
+      "reason": "ten_service_seed_sessions_changed",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 1,
+        "session_revoked": true,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": false,
+        "total_session_rows": 3,
+        "operator_users": 2,
+        "verified_totp_factors": 1,
+        "runtime_insert_allowed": false,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": true,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": true,
+        "session_policies_expected": true,
+        "session_acl_verified": true
+      }
+    },
+    {
+      "case": "seed_session_presence_changed",
+      "reason": "ten_service_seed_sessions_changed",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 1,
+        "session_revoked": true,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": false,
+        "total_session_rows": 3,
+        "operator_users": 2,
+        "verified_totp_factors": 1,
+        "runtime_insert_allowed": false,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": true,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": true,
+        "session_policies_expected": true,
+        "session_acl_verified": true
+      }
+    },
+    {
+      "case": "unexpected_extra_session",
+      "reason": "ten_service_unexpected_session_rows",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 1,
+        "session_revoked": true,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": true,
+        "total_session_rows": 4,
+        "operator_users": 2,
+        "verified_totp_factors": 1,
+        "runtime_insert_allowed": false,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": true,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": true,
+        "session_policies_expected": true,
+        "session_acl_verified": true
+      }
+    },
+    {
+      "case": "MFA_not_verified",
+      "reason": "ten_service_session_and_mfa_sql",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 1,
+        "session_revoked": true,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": true,
+        "total_session_rows": 3,
+        "operator_users": 2,
+        "verified_totp_factors": 0,
+        "runtime_insert_allowed": false,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": true,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": true,
+        "session_policies_expected": true,
+        "session_acl_verified": true
+      }
+    },
+    {
+      "case": "MFA_extra_verified",
+      "reason": "ten_service_session_and_mfa_sql",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 1,
+        "session_revoked": true,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": true,
+        "total_session_rows": 3,
+        "operator_users": 2,
+        "verified_totp_factors": 2,
+        "runtime_insert_allowed": false,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": true,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": true,
+        "session_policies_expected": true,
+        "session_acl_verified": true
+      }
+    },
+    {
+      "case": "operator_role_missing",
+      "reason": "ten_service_session_and_mfa_sql",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 1,
+        "session_revoked": true,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": true,
+        "total_session_rows": 3,
+        "operator_users": 1,
+        "verified_totp_factors": 1,
+        "runtime_insert_allowed": false,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": true,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": true,
+        "session_policies_expected": true,
+        "session_acl_verified": true
+      }
+    },
+    {
+      "case": "runtime_INSERT_regranted",
+      "reason": "ten_service_session_acl_changed",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 1,
+        "session_revoked": true,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": true,
+        "total_session_rows": 3,
+        "operator_users": 2,
+        "verified_totp_factors": 1,
+        "runtime_insert_allowed": true,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": true,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": true,
+        "session_policies_expected": true,
+        "session_acl_verified": false
+      }
+    },
+    {
+      "case": "runtime_revocation_UPDATE_removed",
+      "reason": "ten_service_session_acl_changed",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 1,
+        "session_revoked": true,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": true,
+        "total_session_rows": 3,
+        "operator_users": 2,
+        "verified_totp_factors": 1,
+        "runtime_insert_allowed": false,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": false,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": true,
+        "session_policies_expected": true,
+        "session_acl_verified": false
+      }
+    },
+    {
+      "case": "session_RLS_disabled",
+      "reason": "ten_service_session_acl_changed",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 1,
+        "session_revoked": true,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": true,
+        "total_session_rows": 3,
+        "operator_users": 2,
+        "verified_totp_factors": 1,
+        "runtime_insert_allowed": false,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": true,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": false,
+        "session_policies_expected": true,
+        "session_acl_verified": false
+      }
+    },
+    {
+      "case": "session_policy_removed",
+      "reason": "ten_service_session_acl_changed",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 1,
+        "session_revoked": true,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": true,
+        "total_session_rows": 3,
+        "operator_users": 2,
+        "verified_totp_factors": 1,
+        "runtime_insert_allowed": false,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": true,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": true,
+        "session_policies_expected": false,
+        "session_acl_verified": false
+      }
+    },
+    {
+      "case": "wrong_protocol_user_id",
+      "reason": "ten_service_session_and_mfa_sql",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 0,
+        "session_revoked": null,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": true,
+        "total_session_rows": 3,
+        "operator_users": 2,
+        "verified_totp_factors": 1,
+        "runtime_insert_allowed": false,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": true,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": true,
+        "session_policies_expected": true,
+        "session_acl_verified": true
+      }
+    },
+    {
+      "case": "wrong_protocol_session_id",
+      "reason": "ten_service_session_and_mfa_sql",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 0,
+        "session_revoked": null,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": true,
+        "total_session_rows": 3,
+        "operator_users": 2,
+        "verified_totp_factors": 1,
+        "runtime_insert_allowed": false,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": true,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": true,
+        "session_policies_expected": true,
+        "session_acl_verified": true
+      }
+    },
+    {
+      "case": "wrong_protocol_run_id",
+      "reason": "ten_service_protocol_session_binding",
+      "rejected": true,
+      "sql_probe": null
+    },
+    {
+      "case": "real_worker_failed_status",
+      "reason": "ten_service_worker_failed",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 1,
+        "session_revoked": true,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": true,
+        "total_session_rows": 3,
+        "operator_users": 2,
+        "verified_totp_factors": 1,
+        "runtime_insert_allowed": false,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": true,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": true,
+        "session_policies_expected": true,
+        "session_acl_verified": true
+      }
+    },
+    {
+      "case": "real_worker_missing_persisted_output",
+      "reason": "import_jobs_without_successful_persisted_output",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 1,
+        "session_revoked": true,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": true,
+        "total_session_rows": 3,
+        "operator_users": 2,
+        "verified_totp_factors": 1,
+        "runtime_insert_allowed": false,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": true,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": true,
+        "session_policies_expected": true,
+        "session_acl_verified": true
+      }
+    },
+    {
+      "case": "retention_old_row_remaining",
+      "reason": "ten_service_retention_readback",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 1,
+        "session_revoked": true,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": true,
+        "total_session_rows": 3,
+        "operator_users": 2,
+        "verified_totp_factors": 1,
+        "runtime_insert_allowed": false,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": true,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": true,
+        "session_policies_expected": true,
+        "session_acl_verified": true
+      }
+    },
+    {
+      "case": "retention_current_row_missing",
+      "reason": "ten_service_retention_readback",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 1,
+        "session_revoked": true,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": true,
+        "total_session_rows": 3,
+        "operator_users": 2,
+        "verified_totp_factors": 1,
+        "runtime_insert_allowed": false,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": true,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": true,
+        "session_policies_expected": true,
+        "session_acl_verified": true
+      }
+    },
+    {
+      "case": "retention_audit_missing",
+      "reason": "ten_service_retention_readback",
+      "rejected": true,
+      "sql_probe": {
+        "session_rows": 1,
+        "session_revoked": true,
+        "seed_session_rows": 2,
+        "seed_sessions_unchanged": true,
+        "total_session_rows": 3,
+        "operator_users": 2,
+        "verified_totp_factors": 1,
+        "runtime_insert_allowed": false,
+        "runtime_delete_allowed": false,
+        "runtime_identity_update_allowed": false,
+        "runtime_revocation_update_allowed": true,
+        "runtime_session_read_allowed": true,
+        "session_rls_enabled": true,
+        "session_policies_expected": true,
+        "session_acl_verified": true
+      }
+    }
+  ],
+  "scoped_admin_SQL_after_negatives": {
+    "session_scope": "current_protocol",
+    "session_rows": 1,
+    "session_revoked": true,
+    "seed_session_rows": 2,
+    "seed_sessions_unchanged": true,
+    "total_session_rows": 3,
+    "operator_users": 2,
+    "verified_totp_factors": 1,
+    "runtime_insert_allowed": false,
+    "runtime_delete_allowed": false,
+    "runtime_identity_update_allowed": false,
+    "runtime_revocation_update_allowed": true,
+    "runtime_session_read_allowed": true,
+    "session_rls_enabled": true,
+    "session_policies_expected": true,
+    "session_acl_verified": true
+  },
+  "real_worker_flow": {
+    "bootstrap_jobs": 4,
+    "import_expected_jobs": 5,
+    "total_jobs": 9,
+    "all_job_statuses_succeeded": true,
+    "all_job_outputs_persisted": true,
+    "project_sql_total": "50.00",
+    "project_provider_total": "50.00",
+    "protected_before_sha256": "0b812e274120bded77d36eb71cdfeed05665c7e5546008ca66f1f9886ff4001d",
+    "protected_after_sha256": "0b812e274120bded77d36eb71cdfeed05665c7e5546008ca66f1f9886ff4001d",
+    "protected_state_unchanged": true,
+    "frozen_worker_flow_oracles_passed": true,
+    "execution": "same shipping bootstrap/lease/persisted-handler path, serial direct batches; no output/status fixture INSERTs"
+  },
+  "real_retention_scheduler": {
+    "status": "succeeded",
+    "deleted": 1,
+    "retention_days": 180,
+    "dry_run": false,
+    "started_at": "2026-10-06T03:06:20.818911+00:00",
+    "finished_at": "2026-10-06T03:06:20.832546+00:00",
+    "next_run_at": "2026-10-07T03:06:20.818911+00:00",
+    "error_code": ""
+  },
+  "retention_SQL_oracle": {
+    "old_remaining": 0,
+    "current_remaining": 1,
+    "deleted_audit": 1,
+    "target": "staging"
+  },
+  "retention_SQL_after_negatives": {
+    "old_remaining": 0,
+    "current_remaining": 1,
+    "deleted_audit": 1,
+    "target": "staging"
+  },
+  "scoped_admin_SQL_final": {
+    "session_scope": "current_protocol",
+    "session_rows": 1,
+    "session_revoked": true,
+    "seed_session_rows": 2,
+    "seed_sessions_unchanged": true,
+    "total_session_rows": 3,
+    "operator_users": 2,
+    "verified_totp_factors": 1,
+    "runtime_insert_allowed": false,
+    "runtime_delete_allowed": false,
+    "runtime_identity_update_allowed": false,
+    "runtime_revocation_update_allowed": true,
+    "runtime_session_read_allowed": true,
+    "session_rls_enabled": true,
+    "session_policies_expected": true,
+    "session_acl_verified": true
+  },
+  "protected_state_after_negative_restoration_unchanged": true,
+  "status": "scoped_session_ACL_worker_retention_and_negatives_verified",
+  "cleanup": {
+    "complete": true,
+    "errors": [],
+    "resources": {
+      "processes": [
+        {
+          "pid": 247698,
+          "create_time": 1791255977.6,
+          "port": 36799,
+          "absent": true
+        }
+      ],
+      "containers": [
+        {
+          "name": "cf-auth-83459ac91cdb49b2879e88139effee12-postgres",
+          "image_id": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d",
+          "absent": true,
+          "id": "47ff2ea3c4aa852957efb8c40d2928a4489d6d67966a6b3005dfee8b85d71d89"
+        }
+      ],
+      "network": {
+        "name": "cf-auth-83459ac91cdb49b2879e88139effee12",
+        "absent": true,
+        "id": "86b3775b7d98402215e60555736dc048e34d5582938c064b33af8e2908dec388"
+      },
+      "ports": [
+        {
+          "service": "postgres-relay",
+          "host": "127.0.0.1",
+          "port": 36799,
+          "closed": true
+        }
+      ]
+    }
+  },
+  "private_files_absent": true,
+  "elapsed_seconds": 7.887480212986702,
+  "stages_reached": [],
+  "adaptations": [
+    "Cached upstream PG15.8 replaces unavailable exact Supabase15.8 image; same retained OwnedStack bounds and private unpublished network.",
+    "Exact _ten_seed, retained UUID fixture and all numbered migrations executed unchanged.",
+    "Auth identity/MFA rows model completed provider writes using retained restore relation declarations plus raw_app_meta_data query column; this is SQL query reproduction, not native GoTrue/MFA API qualification.",
+    "Real shipping compute bootstrap/lease/handlers and retention scheduler run once serially on native cached PostgreSQL; original worker/retention assertions remain unchanged."
+  ]
+}

@@ -119,6 +119,8 @@ def _ten_failure(error, stage, owner=None):
         value["http_status"] = error.response.status_code
     if owner is not None and stage == "health_http":
         value["http_probe"] = getattr(owner, "http_probe", None)
+    if owner is not None and stage in {"db_seed_schema", "admin_sql"}:
+        value["sql_probe"] = getattr(owner, "sql_probe", None)
     if isinstance(error, OSError) and type(error.filename) is str:
         path = Path(error.filename)
         if not path.is_absolute():
@@ -598,6 +600,10 @@ def ten_service_acceptance(record, *, expected_commit, expected_tree):
                   and probe.get("ai_workers") == 2 and probe.get("auth_session_cases") == 15
                   and type(probe.get("session_sql_readbacks")) is int and probe["session_sql_readbacks"] >= 5
                   and probe.get("session_rows") == 1 and probe.get("session_revoked") is True
+                  and probe.get("session_scope") == "current_protocol" and probe.get("seed_session_rows") == 2
+                  and probe.get("total_session_rows") == probe["seed_session_rows"] + probe["session_rows"]
+                  and probe.get("seed_sessions_unchanged") is True and probe.get("session_acl_verified") is True
+                  and probe.get("operator_users", 0) >= 2 and probe.get("verified_totp_factors") == 1
                   and probe.get("tls_versions") == ["TLSv1.2", "TLSv1.3"],
                   "ten_service_protocol_readback")
     verify_cold_start_jobs(probe["bootstrap_jobs"])
@@ -923,6 +929,17 @@ def _ten_seed(owner, port, passwords):
                               "costflow_business:" + quote(passwords["costflow_business"], safe=""))
     _ten_stage(owner, "db_seed_schema")
     seeded = smoke.seed_database(shadow, business, smoke.baseline_declarations(), canonical_sessions=True)
+    # The retained roundtrip fixture grants table-wide DML after its Admin
+    # baseline. Restore that baseline only in this owned synthetic database.
+    with psycopg.connect(shadow) as connection:
+        connection.execute((ROOT / "admin_service/schema.sql").read_text(encoding="utf-8"))
+    with psycopg.connect(shadow) as connection:
+        connection.execute("set transaction read only")
+        sessions, acl = _ten_session_state(connection)
+    owner.sql_probe = {"seed_session_rows": len(sessions), **acl}
+    smoke.require(len(sessions) == 2 and all(row[8] is None for row in sessions)
+                  and acl["session_acl_verified"], "ten_service_seed_session_baseline")
+    owner.seed_session_guard = sessions
     _ten_stage(owner, "db_auth_schema")
     with psycopg.connect(shadow) as connection:
         connection.execute("create schema auth authorization supabase_auth_admin")
@@ -1160,6 +1177,59 @@ async def _ten_admin_workflow(gateway, admin, anon, service, *, owner=None):
     return {"create": True, "reset": True, "disable": True, "role_denied": True, "real_totp_aal2_verified": True}
 
 
+def _ten_session_state(connection, seed_ids=None):
+    query = "select session_id,user_id,username,device_name,machine_id,app_version,login_at,last_seen_at,revoked_at,revoked_by,revoked_reason from public.cloud_sessions"
+    sessions = connection.execute(query + " order by session_id" if seed_ids is None else
+        query + " where session_id=any(%s) order by session_id", () if seed_ids is None else (seed_ids,)).fetchall()
+    values = connection.execute("""select
+        has_table_privilege('costflow_business','public.cloud_sessions','INSERT'),
+        has_table_privilege('costflow_business','public.cloud_sessions','DELETE'),
+        has_column_privilege('costflow_business','public.cloud_sessions','user_id','UPDATE'),
+        has_column_privilege('costflow_business','public.cloud_sessions','revoked_at','UPDATE'),
+        (select bool_and(has_column_privilege('costflow_business','public.cloud_sessions',name,'SELECT'))
+            from unnest(array['session_id','user_id','revoked_at','login_at']) as name),
+        (select relrowsecurity from pg_class where oid='public.cloud_sessions'::regclass)""").fetchone()
+    policies = connection.execute("select policyname,cmd,qual,with_check from pg_policies where schemaname='public' and tablename='cloud_sessions' and 'costflow_business'=any(roles) order by policyname").fetchall()
+    policy_ok = policies == [("costflow_business_session_select", "SELECT", "true", None),
+                            ("costflow_business_session_update", "UPDATE", "true", "true")]
+    acl = dict(zip(("runtime_insert_allowed", "runtime_delete_allowed", "runtime_identity_update_allowed",
+        "runtime_revocation_update_allowed", "runtime_session_read_allowed", "session_rls_enabled"), values, strict=True))
+    acl.update(session_policies_expected=policy_ok,
+        session_acl_verified=values == (False, False, False, True, True, True) and policy_ok)
+    return sessions, acl
+
+
+def _ten_admin_sql(owner, admin_dsn):
+    _ten_stage(owner, "admin_sql")
+    owner.sql_probe = None
+    binding, guard = getattr(owner, "protocol_session_binding", None), getattr(owner, "seed_session_guard", None)
+    smoke.require(type(binding) is dict and set(binding) == {"run_id", "user_id", "session_id"}
+                  and binding["run_id"] == owner.run_id and type(guard) is list and len(guard) == 2,
+                  "ten_service_protocol_session_binding")
+    try:
+        uid, sid = (str(uuid.UUID(binding[key])) for key in ("user_id", "session_id"))
+    except (ValueError, AttributeError, TypeError):
+        raise smoke.SmokeFailure("ten_service_protocol_session_binding") from None
+    smoke.require(sid not in {str(row[0]) for row in guard}, "ten_service_protocol_seed_session_collision")
+    _ten_stage(owner, "admin_sql")
+    with psycopg.connect(admin_dsn) as connection:
+        connection.execute("set transaction read only")
+        rows, revoked = connection.execute("select count(*),bool_and(revoked_at is not null) from public.cloud_sessions where user_id=%s and session_id=%s", (uid, sid)).fetchone()
+        sessions, acl = _ten_session_state(connection, [row[0] for row in guard])
+        total = connection.execute("select count(*) from public.cloud_sessions").fetchone()[0]
+        operators = connection.execute("select count(*) from auth.users where coalesce(raw_app_meta_data->>'role','') in ('super_admin','editor')").fetchone()[0]
+        factors = connection.execute("select count(*) from auth.mfa_factors where factor_type='totp' and status='verified'").fetchone()[0]
+    owner.sql_probe = {"session_rows": rows, "session_revoked": revoked, "seed_session_rows": len(sessions),
+        "seed_sessions_unchanged": sessions == guard, "total_session_rows": total,
+        "operator_users": operators, "verified_totp_factors": factors, **acl}
+    smoke.require(rows == 1 and revoked is True and operators >= 2 and factors == 1,
+                  "ten_service_session_and_mfa_sql")
+    smoke.require(sessions == guard and len(sessions) == 2, "ten_service_seed_sessions_changed")
+    smoke.require(total == len(guard) + rows, "ten_service_unexpected_session_rows")
+    smoke.require(acl["session_acl_verified"], "ten_service_session_acl_changed")
+    return {"session_scope": "current_protocol", **owner.sql_probe}
+
+
 async def _ten_protocol(owner, admin_dsn, anon, service):
     from contextlib import AsyncExitStack
 
@@ -1168,6 +1238,8 @@ async def _ten_protocol(owner, admin_dsn, anon, service):
     gateway_port = owner.owned_loopback_port("kong", 8000)
     business_port = owner.owned_loopback_port("business_api", 8080)
     admin_port = owner.owned_loopback_port("admin_service", 8080)
+    protocol_identity = auth_stack.contract.SyntheticIdentity()
+    owner.protocol_session_binding = None
     reads = 0
     async def session(uid, sid):
         nonlocal reads
@@ -1221,25 +1293,22 @@ async def _ten_protocol(owner, admin_dsn, anon, service):
             tls_result.update(tls_versions=["TLSv1.2", "TLSv1.3"], certificate_sha256=hashlib.sha256(cert.read_bytes()).hexdigest(),
                 container_ids={name: owner.container_ids[name] for name in tls_ports}, native_duplicate_apps_started=False,
                 untrusted_wrong_host_plaintext_rejected=True)
+            smoke.require(identity is protocol_identity, "ten_service_protocol_session_binding")
+            owner.protocol_session_binding = {"run_id": owner.run_id, "user_id": str(uuid.UUID(uid)),
+                "session_id": str(uuid.UUID(identity.session_id))}
             _ten_stage(owner, "auth_protocol")
             return targets["business_api"], targets["admin_service"]
         _ten_stage(owner, "auth_protocol")
         result = await auth_stack.contract.protocol(gateway, anon_key=anon, service_key=service,
-            identity=auth_stack.contract.SyntheticIdentity(), read_session=session, business_client=business,
+            identity=protocol_identity, read_session=session, business_client=business,
             admin_client=admin, invalid_token_contract=auth_stack.contract.CONTAINER_INVALID_TOKEN_CONTRACT,
             on_active_session=active)
         smoke.require(len(result["protocol_checks"]) == 15, "ten_service_auth_protocol_count")
         _ten_stage(owner, "admin_workflow")
         workflow = await _ten_admin_workflow(gateway, admin, anon, service, owner=owner)
-    _ten_stage(owner, "admin_sql")
-    with psycopg.connect(admin_dsn) as connection:
-        connection.execute("set transaction read only")
-        rows, revoked = connection.execute("select count(*),bool_and(revoked_at is not null) from cloud_sessions").fetchone()
-        operator_users = connection.execute("select count(*) from auth.users where coalesce(raw_app_meta_data->>'role','') in ('super_admin','editor')").fetchone()[0]
-        factors = connection.execute("select count(*) from auth.mfa_factors where factor_type='totp' and status='verified'").fetchone()[0]
-    smoke.require(rows == 1 and revoked is True and operator_users >= 2 and factors == 1, "ten_service_session_and_mfa_sql")
+    session_sql = _ten_admin_sql(owner, admin_dsn)
     return {"auth_session_cases": len(result["protocol_checks"]), "session_sql_readbacks": reads,
-            "session_rows": rows, "session_revoked": revoked, "tls_versions": tls_result["tls_versions"],
+            **session_sql, "tls_versions": tls_result["tls_versions"],
             "admin_workflow": {key: workflow[key] for key in ("create", "reset", "disable", "role_denied")},
             "admin_boundary": {"unauthorized": 401, "docs": 404, "openapi": 404},
             "details": {"auth": result, "tls": tls_result, "admin": workflow}}

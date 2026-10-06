@@ -274,6 +274,19 @@ def runtime_failure_metadata(source, value):
         probe = reduced_http_probe(health_contracts, value.get("http_probe"))
         if probe is not None:
             result["http_probe"] = probe
+    probe = value.get("sql_probe")
+    if result["stage"] in {"db_seed_schema", "admin_sql"} and type(probe) is dict:
+        safe = {}
+        for key in ("session_rows", "seed_session_rows", "total_session_rows", "operator_users", "verified_totp_factors"):
+            if type(probe.get(key)) is int and 0 <= probe[key] <= 2**31 - 1:
+                safe[key] = probe[key]
+        for key in ("session_revoked", "seed_sessions_unchanged", "session_acl_verified", "runtime_insert_allowed",
+                "runtime_delete_allowed", "runtime_identity_update_allowed", "runtime_revocation_update_allowed",
+                "runtime_session_read_allowed", "session_rls_enabled", "session_policies_expected"):
+            if type(probe.get(key)) is bool:
+                safe[key] = probe[key]
+        if safe:
+            result["sql_probe"] = safe
     name = value.get("source_path")
     if type(name) is str and (name in PUBLIC_SEED_PATHS or re.fullmatch(
             r"business_api/sql/[0-9]{3}_[a-z0-9_]+\.sql", name)):
@@ -1518,6 +1531,8 @@ class Acquisition:
                     "migration_ledger_rows", "session_column_type", "ai_table_count", "ai_provider_secret_rows",
                     "health_statuses", "native_health_exit_codes", "admin_boundary", "admin_workflow", "ai_workers",
                     "auth_session_cases", "session_sql_readbacks", "session_rows", "session_revoked", "tls_versions",
+                    "session_scope", "seed_session_rows", "seed_sessions_unchanged", "session_acl_verified",
+                    "total_session_rows", "operator_users", "verified_totp_factors",
                     "project_sql_total", "project_provider_total", "protected_before_sha256", "protected_after_sha256",
                     "retention")
             readback = acceptance["readback"]
