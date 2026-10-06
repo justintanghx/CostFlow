@@ -47,6 +47,23 @@ memory/serial/disk alternatives plus the missing900second implementation.
 The next concrete action is a fixed report-route activation reconciliation,
 not permission for an unimplemented broad restore. No backup, alternate identity,
 command/configuration/permission change or restore was attempted.
+The read-only root-cause audit found D loaded the deliberately inert published
+template, not a proven expired private worker activation. Parent has confirmed
+the original sole API/report worker is `01a1012d-4ad2-7008-a73f-5dae611d601c`;
+its permanent hourly guard must remain there. D must not reconstruct/copy its
+ledger, activate the template or issue a report. Existing bounded report approval
+needs verified private operating confirmations at that original worker, not new
+CAM/key/TAT permissions; the prior private activation mechanism remains unknown.
+The [offline supervised-helper preparation](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#offline-supervised-helper-preparation)
+adds opt-in cgroup controls, detached EOF/deadline cleanup, independent normal
+completion absence and closed terminal handling to the retained restore helper.
+Linux pre-entry page accounting requires an unmeasured conservative704MiB helper
+reserve, raising the smallest proposed memory gate to2304MiB; the old384MiB
+budget stops rather than being silently expanded. Native kernel enforcement,
+whole-batch observation/decode supervision, fixed900second carrier/delivery,
+disk/write manifest and real matching-capture inputs remain unqualified. Tests
+use owned synthetic processes and simulated controls; no server or actual
+cgroup was operated and production recovery/deployment remain unqualified.
 No further ten-service rerun is requested or authorized. This file is the single
 latest qualification entry; the dated records below retain their own identities.
 

@@ -2819,6 +2819,377 @@ def _restore_components_checked(plan, *, runner, container_id, timeout, check, o
             "file_members": count, "plan_sha256": plan["plan_sha256"], "startup_or_migrations_run": False}
 
 
+HELPER_MEMORY_BYTES = 384 * 1024**2
+HELPER_WORKER_BYTES = 320 * 1024**2
+HELPER_WATCHDOG_BYTES = 64 * 1024**2
+# Migration does not move charges for already resident pages to the new group.
+# RLIMIT_AS bounds those pages separately; reserve both conservative ceilings.
+HELPER_RESERVE_BYTES = HELPER_WORKER_BYTES + HELPER_MEMORY_BYTES
+HELPER_WORK_SECONDS = 810
+HELPER_CLEANUP_SECONDS = 90
+
+
+def _helper_read(path):
+    with open(path, "rb") as stream:
+        raw = stream.read(257)
+    if len(raw) > 256:
+        raise RestoreFailure("helper_control_unbounded")
+    return raw.decode("ascii").strip()
+
+
+def _helper_cgroup_root():
+    """Only the initial, fully visible v2 hierarchy; never escape a namespace."""
+    root = Path("/sys/fs/cgroup")
+    with open("/proc/self/mountinfo", "rb") as stream:
+        raw_mounts = stream.read(256 * 1024 + 1)
+    if len(raw_mounts) > 256 * 1024:
+        raise RestoreFailure("helper_mountinfo_unbounded")
+    mounts = [line.split(" - ", 1) for line in raw_mounts.decode("utf-8").splitlines()]
+    if not any(len(parts) == 2 and parts[0].split()[3:5] == ["/", str(root)]
+               and parts[1].split()[:1] == ["cgroup2"] for parts in mounts):
+        raise RestoreFailure("helper_initial_cgroup_unverified")
+    if (root / "memory.max").exists():
+        raise RestoreFailure("helper_hidden_cgroup_ancestors")
+    original = _helper_current_group(root)
+    if not {"cpu", "memory", "pids"} <= set(_helper_read(root / "cgroup.subtree_control").split()):
+        raise RestoreFailure("helper_controllers_not_delegated")
+    return root, original
+
+
+def _helper_current_group(root):
+    rows = _helper_read(Path("/proc/self/cgroup")).splitlines()
+    if len(rows) != 1 or not rows[0].startswith("0::/"):
+        raise RestoreFailure("helper_cgroup_membership_rejected")
+    relative = rows[0][3:]
+    if not re.fullmatch(r"/[A-Za-z0-9_./-]*", relative) or ".." in relative.split("/"):
+        raise RestoreFailure("helper_cgroup_membership_rejected")
+    original = root / relative.lstrip("/")
+    if original.resolve() != original:
+        raise RestoreFailure("helper_cgroup_membership_rejected")
+    return original
+
+
+def _helper_make_group(path):
+    path.mkdir()  # Exclusive owned name; never adopt/reconfigure an existing group.
+
+
+def _helper_join(fd):
+    os.write(fd, str(os.getpid()).encode("ascii"))
+
+
+def _helper_kill(fd):
+    os.write(fd, b"1")  # cgroup.kill covers every owned child, not just one PID.
+
+
+def _helper_empty(path):
+    return "populated 0" in _helper_read(path / "cgroup.events").splitlines()
+
+
+def _helper_remove_group(path):
+    path.rmdir()  # Kernel permits only an empty group; no recursive deletion.
+
+
+def _helper_address_limit(maximum):
+    import resource
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    limits = [maximum, *(value for value in (soft, hard) if value != resource.RLIM_INFINITY)]
+    cap = min(limits)
+    # Lowering RLIMIT_AS below current usage does not evict resident pages.
+    # Establish the pre-entry ceiling before relying on its reserve allowance.
+    fields = _helper_read(Path("/proc/self/statm")).split()
+    if (len(fields) != 7 or any(not value.isdecimal() for value in fields)
+            or int(fields[0]) * os.sysconf("SC_PAGE_SIZE") > cap):
+        raise RestoreFailure("helper_existing_address_space_over_cap")
+    resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
+def _supervised_budget(budget, precheck):
+    """Narrow opt-in safety policy; never relax the retained default lanes."""
+    if budget["helper_memory_reserve_bytes"] < HELPER_RESERVE_BYTES:
+        raise RestoreFailure("helper_complete_reserve_required")
+    if (budget["production_memory_reserve_bytes"] < 1088 * 1024**2
+            or budget["production_root_reserve_bytes"] < 8 * 1024**3
+            or budget["swap_free_floor_bytes"] < 32 * 1024**2
+            or budget["image"] != SUPABASE_DIAGNOSTIC_IMAGE
+            or (budget["memory_mib"], budget["pgdata_tmpfs_mib"]) not in {
+                (512, 192), (768, 384), (1024, 512)}
+            or budget["additional_root_peak_bytes"] > 4 * 1024**3 + 256 * 1024**2):
+        raise RestoreFailure("helper_fixed_resource_policy_required")
+    host = precheck["host_resources"] if precheck["schema"] == "costflow.backup_daily_diagnostic.v1" else precheck
+    minimum_root = budget["production_root_reserve_bytes"] + 4 * 1024**3 + 256 * 1024**2
+    if host["root"]["available_bytes"] < minimum_root:
+        raise RestoreFailure("helper_complete_root_headroom_required")
+    return {"cgroup_memory_bytes": HELPER_MEMORY_BYTES, "pre_entry_address_space_bytes": HELPER_WORKER_BYTES,
+            "reserved_helper_bytes": HELPER_RESERVE_BYTES, "cpu_quota": "100000 100000",
+            "minimum_root_available_bytes": minimum_root,
+            "pids": 64, "swap_bytes": 0, "work_seconds": HELPER_WORK_SECONDS,
+            "cleanup_seconds": HELPER_CLEANUP_SECONDS, "native_enforcement_qualified": False}
+
+
+class _DiagnosticHelperEnvelope:
+    """One fixed root-owned helper cgroup and detached loss/expiry cleanup.
+
+    PostgreSQL retains its separate checked cgroup/intrinsic timeout. This group
+    limits Python, decoding/client descendants and the watchdog together. It
+    changes only exclusively new groups; existing ancestor controls are reads.
+    The kernel path is not a CLI input. No image/source/capture authority is added.
+    """
+
+    def __init__(self, budget_path, budget_sha256, *, inherited_fds=(), runner=None):
+        self.budget_path, self.budget_sha256 = budget_path, budget_sha256
+        self.inherited_fds, self.runner = inherited_fds, runner
+        self.fds, self.groups, self.identities = [], [], {}
+        self.pid = self.pipe = None
+        self.original_fd = None
+        self.receipt_fd = None
+        self.reaped = False
+        self.pipe_fds = set()
+
+    def control(self, path):
+        fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        self.fds.append(fd)
+        return fd
+
+    def verify(self):
+        if self.pid and not self.reaped:
+            child, _status = os.waitpid(self.pid, os.WNOHANG)
+            if child:
+                self.reaped = True
+                raise RestoreFailure("helper_watchdog_lost")
+        for path, identity in self.identities.items():
+            info = path.lstat()
+            if (info.st_dev, info.st_ino) != identity or not stat.S_ISDIR(info.st_mode) or info.st_uid != 0:
+                raise RestoreFailure("helper_cgroup_identity_changed")
+        for path, controls in self.controls.items():
+            for name, value in controls.items():
+                if _helper_read(path / name) != value:
+                    raise RestoreFailure("helper_cgroup_limit_changed")
+
+    def release_groups(self):
+        for path in reversed(self.groups):
+            if not path.exists():
+                continue
+            if not _helper_empty(path):
+                raise RestoreFailure("helper_owned_processes_remain")
+            info = path.lstat()
+            if (info.st_dev, info.st_ino) != self.identities[path] or not stat.S_ISDIR(info.st_mode) or info.st_uid != 0:
+                raise RestoreFailure("helper_cgroup_identity_changed")
+            _helper_remove_group(path)
+
+    def close_pipe(self, fd):
+        if fd in self.pipe_fds:
+            self.pipe_fds.remove(fd)
+            os.close(fd)
+
+    def wait_owned_child(self, seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            child, status = os.waitpid(self.pid, os.WNOHANG)
+            if child:
+                self.reaped = True
+                return status
+            time.sleep(0.05)
+        raise RestoreFailure("helper_watchdog_unresolved")
+
+    def start(self):
+        try:
+            return self._start()
+        except BaseException:
+            try:
+                if self.original_fd is not None:
+                    _helper_join(self.original_fd)
+                if self.pid:
+                    self.close_pipe(self.pipe)
+                    if not self.reaped:
+                        # Before readiness the child may not have joined its
+                        # group. It is still this exact unreaped fork child.
+                        import signal
+
+                        os.kill(self.pid, signal.SIGKILL)
+                        self.wait_owned_child(5)
+                self.release_groups()
+            finally:
+                for fd in self.fds:
+                    os.close(fd)
+                for fd in tuple(self.pipe_fds):
+                    self.close_pipe(fd)
+                if self.receipt_fd is not None:
+                    os.close(self.receipt_fd)
+            raise
+
+    def _start(self):
+        import select
+
+        if os.geteuid() != 0 or re.fullmatch(r"[0-9a-f]{64}", self.budget_sha256) is None:
+            raise RestoreFailure("helper_private_root_required")
+        if self.budget_path.absolute().parent != DIAGNOSTIC_STATE:
+            raise RestoreFailure("helper_private_budget_required")
+        # Also bound initialization/final bookkeeping outside the new cgroup.
+        # Children in the worker subtree inherit this virtual-address ceiling.
+        root, original = _helper_cgroup_root()
+        _helper_address_limit(HELPER_WORKER_BYTES)
+        receipt = DIAGNOSTIC_STATE / ("helper-terminal-" + self.budget_sha256 + ".json")
+        self.receipt_fd = os.open(receipt, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        self.root = root / ("costflow-recovery-" + self.budget_sha256)
+        worker, watchdog = self.root / "worker", self.root / "watchdog"
+        self.controls = {
+            self.root: {"cpu.max": "100000 100000", "memory.max": str(HELPER_MEMORY_BYTES),
+                        "memory.swap.max": "0", "pids.max": "64", "memory.oom.group": "0"},
+            worker: {"memory.max": str(HELPER_WORKER_BYTES), "memory.swap.max": "0",
+                     "pids.max": "56", "memory.oom.group": "1"},
+            watchdog: {"memory.max": str(HELPER_WATCHDOG_BYTES), "memory.swap.max": "0",
+                       "pids.max": "8", "memory.oom.group": "1"}}
+        for path, controls in self.controls.items():
+            _helper_make_group(path)
+            self.groups.append(path)
+            info = path.lstat()
+            self.identities[path] = (info.st_dev, info.st_ino)
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0:
+                raise RestoreFailure("helper_cgroup_owner_rejected")
+            for name, value in controls.items():
+                fd = self.control(path / name)
+                os.write(fd, value.encode("ascii"))
+            if path == self.root:
+                fd = self.control(path / "cgroup.subtree_control")
+                os.write(fd, b"+cpu +memory +pids")
+        self.verify()
+        self.original_fd = self.control(original / "cgroup.procs")
+        worker_fd = self.control(worker / "cgroup.procs")
+        watchdog_fd = self.control(watchdog / "cgroup.procs")
+        self.worker_kill = self.control(worker / "cgroup.kill")
+        self.watchdog_kill = self.control(watchdog / "cgroup.kill")
+        read_fd, self.pipe = os.pipe()
+        ready_read, ready_write = os.pipe()
+        self.pipe_fds.update((read_fd, self.pipe, ready_read, ready_write))
+        self.deadline = time.monotonic() + HELPER_WORK_SECONDS
+        self.pid = os.fork()
+        if self.pid == 0:
+            self.close_pipe(self.pipe)
+            self.close_pipe(ready_read)
+            for fd in self.inherited_fds:
+                os.close(fd)
+            try:
+                os.setsid()
+                null = os.open(os.devnull, os.O_RDWR)
+                for fd in (0, 1, 2):
+                    os.dup2(null, fd)
+                os.close(null)
+                _helper_address_limit(HELPER_WATCHDOG_BYTES)
+                _helper_join(watchdog_fd)
+                if _helper_current_group(root) != watchdog:
+                    raise RestoreFailure("helper_watchdog_membership_unverified")
+                self.verify()
+                os.write(ready_write, b"R")
+                self.close_pipe(ready_write)
+                self.watch(read_fd)
+                os._exit(0)
+            except BaseException:
+                os._exit(2)
+        self.close_pipe(read_fd)
+        self.close_pipe(ready_write)
+        os.close(self.receipt_fd)
+        self.receipt_fd = None
+        try:
+            if not select.select([ready_read], [], [], 5)[0] or os.read(ready_read, 1) != b"R":
+                raise RestoreFailure("helper_watchdog_not_ready")
+            _helper_join(worker_fd)
+            if _helper_current_group(root) != worker:
+                raise RestoreFailure("helper_worker_membership_unverified")
+            self.verify()
+        finally:
+            self.close_pipe(ready_read)
+        return self
+
+    def watch(self, pipe):
+        import select
+        import signal
+        from io import StringIO
+
+        reason, result = "controller_loss", {"status": "blocked"}
+        while time.monotonic() < self.deadline:
+            try:
+                self.verify()
+            except (RestoreFailure, OSError):
+                reason = "helper_control_changed"
+                break
+            if select.select([pipe], [], [], 0.2)[0]:
+                if os.read(pipe, 1) == b"D":
+                    reason = "normal_completion"
+                break
+        else:
+            reason = "helper_work_deadline"
+
+        receipt_fd = self.receipt_fd
+
+        def expired(_signum, _frame):
+            os.write(receipt_fd, b'{"status":"blocked","error_code":"helper_cleanup_deadline"}\n')
+            os.fsync(receipt_fd)
+            _helper_kill(self.watchdog_kill)
+            os._exit(2)
+
+        signal.signal(signal.SIGALRM, expired)
+        signal.setitimer(signal.ITIMER_REAL, HELPER_CLEANUP_SECONDS)
+        try:
+            _helper_kill(self.worker_kill)
+            empty_deadline = time.monotonic() + 5
+            while not _helper_empty(self.root / "worker"):
+                if time.monotonic() >= empty_deadline:
+                    raise RestoreFailure("helper_owned_processes_remain")
+                time.sleep(0.05)
+            attempt = DIAGNOSTIC_STATE / ("attempt-" + self.budget_sha256 + ".json")
+            if attempt.exists():
+                sink = StringIO()
+                cleanup_output = DIAGNOSTIC_STATE / ("helper-cleanup-" + self.budget_sha256 + ".json")
+                code = _diagnostic_cleanup_main([
+                    "--budget-json", str(self.budget_path), "--expected-budget-sha256", self.budget_sha256,
+                    "--json-out", str(cleanup_output), "--supervised-terminal"],
+                    runner=self.runner, stdout=sink)
+                result = {"status": "passed" if code == 0 else "blocked", "cleanup_exit_code": code}
+            else:
+                result = {"status": "passed", "cleanup": "no_reserved_container"}
+            _helper_join(self.original_fd)
+            _helper_kill(self.watchdog_kill)  # Kill only any leftover owned clients, after leaving it.
+            self.release_groups()
+            result.update(reason=reason, helper_groups_absent=True, instance_id="lhins-aj1j9uqu")
+        except (RestoreFailure, OSError, ValueError):
+            result = {"status": "blocked", "reason": reason, "helper_groups_absent": False}
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            raw = (json.dumps(result, sort_keys=True) + "\n").encode("ascii")
+            os.write(receipt_fd, raw)
+            os.fsync(receipt_fd)
+            os.close(receipt_fd)
+            os.close(pipe)
+
+    def close(self):
+        if self.pid is None:
+            return
+        try:
+            _helper_join(self.original_fd)
+            if self.reaped:
+                self.release_groups()
+                raise RestoreFailure("helper_watchdog_lost")
+            try:
+                os.write(self.pipe, b"D")
+            except BrokenPipeError:
+                # The watcher may already be completing a detected drift/expiry.
+                pass
+            status = self.wait_owned_child(HELPER_CLEANUP_SECONDS + 5)
+            if status != 0:
+                self.release_groups()
+                raise RestoreFailure("helper_watchdog_failed")
+            result = _diagnostic_record(DIAGNOSTIC_STATE / ("helper-terminal-" + self.budget_sha256 + ".json"))
+            if result.get("status") != "passed" or result.get("helper_groups_absent") is not True:
+                raise RestoreFailure("helper_cleanup_unverified")
+            return result
+        finally:
+            self.close_pipe(self.pipe)
+            for fd in self.fds:
+                os.close(fd)
+
+
 def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, environ, stdout, synthetic_component_observer=None):
     parser = argparse.ArgumentParser(description="Private decoded-dump diagnostic; no network or production writes")
     parser.add_argument("--dump", type=Path, required=True)
@@ -2827,6 +3198,7 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
     parser.add_argument("--precheck-json", type=Path, required=True)
     parser.add_argument("--json-out", type=Path, required=True)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--supervised", action="store_true")
     parser.add_argument("--restore-components", type=Path)
     parser.add_argument("--expected-restore-components-sha256")
     args = parser.parse_args(argv)
@@ -2848,8 +3220,11 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
     stage = "input_validation"
     storage_binding = None
     components = None
+    helper_envelope = None
 
     def check_capacity():
+        if helper_envelope is not None:
+            helper_envelope.verify()
         if time.monotonic() >= deadline:
             raise RestoreFailure("diagnostic_deadline")
         if storage_binding is not None and _diagnostic_storage_binding(include_docker=True) != storage_binding:
@@ -2890,6 +3265,15 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
         evidence["resource_admission"] = _diagnostic_budget(budget, precheck, now=datetime.now(UTC))
         deadline = time.monotonic() + budget["timeout_seconds"]
         evidence["budget_sha256"] = args.expected_budget_sha256
+        if args.supervised:
+            if not args.apply:
+                raise RestoreFailure("helper_complete_reserve_required")
+            evidence["helper_policy"] = _supervised_budget(budget, precheck)
+            evidence["resource_admission"]["root_required_bytes"] = max(
+                evidence["resource_admission"]["root_required_bytes"], evidence["helper_policy"]["minimum_root_available_bytes"])
+            stage = "helper_envelope"
+            helper_envelope = _DiagnosticHelperEnvelope(args.budget_json, args.expected_budget_sha256,
+                inherited_fds=(output_fd,), runner=runner).start()
         if bool(args.restore_components) != bool(args.expected_restore_components_sha256):
             raise RestoreFailure("component_arguments_required")
         if ((args.restore_components is None) != (budget.get("components_plan_sha256") is None)
@@ -2899,6 +3283,8 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
             stage = "components_preflight"
             components = _component_plan(args.restore_components, args.expected_restore_components_sha256,
                                          budget=budget, check=check_capacity)
+            if args.supervised and components["file_tmpfs_mib"] > 16:
+                raise RestoreFailure("helper_fixed_file_tmpfs_required")
             evidence["components_plan_sha256"] = args.expected_restore_components_sha256
         evidence["status"] = "planned"
         if args.apply:
@@ -3133,6 +3519,11 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                 os.close(attempt_fd)
         if docker_config is not None:
             docker_config.cleanup()
+        if helper_envelope is not None:
+            try:
+                evidence["helper_supervision"] = helper_envelope.close()
+            except (RestoreFailure, OSError) as error:
+                evidence.update(status="blocked", error_code=getattr(error, "error_code", "helper_cleanup_unverified"))
         raw = (json.dumps(evidence, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
         if output_fd is not None:
             with os.fdopen(output_fd, "wb") as stream:
@@ -3152,6 +3543,7 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
     parser.add_argument("--expected-budget-sha256", required=True)
     parser.add_argument("--json-out", type=Path, required=True)
     parser.add_argument("--remove-owned-decoded", action="store_true")
+    parser.add_argument("--supervised-terminal", action="store_true")
     args = parser.parse_args(argv)
     evidence = {"schema": "costflow.same_host_owned_cleanup.v1", "status": "blocked",
                 "production_database_modified": False, "container_cleanup": "not_attempted",
@@ -3160,6 +3552,7 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
     output = args.json_out.absolute()
     config = None
     stage = "cleanup_input_validation"
+    cleanup_deadline = time.monotonic() + HELPER_CLEANUP_SECONDS
     try:
         if (os.geteuid() != 0 or output.parent != DIAGNOSTIC_STATE or output.resolve().is_relative_to(ROOT)
                 or DIAGNOSTIC_STATE.resolve() != DIAGNOSTIC_STATE or args.budget_json.absolute().parent != DIAGNOSTIC_STATE
@@ -3205,7 +3598,18 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
             return result
 
         lines = raw.splitlines()
-        if len(lines) != 1 or not raw.endswith(b"\n"):
+        cleanup_terminal = {"state": "cleanup_terminal", "status": "owned_cleanup_passed"}
+        terminals = [json.loads(line, object_pairs_hook=pairs) for line in lines[1:]]
+
+        def normal_terminal(value):
+            return (type(value) is dict and set(value) == {"state", "status", "cleanup"}
+                    and value["state"] == "terminal" and value["cleanup"] == "passed"
+                    and value["status"] in {"database_diagnostic_passed", "blocked"})
+
+        completed = args.supervised_terminal and (
+            len(terminals) == 1 and (normal_terminal(terminals[0]) or terminals[0] == cleanup_terminal)
+            or len(terminals) == 2 and normal_terminal(terminals[0]) and terminals[1] == cleanup_terminal)
+        if (len(lines) != 1 and not completed) or not raw.endswith(b"\n"):
             raise RestoreFailure("diagnostic_cleanup_requires_unfinished_attempt")
         attempt = json.loads(lines[0], object_pairs_hook=pairs)
         attempt_keys = {"schema", "budget_sha256", "run_id", "state", "decoded_basename"}
@@ -3224,6 +3628,10 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
         config = tempfile.TemporaryDirectory(prefix="cleanup-docker-config-", dir=DIAGNOSTIC_STATE)
 
         def bounded(command, **kwargs):
+            remaining = cleanup_deadline - time.monotonic()
+            if remaining <= 0:
+                raise RestoreFailure("diagnostic_cleanup_deadline")
+            kwargs["timeout"] = min(kwargs["timeout"], remaining)
             arguments = ["docker", "--config", config.name, "--host", "unix:///var/run/docker.sock", *command[1:]]
             kwargs["env"] = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
             return (_diagnostic_run(arguments, private_dir=DIAGNOSTIC_STATE, check_capacity=lambda: None, **kwargs)
@@ -3233,20 +3641,31 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
         stage = "cleanup_container_identity"
         found = _run(bounded, ["docker", "inspect", "--format", IDENTITY_FORMAT, name], timeout=10)
         fields = (found.stdout or "").strip().split("|")
-        if (found.returncode != 0 or len(fields) != 5 or not CONTAINER_ID_RE.fullmatch(fields[0])
-                or fields[1:] != ["/" + name, budget["image_id"], attempt["run_id"], budget["decoded_dump_sha256"]]):
-            raise RestoreFailure("diagnostic_cleanup_container_identity_unverified")
-        _verify_container_identity(runner=bounded, container_id=fields[0], container_name=name,
-            image_id=budget["image_id"], run_id=attempt["run_id"], dump_sha256=budget["decoded_dump_sha256"], timeout=10)
-        stage = "cleanup_owned_container_remove"
-        removed = _run(bounded, ["docker", "rm", "--force", fields[0]], timeout=10)
-        if removed.returncode != 0:
-            raise RestoreFailure("diagnostic_cleanup_container_failed")
-        evidence["container_cleanup"] = "verified_owned_container_removed"
-        if component_attempt:
-            absent = _run(bounded, ["docker", "ps", "-aq", "--filter", "id=" + fields[0]], timeout=10)
+        if found.returncode != 0 and args.supervised_terminal:
+            absent = _run(bounded, ["docker", "ps", "-aq", "--filter", "name=^/" + re.escape(name) + "$"], timeout=10)
+            if absent.returncode or (absent.stdout or "").strip():
+                raise RestoreFailure("diagnostic_cleanup_container_identity_unverified")
+            evidence["container_cleanup"] = "verified_owned_name_absent"
+        else:
+            if (found.returncode != 0 or len(fields) != 5 or not CONTAINER_ID_RE.fullmatch(fields[0])
+                    or fields[1:] != ["/" + name, budget["image_id"], attempt["run_id"], budget["decoded_dump_sha256"]]):
+                raise RestoreFailure("diagnostic_cleanup_container_identity_unverified")
+            _verify_container_identity(runner=bounded, container_id=fields[0], container_name=name,
+                image_id=budget["image_id"], run_id=attempt["run_id"], dump_sha256=budget["decoded_dump_sha256"], timeout=10)
+            stage = "cleanup_owned_container_remove"
+            removed = _run(bounded, ["docker", "rm", "--force", fields[0]], timeout=10)
+            if removed.returncode != 0:
+                raise RestoreFailure("diagnostic_cleanup_container_failed")
+            evidence["container_cleanup"] = "verified_owned_container_removed"
+        if component_attempt or args.supervised_terminal:
+            absent = _run(bounded, ["docker", "ps", "-aq", "--filter", "name=^/" + re.escape(name) + "$"], timeout=10)
             if absent.returncode or (absent.stdout or "").strip():
                 raise RestoreFailure("component_owned_cleanup_absence_unverified")
+        if component_attempt:
+            if evidence["container_cleanup"] == "verified_owned_container_removed":
+                absent = _run(bounded, ["docker", "ps", "-aq", "--filter", "id=" + fields[0]], timeout=10)
+                if absent.returncode or (absent.stdout or "").strip():
+                    raise RestoreFailure("component_owned_cleanup_absence_unverified")
             evidence["components_plan_sha256"] = attempt["components_plan_sha256"]
         if args.remove_owned_decoded:
             decoded = DIAGNOSTIC_STATE / attempt["decoded_basename"]
@@ -3256,7 +3675,7 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
             if (not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or before.st_mode & 0o077
                     or before.st_nlink != 1 or before.st_size != budget["decoded_bytes"]):
                 raise RestoreFailure("diagnostic_cleanup_decoded_unverified")
-            digest, count, deadline = hashlib.sha256(), 0, time.monotonic() + 30
+            digest, count, deadline = hashlib.sha256(), 0, min(cleanup_deadline, time.monotonic() + 30)
             while True:
                 block = os.read(decoded_fd, 65536)
                 if not block:
@@ -3278,9 +3697,10 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
             os.fsync(directory_fd)
         finally:
             os.close(directory_fd)
-        os.lseek(attempt_fd, 0, os.SEEK_END)
         stage = "cleanup_terminal_persist"
-        os.write(attempt_fd, (json.dumps({"state": "cleanup_terminal", "status": evidence["status"]}) + "\n").encode("ascii"))
+        if not terminals or terminals[-1] != cleanup_terminal:
+            os.lseek(attempt_fd, 0, os.SEEK_END)
+            os.write(attempt_fd, (json.dumps(cleanup_terminal) + "\n").encode("ascii"))
         os.fsync(attempt_fd)
     except (RestoreFailure, OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         evidence.update(failure_stage=stage, exception_type=type(error).__name__, errno=error.errno if isinstance(error, OSError) else None)

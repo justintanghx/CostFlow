@@ -208,19 +208,52 @@ The safe private receipt SHA is
 is not a new host observation. Do not infer a current fit/failure from them.
 Do not try consumed backup `cmd-580w5nc8` to work around this activation.
 
-The smallest next executable acceptance, if required, is only **one fixed host
-report refresh**, with the existing body SHA
-`5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320`,
-helper SHA `13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e`,
-same target/SDK/CA/endpoint and designated persistent hourly ledger. First
-reconcile the already-approved report worker's activation/route/state through
-its existing owner control; do not invent true flags or change an execution
-task/reference to bypass the gate. If a local activation change needs acceptance,
-present that exact change and existing continuity evidence. There is no need
-to modify cloud command Content/Timeout, add CAM grants or provide backup read
-access for this resource refresh. Its safe result is host resources/container
-inventory; it excludes dumps, DB/business queries and restoration. This task
-did not perform or request that configuration change.
+The read-only root-cause audit at **2026-10-06T11:38:24.691838Z** established that
+this caller loaded the published inert
+`/workspace/CostFlow-health-bootstrap/deployment/server-reference/ops.connection.template.json`.
+The five false flags and four null evidence references below are explicit
+published defaults, not an expired activation. The fixed execution task,
+report/policy bindings and prior successful invocation match; the current
+report source also includes shared transport/guard changes, so its complete
+file SHA must not be described as identical to the old source. The prior
+private activation file/mechanism has not been located or proven. The safe
+root-cause receipt SHA is
+`4cbd4b7e39ed8ee8593d90ec3a7e45c4c83a5ff92d5c8a669af224a7617afa3e`.
+Zero API calls, credential-value reads, configuration changes or dispatches
+were made during that audit.
+
+The parent confirms the original **sole designated API/report worker is
+`01a1012d-4ad2-7008-a73f-5dae611d601c`**, not workstream D. Its original
+`/workspace/.costflow-ops/host-report.lock` and `host-report.state.json` are the
+permanent hourly guard. Matching task/terminal metadata in a mounted directory
+alone does not establish exclusive cross-environment custody. Continue through
+that original worker and verify its private operating confirmations and exact
+latest ledger under the same lock; do not reconstruct, copy or seed its ledger,
+activate D's public template, change identity/task binding, or invoke
+`cmd-im4yg8hw` from D. No successor handoff is established by this audit.
+
+| Existing private operator evidence to reconcile | Exact fields under `pc_off_fixed_report_route_proposal.fixed_adapter_activation` |
+| --- | --- |
+| Existing approved scope and designated state | `enabled`, `owner_approval_confirmed`, `grant_association_confirmed`, `network_route_confirmed`, `designated_state_continuity_confirmed` |
+| Existing evidence identifiers, never secret values | `owner_approval_reference`, `grant_confirmation_reference`, `network_confirmation_reference`, `state_confirmation_reference` |
+| Preserve fixed worker identity | `execution_task_id=01a1012d-4ad2-7008-a73f-5dae611d601c` |
+
+The existing runbook already accepts bounded ongoing report use; reconciling
+these actual private confirmations at that worker needs no new CAM/key/TAT
+console permission or new report-scope owner decision. False or unknown evidence
+must remain blocked. The current instruction forbids configuration edits or
+re-dispatch, so D performs neither. Parent coordination of the original worker
+is required; whether that worker's private gate needs a repair remains unknown.
+If a repair is needed, record only verified existing confirmations in its
+private operator copy of the same approved source/template, preserving command,
+identity and state. Retain the old private bytes for rollback; do not change the
+published template, cloud command Content/Timeout, grant or credentials. The
+risk is duplicate hourly dispatch if custody is guessed, so the original sole
+worker and lock are prerequisites. The fixed body SHA remains
+`5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320` and
+host-helper SHA `13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e`.
+The report excludes dumps, DB/business queries and restoration; backup580 and
+recovery have no new execution authority.
 
 ### Zero-cost fit options and implementation work before restore approval
 
@@ -268,15 +301,75 @@ request. Complete these narrow changes in the existing caller/helper first:
 | Implementation before concrete acceptance | Required proof / fixed boundary |
 | --- | --- |
 | Fixed batch binding in the TAT caller | Final literal body bytes/SHA; Content+Timeout900 settings binding, closed safe output<=8KiB, bounded process/polling and separate unused version ledger. Preserve existing report/backup profiles and consumed records; no generic argv/path/credential input. |
-| Exact source-only helper delivery | All five retained dependencies and exact file hashes, safe existing private delivery path or verified pre-installed identity, and provider/client Content limits checked for the actual final package. The290,787-byte package being under1MiB does not prove it fits a TAT body. No assumed file-transfer connector, install, image pull or production-data transfer. |
+| Exact source-only helper delivery | All five retained dependencies and exact file hashes, safe existing private delivery path or verified pre-installed identity, and provider/client Content limits checked for the actual final package. The five final candidate source files total310,792bytes before packaging; the older290,787-byte figure belongs to the90630da baseline. Neither source-only total is a packaged/delivered payload or proof it fits a TAT body. No assumed file-transfer connector, install, image pull or production-data transfer. |
 | Serial helper orchestration | Reuse observer, resource worksheet, decode, component restore and cleanup; private resident-artifact index, exact source/image/SQL policy and phase precheck/budget binding. Stop on changed source, missing independent capture oracle, unsupported coverage or measured peak. No live source DB query, new capture or automatic retry. |
-| Receiver CPU/RAM/disk bounds | Verify effective whole-helper cgroup/children limits before work, no added swap, closed write-path manifest and total peak; fail if controls cannot be observed. Current PG512–1024MiB/CPU1 limits and decoder AS do not bound the entire batch. Do not claim that a budget JSON alone enforces them. |
-| Deadline/controller-loss and reconciliation | Whole deadline plus independent owned cleanup supervisor, durable uncertainty, existing identity-bound recovery entry and positive absence/resource readback. Keep source/ledgers. Cloud settings restoration requires the fixed caller or existing owner API after connection recovery; controller loss cannot guarantee that API mutation within900s. Unverified rollback stays failed/unresolved, with no re-invocation. |
+| Receiver CPU/RAM/disk bounds | The opt-in diagnostic helper preparation below implements a new exclusively owned cgroup/readback and conservative704MiB helper admission. Native enforcement, integration around observation/decode, and a closed bounded write-path manifest/total peak remain unqualified. Current PG512–1024MiB/CPU1 limits and decoder AS do not alone bound the entire batch. A budget JSON does not enforce disk limits. |
+| Deadline/controller-loss and reconciliation | The opt-in diagnostic helper has a detached EOF/deadline watcher and identity-bound positive-absence cleanup contracts below. Native kernel/process enforcement, whole-batch integration and private-file reconciliation remain unqualified. Keep source/ledgers. Cloud settings restoration requires the fixed caller or existing owner API after connection recovery; controller loss cannot guarantee that API mutation within900s. Unverified rollback stays failed/unresolved, with no re-invocation. |
 | Verification and final packet | Offline positive/negative gate, source-change, stale input, cap exhaustion, interruption, safe-output and cleanup-identity contracts; then applicable bounded synthetic receiver/restore proof on an existing authorized target. Bind final code/image/operation/cleanup identities before asking for one real batch acceptance. No production-first trial, new cloud resources or full ten-service rerun. |
 
 No broad900second approval is requested now. After that executable packet exists,
 one acceptance can still cover all admitted phases and derived data hashes,
 with the unchanged fail-stop policy below; it need not become one question per hash.
+
+### Offline supervised-helper preparation
+
+The existing [restore helper](../../scripts/phase9_local_dump_restore.py) now has
+an **opt-in** `--same-host-diagnostic --apply --supervised` path. Default restore,
+decode and offline worksheet lanes retain their contracts. It requires the fixed
+Supabase image, the three PG/PGDATA profiles below, production memory>=1088MiB,
+root reserve>=8GiB, swap floor>=32MiB and full12.25GiB scratch headroom. This is
+source preparation, not a usable900second TAT route or production permission.
+
+Before Docker work it creates only the unused
+`/sys/fs/cgroup/costflow-recovery-<budget_sha256>` with worker/watchdog children;
+an existing name is rejected. It requires the fully visible initial cgroup v2
+mount with already enabled CPU/memory/PID controllers; it does not enable or
+reconfigure ancestor controllers. The combined new group is1CPU,384MiB,
+swap0,64PIDs; worker320MiB/56PIDs and watchdog64MiB/8PIDs. It checks directory
+identities and effective control readbacks during work. Initialization and
+final group removal occur outside that new group, with an address-space ceiling;
+the final receiver still needs to cover those phases for a whole-batch CPU claim.
+
+Linux migration retains existing page charges in the original group. The helper
+therefore checks current virtual size before lowering RLIMIT_AS and requires
+**704MiB** conservative helper reserve:320MiB pre-entry ceiling plus384MiB new
+group. This is an unmeasured admission allowance, not evidence of an actual
+704MiB peak. The original proposed384MiB overall budget is insufficient for this
+implementation and stops before cgroup/Docker creation; it is not silently
+expanded under a prior approval. A smaller freshly executed/phase-specific
+receiver remains an unimplemented alternative requiring measured proof.
+
+The detached watcher closes inherited controller output FDs, follows controller
+pipe EOF, control/identity drift or its810second work deadline, kills only the
+owned worker subtree and runs the retained exact-budget cleanup. Normal
+completion also requires an independent positive exact-name absence check.
+Cleanup has a90second deadline; unreadable/foreign identity, failed terminal or
+uncertain presence stays blocked. Only empty verified owned cgroup directories
+are removed. Source dumps remain by default; explicit later decoded-file cleanup
+revalidates hash/inode/owner and handles the closed terminal without growing a
+duplicate receipt chain. Failed setup reaps only its exact fork child and closes
+owned FDs; no broad process or Docker sweep is introduced.
+
+The focused synthetic lifecycle tests use actual owned fork, EOF and SIGKILL,
+but **simulate cgroup files and address-space controls**. They do not qualify
+kernel memory/CPU/PID/OOM accounting, native receiver loss, real PostgreSQL/data
+or the production host. The Docker CLI inherits the320MiB virtual-address limit;
+its Go runtime may need a larger virtual reservation even with low RSS. Actual
+CLI compatibility and the watchdog's inherited virtual size<=64MiB are startup
+prerequisites, currently unproved; fail before work rather than loosen these
+limits on the host. A revised client-specific address-space policy would need
+review and relevant bounded proof. This supervisor starts at the **already
+decoded dump's diagnostic entry**, not around observation or decode. Its810/90
+deadlines do not implement the proposed serial900second batch.
+The fixed900second TAT binding/polling/safe projection,
+exact source-only delivery, serial batch orchestration, observation/decode
+supervision, native receiver qualification, bounded disk/write manifest and
+private same-capture oracle/coverage/peak inputs remain required. No server,
+SDK/cloud call, actual cgroup creation or production data was used here.
+The final six relevant contract files passed493tests;6 native Compose checks
+were skipped. Ruff, Python3.10 AST/compile, inert artifact-source binding and
+70 local document links/heading anchors passed. No full native cloud rerun was
+performed, and these local results do not close the remaining native gates.
 
 ## One conditional approval for same-host recovery — 2026-10-06
 
@@ -292,7 +385,7 @@ component recovery. It does not start the ten services, migrate or deploy.
 | Fixed approved scope | Proposed boundary |
 | --- | --- |
 | Source reads | Reuse the daily observer: `/proc/meminfo`, root statvfs and at most16 entries in `/opt/costflow/backups/daily`; select one current/previous Shanghai-day `costflow-YYYYMMDD.dump.zst`, age<=26hours, <=256MiB, stable inode/size/full SHA and zstd magic. Also read the already resident, owner-private completed capture/coverage/globals/oracle/component artifacts identified by that capture's private index. No live production DB connection, new dump, writer fence or backup rotation. No unrelated OS/configuration reads. |
-| Private preparation | Verify existing Python>=3.10, zstd, Docker socket, cached exact PG image/defaults/startup identity and receiver limits. Deliver only the fixed reviewed helper source package if necessary, <=1MiB, into root0700 `/var/lib/costflow-ops/same-host-recovery`; if absent, create only that literal directory under an already verified private/root-owned parent. Create new0600 per-attempt prechecks, budgets, receipts and one decoded file there. Never chmod/chown an existing path or change an account, grant, key, cron or production configuration. An unsafe/missing parent or existing directory mismatch blocks setup. |
+| Private preparation | Verify existing Python>=3.10, zstd, Docker socket, cached exact PG image/defaults/startup identity and receiver limits. Read only the helper's own `/proc/self/mountinfo`, `/proc/self/cgroup`, `/proc/self/statm` and fixed cgroup v2 prerequisite/control files. Create only the new budget-hash cgroup/worker/watchdog named below; write controls there and move only owned helper processes, returning them to their original verified group for removal. Do not reconfigure ancestors or move production processes. Deliver only the fixed reviewed helper source package if necessary, <=1MiB, into root0700 `/var/lib/costflow-ops/same-host-recovery`; if absent, create only that literal directory under an already verified private/root-owned parent. Create new0600 per-attempt prechecks, budgets, receipts and one decoded file there. Never chmod/chown an existing path or change an account, grant, key, cron or production configuration. An unsafe/missing parent or existing directory mismatch blocks setup. |
 | Restore target | One new owned PostgreSQL container on fixed `supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b`, `--pull never`, `--network none`, no ports, read-only root filesystem, no production write mount, no shared namespace or anonymous persistent volume. Inputs are read-only or streamed privately. Verify cached digest/platform/image ID/defaults/startup against the retained qualification; a vendor tag alone does not pass. Reuse `--same-host-diagnostic --restore-components`, exact-image checks and serial database/SQL/file oracles. |
 | Execution carrier | A **new one-shot batch version**, not replay, of fixed TAT `cmd-580w5nc8`: proposed Content and Timeout900 update only; root, `/`, parameters=false, no COS remain fixed. Read back old body SHA `9e7f628b321a0ba327cc132834de88cbdbde973fe6b7bff4a169261c5d8f5066`/Timeout50 first. Preserve both consumed ledgers/shared lock; provision a distinct unused operation/version record. Restore the original body/Timeout50 after the batch and verify settings. No Invoke of the old consumed version. |
 | Close owned scope | Reuse exact identity-bound container removal and `--same-host-cleanup --remove-owned-decoded`; remove only new temporary paths in the operation's literal manifest. Retain source backups, private source artifacts, durable attempt/terminal ledgers and bounded sanitized receipt. Never prune Docker or remove an unrelated resource. Cleanup remains allowed after expiry or an admission failure. |
@@ -307,8 +400,9 @@ restore authority. Host helper/interpreter, image and receiver availability are
 unobserved. Component mode additionally imports `server_rebuild_reference.py`;
 the reviewed source package must include that dependency, not just the four
 decode/observation files. No package install or image acquisition is included.
-The runtime source baseline is published `90630da02297a6f3cd9112e90731c8e54249dd29`;
-this proposal changes no runtime code. TAT output must be a closed <=8KiB safe
+The retained default runtime baseline is published `90630da02297a6f3cd9112e90731c8e54249dd29`;
+the opt-in supervised-helper preparation above is a separate unqualified source
+change. TAT output must be a closed <=8KiB safe
 status/phase/resource/owned-cleanup projection. Keep raw helper stdout, SQL,
 BUSINESS aggregates/rows, component artifacts, DSNs and credentials on the host;
 do not forward the helper's normal stdout through TAT.
@@ -321,19 +415,20 @@ reserve or raise a cap to make a failed precheck pass.
 
 | Profile | PG memory/no added swap | PGDATA tmpfs | Minimum fresh MemAvailable |
 | --- | --- | --- | --- |
-| A | 512MiB | 192MiB | 1,984MiB =2,080,374,784bytes |
-| B | 768MiB | 384MiB | 2,240MiB =2,348,810,240bytes |
-| C | 1,024MiB | 512MiB | 2,496MiB =2,617,245,696bytes |
+| A | 512MiB | 192MiB | 2,304MiB =2,415,919,104bytes |
+| B | 768MiB | 384MiB | 2,560MiB =2,684,354,560bytes |
+| C | 1,024MiB | 512MiB | 2,816MiB =2,952,790,016bytes |
 
-- Production memory reserve is1,088MiB (1GiB+64MiB margin). Reserve and
-  **hard-limit the entire helper/child group to384MiB**, with no added swap;
-  this includes the256MiB decoder AS plus128MiB other work. Existing budget
-  validators conservatively also count256MiB separately during decode, requiring
-  1,728MiB then. PG plus the384MiB helper reserve determines the table above.
+- Production memory reserve is1,088MiB (1GiB+64MiB margin). The new helper
+  cgroup is384MiB/no added swap; reserve704MiB for the conservative pre-entry
+  accounting described above. PG plus704MiB determines the table; this is a
+  revised proposal, not a measured peak or an approved increase. With that
+  reserve the retained decoder validator separately adds256MiB, requiring
+  2,048MiB during decode. No whole-batch receiver is qualified yet.
 - Hard CPU ceilings are1CPU for the helper group and1CPU for PG: <=2CPU in
   aggregate on the4CPU host. Helper group<=64PIDs; PG<=256PIDs. The helper group
-  cgroup/deadline enforcement is a receiver prerequisite, **not implemented by
-  the current PG-only limit**. Missing controllers or unverified effective
+  opt-in cgroup/deadline source exists above, but the complete receiver and
+  native enforcement remain unqualified. Missing controllers or unverified effective
   limits block before decoding/container creation. No swapoff, cache dropping,
   production pause/restart or competing staging operation to manufacture room.
 - Keep at least8GiB root available for production. Additional persistent writes
@@ -361,7 +456,7 @@ The latest actual resource report is **historical, 2026-10-05T04:26:37Z**:
 MemTotal3,564,593,152bytes (~3.32GiB), **MemAvailable1,743,695,872bytes**
 (~1.62GiB), root available13,888,229,376bytes and SwapFree266,240bytes.
 “About3.3GiB” is total RAM, not available RAM. That old observation fails
-profile A by336,678,912bytes of available memory and the swap floor by
+profile A by672,223,232bytes of available memory and the swap floor by
 33,288,192bytes. Its root exceeds the proposed floor by734,892,032bytes.
 These calculations do not admit execution; the October6 Lighthouse container
 GET and command-settings GET did not refresh memory/disk/swap.

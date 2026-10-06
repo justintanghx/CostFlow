@@ -1,11 +1,15 @@
 import copy
+import ctypes
 import hashlib
 import io
 import json
 import os
+import resource
+import signal
 import subprocess
 import tarfile
 import tempfile
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -770,3 +774,443 @@ def test_component_sql_failure_retains_safe_actual_client_facts_without_stderr_o
 def test_untracked_file_or_mount_failures_cannot_inherit_a_successful_sql_failure(components,failure):
     code,record=run_components(components,ComponentDocker(components,failure))
     assert code==2 and record["cleanup"]=="passed" and "component_failure" not in record
+
+
+@pytest.fixture
+def helper_kernel(inputs, monkeypatch):
+    """Simulate cgroup files only; lifecycle tests use actual owned fork/EOF.
+
+    This does not qualify native cgroup/AS enforcement. No /sys control is written.
+    """
+    kernel = inputs["state"] / "kernel"
+    kernel.mkdir()
+    original = kernel / "original"
+    original.mkdir()
+    (original / "cgroup.procs").touch()
+    members = kernel / "members"
+    members.mkdir()
+    pytest_pid = os.getpid()
+    original_lstat = os.lstat
+
+    def lstat(*args, **kwargs):
+        info = original_lstat(*args, **kwargs)
+        return SimpleNamespace(**{name: (0 if name == "st_uid" else getattr(info, name))
+                                  for name in dir(info) if name.startswith("st_")})
+
+    controls = ("cpu.max", "memory.max", "memory.swap.max", "pids.max", "memory.oom.group",
+                "cgroup.subtree_control", "cgroup.procs", "cgroup.kill", "cgroup.events")
+
+    def make(path):
+        path.mkdir()
+        for name in controls:
+            (path / name).touch()
+
+    def join(fd):
+        group = Path(os.readlink(f"/proc/self/fd/{fd}")).parent
+        (members / str(os.getpid())).write_text(str(group))
+
+    def alive(pid):
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1][0] != "Z"
+        except FileNotFoundError:
+            return False
+
+    def empty(path):
+        return not any(Path(item.read_text()).is_relative_to(path) and alive(int(item.name))
+                       for item in members.iterdir())
+
+    def kill(fd):
+        path = Path(os.readlink(f"/proc/self/fd/{fd}")).parent
+        assert path.name in {"worker", "watchdog"}
+        for item in members.iterdir():
+            pid = int(item.name)
+            if Path(item.read_text()).is_relative_to(path) and alive(pid):
+                assert pid != pytest_pid, "test must never kill pytest or another caller"
+                os.kill(pid, signal.SIGKILL)
+
+    def remove(path):
+        for name in controls:
+            (path / name).unlink()
+        path.rmdir()
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    monkeypatch.setattr(mod, "_helper_address_limit", lambda *_args: None)
+    monkeypatch.setattr(mod, "_helper_cgroup_root", lambda: (kernel, original))
+    monkeypatch.setattr(mod, "_helper_make_group", make)
+    monkeypatch.setattr(mod, "_helper_join", join)
+    monkeypatch.setattr(mod, "_helper_current_group", lambda _root: Path((members / str(os.getpid())).read_text()))
+    monkeypatch.setattr(mod, "_helper_empty", empty)
+    monkeypatch.setattr(mod, "_helper_kill", kill)
+    monkeypatch.setattr(mod, "_helper_remove_group", remove)
+    return dict(kernel=kernel, original=original, members=members)
+
+
+def test_helper_envelope_normal_completion_bounds_combined_controls_and_releases_groups(inputs, helper_kernel):
+    envelope = mod._DiagnosticHelperEnvelope(inputs["budget_path"], inputs["budget_sha"]).start()
+    assert mod._helper_read(envelope.root / "cpu.max") == "100000 100000"
+    assert mod._helper_read(envelope.root / "memory.max") == str(384 * MIB)
+    assert mod._helper_read(envelope.root / "memory.swap.max") == "0"
+    assert mod._helper_read(envelope.root / "pids.max") == "64"
+    assert mod._helper_read(envelope.root / "worker/memory.max") == str(320 * MIB)
+    assert mod._helper_read(envelope.root / "watchdog/memory.max") == str(64 * MIB)
+    record = envelope.close()
+    assert record["status"] == "passed" and record["helper_groups_absent"] is True
+    assert not envelope.root.exists() and inputs["dump"].exists()
+
+
+def test_helper_never_adopts_or_changes_an_existing_group(inputs, helper_kernel):
+    group = helper_kernel["kernel"] / ("costflow-recovery-" + inputs["budget_sha"])
+    group.mkdir()
+    sentinel = group / "unrelated"
+    sentinel.write_text("keep")
+    with pytest.raises(FileExistsError):
+        mod._DiagnosticHelperEnvelope(inputs["budget_path"], inputs["budget_sha"]).start()
+    assert sentinel.read_text() == "keep" and inputs["dump"].exists()
+
+
+@pytest.mark.parametrize("reason,expected", [
+    ("private_mount", "helper_initial_cgroup_unverified"),
+    ("hidden_ancestor", "helper_hidden_cgroup_ancestors"),
+    ("controllers", "helper_controllers_not_delegated"),
+    ("traversal", "helper_cgroup_membership_rejected"),
+    ("extra_membership", "helper_cgroup_membership_rejected")])
+def test_helper_cgroup_prerequisite_rejection_is_read_only(tmp_path, monkeypatch, reason, expected):
+    root = tmp_path / "cgroup"
+    root.mkdir()
+    mounts, membership = tmp_path / "mountinfo", tmp_path / "membership"
+    mounts.write_text(f"1 0 0:1 / {root} rw - cgroup2 cgroup rw\n")
+    membership.write_text("0::/scope\n")
+    (root / "cgroup.subtree_control").write_text("cpu memory pids")
+    if reason == "private_mount":
+        mounts.write_text(f"1 0 0:1 /.. {root} rw - cgroup2 cgroup rw\n")
+    elif reason == "hidden_ancestor":
+        (root / "memory.max").write_text("max")
+    elif reason == "controllers":
+        (root / "cgroup.subtree_control").write_text("cpu")
+    elif reason == "traversal":
+        membership.write_text("0::/../outside\n")
+    elif reason == "extra_membership":
+        membership.write_text("0::/scope\n1:cpu:/scope\n")
+    paths = {"/sys/fs/cgroup": root, "/proc/self/mountinfo": mounts, "/proc/self/cgroup": membership}
+    monkeypatch.setattr(mod, "Path", lambda item: paths.get(str(item), Path(item)))
+    original_open = open
+    monkeypatch.setattr(mod, "open", lambda item, *a, **kw: original_open(paths.get(str(item), item), *a, **kw), raising=False)
+    original = {str(item): item.read_bytes() for item in tmp_path.rglob("*") if item.is_file()}
+    with pytest.raises(mod.RestoreFailure, match=expected):
+        mod._helper_cgroup_root()
+    assert {str(item): item.read_bytes() for item in tmp_path.rglob("*") if item.is_file()} == original
+
+
+def test_helper_lost_watchdog_blocks_work_and_only_releases_empty_owned_groups(inputs, helper_kernel):
+    envelope = mod._DiagnosticHelperEnvelope(inputs["budget_path"], inputs["budget_sha"]).start()
+    os.kill(envelope.pid, signal.SIGKILL)
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        try:
+            envelope.verify()
+        except mod.RestoreFailure as error:
+            assert error.error_code == "helper_watchdog_lost"
+            break
+        time.sleep(0.02)
+    else:
+        pytest.fail("watchdog death must stop subsequent work")
+    with pytest.raises(mod.RestoreFailure, match="helper_watchdog_lost"):
+        envelope.close()
+    assert not envelope.root.exists() and inputs["dump"].exists()
+
+
+def test_supervised_restore_requires_complete_helper_reserve_before_any_kernel_mutation(inputs, monkeypatch):
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("incomplete budget must not create a cgroup or Docker target")
+    monkeypatch.setattr(mod._DiagnosticHelperEnvelope, "start", forbidden)
+    output = inputs["state"] / "supervised-reserve.json"
+    sink = io.StringIO()
+    code = mod.main(["--same-host-diagnostic", "--dump", str(inputs["dump"]),
+        "--budget-json", str(inputs["budget_path"]), "--expected-budget-sha256", inputs["budget_sha"],
+        "--precheck-json", str(inputs["precheck_path"]), "--json-out", str(output), "--apply", "--supervised"],
+        runner=forbidden, stdout=sink)
+    assert code == 2 and json.loads(sink.getvalue())["error_code"] == "helper_complete_reserve_required"
+
+
+def supervised_policy(inputs):
+    budget, precheck = copy.deepcopy(inputs["budget"]), copy.deepcopy(inputs["precheck"])
+    budget.update(image=mod.SUPABASE_DIAGNOSTIC_IMAGE, helper_memory_reserve_bytes=704*MIB, production_memory_reserve_bytes=1088*MIB,
+                  production_root_reserve_bytes=8*1024**3, swap_free_floor_bytes=32*MIB, pgdata_tmpfs_mib=192)
+    precheck["root"]["available_bytes"] = 14*1024**3
+    precheck["memory_bytes"]["SwapFree"] = 64*MIB
+    return budget, precheck
+
+
+@pytest.mark.parametrize("pg,tmpfs,required", [(512,192,2304), (768,384,2560), (1024,512,2816)])
+def test_supervised_memory_policy_counts_pages_charged_before_migration(inputs, pg, tmpfs, required):
+    budget, precheck = supervised_policy(inputs)
+    budget.update(memory_mib=pg, pgdata_tmpfs_mib=tmpfs)
+    precheck["memory_bytes"]["MemAvailable"] = required*MIB
+    admitted = mod._diagnostic_budget(budget, precheck, now=datetime.now(UTC))
+    policy = mod._supervised_budget(budget, precheck)
+    assert admitted["memory_required_bytes"] == required*MIB
+    assert policy["reserved_helper_bytes"] == 704*MIB
+    assert policy["cgroup_memory_bytes"] + policy["pre_entry_address_space_bytes"] == 704*MIB
+    assert policy["native_enforcement_qualified"] is False
+    precheck["memory_bytes"]["MemAvailable"] -= 1
+    with pytest.raises(mod.RestoreFailure, match="diagnostic_headroom_insufficient"):
+        mod._diagnostic_budget(budget, precheck, now=datetime.now(UTC))
+
+
+@pytest.mark.parametrize("change,expected", [
+    ({"helper_memory_reserve_bytes":384*MIB}, "helper_complete_reserve_required"),
+    ({"production_memory_reserve_bytes":1088*MIB-1}, "helper_fixed_resource_policy_required"),
+    ({"production_root_reserve_bytes":8*1024**3-1}, "helper_fixed_resource_policy_required"),
+    ({"swap_free_floor_bytes":32*MIB-1}, "helper_fixed_resource_policy_required"),
+    ({"image":IMAGE}, "helper_fixed_resource_policy_required"),
+    ({"pgdata_tmpfs_mib":128}, "helper_fixed_resource_policy_required"),
+    ({"additional_root_peak_bytes":4*1024**3+256*MIB+1}, "helper_fixed_resource_policy_required")])
+def test_supervised_policy_cannot_silently_lower_reserves_or_expand_caps(inputs, change, expected):
+    budget, precheck = supervised_policy(inputs)
+    budget.update(change)
+    with pytest.raises(mod.RestoreFailure, match=expected):
+        mod._supervised_budget(budget, precheck)
+
+
+def test_supervised_full_scratch_headroom_is_not_replaced_by_small_dump_arithmetic(inputs):
+    budget, precheck = supervised_policy(inputs)
+    threshold = 8*1024**3 + 4*1024**3 + 256*MIB
+    precheck["root"]["available_bytes"] = threshold
+    assert mod._supervised_budget(budget, precheck)["minimum_root_available_bytes"] == threshold
+    precheck["root"]["available_bytes"] -= 1
+    with pytest.raises(mod.RestoreFailure, match="helper_complete_root_headroom_required"):
+        mod._supervised_budget(budget, precheck)
+
+
+def test_helper_address_limit_rejects_preexisting_usage_before_relying_on_migration_budget(monkeypatch):
+    calls = []
+    monkeypatch.setattr(resource, "getrlimit", lambda _kind: (resource.RLIM_INFINITY, resource.RLIM_INFINITY))
+    monkeypatch.setattr(resource, "setrlimit", lambda *args: calls.append(args))
+    monkeypatch.setattr(mod, "_helper_read", lambda _path: "81921 1 0 0 0 0 0")
+    monkeypatch.setattr(os, "sysconf", lambda _name: 4096)
+    with pytest.raises(mod.RestoreFailure, match="helper_existing_address_space_over_cap"):
+        mod._helper_address_limit(320*MIB)
+    assert calls == []
+    monkeypatch.setattr(mod, "_helper_read", lambda _path: "81920 1 0 0 0 0 0")
+    mod._helper_address_limit(320*MIB)
+    assert calls == [(resource.RLIMIT_AS, (320*MIB,320*MIB)), (resource.RLIMIT_CORE,(0,0))]
+
+
+def test_supervised_entry_retains_restore_contract_and_independent_terminal_cleanup(inputs, helper_kernel, monkeypatch):
+    # This is a fake image/client/kernel contract, not a native restore.
+    monkeypatch.setattr(mod, "SUPABASE_DIAGNOSTIC_IMAGE", IMAGE)
+    monkeypatch.setattr(mod, "_diagnostic_image_defaults", lambda _image: {})
+    monkeypatch.setattr(mod, "_diagnostic_defaults_paths", lambda _image: {})
+    budget, precheck = supervised_policy(inputs)
+    inputs["precheck_sha"] = private_json(inputs["precheck_path"], precheck)
+    budget["precheck_sha256"] = inputs["precheck_sha"]
+    inputs["budget_sha"] = private_json(inputs["budget_path"], budget)
+    inputs["budget"] = budget
+    monkeypatch.setattr(mod, "_diagnostic_capacity", lambda:(3*1024**3,14*1024**3,64*MIB))
+    docker = Docker(inputs)
+    def restored(command, **kwargs):
+        if "inspect" in command and mod.IDENTITY_FORMAT in command and not docker.created:
+            return subprocess.CompletedProcess(command, 1, stdout="", stderr="")
+        result = docker(command, **kwargs)
+        if "inspect" in command and "{{json .}}" in command:
+            result.stdout = result.stdout.replace("size=128m", "size=192m")
+        if "rm" in command:
+            docker.created = False
+        return result
+    sink = io.StringIO()
+    code = mod.main(["--same-host-diagnostic", "--dump", str(inputs["dump"]),
+        "--budget-json", str(inputs["budget_path"]), "--expected-budget-sha256", inputs["budget_sha"],
+        "--precheck-json", str(inputs["precheck_path"]), "--json-out", str(inputs["state"] / "supervised.json"),
+        "--apply", "--supervised"], runner=restored, run_id_factory=lambda:RUN_ID,
+        secret_factory=lambda:"synthetic-secret", sleeper=lambda _:None, environ={}, stdout=sink)
+    record = json.loads(sink.getvalue())
+    assert code == 0 and record["status"] == "database_diagnostic_passed"
+    assert record["helper_supervision"]["status"] == "passed" and record["helper_policy"]["reserved_helper_bytes"] == 704*MIB
+    assert record["complete_recovery_qualified"] is False and inputs["dump"].exists()
+    assert not (helper_kernel["kernel"] / ("costflow-recovery-" + inputs["budget_sha"])).exists()
+
+
+def test_supervised_start_fork_failure_releases_only_new_groups_and_every_owned_fd(inputs, helper_kernel, monkeypatch):
+    baseline = len(list(Path("/proc/self/fd").iterdir()))
+    def failed_fork():
+        raise OSError(11, "synthetic fork denied")
+    monkeypatch.setattr(os, "fork", failed_fork)
+    envelope = mod._DiagnosticHelperEnvelope(inputs["budget_path"], inputs["budget_sha"])
+    with pytest.raises(OSError, match="synthetic fork denied"):
+        envelope.start()
+    assert not envelope.root.exists()
+    assert len(list(Path("/proc/self/fd").iterdir())) == baseline
+    assert inputs["dump"].exists() and helper_kernel["original"].exists()
+
+
+def test_supervised_start_readiness_failure_reaps_its_exact_child_and_releases_owned_groups(inputs, helper_kernel, monkeypatch):
+    original_current = mod._helper_current_group
+    owner = os.getpid()
+    def wrong_child(root):
+        return helper_kernel["original"] if os.getpid() != owner else original_current(root)
+    monkeypatch.setattr(mod, "_helper_current_group", wrong_child)
+    baseline = len(list(Path("/proc/self/fd").iterdir()))
+    envelope = mod._DiagnosticHelperEnvelope(inputs["budget_path"], inputs["budget_sha"])
+    with pytest.raises(mod.RestoreFailure, match="helper_watchdog_not_ready"):
+        envelope.start()
+    assert envelope.reaped and not envelope.root.exists() and inputs["dump"].exists()
+    assert len(list(Path("/proc/self/fd").iterdir())) == baseline
+
+
+def test_supervised_normal_completion_independently_checks_positive_container_absence(inputs, helper_kernel):
+    reservation = dict(schema="costflow.same_host_diagnostic_attempt.v1", budget_sha256=inputs["budget_sha"],
+                       run_id=RUN_ID, state="reserved_before_container_creation", decoded_basename=inputs["dump"].name)
+    attempt = inputs["state"] / ("attempt-" + inputs["budget_sha"] + ".json")
+    attempt.write_text(json.dumps(reservation) + "\n" + json.dumps({"state":"terminal",
+                       "status":"database_diagnostic_passed", "cleanup":"passed"}) + "\n")
+    attempt.chmod(0o600)
+    (inputs["state"] / "same-host-restore.lock").touch(mode=0o600)
+    def unreadable(command, **_kwargs):
+        return subprocess.CompletedProcess(command, 1, stdout="", stderr="private-not-exported")
+    envelope = mod._DiagnosticHelperEnvelope(inputs["budget_path"], inputs["budget_sha"], runner=unreadable).start()
+    with pytest.raises(mod.RestoreFailure, match="helper_cleanup_unverified"):
+        envelope.close()
+    receipt = json.loads((inputs["state"] / ("helper-terminal-" + inputs["budget_sha"] + ".json")).read_text())
+    assert receipt["status"] == "blocked" and receipt["helper_groups_absent"] is True
+    assert not envelope.root.exists() and inputs["dump"].exists()
+
+
+def test_supervised_cleanup_requires_positive_absence_and_retains_source(inputs):
+    attempt = inputs["state"] / ("attempt-" + inputs["budget_sha"] + ".json")
+    reservation = dict(schema="costflow.same_host_diagnostic_attempt.v1", budget_sha256=inputs["budget_sha"],
+                       run_id=RUN_ID, state="reserved_before_container_creation", decoded_basename=inputs["dump"].name)
+    attempt.write_text(json.dumps(reservation) + "\n" + json.dumps({"state": "terminal",
+                       "status": "database_diagnostic_passed", "cleanup": "passed"}) + "\n")
+    attempt.chmod(0o600)
+    (inputs["state"] / "same-host-restore.lock").touch(mode=0o600)
+    calls = []
+
+    def absent(command, **_kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 1 if "inspect" in command else 0, stdout="", stderr="")
+
+    sink = io.StringIO()
+    code = mod.main(["--same-host-cleanup", "--budget-json", str(inputs["budget_path"]),
+        "--expected-budget-sha256", inputs["budget_sha"], "--json-out", str(inputs["state"] / "absent-cleanup.json"),
+        "--supervised-terminal"], runner=absent, stdout=sink)
+    assert code == 0 and json.loads(sink.getvalue())["container_cleanup"] == "verified_owned_name_absent"
+    assert len([call for call in calls if "ps" in call]) == 2
+    assert not any("rm" in call for call in calls) and inputs["dump"].exists()
+
+
+def test_supervised_verified_terminal_allows_later_exact_decoded_cleanup_without_receipt_growth(inputs):
+    attempt = inputs["state"] / ("attempt-" + inputs["budget_sha"] + ".json")
+    reservation = dict(schema="costflow.same_host_diagnostic_attempt.v1", budget_sha256=inputs["budget_sha"],
+                       run_id=RUN_ID, state="reserved_before_container_creation", decoded_basename=inputs["dump"].name)
+    attempt.write_text(json.dumps(reservation) + "\n" + json.dumps({"state":"terminal",
+                       "status":"database_diagnostic_passed", "cleanup":"passed"}) + "\n" +
+                       json.dumps({"state":"cleanup_terminal", "status":"owned_cleanup_passed"}) + "\n")
+    attempt.chmod(0o600)
+    before = attempt.read_bytes()
+    (inputs["state"] / "same-host-restore.lock").touch(mode=0o600)
+    def absent(command, **_kwargs):
+        return subprocess.CompletedProcess(command, 1 if "inspect" in command else 0, stdout="", stderr="")
+    sink = io.StringIO()
+    code = mod.main(["--same-host-cleanup", "--budget-json", str(inputs["budget_path"]),
+        "--expected-budget-sha256", inputs["budget_sha"], "--json-out", str(inputs["state"] / "decoded-cleanup.json"),
+        "--supervised-terminal", "--remove-owned-decoded"], runner=absent, stdout=sink)
+    assert code == 0 and json.loads(sink.getvalue())["decoded_cleanup"] == "verified_owned_decoded_removed"
+    assert attempt.read_bytes() == before and not inputs["dump"].exists()
+
+
+@pytest.mark.parametrize("failure", ["foreign_identity", "presence", "unreadable_presence", "failed_terminal"])
+def test_supervised_cleanup_cannot_turn_uncertain_or_failed_identity_into_deletion(inputs, failure):
+    reservation = dict(schema="costflow.same_host_diagnostic_attempt.v1", budget_sha256=inputs["budget_sha"],
+                       run_id=RUN_ID, state="reserved_before_container_creation", decoded_basename=inputs["dump"].name)
+    terminal = {"state": "terminal", "status": "blocked", "cleanup": "failed" if failure == "failed_terminal" else "passed"}
+    path = inputs["state"] / ("attempt-" + inputs["budget_sha"] + ".json")
+    path.write_text(json.dumps(reservation) + "\n" + json.dumps(terminal) + "\n")
+    path.chmod(0o600)
+    (inputs["state"] / "same-host-restore.lock").touch(mode=0o600)
+    calls = []
+
+    def unknown(command, **_kwargs):
+        calls.append(command)
+        if "inspect" in command:
+            return subprocess.CompletedProcess(command, 0 if failure == "foreign_identity" else 1,
+                stdout=CID + "|/foreign|" + IMAGE_ID + "|" + RUN_ID + "|" + inputs["budget"]["decoded_dump_sha256"], stderr="")
+        return subprocess.CompletedProcess(command, 1 if failure == "unreadable_presence" else 0,
+                                           stdout=CID if failure == "presence" else "", stderr="")
+
+    sink = io.StringIO()
+    code = mod.main(["--same-host-cleanup", "--budget-json", str(inputs["budget_path"]),
+        "--expected-budget-sha256", inputs["budget_sha"], "--json-out", str(inputs["state"] / "blocked-cleanup.json"),
+        "--supervised-terminal", "--remove-owned-decoded"], runner=unknown, stdout=sink)
+    assert code == 2 and json.loads(sink.getvalue())["status"] == "blocked"
+    assert not any("rm" in call for call in calls) and inputs["dump"].exists()
+    if failure == "failed_terminal":
+        assert not calls
+
+
+@pytest.mark.parametrize("loss", ["sigkill", "deadline", "limit_drift"])
+def test_controller_loss_watchdog_reuses_owned_cleanup_and_reaps_every_synthetic_process(inputs, helper_kernel, monkeypatch, loss):
+    # Become a temporary subreaper for this test's own grandchild only.
+    libc = ctypes.CDLL(None)
+    previous = ctypes.c_int()
+    assert libc.prctl(37, ctypes.byref(previous), 0, 0, 0) == 0
+    assert libc.prctl(36, 1, 0, 0, 0) == 0
+    target = inputs["state"] / "synthetic-owned-container"
+    target.write_text("owned")
+    attempt = inputs["state"] / ("attempt-" + inputs["budget_sha"] + ".json")
+    attempt.write_text(json.dumps(dict(schema="costflow.same_host_diagnostic_attempt.v1",
+        budget_sha256=inputs["budget_sha"], run_id=RUN_ID, state="reserved_before_container_creation",
+        decoded_basename=inputs["dump"].name)) + "\n")
+    attempt.chmod(0o600)
+    (inputs["state"] / "same-host-restore.lock").touch(mode=0o600)
+    ready = inputs["state"] / "controller-ready"
+
+    def docker(command, **_kwargs):
+        if "inspect" in command:
+            value = "|".join([CID, "/" + mod.CONTAINER_PREFIX + RUN_ID, IMAGE_ID, RUN_ID,
+                              inputs["budget"]["decoded_dump_sha256"]])
+            return subprocess.CompletedProcess(command, 0 if target.exists() else 1, stdout=value, stderr="")
+        if "rm" in command:
+            assert command[-1] == CID
+            target.unlink()
+        return subprocess.CompletedProcess(command, 0, stdout=CID if "ps" in command and target.exists() else "", stderr="")
+
+    if loss == "deadline":
+        monkeypatch.setattr(mod, "HELPER_WORK_SECONDS", 0.2)
+    controller = os.fork()
+    if controller == 0:
+        try:
+            envelope = mod._DiagnosticHelperEnvelope(inputs["budget_path"], inputs["budget_sha"], runner=docker).start()
+            if loss == "limit_drift":
+                (envelope.root / "cpu.max").write_text("max 100000")
+            ready.write_text(str(envelope.pid))
+            while True:
+                time.sleep(0.05)
+        finally:
+            os._exit(2)
+    watchdog = None
+    try:
+        deadline = time.monotonic() + 8
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert ready.exists()
+        watchdog = int(ready.read_text())
+        if loss == "sigkill":
+            os.kill(controller, signal.SIGKILL)
+        assert os.waitpid(controller, 0)[1] == signal.SIGKILL
+        assert os.waitpid(watchdog, 0)[1] == 0
+        result = json.loads((inputs["state"] / ("helper-terminal-" + inputs["budget_sha"] + ".json")).read_text())
+        expected = {"sigkill": "controller_loss", "deadline": "helper_work_deadline",
+                    "limit_drift": "helper_control_changed"}[loss]
+        assert result["status"] == "passed" and result["reason"] == expected
+        assert result["helper_groups_absent"] is True and not target.exists()
+        assert inputs["dump"].exists(), "source is retained unless explicit owned-file cleanup is selected"
+        assert not (helper_kernel["kernel"] / ("costflow-recovery-" + inputs["budget_sha"])).exists()
+    finally:
+        for pid in (controller, watchdog):
+            if pid:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                    os.waitpid(pid, 0)
+                except (ChildProcessError, ProcessLookupError):
+                    pass
+        assert libc.prctl(36, previous.value, 0, 0, 0) == 0
