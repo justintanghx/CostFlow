@@ -1299,8 +1299,8 @@ def test_portable_qa_materials_bind_reviewed_controls_and_original_inputs():
     root = qa.cloud_dev.ROOT / 'scripts/qa/shipping-observation'
     plan = json.loads((root / 'install-plan.json').read_bytes())
     assert plan['schema'] == 'costflow.shipping_observation_portable_install_plan.v1'
-    assert plan['controls']['commit'] == '5c1c39829b0bcccc5cdd1aa2964880e4d7626350'
-    assert plan['controls']['tree'] == '8956f45f03378b947676b116bc26452f89c4d7c7'
+    assert plan['controls']['commit'] == 'ec31d0f8ba53d4a10e161c2f653523d079625637'
+    assert plan['controls']['tree'] == '6abeafa4b2bd95af61d44fdbf2f4d73a42c2915a'
     template = qa.cloud_dev.ROOT / plan['template']['path']
     assert qa.digest(template) == plan['template']['sha256']
     assert template.stat().st_size == plan['template']['bytes']
@@ -1327,11 +1327,14 @@ def test_portable_qa_template_keeps_one_isolated_read_only_unqualified_job():
     root = qa.cloud_dev.ROOT / 'scripts/qa/shipping-observation'
     plan = json.loads((root / 'install-plan.json').read_bytes())
     workflow = yaml.load((root / 'signing-shipping-observed-unqualified.yml').read_text(), Loader=yaml.BaseLoader)
-    assert workflow['on'] == {'push': {'tags': [plan['template']['new_tag']]}}
+    assert workflow['on'] == {'workflow_dispatch': {}}
     assert workflow['permissions'] == {} and len(workflow['jobs']) == 1
     job = workflow['jobs']['observed_unqualified']
     assert job['permissions'] == {'actions': 'read'} and job['timeout-minutes'] == '20'
     assert job['runs-on'] == 'windows-2025' and 'environment' not in job and 'strategy' not in job
+    assert "github.event_name == 'workflow_dispatch'" in job['if']
+    assert "github.workflow_sha == github.sha" in job['if'] and 'github.event.created' not in job['if']
+    assert "github.workflow_ref == 'justintanghx/CostFlow-Signing/" + acquisition.PAYLOAD_QA_WORKFLOW_PATH + '@refs/tags/' + plan['template']['new_tag'] + "'" in job['if']
     assert job['env']['FROZEN_SOURCE_SHA'] == plan['controls']['commit']
     assert job['env']['FROZEN_SOURCE_TREE'] == plan['controls']['tree']
     assert job['env']['OWNER_BINDING_SHA256'] == plan['input_binding']['sha256']
@@ -1341,7 +1344,9 @@ def test_portable_qa_template_keeps_one_isolated_read_only_unqualified_job():
     read_steps = [s for s in job['steps'] if 'GITHUB_TOKEN' in s.get('env', {})]
     assert len(read_steps) == 1 and '--payload-qa' in read_steps[0]['run']
     assert read_steps[0]['env']['GITHUB_TOKEN'] == '${{ github.token }}'
-    assert read_steps[0]['env']['COSTFLOW_SOURCE_READ_TOKEN'] == '${{ secrets.__C_VERIFIED_EXISTING_SOURCE_READ_SECRET__ }}'
+    assert read_steps[0]['env']['COSTFLOW_SOURCE_READ_TOKEN'] == '${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}'
+    assert checkout[0]['with']['token'] == read_steps[0]['env']['COSTFLOW_SOURCE_READ_TOKEN']
+    assert 'PFX' not in (root / 'signing-shipping-observed-unqualified.yml').read_text()
     diagnostic = next(s for s in job['steps'] if s.get('id') == 'diagnostic')
     assert '--payload-scope shipping-observation' in diagnostic['run'] and not diagnostic.get('env')
     safe = next(s for s in job['steps'] if s.get('id') == 'safe_report')
@@ -1373,17 +1378,34 @@ def test_portable_qa_plan_keeps_budget_ledgers_and_owner_read_scope_distinct():
     assert snapshot['recheck_after_installation_and_immediately_before_tag'] is True
     assert snapshot['does_not_fill_live_admission_placeholder_or_authorize_tag'] is True
     readback = plan['owner_single_readback']
-    assert readback['workflow_files'] == ['.github/workflows/*.yml', '.github/workflows/*.yaml']
+    assert readback['workflow_files'] == ['.github/workflows/cloud-signing-fixed.yml', '.github/workflows/cloud-signing-prepared.yml']
     assert readback['include_all_workflows_even_disabled'] is True
-    assert set(readback['inspect_events']) == {'push', 'create', 'workflow_run', 'workflow_call'}
+    assert set(readback['inspect_events']) == {'push', 'create', 'workflow_run', 'workflow_call', 'workflow_dispatch'}
     assert all(event in readback['workflow_run_closure'] for event in ('requested', 'in_progress', 'completed', 'wildcard'))
     assert len(readback['frozen_refs']) == 2 and 'default branch' in readback['frozen_refs'][0]
     secret = readback['secret_name_only']
-    assert secret['confirmed_name'] is None and secret['value_requested'] is False
+    assert secret['confirmed_name'] == 'COSTFLOW_FIXED_SOURCE_READ_TOKEN' and secret['value_requested'] is False
+    assert secret['confirmed_existing_scope'] == 'repository'
     assert secret['job_environment_required'] is False and secret['do_not_create_secret_token_scope_environment_or_print_values'] is True
     assert plan['execution_approval_required_after_C_review_and_fresh_resources'] is True
     installation = plan['Signing_installation']
     assert installation['intended_install_ref'] is None and installation['C_must_confirm_before_any_write'] is True
     assert installation['must_exclude_old_signing_release_production_resource_workflows_before_install_write'] is True
     assert installation['post_commit_readback_is_not_a_substitute_for_pre_write_audit'] is True
-    assert installation['changed_paths'] == ['.github/workflows/qa-shipping-observed-unqualified.yml']
+    assert installation['changed_paths'] == [acquisition.PAYLOAD_QA_WORKFLOW_PATH]
+    activation = plan['manual_activation']
+    assert activation['event'] == 'workflow_dispatch' and activation['registered_workflow_id'] == 373900761
+    assert activation['registered_default_branch_path'] == acquisition.PAYLOAD_QA_WORKFLOW_PATH
+    assert activation['exact_ref'] == 'refs/tags/' + acquisition.PAYLOAD_QA_TAG
+    assert activation['automatic_push_or_create_triggers'] is False and activation['tag_creation_is_not_execution'] is True
+    assert activation['execution_authority_granted_here'] is False and activation['installed_or_dispatched_here'] is False
+    assert activation['pre_dispatch_exact_tag_previous_run_count_required'] == 0
+    assert activation['attempt1_does_not_itself_prevent_two_new_dispatch_run_ids'] is True
+    assert activation['retries_reruns_duplicate_dispatches_or_ref_recreation_forbidden'] is True
+    assert plan['template']['remaining_placeholders'] == ['__C_FRESH_RESOURCE_ADMISSION_JSON__', '__C_FROZEN_RESOURCE_ADMISSION_SHA256__']
+    owner = plan['parent_supplied_owner_signing_readback']
+    assert owner['main_before'] == owner['main_after'] == installation['default_main_must_remain']
+    assert owner['verified_in_this_environment'] is False and owner['secret_values_read'] is False
+    assert [w['id'] for w in owner['workflow_inventory']] == [374600393, 373900761]
+    assert all(w['events'] == ['workflow_dispatch'] for w in owner['workflow_inventory'])
+    assert snapshot['recheck_after_installation_and_immediately_before_manual_dispatch'] is True

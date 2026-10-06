@@ -1,9 +1,8 @@
-# Local preparation only. C must fill the existing secret name and fresh admission,
-# inspect all existing Signing triggers, commit this entry, and approve the exact tag.
+# Source preparation only. C must fill fresh admission, review the isolated tag,
+# and obtain separate installation/execution authority. Never replace main's file.
 name: CostFlow shipping observed unqualified
 on:
-  push:
-    tags: [qa-shipping-observed-unqualified-20261006-v1]
+  workflow_dispatch: {}
 permissions: {}
 concurrency:
   group: costflow-shipping-observed-unqualified-20261006-v1
@@ -12,18 +11,19 @@ jobs:
   observed_unqualified:
     if: >-
       github.repository == 'justintanghx/CostFlow-Signing' &&
+      github.event_name == 'workflow_dispatch' &&
       github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
       github.ref == 'refs/tags/qa-shipping-observed-unqualified-20261006-v1' &&
-      github.run_attempt == 1 && github.event.created && !github.event.deleted && !github.event.forced &&
-      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.workflow_ref == 'justintanghx/CostFlow-Signing/.github/workflows/cloud-signing-prepared.yml@refs/tags/qa-shipping-observed-unqualified-20261006-v1' &&
+      github.run_attempt == 1 &&
       github.workflow_sha == github.sha
     runs-on: windows-2025
     timeout-minutes: 20
     permissions:
       actions: read
     env:
-      FROZEN_SOURCE_SHA: 5c1c39829b0bcccc5cdd1aa2964880e4d7626350
-      FROZEN_SOURCE_TREE: 8956f45f03378b947676b116bc26452f89c4d7c7
+      FROZEN_SOURCE_SHA: ec31d0f8ba53d4a10e161c2f653523d079625637
+      FROZEN_SOURCE_TREE: 6abeafa4b2bd95af61d44fdbf2f4d73a42c2915a
       OWNER_BINDING_SHA256: 59128844693cc764d4daa3945034f4b74b61e6b39d0135ce089942a2a42082c8
     defaults:
       run:
@@ -54,7 +54,7 @@ jobs:
         with:
           repository: justintanghx/CostFlow
           ref: ${{ env.FROZEN_SOURCE_SHA }}
-          token: ${{ secrets.__C_VERIFIED_EXISTING_SOURCE_READ_SECRET__ }}
+          token: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
           path: source
@@ -82,7 +82,7 @@ jobs:
         working-directory: source
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          COSTFLOW_SOURCE_READ_TOKEN: ${{ secrets.__C_VERIFIED_EXISTING_SOURCE_READ_SECRET__ }}
+          COSTFLOW_SOURCE_READ_TOKEN: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
           & $env:QA_PYTHON scripts/cloud_release_assets.py --payload-qa --manifest scripts/cloud_windows_payload_qa_binding.json --manifest-sha256 $env:OWNER_BINDING_SHA256 --source-commit $env:FROZEN_SOURCE_SHA --source-tree $env:FROZEN_SOURCE_TREE --batch-started-utc $env:BATCH_STARTED_UTC --output "$env:RUNNER_TEMP/costflow-shipping-observation-inputs" --apply
