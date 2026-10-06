@@ -1339,6 +1339,24 @@ def test_batch_real_local_decode_retained_component_oracles_and_independent_clea
     assert run_batch(batch_inputs, runner=docker)[0] == 2, "exclusive operation is never adopted/replayed"
 
 
+def test_batch_inherited_origin_keeps_prepare_restore_and_cleanup_in_one_budget(batch_inputs, helper_kernel, monkeypatch):
+    origin = mod.time.monotonic() - 200
+    observed = []
+    initialize = mod._DiagnosticHelperEnvelope.__init__
+    def track(self, *args, **kwargs):
+        observed.append(kwargs["work_deadline"])
+        initialize(self, *args, **kwargs)
+    monkeypatch.setattr(mod._DiagnosticHelperEnvelope, "__init__", track)
+    sink = io.StringIO()
+    code = mod._batch_main(["--batch-json", str(batch_inputs["packet_path"]), "--expected-batch-sha256",
+        batch_inputs["packet_sha"], "--apply"], runner=BatchDocker(batch_inputs), run_id_factory=lambda: RUN_ID,
+        secret_factory=lambda: "fixture-secret", sleeper=lambda _: None, environ={}, stdout=sink, operation_started=origin)
+    record = json.loads(sink.getvalue())
+    assert code == 0 and record["cleanup"]["status"] == "passed", record
+    assert observed == [origin + 810]
+    assert record["policy"]["total_seconds"] == 900 and record["policy"]["cleanup_seconds"] == 90
+
+
 @pytest.mark.parametrize("change", ["oracle", "capture", "databases", "files", "tmpfs", "extra_plan"])
 def test_batch_bad_source_bindings_block_before_decode_or_target(batch_inputs, helper_kernel, monkeypatch, change):
     packet, plan = batch_inputs["packet"], batch_inputs["plan"]
