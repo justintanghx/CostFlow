@@ -133,8 +133,11 @@ The actual private backup activation has `settings_read_enabled=true`, recorded
 owner/grant/network confirmations true, but `execution_enabled=false`. These
 recorded flags are not a fresh effective-permission audit. Both existing state
 ledgers are terminal and have a submitted invocation: host report at
-2026-10-05T04:26:32Z; backup check at2026-10-03T16:41:32Z. The current read-only
-settings path does not enter either one-shot guard and cannot revive them.
+2026-10-05T04:26:32Z; backup check at2026-10-03T16:41:32Z. The backup guard is
+permanently one-shot. The **host-report guard is hourly**, not permanently
+consumed: a terminal old record alone does not prohibit a separately authorized
+new submission after an hour. It never authorizes replay of an old invocation.
+The settings-read path enters neither execution guard and cannot activate one.
 The task exposes no Tencent/OneDrive/SSH remote execution or file connector.
 Only the checked workspace/known-user SSH config paths were absent; root SSH
 config metadata was inaccessible, so that configuration remains **unknown**.
@@ -184,6 +187,96 @@ helper/interpreter availability on Lighthouse has not been read; require it
 before calling that operation. No persistent broker or new backup framework is
 proposed. The current old metadata body and settings-read API cannot run this
 operation, copy an archive or supply its independent source oracle.
+
+### Host-only refresh stopped at the current activation gate
+
+At **2026-10-06T11:31:33.306194Z–11:31:33.372343Z**, the unchanged fixed
+`tencent_tat_report.py --live-report` entry was called with the existing pinned
+SDK interpreter for `cmd-im4yg8hw/ap-shanghai/lhins-aj1j9uqu`. It returned exit1,
+`ReportActivationBlocked`, before SDK/credential access, any cloud request or
+state write. The current worktree's five activation flags are all false
+(`enabled`, owner approval, grant association, network route and designated
+state continuity). No flag, template, command, identity, permission or script
+was changed, and no alternate route was tried. The retained ledger SHA stayed
+identical; it is terminal and the hour has elapsed. Thus activation, not the
+old terminal timestamp or a demonstrated Tencent rejection, blocked this path.
+The safe private receipt SHA is
+`77cc6b04336496e56228af415867b2f610222ba6e42fba6ef6426e63885d8a09`.
+
+**No fresh host MemAvailable/SwapFree/disk was obtained.** The prior
+2026-10-05 resource numbers below remain historical; this local attempt's UTC
+is not a new host observation. Do not infer a current fit/failure from them.
+Do not try consumed backup `cmd-580w5nc8` to work around this activation.
+
+The smallest next executable acceptance, if required, is only **one fixed host
+report refresh**, with the existing body SHA
+`5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320`,
+helper SHA `13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e`,
+same target/SDK/CA/endpoint and designated persistent hourly ledger. First
+reconcile the already-approved report worker's activation/route/state through
+its existing owner control; do not invent true flags or change an execution
+task/reference to bypass the gate. If a local activation change needs acceptance,
+present that exact change and existing continuity evidence. There is no need
+to modify cloud command Content/Timeout, add CAM grants or provide backup read
+access for this resource refresh. Its safe result is host resources/container
+inventory; it excludes dumps, DB/business queries and restoration. This task
+did not perform or request that configuration change.
+
+### Zero-cost fit options and implementation work before restore approval
+
+No restore was launched. These are alternatives to evaluate against **fresh**
+measurements, not fallbacks that may run after an admission failure:
+
+- A naturally quiet window on this same host is the first option. Repeat the
+  fixed host read only under accepted activation/hourly state; do not stop
+  production, clear cache or disable swap. Historical near-empty swap still
+  cannot be treated as a fresh32MiB-floor pass.
+- The retained PG floor is512MiB; selecting a128MiB rather than192MiB PGDATA
+  tmpfs does **not** lower the512MiB PG cgroup admission requirement. PG below
+  512MiB is currently rejected and would need changed limits plus relevant
+  synthetic OOM/startup/restore/oracle/controller-loss proof before proposal.
+  A smaller **phase-specific helper** cap could avoid reserving the decode's
+  whole384MiB during restoration: proven128MiB helper +512MiB PG +unchanged
+  1,088MiB production reserve requires1,728MiB MemAvailable. Even that arithmetic
+  exceeds historical available RAM by68,243,456bytes, and does not fix swap.
+  Actual Python/client/artifact parsing peaks and separate decoder/helper
+  controls must be measured;128MiB is not asserted sufficient for real inputs.
+- Component restores are **already serial**, but retain every restored DB for
+  final globals/sequence/DB/file oracles. Serial scheduling does not replace
+  the combined PGDATA peak with the largest single DB. A fresh disposable
+  container per DB might reduce peak, but the current helper does not implement
+  that scope. Individual DB qualification cannot silently replace the retained
+  full-cluster final comparisons or omit databases; any such narrow route needs
+  explicit coverage semantics and focused proof. If the largest measured DB
+  itself exceeds the tmpfs cap, ordering alone cannot help.
+- Existing root disk may support a private quota-limited disk-backed target if
+  measured decoded+PGDATA/WAL/index/temp peaks plus production reserve fit.
+  This needs a separately qualified storage-binding/quota variant of the same
+  helper; the current tmpfs route cannot be bypassed. It uses existing disk,
+  not a new cloud volume. An already available private alternate host is only
+  an option after an explicit data-movement decision; current no-data-out scope
+  does not permit sending a real archive to CI/development infrastructure.
+
+Five additional offline checks of the unchanged component-budget validator
+confirmed the1,728MiB phase-helper arithmetic, equal memory admission for
+128/192MiB PGDATA, PG511MiB rejection and historical-memory failure. They do
+not measure real helper peaks or qualify that smaller helper profile.
+
+The900second batch below remains a **design**, not an executable permission
+request. Complete these narrow changes in the existing caller/helper first:
+
+| Implementation before concrete acceptance | Required proof / fixed boundary |
+| --- | --- |
+| Fixed batch binding in the TAT caller | Final literal body bytes/SHA; Content+Timeout900 settings binding, closed safe output<=8KiB, bounded process/polling and separate unused version ledger. Preserve existing report/backup profiles and consumed records; no generic argv/path/credential input. |
+| Exact source-only helper delivery | All five retained dependencies and exact file hashes, safe existing private delivery path or verified pre-installed identity, and provider/client Content limits checked for the actual final package. The290,787-byte package being under1MiB does not prove it fits a TAT body. No assumed file-transfer connector, install, image pull or production-data transfer. |
+| Serial helper orchestration | Reuse observer, resource worksheet, decode, component restore and cleanup; private resident-artifact index, exact source/image/SQL policy and phase precheck/budget binding. Stop on changed source, missing independent capture oracle, unsupported coverage or measured peak. No live source DB query, new capture or automatic retry. |
+| Receiver CPU/RAM/disk bounds | Verify effective whole-helper cgroup/children limits before work, no added swap, closed write-path manifest and total peak; fail if controls cannot be observed. Current PG512–1024MiB/CPU1 limits and decoder AS do not bound the entire batch. Do not claim that a budget JSON alone enforces them. |
+| Deadline/controller-loss and reconciliation | Whole deadline plus independent owned cleanup supervisor, durable uncertainty, existing identity-bound recovery entry and positive absence/resource readback. Keep source/ledgers. Cloud settings restoration requires the fixed caller or existing owner API after connection recovery; controller loss cannot guarantee that API mutation within900s. Unverified rollback stays failed/unresolved, with no re-invocation. |
+| Verification and final packet | Offline positive/negative gate, source-change, stale input, cap exhaustion, interruption, safe-output and cleanup-identity contracts; then applicable bounded synthetic receiver/restore proof on an existing authorized target. Bind final code/image/operation/cleanup identities before asking for one real batch acceptance. No production-first trial, new cloud resources or full ten-service rerun. |
+
+No broad900second approval is requested now. After that executable packet exists,
+one acceptance can still cover all admitted phases and derived data hashes,
+with the unchanged fail-stop policy below; it need not become one question per hash.
 
 ## One conditional approval for same-host recovery — 2026-10-06
 

@@ -20,7 +20,9 @@ real-data isolated application restore, migration, deployment or rollback.
 Those remaining actions use the [existing owner recovery page](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#read-only-recovery-inventory--2026-10-06).
 The [current operations readback](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#verified-existing-operations-routes--2026-10-06)
 also confirms the existing backup-command settings GET works; both execution
-ledgers are consumed and no current restore/file-execution route is verified.
+ledgers retain terminal submissions. Backup is one-shot; host-report is hourly,
+so its old terminal record alone does not bar a newly authorized refresh. No
+current restore/file-execution route is verified.
 Its [next supported isolated step](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#next-supported-isolated-recovery-step--2026-10-06)
 now uses the existing offline worksheet with unknown-preserving arithmetic and
 the retained local decode/component/oracle/cleanup path. Actual host/file/DB
@@ -36,6 +38,15 @@ the small fixed900second carrier/receiver extension and its hard-limit/cleanup
 proof remain required before a concrete executable acceptance. No new permission,
 TAT modification/invocation, backup read, host resource creation or data transfer
 occurred; actual production recovery/deployment remain unqualified.
+At11:31:33UTC the unchanged fixed host-report refresh returned local
+`ReportActivationBlocked`, with zero cloud calls and unchanged ledger. No fresh
+memory/disk/swap was obtained; historical values remain stale. The owner page's
+[refresh result and smallest next action](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#host-only-refresh-stopped-at-the-current-activation-gate)
+distinguish the hourly report from consumed backup and list phase-specific
+memory/serial/disk alternatives plus the missing900second implementation.
+The next concrete action is a fixed report-route activation reconciliation,
+not permission for an unimplemented broad restore. No backup, alternate identity,
+command/configuration/permission change or restore was attempted.
 No further ten-service rerun is requested or authorized. This file is the single
 latest qualification entry; the dated records below retain their own identities.
 
