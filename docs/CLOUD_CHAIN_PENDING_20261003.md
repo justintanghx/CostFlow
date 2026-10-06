@@ -25,7 +25,7 @@ No token, raw API body or owner-machine path is copied into this update.
 | Product CI | [Draft PR #3](https://github.com/justintanghx/CostFlow/pull/3) remains open/draft/unmerged. Head [`be96ac2128ad6cb3553d969e201a1de88d501ae5`](https://github.com/justintanghx/CostFlow/commit/be96ac2128ad6cb3553d969e201a1de88d501ae5), tree `c4ad329de3aba79d2972c484eba53dbb10407a09`; its two parents are `256cf5ae560d82330e14523f52f823150098bda6` and preserved main `916c85b88e7fe1d364d134a846fb624272cb1c58`. [Run37327558356 attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37327558356) passed all six jobs: windows-a/b/c, postgres-server/publication/coverage. Original JUnit: 11,861 entries, zero failures/errors, four retained optional skips; 11,633 parent nodes allocated once and 228 subtests passed. Workflow SHA256 `c32cbfbd5249841e9cf5745206c64e8e8ce2f978f08dd7c7f1e76937de678791`. | Exact retained product CI passed. Five report artifacts total 13,903,173 B, one-day retention, observed conservative upper 202 units against the approved 270-unit/55-MiB cap. No repeat full CI follows from documentation or this controller candidate. |
 | Generic unsigned producer | Installed control [`0167dc04b19888b0b87dcc691ab897d2ab33670c`](https://github.com/justintanghx/CostFlow/commit/0167dc04b19888b0b87dcc691ab897d2ab33670c), tree `bc8064437f4d1bea345507f8c105fcf005ecdbd3`. [Run37404489708 attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37404489708), job112078891448, passed authentication, real unsigned build/self-test, one pack, all original transport/artifact readbacks and six-field handoff; 512 Windows seconds, individually ceil9 minutes/18 units. Product source is the accepted PR head; application/lock/recipe bytes remain bound to frozen `550d14fbfb4d90867b66c639fff75237c456020d`, tree `836b8ae9d03b987b198cbaef4976bde835dd3bcf`, `2.4.7-rc.1`. | This is unsigned app payload and its signing-input sidecar. The ZIP has no Setup/FullSetup/Update.exe/nupkg/RELEASES installer assets. Build/pack acceptance does not qualify installation or update behavior. Earlier producer failures remain failed, consumed attempts. |
 | Ten-service cloud closed loop | Construction [`b636370569fe572a29279fad7b61880199124396`](https://github.com/justintanghx/CostFlow/commit/b636370569fe572a29279fad7b61880199124396), tree `9e1ba090e75415b5fbeaf240bde940a1cb189b2f`; actual runtime source [`53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2`](https://github.com/justintanghx/CostFlow/commit/53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2), tree `30918ba1fef008d296b4b1c761b3034cabc52230`. [Run37412719979 attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37412719979), job112104521163, passed in336 Linux seconds. The sanitized summary says `native_ten_service_qualified=true`, runtime passed, all ten services running together in both snapshots, auth/session/TLS/Admin/SQL/projection/worker/retention oracles and owned runtime/image/SDK cleanup passed. Runtime receipt SHA256 `d42508a7a758d72a2e27db2561fe1cbe814e4954bfecf3fb225d12d928124774`. | Bounded hosted synthetic closed loop only. `production_calls=0` and `production_recovery_qualified=false`; ephemeral VM teardown is not observed. It does not prove a production backup, fresh physical server restore, deployment capacity or production image/config acceptance. |
-| Real internal Signing and replay | Owner-installed tag [`costflow-signing-fixed-v6`](https://github.com/justintanghx/CostFlow-Signing/tree/costflow-signing-fixed-v6), commit `babb3fda020b33530317882a6459a8e2d353383e`, tree `febc197622ed6ebc71ded4122606f5014a9e78fb`. [First run37449626136](https://github.com/justintanghx/CostFlow-Signing/actions/runs/37449626136), job112222762698, attempt1, succeeded in252 seconds; every signed byte, 13 receipts, Root and owned-key positive cleanup passed. [Replay run37451304545](https://github.com/justintanghx/CostFlow-Signing/actions/runs/37451304545), job112228269761, attempt1, produced the accepted expected `failure`/`FIXED_ARTIFACT_REPLAY` in109 seconds, before PFX exposure/native signing/Root mutation. Full diagnostic bytes passed. Acceptance completed `2026-10-06T10:42:13.797913Z`, before replay deadline `10:45:09.524893Z`. | Scoped internal native signing plus replay accepted; public release/promotion, consumer trust/SmartScreen and Windows install/upgrade remain false. The first controller invocation initially failed strict title identity; later same-run strict checks passed. Do not claim the initial unattended invocation was error-free. No third/reissued dispatch, clock reset or deadline extension occurred. |
+| Real internal Signing and replay | Owner-installed tag [`costflow-signing-fixed-v6`](https://github.com/justintanghx/CostFlow-Signing/tree/costflow-signing-fixed-v6), commit `babb3fda020b33530317882a6459a8e2d353383e`, tree `febc197622ed6ebc71ded4122606f5014a9e78fb`. [First run37449626136](https://github.com/justintanghx/CostFlow-Signing/actions/runs/37449626136), job112222762698, attempt1, succeeded in252 seconds; every signed byte, 13 receipts, Root and owned-key positive cleanup passed. The payload has3,106 files/421,705,442 B with one signing target; 13 counts receipts, not payload files. [Replay run37451304545](https://github.com/justintanghx/CostFlow-Signing/actions/runs/37451304545), job112228269761, attempt1, produced the accepted expected `failure`/`FIXED_ARTIFACT_REPLAY` in109 seconds, before PFX exposure/native signing/Root mutation. Full diagnostic bytes passed. Acceptance completed `2026-10-06T10:42:13.797913Z`, before replay deadline `10:45:09.524893Z`. | Scoped internal native signing plus replay accepted; this is application payload, not an installer. Public release/promotion, consumer trust/SmartScreen and Windows install/upgrade remain false. The first controller invocation initially failed strict title identity; later same-run strict checks passed. Do not claim the initial unattended invocation was error-free. No third/reissued dispatch, clock reset or deadline extension occurred. |
 
 ### Immutable artifact references and expiry
 
@@ -46,11 +46,23 @@ regeneration. Git/source identities and receipt hashes do not recreate expired b
 | 37404489708 / 11387235747 | costflow-unsigned-signing-inputs | 448,573 | `7bad1444e7bd4e9309606a7ad25222bd4ed670d125ceb0fbbdbc1ec9d9fbd729` | 2026-10-07T02:38:58Z |
 | 37412719979 / 11389733758 | ten-service-cloud-summary-37412719979 | 5,279 | `ecc4efffbeac41c8150df8e29145067ea3093a74ee03a8979e97e424250dc2b1` | 2026-10-07T04:19:51Z |
 
-The Signing owner's final record confirms exactly two new artifacts totaling
-186,900,163 B, retention 86,396/86,399 seconds (each at most one day), and verified
-all original signed/diagnostic bytes. Individual artifact IDs/digests/absolute expiry
-timestamps have not yet been forwarded to Recovery and cannot be read with this connection.
-Those exact fields remain a handoff gap; do not invent them from run IDs or retention duration.
+The owner subsequently forwarded the first signed artifact's exact original binding:
+run37449626136, attempt1, **artifact11406935685**, 186,898,300 B,
+SHA256 `266ece23a8bb80125691c0f407f64b3d6d0e2e997cea1c1a378aedee0b3d1c32`,
+created `2026-10-06T10:29:01Z`, expires **2026-10-07T10:28:57Z**.
+Its application payload has3,106 files totaling421,705,442 B; the sole signed target is
+`CostFlow.exe`, 30,113,304 B, SHA256
+`7ff5f9db4a627d733cc8497e6bcdd752be4df6b8bde78ab676d1f444e1c6ed28`.
+It is not an installer; the 13 accepted receipts are separate from the payload file count.
+Original binding record SHA256 is
+`59128844693cc764d4daa3945034f4b74b61e6b39d0135ce089942a2a42082c8`.
+This remains parent-forwarded owner metadata, not an independent Recovery Signing API read.
+
+The Signing owner's final record confirms exactly two new artifacts totaling186,900,163 B,
+retention86,396/86,399 seconds (each at most one day), and verified all original signed and
+diagnostic bytes. Replay's independent artifact ID/digest/absolute expiry remains unforwarded
+and unreadable with this connection. Retain that exact handoff gap; do not infer replay
+metadata from the first artifact, aggregate bytes, run ID or retention duration.
 
 The installed Signing workflow SHA256 is
 `9e4ff9977b64a78fafc034b0426e1891e1760d9312b4dd50f6edfd4fa7425439`;
@@ -155,7 +167,11 @@ before continuing. At this update's direct readback, CostFlow main remains
 `916c85b88e7fe1d364d134a846fb624272cb1c58`; both original development refs remain
 `95fda64de9e06ddd31be23edcf09319dee42740a`. No PR/main merge, release, production deployment,
 binary build, signing task or workflow/policy activation is performed here.
-This document was prepared locally; publishing its reviewed docs-only commit is a separate action.
+The five-file docs-only commit `ba0b26b4d044867471cb1fc253e7d21239a3915a`, tree
+`9e4d7aab86e409d77bef2c3a11852d2d97db1fdf`, was normally pushed to
+`docs/cloud-construction-handoff-20261006` and read back exactly, with zero associated
+Actions runs or PRs. The subsequent first-artifact binding correction changes this status
+page only; it grants no native operation or wider qualification.
 
 ## Historical preparation record — October 3–5
 
