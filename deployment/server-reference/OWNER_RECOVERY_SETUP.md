@@ -417,7 +417,87 @@ They cover normal batch completion, source/precheck drift, unsupported/changed
 budgets, write limits, missing ownership and controller loss while decoding.
 Native cgroup/Go/PG/OOM enforcement, real capture/custody, measured PGDATA/daemon
 peaks, resource recovery and900second carrier/polling/private delivery remain
-open. No server, SDK, actual cgroup, production data, activation or CI run occurred.
+open. That offline implementation performed no Tencent/SDK call, actual helper
+cgroup operation, production access, activation or CI run; the separate tiny
+native Compose follow-up below has a narrower Docker-only scope.
+
+### Native follow-up and one on-site batch — 2026-10-06
+
+The current D cloud workspace has Docker28.4.0, Compose2.40.3 and the already
+cached public Ubuntu22.04 digest. The six previously skipped native Compose
+cases required explicit `COSTFLOW_TEST_COMPOSE_IMAGE`; no parser was missing.
+They now pass in17.59seconds: three shell/fail-stop cases and three health-order
+cases, each with positive owned-container absence. Containers returned to0,
+images stayed6, no image was pulled/built and no production endpoint was used.
+This closes those six opt-in skips only; it is not native PG15, helper cgroup,
+Go-under-worker-limit, full900second expiry or production recovery evidence.
+The [technical preparation](../../docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md#native-compose-follow-up-and-current-executor--2026-10-06)
+records original safe receipt hashes and exact limits.
+
+Current process UID/EUID1000 and cgroup mount `/..` at `/sys/fs/cgroup` is read-only;
+the retained read-only prerequisite probe returns `helper_initial_cgroup_unverified`.
+The outer CPU quota is4CPU, memory.max16GiB; these are this cloud executor's facts,
+not the Tencent server's resource measurements. Docker can apply container
+settings, but that does not grant the controller a writable initial helper cgroup.
+The fixed Supabase PG15 image is also absent locally. Full native batch work is
+therefore blocked here; root/remount/privileged-container workarounds and image
+acquisition were not performed.
+
+**Minimum targeted hosted plan, preparation only:** reuse the existing
+`tests/native_same_host_supabase_recovery.py` and component fixture/receipt helpers
+with one future `--batch-controls` selector. That selector is not implemented or
+callable yet; the existing25minute `--run` and15minute component workflow are not
+this plan. Keep existing workflows disabled/byte-identical and do not dispatch.
+A future frozen-source one-job Linux standard x64 entry has timeout<=10minutes,
+no matrix/retry, read-only contents, no repository secrets, no Tencent/DSN/rclone/
+backup routes, fresh unused activation identity and a fresh verified GitHubFree
+$0 Stop-Usage review covering10minutes plus the tiny artifact reservation. The
+old October3 quota/ref approvals are not reusable authorization.
+
+| Directed step | Maximum seconds / gate | Evidence it can close |
+| --- | --- | --- |
+| Frozen checkout and eligibility | 30 total; existing Python/stdlib/zstd/Docker, root plus writable initial cgroup2 with already enabled CPU/memory/PID controllers; root>=16.5GiB before a cold pull and original post-pull memory/root/swap floors; no competing owned target. Fail before a pull if incompatible. | Actual runner eligibility or an honest blocked report; never enable ancestor controllers. |
+| Exact public PG image | <=240, at most one official pull if absent; keep the retained exact PG15 image ID/digest/amd64/startup/default hashes and original root-growth ceiling. Recheck12.25GiB root and32MiB swap after acquisition. | Real image/client/default availability; no substitute PG17 image. |
+| One serial source fixture | <=60; reuse two synthetic databases/globals, tiny source-independent SQL oracles and files/config/attachments from the retained component fixture, compressed/custom artifacts<=8MiB, no real backup. One active PG container. | A small real PG15 capture and oracle source; not production capture provenance. |
+| Target and directed controls | <=160; profileB768MiB/384MiB PGDATA,1CPU/256PIDs/no added swap; existing helper384MiB/1CPU/64PIDs, worker320/56, watcher64/8 and704MiB pre-entry reserve. Require fresh MemAvailable>=2560MiB. One positive restore, one real controller SIGKILL, one shorter native deadline, plus bounded CPU/PID/worker-OOM/file-limit probes in owned groups. Stop on failure; no profile increase or assertion relaxation. | Real Go client startup inside worker, kernel controls/events, source/target oracle and readback, watcher survival/lock/owned cleanup under loss or OOM, native sparse per-file failure. Record actual group/process/file/daemon peaks, not only Docker HostConfig. |
+| Owned cleanup | final90 reserved, absolute deadline; exact source/image/run/budget/inode matching, container/cgroup/worker absence, fresh resource readback. Source fixture and owned private temporary files removed using the existing literal cleanup. | Actual absence and observed recovery, or explicit cleanup-incomplete status. |
+| Safe receipt delivery | final20 reserved; <=16KiB closed JSON plus<=4KiB digest/terminal summary, <=32KiB artifact reservation, retention1day, preserve on failure through the existing receipt mechanism. | Actual bounded report preservation/upload, if both steps run; no dumps/raw SQL/keys/environment values. |
+
+The row ceilings total600seconds. They are a proposal, not measured execution
+or an implemented hosted entry. Within<=10minutes, a native *shorter* absolute
+deadline can prove expiry/kill/cleanup wiring while leaving production constants
+810+90 and all resource/ownership gates unchanged. It cannot observe a literal
+900second wall-clock expiry; that needs at least15minutes. Keep
+`real_900second_elapsed_verified=false` and `production_restore_accepted=false`.
+The retained offline900second arithmetic and new native short-deadline evidence
+must remain distinct. This plan does not prove the Tencent TAT900second carrier,
+server fit, real backup/ten-service parity, application migrations or rollback.
+Do not rerun the already accepted ten-service matrix to answer these narrower gaps.
+
+**One future on-site operation:** accept one concrete packet once, then execute
+its phases continuously without requesting approval for each derived SHA.
+Necessary permission and technical eligibility are separate:
+
+| Necessary scoped permission | Technical prerequisite; permission alone does not supply it |
+| --- | --- |
+| One named existing private administrator executor may read the completed capture/index and these fixed resource paths, create only the new helper cgroup/private attempt/isolated target, and perform its exact cleanup. UID998 host-report rights are insufficient. No live production DB/config/business read or production write is included. | Authentic already-completed matching-capture DB/globals/files/config/attachments/images/oracles, reviewed mappings and combined PGDATA peak; one unused packet; existing interpreter/decoder/cached image/defaults; native controls qualified; fresh profile memory, root>=12.25GiB and swap>=32MiB. Missing capture stays a blocker, not an implicit new dump/fence. |
+| If the fixed TAT route is selected, approve the exact new Content/Timeout900 version and one invocation plus restoration of the original settings, with named executor and actual state continuity. Preserve old ledgers; no broad TAT/CAM/account grant. | Implemented/hash-reviewed900second carrier, bounded polling, `-I -B -S` package launcher, detached cleanup and <=8KiB private-safe delivery; current50second command/90second caller cannot perform it. Hosted helper proof does not supply this carrier. |
+| Only if ciphertext is needed, the owner supplies the existing selected private destination and separate existing decrypt custody; no new key/storage/grant or CI dump transfer. | Completed private encrypted transfer/readback/retention evidence and existing $0 quota/traffic fit. This restore batch does not create a backup, transfer or destination. |
+
+The executable sequence is: **verify fixed launcher/source/defaults and unused
+state/settings restoration hook → fresh RAM/root/swap/storage gate → private
+capture/component/oracle binding → cached image/owned-flight checks → stable daily
+observation<=50s → bounded decode<=180s → refreshed admission and one component
+restore/oracles<=300s → detached exact cleanup<=90s → source/settings/absence/
+resource readback and closed receipt**. One absolute810+90 lifetime covers the
+helper work/cleanup; startup, carrier and delivery must fit their separately
+reviewed envelope. A failed gate stops later work and preserves unknown state.
+
+This single batch can accept **real captured components in an isolated PG target**.
+It does not deploy or migrate production, start another ten-container stack on
+the4GiB server, or qualify application rollback. Those need the already documented
+current/rollback images, migration checksums and separately measured/accepted
+application target; do not silently add them to this bounded operation.
 
 ## One conditional approval for same-host recovery — 2026-10-06
 

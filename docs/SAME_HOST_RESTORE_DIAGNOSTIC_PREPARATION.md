@@ -347,3 +347,53 @@ The five reviewed helper dependencies total **360,632bytes** before packaging:
 Only the two changed helper-source pins in the inert runtime reference were
 refreshed. Published activation/connection/backup templates, archived receipts,
 report ledgers, the saved e7a82530 checkout and Python3.13.7 remain unchanged.
+
+## Native Compose follow-up and current executor — 2026-10-06
+
+The six skips in the780-pass scoped suite were exactly the opt-in checks in
+`test_server_rebuild_reference.py`: three pooler shell/failure cases and three
+health dependency cases. Each required `COSTFLOW_TEST_COMPOSE_IMAGE`; the Compose
+parser case already passed. This cloud executor has Docker28.4.0/Compose2.40.3
+and cached Ubuntu22.04. Selecting only that existing immutable public image
+closed all six skips: **6 passed,124 deselected in17.59seconds**. The selector was
+`native_compose_preserves_pooler_shell or native_compose_waits_for_health`; no
+other matrix or PG source/ten-service fixture was rerun.
+
+Image `ubuntu@sha256:b1066385161d28ddf6bc7e7b28a9170eec11484c821d1a5150d176cbde41d7f7`
+and image ID `sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55`
+were present before execution. Per shell/health container retained64MiB memory
+and equal swap limit,0.25CPU,32PIDs, network-none, readonly root, dropped caps,
+no-new-privileges, no production bind or published port,20second intrinsic
+lifetime. At most two containers were used concurrently. Readback proves shell
+argv/escaping, failed-stage stop, health-before-dependent ordering and positive
+owned cleanup. Docker HostConfig limits were checked; this is not a kernel
+helper-OOM/CPU/PID stress test, real Supavisor migration, PG15 restore or900second
+expiry. All six observations have `owned_container_absent=true`; final daemon
+counts were containers0/running0/images6, unchanged from initial0/0/6. No pull,
+build, cloud allocation, production access or workflow activation occurred.
+
+The original safe six-row observations are4,283bytes, SHA-256
+`5c38920026b8ee83530498657be87a1d78659790928d420e7806437ade49d268`;
+JUnit is1,189bytes, SHA-256
+`a5dedc879b4759be2b12f5e05e2b9ea5d84d6ccdf947eede8d090f59d71f1a1a`.
+They remain in the task's temporary evidence directory; this document records
+scope/hash/results without a second report/archive framework. Original tested
+source is504f7cc0; the retained helper/oracle hashes above remain unchanged.
+
+Read-only capability checks at about13:28UTC observed current UID/EUID1000,
+cgroup2 mount-root `/..` with readonly mount options, membership `0::/`, outer
+`cpu.max=400000 100000`, `memory.max=17179869184`. The retained helper prerequisite
+returns `helper_initial_cgroup_unverified`, without creating/writing a cgroup.
+The local cached image list does not include the pinned Supabase PG15 image.
+These facts block the **full native batch here**, even though Docker's declared
+container-limit support is available. They are cloud-executor facts and supply
+no fresh Tencent memory/disk/swap measurement. No privileged container, ancestor
+controller change or alternate PG image was used to manufacture eligibility.
+
+The [one-job hosted plan and precise on-site batch](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#native-follow-up-and-one-on-site-batch--2026-10-06)
+are preparation only. The10minute proposal preserves resource gates and can
+measure native controls/Go/short-deadline cleanup, but cannot wait a literal
+900seconds. Its future selector/activation/zero-cost allowance/carrier remain
+unimplemented/unaccepted; existing disabled workflows and consumed refs remain
+unchanged. Keep accepted ten-service synthetic evidence and do not repeat its
+unrelated matrix.

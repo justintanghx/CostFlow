@@ -74,8 +74,19 @@ retains the global lock through detached cleanup and rejects wrong-SHA/foreign
 files. The source-oracle interface binds all databases/six components to the
 independently expected capture and SQL/output/source hashes before decode.
 Owned local zstd/exec/fork fault tests use injected host/Docker facts and simulated
-controls; physical cgroups, actual Go CLI and daemon/PGDATA peaks remain open; no server or actual
-cgroup was operated and production recovery/deployment remain unqualified.
+controls; physical helper cgroups, Go-under-worker-limit and daemon/PGDATA peaks
+remain open. That504f7cc offline implementation operated no Tencent server or
+helper cgroup; production recovery/deployment remain unqualified.
+The [native Compose follow-up](SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md#native-compose-follow-up-and-current-executor--2026-10-06)
+closed the six explicit cached-image opt-in skips:6 passed in17.59seconds, all
+owned containers absent, no image acquisition and final daemon0containers/6images.
+This proves only shell/fail-stop and health ordering under the retained tiny
+container settings. The current cloud workspace's non-root, readonly/non-initial
+cgroup mount and missing pinned PG15 block the full native batch. The owner page
+now has one inert<=10minute hosted control plan and one exact continuous on-site
+batch separating scoped permission from technical prerequisites. No workflow was
+changed/dispatched; full900second elapsed expiry, TAT carrier, production fit and
+capture/application/rollback qualification remain open.
 No further ten-service rerun is requested or authorized. This file is the single
 latest qualification entry; the dated records below retain their own identities.
 
