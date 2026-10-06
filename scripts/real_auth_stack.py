@@ -68,6 +68,7 @@ def startup_codes(raw):
         "declarative_config_open_failed": b"could not open declarative config file",
         "lmdb_error": b"mdb_",
         "docker_start_rejected": b"error response from daemon:",
+        "docker_ps_pid_field_missing": b"couldn't find pid field in ps output",
         "logging_driver_initialization_failed": b"failed to initialize logging driver",
         "logging_compression_single_file_conflict": b"compression cannot be enabled when max file count is 1",
         "oci_runtime_create_failed": b"oci runtime create failed",
@@ -132,7 +133,7 @@ def startup_codes(raw):
     return sorted(set(result)) or ["unclassified_output"]
 
 
-def docker_error_diagnostic(stdout, stderr, *, redactions=None):
+def docker_error_diagnostic(stdout, stderr, *, redactions=None, operation=None):
     """Classify the original failed CLI result before its private text is lost."""
     maximum = 16 * 1024
     raw = bytearray()
@@ -153,6 +154,8 @@ def docker_error_diagnostic(stdout, stderr, *, redactions=None):
     result = {"codes": startup_codes(raw), "os_error_numbers": numbers,
             "classified_bytes": len(raw), "classification_limit_bytes": maximum,
             "classification_truncated": truncated}
+    if operation is not None and operation != "start" and "docker_start_rejected" in result["codes"]:
+        result["codes"] = sorted((set(result["codes"]) - {"docker_start_rejected"}) | {"docker_daemon_rejected"})
     if redactions is not None:
         from scripts.ten_service_cloud_ci import redacted_docker_error
         result["error_structure"] = redacted_docker_error(bytes(raw), redactions=redactions, truncated=truncated)

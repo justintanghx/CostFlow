@@ -1,0 +1,141 @@
+{
+  "schema": "costflow.synthetic_native_top_control.v1",
+  "docker_version": "28.4.0",
+  "cached_image_id": "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+  "maximum_containers": 1,
+  "memory_mib": 384,
+  "cpu_millicores": 200,
+  "maximum_seconds": 40,
+  "pulls": 0,
+  "published_ports": 0,
+  "DB_calls": 0,
+  "production_calls": 0,
+  "native_ten_service_qualified": false,
+  "generated_create_options_preserved": true,
+  "old_format": {
+    "ps_args": [
+      "-eo",
+      "args"
+    ],
+    "exit_code": 1,
+    "error_structure": {
+      "text": "Error response from daemon: Couldn't find PID field in ps output\n",
+      "truncated": false,
+      "limit_characters": 1024,
+      "scope": "owned_synthetic_docker_error"
+    }
+  },
+  "fixed_format": {
+    "ps_args": [
+      "-eo",
+      "pid,args"
+    ],
+    "exit_code": 0,
+    "columns": [
+      "PID",
+      "COMMAND"
+    ],
+    "actual_spawn_workers": 2,
+    "distinct_worker_PIDs": 2,
+    "raw_public_fixture_output_sha256": "54ed0d7acf8a9cc9fce7ce6260c8268c047d68555e6dc8425f0aa40ddd739ca0"
+  },
+  "real_Acquisition_command_wrapper_used": true,
+  "original_top_failure_metadata": {
+    "operation": "docker_top",
+    "output_limit_bytes": 65536,
+    "returncode": 1,
+    "captured_bytes": 65
+  },
+  "current_source_code_sha256": {
+    "scripts/phase9_synthetic_api_rehearsal.py": "0868059c203cc3e0b300345fc2f0f13630272dd14c692e642fc27f480a61dc59",
+    "scripts/real_auth_stack.py": "c6546e3ae69010808d26aa58287c9710f630df5f6f06d658cabb5da83ad2a9b4",
+    "scripts/ten_service_cloud_ci.py": "a4255a59f733fb335e44212c3e99fcec2afd2fb32b35daa0f3ef1c956c073fec"
+  },
+  "adaptations": [
+    "Cached image and Python3.10 two-spawn fixture replace unavailable shipping image/deadline entrypoint/payload; all generated owner/resource/security/log/private-network options retained."
+  ],
+  "generated_create_argv_sha256": "cb09b0eb65423343054266c77731111404046e328f4dc25729141e6b38abea06",
+  "cleanup": {
+    "complete": true,
+    "errors": [],
+    "resources": {
+      "processes": [
+        {
+          "pid": 239304,
+          "create_time": 1791252982.15,
+          "port": null,
+          "absent": true
+        },
+        {
+          "pid": 239288,
+          "create_time": 1791252982.05,
+          "port": null,
+          "absent": true
+        },
+        {
+          "pid": 239279,
+          "create_time": 1791252981.94,
+          "port": null,
+          "absent": true
+        },
+        {
+          "pid": 239214,
+          "create_time": 1791252981.74,
+          "port": null,
+          "absent": true
+        },
+        {
+          "pid": 239204,
+          "create_time": 1791252981.64,
+          "port": null,
+          "absent": true
+        },
+        {
+          "pid": 239194,
+          "create_time": 1791252980.33,
+          "port": null,
+          "absent": true
+        },
+        {
+          "pid": 239185,
+          "create_time": 1791252980.23,
+          "port": null,
+          "absent": true
+        },
+        {
+          "pid": 239176,
+          "create_time": 1791252980.12,
+          "port": null,
+          "absent": true
+        },
+        {
+          "pid": 239156,
+          "create_time": 1791252980.02,
+          "port": null,
+          "absent": true
+        },
+        {
+          "pid": 239146,
+          "create_time": 1791252979.92,
+          "port": null,
+          "absent": true
+        }
+      ],
+      "containers": [
+        {
+          "name": "cf-ten-840db210bb88418b8616e81576a9bbfa-ai_gateway",
+          "image_id": "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+          "absent": true,
+          "id": "e0ac5eb31fe2afcb9a7e13b79fd316fcb8dfce60a59c70d3224875e42fdc763d"
+        }
+      ],
+      "network": {
+        "name": "cf-ten-840db210bb88418b8616e81576a9bbfa",
+        "absent": true,
+        "id": "7f0f6015ebd2f51e24de67d5928bc276c23e9831a71c5f3e419d98a21eef161a"
+      },
+      "ports": []
+    }
+  },
+  "elapsed_seconds": 3.0911979890079238
+}

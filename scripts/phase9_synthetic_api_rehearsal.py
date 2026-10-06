@@ -656,7 +656,7 @@ class TenServiceStack(auth_stack.OwnedStack):
                 self.last_command_failure = {"operation": operation, "exit_code": result.returncode,
                     "captured_bytes": sum(len(v.encode() if isinstance(v, str) else v or b"")
                         for v in (stdout, stderr)),
-                    **auth_stack.docker_error_diagnostic(stdout, stderr, redactions=redactions)}
+                    **auth_stack.docker_error_diagnostic(stdout, stderr, redactions=redactions, operation=operation)}
             return result
         super().__init__({name: image["id"] for name, image in plan["images"].items()}, runner=observed)
         self.plan, self.check = plan, check
@@ -1299,7 +1299,7 @@ def _ten_health_schema(owner, admin_dsn, pooler_dsn, anon):
         data |= {"pooler_tenants": connection.execute("select count(*) from _supavisor.tenants where external_id='synthetic-ten'").fetchone()[0],
                  "pooler_metadata_tables": connection.execute("select count(*) from pg_tables where schemaname='_supavisor'").fetchone()[0]}
     _ten_stage(owner, "ai_worker_count")
-    top = owner.docker("top", owner.container_ids["ai_gateway"], "-eo", "args")
+    top = owner.docker("top", owner.container_ids["ai_gateway"], "-eo", "pid,args")
     workers = sum("multiprocessing.spawn" in line and "spawn_main" in line for line in top.splitlines())
     smoke.require(workers == 2, "ten_service_actual_ai_worker_count")
     data.update(health_statuses=statuses, native_health_exit_codes=native_result, ai_workers=workers)

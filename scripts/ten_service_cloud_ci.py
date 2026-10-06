@@ -1196,7 +1196,7 @@ class Acquisition:
         self.owner.deadline = self.deadline
         operation = argv[5] if docker else "archive"
         operation = operation if operation in {"info", "pull", "build", "cp", "create", "start", "wait", "rm", "exec",
-            "image", "container", "network", "volume", "archive"} else "operation"
+            "image", "container", "network", "volume", "archive", "top"} else "operation"
         slot = "cleanup_command_failure" if cleanup else "acquisition_command_failure"
         metadata = {"operation": ("docker_" if docker else "git_") + operation,
             "output_limit_bytes": 64 * MIB if argv[0] == "git" else 64 * 1024}
