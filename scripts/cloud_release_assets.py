@@ -905,7 +905,10 @@ def main(argv=None) -> int:
         manifest = json.loads(payload)
         stage = "manifest-plan"
         if args.payload_qa:
-            from scripts import cloud_windows_acceptance as qa
+            try:
+                from scripts import cloud_windows_acceptance as qa
+            except ImportError:
+                import cloud_windows_acceptance as qa
 
             binding = qa.payload_qa_binding(args.manifest, args.manifest_sha256)
             if (args.metadata_only or args.metadata_use_existing_token
