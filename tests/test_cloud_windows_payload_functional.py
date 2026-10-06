@@ -485,7 +485,7 @@ def test_copied_foreign_identity_cannot_hide_a_warning_window(tmp_path, name):
 
 @pytest.mark.parametrize("modal", [True, False, None])
 @pytest.mark.parametrize("change", [None, "pid", "path", "sha256", "session", "native", "root_hwnd",
-    "read_failure", "property_failure", "security", "preexisting"])
+    "read_failure", "property_failure", "security", "preexisting", "foreign_guard"])
 def test_bound_updater_root_is_captured_but_never_exempted(tmp_path, monkeypatch, modal, change):
     proof = {"bytes": 3874440, "sha256": "3efb777551ccb3c9bdfbde6eadee65cfd35e9abaa1cdffd776242f139212ebde"}
     owner = {"pid": 10, "created": 1.0, "path": str(tmp_path / "Update.exe"), "sha256": proof["sha256"],
@@ -516,11 +516,16 @@ def test_bound_updater_root_is_captured_but_never_exempted(tmp_path, monkeypatch
     monkeypatch.setattr(historical, "gui_target_native_identity", lambda *_:
         (31 if change == "native" else 30, 10, "b" * 64))
     observations = []
-    monkeypatch.setattr(historical, "guard_window_scope", lambda *_a, **_k: pytest.fail("Updater never reaches exemption/removal"))
-    with pytest.raises(RuntimeError):
+    def other_guard(current, *_a, **_k):
+        assert not current["windows"]
+        if change == "foreign_guard":
+            raise RuntimeError("Synthetic residual security or foreign window failure")
+    monkeypatch.setattr(historical, "guard_window_scope", other_guard)
+    with pytest.raises(RuntimeError) as failure:
         qa.functional_window_policy(current, baseline, {}, tmp_path / "CostFlow.exe", {}, {},
             updater_windows={20: owner}, updater_observations=observations)
-    assert len(observations) == (1 if change is None else 0)
+    assert type(failure.value) is (qa.UpdaterWindowObserved if change is None else RuntimeError)
+    assert len(observations) == (1 if change in {None, "foreign_guard"} else 0)
     if observations:
         assert observations[0]["is_modal"] is modal
         output = tmp_path / "summary.json"
@@ -801,11 +806,13 @@ def native_flow_simulation(tmp_path, monkeypatch):
             raise RuntimeError("synthetic lookup failed")
         return proc
     monkeypatch.setattr(psutil, "Process", get_process)
-    def hold(pid, path, launcher=None):
+    def hold(pid, path, launcher=None, *, terminate_owned=False):
         proc = processes[pid]
         proc.held = True
         assert proc.path == path
-        return {"api": None, "handle": proc, "identity": {"pid": pid, "path": path, "creation": proc.creation}}
+        assert terminate_owned
+        return {"api": None, "handle": proc, "identity": {"pid": pid, "path": path, "creation": proc.creation},
+                "terminate_owned": terminate_owned}
     monkeypatch.setattr(historical, "hold_owned_handle", hold)
     monkeypatch.setattr(historical, "close_owned_handle", lambda binding: handles.append(binding["handle"].pid))
     monkeypatch.setattr(historical, "bind_owned_process", lambda _ps, p, path, proof, parent, *_:
@@ -831,6 +838,7 @@ def native_flow_simulation(tmp_path, monkeypatch):
         return {"pid": proc.pid, "creation": proc.creation, "exit_code": proc.returncode or 0,
                 "exited": proc.returncode is not None, **({"exit_filetime": proc.exit_filetime} if exit_times else {})}
     monkeypatch.setattr(historical, "read_owned_handle", read)
+    monkeypatch.setattr(historical, "stop_owned_handle", lambda binding, timeout: binding["handle"].exit(1) or True)
     monkeypatch.setattr(historical, "python_ownership", lambda: {})
     def probe(*args, **kwargs):
         assert kwargs["role"] == "probe" and type(kwargs["timeout"]) is int and kwargs["timeout"] > 0
@@ -858,7 +866,7 @@ def native_flow_simulation(tmp_path, monkeypatch):
             assert mode[0] == "progress"
             assert next(iter(kwargs["updater_windows"].values()))["proof"] == {
                 "bytes": 3874440, "sha256": "3efb777551ccb3c9bdfbde6eadee65cfd35e9abaa1cdffd776242f139212ebde"}
-            raise RuntimeError("synthetic updater content remains unclassified")
+            raise qa.UpdaterWindowObserved("synthetic updater content remains unclassified")
         assert {w["hwnd"] for w in current["windows"].values()} == set(logins)
     monkeypatch.setattr(qa, "functional_window_policy", policy)
     user = element(selector="actual-runtime-username", isPassword=False)
@@ -906,11 +914,12 @@ def native_flow_simulation(tmp_path, monkeypatch):
     monkeypatch.setattr(historical, "loopback_server", lambda _: server)
     for name in ("start_loopback", "loopback_selfcheck", "loopback_health", "stop_loopback"):
         monkeypatch.setattr(historical, name, lambda *_a, **_k: None)
+    diagnostic = qa.diagnostic_state()
     def run(chosen=None, scope="full"):
         mode[0] = chosen
-        qa.functional_native_flow(context, packed, root, source, 0.0, stages, readings, scope=scope)
+        qa.functional_native_flow(context, packed, root, source, 0.0, stages, readings, scope=scope, diagnostic=diagnostic)
     return SimpleNamespace(run=run, stages=stages, launches=launches, probes=probes, processes=processes,
-        handles=handles, packed=packed, setup=setup, root=root, transition=transition)
+        handles=handles, packed=packed, setup=setup, root=root, transition=transition, diagnostic=diagnostic)
 
 
 def test_full_fake_flow_reaches_three_install_paths_restart_and_one_profile(native_flow_simulation):
@@ -960,6 +969,8 @@ def test_shipping_observation_reuses_one_root_without_full_acceptance(native_flo
     if mode == "progress":
         assert sim.stages["login_update_preflight"] == sim.stages["shipping_update_now"] == "passed"
         assert sim.stages["updater_progress"] == "blocked" and sim.stages["cleanup"] == "failed"
+        assert sim.diagnostic == {"expected_window_observed": True, "other_window_guards_passed": True,
+                                 "owned_cleanup_completed": True, "cleanup_failures": 0, "forced_owned_stops": 2}
     if mode == "ui_preflight":
         assert not sim.transition and sim.stages["shipping_update_now"] == "not-executed"
 
@@ -1071,3 +1082,171 @@ def test_unified_entry_refuses_execution_boundary_before_inputs_or_output(tmp_pa
         qa.run_payload_functional({}, tmp_path / "absent", tmp_path / "old.exe", tmp_path / "old.nupkg",
             str(tmp_path / "entry"), {}, confirmation, start.isoformat())
     assert not (tmp_path / "entry").exists()
+
+
+@pytest.fixture
+def observed_receipt(tmp_path, monkeypatch):
+    binding = qa.payload_qa_binding(qa.cloud_dev.ROOT / 'scripts/cloud_windows_payload_qa_binding.json', qa.PAYLOAD_QA_BINDING_SHA256)
+    source = {'commit': 'a' * 40, 'tree': 'b' * 40}
+    monkeypatch.setattr(qa.cloud_dev, 'check_source', lambda **kwargs: None)
+    stages = {name: 'not-executed' for name in ('owner_binding', 'payload_readback', 'pack_readback', 'candidate_first_install',
+        'baseline_for_setup', 'ordinary_setup_upgrade', 'baseline_for_shipping', 'shipping_update_now', 'login_update_preflight',
+        'updater_progress', 'automatic_restart', 'second_cold_gui', 'profile_preserved', 'cleanup')}
+    for name in ('owner_binding', 'payload_readback', 'pack_readback', 'baseline_for_shipping', 'shipping_update_now', 'login_update_preflight'):
+        stages[name] = 'passed'
+    stages.update(updater_progress='blocked', cleanup='failed')
+    reading = {**{key: binding['signed_executable'][key] for key in ('sha256', 'bytes')}, 'cms_signature': True, 'cms_assessed': True,
+               'signer_thumbprint': qa.SIGNER, 'unsigned_pack_generated': False, 'native_os_trust': native()}
+    diagnostic = {'expected_window_observed': True, 'other_window_guards_passed': True, 'owned_cleanup_completed': True,
+                  'cleanup_failures': 0, 'forced_owned_stops': 2}
+    bindings = {'owner_binding_sha256': qa.PAYLOAD_QA_BINDING_SHA256, 'manifest_sha256': qa.PAYLOAD_QA_RECEIPTS['unsigned-manifest.json'][1],
+                'receipt_aggregate_sha256': binding['success_receipts_canonical_sha256']}
+    root = {'window_identity_sha256': 'c' * 64, 'class_sha256': 'd' * 64, 'control_type_id': 50032,
+            'is_dialog': None, 'is_modal': None, 'window_pattern': None}
+    path = tmp_path / 'summary.json'
+    qa.write_functional_summary(path, source, bindings, stages, [reading], scope='shipping-observation', diagnostic=diagnostic,
+                                updater_observations=[root])
+    return path, source
+
+
+def test_observed_goal_completes_without_functional_or_security_qualification(observed_receipt):
+    path, source = observed_receipt
+    result = qa.check_shipping_observed_summary(path, qa.digest(path), source, 1)
+    assert result['observed'] and not result['qualified'] and not result['functional_passed']
+    assert not result['formal_trust_acceptance_qualified'] and not result['release_qualified']
+    assert json.loads(path.read_bytes())['stages']['cleanup'] == 'failed'
+
+
+@pytest.mark.parametrize('change', ['functional_passed', 'scope', 'release', 'cleanup_debt', 'cleanup_terminal', 'other_guards', 'typed_stop',
+    'no_roots', 'raw_root', 'raw_receipt', 'restart_entered', 'bad_native', 'wrong_main', 'wrong_signer', 'binding', 'source', 'exit', 'hash',
+    'duplicate', 'nonfinite'])
+def test_observed_goal_refuses_security_infrastructure_cleanup_and_receipt_failures(observed_receipt, change):
+    path, source = observed_receipt
+    value = json.loads(path.read_bytes())
+    exit_code = 1
+    if change == 'functional_passed':
+        value['functional_passed'] = True
+    elif change == 'scope':
+        value['scope'] = 'full'
+    elif change == 'release':
+        value['release_qualified'] = True
+    elif change == 'cleanup_debt':
+        value['diagnostic']['cleanup_failures'] = 1
+    elif change == 'cleanup_terminal':
+        value['diagnostic']['owned_cleanup_completed'] = False
+    elif change == 'other_guards':
+        value['diagnostic']['other_window_guards_passed'] = False
+    elif change == 'typed_stop':
+        value['diagnostic']['expected_window_observed'] = False
+    elif change == 'no_roots':
+        value['updater_windows']['observations'] = []
+    elif change == 'raw_root':
+        value['updater_windows']['observations'][0]['private_name'] = 'synthetic private'
+    elif change == 'raw_receipt':
+        value['private_path'] = 'synthetic private'
+    elif change == 'restart_entered':
+        value['stages']['automatic_restart'] = 'blocked'
+    elif change == 'bad_native':
+        value['pe_readbacks'][0]['native_os_trust']['status'] = '0x80096010'
+    elif change == 'wrong_main':
+        value['pe_readbacks'][0]['sha256'] = 'f' * 64
+    elif change == 'wrong_signer':
+        value['pe_readbacks'][0]['signer_thumbprint'] = 'F' * 40
+    elif change == 'binding':
+        value['bindings']['owner_binding_sha256'] = 'f' * 64
+    elif change == 'source':
+        value['source']['commit'] = 'f' * 40
+    elif change == 'exit':
+        exit_code = 0
+    raw = json.dumps(value).encode()
+    if change == 'duplicate':
+        raw = raw[:-1] + b',"functional_passed":false}'
+    if change == 'nonfinite':
+        raw = raw[:-1] + b',"private_value":NaN}'
+    path.write_bytes(raw)
+    expected = 'f' * 64 if change == 'hash' else qa.digest(path)
+    with pytest.raises((RuntimeError, ValueError)):
+        qa.check_shipping_observed_summary(path, expected, source, exit_code)
+
+
+@pytest.mark.parametrize('failure', ['generation', 'terminate', 'wait', 'exit', 'authority'])
+def test_owned_stop_uses_retained_object_and_requires_exact_terminal(monkeypatch, failure):
+    calls = []
+    class Call:
+        def __init__(self, result):
+            self.result = result
+        def __call__(self, *args):
+            calls.append(args)
+            return self.result
+    handle = object()
+    api = SimpleNamespace(TerminateProcess=Call(failure != 'terminate'), WaitForSingleObject=Call(258 if failure == 'wait' else 0))
+    binding = {'api': api, 'handle': handle, 'identity': {'pid': 10, 'creation': 20}, 'terminate_owned': failure != 'authority'}
+    readings = iter([{'pid': 11 if failure == 'generation' else 10, 'creation': 20, 'exited': False, 'exit_code': 259},
+                     {'pid': 10, 'creation': 20, 'exited': failure != 'exit', 'exit_code': 1}])
+    def read(actual_api, actual_handle, *, include_image):
+        assert actual_api is api and actual_handle is handle and include_image is False
+        return next(readings)
+    monkeypatch.setattr(historical, 'read_owned_handle', read)
+    with pytest.raises(RuntimeError):
+        historical.stop_owned_handle(binding, 1)
+    assert all(args[0] is handle for args in calls)
+    if failure in {'generation', 'authority'}:
+        assert not calls
+
+
+def test_owned_stop_success_never_looks_up_reused_pid(monkeypatch):
+    calls = []
+    class Call:
+        def __init__(self, result):
+            self.result = result
+        def __call__(self, *args):
+            calls.append(args)
+            return self.result
+    handle = object()
+    api = SimpleNamespace(TerminateProcess=Call(True), WaitForSingleObject=Call(0))
+    binding = {'api': api, 'handle': handle, 'identity': {'pid': 10, 'creation': 20}, 'terminate_owned': True}
+    states = iter([False, True])
+    monkeypatch.setattr(historical, 'read_owned_handle', lambda actual_api, actual_handle, **kwargs:
+        {'pid': 10, 'creation': 20, 'exited': next(states), 'exit_code': 1})
+    assert historical.stop_owned_handle(binding, 1) is True
+    assert calls == [(handle, 1), (handle, 1000)]
+
+
+@pytest.mark.parametrize('change', ['failed_without_stop', 'passed_with_stop'])
+def test_observed_goal_requires_cleanup_stage_to_match_actual_owned_stop(observed_receipt, change):
+    path, source = observed_receipt
+    value = json.loads(path.read_bytes())
+    if change == 'failed_without_stop':
+        value['diagnostic']['forced_owned_stops'] = 0
+    else:
+        value['stages']['cleanup'] = 'passed'
+    path.write_text(json.dumps(value))
+    with pytest.raises(RuntimeError):
+        qa.check_shipping_observed_summary(path, qa.digest(path), source, 1)
+
+
+def test_typed_window_observation_cannot_hide_natural_owned_process_failure(native_flow_simulation, monkeypatch):
+    sim = native_flow_simulation
+    read = historical.read_owned_handle
+    def natural_failure(api, handle, **kwargs):
+        row = read(api, handle, **kwargs)
+        if handle.returncode == 0 and 'Setup.exe' in handle.path.name:
+            row['exit_code'] = 23
+        return row
+    monkeypatch.setattr(historical, 'read_owned_handle', natural_failure)
+    with pytest.raises(qa.UpdaterWindowObserved):
+        sim.run('progress', scope='shipping-observation')
+    assert sim.diagnostic['expected_window_observed']
+    assert not sim.diagnostic['owned_cleanup_completed'] and sim.diagnostic['cleanup_failures'] > 0
+
+
+@pytest.mark.parametrize('code', [0, 23])
+def test_retained_stop_reread_does_not_relabel_natural_exit_as_forced(monkeypatch, code):
+    binding = {'api': object(), 'handle': object(), 'identity': {'pid': 10, 'creation': 20}, 'terminate_owned': True}
+    monkeypatch.setattr(historical, 'read_owned_handle', lambda *_args, **_kwargs:
+        {'pid': 10, 'creation': 20, 'exited': True, 'exit_code': code})
+    if code:
+        with pytest.raises(RuntimeError, match='naturally failed'):
+            historical.stop_owned_handle(binding, 1)
+    else:
+        assert historical.stop_owned_handle(binding, 1) is False

@@ -3469,13 +3469,16 @@ def close_owned_handle(binding):
         binding["api"].CloseHandle(binding["handle"]))))
 
 
-def hold_owned_handle(pid, path, launcher=None):
+def hold_owned_handle(pid, path, launcher=None, *, terminate_owned=False):
+    if type(terminate_owned) is not bool:
+        raise RuntimeError("Explicit owned handle access required")
     api = observer_call("owned.handle.api", lambda: ctypes.WinDLL("kernel32", use_last_error=True, winmode=0x800))
     api.OpenProcess.argtypes, api.OpenProcess.restype = [ctypes.c_uint32, ctypes.c_int32, ctypes.c_uint32], ctypes.c_void_p
     api.CloseHandle.argtypes, api.CloseHandle.restype = [ctypes.c_void_p], ctypes.c_int32
-    handle = observer_call("owned.handle.open", lambda: api.OpenProcess(0x1000, False, pid))
+    access = 0x101001 if terminate_owned else 0x1000  # query + optional terminate/synchronize
+    handle = observer_call("owned.handle.open", lambda: api.OpenProcess(access, False, pid))
     observer_require("owned.handle.open", bool(handle))
-    binding = {"api": api, "handle": handle}
+    binding = {"api": api, "handle": handle, "terminate_owned": terminate_owned}
     primary = None
     try:
         identity = read_owned_handle(api, handle)
@@ -3496,6 +3499,30 @@ def hold_owned_handle(pid, path, launcher=None):
                 close_owned_handle(binding)
             except ObserverPrimitiveFailure as exc:
                 record_observer_cleanup(primary, exc.code)
+
+
+def stop_owned_handle(binding, timeout):
+    """Terminate/wait the retained native object, never a newly looked-up PID."""
+    if binding.get("terminate_owned") is not True or type(timeout) not in (int, float) or not 0 < timeout <= 5:
+        raise RuntimeError("Bounded retained owned stop required")
+    api, handle = binding["api"], binding["handle"]
+    before = read_owned_handle(api, handle, include_image=False)
+    identity = binding["identity"]
+    if (before["pid"], before["creation"]) != (identity["pid"], identity["creation"]):
+        raise RuntimeError("Retained stop generation differs")
+    forced = not before["exited"]
+    if not forced and before["exit_code"] != 0:
+        raise RuntimeError("Retained process naturally failed before stop")
+    if not before["exited"]:
+        api.TerminateProcess.argtypes, api.TerminateProcess.restype = [ctypes.c_void_p, ctypes.c_uint32], ctypes.c_int32
+        api.WaitForSingleObject.argtypes, api.WaitForSingleObject.restype = [ctypes.c_void_p, ctypes.c_uint32], ctypes.c_uint32
+        if not api.TerminateProcess(handle, 1) or api.WaitForSingleObject(handle, max(1, int(timeout * 1000))) != 0:
+            raise RuntimeError("Retained owned stop failed")
+    after = read_owned_handle(api, handle, include_image=False)
+    if ((after["pid"], after["creation"]) != (identity["pid"], identity["creation"])
+            or not after["exited"] or after["exit_code"] != (1 if forced else 0)):
+        raise RuntimeError("Retained owned stop terminal unproven")
+    return forced
 
 
 def bind_owned_process(psutil, process, path, proof, parent_pid, parent_binding, checks):

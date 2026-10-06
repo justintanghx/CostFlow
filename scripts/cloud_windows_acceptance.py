@@ -567,9 +567,18 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
                          "receipt_aggregate_sha256": binding["success_receipts_canonical_sha256"]}}
 
 
+class UpdaterWindowObserved(RuntimeError):
+    """Exact root capture followed by the unchanged block, after other guards."""
+
+
+def diagnostic_state() -> dict:
+    return {"expected_window_observed": False, "other_window_guards_passed": False,
+            "owned_cleanup_completed": False, "cleanup_failures": 0, "forced_owned_stops": 0}
+
+
 def write_functional_summary(path: Path, source: dict, bindings: dict, stages: dict,
                              pe_readbacks: list[dict], *, updater_observations: list | None = None,
-                             scope="full") -> dict:
+                             scope="full", diagnostic=None, functional_passed=False) -> dict:
     """Only fixed public metadata is eligible for the <=2MiB, one-day report.
 
     Raw logs, desktop snapshots, API bodies, manifests and binaries remain on the
@@ -619,8 +628,18 @@ def write_functional_summary(path: Path, source: dict, bindings: dict, stages: d
             or any(row[key] is not None and type(row[key]) is not bool for key in
                    ("is_dialog", "is_modal", "window_pattern")) for row in observations)):
         raise RuntimeError("Public updater observation fields invalid")
+    diagnostic = diagnostic_state() if diagnostic is None else diagnostic
+    if (type(functional_passed) is not bool or scope == "shipping-observation" and functional_passed
+            or type(diagnostic) is not dict or set(diagnostic) != set(diagnostic_state())
+            or any(type(diagnostic[key]) is not bool for key in
+                   ("expected_window_observed", "other_window_guards_passed", "owned_cleanup_completed"))
+            or any(type(diagnostic[key]) is not int or not 0 <= diagnostic[key] <= 128
+                   for key in ("cleanup_failures", "forced_owned_stops"))):
+        raise RuntimeError("Public diagnostic completion fields invalid")
     value = {"schema": "costflow.windows_payload_functional_summary.v1", "scope": scope, "source": source,
+             "functional_passed": functional_passed,
              "bindings": bindings, "stages": stages, "pe_readbacks": readings,
+             "diagnostic": dict(diagnostic),
              "updater_windows": {"policy": "exact-owned-read-only-capture-before-block", "observations": observations,
                  "content_classification": "unclassified", "unclassified": True, "window_contract_qualified": False,
                  "security_warning_absence_qualified": False, "input_sent": False},
@@ -633,6 +652,98 @@ def write_functional_summary(path: Path, source: dict, bindings: dict, stages: d
     with path.open("xb") as output:
         output.write(raw)
     return {"bytes": len(raw), "sha256": digest(path)}
+
+
+def check_shipping_observed_summary(path: Path, expected_sha256: str, source: dict, exit_code: int) -> dict:
+    """Recognize a completed observation only; every qualification stays false."""
+    if (exit_code != 1 or type(exit_code) is not int or re.fullmatch(r"[0-9a-f]{64}", expected_sha256 or "") is None
+            or path.is_symlink() or not path.is_file() or path.stat().st_size > 2097152):
+        raise RuntimeError("Bounded unqualified diagnostic receipt required")
+    cloud_dev.check_source(**source)
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise RuntimeError("Diagnostic receipt identity differs")
+    from scripts import release_signing_preflight as signing
+
+    value = json.loads(raw, object_pairs_hook=signing._unique_object, parse_constant=signing._nonfinite_json)
+    expected_keys = {"schema", "scope", "source", "functional_passed", "bindings", "stages", "pe_readbacks",
+        "diagnostic", "updater_windows", "release_qualified", "formal_trust_acceptance_qualified",
+        "trust_store_changed", "private_key_used", "required_retention_days", "max_report_bytes"}
+    if (type(value) is not dict or set(value) != expected_keys or value["source"] != source
+            or value["schema"] != "costflow.windows_payload_functional_summary.v1"
+            or value["scope"] != "shipping-observation" or value["functional_passed"] is not False
+            or any(value[key] is not False for key in ("release_qualified", "formal_trust_acceptance_qualified",
+                                                      "trust_store_changed", "private_key_used"))
+            or value["required_retention_days"] != 1 or value["max_report_bytes"] != 2097152):
+        raise RuntimeError("Unqualified shipping observation scope required")
+    expected_bindings = {"owner_binding_sha256": PAYLOAD_QA_BINDING_SHA256,
+        "manifest_sha256": PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1],
+        "receipt_aggregate_sha256": "13774dfabf4e6386adf390d61ab008823d1f5f9837255ebd7725896109f08420"}
+    stage = value["stages"]
+    if (type(stage) is not dict or value["bindings"] != expected_bindings or any(stage.get(key) != "passed" for key in
+            ("owner_binding", "payload_readback", "pack_readback", "baseline_for_shipping", "login_update_preflight", "shipping_update_now"))
+            or stage.get("updater_progress") != "blocked"
+            or any(stage.get(key) != "not-executed" for key in
+                   ("candidate_first_install", "baseline_for_setup", "ordinary_setup_upgrade",
+                    "automatic_restart", "second_cold_gui", "profile_preserved"))
+            or stage.get("cleanup") not in {"failed", "passed"}):
+        raise RuntimeError("Exact diagnostic entry and original block required")
+    diagnostic, windows = value["diagnostic"], value["updater_windows"]
+    if (type(diagnostic) is not dict or type(windows) is not dict or set(diagnostic) != set(diagnostic_state())
+            or any(diagnostic[key] is not True for key in
+                   ("expected_window_observed", "other_window_guards_passed", "owned_cleanup_completed"))
+            or type(diagnostic["cleanup_failures"]) is not int or diagnostic["cleanup_failures"] != 0
+            or type(diagnostic["forced_owned_stops"]) is not int or not 0 <= diagnostic["forced_owned_stops"] <= 128
+            or (stage["cleanup"] == "failed") != (diagnostic["forced_owned_stops"] > 0)
+            or set(windows) != {"policy", "observations", "content_classification", "unclassified",
+                               "window_contract_qualified", "security_warning_absence_qualified", "input_sent"}
+            or windows["policy"] != "exact-owned-read-only-capture-before-block"
+            or windows["content_classification"] != "unclassified" or windows["unclassified"] is not True
+            or any(windows[key] is not False for key in
+                   ("window_contract_qualified", "security_warning_absence_qualified", "input_sent"))
+            or type(windows["observations"]) is not list or not windows["observations"] or len(windows["observations"]) > 64):
+        raise RuntimeError("Expected root observation and clean owned stop are unproven")
+    window_fields = {"window_identity_sha256", "class_sha256", "control_type_id", "is_dialog", "is_modal", "window_pattern"}
+    for row in windows["observations"]:
+        if (type(row) is not dict or set(row) != window_fields
+                or any(re.fullmatch(r"[0-9a-f]{64}", row[key] or "") is None for key in
+                       ("window_identity_sha256", "class_sha256"))
+                or type(row["control_type_id"]) is not int or not 50000 <= row["control_type_id"] <= 50040
+                or any(row[key] is not None and type(row[key]) is not bool for key in
+                       ("is_dialog", "is_modal", "window_pattern"))):
+            raise RuntimeError("Fixed updater observation projection required")
+    allowed_stages = {"owner_binding", "payload_readback", "pack_readback", "candidate_first_install",
+        "baseline_for_setup", "ordinary_setup_upgrade", "baseline_for_shipping", "shipping_update_now",
+        "login_update_preflight", "updater_progress", "automatic_restart", "second_cold_gui", "profile_preserved", "cleanup"}
+    if (set(stage) != allowed_stages or any(v not in {"passed", "failed", "blocked", "not-executed"} for v in stage.values())
+            or type(value["pe_readbacks"]) is not list or not 1 <= len(value["pe_readbacks"]) <= 32
+            or any(type(row) is not dict or set(row) != {"sha256", "bytes", "cms_signature", "cms_assessed", "signer_thumbprint",
+                               "unsigned_pack_generated", "native_os_trust"} for row in value["pe_readbacks"])):
+        raise RuntimeError("Fixed stage and PE diagnostic projection required")
+    for row in value["pe_readbacks"]:
+        native = row["native_os_trust"]
+        if (re.fullmatch(r"[0-9a-f]{64}", row["sha256"]) is None or type(row["bytes"]) is not int
+                or not 0 < row["bytes"] <= 512 * 1024 * 1024
+                or any(type(row[key]) is not bool for key in ("cms_signature", "cms_assessed", "unsigned_pack_generated"))
+                or row["signer_thumbprint"] is not None and re.fullmatch(r"[0-9A-F]{40}", row["signer_thumbprint"]) is None
+                or type(native) is not dict or set(native) != {"status", "trusted", "state_closed", "policy"}
+                or re.fullmatch(r"0x[0-9a-f]{8}", native["status"]) is None
+                or type(native["trusted"]) is not bool or native["state_closed"] is not True
+                or native["trusted"] != (native["status"] == "0x00000000")
+                or native["policy"] != "cache-only-no-revocation"):
+            raise RuntimeError("Fixed native PE facts required")
+        functional_native_policy(native, unsigned_generated=row["unsigned_pack_generated"])
+    binding = payload_qa_binding(cloud_dev.ROOT / "scripts/cloud_windows_payload_qa_binding.json", PAYLOAD_QA_BINDING_SHA256)
+    main = binding["signed_executable"]
+    if not any(row["sha256"] == main["sha256"] and row["bytes"] == main["bytes"]
+               and row["cms_signature"] is True and row["cms_assessed"] is True
+               and row["signer_thumbprint"] == SIGNER
+               and row["unsigned_pack_generated"] is False for row in value["pe_readbacks"]):
+        raise RuntimeError("Exact signed payload readback required")
+    cloud_dev.check_source(**source)
+    return {"observed": True, "qualified": False, "functional_passed": False,
+            "formal_trust_acceptance_qualified": False, "release_qualified": False,
+            "summary_sha256": expected_sha256, "window_count": len(windows["observations"])}
 
 
 def functional_native_policy(native: dict, *, unsigned_generated: bool = False) -> None:
@@ -743,7 +854,9 @@ def functional_window_policy(current: dict, baseline: dict, login_windows: dict,
         raise RuntimeError("Overlapping functional window roles")
     owners = {**login_windows, **startup_windows}
     remaining = {**current, "windows": dict(current["windows"])}
-    # Updater capture is never an exemption owner and cannot reach removal/input.
+    pending_updater = set()
+    # Updater capture never grants continuation/input. Check other roots before
+    # the typed stop so a security/infrastructure failure cannot count as observed.
     for hwnd, owner in {**updater_windows, **owners}.items():
         keys = [key for key, row in remaining["windows"].items() if row.get("hwnd") == hwnd]
         row = remaining["windows"].get(keys[0]) if len(keys) == 1 else None
@@ -782,7 +895,8 @@ def functional_window_policy(current: dict, baseline: dict, login_windows: dict,
                     if len(updater_observations) >= 64:
                         raise RuntimeError("Owned updater observation cap exceeded")
                     updater_observations.append(observed)
-            raise RuntimeError("Updater window content unclassified; original window guard blocks")
+            pending_updater.add(keys[0])
+            continue
         if (image.name != "CostFlow.exe" or Path(owner["path"]) != image.resolve()
                 or owner["sha256"] != identity["sha256"] or "binding" not in owner):
             raise RuntimeError("Manifest-bound owned CostFlow login target required")
@@ -810,8 +924,12 @@ def functional_window_policy(current: dict, baseline: dict, login_windows: dict,
         del remaining["windows"][keys[0]]
     background = {**baseline, "windows": {
         key: row for key, row in baseline["windows"].items() if row["hwnd"] not in owners}}
-    historical.guard_window_scope(remaining, background, "silent-install", {}, Path("CostFlow.exe"),
+    other_roots = {**remaining, "windows": {key: row for key, row in remaining["windows"].items()
+                                           if key not in pending_updater}}
+    historical.guard_window_scope(other_roots, background, "silent-install", {}, Path("CostFlow.exe"),
                                   "0" * 64, checks)
+    if pending_updater:
+        raise UpdaterWindowObserved("Updater window content unclassified; original window guard blocks")
 
 
 def invoke_functional_update(process, image: Path, identity: dict, username: str | None, update: str,
@@ -945,7 +1063,7 @@ def uia(verb: str, target: int, *arguments: str, env: dict | None = None,
 
 def functional_native_flow(context: dict, packed: dict, root: Path, source: dict,
                            started: float, stages: dict, readings: list, *, updater_observations=None,
-                           scope="full") -> None:
+                           scope="full", diagnostic=None) -> None:
     """Three owned installation roots and the real shipping action; no fallback launch."""
     import uuid
     import xml.etree.ElementTree as ET
@@ -958,6 +1076,7 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
     if scope not in {"full", "shipping-observation"}:
         raise RuntimeError("Explicit functional scope required")
     execution_scope = scope
+    diagnostic = diagnostic_state() if diagnostic is None else diagnostic
     def budget(cap=30):
         left = functional_time_remaining(started) - 30  # cleanup/report reserve
         if left <= 0:
@@ -1039,7 +1158,7 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
         binding = None
         try:
             path = Path(process.exe()).resolve()
-            binding = historical.hold_owned_handle(process.pid, path, launcher)
+            binding = historical.hold_owned_handle(process.pid, path, launcher, terminate_owned=True)
             created = process.create_time()
             if parent_pid == os.getpid():
                 parent = psutil.Process(parent_pid)
@@ -1217,6 +1336,8 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             proof = rows[owner_row["pid"]]["proof"]
         else:
             image, proof = root / "unused/CostFlow.exe", {"sha256": "0" * 64}
+        if server is not None:
+            historical.loopback_health(server, checks)
         try:
             functional_window_policy(current, baseline, dict(logins), image, proof, checks,
                 timeout=lambda: budget(12), startup_windows=dict(startups), updater_windows=updater_windows,
@@ -1225,8 +1346,6 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             if updater_windows:
                 stages["updater_progress"] = "blocked"
             raise
-        if server is not None:
-            historical.loopback_health(server, checks)
 
     def installed(role):
         inventory = signing.inventory_rows(active_install / "current")
@@ -1419,64 +1538,85 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             raise RuntimeError("Final cold synthetic profile differs")
         guard()
         stages["profile_preserved"] = "passed"
-    except Exception:
+    except Exception as exc:
+        if type(exc) is UpdaterWindowObserved and execution_scope == "shipping-observation":
+            diagnostic["expected_window_observed"] = True
+            diagnostic["other_window_guards_passed"] = True
         if stages[phase] != "passed":
             stages[phase] = "blocked"
         raise
     finally:
         cleanup_deadline = min(started + 1195, time.monotonic() + 25)
+        def cleanup_failure():
+            stages["cleanup"] = "failed"
+            diagnostic["cleanup_failures"] += 1
         try:
             discover()
         except Exception:
-            stages["cleanup"] = "failed"
+            cleanup_failure()
         if watcher_failure:
-            stages["cleanup"] = "failed"
+            cleanup_failure()
         stop.set()
         if thread.ident is not None:
             thread.join(timeout=2)
             if thread.is_alive():
-                stages["cleanup"] = "failed"
+                cleanup_failure()
         if watcher_failure:
-            stages["cleanup"] = "failed"
+            cleanup_failure()
         if server is not None:
             try:
                 historical.stop_loopback(server, checks)
             except Exception:
-                stages["cleanup"] = "failed"
+                cleanup_failure()
+        forced_pids = set()
         for row in reversed(list(tracked.values())):
             try:
-                if not state(row)["exited"]:
+                initial_state = state(row)
+                if initial_state["exited"] and initial_state["exit_code"] != 0:
+                    raise RuntimeError("Owned process naturally failed before cleanup")
+                if not initial_state["exited"]:
                     process = row["process"]
                     if (process.create_time(), Path(process.exe()).resolve()) != (row["created"], row["path"]):
                         raise RuntimeError("Cleanup process identity changed")
-                    process.terminate()
-                    stages["cleanup"] = "failed"  # any forced exit prevents successful acceptance
                     left = cleanup_deadline - time.monotonic()
                     if left <= 0:
                         raise RuntimeError("Owned cleanup deadline exhausted")
-                    process.wait(timeout=min(5, left))
+                    forced = historical.stop_owned_handle(row["binding"], min(5, left))
+                    if type(forced) is not bool:
+                        raise RuntimeError("Retained owned stop classification unavailable")
+                    if forced:
+                        stages["cleanup"] = "failed"  # any forced exit prevents successful acceptance
+                        diagnostic["forced_owned_stops"] += 1
+                        forced_pids.add(row["process"].pid)
+                if not state(row)["exited"]:
+                    raise RuntimeError("Owned cleanup terminal unproven")
             except Exception:
-                stages["cleanup"] = "failed"
+                cleanup_failure()
             finally:
                 try:
                     historical.close_owned_handle(row["binding"])
                 except Exception:
-                    stages["cleanup"] = "failed"
+                    cleanup_failure()
         for child in launches:
             if tracked.get(child.pid, {}).get("launcher") is not child:
-                stages["cleanup"] = "failed"
+                cleanup_failure()
             try:
-                if child.poll() is None:
+                child_exit = child.poll()
+                if child_exit is not None and child_exit != 0 and child.pid not in forced_pids:
+                    raise RuntimeError("Owned launcher naturally failed before cleanup")
+                if child_exit is None:
                     # Windows Popen terminates/waits its original native handle,
                     # never a newly looked-up process with a reused PID.
                     child.terminate()
                     stages["cleanup"] = "failed"
+                    diagnostic["forced_owned_stops"] += 1
                     left = cleanup_deadline - time.monotonic()
                     if left <= 0:
                         raise RuntimeError("Launched cleanup deadline exhausted")
                     child.wait(timeout=min(5, left))
             except Exception:
-                stages["cleanup"] = "failed"
+                cleanup_failure()
+        diagnostic["owned_cleanup_completed"] = diagnostic["cleanup_failures"] == 0 and not watcher_failure
 
 
 def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, baseline_full: Path,
@@ -1511,6 +1651,7 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
         "login_update_preflight", "updater_progress", "automatic_restart", "second_cold_gui", "profile_preserved"), "not-executed")
     stages["cleanup"] = "passed"
     readings, updater_observations, active = [], [], "owner_binding"
+    diagnostic = diagnostic_state()
     bindings = {"owner_binding_sha256": PAYLOAD_QA_BINDING_SHA256,
                 "manifest_sha256": PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1],
                 "receipt_aggregate_sha256": binding["success_receipts_canonical_sha256"]}
@@ -1532,7 +1673,7 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
         stages[active] = "passed"
         active = "baseline_for_shipping" if scope == "shipping-observation" else "candidate_first_install"
         functional_native_flow(context, packed, root, source, started, stages, readings,
-                               updater_observations=updater_observations, scope=scope)
+                               updater_observations=updater_observations, scope=scope, diagnostic=diagnostic)
     except Exception:
         if stages[active] != "passed":
             stages[active] = "blocked"
@@ -1541,11 +1682,13 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
         functional_time_remaining(started)
     except Exception:
         stages["cleanup"] = "failed"
-    summary = write_functional_summary(report_directory / "summary.json", source, bindings, stages, readings,
-                                       updater_observations=updater_observations, scope=scope)
+        diagnostic["cleanup_failures"] += 1
+        diagnostic["owned_cleanup_completed"] = False
     passed = scope == "full" and all(stages[name] == "passed" for name in ("payload_readback", "pack_readback", "candidate_first_install",
         "ordinary_setup_upgrade", "login_update_preflight", "shipping_update_now",
         "automatic_restart", "second_cold_gui", "profile_preserved", "cleanup"))
+    summary = write_functional_summary(report_directory / "summary.json", source, bindings, stages, readings,
+        updater_observations=updater_observations, scope=scope, diagnostic=diagnostic, functional_passed=passed)
     return {"passed": passed, "scope": scope, "summary": summary, "stages": stages, "release_qualified": False,
             "formal_trust_acceptance_qualified": False, "binary_upload": False, "retention_days_required": 1}
 
@@ -1896,11 +2039,20 @@ def main() -> int:
     parser.add_argument("--source-tree")
     parser.add_argument("--batch-started-utc")
     parser.add_argument("--payload-scope", choices=("full", "shipping-observation"), default="full")
+    parser.add_argument("--check-observed-summary", type=Path)
+    parser.add_argument("--summary-sha256")
+    parser.add_argument("--diagnostic-exit-code", type=int)
     args = parser.parse_args()
     cloud_dev.check_python()
     cloud_dev.check_locks()
     if args.profile == "payload-247":
         binding = payload_qa_binding(args.freeze, args.freeze_sha256)
+        if args.check_observed_summary:
+            if args.apply or args.source_commit is None or args.source_tree is None:
+                raise RuntimeError("Readonly diagnostic completion check requires exact source")
+            print(json.dumps(check_shipping_observed_summary(args.check_observed_summary, args.summary_sha256,
+                {"commit": args.source_commit, "tree": args.source_tree}, args.diagnostic_exit_code)))
+            return 0
         if not args.apply:
             print(json.dumps({"prepared": True, "executed": False, "owner_binding_sha256": args.freeze_sha256,
                               "product_source": binding["source"], "signed_target_count": 1,
