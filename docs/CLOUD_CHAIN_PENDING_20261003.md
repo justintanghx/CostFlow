@@ -111,6 +111,44 @@ The later response's receive time was not recorded separately.
 Replay's initial failure category was retained but its title bytes/hash were not;
 no identical replay-title observation is claimed.
 
+### Fresh Recovery Signing control — read access blocked
+
+The parent forwarded one read-only check from fresh Recovery task
+`01a11110-6489-7505-98ea-53992cc4e0c7`. Name-only checks found
+`COSTFLOW_FIXED_SIGNING_ACTIONS_TOKEN`, `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`
+present; no values were printed. The earlier missing key establishes only the old
+task's state, not that the environment-owned secret was unsaved or lost.
+
+Through the existing proxy, the fresh task made exactly one GET to
+`https://api.github.com/repos/justintanghx/CostFlow-Signing/actions/workflows/cloud-signing-fixed.yml`.
+It returned HTTP 404, classified only as `resource_missing_or_not_visible`, and
+the check stopped. Actual Signing read access has not passed. A missing resource,
+repository visibility and credential binding remain unresolved alternatives;
+this response does not establish an invalid token or a diagnosed root cause.
+There was no credential, identity or HTTP-route substitution and no retry.
+Existing Control-token metadata has a separate read-only check; its association
+with the configured network secret remains unknown.
+
+Both reviewed controller transports preserve a nonempty ASCII token/placeholder
+of at most 2048 characters with no character below 33, carrying it unchanged through
+private stdin JSON into `Authorization: Bearer ...`; they do no local token signing
+or encryption. This is compatible at the string/header layer with the
+[current Codex Cloud network-secret model](https://learn.chatgpt.com/docs/environments/cloud-environments):
+programs receive a placeholder and the proxy substitutes the real credential for
+allowed HTTPS destinations on port 443. Preserve the existing environment-scoped network
+secret; do not replace it with a plaintext variable. The worker clears inherited
+proxy variables, so its actual proxy path remains separately unqualified; the
+fresh task's parent-process GET does not qualify the worker transport.
+
+The fresh task reports default Python 3.12.14 and the mounted saved `e7a82530`
+locked environment, but explicit Start preflight has not run. Configuration-call
+identity is known to the parent; a platform version-binding receipt is absent.
+Thus the exact published-version/runtime binding remains unverified. Environment
+updates require Save, Republish and a new task; existing tasks keep their own state.
+These are parent-forwarded observations, not API or runtime checks repeated by
+this documentation task. No new token, API retry, configuration repair, CI or
+Signing dispatch is authorized by this record.
+
 ### Actual budget and retained storage
 
 The current Signing stage contains exactly five unique jobs: 110/95/66/252/109 seconds,
@@ -155,7 +193,11 @@ account/inventory and exact authority evidence before a new run.
    oracle in one consistent epoch. Restore to a distinct accepted isolated target and
    verify owner/ACL/RLS/auth/session/worker/retention, migration compatibility and rollback.
    The ten-service synthetic pass does not close this terminal.
-3. **Cloud control connection remains unqualified.** The earlier owner `installed_host_only`
+3. **Cloud control connection remains unqualified.** Fresh Recovery Signing control has
+   the requested key but its sole existing-proxy GET returned 404; read access,
+   network-secret association, worker proxy transport and exact published-version/Start
+   binding remain unverified, as recorded above. Do not retry or change credentials/routes
+   to bypass that terminal. The earlier owner `installed_host_only`
    helper/settings screenshots, partial OneDrive observations and disabled exact-command
    preparation do not prove a current caller/host/command/version/ledger pairing or completed
    backup. Use only the existing owner route to read back the exact current command body,
