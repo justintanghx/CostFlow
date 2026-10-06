@@ -1,15 +1,15 @@
 {
-  "schema": "costflow.shipping_observation_dispatch_plan.v1",
+  "schema": "costflow.shipping_observation_dispatch_plan.v2",
   "status": "offline-prepared-not-installed-not-dispatched",
   "controls": {
     "acquisition_entrypoint": "scripts/cloud_release_assets.py",
-    "commit": "ec31d0f8ba53d4a10e161c2f653523d079625637",
+    "commit": "32d1aaf99743b2e4513363893ab92ad80c6cb7b6",
     "entrypoint": "scripts/cloud_windows_acceptance.py",
     "material_commit_may_advance_without_repinning_controls": true,
     "qualification_scope": "shipping-observation",
     "ref": "refs/heads/cloud/windows-payload-functional-controls-20261006",
     "repository": "justintanghx/CostFlow",
-    "tree": "6abeafa4b2bd95af61d44fdbf2f4d73a42c2915a"
+    "tree": "09a79782d6e348b6f64731b0e193c8e5777b64b8"
   },
   "frozen_existing_inputs": {
     "Signing_attempt": 1,
@@ -100,9 +100,11 @@
     "destination_repository": "justintanghx/CostFlow-Signing",
     "destination_path": ".github/workflows/cloud-signing-prepared.yml",
     "registered_workflow_id": 373900761,
-    "new_tag": "qa-shipping-observed-unqualified-20261006-v1",
-    "sha256": "20a833eccd568a216a05f37ec15c771b55b2b6e78b506b924c8fc655235e3158",
-    "bytes": 17164
+    "sha256": "f4aa8b639f4f00cf227f5ffbf88152e751f6fc4ec562d1acdd7013c62bdd8cda",
+    "bytes": 17166,
+    "ref_type": "branch",
+    "ref_name": "qa-shipping-observed-unqualified-20261006-v1",
+    "ref": "refs/heads/qa-shipping-observed-unqualified-20261006-v1"
   },
   "admission_engine": {
     "path": "scripts/cloud_shipping_admission.py",
@@ -141,7 +143,7 @@
     "resource_admission_json",
     "resource_admission_sha256"
   ],
-  "registration": "same ID/path/default-branch registration; tag input acceptance unproven; owner must approve one attempt",
+  "registration": "same ID/path/default-branch registration; branch input acceptance unproven; owner must approve one attempt",
   "permissions": {
     "control": [
       "Signing Actions read/write",
@@ -152,7 +154,7 @@
     ],
     "installation": "owner existing repository write authority; no Git-write credential passed to coordinator"
   },
-  "owner_installation": "one isolated commit parented by base, tree differs only at prepared path (ancestor trees allowed), one new exact tag; main and old refs unchanged; no release",
+  "owner_installation": "owner web UI creates one exact QA branch from verified main/base, then directly commits only prepared path; sole parent base; main and all old refs unchanged; no tag, PR or release",
   "acceptance": {
     "functional_passed": false,
     "formal_trust_acceptance_qualified": false,

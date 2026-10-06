@@ -1,4 +1,4 @@
-"""One authorized isolated QA tag/dispatch, using frozen published materials.
+"""One authorized fixed QA branch dispatch, using frozen published materials.
 
 Preparation is offline and credential-free. Apply requires an existing API
 credential and a real fresh owner budget. No POST is retried or resumed. A single
@@ -308,6 +308,10 @@ def blob_content(value, expected_sha):
 
 
 class Coordinator:
+    ref_name = TAG
+    ref_full = TAG_REF
+    forbidden_ref = None
+
     def __init__(self, prepared, budget_raw, api, journal, clock=None):
         self.prepared, self.raw, self.api, self.journal = prepared, budget_raw, api, journal
         self.clock = clock if clock is not None else Clock()
@@ -335,8 +339,9 @@ class Coordinator:
     def check_refs(self, tag=False):
         self.state["main_and_old_refs_unchanged"] = False
         current = self.refs_snapshot()
+        require(self.forbidden_ref is None or self.forbidden_ref not in current, "refs-drift")
         if tag:
-            require(current.pop(TAG_REF, None) == ("commit", self.state["installed_commit"]), "refs-drift")
+            require(current.pop(self.ref_full, None) == ("commit", self.state["installed_commit"]), "refs-drift")
         require(sha256(json.dumps(current, sort_keys=True).encode()) == self.state["old_refs_sha256"], "refs-drift")
         self.state["main_and_old_refs_unchanged"] = True
 
@@ -455,12 +460,12 @@ class Coordinator:
 
     def dispatch(self):
         self.registration()
-        self.empty_runs("branch=" + TAG)
+        self.empty_runs("branch=" + self.ref_name)
         for status in ACTIVE:
             self.empty_runs("status=" + status)
         self.state["dispatch_started_utc"] = self.clock.now().isoformat()
         try:
-            status, value = self.post("dispatch", f"/actions/workflows/{WORKFLOW_ID}/dispatches", {"ref": TAG, "inputs": self.dispatch_inputs()}, allowed=(200, 204))
+            status, value = self.post("dispatch", f"/actions/workflows/{WORKFLOW_ID}/dispatches", {"ref": self.ref_name, "inputs": self.dispatch_inputs()}, allowed=(200, 204))
             if status == 200:
                 run_id = value.get("workflow_run_id")
                 require(type(run_id) is int and run_id > 0 and value.get("run_url") == "https://api.github.com" + ROOT + f"/actions/runs/{run_id}" and value.get("html_url") == f"https://github.com/{REPO}/actions/runs/{run_id}", "dispatch-response")
@@ -485,7 +490,7 @@ class Coordinator:
         return {}
 
     def check_run(self, run):
-        require(type(run.get("id")) is int and run["id"] > 0 and type(run.get("workflow_id")) is int and run["workflow_id"] == WORKFLOW_ID and type(run.get("run_attempt")) is int and run["run_attempt"] == 1 and run.get("head_sha") == self.state["installed_commit"] and run.get("head_branch") == TAG and run.get("event") == "workflow_dispatch" and run.get("path") in {PREPARED_PATH, PREPARED_PATH + "@" + TAG_REF}, "run-identity")
+        require(type(run.get("id")) is int and run["id"] > 0 and type(run.get("workflow_id")) is int and run["workflow_id"] == WORKFLOW_ID and type(run.get("run_attempt")) is int and run["run_attempt"] == 1 and run.get("head_sha") == self.state["installed_commit"] and run.get("head_branch") == self.ref_name and run.get("event") == "workflow_dispatch" and run.get("path") in {PREPARED_PATH, PREPARED_PATH + "@" + self.ref_full}, "run-identity")
         for actor in (run.get("actor", {}), run.get("triggering_actor", {})):
             require(type(actor.get("id")) is int and actor["id"] == OWNER_ID and actor.get("login") == OWNER, "run-identity")
         for repo in (run.get("repository", {}), run.get("head_repository", {})):
@@ -595,7 +600,8 @@ def validate_resume_state(value, prepared, *, expected_state=None, stages=STAGES
     required = set(base) | hashes | {"checked_utc", "dispatch_started_utc"}
     optional = {"failure", "http_status", "dispatch_http_status", "dispatch_definitively_rejected"}
     require(isinstance(value, dict) and required <= set(value) <= required | optional, "journal")
-    for key in {"schema", "source_commit", "source_tree", "material_commit", "template_sha256", "tag", "workflow_id"}:
+    ref_keys = {"tag"} if "tag" in base else {"ref_type", "ref_name", "ref"}
+    for key in {"schema", "source_commit", "source_tree", "material_commit", "template_sha256", "workflow_id"} | ref_keys:
         require(type(value[key]) is type(base[key]) and value[key] == base[key], "journal")
     for key in {"installed_commit", "installed_tree", "installed_blob"}:
         require(full_sha(value[key]), "journal")
@@ -628,10 +634,12 @@ def validate_resume_state(value, prepared, *, expected_state=None, stages=STAGES
     return result
 
 
-STATIC_PLAN_SHA256 = "0e46416329e749f2c01b74ff0e8059cf298104806783f0f243cc6bae53d73092"
-STATIC_TEMPLATE_SHA256 = "20a833eccd568a216a05f37ec15c771b55b2b6e78b506b924c8fc655235e3158"
-DISPATCH_CONFIRM = "DISPATCH ONE INSTALLED QA TAG ONCE"
-DISPATCH_SCHEMA = "costflow.shipping_observation_dispatch.v1"
+STATIC_PLAN_SHA256 = "682f34a749ced39d510fb95a98c66aa4f8bdfdb3797ae5146ef8e341ec968e2e"
+STATIC_TEMPLATE_SHA256 = "f4aa8b639f4f00cf227f5ffbf88152e751f6fc4ec562d1acdd7013c62bdd8cda"
+BRANCH = "qa-shipping-observed-unqualified-20261006-v1"
+BRANCH_REF = "refs/heads/" + BRANCH
+DISPATCH_CONFIRM = "DISPATCH ONE INSTALLED QA BRANCH ONCE"
+DISPATCH_SCHEMA = "costflow.shipping_observation_dispatch.v2"
 
 
 def prepare_static(source_commit, source_tree):
@@ -645,8 +653,10 @@ def prepare_static(source_commit, source_tree):
     require(sha256(plan_raw) == STATIC_PLAN_SHA256 and sha256(template) == STATIC_TEMPLATE_SHA256, "material")
     plan = decode_json(plan_raw)
     require(sha256(engine) == plan["admission_engine"]["sha256"], "material")
-    require(plan["template"]["registered_workflow_id"] == WORKFLOW_ID and plan["template"]["destination_path"] == PREPARED_PATH
-            and plan["template"]["new_tag"] == TAG, "material")
+    require(plan["schema"] == "costflow.shipping_observation_dispatch_plan.v2"
+            and plan["template"]["registered_workflow_id"] == WORKFLOW_ID and plan["template"]["destination_path"] == PREPARED_PATH
+            and plan["template"]["ref_type"] == "branch" and plan["template"]["ref_name"] == BRANCH
+            and plan["template"]["ref"] == BRANCH_REF, "material")
     workflow = yaml.load(template, Loader=yaml.BaseLoader)
     names = set(plan["dispatch_inputs"])
     require(names == {"resource_admission_json", "resource_admission_sha256"}
@@ -672,16 +682,18 @@ def static_budget_value(raw, now, prepared):
 
 def dispatch_state(prepared):
     state = initial_state(prepared)
+    state.pop("tag")
     state.update(schema=DISPATCH_SCHEMA, material_commit=prepared.source_commit,
-                 template_sha256=STATIC_TEMPLATE_SHA256)
+                 template_sha256=STATIC_TEMPLATE_SHA256, ref_type="branch", ref_name=BRANCH, ref=BRANCH_REF)
     return state
 
 
 def installation_value(raw, prepared):
     require(isinstance(raw, bytes) and len(raw) <= 8192, "installation")
     value = decode_json(raw)
-    expected = {"schema": "costflow.shipping_observation_installation.v1", "repository": REPO,
-                "workflow_id": WORKFLOW_ID, "tag": TAG, "base_commit": BASE_COMMIT, "base_tree": BASE_TREE,
+    expected = {"schema": "costflow.shipping_observation_installation.v2", "repository": REPO,
+                "workflow_id": WORKFLOW_ID, "ref_type": "branch", "ref_name": BRANCH, "ref": BRANCH_REF,
+                "base_commit": BASE_COMMIT, "base_tree": BASE_TREE,
                 "source_commit": prepared.source_commit, "source_tree": prepared.source_tree,
                 "template_sha256": STATIC_TEMPLATE_SHA256, "owner_reviewed": True,
                 "input_registration_one_attempt_approved": True}
@@ -724,6 +736,10 @@ class ReadOnlyPreflightApi:
 
 
 class DispatchCoordinator(Coordinator):
+    ref_name = BRANCH
+    ref_full = BRANCH_REF
+    forbidden_ref = TAG_REF
+
     def __init__(self, prepared, budget_raw, api, journal, clock=None, *, git_api):
         require(isinstance(git_api, ReadOnlyPreflightApi), "git-read-adapter-required")
         super().__init__(prepared, budget_raw, ControlApi(api), journal, clock)
@@ -772,7 +788,7 @@ class DispatchCoordinator(Coordinator):
                 require(installed[path] == original[path], "installation")
         require(blob_content(self.get("/git/blobs/" + self.state["installed_blob"]), self.state["installed_blob"]) == self.prepared.template, "installation")
         self.check_refs(tag=True)  # Always live; the owner binding cannot replace this GET.
-        self.empty_runs("branch=" + TAG)
+        self.empty_runs("branch=" + BRANCH)
         for status in ACTIVE:
             self.empty_runs("status=" + status)
         artifact = self.get("/actions/artifacts/11406935685")
@@ -858,7 +874,7 @@ def static_main(args):
         state = dispatch_state(prepared)
         state.update(offline_prepared=True, network_requests=0, ready_for_fresh_budget=False,
                      prerequisites=["owner static installation and binding", "live Signing Contents-read preflight",
-                                    "owner approval of unproven tag input registration", "fresh official usage and reservation ledger",
+                                    "owner approval of unproven branch input registration", "fresh official usage and reservation ledger",
                                     "existing runner Python >=3.11 for standalone first-step admission"])
         return state
     require(args.receipt is not None and not (args.apply and args.observe_only), "approval")
@@ -896,6 +912,7 @@ def main(argv=None):
             print(json.dumps(result, sort_keys=True))
             return 0 if result.get("offline_prepared") or result["status"] == "completed" and result["observed_goal_workflow_succeeded"] else 1
         require(not args.apply, "owner-installation-required-use-dispatch-only")
+        require(not args.observe_only, "legacy-tag-observation-retired-use-dispatch-only")
         prepared = prepare(args.source_commit, args.source_tree)
         if args.observe_only:
             require(not args.apply and args.receipt is not None, "approval")
