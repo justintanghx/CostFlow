@@ -1,0 +1,13 @@
+# Exact c29c worker PID repair budget packet
+
+Execution ref `prep/cloud-ten-worker-top-code-20261006` at K `c29c461784be536569f352e2334c09ed3b5c8810`, construction tree `7041526d06b97983251185bdb30e59aaa4046374`; source S `4dac4b1f12c56360b63e0e4c78af70c384ac231c`, tree T `e9b6f6cac40dfe64f395359c14418d9c6c4aefcb`. This documentation branch `prep/cloud-ten-c29c-budget-packet-20261006` is evidence only. Parent attests C18 focused passes,381 sealed distinct cases and both cached native controls reviewed, review SHA-256 `689d720e108a7d3dd150a305aa466ac47f68d89f9db8082ebeb3511d0cd60031`. Those checks were not rerun and C18 is not added to381.
+
+Official owner reads:02:20:09UTC used1402.7/2000, remaining597.3, billableUSD0, consumed/discountUSD8.42;02:20:24 Windows673/Linux281/storage6.1GB-hours, allSKUs billed0/no alarm;02:20:37 Actions budget0/spent0/StopUsageYes. Parent relayed authenticated official GitHub billing readback; D did not independently read private billing.
+
+The input is alloc200/artifact2097152, not official597.3. Reuse the existing D25/2MiB row already inside the unified V5 resource. Ongoing V5 run37404489708 retains producer80/238MiB complete, actual not yet supplied; sign70 and D25 are each reserved once. Projection200−25=175 contains protected80+70 and cushion25. No second D row, new reservation, ledger mutation, guessed V5 actual or repeated historical debit is performed.
+
+Owner02:20:41 full CostFlow enumeration97 records: nonexpired56,499,907B, stage34/47,384,382B, Signing0. Keep the higher rolling56,948,860B/stage47,833,335B and historical31,846,224B upper bound without release or credit. Conservative active-plus-history88,795,084B; stage is a subset, not an extra additive allocation. GB-hours are not current bytes and no provider free-byte balance is invented.
+
+Evidence SHA-256 `43268880a27c7b29a6d79d3330896ed8059f08c484e1e92cd83169476ab6aa0b`; budget receipt `5ee78c17cbc39dc7f82c9edb547be67b5ef75d5aa56f409a796f891ebeba836a`. [inputs.json](inputs.json) contains exactly eight existing workflow inputs. Actual job entry must be ≤**02:55:09UTC** on2026-10-06; evidence expires**03:20:09UTC**. Creation or submission does not renew the official review clock. Parent must immediately check exact remote ref, sole ledger and actual entry; if delayed past cutoff, obtain new official readback.
+
+No code/workflow edits, test reruns, CI dispatch, production calls, permission changes or integration/main mutation. This packet does not itself launch or create new execution authority. Exact shipping-image ten-service and production recovery qualification remain open.

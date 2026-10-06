@@ -1,0 +1,10 @@
+{
+  "budget_reviewed_at": "2026-10-06T02:20:09Z",
+  "confirm_zero_incremental_spend": true,
+  "construction_sha": "c29c461784be536569f352e2334c09ed3b5c8810",
+  "included_artifact_bytes_remaining": "2097152",
+  "included_minutes_remaining": "200",
+  "source_sha": "4dac4b1f12c56360b63e0e4c78af70c384ac231c",
+  "source_tree": "e9b6f6cac40dfe64f395359c14418d9c6c4aefcb",
+  "zero_spend_evidence_sha256": "43268880a27c7b29a6d79d3330896ed8059f08c484e1e92cd83169476ab6aa0b"
+}
