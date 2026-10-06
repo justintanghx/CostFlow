@@ -432,3 +432,39 @@ passed. The original23,173byte JUnit is in task temporary evidence, SHA-256
 `29301a00685de0da3b683681322ebb53ed2c46e9ab1e529616a5cb17dd5574ea`.
 The saved e7a82530 checkout and Python3.13.7 remain unchanged. This is a preparation
 result, not a native hosted run or new production qualification.
+
+### Independent-review corrections — preparation only
+
+The six new D regressions independently reproduced the C findings on9c33244e:
+numeric watcher signals after identity checks, resume skipped by controller-wait
+failure or an exception just after STOP, overwritten native failure, unprivileged
+root-report read, and a linked report directory receiving an unwanted fallback
+file. All six failed before the fix; all54 focused controls tests now pass.
+The code checkpoint776b0ed8 is published on the same ordinary preparation branch.
+The final three related modules passed148 tests with0 skips in2.21seconds;
+JUnit SHA-256 is
+`b4a33feb9f8e944d3cbc95cdfd5fce3b155b67503d51e7034fea2d27a662f42d`.
+Ruff, Python3.12 syntax/compile, workflow YAML/embedded Python/Bash checks and
+96 local links/31 heading anchors passed. The18 existing workflows and production
+helper/oracle files remain byte-identical to9c33244e;16 push workflows exclude
+this preparation branch. No full or native Compose rerun was performed.
+
+Watcher STOP/CONT now use one retained pidfd with birth validation; the resume
+guard is set before STOP and finally runs independently of kill/wait. Missing
+pidfd APIs block before fixture/cgroup work, without a numeric-PID fallback.
+The workflow gate creates the empty caller-owned source-report directory and
+exports its exact device/inode/UID/GID. The producer retains its directory FD.
+The fixed privileged reader reads only that bound report through nofollow FDs,
+checks ordinary/single-link/owner/size/stable identities, and writes a new public
+copy. It preserves the source and primary failure, recording workflow outcome
+separately. No report-directory chmod/chown repair or general root read is added.
+
+The selected environment is operational. Saved Python3.13.7 lacks the pidfd
+exports and remains unchanged; existing system Python3.13.5 exposed them and
+verified binding, STOP/CONT and exited-handle rejection on one owned real child,
+without any cgroup creation. The attempted real root0600/hard-kill report fixture
+could not start because this environment has no `sudo`; its two exact empty
+directories were removed. No privilege installation, account/grant change,
+alternate environment, API-spend fallback or CI dispatch occurred. Modelled
+report regressions passed, but this is not actual root-report or full native
+cgroup/900second/Tencent qualification.

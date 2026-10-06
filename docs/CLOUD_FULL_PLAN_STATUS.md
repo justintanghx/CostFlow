@@ -93,6 +93,14 @@ main's entry and accepted workflows remain unchanged. No dispatch occurred.
 Offline directed checks passed; native cgroup execution, full900second elapsed
 expiry, TAT carrier, production fit and capture/application/rollback qualification
 remain open. See the [implemented controls](SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md#implemented-manual-native-controls--preparation-only).
+The [independent-review corrections](SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md#independent-review-corrections--preparation-only)
+bind watcher signals to pidfd and guarantee finally attempts resume independently
+of controller wait; gate-bound nofollow report readback preserves the original
+cause and publishes a new safe copy. Six added regressions failed on9c33244e,
+then54 controls cases passed; the final related modules passed148 tests,0 skips.
+A real owned-child pidfd test passed on the existing
+system interpreter; root0600 readback could not run locally without sudo. Code
+checkpoint776b0ed8 is published; no dispatch or production operation occurred.
 No further ten-service rerun is requested or authorized. This file is the single
 latest qualification entry; the dated records below retain their own identities.
 
