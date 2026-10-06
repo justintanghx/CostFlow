@@ -1,0 +1,42 @@
+{
+  "schema": "costflow.ten_service_http_health_review_handoff.v1",
+  "reviewer": "Parent-assigned independent C narrow review; not yet complete in D",
+  "review_scope": [
+    "Executor and final oracle share exact Supavisor204/five200 contract",
+    "All ten service config/image/command/resource profiles and retained123 Git inputs audited",
+    "Real loopback204 accepted and200 rejected; every other route200 strictly preserved",
+    "Typed endpoint/status/transport diagnostics survive recovery/receipt/stdout without secrets",
+    "Construction differs from S only in tuple binding; workflow/inventory/seed/migration/limits unchanged"
+  ],
+  "source_commit": "6c301ffcbcc78b826db91fa5543a28bd9452e94c",
+  "source_tree": "bfc5077198b3f2565526481e294fe50a5aa83624",
+  "construction_commit": "5bb179ce98d25f1f9bacc41201c0093205246c00",
+  "construction_tree": "9303aea738bb60259736094db8f4dc230138169c",
+  "execution_ref": "prep/cloud-ten-health-code-20261006",
+  "construction_bindings_sha256": "6af2a159499085e6c53ab3f50a5d2bf2d8678fd9f61d65d3445cf21689932ee7",
+  "validation_sha256": "b16414d196f0c072196c3c0c2a9268ee874ad05969df634c6a113497d256be9c",
+  "unique_focused_passed": 305,
+  "failed": 0,
+  "errors": 0,
+  "skipped": 0,
+  "unchanged_bytes_scope": "workflow, inventory-only tool, PG fixture/seed SQL, image pins, shipping argv, helper/restore code and budgets",
+  "future_run_gates": [
+    "C review of exact tuple",
+    "Fresh owner source-bound budget evidence and any separately required execution authority",
+    "Existing hosted workflow prerequisites and resource admission",
+    "Actual seed/schema/TLS/job/retention/common-window and cleanup readback"
+  ],
+  "remaining_limitations": [
+    "Actual failed run omitted timeout endpoint/status/transport telemetry",
+    "No native ten-service rerun of this repaired tuple",
+    "No real production-data recovery or production-stack qualification",
+    "Secondary AccessDenied observers remain unresolved",
+    "Production destination/access/resource gates remain outstanding"
+  ],
+  "no_actions_dispatch_retry_rerun": true,
+  "no_production_operations": true,
+  "no_new_resources": true,
+  "no_new_budget_authorization": true,
+  "integration_owner_only_merge": true,
+  "temporary_test_output_expiry_days": 7
+}
