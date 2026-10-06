@@ -578,7 +578,7 @@ def diagnostic_state() -> dict:
 
 def write_functional_summary(path: Path, source: dict, bindings: dict, stages: dict,
                              pe_readbacks: list[dict], *, updater_observations: list | None = None,
-                             scope="full", diagnostic=None, functional_passed=False) -> dict:
+                             scope="full", diagnostic=None, functional_passed=False, validate_only=False) -> dict:
     """Only fixed public metadata is eligible for the <=2MiB, one-day report.
 
     Raw logs, desktop snapshots, API bodies, manifests and binaries remain on the
@@ -588,7 +588,7 @@ def write_functional_summary(path: Path, source: dict, bindings: dict, stages: d
     names = {"payload_readback", "pack_readback", "candidate_first_install", "ordinary_setup_upgrade",
              "shipping_update_now", "automatic_restart", "second_cold_gui", "profile_preserved", "cleanup"}
     names |= {"owner_binding", "updater_progress", "login_update_preflight", "baseline_for_setup", "baseline_for_shipping"}
-    if (set(source) != {"commit", "tree"} or any(re.fullmatch(r"[0-9a-f]{40}", value or "") is None
+    if (type(validate_only) is not bool or set(source) != {"commit", "tree"} or any(re.fullmatch(r"[0-9a-f]{40}", value or "") is None
             for value in source.values()) or not bindings
             or set(bindings) - {"owner_binding_sha256", "manifest_sha256", "receipt_aggregate_sha256"}
             or any(re.fullmatch(r"[0-9a-f]{64}", value or "") is None for value in bindings.values())
@@ -649,9 +649,35 @@ def write_functional_summary(path: Path, source: dict, bindings: dict, stages: d
     raw = (json.dumps(value, sort_keys=True, allow_nan=False) + "\n").encode()
     if len(raw) > 2097152 or path.is_symlink() or any(p.is_symlink() or p.is_junction() for p in path.parents):
         raise RuntimeError("Public functional summary output refused")
+    if validate_only:
+        return value
     with path.open("xb") as output:
         output.write(raw)
     return {"bytes": len(raw), "sha256": digest(path)}
+
+
+def check_safe_functional_summary(path: Path, expected_sha256: str, source: dict) -> dict:
+    """Readonly exact public projection, including truthful failed diagnostics."""
+    if (re.fullmatch(r"[0-9a-f]{64}", expected_sha256 or "") is None or not path.is_file()
+            or path.is_symlink() or path.is_junction() or path.stat().st_size > 65536
+            or any(p.is_symlink() or p.is_junction() for p in path.parents)):
+        raise RuntimeError("Bounded generated public summary required")
+    cloud_dev.check_source(**source)
+    raw = path.read_bytes()
+    if len(raw) > 65536 or hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise RuntimeError("Public summary identity differs")
+    from scripts import release_signing_preflight as signing
+
+    value = json.loads(raw, object_pairs_hook=signing._unique_object, parse_constant=signing._nonfinite_json)
+    if type(value) is not dict or value.get("source") != source:
+        raise RuntimeError("Frozen public summary source required")
+    projected = write_functional_summary(path, source, value["bindings"], value["stages"], value["pe_readbacks"],
+        updater_observations=value["updater_windows"]["observations"], scope=value["scope"],
+        diagnostic=value["diagnostic"], functional_passed=value["functional_passed"], validate_only=True)
+    if projected != value:
+        raise RuntimeError("Unreviewed public summary fields refused")
+    cloud_dev.check_source(**source)
+    return {"safe_public_summary": True, "qualified": False, "bytes": len(raw), "summary_sha256": expected_sha256}
 
 
 def check_shipping_observed_summary(path: Path, expected_sha256: str, source: dict, exit_code: int) -> dict:
@@ -2040,6 +2066,7 @@ def main() -> int:
     parser.add_argument("--batch-started-utc")
     parser.add_argument("--payload-scope", choices=("full", "shipping-observation"), default="full")
     parser.add_argument("--check-observed-summary", type=Path)
+    parser.add_argument("--check-safe-summary", type=Path)
     parser.add_argument("--summary-sha256")
     parser.add_argument("--diagnostic-exit-code", type=int)
     args = parser.parse_args()
@@ -2047,6 +2074,12 @@ def main() -> int:
     cloud_dev.check_locks()
     if args.profile == "payload-247":
         binding = payload_qa_binding(args.freeze, args.freeze_sha256)
+        if args.check_safe_summary:
+            if args.apply or args.check_observed_summary or args.source_commit is None or args.source_tree is None:
+                raise RuntimeError("Readonly public summary check requires exact source")
+            print(json.dumps(check_safe_functional_summary(args.check_safe_summary, args.summary_sha256,
+                {"commit": args.source_commit, "tree": args.source_tree})))
+            return 0
         if args.check_observed_summary:
             if args.apply or args.source_commit is None or args.source_tree is None:
                 raise RuntimeError("Readonly diagnostic completion check requires exact source")

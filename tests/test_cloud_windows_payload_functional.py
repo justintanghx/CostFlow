@@ -1250,3 +1250,41 @@ def test_retained_stop_reread_does_not_relabel_natural_exit_as_forced(monkeypatc
             historical.stop_owned_handle(binding, 1)
     else:
         assert historical.stop_owned_handle(binding, 1) is False
+
+
+def test_upload_projection_accepts_truthful_failed_diagnostic_without_marking_observed(observed_receipt):
+    path, source = observed_receipt
+    value = json.loads(path.read_bytes())
+    value['diagnostic']['cleanup_failures'] = 1
+    value['diagnostic']['owned_cleanup_completed'] = False
+    value['stages']['updater_progress'] = 'failed'
+    path.write_text(json.dumps(value))
+    before = path.read_bytes()
+    result = qa.check_safe_functional_summary(path, qa.digest(path), source)
+    assert result['safe_public_summary'] and not result['qualified'] and path.read_bytes() == before
+    with pytest.raises(RuntimeError):
+        qa.check_shipping_observed_summary(path, qa.digest(path), source, 1)
+
+
+@pytest.mark.parametrize('change', ['root', 'pe', 'native', 'window', 'qualification', 'duplicate', 'oversize'])
+def test_upload_projection_refuses_unreviewed_or_malformed_summary(observed_receipt, change):
+    path, source = observed_receipt
+    value = json.loads(path.read_bytes())
+    if change == 'root':
+        value['raw_response'] = 'synthetic private'
+    elif change == 'pe':
+        value['pe_readbacks'][0]['private_path'] = 'synthetic private'
+    elif change == 'native':
+        value['pe_readbacks'][0]['native_os_trust']['raw_body'] = 'synthetic private'
+    elif change == 'window':
+        value['updater_windows']['observations'][0]['private_name'] = 'synthetic private'
+    elif change == 'qualification':
+        value['release_qualified'] = True
+    raw = json.dumps(value).encode()
+    if change == 'duplicate':
+        raw = raw[:-1] + b',"functional_passed":false}'
+    if change == 'oversize':
+        raw += b' ' * 65536
+    path.write_bytes(raw)
+    with pytest.raises((RuntimeError, ValueError)):
+        qa.check_safe_functional_summary(path, qa.digest(path), source)
