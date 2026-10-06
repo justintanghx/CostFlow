@@ -157,8 +157,55 @@ def entry_numbers(record):
             if type(entry.get(key)) is int and -86400 <= entry[key] <= 2**60}
 
 
+def redacted_docker_error(raw, *, redactions=(), truncated=False):
+    """Bound synthetic Docker failure structure; redact before the character cap."""
+    if isinstance(raw, bytes):
+        value = raw[:65536].decode("utf-8", errors="replace")
+    elif type(raw) is str:
+        value = raw[:65536]
+    else:
+        value = ""
+    truncated = truncated or isinstance(raw, (str, bytes)) and len(raw) > 65536
+    value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value)
+    value = "".join(c for c in value if c in "\n\t" or ord(c) >= 32 and ord(c) != 127)
+    for private in sorted({s for s in redactions if type(s) is str and s}, key=len, reverse=True):
+        value = value.replace(private, "<redacted>")
+        if truncated:
+            for size in range(min(len(private) - 1, len(value)), 0, -1):
+                if value.endswith(private[:size]):
+                    value = value[:-size] + "<redacted>"
+                    break
+    value = re.sub(r"(?i)\b[a-z][a-z0-9+.-]{1,20}://[^\s<>\"']*", "<redacted-dsn>", value)
+    value = re.sub(r"(?i)\bBearer\s+[^\s<>\"',;]+", "Bearer <redacted>", value)
+    value = re.sub(r"\beyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2}", "<redacted-jwt>", value)
+    value = re.sub(r"[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}", "<redacted-jwt>", value)
+    value = re.sub(r"(?i)\b(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|APIKEY|AUTHORIZATION|"
+                   r"PRIVATE_KEY|SECRET_KEY|DSN|DATABASE_URL)|hostaddr|host|dbname|user)\b[\"']?\s*[:=]\s*"
+                   r"(?:\"(?:\\.|[^\"\\\n])*(?:\"|$)|'(?:\\.|[^'\\\n])*(?:'|$)|(?:\\.|[^\s,;])+)",
+                   "credential=<redacted>", value)
+    # Remove quoted paths as a unit, including spaces, then unquoted Unix,
+    # Windows and UNC paths. Never retain a host directory or executable path.
+    value = re.sub(r"([\"'])(?:/|[A-Za-z]:[\\/]|\\\\)[^\n]*?\1", "<host-path>", value)
+    value = re.sub(r"(?:[A-Za-z]:[\\/]|\\\\)[^\s<>\"'(){}\[\],;]+", "<host-path>", value)
+    value = re.sub(r"/[^\s<>\"'(){}\[\],;]+", "<host-path>", value)
+    value = re.sub(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{40,}(?![A-Za-z0-9_-])", "<redacted-token>", value)
+    value = re.sub(r"(?i)\b[0-9a-f]{32,}\b", "<redacted-token>", value)
+    value = "".join(c if c in "\n\t" or 32 <= ord(c) <= 126 else "?" for c in value)
+    return {"text": value[:1024], "truncated": truncated or len(value) > 1024,
+        "limit_characters": 1024, "scope": "owned_synthetic_docker_error"}
+
+
+def reduced_docker_error(value):
+    """Revalidate and redact the bounded structure on every receipt reduction."""
+    if type(value) is not dict or value.get("scope") != "owned_synthetic_docker_error" \
+            or value.get("limit_characters") != 1024 or type(value.get("text")) is not str \
+            or len(value["text"]) > 1024 or type(value.get("truncated")) is not bool:
+        return None
+    return redacted_docker_error(value["text"], truncated=value["truncated"])
+
+
 def runtime_failure_metadata(source, value):
-    """Reduce one synthetic runtime failure without forwarding exception or log text."""
+    """Retain typed metadata and bounded redacted synthetic Docker failure structure."""
     if type(value) is not dict:
         return None
     try:
@@ -212,6 +259,9 @@ def runtime_failure_metadata(source, value):
                 safe[key] = command[key]
         if type(command.get("classification_truncated")) is bool:
             safe["classification_truncated"] = command["classification_truncated"]
+        structure = reduced_docker_error(command.get("error_structure"))
+        if structure is not None:
+            safe["error_structure"] = structure
         result["command"] = safe
     return result
 
@@ -231,6 +281,14 @@ def runtime_container_metadata(source, rows):
                 item[key] = row[key]
         if type(row.get("exit_code")) is int and -128 <= row["exit_code"] <= 255:
             item["exit_code"] = row["exit_code"]
+        structure = reduced_docker_error(row.get("state_error"))
+        if structure is not None:
+            item["state_error"] = structure
+        if type(row.get("state_status")) is str and row["state_status"] in {
+                "created", "running", "paused", "restarting", "removing", "exited", "dead"}:
+            item["state_status"] = row["state_status"]
+        if type(row.get("state_pid")) is int and 0 <= row["state_pid"] <= 2**31 - 1:
+            item["state_pid"] = row["state_pid"]
         logs = row.get("log_summary")
         if type(logs) is dict:
             codes = logs.get("codes")
@@ -1107,7 +1165,9 @@ class Acquisition:
                 error = "" if proc.returncode == 0 else output
                 if docker and proc.returncode and isinstance(output, str):
                     error = output.removeprefix("[]\n").strip()
-                return subprocess.CompletedProcess(argv, proc.returncode, output, error)
+                result = subprocess.CompletedProcess(argv, proc.returncode, output, error)
+                result.costflow_combined_output = True  # One capture, not two copies of the failed output.
+                return result
             finally:
                 self.owner.stop_native(proc, self.active_created)
                 self.active = None

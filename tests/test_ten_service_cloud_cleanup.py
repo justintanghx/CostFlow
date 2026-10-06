@@ -410,12 +410,17 @@ def test_recovery_monitors_core_and_outer_under_one_deadline_and_preserves_prior
     core = dict(snapshot, owned_private_directory=str(expected_core), network="cf-ten-" + RUN)
     (private / "runtime/owned-000.json").write_text(json.dumps(core))
     (private / "runtime/owned-000.json").chmod(0o600)
+    causal = mod.redacted_docker_error("failed to initialize logging driver: "
+        "compression cannot be enabled when max file count is 1 password=private-secret /srv/private-data")
     (public / "summary.json").write_text(json.dumps({"failure": "fixture_original_failure", "failed_stage": "serial_images",
         "capacity_observations": {"entry": {"root_available_bytes": 15 * mod.GIB}},
         "runtime_evidence": {"exception_type": "OperationalError", "failure_diagnostic": {
             "stage": "db_bootstrap_identity", "exception_type": "OperationalError", "reason": "database_exception",
             "sqlstate": "28P01", "errno": 13, "exit_code": 1, "message": "private-secret",
-            "source_frames": [{"file": "phase9_synthetic_api_rehearsal.py", "line": 810}]}},
+            "source_frames": [{"file": "phase9_synthetic_api_rehearsal.py", "line": 810}],
+            "command": {"operation": "start", "exit_code": 1, "error_structure": causal}},
+            "container_diagnostics": [{"service": "db", "scope": "owned_synthetic_only", "exit_code": 128,
+                "state_error": causal, "state_status": "created", "state_pid": 0}]},
         "cleanup": {"complete": False, "errors": ["cleanup_memory_reserve_breached"]}}))
     monkeypatch.setenv("GITHUB_RUN_ID", "123")
     end = time.monotonic() + 60
@@ -463,6 +468,8 @@ def test_recovery_monitors_core_and_outer_under_one_deadline_and_preserves_prior
         assert diagnostic["stage"] == "db_bootstrap_identity" and diagnostic["exception_type"] == "OperationalError"
         assert diagnostic["sqlstate"] == "28P01" and diagnostic["errno"] == 13 and diagnostic["exit_code"] == 1
         assert record["runtime_evidence"]["exception_type"] == "OperationalError" and "private-secret" not in json.dumps(record)
+        assert diagnostic["command"]["error_structure"] == causal
+        assert record["runtime_evidence"]["container_diagnostics"][0]["state_error"] == causal
 
 
 @pytest.mark.skipif(shutil.which("cc") is None, reason="existing C compiler required; do not install")

@@ -320,7 +320,7 @@ def ten_model():
                 NanoCpus=limits["cpu_millicores"] * 1_000_000, PidsLimit=128, Privileged=False, ReadonlyRootfs=True,
                 CapDrop=["ALL"], CapAdd=None, SecurityOpt=["no-new-privileges:true"],
                 RestartPolicy={"Name": "no"}, NetworkMode=network["name"], Tmpfs={},
-                LogConfig={"Type": "local", "Config": {"max-size": "16k", "max-file": "1"}}),
+                LogConfig={"Type": "local", "Config": {"max-size": "16k", "max-file": "1", "compress": "false"}}),
             NetworkSettings=dict(Ports={"8080/tcp": None}, Networks={network["name"]: {"NetworkID": network["id"]}}),
             Mounts=[dict(Type="bind", Source=plan["target_root"] + "/deadline/busybox", Destination="/deadline/busybox")])
     proof = dict(run_id=run, github_run_id=obs["github_run_id"], source_commit=commit, source_tree=tree,
@@ -417,6 +417,7 @@ def ten_execution(monkeypatch, tmp_path, ten_model):
     class Owner:
         def __init__(self, plan, **kwargs):
             self.plan = plan
+            self.error_redactions = set()
             self.run_id = plan["run_id"]
             self.private, self.processes, self.container_ids = None, [], {}
             self.network_pending, self.cleanup_mode = False, False
@@ -572,7 +573,8 @@ def test_ten_admission_exception_attaches_diagnostic_before_any_owner_or_mutatio
     assert ten_execution.events == [] and not ten_execution.output.exists()
 
 
-@pytest.mark.parametrize("field,value", [("Type", "none"), ("max-size", "1g"), ("max-file", "10")])
+@pytest.mark.parametrize("field,value", [("Type", "none"), ("max-size", "1g"), ("max-file", "10"),
+                                        ("compress", "true"), ("compress", None)])
 def test_ten_container_diagnostics_refuse_unbounded_logging(ten_model, field, value):
     logs = ten_model.record["snapshots"][0]["containers"]["db"]["HostConfig"]["LogConfig"]
     (logs if field == "Type" else logs["Config"])[field] = value
@@ -677,6 +679,8 @@ def test_ten_container_logs_are_bounded_fixed_classifications_and_owned_only(mon
     info = deepcopy(ten_model.containers["db"])
     info["Config"]["Labels"][mod.auth_stack.LABEL] = "foreign" if wrong_owner else owner.run_id
     info["State"]["ExitCode"] = 1
+    info["State"].update(Error="failed to initialize logging driver: password=private-secret /srv/private-token",
+                         Status="created", Pid=0)
     monkeypatch.setattr(owner, "inspect", lambda *args, **kwargs: info)
     primary = None
     original_stop = owner.stop_startup_observer
@@ -706,7 +710,10 @@ def test_ten_container_logs_are_bounded_fixed_classifications_and_owned_only(mon
     assert "postgresql://" not in json.dumps(records) and "Authorization" not in json.dumps(records)
     if wrong_owner:
         assert calls == [] and records[0]["diagnostic_failure"]["reason"] == "ten_service_diagnostic_owner"
+        assert "state_error" not in records[0]
     else:
+        assert records[0]["state_error"]["text"] == "failed to initialize logging driver: credential=<redacted> <host-path>"
+        assert records[0]["state_status"] == "created" and records[0]["state_pid"] == 0
         logs = records[0]["log_summary"]
         assert len(calls) == 1 and 0 < logs["captured_bytes"] <= 16384
         assert "postgres_fatal" in logs["codes"] and "postgres_authentication_failed" in logs["codes"]
@@ -801,7 +808,8 @@ def test_ten_actual_create_adapter_and_retained_partial_cleanup(ten_model, tmp_p
         elif args[0] == "create":
             assert "--pull=never" in args and opt("--platform") == "linux/amd64"
             assert opt("--restart") == "no" and opt("--log-driver") == "local"
-            assert args.count("--log-opt") == 2 and "max-size=16k" in args and "max-file=1" in args
+            assert args.count("--log-opt") == 3
+            assert all(option in args for option in ("max-size=16k", "max-file=1", "compress=false"))
             assert "--publish" not in args and "--volume" not in args
             image = plan["images"][service]["id"]
             info = deepcopy(ten_model.containers[service])

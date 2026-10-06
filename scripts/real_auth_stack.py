@@ -68,6 +68,8 @@ def startup_codes(raw):
         "declarative_config_open_failed": b"could not open declarative config file",
         "lmdb_error": b"mdb_",
         "docker_start_rejected": b"error response from daemon:",
+        "logging_driver_initialization_failed": b"failed to initialize logging driver",
+        "logging_compression_single_file_conflict": b"compression cannot be enabled when max file count is 1",
         "oci_runtime_create_failed": b"oci runtime create failed",
         "container_task_create_failed": b"failed to create task for container",
         "container_process_start_failed": b"unable to start container process",
@@ -130,7 +132,7 @@ def startup_codes(raw):
     return sorted(set(result)) or ["unclassified_output"]
 
 
-def docker_error_diagnostic(stdout, stderr):
+def docker_error_diagnostic(stdout, stderr, *, redactions=None):
     """Classify the original failed CLI result before its private text is lost."""
     maximum = 16 * 1024
     raw = bytearray()
@@ -148,9 +150,13 @@ def docker_error_diagnostic(stdout, stderr):
     numbers = sorted({int(match[1]) for match in re.finditer(
         rb"(?i)\b(?:os error|errno)\s*(?:[:=]\s*)?\(?(\d{1,4})(?=[\s),;:]|$)", raw)
         if not (truncated and match.end() == len(raw)) and 0 <= int(match[1]) <= 4095})[:8]
-    return {"codes": startup_codes(raw), "os_error_numbers": numbers,
+    result = {"codes": startup_codes(raw), "os_error_numbers": numbers,
             "classified_bytes": len(raw), "classification_limit_bytes": maximum,
             "classification_truncated": truncated}
+    if redactions is not None:
+        from scripts.ten_service_cloud_ci import redacted_docker_error
+        result["error_structure"] = redacted_docker_error(bytes(raw), redactions=redactions, truncated=truncated)
+    return result
 
 
 def startup_cause(raw, *, redactions, truncated=False):

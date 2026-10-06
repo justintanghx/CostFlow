@@ -426,7 +426,8 @@ def _ten_container_constraints(containers, plan, network_id, *, complete=True):
                       "ten_service_runtime_constraints")
         logs = host.get("LogConfig", {})
         smoke.require(logs.get("Type") == "local" and logs.get("Config", {}).get("max-size") == "16k"
-                      and logs.get("Config", {}).get("max-file") == "1", "ten_service_diagnostic_log_bound")
+                      and logs.get("Config", {}).get("max-file") == "1"
+                      and logs.get("Config", {}).get("compress") == "false", "ten_service_diagnostic_log_bound")
         smoke.require(re.fullmatch(r"[0-9]+:[0-9]+", config.get("User", "")) is not None
                       and all(0 < int(part) < 2**31 for part in config["User"].split(":")),
                       "ten_service_numeric_user")
@@ -502,7 +503,7 @@ def ten_service_snapshot(request, container_ids, *, expected_commit, expected_tr
              "SecurityOpt", "RestartPolicy", "NetworkMode", "Tmpfs")}
         logging = host.get("LogConfig", {})
         containers[reverse[identity]]["HostConfig"]["LogConfig"] = {"Type": logging.get("Type"),
-            "Config": {key: logging.get("Config", {}).get(key) for key in ("max-size", "max-file")}}
+            "Config": {key: logging.get("Config", {}).get(key) for key in ("max-size", "max-file", "compress")}}
         containers[reverse[identity]]["State"] = {key: info["State"].get(key) for key in
                                                  ("Running", "Status", "StartedAt", "OOMKilled", "Error")}
         containers[reverse[identity]]["NetworkSettings"] = {
@@ -622,6 +623,7 @@ class TenServiceStack(auth_stack.OwnedStack):
 
     def __init__(self, plan, *, runner=subprocess.run, check=lambda: None):
         self.last_command_failure = None
+        self.error_redactions = set()
         def observed(command, **kwargs):
             operation = command[3] if len(command) > 3 else "operation_unavailable"
             try:
@@ -631,10 +633,14 @@ class TenServiceStack(auth_stack.OwnedStack):
                     "exit_code": getattr(error, "returncode", None)}
                 raise
             if result.returncode:
+                stdout, stderr = result.stdout, result.stderr
+                if getattr(result, "costflow_combined_output", False):
+                    stderr, stdout = stdout, None
+                redactions = (*self.error_redactions, self.run_id, str(self.private))
                 self.last_command_failure = {"operation": operation, "exit_code": result.returncode,
                     "captured_bytes": sum(len(v.encode() if isinstance(v, str) else v or b"")
-                        for v in (result.stdout, result.stderr)),
-                    **auth_stack.docker_error_diagnostic(result.stdout, result.stderr)}
+                        for v in (stdout, stderr)),
+                    **auth_stack.docker_error_diagnostic(stdout, stderr, redactions=redactions)}
             return result
         super().__init__({name: image["id"] for name, image in plan["images"].items()}, runner=observed)
         self.plan, self.check = plan, check
@@ -678,6 +684,8 @@ class TenServiceStack(auth_stack.OwnedStack):
         smoke.require(all(type(key) is str and re.fullmatch(r"[A-Z][A-Z0-9_]*", key)
                           and type(value) is str and not any(c in value for c in "\x00\r\n")
                           for key, value in env.items()), "ten_service_environment_shape")
+        self.error_redactions.update(value for key, value in env.items() if value and re.search(
+            r"PASSWORD|PASSWD|SECRET|TOKEN|KEY|JWT|DSN|DATABASE_URL", key))
         private_env = self.private_file(service + ".env", "".join(key + "=" + value + "\n" for key, value in env.items()))
         uid = self.users.get(service, "1000:1000")
         limits = self.plan["services"][service]
@@ -688,6 +696,7 @@ class TenServiceStack(auth_stack.OwnedStack):
                 "--memory", str(limits["memory_mib"]) + "m", "--memory-swap", str(limits["memory_mib"]) + "m",
                 "--cpus", str(limits["cpu_millicores"] / 1000), "--pids-limit", "128", "--ulimit", "nofile=1024:1024",
                 "--log-driver", "local", "--log-opt", "max-size=16k", "--log-opt", "max-file=1",
+                "--log-opt", "compress=false",
                 "--health-cmd", "none", "--env-file", str(private_env),
                 "--tmpfs", "/tmp:rw,nosuid,nodev,size=32m,mode=1777"]
         for alias in {"db": ("postgres",), "auth": ("gotrue",), "rest": ("postgrest",),
@@ -714,7 +723,7 @@ class TenServiceStack(auth_stack.OwnedStack):
         return created
 
     def failure_containers(self):
-        """Read only this synthetic owner's containers; export fixed classifications, never log text."""
+        """Read owned synthetic state and fixed log codes; retain bounded redacted State.Error."""
         records = []
         finish = min(self.deadline, time.monotonic() + 10)
         for name, image in self.containers[:10]:
@@ -734,9 +743,13 @@ class TenServiceStack(auth_stack.OwnedStack):
                 state = info["State"]
                 record.update(running=state["Running"] is True, oom_killed=state.get("OOMKilled") is True,
                     exit_code=state.get("ExitCode") if type(state.get("ExitCode")) is int else None)
+                record["state_error"] = auth_stack.docker_error_diagnostic(None, state.get("Error", ""),
+                    redactions=(*self.error_redactions, self.run_id, str(self.private)))["error_structure"]
+                record.update(state_status=state.get("Status"), state_pid=state.get("Pid"))
                 logging = info["HostConfig"].get("LogConfig", {})
                 smoke.require(logging.get("Type") == "local" and logging.get("Config", {}).get("max-size") == "16k"
-                    and logging.get("Config", {}).get("max-file") == "1", "ten_service_diagnostic_log_bound")
+                    and logging.get("Config", {}).get("max-file") == "1"
+                    and logging.get("Config", {}).get("compress") == "false", "ten_service_diagnostic_log_bound")
                 seconds = min(2, finish - time.monotonic())
                 smoke.require(seconds > 0, "ten_service_diagnostic_deadline")
                 with auth_stack.deferred_signals():
@@ -1422,6 +1435,7 @@ def ten_service_execute(request, output, *, expected_commit, expected_tree, runn
                          ("supabase_admin", "costflow_business", "supabase_auth_admin", "authenticator", "ai_gw", "pgbouncer")}
             secret = secrets.token_hex(32)
             anon, service = auth_stack.jwt(secret, "anon"), auth_stack.jwt(secret, "service_role")
+            owner.error_redactions.update((*passwords.values(), secret, anon, service))
             _ten_stage(owner, "db_files")
             db_files = _ten_database_files(owner)
             _ten_stage(owner, "db_create")
