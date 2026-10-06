@@ -1,0 +1,16 @@
+{
+  "control": {
+    "daemon_calls": 0,
+    "elapsed_seconds": 5.015728466998553,
+    "owned_marker_present": true,
+    "processes_absent": true,
+    "production_calls": 0,
+    "reason": "cleanup_command_timeout",
+    "requested_seconds": 5,
+    "status": "blocked"
+  },
+  "expected_original_candidate_failure": true,
+  "harness": "existing Acquisition.cleanup_images/docker/command plus actual owned Python child; metadata-only image model; no Docker daemon",
+  "original_junit_sha256": "3a31f7c38ec1de4a56b3a056f4a1f0fe375058dcc045e7ac1586cc993e9f5665",
+  "schema": "costflow.ten_cleanup_old_bound_control.v1"
+}

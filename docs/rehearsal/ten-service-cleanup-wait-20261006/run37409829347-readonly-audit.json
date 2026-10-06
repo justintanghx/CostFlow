@@ -1,0 +1,140 @@
+{
+  "artifact": {
+    "ZIP_bytes": 3323,
+    "ZIP_sha256": "9ce0956eb7df7caa1abf5867da4f421e1b26bf2460ea95dd6a3835675a50ccdf",
+    "expires_at": "2026-10-07T03:43:04Z",
+    "id": 11388589242,
+    "summary_bytes": 14511,
+    "summary_sha256": "4512f5cf8d07b8c002f9fc2eb7120a41271f116594dd5c6b2e32d71a7763623b"
+  },
+  "automatic_retries_dispatches_cancels": 0,
+  "billing_ledger_mutations": 0,
+  "cleanup_budget_source_facts": {
+    "actual_first_rm_latency_not_directly_measured": true,
+    "command_finish_expression": "min(self.deadline - 4, time.monotonic() + kwargs.get(timeout,30))",
+    "global_job_budget_had_more_than18_minutes_at_main_completion": true,
+    "main_elapsed_18_57_less_than_phase90": true,
+    "no_claim_of_specific_daemon_error_from116_byte_expected_absence_metadata": true,
+    "other_Acquisition_docker_default_seconds": 30,
+    "per_image_rm_seconds": 5,
+    "phase_capped_by_original_absolute_job_deadline": true,
+    "specific_timed_out_image_identity_or_exact_first_attempt_removed_count_not_retained": true,
+    "total_phase_seconds": 90
+  },
+  "code_changes_for_monitoring": false,
+  "controller_commit": "fa50699e0ab06f03dfe846b0d2e537a167ba30d2",
+  "controller_tree": "86ca87ffc9ca9dffd833cc36d02180d9dd367229",
+  "evidence_files": {
+    "API_observation_sha256": "7bf56a11833e6b8f5a2c482e19345f67fdb58eb71bf6132ae7b4d485c87ef1eb",
+    "summary_sha256": "4512f5cf8d07b8c002f9fc2eb7120a41271f116594dd5c6b2e32d71a7763623b"
+  },
+  "exact_eight_inputs_observed_match": true,
+  "final_always_step_cleanup": {
+    "VM_teardown_observed": false,
+    "all10_containers_absent": true,
+    "all6_relays_closed": true,
+    "baseline_images_preserved": 6,
+    "complete": true,
+    "errors": [],
+    "failure_diagnostics": [],
+    "images_removed": 52,
+    "network_absent": true,
+    "owned_processes_remaining": 0,
+    "protected_shared_images": 0,
+    "resource_sampling": {
+      "count": 68,
+      "elapsed_seconds": 33.271166,
+      "maximum_sample_gap_seconds": 0.5021590000000007,
+      "minimum_available_memory_bytes": 7085256704,
+      "minimum_root_available_bytes": 19624583168,
+      "sample_clock_order_valid": true,
+      "sample_readbacks_complete": true
+    },
+    "sdk_capture_absent": true,
+    "sdk_pending_children": 0,
+    "sdk_remaining_namespace_verified": true
+  },
+  "final_run_qualified": false,
+  "frozen_controller_sha256": "73d656e2adb6b3f7ddbc488f1c96225871beca742971b27dc097cb45ae95d6e3",
+  "full_private_runtime_receipt_not_downloadable_from_published_artifact": true,
+  "job": {
+    "always_recovery_completed_at": "2026-10-06T03:43:03Z",
+    "always_recovery_started_at": "2026-10-06T03:42:28Z",
+    "artifact_upload_completed_at": "2026-10-06T03:43:04Z",
+    "completed_at": "2026-10-06T03:43:07Z",
+    "conclusion": "failure",
+    "id": 112095536182,
+    "main_completed_at": "2026-10-06T03:42:28Z",
+    "main_seconds": 268,
+    "main_started_at": "2026-10-06T03:38:00Z",
+    "started_at": "2026-10-06T03:37:11Z",
+    "terminal_gate_conclusion": "failure",
+    "wall_seconds": 356
+  },
+  "main_public_cleanup_samples": {
+    "elapsed_seconds": 18.57,
+    "maximum_sample_gap_seconds": 0.527,
+    "sample_count": 38
+  },
+  "main_public_runtime_samples": {
+    "elapsed_seconds": 63.38,
+    "maximum_sample_gap_seconds": 0.575,
+    "minimum_available_memory_bytes": 5826498560,
+    "minimum_root_available_bytes": 17156931584,
+    "sample_count": 127
+  },
+  "metadata_loss_source_fact": "recover feeds previous runtime_evidence to failure-only runtime_evidence_diagnostics, discarding status/oracles/snapshots/resource_sampling; final recovery therefore retains an empty dictionary for prior successful runtime.",
+  "official_billing_units_not_inferred_from_wall_seconds": true,
+  "primary_public_failure": {
+    "failure": "owned_cleanup_incomplete",
+    "main_cleanup_errors": [
+      "baseline_inventory_changed",
+      "cleanup_command_timeout"
+    ],
+    "stage": "owned_cleanup"
+  },
+  "production_recovery_qualified": false,
+  "run": {
+    "actor": "justintanghx",
+    "conclusion": "failure",
+    "created_at": "2026-10-06T03:37:07Z",
+    "event": "workflow_dispatch",
+    "head_branch": "prep/cloud-ten-session-scope-code-20261006",
+    "head_sha": "fa50699e0ab06f03dfe846b0d2e537a167ba30d2",
+    "id": 37409829347,
+    "run_attempt": 1,
+    "status": "completed",
+    "updated_at": "2026-10-06T03:43:08Z"
+  },
+  "runtime_evidence_retained_in_final_artifact": {},
+  "schema": "costflow.ten_service_readonly_terminal_audit.v1",
+  "server_production_calls": 0,
+  "source_commit": "a52d9a58a1aaabda60d3baecd1ee683e9a98545b",
+  "source_control_flow_establishes": {
+    "Acquisition_execute_returned_without_exception": true,
+    "evidence_mode": "inference from frozen control flow and directly observed main failure code; not recovered standalone SQL telemetry",
+    "internal_native_final_acceptance_and_every_proof_readback_returned": true,
+    "new_session_scope_and_two_seed_all11_columns_ACL_oracles_returned": true,
+    "required_constants_not_observed_standalone": {
+      "current_session_revoked": true,
+      "current_session_rows": 1,
+      "operator_users_minimum": 2,
+      "project_SQL_provider_total": "50.00",
+      "retention_old_current_audit": [
+        0,
+        1,
+        1
+      ],
+      "seed_rows": 2,
+      "seed_sessions_unchanged": true,
+      "session_acl_verified": true,
+      "total_sessions": 3,
+      "verified_TOTP_factors": 1
+    },
+    "schema_health_worker2_protocol15_TLS12_TLS13_and_real_MFA_Admin_returned": true,
+    "shipping_worker_import_totals_and_retention_oracles_returned": true,
+    "strict_runtime_passed_and_ten_service_qualified_true_require_returned": true
+  },
+  "source_tree": "ddee455387315abc0f05b19237259abe5997b13e",
+  "standalone_SQL_oracle_values_and_snapshots_available_in_final_artifact": false
+}

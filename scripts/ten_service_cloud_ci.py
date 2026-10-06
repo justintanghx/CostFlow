@@ -1584,7 +1584,7 @@ class Acquisition:
         for identity in plan["order"]:
             require(self.image_metadata(identity) == images[identity], "image_owner_or_reference_changed")
             # No force: a concurrent foreign container/child/reference must block deletion.
-            self.docker("image", "rm", "--no-prune", identity, seconds=5)
+            self.docker("image", "rm", "--no-prune", identity, seconds=30)
             require(self.image_metadata(identity, absent=True) is None, "owned_image_remains")
             removed.append(identity)
         if plan["protected"]:
@@ -1882,6 +1882,12 @@ def recover(source, private, public, review):
     owner.runtime_result = state["runtime_result"]
     owner.journal_index = int(paths[-1].stem.split("-")[1]) + 1
     owner.image_plan, owner.cleanup_monitor = None, None
+    try:
+        metadata = owner.runtime_metadata()
+        if metadata is not None:
+            previous_diagnostics.setdefault("runtime_evidence", {}).update(metadata)
+    except Exception as error:
+        previous_diagnostics.setdefault("runtime_evidence", {})["metadata_diagnostic"] = rt._ten_failure(error, "runtime_metadata")
     result = owner.cleanup(core_owner=core_owner) if core_owner is not None else owner.cleanup()
     public_receipt(summary, {"schema": "costflow.ten_cloud_public.v1", "status": "failed",
         "code": "always_step_owned_recovery", "native_ten_service_qualified": False,

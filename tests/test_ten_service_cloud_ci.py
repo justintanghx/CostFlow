@@ -1484,7 +1484,8 @@ def test_current_controller_or_failure_always_runs_cleanup_and_sanitizes(monkeyp
 
 
 @pytest.mark.parametrize("foreign_path", [False, True])
-def test_always_recovery_accepts_only_same_run_literal_paths(monkeypatch, tmp_path, env, foreign_path):
+@pytest.mark.parametrize("runtime_state", [None, "passed", "failed", "malformed"])
+def test_always_recovery_accepts_only_same_run_literal_paths(monkeypatch, tmp_path, env, foreign_path, runtime_state):
     from scripts import phase9_synthetic_api_rehearsal as rt
     private, public = tmp_path / "private", tmp_path / "public"
     private.mkdir(mode=0o700)
@@ -1509,6 +1510,22 @@ def test_always_recovery_accepts_only_same_run_literal_paths(monkeypatch, tmp_pa
     journal = private / "state-000.json"
     journal.write_text(json.dumps(state))
     journal.chmod(0o600)
+    if runtime_state is not None:
+        (private / "runtime").mkdir()
+        record = {"status": runtime_state, "cleanup": {"complete": runtime_state == "passed"},
+            "elapsed_seconds": 63.38, "private": "private-fixture-token"}
+        if runtime_state == "passed":
+            record["acceptance"] = {"readback": {"session_scope": "current_protocol", "session_rows": 1,
+                "session_revoked": True, "seed_session_rows": 2, "seed_sessions_unchanged": True,
+                "session_acl_verified": True, "total_session_rows": 3, "operator_users": 2,
+                "verified_totp_factors": 1, "private_user_id": "private-fixture-identity"},
+                "snapshots": [], "proofs": {}}
+        else:
+            record["failure_diagnostic"] = {"stage": "admin_sql", "reason": "ten_service_session_and_mfa_sql",
+                "exception_type": "SmokeFailure", "sql_probe": {"session_rows": 0,
+                    "private_user_id": "private-fixture-identity"}}
+        (private / "runtime/receipt.json").write_text(
+            "private-fixture-invalid-json" if runtime_state == "malformed" else json.dumps(record))
     called = []
     monkeypatch.setattr(mod.Acquisition, "cleanup", lambda self: called.append(self) or {"complete": True})
     if foreign_path:
@@ -1520,6 +1537,18 @@ def test_always_recovery_accepts_only_same_run_literal_paths(monkeypatch, tmp_pa
         result = json.loads((public / "summary.json").read_text())
         assert result["native_ten_service_qualified"] is False and result["status"] == "failed"
         assert result["cleanup"]["complete"] is True
+        if runtime_state is not None:
+            if runtime_state == "malformed":
+                assert result["runtime_evidence"]["metadata_diagnostic"]["stage"] == "runtime_metadata"
+                assert result["runtime_evidence"]["metadata_diagnostic"]["exception_type"] == "JSONDecodeError"
+            elif runtime_state == "passed":
+                assert result["runtime_evidence"]["status"] == runtime_state
+                assert result["runtime_evidence"]["oracles"]["seed_sessions_unchanged"] is True
+                assert result["runtime_evidence"]["oracles"]["total_session_rows"] == 3
+            else:
+                assert result["runtime_evidence"]["status"] == runtime_state
+                assert result["runtime_evidence"]["failure_diagnostic"]["sql_probe"] == {"session_rows": 0}
+            assert "private-fixture" not in json.dumps(result)
 
 
 def test_completed_controller_receipt_is_not_replayed(tmp_path):
