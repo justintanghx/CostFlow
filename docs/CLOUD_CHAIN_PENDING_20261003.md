@@ -58,11 +58,15 @@ Original binding record SHA256 is
 `59128844693cc764d4daa3945034f4b74b61e6b39d0135ce089942a2a42082c8`.
 This remains parent-forwarded owner metadata, not an independent Recovery Signing API read.
 
-The Signing owner's final record confirms exactly two new artifacts totaling186,900,163 B,
-retention86,396/86,399 seconds (each at most one day), and verified all original signed and
-diagnostic bytes. Replay's independent artifact ID/digest/absolute expiry remains unforwarded
-and unreadable with this connection. Retain that exact handoff gap; do not infer replay
-metadata from the first artifact, aggregate bytes, run ID or retention duration.
+The owner also forwarded replay's independent saved artifact binding: run37451304545,
+attempt1, **artifact11407042972**, 1,863 B,
+SHA256 `e65807870172a762bb01d933bfee83db463bf783516b29c79c50db718a9edf98`,
+expires **2026-10-07T10:41:56Z**. Both artifact metadata entries were extracted from the
+saved final usage evidence; the owner confirms that each API digest matches the downloaded
+bytes' SHA256. No new Signing metadata request or TTL change was made to obtain these
+entries. This remains owner-forwarded saved evidence, not an independent Recovery API read.
+The two artifacts total186,900,163 B, with retention86,396/86,399 seconds (each at most one
+day); all original signed and diagnostic bytes were verified under the existing acceptance.
 
 The installed Signing workflow SHA256 is
 `9e4ff9977b64a78fafc034b0426e1891e1760d9312b4dd50f6edfd4fa7425439`;
