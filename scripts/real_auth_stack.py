@@ -668,6 +668,18 @@ class OwnedStack:
             self.relays.append({"service": service, "destination": destination, "container_port": container_port,
                 "process": process, "create_time": created, "port": port})
             self.on_change()
+        # A new child can briefly expose empty /proc argv and environ after spawn.
+        # Wait only for that unreadable pair; every identity guard still follows.
+        finish = min(self.deadline or float("inf"), time.monotonic() + 1)
+        while time.monotonic() < finish:
+            require(process.poll() is None, "relay:process_exited")
+            identity = psutil.Process(process.pid)
+            require(identity.create_time() == created, "relay:process_identity")
+            argv, owner_id = identity.cmdline(), identity.environ().get("COSTFLOW_AUTH_RUN_ID")
+            if argv and owner_id is not None:
+                break
+            require(not argv and owner_id is None, "relay:process_identity")
+            time.sleep(min(0.01, max(0, finish - time.monotonic())))
         # The socket was bound/listening before spawn and belongs to both tracked
         # owner and child. Readback binds the actual child rather than a free-port probe.
         self.verify_relays()
