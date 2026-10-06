@@ -178,7 +178,15 @@ from parent node identities; failures in either block qualification.
 
 The Linux job tests optional Tencent SDKs in an isolated runtime with exact pins
 common/lighthouse 3.1.177 and TAT 3.1.106. Application runtimes receive no Tencent
-SDK, credentials or production access. The final candidate runs six jobs:
+SDK, credentials or production access. Before creating the SDK sidecar, CI records
+the application interpreter as `COSTFLOW_TEST_APPLICATION_PYTHON`; local Linux A
+runs from a sidecar must likewise set it to the Python 3.13.7 application runtime
+with the 113 locked requirements and no optional SDK. The real doctor CLI retains
+its dependency-isolation checks. Ten-service orchestration tests place their
+owned target beside the checkout on the root filesystem; receipts may remain in
+pytest's temporary directory. A separately mounted `/tmp` is not a supported
+runtime target, and the production filesystem guard remains in force.
+The final candidate runs six jobs:
 `windows-a`, `windows-b`, `windows-c`, `postgres-server`,
 `postgres-publication`, and `postgres-coverage`, with respective caps of
 25/35/40/40/25/5 minutes: 170 raw job-minutes, at most 270 conservative units.

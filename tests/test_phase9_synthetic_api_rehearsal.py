@@ -1,4 +1,6 @@
 import json
+import os
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -403,13 +405,28 @@ def test_ten_generated_database_config_matches_image_command_and_all_paths(ten_m
 
 
 @pytest.fixture
-def ten_execution(monkeypatch, tmp_path, ten_model):
+def ten_target_parent():
+    # /tmp may be a separate mount. Keep this owned orchestration-only target
+    # beside the checkout, on the root filesystem required by the real guard.
+    parent = Path(tempfile.mkdtemp(prefix="costflow-ten-test-", dir=mod.ROOT.parent))
+    try:
+        assert parent.stat().st_dev == Path("/").stat().st_dev
+        yield parent
+    finally:
+        owned = parent / "owned"
+        if owned.exists():
+            owned.rmdir()
+        parent.rmdir()
+
+
+@pytest.fixture
+def ten_execution(monkeypatch, tmp_path, ten_model, ten_target_parent):
     """Execution orchestration fixture. No provider/Docker qualification."""
     from copy import deepcopy
 
     from scripts import real_auth_recovery as recovery
     plan = ten_plan(ten_model)
-    plan["target_root"] = str(tmp_path / "owned")
+    plan["target_root"] = str(ten_target_parent / "owned")
     ten_model.admission["cost"]["job_seconds_remaining"] = 900
     state = SimpleNamespace(events=[], fail=None, error=None, cleanup_fails=False, model=ten_model, plan=plan, created_inputs={})
     def step(name):
@@ -512,6 +529,29 @@ def test_ten_executor_calls_current_oracles_and_cleanup(ten_execution):
     receipt = json.loads((state.output / "receipt.json").read_text())
     assert receipt["execution_performed"] is True and receipt["production_recovery_qualified"] is False
     assert receipt["runtime_started_at"] != state.model.admission["observation"]["observed_at"]
+
+
+def test_ten_executor_rejects_target_on_another_filesystem(ten_execution, monkeypatch):
+    target = Path(ten_execution.plan["target_root"])
+    original_stat = os.stat
+    root_device = Path("/").stat().st_dev
+    def other_filesystem(path, *args, **kwargs):
+        result = original_stat(path, *args, **kwargs)
+        if isinstance(path, (str, os.PathLike)) and Path(path) == target:
+            values = list(result)
+            values[2] = root_device + 1
+            return os.stat_result(values)
+        return result
+    with monkeypatch.context() as scoped:
+        scoped.setattr(mod.os, "stat", other_filesystem)
+        result = ten_execution.run()
+    receipt = json.loads((ten_execution.output / "receipt.json").read_text())
+    assert result["status"] == "failed"
+    assert receipt["failure_diagnostic"]["reason"] == "ten_service_target_filesystem"
+    assert receipt["failure_diagnostic"]["stage"] == "runtime_target"
+    assert result["ten_service_qualified"] is False
+    assert ten_execution.events == ["cleanup"]
+    assert not target.exists()
 
 
 @pytest.mark.parametrize("failure", ["helpers", "deadlines", "network", "create_db", "seed", "create_auth",
