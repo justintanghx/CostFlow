@@ -185,6 +185,150 @@ before calling that operation. No persistent broker or new backup framework is
 proposed. The current old metadata body and settings-read API cannot run this
 operation, copy an archive or supply its independent source oracle.
 
+## One conditional approval for same-host recovery — 2026-10-06
+
+**Proposal only; no new permission, command update or host execution has occurred.**
+One acceptance can cover the complete serial batch below, rather than separate
+approvals for metadata, every derived hash and restoration. Acceptance is for
+one attempt on `ap-shanghai/lhins-aj1j9uqu`, using an existing completed local
+backup, with no business data, dump, credentials or raw oracle output leaving
+that instance. The agent continues through each admitted phase and cleanup;
+failure stops subsequent phases. This batch verifies disposable PostgreSQL and
+component recovery. It does not start the ten services, migrate or deploy.
+
+| Fixed approved scope | Proposed boundary |
+| --- | --- |
+| Source reads | Reuse the daily observer: `/proc/meminfo`, root statvfs and at most16 entries in `/opt/costflow/backups/daily`; select one current/previous Shanghai-day `costflow-YYYYMMDD.dump.zst`, age<=26hours, <=256MiB, stable inode/size/full SHA and zstd magic. Also read the already resident, owner-private completed capture/coverage/globals/oracle/component artifacts identified by that capture's private index. No live production DB connection, new dump, writer fence or backup rotation. No unrelated OS/configuration reads. |
+| Private preparation | Verify existing Python>=3.10, zstd, Docker socket, cached exact PG image/defaults/startup identity and receiver limits. Deliver only the fixed reviewed helper source package if necessary, <=1MiB, into root0700 `/var/lib/costflow-ops/same-host-recovery`; if absent, create only that literal directory under an already verified private/root-owned parent. Create new0600 per-attempt prechecks, budgets, receipts and one decoded file there. Never chmod/chown an existing path or change an account, grant, key, cron or production configuration. An unsafe/missing parent or existing directory mismatch blocks setup. |
+| Restore target | One new owned PostgreSQL container on fixed `supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b`, `--pull never`, `--network none`, no ports, read-only root filesystem, no production write mount, no shared namespace or anonymous persistent volume. Inputs are read-only or streamed privately. Verify cached digest/platform/image ID/defaults/startup against the retained qualification; a vendor tag alone does not pass. Reuse `--same-host-diagnostic --restore-components`, exact-image checks and serial database/SQL/file oracles. |
+| Execution carrier | A **new one-shot batch version**, not replay, of fixed TAT `cmd-580w5nc8`: proposed Content and Timeout900 update only; root, `/`, parameters=false, no COS remain fixed. Read back old body SHA `9e7f628b321a0ba327cc132834de88cbdbde973fe6b7bff4a169261c5d8f5066`/Timeout50 first. Preserve both consumed ledgers/shared lock; provision a distinct unused operation/version record. Restore the original body/Timeout50 after the batch and verify settings. No Invoke of the old consumed version. |
+| Close owned scope | Reuse exact identity-bound container removal and `--same-host-cleanup --remove-owned-decoded`; remove only new temporary paths in the operation's literal manifest. Retain source backups, private source artifacts, durable attempt/terminal ledgers and bounded sanitized receipt. Never prune Docker or remove an unrelated resource. Cleanup remains allowed after expiry or an admission failure. |
+
+The carrier row is a required **small extension of the existing fixed caller**,
+not an available execution route. Current settings are Timeout50; the caller's
+90second process/12-poll limit cannot supervise this batch. The final reviewed
+Content bytes/SHA, bounded polling/output, operation-specific state and receiver
+limits must exist and be checked offline before presenting the executable
+acceptance packet. Do not activate the daily metadata update and mistake it for
+restore authority. Host helper/interpreter, image and receiver availability are
+unobserved. Component mode additionally imports `server_rebuild_reference.py`;
+the reviewed source package must include that dependency, not just the four
+decode/observation files. No package install or image acquisition is included.
+The runtime source baseline is published `90630da02297a6f3cd9112e90731c8e54249dd29`;
+this proposal changes no runtime code. TAT output must be a closed <=8KiB safe
+status/phase/resource/owned-cleanup projection. Keep raw helper stdout, SQL,
+BUSINESS aggregates/rows, component artifacts, DSNs and credentials on the host;
+do not forward the helper's normal stdout through TAT.
+
+### Fixed resource envelope and fresh admission
+
+These are proposed ceilings/reserves to accept once, not measurements of the
+host or restored data. Choose the smallest eligible profile; never reduce a
+reserve or raise a cap to make a failed precheck pass.
+
+| Profile | PG memory/no added swap | PGDATA tmpfs | Minimum fresh MemAvailable |
+| --- | --- | --- | --- |
+| A | 512MiB | 192MiB | 1,984MiB =2,080,374,784bytes |
+| B | 768MiB | 384MiB | 2,240MiB =2,348,810,240bytes |
+| C | 1,024MiB | 512MiB | 2,496MiB =2,617,245,696bytes |
+
+- Production memory reserve is1,088MiB (1GiB+64MiB margin). Reserve and
+  **hard-limit the entire helper/child group to384MiB**, with no added swap;
+  this includes the256MiB decoder AS plus128MiB other work. Existing budget
+  validators conservatively also count256MiB separately during decode, requiring
+  1,728MiB then. PG plus the384MiB helper reserve determines the table above.
+- Hard CPU ceilings are1CPU for the helper group and1CPU for PG: <=2CPU in
+  aggregate on the4CPU host. Helper group<=64PIDs; PG<=256PIDs. The helper group
+  cgroup/deadline enforcement is a receiver prerequisite, **not implemented by
+  the current PG-only limit**. Missing controllers or unverified effective
+  limits block before decoding/container creation. No swapoff, cache dropping,
+  production pause/restart or competing staging operation to manufacture room.
+- Keep at least8GiB root available for production. Additional persistent writes
+  are capped at4.25GiB, including decoded output<=4GiB, <=1MiB code, stdin/spool,
+  bounded receipts/private stderr and Docker log overhead. Require fresh root
+  available>=12.25GiB =13,153,337,344bytes. Source/components are already resident;
+  no second dump copy or extra component download is budgeted. The receiver must
+  verify a closed, bounded write-path manifest/total peak before admission;
+  current minimum4/20MiB spool arithmetic alone does not prove this total cap.
+- File tmpfs<=16MiB, with expanded files<=16MiB; the helper's other three tmpfs
+  are16MiB each. Independently measured **combined** restored PGDATA peak must
+  fit the selected192/384/512MiB cap. All profiles satisfy
+  PGDATA+file tmpfs+48MiB<=PG memory−256MiB. A cap is not a measured peak; archive
+  length, database heap size alone or a guessed compression ratio cannot supply it.
+- Require SwapFree>=32MiB =33,554,432bytes. Prechecks are <=5minutes old and
+  re-read immediately before decode/PG startup and during children. Stop if the
+  retained production reserves, swap floor, deadline or source identity fails.
+- One batch<=900seconds, reserving the final90seconds for owned cleanup/settings
+  restoration; no new work after810seconds. Observation<=50s, decode<=180s,
+  PG/oracles<=300s with intrinsic TERM/KILL5s. Cleanup needs an independently
+  bounded supervisor after controller loss; TAT timeout alone is not that proof.
+  Expiry never authorizes retry or a fresh attempt ledger.
+
+The latest actual resource report is **historical, 2026-10-05T04:26:37Z**:
+MemTotal3,564,593,152bytes (~3.32GiB), **MemAvailable1,743,695,872bytes**
+(~1.62GiB), root available13,888,229,376bytes and SwapFree266,240bytes.
+“About3.3GiB” is total RAM, not available RAM. That old observation fails
+profile A by336,678,912bytes of available memory and the swap floor by
+33,288,192bytes. Its root exceeds the proposed floor by734,892,032bytes.
+These calculations do not admit execution; the October6 Lighthouse container
+GET and command-settings GET did not refresh memory/disk/swap.
+
+### Continuous phases, source oracle and failure terminal
+
+The accepted batch runs: **fresh source/resource identity → private coverage and
+image/limit checks → budget gate → bounded decode → refreshed admission → one
+isolated restore → independent source/target comparison → exact cleanup and
+resource/settings readback**. Reuse the retained interfaces described below;
+do not invoke `backup.sh` to discover its schedule or create a substitute dump.
+
+An existing backup must have independent expected BUSINESS/SQL hashes,
+globals/DB metadata/sequences, discovered DB set and files/config/attachments
+coverage tied to **that backup's capture epoch**. Restored target output cannot
+be its own expected oracle. Comparing an old backup to today's live business
+rows cannot establish correctness. Missing/mismatched capture, unreviewed SQL,
+unsupported globals or incomplete coverage stops before the PG target; it is
+not quietly relabeled a complete recovery or replaced by aggregate counts.
+No new source BUSINESS reads or consistent capture are within this batch.
+
+Once the fixed executable packet and this policy are accepted, the agent may
+derive the first selected source SHA, fresh precheck SHA, decoded SHA and
+plan/budget/receipt SHA privately and carry them through the existing validators
+without a new approval for each value. This does **not** relax hash equality:
+after source selection, inode/content/capture changes abort; do not auto-switch
+to another file or retry. Fresh resource/precheck hashes may change between
+phases while still binding the same source and passing the same policy. Changed
+code, image, executable SQL, instance, paths, caps, DB/coverage scope, external
+transfer or production mutation requires a new concrete proposal. The current
+recorded permissions do not accept this batch.
+
+The maximum material risk is resource contention with the ten production
+containers, including OOM or disk exhaustion if receiver/peak assumptions fail;
+no ports or write mounts eliminates neither shared CPU/I/O nor that risk.
+On failure, stop children, remove only the identity-proven owned target/decoded
+and temporary files, restore original TAT settings and verify positive absence
+and resource recovery. Never “roll back” by restarting production or deleting
+original backups. An unresolved identity/cleanup remains a failed terminal for
+the owner's existing private administrator; do not broaden deletion.
+
+If fresh profile A or the32MiB swap floor fails, the zero-cost action within
+this no-data-out scope is to wait for a naturally quiet window and measure
+again under a separately admitted attempt. If measured PGDATA>512MiB or the
+16MiB file ceiling fails, no retained profile fits. A disk-backed quota-limited
+same-host route is **not implemented/qualified** and cannot bypass the tmpfs
+guards. Another already available private target is possible only with its own
+explicit data-movement scope; CI/developer executors cannot receive real backups
+under this approval. Do not add an instance, storage, grant or paid resource.
+
+Offline verification on Python3.13.7 passed36 checks against the **unchanged**
+worksheet/decode/component-budget validators: all three exact thresholds,
+one-byte-below memory/root/swap rejection, stale/unknown/oversize/source-change
+blocks and decode ceilings. All five runtime dependencies parse as Python3.10
+and total290,787bytes. These are arithmetic/schema checks, not host, cgroup,
+I/O, PostgreSQL or real-backup qualification. The private safe receipt SHA is
+`9ff48462bc430bb040e208f04db063d80de616a40c49b7af3e9e5df7be2db27f`;
+`approval_received`, `execution_performed`, `restore_admitted` and receiver/
+carrier verification remain false. No native/Actions rerun was needed.
+
 ## Next supported isolated recovery step — 2026-10-06
 
 The development executor was checked again at05:40:32UTC after the connection
@@ -265,7 +409,7 @@ Both remain private workspace files, with no guessed input or business payload.
 | Capture four private discovery bundles | **Deployed configuration:** all ten effective container argv, complete env-name inventories, mounts/config/network/egress, current and verified rollback image ID/digest/platform and source/dependency identity. **Database recovery:** every database, globals, extensions/settings, baseline/UUID shapes, migration checksums and independent source BUSINESS oracle. **Persistence/custody:** all files/attachments or reviewed absence, PostgreSQL custom/pgsodium state, TLS/config/credentials and separate decryption custody. **Target/policy:** scope-specific isolated target, measured resources, short capture fence/abort bounds, recovery objectives, worker/retention policy and destination. Keep raw configuration, values and artifacts outside Git/CI/TAT output. The agent derives the 152-field inventory from these bundles; no 152-question owner form. |
 | Establish the actual existing backup route | Privately inspect the installed `backup.sh`, uploader and effective cron/timer/user/timezone/filename/completion/rotation through existing administration. The forwarded installed-script hash is `67892ba7…6621`; its contents and effective schedule were not observed. Root daily file stat and `onedrive:CostFlowBackups` are metadata only; repository default `onedrive:costflow-backups` is not proven equivalent. Reconcile the active route before repairing or relying on it. |
 | Select the existing secure destination and target | Choose one already-operated private OneDrive or already-verified Tencent destination with **$0** incremental quota/traffic, unused exclusive object key, bounded byte ceiling and existing1–60day retention; existing native age recipient, separate recoverable decrypt owner, existing private rclone config. No new bucket/key/account/CAM grant. Evaluate one real isolated single-DB restore on Lighthouse first using a fresh measured budget, hard limits, no ports or production volumes. Only if that measured scope cannot fit, select another already available isolated target. Ten-service synthetic/sanitized rehearsal can use existing cloud CI; real production archives stay local/private and never enter CI. |
-| Accept a concrete future operation | Approve exact source/target/config/image/coverage/oracle hashes, resource measurements, phase scope, short capture fence/abort path and literal owned cleanup list. A component restore needs its own plan-bound budget. Bind full-stack detached-process deadlines/controller-loss cleanup before launch. Capture, private transfer, restore, migrations, retention, deployment and rollback each remain bounded approved operations; observer or GitHub rights do not authorize them. |
+| Accept a concrete future operation | For the [proposed local batch](#one-conditional-approval-for-same-host-recovery--2026-10-06), accept one fixed executable packet/policy and let the agent derive/validate data hashes within it; do not ask again for each fresh precheck. Its source selection, coverage, image, resource gates and literal cleanup remain mandatory. Other capture, transfer, application/migration, retention, deployment and rollback scopes require their own concrete acceptance; observer or GitHub rights do not authorize them. |
 
 After this setup the agent can autonomously compare source evidence, validate
 coverage and migration/image bindings, derive a private target binding, render

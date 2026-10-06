@@ -26,6 +26,16 @@ now uses the existing offline worksheet with unknown-preserving arithmetic and
 the retained local decode/component/oracle/cleanup path. Actual host/file/DB
 execution and remote-object download interfaces remain separately required;
 no production qualification or additional cloud run is inferred.
+The [one-approval same-host proposal](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#one-conditional-approval-for-same-host-recovery--2026-10-06)
+now fixes the complete private serial batch, three PG/helper resource profiles,
+source-epoch independent oracle, hash derivation policy and exact failure cleanup.
+It reuses existing restore code;36 offline boundary checks passed. Historical
+October5 available RAM/swap fail even its smallest profile and require fresh
+measurement. The current50second TAT/90second client cannot execute the batch:
+the small fixed900second carrier/receiver extension and its hard-limit/cleanup
+proof remain required before a concrete executable acceptance. No new permission,
+TAT modification/invocation, backup read, host resource creation or data transfer
+occurred; actual production recovery/deployment remain unqualified.
 No further ten-service rerun is requested or authorized. This file is the single
 latest qualification entry; the dated records below retain their own identities.
 

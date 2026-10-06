@@ -106,6 +106,13 @@ decode/PGDATA blockers, all three root/memory requirements null and
 `restore_admitted:false`. This is a usable intake result, not a fitted budget.
 The exact existing interfaces and the next executable private step are in the
 [single owner page](OWNER_RECOVERY_SETUP.md#next-supported-isolated-recovery-step--2026-10-06).
+Its [single conditional approval proposal](OWNER_RECOVERY_SETUP.md#one-conditional-approval-for-same-host-recovery--2026-10-06)
+selects explicit conservative reserves and three bounded profiles for the whole
+local batch. They are proposed policy, not measured restored sizes or permission.
+The existing worksheet and decode/component budget validators passed36 offline
+boundary checks under that policy; no runtime guard or schema was changed.
+Complete component fit also requires its file/PGDATA/coverage/oracle checks and
+the receiver's whole-helper, write-manifest and controller-loss limits.
 
 ## Minimal exact future owner sequence
 
