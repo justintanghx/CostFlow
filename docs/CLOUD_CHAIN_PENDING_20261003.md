@@ -191,12 +191,13 @@ intake `ec31` remain unchanged. This removes the coordinator's dependency on
 the offline THUAIXIN environment; real cloud API operation is still pending.
 These are offline source/prepare results, not live Signing or dispatch acceptance.
 
-The parent reports normally published Windows QA source
+At the earlier Windows QA source milestone, the parent reported published source
 [`5c1c39829b0bcccc5cdd1aa2964880e4d7626350`](https://github.com/justintanghx/CostFlow/commit/5c1c39829b0bcccc5cdd1aa2964880e4d7626350),
 tree `8956f45f03378b947676b116bc26452f89c4d7c7`, with 376 passing local tests.
-C's source-level conditional review passed. Workflow and installation-plan
-integration into the source and final review remain pending. No actual Windows QA
-has run; installation/upgrade/rollback acceptance remains false. Original successful
+C's source-level conditional review passed. Workflow/installation-plan source
+integration was pending at that milestone. Latest B now contains the static QA
+plan/control source, but whole integration and final review remain pending. No
+actual Windows QA has run; installation/upgrade/rollback acceptance remains false. Original successful
 Signing and replay proof above is preserved without rebuilding or re-signing it.
 
 D's latest source is `f482dcc4b1de9fd3e93128f6071d1d6b645163d3`, tree
@@ -236,6 +237,138 @@ resumed and published their latest source. Do not describe execution as continuo
 or uninterrupted, or mistake a reconnect notice for completed work. The source,
 test and terminal facts above are parent-forwarded observations; this task does
 not independently replay their platform, API or native operations.
+
+### Bounded offline integration inspection — no frozen candidate
+
+This task directly verified the authorized CostFlow source refs, fetched only the
+three specified source histories into a new temporary object store, and used a
+detached temporary worktree. No integration code was published, no source branch
+or main was moved, and no CI, production, Signing or Tencent operational API
+was executed. Authorized repository reads and docs-only publication are separate.
+The rejected `0ad15b7` publication path was not retried.
+
+| Input | Exact commit | Tree | Application version |
+| --- | --- | --- | --- |
+| Product with retained complete CI | `be96ac2128ad6cb3553d969e201a1de88d501ae5` | `c4ad329de3aba79d2972c484eba53dbb10407a09` | 2.4.7-rc.1 |
+| B: `cloud/windows-payload-functional-controls-20261006` | `996e9279fd1ff318df2c35ab52a243768a26230d` | `cd34eb4501c507bf28fb43e486e55b8d8164a52a` | 2.4.6 |
+| D: `prep/cloud-report-provenance-correction-20261006` | `f482dcc4b1de9fd3e93128f6071d1d6b645163d3` | `0c4136c1a17e043a09a25ebdb2fad7400d814955` | 2.4.7-rc.1 |
+
+Product/B and B/D have common ancestor
+`bf40407d4289af2966c842725a19adfee19d35a8`; product/D have common ancestor
+`edff83364208487821f7c90e9efb9a6137283b27`. All three inherit the peeled v2.4.6
+commit `095e488d85ac9c5540d8383992054922af42d2c0` and saved `e7a82530`.
+Only the product input inherits frozen `550d14fb`; a matching version string
+on D is not evidence that it contains the product's later fixes. B changes 77
+paths and D changes 781 paths from their respective product common ancestors,
+but neither changes `costflow/` or the performance runtime from that ancestor.
+The v2.4.6 QA asset names are baseline assets; the candidate binding remains
+2.4.7-rc.1. Do not globally replace those distinct version identities.
+
+Git's merge algorithm reported actual unresolved paths:
+
+| Combination | Conflict count | Terminal |
+| --- | --- | --- |
+| Product + B | 2 | `cloud_velopack_fixture.py` and `test_cloud_release_assets.py` |
+| Product + D | 7 | Attributes, two workflows, unsigned handoff and three test modules |
+| B + D | 10 | Development doc, four Root/observer PowerShell files, four shared Python/test files |
+| Product → D → B analysis | 15 distinct retained paths | Seven inherited and nine second-stage conflicts, with one shared path |
+
+The combination was materialized solely for inspection, without resolving or
+dropping any conflict: temporary analysis commit
+`dab76c4bbaae277b5a0c32d1e58ef06f4b881510`, tree
+`d06464476b6ca0edadd64d3cc52ff88de00f2ebc`. It contains conflict markers,
+is unpublished and **is not a frozen or executable complete candidate**.
+Its entire `costflow/` tree, both `scripts/cloud_perf*.py` runtime files,
+both `.devcontainer/perf/` files and required `.github/workflows/ci.yml`
+match the passed product input exactly. Thus this analysis did not overwrite
+the previously accepted application/performance implementation; it does not
+transfer that acceptance to the unresolved whole tree.
+
+| Conflict class | Actual paths | Minimum reviewable repair direction |
+| --- | --- | --- |
+| Shared Python runtime (3) | `scripts/cloud_release_assets.py`, `scripts/cloud_velopack_fixture.py`, `scripts/cloud_windows_historical_diagnostic.py` | Reconcile explicit signing-artifact routing, shared download deadlines and payload-QA mode with retained byte/hash/cleanup guards. Review owned-handle exit-time/termination and failure-summary additions as narrow hunks. Do not replace the files wholesale or inherit native qualification for changed guard bytes. |
+| Native Root/observer scripts (4) | `Invoke-BoundedPublicRootRehearsal.ps1`, `Invoke-CostFlowCurrentUserRoot.ps1`, `Observe-PublicRootDialog.ps1`, `PublicRootConfirmation.ps1` under `scripts/` | Preserve the accepted ownership/Add/Delete/observer/cleanup semantics and distinguish new caller controls. Changed merged bytes require their actual native verification boundary; old receipts cannot qualify them. |
+| Tests (3) | `tests/test_cloud_release_assets.py`, `tests/test_cloud_unsigned_product.py`, `tests/test_server_rebuild_reference.py` | Unite required imports and retain both assertion families, including acquisition/byte mutation and source/configuration checks. Do not delete tests to settle a conflict. |
+| Workflows (2) | `.github/workflows/native-minimum-diagnostic.yml`, `.github/workflows/ten-service-cloud-rehearsal.yml` | Preserve the product diagnostic entry rather than overwriting it with D's distinct Linux helper entry; give the latter a reviewed distinct inert entry and update its path contracts. Reconcile ten-service cleanup/CPU/SDK controls while retaining exact pins and admission gates. Keep required `ci.yml` unchanged and do not dispatch either entry here. |
+| Attributes (1) | `.gitattributes` | Unite and deduplicate the independent LF rules; retain public certificate binary treatment and exact vendor/migration/lock bytes. |
+| Operating docs (2) | `docs/CLOUD_DEVELOPMENT.md`, `docs/CLOUD_UNSIGNED_PRODUCT_HANDOFF.md` | Preserve dated evidence and current source identity, pointing continuation to this single canonical entry. Do not overwrite the current status with an older branch handoff. |
+
+Compilation under the preserved Python3.13.7 environment passed for **1,397
+unconflicted Python files**. Six Python files containing conflict markers
+(the three runtime and three test files above) were excluded and remain blocked;
+this is not complete-tree compilation.
+
+One bounded four-module regression invocation actually ran 117 cases in 15.91s:
+**108 passed / 9 failed / zero errors or skips**. Breakdown:
+`test_cloud_perf_guards` 53 passed, `test_sync_perf_guard` 4 passed,
+`test_same_host_batch_controls` 48 passed/6 failed, and
+`test_review_failure_transport` 3 passed/3 failed.
+The six workflow-contract failures parse the unresolved workflow markers.
+The three transport-fixture failures stop at `ten_service_target_filesystem`:
+this environment's `/tmp` device 34 differs from root device 27. The original D
+source reproduced the same failure in one bounded baseline test (4.37s);
+the relevant runtime and fixture bytes are identical in D and the analysis tree.
+No production filesystem assertion was weakened and no fixture was changed.
+A future fixture workspace must satisfy the admitted root-filesystem contract;
+a different filesystem cannot be silently treated as accepted recovery.
+
+B's `test_cloud_shipping_dispatch.py` collection also failed before running
+tests because `cloud_release_assets.py` still contains conflict markers.
+The local four-module JUnit SHA256 is
+`6b9e7a3e206501be0f9582fa88fbb886d9b0747bb263b1d9bf3c6df98b86b1bc`;
+the baseline reproducer SHA256 is
+`1e49767cd9d2be8889edd8968d962f55867493378d7720cbc46202ad41cb0673`.
+These are temporary local test outputs, not new CI artifacts or native proof.
+Tests ran with an empty inherited credential environment and synthetic fixtures;
+no real Docker/Compose/root/cgroup/restore or cloud API operation was attempted.
+The saved `e7a82530` checkout and Python environment were not repaired or changed.
+
+The executable integration sequence for the next source preparation is:
+
+1. Start a new detached task worktree at product
+   `be96ac2128ad6cb3553d969e201a1de88d501ae5`; preserve its application,
+   performance runtime, locks and retained required CI.
+2. Use `git merge --no-commit --no-ff f482dcc4b1de9fd3e93128f6071d1d6b645163d3`.
+   Review and resolve the seven product/D paths by the narrow directions above,
+   preserving all tests and inert operational gates, then make a local reviewed
+   merge commit. Do not promote old D operating status over this canonical page.
+3. From that reviewed source, use
+   `git merge --no-commit --no-ff 996e9279fd1ff318df2c35ab52a243768a26230d`.
+   Resolve the shared acquisition/fixture/native-observer hunks and their tests;
+   the unresolved preview reports nine second-stage conflicts, not a guaranteed
+   count after the first repairs. Keep 2.4.6 baseline and 2.4.7-rc.1 candidate roles.
+4. Require no conflict markers, complete compilation, source/policy/workflow
+   review, the affected shared regressions and full test collection/partition
+   inventory without dropped cases. Run filesystem-sensitive fixtures only in
+   a task-owned scratch location satisfying the existing filesystem guard.
+5. Freeze one clean integration commit **and tree**, then run the retained full
+   acceptance once against that exact source. Separate B/D branch passes and
+   this partial compilation are not whole-source acceptance. No full CI, source
+   publication, main/PR merge, activation or production action occurs in this task.
+
+### Saved environment reconstruction — separate old-source evidence
+
+The parent forwarded completed fresh saved task
+`01a1122e-a8ce-7159-9b68-6b2963ff10ea`: Start definition
+`6cdc60dd7c90bd8f7f88c8952d311102d6dd5f5a`, actual application
+`95fda64de9e06ddd31be23edcf09319dee42740a`, tree
+`b95947a2c40e6131159b4c882e0fb7982ac72009`, fixed 5,877-byte material with its
+reported SHA check matching. A clean detached checkout was explicitly
+initialized; Python 3.13.7, 113 locked dependencies, pip check, doctor,
+`SELFTEST_OK` and 53 small contracts passed. Total 5m29.490s includes 158.392s
+initialization; repeated verification took 1.120s. Pip cache was disabled, but
+saved CPython/system tools were reused: this was not a fully cold machine.
+The repository and saved `e7a82530` were unchanged. Automatic platform Start
+execution remains unproven; this receipt establishes explicit initialization only.
+
+Direct graph inspection shows 95fda is an ancestor of D (90 later commits),
+but neither an ancestor nor descendant of product or B. Its common ancestor
+with product is `edff8336`, with B `bf40407d`. Product has 45 commits and 95fda
+has 26 commits on their respective sides of that split. Four product application
+files differ from 95fda: `authority_access.py`, `cloud_authority.py`,
+`financial_ledger.py` under `costflow/app/controllers/`, and
+`costflow/app/main_window.py`. The 95fda environment checks therefore do not
+qualify `be96ac`, latest `996e9279`, D's new helpers or a whole integration.
 
 ### Actual budget and retained storage
 
@@ -278,9 +411,10 @@ fresh resource, account/inventory and exact authority evidence before execution.
 1. **Current Windows installation/upgrade/rollback remains unqualified.** Preserve the
    accepted signed app bytes; prepare the existing pinned installer/update assembly,
    candidate/baseline/rollback hashes and exact wrapper signing/trust scope without
-   rebuilding or re-signing the accepted EXE. The 376-test ordinary source above still
-   needs its workflow/installation-plan source integration and final review; local tests
-   are not Windows QA. Use an intended licensed, snapshot-ready,
+   rebuilding or re-signing the accepted EXE. Latest B contains the static QA plans
+   and control source, but the integration inspection below retains15 unresolved
+   paths; complete the shared source review and freeze first. Local tests are not
+   Windows QA. Use an intended licensed, snapshot-ready,
    interactive consumer Windows target with real nonadmin/UAC and isolated normal
    backend/TLS/auth/PG/worker. Verify fresh install, shipping Update Now/apply/restart,
    background detection/full fallback, cancel/no-drift, uninstall and complete code plus
