@@ -1,0 +1,20 @@
+{
+  "actions_authority": false,
+  "branch": "prep/cloud-ten-local-log-diagnostics-20261006",
+  "budget_refresh_owner_required_before_any_future_run": true,
+  "construction_K": "published branch HEAD",
+  "exact_native_ten_service_pending": true,
+  "prior_K": "38a7156cb82e9c34673f9291924c4a0be4afeaae",
+  "required_review": [
+    "exact compress=false argv across all 10 services, constraints/snapshot/failure paths",
+    "secret registration before DB/service startup; 1024-char redaction before truncation",
+    "DSN/JWT/token/Unix/Windows/UNC patterns; malformed structure and repeated reduction",
+    "owner labels and image gate before State.Error; always-recovery retains primary",
+    "one merged capture, no double-count; classifications and explicit errno retained",
+    "source/construction equality except immutable source tuple; unchanged workflow/resource budgets",
+    "retained relay first failure and focused recheck disclosed"
+  ],
+  "source_S": "3c5eabcd2f43142bb39902736fa2c4638153fc8f",
+  "source_parent": "6589f8fd2f8d2243a040d3b297691b2fe7e003ad",
+  "source_tree_T": "6ff3058cc55ee5db905f9952eed08119a75b7d3f"
+}
