@@ -1,0 +1,300 @@
+{
+  "Signing_installation": {
+    "C_must_confirm_before_any_write": true,
+    "changed_paths": [
+      ".github/workflows/qa-shipping-observed-unqualified.yml"
+    ],
+    "intended_install_ref": null,
+    "must_exclude_old_signing_release_production_resource_workflows_before_install_write": true,
+    "post_commit_readback_is_not_a_substitute_for_pre_write_audit": true,
+    "pre_write_trigger_audit": [
+      "installation branch push and path filters",
+      "create for any new installation branch",
+      "recursive workflow_run names/types from any matched install entry"
+    ],
+    "unreferenced_commit_object_requires_explicit_no_ref_update_declaration": true
+  },
+  "acceptance": {
+    "formal_trust_acceptance_qualified": false,
+    "functional_passed": false,
+    "native_executed": false,
+    "observed": false,
+    "prepared": true,
+    "private_key_used": false,
+    "release_qualified": false,
+    "trust_store_changed": false
+  },
+  "canonical_directory": "scripts/qa/shipping-observation",
+  "controller_review": {
+    "commit": "5c1c39829b0bcccc5cdd1aa2964880e4d7626350",
+    "errors": 0,
+    "evidence_kind": "synthetic Linux contracts only; no native Windows acceptance",
+    "failures": 0,
+    "focused_contract_tests": 376,
+    "independent_review": "passed",
+    "junit_sha256": "32787bc9a2e16e204daf43186ab127ad44f077274a0ffc9a445171cec81c1ae1",
+    "skipped": 0
+  },
+  "controls": {
+    "acquisition_entrypoint": "scripts/cloud_release_assets.py",
+    "commit": "5c1c39829b0bcccc5cdd1aa2964880e4d7626350",
+    "entrypoint": "scripts/cloud_windows_acceptance.py",
+    "material_commit_may_advance_without_repinning_controls": true,
+    "qualification_scope": "shipping-observation",
+    "ref": "refs/heads/cloud/windows-payload-functional-controls-20261006",
+    "repository": "justintanghx/CostFlow",
+    "tree": "8956f45f03378b947676b116bc26452f89c4d7c7"
+  },
+  "execution_approval_required_after_C_review_and_fresh_resources": true,
+  "frozen_existing_inputs": {
+    "Signing_attempt": 1,
+    "Signing_commit": "babb3fda020b33530317882a6459a8e2d353383e",
+    "Signing_repository": "justintanghx/CostFlow-Signing",
+    "Signing_run_id": 37449626136,
+    "artifact": {
+      "archive_bytes": 186898300,
+      "artifact_id": 11406935685,
+      "artifact_name": "costflow-fixed-signed-11387335504-37449626136",
+      "creation_utc": "2026-10-06T10:29:01Z",
+      "expired_at_usage_check": false,
+      "expiry_utc": "2026-10-07T10:28:57Z",
+      "last_update_utc": "2026-10-06T10:29:01Z",
+      "observed_creation_to_expiry_seconds": 86396.0,
+      "retention_days": 1,
+      "verified_download_sha256": "266ece23a8bb80125691c0f407f64b3d6d0e2e997cea1c1a378aedee0b3d1c32"
+    },
+    "baseline_assets": [
+      {
+        "asset_id": 598034903,
+        "bytes": 184105920,
+        "name": "CostFlow-win-Setup-2.4.6.exe",
+        "sha256": "dce2316f36870ea002a5e7bd7c7b375ca763c6c2d08f88c91df766a58f58a001"
+      },
+      {
+        "asset_id": 598034912,
+        "bytes": 179636019,
+        "name": "CostFlow-2.4.6-1666f93cd34c-full.nupkg",
+        "sha256": "1666f93cd34c6aa7de09b2015dfc7625070e8f20791faa0d96bbfe4c65f9b814"
+      }
+    ],
+    "baseline_release_id": 399073136,
+    "baseline_source": "095e488d85ac9c5540d8383992054922af42d2c0",
+    "inputs_downloaded_here": false,
+    "owner_binding_raw_sha256": "59128844693cc764d4daa3945034f4b74b61e6b39d0135ce089942a2a42082c8",
+    "payload_canonical_sha256": "f1674e089bdfb9221563cfb7f3631fd7e61cd53ed334bb1617ec4803ff45fb83",
+    "payload_file_bytes": 421705442,
+    "payload_file_count": 3106,
+    "product_source": {
+      "commit": "be96ac2128ad6cb3553d969e201a1de88d501ae5",
+      "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+      "python": "3.13.7",
+      "release_version": "2.4.7-rc.1",
+      "tree": "c4ad329de3aba79d2972c484eba53dbb10407a09"
+    },
+    "receipt_canonical_sha256": "13774dfabf4e6386adf390d61ab008823d1f5f9837255ebd7725896109f08420",
+    "receipt_count": 13,
+    "signed_executable": {
+      "bytes": 30113304,
+      "path": "CostFlow.exe",
+      "sha256": "7ff5f9db4a627d733cc8497e6bcdd752be4df6b8bde78ab676d1f444e1c6ed28"
+    },
+    "signed_payload_rebuilt_or_resigned": false,
+    "signed_target_count": 1,
+    "transport": {
+      "format": "github-outer-zip-with-one-inner-zip",
+      "inner_archive_bytes": 186898136,
+      "inner_archive_sha256": "967dfa1f5e345f8abf9cd793e367bb3e0ca3cc9d4acfaa35297574f86ce2cf0a",
+      "inner_payload_directory": "payload/",
+      "inner_success_receipt_names": [
+        "approval.json",
+        "authority.json",
+        "context.json",
+        "normalized-input.json",
+        "private-diagnostic.json",
+        "readback.json",
+        "request-policy.json",
+        "request.json",
+        "result.json",
+        "root-result.json",
+        "supervisor.json",
+        "synthetic-profile.json",
+        "unsigned-manifest.json"
+      ],
+      "outer_exact_members": [
+        "costflow-fixed-result.zip"
+      ]
+    },
+    "vpk_lock_path": "scripts/cloud_velopack_tool_lock.json"
+  },
+  "input_binding": {
+    "path": "scripts/cloud_windows_payload_qa_binding.json",
+    "sha256": "59128844693cc764d4daa3945034f4b74b61e6b39d0135ce089942a2a42082c8"
+  },
+  "installation_sequence": [
+    "C freezes the intended installation ref/branch (or explicitly no ref update for an unreferenced commit object), uses the already returned YAML to exclude installation push/create/path-change and recursive workflow_run triggers BEFORE any Signing write. A post-commit check is insufficient.",
+    "C uses existing Signing access to read current workflow tree and confirm new QA tag does not match any signing/release/reusable entry.",
+    "C supplies the actual existing SourceRead secret name without creating a token/secret or broadening scope.",
+    "Immediately before tag creation, C freezes fresh overall free Actions balance>=40units, spending hardstop0, remaining artifact capacity; install admission JSON/hash and verify exact source pins.",
+    "C reviews and commits only the dedicated QA entry in Signing, records its exact commit/workflow hash, checks old/new triggers again; do not checkout Signing or bind PFX/Root.",
+    "Only after separate parent execution approval and current admission may C create this one new tag at the reviewed Signing commit. No retries/reruns/ref recreation. This worker has not installed or triggered it."
+  ],
+  "instructions_path": "scripts/qa/shipping-observation/README.md",
+  "limits": {
+    "artifact_cumulative_cap_bytes": 486539264,
+    "artifact_retention_days": 1,
+    "artifact_upload_allowance_bytes": 2097152,
+    "attempts": 1,
+    "binary_uploads": false,
+    "caches": false,
+    "free_units_required": 40,
+    "fresh_admission_max_age_seconds": 300,
+    "incremental_monetary_budget_usd": 0,
+    "jobs": 1,
+    "safe_summary_raw_cap_bytes": 65536,
+    "spending_hard_stop_usd_required": 0,
+    "windows_minutes": 20
+  },
+  "owner_single_readback": {
+    "conditional_dependencies": [
+      "local reusable workflow named by an entry that might match the new tag or new workflow name",
+      "local composite action.yml/action.yaml and dispatcher scripts directly reachable from such an entry; remote reusable workflow only at its referenced immutable commit if matching cannot otherwise be excluded"
+    ],
+    "frozen_refs": [
+      "current default branch commit+tree",
+      "C intended QA installation base commit+tree; deduplicate when identical"
+    ],
+    "include_all_workflows_even_disabled": true,
+    "inspect_events": [
+      "push",
+      "create",
+      "workflow_run",
+      "workflow_call"
+    ],
+    "inspect_fields": [
+      "on",
+      "name",
+      "jobs.*.if",
+      "jobs.*.uses",
+      "jobs.*.steps.*.uses",
+      "permissions",
+      "environment",
+      "secrets references",
+      "on.create and ref_type guards",
+      "on.workflow_run.workflows/types/branches and recursive downstream names",
+      "installation branch push/create/path filters and their downstream workflow_run names"
+    ],
+    "needed_read_only_operations": [
+      "repository/default-ref metadata GET",
+      "contents/.github/workflows at the frozen refs and each listed YAML content GET",
+      "Actions workflow inventory GET, pagination if needed",
+      "existing SourceRead name confirmation; gh secret list --json name only if current owner gh already permits it"
+    ],
+    "read_blocked_here": {
+      "meaning": "actual Signing filenames and existing secret name remain unknown; no guessed filenames or permission expansion",
+      "path": ".github/workflows",
+      "result": 404
+    },
+    "repository": "justintanghx/CostFlow-Signing",
+    "response_fields": [
+      "read_utc",
+      "default_branch",
+      "default_commit",
+      "default_tree",
+      "intended_base_commit",
+      "intended_base_tree",
+      "workflow_inventory",
+      "workflow_files path/blob_SHA/raw_SHA256/content with only secret references; redact any literal credential values",
+      "reachable_local_dependencies or why not reachable",
+      "confirmed_existing_source_read_secret_name",
+      "existing_scope and available_without_environment",
+      "read_errors",
+      "intended_install_ref or explicit unreferenced-commit/no-ref-update mode",
+      "installation_ref_exists or will be newly created",
+      "installation_path_change pre-write trigger audit"
+    ],
+    "secret_name_only": {
+      "confirm_existing_availability": "repository secret or already-shared organization secret available to this Signing job without selecting an environment",
+      "confirmed_name": null,
+      "do_not_create_secret_token_scope_environment_or_print_values": true,
+      "job_environment_required": false,
+      "purpose": "Existing CostFlow SourceRead used to read the frozen CostFlow checkout and baseline assets",
+      "value_requested": false
+    },
+    "workflow_files": [
+      ".github/workflows/*.yml",
+      ".github/workflows/*.yaml"
+    ],
+    "workflow_inventory_fields": [
+      "id",
+      "path",
+      "state"
+    ],
+    "workflow_run_closure": "Recursively follow every reachable workflow name from new QA and any tag-create/push entry, including wildcard names and requested/in_progress/completed types; unresolved dynamic guards or remote calls remain blocking."
+  },
+  "parent_supplied_official_resource_snapshot": {
+    "actual_observation_run_or_charge_recorded_here": false,
+    "admission_still_requires_job_start_age_seconds_at_most": 300,
+    "artifact_cumulative_cap_bytes": 486539264,
+    "artifact_current_bytes": 470095595,
+    "artifact_projected_bytes": 472192747,
+    "artifact_projected_headroom_bytes": 14346517,
+    "artifact_upload_allowance_bytes": 2097152,
+    "calculation": "541.7 -40 for this observation once -252.7 retained conservative reserve =249.0",
+    "checked_utc": "2026-10-06T13:09:50Z",
+    "conservative_available_units_after_reserves": 249.0,
+    "does_not_fill_live_admission_placeholder_or_authorize_tag": true,
+    "not_final_billing_or_execution_receipt": true,
+    "official_billable_usd": 0,
+    "official_budget_usd": 0,
+    "official_remaining_free_units": 541.7,
+    "official_stop_usage": "Yes",
+    "old_reservations_released": false,
+    "recheck_after_installation_and_immediately_before_tag": true,
+    "signing_only_35_minute_ledger_changed": false,
+    "source": "Parent delegated message: owner official Actions balance/budget readback; raw provider response not read by this worker",
+    "this_observation_units_reserved_once": 40,
+    "unledgered_conservative_reserve_units_kept": 252.7,
+    "verified_in_this_environment": false
+  },
+  "portability": "All material/input/code locations are repository-relative. Checkout the published material commit anywhere; its template executes the separately frozen controls commit. No task workspace path is required.",
+  "resource_admission_required_schema": {
+    "artifact_cumulative_cap_bytes": 486539264,
+    "artifact_existing_bytes": "<fresh actual used value; plus2MiB must fit cap>",
+    "checked_utc": "<fresh C observation>",
+    "fresh_free_units_remaining": "<fresh actual value >=40>",
+    "incremental_monetary_budget_usd": 0,
+    "observation_free_units_required": 40,
+    "observation_windows_minutes_cap": 20,
+    "old_signing_triggers_disjoint": true,
+    "owner_reviewed": true,
+    "schema": "costflow.shipping_observation_resource_admission.v1",
+    "signing_minutes_cap": 35,
+    "signing_minutes_reserved": 22,
+    "signing_minutes_used": 13,
+    "spending_hard_stop_usd": 0
+  },
+  "schema": "costflow.shipping_observation_portable_install_plan.v1",
+  "signing_only_ledger": {
+    "cap_windows_minutes": 35,
+    "reserved": 22,
+    "unchanged_by_this_observation": true,
+    "used": 13
+  },
+  "status": "prepared-uninstalled-untriggered-unqualified",
+  "template": {
+    "bytes": 8956,
+    "destination_path": ".github/workflows/qa-shipping-observed-unqualified.yml",
+    "destination_repository": "justintanghx/CostFlow-Signing",
+    "installed": false,
+    "new_tag": "qa-shipping-observed-unqualified-20261006-v1",
+    "path": "scripts/qa/shipping-observation/signing-shipping-observed-unqualified.yml",
+    "remaining_placeholders": [
+      "__C_VERIFIED_EXISTING_SOURCE_READ_SECRET__",
+      "__C_FRESH_RESOURCE_ADMISSION_JSON__",
+      "__C_FROZEN_RESOURCE_ADMISSION_SHA256__"
+    ],
+    "sha256": "107074a1394b726295349f8a97e49e82cb0f6e8c8eb4692ad7a5fa7fcff142e6",
+    "triggered": false,
+    "workflow_name": "CostFlow shipping observed unqualified"
+  }
+}

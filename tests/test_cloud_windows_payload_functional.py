@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from scripts import cloud_release_assets as acquisition
 from scripts import cloud_velopack_fixture as packer
@@ -1292,3 +1293,97 @@ def test_upload_projection_refuses_unreviewed_or_malformed_summary(observed_rece
     path.write_bytes(raw)
     with pytest.raises((RuntimeError, ValueError)):
         qa.check_safe_functional_summary(path, qa.digest(path), source)
+
+
+def test_portable_qa_materials_bind_reviewed_controls_and_original_inputs():
+    root = qa.cloud_dev.ROOT / 'scripts/qa/shipping-observation'
+    plan = json.loads((root / 'install-plan.json').read_bytes())
+    assert plan['schema'] == 'costflow.shipping_observation_portable_install_plan.v1'
+    assert plan['controls']['commit'] == '5c1c39829b0bcccc5cdd1aa2964880e4d7626350'
+    assert plan['controls']['tree'] == '8956f45f03378b947676b116bc26452f89c4d7c7'
+    template = qa.cloud_dev.ROOT / plan['template']['path']
+    assert qa.digest(template) == plan['template']['sha256']
+    assert template.stat().st_size == plan['template']['bytes']
+    binding = qa.payload_qa_binding(qa.cloud_dev.ROOT / plan['input_binding']['path'], plan['input_binding']['sha256'])
+    frozen = plan['frozen_existing_inputs']
+    assert frozen['Signing_run_id'] == binding['run_id'] == 37449626136
+    assert frozen['Signing_attempt'] == binding['run_attempt'] == 1
+    assert frozen['Signing_commit'] == binding['signing_commit']
+    assert frozen['artifact'] == binding['artifact'] and frozen['transport'] == binding['transport']
+    assert frozen['product_source'] == binding['source'] and frozen['signed_executable'] == binding['signed_executable']
+    assert frozen['receipt_canonical_sha256'] == binding['success_receipts_canonical_sha256']
+    for row in frozen['baseline_assets']:
+        known = acquisition.known_asset(row['asset_id'])
+        assert all(row[key] == known[key] for key in ('name', 'bytes', 'sha256'))
+    for name in ('install-plan.json', 'README.md', 'signing-shipping-observed-unqualified.yml'):
+        assert '/workspace/' not in (root / name).read_text()
+    for path in (plan['template']['path'], plan['instructions_path'], plan['input_binding']['path'],
+                 plan['controls']['entrypoint'], plan['controls']['acquisition_entrypoint'], frozen['vpk_lock_path']):
+        assert not Path(path).is_absolute() and '..' not in Path(path).parts
+        assert (qa.cloud_dev.ROOT / path).is_file()
+
+
+def test_portable_qa_template_keeps_one_isolated_read_only_unqualified_job():
+    root = qa.cloud_dev.ROOT / 'scripts/qa/shipping-observation'
+    plan = json.loads((root / 'install-plan.json').read_bytes())
+    workflow = yaml.load((root / 'signing-shipping-observed-unqualified.yml').read_text(), Loader=yaml.BaseLoader)
+    assert workflow['on'] == {'push': {'tags': [plan['template']['new_tag']]}}
+    assert workflow['permissions'] == {} and len(workflow['jobs']) == 1
+    job = workflow['jobs']['observed_unqualified']
+    assert job['permissions'] == {'actions': 'read'} and job['timeout-minutes'] == '20'
+    assert job['runs-on'] == 'windows-2025' and 'environment' not in job and 'strategy' not in job
+    assert job['env']['FROZEN_SOURCE_SHA'] == plan['controls']['commit']
+    assert job['env']['FROZEN_SOURCE_TREE'] == plan['controls']['tree']
+    assert job['env']['OWNER_BINDING_SHA256'] == plan['input_binding']['sha256']
+    checkout = [s for s in job['steps'] if s.get('uses', '').startswith('actions/checkout@')]
+    assert len(checkout) == 1 and checkout[0]['with']['repository'] == 'justintanghx/CostFlow'
+    assert checkout[0]['with']['persist-credentials'] == 'false'
+    read_steps = [s for s in job['steps'] if 'GITHUB_TOKEN' in s.get('env', {})]
+    assert len(read_steps) == 1 and '--payload-qa' in read_steps[0]['run']
+    assert read_steps[0]['env']['GITHUB_TOKEN'] == '${{ github.token }}'
+    assert read_steps[0]['env']['COSTFLOW_SOURCE_READ_TOKEN'] == '${{ secrets.__C_VERIFIED_EXISTING_SOURCE_READ_SECRET__ }}'
+    diagnostic = next(s for s in job['steps'] if s.get('id') == 'diagnostic')
+    assert '--payload-scope shipping-observation' in diagnostic['run'] and not diagnostic.get('env')
+    safe = next(s for s in job['steps'] if s.get('id') == 'safe_report')
+    assert safe['run'].index('--check-safe-summary') < safe['run'].index("'upload=true'")
+    uploads = [s for s in job['steps'] if s.get('uses', '').startswith('actions/upload-artifact@')]
+    assert len(uploads) == 1 and uploads[0]['with']['retention-days'] == '1'
+    assert uploads[0]['with']['path'] == '${{ steps.safe_report.outputs.path }}'
+    assert uploads[0]['if'] == "always() && steps.safe_report.outputs.upload == 'true'"
+    assert not any('cache' in s.get('uses', '').lower() or s.get('with', {}).get('cache') for s in job['steps'])
+
+
+def test_portable_qa_plan_keeps_budget_ledgers_and_owner_read_scope_distinct():
+    plan = json.loads((qa.cloud_dev.ROOT / 'scripts/qa/shipping-observation/install-plan.json').read_bytes())
+    assert plan['status'] == 'prepared-uninstalled-untriggered-unqualified'
+    assert plan['acceptance']['native_executed'] is False and plan['acceptance']['functional_passed'] is False
+    assert plan['acceptance']['formal_trust_acceptance_qualified'] is False and plan['acceptance']['release_qualified'] is False
+    assert plan['signing_only_ledger'] == {'cap_windows_minutes': 35, 'used': 13, 'reserved': 22, 'unchanged_by_this_observation': True}
+    assert plan['limits']['windows_minutes'] == 20 and plan['limits']['free_units_required'] == 40
+    assert plan['limits']['artifact_cumulative_cap_bytes'] == 464 * 1024 * 1024
+    assert plan['limits']['artifact_upload_allowance_bytes'] == 2 * 1024 * 1024
+    assert plan['limits']['fresh_admission_max_age_seconds'] == 300
+    snapshot = plan['parent_supplied_official_resource_snapshot']
+    assert snapshot['checked_utc'] == '2026-10-06T13:09:50Z'
+    assert snapshot['official_remaining_free_units'] - snapshot['this_observation_units_reserved_once'] - snapshot['unledgered_conservative_reserve_units_kept'] == pytest.approx(249.0)
+    assert snapshot['conservative_available_units_after_reserves'] == 249.0
+    assert snapshot['old_reservations_released'] is False and snapshot['signing_only_35_minute_ledger_changed'] is False
+    assert snapshot['artifact_current_bytes'] + snapshot['artifact_upload_allowance_bytes'] == snapshot['artifact_projected_bytes'] < snapshot['artifact_cumulative_cap_bytes']
+    assert snapshot['not_final_billing_or_execution_receipt'] is True and snapshot['verified_in_this_environment'] is False
+    assert snapshot['recheck_after_installation_and_immediately_before_tag'] is True
+    assert snapshot['does_not_fill_live_admission_placeholder_or_authorize_tag'] is True
+    readback = plan['owner_single_readback']
+    assert readback['workflow_files'] == ['.github/workflows/*.yml', '.github/workflows/*.yaml']
+    assert readback['include_all_workflows_even_disabled'] is True
+    assert set(readback['inspect_events']) == {'push', 'create', 'workflow_run', 'workflow_call'}
+    assert all(event in readback['workflow_run_closure'] for event in ('requested', 'in_progress', 'completed', 'wildcard'))
+    assert len(readback['frozen_refs']) == 2 and 'default branch' in readback['frozen_refs'][0]
+    secret = readback['secret_name_only']
+    assert secret['confirmed_name'] is None and secret['value_requested'] is False
+    assert secret['job_environment_required'] is False and secret['do_not_create_secret_token_scope_environment_or_print_values'] is True
+    assert plan['execution_approval_required_after_C_review_and_fresh_resources'] is True
+    installation = plan['Signing_installation']
+    assert installation['intended_install_ref'] is None and installation['C_must_confirm_before_any_write'] is True
+    assert installation['must_exclude_old_signing_release_production_resource_workflows_before_install_write'] is True
+    assert installation['post_commit_readback_is_not_a_substitute_for_pre_write_audit'] is True
+    assert installation['changed_paths'] == ['.github/workflows/qa-shipping-observed-unqualified.yml']

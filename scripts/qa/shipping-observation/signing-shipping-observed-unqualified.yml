@@ -1,0 +1,133 @@
+# Local preparation only. C must fill the existing secret name and fresh admission,
+# inspect all existing Signing triggers, commit this entry, and approve the exact tag.
+name: CostFlow shipping observed unqualified
+on:
+  push:
+    tags: [qa-shipping-observed-unqualified-20261006-v1]
+permissions: {}
+concurrency:
+  group: costflow-shipping-observed-unqualified-20261006-v1
+  cancel-in-progress: false
+jobs:
+  observed_unqualified:
+    if: >-
+      github.repository == 'justintanghx/CostFlow-Signing' &&
+      github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
+      github.ref == 'refs/tags/qa-shipping-observed-unqualified-20261006-v1' &&
+      github.run_attempt == 1 && github.event.created && !github.event.deleted && !github.event.forced &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.workflow_sha == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      actions: read
+    env:
+      FROZEN_SOURCE_SHA: 5c1c39829b0bcccc5cdd1aa2964880e4d7626350
+      FROZEN_SOURCE_TREE: 8956f45f03378b947676b116bc26452f89c4d7c7
+      OWNER_BINDING_SHA256: 59128844693cc764d4daa3945034f4b74b61e6b39d0135ce089942a2a42082c8
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Original clock and externally reviewed free resource admission
+        env:
+          RESOURCE_ADMISSION_JSON: '__C_FRESH_RESOURCE_ADMISSION_JSON__'
+          RESOURCE_ADMISSION_SHA256: '__C_FROZEN_RESOURCE_ADMISSION_SHA256__'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "BATCH_STARTED_UTC=$([DateTimeOffset]::UtcNow.ToString('o'))" >> $env:GITHUB_ENV
+          $raw = [Text.Encoding]::UTF8.GetBytes($env:RESOURCE_ADMISSION_JSON)
+          $sha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($raw)).ToLowerInvariant()
+          if ($sha -cne $env:RESOURCE_ADMISSION_SHA256) { throw 'Fresh resource receipt hash is unapproved' }
+          $r = $env:RESOURCE_ADMISSION_JSON | ConvertFrom-Json
+          $age = ([DateTimeOffset]::UtcNow - [DateTimeOffset]::Parse($r.checked_utc)).TotalSeconds
+          if ($r.schema -cne 'costflow.shipping_observation_resource_admission.v1' -or
+              $r.owner_reviewed -ne $true -or $r.old_signing_triggers_disjoint -ne $true -or
+              $r.observation_windows_minutes_cap -ne 20 -or $r.observation_free_units_required -ne 40 -or
+              $r.fresh_free_units_remaining -lt 40 -or $r.spending_hard_stop_usd -ne 0 -or
+              $r.incremental_monetary_budget_usd -ne 0 -or $r.signing_minutes_used -ne 13 -or
+              $r.signing_minutes_reserved -ne 22 -or $r.signing_minutes_cap -ne 35 -or
+              $r.artifact_cumulative_cap_bytes -ne 486539264 -or
+              $r.artifact_existing_bytes -lt 0 -or ($r.artifact_existing_bytes + 2097152) -gt 486539264 -or
+              $age -lt 0 -or $age -gt 300) { throw 'External zero-spend admission is not current or sufficient' }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: justintanghx/CostFlow
+          ref: ${{ env.FROZEN_SOURCE_SHA }}
+          token: ${{ secrets.__C_VERIFIED_EXISTING_SOURCE_READ_SECRET__ }}
+          persist-credentials: false
+          fetch-depth: 1
+          path: source
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: 3.13.7
+      - name: Locked preparation and source verification
+        working-directory: source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/cloud_dev.py verify-source --expected-commit $env:FROZEN_SOURCE_SHA --expected-tree $env:FROZEN_SOURCE_TREE --attempt 1
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen controls source check failed' }
+          python scripts/cloud_dev.py setup --venv "$env:RUNNER_TEMP/costflow-shipping-observation-venv"
+          if ($LASTEXITCODE -ne 0) { throw 'Locked environment setup failed' }
+          $p = "$env:RUNNER_TEMP/costflow-shipping-observation-venv/Scripts/python.exe"
+          & $p scripts/cloud_dev.py doctor
+          if ($LASTEXITCODE -ne 0) { throw 'Locked environment preflight failed' }
+          $runtimes = dotnet --list-runtimes
+          if ($LASTEXITCODE -ne 0 -or -not ($runtimes -match '^Microsoft.NETCore.App 8\.')) { throw 'Existing .NET 8 runtime unavailable' }
+          "QA_PYTHON=$p" >> $env:GITHUB_ENV
+      - uses: microsoft/setup-WinAppCli@07e45eaf0aaadc0334d061257805477991612ce6
+        with:
+          version: v0.7.0
+      - name: Exact immutable read phase
+        working-directory: source
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          COSTFLOW_SOURCE_READ_TOKEN: ${{ secrets.__C_VERIFIED_EXISTING_SOURCE_READ_SECRET__ }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & $env:QA_PYTHON scripts/cloud_release_assets.py --payload-qa --manifest scripts/cloud_windows_payload_qa_binding.json --manifest-sha256 $env:OWNER_BINDING_SHA256 --source-commit $env:FROZEN_SOURCE_SHA --source-tree $env:FROZEN_SOURCE_TREE --batch-started-utc $env:BATCH_STARTED_UTC --output "$env:RUNNER_TEMP/costflow-shipping-observation-inputs" --apply
+          if ($LASTEXITCODE -ne 0) { throw 'Exact existing input acquisition failed' }
+      - name: Shipping observation; functional result remains unqualified
+        id: diagnostic
+        working-directory: source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & $env:QA_PYTHON scripts/cloud_windows_acceptance.py --profile payload-247 --payload-scope shipping-observation --freeze scripts/cloud_windows_payload_qa_binding.json --freeze-sha256 $env:OWNER_BINDING_SHA256 --source-commit $env:FROZEN_SOURCE_SHA --source-tree $env:FROZEN_SOURCE_TREE --batch-started-utc $env:BATCH_STARTED_UTC --signed-archive "$env:RUNNER_TEMP/costflow-shipping-observation-inputs/signed-outer.zip" --baseline-setup "$env:RUNNER_TEMP/costflow-shipping-observation-inputs/CostFlow-win-Setup-2.4.6.exe" --baseline-full "$env:RUNNER_TEMP/costflow-shipping-observation-inputs/CostFlow-2.4.6-1666f93cd34c-full.nupkg" --output "$env:RUNNER_TEMP/costflow-shipping-observation" --confirm 'RUN ONE IMMUTABLE COSTFLOW PAYLOAD FUNCTIONAL DIAGNOSTIC' --apply
+          $diagnosticExit = $LASTEXITCODE
+          "exit_code=$diagnosticExit" >> $env:GITHUB_OUTPUT
+          # Dedicated next-step check distinguishes the expected block from failures.
+          exit 0
+      - name: Check observed diagnostic goal without changing functional acceptance
+        if: always() && steps.diagnostic.outputs.exit_code != ''
+        working-directory: source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $summary = "$env:RUNNER_TEMP/costflow-shipping-observation/reports/summary.json"
+          $hash = (Get-FileHash -LiteralPath $summary -Algorithm SHA256).Hash.ToLowerInvariant()
+          & $env:QA_PYTHON scripts/cloud_windows_acceptance.py --profile payload-247 --freeze scripts/cloud_windows_payload_qa_binding.json --freeze-sha256 $env:OWNER_BINDING_SHA256 --source-commit $env:FROZEN_SOURCE_SHA --source-tree $env:FROZEN_SOURCE_TREE --check-observed-summary $summary --summary-sha256 $hash --diagnostic-exit-code '${{ steps.diagnostic.outputs.exit_code }}'
+          if ($LASTEXITCODE -ne 0) { throw 'Observed goal unproven; infrastructure/security failure remains blocking' }
+      - name: Select the one bounded generated safe summary
+        id: safe_report
+        if: always()
+        working-directory: source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = "$env:RUNNER_TEMP/costflow-shipping-observation/reports/summary.json"
+          if (Test-Path -LiteralPath $p -PathType Leaf) {
+            $item = Get-Item -LiteralPath $p -Force
+            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 65536) { throw 'Report artifact cap or path failed' }
+            $hash = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()
+            & $env:QA_PYTHON scripts/cloud_windows_acceptance.py --profile payload-247 --freeze scripts/cloud_windows_payload_qa_binding.json --freeze-sha256 $env:OWNER_BINDING_SHA256 --source-commit $env:FROZEN_SOURCE_SHA --source-tree $env:FROZEN_SOURCE_TREE --check-safe-summary $p --summary-sha256 $hash
+            if ($LASTEXITCODE -ne 0) { throw 'Generated public summary projection failed; upload refused' }
+            "path=$p" >> $env:GITHUB_OUTPUT
+            'upload=true' >> $env:GITHUB_OUTPUT
+          }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always() && steps.safe_report.outputs.upload == 'true'
+        with:
+          name: costflow-shipping-observed-unqualified-${{ github.run_id }}
+          path: ${{ steps.safe_report.outputs.path }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 9
+          include-hidden-files: false
