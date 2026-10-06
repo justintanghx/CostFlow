@@ -4,7 +4,52 @@
 
 ## Current terminal — 2026-10-06
 
-### Carrier integration descendant — software acceptance only
+### Reviewed Linux A repair integrated — preparation source published
+
+The prepared descendant is published on
+`cloud/unqualified-tat-linux-a-integration-20261006` at
+`b882265acc430ed379bfb044cc3cc3f8bac5f5e0`, tree
+`d6fc1ae9301c76e221a048baaad35c4e4d17c302`. Ordinary Git publication and remote
+commit/tree readback passed. The frozen CEC, carrier and A-source branches remain
+unchanged; product `2.4.7-rc.1`, D carrier materials and standalone B QA bindings
+are retained.
+
+The repair source is `80548a6b2e7a9394f1456e45088a7bf9aeb23e99`, tree
+`e24ba17b6975b5659a78fc44979fc2271439e901`, based on CEC. Its five paths had no
+overlapping carrier edits and were applied without conflict. All five resulting
+blobs equal the reviewed A source. This changes test/CI wiring and its operating
+description: explicit application interpreter selection and private root-device
+fixture locations. Product/runtime checks are unchanged.
+
+Evidence sources remain separate:
+
+| Evidence | Exact source and result |
+| --- | --- |
+| Original failing A run | Frozen CEC:900 parent nodes,874 passed/26 failed;193 additional subtests passed. The failures remain recorded below. |
+| A repair verification | `80548a6b`: all26 original failures reproduced, then all26 passed after repair;289 related regressions passed. The original A entry passed902 parent nodes plus193 subtests in66.807s; all900 old parent nodes were retained and two were added. These are parent-forwarded source results. |
+| C independent review | `80548a6b`: PASS, no blocker. Ten distinct directed cases passed; two doctor cases additionally passed from a real SDK interpreter. Actual `/tmp` cross-device rejection and cleanup were verified, with the113 locks and dependency isolation still checked. Evidence SHA256 `559dfc24735eaf5a5d56234fe58d4ffbf4ba34cf4d9db2b94c0b93a2a21420a7`. |
+| Combined local verification | `b882265a`:48 affected fixture/doctor/CI cases passed, zero failures/errors/skips,20.49s. The outer interpreter was the retained real SDK sidecar; doctor used the explicit application interpreter and fixtures used the actual root filesystem. JUnit SHA256 `12edf3ab447a7b9f43088acaa2fabff077547be0cb96ffd66c713ebe56ee4287`. |
+
+All1,407 complete-tree Python sources compiled without errors or exclusions and
+Ruff passed during local preparation. The changed modules retain all90 existing
+test function names and add two tests. The source remains identical to the carrier
+candidate outside the five A paths; all product, script, lock, deployment, carrier
+material and B QA blobs are unchanged. CI differs only by the five application-
+interpreter wiring lines; its remaining content and trigger rules are unchanged.
+These checks and upstream results were **not repeated for publication**.
+
+**B1 and C publication42 remain bound to frozen CEC**
+`cec461ac8b928b5910101a29d475be3027fac7a1`, tree
+`52c3c62117264f4632d909979d9207b475dc274d`. Their groups were not rerun or
+relabelled as executions on the new commit. Unchanged source/test inputs support
+reuse of their scoped evidence, together with the affected combined checks above.
+
+This is a reviewed preparation source. **Windows acceptance, C server acceptance
+and real recovery remain incomplete**; neither upstream A nor publication42
+supplies those results. All24 workflow push filters exclude this new branch.
+No Actions, PR or deployment operation was performed.
+
+### Carrier integration predecessor — software acceptance only
 
 The new candidate is published on
 `cloud/unqualified-tat-carrier-integration-20261006` at
@@ -56,10 +101,9 @@ that remains a result for frozen CEC, not a new full-gate run on this descendant
 The subsequent CEC Linux A run executed **900 parent nodes:874 passed/26 failed**,
 with **193 additional subtests passed**. B1 passed; A and B1 had zero skips/errors.
 The twenty-six A failures comprise one SDK sidecar/doctor isolation conflict and
-twenty-five independent `/tmp` target-filesystem checks. The original verification
-thread is preparing a minimal fix on a separate branch; its SHA has not yet been
-received. This integration does not duplicate those fixes or claim complete
-Linux-gate acceptance. The original failures remain evidence.
+twenty-five independent `/tmp` target-filesystem checks. At that historical carrier
+terminal the repair increment had not yet been received. The later A repair and
+reviewed integration are recorded above; the original failures remain evidence.
 
 The carrier has software review and offline checks only. Actual Windows
 acceptance, real recovery and final complete testing remain unfinished. No live
@@ -87,10 +131,10 @@ candidate in the existing fresh Recovery task, with source/import and environmen
 checks first and **one attempt, at most60 minutes**. Its C publication group has
 now passed42 tests. A executed900 parent nodes:874 passed/26 failed, with193
 additional subtests passed; B1 passed, with zero skips/errors in A and B1. The
-original verification thread is preparing the SDK sidecar/doctor and `/tmp`
-fixture fixes in a separate branch, with its increment still pending receipt.
-The complete result remains unaccepted. This documentation update does not
-execute or repeat that gate.
+later A repair on `80548a6b` closes the SDK sidecar/doctor and `/tmp` fixture
+failures while preserving all900 old parent nodes, as recorded above. Windows,
+C server and real recovery acceptance remain incomplete. This documentation
+update does not execute or repeat that gate.
 
 All **1,403 distinct tracked Python files compiled**, with zero errors and no
 exclusions. Full pytest collection completed with **16,378 tests collected**; this
