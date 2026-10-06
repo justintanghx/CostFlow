@@ -989,7 +989,12 @@ from the single current qualification entry above; production remains unqualifie
 The review packet contains the
 [code manifest](../../docs/rehearsal/same-host-tat-carrier-20261006/code-manifest.json),
 [inert fixed-command definition](../../docs/rehearsal/same-host-tat-carrier-20261006/fixed-command.json)
-and [offline validation](../../docs/rehearsal/same-host-tat-carrier-20261006/validation.json).
+and [historical D offline validation](../../docs/rehearsal/same-host-tat-carrier-20261006/validation.json).
+The integrated manifest and inert definition are regenerated from the retained CEC
+source, including its POSIX migration-path fix. The validation JSON remains the
+original D observation and package binding; it is not a validation of these regenerated
+materials. Current integration checks are recorded in the
+[technical terminal](https://github.com/justintanghx/CostFlow/blob/docs/cloud-construction-handoff-20261006/docs/CLOUD_CHAIN_PENDING_20261003.md#current-terminal).
 
 `scripts/same_host_restore_carrier.py` packages the retained batch/helper and
 five explicit source companions, then renders a fixed no-parameter launch
