@@ -119,15 +119,26 @@ The parent forwarded one read-only check from fresh Recovery task
 present; no values were printed. The earlier missing key establishes only the old
 task's state, not that the environment-owned secret was unsaved or lost.
 
-Through the existing proxy, the fresh task made exactly one GET to
-`https://api.github.com/repos/justintanghx/CostFlow-Signing/actions/workflows/cloud-signing-fixed.yml`.
-It returned HTTP 404, classified only as `resource_missing_or_not_visible`, and
-the check stopped. Actual Signing read access has not passed. A missing resource,
+The completed read-only check used the normal existing proxy, the original
+placeholder unchanged in the Bearer header, redirects disabled and explicit
+GitHub API version `2026-03-10`. Both workflow GETs returned HTTP 404:
+
+| Workflow selector | GitHub request ID | Safe classification |
+| --- | --- | --- |
+| `cloud-signing-fixed.yml` | `E34D:2DF9FF:6013104:5FCC2E9:6AC4EEC0` | `resource_missing_or_not_visible` |
+| Numeric workflow ID `374600393` | `C49C:28F8AA:601905D:5FC81C4:6AC4EEC1` | `resource_missing_or_not_visible` |
+
+The target was `https://api.github.com/repos/justintanghx/CostFlow-Signing/actions/workflows/`
+with the respective selector above. HTTP checks have stopped. The earlier
+one-GET report was interim; this is the forwarded final two-selector result.
+Actual Signing read access has not passed. A missing resource,
 repository visibility and credential binding remain unresolved alternatives;
 this response does not establish an invalid token or a diagnosed root cause.
-There was no credential, identity or HTTP-route substitution and no retry.
-Existing Control-token metadata has a separate read-only check; its association
-with the configured network secret remains unknown.
+There was no credential, identity or HTTP-route substitution. Read-only UI metadata
+for existing Control token `20576372` confirms only Signing **Actions: read/write**
+and **Metadata: read**, with no expiration. Its association with the environment's
+network-secret value cannot be confirmed. Do not diagnose a token, permission or
+API-version error from these observations; do not change a token or try another route.
 
 Both reviewed controller transports preserve a nonempty ASCII token/placeholder
 of at most 2048 characters with no character below 33, carrying it unchanged through
@@ -149,11 +160,38 @@ These are parent-forwarded observations, not API or runtime checks repeated by
 this documentation task. No new token, API retry, configuration repair, CI or
 Signing dispatch is authorized by this record.
 
+### Current Windows QA and D recovery preparation — offline only
+
+The parent reports normally published Windows QA source
+[`5c1c39829b0bcccc5cdd1aa2964880e4d7626350`](https://github.com/justintanghx/CostFlow/commit/5c1c39829b0bcccc5cdd1aa2964880e4d7626350),
+tree `8956f45f03378b947676b116bc26452f89c4d7c7`, with 376 passing local tests.
+C's source-level conditional review passed. Workflow and installation-plan
+integration into the source and final review remain pending. No actual Windows QA
+has run; installation/upgrade/rollback acceptance remains false. Original successful
+Signing and replay proof above is preserved without rebuilding or re-signing it.
+
+D reports new offline source `504f7cc03e110c8e4da7323cd1e5010ba21dbc09`, tree
+`d1e5d57e9563d28d7c15b23cb4233cbfc5c934c7`: 780 local tests passed and six native
+Compose cases were skipped. The 900-second aggregate limit, cleanup and oracle
+interfaces are implemented; no actual restore has run on that source. These are
+parent-forwarded offline results, not a live backup/restore or native Compose pass.
+Backup coverage and complete real recovery acceptance remain false.
+
+The October 5 report's executor was D, not the October 3 worker. No formal ledger
+handoff was found. At `2026-10-06T12:31Z`, the activation-plus-Invoke instruction's
+tool action was cancelled and did not execute. Keep the cancelled/nonexecuted
+terminal and unresolved ledger provenance; do not retry it or imply an activation,
+host invocation or restore result. This documentation update performs none of them.
+
 ### Actual budget and retained storage
 
 The current Signing stage contains exactly five unique jobs: 110/95/66/252/109 seconds,
 individually ceil2/2/2/5/2 Windows minutes. Total **13 Windows minutes / 26 conservative
-free units**; stage ceiling35 minutes/70 units leaves22 minutes/44 units. Older Signing
+free units**; the Signing validation ceiling of 35 Windows minutes/70 units leaves
+22 Windows minutes/44 units. This is not a combined ceiling for later Windows QA.
+The parent reports this QA batch's independent reservation as **40**; keep it
+separate from Signing's 35-minute ceiling. No QA spend is
+recorded here and this document grants no QA execution authority. Older Signing
 jobs, product CI, producer and D remain in their existing ledger locations; do not charge
 them again. The single48-unit native estimate was settled once to actual14 units for the
 last two jobs, leaving no active future Signing hold. This is job accounting, not provider
@@ -165,19 +203,27 @@ output hold once with actual186,900,163 B: cumulative **470,095,595 B**, cap486,
 artifacts are not added again. This cumulative retained accounting is not a fresh visible
 artifact inventory or an installer storage allowance.
 
-Last owner official billing read was `2026-10-06T10:01:17Z`: used1,446.7 of2,000 units,
-remaining553.3, billableUSD0; later same-window reads reported `$0` Stop usage and no alarm.
-Retained pending upper252.7 units leaves conservative baseline projection300.6, with legacy
-uncertain posting retained. Those figures are historical and can lag. No fresh post-job
-monthly balance or execution admission is inferred; obtain fresh measured resource,
-account/inventory and exact authority evidence before a new run.
+The QA report artifact allowance is at most 2 MiB (2,097,152 B), separately reserved
+and not yet actual storage. The retained 470,095,595 B plus this maximum is
+472,192,747 B, below the 464-MiB/486,539,264-B cap by 14,346,517 B. No expired-history
+release or duplicate storage charge is inferred.
+
+Latest parent-forwarded official billing read at `2026-10-06T13:08:33Z` shows included
+usage 1,458.3 of 2,000 units, remaining 541.7, billable USD0. The `13:09:50Z` read shows
+budget USD0 and hard stop **Yes**. Earlier `10:01:17Z` usage1,446.7/remaining553.3 and
+the pending252.7/baseline-projection300.6 remain historical accounting observations,
+not a recalculated current balance. Billing can lag; do not infer posting attribution,
+a transfer between stage reserves or a fresh run admission from these reads. Obtain
+fresh measured resource, account/inventory and exact authority evidence before a run.
 
 ### Remaining terminals and minimal continuation
 
 1. **Current Windows installation/upgrade/rollback remains unqualified.** Preserve the
    accepted signed app bytes; prepare the existing pinned installer/update assembly,
    candidate/baseline/rollback hashes and exact wrapper signing/trust scope without
-   rebuilding or re-signing the accepted EXE. Use an intended licensed, snapshot-ready,
+   rebuilding or re-signing the accepted EXE. The 376-test ordinary source above still
+   needs its workflow/installation-plan source integration and final review; local tests
+   are not Windows QA. Use an intended licensed, snapshot-ready,
    interactive consumer Windows target with real nonadmin/UAC and isolated normal
    backend/TLS/auth/PG/worker. Verify fresh install, shipping Update Now/apply/restart,
    background detection/full fallback, cancel/no-drift, uninstall and complete code plus
@@ -192,9 +238,11 @@ account/inventory and exact authority evidence before a new run.
    independent absence, exact current/rollback images and an independent source BUSINESS
    oracle in one consistent epoch. Restore to a distinct accepted isolated target and
    verify owner/ACL/RLS/auth/session/worker/retention, migration compatibility and rollback.
-   The ten-service synthetic pass does not close this terminal.
+   The ten-service synthetic pass and D's new 780-pass offline preparation with six
+   native Compose skips do not close this terminal. Preserve the cancelled 12:31 tool
+   action and resolve D's October 5 executor/ledger provenance without a retry.
 3. **Cloud control connection remains unqualified.** Fresh Recovery Signing control has
-   the requested key but its sole existing-proxy GET returned 404; read access,
+   the requested key but its two workflow-selector GETs returned 404; read access,
    network-secret association, worker proxy transport and exact published-version/Start
    binding remain unverified, as recorded above. Do not retry or change credentials/routes
    to bypass that terminal. The earlier owner `installed_host_only`
