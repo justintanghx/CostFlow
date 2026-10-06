@@ -408,6 +408,8 @@ class Coordinator:
         self.state["posts_attempted"].append(stage)
         self.state["uncertain_post"] = stage
         self.journal.save()  # Durable intent BEFORE sending anything.
+        require(self.clock.monotonic() < self.deadline, "deadline")
+        budget_value(self.raw, self.clock.now(), self.prepared.plan)
         status, value = self.api.request("POST", ROOT + path, body, allowed=allowed)
         require(self.clock.monotonic() < self.deadline, "deadline")
         return status, value

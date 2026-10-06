@@ -68,6 +68,8 @@ python scripts/cloud_shipping_observation.py --source-commit "$TASK_SOURCE_SHA" 
 
 入口连续完成 owner/仓库/源身份、全部旧 refs、工作流及队列、原 artifact 的只读前置；每次 POST 前复核 source、预算年龄和旧 refs。只创建 prepared 路径 blob、基于冻结 tree 的单路径 tree、无 ref 更新的隔离 commit、唯一新 tag，再回读确认；仅向 ID 373900761 dispatch 一次，并始终观察唯一匹配的同一 run ID。当前 API 的 200 响应直接绑定 run ID；204、超时或响应不明只允许 GET 发现，零匹配等待、有多个匹配阻断，不再 POST。明确的 400/401/403/404/409/422 拒绝保持阻断并保留 HTTP 状态，即使出现匹配 run 也不能转为成功。每个 POST 的 intent 在发送前 fsync 到同一个 journal；不重试，不更新 main/旧 refs/Secrets，不重签或重新执行既有签名，不调用取消/rerun API。
 
+fsync 完成后、实际 POST 前再次检查总截止时间和预算新鲜度。日志中的 `posts_attempted`/`uncertain_post` 记录发送意图，不证明请求已发出；若落盘期间耗尽窗口，保留该意图且不发送 POST，仍不允许恢复写链。
+
 任一中断或不明写入结果后，**不得重新调用 apply、改 receipt 路径规避或删除 journal**。同一路径重复 apply 会在网络前拒绝。若 journal 已记录 dispatch intent，恢复仅允许下面的远端 GET 观察；它可更新本地 journal，不能发送任何 POST：
 
 ```bash

@@ -251,6 +251,57 @@ def test_preflight_failure_is_zero_post(prepared, tmp_path, fault):
     assert state['status'] == 'blocked' and api.posts == [] and state['posts_attempted'] == []
 
 
+@pytest.mark.parametrize('stage', ['blob', 'dispatch'])
+@pytest.mark.parametrize(('elapsed', 'failure'), [(301, 'budget-age'), (1500, 'deadline')])
+def test_fsync_exhausts_write_window_without_sending_or_reposting(prepared, tmp_path, monkeypatch, stage, elapsed, failure):
+    clock = Clock()
+    original_fsync = qa.os.fsync
+    original_post = qa.Coordinator.post
+    delayed = False
+    write_failures = []
+
+    def delayed_fsync(fd):
+        nonlocal delayed
+        original_fsync(fd)
+        persisted = json.loads(qa.os.pread(fd, 65536, 0))
+        if not delayed and persisted['stage'] == stage and persisted['uncertain_post'] == stage:
+            delayed = True
+            clock.sleep(elapsed)
+
+    def tracked_post(worker, *args, **kwargs):
+        try:
+            return original_post(worker, *args, **kwargs)
+        except qa.Blocked as error:
+            write_failures.append(str(error))
+            raise
+
+    monkeypatch.setattr(qa.os, 'fsync', delayed_fsync)
+    monkeypatch.setattr(qa.Coordinator, 'post', tracked_post)
+    state, api, receipt = run(prepared, tmp_path, fault='no_run' if stage == 'dispatch' else None, clock=clock)
+    sent = qa.STAGES.index(stage)
+    assert delayed and write_failures == [failure] and state['status'] == 'uncertain'
+    assert state['failure'] == ('observation-deadline' if stage == 'dispatch' else failure)
+    assert len(api.posts) == sent and not api.dispatched
+    assert state['posts_attempted'] == list(qa.STAGES[:sent + 1])
+    assert state['posts_confirmed'] == list(qa.STAGES[:sent]) and state['uncertain_post'] == stage
+    assert state['run_id'] is None and not state['observed_goal_workflow_succeeded']
+    before = len(api.calls)
+    with pytest.raises(qa.Blocked, match='journal-exists'):
+        qa.coordinate(prepared, budget(prepared), api, receipt, confirmed=True, clock=clock)
+    assert len(api.calls) == before
+    if stage == 'blob':
+        with pytest.raises(qa.Blocked, match='journal'):
+            qa.resume_observation(prepared, api, receipt, clock=clock)
+        assert len(api.calls) == before
+    else:
+        api.fault = 'no_run'
+        clock.seconds = 0
+        resumed = qa.resume_observation(prepared, api, receipt, clock=clock)
+        assert resumed['status'] == 'uncertain' and resumed['failure'] == 'observation-deadline'
+        assert all(method == 'GET' for method, _, _ in api.calls[before:])
+    assert len(api.posts) == sent and not api.dispatched
+
+
 @pytest.mark.parametrize(('field', 'value'), [('checked_utc', '2026-10-06T17:54:59Z'), ('checked_utc', '2026-10-06T18:00:01Z'),
     ('checked_utc', 'not-utc'), ('fresh_free_units_remaining', 292.6), ('fresh_free_units_remaining', float('nan')),
     ('artifact_existing_bytes', True), ('artifact_existing_bytes', 470095595.0), ('artifact_existing_bytes', 486539264),
