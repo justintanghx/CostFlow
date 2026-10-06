@@ -1,5 +1,25 @@
 # Server operations connection preparation
 
+## Latest fixed control-plane read — 2026-10-06
+
+The existing optional Python3.13.7 SDK runtime completed the already authorized
+fixed three-query Lighthouse read at04:29:03–04:29:05UTC:10 Docker containers,
+13 firewall rules and1 traffic package, all successful with complete API
+pagination. No SDK installation, TAT invocation, permission change or business-row
+read occurred. The raw allowlisted response is owner-only outside Git; the
+[safe readback](rehearsal/ten-service-cleanup-wait-20261006/production-recovery-gap-audit.json)
+publishes counts/timestamps and a receipt hash, without cloud request/container/
+account IDs, firewall CIDRs, mounts, credentials or private proof contents.
+
+These GETs expose only control-plane metadata, not DB/catalogs, backup contents,
+installed backup/cron, OneDrive, memory/root capacity or image/config provenance.
+The October5 host report below remains the last actual resource measurement;
+its TAT invocation and the old backup observer are consumed, not reusable.
+Use the [existing owner recovery page](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#read-only-recovery-inventory--2026-10-06)
+for the minimal private inputs and future bounded operation. Native synthetic
+ten-service qualification is tracked by the [single latest qualification entry](CLOUD_FULL_PLAN_STATUS.md),
+and does not establish production recovery readiness.
+
 ## Latest accepted on-demand observation — 2026-10-05
 
 The current explicit delegation successfully used the existing credential and

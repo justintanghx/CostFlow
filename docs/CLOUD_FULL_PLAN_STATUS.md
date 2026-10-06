@@ -1,6 +1,27 @@
-# Cloud-chain development status — 2026-10-02
+# Cloud-chain development status — 2026-10-06
 
-## Current Linux milestone and remaining gates
+## Latest qualification: native ten-service synthetic chain
+
+[Run37412719979, attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37412719979)
+**passed**, including main execution, first owned cleanup, evidence upload and
+terminal gate. Source S is `53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2`, tree T
+`30918ba1fef008d296b4b1c761b3034cabc52230`; construction K is
+`b636370569fe572a29279fad7b61880199124396`. The job ran04:14:19–04:19:55UTC,
+336seconds. The original public summary and138-check read-only audit are retained
+in the [existing cleanup-wait evidence directory](rehearsal/ten-service-cleanup-wait-20261006/README.md#accepted-native-ten-service-run--2026-10-06).
+That record binds the exact run/job/artifact, raw bytes/hashes, public oracles,
+two concurrent ten-service snapshots, image/resource limits and positive cleanup.
+Private native receipt/proof contents were not uploaded or independently downloaded.
+
+This closes the bounded synthetic exact-image ten-service protocol/SQL/TLS,
+Admin/MFA/session, worker/import and retention gate. It does not qualify actual
+production backup coverage/custody, production images/configuration parity,
+real-data isolated application restore, migration, deployment or rollback.
+Those remaining actions use the [existing owner recovery page](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#read-only-recovery-inventory--2026-10-06).
+No further ten-service rerun is requested or authorized. This file is the single
+latest qualification entry; the dated records below retain their own identities.
+
+## Retained Linux milestones and remaining gates
 
 The cache-independent Linux native service chain passed on a clean standard
 Ubuntu 24.04 GitHub runner in
@@ -16,7 +37,7 @@ It does not complete the full cloud qualification or a release.
 | Gate | Current evidence and boundary |
 | --- | --- |
 | Cache-independent Linux native auth/session chain | **Passed.** Ten PG checks, six provider/Admin/PostgREST/SQL component checks, all 15 shipping session checks, 69 auth migrations and six least-privilege roles. Five native services, the PG supervisor/foreground/group/detached workers, loopback listeners and owned PG/artifact roots were positively cleaned up. |
-| Exact Docker/Kong/Supabase stack | **Passed bounded synthetic four-container auth/session gate.** Frozen `ca10994e` ran all 15 real provider and shipping API/session checks in 9.652 seconds, exit0. Malformed bearer returned provider403/`bad_jwt` and shipping API401/`invalid_token`, with no identity/token and independent session absence before/after. Four owned processes, four containers, four loopback listeners, the internal network and private files were positively absent after cleanup. [Passing receipts](rehearsal/container-auth-qualified-20261002/README.md) and the [earlier failed full run plus passing compatibility probe](rehearsal/container-auth-20261002/README.md) retain distinct source bindings. This does not qualify the production ten-container stack, Supavisor, production permissions, TLS edge, performance or Windows release. |
+| Exact Docker/Kong/Supabase ten-service stack | **Passed bounded synthetic native ten-service gate** on exact S/T/K above:32 public oracle fields, all15 shipping session cases, TLS1.2/1.3, Supavisor metadata/tenant, Admin/MFA, bootstrap/import/provider totals and retention; two snapshots prove all ten simultaneously running with fixed identities/limits, no OOM or restarts, over25.765901seconds. First cleanup passed, removing55 owned images and preserving6 baseline images. [Original successful summary and safe audit](rehearsal/ten-service-cleanup-wait-20261006/README.md#accepted-native-ten-service-run--2026-10-06). The [earlier four-container pass](rehearsal/container-auth-qualified-20261002/README.md) and [failed compatibility history](rehearsal/container-auth-20261002/README.md) remain separate. Production parity, real-data recovery, persistent production TLS/permissions, performance and Windows release remain unqualified. |
 | Synthetic database restore and native API loopback TLS | **Passed on the existing owned PG cluster.** Frozen `aaee1dc` passed all15 session checks in13.989seconds, exit0. Its443,147-byte private custom dump restored143 auth/public tables,160 rows and74 migration ledger entries with strict logical schema, data, ownership/ACL/RLS, policies/functions/sequences, database/default settings and existing roles matching. Real provider/REST/SQL and shipping Business/Admin readback passed TLS1.2/1.3 plus certificate/plaintext/bearer rejection; final SQL proved restored-session revocation while the retained source stayed active. Six PIDs/listeners, four containers, one network and private files were absent after cleanup. [Failed and passed originals plus hash index](rehearsal/synthetic-restore-tls-20261002/README.md) remain distinct. This same-cluster receipt alone does not qualify fresh-cluster reconstruction; the separately qualified synthetic path is below. Production globals/restore remain unqualified. |
 | Fresh synthetic PG cluster reconstruction | **Passed bounded synthetic cold-image qualification.** [Run37082582776, attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37082582776), activation `47c9943d`, frozen source `f83fe16b`/tree `940a1e88`, completed in132seconds. Four exact official images were initially absent, acquired once and removed; distinct source/target PG identities, all15 provider/shipping session checks, all17 fresh proofs and TLS1.2/1.3 passed. Ten tracked processes, eight containers, two networks, eight listeners, owned private files/directories and all four image references/IDs were positively absent. [Original four receipts and hash index](qualification/archive/2026-10-03-fresh-cluster-qualified/README.md). Earlier saved-executor resource block and first hosted setup failure remain separate failed evidence. This does not qualify a new physical server or production globals/backup. |
 | Production backup and isolated application restore | **Unqualified.** Earlier tiny synthetic API/worker, dump/restore and 086 rehearsals retain their own evidence. Actual backup provenance/coverage, approved isolated target, current expected BUSINESS manifest and executed application/rollback readback remain required by the existing restore gate. The production server rebuild definition remains inert and reference-only. |

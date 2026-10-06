@@ -12,6 +12,108 @@ from the existing GitHub/Linux checkout: rejected export/list/copy cannot report
 successful completion, and copy failures skip local rotation. It does not install
 server code, change the existing encrypted-copy route or qualify complete backup.
 
+## Read-only recovery inventory — 2026-10-06
+
+The [single current qualification entry](../../docs/CLOUD_FULL_PLAN_STATUS.md#latest-qualification-native-ten-service-synthetic-chain)
+now accepts the synthetic native ten-service chain. Actual production backup,
+restore, migration, deployment and rollback remain **unqualified**. The
+[safe inventory readback](../../docs/rehearsal/ten-service-cleanup-wait-20261006/production-recovery-gap-audit.json)
+records this preparation's exact observations and boundaries; it contains no
+private cloud response, credentials, business rows or private native proof files.
+
+The existing optional Python3.13.7 SDK runtime was reused without installation.
+At04:29:03–04:29:05UTC the authorized fixed Lighthouse client completed exactly
+three reads: `DescribeDockerContainers` (10), `DescribeFirewallRules` (13) and
+`DescribeInstancesTrafficPackages` (1). All API pagination completed in one page
+per action. The raw allowlisted response stays in an owner-only file outside Git.
+All five vendor image tags match the declared version inventory; tags do not
+verify immutable production/rollback image pins, platform or effective settings.
+These APIs expose container status/image tags/mount metadata, firewall rules and
+traffic metadata. They cannot read DB contents or catalogs, backup files, installed
+script bytes, cron, memory/root capacity, OneDrive objects, RepoDigests/platform,
+or current/rollback source/configuration provenance. Existing environment-key
+presence and successful GETs do not prove broader or exclusively read-only IAM.
+
+Neither saved TAT command was invoked. The old backup observer and accepted
+host-report invocation are consumed; their ledgers cannot be reset or replayed.
+The existing command-settings reader is also only metadata. If another backup
+observation is required, the owner can accept the already-prepared
+[Content-only operation](NEXT_READONLY_SAMPLE.md) through existing administration:
+Describe old11668-byte SHA `9e7f628b…f5066`, update only to20497-byte SHA
+`76849a4f…73fc5a`, Describe/verify unchanged settings, then separately accept the
+new version's one-shot activation/ledger/worker. That is a future owner operation,
+not authority supplied by this inventory, and it still cannot qualify a restore.
+
+The latest actual host resource report remains2026-10-05T04:26:37Z:
+MemAvailable1,743,695,872bytes, root available13,888,229,376bytes, swap free266,240bytes.
+It fails the full deployment15GiB/65% floors and is too old for an operation
+preflight. It does not decide whether one isolated DB can fit. The current fixed
+API reads did not refresh these measurements. No second stack or parallel
+production load was started.
+
+The installed backup/uploader/cron hashes remain metadata without byte parity or
+an effective schedule. Repository `backup.sh` defaults to one `postgres` dump and
+plaintext daily copy, not complete encrypted recovery; running it for discovery
+would write/rotate backups. `onedrive:costflow-backups` is not proven equivalent
+to the owner-observed `onedrive:CostFlowBackups`. The consumed2026-10-03 OneDrive
+metadata showed one174,699,150-byte daily object, modified2026-10-02T16:01:07Z,
+and234,397,840,179bytes free. Neither object bytes/hash/completion/freshness,
+private sharing, complete coverage, retained encryption/decryption custody nor
+token/config persistence was accepted. The hourly object was **not observed**,
+not proven absent. No OneDrive API/rclone call or new destination was made here.
+
+The existing network-free recovery audit initially rejected `artifact_changed`:
+the inert reference still pinned the restore script before its reviewed
+`--single-db-resource-plan` addition in `ad1f0dbe`. Only that one source hash is
+rebound to current `ae337114…151544`; all112 referenced artifact hashes are checked
+again. No script, SQL, service/image input, production null or execution flag is
+changed. A valid reference remains `ready:false`, `execution_supported:false`;
+it is preparation, not recovery acceptance. The resource template still has
+unknown production reserves/decoded/PGDATA peaks. It was not filled with guessed
+constants or executed as a synthetic substitute for the missing real measurements.
+
+The shortest remaining path uses three owner-supplied private input groups:
+
+1. **One real completed candidate and its route.** Through existing administration,
+   provide installed backup/uploader bytes or independently reviewed parity,
+   effective cron/timer/user/timezone/completion/retention, exact local/remote object
+   locator, capture UTC, byte length/SHA256, format/encryption and source DB identity.
+   Select the already-operated private destination with$0 incremental quota/traffic,
+   exact case-sensitive prefix/exclusive key, retention and existing decrypt custody.
+   Metadata/TOC alone cannot validate archive payload or BUSINESS state.
+2. **Actual recovery coverage and identities.** Supply the four discovery bundles
+   below: every database/globals/sequence/file/config/attachment requirement or
+   reviewed absence, current/rollback image ID+digest+platform/configuration,
+   migration checksums/baseline and an independent source oracle bound to the capture.
+   The retained oracle producer reads business rows; it was not run under the
+   current no-business-row scope. Obtaining that oracle or a new consistent capture
+   requires a separately accepted private source operation; a synthetic oracle or
+   an oracle derived from the restored target cannot replace it.
+3. **One existing isolated target and bounded operation.** Provide fresh≤5minute
+   memory/root/swap measurements, accepted production/helper reserves, decoded-byte
+   ceiling and heap/WAL/index/temp peaks, cached exact image/startup identity,
+   expiry/controller-loss cleanup, byte/time ceilings and literal owned paths.
+   Reuse [SINGLE_DB_RESOURCE_PLAN.md](SINGLE_DB_RESOURCE_PLAN.md); no ports or
+   production volumes and no concurrent production load. The agent can then check
+   hashes/coverage/migration bindings and resource arithmetic offline. Only after
+   the concrete private read/transfer/decrypt/restore operation is accepted, retrieve
+   and verify exact ciphertext bytes, decode under limits and exercise the retained
+   isolated one-DB restore/oracle gate. A one-DB pass still cannot cover omitted DBs,
+   globals/files or complete application recovery.
+
+After real isolated coverage/readback passes, retain the existing startup/migration
+barriers and deployment/rollback gates below. Accept baseline and checksum-bound
+013–086 before Auth/Supavisor; separately accept provider/pooler migrations and
+tenant setup, renew schema/security/oracles, then start APIs/one projection worker
+before ingress. Retention deletion needs its accepted policy. Deployment needs
+fresh capacity, accepted recent hourly/daily backups and current2.4.6 current/
+rollback/candidate images/config. Maintenance rollback is usable before public
+writes reopen; afterward preserve current DB and accept forward repair/reconciliation.
+No production mutation or new grant, credential, storage or paid resource is
+performed or created by these preparations.
+
+## Existing owner setup and bounded execution contract
+
 | Once-only owner decision / secure setup | Exact deliverable and boundary |
 | --- | --- |
 | Accept the existing observer update, if wanted | Follow the [Content-only package](../../docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md): Describe `cmd-580w5nc8` in ap-shanghai, require old SHA `9e7f628b…f5066`, Modify **Content only**, Describe and require new SHA `76849a4f…73fc5a`; preserve root, `/`, Timeout50, parameters=false and no COS. The linked package contains full hashes/bytes and rollback. Privately review the disabled activation, existing grant/route/worker and exclusively provision its version ledger in the existing directory. This authorizes only a separately accepted **one-shot** observation. Preserve the consumed old ledger and shared lock. |
@@ -103,8 +205,9 @@ The minimum future production verification sequence is:
    and archive coverage, host fit, offhost custody and service startup remain
    open. Private fixture files/VM teardown were not observed. This single
    authorization is consumed and the normal preparation workflow remains disabled.
-   Exercise the ten-service startup order with synthetic/sanitized data in existing
-   cloud CI, within accepted CI/time limits and without activation in this task.
+   The [latest qualification entry](../../docs/CLOUD_FULL_PLAN_STATUS.md#latest-qualification-native-ten-service-synthetic-chain)
+   now closes synthetic native ten-service startup and its protocol/SQL/TLS/worker
+   oracles; do not repeat that run. This does not qualify production parity.
    Real component recovery and secret custody still require private live readback.
    Accept the restored source oracle and captured migration/security ledger
    **before Auth or Supavisor starts**. Accept the established domain baseline
@@ -126,4 +229,6 @@ The minimum future production verification sequence is:
 Accepted evidence includes [synthetic native run37146137477](../../docs/rehearsal/same-host-native-path-attempt-20261003/README.md),
 [synthetic fresh-cluster/TLS run37082582776](../../docs/qualification/archive/2026-10-03-fresh-cluster-qualified/README.md)
 and [synthetic components/delivery run37198736182](../../docs/rehearsal/components-delivery-native-attempt-20261004/README.md).
-None qualifies production data, real source paths or the ten-service stack.
+Those earlier receipts do not qualify production data, real source paths or the
+ten-service stack. The separately accepted synthetic ten-service result is linked
+from the single current qualification entry above; production remains unqualified.

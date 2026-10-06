@@ -1,5 +1,13 @@
 # Restore portability preparation
 
+Latest qualification is recorded only in
+[CLOUD_FULL_PLAN_STATUS.md](CLOUD_FULL_PLAN_STATUS.md#latest-qualification-native-ten-service-synthetic-chain):
+native synthetic ten-service run37412719979 passed and is not to be repeated.
+The [current owner recovery inventory](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#read-only-recovery-inventory--2026-10-06)
+separates usable fixed GETs from consumed TAT/OneDrive observations, actual backup
+gaps, missing private source oracle and fresh scope-specific resource admission.
+No production restore, business-row read, transfer or migration was performed.
+
 This preparation audit starts from integration commit
 `2c56322e67256647ccafb540c9e614921fdba4b3`, tree
 `cc3b9b1dcf2fbe2cf9c9df61159754c96d8e9130`. It concerns the retained

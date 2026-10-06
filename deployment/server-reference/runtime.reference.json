@@ -2295,7 +2295,7 @@
       },
       {
         "path": "scripts/phase9_local_dump_restore.py",
-        "sha256": "fc711eea950c71abf48ef681c891800df9bcc14c071ec2a08fbc2c8dc45a8114"
+        "sha256": "ae337114e4de42feaeb42b30c2bcf2ce6c84667e42d1a7752c96e42ff1d51544"
       },
       {
         "path": "scripts/staging_restore_binding.py",

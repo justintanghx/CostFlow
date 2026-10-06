@@ -1,5 +1,14 @@
 # Parameterized server rebuild reference
 
+The [single latest qualification entry](../../docs/CLOUD_FULL_PLAN_STATUS.md#latest-qualification-native-ten-service-synthetic-chain)
+now accepts native ten-service **synthetic** run37412719979, including current-run
+protocol/SQL/TLS/worker/retention oracles and first cleanup. No further rerun is
+planned. Earlier partial startup/CI-pending paragraphs below are dated history;
+they do not override this accepted result. Production reference flags stay inert.
+The [existing owner recovery page](OWNER_RECOVERY_SETUP.md#read-only-recovery-inventory--2026-10-06)
+records the successful fixed control-plane read, consumed TAT/OneDrive evidence,
+one repaired offline source-hash binding and the remaining real recovery inputs.
+
 Latest measured server facts are in the
 [2026-10-05 fixed host report and minimum recovery-gap analysis](../../docs/rehearsal/live-host-report-20261005/README.md),
 linked from the [single operations handoff](../../docs/READ_ONLY_HOST_INVENTORY.md#latest-accepted-on-demand-observation--2026-10-05).
