@@ -4,6 +4,48 @@
 
 ## Current terminal — 2026-10-06
 
+### Published integration candidate — technical status update
+
+The fifteen integration conflicts have been resolved and the candidate published on
+`cloud/unqualified-product-b-d-integration-20261006` at
+`cec461ac8b928b5910101a29d475be3027fac7a1`, tree
+`52c3c62117264f4632d909979d9207b475dc274d`. Product/application and performance
+runtime bytes remain identical to product `be96ac2128ad6cb3553d969e201a1de88d501ae5`,
+version `2.4.7-rc.1`. **C's independent integration review remains pending.**
+
+All **1,403 distinct tracked Python files compiled**, with zero errors and no
+exclusions. Full pytest collection completed with **16,378 tests collected**; this
+was collection only, not a full test run. Actual associated focused results are:
+
+| Associated group | Actual result |
+| --- | --- |
+| Original four-module117 | 117 passed; zero failures/errors/skips;13.44s |
+| Transport and retained product diagnostics | 562 passed;7 retained prerequisite skips; zero failures/errors;12.45s |
+| Forward B dispatch/observation/assets delta | 395 passed; zero failures/errors/skips;5.14s |
+| Final ten-service12-module group | 615 passed; zero failures/errors;181.22s. Five scale cases were exercised separately below. |
+| SDK scale groups | Five passed: four real shapes in8.91s and the historical311,347-entry shape in51.29s. |
+
+These associated groups overlap and must not be summed into a unique full-suite
+count. **Six native-environment cases still lack passing evidence**; the seven
+transport cases retain their documented prerequisite skips. Actual Windows
+acceptance, real recovery and the final complete test gate have not passed for
+this candidate. The earlier fifteen-conflict inspection and its **108 passed /
+9 failed** result below are historical; their failure records remain intact.
+
+### Archived rebuild observation — old fixed source
+
+The old fixed `95fda64de9e06ddd31be23edcf09319dee42740a` source completed an
+explicit **Start** successfully in a new cloud task: **5m29.490s,53 passed**.
+CPython was reused. This was neither a fully cold machine nor platform automatic
+startup, and it is not proof for the latest integration candidate.
+
+Rebuild run-record package: **11,793 bytes**, SHA256
+`e0877f948fac95f39755f2d3e459f84f6651c3b7b1645d071106a2231cf47bd8`.
+This entry archives the technical observation; no rebuild was rerun for this
+documentation update.
+
+### Earlier documentation-only status — historical record
+
 This is the single current engineering status, reached from `AGENTS.md` and
 `CLOUD_DEVELOPMENT_HANDOFF.md`. It supersedes the historical preparation statements below
 without rewriting their receipts or extending their qualification. This docs-only candidate
@@ -238,7 +280,11 @@ or uninterrupted, or mistake a reconnect notice for completed work. The source,
 test and terminal facts above are parent-forwarded observations; this task does
 not independently replay their platform, API or native operations.
 
-### Bounded offline integration inspection — no frozen candidate
+### Historical bounded offline integration inspection — no frozen candidate then
+
+This inspection predates the published `cec461ac` candidate. Its fifteen-conflict
+and nine-failure terminal is historical; the original results and failure evidence
+below remain unchanged.
 
 This task directly verified the authorized CostFlow source refs, fetched only the
 three specified source histories into a new temporary object store, and used a
