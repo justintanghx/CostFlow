@@ -279,7 +279,15 @@ def test_actual_controller_routes_close_owned_images_and_never_promote_failure(m
     private, public = tmp_path / "private", tmp_path / "public"
     private.mkdir(mode=0o700)
     public.mkdir(mode=0o700)
+    source = rt.ROOT
     if capacity_path:
+        # Source identity/loading/builds are already explicit models in this
+        # test. Their source directory must still satisfy the real device gate.
+        source = tmp_path / "source"
+        source.mkdir(mode=0o700)
+        metadata_path = Path("docs/rehearsal/ten-service-runner-admission-20261005/image-metadata.json")
+        (source / metadata_path).parent.mkdir(parents=True)
+        shutil.copyfile(rt.ROOT / metadata_path, source / metadata_path)
         (tmp_path / "control/scripts").mkdir(parents=True)
         with monkeypatch.context() as early:
             early.setenv("GITHUB_WORKSPACE", str(tmp_path))
@@ -295,12 +303,12 @@ def test_actual_controller_routes_close_owned_images_and_never_promote_failure(m
             early.setattr(mod.subprocess, "run", info)
             early.setattr(mod.storage, "literal_tree_inventory", lambda *a, **k: pytest.fail("no-op reached SDK"))
             early.setattr(mod, "SDK_ROOT", tmp_path / "sdk-must-not-open")
-            assert mod.prepare_capacity(rt.ROOT, private, public, review) == 0
+            assert mod.prepare_capacity(source, private, public, review) == 0
         prepared = json.loads((public / "summary.json").read_bytes())
         assert prepared["capacity_preparation"]["reclamation_required"] is False
         assert prepared["capacity_preparation"]["selected"] == [] and prepared["native_ten_service_qualified"] is False
     old_handler = signal.getsignal(signal.SIGTERM)
-    code = mod.run(rt.ROOT, private, public, review)
+    code = mod.run(source, private, public, review)
     record = json.loads((public / "summary.json").read_bytes())
     passed = failure in {None, "pg_cache_hit"}
     assert code == int(not passed) and record["native_ten_service_qualified"] is passed
