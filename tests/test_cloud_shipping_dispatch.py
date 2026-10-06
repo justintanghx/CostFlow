@@ -36,7 +36,7 @@ def budget(prepared, **changes):
                      'checked_utc': prior.NOW.strftime('%Y-%m-%dT%H:%M:%SZ'),
                      'basis': 'official-remaining-before-reservations',
                      'entries': [{'reservation_id': 'synthetic-approved-reservation', 'free_units': 252.7, 'purpose': 'approved-existing-work'},
-                                 {'reservation_id': qa.TAG, 'free_units': 40, 'purpose': 'this-observation'}]})
+                                 {'reservation_id': qa.BRANCH, 'free_units': 40, 'purpose': 'this-observation'}]})
     value.update(changes)
     return json.dumps(value, indent=2).encode()
 
@@ -45,7 +45,7 @@ class InstalledApi(prior.FakeApi):
     def __init__(self, prepared, clock, fault=None):
         super().__init__(prepared, clock, fault)
         self.old_refs_hash = qa.sha256(json.dumps(self.refs, sort_keys=True).encode())
-        self.refs[qa.TAG_REF] = ('commit', prior.NEW_COMMIT)
+        self.refs[qa.BRANCH_REF] = ('commit', prior.NEW_COMMIT)
         self.tag = True
         self.static_blob = qa.git_blob_sha(prepared.template)
         self.blobs[self.static_blob] = prepared.template
@@ -67,20 +67,26 @@ class InstalledApi(prior.FakeApi):
                          'tree': [{'path': p, 'mode': v[0], 'type': v[1], 'sha': v[2]} for p, v in entries.items()]}
         if method == 'POST':
             assert path == qa.ROOT + f'/actions/workflows/{qa.WORKFLOW_ID}/dispatches'
-            assert set(body) == {'ref', 'inputs'} and body['ref'] == qa.TAG
+            assert set(body) == {'ref', 'inputs'} and body['ref'] == qa.BRANCH
             assert set(body['inputs']) == {'resource_admission_json', 'resource_admission_sha256'}
             raw = body['inputs']['resource_admission_json'].encode()
             assert qa.sha256(raw) == body['inputs']['resource_admission_sha256']
             self.sent_inputs = copy.deepcopy(body['inputs'])
             try:
-                return super().request(method, path, {'ref': qa.TAG, 'inputs': {}}, allowed)
+                return super().request(method, path, {'ref': qa.BRANCH, 'inputs': {}}, allowed)
             finally:
                 self.calls[-1] = (method, path, copy.deepcopy(body))
         return super().request(method, path, body, allowed)
 
+    def run(self, run_id=prior.RUN_ID):
+        value = super().run(run_id)
+        value['head_branch'] = qa.BRANCH
+        value['path'] = qa.PREPARED_PATH + '@' + qa.BRANCH_REF
+        return value
+
     def binding(self):
-        return json.dumps({'schema': 'costflow.shipping_observation_installation.v1',
-            'repository': qa.REPO, 'workflow_id': qa.WORKFLOW_ID, 'tag': qa.TAG,
+        return json.dumps({'schema': 'costflow.shipping_observation_installation.v2',
+            'repository': qa.REPO, 'workflow_id': qa.WORKFLOW_ID, 'ref_type': 'branch', 'ref_name': qa.BRANCH, 'ref': qa.BRANCH_REF,
             'base_commit': qa.BASE_COMMIT, 'base_tree': qa.BASE_TREE,
             'source_commit': self.prepared.source_commit, 'source_tree': self.prepared.source_tree,
             'template_sha256': qa.STATIC_TEMPLATE_SHA256, 'owner_reviewed': True,
@@ -103,7 +109,7 @@ def run(prepared, tmp_path, fault=None, raw=None, reader=True, clock=None):
     return state, api, receipt
 
 
-def test_installed_static_tag_dispatches_once_with_exact_env_inputs(prepared, tmp_path):
+def test_installed_static_branch_dispatches_once_with_exact_env_inputs(prepared, tmp_path):
     state, api, _ = run(prepared, tmp_path)
     assert state['status'] == 'completed' and state['observed_goal_workflow_succeeded']
     assert state['posts_attempted'] == state['posts_confirmed'] == ['dispatch'] and len(api.posts) == 1
@@ -113,6 +119,116 @@ def test_installed_static_tag_dispatches_once_with_exact_env_inputs(prepared, tm
     assert state['main_and_old_refs_unchanged']
     assert all(not path.startswith(qa.SOURCE_ROOT + '/') for _, path, _ in api.calls)
     assert sum(path == qa.ROOT + '/git/matching-refs/' for _, path, _ in api.calls) >= 3
+    assert state['ref_type'] == 'branch' and state['ref_name'] == qa.BRANCH and state['ref'] == qa.BRANCH_REF
+    assert 'tag' not in state
+
+
+@pytest.mark.parametrize('fault', ['missing-branch', 'moved-branch', 'same-name-tag', 'extra-ref', 'old-ref-drift'])
+def test_exact_branch_and_all_old_refs_required_before_post(prepared, tmp_path, fault):
+    clock = prior.Clock()
+    api = InstalledApi(prepared, clock)
+    binding = api.binding()
+    if fault == 'missing-branch':
+        api.refs.pop(qa.BRANCH_REF)
+    elif fault == 'moved-branch':
+        api.refs[qa.BRANCH_REF] = ('commit', 'a' * 40)
+    elif fault == 'same-name-tag':
+        api.refs[qa.TAG_REF] = ('commit', prior.NEW_COMMIT)
+        # Even a binding that counted the ambiguous tag cannot permit it.
+        value = json.loads(binding)
+        value['old_refs_sha256'] = qa.sha256(json.dumps({k: v for k, v in api.refs.items() if k != qa.BRANCH_REF}, sort_keys=True).encode())
+        binding = json.dumps(value).encode()
+    elif fault == 'extra-ref':
+        api.refs['refs/heads/extra-installation-branch'] = ('commit', prior.NEW_COMMIT)
+    else:
+        api.refs['refs/tags/costflow-signing-fixed-v4'] = ('commit', 'a' * 40)
+    state = qa.dispatch_installed(prepared, budget(prepared), binding, api, tmp_path / 'blocked.json',
+        git_api=qa.ReadOnlyPreflightApi(api), confirmed=True, clock=clock)
+    assert state['failure'] == 'refs-drift' and api.posts == []
+
+
+@pytest.mark.parametrize('fault', ['branch-moved', 'branch-deleted', 'same-name-tag'])
+def test_ref_drift_after_uncertain_post_never_redispatches(prepared, tmp_path, fault):
+    clock = prior.Clock()
+    api = InstalledApi(prepared, clock, 'uncertain_dispatch')
+    original = api.request
+
+    def request(method, path, *a, **k):
+        if path.endswith('/git/matching-refs/') and api.dispatched:
+            if fault == 'branch-moved':
+                api.refs[qa.BRANCH_REF] = ('commit', 'a' * 40)
+            elif fault == 'branch-deleted':
+                api.refs.pop(qa.BRANCH_REF, None)
+            else:
+                api.refs[qa.TAG_REF] = ('commit', prior.NEW_COMMIT)
+        return original(method, path, *a, **k)
+
+    api.request = request
+    receipt = tmp_path / 'uncertain.json'
+    state = qa.dispatch_installed(prepared, budget(prepared), api.binding(), api, receipt,
+        git_api=qa.ReadOnlyPreflightApi(api), confirmed=True, clock=clock)
+    assert state['failure'] == 'refs-drift' and len(api.posts) == 1
+    before = len(api.calls)
+    resumed = qa.resume_dispatch(prepared, api, receipt, git_api=qa.ReadOnlyPreflightApi(api), clock=clock)
+    assert resumed['failure'] == 'refs-drift' and len(api.posts) == 1
+    assert all(method == 'GET' for method, _, _ in api.calls[before:])
+
+
+@pytest.mark.parametrize(('field', 'value'), [('schema', 'costflow.shipping_observation_installation.v1'),
+    ('ref_type', 'tag'), ('ref', qa.TAG_REF), ('ref', 'refs/heads/main'), ('ref_name', 'other')])
+def test_old_or_other_ref_installation_binding_rejected_without_requests(prepared, tmp_path, field, value):
+    clock = prior.Clock()
+    api = InstalledApi(prepared, clock)
+    binding = json.loads(api.binding())
+    binding[field] = value
+    if field == 'schema':
+        for key in ('ref_type', 'ref_name', 'ref'):
+            binding.pop(key)
+        binding['tag'] = qa.TAG
+    state = qa.dispatch_installed(prepared, budget(prepared), json.dumps(binding).encode(), api,
+        tmp_path / 'binding.json', git_api=qa.ReadOnlyPreflightApi(api), confirmed=True, clock=clock)
+    assert state['failure'] == 'installation' and api.calls == []
+
+
+@pytest.mark.parametrize('fault', ['legacy-tag', 'tag-ref', 'main-ref', 'other-name'])
+def test_old_or_other_ref_receipt_rejected_before_get(prepared, tmp_path, fault):
+    _, api, receipt = run(prepared, tmp_path)
+    value = json.loads(receipt.read_bytes())
+    if fault == 'legacy-tag':
+        value['schema'] = 'costflow.shipping_observation_dispatch.v1'
+        for key in ('ref_type', 'ref_name', 'ref'):
+            value.pop(key)
+        value['tag'] = qa.TAG
+    elif fault == 'tag-ref':
+        value['ref'] = qa.TAG_REF
+    elif fault == 'main-ref':
+        value['ref'] = 'refs/heads/main'
+    else:
+        value['ref_name'] = 'other'
+    raw = json.dumps(value).encode()
+    receipt.write_bytes(raw)
+    before = len(api.calls)
+    with pytest.raises(qa.Blocked, match='journal'):
+        qa.resume_dispatch(prepared, api, receipt, git_api=qa.ReadOnlyPreflightApi(api), clock=prior.Clock())
+    assert len(api.calls) == before and receipt.read_bytes() == raw
+
+
+@pytest.mark.parametrize(('field', 'value'), [('path', qa.PREPARED_PATH + '@' + qa.TAG_REF),
+    ('path', qa.PREPARED_PATH + '@refs/heads/main'), ('head_branch', 'main'), ('head_branch', 'other')])
+def test_tag_or_other_branch_run_identity_cannot_qualify(prepared, tmp_path, field, value):
+    clock = prior.Clock()
+    api = InstalledApi(prepared, clock)
+    original = api.run
+
+    def wrong(run_id=prior.RUN_ID):
+        result = original(run_id)
+        result[field] = value
+        return result
+
+    api.run = wrong
+    state = qa.dispatch_installed(prepared, budget(prepared), api.binding(), api, tmp_path / 'wrong-run.json',
+        git_api=qa.ReadOnlyPreflightApi(api), confirmed=True, clock=clock)
+    assert state['failure'] == 'run-identity' and len(api.posts) == 1 and not state['observed_goal_workflow_succeeded']
 
 
 @pytest.mark.parametrize('status', [401, 403, 404, None])
@@ -251,6 +367,10 @@ def test_static_template_uses_identical_admission_engine_before_checkout(prepare
     assert '${{' not in gate['run'] and set(workflow['on']) == {'workflow_dispatch'}
     assert '__C_FRESH' not in prepared.template.decode()
     assert workflow['jobs']['observed_unqualified']['steps'][1]['uses'].startswith('actions/checkout@')
+    guard = workflow['jobs']['observed_unqualified']['if']
+    assert "github.ref == '" + qa.BRANCH_REF + "'" in guard
+    assert "github.workflow_ref == '" + qa.REPO + '/' + qa.PREPARED_PATH + '@' + qa.BRANCH_REF + "'" in guard
+    assert 'refs/tags/' not in guard and 'github.workflow_sha == github.sha' in guard
 
 
 def embedded_validator(prepared):
@@ -368,6 +488,13 @@ def test_legacy_live_apply_is_blocked_before_credentials_or_api(monkeypatch, cap
     monkeypatch.setattr(qa.os, 'environ', {})
     assert qa.main(['--source-commit', prior.SOURCE, '--source-tree', prior.SOURCE_TREE, '--apply']) == 1
     assert json.loads(capsys.readouterr().out)['failure'] == 'owner-installation-required-use-dispatch-only'
+
+
+def test_legacy_tag_observe_cli_is_retired_before_credentials(monkeypatch, capsys):
+    monkeypatch.setattr(qa.os, 'environ', {})
+    monkeypatch.setattr(qa, 'GitHubApi', lambda *_: pytest.fail('No credential adapter'))
+    assert qa.main(['--source-commit', prior.SOURCE, '--source-tree', prior.SOURCE_TREE, '--observe-only']) == 1
+    assert json.loads(capsys.readouterr().out)['failure'] == 'legacy-tag-observation-retired-use-dispatch-only'
 
 
 def test_static_prepare_is_credential_free_and_does_not_claim_live_readiness(prepared, monkeypatch, capsys):
