@@ -112,6 +112,78 @@ writes reopen; afterward preserve current DB and accept forward repair/reconcili
 No production mutation or new grant, credential, storage or paid resource is
 performed or created by these preparations.
 
+## Next supported isolated recovery step — 2026-10-06
+
+The development executor was checked again at05:40:32UTC after the connection
+notice: ordinary workspace/Python/Git reads succeeded. This establishes only the
+current development connection. It does not renew Tencent/OneDrive access or a
+consumed command. No production/OneDrive connection, backup bytes or business rows were
+read in this continuation.
+
+The shortest supported private path starts with an **already resident eligible
+local daily backup**. It avoids a OneDrive download/decrypt implementation as a
+prerequisite for the first real isolated restore. There is no evidence yet that
+such a current file is readable or complete. The October3 remote object cannot
+be renamed or retimestamped to enter the fixed current/previous-day decoder.
+An already independently decoded, hash-bound PGDMP can enter the retained
+diagnostic directly after its own source/read/custody/budget acceptance; that
+does not grant a historical-source decode operation.
+
+| Step | Existing interface and exact required inputs | Peak / terminal |
+| --- | --- | --- |
+| 1. Prepare private intake now | Development `exec` calls `phase9_local_dump_restore.py --single-db-resource-plan` on an owner0600 hash-bound request. The agent fills only existing metadata, leaves unknown values null, and records missing inputs. No server/DB/Docker call. | Exit0 can mean **blocked worksheet**. Unknown requirements/fit remain null; `restore_admitted=false`. The real metadata run identified13 missing choices/measurements and stale resources. |
+| 2. Observe one real local source | Existing approved private administrator executor, not UID998 or the three-query client. Reuse `ops_backup_daily_diagnostics.py` for fresh<=5minute resources and one current/previous-day file's stable full SHA/bytes/zstd magic. Provide the exact unused accepted operation/version; consumed TAT is unavailable. Installed route/schedule parity and capture completion/source identity stay separate required evidence. | Source<=256MiB; bounded16-entry selection and8KiB safe output. Freshness/hash/magic only; not SQL correctness. If no eligible source or no executor interface exists, stop before backup reads. |
+| 3. Admit serial resources | The same offline worksheet, then the existing decode/diagnostic budget validators. Owner supplies measured decoded/heap/WAL/index/temp peaks, source residency, existing cached exact image/startup identity, memory/root reserves, swap floor, expiry and literal cleanup. | Let M be newly retrieved source bytes, H helper reserve, Rm/Rd production reserves, D decoded bytes and Dmax decoded ceiling. Retrieval: root M+4MiB+Rd, RAM H+Rm. Decode: root M+Dmax+4MiB+Rd, RAM256MiB+H+Rm. Bare diagnostic: root M+D+4MiB+Rd, RAM PG cap+H+Rm. No unknown is zero. |
+| 4. Decode the accepted local source | Private root executor calls existing `--same-host-decode` with accepted budget SHA, fresh precheck and unused receipt. It enforces source inode/hash/name, exact decoder hash and durable one-attempt lock. Already accepted PGDMP can skip this stage. | <=180s,256MiB decoder AS/128MiB window, output<=4GiB; retain source, verify decoded SHA/bytes/binding. No DB/network. Failure stops later stages. |
+| 5. Restore and independently verify | Same private executor calls existing `--same-host-diagnostic --restore-components`, with plan/budget/precheck hashes and actual private artifacts. Reuse `costflow.restore_components.v1`: reviewed globals, **exact discovered DB set**, sequences, files/config/attachments or proven absence, and independent source SQL/stdout hashes bound to capture. Do not fabricate empty components or select a DB subset to make coverage pass. | One cached image, one CPU,256PIDs, PG512–1024MiB/no added swap; PGDATA128–512MiB and files1–128MiB tmpfs under the combined cap, <=300s intrinsic lifetime. Root >=M+D+20MiB+new additional artifact bytes+Rd; RAM PG cap+H+Rm. Final source/target hashes, every oracle and full file tree must match. Aggregate-only success is insufficient. |
+| 6. Close the exact owned scope | Existing cleanup in the helper; `--same-host-cleanup` reconciles an unfinished reservation with the same budget SHA and verified image/run/dump/container identities. Original source and durable attempt ledger remain. | Require owned container absence and private temporary-path terminal. Controller expiry stops PG but alone does not prove metadata/file cleanup. Never reset/reseed or broadly prune. |
+| 7. Later application/migration acceptance | Reuse `phase9_application_restore_gate.py` with current2.4.6, current-snapshot-086, independent expected manifest, formal BUSINESS scenario/gate, exact source commit/tree/archive and approved isolated `COSTFLOW_RESTORE_DSN`. Source rows/DSN remain private. | A network-none disposable component DB is removed after verification and cannot be handed to an external DSN gate. Actual isolated application startup needs the separately reviewed loopback/full-stack target/resource/config route. It is not implemented by the component helper and is not admitted by this plan. |
+
+Current report MemAvailable1,743,695,872bytes does not fit the earlier illustrative
+1GiB production reserve +128MiB helper +512MiB PG choice: it is short1,134,592bytes.
+This is historical arithmetic, not a selected policy or a fresh capacity result.
+Do not lower a reserve to make it pass. The current worksheet records unknown
+choices instead. Root13,888,229,376bytes and almost exhausted swap do not prove
+decoded/PGDATA/file peaks or justify a second host; use fresh measured serial fit.
+
+The missing interfaces are exact and cannot be inferred from old authority:
+
+- **Private administrator execution/file intake on the existing target:** a
+  callable existing owner route for literal resource/source metadata reads, then
+  separately accepted root/Docker helper and owner0600 artifact operations in
+  the existing0700 recovery directory. Current `exec` reaches this development
+  workspace, not Lighthouse. Lighthouse GETs do not supply that interface;
+  UID998 has no general OS/DB/backup access and consumed TAT cannot provide it.
+- **Real source oracle/artifacts:** private read access to the exact completed
+  backup plus an independently captured source manifest/SQL expected hashes and
+  actual coverage. If these do not already exist, a separately accepted source
+  snapshot/business-row read and bounded consistent capture is needed. Existing
+  single-DB `backup.sh` does not implement full DB/globals/files/oracle capture.
+- **Only for remote-only recovery:** the existing OneDrive account's exact-object
+  private read/download interface and config/token-persistence policy, existing
+  decrypt custody and target. There is no callable OneDrive connector here.
+  `backup.sh --encrypted-copy` encrypts/uploads/readbacks; it is not a bounded
+  private download/decrypt controller. That retrieval/decrypt lifecycle remains
+  unimplemented for a selected real object. Do not add another client, credentials
+  or destination before the existing route/format/custody is selected.
+
+The owner supplies the existing callable route and private bindings once; the
+agent can then invoke the retained entries directly through that route without
+asking the owner to copy shell commands. This task does not create that access.
+No remote-only path is claimed available because of a historical rclone receipt.
+Current preparation changes only the **offline** worksheet: incomplete inputs
+are reportable, dependent arithmetic stays unknown and aggregate/component
+scope is explicit. Decode, restore, SQL, migration and cleanup execution guards
+are unchanged.34 focused offline contracts passed; no native or Actions run.
+Ruff, compile and the112-reference offline audit passed; AST comparison with
+`1c134338` proves all code outside `single_db_resource_plan` unchanged. Current
+restore-script SHA256 is `72b52766ab5f9feae1252027b7590b7b807496a2a3a72f23dce5b7dcafbcd698`.
+The real-metadata intake request SHA256 is
+`e9a6a7dc5c1ff7611becd00209ff941c3835e439dcf1ae041d4e211995cd7af4`;
+its blocked output SHA256 is
+`9bd988d437ffc600a715f90a285b0816a86464a11aa9fdadc98952e407ffed67`.
+Both remain private workspace files, with no guessed input or business payload.
+
 ## Existing owner setup and bounded execution contract
 
 | Once-only owner decision / secure setup | Exact deliverable and boundary |

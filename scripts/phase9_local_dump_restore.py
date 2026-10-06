@@ -1730,6 +1730,7 @@ DIAGNOSTIC_BUDGET_FIELDS = {"schema", "instance_id", "accepted_decision_referenc
 def single_db_resource_plan(record: dict, *, now=None) -> dict:
     """Offline worksheet for the retained decoder/single-DB diagnostic.
 
+    Null inputs remain unknown; they never select reserves or admit execution.
     An object length is never a compression ratio, PGDATA estimate or permission
     to retrieve it. This entry opens no backup, DSN, Docker or network connection.
     """
@@ -1740,73 +1741,108 @@ def single_db_resource_plan(record: dict, *, now=None) -> dict:
             "postgres_memory_mib", "pgdata_tmpfs_mib", "heap_bytes", "wal_bytes", "index_bytes", "temp_bytes"}
     if type(record) is not dict or set(record) != keys or record["schema"] != "costflow.single_db_resource_request.v1":
         raise RestoreFailure("single_db_resource_request_rejected")
-    if (type(record["metadata_sha256"]) is not str
-            or not re.fullmatch(r"[0-9a-f]{64}", record["metadata_sha256"])
-            or type(record["source_present_on_target"]) is not bool):
+    if ((record["metadata_sha256"] is not None and
+            (type(record["metadata_sha256"]) is not str
+             or not re.fullmatch(r"[0-9a-f]{64}", record["metadata_sha256"])))
+            or record["source_present_on_target"] is not None and type(record["source_present_on_target"]) is not bool):
         raise RestoreFailure("single_db_resource_request_rejected")
     optional = {"decoded_bytes", "heap_bytes", "wal_bytes", "index_bytes", "temp_bytes"}
     numbers = keys - {"schema", "metadata_sha256", "source_present_on_target", "observed_at"}
     for key in numbers:
         value = record[key]
-        if key in optional and value is None:
+        if value is None:
             continue
         if type(value) is not int or not 0 <= value <= 2**60:
             raise RestoreFailure("single_db_resource_request_rejected")
     mib = 1024**2
-    if (not 0 < record["source_bytes"] <= 256 * mib
-            or not 0 < record["maximum_decoded_bytes"] <= 4 * 1024**3
-            or not 512 <= record["postgres_memory_mib"] <= 1024
-            or not 128 <= record["pgdata_tmpfs_mib"] <= min(512, record["postgres_memory_mib"] - 256)
-            or record["helper_memory_reserve_bytes"] < 128 * mib
-            or min(record["production_memory_reserve_bytes"], record["production_root_reserve_bytes"]) <= 0
-            or (record["decoded_bytes"] is not None and record["decoded_bytes"] > record["maximum_decoded_bytes"])):
+
+    def outside(key, low, high):
+        return record[key] is not None and not low <= record[key] <= high
+
+    pg_cap = record["postgres_memory_mib"]
+    tmpfs = record["pgdata_tmpfs_mib"]
+    if (outside("source_bytes", 1, 256 * mib)
+            or outside("maximum_decoded_bytes", 1, 4 * 1024**3)
+            or outside("postgres_memory_mib", 512, 1024)
+            or outside("pgdata_tmpfs_mib", 128, 512)
+            or tmpfs is not None and pg_cap is not None and tmpfs > pg_cap - 256
+            or outside("helper_memory_reserve_bytes", 128 * mib, 2**60)
+            or outside("production_memory_reserve_bytes", 1, 2**60)
+            or outside("production_root_reserve_bytes", 1, 2**60)
+            or outside("decoded_bytes", 0, 4 * 1024**3)
+            or record["decoded_bytes"] is not None and record["maximum_decoded_bytes"] is not None
+            and record["decoded_bytes"] > record["maximum_decoded_bytes"]):
         raise RestoreFailure("single_db_retained_limits_rejected")
     try:
-        observed = datetime.fromisoformat(record["observed_at"].replace("Z", "+00:00"))
-        if observed.tzinfo is None:
-            raise ValueError
-        fresh = -60 <= ((now or datetime.now(UTC)) - observed).total_seconds() <= 300
+        fresh = False
+        if record["observed_at"] is not None:
+            observed = datetime.fromisoformat(record["observed_at"].replace("Z", "+00:00"))
+            if observed.tzinfo is None:
+                raise ValueError
+            fresh = -60 <= ((now or datetime.now(UTC)) - observed).total_seconds() <= 300
     except (AttributeError, TypeError, ValueError):
         raise RestoreFailure("single_db_observation_time_rejected") from None
-    source_added = 0 if record["source_present_on_target"] else record["source_bytes"]
+    source_added = (None if record["source_present_on_target"] is None else
+                    0 if record["source_present_on_target"] else record["source_bytes"])
     decoded = record["decoded_bytes"] if record["decoded_bytes"] is not None else record["maximum_decoded_bytes"]
     spool = 4 * mib
     helper = record["helper_memory_reserve_bytes"]
     memory_reserve, root_reserve = record["production_memory_reserve_bytes"], record["production_root_reserve_bytes"]
+
+    def total(*values):
+        return None if any(value is None for value in values) else sum(values)
+
+    def fits(required, available):
+        return None if required is None or available is None else required <= available
+
+    pg_bytes = None if pg_cap is None else pg_cap * mib
+    tmpfs_bytes = None if tmpfs is None else tmpfs * mib
     phases = {
-        "retrieve_if_separately_authorized": (source_added + spool, helper),
-        "decode_existing_private_source": (source_added + record["maximum_decoded_bytes"] + spool, 256 * mib + helper),
-        "restore_one_db_and_read_only_oracles": (source_added + decoded + spool, record["postgres_memory_mib"] * mib + helper),
+        "retrieve_if_separately_authorized": (total(source_added, spool), helper),
+        "decode_existing_private_source": (total(source_added, record["maximum_decoded_bytes"], spool), total(256 * mib, helper)),
+        "restore_one_db_and_read_only_oracles": (total(source_added, decoded, spool), total(pg_bytes, helper)),
     }
     phase_reports = {}
     for name, (disk, memory) in phases.items():
+        disk_required, memory_required = total(disk, root_reserve), total(memory, memory_reserve)
         phase_reports[name] = {"additional_root_peak_bytes": disk, "additional_memory_peak_bytes": memory,
-            "root_required_with_production_reserve_bytes": disk + root_reserve,
-            "memory_required_with_production_reserve_bytes": memory + memory_reserve,
-            "fits_observed_root": disk + root_reserve <= record["root_available_bytes"],
-            "fits_observed_memory": memory + memory_reserve <= record["memory_available_bytes"]}
+            "root_required_with_production_reserve_bytes": disk_required,
+            "memory_required_with_production_reserve_bytes": memory_required,
+            "fits_observed_root": fits(disk_required, record["root_available_bytes"]),
+            "fits_observed_memory": fits(memory_required, record["memory_available_bytes"])}
     components = {key: record[key] for key in ("heap_bytes", "wal_bytes", "index_bytes", "temp_bytes")}
     measured = all(value is not None for value in components.values())
     pgdata = sum(components.values()) if measured else None
     reasons = []
+    missing = sorted(key for key in keys if record[key] is None)
+    if any(key not in optional for key in missing):
+        reasons.append("resource_inputs_missing")
     if not fresh:
         reasons.append("fresh_owner_resource_observation_required")
     if record["decoded_bytes"] is None:
         reasons.append("decoded_length_unmeasured")
     if not measured:
         reasons.append("heap_wal_index_temp_peaks_unmeasured")
-    elif pgdata > record["pgdata_tmpfs_mib"] * mib:
+    elif tmpfs_bytes is not None and pgdata > tmpfs_bytes:
         reasons.append("pgdata_peak_exceeds_retained_tmpfs_cap")
-    if any(not p["fits_observed_root"] or not p["fits_observed_memory"] for p in phase_reports.values()):
+    if any(p["fits_observed_root"] is False or p["fits_observed_memory"] is False for p in phase_reports.values()):
         reasons.append("phase_exceeds_selected_production_reserve")
-    if record["swap_free_bytes"] < record["swap_free_floor_bytes"]:
+    if (record["swap_free_bytes"] is not None and record["swap_free_floor_bytes"] is not None
+            and record["swap_free_bytes"] < record["swap_free_floor_bytes"]):
         reasons.append("swap_below_owner_selected_floor")
     return {"schema": "costflow.single_db_resource_plan.v1", "mode": "offline_resource_worksheet",
         "metadata_sha256": record["metadata_sha256"], "source_object_bytes": record["source_bytes"],
         "source_added_to_root_bytes": source_added, "maximum_decoded_bytes": record["maximum_decoded_bytes"],
         "decoded_bytes": record["decoded_bytes"], "pgdata_components": components,
-        "combined_pgdata_peak_bytes": pgdata, "pgdata_tmpfs_cap_bytes": record["pgdata_tmpfs_mib"] * mib,
-        "postgres_cgroup_cap_bytes": record["postgres_memory_mib"] * mib, "phases": phase_reports,
+        "combined_pgdata_peak_bytes": pgdata, "pgdata_tmpfs_cap_bytes": tmpfs_bytes,
+        "postgres_cgroup_cap_bytes": pg_bytes, "phases": phase_reports,
+        "missing_inputs": missing,
+        "resource_plan_status": "blocked" if reasons else "arithmetic_complete_not_admitted",
+        "diagnostic_verification_scope": "aggregate_counts_only_without_restore_components",
+        "independent_oracle_entry": "--same-host-diagnostic --restore-components",
+        "component_minimum_additional_root_bytes": total(source_added, decoded, 20 * mib),
+        "component_extra_artifacts_and_file_tmpfs_budgeted": False,
+        "source_daily_eligibility_verified": False,
         "observed_resource_numbers_fresh": fresh, "resource_blockers": reasons,
         "tmpfs_is_inside_postgres_cap": True, "tmpfs_counted_as_root_disk": False,
         "resident_source_counted_as_additional_disk": False, "decoded_length_inferred_from_object": False,

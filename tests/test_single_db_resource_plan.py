@@ -100,3 +100,71 @@ def test_offline_cli_never_connects_or_starts_runtime(monkeypatch, tmp_path, res
     output = io.StringIO()
     assert mod.main(["--single-db-resource-plan", "--request-json", str(source),
                     "--expected-request-sha256", "0" * 64], stdout=output) == 2
+
+
+def test_incomplete_checked_in_template_produces_blocked_math_without_defaults():
+    import json
+    template = mod.ROOT / "deployment/server-reference/single-db.resource.template.json"
+    plan = mod.single_db_resource_plan(json.loads(template.read_bytes()))
+    assert plan["source_object_bytes"] == 174699150
+    assert plan["resource_plan_status"] == "blocked"
+    assert plan["source_added_to_root_bytes"] is None
+    assert plan["postgres_cgroup_cap_bytes"] is plan["pgdata_tmpfs_cap_bytes"] is None
+    assert "source_present_on_target" in plan["missing_inputs"]
+    for phase in plan["phases"].values():
+        assert phase["fits_observed_root"] is phase["fits_observed_memory"] is None
+        assert phase["root_required_with_production_reserve_bytes"] is None
+        assert phase["memory_required_with_production_reserve_bytes"] is None
+    assert plan["restore_admitted"] is plan["execution_performed"] is plan["transfer_performed"] is False
+
+
+@pytest.mark.parametrize("field", [
+    "metadata_sha256", "source_bytes", "source_present_on_target", "observed_at",
+    "memory_available_bytes", "root_available_bytes", "swap_free_bytes", "swap_free_floor_bytes",
+    "production_memory_reserve_bytes", "production_root_reserve_bytes", "helper_memory_reserve_bytes",
+    "maximum_decoded_bytes", "postgres_memory_mib", "pgdata_tmpfs_mib",
+])
+def test_one_unknown_required_input_blocks_otherwise_fitting_plan(resource_request, field):
+    resource_request.update(decoded_bytes=300*MIB, heap_bytes=128*MIB, wal_bytes=32*MIB,
+                            index_bytes=16*MIB, temp_bytes=16*MIB)
+    assert mod.single_db_resource_plan(resource_request)["resource_blockers"] == []
+    resource_request[field] = None
+    plan = mod.single_db_resource_plan(resource_request)
+    assert plan["resource_plan_status"] == "blocked"
+    assert field in plan["missing_inputs"] and "resource_inputs_missing" in plan["resource_blockers"]
+    assert plan["restore_admitted"] is False
+    if field == "production_memory_reserve_bytes":
+        assert all(p["fits_observed_memory"] is None for p in plan["phases"].values())
+    if field == "production_root_reserve_bytes":
+        assert all(p["fits_observed_root"] is None for p in plan["phases"].values())
+
+
+def test_aggregate_diagnostic_does_not_supply_independent_oracle_or_component_budget(resource_request):
+    resource_request["decoded_bytes"] = 300 * MIB
+    plan = mod.single_db_resource_plan(resource_request)
+    assert plan["diagnostic_verification_scope"] == "aggregate_counts_only_without_restore_components"
+    assert plan["independent_oracle_entry"] == "--same-host-diagnostic --restore-components"
+    bare = plan["phases"]["restore_one_db_and_read_only_oracles"]["additional_root_peak_bytes"]
+    assert plan["component_minimum_additional_root_bytes"] == bare + 16 * MIB
+    assert plan["component_extra_artifacts_and_file_tmpfs_budgeted"] is False
+    assert plan["source_daily_eligibility_verified"] is False
+
+
+def test_incomplete_cli_cannot_probe_runtime_or_turn_null_into_authority(monkeypatch, tmp_path):
+    import hashlib
+    import io
+    import json
+    raw = (mod.ROOT / "deployment/server-reference/single-db.resource.template.json").read_bytes()
+    source = tmp_path / "incomplete.json"
+    source.write_bytes(raw)
+    source.chmod(0o600)
+    def forbidden(*args, **kwargs):
+        pytest.fail("incomplete worksheet probed a runtime")
+    monkeypatch.setattr(mod.subprocess, "run", forbidden)
+    monkeypatch.setattr(mod, "_diagnostic_capacity", forbidden)
+    output = io.StringIO()
+    assert mod.main(["--single-db-resource-plan", "--request-json", str(source),
+                     "--expected-request-sha256", hashlib.sha256(raw).hexdigest()], stdout=output) == 0
+    plan = json.loads(output.getvalue())
+    assert plan["resource_plan_status"] == "blocked" and plan["observed_resource_numbers_fresh"] is False
+    assert plan["restore_admitted"] is False and plan["execution_performed"] is False

@@ -33,7 +33,17 @@ Retrieval is never performed by this entry.
 | --- | --- | --- |
 | Separately authorized missing-source retrieval | Missing source +4MiB | Selected helper reserve |
 | Existing bounded zstd decode | Missing source +selected decoded ceiling +4MiB | 256MiB decoder AS +helper reserve |
-| One isolated PG restore and independent read-only oracles | Missing source +measured decoded length (ceiling when unknown) +4MiB | Selected PG cgroup cap +helper reserve |
+| One isolated PG aggregate diagnostic | Missing source +measured decoded length (ceiling when unknown) +4MiB | Selected PG cgroup cap +helper reserve |
+
+Bare `--same-host-diagnostic` verifies aggregate counts, not independent BUSINESS
+state. Its historical worksheet phase key `restore_one_db_and_read_only_oracles`
+is retained for compatibility; `diagnostic_verification_scope` now makes that
+boundary explicit. Independent source-bound SQL/sequence/global/file readback
+uses the existing `--restore-components` mode. Its root lower bound is missing
+source +decoded primary +20MiB, covering the16MiB stdin spool and4MiB overhead;
+additional newly staged component artifacts require their own peak. File tmpfs
+and PGDATA are inside the PG cap: PGDATA+file tmpfs+48MiB<=PG cap−256MiB.
+The worksheet does not invent those extra artifact/file sizes or admit that mode.
 
 Production root/memory reserves are added to each phase, independently.
 Resident inputs are counted once. PGDATA is tmpfs inside the PostgreSQL memory
@@ -69,9 +79,13 @@ against a selected ceiling fits.
 Copy [the incomplete request template](single-db.resource.template.json) to
 an existing private directory outside Git. Bind the exact metadata evidence
 SHA, source custody/residency, current resource observation, selected reserves
-and measured peaks. Null choices must be filled before computation; decoded
-length and the four component measurements may remain null, and are reported
-as blockers. Treat the output as a worksheet even if every resource number fits:
+and measured peaks. Null inputs now produce a blocked partial worksheet with
+`missing_inputs`; dependent byte requirements and fit results remain null.
+No reserve, source residency, timestamp, decoded size or PG cap is selected by
+default. Invalid nonnull values still fail closed. The caller can prepare and
+run this intake directly in the development workspace without a server call or
+asking the owner to copy commands. Treat the output as a worksheet even if every
+resource number fits:
 
 ```bash
 python -B scripts/phase9_local_dump_restore.py --single-db-resource-plan \
@@ -84,6 +98,14 @@ no backup/DSN/Docker/network connection and always returns
 `restore_admitted=false`, `transfer_performed=false`. It does not mint the
 accepted decision references, startup/controller-loss evidence or fresh
 precheck required by the actual retained decode/diagnostic modes.
+
+The October6 offline run used the real historical174,699,150-byte metadata and
+October5 resource report, leaving13 unresolved choices/measurements null. It
+returned exit0 with `resource_plan_status:blocked`, stale-resource and unmeasured
+decode/PGDATA blockers, all three root/memory requirements null and
+`restore_admitted:false`. This is a usable intake result, not a fitted budget.
+The exact existing interfaces and the next executable private step are in the
+[single owner page](OWNER_RECOVERY_SETUP.md#next-supported-isolated-recovery-step--2026-10-06).
 
 ## Minimal exact future owner sequence
 

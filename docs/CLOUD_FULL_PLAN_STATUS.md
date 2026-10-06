@@ -18,6 +18,11 @@ Admin/MFA/session, worker/import and retention gate. It does not qualify actual
 production backup coverage/custody, production images/configuration parity,
 real-data isolated application restore, migration, deployment or rollback.
 Those remaining actions use the [existing owner recovery page](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#read-only-recovery-inventory--2026-10-06).
+Its [next supported isolated step](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#next-supported-isolated-recovery-step--2026-10-06)
+now uses the existing offline worksheet with unknown-preserving arithmetic and
+the retained local decode/component/oracle/cleanup path. Actual host/file/DB
+execution and remote-object download interfaces remain separately required;
+no production qualification or additional cloud run is inferred.
 No further ten-service rerun is requested or authorized. This file is the single
 latest qualification entry; the dated records below retain their own identities.
 
