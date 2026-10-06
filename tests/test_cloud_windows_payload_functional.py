@@ -483,6 +483,62 @@ def test_copied_foreign_identity_cannot_hide_a_warning_window(tmp_path, name):
         qa.functional_window_policy(value, value, {20: owner}, tmp_path / "actual/CostFlow.exe", {"sha256": "b" * 64}, {})
 
 
+@pytest.mark.parametrize("modal", [True, False, None])
+@pytest.mark.parametrize("change", [None, "pid", "path", "sha256", "session", "native", "root_hwnd",
+    "read_failure", "property_failure", "security", "preexisting"])
+def test_bound_updater_root_is_captured_but_never_exempted(tmp_path, monkeypatch, modal, change):
+    proof = {"bytes": 3874440, "sha256": "3efb777551ccb3c9bdfbde6eadee65cfd35e9abaa1cdffd776242f139212ebde"}
+    owner = {"pid": 10, "created": 1.0, "path": str(tmp_path / "Update.exe"), "sha256": proof["sha256"],
+             "proof": proof, "binding": {}, "role": "shipping-updater"}
+    window = {"hwnd": 20, "tid": 30, "pid": 10, "visible": True, "class_sha256": "b" * 64}
+    process = {**{key: owner[key] for key in ("pid", "created", "path", "sha256")}, "session_id": 1}
+    root = {"pid": 10, "native_hwnd": 20, "control_type_id": 50032,
+            "is_dialog": modal, "is_modal": modal, "window_pattern": True, "property_errors": {}}
+    metadata = {"uia": root, "private_name": "synthetic PRIVATE never published"}
+    current = {"desktop": "WinSta0/Default", "active": True, "session_id": 1, "security": {},
+               "processes": {"10": process}, "windows": {"20": window}, "passive": {"windows": {"20": metadata}}}
+    baseline = {**current, "windows": {}, "processes": {}}
+    if change in {"pid", "path", "sha256", "session"}:
+        if change == "pid":
+            window["pid"] = 11
+        else:
+            process[{"session": "session_id"}.get(change, change)] = "synthetic different"
+    elif change == "root_hwnd":
+        root["native_hwnd"] = 21
+    elif change == "read_failure":
+        metadata["error"] = {"predicate": "synthetic"}
+    elif change == "property_failure":
+        root["property_errors"]["is_modal"] = {"predicate": "synthetic failure"}
+    elif change == "security":
+        current["security"] = {"smartscreen.exe": [10]}
+    elif change == "preexisting":
+        baseline["windows"] = {"20": window}
+    monkeypatch.setattr(historical, "gui_target_native_identity", lambda *_:
+        (31 if change == "native" else 30, 10, "b" * 64))
+    observations = []
+    monkeypatch.setattr(historical, "guard_window_scope", lambda *_a, **_k: pytest.fail("Updater never reaches exemption/removal"))
+    with pytest.raises(RuntimeError):
+        qa.functional_window_policy(current, baseline, {}, tmp_path / "CostFlow.exe", {}, {},
+            updater_windows={20: owner}, updater_observations=observations)
+    assert len(observations) == (1 if change is None else 0)
+    if observations:
+        assert observations[0]["is_modal"] is modal
+        output = tmp_path / "summary.json"
+        qa.write_functional_summary(output, {"commit": "c" * 40, "tree": "d" * 40},
+            {"owner_binding_sha256": "e" * 64}, {"updater_progress": "blocked"}, [], updater_observations=observations)
+        report = json.loads(output.read_bytes())["updater_windows"]
+        assert report["unclassified"] and not report["window_contract_qualified"]
+        assert not report["security_warning_absence_qualified"] and not report["input_sent"]
+        assert "PRIVATE" not in output.read_text()
+
+
+def test_updater_capture_cannot_publish_unreviewed_fields(tmp_path):
+    with pytest.raises(RuntimeError, match="updater observation fields"):
+        qa.write_functional_summary(tmp_path / "summary.json", {"commit": "c" * 40, "tree": "d" * 40},
+            {"owner_binding_sha256": "e" * 64}, {}, [], updater_observations=[{"private_path": "synthetic private"}])
+    assert not (tmp_path / "summary.json").exists()
+
+
 @pytest.mark.parametrize("path_kind", ["symlink", "dotdot", "outside"])
 def test_literal_pack_paths_refuse_aliases_and_scratch_escape(tmp_path, monkeypatch, hosted, path_kind):
     payload = tmp_path / "payload"
@@ -516,19 +572,29 @@ def test_update_warning_blocks_before_any_uia_or_invoke(tmp_path, monkeypatch):
     assert len(closed) == 1
 
 
-@pytest.mark.parametrize("change", [None, "button_id", "username_id", "last_warning", "native_identity"])
-def test_update_action_is_bound_to_runtime_selector_and_hwnd(tmp_path, monkeypatch, change):
+@pytest.mark.parametrize("inspect_only", [False, True])
+@pytest.mark.parametrize("change", [None, "button_id", "username_id", "last_warning", "native_identity",
+    "missing_once", "disabled_once", "missing_timeout", "ambiguous", "wrong_caption", "warning_after_final_bind"])
+def test_update_action_is_bound_to_runtime_selector_and_hwnd(tmp_path, monkeypatch, change, inspect_only):
     from test_cloud_windows_historical_diagnostic import element, tree
 
     monkeypatch.setattr(historical, "hold_owned_handle", lambda *_: {"synthetic": True})
     closed, calls, guards = [], [], []
     monkeypatch.setattr(historical, "close_owned_handle", closed.append)
-    monkeypatch.setattr(historical, "bind_gui_target", lambda *_: (1, 2, 3))
+    bindings, late_warning = [], [False]
+    def bind(*_a, **_k):
+        bindings.append(True)
+        if change == "warning_after_final_bind" and len(bindings) == 2:
+            late_warning[0] = True
+        return (1, 2, 3)
+    monkeypatch.setattr(historical, "bind_gui_target", bind)
     monkeypatch.setattr(historical, "gui_target_native_identity", lambda *_: (1, 2, 4) if change == "native_identity" else (1, 2, 3))
     user = element(selector="user-runtime", isPassword=False)
     button = {"selector": "update-runtime", "name": "立即更新", "type": "Button",
               "isEnabled": True, "isOffscreen": False, "width": 80, "height": 24, "isInvokable": True}
-    control_reads = []
+    control_reads, searches, callbacks, clock = [], [], [], [0.0]
+    monkeypatch.setattr(qa.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(qa.time, "sleep", lambda delay: clock.__setitem__(0, clock[0] + delay))
     def ui(verb, _pid, *args, **kwargs):
         calls.append((verb, args, kwargs))
         assert "GITHUB_TOKEN" not in kwargs["env"]
@@ -537,30 +603,65 @@ def test_update_action_is_bound_to_runtime_selector_and_hwnd(tmp_path, monkeypat
         assert kwargs["window"] == 123
         selector = args[0]
         if verb == "search":
+            if selector == "立即更新":
+                searches.append(True)
+                if change == "missing_timeout" or change == "missing_once" and len(searches) == 1:
+                    assert kwargs["allow_zero"] is True
+                    raise LookupError("synthetic exact zero matches")
+                if change == "ambiguous":
+                    raise RuntimeError("synthetic ambiguous search")
+                if change == "wrong_caption":
+                    return {"matches": [{**button, "name": "another caption"}]}
             return {"matches": [user if selector == "reviewed-user" else button]}
         if verb == "get-value":
             return {"elementId": "wrong" if change == "username_id" else selector, "text": qa.USERNAME}
         if verb == "get-property":
             control_reads.append(selector)
             wrong = change == "button_id" and control_reads.count("update-runtime") == 2
-            return {"elementId": "other-button" if wrong else selector, "element": user if selector == "user-runtime" else button}
+            disabled = change == "disabled_once" and control_reads.count("update-runtime") == 1
+            return {"elementId": "other-button" if wrong else selector,
+                    "element": user if selector == "user-runtime" else {**button, "isEnabled": not disabled}}
         assert verb == "invoke" and args == ("update-runtime", "--action", "invoke")
         return {"elementId": selector, "hwnd": 123, "pattern": "InvokePattern",
                 "requestedAction": "invoke", "performedAction": "invoke"}
     monkeypatch.setattr(qa, "uia", ui)
     def guard():
         guards.append(True)
-        if change == "last_warning" and len(guards) == 3:
+        if change == "last_warning" and len(guards) == 3 or late_warning[0]:
             raise RuntimeError("synthetic late warning")
     process = SimpleNamespace(pid=2, create_time=lambda: 3)
-    if change is None:
-        result = qa.invoke_functional_update(process, tmp_path / "CostFlow.exe", {}, "reviewed-user", "立即更新", guard)
-        assert result["invoked"] and not result["formal_acceptance_qualified"]
+    def run():
+        return qa.invoke_functional_update(process, tmp_path / "CostFlow.exe", {}, "reviewed-user", "立即更新", guard,
+            inspect_only=inspect_only, on_invoked=lambda: callbacks.append(True))
+    if change in {None, "missing_once", "disabled_once"}:
+        result = run()
+        assert result["invoked"] is not inspect_only and not result["formal_acceptance_qualified"]
+        assert len(callbacks) == (0 if inspect_only else 1)
+        assert len([row for row in calls if row[0] == "invoke"]) == (0 if inspect_only else 1)
+        if change is not None:
+            assert len(searches) == 2
     else:
         with pytest.raises((RuntimeError, historical.InfrastructureFailure)):
-            qa.invoke_functional_update(process, tmp_path / "CostFlow.exe", {}, "reviewed-user", "立即更新", guard)
+            run()
         assert not any(row[0] == "invoke" for row in calls)
+        assert not callbacks
+        if change == "missing_timeout":
+            assert clock[0] == 20
     assert len(closed) == 1
+
+
+@pytest.mark.parametrize("envelope", [{"matchCount": 0, "hasMore": False, "matches": []},
+    {"matchCount": False, "hasMore": False, "matches": []}, {"matchCount": 0, "matches": []},
+    {"matchCount": 0, "hasMore": True, "matches": []}, {"matchCount": 0, "hasMore": False, "matches": [{}]},
+    {"matchCount": 2, "hasMore": False, "matches": [{}, {}]}])
+def test_only_exact_zero_search_envelope_is_retryable(monkeypatch, envelope):
+    monkeypatch.setattr(qa, "command", lambda *_a, **_k: json.dumps(envelope))
+    error = LookupError if type(envelope.get("matchCount")) is int and envelope == {
+        "matchCount": 0, "hasMore": False, "matches": []} else RuntimeError
+    with pytest.raises(error):
+        qa.uia("search", 1, "立即更新", window=2, allow_zero=True)
+    with pytest.raises(RuntimeError):
+        qa.uia("search", 1, "立即更新", window=2)
 
 
 def test_original_strict_signature_still_refuses_untrusted(monkeypatch):
@@ -601,7 +702,7 @@ def native_flow_simulation(tmp_path, monkeypatch):
     packed = {"pack_calls": 1, "patch_calls": 0, "installer_executed": False,
               "packages": packer.signing.inventory_rows(packages)}
     stages = dict.fromkeys(("candidate_first_install", "baseline_for_setup", "ordinary_setup_upgrade",
-        "baseline_for_shipping", "shipping_update_now", "updater_progress", "automatic_restart",
+        "baseline_for_shipping", "login_update_preflight", "shipping_update_now", "updater_progress", "automatic_restart",
         "second_cold_gui", "profile_preserved"), "not-executed")
     stages["cleanup"] = "passed"
     real_inventory, real_digest = packer.signing.inventory_rows, qa.digest
@@ -740,7 +841,11 @@ def native_flow_simulation(tmp_path, monkeypatch):
     monkeypatch.setattr(historical, "bind_gui_target", lambda hwnd, pid, *_a, **_k: (pid, hwnd, "c" * 64))
     monkeypatch.setattr(historical, "gui_target_native_identity", lambda hwnd, pid, *_a: (pid, hwnd, "c" * 64))
     monkeypatch.setattr(historical, "window_kind", lambda *_: "login-candidate")
+    snapshots = []
     def snapshot(*_args, **_kwargs):
+        snapshots.append(True)
+        if mode[0] == "initial_guard" and len(snapshots) == 2:
+            raise RuntimeError("synthetic initial guard failure")
         live = [proc for proc in processes.values() if proc.returncode is None and proc.path.name == "CostFlow.exe"]
         if mode[0] == "progress" and transition:
             live.append(transition["updater"])
@@ -749,6 +854,11 @@ def native_flow_simulation(tmp_path, monkeypatch):
     monkeypatch.setattr(historical, "observe_windows", snapshot)
     def policy(current, _baseline, logins, *_args, **kwargs):
         assert not kwargs["startup_windows"]
+        if kwargs["updater_windows"]:
+            assert mode[0] == "progress"
+            assert next(iter(kwargs["updater_windows"].values()))["proof"] == {
+                "bytes": 3874440, "sha256": "3efb777551ccb3c9bdfbde6eadee65cfd35e9abaa1cdffd776242f139212ebde"}
+            raise RuntimeError("synthetic updater content remains unclassified")
         assert {w["hwnd"] for w in current["windows"].values()} == set(logins)
     monkeypatch.setattr(qa, "functional_window_policy", policy)
     user = element(selector="actual-runtime-username", isPassword=False)
@@ -769,7 +879,15 @@ def native_flow_simulation(tmp_path, monkeypatch):
     monkeypatch.setattr(qa, "native_close", close)
     def invoke(old, image, proof, _username, update, guard, **kwargs):
         assert update == "立即更新" and callable(kwargs["timeout"])
+        assert qa._functional_timeout(kwargs["timeout"]) > 0
         guard()
+        if kwargs.get("inspect_only"):
+            if mode[0] == "ui_preflight":
+                raise RuntimeError("synthetic login preflight failure")
+            assert "on_invoked" not in kwargs and not transition
+            if mode[0] == "ui_preflight_expiry":
+                clock[0] += 20
+            return {"invoked": False}
         install = image.parent.parent
         package = install / "packages" / full.name
         package.parent.mkdir()
@@ -788,9 +906,9 @@ def native_flow_simulation(tmp_path, monkeypatch):
     monkeypatch.setattr(historical, "loopback_server", lambda _: server)
     for name in ("start_loopback", "loopback_selfcheck", "loopback_health", "stop_loopback"):
         monkeypatch.setattr(historical, name, lambda *_a, **_k: None)
-    def run(chosen=None):
+    def run(chosen=None, scope="full"):
         mode[0] = chosen
-        qa.functional_native_flow(context, packed, root, source, 0.0, stages, readings)
+        qa.functional_native_flow(context, packed, root, source, 0.0, stages, readings, scope=scope)
     return SimpleNamespace(run=run, stages=stages, launches=launches, probes=probes, processes=processes,
         handles=handles, packed=packed, setup=setup, root=root, transition=transition)
 
@@ -813,7 +931,7 @@ def test_full_fake_flow_reaches_three_install_paths_restart_and_one_profile(nati
 
 @pytest.mark.parametrize("mode,blocked", [("progress", "updater_progress"),
     ("missing_restart", "automatic_restart"), ("parent_lifetime", "updater_progress"),
-    ("adoption_failure", "candidate_first_install")])
+    ("adoption_failure", "candidate_first_install"), ("ui_preflight", "login_update_preflight")])
 def test_fake_native_failures_remain_blocked_with_no_acceptance_fallback(native_flow_simulation, mode, blocked):
     sim = native_flow_simulation
     with pytest.raises(RuntimeError):
@@ -827,6 +945,42 @@ def test_fake_native_failures_remain_blocked_with_no_acceptance_fallback(native_
     assert all(p.returncode is not None for p in sim.launches)
 
 
+@pytest.mark.parametrize("mode", [None, "progress", "ui_preflight"])
+def test_shipping_observation_reuses_one_root_without_full_acceptance(native_flow_simulation, mode):
+    sim = native_flow_simulation
+    if mode is None:
+        sim.run(scope="shipping-observation")
+    else:
+        with pytest.raises(RuntimeError):
+            sim.run(mode, scope="shipping-observation")
+    assert [Path(p.args[p.args.index("--installto") + 1]).name for p in sim.launches if "Setup.exe" in p.path.name] == ["shipping"]
+    assert all(sim.stages[name] == "not-executed" for name in (
+        "candidate_first_install", "baseline_for_setup", "ordinary_setup_upgrade"))
+    assert sim.probes.count("seed") == 1
+    if mode == "progress":
+        assert sim.stages["login_update_preflight"] == sim.stages["shipping_update_now"] == "passed"
+        assert sim.stages["updater_progress"] == "blocked" and sim.stages["cleanup"] == "failed"
+    if mode == "ui_preflight":
+        assert not sim.transition and sim.stages["shipping_update_now"] == "not-executed"
+
+
+def test_shipping_initial_guard_failure_does_not_mark_omitted_stages(native_flow_simulation):
+    sim = native_flow_simulation
+    with pytest.raises(RuntimeError, match="initial guard"):
+        sim.run("initial_guard", scope="shipping-observation")
+    assert all(sim.stages[name] == "not-executed" for name in (
+        "candidate_first_install", "baseline_for_setup", "ordinary_setup_upgrade"))
+    assert sim.stages["baseline_for_shipping"] == "blocked" and not sim.launches
+
+
+def test_shipping_preflight_and_invoke_share_readiness_deadline(native_flow_simulation):
+    sim = native_flow_simulation
+    with pytest.raises(RuntimeError, match="Shared login"):
+        sim.run("ui_preflight_expiry", scope="shipping-observation")
+    assert sim.stages["login_update_preflight"] == "passed"
+    assert sim.stages["shipping_update_now"] == "blocked" and not sim.transition
+
+
 def test_pack_output_drift_blocks_before_native_launch(native_flow_simulation):
     sim = native_flow_simulation
     sim.setup.write_bytes(b"synthetic post-pack mutation")
@@ -835,8 +989,9 @@ def test_pack_output_drift_blocks_before_native_launch(native_flow_simulation):
     assert not sim.launches
 
 
+@pytest.mark.parametrize("scope", ["full", "shipping-observation"])
 @pytest.mark.parametrize("scenario", ["passed", "visible_progress", "native_bad_digest"])
-def test_unified_entry_fake_intake_pack_flow_and_sanitized_terminal(synthetic_intake, tmp_path, monkeypatch, hosted, scenario):
+def test_unified_entry_fake_intake_pack_flow_and_sanitized_terminal(synthetic_intake, tmp_path, monkeypatch, hosted, scenario, scope):
     binding, archive, baseline = synthetic_intake()
     source = {"commit": "a" * 40, "tree": "b" * 40}
     monkeypatch.setenv("GITHUB_REPOSITORY", "justintanghx/CostFlow-Signing")
@@ -861,10 +1016,14 @@ def test_unified_entry_fake_intake_pack_flow_and_sanitized_terminal(synthetic_in
         packs.append(output)
         return {"synthetic": True}
     monkeypatch.setattr(packer, "pack_verified_payload", pack)
-    def flow(context, packed, root, controls, started, stages, readings):
+    def flow(context, packed, root, controls, started, stages, readings, **kwargs):
         assert context["inventory"] and packed == {"synthetic": True} and controls == source
         assert qa.functional_time_remaining(started) <= 1200
-        for name in ("candidate_first_install", "baseline_for_setup", "ordinary_setup_upgrade", "baseline_for_shipping", "shipping_update_now"):
+        assert kwargs["scope"] == scope
+        for name in ("candidate_first_install", "baseline_for_setup", "ordinary_setup_upgrade"):
+            if scope == "full":
+                stages[name] = "passed"
+        for name in ("baseline_for_shipping", "login_update_preflight", "shipping_update_now"):
             stages[name] = "passed"
         if scenario == "visible_progress":
             stages["updater_progress"] = "blocked"
@@ -874,9 +1033,13 @@ def test_unified_entry_fake_intake_pack_flow_and_sanitized_terminal(synthetic_in
     monkeypatch.setattr(qa, "functional_native_flow", flow)
     output = tmp_path / "entry"
     result = qa.run_payload_functional(binding, archive, *baseline, str(output), source, qa.PAYLOAD_QA_CONFIRM,
-                                      datetime.now(UTC).isoformat())
+                                      datetime.now(UTC).isoformat(), scope=scope)
     report = json.loads((output / "reports/summary.json").read_bytes())
-    assert result["passed"] == (scenario == "passed")
+    assert result["passed"] == (scenario == "passed" and scope == "full")
+    assert result["scope"] == report["scope"] == scope
+    if scope == "shipping-observation":
+        assert all(report["stages"][name] == "not-executed" for name in (
+            "candidate_first_install", "baseline_for_setup", "ordinary_setup_upgrade"))
     assert result["release_qualified"] is False and result["binary_upload"] is False
     assert report["formal_trust_acceptance_qualified"] is False and report["trust_store_changed"] is False
     assert checks == [source, source]
