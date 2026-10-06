@@ -1,5 +1,41 @@
 # CostFlow cloud signing preparation — zero added spend
 
+## Current continuation — October 6
+
+Use [the single cloud-chain status](CLOUD_CHAIN_PENDING_20261003.md#current-terminal)
+for exact source/run/artifact identities, retention, resource accounting and next actions.
+Owner-reported installed v6 real internal signing and its pre-PFX replay rejection passed;
+current Windows installation/upgrade, public release and complete production recovery remain
+unqualified. The historical native/custody records below retain their original scopes.
+
+The queued static-name transition fix is an offline companion candidate, not installed code.
+Controller SHA256 changes from `7064f9b02791332328061b52e36b013845b6aa96d8a6e16bc8475f231e610625`
+to `de7aceca5e6cc35aff171cbf015727160c96f95a88f09c01ae44e38866544374`.
+The 6,981-byte controller patch SHA256 is
+`37564159932d0ee5d0287bdf8acfa4a460cf311ad3321691ff7028f039406219`;
+the complete 21,083-byte source/test/fixture patch SHA256 is
+`6e477d0a3992888c8ec3d9b856d0b6cd7083caa4606cf287077f10cc71fe0e2c`.
+Only initial `queued` plus the exact known static workflow name may wait after every
+other run/repository/ref/SHA/attempt/event/owner check passes, including both plain-integer
+owner IDs `278867284`. Poll the same run by GET only for at most 180 seconds,
+clipped to the original deadline minus its existing reserve; check the clock again after GET.
+The run enters `verified` only after the strict complete expected title passes.
+Unknown titles, identity changes, static names outside initial queued, regression after a
+correct title and timeout fail. Preserve only field names/types/canonical lengths/SHA256
+in failure differences. Never redispatch or reset the original deadline.
+
+All 90 relevant offline tests passed in 1.351 seconds; an independent review separately
+passed the 39 new tests in 0.23 seconds. Ruff, Python AST, standard patch application and
+exact four-file reconstruction passed. Original JUnit SHA256 is
+`d45e77ae9f9d9ce28e4404ec056c547d2d2cb3702e4755e6826ad41c3faf67d2`;
+independent review SHA256 is
+`19c47a9d1de71c8f81e64eec26bc2c560e4206e0398153f53f18426622a8cce5`.
+These candidate source/test bytes remain outside this docs-only commit and are not a
+repository-installed portable entry. Future integration must obtain the reviewed exact
+bytes, bind the new local companion and actual import closure, and obtain fresh execution
+admission. The controller is outside the frozen 37-file Signing installation closure;
+do not rewrite installed v6, successful receipts or its consumed batch to install this fix.
+
 ## Current public Root normal-path qualification — October 4
 
 [Run37167446084 attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37167446084)

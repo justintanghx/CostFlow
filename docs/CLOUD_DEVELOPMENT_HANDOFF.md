@@ -1,5 +1,16 @@
 # 云端开发交接 — 2026-10-01
 
+## 当前接续入口 — 2026-10-06
+
+先读 `AGENTS.md`，再读[唯一云链状态入口](CLOUD_CHAIN_PENDING_20261003.md#current-terminal)
+及 `CLOUD_DEVELOPMENT.md`。唯一状态入口记录已验收 CI、unsigned producer、十服务合成闭环、
+真实内部签名与 replay 的精确来源、artifact 保留期限、费用口径，以及尚未完成的
+当前 Windows 安装升级、完整真实恢复和云端控制连接。下文按原来源保留历史资格边界。
+
+继续工作时先核实实际 ref/commit/tree/dirty set 和原证据可读性；复用已接受的不可变产物。
+queued-title 控制器修复已离线审查，尚未上线。新的执行必须使用新的精确准入，
+不得复用已消费 batch、过期 artifact 或旧账单窗口；本交接不启动 CI、签名或生产操作。
+
 当前隔离基础状态以 [性能栈交接](CLOUD_PERFORMANCE_FOUNDATION.md) 和
 `.devcontainer/perf/foundation.json` 为准：run36858782580已通过真实Linux容器
 1k源行/1.5k叶行/四编辑器场景，75项计算任务全部成功，无跳过。

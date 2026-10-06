@@ -9,6 +9,9 @@ Cloud-only development starts with [`docs/CLOUD_DEVELOPMENT_HANDOFF.md`](docs/CL
 and [`docs/CLOUD_DEVELOPMENT.md`](docs/CLOUD_DEVELOPMENT.md). Keep the frozen
 product candidate separate from environment changes. Linux/headless checks do
 not qualify Windows DPAPI, interactive desktop, installation or upgrades.
+The single current cloud engineering status and continuation entry is
+[`docs/CLOUD_CHAIN_PENDING_20261003.md`](docs/CLOUD_CHAIN_PENDING_20261003.md#current-terminal).
+Historical plans, receipt pages and local evidence directories do not override it.
 
 ## 0. Authority and safety
 

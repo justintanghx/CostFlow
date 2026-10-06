@@ -1,5 +1,164 @@
 # Cloud-chain preparation: current pending acceptance
 
+<a id="current-terminal"></a>
+
+## Current terminal — 2026-10-06
+
+This is the single current engineering status, reached from `AGENTS.md` and
+`CLOUD_DEVELOPMENT_HANDOFF.md`. It supersedes the historical preparation statements below
+without rewriting their receipts or extending their qualification. This docs-only candidate
+starts at remotely verified published commit
+[`cce9086002a7929efcccc8731169b9f233474deb`](https://github.com/justintanghx/CostFlow/commit/cce9086002a7929efcccc8731169b9f233474deb),
+tree `8a95dfa2bc9cba67159ae0a3bef2c7682c823bc6`.
+It contains no unpublished prep-tree merge, runtime/workflow/policy change or activation ref.
+The document is engineering state, not an execution authorization or a new qualification run.
+
+GitHub links are stable non-secret references, readable with the relevant repository access.
+Recovery directly reread CostFlow refs, CI, producer and the ten-service run and verified the
+existing small ten-service ZIP/hash/CRC/sanitized summary. Signing installation/native results
+are parent-forwarded owner evidence; this Recovery connection returned 404 for Signing
+artifact reads. Do not promote forwarded evidence into an independent Recovery API read.
+No token, raw API body or owner-machine path is copied into this update.
+
+| Stage | Accepted exact source and terminal | Qualification boundary |
+| --- | --- | --- |
+| Product CI | [Draft PR #3](https://github.com/justintanghx/CostFlow/pull/3) remains open/draft/unmerged. Head [`be96ac2128ad6cb3553d969e201a1de88d501ae5`](https://github.com/justintanghx/CostFlow/commit/be96ac2128ad6cb3553d969e201a1de88d501ae5), tree `c4ad329de3aba79d2972c484eba53dbb10407a09`; its two parents are `256cf5ae560d82330e14523f52f823150098bda6` and preserved main `916c85b88e7fe1d364d134a846fb624272cb1c58`. [Run37327558356 attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37327558356) passed all six jobs: windows-a/b/c, postgres-server/publication/coverage. Original JUnit: 11,861 entries, zero failures/errors, four retained optional skips; 11,633 parent nodes allocated once and 228 subtests passed. Workflow SHA256 `c32cbfbd5249841e9cf5745206c64e8e8ce2f978f08dd7c7f1e76937de678791`. | Exact retained product CI passed. Five report artifacts total 13,903,173 B, one-day retention, observed conservative upper 202 units against the approved 270-unit/55-MiB cap. No repeat full CI follows from documentation or this controller candidate. |
+| Generic unsigned producer | Installed control [`0167dc04b19888b0b87dcc691ab897d2ab33670c`](https://github.com/justintanghx/CostFlow/commit/0167dc04b19888b0b87dcc691ab897d2ab33670c), tree `bc8064437f4d1bea345507f8c105fcf005ecdbd3`. [Run37404489708 attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37404489708), job112078891448, passed authentication, real unsigned build/self-test, one pack, all original transport/artifact readbacks and six-field handoff; 512 Windows seconds, individually ceil9 minutes/18 units. Product source is the accepted PR head; application/lock/recipe bytes remain bound to frozen `550d14fbfb4d90867b66c639fff75237c456020d`, tree `836b8ae9d03b987b198cbaef4976bde835dd3bcf`, `2.4.7-rc.1`. | This is unsigned app payload and its signing-input sidecar. The ZIP has no Setup/FullSetup/Update.exe/nupkg/RELEASES installer assets. Build/pack acceptance does not qualify installation or update behavior. Earlier producer failures remain failed, consumed attempts. |
+| Ten-service cloud closed loop | Construction [`b636370569fe572a29279fad7b61880199124396`](https://github.com/justintanghx/CostFlow/commit/b636370569fe572a29279fad7b61880199124396), tree `9e1ba090e75415b5fbeaf240bde940a1cb189b2f`; actual runtime source [`53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2`](https://github.com/justintanghx/CostFlow/commit/53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2), tree `30918ba1fef008d296b4b1c761b3034cabc52230`. [Run37412719979 attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37412719979), job112104521163, passed in336 Linux seconds. The sanitized summary says `native_ten_service_qualified=true`, runtime passed, all ten services running together in both snapshots, auth/session/TLS/Admin/SQL/projection/worker/retention oracles and owned runtime/image/SDK cleanup passed. Runtime receipt SHA256 `d42508a7a758d72a2e27db2561fe1cbe814e4954bfecf3fb225d12d928124774`. | Bounded hosted synthetic closed loop only. `production_calls=0` and `production_recovery_qualified=false`; ephemeral VM teardown is not observed. It does not prove a production backup, fresh physical server restore, deployment capacity or production image/config acceptance. |
+| Real internal Signing and replay | Owner-installed tag [`costflow-signing-fixed-v6`](https://github.com/justintanghx/CostFlow-Signing/tree/costflow-signing-fixed-v6), commit `babb3fda020b33530317882a6459a8e2d353383e`, tree `febc197622ed6ebc71ded4122606f5014a9e78fb`. [First run37449626136](https://github.com/justintanghx/CostFlow-Signing/actions/runs/37449626136), job112222762698, attempt1, succeeded in252 seconds; every signed byte, 13 receipts, Root and owned-key positive cleanup passed. [Replay run37451304545](https://github.com/justintanghx/CostFlow-Signing/actions/runs/37451304545), job112228269761, attempt1, produced the accepted expected `failure`/`FIXED_ARTIFACT_REPLAY` in109 seconds, before PFX exposure/native signing/Root mutation. Full diagnostic bytes passed. Acceptance completed `2026-10-06T10:42:13.797913Z`, before replay deadline `10:45:09.524893Z`. | Scoped internal native signing plus replay accepted; public release/promotion, consumer trust/SmartScreen and Windows install/upgrade remain false. The first controller invocation initially failed strict title identity; later same-run strict checks passed. Do not claim the initial unattended invocation was error-free. No third/reissued dispatch, clock reset or deadline extension occurred. |
+
+### Immutable artifact references and expiry
+
+The following CostFlow artifact identities/digests/expiry timestamps were read directly
+for this update. Keep the accepted original bytes through the already approved custody
+route before expiry; this document performs no transfer, retention extension or rebuild.
+An expired artifact or an unreadable original blocks dependent work; it does not authorize
+regeneration. Git/source identities and receipt hashes do not recreate expired binary bytes.
+
+| Run / artifact ID | Original artifact | Bytes | SHA256 | Expires at UTC |
+| --- | --- | ---: | --- | --- |
+| 37327558356 / 11353836667 | costflow-windows-a | 7,664,232 | `c97b563aa390a4a1278521fb1f6a864a9184fc7fdbff8e0efee138a5bb972522` | 2026-10-06T15:05:37Z |
+| 37327558356 / 11354721464 | costflow-windows-b | 1,715,135 | `6d60adb5e1e5911010aec397bbbf5e3b2fc52b094f0efd9b304d919d7d336dcb` | 2026-10-06T15:18:34Z |
+| 37327558356 / 11354561174 | costflow-windows-c | 646,917 | `1a6c926c0e183c32a0196a8ecea4b09839d7f754ba3352f2746b07c6dce14210` | 2026-10-06T15:15:12Z |
+| 37327558356 / 11353169871 | costflow-linux-server | 3,604,655 | `37252775ea122059bfe25f128ceb30f755b71b8fc0eefd52cac5b63d5d763e20` | 2026-10-06T15:10:35Z |
+| 37327558356 / 11354031557 | costflow-linux-publication | 272,234 | `2216b55da7b6a604a93913f21b52ac4c3749facfca5dccd593ec6e2c28123401` | 2026-10-06T15:05:45Z |
+| 37404489708 / 11387335504 | costflow-unsigned-product | 196,683,936 | `146a8e106a9dd4e3b456fba0fc918ca88ea6cdb0bc8b1aa1afae3943fd754489` | 2026-10-07T02:38:36Z |
+| 37404489708 / 11387235747 | costflow-unsigned-signing-inputs | 448,573 | `7bad1444e7bd4e9309606a7ad25222bd4ed670d125ceb0fbbdbc1ec9d9fbd729` | 2026-10-07T02:38:58Z |
+| 37412719979 / 11389733758 | ten-service-cloud-summary-37412719979 | 5,279 | `ecc4efffbeac41c8150df8e29145067ea3093a74ee03a8979e97e424250dc2b1` | 2026-10-07T04:19:51Z |
+
+The Signing owner's final record confirms exactly two new artifacts totaling
+186,900,163 B, retention 86,396/86,399 seconds (each at most one day), and verified
+all original signed/diagnostic bytes. Individual artifact IDs/digests/absolute expiry
+timestamps have not yet been forwarded to Recovery and cannot be read with this connection.
+Those exact fields remain a handoff gap; do not invent them from run IDs or retention duration.
+
+The installed Signing workflow SHA256 is
+`9e4ff9977b64a78fafc034b0426e1891e1760d9312b4dd50f6edfd4fa7425439`;
+enabled policy raw SHA256 is `636dd28eb1e39331547e02ec84cb57bd75b1f534c5d83480ca3705ab73bfef7f`
+(2,251 B); controlled37 closure SHA256 is
+`c71fc685d733c8b4c3d10bd229f60fe1e47d23a6d311b46c1339d30764a7477d`.
+Owner final acceptance record SHA256 is
+`c5d3b2e2fbbdb2db0ab97a33d70880a391f2368f6ff08e3f57a156c01e9b89a7`;
+owner final usage/inventory/binding record SHA256 is
+`8a008a52f6b3669fdf14fb71c7177f9d8a2d01bfdf6728255bd61072a8b8b95e`.
+Original owner record bytes were not independently loaded here. The batch
+`83f73b95669c2d29e887415e91d9f6351dc7a21e715b96d62709df1769477016`
+is consumed. All admitted 24-minute first/5-minute replay/29-minute total clocks
+include download/verification and are historical, not reusable deadlines.
+
+### Permission and controller preparation
+
+The owner approved and read back one exact **Pull requests: read-only** addition on
+the existing source read credential for `justintanghx/CostFlow`, preserving the existing
+Actions/Contents read scope. No credential value is recorded; no credential regeneration
+or Secret change is implied. Earlier metadata run37437274915 failed Source PR GET with403.
+The later metadata-only [run37439842227](https://github.com/justintanghx/CostFlow-Signing/actions/runs/37439842227),
+attempt1/job112190621732, on `costflow-metadata-probe-v2` commit
+`98e7062655ff8834f7c438b4e92b7e67af489ff7`, tree
+`e1410c4a05c2d9a0a033efb58d6522475a945b99`, passed all16 GETs including Source PR GET200.
+Its 3,156-byte report artifact11400014819 has SHA256
+`e0ef94cc8bd2161916fc8acf16f01e79d6562cc68674415741e1018e68c9bf7d` and one-day retention;
+absolute expiry was not forwarded. This is owner-forwarded metadata acceptance, not a new
+grant or real signing claim for that probe. Do not reuse its consumed attempt.
+
+The [Signing handoff](CLOUD_SIGNING_HANDOFF.md#current-continuation--october-6) records
+the reviewed queued-title companion hash, exact wait contract and 90 passing offline tests
+plus the independent 39-case rerun. It remains an uninstalled candidate outside this
+docs-only change and the frozen37 installation closure. Only first run37449626136 has
+captured initial static title bytes (canonical JSON string67 B,
+SHA256 `4a8ac2c69acbce8f26d82ff30cef4aa6030801c741d413a74139e286b16f37b1`)
+then strict expected title (116 B,
+SHA256 `9a40e3f1d02c0f08523263c57d33dcfc5199f89cb28cac5db3277ea9d18efbf6`).
+The initial response was received at `2026-10-06T10:24:57.793662Z`; the later GET
+started at `10:27:02.984547Z` and strict pass was recorded at `10:27:03.831479Z`.
+The later response's receive time was not recorded separately.
+Replay's initial failure category was retained but its title bytes/hash were not;
+no identical replay-title observation is claimed.
+
+### Actual budget and retained storage
+
+The current Signing stage contains exactly five unique jobs: 110/95/66/252/109 seconds,
+individually ceil2/2/2/5/2 Windows minutes. Total **13 Windows minutes / 26 conservative
+free units**; stage ceiling35 minutes/70 units leaves22 minutes/44 units. Older Signing
+jobs, product CI, producer and D remain in their existing ledger locations; do not charge
+them again. The single48-unit native estimate was settled once to actual14 units for the
+last two jobs, leaving no active future Signing hold. This is job accounting, not provider
+posting attribution or a new execution allocation.
+
+Storage retains its historical base283,195,432 B and replaces the single189-MiB future
+output hold once with actual186,900,163 B: cumulative **470,095,595 B**, cap486,539,264 B
+(464 MiB), headroom16,443,669 B. Expired/deleted history is not released; visible producer/D
+artifacts are not added again. This cumulative retained accounting is not a fresh visible
+artifact inventory or an installer storage allowance.
+
+Last owner official billing read was `2026-10-06T10:01:17Z`: used1,446.7 of2,000 units,
+remaining553.3, billableUSD0; later same-window reads reported `$0` Stop usage and no alarm.
+Retained pending upper252.7 units leaves conservative baseline projection300.6, with legacy
+uncertain posting retained. Those figures are historical and can lag. No fresh post-job
+monthly balance or execution admission is inferred; obtain fresh measured resource,
+account/inventory and exact authority evidence before a new run.
+
+### Remaining terminals and minimal continuation
+
+1. **Current Windows installation/upgrade/rollback remains unqualified.** Preserve the
+   accepted signed app bytes; prepare the existing pinned installer/update assembly,
+   candidate/baseline/rollback hashes and exact wrapper signing/trust scope without
+   rebuilding or re-signing the accepted EXE. Use an intended licensed, snapshot-ready,
+   interactive consumer Windows target with real nonadmin/UAC and isolated normal
+   backend/TLS/auth/PG/worker. Verify fresh install, shipping Update Now/apply/restart,
+   background detection/full fallback, cancel/no-drift, uninstall and complete code plus
+   DPAPI/config/user-data rollback by independent readback. Hosted Server/offscreen,
+   historical2.4.6 and synthetic DPAPI proofs do not qualify this current client.
+2. **Complete real backup/restore remains unqualified; backup coverage stays false.**
+   Through the existing operator/admin route first verify actual production PostgreSQL
+   provider/PITR coverage or the already-operated server/OneDrive export script/config/cron
+   and latest complete readable archive. Reuse the existing coverage/oracle/encrypted-copy
+   and application-restore gates, not a second backup stack. Capture all non-template DBs
+   including `_supabase`, globals/roles/settings, persistent config/TLS/attachments or
+   independent absence, exact current/rollback images and an independent source BUSINESS
+   oracle in one consistent epoch. Restore to a distinct accepted isolated target and
+   verify owner/ACL/RLS/auth/session/worker/retention, migration compatibility and rollback.
+   The ten-service synthetic pass does not close this terminal.
+3. **Cloud control connection remains unqualified.** The earlier owner `installed_host_only`
+   helper/settings screenshots, partial OneDrive observations and disabled exact-command
+   preparation do not prove a current caller/host/command/version/ledger pairing or completed
+   backup. Use only the existing owner route to read back the exact current command body,
+   root/cwd/timeout/parameters/COS, helper version, UID/GID, caller allowlist, associated read
+   permission and unconsumed ledger before any separately approved bounded call. Retain old
+   failed/consumed invocations; no retry, new TAT/grant/secret, command write or helper install
+   is authorized by this document. Host-only installation does not mean cloud-connected.
+
+Windows assembly and existing-backup evidence can be prepared independently; neither
+requires another full CI or celebratory signing/replay. Full-scale performance, public
+release and production deployment remain later gates. Read current exact refs and guards
+before continuing. At this update's direct readback, CostFlow main remains
+`916c85b88e7fe1d364d134a846fb624272cb1c58`; both original development refs remain
+`95fda64de9e06ddd31be23edcf09319dee42740a`. No PR/main merge, release, production deployment,
+binary build, signing task or workflow/policy activation is performed here.
+This document was prepared locally; publishing its reviewed docs-only commit is a separate action.
+
+## Historical preparation record — October 3–5
+
 This development integration combines unsigned product preparation
 `edff83364208487821f7c90e9efb9a6137283b27` (tree
 `a70279171c17a624a70c61d885f7278ec65a76a3`) with the selected local preflight

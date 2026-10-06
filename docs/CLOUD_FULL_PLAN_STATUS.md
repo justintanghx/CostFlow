@@ -1,5 +1,9 @@
 # Cloud-chain development status — 2026-10-02
 
+Current engineering terminals and next actions are maintained only in
+[the cloud-chain continuation entry](CLOUD_CHAIN_PENDING_20261003.md#current-terminal).
+The October 2 milestones below retain their exact historical sources and qualification limits.
+
 ## Current Linux milestone and remaining gates
 
 The cache-independent Linux native service chain passed on a clean standard
