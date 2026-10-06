@@ -11,7 +11,19 @@ The fifteen integration conflicts have been resolved and the candidate published
 `cec461ac8b928b5910101a29d475be3027fac7a1`, tree
 `52c3c62117264f4632d909979d9207b475dc274d`. Product/application and performance
 runtime bytes remain identical to product `be96ac2128ad6cb3553d969e201a1de88d501ae5`,
-version `2.4.7-rc.1`. **C's independent integration review remains pending.**
+version `2.4.7-rc.1`. **C's final independent review of the fifteen conflict
+resolutions passed; no code patch is needed.** C's independent checks completed
+**71 tests with zero failures/skips** and passed all **24 workflow trigger checks**.
+Review evidence SHA256:
+`ad4a492df3ba44c3932a8546b60ae2a7e52096c379056a88929c02d20d533f18`.
+The original code/profile identities and standalone `32d1aaf9`/`f2395560` source
+bindings remain unchanged. The `cec461ac` candidate remains frozen.
+
+The parent has arranged one complete offline Linux product gate for this same
+candidate in the existing fresh Recovery task. Source/import and environment
+checks come first. The gate is limited to **one attempt, at most60 minutes**;
+its verification remains pending and **no result has been reported**. This
+documentation update does not execute or repeat that gate.
 
 All **1,403 distinct tracked Python files compiled**, with zero errors and no
 exclusions. Full pytest collection completed with **16,378 tests collected**; this
