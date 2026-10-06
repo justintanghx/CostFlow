@@ -140,6 +140,24 @@ and **Metadata: read**, with no expiration. Its association with the environment
 network-secret value cannot be confirmed. Do not diagnose a token, permission or
 API-version error from these observations; do not change a token or try another route.
 
+The latest bounded identity/visibility check used the **same Recovery Network
+Secret**. GET `/user` returned HTTP 200, owner `justintanghx` and owner ID
+`278867284` matched, GitHub request ID `F271:249CD:793C715:78C33A3:6AC50DBB`.
+GET metadata for the target private repository returned HTTP 404, request ID
+`A374:4E9FF:7963004:78E605F:6AC50E6E`. Identity authentication passed for the
+observed request, while the target repository is not visible through that
+credential path. This does not identify a particular PAT, prove which saved
+secret value is associated, or diagnose a failure of proxy substitution.
+The earlier Control UI metadata remains valid evidence about that listed token
+only; its association with the environment value remains unproven. HTTP checks
+are stopped; this documentation task repeats none of them.
+
+The dot cloud browser lost its login state. A safe user handoff was sent at
+`2026-10-06T15:09Z`; completion has not been received. Keep login protection
+enabled and credentials outside chat. Existing ordinary authorization is
+sufficient; the outstanding authenticated session, credential association and
+usable interface are operational blockers, not missing ordinary user approval.
+
 Both reviewed controller transports preserve a nonempty ASCII token/placeholder
 of at most 2048 characters with no character below 33, carrying it unchanged through
 private stdin JSON into `Authorization: Bearer ...`; they do no local token signing
@@ -160,7 +178,18 @@ These are parent-forwarded observations, not API or runtime checks repeated by
 this documentation task. No new token, API retry, configuration repair, CI or
 Signing dispatch is authorized by this record.
 
-### Current Windows QA and D recovery preparation — offline only
+### Current coordinator, Windows QA and D preparation
+
+B's latest coordinator is `5cb1175b094c589f16a335e32b40dd079e9355c8`, tree
+`474c70e4d07fc0584b2ae96c676b76bdf3b0b7e9`. The parent reports 106 added tests
+passing and clean prepare with network calls zero. C's original 102-case review
+found an fsync-time P2 gap; two deadline checks were added and four regression
+cases passed. If the remaining window is insufficient, the persisted sending
+intent is retained, but it must not be reported as a sent POST. Current actual
+POSTs, tag writes and dispatches remain zero. Frozen material `41792446` and
+intake `ec31` remain unchanged. This removes the coordinator's dependency on
+the offline THUAIXIN environment; real cloud API operation is still pending.
+These are offline source/prepare results, not live Signing or dispatch acceptance.
 
 The parent reports normally published Windows QA source
 [`5c1c39829b0bcccc5cdd1aa2964880e4d7626350`](https://github.com/justintanghx/CostFlow/commit/5c1c39829b0bcccc5cdd1aa2964880e4d7626350),
@@ -170,11 +199,25 @@ integration into the source and final review remain pending. No actual Windows Q
 has run; installation/upgrade/rollback acceptance remains false. Original successful
 Signing and replay proof above is preserved without rebuilding or re-signing it.
 
-D reports new offline source `504f7cc03e110c8e4da7323cd1e5010ba21dbc09`, tree
-`d1e5d57e9563d28d7c15b23cb4233cbfc5c934c7`: 780 local tests passed and six native
-Compose cases were skipped. The 900-second aggregate limit, cleanup and oracle
-interfaces are implemented; no actual restore has run on that source. These are
-parent-forwarded offline results, not a live backup/restore or native Compose pass.
+D's latest source is `f482dcc4b1de9fd3e93128f6071d1d6b645163d3`, tree
+`0c4136c1a17e043a09a25ebdb2fad7400d814955`: 148 related tests passed, and
+C's separate narrow 54-case review passed. Both groups of pidfd and error-report
+issues are closed. The six actual Compose cases had already passed in 17.59
+seconds; they were not rerun. That earlier Compose result does not qualify the
+latest whole source for root/cgroup behavior, the actual 900-second aggregate
+bound or real recovery. Earlier source `504f7cc03e110c8e4da7323cd1e5010ba21dbc09`,
+tree `d1e5d57e9563d28d7c15b23cb4233cbfc5c934c7`, with 780 offline passes and six
+native Compose skips remains a historical test invocation, not the current
+Compose terminal. Cleanup and oracle interfaces remain implemented.
+
+A single Linux hosted entry bounded to ten minutes and a 1-MiB report is prepared.
+A normal dispatch interface is currently unavailable: the connector exposes no
+generic dispatch, the workflow registration metadata request was rejected, and
+existing `gh auth` status was reported invalid without reading credential values.
+No Actions run was added. This is an interface/authentication blocker; it does
+not require a new round of ordinary user approval. Do not switch credentials or
+routes to bypass it, or rerun Compose just to produce another result. Actual
+root/cgroup, the 900-second execution bound and real restore remain unverified.
 Backup coverage and complete real recovery acceptance remain false.
 
 The October 5 report's executor was D, not the October 3 worker. No formal ledger
@@ -183,14 +226,26 @@ tool action was cancelled and did not execute. Keep the cancelled/nonexecuted
 terminal and unresolved ledger provenance; do not retry it or imply an activation,
 host invocation or restore result. This documentation update performs none of them.
 
+### Platform interruptions and actual recovery
+
+From `2026-10-06T14:10Z` to `14:17Z`, platform model/subscription review errors
+and message-send failures interrupted work; platform access recovered at `14:58Z`.
+THUAIXIN was offline in the `14:59Z` catalog. Cloud-environment disconnect notices
+arrived at `15:10Z`, `15:13Z` and `15:41Z`; B and D each subsequently actually
+resumed and published their latest source. Do not describe execution as continuous
+or uninterrupted, or mistake a reconnect notice for completed work. The source,
+test and terminal facts above are parent-forwarded observations; this task does
+not independently replay their platform, API or native operations.
+
 ### Actual budget and retained storage
 
 The current Signing stage contains exactly five unique jobs: 110/95/66/252/109 seconds,
 individually ceil2/2/2/5/2 Windows minutes. Total **13 Windows minutes / 26 conservative
 free units**; the Signing validation ceiling of 35 Windows minutes/70 units leaves
 22 Windows minutes/44 units. This is not a combined ceiling for later Windows QA.
-The parent reports this QA batch's independent reservation as **40**; keep it
-separate from Signing's 35-minute ceiling. No QA spend is
+The parent reports this QA batch's independent reservation as **40**; the same
+reservation remains held once and separate from Signing's 35-minute ceiling.
+All newly proposed CI has actual runs zero. No QA spend is
 recorded here and this document grants no QA execution authority. Older Signing
 jobs, product CI, producer and D remain in their existing ledger locations; do not charge
 them again. The single48-unit native estimate was settled once to actual14 units for the
@@ -208,13 +263,15 @@ and not yet actual storage. The retained 470,095,595 B plus this maximum is
 472,192,747 B, below the 464-MiB/486,539,264-B cap by 14,346,517 B. No expired-history
 release or duplicate storage charge is inferred.
 
-Latest parent-forwarded official billing read at `2026-10-06T13:08:33Z` shows included
-usage 1,458.3 of 2,000 units, remaining 541.7, billable USD0. The `13:09:50Z` read shows
-budget USD0 and hard stop **Yes**. Earlier `10:01:17Z` usage1,446.7/remaining553.3 and
-the pending252.7/baseline-projection300.6 remain historical accounting observations,
-not a recalculated current balance. Billing can lag; do not infer posting attribution,
-a transfer between stage reserves or a fresh run admission from these reads. Obtain
-fresh measured resource, account/inventory and exact authority evidence before a run.
+The latest supplied official snapshot was at `2026-10-06T13:56Z`: remaining
+541.7 included units and billable USD0. It is now stale and is not fresh admission.
+Earlier `13:08:33Z` included usage 1,458.3 of 2,000/remaining 541.7/billable USD0
+and `13:09:50Z` budget USD0/hard stop **Yes** remain timestamped observations.
+Earlier `10:01:17Z` usage1,446.7/remaining553.3 and pending252.7/baseline-projection300.6
+remain historical accounting, not a recalculated current balance. Keep the same
+QA40 reservation; do not add it again. Billing can lag; do not infer posting
+attribution, transfers between stage reserves or a fresh run admission. Obtain
+fresh resource, account/inventory and exact authority evidence before execution.
 
 ### Remaining terminals and minimal continuation
 
@@ -238,14 +295,19 @@ fresh measured resource, account/inventory and exact authority evidence before a
    independent absence, exact current/rollback images and an independent source BUSINESS
    oracle in one consistent epoch. Restore to a distinct accepted isolated target and
    verify owner/ACL/RLS/auth/session/worker/retention, migration compatibility and rollback.
-   The ten-service synthetic pass and D's new 780-pass offline preparation with six
-   native Compose skips do not close this terminal. Preserve the cancelled 12:31 tool
-   action and resolve D's October 5 executor/ledger provenance without a retry.
+   The ten-service synthetic pass, D's latest 148-pass source/54-case narrow review
+   and earlier six-case actual Compose pass do not close this terminal. Root/cgroup,
+   the actual 900-second bound and real restore remain unverified; the hosted entry
+   lacks a usable dispatch interface. Preserve the cancelled 12:31 tool action and
+   resolve D's October 5 executor/ledger provenance without a retry.
 3. **Cloud control connection remains unqualified.** Fresh Recovery Signing control has
-   the requested key but its two workflow-selector GETs returned 404; read access,
+   the requested key. The same secret authenticated the expected owner through
+   GET `/user` returned200, but target private-repository metadata returned404. Target visibility,
    network-secret association, worker proxy transport and exact published-version/Start
-   binding remain unverified, as recorded above. Do not retry or change credentials/routes
-   to bypass that terminal. The earlier owner `installed_host_only`
+   binding remain unverified. The safe dot-browser login handoff is awaiting completion;
+   ordinary authorization is already sufficient. Do not retry or change credentials/routes
+   to bypass the terminal. B's offline coordinator progress does not close real cloud API
+   acceptance. The earlier owner `installed_host_only`
    helper/settings screenshots, partial OneDrive observations and disabled exact-command
    preparation do not prove a current caller/host/command/version/ledger pairing or completed
    backup. Use only the existing owner route to read back the exact current command body,
