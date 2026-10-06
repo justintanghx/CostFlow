@@ -1,0 +1,58 @@
+{
+  "schema": "costflow.ten_service_worker_top_failed_run.v1",
+  "run_id": 37402258506,
+  "attempt": 1,
+  "job_id": 112071848621,
+  "actor": "justintanghx",
+  "event": "workflow_dispatch",
+  "code_branch": "prep/cloud-ten-health-code-20261006",
+  "source_commit": "6c301ffcbcc78b826db91fa5543a28bd9452e94c",
+  "source_tree": "bfc5077198b3f2565526481e294fe50a5aa83624",
+  "controller_commit": "5bb179ce98d25f1f9bacc41201c0093205246c00",
+  "job_started_at": "2026-10-06T02:03:30Z",
+  "job_completed_at": "2026-10-06T02:09:06Z",
+  "job_seconds": 336,
+  "main_step_failure_at": "2026-10-06T02:08:22Z",
+  "always_recovery_success_at": "2026-10-06T02:09:01Z",
+  "artifact_upload_success_at": "2026-10-06T02:09:02Z",
+  "artifact": {
+    "id": 11385512698,
+    "bytes": 4034,
+    "expires_at": "2026-10-07T02:09:01Z",
+    "zip_sha256": "0e54025ecc59f56c545668825f1549e3e9ecb3255a2596517c71554cc51a9dc9",
+    "summary_bytes": 24470,
+    "summary_sha256": "6a85643c229995942ff0b13882273dc09a629f07b22e4b8b8819070b5eccacf9"
+  },
+  "primary_failure": {
+    "stage": "ai_worker_count",
+    "operation": "top",
+    "exit_code": 1,
+    "captured_bytes": 65,
+    "original_redacted_cause": "Error response from daemon: Couldn't find PID field in ps output\n",
+    "historical_code": "docker_start_rejected",
+    "container_start_failure": false
+  },
+  "source_order_inferences": {
+    "seed_native_health_HTTP_schema_pooler_returned": true,
+    "standalone_health_statuses_SQL_values_serialized": false
+  },
+  "actual_worker_count": null,
+  "ten_service_qualified": false,
+  "auth_TLS_worker_retention_final_oracle_reached": false,
+  "step9_cleanup_complete": true,
+  "intermediate_cleanup_errors_preserved": [
+    "baseline_inventory_changed",
+    "cleanup_command_timeout"
+  ],
+  "secondary_observer_access_denied": [
+    "db",
+    "rest",
+    "admin_service",
+    "ai_gateway",
+    "projection_job_executor"
+  ],
+  "VM_teardown_observed": false,
+  "job_seconds_are_not_official_billing_charge": true,
+  "D_shared_ledger_mutations": 0,
+  "D_dispatch_retry_cancel_count": 0
+}
