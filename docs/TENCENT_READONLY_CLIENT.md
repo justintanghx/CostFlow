@@ -76,7 +76,28 @@ wrong wheel hash was rejected in a second disposable venv. These checks do not
 qualify Windows or a future machine's live network/trust configuration.
 
 On a newly authorized Linux machine, provision Python 3.13.7 first and choose
-a new venv path outside the project. A separate optional official-PyPI setup is:
+a new venv path outside the project and application runtime. The existing setup
+entry now rebuilds the optional TAT sidecar from
+`requirements/tencent-tat-readonly-sdk.txt`, which includes the retained
+Lighthouse lock. It runs isolated official-PyPI wheel installation with hashes,
+`pip check`, and the retained SDK pin/import probe; setup subprocesses omit
+Tencent credential environment variables. The application locks and runtime
+stay separate. No SDK installation was performed for the carrier preparation.
+
+Use an explicitly selected Python3.13.7 interpreter and a fresh path, for example:
+
+```sh
+python3.13 -I -B scripts/cloud_dev.py setup --ops-sdk --venv /workspace/CostFlow-ops-sdk
+```
+
+The JSON result supplies `sdk_python`. Pass that interpreter explicitly when
+running an ops client, for example `<SDK_PYTHON> -I -B scripts/tencent_tat_restore.py`.
+There is no date-based SDK path or application-runtime fallback. A task agent
+can rebuild the sidecar through this repository entry after normal dependency
+setup authorization; the user need not install an SDK manually. An existing
+compatible sidecar may be used directly after the same pin/import probe.
+
+The earlier equivalent Lighthouse-only setup remains:
 
 ```sh
 python3.13 -m venv /tmp/costflow-tencent-sdk-new

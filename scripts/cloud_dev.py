@@ -133,6 +133,30 @@ def check_locks() -> None:
             )
 
 
+def setup_ops_sdk(destination: Path) -> None:
+    """Reuse setup for the optional pinned ops sidecar; never touch app locks."""
+    destination = destination.absolute()
+    if (destination.exists() or destination.is_symlink()
+            or destination != destination.resolve()
+            or ROOT == destination or ROOT in destination.parents
+            or Path(sys.prefix).resolve() == destination.resolve()
+            or Path(sys.prefix).resolve() in destination.parents
+            or any(parent.is_symlink() for parent in destination.parents)):
+        raise RuntimeError("Ops SDK requires a fresh path outside the repository and application runtime")
+    environment = {key: value for key, value in os.environ.items() if not key.startswith("TENCENTCLOUD_")}
+    run(sys.executable, "-I", "-B", "-m", "venv", str(destination), env=environment)
+    python = destination / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    run(str(python), "-I", "-B", "-m", "pip", "--isolated", "--disable-pip-version-check", "install",
+        "--require-hashes", "--only-binary=:all:", "--index-url", "https://pypi.org/simple",
+        "-r", str(ROOT / "requirements/tencent-tat-readonly-sdk.txt"), env=environment)
+    run(str(python), "-I", "-B", "-m", "pip", "--isolated", "check", env=environment)
+    probe = ("import importlib.util,sys; s=importlib.util.spec_from_file_location('sdk_probe',sys.argv[1]); "
+             "m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m._sdk()")
+    run(str(python), "-I", "-B", "-c", probe, str(ROOT / "scripts/tencent_tat_readonly.py"), env=environment)
+    print(json.dumps({"status": "ops_sdk_ready", "sdk_python": str(python),
+                      "application_runtime_modified": False, "cloud_calls": 0}))
+
+
 def check_runtime() -> dict:
     """Check the active locked distributions; never install or change the runtime."""
     try:
@@ -444,6 +468,7 @@ def main() -> int:
     setup.add_argument(
         "--venv", required=True, help="New disposable virtualenv; existing paths refused"
     )
+    setup.add_argument("--ops-sdk", action="store_true", help="Separate hash-locked Tencent ops sidecar only")
     sub.add_parser("static")
     for command in ("verify-source", "unsigned-evidence", "prepare-signing-policy"):
         child = sub.add_parser(command)
@@ -486,6 +511,9 @@ def main() -> int:
         check_qualification_platform(args.command)
         check_qualification_database(args.command)
     if args.command == "setup":
+        if args.ops_sdk:
+            setup_ops_sdk(Path(args.venv))
+            return 0
         destination = Path(args.venv).resolve()
         if destination.exists():
             raise RuntimeError("Virtualenv already exists; choose a new path, do not overwrite it")

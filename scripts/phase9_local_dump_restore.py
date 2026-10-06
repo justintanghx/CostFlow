@@ -28,6 +28,7 @@ from typing import Any, TextIO
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
+DIAGNOSTIC_INSTANCE = "lhins-aj1j9uqu"  # Code-only packet replaces this one identity default with None.
 UTC = timezone.utc  # noqa: UP017 -- retained server Python3.10 has no datetime.UTC alias.
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -1888,7 +1889,7 @@ def _diagnostic_budget_definition(budget: dict) -> None:
     for key in ("precheck_sha256", "source_dump_sha256", "decoded_dump_sha256", "image_startup_sha256"):
         if type(budget[key]) is not str or re.fullmatch(r"[0-9a-f]{64}", budget[key]) is None:
             raise RestoreFailure("diagnostic_budget_rejected")
-    if (budget["instance_id"] != "lhins-aj1j9uqu"
+    if (type(DIAGNOSTIC_INSTANCE) is not str or budget["instance_id"] != DIAGNOSTIC_INSTANCE
             or type(budget["image"]) is not str or not IMMUTABLE_IMAGE_RE.fullmatch(budget["image"])
             or type(budget["image_id"]) is not str or not IMAGE_ID_RE.fullmatch(budget["image_id"])
             or budget["docker_root_dir"] != "/var/lib/docker"):
@@ -2170,7 +2171,7 @@ def _decode_budget_definition(budget):
             "production_root_reserve_bytes", "additional_root_peak_bytes", "swap_free_floor_bytes"}
     try:
         if (set(budget) != keys or budget["schema"] != "costflow.same_host_decode_budget.v1"
-                or budget["instance_id"] != "lhins-aj1j9uqu"
+                or type(DIAGNOSTIC_INSTANCE) is not str or budget["instance_id"] != DIAGNOSTIC_INSTANCE
                 or type(budget["accepted_decision_reference"]) is not str
                 or not 1 <= len(budget["accepted_decision_reference"]) <= 256):
             raise ValueError
@@ -3254,7 +3255,7 @@ class _DiagnosticHelperEnvelope:
             _helper_join(self.original_fd)
             _helper_kill(self.watchdog_kill)  # Kill only any leftover owned clients, after leaving it.
             self.release_groups()
-            result.update(reason=reason, helper_groups_absent=True, instance_id="lhins-aj1j9uqu")
+            result.update(reason=reason, helper_groups_absent=True, instance_id=DIAGNOSTIC_INSTANCE)
         except (RestoreFailure, OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
             result = {"status": "blocked", "reason": reason, "helper_groups_absent": False}
         finally:
@@ -3663,7 +3664,7 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout, helper_envelope=None, shar
                 or set(budget) != DIAGNOSTIC_BUDGET_FIELDS | ({"components_plan_sha256"} if component_budget else set())
                 or ("components_plan_sha256" in budget) != component_budget
                 or component_budget and re.fullmatch(r"[0-9a-f]{64}", str(budget["components_plan_sha256"])) is None
-                or budget.get("instance_id") != "lhins-aj1j9uqu" or not IMAGE_ID_RE.fullmatch(str(budget.get("image_id")))
+                or type(DIAGNOSTIC_INSTANCE) is not str or budget.get("instance_id") != DIAGNOSTIC_INSTANCE or not IMAGE_ID_RE.fullmatch(str(budget.get("image_id")))
                 or not re.fullmatch("[0-9a-f]{64}", str(budget.get("decoded_dump_sha256")))
                 or type(budget.get("decoded_bytes")) is not int or not 0 < budget["decoded_bytes"] <= 4 * 1024**3):
             raise RestoreFailure("diagnostic_cleanup_budget_rejected")
@@ -3858,7 +3859,7 @@ def _batch_policy(record):
         "source_bytes", "decoder_sha256", "maximum_decoded_bytes", "timeout_seconds", "production_memory_reserve_bytes",
         "helper_memory_reserve_bytes", "production_root_reserve_bytes", "additional_root_peak_bytes", "swap_free_floor_bytes"}
     if (type(record) is not dict or set(record) != BATCH_FIELDS or record["schema"] != "costflow.same_host_recovery_batch.v1"
-            or record["instance_id"] != "lhins-aj1j9uqu"
+            or type(DIAGNOSTIC_INSTANCE) is not str or record["instance_id"] != DIAGNOSTIC_INSTANCE
             or type(record["accepted_decision_reference"]) is not str
             or not 1 <= len(record["accepted_decision_reference"]) <= 256
             or type(record["decode_budget"]) is not dict or set(record["decode_budget"]) != decode_fields
@@ -4167,8 +4168,9 @@ def _batch_cleanup(batch_path, batch_sha256, *, runner, helper_envelope):
 
 
 def _batch_main(argv, *, runner, run_id_factory, secret_factory, sleeper, environ, stdout,
-                synthetic_decode_observer=None, synthetic_component_observer=None):
-    started = time.monotonic()
+                synthetic_decode_observer=None, synthetic_component_observer=None, operation_started=None):
+    entered = time.monotonic()
+    started = entered if operation_started is None else operation_started
     import fcntl
     import signal
     from io import StringIO
@@ -4190,6 +4192,9 @@ def _batch_main(argv, *, runner, run_id_factory, secret_factory, sleeper, enviro
     operation = None
     previous_file_limit = None
     try:
+        if (type(started) not in (int, float) or not 0 < started <= entered
+                or entered - started >= 810):
+            raise RestoreFailure("batch_original_deadline_exhausted")
         packet = _diagnostic_record(args.batch_json, args.expected_batch_sha256)
         record["policy"] = _batch_policy(packet)
         if hashlib.sha256(_batch_bytes(packet)).hexdigest() != args.expected_batch_sha256:

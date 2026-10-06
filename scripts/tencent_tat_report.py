@@ -291,14 +291,21 @@ def task_payload(invocation_id):
 
 
 class Protocol:
-    def __init__(self, binding=None):
+    def __init__(self, binding=None, *, deadline=None, max_polls=None, deadline_provider=None):
         self.binding = binding
         self.action = None
         self.payload = None
         self.counts = {"DescribeCommands": 0, "InvokeCommand": 0, "DescribeInvocationTasks": 0}
-        self.deadline = time.monotonic() + PROCESS_SECONDS
+        self.deadline = time.monotonic() + PROCESS_SECONDS if deadline is None else deadline
+        self.max_polls = MAX_POLLS if max_polls is None else max_polls
+        self.deadline_provider = deadline_provider
+        if (type(self.deadline) not in (int, float) or not math.isfinite(self.deadline)
+                or type(self.max_polls) is not int or not 1 <= self.max_polls <= 180):
+            fail("ReportDeadline")
 
     def within_deadline(self):
+        if self.deadline_provider is not None:
+            self.deadline = min(self.deadline, self.deadline_provider())
         if time.monotonic() >= self.deadline:
             fail("ReportDeadline")
 
@@ -365,7 +372,7 @@ class Protocol:
 
     def consume(self):
         self.within_deadline()
-        limit = MAX_POLLS if self.action == "DescribeInvocationTasks" else 1
+        limit = self.max_polls if self.action == "DescribeInvocationTasks" else 1
         if self.counts[self.action] >= limit:
             fail("RequestBudgetExhausted")
         self.counts[self.action] += 1
@@ -420,12 +427,43 @@ class Guard:
     """One permanent lock plus a durable ledger in the designated saved workspace."""
 
     def __init__(self, *, state_dir=None, stem="host-report", schema="costflow.fixed_report_attempt.v1", lock_stem=None,
-                 allow_initialize=True):
+                 allow_initialize=True, operation_seconds=None):
         self.state_dir, self.stem, self.schema = STATE_DIR if state_dir is None else state_dir, stem, schema
         self.lock_stem = stem if lock_stem is None else lock_stem
         self.allow_initialize = allow_initialize
+        self.operation_seconds = operation_seconds
+        if operation_seconds is not None and (type(operation_seconds) is not int or not 1 <= operation_seconds <= 900):
+            fail("LedgerInvalid")
         self.fds = []
         self.record = None
+
+    def empty_record(self):
+        record = {"schema": self.schema, "submitted_at": None, "invocation_id": None,
+                  "task_id": None, "terminal": True, "blocked": False}
+        if self.operation_seconds is not None:
+            record.update(boot_id_sha256=None, started_boottime_ns=None, deadline_boottime_ns=None)
+        return record
+
+    def clock_id(self):
+        try:
+            value = Path("/proc/sys/kernel/random/boot_id").read_bytes()
+            if re.fullmatch(rb"[0-9a-f-]{36}\n", value) is None:
+                fail("LedgerInvalid")
+            return hashlib.sha256(value).hexdigest()
+        except OSError:
+            fail("LedgerUnavailable")
+
+    def operation_deadline(self):
+        if self.operation_seconds is None or self.record["submitted_at"] is None:
+            fail("LedgerInvalid")
+        started, deadline = self.record["started_boottime_ns"], self.record["deadline_boottime_ns"]
+        if (type(started) is not int or type(deadline) is not int or started < 0
+                or deadline != started + self.operation_seconds * 10**9
+                or self.record["boot_id_sha256"] != self.clock_id()
+                or time.clock_gettime_ns(time.CLOCK_BOOTTIME) < started):
+            fail("LedgerInvalid")  # A reboot or clock mismatch cannot start another budget.
+        remaining = (deadline - time.clock_gettime_ns(time.CLOCK_BOOTTIME)) / 10**9
+        return time.monotonic() + remaining
 
     def file(self, name, *, initialize):
         flags = os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
@@ -486,20 +524,13 @@ class Guard:
                 fail("ReportAlreadyRunning")
             self.state = self.file(self.stem + ".state.json", initialize=initialize)
             if initialize:
-                self.record = {
-                    "schema": self.schema,
-                    "submitted_at": None,
-                    "invocation_id": None,
-                    "task_id": None,
-                    "terminal": True,
-                    "blocked": False,
-                }
+                self.record = self.empty_record()
                 self.save()
             else:
                 self.record = strict_json(os.read(self.state, 2049))
             closed(
                 self.record,
-                {"schema", "submitted_at", "invocation_id", "task_id", "terminal", "blocked"},
+                self.empty_record(),
             )
             if (
                 self.record["schema"] != self.schema
@@ -509,19 +540,14 @@ class Guard:
                 fail("LedgerInvalid")
             submitted = self.record["submitted_at"]
             if submitted is None:
-                if self.record != {
-                    "schema": self.schema,
-                    "submitted_at": None,
-                    "invocation_id": None,
-                    "task_id": None,
-                    "terminal": True,
-                    "blocked": False,
-                }:
+                if self.record != self.empty_record():
                     fail("LedgerInvalid")
             elif type(submitted) is not int or submitted < 0:
                 fail("LedgerInvalid")
             elif time.time() < submitted:
                 fail("ClockRollback")
+            if submitted is not None and self.operation_seconds is not None:
+                self.operation_deadline()
             for key in ("invocation_id", "task_id"):
                 if self.record[key] is not None:
                     identifier(self.record[key])
@@ -563,6 +589,10 @@ class Guard:
         if last is not None and now - last < HOUR_SECONDS:
             fail("HourlyLimit")
         self.record.update(submitted_at=now, invocation_id=None, task_id=None, terminal=False)
+        if self.operation_seconds is not None:
+            started = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+            self.record.update(boot_id_sha256=self.clock_id(), started_boottime_ns=started,
+                               deadline_boottime_ns=started + self.operation_seconds * 10**9)
         self.save()  # Must durably succeed before any InvokeCommand request.
 
     def __exit__(self, *_args):
@@ -632,7 +662,7 @@ def require_activation():
 
 
 @contextlib.contextmanager
-def process_deadline():
+def process_deadline(*, deadline=None):
     def expired(_signum, _frame):
         fail("ReportDeadline")
 
@@ -640,8 +670,11 @@ def process_deadline():
     old_timer = signal.getitimer(signal.ITIMER_REAL)
     if old_timer != (0.0, 0.0):
         fail("ReportDeadline")  # Do not override another operation's timer.
+    remaining = PROCESS_SECONDS if deadline is None else deadline - time.monotonic()
+    if not math.isfinite(remaining) or remaining <= 0:
+        fail("ReportDeadline")
     signal.signal(signal.SIGALRM, expired)
-    signal.setitimer(signal.ITIMER_REAL, PROCESS_SECONDS)
+    signal.setitimer(signal.ITIMER_REAL, remaining)
     try:
         yield
     finally:

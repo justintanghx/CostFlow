@@ -983,3 +983,107 @@ and [synthetic components/delivery run37198736182](../../docs/rehearsal/componen
 Those earlier receipts do not qualify production data, real source paths or the
 ten-service stack. The separately accepted synthetic ten-service result is linked
 from the single current qualification entry above; production remains unqualified.
+
+## Fixed900second TAT carrier — offline software candidate
+
+The review packet contains the
+[code manifest](../../docs/rehearsal/same-host-tat-carrier-20261006/code-manifest.json),
+[inert fixed-command definition](../../docs/rehearsal/same-host-tat-carrier-20261006/fixed-command.json)
+and [offline validation](../../docs/rehearsal/same-host-tat-carrier-20261006/validation.json).
+
+`scripts/same_host_restore_carrier.py` packages the retained batch/helper and
+five explicit source companions, then renders a fixed no-parameter launch
+definition. `scripts/tencent_tat_restore.py` reuses the existing SDK transport,
+signed-request guard and durable ledger. No Create/Modify/Cancel implementation
+is present. This candidate is **unqualified native**; both local execution and
+private remote apply/native-qualification inputs default disabled. The consumed
+backup command, old activation and old report/backup ledgers are separate.
+
+Offline preparation, with no SDK or server access:
+
+```sh
+python scripts/same_host_restore_carrier.py --package-out /tmp/costflow-restore-code.tar
+python scripts/tencent_tat_restore.py
+```
+
+Choose a fresh output filename; existing files are refused. The deterministic
+USTAR package contains only the six allowlisted Python files and `manifest.json`:
+sorted names, fixed permissions, zero times/owners, no symlinks or external data.
+The manifest binds source and packaged hashes. The only declared code transform
+replaces the helper's instance default with `None`; AST comparison verifies no
+other change. An unbound helper rejects input. The fixed launcher assigns the
+target only from the hash-bound private input, inherited by the existing forked
+watchdog. The archive contains no actual cloud IDs, backups, config/Secrets,
+business or oracle values; inputs and connection information stay outside Git.
+
+The default definition binds an all-zero private-input hash and cannot restore.
+A future separately reviewed definition can bind a selected private input hash
+with `--input-sha256`; this only renders data, never creates a command. The
+definition is SHELL/root/`/`, Timeout900, EnableParameter=false, COS destinations
+empty. Invoke carries exactly CommandId plus one InstanceId, with no overrides.
+The current official [CreateCommand contract](https://cloud.tencent.com/document/api/1340/52684)
+limits Base64 Content to64KiB and Timeout to1–86400seconds;
+[InvokeCommand](https://cloud.tencent.com/document/api/1340/52678) returns an
+asynchronous InvocationId. [DescribeInvocationTasks](https://cloud.tencent.com/document/api/1340/52680)
+queries that same activity and [TaskResult](https://cloud.tencent.com/document/api/1340/52687)
+has bounded Base64 output and dropped-byte/upload indicators. These contracts
+permit900seconds but do not prove installed-agent descendant termination.
+
+The first command instruction execs an empty-environment GNU timeout with810
+work seconds and90 seconds before forced kill, in foreground mode so it does
+not signal the detached helper's session. Launcher hash verification, imports,
+package/private-input checks, observation, decode and restore all consume the
+timeout parent's conservatively rounded birth clock. That inherited origin
+feeds the retained batch's810/90/900 deadlines; no precheck starts a new900.
+The original resource reserves, source/oracle checks, image-cache/digest checks,
+global lock, exclusive operation and exact owned cleanup remain in force.
+Cleanup success requires the retained helper's positive owned-object/process
+absence and `helper_groups_absent`; a TAT success label alone is insufficient.
+
+The SDK keeps25second HTTP connect/read timeout, disabled retries, strict TLS,
+endpoint/action/payload bounds and64KiB response cap. The new ledger saves one
+900second CLOCK_BOOTTIME deadline and local boot identity before dispatch.
+Up to180 polls observe the same Invocation. `--observe` can reopen only that
+pending operation before its original expiry; wall-clock change, suspension or
+process restart grants no fresh budget, and a client reboot blocks observation.
+An Invoke response lost in transport remains unknown and cannot be reInvoked.
+Client expiry never proves remote termination or cleanup. Terminal failure,
+truncation, settings mismatch, unverified cleanup or expired results cannot pass.
+No local retry/reset or later operation adopts this candidate's ledger.
+
+The optional SDK is rebuilt with the existing
+[separate setup entry](../../docs/TENCENT_READONLY_CLIENT.md), using retained
+hash-locked ops dependencies. Supply its returned interpreter explicitly;
+no old task's SDK directory is a default and app113 stays separate.
+
+Future owner actions are limited to:
+
+1. Independently review this frozen source/package/manifest and definition;
+   stage code under the fixed root-owned private helper-source packet directory,
+   with no extra import files, symlinks or writable ancestors. Keep the selected
+   canonical launch input0600 and state0700, and separately bind the existing
+   batch/components/source-oracle inputs. No data enters the code archive.
+2. Before marking native qualification true, explicitly approve and record a
+   synthetic native TAT/helper validation on the actual installed agent/kernel:
+   parent origin and SIGTERM/forced-kill behavior, controller loss/watchdog
+   survival, owned container/decoded-file absence, empty/removed helper cgroups,
+   restored process-group state, no source mutation/COS copy, and the full
+   preparation/restore/cleanup elapsed and resource peaks. A planned/inert launch
+   alone cannot qualify this. This candidate supplies no permission change or
+   bypass for that gate; unproven agent kill behavior is a precise blocker.
+3. Re-observe fresh headroom and image identities using the retained preflight.
+   Account for code/manifest/input preparation within the704MiB helper reserve;
+   prove the declared Docker metadata peak and per-operation disk ceiling.
+   The historical low SwapFree observation fails the32MiB floor and is not a
+   fresh allowance. Do not start a parallel stack or production load.
+4. Only after those facts and explicit owner approval, create a **new separate**
+   fixed900second restore command from the reviewed private-input definition,
+   read back exact Content/hash/settings, and approve one invocation with its
+   fresh private binding. Never modify/reuse the consumed backup command.
+   On unknown or incomplete cleanup, retain the original state and verify exact
+   owned absences through the approved owner channel before any later action.
+
+Native TAT termination, actual code/input staging, fresh capacity/image pins,
+source/capture authenticity and real-data recovery remain outstanding. A passing
+carrier result means only this batch's component oracles and cleanup matched;
+it never qualifies the complete production recovery/deploy/rollback chain.
