@@ -83,10 +83,16 @@ owned containers absent, no image acquisition and final daemon0containers/6image
 This proves only shell/fail-stop and health ordering under the retained tiny
 container settings. The current cloud workspace's non-root, readonly/non-initial
 cgroup mount and missing pinned PG15 block the full native batch. The owner page
-now has one inert<=10minute hosted control plan and one exact continuous on-site
-batch separating scoped permission from technical prerequisites. No workflow was
-changed/dispatched; full900second elapsed expiry, TAT carrier, production fit and
-capture/application/rollback qualification remain open.
+now has one implemented manual<=10minute hosted control entry and one exact
+continuous on-site batch separating scoped permission from technical prerequisites.
+The existing native runner's `--batch-controls` uses synthetic processes/files and
+the unchanged helper limits/watch/cleanup; zero images/containers/databases,
+closed16KiB receipt and1day retention. The preparation branch reuses the already
+registered `native-minimum-diagnostic.yml` filename as a Linux branch variant;
+main's entry and accepted workflows remain unchanged. No dispatch occurred.
+Offline directed checks passed; native cgroup execution, full900second elapsed
+expiry, TAT carrier, production fit and capture/application/rollback qualification
+remain open. See the [implemented controls](SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md#implemented-manual-native-controls--preparation-only).
 No further ten-service rerun is requested or authorized. This file is the single
 latest qualification entry; the dated records below retain their own identities.
 

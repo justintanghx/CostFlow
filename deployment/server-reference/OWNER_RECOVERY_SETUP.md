@@ -443,31 +443,59 @@ The fixed Supabase PG15 image is also absent locally. Full native batch work is
 therefore blocked here; root/remount/privileged-container workarounds and image
 acquisition were not performed.
 
-**Minimum targeted hosted plan, preparation only:** reuse the existing
-`tests/native_same_host_supabase_recovery.py` and component fixture/receipt helpers
-with one future `--batch-controls` selector. That selector is not implemented or
-callable yet; the existing25minute `--run` and15minute component workflow are not
-this plan. Keep existing workflows disabled/byte-identical and do not dispatch.
-A future frozen-source one-job Linux standard x64 entry has timeout<=10minutes,
-no matrix/retry, read-only contents, no repository secrets, no Tencent/DSN/rclone/
-backup routes, fresh unused activation identity and a fresh verified GitHubFree
-$0 Stop-Usage review covering10minutes plus the tiny artifact reservation. The
-old October3 quota/ref approvals are not reusable authorization.
+**Implemented targeted hosted entry, preparation only:** the existing
+[`native_same_host_supabase_recovery.py`](../../tests/native_same_host_supabase_recovery.py)
+now accepts `--batch-controls` and `--validate-batch-controls`, using one focused
+[`synthetic fixture`](../../tests/native_same_host_batch_controls.py). It calls
+the actual retained `_DiagnosticHelperEnvelope`: no substitute watchdog, limit,
+kill/release implementation or production helper change. The earlier600second
+proposal's PG acquisition/capture/restore rows are excluded from this narrower
+owner-requested control test. No images, containers, databases or dump fixtures
+are created; the fixed PG15 cache remains a separate future restore prerequisite.
 
-| Directed step | Maximum seconds / gate | Evidence it can close |
-| --- | --- | --- |
-| Frozen checkout and eligibility | 30 total; existing Python/stdlib/zstd/Docker, root plus writable initial cgroup2 with already enabled CPU/memory/PID controllers; root>=16.5GiB before a cold pull and original post-pull memory/root/swap floors; no competing owned target. Fail before a pull if incompatible. | Actual runner eligibility or an honest blocked report; never enable ancestor controllers. |
-| Exact public PG image | <=240, at most one official pull if absent; keep the retained exact PG15 image ID/digest/amd64/startup/default hashes and original root-growth ceiling. Recheck12.25GiB root and32MiB swap after acquisition. | Real image/client/default availability; no substitute PG17 image. |
-| One serial source fixture | <=60; reuse two synthetic databases/globals, tiny source-independent SQL oracles and files/config/attachments from the retained component fixture, compressed/custom artifacts<=8MiB, no real backup. One active PG container. | A small real PG15 capture and oracle source; not production capture provenance. |
-| Target and directed controls | <=160; profileB768MiB/384MiB PGDATA,1CPU/256PIDs/no added swap; existing helper384MiB/1CPU/64PIDs, worker320/56, watcher64/8 and704MiB pre-entry reserve. Require fresh MemAvailable>=2560MiB. One positive restore, one real controller SIGKILL, one shorter native deadline, plus bounded CPU/PID/worker-OOM/file-limit probes in owned groups. Stop on failure; no profile increase or assertion relaxation. | Real Go client startup inside worker, kernel controls/events, source/target oracle and readback, watcher survival/lock/owned cleanup under loss or OOM, native sparse per-file failure. Record actual group/process/file/daemon peaks, not only Docker HostConfig. |
-| Owned cleanup | final90 reserved, absolute deadline; exact source/image/run/budget/inode matching, container/cgroup/worker absence, fresh resource readback. Source fixture and owned private temporary files removed using the existing literal cleanup. | Actual absence and observed recovery, or explicit cleanup-incomplete status. |
-| Safe receipt delivery | final20 reserved; <=16KiB closed JSON plus<=4KiB digest/terminal summary, <=32KiB artifact reservation, retention1day, preserve on failure through the existing receipt mechanism. | Actual bounded report preservation/upload, if both steps run; no dumps/raw SQL/keys/environment values. |
+The [manual workflow](../../.github/workflows/native-minimum-diagnostic.yml) is
+a Linux branch variant of the **already existing registered filename**, observed
+on main916c85b8. Main's Windows105-case bytes and the accepted ten-service and
+prior same-host workflows remain unchanged. A new filename alone on a preparation
+branch would not provide this dispatch route. [GitHub manual workflow requirements](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+Only `workflow_dispatch`, one standard `ubuntu-24.04` x64 job,10minute timeout,
+attempt1, exact owner/triggering owner and `refs/heads/prep/` are admitted. There
+is no push/PR trigger or matrix. Default confirmation is false. Source SHA/tree,
+approved full entry SHA equal to workflow SHA, fresh<=1hour GitHubFree $0 Stop-Usage
+review hash/time, >=10 included minutes and >=1MiB included artifact reservation
+must all be supplied after independent review. Old quota/activation refs cannot
+authorize it. The runner asserts these supplied facts; it does not query billing.
+No dispatch or registration/default-branch edit occurred in this preparation.
 
-The row ceilings total600seconds. They are a proposal, not measured execution
-or an implemented hosted entry. Within<=10minutes, a native *shorter* absolute
-deadline can prove expiry/kill/cleanup wiring while leaving production constants
-810+90 and all resource/ownership gates unchanged. It cannot observe a literal
-900second wall-clock expiry; that needs at least15minutes. Keep
+| Serial scene / gate | Bounds and real assertions required by the entry |
+| --- | --- |
+| Eligibility, before fixture/cgroup creation | Existing system Python/stdlib and `/usr/bin/docker`; native root, writable initial cgroup2 and already delegated CPU/memory/PID controllers, at least2 CPUs in affinity. Original floors: MemAvailable>=2560MiB, root>=12.25GiB, SwapFree>=32MiB. No ancestor setting changes, install or pull. |
+| `limits`, work<=35s | Retained Go Docker CLI `--version` inside worker with8GiB virtual address cap and closed control FD. Two synthetic CPU burners5s require increased root `nr_throttled`; at most64 fork attempts require worker PID denial/event. A16MiB sparse file, <=8KiB allocation, must fail its next byte with EFBIG and be removed. Controller uses actual16MiB RLIMIT; clients retain64KiB stdout/stderr limits. |
+| `controller-loss`, work<=15s | Start one owned sleeper; stop the owned watcher, SIGKILL only the exact unreaped controller, require the fixture flock remains held, then resume the same start-time-bound watcher. Its native EOF/kill/exact release must remove owned groups/processes and release the lock. |
+| `short-deadline`, work<=8s | Controller and sleeper do no cooperative expiry. Retained watcher must SIGKILL them at the shorter absolute work_deadline and report `helper_work_deadline`; require actual group/process absence. Production810+90 constants stay unchanged. |
+| `worker-oom`, work<=20s | One client touches at most384MiB synthetic bytearrays under worker320MiB/root384MiB. Require real worker `oom_kill`>0, controller SIGKILL, watcher `oom_kill`=0 and survival through cleanup. Kernel peaks/CPU/PID/OOM events are read just before retained group release; observation failure still calls that release. |
+| Cleanup and safe receipt | Each watcher has unchanged90s cleanup; before every case, enough absolute time for work+95s is required. Parent stays outside groups, capped320MiB virtual space; TERM kills its exact child and waits for the watcher. Fixture names/inodes, PID start times, absence and lock release must match before literal removal; unknown/live state is preserved. Closed public receipt<=16KiB, artifact reservation1MiB, retention1day; no raw streams/SQL/data/environment. |
+
+Case work ceilings sum78seconds. Including four worst-case95second collection/
+cleanup allowances gives458seconds; existing wrapper stops work at430s with
+95s final kill allowance, below the job600s ceiling. First gate records a540s
+absolute lifetime; each case reserves cleanup within it. Slow setup or a failed
+gate blocks later cases, without retry or relaxed limits. Receipt upload can
+still be incomplete if the VM/job disappears; its absence never means success.
+These are upper bounds/estimates, not measured hosted runtime. Helper root caps
+384MiB/1CPU/64PIDs, worker320MiB/56, watcher64MiB/8, swap0; the conservative704MiB
+pre-entry/helper reserve is retained, plus this test's outside coordinator320MiB
+ceiling, totaling1024MiB. With no PG target, the unchanged2560MiB admission floor
+still covers that total and the retained1088MiB production reserve with448MiB
+remaining. At most64 helper tasks plus one coordinator are planned. Literal fixture metadata is capped1MiB;
+two anonymous controller spool files each have a16MiB ceiling and are never
+uploaded. There is no Docker-daemon/container/image peak to measure in this lane.
+
+Offline gates/readback tests and a real tiny sparse RLIMIT test passed; full
+native cgroup probes remain unexecuted because this executor is ineligible.
+A successful future entry can prove the shorter native deadline/kill/cleanup
+wiring. It cannot observe a literal900second wall-clock expiry; that needs at
+least15minutes. Keep
 `real_900second_elapsed_verified=false` and `production_restore_accepted=false`.
 The retained offline900second arithmetic and new native short-deadline evidence
 must remain distinct. This plan does not prove the Tencent TAT900second carrier,

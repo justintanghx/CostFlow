@@ -2,6 +2,8 @@
 
 Reuses phase9 decode/restore/cleanup. --plan and --validate-only are offline.
 --run is allowed only on the exact reviewed ephemeral GitHub Linux activation.
+--batch-controls is the separately reviewed manual process/file lane, with no PG
+image or database. Its short deadline never qualifies900seconds of elapsed time.
 """
 
 import argparse
@@ -315,11 +317,13 @@ def controller_bound(arguments, run_id, phase, evidence_path):
         save()
 
 
-def spawn_controller(program, private):
+def spawn_controller(program, private, *, file_limit=65536):
     import resource
 
+    require(file_limit in (65536, 16 * MIB), "ci_controller_file_limit")
+
     def limits():
-        resource.setrlimit(resource.RLIMIT_FSIZE, (65536, 65536))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
     out, err = tempfile.TemporaryFile(dir=private), tempfile.TemporaryFile(dir=private)
@@ -860,10 +864,20 @@ def main(argv=None):
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--run", action="store_true")
     group.add_argument("--validate-only", action="store_true")
+    group.add_argument("--batch-controls", action="store_true")
+    group.add_argument("--validate-batch-controls", action="store_true")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--source-commit")
     parser.add_argument("--source-tree")
     args = parser.parse_args(argv)
+    if args.batch_controls or args.validate_batch_controls:
+        from tests import native_same_host_batch_controls as controls
+
+        require(args.output is not None, "ci_output_required")
+        if args.validate_batch_controls:
+            controls.read_report(args.output / "receipt.json")
+            return 0
+        return controls.run(args)
     if not args.run and not args.validate_only:
         print(json.dumps(plan(), sort_keys=True))
         return 0

@@ -393,7 +393,42 @@ controller change or alternate PG image was used to manufacture eligibility.
 The [one-job hosted plan and precise on-site batch](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#native-follow-up-and-one-on-site-batch--2026-10-06)
 are preparation only. The10minute proposal preserves resource gates and can
 measure native controls/Go/short-deadline cleanup, but cannot wait a literal
-900seconds. Its future selector/activation/zero-cost allowance/carrier remain
-unimplemented/unaccepted; existing disabled workflows and consumed refs remain
-unchanged. Keep accepted ten-service synthetic evidence and do not repeat its
-unrelated matrix.
+900seconds. The selectors are now implemented; hosted authority/fresh allowance
+and the Tencent carrier remain unaccepted/unimplemented. Existing disabled and
+accepted ten-service workflows and consumed refs remain unchanged. Keep accepted
+ten-service synthetic evidence and do not repeat its unrelated matrix.
+
+### Implemented manual native controls — preparation only
+
+The ordinary preparation branch contains a Linux variant of the already
+registered `.github/workflows/native-minimum-diagnostic.yml` filename. Default
+branch main916c85b8 has the manual Windows diagnostic at that path; it was read
+without changing its ref or bytes. `cloud-foundation.yml` is absent on that
+default-branch snapshot, so it is not used as a guessed manual broker. The
+accepted ten-service and same-host workflow bytes remain unchanged. No dispatch,
+push trigger, new cloud resource, dependency install or image acquisition occurs.
+
+`native_same_host_supabase_recovery.py --batch-controls` reuses its path binding,
+private IO, subprocess launcher and the unchanged production helper envelope.
+One focused process/file fixture module supplies four serial scenes: native
+CPU/PID/Go/sparse-file limits, controller SIGKILL with watcher-held flock,
+8second native expiry, and real worker-group OOM with watcher survival. A release
+observer only reads/persists kernel counters; it always invokes the retained
+exact release even if measurement fails. No production/default path, database,
+PG image, capture, SQL or container is supplied. This cannot qualify PG cleanup,
+full batch composition, decoder, source/oracle truth, external daemon load,
+Tencent carrier or900second elapsed expiry. Both acceptance flags remain false.
+
+The [owner page's implemented entry and budgets](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#native-follow-up-and-one-on-site-batch--2026-10-06)
+give immutable-input names, registration route, exact assertions and resource
+ceilings. Independent review must bind full implementation commit/tree and
+workflow commit before any future manual operation. Native cgroup work remains
+blocked locally by the previously recorded current-executor prerequisite.
+Only offline contract/guard/readback checks and a real sparse file RLIMIT probe
+ran here; six accepted native Compose cases were not repeated.
+Final focused gate: **142 passed in2.11seconds**, zero skips; changed Python Ruff,
+Python3.12 AST/compile, workflow YAML/Bash syntax and95 local links/30 anchors
+passed. The original23,173byte JUnit is in task temporary evidence, SHA-256
+`29301a00685de0da3b683681322ebb53ed2c46e9ab1e529616a5cb17dd5574ea`.
+The saved e7a82530 checkout and Python3.13.7 remain unchanged. This is a preparation
+result, not a native hosted run or new production qualification.
