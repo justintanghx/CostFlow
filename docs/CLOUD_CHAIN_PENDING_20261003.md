@@ -6,12 +6,15 @@
 
 This is the single current engineering status, reached from `AGENTS.md` and
 `CLOUD_DEVELOPMENT_HANDOFF.md`. It supersedes the historical preparation statements below
-without rewriting their receipts or extending their qualification. This docs-only candidate
-starts at remotely verified published commit
+without rewriting their receipts or extending their qualification. The accepted docs-only
+record was published at `e67f70cd907ff196f2774ce4b0c54312ff5452ff`; it started at
+remotely verified published commit
 [`cce9086002a7929efcccc8731169b9f233474deb`](https://github.com/justintanghx/CostFlow/commit/cce9086002a7929efcccc8731169b9f233474deb),
 tree `8a95dfa2bc9cba67159ae0a3bef2c7682c823bc6`.
-It contains no unpublished prep-tree merge, runtime/workflow/policy change or activation ref.
-The document is engineering state, not an execution authorization or a new qualification run.
+That historical documentation update contained no prep-tree merge or runtime/workflow
+change. The later unqualified source integration is recorded below with its own exact
+inputs and local evidence. This document is engineering state, not an execution
+authorization or a new native qualification run.
 
 GitHub links are stable non-secret references, readable with the relevant repository access.
 Recovery directly reread CostFlow refs, CI, producer and the ten-service run and verified the
@@ -238,7 +241,125 @@ or uninterrupted, or mistake a reconnect notice for completed work. The source,
 test and terminal facts above are parent-forwarded observations; this task does
 not independently replay their platform, API or native operations.
 
-### Bounded offline integration inspection — no frozen candidate
+### Unqualified product → D → B integration — local terminal
+
+The later continuation explicitly authorized semantic resolution of the actual fifteen
+paths, independent review, focused local checks and ordinary publication to a **new**
+candidate branch. The code terminal is `7b95b1dd26a2122d765736e628ee042cc1383c13`,
+tree `fa44d4bed963a827972fae8f8fe6031540952262`, clean before this documentation-only
+record. The publication target is
+`cloud/unqualified-product-b-d-integration-20261006`. This is an unqualified source
+candidate for C review; the exact final documentation commit/tree and remote readback
+belong to the completion receipt. The immutable docs branch at `e67f70cd` and the
+historical inspection below remain separate.
+
+The integration starts at product `be96ac2128ad6cb3553d969e201a1de88d501ae5`,
+merges D `f482dcc4b1de9fd3e93128f6071d1d6b645163d3`, then B
+`996e9279fd1ff318df2c35ab52a243768a26230d`. Two subsequently forwarded B commits
+were applied in order: controls `32d1aaf99743b2e4513363893ab92ad80c6cb7b6`
+(tree `09a79782d6e348b6f64731b0e193c8e5777b64b8`), then material
+`f2395560c9d3dfa0fe765b4723c2c17de7f65064`
+(tree `cf40db5c2f30ab8495cfee074e3fe88d5f5fce61`). Their standalone bindings remain
+exact: the material source is f239 and the controlled worker is 32d, rather than this
+integrated candidate. No old Signing receipt, payload or native proof was rebound.
+
+The fifteen paths were resolved by their contracts, preserving unrelated product code
+and both assertion families. Resolution decisions are:
+
+| Class | Final source decision |
+| --- | --- |
+| Shared Python | Preserve bounded generic acquisition, byte/hash/origin/ownership/cleanup checks with opt-in Signing and QA intake. Assets and historical diagnostic are byte-identical to f239. The fixture retains typed product diagnostics plus B's shared tool deadline and QA pack mode. Its explicit safe-code whitelist now also contains the fourteen `PAYLOAD_PACK_*` preparation codes; the new mode had otherwise lost its sanitized terminal reason. |
+| Four PowerShell files | All four are byte-identical to f239 after semantic review of D and B. Old Rehearse/Sign authorization and ownership/cleanup paths remain intact. HistoricalUpgrade has separate strict inputs and disabled approval; source inclusion grants no new Windows acceptance. Three native C# sources also match D/B. |
+| Workflows | Product's native Windows/PostgreSQL `native-minimum-diagnostic.yml` remains byte-identical. D's distinct Linux helper is preserved under `synthetic-helper-controls-diagnostic.yml`, manual-only and unregistered on main; three path-contract references follow that entry. The ten-service workflow retains D's phase/SDK/cleanup controls and product's exact public summary-file equality. Required `ci.yml` is unchanged. |
+| Tests and attributes | Import/assertion unions retain acquisition mutations, configuration/Windows paths and transport checks. All three conflicting test modules retain their source test functions; pre-existing authorized test renames/adaptations elsewhere are not new deletions. LF rules are united/deduplicated; public certificate bytes stay binary. |
+| Operating docs | Dated unsigned/native descriptions remain historical. Current continuation points here; older branch status does not replace this terminal. |
+
+All 346 protected product/performance files are byte-identical to product P, including
+the entire `costflow/`, both performance scripts/configs and `ci.yml`. The launcher,
+requirements, Python version, remaining devcontainer files, Windows setup/version
+metadata and project configuration also have no diff from P. Product remains
+`2.4.7-rc.1`; historical 2.4.6 assets retain their own identity. With no `costflow/`
+change, regenerated product documentation is unnecessary.
+
+Fixture changes preserve production assertions: the three isolated Root test modules
+initialize the actual Rehearse mode/context and execute the production observer timeout
+AST; they check the real default 220-second limit. Ten-service test scratch locations
+may use an explicitly supplied absolute, writable, non-symlink parent only after checking
+its actual device equals root. The cleanup fixture's source and output use that same
+filesystem and copy the exact admitted public image metadata. The real early source/
+target filesystem guard, ownership constraints and admitted metadata checks remain.
+
+The saved Python3.13.7 environment compiled **all 1,403 distinct tracked Python files**
+with zero errors and no exclusions; an independent reviewer repeated the in-memory
+compile. Ruff and conflict-marker/diff checks passed. Final full pytest collection
+completed: **16,378 tests collected in54.10s**, exit0. Collection is not a full test run.
+All actual tests used an empty inherited credential environment, isolated Qt/cache
+settings, retained pytest plugins and synthetic fixtures. Root AST/native contracts used
+the retained real PowerShell7.5.4 on Linux, not a synthetic `pwsh` shim or Windows trust
+store. The checks below overlap and must not be summed into a unique full-suite count.
+
+| Focused gate | Actual terminal | Raw JUnit SHA256 |
+| --- | --- | --- |
+| Original four-module117 | **117 passed**, zero failure/error/skip,13.44s | `ba1a4a49b730890842a525b0ff5ae543716f3cb9c05e2e00a9b81cccfc68068f` |
+| Transport and retained product diagnostics | **562 passed /7 retained prerequisite skips**, zero failure/error,12.45s | `cf961f278538cc4dfb5d8466cd410812e800eabd28a929c7327b1e17a7641ab8` |
+| Native contract batch before fixture adjustment | **2,380 passed /13 failed**, zero error/skip,192.58s | `21104406cd1dd6a1a9de9f4e7533de239c98101e4de76b25c8cd7213be3174d4` |
+| Exactly those13 Root fixture cases after adjustment | **13 passed**, zero failure/error/skip,26.72s; same node IDs | `e79690e7977de0fbdebf2925bd164b4de8aea786125499e565cdf72e92fa6ef4` |
+| Forward B dispatch/observation/assets delta | **395 passed**, zero failure/error/skip,5.14s | `5f6e512425bc655391c3ae74f4fbecd2b861b8649dee8fbd5820e6915d6217aa` |
+| Final ten-service12-module gate | **615 passed /5 scale cases separately exercised**, zero failure/error,181.22s | `329990574b57e368667305a3215690b1db33956ce4cf7257a0c857847d89509d` |
+| Four real SDK shapes | **4 passed**, wide/eleven-large/depth128/depth129 fail-closed,8.91s | `cd8bf8a9a3cb567b3ca3a8cc1f1b5b553a4596cce747e0e27af1e957faf69049` |
+| Historical SDK311,347-entry shape | **1 passed**, exact49,839-entry selection,51.29s | `2158195cc61eddbe0aadf3847dee6c2c70122297ada4840a95d4cbfb9422820b` |
+
+The immutable before record below remains **108 passed /9 failed**. The earlier raw
+JUnit and reproducer did not survive the execution-environment restart; their previously
+published hashes and facts remain in e67 and are not described as recovered raw files.
+The after117 closes the six conflict-marker and three actual-filesystem failures. Every
+new failed/partial attempt and successful raw log/XML is retained in the task's single
+evidence directory, including the initial disk-full and missing fixture-metadata failures;
+none is promoted to a passing gate. The cleanup fixture's final42-case rerun passed,
+then the final615-case invocation completed with exit0.
+
+An additional broader unchanged-D group still has **six same-host restore cases without
+passing evidence**. This workspace is UID1000 with no sudo, while those cases require
+actual UID0, root-owned public defaults and native watchdog prerequisites. Two ten-service
+fixture failures from that same earlier group are closed by the final615 gate. No root
+ownership/watchdog assertion was patched or downgraded. The seven transport skips also
+remain: six require an explicitly admitted cached real Docker image and one requires the
+already-downloaded locked NuGet/Velopack reader. No new native restore, cgroup/900-second,
+Windows/DPAPI/desktop, real PostgreSQL or whole-product qualification follows from these
+focused local checks.
+
+Two independent read-only reviews of code7b95/treefa44 completed without an integration
+blocker: one covered the three shared Python modules, workflows, protected runtime,
+test/evidence retention and exact QA bindings; the other covered four PowerShell files,
+three native C# helpers and actual before/after Root evidence. Both retained the above
+native qualification limits. Product's60 and D's613 historical rehearsal/signing evidence
+blobs remain exact. Reviewers performed no external API or native operation and edited
+no files.
+
+The QA branch target remains
+`refs/heads/qa-shipping-observed-unqualified-20261006-v1`, never the same-named tag.
+The17,166-byte static template retains SHA256
+`f4aa8b639f4f00cf227f5ffbf88152e751f6fc4ec562d1acdd7013c62bdd8cda`;
+the plan retains
+`682f34a749ced39d510fb95a98c66aa4f8bdfdb3797ae5146ef8e341ec968e2e`.
+An actual dispatch-only preparation was run from a separate clean f239 worktree, verified
+its real source/tree, and returned `offline_prepared=true`, `network_requests=0`, no
+attempted or confirmed POST, and `ready_for_fresh_budget=false`. Existing payload,
+thirteen receipts and Velopack bytes remain bound to their original authority.
+
+All24 local workflow trigger configurations were reviewed. Their push branch filters
+do not match the new candidate; there are no create/workflow_run entries, required CI
+pushes only on main/master, and the new branch has no open PR in the prepublication API
+readback. Operational approval JSONs remain disabled. Publication is an ordinary
+no-force new-ref write followed by exact remote head/tree/PR/Actions readback; any actual
+write denial stops that write rather than switching routes. No main, B, D, old integration,
+docs or activation ref, PR, full CI, Signing run, release, production deployment, host,
+grant, secret or budget ledger change is authorized by this candidate preparation.
+The saved e7a82530 checkout/runtime remain separate and unchanged. Local ordinary
+evidence expires after seven days under the existing storage policy; no historical user
+files or worktrees were cleaned to make these checks pass.
+
+### Historical bounded offline integration inspection — no frozen candidate
 
 This task directly verified the authorized CostFlow source refs, fetched only the
 three specified source histories into a new temporary object store, and used a
