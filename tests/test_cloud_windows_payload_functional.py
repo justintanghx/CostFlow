@@ -1266,7 +1266,7 @@ def test_upload_projection_accepts_truthful_failed_diagnostic_without_marking_ob
         qa.check_shipping_observed_summary(path, qa.digest(path), source, 1)
 
 
-@pytest.mark.parametrize('change', ['root', 'pe', 'native', 'window', 'qualification', 'duplicate', 'oversize'])
+@pytest.mark.parametrize('change', ['root', 'pe', 'native', 'window', 'qualification', 'duplicate', 'oversize', 'bool_alias', 'int_alias'])
 def test_upload_projection_refuses_unreviewed_or_malformed_summary(observed_receipt, change):
     path, source = observed_receipt
     value = json.loads(path.read_bytes())
@@ -1280,6 +1280,10 @@ def test_upload_projection_refuses_unreviewed_or_malformed_summary(observed_rece
         value['updater_windows']['observations'][0]['private_name'] = 'synthetic private'
     elif change == 'qualification':
         value['release_qualified'] = True
+    elif change == 'bool_alias':
+        value['release_qualified'] = 0
+    elif change == 'int_alias':
+        value['required_retention_days'] = True
     raw = json.dumps(value).encode()
     if change == 'duplicate':
         raw = raw[:-1] + b',"functional_passed":false}'

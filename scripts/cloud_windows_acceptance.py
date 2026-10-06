@@ -674,7 +674,7 @@ def check_safe_functional_summary(path: Path, expected_sha256: str, source: dict
     projected = write_functional_summary(path, source, value["bindings"], value["stages"], value["pe_readbacks"],
         updater_observations=value["updater_windows"]["observations"], scope=value["scope"],
         diagnostic=value["diagnostic"], functional_passed=value["functional_passed"], validate_only=True)
-    if projected != value:
+    if json.dumps(projected, sort_keys=True, allow_nan=False) != json.dumps(value, sort_keys=True, allow_nan=False):
         raise RuntimeError("Unreviewed public summary fields refused")
     cloud_dev.check_source(**source)
     return {"safe_public_summary": True, "qualified": False, "bytes": len(raw), "summary_sha256": expected_sha256}
