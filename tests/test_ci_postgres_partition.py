@@ -229,6 +229,10 @@ def test_ci_has_one_controlled_attempt_without_new_caches_or_unbounded_reports()
     assert 3 * partition.REPORT_LIMITS["windows"] + 2 * partition.REPORT_LIMITS["linux"] == 55 * 1024 * 1024
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["env"]["PIP_NO_CACHE_DIR"] == "1"
+    sdk_setup = next(step for step in linux["steps"]
+                    if step.get("name") == "Prepare isolated pinned Tencent SDK test runtime")
+    assert sdk_setup["run"].index("COSTFLOW_TEST_APPLICATION_PYTHON={sys.executable}") < sdk_setup["run"].index("python -m venv")
+    assert 'os.environ["GITHUB_ENV"]' in sdk_setup["run"]
     for name, job in jobs.items():
         assert not job.get("continue-on-error")
         for step in job["steps"]:

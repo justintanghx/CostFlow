@@ -391,17 +391,26 @@ def test_workflow_remains_inactive_and_upload_requires_validation():
 
 
 def test_workflow_doctor_invocation_is_accepted_by_real_cli():
-    # The selected venv interpreter already chooses the environment. Exercise
-    # the actual workflow arguments against the real parser, with no setup,
+    # A can run in the optional SDK sidecar. Doctor must use the application
+    # interpreter retained before CI creates that sidecar, with no setup,
     # Docker, network or database operation.
     text = (ci.ROOT / ".github/workflows/synthetic-fresh-cluster.yml").read_text()
     lines = [line.strip() for line in text.splitlines() if "scripts/cloud_dev.py doctor" in line]
     assert len(lines) == 1
     arguments = shlex.split(lines[0])
-    arguments[0] = sys.executable
+    arguments[0] = os.environ.get("COSTFLOW_TEST_APPLICATION_PYTHON", sys.executable)
     result = subprocess.run(arguments, cwd=ci.ROOT, timeout=20, check=False,
         text=True, capture_output=True, env=os.environ | {"PYTHONDONTWRITEBYTECODE":"1"})
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout[result.stdout.index("{\n"):])
     assert report["python"] == report["required_python"] == "3.13.7"
     assert report["release_qualified"] is False
+    assert report["runtime"] == {"active_locked_requirements": 113, "lock_mismatches": 0,
+        "optional_tencent_sdk_in_application_venv": False, "pip_check": "passed"}
+
+
+def test_workflow_doctor_uses_explicit_application_interpreter(monkeypatch):
+    application_python = os.environ.get("COSTFLOW_TEST_APPLICATION_PYTHON", sys.executable)
+    monkeypatch.setenv("COSTFLOW_TEST_APPLICATION_PYTHON", application_python)
+    monkeypatch.setattr(sys, "executable", "sdk-sidecar-must-not-run-application-doctor")
+    test_workflow_doctor_invocation_is_accepted_by_real_cli()

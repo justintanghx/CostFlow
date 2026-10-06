@@ -173,6 +173,11 @@ jobs:
       - name: Prepare isolated pinned Tencent SDK test runtime
         if: ${{ matrix.partition == 'server' }}
         run: |
+          python - <<'PY'
+          import os, sys
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.write(f"COSTFLOW_TEST_APPLICATION_PYTHON={sys.executable}\n")
+          PY
           python -m venv --system-site-packages "$RUNNER_TEMP/costflow-ci-sdk"
           "$RUNNER_TEMP/costflow-ci-sdk/bin/python" -m pip install --no-cache-dir --no-deps tencentcloud-sdk-python-common==3.1.177 tencentcloud-sdk-python-lighthouse==3.1.177 tencentcloud-sdk-python-tat==3.1.106
           "$RUNNER_TEMP/costflow-ci-sdk/bin/python" -m pip check
