@@ -4,6 +4,69 @@
 
 ## Current terminal — 2026-10-06
 
+### Carrier integration descendant — software acceptance only
+
+The new candidate is published on
+`cloud/unqualified-tat-carrier-integration-20261006` at
+`f3a998002179444019a80b89984f9885846e489f`, tree
+`509d84ebc5595be0d4516722d12ac572a1f44621`. It descends from the frozen CEC
+candidate below. CEC remains at `cec461ac`; the product source, version
+`2.4.7-rc.1`, original code/profile identities and standalone `32d`/`f239` QA
+bindings are retained.
+
+The carrier delta is source `61713a2d477a2c6e813b3bc3114fc4c0e851537f`, tree
+`917a1803bab53c2a1744493efb409d35e8f0a812`, from the existing D baseline `f482`.
+Its three commits were applied in order. All fourteen changed paths matched the
+D baseline in CEC, so there was no overlapping edit or merge conflict. C's
+independent software review passed **58 directed tests**, including four real
+locked-SDK mock contracts; evidence SHA256
+`d10628f4a21b7cff9a423256e98f26bf58fc816b6d057c5325547654d033bd88`.
+All eight changed Python files remain byte-identical to that reviewed source.
+
+One material-binding difference needed correction: CEC already retained the
+POSIX migration-path fix in `server_rebuild_reference.py`. The code package must
+retain that file, so its manifest and inert definition were regenerated rather
+than reverting the fix. The original D validation JSON remains historical and
+does not validate the regenerated package. The new code-only package is
+**389,120 bytes**, SHA256
+`b843d4766a48a83935c14ec3208a71c8fdd774a329ec7eb4d29e6b55c1e2073f`;
+manifest SHA256
+`5c35c60a6b5260ee668c843c963af2400882da7de22c5bb8c2ad831b73ad895d`.
+The generated manifest/definition were checked against the actual package.
+
+Only affected local checks were run; existing complete groups were not repeated:
+
+| Incremental check | Actual result | JUnit SHA256 |
+| --- | --- | --- |
+| Carrier contracts | 47 passed, zero failures/errors/skips,16.77s | `7c8315337342d29e424311a317fae9fa3c8a6c5b87a9f1e14cd67a7b6a2ed594` |
+| Retained report and restore SDK contracts | 31 passed, zero failures/errors/skips,1.263s; includes four real locked-SDK mock contracts | `dc85d1482ede6114a1fbedf2e074ae16ef61528f83f27337facaaf5605cf6e53` |
+| Affected reference/tooling contracts | 20 passed, zero failures/errors/skips,0.69s | `e097942845bf109a9e7ad062fba918c99d0158cd429a420739f003b881a29579` |
+
+All **1,407 distinct tracked Python files compiled**, without errors/exclusions;
+Ruff and diff checks passed. Full collection completed with **16,428 tests in
+46.25s**, exit0; this was collection only. The application runtime was unchanged.
+
+The exact basis for reusing CEC results is the unchanged Git blobs: **569 product
+and configuration paths**, **14 B QA/native-control paths**, and every workflow
+are identical to CEC. All existing CEC test definitions are retained; the only
+modified existing test module adds one restore-origin case without changing its
+previous definitions. Changed shared-tool and reference inputs are covered by the
+incremental checks above. CEC's Linux **C publication group passed42 tests**;
+that remains a result for frozen CEC, not a new full-gate run on this descendant.
+The subsequent CEC Linux A run executed **900 parent nodes:874 passed/26 failed**,
+with **193 additional subtests passed**. B1 passed; A and B1 had zero skips/errors.
+The twenty-six A failures comprise one SDK sidecar/doctor isolation conflict and
+twenty-five independent `/tmp` target-filesystem checks. The original verification
+thread is preparing a minimal fix on a separate branch; its SHA has not yet been
+received. This integration does not duplicate those fixes or claim complete
+Linux-gate acceptance. The original failures remain evidence.
+
+The carrier has software review and offline checks only. Actual Windows
+acceptance, real recovery and final complete testing remain unfinished. No live
+carrier operation or deployment was performed. The twenty-four unchanged
+workflow trigger definitions do not match the new candidate's push branch, and
+this task performed no PR or Actions operation.
+
 ### Published integration candidate — technical status update
 
 The fifteen integration conflicts have been resolved and the candidate published on
@@ -19,11 +82,15 @@ Review evidence SHA256:
 The original code/profile identities and standalone `32d1aaf9`/`f2395560` source
 bindings remain unchanged. The `cec461ac` candidate remains frozen.
 
-The parent has arranged one complete offline Linux product gate for this same
-candidate in the existing fresh Recovery task. Source/import and environment
-checks come first. The gate is limited to **one attempt, at most60 minutes**;
-its verification remains pending and **no result has been reported**. This
-documentation update does not execute or repeat that gate.
+The parent arranged one complete offline Linux product gate for this same
+candidate in the existing fresh Recovery task, with source/import and environment
+checks first and **one attempt, at most60 minutes**. Its C publication group has
+now passed42 tests. A executed900 parent nodes:874 passed/26 failed, with193
+additional subtests passed; B1 passed, with zero skips/errors in A and B1. The
+original verification thread is preparing the SDK sidecar/doctor and `/tmp`
+fixture fixes in a separate branch, with its increment still pending receipt.
+The complete result remains unaccepted. This documentation update does not
+execute or repeat that gate.
 
 All **1,403 distinct tracked Python files compiled**, with zero errors and no
 exclusions. Full pytest collection completed with **16,378 tests collected**; this
