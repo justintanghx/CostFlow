@@ -124,7 +124,7 @@ class OneShotGuard(report.Guard):
         super().reserve()
 
 
-def collect(client, models, protocol, guard, binding, *, observe=False, reserved=False, sleeper=time.sleep):
+def collect(client, models, protocol, guard, binding, *, observe=False, reserved=False, sleeper=time.sleep, secrets=()):
     def call(action):
         payload = binding.payload(action)
         protocol.expect(action, payload)
@@ -137,7 +137,7 @@ def collect(client, models, protocol, guard, binding, *, observe=False, reserved
         if (guard.record["submitted_at"] is None or guard.record["terminal"]
                 or guard.record["invocation_id"] is None):
             report.fail("UnresolvedSubmission")
-        binding.invocation = report.identifier(guard.record["invocation_id"])
+        binding.invocation = report.identifier(guard.record["invocation_id"], secrets)
         protocol.deadline = guard.operation_deadline()
     else:
         if not reserved and guard.record["submitted_at"] is not None:
@@ -153,7 +153,7 @@ def collect(client, models, protocol, guard, binding, *, observe=False, reserved
     binding.verify_settings(call("DescribeCommands"))
     if not observe:
         response = call("InvokeCommand")
-        binding.invocation = report.identifier(response.InvocationId)
+        binding.invocation = report.identifier(response.InvocationId, secrets)
         guard.record["invocation_id"] = binding.invocation
         guard.save()
     for _index in range(180):
@@ -167,7 +167,7 @@ def collect(client, models, protocol, guard, binding, *, observe=False, reserved
             if (task.InvocationId != binding.invocation or task.CommandId != binding.command
                     or task.InstanceId != binding.instance):
                 report.fail("TaskRejected")
-            task_id = report.identifier(task.InvocationTaskId)
+            task_id = report.identifier(task.InvocationTaskId, secrets)
             if guard.record["task_id"] not in (None, task_id):
                 report.fail("TaskRejected")
             if guard.record["task_id"] is None:
@@ -181,11 +181,14 @@ def collect(client, models, protocol, guard, binding, *, observe=False, reserved
                 binding.verify_document(task.CommandDocument)
                 result = binding.verify_output(task.TaskResult)
                 protocol.within_deadline()
+                clean = {"status": "batch_passed", "cleanup_verified": True, "result": result,
+                         "invocation_id": binding.invocation, "task_id": task_id,
+                         "complete_recovery_qualified": False}
+                if any(secret and secret in json.dumps(clean, sort_keys=True) for secret in secrets):
+                    report.fail("OutputRejected")
                 guard.record["blocked"] = False
                 guard.save()
-                return {"status": "batch_passed", "cleanup_verified": True, "result": result,
-                        "invocation_id": binding.invocation, "task_id": task_id,
-                        "complete_recovery_qualified": False}
+                return clean
             if task.TaskStatus not in report.PENDING:
                 report.fail("TaskRejected")
         protocol.within_deadline()
@@ -245,7 +248,7 @@ def main(argv=None):
                 client = report.make_client(*secrets, protocol)
                 # main already durably reserved, so collect follows exactly the
                 # same path after metadata without another reservation or Invoke.
-                result = collect(client, models, protocol, guard, binding, observe=args.observe, reserved=True)
+                result = collect(client, models, protocol, guard, binding, observe=args.observe, reserved=True, secrets=secrets)
         print(json.dumps(result, sort_keys=True))
         return 0
     except BaseException as error:
