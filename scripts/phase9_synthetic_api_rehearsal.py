@@ -73,6 +73,14 @@ TEN_COMMANDS = {
     "supavisor": ["/usr/bin/tini", "-s", "-g", "--", "/app/limits.sh", "/bin/sh", "-c",
                   '/app/bin/migrate && /app/bin/supavisor eval "$(cat /etc/pooler/pooler.exs)" && /app/bin/server'],
 }
+TEN_HTTP_HEALTH = {
+    "auth": ("auth", 9999, "/health", 200),
+    "kong_auth": ("kong", 8000, "/auth/v1/health", 200),
+    "business_ready": ("business_api", 8080, "/ready", 200),
+    "admin_service": ("admin_service", 8080, "/health", 200),
+    "ai_gateway": ("ai_gateway", 8080, "/ai/health", 200),
+    "supavisor": ("supavisor", 4000, "/api/health", 204),
+}
 TEN_ENTRYPOINT = ["/deadline/ld-musl-x86_64.so.1", "/deadline/busybox", "sh", "-c",
     '/deadline/ld-musl-x86_64.so.1 /deadline/busybox timeout -s TERM -k 5 600 "$@"\n'
     'result=$?\nexit "$result"', "--"]
@@ -109,6 +117,8 @@ def _ten_failure(error, stage, owner=None):
         "sqlstate": getattr(error, "sqlstate", None)}
     if isinstance(error, httpx.HTTPStatusError):
         value["http_status"] = error.response.status_code
+    if owner is not None and stage == "health_http":
+        value["http_probe"] = getattr(owner, "http_probe", None)
     if isinstance(error, OSError) and type(error.filename) is str:
         path = Path(error.filename)
         if not path.is_absolute():
@@ -581,8 +591,7 @@ def ten_service_acceptance(record, *, expected_commit, expected_tree):
                   and probe.get("migration_ledger_rows") == 74 and probe.get("session_column_type") == "uuid"
                   and probe.get("ai_table_count") == 5 and probe.get("ai_provider_secret_rows") == 0,
                   "ten_service_schema_readback")
-    smoke.require(probe.get("health_statuses") == {name: 200 for name in
-                  ("auth", "kong_auth", "business_ready", "admin_service", "ai_gateway", "supavisor")}
+    smoke.require(probe.get("health_statuses") == {name: profile[3] for name, profile in TEN_HTTP_HEALTH.items()}
                   and probe.get("native_health_exit_codes") == {"db": 0, "kong": 0, "rest": 0}
                   and probe.get("admin_boundary") == {"unauthorized": 401, "docs": 404, "openapi": 404}
                   and probe.get("admin_workflow") == {"create": True, "reset": True, "disable": True, "role_denied": True}
@@ -629,6 +638,7 @@ class TenServiceStack(auth_stack.OwnedStack):
 
     def __init__(self, plan, *, runner=subprocess.run, check=lambda: None):
         self.last_command_failure = None
+        self.http_probe = None
         self.error_redactions = set()
         def observed(command, **kwargs):
             operation = command[3] if len(command) > 3 else "operation_unavailable"
@@ -1241,12 +1251,11 @@ def _ten_health_schema(owner, admin_dsn, pooler_dsn, anon):
     _ten_stage(owner, "health_native")
     native_result = {name: owner.wait_exec(name, args) for name, args in native.items()}
     statuses = {}
-    endpoints = {"auth": (9999, "/health"), "kong_auth": (8000, "/auth/v1/health"),
-                 "business_ready": (8080, "/ready"), "admin_service": (8080, "/health"),
-                 "ai_gateway": (8080, "/ai/health"), "supavisor": (4000, "/api/health")}
     _ten_stage(owner, "health_http")
-    for name, (port, path) in endpoints.items():
-        actual = {"kong_auth": "kong", "business_ready": "business_api"}.get(name, name)
+    for name, (actual, port, path, expected_status) in TEN_HTTP_HEALTH.items():
+        owner.http_probe = {"check": name, "service": actual, "port": port, "route": path,
+            "expected_status": expected_status, "last_http_status": None, "last_transport_error": None,
+            "successful_checks": dict(statuses)}
         destination = owner.owned_endpoint(actual)
         with httpx.Client(trust_env=False, timeout=3) as client:
             finish = min(owner.deadline, time.monotonic() + 60)
@@ -1254,15 +1263,25 @@ def _ten_health_schema(owner, admin_dsn, pooler_dsn, anon):
                 owner.check()
                 try:
                     response = client.get(f"http://{destination['ip']}:{port}{path}", headers={"apikey": anon} if name == "kong_auth" else {})
-                    if response.status_code == 200:
+                    owner.http_probe.update(last_http_status=response.status_code, last_transport_error=None)
+                    if response.status_code == expected_status:
                         if name in {"business_ready", "admin_service"}:
                             body = response.json()
                             smoke.require(body.get("ok") is True and body.get("configured") is True,
                                           "ten_service_configured_health")
-                        statuses[name] = 200
+                        statuses[name] = response.status_code
                         break
-                except httpx.HTTPError:
-                    pass
+                except httpx.HTTPError as error:
+                    transport = {"exception_type": type(error).__name__}
+                    cause = error
+                    for _ in range(4):
+                        if isinstance(cause, OSError):
+                            transport["errno"] = cause.errno
+                            break
+                        cause = cause.__cause__
+                        if cause is None:
+                            break
+                    owner.http_probe["last_transport_error"] = transport
                 smoke.require(time.monotonic() < finish, "ten_service_http_health_timeout")
                 time.sleep(0.2)
     _ten_stage(owner, "schema_sql")

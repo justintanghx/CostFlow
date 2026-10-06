@@ -207,6 +207,46 @@ def reduced_docker_error(value):
     return redacted_docker_error(value["text"], truncated=value["truncated"])
 
 
+def reduced_http_probe(contracts, value):
+    """Only the source's fixed health endpoint identity and typed results are public."""
+    names = {"auth", "kong_auth", "business_ready", "admin_service", "ai_gateway", "supavisor"}
+    if type(contracts) is not dict or type(value) is not dict or type(value.get("check")) is not str or value["check"] not in names:
+        return None
+    profile = contracts.get(value["check"])
+    if type(profile) is not tuple or len(profile) != 4:
+        return None
+    service, port, route, expected = profile
+    if type(service) is not str or service not in {"auth", "kong", "business_api", "admin_service", "ai_gateway", "supavisor"} \
+            or type(port) is not int or port not in {9999, 8000, 8080, 4000} \
+            or type(route) is not str or route not in {"/health", "/auth/v1/health", "/ready", "/ai/health", "/api/health"} \
+            or type(expected) is not int or expected not in {200, 204} \
+            or any(value.get(k) != v for k, v in zip(("service", "port", "route", "expected_status"), profile, strict=True)):
+        return None
+    result = {"check": value["check"], "service": service, "port": port, "route": route,
+        "expected_status": expected, "last_http_status": None, "last_transport_error": None, "successful_checks": {}}
+    status = value.get("last_http_status")
+    if type(status) is int and 100 <= status <= 599:
+        result["last_http_status"] = status
+    transport = value.get("last_transport_error")
+    if type(transport) is dict:
+        name = transport.get("exception_type")
+        allowed = {"HTTPError", "RequestError", "TransportError", "TimeoutException", "ConnectError", "ConnectTimeout",
+            "ReadError", "ReadTimeout", "WriteError", "WriteTimeout", "CloseError", "PoolTimeout", "NetworkError",
+            "ProtocolError", "RemoteProtocolError", "LocalProtocolError", "ProxyError", "UnsupportedProtocol",
+            "DecodingError", "TooManyRedirects", "HTTPStatusError"}
+        result["last_transport_error"] = {"exception_type": name if type(name) is str and name in allowed else "exception_unavailable"}
+        if type(transport.get("errno")) is int and 0 <= transport["errno"] <= 4095:
+            result["last_transport_error"]["errno"] = transport["errno"]
+    successes = value.get("successful_checks")
+    if type(successes) is dict:
+        for name, prior in list(contracts.items())[:6]:
+            if name == value["check"]:
+                break
+            if name in names and type(prior) is tuple and len(prior) == 4 and type(successes.get(name)) is int and successes[name] == prior[3]:
+                result["successful_checks"][name] = successes[name]
+    return result
+
+
 def runtime_failure_metadata(source, value):
     """Retain typed metadata and bounded redacted synthetic Docker failure structure."""
     if type(value) is not dict:
@@ -215,10 +255,13 @@ def runtime_failure_metadata(source, value):
         path = source / SOURCE_EXECUTOR
         require(not path.is_symlink() and path.resolve() == path and path.stat().st_size <= 512 * 1024,
                 "runtime_code_source_unverified")
-        stages = next(ast.literal_eval(node.value) for node in ast.parse(path.read_bytes()).body
+        nodes = ast.parse(path.read_bytes()).body
+        stages = next(ast.literal_eval(node.value) for node in nodes
             if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "TEN_RUNTIME_STAGES" for t in node.targets))
+        health_contracts = next((ast.literal_eval(node.value) for node in nodes
+            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "TEN_HTTP_HEALTH" for t in node.targets)), {})
     except (OSError, ValueError, SyntaxError, StopIteration, MemoryError, RecursionError):
-        stages = ()
+        stages, health_contracts = (), {}
     result = {"stage": value.get("stage") if type(value.get("stage")) is str and value["stage"] in stages else "runtime_stage_unavailable",
         "exception_type": public_exception_type(value.get("exception_type")),
         "reason": source_reason_code(source, value.get("reason"))}
@@ -227,6 +270,10 @@ def runtime_failure_metadata(source, value):
             result[key] = value[key]
     if type(value.get("sqlstate")) is str and re.fullmatch(r"[A-Z0-9]{5}", value["sqlstate"]):
         result["sqlstate"] = value["sqlstate"]
+    if value.get("stage") == "health_http":
+        probe = reduced_http_probe(health_contracts, value.get("http_probe"))
+        if probe is not None:
+            result["http_probe"] = probe
     name = value.get("source_path")
     if type(name) is str and (name in PUBLIC_SEED_PATHS or re.fullmatch(
             r"business_api/sql/[0-9]{3}_[a-z0-9_]+\.sql", name)):
@@ -369,6 +416,15 @@ def public_diagnostic(record):
             for field in ("errno", "exit_code", "http_status"):
                 if type(diagnostic.get(field)) is int:
                     fields.append("runtime_" + key + "_" + field + "=" + str(diagnostic[field]))
+            probe = diagnostic.get("http_probe")
+            if type(probe) is dict:
+                for field in ("check", "service", "port", "route", "expected_status", "last_http_status"):
+                    fields.append("runtime_" + key + "_http_" + field + "=" + str(probe[field]))
+                transport = probe.get("last_transport_error")
+                if type(transport) is dict:
+                    for field in ("exception_type", "errno"):
+                        if field in transport:
+                            fields.append("runtime_" + key + "_http_transport_" + field + "=" + str(transport[field]))
             command = diagnostic.get("command", {})
             for field in ("operation", "exit_code"):
                 if field in command:

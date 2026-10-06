@@ -332,7 +332,7 @@ def ten_model():
     readback = dict(postgres_version_num=150008, auth_migrations=69, pooler_tenants=1,
         pooler_metadata_tables=5, migration_ledger_rows=74, session_column_type="uuid", ai_table_count=5,
         ai_provider_secret_rows=0, health_statuses={n: 200 for n in
-            ("auth", "kong_auth", "business_ready", "admin_service", "ai_gateway", "supavisor")},
+            ("auth", "kong_auth", "business_ready", "admin_service", "ai_gateway")} | {"supavisor": 204},
         native_health_exit_codes=dict(db=0, kong=0, rest=0), admin_boundary=dict(unauthorized=401, docs=404, openapi=404),
         admin_workflow=dict(create=True, reset=True, disable=True, role_denied=True), ai_workers=2,
         auth_session_cases=15, session_sql_readbacks=5, session_rows=1, session_revoked=True,

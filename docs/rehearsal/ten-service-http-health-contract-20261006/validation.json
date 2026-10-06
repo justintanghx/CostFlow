@@ -1,0 +1,47 @@
+{
+  "schema": "costflow.ten_service_http_health_validation.v1",
+  "reports": [
+    {
+      "file": "source-original-junit.xml",
+      "collected": 257,
+      "counted": 223,
+      "superseded_http_cases_excluded": 34,
+      "sha256": "da2f977e3354155565ca14d34d0777229e8c698e58ec582c27d388f111d8614a",
+      "bytes": 44637
+    },
+    {
+      "file": "http-final-junit.xml",
+      "collected": 35,
+      "counted": 35,
+      "superseded_http_cases_excluded": 0,
+      "sha256": "c5f1656659fc89d7297245c9851a3f454030b0f92ef5f33f4b2b64b78d63a91b",
+      "bytes": 5335
+    },
+    {
+      "file": "controller-final-junit.xml",
+      "collected": 21,
+      "counted": 21,
+      "superseded_http_cases_excluded": 0,
+      "sha256": "bfaef7f1874bd09a924c14729c6ebf8182839bea1710957e543390507a052158",
+      "bytes": 3619
+    }
+  ],
+  "unique_source_cases": 258,
+  "controller_cases": 21,
+  "unique_total_before_construction": 279,
+  "failed": 0,
+  "errors": 0,
+  "skipped": 0,
+  "source_count_method": "223 unchanged cases from original suite plus all35 final HTTP cases; superseded34 HTTP cases excluded",
+  "real_http_fixture": "loopback fixed204 accepted; fixed200 rejected; mocked DB/native Docker boundary",
+  "transport_regressions": "ConnectError errno111 after no response and after actual503 survives3 reductions, receipt reload and public stdout",
+  "ruff": "passed",
+  "diff_check": "passed",
+  "python_version": "Python 3.13.7",
+  "production_calls": 0,
+  "actions_dispatches": 0,
+  "native_ten_service_reruns": 0,
+  "new_resources": 0,
+  "review_required_for_new_tuple": true,
+  "budget_renewed": false
+}
