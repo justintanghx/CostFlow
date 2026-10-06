@@ -942,7 +942,10 @@ def test_signing_qa_exact_intake_separates_tokens_and_preserves_raw_outer(tmp_pa
     monkeypatch.setattr(assets.cloud_dev, 'check_source', lambda *args: checks.append(args))
     source = {'commit': COMMIT, 'tree': TREE}
     env = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'justintanghx/CostFlow-Signing', 'GITHUB_RUN_ATTEMPT': '1',
-        'RUNNER_ENVIRONMENT': 'github-hosted', 'RUNNER_OS': 'Windows', 'GITHUB_EVENT_NAME': 'push',
+        'RUNNER_ENVIRONMENT': 'github-hosted', 'RUNNER_OS': 'Windows', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+        'GITHUB_ACTOR': 'justintanghx', 'GITHUB_TRIGGERING_ACTOR': 'justintanghx',
+        'GITHUB_WORKFLOW_REF': 'justintanghx/CostFlow-Signing/' + assets.PAYLOAD_QA_WORKFLOW_PATH + '@refs/tags/' + assets.PAYLOAD_QA_TAG,
+        'GITHUB_SHA': 'a' * 40, 'GITHUB_WORKFLOW_SHA': 'a' * 40,
         'GITHUB_REF': 'refs/tags/' + assets.PAYLOAD_QA_TAG, 'FROZEN_SOURCE_SHA': COMMIT, 'FROZEN_SOURCE_TREE': TREE,
         'GITHUB_TOKEN': 'synthetic-own-token', 'COSTFLOW_SOURCE_READ_TOKEN': 'synthetic-source-token', 'RUNNER_TEMP': str(tmp_path)}
     meta = [{'id': r['asset_id'], 'name': r['name'], 'size': r['bytes'], 'digest': 'sha256:' + r['sha256'], 'state': 'uploaded',
@@ -1001,7 +1004,9 @@ def test_artifact_redirect_cannot_expand_credential_origin(redirect):
         assets._validate_artifact_redirect(redirect)
 
 
-@pytest.mark.parametrize('boundary', ['repository', 'tag', 'attempt', 'source', 'expired_clock', 'missing_token', 'same_token', 'outside_temp'])
+@pytest.mark.parametrize('boundary', ['repository', 'tag', 'attempt', 'source', 'actor', 'triggering_actor',
+    'workflow_path', 'push', 'workflow_call', 'missing_sha', 'malformed_sha', 'workflow_sha',
+    'expired_clock', 'missing_token', 'same_token', 'outside_temp'])
 def test_signing_qa_intake_blocks_before_any_network_or_output(tmp_path, monkeypatch, boundary):
     from datetime import UTC, datetime, timedelta
 
@@ -1009,12 +1014,21 @@ def test_signing_qa_intake_blocks_before_any_network_or_output(tmp_path, monkeyp
     binding = qa.payload_qa_binding(qa.cloud_dev.ROOT / 'scripts/cloud_windows_payload_qa_binding.json', qa.PAYLOAD_QA_BINDING_SHA256)
     source = {'commit': COMMIT, 'tree': TREE}
     env = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'justintanghx/CostFlow-Signing', 'GITHUB_RUN_ATTEMPT': '1',
-        'RUNNER_ENVIRONMENT': 'github-hosted', 'RUNNER_OS': 'Windows', 'GITHUB_EVENT_NAME': 'push',
+        'RUNNER_ENVIRONMENT': 'github-hosted', 'RUNNER_OS': 'Windows', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+        'GITHUB_ACTOR': 'justintanghx', 'GITHUB_TRIGGERING_ACTOR': 'justintanghx',
+        'GITHUB_WORKFLOW_REF': 'justintanghx/CostFlow-Signing/' + assets.PAYLOAD_QA_WORKFLOW_PATH + '@refs/tags/' + assets.PAYLOAD_QA_TAG,
+        'GITHUB_SHA': 'a' * 40, 'GITHUB_WORKFLOW_SHA': 'a' * 40,
         'GITHUB_REF': 'refs/tags/' + assets.PAYLOAD_QA_TAG, 'FROZEN_SOURCE_SHA': COMMIT, 'FROZEN_SOURCE_TREE': TREE,
         'GITHUB_TOKEN': 'synthetic-own-token', 'COSTFLOW_SOURCE_READ_TOKEN': 'synthetic-source-token', 'RUNNER_TEMP': str(tmp_path)}
-    keys = {'repository': 'GITHUB_REPOSITORY', 'tag': 'GITHUB_REF', 'attempt': 'GITHUB_RUN_ATTEMPT', 'source': 'FROZEN_SOURCE_SHA', 'missing_token': 'GITHUB_TOKEN'}
+    keys = {'repository': 'GITHUB_REPOSITORY', 'tag': 'GITHUB_REF', 'attempt': 'GITHUB_RUN_ATTEMPT', 'source': 'FROZEN_SOURCE_SHA',
+        'actor': 'GITHUB_ACTOR', 'triggering_actor': 'GITHUB_TRIGGERING_ACTOR', 'workflow_path': 'GITHUB_WORKFLOW_REF',
+        'missing_sha': 'GITHUB_SHA', 'workflow_sha': 'GITHUB_WORKFLOW_SHA', 'missing_token': 'GITHUB_TOKEN'}
     if boundary in keys:
         env[keys[boundary]] = ''
+    if boundary in {'push', 'workflow_call'}:
+        env['GITHUB_EVENT_NAME'] = boundary
+    if boundary == 'malformed_sha':
+        env['GITHUB_SHA'] = env['GITHUB_WORKFLOW_SHA'] = 'invalid'
     if boundary == 'same_token':
         env['COSTFLOW_SOURCE_READ_TOKEN'] = env['GITHUB_TOKEN']
     if boundary == 'outside_temp':
