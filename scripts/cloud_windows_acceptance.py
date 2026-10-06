@@ -357,8 +357,228 @@ def profile(root: Path, *, seed: bool = False) -> dict:
             "sqlite_integrity": "ok", "cache_canonical_hash": entry.canonical_hash}
 
 
-def uia(verb: str, target: int, *arguments: str) -> dict:
-    result = json.loads(command("winapp", "ui", verb, *arguments, "-a", str(target), "--json"))
+def functional_environment() -> dict:
+    """Keep download credentials and key configuration out of every QA child."""
+    from scripts import cloud_velopack_fixture
+
+    return cloud_velopack_fixture.child_environment(os.environ)
+
+
+def clear_functional_download_credentials() -> None:
+    """End the narrowly scoped read phase before packing or any native execution."""
+    if any("PFX" in name.upper() or name.upper().startswith("SIGNING_") for name in os.environ):
+        raise RuntimeError("Functional QA must not receive signing configuration")
+    for name in ("GITHUB_TOKEN", "GH_TOKEN", "COSTFLOW_SOURCE_READ_TOKEN"):
+        os.environ.pop(name, None)
+
+
+def functional_time_remaining(started: float) -> float:
+    """One monotonic 20-minute batch; a caller never restarts this clock per phase."""
+    elapsed = time.monotonic() - started
+    if not 0 <= elapsed < 1200:
+        raise RuntimeError("Functional batch time allocation exhausted")
+    return 1200 - elapsed
+
+
+def write_functional_summary(path: Path, source: dict, bindings: dict, stages: dict,
+                             pe_readbacks: list[dict]) -> dict:
+    """Only fixed public metadata is eligible for the <=2MiB, one-day report.
+
+    Raw logs, desktop snapshots, API bodies, manifests and binaries remain on the
+    ephemeral runner. Retention is a required upload setting, not implemented by
+    this local file writer; no upload capability is present here.
+    """
+    names = {"payload_readback", "pack_readback", "candidate_first_install", "ordinary_setup_upgrade",
+             "shipping_update_now", "automatic_restart", "second_cold_gui", "profile_preserved", "cleanup"}
+    if (set(source) != {"commit", "tree"} or any(re.fullmatch(r"[0-9a-f]{40}", value or "") is None
+            for value in source.values()) or not bindings
+            or set(bindings) - {"owner_binding_sha256", "manifest_sha256", "receipt_aggregate_sha256"}
+            or any(re.fullmatch(r"[0-9a-f]{64}", value or "") is None for value in bindings.values())
+            or set(stages) - names or any(value not in {"passed", "failed", "blocked", "not-executed"}
+            for value in stages.values()) or len(pe_readbacks) > 32):
+        raise RuntimeError("Public functional summary fields invalid")
+    readings = []
+    for row in pe_readbacks:
+        functional_native_policy(row["native_os_trust"], unsigned_generated=row["unsigned_pack_generated"])
+        if (re.fullmatch(r"[0-9a-f]{64}", row["sha256"]) is None or type(row["bytes"]) is not int
+                or not 0 < row["bytes"] <= 512 * 1024 * 1024
+                or type(row["cms_signature"]) is not bool or type(row["unsigned_pack_generated"]) is not bool
+                or row["signer_thumbprint"] is not None and re.fullmatch(r"[0-9A-F]{40}", row["signer_thumbprint"]) is None):
+            raise RuntimeError("Public PE summary fields invalid")
+        readings.append({key: row[key] for key in ("sha256", "bytes", "cms_signature", "signer_thumbprint",
+                                                   "unsigned_pack_generated")})
+        readings[-1]["native_os_trust"] = {key: row["native_os_trust"][key] for key in
+                                           ("status", "trusted", "state_closed", "policy")}
+    value = {"schema": "costflow.windows_payload_functional_summary.v1", "source": source,
+             "bindings": bindings, "stages": stages, "pe_readbacks": readings,
+             "release_qualified": False, "formal_trust_acceptance_qualified": False,
+             "trust_store_changed": False, "private_key_used": False,
+             "required_retention_days": 1, "max_report_bytes": 2097152}
+    raw = (json.dumps(value, sort_keys=True, allow_nan=False) + "\n").encode()
+    if len(raw) > 2097152 or path.is_symlink() or any(p.is_symlink() or p.is_junction() for p in path.parents):
+        raise RuntimeError("Public functional summary output refused")
+    with path.open("xb") as output:
+        output.write(raw)
+    return {"bytes": len(raw), "sha256": digest(path)}
+
+
+def functional_native_policy(native: dict, *, unsigned_generated: bool = False) -> None:
+    """Allow a bounded diagnostic, never relabel a chain failure as trusted.
+
+    Hash-bound signed bytes may encounter the two specific missing-trust-chain
+    statuses. Unknown policy errors, revoked/expired signatures and bad digests
+    stop. Only pack-generated, separately provenance-bound PEs may be unsigned.
+    """
+    statuses = {"0x00000000", "0x800b0109", "0x800b010a"}
+    if unsigned_generated:
+        statuses.add("0x800b0100")
+    if (type(unsigned_generated) is not bool or not isinstance(native, dict) or native.get("status") not in statuses
+            or native.get("state_closed") is not True
+            or native.get("policy") != "cache-only-no-revocation"
+            or type(native.get("trusted")) is not bool
+            or native["trusted"] != (native["status"] == "0x00000000")):
+        raise RuntimeError("Functional native policy blocked; no trust or protection changes permitted")
+
+
+def observe_functional_pe(path: Path, identity: dict, expected_signer: str | None, *,
+                          unsigned_generated: bool = False) -> dict:
+    """Read exact byte-bound PE/CMS/native facts; no packaged code execution.
+
+    The signing/archive adapter must independently authenticate PE-image proofs.
+    This readback does not turn CMS verification into PE-image qualification.
+    """
+    from scripts import cloud_windows_signature as signatures
+
+    if expected_signer is not None and re.fullmatch(r"[0-9A-F]{40}", expected_signer) is None:
+        raise RuntimeError("Exact public signer required")
+    if expected_signer is None and not unsigned_generated:
+        raise RuntimeError("Signed product role requires an exact signer")
+    if unsigned_generated and expected_signer is not None:
+        raise RuntimeError("Generated unsigned role cannot borrow a payload signer")
+    signatures._bound_file(path, identity["bytes"], identity["sha256"])
+    native = signatures._native_trust(path)
+    functional_native_policy(native, unsigned_generated=unsigned_generated)
+    cms = None
+    if native["status"] != "0x800b0100":
+        cms = signatures._cms_assessment(signatures._cms_payload(path))
+        if (cms.get("cms_signature") is not True or cms.get("code_signing_eku") is not True
+                or expected_signer is not None and cms.get("signer_thumbprint") != expected_signer):
+            raise RuntimeError("Functional CMS/signer binding differs")
+    elif not unsigned_generated:
+        raise RuntimeError("Signed role cannot be unsigned")
+    signatures._bound_file(path, identity["bytes"], identity["sha256"])
+    return {"sha256": identity["sha256"], "bytes": identity["bytes"], "native_os_trust": native,
+            "cms_signature": cms is not None, "signer_thumbprint": cms.get("signer_thumbprint") if cms else None,
+            "unsigned_pack_generated": native["status"] == "0x800b0100",
+            "pe_image_binding": "requires-authenticated-byte-bound-signing-record",
+            "formal_acceptance_qualified": False, "trust_store_changed": False,
+            "private_key_used": False}
+
+
+def functional_window_policy(current: dict, baseline: dict, login_windows: dict,
+                             image: Path, identity: dict, checks: dict) -> None:
+    """Keep the existing strict warning guard around explicitly bound login HWNDs.
+
+    Normal owned Qt login roots may be modal. The caller refreshes their native
+    handle/image binding; every other visible window retains the silent-install
+    guard, including system warnings and previously present warning windows.
+    """
+    from scripts import cloud_windows_historical_diagnostic as historical
+
+    if current.get("desktop") != "WinSta0/Default" or current.get("active") is not True:
+        raise RuntimeError("Functional diagnostic requires the active default desktop")
+    remaining = {**current, "windows": dict(current["windows"])}
+    for hwnd, owner in login_windows.items():
+        keys = [key for key, row in remaining["windows"].items() if row.get("hwnd") == hwnd]
+        row = remaining["windows"].get(keys[0]) if len(keys) == 1 else None
+        process = current["processes"].get(str(owner["pid"]))
+        if (row is None or row.get("visible") is not True or row.get("pid") != owner["pid"]
+                or process is None or process.get("created") != owner["created"]
+                or process.get("path") != owner["path"] or process.get("sha256") != owner["sha256"]
+                or process.get("session_id") != current["session_id"]):
+            raise RuntimeError("Functional login window identity changed")
+        if any(owner["pid"] in pids for pids in current["security"].values()):
+            raise RuntimeError("Security process cannot be a functional login target")
+        if (image.name != "CostFlow.exe" or Path(owner["path"]) != image.resolve()
+                or owner["sha256"] != identity["sha256"] or "binding" not in owner):
+            raise RuntimeError("Manifest-bound owned CostFlow login target required")
+        historical.bind_gui_target(hwnd, owner["pid"], (owner["created"], image.resolve()),
+                                   identity, owner["binding"], checks)
+        del remaining["windows"][keys[0]]
+    background = {**baseline, "windows": {
+        key: row for key, row in baseline["windows"].items() if row["hwnd"] not in login_windows}}
+    historical.guard_window_scope(remaining, background, "silent-install", {}, Path("CostFlow.exe"),
+                                  "0" * 64, checks)
+
+
+def invoke_functional_update(process, image: Path, identity: dict, username: str, update: str,
+                             warning_guard) -> dict:
+    """One reviewed Update Now control; read authorization alone never invokes it.
+
+    The batch supplies its strict global warning guard. No global input, warning
+    confirmation, focus change or elevation is performed here.
+    """
+    from scripts import cloud_windows_historical_diagnostic as historical
+
+    environment = functional_environment()
+    checks = {}
+    binding = historical.hold_owned_handle(process.pid, image.resolve())
+    try:
+        warning_guard()
+        tree = uia("inspect", process.pid, env=environment)
+        windows = [int(str(row.get("hwnd", 0)), 0) for row in tree["windows"]]
+        if len(windows) != 1 or not windows[0]:
+            raise RuntimeError("Exactly one owned native login root required for update")
+        hwnd = windows[0]
+        owner = (process.create_time(), image.resolve())
+        before = historical.bind_gui_target(hwnd, process.pid, owner, identity, binding, checks)
+        def read(verb, selector):
+            value = uia(verb, process.pid, selector, env=environment, window=hwnd)
+            if value.get("elementId") != selector:
+                raise RuntimeError("UIA runtime control identity changed")
+            return value
+        scoped_tree = uia("inspect", process.pid, env=environment, window=hwnd)
+        selected = historical.select_username(scoped_tree, lambda selector, _: read("get-value", selector), checks)
+        match = uia("search", process.pid, username, "--type", "Edit", env=environment, window=hwnd)["matches"][0]
+        user = read("get-property", selected["selector"])["element"]
+        if (selected["hwnd"] != hwnd or match.get("selector") != selected["selector"]
+                or user.get("isPassword") is not False or not historical.visible_element(user)):
+            raise RuntimeError("Visible nonpassword remembered username required")
+        matches = uia("search", process.pid, update, "--type", "Button", env=environment, window=hwnd)["matches"]
+        selector = matches[0].get("selector")
+        if (not isinstance(selector, str) or not selector or len(selector) > 256
+                or matches[0].get("name") != update):
+            raise RuntimeError("Exact reviewed runtime update selector required")
+        button = read("get-property", selector)["element"]
+        if (button.get("type") != "Button" or not historical.visible_element(button)
+                or button.get("isInvokable") is not True):
+            raise RuntimeError("Reviewed visible update button is unavailable")
+        refreshed = read("get-property", selector)["element"]
+        if refreshed != button or read("get-value", selected["selector"]).get("text") != USERNAME:
+            raise RuntimeError("Update control or remembered username changed before invoke")
+        warning_guard()
+        if historical.bind_gui_target(hwnd, process.pid, owner, identity, binding, checks) != before:
+            raise RuntimeError("Native target changed before update")
+        warning_guard()
+        if historical.gui_target_native_identity(hwnd, process.pid, owner, identity, binding, checks) != before:
+            raise RuntimeError("Native target changed immediately before update")
+        invoked = uia("invoke", process.pid, selector, "--action", "invoke", env=environment, window=hwnd)
+        if (invoked.get("elementId") != selector or invoked.get("hwnd") != hwnd
+                or invoked.get("requestedAction") != "invoke" or invoked.get("performedAction") != "invoke"
+                or invoked.get("pattern") != "InvokePattern"):
+            raise RuntimeError("Exact reviewed InvokePattern action was not observed")
+        warning_guard()
+        return {"invoked": True, "native_window_observed": True,
+                "username_prefill_observed": True, "global_input_used": False,
+                "formal_acceptance_qualified": False}
+    finally:
+        historical.close_owned_handle(binding)
+
+
+def uia(verb: str, target: int, *arguments: str, env: dict | None = None,
+        window: int | None = None) -> dict:
+    scope = ("-a", str(target)) if window is None else ("-w", str(window))
+    result = json.loads(command("winapp", "ui", verb, *arguments, *scope, "--json", env=env))
     if not isinstance(result, dict):
         raise RuntimeError("Native UIA result envelope invalid")
     if verb == "inspect" and not result.get("windows"):
