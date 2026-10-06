@@ -212,8 +212,10 @@ The read-only root-cause audit at **2026-10-06T11:38:24.691838Z** established th
 this caller loaded the published inert
 `/workspace/CostFlow-health-bootstrap/deployment/server-reference/ops.connection.template.json`.
 The five false flags and four null evidence references below are explicit
-published defaults, not an expired activation. The fixed execution task,
-report/policy bindings and prior successful invocation match; the current
+published defaults, not an expired activation. The template's historical task
+field matches the pinned adapter, the report/policy bindings match and the
+mounted ledger matches the October5 invocation; those facts do not identify
+the actual current execution thread. The current
 report source also includes shared transport/guard changes, so its complete
 file SHA must not be described as identical to the old source. The prior
 private activation file/mechanism has not been located or proven. The safe
@@ -222,34 +224,43 @@ root-cause receipt SHA is
 Zero API calls, credential-value reads, configuration changes or dispatches
 were made during that audit.
 
-The parent confirms the original **sole designated API/report worker is
-`01a1012d-4ad2-7008-a73f-5dae611d601c`**, not workstream D. Its original
-`/workspace/.costflow-ops/host-report.lock` and `host-report.state.json` are the
-permanent hourly guard. Matching task/terminal metadata in a mounted directory
-alone does not establish exclusive cross-environment custody. Continue through
-that original worker and verify its private operating confirmations and exact
-latest ledger under the same lock; do not reconstruct, copy or seed its ledger,
-activate D's public template, change identity/task binding, or invoke
-`cmd-im4yg8hw` from D. No successor handoff is established by this audit.
+The parent's correction from the original thread history supersedes the earlier
+claim that the October3 task was the sole current report worker:
+
+| Report provenance | Parent-confirmed original identifiers |
+| --- | --- |
+| October3 first report | Task `01a1012d-4ad2-7008-a73f-5dae611d601c`; `inv-t9eu1wgpw8` / `invt-t9eu1wgpw9`. That task has only its older ledger and has explicitly stopped all new reports. |
+| October5 report from the workstream D thread | `2026-10-05T04:26:37Z`; `inv-u9h4ru0nx7` / `invt-u9h4ru0nx8`; turn `01a10a4e-2584-72cf-9e93-56371b5af8e1`. |
+| October5 result provenance | `resultmsg_03d18aaf6cd3d6f7016ac3272ccb0087d0aaf2551aa4fd7d1c` |
+| Parent's bounded one-report instruction | `fco_01a10a4e-270d-70fa-8af7-2109b3f4d17f` |
+
+These identifiers were confirmed by the parent from original history, not newly
+retrieved from the provider by D. No formal state-handoff record between the
+October3 task and D was found. **Current executor designation and state
+continuity remain pending explicit resolution.** A later recovery-instruction
+tool call was cancelled with no confirmed delivery; it supplies no execution
+authority. The mounted `/workspace/.costflow-ops/host-report.lock` and
+`host-report.state.json` audit does not prove cross-environment custody or a
+completed handoff. Preserve each original ledger; do not reconstruct, copy,
+merge, clear or seed state, activate a private/public gate, change a task binding
+or invoke `cmd-im4yg8hw`. The October3 task must not be resumed based on its old
+receipt, and D's October5 one-report instruction does not authorize another call.
 
 | Existing private operator evidence to reconcile | Exact fields under `pc_off_fixed_report_route_proposal.fixed_adapter_activation` |
 | --- | --- |
 | Existing approved scope and designated state | `enabled`, `owner_approval_confirmed`, `grant_association_confirmed`, `network_route_confirmed`, `designated_state_continuity_confirmed` |
 | Existing evidence identifiers, never secret values | `owner_approval_reference`, `grant_confirmation_reference`, `network_confirmation_reference`, `state_confirmation_reference` |
-| Preserve fixed worker identity | `execution_task_id=01a1012d-4ad2-7008-a73f-5dae611d601c` |
+| Historical inert template binding, not proof of current worker identity | `execution_task_id=01a1012d-4ad2-7008-a73f-5dae611d601c`; leave unchanged pending reviewed designation/continuity resolution |
 
-The existing runbook already accepts bounded ongoing report use; reconciling
-these actual private confirmations at that worker needs no new CAM/key/TAT
-console permission or new report-scope owner decision. False or unknown evidence
-must remain blocked. The current instruction forbids configuration edits or
-re-dispatch, so D performs neither. Parent coordination of the original worker
-is required; whether that worker's private gate needs a repair remains unknown.
-If a repair is needed, record only verified existing confirmations in its
-private operator copy of the same approved source/template, preserving command,
-identity and state. Retain the old private bytes for rollback; do not change the
-published template, cloud command Content/Timeout, grant or credentials. The
-risk is duplicate hourly dispatch if custody is guessed, so the original sole
-worker and lock are prerequisites. The fixed body SHA remains
+The retained report-scope approval does not establish a current sole executor
+or resolve this continuity gap. False or unknown evidence must remain blocked;
+do not manufacture a migration proof or set confirmation flags from historical
+IDs. The current instruction authorizes this documentation correction only and
+forbids reports, recovery execution and private configuration activation. The
+prior private activation mechanism remains unknown. Parent designation and
+verified actual state continuity must precede any separately instructed future
+call; no configuration, command, grant or credential change is made here. The
+fixed body SHA remains
 `5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320` and
 host-helper SHA `13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e`.
 The report excludes dumps, DB/business queries and restoration; backup580 and

@@ -1,5 +1,31 @@
 # Server operations connection preparation
 
+## Current report provenance and continuity — 2026-10-06
+
+The parent checked the original thread history and corrected the executor
+attribution. October3 task `01a1012d-4ad2-7008-a73f-5dae611d601c` performed the
+first report `inv-t9eu1wgpw8/invt-t9eu1wgpw9`; it now holds only its older ledger
+and has explicitly stopped all new reports. October5's accepted
+`inv-u9h4ru0nx7/invt-u9h4ru0nx8`, observed at `2026-10-05T04:26:37Z`, was run by
+the workstream D thread under the parent's bounded one-report instruction. The original
+turn is `01a10a4e-2584-72cf-9e93-56371b5af8e1`, result is
+`resultmsg_03d18aaf6cd3d6f7016ac3272ccb0087d0aaf2551aa4fd7d1c` and instruction is
+`fco_01a10a4e-270d-70fa-8af7-2109b3f4d17f`. These are parent-confirmed provenance
+references, not a new cloud read or a state-transfer receipt.
+
+No formal handoff record between the October3 task and D has been located.
+**The current executor is pending explicit designation and verified actual
+state continuity.** Earlier statements retaining the October3 worker are
+historical operating instructions, superseded by this stop state. Neither its
+old ledger nor D's completed one-report instruction authorizes another report.
+Preserve all original state; do not copy, merge, reset or seed a ledger, activate
+private/public configuration, change a task binding or invoke the command.
+A later recovery-instruction tool call was cancelled without confirmed delivery;
+no report or recovery execution is authorized by this correction. The existing
+template remains inert and its historical task field is not proof of current
+execution identity. The [owner recovery page](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#host-only-refresh-stopped-at-the-current-activation-gate)
+retains the matching diagnostic facts and the same unresolved continuity boundary.
+
 ## Latest fixed control-plane read — 2026-10-06
 
 The existing optional Python3.13.7 SDK runtime completed the already authorized
@@ -22,7 +48,7 @@ and does not establish production recovery readiness.
 
 ## Latest accepted on-demand observation — 2026-10-05
 
-The current explicit delegation successfully used the existing credential and
+The bounded October5 delegation successfully used the existing credential and
 network route for one `cmd-im4yg8hw` invocation on Shanghai `lhins-aj1j9uqu`.
 The [published nonsecret report and exact audit evidence](rehearsal/live-host-report-20261005/README.md)
 bind **2026-10-05T04:26:37Z**, invocation **inv-u9h4ru0nx7** and task
@@ -1244,10 +1270,13 @@ another environment with a new directory could initialize a fresh ledger.
 Therefore a new task or AI must never activate a new executor merely because
 the source, credential or acceptance receipt is available.
 
-Until continuity is established, route every successor report request through
-the existing fresh worker above, coordinated by the parent. Keep successor
-activation disabled and do not run a duplicate report as a connectivity check.
-For a new task in the same saved executor, the designated worker must verify
+The October3 operating instruction was to route successor report requests
+through that fresh worker pending continuity. The [current provenance correction](#current-report-provenance-and-continuity--2026-10-06)
+supersedes that routing: the old worker has stopped, D's October5 call is
+historical and no current executor is designated. Keep activation disabled and
+stop new reports until the parent resolves actual continuity and designation;
+do not run a connectivity invocation. For any future accepted same-executor
+continuation, the designated worker must verify
 the original private state directory, permanent lock and durable ledger still
 exist with their required ownership/modes, and read the latest actual attempt
 state while holding the same lock. Confirm actual IDs, submission time and
@@ -1322,11 +1351,13 @@ their values. Valid unhealthy/stopped container states remain observations,
 not application-health acceptance. Current recovery metadata is exactly
 `not_supplied`/coveragefalse; publishing metadata remains separately approved.
 
-The parent designated **only fresh Recovery task
-`01a1012d-4ad2-7008-a73f-5dae611d601c`** for the now-accepted first live report.
-It remains the executor for bounded on-demand use until the continuity handoff
-above is established. This old preparation environment never executes it.
-For subsequent authorized use, give the designated worker the published
+The parent historically designated **fresh Recovery task
+`01a1012d-4ad2-7008-a73f-5dae611d601c`** for the accepted October3 first report.
+This does not establish its current authority: it has stopped new reports;
+the October5 D report has the separate bounded provenance recorded above and
+no formal handoff has been located. Current reports and activation remain
+stopped pending explicit designation and actual continuity. For a future
+separately instructed accepted use, give the designated worker the published
 canonical adapter SHA/tree and review/check results; it must fetch/verify that
 immutable source, preserve Python3.13.7 and the locked app environment, and use
 the existing separately hash-locked optional SDK runtime. No new secret,

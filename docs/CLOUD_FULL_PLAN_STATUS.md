@@ -44,16 +44,22 @@ memory/disk/swap was obtained; historical values remain stale. The owner page's
 [refresh result and smallest next action](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#host-only-refresh-stopped-at-the-current-activation-gate)
 distinguish the hourly report from consumed backup and list phase-specific
 memory/serial/disk alternatives plus the missing900second implementation.
-The next concrete action is a fixed report-route activation reconciliation,
-not permission for an unimplemented broad restore. No backup, alternate identity,
-command/configuration/permission change or restore was attempted.
+The next report prerequisite is explicit executor designation and actual
+state-continuity reconciliation; current instructions permit no report or
+activation. No backup, alternate identity, command/configuration/permission
+change or restore was attempted.
 The read-only root-cause audit found D loaded the deliberately inert published
-template, not a proven expired private worker activation. Parent has confirmed
-the original sole API/report worker is `01a1012d-4ad2-7008-a73f-5dae611d601c`;
-its permanent hourly guard must remain there. D must not reconstruct/copy its
-ledger, activate the template or issue a report. Existing bounded report approval
-needs verified private operating confirmations at that original worker, not new
-CAM/key/TAT permissions; the prior private activation mechanism remains unknown.
+template, not a proven expired private worker activation. The parent's original
+history correction confirms October5 `inv-u9h4ru0nx7/invt-u9h4ru0nx8` was executed
+by D under a bounded one-report instruction; October3 task
+`01a1012d-4ad2-7008-a73f-5dae611d601c` has an older ledger and has stopped all new
+reports. There is no located formal handoff record between them, so the former
+"sole current worker" attribution is withdrawn. Current designation and
+continuity remain pending; preserve both original states and do not copy/reset
+ledgers, invoke or activate private/public configuration. The [owner page's
+provenance table](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#host-only-refresh-stopped-at-the-current-activation-gate)
+records the exact original turn/result/instruction identifiers. A cancelled
+recovery-instruction delivery has no confirmed receipt and no execution authority.
 The [offline supervised-helper preparation](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#offline-supervised-helper-preparation)
 adds opt-in cgroup controls, detached EOF/deadline cleanup, independent normal
 completion absence and closed terminal handling to the retained restore helper.
