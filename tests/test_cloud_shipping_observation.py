@@ -372,6 +372,8 @@ class Response(io.BytesIO):
         self.status, self.close_fails = status, close_fails
         self.headers = {}
 
+    __del__ = io.BytesIO.close
+
     def close(self):
         super().close()
         if self.close_fails:
@@ -527,7 +529,7 @@ def test_invalid_apply_budget_never_reads_credential_or_builds_adapter(prepared,
     monkeypatch.setattr(qa.os.environ, 'get', lambda key, *args: pytest.fail('Invalid budget must not access credential') if key == 'GITHUB_TOKEN' else existing_get(key, *args))
     monkeypatch.setattr(qa, 'GitHubApi', lambda *args: pytest.fail('Invalid budget must not construct adapter'))
     assert qa.main(['--source-commit', SOURCE, '--source-tree', SOURCE_TREE, '--budget', str(path), '--receipt', str(tmp_path / 'state.json'), '--apply', '--confirm', qa.CONFIRM]) == 1
-    assert json.loads(capsys.readouterr().out)['failure'] == 'budget-age'
+    assert json.loads(capsys.readouterr().out)['failure'] == 'owner-installation-required-use-dispatch-only'
     assert not (tmp_path / 'state.json').exists()
 
 

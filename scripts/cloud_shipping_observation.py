@@ -23,10 +23,11 @@ from pathlib import Path
 import yaml
 
 try:
-    from scripts import cloud_dev, cloud_release_assets
+    from scripts import cloud_dev, cloud_release_assets, cloud_shipping_admission
 except ImportError:
     import cloud_dev
     import cloud_release_assets
+    import cloud_shipping_admission
 
 REPO = "justintanghx/CostFlow-Signing"
 ROOT = f"/repos/{REPO}"
@@ -459,7 +460,7 @@ class Coordinator:
             self.empty_runs("status=" + status)
         self.state["dispatch_started_utc"] = self.clock.now().isoformat()
         try:
-            status, value = self.post("dispatch", f"/actions/workflows/{WORKFLOW_ID}/dispatches", {"ref": TAG, "inputs": {}}, allowed=(200, 204))
+            status, value = self.post("dispatch", f"/actions/workflows/{WORKFLOW_ID}/dispatches", {"ref": TAG, "inputs": self.dispatch_inputs()}, allowed=(200, 204))
             if status == 200:
                 run_id = value.get("workflow_run_id")
                 require(type(run_id) is int and run_id > 0 and value.get("run_url") == "https://api.github.com" + ROOT + f"/actions/runs/{run_id}" and value.get("html_url") == f"https://github.com/{REPO}/actions/runs/{run_id}", "dispatch-response")
@@ -479,6 +480,9 @@ class Coordinator:
             self.state["status"] = "uncertain"
             self.journal.save()
         self.observe()
+
+    def dispatch_inputs(self):
+        return {}
 
     def check_run(self, run):
         require(type(run.get("id")) is int and run["id"] > 0 and type(run.get("workflow_id")) is int and run["workflow_id"] == WORKFLOW_ID and type(run.get("run_attempt")) is int and run["run_attempt"] == 1 and run.get("head_sha") == self.state["installed_commit"] and run.get("head_branch") == TAG and run.get("event") == "workflow_dispatch" and run.get("path") in {PREPARED_PATH, PREPARED_PATH + "@" + TAG_REF}, "run-identity")
@@ -533,13 +537,16 @@ class Coordinator:
                 require(final["workflow_runs"][0].get("status") == "completed" and final["workflow_runs"][0].get("conclusion") == conclusion, "run-status")
                 self.check_refs(tag=True)
                 self.state.update(status="completed", workflow_conclusion=conclusion,
-                                  observed_goal_workflow_succeeded=conclusion == job.get("conclusion") == "success" and diagnostic and goal and safe)
+                                  observed_goal_workflow_succeeded=conclusion == job.get("conclusion") == "success" and diagnostic and goal and safe and self.extra_observation_gate(checks))
                 if "dispatch" not in self.state["posts_confirmed"]:
                     self.confirmed("dispatch")  # Unique run proves uncertain dispatch accepted.
                 self.journal.save()
                 return
             self.clock.sleep(10)
         raise Blocked("observation-deadline")
+
+    def extra_observation_gate(self, checks):
+        return True
 
 
 def coordinate(prepared, budget_raw, api, receipt, *, confirmed=False, clock=None):
@@ -581,10 +588,10 @@ def resume_observation(prepared, api, receipt, *, clock=None):
     return state
 
 
-def validate_resume_state(value, prepared):
+def validate_resume_state(value, prepared, *, expected_state=None, stages=STAGES, extra_hashes=(), extra_failures=()):
     """Validate every stored public field before any GET, save or stdout."""
-    base = initial_state(prepared)
-    hashes = {"budget_raw_sha256", "admission_sha256", "rendered_workflow_sha256", "old_refs_sha256"}
+    base = initial_state(prepared) if expected_state is None else expected_state
+    hashes = {"budget_raw_sha256", "admission_sha256", "rendered_workflow_sha256", "old_refs_sha256", *extra_hashes}
     required = set(base) | hashes | {"checked_utc", "dispatch_started_utc"}
     optional = {"failure", "http_status", "dispatch_http_status", "dispatch_definitively_rejected"}
     require(isinstance(value, dict) and required <= set(value) <= required | optional, "journal")
@@ -594,7 +601,7 @@ def validate_resume_state(value, prepared):
         require(full_sha(value[key]), "journal")
     for key in hashes:
         require(isinstance(value[key], str) and re.fullmatch(r"[0-9a-f]{64}", value[key]) is not None, "journal")
-    require(value["posts_attempted"] == list(STAGES) and isinstance(value["posts_confirmed"], list) and value["posts_confirmed"] == list(STAGES)[:len(value["posts_confirmed"])], "journal")
+    require(value["posts_attempted"] == list(stages) and isinstance(value["posts_confirmed"], list) and value["posts_confirmed"] == list(stages)[:len(value["posts_confirmed"])], "journal")
     require(value["run_id"] is None or type(value["run_id"]) is int and value["run_id"] > 0, "journal")
     require(value["uncertain_post"] in {None, "dispatch"} and value["stage"] in {"dispatch", "observe"} and value["status"] in {"prepared", "uncertain", "blocked", "observing", "completed"}, "journal")
     require(value["workflow_conclusion"] in {None, "success", "failure", "cancelled", "timed_out", "action_required", "neutral", "skipped", "stale"}, "journal")
@@ -606,7 +613,7 @@ def validate_resume_state(value, prepared):
     require(value.get("dispatch_http_status") not in {400, 401, 403, 404, 409, 422}, "dispatch-rejected")
     require("dispatch_definitively_rejected" not in value or value["dispatch_definitively_rejected"] is False, "dispatch-rejected")
     if "failure" in value:
-        require(value["failure"] in {"api", "operation", "deadline", "observation-deadline", "refs-drift", "main-drift", "run-identity", "run-switch", "run-disappeared", "run-status", "jobs", "ambiguous-runs", "dispatch-response"}, "journal")
+        require(value["failure"] in {"api", "operation", "deadline", "observation-deadline", "refs-drift", "main-drift", "run-identity", "run-switch", "run-disappeared", "run-status", "jobs", "ambiguous-runs", "dispatch-response", *extra_failures}, "journal")
     require(isinstance(value["checked_utc"], str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z", value["checked_utc"]) is not None, "journal")
     require(isinstance(value["dispatch_started_utc"], str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?\+00:00", value["dispatch_started_utc"]) is not None, "journal")
     try:
@@ -621,6 +628,256 @@ def validate_resume_state(value, prepared):
     return result
 
 
+STATIC_PLAN_SHA256 = "0e46416329e749f2c01b74ff0e8059cf298104806783f0f243cc6bae53d73092"
+STATIC_TEMPLATE_SHA256 = "20a833eccd568a216a05f37ec15c771b55b2b6e78b506b924c8fc655235e3158"
+DISPATCH_CONFIRM = "DISPATCH ONE INSTALLED QA TAG ONCE"
+DISPATCH_SCHEMA = "costflow.shipping_observation_dispatch.v1"
+
+
+def prepare_static(source_commit, source_tree):
+    root = cloud_dev.ROOT / "scripts/qa/shipping-observation"
+    try:
+        plan_raw = (root / "dispatch-plan.json").read_bytes()
+        template = (root / "signing-shipping-dispatch-only.yml").read_bytes()
+        engine = (cloud_dev.ROOT / "scripts/cloud_shipping_admission.py").read_bytes()
+    except OSError:
+        raise Blocked("material") from None
+    require(sha256(plan_raw) == STATIC_PLAN_SHA256 and sha256(template) == STATIC_TEMPLATE_SHA256, "material")
+    plan = decode_json(plan_raw)
+    require(sha256(engine) == plan["admission_engine"]["sha256"], "material")
+    require(plan["template"]["registered_workflow_id"] == WORKFLOW_ID and plan["template"]["destination_path"] == PREPARED_PATH
+            and plan["template"]["new_tag"] == TAG, "material")
+    workflow = yaml.load(template, Loader=yaml.BaseLoader)
+    names = set(plan["dispatch_inputs"])
+    require(names == {"resource_admission_json", "resource_admission_sha256"}
+            and workflow["on"] == {"workflow_dispatch": {"inputs": {n: {"required": "true", "type": "string"} for n in names}}}, "material")
+    gate = workflow["jobs"]["observed_unqualified"]["steps"][0]
+    require(gate["env"]["RESOURCE_ADMISSION_JSON"] == "${{ inputs.resource_admission_json }}"
+            and gate["env"]["RESOURCE_ADMISSION_SHA256"] == "${{ inputs.resource_admission_sha256 }}"
+            and decode_json(gate["env"]["COSTFLOW_ADMISSION_POLICY_JSON"]) == plan["admission_policy"], "material")
+    embedded = re.search(r"FromBase64String\('([A-Za-z0-9+/=]+)'\)", gate["run"])
+    require(embedded is not None and base64.b64decode(embedded[1], validate=True) == engine
+            and "${{" not in gate["run"], "material")
+    prepared = Prepared(source_commit, source_tree, plan, template)
+    prepared.source_check()
+    return prepared
+
+
+def static_budget_value(raw, now, prepared):
+    try:
+        return cloud_shipping_admission.validate(raw, now, prepared.plan["admission_policy"])
+    except cloud_shipping_admission.AdmissionError as error:
+        raise Blocked(str(error)) from None
+
+
+def dispatch_state(prepared):
+    state = initial_state(prepared)
+    state.update(schema=DISPATCH_SCHEMA, material_commit=prepared.source_commit,
+                 template_sha256=STATIC_TEMPLATE_SHA256)
+    return state
+
+
+def installation_value(raw, prepared):
+    require(isinstance(raw, bytes) and len(raw) <= 8192, "installation")
+    value = decode_json(raw)
+    expected = {"schema": "costflow.shipping_observation_installation.v1", "repository": REPO,
+                "workflow_id": WORKFLOW_ID, "tag": TAG, "base_commit": BASE_COMMIT, "base_tree": BASE_TREE,
+                "source_commit": prepared.source_commit, "source_tree": prepared.source_tree,
+                "template_sha256": STATIC_TEMPLATE_SHA256, "owner_reviewed": True,
+                "input_registration_one_attempt_approved": True}
+    variable = {"installed_commit", "installed_tree", "installed_blob", "old_refs_sha256"}
+    require(isinstance(value, dict) and set(value) == set(expected) | variable, "installation")
+    for key, expected_value in expected.items():
+        require(type(value[key]) is type(expected_value) and value[key] == expected_value, "installation")
+    require(all(full_sha(value[k]) for k in variable - {"old_refs_sha256"})
+            and re.fullmatch(r"[0-9a-f]{64}", str(value["old_refs_sha256"]))
+            and value["installed_blob"] == git_blob_sha(prepared.template), "installation")
+    return value
+
+
+class ControlApi:
+    """Actions/Metadata control; Git requests and every other POST are refused."""
+
+    def __init__(self, api):
+        self.api = api
+
+    def request(self, method, path, body=None, allowed=(200,)):
+        require(method == "POST" and path == ROOT + f"/actions/workflows/{WORKFLOW_ID}/dispatches"
+                or method == "GET" and (path in {"/user", ROOT} or path.startswith(ROOT + "/actions/")), "control-api-path")
+        return self.api.request(method, path, body, allowed=allowed)
+
+
+class ReadOnlyPreflightApi:
+    """Explicit Contents-read prerequisite; never grants permission or writes Git."""
+
+    def __init__(self, api):
+        self.api = api
+
+    def request(self, method, path, body=None, allowed=(200,)):
+        require(method == "GET" and body is None and path.startswith(ROOT + "/git/"), "git-read-path")
+        try:
+            return self.api.request(method, path, allowed=allowed)
+        except ApiFailure as error:
+            failure = ApiFailure(error.status)
+            failure.args = ("git-read-unavailable",)
+            raise failure from None
+
+
+class DispatchCoordinator(Coordinator):
+    def __init__(self, prepared, budget_raw, api, journal, clock=None, *, git_api):
+        require(isinstance(git_api, ReadOnlyPreflightApi), "git-read-adapter-required")
+        super().__init__(prepared, budget_raw, ControlApi(api), journal, clock)
+        self.git_api = git_api
+
+    def get(self, suffix, *, root=ROOT, allowed=(200,)):
+        if root == ROOT and suffix.startswith("/git/"):
+            require(self.clock.monotonic() < self.deadline, "deadline")
+            _, value = self.git_api.request("GET", root + suffix, allowed=allowed)
+            require(self.clock.monotonic() < self.deadline, "deadline")
+            return value
+        return super().get(suffix, root=root, allowed=allowed)
+
+    def preflight(self):
+        self.prepared.source_check()
+        budget = static_budget_value(self.raw, self.clock.now(), self.prepared)
+        self.state.update(budget_raw_sha256=sha256(self.raw), admission_sha256=sha256(self.raw),
+                          checked_utc=budget["checked_utc"], rendered_workflow_sha256=STATIC_TEMPLATE_SHA256,
+                          admission_ledger_sha256=sha256(json.dumps(budget["reservation_ledger"], sort_keys=True, separators=(",", ":")).encode()))
+        actor = self.get("", root="/user")
+        require(type(actor.get("id")) is int and actor["id"] == OWNER_ID and actor.get("login") == OWNER, "actor")
+        self.registration()
+        base = self.get("/git/commits/" + BASE_COMMIT)
+        require(base.get("sha") == BASE_COMMIT and base.get("tree", {}).get("sha") == BASE_TREE, "base")
+        original = tree_entries(self.get("/git/trees/" + BASE_TREE + "?recursive=1"), BASE_TREE)
+        paths = {p for p in original if p.startswith(".github/workflows/") and p.endswith((".yml", ".yaml"))}
+        require(paths == {FIXED_PATH, PREPARED_PATH}, "workflow-closure")
+        for path in sorted(paths):
+            mode, kind, sha = original[path]
+            require((mode, kind) == ("100644", "blob"), "workflow-closure")
+            workflow = yaml.load(blob_content(self.get("/git/blobs/" + sha), sha), Loader=yaml.BaseLoader)
+            events = workflow.get("on") if isinstance(workflow, dict) else None
+            require(events == "workflow_dispatch" or isinstance(events, dict) and set(events) == {"workflow_dispatch"}, "workflow-closure")
+            if path == PREPARED_PATH:
+                guards = [str(j.get("if", "")).strip().removeprefix("${{").removesuffix("}}").strip() for j in workflow.get("jobs", {}).values()]
+                require(guards and all((g == "false" or g.startswith("false &&")) and "||" not in g for g in guards), "prepared-guard")
+        commit = self.get("/git/commits/" + self.state["installed_commit"])
+        require(commit.get("sha") == self.state["installed_commit"] and commit.get("tree", {}).get("sha") == self.state["installed_tree"]
+                and [p.get("sha") for p in commit.get("parents", [])] == [BASE_COMMIT], "installation")
+        installed = tree_entries(self.get("/git/trees/" + self.state["installed_tree"] + "?recursive=1"), self.state["installed_tree"])
+        require(set(installed) == set(original) and installed[PREPARED_PATH] == ("100644", "blob", self.state["installed_blob"]), "installation")
+        for path in original:
+            if path in {".github", ".github/workflows"}:
+                require(installed[path][:2] == original[path][:2] == ("040000", "tree"), "installation")
+            elif path != PREPARED_PATH:
+                require(installed[path] == original[path], "installation")
+        require(blob_content(self.get("/git/blobs/" + self.state["installed_blob"]), self.state["installed_blob"]) == self.prepared.template, "installation")
+        self.check_refs(tag=True)  # Always live; the owner binding cannot replace this GET.
+        self.empty_runs("branch=" + TAG)
+        for status in ACTIVE:
+            self.empty_runs("status=" + status)
+        artifact = self.get("/actions/artifacts/11406935685")
+        frozen = self.prepared.plan["frozen_existing_inputs"]["artifact"]
+        require(type(artifact.get("id")) is int and artifact["id"] == frozen["artifact_id"] and artifact.get("expired") is False
+                and artifact.get("expires_at") == frozen["expiry_utc"] and artifact.get("name") == frozen["artifact_name"], "artifact")
+        self.journal.save()
+
+    def install(self):
+        raise Blocked("owner-installation-required")
+
+    def gate(self, tag=False):
+        self.prepared.source_check()
+        static_budget_value(self.raw, self.clock.now(), self.prepared)
+        self.check_refs(tag=True)
+        require(self.clock.monotonic() < self.deadline, "deadline")
+        static_budget_value(self.raw, self.clock.now(), self.prepared)
+
+    def post(self, stage, path, body, allowed=(200, 204)):
+        require(stage == "dispatch" and path == f"/actions/workflows/{WORKFLOW_ID}/dispatches"
+                and not self.state["posts_attempted"], "post-already-attempted")
+        self.gate(tag=True)
+        self.state.update(stage="dispatch", uncertain_post="dispatch")
+        self.state["posts_attempted"].append("dispatch")
+        self.journal.save()
+        require(self.clock.monotonic() < self.deadline, "deadline")
+        static_budget_value(self.raw, self.clock.now(), self.prepared)
+        result = self.api.request("POST", ROOT + path, body, allowed=allowed)
+        require(self.clock.monotonic() < self.deadline, "deadline")
+        return result
+
+    def dispatch_inputs(self):
+        return {"resource_admission_json": self.raw.decode("utf-8"), "resource_admission_sha256": sha256(self.raw)}
+
+    def extra_observation_gate(self, checks):
+        return checks.get("Original clock and externally reviewed free resource admission") == "success"
+
+
+def dispatch_installed(prepared, budget_raw, installation_raw, api, receipt, *, git_api, confirmed=False, clock=None):
+    state = dispatch_state(prepared)
+    journal = Journal(receipt, state)
+    try:
+        require(confirmed is True, "approval")
+        binding = installation_value(installation_raw, prepared)
+        state.update({k: binding[k] for k in {"installed_commit", "installed_tree", "installed_blob", "old_refs_sha256"}})
+        worker = DispatchCoordinator(prepared, budget_raw, api, journal, clock, git_api=git_api)
+        worker.preflight()
+        worker.dispatch()
+    except Exception as error:
+        state["status"] = "uncertain" if state["uncertain_post"] else "blocked"
+        state["failure"] = str(error) if isinstance(error, Blocked) else "operation"
+        if isinstance(error, ApiFailure):
+            state["http_status"] = error.status
+        journal.save()
+    finally:
+        journal.close()
+    return state
+
+
+def resume_dispatch(prepared, api, receipt, *, git_api, clock=None):
+    prepared.source_check()
+    journal = Journal.read_only_resume(receipt)
+    try:
+        state = validate_resume_state(journal.state, prepared, expected_state=dispatch_state(prepared),
+                                      stages=("dispatch",), extra_hashes=("admission_ledger_sha256",),
+                                      extra_failures=("git-read-unavailable",))
+        journal.state = state
+        worker = DispatchCoordinator(prepared, b"", api, journal, clock, git_api=git_api)
+        try:
+            worker.observe()
+        except Exception as error:
+            state["status"] = "uncertain" if state["uncertain_post"] else "blocked"
+            state["failure"] = str(error) if isinstance(error, Blocked) else "operation"
+            journal.save()
+    finally:
+        journal.close()
+    return state
+
+
+def static_main(args):
+    prepared = prepare_static(args.source_commit, args.source_tree)
+    if not args.apply and not args.observe_only:
+        state = dispatch_state(prepared)
+        state.update(offline_prepared=True, network_requests=0, ready_for_fresh_budget=False,
+                     prerequisites=["owner static installation and binding", "live Signing Contents-read preflight",
+                                    "owner approval of unproven tag input registration", "fresh official usage and reservation ledger",
+                                    "existing runner Python >=3.11 for standalone first-step admission"])
+        return state
+    require(args.receipt is not None and not (args.apply and args.observe_only), "approval")
+    if args.observe_only:
+        api = GitHubApi(os.environ.get("GITHUB_TOKEN"))
+        return resume_dispatch(prepared, api, args.receipt, git_api=ReadOnlyPreflightApi(api))
+    require(args.confirm == DISPATCH_CONFIRM and args.installation is not None and args.budget is not None, "approval")
+    with args.installation.open("rb") as source:
+        binding = source.read(8193)
+    installation_value(binding, prepared)
+    with args.budget.open("rb") as source:
+        raw = source.read(8193)
+    static_budget_value(raw, Clock.now(), prepared)
+    # No additional credential is discovered; current Actions-only tokens fail Git GET closed.
+    api = GitHubApi(os.environ.get("GITHUB_TOKEN"))
+    return dispatch_installed(prepared, raw, binding, api, args.receipt,
+                              git_api=ReadOnlyPreflightApi(api), confirmed=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-commit", required=True)
@@ -630,8 +887,15 @@ def main(argv=None):
     parser.add_argument("--confirm")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--observe-only", action="store_true")
+    parser.add_argument("--dispatch-only", action="store_true")
+    parser.add_argument("--installation", type=Path)
     args = parser.parse_args(argv)
     try:
+        if args.dispatch_only:
+            result = static_main(args)
+            print(json.dumps(result, sort_keys=True))
+            return 0 if result.get("offline_prepared") or result["status"] == "completed" and result["observed_goal_workflow_succeeded"] else 1
+        require(not args.apply, "owner-installation-required-use-dispatch-only")
         prepared = prepare(args.source_commit, args.source_tree)
         if args.observe_only:
             require(not args.apply and args.receipt is not None, "approval")
@@ -640,7 +904,8 @@ def main(argv=None):
             return 0 if result["status"] == "completed" and result["observed_goal_workflow_succeeded"] else 1
         if not args.apply:
             result = initial_state(prepared)
-            result.update(ready_for_fresh_budget=True, network_requests=0, budget_fields=list(prepared.plan["resource_admission_required_schema"]) + ["official_billable_usd", "official_budget_usd", "official_stop_usage", "unledgered_conservative_reserve_units_kept", "this_observation_units_reserved_once"])
+            result.update(ready_for_fresh_budget=False, legacy_apply_retired=True, use_dispatch_only=True,
+                          network_requests=0, budget_fields=list(prepared.plan["resource_admission_required_schema"]) + ["official_billable_usd", "official_budget_usd", "official_stop_usage", "unledgered_conservative_reserve_units_kept", "this_observation_units_reserved_once"])
             print(json.dumps(result, sort_keys=True))
             return 0
         require(args.confirm == CONFIRM and args.budget is not None and args.receipt is not None, "approval")
@@ -653,7 +918,9 @@ def main(argv=None):
         print(json.dumps(result, sort_keys=True))
         return 0 if result["status"] == "completed" and result["observed_goal_workflow_succeeded"] else 1
     except Exception as error:
-        print(json.dumps({"schema": SCHEMA, "status": "blocked", "failure": str(error) if isinstance(error, Blocked) else "operation", "release_qualified": False}))
+        print(json.dumps({"schema": DISPATCH_SCHEMA if args.dispatch_only else SCHEMA, "status": "blocked",
+                          "failure": str(error) if isinstance(error, Blocked) else "operation",
+                          "functional_passed": False, "formal_trust_acceptance_qualified": False, "release_qualified": False}))
         return 1
 
 

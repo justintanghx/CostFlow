@@ -4,8 +4,11 @@
 
 | 材料 | 仓库相对路径 |
 | --- | --- |
-| Signing 单 job 模板 | `scripts/qa/shipping-observation/signing-shipping-observed-unqualified.yml` |
-| 冻结输入、限制、安装顺序和 owner 回读 | `scripts/qa/shipping-observation/install-plan.json` |
+| 当前静态 Signing 单 job 模板 | `scripts/qa/shipping-observation/signing-shipping-dispatch-only.yml` |
+| 当前准入 policy、冻结输入与 dispatch 合同 | `scripts/qa/shipping-observation/dispatch-plan.json` |
+| 当前共享客户端/runner 准入引擎 | `scripts/cloud_shipping_admission.py` |
+| 历史内嵌预算模板（不再安装或执行） | `scripts/qa/shipping-observation/signing-shipping-observed-unqualified.yml` |
+| 历史安装方案与 owner 回读证据 | `scripts/qa/shipping-observation/install-plan.json` |
 | 原始 owner binding，单一副本 | `scripts/cloud_windows_payload_qa_binding.json` |
 | 原始 Velopack 工具锁 | `scripts/cloud_velopack_tool_lock.json` |
 | 诊断、安全回执校验 CLI | `scripts/cloud_windows_acceptance.py` |
@@ -28,7 +31,9 @@ GitHub 要求手动入口的文件存在于默认分支；dispatch API 接受 wo
 
 owner 已确认 repository secret **`COSTFLOW_FIXED_SOURCE_READ_TOKEN`** 存在，模板两处都使用此准确名称。QA 不引用另外两个 PFX secret，不选 job environment，不建立 token/secret，不扩 scope，不读取或输出 secret 值。Signing 自身 `${{ github.token }}` 仅用于读取步骤的 `actions:read`。本 worker 之前 connector 的目录 GET 404 是历史记录；它不再表示文件名或 SourceRead 名称未知。本 worker 未独立读取 owner 的原始 YAML、blob hash 或默认 tree，C 使用已返回的 owner 包，不需重复名称查询。
 
-## C 的安装和单次手动执行边界
+## 历史：C 的内嵌预算安装方案（已停用）
+
+以下仅保留旧审核证据。占位填充及空 inputs dispatch 均已被下方“当前入口：owner 静态安装，Control 单次 dispatch”取代，不得按这些历史步骤安装或执行。
 
 1. 在任何 Signing 写入前，C 确认实际安装 base commit/tree 和 ref/branch；若仅创建无 ref 更新的 commit 对象，明确该模式。使用已返回的全部 YAML（包括 disabled/false guard）、blob/hash 与 inventory，先排除安装 branch push、路径过滤、新 branch create 和递归 workflow_run，再排除新 tag 的 push/create 及 QA dispatch 后的调用链。递归涵盖名称通配和 requested/in_progress/completed，沿可达 workflow_call/composite/dispatcher 检查；动态条件无法排除则阻断。owner 已回报两个 main 文件均仅手动触发，但该事实不能替代实际安装 ref 的写入前审核或 main 漂移检查。
 2. 经独立审核和安装授权后，仅把本模板的内容准备在隔离提交的 **`.github/workflows/cloud-signing-prepared.yml`**。保留 main `181cc0703fece4a6dbe187c068a3945497b437bc`、旧 refs 和其 workflow blob 不变；记录实际安装 commit、完整 workflow hash、单 job/20 分钟与全部 immutable action/source pin。未授权时只准备材料。
@@ -38,7 +43,7 @@ owner 已确认 repository secret **`COSTFLOW_FIXED_SOURCE_READ_TOKEN`** 存在�
 
 本任务没有安装 Signing entry、创建 tag、dispatch、取得真实二进制、执行 Windows 或改 trust store。精确 registration/manual route 已准备，实际执行仍待上述输入与批准。
 
-## 资源、输入和资格
+## 资源、输入和资格（历史快照；当前准入使用新鲜账本）
 
 父线程转交的 owner 官方资源快照为 `2026-10-06T13:09:50Z`：免费余额 541.7、billable $0、budget $0、StopUsage Yes。本观察 40 单位只预留一次；未入账保守预留 252.7 不释放，保守余量 `541.7 -40 -252.7 =249.0`。artifact `470095595 +2097152 =472192747 B <486539264 B`，余量 14346517 B。当前 worker 未重读 provider 原响应；这不是最终账单或本观察实际扣账，不填充实时 admission 占位。保持旧预留，避免重复扣账；安装后及 dispatch 前复核。
 
@@ -48,32 +53,40 @@ QA job 使用 Windows 2025，最多 20 分钟/40 免费单位；首步骤计时�
 
 诊断 CLI 的功能结果仍为 `passed=false`/exit 1。只有专用 observed checker 可在精确窗口绑定、其余守卫及清理无实际债务时完成观察目标；自然非零退出、安全/基础设施失败或不完整清理仍阻断。安全回执可保留失败事实，不把失败改为成功。本模板不授予窗口内容契约、无安全警告、公信任、安装器签名或正式 release 资格；Linux 合同测试不算 native Windows 验收。
 
-## 可迁移的连续一次协调入口
+## 当前入口：owner 静态安装，Control 单次 dispatch
 
-`scripts/cloud_shipping_observation.py` 将上述已审顺序放在一次调用中；沿用原始材料 commit `41792446b23cf23bd4696b4ec96ab0a2f719d332`、模板 SHA256 `62812d141decf472030fc88c87a3e45491263cc0a9fc8346f84758c0c3135bff`，不更改原模板或安装计划字节。Signing base commit/tree 固定为 `181cc0703fece4a6dbe187c068a3945497b437bc` / `7e41ee01d2d6cf33d8513e2038b8bdfe5fd8d9ae`。该入口是源代码准备，当前没有真实 Signing 调用、tag 或 dispatch，现有云 API GET 404 阻断仍待解决。
+旧 `install-plan.json`、原预算内嵌模板及已发布 41792446/62812d 材料保留为历史证据。旧一体安装 `--apply` 已在 credential/API 构造前拒绝；当前规范材料为 [dispatch-plan.json](dispatch-plan.json)、[静态模板](signing-shipping-dispatch-only.yml)、共享 [准入引擎](../../cloud_shipping_admission.py)。修改引擎或已审 policy 必须同步模板中相同字节与全部 hash，再独立审核；不能跳过冻结检查。
 
-先完成 checkout、现有锁定 Python 3.13.7 环境和独立审核，用交付中**已发布的协调代码 commit/tree**填入 `TASK_SOURCE_SHA/TASK_SOURCE_TREE`。先执行本地准备，不读 credential、不建 API client、不做网络请求：
-
-```bash
-python scripts/cloud_shipping_observation.py --source-commit "$TASK_SOURCE_SHA" --source-tree "$TASK_SOURCE_TREE"
-```
-
-得到 `ready_for_fresh_budget=true` 后，再由 owner 取得真实无秘密预算 JSON。沿用 `install-plan.json.resource_admission_required_schema` 的全部字段；`checked_utc/fresh_free_units_remaining/artifact_existing_bytes` 必须来自此次真实回读。另需以下五个字段：`official_billable_usd=0`、`official_budget_usd=0`、`official_stop_usage="Yes"`、`unledgered_conservative_reserve_units_kept=252.7`、`this_observation_units_reserved_once=40`。金额允许数值 `0`/`0.0`，计数/分钟/bytes 仍须整数，布尔字段须 true；不允许附加字段、重复 key、非有限数值或秘密。不得释放 252.7 旧保守预留或重复扣 40；实际余额须覆盖两者。入口验证真实当前 UTC 的 0–300 秒年龄，不改时间，也不补造预算。JSON 仅紧凑编码以防 YAML 折叠换行，原始文件 hash 和实际注入字节 hash 分别记录。
-
-取得单次安装/tag/dispatch 授权后，使用**现有** `GITHUB_TOKEN` Network Secret。值作为不透明 Bearer 原样交给正常 API/既有代理；不检查 token 前缀或格式、不清空 proxy、不读取 credential 文件、不建新 secret 或扩权限。指定 `TASK_BUDGET_PATH` 为真实预算文件，`TASK_RECEIPT_PATH` 为 checkout 外的**绝对、无 `..`/UNC/link、尚不存在**的文件路径，然后连续调用一次：
+先完成已发布 commit/tree 的干净 checkout、现有 Python 3.13.7 锁定环境和审核，再离线检查：
 
 ```bash
-python scripts/cloud_shipping_observation.py --source-commit "$TASK_SOURCE_SHA" --source-tree "$TASK_SOURCE_TREE" --budget "$TASK_BUDGET_PATH" --receipt "$TASK_RECEIPT_PATH" --confirm 'INSTALL ONE ISOLATED QA TAG AND DISPATCH ONCE' --apply
+python scripts/cloud_shipping_observation.py --source-commit "$TASK_SOURCE_SHA" --source-tree "$TASK_SOURCE_TREE" --dispatch-only
 ```
 
-入口连续完成 owner/仓库/源身份、全部旧 refs、工作流及队列、原 artifact 的只读前置；每次 POST 前复核 source、预算年龄和旧 refs。只创建 prepared 路径 blob、基于冻结 tree 的单路径 tree、无 ref 更新的隔离 commit、唯一新 tag，再回读确认；仅向 ID 373900761 dispatch 一次，并始终观察唯一匹配的同一 run ID。当前 API 的 200 响应直接绑定 run ID；204、超时或响应不明只允许 GET 发现，零匹配等待、有多个匹配阻断，不再 POST。明确的 400/401/403/404/409/422 拒绝保持阻断并保留 HTTP 状态，即使出现匹配 run 也不能转为成功。每个 POST 的 intent 在发送前 fsync 到同一个 journal；不重试，不更新 main/旧 refs/Secrets，不重签或重新执行既有签名，不调用取消/rerun API。
+该命令不读 credential、不建 API client、不请求网络，返回 `offline_prepared=true`、`ready_for_fresh_budget=false`。离线准备不是安装、实时 Git 可读、输入注册成功或 Windows 验收证据。
 
-fsync 完成后、实际 POST 前再次检查总截止时间和预算新鲜度。日志中的 `posts_attempted`/`uncertain_post` 记录发送意图，不证明请求已发出；若落盘期间耗尽窗口，保留该意图且不发送 POST，仍不允许恢复写链。
+owner 后续获准安装时，在既有云浏览器权限下，从 Signing base `181cc0703fece4a6dbe187c068a3945497b437bc` / tree `7e41ee01d2d6cf33d8513e2038b8bdfe5fd8d9ae` 创建隔离提交，仅把静态模板的精确字节放到 `.github/workflows/cloud-signing-prepared.yml`；除祖先 tree 外，其余路径/hash/mode 不变，父提交必须仅为该 base。创建唯一 lightweight tag `qa-shipping-observed-unqualified-20261006-v1`（ref object type 必须为 commit）指向该提交，保留 main、旧 refs、Secrets、PFX、Root 和原已接受签名。不得用发布 Release 替代 tag 创建。浏览器常规提交若需要新安装分支，该新 ref 必须列入 owner 安装范围；tag 创建前记录包括该分支的全 refs，后续也必须保持它不变。协调器不创建/删除任何 Git 对象或 ref，不接收 Git 写凭据。
 
-任一中断或不明写入结果后，**不得重新调用 apply、改 receipt 路径规避或删除 journal**。同一路径重复 apply 会在网络前拒绝。若 journal 已记录 dispatch intent，恢复仅允许下面的远端 GET 观察；它可更新本地 journal，不能发送任何 POST：
+owner 填写无秘密 installation binding：`schema=costflow.shipping_observation_installation.v1`、`repository=justintanghx/CostFlow-Signing`、`workflow_id=373900761`、精确 `tag/base_commit/base_tree/source_commit/source_tree/template_sha256`、`owner_reviewed=true`、实际 `installed_commit/installed_tree/installed_blob`，以及 tag 创建前全 refs 的 `old_refs_sha256`：映射必须为 `{full_ref: [object_type, object_sha]}`，type 在 SHA 前，使用 `sha256(json.dumps(refs_without_new_qa_tag, sort_keys=True).encode("utf-8")).hexdigest()`，保留 Python 默认 `ensure_ascii=True` 和带空格 separators，仅排除该新 QA tag。`input_registration_one_attempt_approved=true` 仅表示 owner 明确批准一次验证尚未证明的 tag 输入注册行为，不表示 API 已接受输入。main 的既有同路径注册保留；若 API 返回 422，停止并保留拒绝，不自动改 main 或重 POST。
+
+Control 只需要 Signing Actions read/write 与 Metadata read；**实时 Git preflight 还需要 Signing Contents read**。`ReadOnlyPreflightApi` 是必需前置，GET 每次真实回读 tag/commit/tree/blob 和全 refs。CLI 沿用现有 `GITHUB_TOKEN`，不增加 secret、scope、仓库或 token；当前 Actions-only token 会在第一次 Git GET 拒绝时 fail closed，零 POST，owner 的旧 receipt 不能替代该请求。parent 在用户确认具体权限后解决此阻塞。代码也允许显式注入既有获准只读 adapter，但没有自动发现、换凭据或备用网络路线。正常 Bearer 值与既有 proxy 原样保留。
+
+安装、权限与源准备完成后，owner 才取得真实新预算。v2 admission 精确包含 policy 的 15 个固定字段和 `checked_utc/fresh_free_units_remaining/artifact_existing_bytes/reservation_ledger` 四个变量；计数/bytes/分钟必须为整数，布尔必须为 JSON boolean，USD 允许有限数值 0/0.0，其余数值必须有限。拒绝重复键、额外字段、非 UTF-8、超 8KiB、来源不符和假 UTC。使用此次实际官方余量、billable $0、budget $0、StopUsage Yes；不抄历史余额、不改真实时间。
+
+reservation ledger 的来源为 `owner-reviewed-actual-ledger`，owner 为 justintanghx，`checked_utc` 与预算相同，`basis=official-remaining-before-reservations`。每项仅含唯一 `reservation_id`、正有限 `free_units` 和 `purpose`；本 tag 必须且只能有一项 `this-observation=40`，其他项只能为 `approved-existing-work`。本次 policy 的已有保留最低 252.7 是 **2026-10-06 campaign 的已审约束**，不是未来余额常量；真实其他保留可增加，必须全部保留，官方剩余需覆盖实际账本总和，不再额外扣第二个 40。降低本次最低约束或换 campaign 需新的已审 policy，不能通过预算 JSON 放宽。artifact 实际 bytes 加 2MiB 不得超过 464MiB，原 artifact 到期时间不延长。
+
+在明确单次执行授权下，使用 checkout 外全新、绝对、无 `..`/UNC/link 的 receipt：
 
 ```bash
-python scripts/cloud_shipping_observation.py --source-commit "$TASK_SOURCE_SHA" --source-tree "$TASK_SOURCE_TREE" --receipt "$TASK_RECEIPT_PATH" --observe-only
+python scripts/cloud_shipping_observation.py --source-commit "$TASK_SOURCE_SHA" --source-tree "$TASK_SOURCE_TREE" --dispatch-only --installation "$TASK_INSTALLATION_PATH" --budget "$TASK_BUDGET_PATH" --receipt "$TASK_RECEIPT_PATH" --confirm 'DISPATCH ONE INSTALLED QA TAG ONCE' --apply
 ```
 
-在 blob/tree/commit/tag 阶段中断则停止交由 owner 回读，不自动恢复写链。跨机器继续观察须携带同一 journal；这不是分布式锁，不支持并发启动或创建第二个执行 journal。退出 0 只表示协调观察目标完成；回执的 `functional_passed/formal_trust_acceptance_qualified/release_qualified` 始终 false。真实失败、身份/refs 漂移、多个 run 或缺失 goal/safe-summary 步骤都不能成为 observed 成功。测试仅用 synthetic API/Git 对象/时钟且禁止真实 socket 连接；没有真实预算、Signed bytes、注册 dispatch 或 Windows 资格证据。
+唯一 POST 固定为 ID 373900761 / 精确 tag，inputs 只有 `resource_admission_json/resource_admission_sha256`，JSON 精确 UTF-8 字节及 hash 只经 step env 进入首步，不做 PowerShell 脚本插值。客户端和首步使用同一份引擎/已审 policy；首次校验前不 checkout、不 setup、不下载。首步使用 runner 已有 Python >=3.11，仅执行纯标准库准入引擎，缺失则失败；产品 setup 仍固定 Python 3.13.7。客户端、实时预检之后、intent fsync 后和 runner 首步均检查真实 UTC 0–300 秒；队列等待超过窗口则失败，不能替换时间或自动重试。300 秒不包含提前完成的安装，但包含取得预算到 runner 首步的等待。
+
+journal 的 `posts_attempted/uncertain_post` 表示持久化发送意图，不证明 POST 已发出。fsync 耗尽窗口时不发送，仍保留意图。中断或未知结果后不得再次 apply、换路径规避或删除 journal；恢复只允许同 receipt 的 GET 观察：
+
+```bash
+python scripts/cloud_shipping_observation.py --source-commit "$TASK_SOURCE_SHA" --source-tree "$TASK_SOURCE_TREE" --dispatch-only --receipt "$TASK_RECEIPT_PATH" --observe-only
+```
+
+观察仍要求实时 Git adapter，不能用旧 refs 状态伪称实时成功。200 绑定唯一 run ID；204/未知只 GET 发现，多个匹配、身份/refs 漂移、明确 HTTP 拒绝均阻断，零匹配等待到界限。固定 controls source、artifact、工具锁、目标/安全 summary 和唯一 attempt/run 判据保持；`functional_passed/formal_trust_acceptance_qualified/release_qualified` 始终 false。新测试只证明离线 adapter、输入及准入合同；没有真实安装、输入注册 dispatch、Windows/PowerShell 入口或正式资格证据。
