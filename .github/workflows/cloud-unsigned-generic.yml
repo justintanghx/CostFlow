@@ -14,8 +14,9 @@ run-name: CostFlow generic unsigned batch ${{ inputs.authorization_batch }} sour
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 concurrency:
-  group: costflow-unsigned-generic-v3
+  group: costflow-unsigned-generic-v4
   cancel-in-progress: false
 jobs:
   unsigned_product:
@@ -23,7 +24,7 @@ jobs:
       github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' &&
       github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
-      github.ref == 'refs/tags/costflow-unsigned-generic-v3' &&
+      github.ref == 'refs/tags/costflow-unsigned-generic-v4' &&
       github.workflow_sha == github.sha
     runs-on: windows-2025
     timeout-minutes: 40

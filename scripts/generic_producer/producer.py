@@ -26,7 +26,7 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY = "justintanghx/CostFlow"
 OWNER = "justintanghx"
-REF = "costflow-unsigned-generic-v3"
+REF = "costflow-unsigned-generic-v4"
 WORKFLOW = ".github/workflows/cloud-unsigned-generic.yml"
 CI = ".github/workflows/ci.yml"
 ARTIFACT = "costflow-unsigned-product"
