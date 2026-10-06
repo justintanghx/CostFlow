@@ -112,6 +112,79 @@ writes reopen; afterward preserve current DB and accept forward repair/reconcili
 No production mutation or new grant, credential, storage or paid resource is
 performed or created by these preparations.
 
+## Verified existing operations routes — 2026-10-06
+
+The available path is **broader than host inventory**, but still insufficient
+for an actual restore. At05:51:37UTC the existing SDK/client completed exactly
+one `tencent_tat_backup_check.py --live-settings` read of `cmd-580w5nc8`.
+`DescribeCommands` succeeded: old11668-byte body SHA
+`9e7f628b321a0ba327cc132834de88cbdbde973fe6b7bff4a169261c5d8f5066`
+matches; shell/root/cwd `/`/Timeout50, disabled parameters and empty COS fields
+all match. `settings_accepted=true`. This verifies the saved command definition
+and current API read connection, not the instance agent's current availability,
+effective Invoke/Modify permissions or broader exclusive IAM. No Invoke, server
+execution, command update, backup-content read or ledger write was performed.
+The847-byte allowlisted receipt stays0600 outside Git; its SHA256 is
+`324135739aa15b024cbc7c8b16624d9571b5a84f8489403321f2e363ee2478df`.
+Raw command content, cloud request IDs, account/principal IDs and keys are not
+published by this readback.
+
+The actual private backup activation has `settings_read_enabled=true`, recorded
+owner/grant/network confirmations true, but `execution_enabled=false`. These
+recorded flags are not a fresh effective-permission audit. Both existing state
+ledgers are terminal and have a submitted invocation: host report at
+2026-10-05T04:26:32Z; backup check at2026-10-03T16:41:32Z. The current read-only
+settings path does not enter either one-shot guard and cannot revive them.
+The task exposes no Tencent/OneDrive/SSH remote execution or file connector.
+Only the checked workspace/known-user SSH config paths were absent; root SSH
+config metadata was inaccessible, so that configuration remains **unknown**.
+The scheduled-route repository proposal is disabled/inert; no live invoker
+inventory was read. Do not claim that uninspected administrator access or cloud
+schedules are absent, or treat the repository proposal as an installed route.
+
+The smallest next capability reuses the existing saved-command channel and
+[already prepared Content-only packet](NEXT_READONLY_SAMPLE.md). It requires no
+new cloud resource, key, general shell, DB account or CAM grant in this design:
+
+- **Target and allowed program:** only Shanghai `lhins-aj1j9uqu`, existing
+  `cmd-580w5nc8`, exact new20497-byte body SHA
+  `76849a4fe0258864f7c1212287f05782b9bf22b3b15cdb2179910cc68073fc5a`.
+  Existing owner administration may change **Content only** and Describe/verify
+  unchanged root/cwd/Timeout50/parameters-off/COS-off. Current D has not verified
+  or exercised Modify authority and must not perform that update here.
+- **Literal reads:** existing `ops_backup_daily_diagnostics.py` only observes
+  `/proc/meminfo`, root filesystem capacity and
+  `/opt/costflow/backups/daily`; at most16 entries and one safe current/previous
+  Shanghai-date `costflow-YYYYMMDD.dump.zst`, <=256MiB, with stable inode/full
+  hash/magic and closed predicate diagnostics. No arbitrary path/argv/env,
+  credentials, `.env`, rclone content, business-row output, DB, subprocess,
+  network, writes, installation or cleanup.
+- **Lifetime and authority:** one separately accepted version-specific operation
+  in the existing private worker/state directory and shared lock; preserve both
+  consumed records. The existing daily caller already supports this exact
+  profile. New activation/ledger must bind its fresh owner decision, body and
+  state identities; no reset/reseed, retry or recurring schedule is inferred.
+  Output<=8KiB; existing50second command timeout, fixed interpreter/CA/endpoint,
+  bounded client lifetime and sanitized errors stay unchanged.
+
+That extension answers the immediate missing source/resource predicates but
+does not validate decoded SQL, all DB/globals/files coverage or independent
+BUSINESS state. Installed backup/cron parity still needs the existing private
+administrator's separately scoped source evidence. Real verification then needs
+**one additional accepted isolated operation**, using the retained
+`phase9_local_dump_restore.py` decode/component/cleanup entries and hash-bound
+private inputs from the sequence below. Its minimum contract allows only the
+reviewed artifacts in existing0700 `/var/lib/costflow-ops/same-host-recovery`,
+one cached pinned image with verified runtime/startup, network-none/no ports/no
+production volumes, measured production reserves, <=300second intrinsic PG
+lifetime and exact owned cleanup. Scope is private temporary files and the one
+owned disposable target; it excludes production DB writes, config/credential
+changes, arbitrary shell, image pulls, retention and deployment. The actual
+helper/interpreter availability on Lighthouse has not been read; require it
+before calling that operation. No persistent broker or new backup framework is
+proposed. The current old metadata body and settings-read API cannot run this
+operation, copy an archive or supply its independent source oracle.
+
 ## Next supported isolated recovery step — 2026-10-06
 
 The development executor was checked again at05:40:32UTC after the connection
