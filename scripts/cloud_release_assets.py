@@ -542,7 +542,7 @@ def _validate_redirect(location) -> str:
     return location
 
 
-PAYLOAD_QA_TAG = "qa-shipping-observed-unqualified-20261006-v1"
+PAYLOAD_QA_BRANCH = "qa-shipping-observed-unqualified-20261006-v1"
 PAYLOAD_QA_WORKFLOW_PATH = ".github/workflows/cloud-signing-prepared.yml"
 
 
@@ -572,14 +572,14 @@ def acquire_payload_qa_inputs(binding: dict, source: dict, staging: Path, batch_
         env = os.environ if environ is None else environ
         expected = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "justintanghx/CostFlow-Signing",
                     "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted", "RUNNER_OS": "Windows",
-                    "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/tags/" + PAYLOAD_QA_TAG,
+                    "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/" + PAYLOAD_QA_BRANCH,
                     "GITHUB_ACTOR": "justintanghx", "GITHUB_TRIGGERING_ACTOR": "justintanghx",
-                    "GITHUB_WORKFLOW_REF": "justintanghx/CostFlow-Signing/" + PAYLOAD_QA_WORKFLOW_PATH + "@refs/tags/" + PAYLOAD_QA_TAG,
+                    "GITHUB_WORKFLOW_REF": "justintanghx/CostFlow-Signing/" + PAYLOAD_QA_WORKFLOW_PATH + "@refs/heads/" + PAYLOAD_QA_BRANCH,
                     "FROZEN_SOURCE_SHA": source["commit"], "FROZEN_SOURCE_TREE": source["tree"]}
         if (sys.platform != "win32" or any(env.get(k) != v for k, v in expected.items())
                 or re.fullmatch(r"[0-9a-f]{40}", env.get("GITHUB_SHA", "")) is None
                 or env.get("GITHUB_WORKFLOW_SHA") != env.get("GITHUB_SHA")):
-            raise AcquisitionError("One exact registered Signing QA tag manual attempt required")
+            raise AcquisitionError("One exact registered Signing QA branch manual attempt required")
         _source_check(source, "source-before")
         scratch_value = env.get("RUNNER_TEMP", "")
         scratch, target = Path(scratch_value).absolute(), Path(staging).absolute()

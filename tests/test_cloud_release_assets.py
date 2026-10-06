@@ -944,9 +944,9 @@ def test_signing_qa_exact_intake_separates_tokens_and_preserves_raw_outer(tmp_pa
     env = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'justintanghx/CostFlow-Signing', 'GITHUB_RUN_ATTEMPT': '1',
         'RUNNER_ENVIRONMENT': 'github-hosted', 'RUNNER_OS': 'Windows', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
         'GITHUB_ACTOR': 'justintanghx', 'GITHUB_TRIGGERING_ACTOR': 'justintanghx',
-        'GITHUB_WORKFLOW_REF': 'justintanghx/CostFlow-Signing/' + assets.PAYLOAD_QA_WORKFLOW_PATH + '@refs/tags/' + assets.PAYLOAD_QA_TAG,
+        'GITHUB_WORKFLOW_REF': 'justintanghx/CostFlow-Signing/' + assets.PAYLOAD_QA_WORKFLOW_PATH + '@refs/heads/' + assets.PAYLOAD_QA_BRANCH,
         'GITHUB_SHA': 'a' * 40, 'GITHUB_WORKFLOW_SHA': 'a' * 40,
-        'GITHUB_REF': 'refs/tags/' + assets.PAYLOAD_QA_TAG, 'FROZEN_SOURCE_SHA': COMMIT, 'FROZEN_SOURCE_TREE': TREE,
+        'GITHUB_REF': 'refs/heads/' + assets.PAYLOAD_QA_BRANCH, 'FROZEN_SOURCE_SHA': COMMIT, 'FROZEN_SOURCE_TREE': TREE,
         'GITHUB_TOKEN': 'synthetic-own-token', 'COSTFLOW_SOURCE_READ_TOKEN': 'synthetic-source-token', 'RUNNER_TEMP': str(tmp_path)}
     meta = [{'id': r['asset_id'], 'name': r['name'], 'size': r['bytes'], 'digest': 'sha256:' + r['sha256'], 'state': 'uploaded',
              'url': f"{assets.API_ROOT}/assets/{r['asset_id']}"} for r in rows]
@@ -987,6 +987,8 @@ def test_signing_qa_exact_intake_separates_tokens_and_preserves_raw_outer(tmp_pa
     assert result['binary_hash_verified'] and result['downloaded_bytes'] == 3 * len(BODY) and not result['signing_performed']
     assert (staging / 'signed-outer.zip').read_bytes() == BODY
     assert len(checks) == 2 and not transport.responses
+    assert any('/git/ref/tags/v2.4.6' in url for url, _, _ in transport.calls)
+    assert all('/artifacts/11387335504' not in url and '/artifacts/11387235747' not in url for url, _, _ in transport.calls)
     for url, headers, _ in transport.calls:
         if '.blob.core.windows.net' in url:
             assert 'Authorization' not in headers
@@ -1004,7 +1006,7 @@ def test_artifact_redirect_cannot_expand_credential_origin(redirect):
         assets._validate_artifact_redirect(redirect)
 
 
-@pytest.mark.parametrize('boundary', ['repository', 'tag', 'attempt', 'source', 'actor', 'triggering_actor',
+@pytest.mark.parametrize('boundary', ['repository', 'ref', 'tag', 'main', 'other_branch', 'attempt', 'source', 'actor', 'triggering_actor',
     'workflow_path', 'push', 'workflow_call', 'missing_sha', 'malformed_sha', 'workflow_sha',
     'expired_clock', 'missing_token', 'same_token', 'outside_temp'])
 def test_signing_qa_intake_blocks_before_any_network_or_output(tmp_path, monkeypatch, boundary):
@@ -1016,15 +1018,19 @@ def test_signing_qa_intake_blocks_before_any_network_or_output(tmp_path, monkeyp
     env = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'justintanghx/CostFlow-Signing', 'GITHUB_RUN_ATTEMPT': '1',
         'RUNNER_ENVIRONMENT': 'github-hosted', 'RUNNER_OS': 'Windows', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
         'GITHUB_ACTOR': 'justintanghx', 'GITHUB_TRIGGERING_ACTOR': 'justintanghx',
-        'GITHUB_WORKFLOW_REF': 'justintanghx/CostFlow-Signing/' + assets.PAYLOAD_QA_WORKFLOW_PATH + '@refs/tags/' + assets.PAYLOAD_QA_TAG,
+        'GITHUB_WORKFLOW_REF': 'justintanghx/CostFlow-Signing/' + assets.PAYLOAD_QA_WORKFLOW_PATH + '@refs/heads/' + assets.PAYLOAD_QA_BRANCH,
         'GITHUB_SHA': 'a' * 40, 'GITHUB_WORKFLOW_SHA': 'a' * 40,
-        'GITHUB_REF': 'refs/tags/' + assets.PAYLOAD_QA_TAG, 'FROZEN_SOURCE_SHA': COMMIT, 'FROZEN_SOURCE_TREE': TREE,
+        'GITHUB_REF': 'refs/heads/' + assets.PAYLOAD_QA_BRANCH, 'FROZEN_SOURCE_SHA': COMMIT, 'FROZEN_SOURCE_TREE': TREE,
         'GITHUB_TOKEN': 'synthetic-own-token', 'COSTFLOW_SOURCE_READ_TOKEN': 'synthetic-source-token', 'RUNNER_TEMP': str(tmp_path)}
-    keys = {'repository': 'GITHUB_REPOSITORY', 'tag': 'GITHUB_REF', 'attempt': 'GITHUB_RUN_ATTEMPT', 'source': 'FROZEN_SOURCE_SHA',
+    keys = {'repository': 'GITHUB_REPOSITORY', 'ref': 'GITHUB_REF', 'attempt': 'GITHUB_RUN_ATTEMPT', 'source': 'FROZEN_SOURCE_SHA',
         'actor': 'GITHUB_ACTOR', 'triggering_actor': 'GITHUB_TRIGGERING_ACTOR', 'workflow_path': 'GITHUB_WORKFLOW_REF',
         'missing_sha': 'GITHUB_SHA', 'workflow_sha': 'GITHUB_WORKFLOW_SHA', 'missing_token': 'GITHUB_TOKEN'}
     if boundary in keys:
         env[keys[boundary]] = ''
+    if boundary in {'tag', 'main', 'other_branch'}:
+        env['GITHUB_REF'] = {'tag': 'refs/tags/' + assets.PAYLOAD_QA_BRANCH,
+                             'main': 'refs/heads/main', 'other_branch': 'refs/heads/other'}[boundary]
+        env['GITHUB_WORKFLOW_REF'] = 'justintanghx/CostFlow-Signing/' + assets.PAYLOAD_QA_WORKFLOW_PATH + '@' + env['GITHUB_REF']
     if boundary in {'push', 'workflow_call'}:
         env['GITHUB_EVENT_NAME'] = boundary
     if boundary == 'malformed_sha':
