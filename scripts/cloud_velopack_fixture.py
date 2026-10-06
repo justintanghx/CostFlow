@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import ssl
@@ -60,6 +61,20 @@ PUBLIC_FLAGS = {**signing._disabled(), "signing_performed": False, "trust_store_
                 "product_release_qualified": False, "real_signing_qualified": False,
                 "inno_full_setup_qualified": False}
 FAILURE_CODES = {
+    'PAYLOAD_PACK_BAKED_VERSION',
+    'PAYLOAD_PACK_DOTNET',
+    'PAYLOAD_PACK_FEED',
+    'PAYLOAD_PACK_FEED_IDENTITY',
+    'PAYLOAD_PACK_HOST',
+    'PAYLOAD_PACK_INVENTORY',
+    'PAYLOAD_PACK_MUTATED_INPUT',
+    'PAYLOAD_PACK_OUTPUT',
+    'PAYLOAD_PACK_PACKAGE_CAP',
+    'PAYLOAD_PACK_READBACK_DRIFT',
+    'PAYLOAD_PACK_ROOT',
+    'PAYLOAD_PACK_RUNTIME',
+    'PAYLOAD_PACK_TOOL_DRIFT',
+    'PAYLOAD_PACK_VERSION',
     'FEED_ASSETS_REQUIRED',
     'FEED_ASSET_OBJECT_REQUIRED',
     'FEED_DUPLICATE_IDENTITIES',
@@ -264,8 +279,9 @@ FAILURE_CODES = {
 
 def failure_code(error: Exception) -> str:
     """Fixed categories only; never serialize exception messages or URLs."""
-    if isinstance(error, (signing.PreparationError, PackageContentError, feed.FeedReadbackError, cloud_dev.SourceBindingError)):
-        return error.code if error.code in FAILURE_CODES else "FIXTURE_UNCLASSIFIED_CODE"
+    if isinstance(error, (signing.PreparationError, PackageContentError, feed.FeedReadbackError, cloud_dev.SourceBindingError, ValueError, RuntimeError)):
+        code = getattr(error, "code", None)
+        return code if isinstance(code, str) and code in FAILURE_CODES else "FIXTURE_UNCLASSIFIED_CODE"
     reason = error.reason if isinstance(error, urllib.error.URLError) else error
     if isinstance(reason, ssl.SSLCertVerificationError):
         return "FIXTURE_TLS_CERTIFICATE_REJECTED"
@@ -450,10 +466,12 @@ def extract_locked_tool(package: Path, destination: Path, lock: dict, diagnostic
     return destination / "tools/net8.0/any/vpk.dll"
 
 
-def download_tool(destination: Path, lock: dict, diagnostics: dict | None = None) -> None:
+def download_tool(destination: Path, lock: dict, diagnostics: dict | None = None, *, deadline: float | None = None) -> None:
     validate_lock(lock)
+    acquisition_deadline = min(time.monotonic() + 120, deadline) if deadline is not None else time.monotonic() + 120
+    signing._require(0 < acquisition_deadline - time.monotonic() <= 120, "Shared tool deadline exhausted", "FIXTURE_DOWNLOAD_DEADLINE")
     transport = cloud_release_assets.HttpTransport()  # redirects disabled; no Authorization header
-    response = transport.open(TOOL_URL, {"Accept": "application/octet-stream"}, 30)
+    response = transport.open(TOOL_URL, {"Accept": "application/octet-stream"}, min(30, acquisition_deadline - time.monotonic()))
     try:
         observation = {"http_status": response.status, "bytes_received": 0,
                        "exact_url": response.geturl() == TOOL_URL}
@@ -466,7 +484,7 @@ def download_tool(destination: Path, lock: dict, diagnostics: dict | None = None
         observation["declared_bytes"] = int(declared) if declared is not None and valid_declared else None
         signing._require(valid_declared and (declared is None or observation["declared_bytes"] == lock["package"]["bytes"]),
             "Declared tool response length differs", "FIXTURE_DOWNLOAD_CONTENT_LENGTH_REJECTED")
-        total, deadline = 0, time.monotonic() + 120
+        total, deadline = 0, acquisition_deadline
         with destination.open("xb") as stream:
             while True:
                 signing._require(time.monotonic() < deadline, "Tool acquisition deadline exceeded", "FIXTURE_DOWNLOAD_DEADLINE")
@@ -680,6 +698,106 @@ def validate_fixture_assets(payload: Path, full: Path, portable: Path, setup: Pa
     observation["check"] = "complete"
     return {"fixture_files": fixture, "generated_stub_sha256": expected[stub]["sha256"],
             "generated_stub_signing_qualified": False, "full": full_result, "portable": portable_result, "setup": setup_result}
+
+
+def pack_verified_payload(payload: Path, version: str, output: Path,
+                          expected_inventory: list[dict], *, deadline: float | None = None) -> dict:
+    """One ephemeral pack of already verified bytes; no build, signing or installation.
+
+    The caller authenticates the signing manifest and its complete inventory.
+    This helper never treats the generated Setup/stub as signed product assets.
+    """
+    def remaining(cap):
+        if deadline is None:
+            return cap
+        value = deadline - time.monotonic()
+        signing._require(0 < value <= 1200, "Shared pack deadline exhausted", "FIXTURE_TIMEOUT")
+        return min(cap, value)
+
+    remaining(30)
+    signing._require(sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") == "true"
+                     and os.environ.get("RUNNER_OS") == "Windows"
+                     and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+                     and os.environ.get("GITHUB_RUN_ATTEMPT") == "1",
+                     "One hosted native Windows pack only", "PAYLOAD_PACK_HOST")
+    signing._require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version or "") is not None,
+                     "Exact package version required", "PAYLOAD_PACK_VERSION")
+    payload, output = Path(payload).absolute(), Path(output).absolute()
+    signing._require(payload.is_dir() and not any(p.is_symlink() or p.is_junction()
+                     for p in (payload, *payload.parents)),
+                     "Literal ordinary payload root required", "PAYLOAD_PACK_ROOT")
+    payload = payload.resolve()
+    scratch = Path(os.environ.get("RUNNER_TEMP", "")).absolute()
+    signing._require(bool(os.environ.get("RUNNER_TEMP")) and ".." not in output.parts
+                     and output != scratch and output.is_relative_to(scratch)
+                     and not output.exists() and output.is_absolute()
+                     and not output.is_relative_to(ROOT.resolve())
+                     and not any(p.is_symlink() or p.is_junction() for p in (output, *output.parents)),
+                     "Fresh external pack output required", "PAYLOAD_PACK_OUTPUT")
+    before = signing.inventory_rows(payload)
+    signing._require(before == expected_inventory and sum(row["bytes"] for row in before) <= 1073741824,
+                     "Complete signed payload inventory required", "PAYLOAD_PACK_INVENTORY")
+    signing._require((payload / "_internal/_baked_version.txt").read_text().strip() == version,
+                     "Actual baked version differs", "PAYLOAD_PACK_BAKED_VERSION")
+    lock = json.loads((ROOT / LOCK_NAME).read_text())
+    validate_lock(lock)
+    dotnet = shutil.which("dotnet.exe")
+    signing._require(dotnet is not None, "Preinstalled .NET only", "PAYLOAD_PACK_DOTNET")
+    output.mkdir()
+    logs, packages = output / "logs", output / "packages"
+    logs.mkdir()
+    packages.mkdir()
+    env = child_environment(os.environ)
+    runtimes = command([dotnet, "--list-runtimes"], output, env, logs, "runtimes", timeout_seconds=remaining(30))
+    signing._require(any(row.startswith("Microsoft.NETCore.App 8.0.") for row in runtimes.splitlines()),
+                     "Preinstalled .NET 8 required", "PAYLOAD_PACK_RUNTIME")
+    archive = output / "vpk.nupkg"
+    download_tool(archive, lock, deadline=deadline) if deadline is not None else download_tool(archive, lock)
+    tool = extract_locked_tool(archive, output / "tool", lock)
+    diagnostics = {}
+    command([dotnet, str(tool), "pack", "--packId", "CostFlow", "--packVersion", version,
+             "--packDir", str(payload), "--mainExe", "CostFlow.exe", "--runtime", "win-x64",
+             "--outputDir", str(packages), "--packTitle", "CostFlow",
+             "--packAuthors", "CostFlow Internal", "--skipVeloAppCheck", "--noDefaultExclude"],
+            output, env, logs, "pack", diagnostics, timeout_seconds=remaining(240))
+    signing._require(signing.inventory_rows(payload) == before,
+                     "Packing changed signed payload", "PAYLOAD_PACK_MUTATED_INPUT")
+    package_inventory = signing.inventory_rows(packages)
+    signing._require(sum(row["bytes"] for row in package_inventory) <= 805306368,
+                     "Ephemeral package cap exceeded", "PAYLOAD_PACK_PACKAGE_CAP")
+    readback = validate_fixture_assets(payload, packages / f"CostFlow-{version}-full.nupkg",
+        packages / "CostFlow-win-Portable.zip", packages / "CostFlow-win-Setup.exe", version,
+        lock["members"]["vendor/update.exe"]["sha256"], diagnostics,
+        package_id="CostFlow", main_exe="CostFlow.exe")
+    from costflow.services.velopack_bridge import VelopackAsset
+
+    feed_path = packages / "releases.win.json"
+    feed_value = signing._json(feed_path, signing._sha256(feed_path))
+    assets = feed_value.get("Assets")
+    signing._require(isinstance(assets, list) and len(assets) == 1 and isinstance(assets[0], dict),
+                     "One fresh full-package feed row required", "PAYLOAD_PACK_FEED")
+    asset = VelopackAsset.from_dict(assets[0])
+    signing._require(asset.package_id == "CostFlow" and asset.version == version and asset.asset_type == "Full"
+                     and re.fullmatch(r"[0-9A-Fa-f]{40}", assets[0].get("SHA1", "")) is not None,
+                     "Candidate feed identity differs", "PAYLOAD_PACK_FEED_IDENTITY")
+    feed._require_matching_row([{**assets[0], "SHA1": assets[0]["SHA1"].upper(),
+                                "SHA256": assets[0]["SHA256"].upper()}], version=version,
+        package_type="Full", local=feed._local_identity(packages / f"CostFlow-{version}-full.nupkg"),
+        expected_name=f"CostFlow-{version}-full.nupkg")
+    for name, row in lock["members"].items():
+        member = output / "tool" / name
+        signing._ordinary(member)
+        signing._require(member.stat().st_size == row["bytes"] and signing._sha256(member) == row["sha256"],
+                         "Invoked tool member changed", "PAYLOAD_PACK_TOOL_DRIFT")
+    signing._require(signing.inventory_rows(payload) == before
+                     and signing.inventory_rows(packages) == package_inventory
+                     and signing._sha256(archive) == lock["package"]["sha256"],
+                     "Pack readback changed", "PAYLOAD_PACK_READBACK_DRIFT")
+    remaining(1)
+    return {"version": version, "pack_calls": 1, "patch_calls": 0,
+            "packages": package_inventory, "readback": readback, "feed_sha256": signing._sha256(feed_path),
+            "installer_executed": False, "generated_setup_signing_qualified": False,
+            "release_qualified": False, "trust_store_changed": False, "private_key_used": False}
 
 
 def host_context(environ, implementation: dict) -> dict:

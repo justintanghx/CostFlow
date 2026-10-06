@@ -1,0 +1,45 @@
+{
+  "schema": "costflow.historical_window_guard_independent_review.v1",
+  "decision": "clear for narrow offline implementation; design-level review only",
+  "design": {
+    "path": "/workspace/CostFlow-windows-release-path-20261002/docs/qualification/windows-historical-window-guard-design-20261003.json",
+    "bytes": 5662,
+    "sha256": "fecdaa281aad4acef898f22f56467b7518734fe2d77690fa3f11710cab42f51e",
+    "base_commit": "bf40407d4289af2966c842725a19adfee19d35a8",
+    "base_tree": "7d7ae120764f0fdd2ffbf106e52232b3c9e26bdb"
+  },
+  "inspected_state": "Only the design JSON is untracked; no runtime code edits exist at review time.",
+  "blocking_findings": [],
+  "required_implementation_contracts": [
+    "Counts are telemetry only. All visible baseline and new windows block unless the explicit login-visibility phase proves the exact owned/hash-bound shipping product window contract. No generic shell/taskbar/title/class allowlist or baseline grandfathering.",
+    "Explicit phase enum: preinstall and silent-install forbid every visible Setup/updater/app window; unsupported/unknown phases fail closed. Interactive installer flow remains unsupported.",
+    "Open only the input desktop for DESKTOP_READOBJECTS; require caller positive session, WinSta0/thread Default, input Default and typed local WTSActive before and after each snapshot. Validate WTS result size/type and free only acquired WTS buffers/owned desktop handles. No alternate-desktop/session fallback or permission change.",
+    "EnumDesktopWindows callback must explicitly establish complete enumeration. Callback faults, API failure, deadline, cap overflow, inaccessible owner/file/window identity, type errors, and map drift block; empty/truncated results cannot authorize.",
+    "Two complete bounded snapshots must agree in all stipulated process/window identity fields. Hash reads must bind readable stable file descriptors and paths. Detectable PID/birth/TID/HWND/path/hash/session/class/owner changes or disappearance of depended-on baseline identity block.",
+    "Read-only observer runs as exact locked-Python source-bound child with regular-file outputs, hard parent timeout 15 seconds, internal deadline 12 seconds, exact accepted schema and 262144-byte stdout/stderr caps. Killing/timing out only that owned observer does not authorize continuing the historical application flow.",
+    "No arbitrary discovered commandline/caption/UIA content is collected or persisted. Existing bounded exact owned-product title comparison and driver-created fixed argv/cwd witnesses are distinct, and must persist only sanitized role/identity/method facts.",
+    "Original release acceptance/native Valid/signature/trust helper and MOTW remain unchanged; all historical qualification flags remain false. No CI or native execution is authorized by this review."
+  ],
+  "evidence_interpretation": [
+    "WTSActive is a connection-state observation, not a universal unlocked/no-warning proof.",
+    "No associated visible security window observed is the supported label; background-process classification, warning absence elsewhere, and prior false-positive attribution are not established.",
+    "All unknown visible shell/taskbar windows deliberately block, so this design may continue to block the hosted runner.",
+    "Two top-level input-desktop snapshots are point-in-time observations and do not detect every transient, hidden/cross-desktop/cross-session prompt or same-identity ABA reuse."
+  ],
+  "primary_sources": [
+    "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumdesktopwindows",
+    "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-openinputdesktop",
+    "https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowthreadprocessid",
+    "https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsquerysessioninformationw",
+    "https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ne-wtsapi32-wts_connectstate_class"
+  ],
+  "review_actions": {
+    "read_only_source_and_design": true,
+    "tests_rerun": false,
+    "native_windows_execution": false,
+    "ci_triggered": false,
+    "repository_modified": false,
+    "external_review_record_written": true
+  },
+  "next_boundary": "Parent may implement the narrow design offline and request final code/contracts review; activation remains separately held."
+}

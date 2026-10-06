@@ -453,7 +453,11 @@ def root_device_fixture(tmp_path, request):
     root_device, temporary_device = Path("/").stat().st_dev, tmp_path.stat().st_dev
     fixture = tmp_path
     if temporary_device != root_device:
-        parent = ROOT.parent
+        # A detached checkout may itself be on the reviewer's separate tmpfs.
+        # Select a real task-owned root-device scratch parent explicitly; never
+        # model or override the production device predicate.
+        parent = Path(os.environ.get("COSTFLOW_TEST_ROOT_DEVICE_DIR", str(ROOT.parent)))
+        assert parent.is_absolute() and parent.resolve() == parent and not parent.is_symlink(), "literal root-device fixture parent required"
         assert parent.stat().st_dev == root_device and os.access(parent, os.W_OK), "root-device fixture parent required"
         # Explicit task-owned output; retained for seven days, no recursive teardown.
         fixture = Path(tempfile.mkdtemp(prefix="costflow-sdk-root-device-fixture-", dir=parent))

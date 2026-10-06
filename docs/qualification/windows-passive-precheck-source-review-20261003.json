@@ -1,0 +1,139 @@
+{
+  "schema": "costflow.windows_passive_precheck_source_review.v1",
+  "review_date_utc": "2026-10-03",
+  "reviewer": "independent read-only subagent /root/windows_unsigned_review",
+  "verdict": "clear_for_source_preparation_only",
+  "concrete_source_blockers": [],
+  "base_commit": "ab4eb34dac2c94a4f06e3e87e48f62292cc2e341",
+  "files_independently_hash_bound": [
+    {
+      "path": "scripts/cloud_windows_passive.py",
+      "bytes": 24763,
+      "sha256": "eb105b82c1b609b74478fe1b00dd52ae4d2f4f3e5bd212dd7f65fdfe89d21ba4"
+    },
+    {
+      "path": "scripts/cloud_windows_historical_diagnostic.py",
+      "bytes": 125732,
+      "sha256": "56ea56d9f941bb42b0b0d1446968cff97c6255ddc95317a7339de1f477ef9a4d"
+    },
+    {
+      "path": "tests/test_cloud_windows_passive.py",
+      "bytes": 18048,
+      "sha256": "e8396d15d2b1d1278050086808b72565b5680a99f3092abdaad2fadd981406d3"
+    },
+    {
+      "path": "tests/test_cloud_windows_window_guard.py",
+      "bytes": 26359,
+      "sha256": "baf2027cf6534b2a51e2a2b70d368db418c1ea5583f710ecb89f765b984aea2b"
+    },
+    {
+      "path": ".github/workflows/cloud-windows-historical-diagnostic.yml",
+      "bytes": 5433,
+      "sha256": "469f6f5fb8422a735339ae1d9e7709c4287ef098cf70eea250c6ac5ad221c2d2"
+    },
+    {
+      "path": "docs/CLOUD_FULL_PLAN_STATUS.md",
+      "bytes": 73835,
+      "sha256": "8f8aef9a94deebf0a8552954188bfe094c882bc34ca71f069453b63cfccd8afa"
+    },
+    {
+      "path": "docs/qualification/windows-passive-precheck-focused-20261003.xml",
+      "bytes": 40953,
+      "sha256": "8a53ddc9ef8742d1919d1bca464ff5030fa5b3d79a2ecf208fcd802d1b0d89d2"
+    }
+  ],
+  "offline_reports_independently_read": [
+    {
+      "path": "/workspace/costflow-component-provenance-evidence-20261002/passive-precheck-proposal-20261003/focused-final-251.xml",
+      "bytes": 40953,
+      "sha256": "8a53ddc9ef8742d1919d1bca464ff5030fa5b3d79a2ecf208fcd802d1b0d89d2",
+      "counts": {
+        "tests": 251,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      }
+    },
+    {
+      "path": "/workspace/costflow-component-provenance-evidence-20261002/passive-precheck-proposal-20261003/driver-initial.xml",
+      "bytes": 754,
+      "sha256": "3006d8049995ed2c0108753f8107aed21c39547df3e48ca63baad094f1c9f849",
+      "counts": {
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      }
+    }
+  ],
+  "test_execution_by_reviewer": false,
+  "parent_reported_Ruff_diff_check": "passed",
+  "held_findings_resolved": [
+    {
+      "finding": "Explicit is_modal=True ignored when window_pattern=False",
+      "resolution": "no_dialog checks is_modal is not True before pattern branch; five contradictory-modal negatives plus tracked-product modal/dialog negatives."
+    },
+    {
+      "finding": "Early UIA setup failure produced schema-rejected partial geometry",
+      "resolution": "Geometry merged separately; early root setup returns fixed all-None sanitized UIA envelope. Per-field geometry unknown/errors have exact coverage and cannot authorize by None!=0."
+    }
+  ],
+  "reviewed_controls": [
+    "All native metadata/provider/UIA calls remain inside existing verified direct observer child: twelve-second internal budget, fifteen-second parent timeout and owned-handle kill/five-second reap.",
+    "Two complete snapshots, passive double readbacks, and fresh process creation/session/local canonical path/hash readback are required; unknown/changed observations fail closed.",
+    "Exact current-run baseline HWND/TID/PID/birth/session/image hash, native class and owner/root relationships; no process-wide/default-baseline/Microsoft/offscreen exemption.",
+    "Cached-only native trust with successful status/state-close and exact verified provider leaf subject organization, signer0 noncountersigner, cert read before state close. No trust import/policy change.",
+    "Root-only fixed numeric/boolean UIA properties with ignoreDefault=true; typed VT_I4/VT_BOOL, unsupported values None/fixed errors, no caption/value/text/tree/pattern input.",
+    "Rectangles and monitors are bounded typed observations; off-monitor exemption requires observed per-monitor awareness2, empty rect or known cloak accepted only within exact scoped role. Unknown geometry remains explicit.",
+    "PseudoConsole exception requires current GetConsoleWindow, same exact WindowsTerminal package/OpenConsole owner-root binding, nonpresentation, no observed wrong UIA HWND/PID or dialog/modal/focusTrue. General UIA failures do not become permissions.",
+    "Shared background_role in ownership guard; only returned tracked exact-image product HWND set reaches product window_kind. Actual product dialog/modalTrue blocks.",
+    "Full passive baseline precheck precedes synthetic profile/DPAPI and Setup, so unresolved baseline stops before product execution.",
+    "Combined workflow remains literal false with all eight pins blank, fresh dedicated creation ref, exact repo/zero-before/attempt1, one windows-2025 job18min, applied step12min, binding2min, one-day sole bounded receipt artifact.",
+    "Original acceptance native Valid gate, signature/Git helpers, baseline inventory and unified workflow unchanged."
+  ],
+  "byte_identical_to_base_verified": [
+    "scripts/cloud_windows_acceptance.py",
+    "scripts/cloud_windows_signature.py",
+    "scripts/cloud_dev.py",
+    "scripts/cloud_windows_baseline_inventory.py",
+    "scripts/cloud_windows_baseline_inventory.ps1",
+    ".github/workflows/cloud-windows-baseline-inventory.yml",
+    ".github/workflows/cloud-windows-acceptance.yml"
+  ],
+  "qualification": {
+    "supplementary_native_geometry_UIA_provider_calls_executed": false,
+    "historical_install_UI_acceptance_qualified": false,
+    "current_candidate_release_qualified": false,
+    "activation_authorized_by_this_review": false
+  },
+  "limits": [
+    "Actual inventory run37089008756 established its collection only; it did not execute these new supplementary properties, provider APIs or role classifications.",
+    "No claim supplemental precheck will pass this host. Unsupported IsDialog/modal/provider facts, other visible windows, denied metadata, timeout or changed identity can still block.",
+    "Known terminal identity does not establish absence of warnings or arbitrary text inside a terminal. Fixed roles are scoped infrastructure policy, not universal semantic proof.",
+    "Snapshots cannot exclude transient/ABA/other-session or cross-desktop behavior; security name counts alone prove neither active prompt nor warning absence.",
+    "Cache-only/no-revocation native trust is not current revocation assurance; catalog/provider gaps remain unknown.",
+    "Original native Valid release acceptance stays unchanged; this is separate authorized historical infrastructure preparation.",
+    "Detailed current VM metadata is for owner-approved private one-day artifact only and is not added to Git history."
+  ],
+  "remaining_parent_inputs": [
+    "Freeze exact source commit/tree and source-bound public fixture; independently review exact workflow-only candidate pins/diff.",
+    "Fresh zero-incremental-cost budget and explicit one-attempt activation authorization before any CI."
+  ],
+  "review_actions": {
+    "code_or_tests_edited": false,
+    "tests_rerun": false,
+    "native_execution": false,
+    "CI_or_push": false,
+    "private_assets_downloaded": false,
+    "external_review_json_only": true
+  },
+  "source_validation_sha256": "159447e04b9517222a0e62d4b5dd936848a5dce7a2c9c269e383f316a1aa208e",
+  "durable_focused_junit_byte_identical": true,
+  "focused_counts": {
+    "tests": 251,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "privacy": "Contains code/design/public rule/aggregate/reference facts only; no native VM HWND/PID/birth/path/image hash/private receipt or native signer metadata. Detailed metadata not approved for Git history."
+}

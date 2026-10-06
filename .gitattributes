@@ -32,6 +32,35 @@
 /velopack_poc/InstallCert.ps1 text eol=lf
 /.python-version text eol=lf
 /requirements/cloud-locks.json text eol=lf
+# Server references compare exact vendor, source and numbered migration bytes.
+/deployment/server-reference/vendor/supabase/LICENSE text eol=lf
+/deployment/server-reference/vendor/supabase/docker/docker-compose.yml text eol=lf
+/deployment/server-reference/vendor/supabase/docker/docker-compose.kong.yml text eol=lf
+/deployment/server-reference/vendor/supabase/docker/docker-compose.pg15.yml text eol=lf
+/deployment/server-reference/vendor/supabase/docker/volumes/api/kong.yml text eol=lf
+/deployment/server-reference/vendor/supabase/docker/volumes/api/kong-entrypoint.sh text eol=lf
+/deployment/server-reference/vendor/supabase/docker/volumes/db/roles.sql text eol=lf
+/deployment/server-reference/vendor/supabase/docker/volumes/db/jwt.sql text eol=lf
+/deployment/server-reference/vendor/supabase/docker/volumes/db/_supabase.sql text eol=lf
+/deployment/server-reference/vendor/supabase/docker/volumes/db/pooler.sql text eol=lf
+/deployment/server-reference/vendor/supabase/docker/volumes/pooler/pooler.exs text eol=lf
+/business_api/sql/[0-9][0-9][0-9]_*.sql text eol=lf
+/business_api/Dockerfile text eol=lf
+/business_api/docker-compose.snippet.yml text eol=lf
+/business_api/kong-route.snippet.yml text eol=lf
+/admin_service/Dockerfile text eol=lf
+/admin_service/schema.sql text eol=lf
+/admin_service/ai_gateway_role.sql text eol=lf
+/admin_service/docker-compose.snippet.yml text eol=lf
+/admin_service/kong-route.snippet.yml text eol=lf
+/ai_gateway/Dockerfile text eol=lf
+/ai_gateway/config.py text eol=lf
+/ai_gateway/store.py text eol=lf
+/scripts/phase9_local_dump_restore.py text eol=lf
+/scripts/staging_restore_binding.py text eol=lf
+/scripts/phase9_shadow_gate.py text eol=lf
+# Retained synthetic seed declarations also have independent exact byte pins.
+/tests/fixtures/synthetic_migration_086_legacy.sql text eol=lf
 
 # Public CurrentUser Root preparation: preserve the qualified public source bytes.
 /scripts/CostFlowCurrentUserRoot.cs text eol=lf

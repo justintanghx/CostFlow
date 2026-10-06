@@ -195,7 +195,10 @@ def test_preflight_failure_records_actual_limits_and_prints_reason_before_acquis
 def test_actual_controller_routes_close_owned_images_and_never_promote_failure(monkeypatch, tmp_path, failure, request):
     capacity_path = failure in {"pg_cache_hit", "post_pg_growth"}
     if capacity_path and tmp_path.stat().st_dev != Path("/").stat().st_dev:
-        tmp_path = Path(tempfile.mkdtemp(prefix="costflow-capacity-chain-fixture-", dir=rt.ROOT.parent))
+        parent = Path(os.environ.get("COSTFLOW_TEST_ROOT_DEVICE_DIR", str(rt.ROOT.parent)))
+        assert parent.is_absolute() and parent.resolve() == parent and not parent.is_symlink()
+        assert parent.stat().st_dev == Path("/").stat().st_dev and os.access(parent, os.W_OK)
+        tmp_path = Path(tempfile.mkdtemp(prefix="costflow-capacity-chain-fixture-", dir=parent))
     metadata = json.loads((rt.ROOT / "docs/rehearsal/ten-service-runner-admission-20261005/image-metadata.json").read_bytes())
     engine = ModelDocker(metadata, failure)
     if failure == "pg_cache_hit":

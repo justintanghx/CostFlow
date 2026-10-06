@@ -1,0 +1,146 @@
+name: Disabled original 244 to 246 upgrade with temporary public Root
+'on':
+  push:
+    branches: [cloud/windows-native-upgrade-activation-20261004]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: costflow-historical-native-upgrade-once
+  cancel-in-progress: false
+jobs:
+  historical:
+    if: >-
+      false && github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.ref == 'refs/heads/cloud/windows-native-upgrade-activation-20261004' &&
+      github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
+      github.run_attempt == 1 && github.workflow_sha == github.sha && github.event.after == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: source
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PIP_NO_CACHE_DIR: '1'
+      APPROVED_WORKFLOW_SHA: ${{ github.sha }}
+      FROZEN_SOURCE_SHA: 'b6d50187bb857efc489ff96ccea556c2f8e80e60'
+      FROZEN_SOURCE_TREE: '32270e2f99c9ef1e882c146bbee41dad7c27c998'
+      FROZEN_MANIFEST_SHA256: 'd50cea521804d879775d702ace9ce91745814e1d3036ef12454bb80a8c768006'
+      FROZEN_BASELINE_MANIFEST_SHA256: 'c40a12ede50e4738111e38506583e4263715006176513bb72ecccd0c1ea97d93'
+      FROZEN_ACQUISITION_SHA256: '304200c49304e100cc9528fb464331b63b3bfb08e0330357ea67aed1c5fa04bd'
+      FROZEN_NATIVE_INPUT_SHA256: '7ba275230dcbe691608599e7555cb5eb3b873ee9c2d501dff9ee8cfb17a5d65a'
+      FROZEN_BASELINE_NATIVE_INPUT_SHA256: 'ea78bb6f85fd40ec7b154ba8a9eddcd822c0811e008c7ea0260d86b7943df875'
+      FROZEN_FIXTURE_SHA: 'f2306118af04fbc88f2a30844f4a5b425a439399'
+      FROZEN_FIXTURE_TREE: 'f42d1edac937bbd5fa380c4d98437b2091d9f3e2'
+      FROZEN_FIXTURE_BLOB: 'a8a3146fff36880ba371145d8ee8fb6b6c95ee0d'
+      FROZEN_FIXTURE_SHA256: '099dba3fcff4ed92d79835145f523956213d59cf2f6a136b6f2246877b075eb2'
+      FROZEN_APPROVAL_SHA256: 'ca567f9a69586979bfe597a78336e7dad1a6d352b8a5f45607230d8299d1d158'
+    steps:
+      - name: Reject incomplete source input and approval pins
+        working-directory: ${{ github.workspace }}
+        run: |
+          foreach ($pin in @($env:FROZEN_SOURCE_SHA,$env:FROZEN_SOURCE_TREE,$env:FROZEN_FIXTURE_SHA,$env:FROZEN_FIXTURE_TREE,$env:FROZEN_FIXTURE_BLOB)) {
+            if ($pin -cnotmatch '^[0-9a-f]{40}$') { throw 'Exact source and fixture required' }
+          }
+          foreach ($pin in @($env:FROZEN_MANIFEST_SHA256,$env:FROZEN_BASELINE_MANIFEST_SHA256,$env:FROZEN_ACQUISITION_SHA256,$env:FROZEN_NATIVE_INPUT_SHA256,$env:FROZEN_BASELINE_NATIVE_INPUT_SHA256,$env:FROZEN_FIXTURE_SHA256,$env:FROZEN_APPROVAL_SHA256)) {
+            if ($pin -cnotmatch '^[0-9a-f]{64}$') { throw 'Exact inputs and approval required' }
+          }
+          if ($env:GITHUB_RUN_ATTEMPT -ne '1') { throw 'One attempt only' }
+          "COSTFLOW_JOB_STARTED_TICKS=$([DateTime]::UtcNow.Ticks)" >> $env:GITHUB_ENV
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: authorization
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_SOURCE_SHA }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version-file: source/.python-version
+      - name: Verify clean implementation before downloads
+        run: |
+          python scripts/cloud_dev.py verify-source --expected-commit "$env:FROZEN_SOURCE_SHA" --expected-tree "$env:FROZEN_SOURCE_TREE" --attempt "$env:GITHUB_RUN_ATTEMPT"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Reject disabled or mismatched trust allocation before asset transfer
+        run: |
+          foreach ($name in @('PublicRootConfirmation.ps1','Invoke-BoundedPublicRootRehearsal.ps1','Invoke-CostFlowCurrentUserRoot.ps1','Observe-PublicRootDialog.ps1')) {
+            $tokens = $null; $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "scripts/$name"),[ref]$tokens,[ref]$parseErrors)
+            if ($parseErrors.Count -ne 0) { throw 'Reviewed PowerShell helper syntax required before asset transfer' }
+          }
+          . ./scripts/PublicRootConfirmation.ps1
+          $approved = Read-PublicRootConfirmationApproval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_windows_historical_upgrade_approval.json" $env:FROZEN_APPROVAL_SHA256 -Mode HistoricalUpgrade
+          if ($approved.schema -cne 'costflow.historical_windows_upgrade_approval.v1' -or
+              $approved.implementation.commit -cne $env:FROZEN_SOURCE_SHA -or $approved.implementation.tree -cne $env:FROZEN_SOURCE_TREE -or
+              $approved.inputs.manifest_sha256 -cne $env:FROZEN_MANIFEST_SHA256 -or
+              $approved.inputs.baseline_manifest_sha256 -cne $env:FROZEN_BASELINE_MANIFEST_SHA256 -or
+              $approved.inputs.acquisition_sha256 -cne $env:FROZEN_ACQUISITION_SHA256) { throw 'Exact historical upgrade allocation required' }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_FIXTURE_SHA }}
+          path: public-fixture
+          persist-credentials: false
+      - name: Bind exactly five JSON inputs and derive the pinned public DER
+        timeout-minutes: 2
+        run: |
+          python scripts/cloud_windows_historical_diagnostic.py --repository-fixture "$env:GITHUB_WORKSPACE/public-fixture" --fixture-commit "$env:FROZEN_FIXTURE_SHA" --fixture-tree "$env:FROZEN_FIXTURE_TREE" --fixture-blob "$env:FROZEN_FIXTURE_BLOB" --fixture-sha256 "$env:FROZEN_FIXTURE_SHA256" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --fixture-baseline-freeze-sha256 "$env:FROZEN_BASELINE_MANIFEST_SHA256" --fixture-native-input-sha256 "$env:FROZEN_NATIVE_INPUT_SHA256" --fixture-baseline-native-input-sha256 "$env:FROZEN_BASELINE_NATIVE_INPUT_SHA256" --acquisition-sha256 "$env:FROZEN_ACQUISITION_SHA256" --source-commit "$env:FROZEN_SOURCE_SHA" --source-tree "$env:FROZEN_SOURCE_TREE" --output "$env:RUNNER_TEMP/costflow-historical-input"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Acquire four original same-repository release assets
+        timeout-minutes: 11
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/cloud_release_assets.py --manifest "$env:RUNNER_TEMP/costflow-historical-input/acquisition.json" --manifest-sha256 "$env:FROZEN_ACQUISITION_SHA256" --output "$env:RUNNER_TEMP/costflow-historical-assets" --apply
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Locked Python setup
+        run: |
+          python scripts/cloud_dev.py setup --venv "$env:RUNNER_TEMP/costflow-historical-venv"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: microsoft/setup-WinAppCli@07e45eaf0aaadc0334d061257805477991612ce6
+        with:
+          version: v0.7.0
+      - name: One temporary Root lease for native validation and functional upgrade
+        timeout-minutes: 12
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $elapsed = ([DateTime]::UtcNow.Ticks - [long]$env:COSTFLOW_JOB_STARTED_TICKS) / 10000000
+          if ($elapsed -lt 0 -or $elapsed -gt 330) { throw 'Reserve twelve minutes plus evidence time before any Root mutation' }
+          ./scripts/Invoke-BoundedPublicRootRehearsal.ps1 -Mode HistoricalUpgrade -Approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_windows_historical_upgrade_approval.json" -ApprovalSha256 $env:FROZEN_APPROVAL_SHA256 -PublicRoot "$env:RUNNER_TEMP/costflow-historical-input/costflow_ca.cer" -ResultPath "$env:RUNNER_TEMP/costflow-root-rehearsal.json"
+          exit $LASTEXITCODE
+      - name: Bound uploaded evidence only and keep qualification conditional on cleanup
+        if: always()
+        id: evidence
+        run: |
+          $receipt = Join-Path $env:RUNNER_TEMP 'costflow-historical-diagnostic/evidence/receipt.json'
+          $rootZip = Join-Path $env:RUNNER_TEMP 'costflow-root-diagnostics/evidence.zip'
+          $total = 0L; $paths = @()
+          foreach ($entry in @(@{path=$receipt;cap=1048576L},@{path=$rootZip;cap=131072L})) {
+            if (-not (Test-Path -LiteralPath $entry.path -PathType Leaf)) { continue }
+            $item = Get-Item -LiteralPath $entry.path
+            if ($item.Length -le 0 -or $item.Length -gt $entry.cap -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Evidence size/type differs' }
+            $total += $item.Length; $paths += $entry.path
+          }
+          if ($total -gt 251658240L) { throw '240 MiB uploaded output cap exceeded' }
+          if ($paths.Count -eq 0) { 'ready=false' >> $env:GITHUB_OUTPUT; exit 0 }
+          'ready=true' >> $env:GITHUB_OUTPUT
+          'paths<<COSTFLOW_EVIDENCE' >> $env:GITHUB_OUTPUT
+          $paths >> $env:GITHUB_OUTPUT
+          'COSTFLOW_EVIDENCE' >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always() && steps.evidence.outputs.ready == 'true'
+        with:
+          name: historical-native-upgrade-${{ github.run_id }}-attempt1
+          path: ${{ steps.evidence.outputs.paths }}
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error

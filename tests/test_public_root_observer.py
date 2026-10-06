@@ -278,7 +278,8 @@ def test_public_member_caps_reserve_both_screenshots_without_raising_total():
     text = OBSERVER.read_text()
     assert '$controls.Count -ge 16' in text and '$state.candidates.Count -lt 2' in text
     assert '$textBytes+$bytes -gt 2048' in text
-    assert '$clock.Elapsed.TotalSeconds -lt 220' in text
+    assert '$observerSeconds=$(if($historical){680}else{220})' in text
+    assert '$clock.Elapsed.TotalSeconds -lt $observerSeconds' in text
     supervisor = (ROOT / 'scripts/Invoke-BoundedPublicRootRehearsal.ps1').read_text()
     assert "$observeStart.Environment.Remove('GITHUB_TOKEN')" in supervisor
     assert "$readyClock.Elapsed.TotalSeconds -lt 15" in supervisor
@@ -296,7 +297,7 @@ def test_native_return_error_and_cleanup_fields_survive_negative_supervisor_over
     path = tmp_path / 'receipt.json'
     path.write_text(json.dumps(receipt))
     script = functions('Read-PublicRootPartialReceipt', 'Write-UnqualifiedRootResult')
-    script += f"$ResultPath='{path}';$ApprovalSha256=('a'*64);$partial=Read-PublicRootPartialReceipt;Write-UnqualifiedRootResult 2;@{{partial=$partial;final=(Get-Content -Raw '{path}'|ConvertFrom-Json)}}|ConvertTo-Json -Depth 6 -Compress"
+    script += f"$Mode='Rehearse';$historical=$false;$ResultPath='{path}';$ApprovalSha256=('a'*64);$partial=Read-PublicRootPartialReceipt;Write-UnqualifiedRootResult 2;@{{partial=$partial;final=(Get-Content -Raw '{path}'|ConvertFrom-Json)}}|ConvertTo-Json -Depth 6 -Compress"
     result = run_pwsh(script, tmp_path)
     assert result['partial']['native_codes']['add_error'] == 5
     assert result['partial']['core_exit_code'] == result['final']['core_exit_code'] == 2

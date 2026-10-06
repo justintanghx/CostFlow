@@ -317,6 +317,205 @@ The dated sections below preserve earlier checkpoints and their original scope.
 Their historical runtime-availability or pending-run statements do not override
 the current evidence above.
 
+## Window process census sentinel correction — 2026-10-03
+
+[Snapshot run 37100655872](https://github.com/justintanghx/CostFlow/actions/runs/37100655872)
+failed before a returned baseline at `snapshot-first / guard.scan /
+snapshot.names.birth`. The receipt proves worker identity, owned reap and source
+readback, but does not identify the actual PID or birth value. The historical
+run's earlier generic failure also remains unattributed.
+
+Pinned psutil 7.2.2's Windows implementation deliberately returns zero creation
+time for PID 0 and for PID 4 on its documented permission fallback. The previous
+uniform positive-time census predicate therefore rejected supported system
+placeholders. The correction recognizes only those two Windows entries under
+the pinned runtime, checks their exact system names, and gives them distinct
+placeholder tokens. Ordinary processes still require finite positive birth
+times; changed birth/name, denied reads, exit races and changed PID coverage
+block. Every process receives fresh birth and name readbacks, including warning
+processes. Fixed category and value-validity facts identify a failed predicate
+without recording PID, name or time values in that diagnostic field.
+
+The whole snapshot sentinel audit found no other source-proven compatibility
+repair. Synthetic fixtures cover null shell/console/foreground/parent metadata,
+COM `S_FALSE` with balanced cleanup, UIA native HWND zero without role binding,
+unsupported VARIANTs, empty/negative-coordinate rectangles and cloaking values.
+Existing exact role, warning, unknown-state and trust checks remain unchanged.
+The corrected snapshot-only workflow remains disabled with blank source pins
+until its reviewed activation candidate. It retains the existing five-minute
+job and private one-day receipt; installation and release acceptance remain
+unqualified.
+
+## Window snapshot diagnostic preparation — 2026-10-03
+
+[Historical run 37097740388](https://github.com/justintanghx/CostFlow/actions/runs/37097740388)
+completed public provenance and direct observer identity checks, then failed at
+`snapshot-first` before returning a baseline. It did not reach profile, DPAPI,
+Setup or product launch. Its inner `RuntimeError` did not identify a predicate;
+the actual native cause remains unmeasured.
+
+The shared preinstall observer now records fixed stage/predicate IDs, bounded
+checkpoint states and cleanup debt without exposing native names or exception
+messages. Fresh process enumeration/name/birth readbacks reject denied reads,
+PID reuse and changed coverage. Native window/monitor callbacks contain Python
+exceptions; desktop/WTS/UIA/trust cleanup preserves the first failure. Root
+VARIANT type/BOOL and geometry unknown states remain blocking under the original
+exact role contracts. HRESULT zero on a semantic error does not indicate success.
+Source Git commands use the existing three-second selfcheck cap in both modes;
+the parent owns/reaps the observer, without claiming descendant Git reap.
+
+The existing observer workflow is prepared as one disabled snapshot-only capture:
+two source-bound snapshot pairs and the shared preinstall classification, with
+no tracked product owner. It needs no historical asset fixture, WinApp CLI,
+profile, DPAPI or product installation. It retains blank source pins, literal
+`false`, a fresh creation-only attempt-1 ref, standard Windows runner, five-minute
+job, one-minute capture step, fifteen-second owned worker and five-second reap.
+Only a private bounded receipt is retained for one day. Offline synthetic tests
+and independent source review qualify preparation. Native execution remains
+pending exact candidate review, fresh zero-incremental-cost budget evidence and
+explicit activation authority; no new run is implied by this preparation.
+
+## Observer file-stamp qualification and historical continuation — 2026-10-03
+
+[Observer-only run 37096231690](https://github.com/justintanghx/CostFlow/actions/runs/37096231690)
+passed on attempt 1 at activation `16d8cca7`, source `4bb390c1`. The native
+receipt and independent review confirm direct worker, handle/path stamp and hash,
+parent/argv/birth checks, exit zero, owned reap and source readback. No timeout,
+forced termination, window collection, DPAPI, product or install was executed.
+The previous [run 37094688009](https://github.com/justintanghx/CostFlow/actions/runs/37094688009)
+failed before hashing at `image.stable_before`; its exact differing field remains
+unmeasured.
+
+Pinned CPython 3.13.7 [Windows path stat](https://github.com/python/cpython/blob/v3.13.7/Modules/posixmodule.c#L2063-L2072)
+copies birthtime into ctime, while [fstat](https://github.com/python/cpython/blob/v3.13.7/Python/fileutils.c#L1143-L1191)
+retains ChangeTime. The qualified repair compares device/inode, size, mtime and
+birthtime across handle/path snapshots, preserving same-handle ChangeTime and
+all fields across hashing. Missing/malformed data, unsupported Windows runtimes
+and mismatches fail closed with fixed per-field codes. Linux ctime checks and
+all process/launcher/passive/security rules remain unchanged.
+
+The next combined historical preparation inherits this exact repair and rebinds
+only harness identities in the four-member public input fixture; proof and
+canonical evidence bytes and every historical asset identity remain unchanged.
+Both freeze and acquisition source pins must match the new source. Historical
+CLI stdout now contains only fixed failure stage/type/code and boolean fields;
+detailed conditions and VM process identities remain in the private one-day
+receipt. Source/fixture validation and independent review qualify preparation;
+no further observer-only run is needed. Combined native acceptance remains
+pending reviewed exact activation pins and applicable fresh budget checks.
+
+## Combined passive precheck and historical installation proposal — 2026-10-03
+
+The completed [read-only hosted inventory](https://github.com/justintanghx/CostFlow/actions/runs/37089008756)
+establishes native collection only, not installation or release acceptance. Its
+detailed ephemeral VM evidence stays outside Git history. WS_VISIBLE alone is
+not proof of displayed UI and the previously blocked baseline is not an OS
+installation prohibition.
+
+The refreshed disabled proposal performs a bounded passive precheck before synthetic
+DPAPI and Setup in the same historical job, then continues only if every visible
+baseline HWND has a reviewed exact role. Both guard paths use the same decision;
+only tracked exact-image CostFlow HWNDs reach the product window-kind check.
+Current-run HWND/TID, PID/birth/session/path/hash, verified native Microsoft leaf,
+input desktop and passive root metadata are revalidated. Rules cover the actual
+desktop/taskbar, nonpresent passive Explorer helpers and a stable existing runner
+terminal. The documented message-only pseudoconsole exception needs its exact
+console witness, same-package OpenConsole/Terminal owner and native geometry;
+it does not turn general UIA failures into safe windows. Unknown or changed
+baseline windows, real dialogs, security-associated windows and secure desktops
+remain blocking.
+
+Native rectangles, monitor intersection, read-only DWM cloaking and fixed root
+UIA dialog/modal/focus booleans have bounded, typed unknown/error states. No
+captions, values, tree walking, mouse/keyboard input, DPI-setting changes,
+screenshots or trust/security changes are added. Supplementary native facts have
+not run; an unresolved input layer still stops before Setup. The existing
+15-second owned observer timeout (12-second internal budget, five-second reap),
+18-minute job and 12-minute applied step are retained. Only the bounded receipt
+may be uploaded to the private Actions artifact for one day under owner approval;
+no detailed VM metadata is committed. Frozen pin review and fresh budget evidence
+remain required before any activation.
+
+The existing sequence supports ordinary silent 2.4.6 Setup, installed image/
+updater/version readback and two distinct cold native login-visibility launches.
+It has no exact 2.4.5 baseline or immutable current signed candidate; upgrade,
+current-candidate, release, BUSINESS, interactive-flow and consumer SmartScreen
+qualification remain false even if this historical diagnostic passes. No
+certificate import, warning suppression, trust change or launch-policy exception
+is added. Unknown/security-associated windows, real prompts and secure desktops
+remain blocking. Existing provenance and DPAPI controls run in this fresh VM
+before product execution; prior partial success does not authorize skipping them.
+
+## Read-only Windows baseline inventory preparation — 2026-10-03
+
+Historical installation activation `ed1c7afc` is held. Source `9aa6522f` has two
+practical blockers: every visible baseline HWND needs a tracked product owner
+before Setup starts, and a later enumeration applies the Tk/CostFlow window-kind
+contract to all visible windows. These rules do not establish ordinary Windows
+desktop eligibility and must not be presented as completed native acceptance.
+
+A separate inventory source uses a **five-minute Windows job / 30-second owned
+observer**, with no product assets, installation, DPAPI, product launch, login,
+signing or security/trust changes. It checkpoints bounded HWND/class/owner,
+PID/birth/session/local image/hash and cached native signature facts, then reads
+only five numeric/boolean root UIA properties. Field values, captions, UI actions
+and screenshots are excluded. Embedded Microsoft signer metadata is a candidate
+identity fact; catalog-only signer identity, unsupported UIA and incomplete
+observations stay unknown. No window is classified safe by this inventory.
+
+The [14 focused contracts](qualification/windows-baseline-inventory-focused-20261003.xml)
+cover receipt privacy, incomplete/unsupported metadata, real synthetic owned
+timeout/reaping and stderr exclusion; Ruff/diff checks passed. Windows PowerShell,
+C# compilation and native APIs have not run. The
+[source review](qualification/windows-baseline-inventory-source-review-20261003.json)
+binds the preparation bytes. Parent review of frozen activation pins and fresh
+billing evidence remains required. Actual inventory must precede a narrow,
+evidence-backed correction in both enumeration paths; security prompts, secure
+desktops and genuinely unknown windows must continue to block installation.
+
+## Historical window guard correction — 2026-10-03
+
+An independently reviewed design corrects only the historical diagnostic's
+process-presence proxy. Security-process counts remain telemetry; readable,
+stable input-desktop/session and PID/birth/path/hash/HWND/TID observations are
+required. Visible security-associated windows, all unknown baseline/new visible
+windows (including shell/taskbar hosts), inaccessible/secure/disconnected state
+and detectable identity races remain blocking. There is no generic benign shell
+allowlist. Silent installation and owned splash/login visibility are separate
+explicit scopes; interactive installation and full UI acceptance are unsupported.
+
+The source proposal uses a verified direct Python base worker with isolated
+stdlib and existing venv packages, preserving exact startup method and trust
+evidence. A 15-second observation timeout kills/reaps only that owned worker;
+cleanup has a separate five-second bound. No venv redirector is launched, no
+`.pth` file is executed and no Python prefix is spoofed. Fixed error envelopes
+retain causal stage/code without arbitrary child content. The final image cap
+is 256 MiB, correcting the initial design's 128 MiB limit so the recorded
+184 MB Setup is observable. This resource-bound correction adds no trust or
+visible-window exception.
+
+This is **offline-tested source preparation**, with independently reviewed code;
+the final seven-file suite passed [**491 tests**](qualification/windows-historical-window-guard-focused-20261003.xml)
+with zero failures, errors or skips, including 114 new guard contracts. Ruff and
+diff checks passed. The [source review](qualification/windows-historical-window-guard-source-review-20261003.json)
+binds the final runtime/test hashes and JUnit evidence; the original
+[design](qualification/windows-historical-window-guard-design-20261003.json) and
+[design review](qualification/windows-historical-window-guard-design-review-20261003.json)
+remain immutable. No native Windows run or CI activation has occurred. The original acceptance
+`Valid`/no-import gate, signature helper, workflows and all 45 historical archive
+records are byte-preserved. Run 37075156076 still proves its conservative guard
+decision, not an OS denial or a confirmed false positive: 55 provenance checks
+completed, native SignedCms and synthetic DPAPI passed, native trust stayed false,
+and Setup/product UI were not reached. Every release/BUSINESS/upgrade/interactive
+qualification remains false.
+
+The existing hosted desktop may still block because its visible baseline windows
+lack a safe classification contract. Top-level polling cannot prove warning
+absence in other sessions/desktops or detect every transient/same-owner HWND
+recreation. Native execution, if later authorized, must retain these limits,
+exact immutable source/fixture inputs, an eligible environment and unchanged OS
+protections. No security process, MOTW, warning, trust store or policy is altered.
+
 ## Historical Windows harness integration — 2026-10-02
 
 The ordinary Windows candidate retains the reviewed bounded Git preflight,
@@ -343,16 +542,17 @@ settings, SQLite integrity and one verified venv launcher hop each. It then
 failed `desktop_preparation.guard.security` because `smartscreen_count` was 1.
 The caller was in session 2 / WinSta0 / Default; no process-to-window evidence
 establishes a visible SmartScreen warning or a false positive. **Loopback,
-Setup and product UI were never executed.** The existing process guard and OS
-protections remain unchanged. Release, BUSINESS, current-candidate, upgrade,
+Setup and product UI were never executed.** At that integration checkpoint the process guard and OS
+protections were unchanged. Release, BUSINESS, current-candidate, upgrade,
 exact 2.4.5 baseline and consumer SmartScreen qualification all remain false.
 
 The [45-record archive](qualification/archive/2026-10-02-windows-historical-diagnostics/INDEX.json)
 preserves cancellation metadata, failed/successful partial receipts, original
 artifact bytes and repair evidence from seven actual runs. Earlier failures retain
 their original unknown causes; the latest SmartScreen process observation is
-not attributed to them. The metadata-observer proposal remains unimplemented
-and unexecuted; no additional CI run is planned for it. The latest executable
+not attributed to them. At that checkpoint the metadata-observer proposal was
+unimplemented and unexecuted; the 2026-10-03 section above records its subsequent
+offline preparation. No additional CI run is planned for it. The latest executable
 harness previously passed **358 focused synthetic tests**; final ordinary branch
 verification passed [**375**](qualification/windows-harness-integration-20261002.xml),
 including 17 bounded Git preflight cases, with
@@ -1391,6 +1591,285 @@ blocked. The v2 host acceptance aggregate remains unverified with manual Windows
 gates pending. Complete cloud-chain setup under **USD 0 incremental monetary
 spend** before any performance or broad A/B/C run; this compatibility work grants
 no execution, signing, trust-store, resource or publication authority.
+
+### Read-only Windows diagnostic census preparation (2026-10-03)
+
+The previous one-shot snapshot run `37102119525` failed at
+`snapshot-first / guard.scan / snapshot.names.type`; the returned name's
+actual type, length and contents were not measured. Do not classify this as
+an empty-name or benign-OS case, and do not repeat that snapshot run.
+
+A separate disabled census candidate now records bounded shape facts for every
+returned process and every returned top-level input-Default desktop window,
+within 1,024-process, 256-window, 1 MiB and 90-second controller bounds. Independent
+field anomalies continue; enumeration, rows attempted, fields measured, readback
+stability, caps and anomalies are separate facts. The collector is terminal and
+reaped before the controller owns sequential, identity-revalidated root-only UIA
+probes. Numeric target associations are temporary private files, removed before
+artifact upload. The sole private receipt expires after one day. The reviewed
+v2 preparation retains targeted empty-name/churn process PID, parent PID,
+Toolhelp executable basename, creation FILETIME and independent Win32/native
+image-query outcomes in this private receipt. Full paths, commandlines,
+environment, credentials, captions and raw HWNDs are excluded. Executable
+basenames are bounded; unavailable or excluded values remain unknown.
+Toolhelp labels are explicitly unbound to the later process handle; measured
+creation timestamps and their comparisons do not qualify an identity. Native
+query and cleanup failures retain separate sanitized outcomes and independent
+fields continue.
+
+The [pinned psutil Windows backend](https://github.com/giampaolo/psutil/blob/release-7.2.2/psutil/_pswindows.py) can return an empty process-name string when
+its native executable lookup returns empty. [GetClassNameW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclassnamew) returns Unicode text;
+its positive character count is the API success condition. Existing process-name
+length and class-count restrictions remain strict acceptance policies; asset
+filename ASCII grammar is not an OS process/class-name grammar. The census
+records those policy comparisons without changing or satisfying them. All
+acceptance/release flags are immutable false. It does not hash or qualify owner
+images, verify signers, access profiles, run the product, install anything,
+change trust, or use signing keys. Child/message-only/secure-desktop windows and
+transient objects between reads are outside the stated enumeration scope.
+
+Local synthetic tests and independent review precede freezing the candidate.
+This preparation grants no push or Actions activation: the parent must confirm
+one exact candidate and current included minute/storage headroom before a single
+bounded run. No qualified restore rehearsal or 086 run is repeated.
+
+The completed v1 census (run 37106509100, attempt 1, 137 seconds) established
+complete bounded collection, but unknown UIA property types and one unidentified
+ordinary empty process name still blocked fields/stability acceptance. The v2
+candidate records actual VARIANT tags, read/check/clear HRESULTs and canonical
+[`CheckNotSupported`](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomation-checknotsupported)
+results before clearing each owning VARIANT. The borrowed by-value ABI copy owns
+no references. Unsupported, invalid or failed modal/offscreen reads stay unknown.
+At most two additional process enumerations retain transition identities and
+reconciliation counts; the initial instability is never replaced by a later
+stable result. The v2 census subsequently executed once as run 37109976829, attempt 1 (125 seconds).
+Its bounded collection completed; field/stability acceptance remained false.
+Canonical unsupported modal/window-pattern values stayed unknown, and private
+empty-name/churn details identified the global scan's unrelated observations.
+It supplied no Windows product/install/signing acceptance. No census is repeated
+for the operation-scoped historical diagnostic preparation below.
+
+## Operation-scoped historical Windows diagnostic preparation
+
+The offline completeness correction now carries private field and snapshot-close
+failures through UIA enrichment. It can also promote a healthy pre-UIA incomplete
+receipt only after the actual UIA measurements complete. Collection completeness,
+field measurement and identity stability remain separate predicates.
+
+The revised historical guard binds each allowed per-job baseline HWND to its
+class, owning process birth/path/hash/session, cached Microsoft signer proof and
+measured geometry. Its finite roles are Progman, Shell_TrayWnd, exactly five
+cloaked empty DummyDWM listeners, cloaked Edge UI helper, an empty nonpresent
+PseudoConsole root and a proved nonmodal Windows Terminal root. Canonical UIA
+Not Supported remains unknown and is inapplicable only under the exact non-window
+role proof. Product WindowPattern/modal/dialog proof remains strict. Baseline
+interactive roots also receive a read-only RawView descendant warning scan,
+bounded to 128 nodes, depth 8 and the existing owned observer deadline. Unknown
+providers, warnings, caps, failed reads/cleanup and changed relevant identities
+stop. No names, captions, values or input are read or sent by that scan.
+
+No-enumerated-input-Default-root process inventory is unqualified telemetry;
+churn and unavailable names there do not approve an image or prove warning
+absence. Every actual enumerated window owner remains strict. Setup/product/
+updater ownership adds retained query-only native handles, exact launcher-handle
+PID/creation/path binding, parent birth/path, exact file hash and fresh readbacks.
+Unclassified owned descendants stop; cleanup operates only on proved owned
+identities and records retained-handle closure debt.
+
+The disabled historical workflow's prepared unique activation branch is
+`cloud/windows-operation-guard-activation-20261003`. It reuses only the pinned
+public 2.4.6 Setup/full-package identities and byte-preserved public proof from
+existing prepared inputs; no package, profile, key or trust-store operation is
+performed during preparation. A separate source-bound fixture and eight exact
+workflow pins are reviewed locally before the parent considers any activation.
+The existing windows-2025 / 18-minute job / 12-minute applied-step caps, one fresh
+push trigger, one attempt and sole one-day private receipt are retained. This
+preparation grants no publication or CI authorization. Fresh included-minute/
+storage/zero-overage evidence and exact parent approval are still required.
+Actual historical install/UI, current product, signed release, 2.4.5 baseline,
+upgrade, BUSINESS and consumer SmartScreen qualification remain unexecuted or
+unqualified by this change. `nativeTrust=false` is no release qualification.
+
+The parent subsequently authorized exactly one attempt using fresh included-minute
+and zero-overage evidence. Run `37114708393`, attempt 1, failed in
+`desktop_preparation` before DPAPI, profile access, loopback, Setup or product
+launches. Public-provenance checks completed, but the passive guard did not pass:
+an unapproved visible dialog and incomplete descendant-clearance observations
+remain blockers. The reported signer-change predicate compared a missing current
+entry's `{}` default with a missing baseline entry's `None`; it did not prove a
+signer mutation. The local `cloud/windows-guard-diagnostic-fix-20261003` branch
+aligns those comparison defaults while preserving rejection of absent trust.
+Synthetic tests also distinguish permitted canonical NotSupported witnesses from
+dialog, modal, focus, owner and unknown-property failures. Existing private
+evidence lacks dialog text, its owner's signer/lineage and the failed descendant's
+property witness, so it cannot certify the dialog's purpose or exact subtree
+failure. This offline correction grants no retry or broader diagnostic authority;
+any next native plan requires independent review and fresh parent authorization.
+
+The subsequent local targeted diagnostic preparation implements an exclusive
+read-only entry path before asset/profile/apply handling. It selects a unique
+fresh performance-dialog root by exact raw class and native System32 owner path,
+then binds its actual HWND/PID/birth/image hash/session; filename matching does
+not confer trust. Missing or ambiguous targets stop without substitute text or
+a general census. Three existing interactive baseline roots retain every typed
+property/HRESULT/VARIANT/CheckNotSupported/cleanup witness for their first rejected
+descendant. Private Title/UIA Name fields have 512 UTF-16-unit and 2048 UTF-8-byte
+caps; unbound/foreign owners receive no text reads. Exact window/process binding
+is rechecked immediately before Title and each selected UIA Name read, with
+post-read checks retained. The parent rejects malformed nested witnesses and
+complete claims without all four stable roots, source/selection/desktop proofs
+and desktop-close completion. Owned-worker failures retain their sanitized
+launch/timeout/output/reap facts privately. Owner and one immediate
+parent receive cache-only public-signer/identity readbacks. This neither dismisses
+dialogs nor changes performance settings, input, focus, trust or guard acceptance.
+The disabled source-bound workflow caps the job at five minutes, capture at one
+minute, and the sole private receipt at one day. It downloads no product assets,
+does not set up WinAppCli, and cannot enter DPAPI/install/UI execution. No next CI
+is authorized by this preparation. Inspected pinned official provisioning source
+contains no explicit performance-dialog invocation; that is not attribution of
+the actual VM's dialog purpose.
+
+
+The coherent guard run [37123232110](https://github.com/justintanghx/CostFlow/actions/runs/37123232110)
+on source `8ce558d2d46f459c00cefed79d28a66c2f7727ea` failed before DPAPI,
+profile access or product execution. Public historical provenance passed; product
+native trust remained false (`0x800b010a`), so no release qualification follows.
+A canonical unsupported Name on a baseline Terminal Tab and taskbar Pane stopped
+the body scan; the exact OpenConsole owner lacked embedded trust (`0x800b0100`)
+and catalog trust was unmeasured. No performance dialog existed in that snapshot.
+
+The reviewed operation rule prepared after that failure serialized canonical
+unsupported Name as unknown with VT_UNKNOWN, CheckNotSupported true,
+and read/check/clear S_OK; it supplies no text or warning/benign proof. Only bound
+Tab/Pane descendants of finite exact baseline roles could continue inspection in an
+operation that prohibits global input. Structural completeness is distinct from
+text coverage; descendants, warnings, identity, geometry, security desktops,
+unknown interactive roots, modal/Window controls and limits retain their gates.
+Positive performance labels and product Name assertions remain mandatory.
+[Tab's Name requirement](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-supporttabcontroltype)
+and [Pane's property/pattern contract](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-supportpanecontroltype)
+explain the operation scope; missing Pane Name is still an accessibility deficiency.
+
+Every visible owner with a closed exact FILE NOSIGNATURE result now selects a
+separate cache-only catalog measurement. Eligibility includes actual Windows
+Explorer, direct System32 executables and the exact native ProgramFiles Terminal
+package's WindowsTerminal/OpenConsole members. Held file identity and raw hash,
+native member hash, registered CatRoot catalog, WinVerifyTrust success, Microsoft
+provider leaf, readbacks and cleanup remain required; a package filename or catalog
+signature alone grants no role. Missing catalogs remain a blocking unknown.
+No new native run, publication, dispatch, signing, trust/input/settings change or
+release is authorized. Existing job/step/receipt caps remain 18 minutes,
+12 minutes and one day; full 086 rehearsal is unaffected and is not repeated.
+
+The approved operation-rule attempt [37125468438](https://github.com/justintanghx/CostFlow/actions/runs/37125468438)
+completed with failure on candidate `22e49b44501d0d33e055479c83285fb35e2f0f8f`.
+All 55 public provenance checks completed; Setup, DPAPI/profile access and product
+startup were not reached. Tab/Pane traversal progressed to unsupported List/Group
+Names. A distinct owned System Properties dialog contained an actual temporary
+paging-file resource/configuration notification and an observed OK button. Its
+Microsoft catalog/member verification passed; that proves owner identity, not the
+button's action or benign warning semantics. This notification is distinct from
+UAC/SmartScreen execution consent. The partial body does not establish all controls,
+IDOK or InvokePattern. No acknowledgment, settings change or retry was performed.
+
+The next local repair uses the complete sourced UIA operation matrix in
+`scripts/cloud_windows_uia_contracts.py`, rather than adding one control exception
+per run. Its 39 classified standard nonWindow types retain canonical unsupported
+Name as unknown under the exact trusted baseline/no-global-input structural gates;
+Custom requires independent classification and Window remains excluded. This does
+not declare Names optional or providers conformant. Content/product/action targets
+still need measured text; a Name may be a label or summary instead of contents,
+so getter coverage does not prove all displayed text or warning absence. Positive
+performance-profile action/item/text labels remain required. Actual WindowPattern,
+dialog/modal, owner/geometry, security desktop, unknown roots and limits retain
+independent gates. Warning text now finishes the same bounded read-only body for
+characterization, and both body and scan retain a warning flag that denies admission.
+No additional census or action is introduced. Any future one-shot acknowledgment
+requires fresh complete exact notification/button/owner proof, explicit parent
+scope approval and post-action reobservation; old hosted-runner IDs cannot be used.
+
+The owner approved exactly one OK acknowledgment of this verified paging-resource
+notice on the ephemeral GitHub VM. `scripts/cloud_windows_paging_ack.py` prepares
+that separate opt-in action worker; its UI/API/identity model does not claim proof
+of closed-source callback internals. The exact current notice, complete sole-button
+body, native Button/IDOK, enabled/on-screen child, typed Invoke and element identity,
+process birth/image/member-catalog and owned-window chain must all agree freshly.
+Canonical unsupported nonapplicable patterns remain unknown. The existing owned
+base-Python worker boundary has a 35-second launch / 30-second internal cap; an
+exclusive durable per-run intent consumes the scope before Invoke. No timeout or
+uncertain response retries. The ordinary guard remains unchanged by default; this
+profile adds a persistent `guard.paging_configuration` stop on any visible window
+of the exact SystemPropertiesPerformance image, including a later new process.
+OK may open a configuration page; no such page or other warning is acknowledged or
+modified. A single wrapper receipt retains action/ledger/worker evidence and the
+unchanged historical receipt. All release/native product-trust assertions remain
+independent. Source preparation and synthetic review do not authorize a native run:
+parent confirmation of the frozen candidate and current included-budget headroom
+is still required before publication/activation. No new native action occurred.
+
+The subsequently approved exact source `823f37cc` / activation `2902d09a`
+ran once as [37134041139](https://github.com/justintanghx/CostFlow/actions/runs/37134041139)
+and failed before dispatch: zero Invokes, no consumed intent, normal owned-worker
+exit/reaping, and no historical DPAPI/Setup/cold launch. Its 1746-byte artifact
+retains `paging.post_warning_or_unknown`, but not the rejected root or inner
+predicate; neither notice presence nor the root's purpose can be inferred.
+The isolated evidence repair retains existing role diagnostics, the first failure
+stage, actual zero/one/two observations with explicit validation state, and existing
+observer checks in a private 256-KiB peer record nested into the same 1-MiB wrapper.
+It performs no extra native read and preserves the primary action failure when
+evidence persistence fails. Ordinary OS baseline readability is distinct from
+targeted interaction risk; this unidentified rejection is not reclassified as
+benign. No new warning permission, admission exception or retry is introduced.
+
+The next exact run [37137346703](https://github.com/justintanghx/CostFlow/actions/runs/37137346703)
+retained two complete native snapshots and stopped before Invoke at `select_before`
+with `paging.body`. GetParent returned the popup's same-process hidden owner, and
+the raw UIA tree included standard TitleBar/Close chrome; zero-parent and exactly
+three rows were incorrect matcher assumptions. Offline replay also identified
+canonical unsupported Terminal Name and offscreen taskbar Name/geometry coverage.
+The consolidated preparation uses the existing `Setup --silent --installto` and
+direct hash-bound application launch without paging input. A default-off historical
+option observes only the exact preexisting catalog/body/owner-bound notice.
+Finite trusted non-target OS roots retain partial text/geometry coverage as unknown
+telemetry under no-global-input scope; no missing subtree is completed or declared
+warning-free. Target/owned-process controls, secure desktop, UAC/SmartScreen,
+actual measured warnings and unexpected interactive roots remain blocking.
+This is local source/offline preparation; no further native run is implied.
+
+The authorized direct run [37140895453](https://github.com/justintanghx/CostFlow/actions/runs/37140895453)
+passed native provenance, the finite OS baseline and distinct-process DPAPI checks,
+and actually started silent Setup. It stopped before Setup completion/exit readback
+at `guard.observe`: the second observation failed projected UIA `descendant_scan`
+stability. The differing pair/root was not retained, so neither benign background
+churn nor a product/security failure is established; zero cold launches followed.
+The follow-up preparation makes the direct observer mode explicit, false by default,
+at both intra-observation and inter-observation comparisons. Every finite non-target
+OS root must independently pass identity/trust/no-warning/applicability checks in
+each capture; descendant text/node/layout/focus telemetry can vary while raw facts
+and unknown coverage stay intact. Native root geometry, process/window ownership,
+unknown/owned/product roots, performance/action bodies and security barriers remain
+strict. No retry or new Windows execution is implied by this preparation.
+The direct observer also retains one source-bound private failure-evidence peer:
+actual inner/outer samples, explicitly labelled prior captures and bounded concrete
+field differences. It adds no native reads and never substitutes for admission.
+Compression, decoding or existing output-cap failures remain secondary evidence
+debt; the first guard failure is preserved. Raw pairs share the existing one-day
+private retention and are excluded from public failure summaries. This repair is
+synthetically tested preparation until a separately bound native run executes.
+
+The separately authorized [run 37145358756](https://github.com/justintanghx/CostFlow/actions/runs/37145358756)
+started silent Setup and retained the actual failed native comparison: six windows
+of the frozen application image disappeared; Setup exit was not recorded and no
+cold launch followed. This is a measured window-coverage failure, with window
+purpose/parentage unmeasured. The subsequent local repair makes no-input Setup
+waiting depend on its retained process identity, bounded deadline, exit and installed
+outputs. Unrelated desktop churn stays unqualified and untouched. Later GUI reads
+and WM_CLOSE require a source-bound, exact current target proof inside the existing
+15-second owned observer, plus a final native readback before closing that HWND.
+Root rejection facts and pre-cleanup exit observations are retained; exit zero alone
+does not qualify installation. No security prompt is confirmed or bypassed, and no
+warning-absence claim is made. Default strict and paging-acknowledgment contracts
+remain separate. This repair is local synthetic preparation, not a new native run.
 
 ## Existing Shanghai Lighthouse and connection path
 

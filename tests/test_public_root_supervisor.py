@@ -82,7 +82,8 @@ def test_supervisor_ast_and_frozen_public_scope(tmp_path):
     assert run_pwsh(script, tmp_path)["errors"] == 0
     text = HELPER.read_text()
     assert "[int]$StageSeconds=60,[int]$TotalSeconds=180" in text
-    assert "$child.StandardInput.Close()" in text and "'-Mode','Rehearse'" in text
+    assert "$child.StandardInput.Close()" in text and "'-Mode',$Mode" in text
+    assert "[ValidateSet('Rehearse','HistoricalUpgrade')][string]$Mode='Rehearse'" in text
     assert (
         "Import-PfxCertificate" not in text
         and "SendKeys" not in text

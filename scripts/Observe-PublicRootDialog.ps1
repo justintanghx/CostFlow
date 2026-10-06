@@ -1,7 +1,8 @@
 <# Bounded public CA observation and separately hash-approved targeted consent.
    No global input, desktop switching, ACL, policy, key or store call. #>
 [CmdletBinding()]
-param([string]$PublicRoot,[string]$Directory,[string]$Approval,[string]$ApprovalSha256)
+param([string]$PublicRoot,[string]$Directory,[string]$Approval,[string]$ApprovalSha256,
+    [ValidateSet('Rehearse','HistoricalUpgrade')][string]$Mode='Rehearse')
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 function Get-PublicRootIdentity([byte[]]$Raw) {
@@ -134,9 +135,11 @@ function Save-PublicDialogImage([IntPtr]$Window,[string]$Stage) {
 $state=$null
 . (Join-Path $PSScriptRoot 'PublicRootConfirmation.ps1')
 try {
-    if($env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_JOB -cne 'root_rehearsal'){throw 'PUBLIC_OBSERVER_HOST_REQUIRED'}
+    $historical=$Mode -ceq 'HistoricalUpgrade'
+    if($env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+        $env:GITHUB_JOB -cne $(if($historical){'historical'}else{'root_rehearsal'})){throw 'PUBLIC_OBSERVER_HOST_REQUIRED'}
     if([IO.Path]::GetFullPath($Directory) -cne [IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'costflow-root-diagnostics'))){throw 'PUBLIC_OBSERVER_DIRECTORY_REQUIRED'}
-    [void](Read-PublicRootConfirmationApproval $Approval $ApprovalSha256)
+    [void](Read-PublicRootConfirmationApproval $Approval $ApprovalSha256 -Mode $Mode)
     $raw=[IO.File]::ReadAllBytes($PublicRoot)
     $publicIdentity=Get-PublicRootIdentity $raw;$rootHash=$publicIdentity.sha256.ToLowerInvariant()
     Add-Type -Path @((Join-Path $PSScriptRoot 'CostFlowPublicRootObserver.cs'),(Join-Path $PSScriptRoot 'CostFlowPublicRootConfirmation.cs'))
@@ -153,7 +156,8 @@ try {
     Write-Observation $state
     [IO.File]::WriteAllText((Join-Path $Directory 'observer-ready.txt'),'ready')
     $clock=[Diagnostics.Stopwatch]::StartNew();$seen=@{};$sample=0;$confirmationLedger=@{}
-    while($clock.Elapsed.TotalSeconds -lt 220) {
+    $observerSeconds=$(if($historical){680}else{220})
+    while($clock.Elapsed.TotalSeconds -lt $observerSeconds) {
         $control=$null
         try{$control=[IO.File]::ReadAllText((Join-Path $Directory 'control.json'))|ConvertFrom-Json}catch{}
         if($control -and $control.stop){$state.completed=$true;break}

@@ -721,6 +721,60 @@ trust remained `false / 0x800b010a`; broader qualification flags remain false.
 The receipt contains fixed states, counts and hashes, without private argv,
 selectors, native identifiers, screenshots or profile contents.
 
+The separately prepared `--baseline-freeze` / `--baseline-freeze-sha256` path is
+fixed to public original 2.4.4 → public original 2.4.6. Each version needs its own
+immutable Setup/full inventory and positive external Setup/image/updater public
+PE proof; both provenance checks finish before any profile or packaged execution.
+One synthetic profile is seeded once. The same driver installs 2.4.4, cold-reads
+the remembered login and cache, closes the exact owned login and proves old kernel
+objects exited, then overlays ordinary 2.4.6 Setup in the same installation
+directory and performs two cold reads without reseeding. Baseline loopback
+metadata advertises 2.4.4; it switches to 2.4.6 after the overlay. This is limited
+functional in-place installation evidence; shipping Update Now, formal native
+trust/security upgrade, current-source and business qualification stay false.
+Real 2.4.4 PE/member hashes and independent cryptographic proof are still missing;
+the existing four-member 2.4.6 fixture/workflow cannot execute this pair unchanged.
+The prepared fixed seven-member fixture uses
+`tests/fixtures/cloud_windows_historical_244_246/inputs.zip` and three additional
+independent SHA-256 pins for the baseline freeze, public proof and canonical
+evidence. It permits exactly the four original Setup/full assets; no delta or
+reconstructed release is an input. All source/tree/blob/hash, member-count and
+128 KiB bundle / 64 KiB member bounds remain enforced before extraction.
+No new native run is authorized by this preparation or the archived milestone.
+
+The separate `--native-trust-required` option prepares the same fixed applied
+upgrade using `costflow.historical_native_signature_input.v1` inputs containing
+only `schema`, `product_source` and the pinned public `root_der_base64`. It needs
+no temporary external inspector or asserted PE/timestamp proof flags. Original
+Setup/full hashes remain mandatory; bounded image/updater hashes are measured
+from that original full package. The existing public certificate/CMS checks and
+Microsoft SignedCms attribute reader require one embedded primary signature,
+allowing only ordinary timestamp unsigned attributes. Cache-only WinVerifyTrust
+must then return zero, `trusted: true` and `state_closed: true` for all three PEs
+of both versions before profile access or Setup. Any chain failure, including
+the previously observed `0x800b010a`, blocks this path. Timestamp, revocation,
+consumer SmartScreen and formal release qualification stay false. The external
+proof profile and existing fixtures are unchanged. The separate disabled
+`cloud-windows-native-upgrade.yml` binds the five JSON inputs under
+`tests/fixtures/cloud_windows_native_upgrade_244_246/inputs.zip`; it derives the
+same pinned public DER only after source/tree/blob and every input hash pass.
+The proposed single standard Windows job holds a temporary CurrentUser/Root
+lease through all six public PE checks, both ordinary Setup installations, four
+actual installed image/updater native checks, one baseline and two post-upgrade
+cold reads. It reuses the native owned-context/targeted-confirmation design from
+Root-only run `37167446084`. Preexisting roots remain untouched; normal cleanup
+must prove introduced absence, the complete baseline hash multiset and store
+close before the combined result can qualify even limited functional retention.
+Unknown input or abrupt termination leaves cleanup unqualified. This new trust
+batch still requires exact approval; workflow and approval stay disabled.
+The job cap is 18 minutes, with 60-second Root stages, a 480-second functional
+stage and 660-second total importer cap. Root mutation may begin only within the
+first 330 job seconds, reserving cleanup/evidence time. Four original assets
+require 727,475,878 downloaded bytes; only the 1 MiB diagnostic receipt and
+128 KiB Root evidence ZIP may be uploaded, below the 240 MiB output ceiling,
+with one-day retention. This is offline preparation; no new Windows run,
+asset retrieval, Root mutation, standalone 2.4.6 rerun or 086 rehearsal occurred.
+
 Observation uses the verified base Python image with `-I -S -B` and the existing
 venv site-packages appended after stdlib, without executing `.pth` files or
 changing prefixes. Interpreter path overrides are rejected. The direct worker
@@ -732,8 +786,10 @@ method/argv/flags are retained; arbitrary captions/commandlines are omitted.
 Polling cannot establish warning absence elsewhere or rule out every transient
 or same-owner HWND recreation. No prior run is relabeled a false positive.
 Source preparation and archived results do not authorize future
-native execution or activation. There is no
-certificate import, FullSetup execution, unblocking, elevation, warning dismissal,
+native execution or activation. The older external-proof profile has no
+certificate import; the separate disabled native upgrade proposes only the exact
+temporary public CA and its owned Add/Delete confirmations. There is no
+FullSetup execution, unblocking, elevation, unrelated warning dismissal,
 policy change, authentication, or external application feed. Acquired binaries
 are used in place without stripping existing ADS/MOTW; this hosted API acquisition
 path does not qualify consumer SmartScreen behavior. Receipts are capped at 1 MiB,

@@ -1,5 +1,6 @@
 <# Shared exact authority/decision helpers. Dot-sourcing performs no operation. #>
-function Read-PublicRootConfirmationApproval([string]$Path,[string]$Sha256) {
+function Read-PublicRootConfirmationApproval([string]$Path,[string]$Sha256,
+    [ValidateSet('Rehearse','HistoricalUpgrade')][string]$Mode='Rehearse') {
     $item=Get-Item -LiteralPath $Path
     if($Sha256 -cnotmatch '^[0-9a-f]{64}$' -or $item.PSIsContainer -or
         ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 8192 -or
@@ -9,6 +10,69 @@ function Read-PublicRootConfirmationApproval([string]$Path,[string]$Sha256) {
         root_sha256='5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9';
         root_sha1='87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4';max_add_attempts=[long]1;max_owned_delete_attempts=[long]1;
         unknown_dialogs_stop=$true;preserve_windows_protection=$true}
+    if($Mode -ceq 'HistoricalUpgrade') {
+        $trust=@{mode='disposable-current-user-root-historical-upgrade-v1';root_sha256=$fixed.root_sha256;
+            root_sha1=$fixed.root_sha1;repository='justintanghx/CostFlow';runner='windows-2025';location='CurrentUser';store='Root';
+            max_jobs=[long]1;max_attempts=[long]1;remove_only_new_exact_context=$true;policy='cache-only-no-revocation';
+            revocation_qualified=$false;timestamp_qualified=$false;public_release_allowed=$false;system_revocation_settings_changed=$false}
+        $limits=@{root_stage_seconds=[long]60;functional_stage_seconds=[long]480;
+            importer_total_seconds=[long]660;observer_total_seconds=[long]680}
+        if($value -isnot [hashtable] -or
+            (($value.Keys|Sort-Object) -join ',') -cne 'confirmation,enabled,implementation,inputs,limits,repository,schema,trust,zero_spend' -or
+            $value.enabled -isnot [bool] -or $value.enabled -ne $true -or
+            $value.schema -cne 'costflow.historical_windows_upgrade_approval.v1' -or $value.repository -cne 'justintanghx/CostFlow') {
+            throw 'EXACT_HISTORICAL_ROOT_APPROVAL_REQUIRED'
+        }
+        foreach($section in @('trust','limits','confirmation')) {
+            $expected=$(if($section -ceq 'trust'){$trust}elseif($section -ceq 'limits'){$limits}else{$fixed})
+            if($value[$section] -isnot [hashtable] -or
+                (($value[$section].Keys|Sort-Object) -join ',') -cne (($expected.Keys|Sort-Object) -join ',')) {
+                throw 'EXACT_HISTORICAL_ROOT_SCOPE_REQUIRED'
+            }
+            foreach($key in $expected.Keys) {
+                if($null -eq $value[$section][$key] -or $value[$section][$key].GetType() -ne $expected[$key].GetType() -or
+                    $value[$section][$key] -cne $expected[$key]) {throw 'EXACT_HISTORICAL_ROOT_SCOPE_REQUIRED'}
+            }
+        }
+        if($value.zero_spend -isnot [hashtable] -or
+            (($value.zero_spend.Keys|Sort-Object) -join ',') -cne 'approved,evidence_sha256' -or
+            $value.zero_spend.approved -isnot [bool] -or $value.zero_spend.approved -ne $true -or
+            $value.zero_spend.evidence_sha256 -isnot [string] -or $value.zero_spend.evidence_sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+            $value.implementation -isnot [hashtable] -or
+            (($value.implementation.Keys|Sort-Object) -join ',') -cne 'commit,tree' -or $value.inputs -isnot [hashtable] -or
+            (($value.inputs.Keys|Sort-Object) -join ',') -cne 'acquisition_sha256,baseline_manifest_sha256,manifest_sha256') {
+            throw 'EXACT_HISTORICAL_ROOT_BINDINGS_REQUIRED'
+        }
+        foreach($key in @('commit','tree')) {
+            if($value.implementation[$key] -isnot [string] -or $value.implementation[$key] -cnotmatch '^[0-9a-f]{40}$') {
+                throw 'EXACT_HISTORICAL_ROOT_BINDINGS_REQUIRED'
+            }
+        }
+        foreach($key in @('manifest_sha256','baseline_manifest_sha256','acquisition_sha256')) {
+            if($value.inputs[$key] -isnot [string] -or $value.inputs[$key] -cnotmatch '^[0-9a-f]{64}$') {
+                throw 'EXACT_HISTORICAL_ROOT_BINDINGS_REQUIRED'
+            }
+        }
+        if($value.implementation.commit -cne $env:FROZEN_SOURCE_SHA -or $value.implementation.tree -cne $env:FROZEN_SOURCE_TREE -or
+            $value.inputs.manifest_sha256 -cne $env:FROZEN_MANIFEST_SHA256 -or
+            $value.inputs.baseline_manifest_sha256 -cne $env:FROZEN_BASELINE_MANIFEST_SHA256 -or
+            $value.inputs.acquisition_sha256 -cne $env:FROZEN_ACQUISITION_SHA256 -or
+            $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+            $env:GITHUB_REPOSITORY -cne 'justintanghx/CostFlow' -or $env:GITHUB_JOB -cne 'historical' -or
+            $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or
+            $env:GITHUB_ACTOR -cne 'justintanghx' -or $env:GITHUB_TRIGGERING_ACTOR -cne 'justintanghx' -or
+            $env:GITHUB_REF -cne 'refs/heads/cloud/windows-native-upgrade-activation-20261004' -or
+            $env:GITHUB_WORKFLOW_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:GITHUB_WORKFLOW_SHA -cne $env:APPROVED_WORKFLOW_SHA) {
+            throw 'EXACT_HISTORICAL_ROOT_HOST_REQUIRED'
+        }
+        $event=Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw|ConvertFrom-Json
+        if($event.created -isnot [bool] -or $event.deleted -isnot [bool] -or $event.forced -isnot [bool] -or
+            $event.created -ne $true -or $event.deleted -ne $false -or $event.forced -ne $false -or
+            $event.before -cne ('0'*40) -or $event.after -cne $env:GITHUB_WORKFLOW_SHA -or $event.ref -cne $env:GITHUB_REF) {
+            throw 'FRESH_HISTORICAL_ROOT_ACTIVATION_REQUIRED'
+        }
+        return $value
+    }
     $trust=@{mode='disposable-current-user-root-v1';root_sha256=$fixed.root_sha256;repository='justintanghx/CostFlow';
         runner='windows-2025';location='CurrentUser';store='Root';max_jobs=[long]1;max_attempts=[long]1;
         remove_only_new_exact_context=$true;strict_online_revocation=$true}

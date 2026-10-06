@@ -1,0 +1,104 @@
+{
+  "acceptance_result_sha256": "c5d3b2e2fbbdb2db0ab97a33d70880a391f2368f6ff08e3f57a156c01e9b89a7",
+  "application_format": "directory-package",
+  "application_top_level_entries": [
+    "CostFlow.exe",
+    "_internal/"
+  ],
+  "artifact": {
+    "archive_bytes": 186898300,
+    "artifact_id": 11406935685,
+    "artifact_name": "costflow-fixed-signed-11387335504-37449626136",
+    "creation_utc": "2026-10-06T10:29:01Z",
+    "expired_at_usage_check": false,
+    "expiry_utc": "2026-10-07T10:28:57Z",
+    "last_update_utc": "2026-10-06T10:29:01Z",
+    "observed_creation_to_expiry_seconds": 86396.0,
+    "retention_days": 1,
+    "verified_download_sha256": "266ece23a8bb80125691c0f407f64b3d6d0e2e997cea1c1a378aedee0b3d1c32"
+  },
+  "artifact_locator_url": "https://github.com/justintanghx/CostFlow-Signing/actions/runs/37449626136/artifacts/11406935685",
+  "authorization_batch": "83f73b95669c2d29e887415e91d9f6351dc7a21e715b96d62709df1769477016",
+  "batch_state": "consumed-once-replay-rejected",
+  "canonical_hash_algorithm": "SHA256(UTF8(json.dumps(sorted_rows_by_path,sort_keys=True,ensure_ascii=False,separators=(comma,colon)))); no trailing newline",
+  "controller_raw_sha256": "7064f9b02791332328061b52e36b013845b6aa96d8a6e16bc8475f231e610625",
+  "future_qa_requirements": [
+    "Consume only this artifact ID/attempt/source tuple through the existing authorized read route before expiry; verify both ZIP hashes.",
+    "Use safe extraction and verify exact payload membership, every relative path, byte length and SHA256 against all 3106 readback rows; preserve CostFlow.exe and _internal adjacency.",
+    "A later installer builder must consume these verified bytes unchanged, record its own commit/tool/config and wrapper hash; verify installed bytes and full inventory against this binding.",
+    "Use a separate clean cloud Windows QA environment with synthetic data; bind baseline version, installed file inventory and synthetic data snapshot for upgrade/rollback checks.",
+    "Record install, upgrade, preserved synthetic data, shortcuts, uninstall and rollback outcomes separately. Signing acceptance alone does not qualify them.",
+    "Do not infer public trust, reputation or installer signing from the internal CostFlow.exe signature.",
+    "After expiry, report missing artifact as a blocker; this metadata pack cannot restore the software bytes or authorize retention extension/rebuild/re-signing."
+  ],
+  "installation_qa_completed_by_this_signing_acceptance": false,
+  "native_result_raw_sha256": "95604ed54e35336ae88aa2e9a738da4bd30d7f92ca8e1e587c3efb2d0ae1c1e8",
+  "payload_file_count": 3106,
+  "payload_files_canonical_sha256": "f1674e089bdfb9221563cfb7f3631fd7e61cd53ed334bb1617ec4803ff45fb83",
+  "payload_files_source": "receipts/success/readback.json#/files",
+  "payload_total_file_bytes": 421705442,
+  "product_installer_present": false,
+  "promotion_allowed": false,
+  "readback_raw_sha256": "86fc2e0368326c636fc3724af98122f4ebd8e6ef02aaadea5bd8d11a0c98d795",
+  "release_qualified": false,
+  "repository": "justintanghx/CostFlow-Signing",
+  "run_attempt": 1,
+  "run_id": 37449626136,
+  "run_url": "https://github.com/justintanghx/CostFlow-Signing/actions/runs/37449626136",
+  "schema": "costflow.immutable_signed_directory_payload_qa_binding.v1",
+  "signed_executable": {
+    "bytes": 30113304,
+    "path": "CostFlow.exe",
+    "sha256": "7ff5f9db4a627d733cc8497e6bcdd752be4df6b8bde78ab676d1f444e1c6ed28"
+  },
+  "signed_targets": [
+    "CostFlow.exe"
+  ],
+  "signing_commit": "babb3fda020b33530317882a6459a8e2d353383e",
+  "signing_tag": "costflow-signing-fixed-v6",
+  "signing_tree": "febc197622ed6ebc71ded4122606f5014a9e78fb",
+  "source": {
+    "commit": "be96ac2128ad6cb3553d969e201a1de88d501ae5",
+    "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+    "python": "3.13.7",
+    "release_version": "2.4.7-rc.1",
+    "tree": "c4ad329de3aba79d2972c484eba53dbb10407a09"
+  },
+  "success_receipts_canonical_sha256": "13774dfabf4e6386adf390d61ab008823d1f5f9837255ebd7725896109f08420",
+  "success_receipts_count": 13,
+  "success_receipts_total_bytes": 1365761,
+  "transport": {
+    "format": "github-outer-zip-with-one-inner-zip",
+    "inner_archive_bytes": 186898136,
+    "inner_archive_sha256": "967dfa1f5e345f8abf9cd793e367bb3e0ca3cc9d4acfaa35297574f86ce2cf0a",
+    "inner_payload_directory": "payload/",
+    "inner_success_receipt_names": [
+      "approval.json",
+      "authority.json",
+      "context.json",
+      "normalized-input.json",
+      "private-diagnostic.json",
+      "readback.json",
+      "request-policy.json",
+      "request.json",
+      "result.json",
+      "root-result.json",
+      "supervisor.json",
+      "synthetic-profile.json",
+      "unsigned-manifest.json"
+    ],
+    "outer_exact_members": [
+      "costflow-fixed-result.zip"
+    ]
+  },
+  "unsigned_build_request": {
+    "artifact_id": "11387335504",
+    "artifact_sha256": "146a8e106a9dd4e3b456fba0fc918ca88ea6cdb0bc8b1aa1afae3943fd754489",
+    "build_run_id": "37404489708",
+    "inventory_sha256": "bf80e8533617142a5317f233f07abf24d49f337b8e84d817bfc355f73d38fe32",
+    "manifest_sha256": "eca736bac998544335a1a7f2f30668f8b5ef3c987e2e0ecc05aa3e01a8e1e222",
+    "source_commit": "be96ac2128ad6cb3553d969e201a1de88d501ae5"
+  },
+  "verification_scope": "internal-disposable-test-v1",
+  "workflow_raw_sha256": "9e4ff9977b64a78fafc034b0426e1891e1760d9312b4dd50f6edfd4fa7425439"
+}

@@ -473,7 +473,7 @@ def test_actual_observation_loop_waits_only_before_reservation_within_same_deadl
     # Run the production while/deadline/catch/finally AST. Only elapsed time and
     # sleep are simulated; enumeration, observation, reservation and consent are
     # the actual helpers. This avoids adding timing/test switches to production.
-    script += "$clock=[pscustomobject]@{Elapsed=[pscustomobject]@{TotalSeconds=0}};$seen=@{};$sample=0;$confirmationLedger=@{};$sleeps=0;$loopHistory=@();"
+    script += "$Mode='Rehearse';$historical=$false;$clock=[pscustomobject]@{Elapsed=[pscustomobject]@{TotalSeconds=0}};$seen=@{};$sample=0;$confirmationLedger=@{};$sleeps=0;$loopHistory=@();"
     script += "function Save-PublicDialogImage {return @{captured=$false;reason='offline_no_png'}};"
     script += f"$case={mode};function Start-Sleep([int]$Milliseconds){{if($Milliseconds -ne 1000){{throw 'UNCHANGED_POLL_REQUIRED'}};$script:sleeps++;$e=$state.latest.target_enumeration;$script:loopHistory+=,@{{stage=$state.latest.stage;enumeration=$e;text_reads=[CostFlow.PublicRootObservation.Native]::Reads;clicks=[CostFlow.PublicRootConfirmation.MockUser32]::MockClickCalls();confirmations=$state.confirmations.Count}};$clock.Elapsed.TotalSeconds+=50;"
     script += "if($case -eq 22 -and [CostFlow.PublicRootConfirmation.MockUser32]::MockClickCalls() -gt 0){$testControl.stop=$true};"
@@ -481,7 +481,7 @@ def test_actual_observation_loop_waits_only_before_reservation_within_same_deadl
     script += "if($case -eq 26){if($script:sleeps -eq 2){$testControl.stage='add exact public root returned'};if($script:sleeps -eq 3){$testControl.stop=$true}};"
     script += "$testControl|ConvertTo-Json -Compress|Set-Content -LiteralPath $controlPath};"
     script += f"$a=[Management.Automation.Language.Parser]::ParseFile('{observer}',[ref]$null,[ref]$null);$outer=@($a.EndBlock.Statements|Where-Object {{$_ -is [Management.Automation.Language.TryStatementAst]}})[0];$loop=@($outer.Body.Statements|Where-Object {{$_ -is [Management.Automation.Language.WhileStatementAst]}})[0];$deadline=$outer.Body.Statements[-1];"
-    script += "$entry='try{'+$loop.Extent.Text+[Environment]::NewLine+$deadline.Extent.Text+'}catch'+$outer.CatchClauses[0].Body.Extent.Text+'finally'+$outer.Finally.Extent.Text;. ([scriptblock]::Create($entry));"
+    script += "$limit=@($outer.Body.Statements|Where-Object {$_ -is [Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -ceq '$observerSeconds'})[0];$entry='try{'+$limit.Extent.Text+[Environment]::NewLine+$loop.Extent.Text+[Environment]::NewLine+$deadline.Extent.Text+'}catch'+$outer.CatchClauses[0].Body.Extent.Text+'finally'+$outer.Finally.Extent.Text;. ([scriptblock]::Create($entry));"
     script += "@{state=$state;ledger=$confirmationLedger;history=$loopHistory;elapsed=$clock.Elapsed.TotalSeconds;enumerations=[CostFlow.PublicRootConfirmation.MockUser32]::MockEnumCalls();clicks=[CostFlow.PublicRootConfirmation.MockUser32]::MockClickCalls();text_reads=[CostFlow.PublicRootObservation.Native]::Reads;unrelated_reads=[CostFlow.PublicRootObservation.Native]::UnrelatedReads;persisted=(Get-Content -Raw (Join-Path $Directory 'observation.json')|ConvertFrom-Json)}|ConvertTo-Json -Depth 12 -Compress"
     actual = run_pwsh(script, tmp_path)
     assert actual['unrelated_reads'] == 0
